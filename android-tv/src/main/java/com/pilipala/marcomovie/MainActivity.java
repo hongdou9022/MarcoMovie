@@ -18,6 +18,10 @@ import java.util.concurrent.*;
 
 /** Independent first native build. No original APK code or artwork is embedded. */
 public final class MainActivity extends Activity {
+    String cloudCatalogLabel="";
+    boolean cloudPlayingManaged;
+    Cms.Site cloudPlayingSite;
+    private final TvAccountSyncLifecycle cloudSyncLifecycle=new TvAccountSyncLifecycle();
     static final int WHITE = 0xfff5f5f7, MUTED = 0xffa1a1aa, DARK = 0xff101013;
 
     private static ThreadPoolExecutor boundedTvPool(int maxThreads, final String threadName) {
@@ -1570,7 +1574,7 @@ public final class MainActivity extends Activity {
         } else {
             applyMobileSystemBars(false);
         }
-        prefs = getSharedPreferences(privateMode ? "movie-private" : Prefs.FILE, MODE_PRIVATE);
+        prefs = TvScopedLibrary.wrap(this,getSharedPreferences(privateMode ? "movie-private" : Prefs.FILE, MODE_PRIVATE));
         CrashReportStore.noteExitState(this, CrashReportStore.ExitPhase.STARTUP, -1, -1);
         // Keep the watch guard tiny and ordered with onPause/onDestroy cleanup. The actual
         // restore, recursive cache cleanup, reads and subscription parsing run on a worker.
@@ -1678,100 +1682,14 @@ public final class MainActivity extends Activity {
 
     private void loadStartupSources(int priorBootCrashes) {
         long start = SystemClock.elapsedRealtime();
-        if (!privateMode) {
-            ConfigLibrary.recoverInterruptedRestoreIfNeeded(
-                    getFilesDir(),
-                    newPrefs -> SettingsScreen.applyRestorablePrefsSnapshot(prefs, newPrefs, true),
-                    txId ->
-                            txId != null
-                                    && txId.equals(
-                                            prefs.getString(
-                                                    ConfigLibrary.RESTORE_TX_APPLIED_ID_PREF, "")));
-        }
-        final boolean priorLoadingCrash = !prefs.getString(Prefs.LOADING_SITE, "").isEmpty();
-        if (priorBootCrashes >= 1 || priorLoadingCrash) {
-            purgeVolatileCrashCaches(getCacheDir());
-        }
-        // The public recommendation and history caches are independent of subscription parsing.
-        // Start after transaction recovery, so restored preferences take precedence.
-        final String cachedSite = prefs.getString(Prefs.SELECTED_SITE, "");
-        Future<HomeScreen.StartupCache> homeCache = null;
-        if (isTvDevice() && !privateMode && !cachedSite.isEmpty()) {
-            homeCache =
-                    worker.submit(
-                            () -> {
-                                prewarmWatchHistoryCacheAsync();
-                                return HomeScreen.readStartupCache(this, cachedSite);
-                            });
-        }
-        String configOrigin = prefs.getString("origin", "");
-        Cms.Config config = null;
-        boolean restoreDefault = false;
-        try {
-            boolean loadedFromMultiSource = false;
-            if (isTvDevice() && !privateMode && multiSourceStore != null) {
-                ConfigLibrary lib = new ConfigLibrary(configStore.directory);
-                TvMultiSourceStore.State msState = multiSourceStore.readState();
-                if (msState.initialized) {
-                    loadedFromMultiSource = true;
-                    TvMultiSourceStore.EffectiveBuild built =
-                            multiSourceStore.buildEffectiveConfig(
-                                    lib,
-                                    prefs.getString(Prefs.PREFERRED_SITE, ""),
-                                    (cfg, site) -> SourceController.available(this, cfg, site),
-                                    msState);
-                    if (built.totalSubscriptionCount == 0) {
-                        config = null;
-                        configOrigin = "";
-                        prefs.edit().putString(Prefs.SELECTED_SITE, "").apply();
-                    } else if (built.enabledSubscriptionCount == 0) {
-                        config = built.config;
-                        configOrigin = "";
-                        prefs.edit().putString(Prefs.SELECTED_SITE, "").apply();
-                    } else if (built.config != null && !built.config.sites.isEmpty()) {
-                        config = built.config;
-                        configOrigin = built.effectiveOrigin;
-                        SourcePicker.applyEdits(this, config, configOrigin);
-                        if (!built.resolvedCurrentSiteKey.isEmpty()
-                                && priorBootCrashes == 0
-                                && !priorLoadingCrash) {
-                            prefs.edit()
-                                    .putString(Prefs.SELECTED_SITE, built.resolvedCurrentSiteKey)
-                                    .apply();
-                        }
-                    } else {
-                        // Enabled subscription(s) exist but zero VOD sites remain enabled (e.g.
-                        // last VOD line disabled or pure-live subscription). Keep runtime config
-                        // (including valid lives) and NEVER fall back to stale config.json.
-                        config = built.config;
-                        configOrigin = built.effectiveOrigin;
-                        prefs.edit().putString(Prefs.SELECTED_SITE, "").apply();
-                    }
-                }
-            }
-            if (!loadedFromMultiSource) {
-                File f = new File(getFilesDir(), "config.json");
-                String storedRaw = "";
-                if (f.exists()) {
-                    try (InputStream i = new FileInputStream(f)) {
-                        storedRaw = Cms.read(i, Cms.MAX_JSON);
-                    }
-                }
-                if (!storedRaw.isEmpty()) {
-                    config = Cms.parseConfig(storedRaw, configOrigin);
-                    SourcePicker.applyEdits(this, config, configOrigin);
-                    if (priorBootCrashes == 0 && !priorLoadingCrash) {
-                        restoreDefault = true;
-                    }
-                }
-            }
-        } catch (Exception e) {
-            AppLog.w("MainActivity", "load saved config failed", e);
-            config = null;
-        }
-        final Cms.Config loaded = config;
-        final String origin = configOrigin;
-        final boolean applyDefault = restoreDefault;
+        // Detect a previous installation only to explain migration; the address is never activated.
+        if(!privateMode && !prefs.getString("origin", "").isEmpty()) cloudCatalogLabel="旧版手工配置已保留但不再使用，请登录网站账号";
+        final CloudTvTvStation station=CloudTvTvStation.of(this);
+        final long g=station.generation();
+        Cms.Config local=null;String owner="";
+        try{if(!privateMode){owner=station.accountScope();local=station.cachedConfig();}}catch(Exception ignored){}
+        final Cms.Config loaded=local;final String account=owner;
+        Future<HomeScreen.StartupCache> homeCache=null;  // Legacy disk cache is not account-scoped.
         final long readElapsed = SystemClock.elapsedRealtime() - start;
         HomeScreen.StartupCache prepared = null;
         long waitStart = SystemClock.elapsedRealtime();
@@ -1804,9 +1722,7 @@ public final class MainActivity extends Activity {
                                     recreate();
                                     return;
                                 }
-                                this.config = loaded;
-                                this.configOrigin = origin;
-                                if (applyDefault) SourcePreferences.restoreDefault(this);
+                                if(!account.isEmpty() && g==station.generation()) TvWebsiteSources.install(this,account,g,loaded,station.cacheLabel());
                                 finishStartup(priorBootCrashes);
                             };
                     openStartupHomeIfResumed();
@@ -4129,7 +4045,7 @@ public final class MainActivity extends Activity {
         }
         PlaybackControls.resetTvSessionSpeed();
         Cms.Site selected = null;
-        String selectedKey = prefs.getString(Prefs.SELECTED_SITE, "");
+        String selectedKey = TvWebsiteSources.selected(this);
         if (config != null)
             for (Cms.Site s : config.sites)
                 if (s.key.equals(selectedKey) && available(s)) selected = s;
@@ -4158,12 +4074,14 @@ public final class MainActivity extends Activity {
     }
 
     boolean hasZeroEnabledSubscriptions() {
+        if(TvWebsiteSources.websiteOnly())return false;
         if (!isTvDevice() || privateMode || multiSourceStore == null) return false;
         TvMultiSourceStore.State st = multiSourceStore.readState();
         return st.initialized && !st.subscriptions.isEmpty() && st.enabledCount() == 0;
     }
 
     boolean hasNoEnabledVodSitesWithEnabledSubscriptions() {
+        if(TvWebsiteSources.websiteOnly())return false;
         if (!isTvDevice() || privateMode || multiSourceStore == null) return false;
         TvMultiSourceStore.State st = multiSourceStore.readState();
         if (!st.initialized || st.enabledCount() <= 0) return false;
@@ -4171,6 +4089,7 @@ public final class MainActivity extends Activity {
     }
 
     boolean isSiteEnabledInMultiSource(String siteKey) {
+        if(TvWebsiteSources.websiteOnly()){if(config!=null)for(Cms.Site s:config.sites)if(s.key.equals(siteKey))return true;return false;}
         if (multiSourceStore == null || privateMode) return true;
         return multiSourceStore.isSiteCurrentlyEnabled(siteKey);
     }
@@ -4185,7 +4104,7 @@ public final class MainActivity extends Activity {
             int anchorRelTopPx,
             int fallbackScrollY,
             String statusToast) {
-        if (built == null || isFinishing()) return;
+        if (TvWebsiteSources.websiteOnly() || built == null || isFinishing()) return;
         if (multiSourceStore != null
                 && (built.stale || built.revision != multiSourceStore.currentRevision())) {
             return;
@@ -4240,6 +4159,7 @@ public final class MainActivity extends Activity {
     }
 
     void importDialog() {
+        if (TvWebsiteSources.websiteOnly()) { TvWebsiteSources.account(this); return; }
         if (!isTvDevice()) {
             MobileShell.showMobileImportDialog(this);
             return;
@@ -4250,10 +4170,12 @@ public final class MainActivity extends Activity {
     }
 
     void addressImportDialog() {
+        if (TvWebsiteSources.websiteOnly()) { TvWebsiteSources.account(this); return; }
         SourceController.addressImportDialog(this);
     }
 
     void pickConfig() {
+        if (TvWebsiteSources.websiteOnly()) { TvWebsiteSources.account(this); return; }
         SourceController.pickDocument(this, 41, "请用手机扫码选择配置文件");
     }
 
@@ -4296,6 +4218,8 @@ public final class MainActivity extends Activity {
     }
 
     void detail(Cms.Site s, Cms.Video listing, Cms.Video ready) {
+        // Curated metadata is not a subscription or a playback grant; actual playback still checks the chosen website site.
+        if(!CloudTvManagedSites.playable(this,s)&&!TvCuratedHome.isCuratedSite(s)){toast("该节目来源不在当前账号目录中");return;}
         if (!isTvDevice()) {
             MobileDetailScreen.show(this, s, listing, ready);
             return;
@@ -4697,6 +4621,8 @@ public final class MainActivity extends Activity {
     }
 
     void playerPage(Cms.Site s, Cms.Video v, Cms.Episode ep) {
+        if(!CloudTvManagedSites.playable(this,s)){toast("当前账号没有这条播放线路");return;}
+        cloudPlayingManaged=CloudTvManagedSites.managed(this,s)||CloudTvManagedSites.live(this,s);cloudPlayingSite=cloudPlayingManaged?s:null;
         MediaOptions.copyRecoveryState(null, activeEpisode);
         MediaOptions.copyRecoveryState(null, ep);
         PlaybackController.playerPage(this, s, v, ep);
@@ -5419,6 +5345,7 @@ public final class MainActivity extends Activity {
     @Override
     protected void onResume() {
         super.onResume();
+        cloudSyncLifecycle.resume(this);
         CloudTvTvReceiver.resume(this);
         activeActivity = this;
         foreground = true;
@@ -5453,6 +5380,7 @@ public final class MainActivity extends Activity {
 
     @Override
     protected void onPause() {
+        cloudSyncLifecycle.pause();
         CloudTvTvReceiver.pause(this);
         if (pendingLiveOrderSave != null) pendingLiveOrderSave.run();
         codecWarmupAllowed = false;

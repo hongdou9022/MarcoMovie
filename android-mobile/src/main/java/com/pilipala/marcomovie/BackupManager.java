@@ -127,10 +127,10 @@ final class BackupManager {
                         .put("schema", "marco-movie-backup")
                         .put("version", 2)
                         .put("deviceScope", tv ? Prefs.SCOPE_TV : Prefs.SCOPE_MOBILE)
-                        .put("origin", a.configOrigin)
+                        .put("origin", "")
                         .put(
                                 "config",
-                                a.config == null ? JSONObject.NULL : new JSONObject(a.config.raw));
+                                JSONObject.NULL);
         JSONObject settings = new JSONObject();
         for (String key : Prefs.KEYS) {
             if (!tv
@@ -146,10 +146,8 @@ final class BackupManager {
         }
         for (String dataKey :
                 new String[] {
-                    Prefs.SELECTED_SITE,
                     Prefs.LIVE_UDPXY_URL,
                     Prefs.LIVE_EPG_URL,
-                    Prefs.LIVE_SOURCES_JSON,
                     Prefs.WATCH_HISTORY,
                     Prefs.FAVORITES,
                     Prefs.GLOBAL_SEARCH_HISTORY
@@ -160,7 +158,7 @@ final class BackupManager {
             }
         }
         String savedLiveUrl = a.prefs.getString(Prefs.LIVE_URL, "");
-        if (Cms.isHttp(savedLiveUrl)) {
+        if (!MobileWebsiteSources.websiteOnly() && Cms.isHttp(savedLiveUrl)) {
             settings.put(Prefs.LIVE_URL, Cms.normalizeHttp(savedLiveUrl));
             settings.put(Prefs.LIVE_NAME, a.prefs.getString(Prefs.LIVE_NAME, "自定义直播源"));
         }
@@ -205,16 +203,8 @@ final class BackupManager {
                                 throw new IOException("Invalid backup");
                             final String origin = backup.optString("origin", "");
                             final String backupScope = backup.optString("deviceScope", "");
-                            final String configJson;
-                            if (!backup.has("config") || backup.isNull("config")) {
-                                configJson = null;
-                            } else {
-                                configJson = Prefs.extractBackupConfigJson(backup.opt("config"));
-                                if (configJson == null)
-                                    throw new IOException("Invalid backup config");
-                            }
-                            final Cms.Config config =
-                                    configJson == null ? null : Cms.parseConfig(configJson, origin);
+                            // A backup can still restore ordinary settings, history and favorites, never subscription material.
+                            final Cms.Config config=null;
                             final JSONObject settings = backup.optJSONObject("settings");
                             final JSONObject mobileSettings =
                                     backup.optJSONObject("mobileSettings");
@@ -342,10 +332,8 @@ final class BackupManager {
             }
             for (String dataKey :
                     new String[] {
-                        Prefs.SELECTED_SITE,
                         Prefs.LIVE_UDPXY_URL,
                         Prefs.LIVE_EPG_URL,
-                        Prefs.LIVE_SOURCES_JSON,
                         Prefs.LIVE_URL,
                         Prefs.LIVE_NAME,
                         Prefs.WATCH_HISTORY,

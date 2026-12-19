@@ -222,7 +222,7 @@ final class FavoritesScreen {
                 && !a.privateMode) {
             TvMultiSourceStore.State msState = a.multiSourceStore.readState();
             if (msState.initialized) {
-                ConfigLibrary lib = new ConfigLibrary(a.configStore.directory);
+                ConfigLibrary lib = ConfigLibrary.forWebsiteClient(a.configStore.directory);
                 TvMultiSourceStore.SiteResolution res =
                         a.multiSourceStore.resolveStoredSiteKey(e.site, a.config, lib);
                 if (res.status == TvMultiSourceStore.SiteResolution.STATUS_ENABLED

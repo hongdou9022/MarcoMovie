@@ -17,19 +17,68 @@ final class CloudTvManagedCatalog {
         return new AtomicFile(new File(dir,owner+".json"));
     }
     static final class Snapshot {
-        final String raw,etag,owner;final int count;final long checked,revision;
-        Snapshot(String o,JSONObject obj) throws Exception{owner=o;raw=obj.getString("raw");etag=obj.optString("etag");checked=obj.optLong("checked");revision=obj.optLong("revision");
-            JSONArray sites=new JSONObject(raw).getJSONArray("sites");count=sites.length();
-            java.util.HashSet<String> seen=new java.util.HashSet<>();for(int i=0;i<count;i++){String k=sites.getJSONObject(i).getString("key");
-                if(!k.startsWith("ct_")||!seen.add(k))throw new IOException("托管线路身份无效");}
-            if(count>0)Cms.parseConfig(raw,"");}
+        final String owner, raw;
+        final int count;
+        final long revision;
+        final CloudTvSnapshot data;
+        boolean fromCache;
+
+        Snapshot(String owner, CloudTvSnapshot data) throws Exception {
+            this.owner = owner;
+            this.data = data;
+            raw = data.raw;
+            revision = data.revision;
+            count = data.count;
+            if (count > 0) Cms.parseConfig(raw, "");
+        }
     }
-    Snapshot current() throws Exception{String owner=session.owner();AtomicFile f=cache(owner);try{return new Snapshot(owner,new JSONObject(new String(f.readFully(),StandardCharsets.UTF_8)));}catch(FileNotFoundException missing){return null;}}
-    Snapshot sync() throws Exception{
-        synchronized(session){String owner=session.owner();CloudTvDanmu.refresh(session,owner);Snapshot old=current();CloudTvSession.Reply r=session.call("GET","/api/v2/me/subscription/config",null,"If-None-Match",old==null?null:old.etag);
-            if(r.status==304&&old!=null&&old.revision==r.revision)return old;if(r.status!=304)r.ok();JSONObject obj=new JSONObject().put("raw",r.status==304&&old!=null?old.raw:r.body).put("etag",r.etag==null?"":r.etag).put("revision",r.revision).put("checked",System.currentTimeMillis());
-            Snapshot next=new Snapshot(owner,obj);if(!owner.equals(session.owner()))throw new IOException("账号已切换");AtomicFile f=cache(owner);FileOutputStream out=null;
-            try{out=f.startWrite();out.write(obj.toString().getBytes(StandardCharsets.UTF_8));f.finishWrite(out);}catch(Exception e){if(out!=null)f.failWrite(out);throw e;}return next;}
+
+    Snapshot current() throws Exception {
+        String owner = session.owner();
+        if(access().getBoolean(owner,false))return null;
+        AtomicFile file = cache(owner);
+        try {
+            JSONObject saved = new JSONObject(new String(file.readFully(), StandardCharsets.UTF_8));
+            return new Snapshot(owner, new CloudTvSnapshot(saved));
+        } catch (Exception invalidCache) {
+            // A missing or unreadable local copy must not prevent a full download.
+            return null;
+        }
+    }
+
+    private static final Object PUBLISH = new Object();
+    private android.content.SharedPreferences access(){return app.getSharedPreferences("cloudtv_catalog_access",0);}
+    private static boolean mismatched(CloudTvSession.Reply reply,Snapshot old){
+        return reply.status==304&&(old==null||!old.data.etag.equals(reply.etag)||reply.revision<=0);
+    }
+    Snapshot available() throws Exception {
+        long gen=session.generation();
+        try {return sync(gen);}
+        catch(CloudTvSnapshot.AccessDenied denied){throw denied;}
+        catch(Exception failure){session.assertGeneration(gen);Snapshot saved=current();if(saved==null)throw failure;saved.fromCache=true;return saved;}
+    }
+    Snapshot sync() throws Exception {return sync(session.generation());}
+    private Snapshot sync(long gen) throws Exception {
+        synchronized(PUBLISH){
+            session.assertGeneration(gen);String owner=session.owner();Snapshot old=current();if(access().getLong("retry."+owner,0)>System.currentTimeMillis())throw new IOException("网站限制请求频率，请稍后重试");
+            CloudTvSession.Reply reply=session.call(gen,"GET","/api/v2/me/subscription/config",null,"If-None-Match",old==null?null:old.data.etag);
+            if(mismatched(reply,old))reply=session.call(gen,"GET","/api/v2/me/subscription/config",null,null,null);
+            synchronized(session){session.assertGeneration(gen);
+                if(reply.status==429){access().edit().putLong("retry."+owner,reply.revision).apply();throw new IOException("网站限制请求频率，请稍后重试");}
+                if(reply.status==403){
+                    if(!access().edit().putBoolean(owner,true).commit())cache(owner).delete();
+                    throw new CloudTvSnapshot.AccessDenied();
+                }
+                CloudTvSnapshot data=CloudTvSnapshot.receive(old==null?null:old.data,reply.status,reply.body,reply.etag,reply.revision);
+                if(old!=null&&old.data==data)return old;
+                Snapshot next=new Snapshot(owner,data);
+                AtomicFile file=cache(owner);FileOutputStream out=null;
+                try{out=file.startWrite();out.write(data.encode());file.finishWrite(out);}
+                catch(Exception e){if(out!=null)file.failWrite(out);throw e;}
+                if(!access().edit().remove(owner).commit())throw new IOException("无法恢复订阅访问");
+                return next;
+            }
+        }
     }
     void clear(String owner) throws Exception{cache(owner).delete();}
 }

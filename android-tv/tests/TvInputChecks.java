@@ -99,11 +99,11 @@ public final class TvInputChecks {
                     "QR page allows the same-origin upload script and transfer");
             page.disconnect();
             check(
-                    call(address + "/upload.js", "GET", null, null) == 200,
-                    "batch upload script reachable");
+                    call(address + "/upload.js", "GET", null, null) == 405,
+                    "website-only mode rejects batch upload UI");
             byte[] invalid = "4 ..%2Fbad.py\nxxxx".getBytes("UTF-8");
             check(
-                    postFiles(address, invalid, "传输未完成") == 400 && !server.applied.get(),
+                    postFiles(address, invalid, "仅支持网站订阅") == 405 && !server.applied.get(),
                     "invalid filename rejected, session retryable");
             ByteArrayOutputStream body = new ByteArrayOutputStream();
             body.write("2 first.py\nAB1 bad.zip\n".getBytes("UTF-8"));
@@ -111,13 +111,10 @@ public final class TvInputChecks {
             body.write(("4 " + URLEncoder.encode("本地包.zip", "UTF-8") + "\n").getBytes("UTF-8"));
             body.write(new byte[] {80, 75, 0, -1});
             check(
-                    postFiles(address, body.toByteArray(), "已导入 2/3 个文件") == 200
-                            && finished.get() == 1
-                            && seen.equals(
-                                    Arrays.asList("first.py:[65, 66]", "本地包.zip:[80, 75, 0, -1]")),
-                    "mixed batch preserves Unicode filenames and binary bytes, skips failed file");
+                    postFiles(address, body.toByteArray(), "仅支持网站订阅") == 405 && finished.get()==0 && seen.isEmpty(),
+                    "mixed batch cannot mutate sources even with valid Unicode files");
             check(
-                    postFiles(address, body.toByteArray(), "已导入") == 409 && seen.size() == 2,
+                    postFiles(address, body.toByteArray(), "仅支持网站订阅") == 405 && seen.isEmpty() && finished.get()==0,
                     "successful batch cannot replay");
         }
     }
@@ -140,12 +137,12 @@ public final class TvInputChecks {
             String body = "{\"sites\":[]}";
             check(upload(address + "wrong", body) == 404, "file upload requires exact QR URL");
             check(
-                    upload(address, "invalid") >= 400 && file.get() == null,
+                    upload(address, "invalid") == 405 && file.get() == null,
                     "invalid file leaves session retryable");
             check(
-                    upload(address, body) == 200 && body.equals(file.get()),
-                    "phone file preserves JSON body");
-            check(upload(address, body) == 409, "successful upload cannot replay");
+                    upload(address, body) == 405 && file.get()==null,
+                    "valid JSON cannot activate external subscriptions");
+            check(upload(address, body) == 405 && file.get()==null, "successful upload cannot replay");
         }
         AtomicInteger imported = new AtomicInteger();
         try (ConfigTransferServer server =
@@ -157,18 +154,18 @@ public final class TvInputChecks {
                     "browser form keeps same-origin Origin");
             page.disconnect();
             check(
-                    call(url, "POST", "https://fixture.test/config", "null") == 403,
+                    call(url, "POST", "https://fixture.test/config", "null") == 405 && imported.get()==0,
                     "opaque foreign browser origin rejected");
             check(server.path.matches("/configure/[a-f0-9]{32}"), "unpredictable session path");
-            check(call(url, "GET", null, null) == 200, "phone page available");
+            check(call(url, "GET", null, null) == 405, "import page unavailable");
             check(call(url + "wrong", "GET", null, null) == 404, "wrong token rejected");
             check(call(url, "PUT", null, null) == 405, "unsupported method rejected");
             check(
-                    call(url, "POST", "file:///private/config", null) == 400,
+                    call(url, "POST", "file:///private/config", null) == 405,
                     "non HTTP configuration rejected");
             check(imported.get() == 0, "invalid input does not import");
             check(
-                    call(url, "POST", "https://fixture.test/config", "http://other.test") == 403,
+                    call(url, "POST", "https://fixture.test/config", "http://other.test") == 405 && imported.get()==0,
                     "foreign browser origin rejected");
             try (Socket client = new Socket("127.0.0.1", server.socket.getLocalPort())) {
                 client.setSoTimeout(3000);
@@ -188,11 +185,11 @@ public final class TvInputChecks {
                                     new URL(url).getProtocol()
                                             + "://"
                                             + new URL(url).getAuthority())
-                            == 200,
-                    "valid same-origin browser submission applied");
-            check(imported.get() == 1, "one import callback");
+                            == 405,
+                    "same-origin source submission blocked before parsing");
+            check(imported.get() == 0, "no import callback");
             check(
-                    call(url, "POST", "https://fixture.test/config", null) == 409,
+                    call(url, "POST", "https://fixture.test/config", null) == 405 && imported.get()==0,
                     "duplicate successful submission rejected");
         }
         try (ConfigTransferServer expired =
@@ -224,7 +221,7 @@ public final class TvInputChecks {
                         })) {
             String url = retry.address("127.0.0.1");
             check(
-                    call(url, "POST", "https://fixture.test/config", null) == 400
+                    call(url, "POST", "https://fixture.test/config", null) == 405
                             && !retry.applied.get(),
                     "failed import remains retryable");
         }

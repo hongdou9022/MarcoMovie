@@ -344,7 +344,7 @@ public final class OnboardingScreen extends FrameLayout {
     static String[] actTitles(boolean zh) {
         if (zh) {
             return new String[] {
-                "纯净私享，自带片源", "海报铺开，选集自然升起", "底栏长按，高频功能直达", "沉浸手势，倍速随心掌控", "昼夜随心，即刻启程"
+                "账号连接，自动同步", "海报铺开，选集自然升起", "底栏长按，高频功能直达", "沉浸手势，倍速随心掌控", "昼夜随心，即刻启程"
             };
         }
         return new String[] {
@@ -359,7 +359,7 @@ public final class OnboardingScreen extends FrameLayout {
     static String[] actSubtitles(boolean zh) {
         if (zh) {
             return new String[] {
-                "不内置任何资源。导入您的合法订阅链接或本地包，即可拥有纯净无干扰的私人影院。",
+                "登录网站账号后，将自动载入该账号有权使用的线路。",
                 "轻点任意海报卡片，封面与底栏将同步过渡至详情页；按返回即优雅缩回原位。",
                 "长按或按住上滑底栏任意按钮，滑动松手即可一键切换片源、切日夜模式或直达下载。",
                 "左滑调亮度、右滑调音量、长按屏幕 2.0× 倍速播放，单手即可轻松操控。",
@@ -367,7 +367,7 @@ public final class OnboardingScreen extends FrameLayout {
             };
         }
         return new String[] {
-            "Zero bundled media. Import your own subscription URL or local config for a private cinema.",
+            "Sign in to your website account to load your authorized catalog.",
             "Tap any poster card below to preview the synchronized hero & dock-to-sheet transition.",
             "Hold or slide up on any dock tab to preview instant deep-feature quick actions.",
             "Swipe left for brightness, right for volume, or hold center for 2.0x boost.",
@@ -897,7 +897,7 @@ public final class OnboardingScreen extends FrameLayout {
         controlsSlot.removeAllViews();
         if (act == 0) {
             TextView importGhost = new TextView(getContext());
-            importGhost.setText(zh ? "已有片源？立即导入配置 →" : "Have a source? Import now →");
+            importGhost.setText(zh ? "登录网站账号 →" : "Sign in to your website →");
             importGhost.setTextSize(TypedValue.COMPLEX_UNIT_SP, 13.5f);
             importGhost.setTypeface(null, Typeface.BOLD);
             importGhost.setTextColor(p.accent);
@@ -1019,7 +1019,7 @@ public final class OnboardingScreen extends FrameLayout {
         uLp.topMargin = dp(6);
 
         TextView impChip = new TextView(ctx);
-        impChip.setText(zh ? "导入片源配置" : "Import Source");
+        impChip.setText(zh ? "登录网站账号" : "Website account");
         impChip.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12.5f);
         impChip.setTypeface(null, Typeface.BOLD);
         impChip.setTextColor(p.accent);
@@ -1422,7 +1422,7 @@ public final class OnboardingScreen extends FrameLayout {
             canvas.drawText(
                     sourceConnected
                             ? (zh ? "✓  自有片源已接入" : "✓  Source Connected")
-                            : "https://source.example/config.json",
+                            : "CloudTV · 网站订阅",
                     cx,
                     pillY + dp(4),
                     text);
@@ -1652,14 +1652,14 @@ public final class OnboardingScreen extends FrameLayout {
                 String[][] menuItems =
                         zh
                                 ? new String[][] {
-                                    {"切换片源", "导入片源", "回到顶部"},
-                                    {"导入直播源", "节目单设置", "刷新频道"},
+                                    {"切换片源", "搜索", "回到顶部"},
+                                    {"直播频道", "节目单设置", "刷新频道"},
                                     {"观看历史", "我的收藏", "离线下载"},
                                     {"切换日夜模式", "播放与画质", "隐私空间"}
                                 }
                                 : new String[][] {
-                                    {"Switch Source", "Import", "Top"},
-                                    {"Import Live", "EPG", "Refresh"},
+                                    {"Switch Source", "Search", "Top"},
+                                    {"Channels", "EPG", "Refresh"},
                                     {"History", "Favorites", "Downloads"},
                                     {"Day / Night", "Playback", "Privacy"}
                                 };

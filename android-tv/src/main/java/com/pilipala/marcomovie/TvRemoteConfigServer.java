@@ -188,6 +188,8 @@ final class TvRemoteConfigServer implements Closeable {
             if ("GET".equals(method) && (base + "/api/state").equals(path)) {
                 try {
                     JSONObject st = delegate != null ? delegate.buildStateJson() : new JSONObject();
+                    for(String key:new String[]{"subs","sites","removedSites","currentSiteName","verify","config","depots"})st.remove(key);
+                    JSONObject settings=st.optJSONObject("settings");if(settings!=null){settings.remove("subscription_auto_update");settings.remove("webdav_sync_subs");}
                     writeJson(out, 200, wrapOk(st));
                 } catch (Throwable err) {
                     String msg = err.getMessage();
@@ -202,13 +204,7 @@ final class TvRemoteConfigServer implements Closeable {
                 return;
             }
             if ("GET".equals(method) && (base + "/api/verify/status").equals(path)) {
-                try {
-                    JSONObject vs =
-                            delegate != null ? delegate.getVerifyStatusJson() : new JSONObject();
-                    writeJson(out, 200, wrapOk(vs));
-                } catch (Throwable err) {
-                    writeJson(out, 200, "{\"ok\":false,\"error\":\"verify_status_error\"}");
-                }
+                writeJson(out,403,"{\"ok\":false,\"error\":\"website_managed\"}");
                 return;
             }
             if ("POST".equals(method) && path.startsWith(base + "/api/")) {
@@ -277,13 +273,13 @@ final class TvRemoteConfigServer implements Closeable {
     }
 
     private JSONObject dispatchPost(String route, JSONObject req) throws Exception {
+        if ("subs".equals(route)||"sites".equals(route)||"verify".equals(route)) return new JSONObject().put("ok",false).put("error","website_managed");
+        if ("clean".equals(route) && !java.util.Arrays.asList("caches","cachePolicy","searchHistory","resetSettings").contains(req.optString("action")))return new JSONObject().put("ok",false).put("error","website_managed");
+        if ("settings".equals(route)){req.remove("subscription_auto_update");req.remove("webdav_sync_subs");}
         if (delegate == null) {
             return new JSONObject().put("ok", false).put("error", "no_delegate");
         }
         if ("nav".equals(route)) return delegate.handleNavAction(req);
-        if ("subs".equals(route)) return delegate.handleSubsAction(req);
-        if ("sites".equals(route)) return delegate.handleSitesAction(req);
-        if ("verify".equals(route)) return delegate.handleVerifyAction(req);
         if ("clean".equals(route)) return delegate.handleCleanAction(req);
         if ("settings".equals(route)) return delegate.handleSettingsSave(req);
         if ("tmdb/test".equals(route)) return delegate.handleTmdbTest(req);
@@ -464,9 +460,7 @@ final class TvRemoteConfigServer implements Closeable {
                 .append("<button class='btn sm' id='btnRefreshAll'>刷新</button></div>")
                 .append("<div class='tabs' id='tabs'>")
                 .append("<button class='tab on' data-tab='nav'>导航栏</button>")
-                .append("<button class='tab' data-tab='subs'>多仓管理</button>")
-                .append("<button class='tab' data-tab='sites'>源管理</button>")
-                .append("<button class='tab' data-tab='health'>一键核验与清理</button>")
+                .append("<button class='tab' data-tab='health'>缓存与清理</button>")
                 .append("<button class='tab' data-tab='settings'>全部设置</button>")
                 .append("</div></div>")
                 .append("<div class='main'>")
@@ -483,47 +477,7 @@ final class TvRemoteConfigServer implements Closeable {
                 .append(
                         "<div class='btns' style='margin-top:10px'><button class='btn pri' id='btnSaveNav'>保存导航配置</button><button class='btn' id='btnResetNav'>恢复默认导航</button></div>")
                 .append("</div></section>")
-                // TAB 2: Multi-Warehouse / Subscriptions
-                .append("<section class='pane' id='pane-subs'>")
-                .append("<div class='card'><div class='cttl'>导入新订阅 / 多仓地址</div>")
-                .append("<p class='csub'>支持粘贴单个或多个地址（每行一个，支持 <b>分组名,地址</b> 格式），多源导入自动按源分组。</p>")
-                .append(
-                        "<textarea class='ta' id='subUrlsInput' placeholder='输入订阅或仓库地址，每行一个（可选：分组名,地址）'></textarea>")
-                .append(
-                        "<div class='frow'><div><div class='flbl'>追加合并到现有订阅</div><div class='fdesc'>关闭则切换为新导入的订阅（旧订阅仍保留在下方列表）</div></div><input type='checkbox' class='sw' id='subAppendSw' checked/></div>")
-                .append(
-                        "<div class='btns'><button class='btn pri' id='btnImportSubs'>立即导入到电视</button><button class='btn' id='btnRefreshSubs'>刷新全部在线订阅</button></div>")
-                .append("</div>")
-                .append(
-                        "<div class='card' id='depotsCard' style='display:none'><div class='cttl'>影视仓子仓库切换</div><div id='depotsList' class='btns'></div></div>")
-                .append(
-                        "<div class='card'><div class='cttl'><span>已保存订阅仓库</span><span class='bsub' id='subsSummary'></span></div><div id='subsList'></div></div>")
-                .append("</section>")
-                // TAB 3: Sites Management
-                .append("<section class='pane' id='pane-sites'>")
-                .append(
-                        "<div class='card'><div class='cttl'><span>片源线路管理</span><span class='bsub' id='sitesSummary'></span></div>")
-                .append(
-                        "<div class='btns' style='margin-bottom:8px'><input class='inp' id='siteSearch' placeholder='搜索线路名称 / 分组 / 接口…' style='flex:1;min-width:160px'/><button class='btn sm' id='btnRestoreSites' style='display:none'>恢复已删</button></div>")
-                .append("<div class='btns' id='siteGroups' style='margin-bottom:10px'></div>")
-                .append("<div id='sitesList'></div></div>")
-                .append("</section>")
-                // TAB 4: One-Click Verify & Clean
-                .append("<section class='pane' id='pane-health'>")
-                .append(
-                        "<div class='card'><div class='cttl'><span>⚡ 一键核验全部线路</span><span class='bsub' id='verifyBadge'>未开始</span></div>")
-                .append("<p class='csub'>并发探测每条线路的首页响应速度与内容状态，找出超时、失效或暂不支持的线路。</p>")
-                .append(
-                        "<div class='btns'><button class='btn pri' id='btnStartVerify'>开始一键核验</button><button class='btn bad' id='btnStopVerify' style='display:none'>停止核验</button></div>")
-                .append("<div class='prog'><i id='verifyBar'></i></div>")
-                .append("<div class='smeta' id='verifyStats'>点击上方按钮开始核验</div>")
-                .append("<div class='btns' id='verifyFilter' style='margin:10px 0 8px'></div>")
-                .append("<div id='verifyList'></div></div>")
-                .append("<div class='card'><div class='cttl'>🧹 一键清理</div>")
-                .append(
-                        "<div class='frow'><div><div class='flbl'>清理失效与不可用线路</div><div class='fdesc'>移除核验失败或当前不支持的线路（可在源管理随时恢复）</div></div><button class='btn warn sm' id='btnCleanFailed'>一键清理失效源</button></div>")
-                .append(
-                        "<div class='frow'><div><div class='flbl'>连同无内容（空数据）线路一起清理</div><div class='fdesc'>仅对最近一次核验中返回空数据的线路生效</div></div><input type='checkbox' class='sw' id='cleanEmptySw'/></div>")
+                .append("<section class='pane' id='pane-health'><div class='card'><div class='cttl'>缓存与清理</div>")
                 .append(
                         "<div class='frow'><div><div class='flbl'>缓存占用与手动清理</div><div class='fdesc' id='cacheDesc'>计算中…</div></div><button class='btn acc sm' id='btnCleanCache'>立即清理全部缓存</button></div>")
                 .append(
@@ -543,34 +497,6 @@ final class TvRemoteConfigServer implements Closeable {
                 // Sticky bottom bar for Settings tab
                 .append(
                         "<div class='fbar' id='settingsBar' style='display:none'><button class='btn pri' id='btnSaveSettings'>保存全部设置到电视</button></div>")
-                // Site edit modal
-                .append("<div class='modal' id='editModal'><div class='mbox'>")
-                .append(
-                        "<div class='cttl'><span>编辑线路信息</span><button class='btn sm' id='btnCloseEdit'>关闭</button></div>")
-                .append("<input type='hidden' id='edKey'/>")
-                .append(
-                        "<div class='fgrp'><label class='flbl'>线路名称</label><input class='inp' id='edName'/></div>")
-                .append(
-                        "<div class='fgrp'><label class='flbl'>所属分组</label><input class='inp' id='edGroup'/></div>")
-                .append(
-                        "<div class='fgrp'><label class='flbl'>接口地址 / Spider API</label><input class='inp' id='edApi'/></div>")
-                .append(
-                        "<div class='fgrp'><label class='flbl'>解析地址 PlayUrl（可选）</label><input class='inp' id='edPlayUrl'/></div>")
-                .append(
-                        "<div class='fgrp'><label class='flbl'>扩展参数 Ext（可选）</label><textarea class='ta' id='edExt'></textarea></div>")
-                .append(
-                        "<div class='frow'><span class='flbl'>允许参与全站搜索</span><input type='checkbox' class='sw' id='edSearch'/></div>")
-                .append(
-                        "<div class='btns' style='margin-top:10px'><button class='btn pri' id='btnSaveEdit' style='flex:1'>保存修改</button></div>")
-                .append("</div></div>")
-                // Restore removed sites modal
-                .append("<div class='modal' id='restoreModal'><div class='mbox'>")
-                .append(
-                        "<div class='cttl'><span>恢复已删除的线路</span><button class='btn sm' id='btnCloseRestore'>关闭</button></div>")
-                .append(
-                        "<div class='btns' style='margin-bottom:10px'><button class='btn pri sm' id='btnRestoreAll'>全部恢复</button></div>")
-                .append("<div id='restoreList'></div>")
-                .append("</div></div>")
                 .append("<div class='toast' id='toast'></div>")
                 .append("<script>")
                 .append("const BASE='")
@@ -591,7 +517,7 @@ final class TvRemoteConfigServer implements Closeable {
                 + "function setTab(t){curTab=t;document.querySelectorAll('.tab').forEach(b=>b.classList.toggle('on',b.dataset.tab===t));document.querySelectorAll('.pane').forEach(p=>p.classList.toggle('on',p.id==='pane-'+t));$('settingsBar').style.display=t==='settings'?'flex':'none';}\n"
                 + "document.querySelectorAll('.tab').forEach(b=>b.onclick=()=>setTab(b.dataset.tab));\n"
                 + "async function loadState(){try{const r=await api('state');ST=r.data;renderAll();}catch(e){toast('同步失败：'+e.message,true);}}\n"
-                + "function renderAll(){if(!ST)return;$('hdrMeta').textContent='v'+(ST.version||'')+' · 当前源：'+(ST.currentSiteName||'未选择')+' · '+((ST.sites||[]).length)+' 条线路';renderNav();renderSubs();renderSites();renderHealth();renderSettings();}\n"
+                + "function renderAll(){if(!ST)return;$('hdrMeta').textContent='v'+(ST.version||'');renderNav();renderHealth();renderSettings();}\n"
                 // --- NAV ---
                 + "function renderNavPreview(){const pv=$('navPreview');pv.innerHTML='';(ST.nav.items||[]).filter(x=>x.visible!==false).forEach((it,i)=>{const s=document.createElement('span');s.className='chip'+(i===0?' first':'');s.textContent=(it.label||'').trim()||it.defaultLabel;pv.appendChild(s);});}\n"
                 + "function renderNav(){$('navModeSel').value=String(ST.nav.mode||0);const host=$('navList');host.innerHTML='';const items=ST.nav.items||[];items.forEach((it,idx)=>{const vis=it.visible!==false;const row=document.createElement('div');row.className='row'+(vis?'':' dim');\n"
@@ -603,62 +529,10 @@ final class TvRemoteConfigServer implements Closeable {
                 + "host.appendChild(row);});renderNavPreview();}\n"
                 + "$('btnSaveNav').onclick=async()=>{try{const r=await api('nav',{mode:Number($('navModeSel').value),items:ST.nav.items.map(x=>({key:x.key,label:(x.label||'').trim()||x.defaultLabel,visible:x.visible!==false}))});toast(r.message||'导航栏已同步到电视 ✓');await loadState();}catch(e){toast(e.message,true);}};\n"
                 + "$('btnResetNav').onclick=async()=>{try{const r=await api('nav',{reset:true});toast(r.message||'已恢复默认导航 ✓');await loadState();}catch(e){toast(e.message,true);}};\n"
-                // --- SUBS ---
-                + "function renderSubs(){const subs=ST.subs||[];const en=subs.filter(s=>s.enabled).length;$('subsSummary').textContent=`共 ${subs.length} 个 · 已启用 ${en} 个`;\n"
-                + "const depots=ST.depots||[];const dc=$('depotsCard');const dl=$('depotsList');if(depots.length>0){dc.style.display='block';dl.innerHTML='';depots.forEach((d,i)=>{const b=document.createElement('button');b.className='btn sm'+(d.active?' acc':'');b.textContent=(d.active?'✓ ':'')+d.name;b.onclick=async()=>{try{toast('正在切换子仓库…');const r=await api('subs',{action:'switchDepot',index:i});toast(r.message||'已切换子仓库');await loadState();}catch(e){toast(e.message,true);}};dl.appendChild(b);});}else{dc.style.display='none';}\n"
-                + "const host=$('subsList');host.innerHTML='';if(!subs.length){host.innerHTML='<div class=\"csub\">暂无已保存订阅，请在上方粘贴仓库地址导入。</div>';return;}\n"
-                + "subs.forEach((s,idx)=>{const row=document.createElement('div');row.className='row'+(s.enabled?'':' dim');\n"
-                + "row.innerHTML=`<div class='grow'><div class='stitle'>${esc(s.name)} ${s.current?'<span class=\"badge b-cur\">当前</span>':''}${s.enabled?'<span class=\"badge b-ok\">启用</span>':'<span class=\"badge b-mut\">停用</span>'}</div><div class='smeta'>线路 ${s.loadedSiteCount}/${s.totalSiteCount}${s.origin?' · '+esc(s.origin):' · 本地'}</div>${s.lastError?`<div class='smeta' style='color:#fca5a5'>上次错误：${esc(s.lastError)}</div>`:''}</div><div class='btns'><button class='btn sm ${s.enabled?'warn':'ok'}' data-a='toggle'>${s.enabled?'停用':'启用'}</button>${s.enabled&&!s.current?'<button class=\"btn sm acc\" data-a=\"cur\">设为当前</button>':''}${s.http?'<button class=\"btn sm\" data-a=\"ref\">刷新</button>':''}<button class='btn sm' data-a='ren'>改名</button><button class='btn sm bad' data-a='del'>删</button></div>`;\n"
-                + "row.querySelector('[data-a=toggle]').onclick=()=>subAct({action:'toggle',id:s.id,enabled:!s.enabled});\n"
-                + "const cb=row.querySelector('[data-a=cur]');if(cb)cb.onclick=()=>subAct({action:'setCurrent',id:s.id});\n"
-                + "const rb=row.querySelector('[data-a=ref]');if(rb)rb.onclick=()=>subAct({action:'refresh',id:s.id},'正在刷新订阅…');\n"
-                + "row.querySelector('[data-a=ren]').onclick=()=>{const n=prompt('输入新订阅名称',s.name);if(n&&n.trim())subAct({action:'rename',id:s.id,name:n.trim()});};\n"
-                + "row.querySelector('[data-a=del]').onclick=()=>{if(confirm('确认删除订阅「'+s.name+'」？'))subAct({action:'delete',id:s.id});};\n"
-                + "host.appendChild(row);});}\n"
-                + "async function subAct(p,wait){try{if(wait)toast(wait);const r=await api('subs',p);toast(r.message||'已更新');await loadState();}catch(e){toast(e.message,true);}}\n"
-                + "$('btnImportSubs').onclick=async()=>{const txt=$('subUrlsInput').value.trim();if(!txt){toast('请先粘贴订阅地址',true);return;}try{toast('正在拉取并导入订阅…');const r=await api('subs',{action:'import',urls:txt,append:$('subAppendSw').checked});$('subUrlsInput').value='';toast(r.message||'导入成功 ✓');await loadState();}catch(e){toast(e.message,true);}};\n"
-                + "$('btnRefreshSubs').onclick=()=>subAct({action:'refreshAll'},'正在刷新全部在线订阅…');\n"
-                // --- SITES ---
-                + "function renderSites(){const sites=ST.sites||[];const rem=ST.removedSites||[];$('sitesSummary').textContent=`共 ${sites.length} 条`;\n"
-                + "const rb=$('btnRestoreSites');rb.style.display=rem.length?'inline-block':'none';rb.textContent=`恢复已删 (${rem.length})`;\n"
-                + "const groups=['全部'];sites.forEach(s=>{if(groups.indexOf(s.group)<0)groups.push(s.group);});if(groups.indexOf(siteGrp)<0)siteGrp='全部';\n"
-                + "const gHost=$('siteGroups');gHost.innerHTML='';groups.forEach(g=>{const cnt=g==='全部'?sites.length:sites.filter(s=>s.group===g).length;const b=document.createElement('button');b.className='btn sm'+(g===siteGrp?' pri':'');b.textContent=`${g} (${cnt})`;b.onclick=()=>{siteGrp=g;renderSites();};gHost.appendChild(b);});\n"
-                + "const kw=($('siteSearch').value||'').trim().toLowerCase();\n"
-                + "const list=sites.filter(s=>(siteGrp==='全部'||s.group===siteGrp)&&(!kw||s.name.toLowerCase().includes(kw)||s.group.toLowerCase().includes(kw)||(s.api||'').toLowerCase().includes(kw)));\n"
-                + "const host=$('sitesList');host.innerHTML='';if(!list.length){host.innerHTML='<div class=\"csub\">没有匹配的片源线路。</div>';return;}\n"
-                + "list.forEach(s=>{const row=document.createElement('div');row.className='row'+(s.available?'':' dim');\n"
-                + "row.innerHTML=`<div class='grow'><div class='stitle'>${esc(s.name)} ${s.current?'<span class=\"badge b-cur\">当前</span>':''}${s.preferred?'<span class=\"badge b-pref\">★ 常用</span>':''}${s.available?'<span class=\"badge b-ok\">可用</span>':'<span class=\"badge b-bad\">暂不支持</span>'}</div><div class='smeta'>分组：${esc(s.group)} · ${esc(s.api)}</div></div><div class='btns'>${s.available&&!s.current?'<button class=\"btn sm acc\" data-a=\"sel\">切换</button>':''}${s.available?`<button class='btn sm' data-a='pref'>${s.preferred?'取消常用':'设常用'}</button>`:''}<button class='btn sm' data-a='top'>置顶</button><button class='btn sm' data-a='edit'>编辑</button><button class='btn sm bad' data-a='del'>删</button></div>`;\n"
-                + "const sb=row.querySelector('[data-a=sel]');if(sb)sb.onclick=()=>siteAct({action:'select',key:s.key});\n"
-                + "const pb=row.querySelector('[data-a=pref]');if(pb)pb.onclick=()=>siteAct({action:'prefer',key:s.key});\n"
-                + "row.querySelector('[data-a=top]').onclick=()=>siteAct({action:'move',key:s.key,direction:'top'});\n"
-                + "row.querySelector('[data-a=edit]').onclick=()=>openEditSite(s);\n"
-                + "row.querySelector('[data-a=del]').onclick=()=>{if(confirm('删除线路「'+s.name+'」？可在「恢复已删」找回。'))siteAct({action:'delete',keys:[s.key]});};\n"
-                + "host.appendChild(row);});}\n"
-                + "$('siteSearch').oninput=()=>renderSites();\n"
-                + "async function siteAct(p){try{const r=await api('sites',p);toast(r.message||'已更新');await loadState();}catch(e){toast(e.message,true);}}\n"
-                + "function openEditSite(s){$('edKey').value=s.key;$('edName').value=s.name||'';$('edGroup').value=s.group||'';$('edApi').value=s.api||'';$('edPlayUrl').value=s.playUrl||'';$('edExt').value=s.ext||'';$('edSearch').checked=s.searchable!==false;$('editModal').classList.add('on');}\n"
-                + "$('btnCloseEdit').onclick=()=>$('editModal').classList.remove('on');\n"
-                + "$('btnSaveEdit').onclick=async()=>{try{const r=await api('sites',{action:'edit',key:$('edKey').value,name:$('edName').value.trim(),group:$('edGroup').value.trim(),api:$('edApi').value.trim(),playUrl:$('edPlayUrl').value.trim(),ext:$('edExt').value,searchable:$('edSearch').checked});$('editModal').classList.remove('on');toast(r.message||'已保存修改 ✓');await loadState();}catch(e){toast(e.message,true);}};\n"
-                + "$('btnRestoreSites').onclick=()=>{const rem=(ST&&ST.removedSites)||[];const box=$('restoreList');box.innerHTML='';rem.forEach(it=>{const row=document.createElement('div');row.className='row';row.innerHTML=`<div class='grow'><div class='stitle'>${esc(it.name)}</div><div class='smeta'>${esc(it.id)}</div></div><button class='btn sm pri'>恢复</button>`;row.querySelector('button').onclick=async()=>{$('restoreModal').classList.remove('on');await siteAct({action:'restore',id:it.id});};box.appendChild(row);});$('restoreModal').classList.add('on');};\n"
-                + "$('btnCloseRestore').onclick=()=>$('restoreModal').classList.remove('on');\n"
-                + "$('btnRestoreAll').onclick=async()=>{$('restoreModal').classList.remove('on');await siteAct({action:'restore',id:''});};\n"
-                // --- HEALTH & CLEAN ---
-                + "function renderHealth(){const v=ST.verify||{};const cs=ST.cache||{};const cp=ST.cachePolicy||{};\n"
+                + "function renderHealth(){const cs=ST.cache||{};const cp=ST.cachePolicy||{};\n"
                 + "$('cacheDesc').textContent=`已用 ${cs.totalLabel||'0 B'}（${cs.fileCount||0} 文件：海报 ${cs.posterLabel||'0 B'} · 剧照艺术字 ${cs.artworkLabel||'0 B'} · 快照 ${cs.snapshotLabel||'0 B'} · 临时 ${cs.mediaTempLabel||'0 B'}）`;\n"
                 + "if(cp.autoMode!=null)$('cacheAutoSel').value=String(cp.autoMode);\n"
-                + "if(cp.limitMb!=null)$('cacheLimitSel').value=String(cp.limitMb);\n"
-                + "const total=v.total||0,chk=v.checked||0,pct=total?Math.round(chk*100/total):0;\n"
-                + "$('verifyBar').style.width=pct+'%';\n"
-                + "$('verifyBadge').textContent=v.running?`核验中 ${chk}/${total}`:(total?`已完成 ${chk}/${total}`:'未开始');\n"
-                + "$('btnStartVerify').disabled=!!v.running;$('btnStopVerify').style.display=v.running?'inline-block':'none';\n"
-                + "$('verifyStats').textContent=total?`正常 ${v.okCount||0} · 空数据 ${v.emptyCount||0} · 失效超时 ${v.failCount||0} · 暂不支持 ${v.unsupportedCount||0}`:'点击上方按钮并发核验全部线路可用性';\n"
-                + "const vf=$('verifyFilter');vf.innerHTML='';[['all','全部'],['ok','正常'],['fail','失效/超时'],['empty','空数据'],['unsupported','暂不支持']].forEach(([k,l])=>{const b=document.createElement('button');b.className='btn sm'+(vFilter===k?' pri':'');b.textContent=l;b.onclick=()=>{vFilter=k;renderHealth();};vf.appendChild(b);});\n"
-                + "const vl=$('verifyList');vl.innerHTML='';(v.items||[]).filter(it=>vFilter==='all'||it.status===vFilter).forEach(it=>{const row=document.createElement('div');row.className='row';const bCls=it.status==='ok'?'b-ok':(it.status==='fail'?'b-bad':(it.status==='empty'?'b-pref':'b-mut'));const bTxt=it.status==='ok'?`正常 ${it.latencyMs}ms`:(it.status==='fail'?'失效/超时':(it.status==='empty'?'空数据':(it.status==='unsupported'?'暂不支持':'等待中')));row.innerHTML=`<div class='grow'><div class='stitle'>${esc(it.name)} <span class='badge ${bCls}'>${bTxt}</span></div><div class='smeta'>${esc(it.group)}${it.detail?' · '+esc(it.detail):''}</div></div>`;vl.appendChild(row);});\n"
-                + "if(v.running&&!vTimer){vTimer=setInterval(pollVerify,900);}else if(!v.running&&vTimer){clearInterval(vTimer);vTimer=null;}}\n"
-                + "async function pollVerify(){try{const r=await api('verify/status');if(ST){ST.verify=r.data;renderHealth();}}catch(e){clearInterval(vTimer);vTimer=null;}}\n"
-                + "$('btnStartVerify').onclick=async()=>{try{const r=await api('verify',{action:'start'});ST.verify=r.data;renderHealth();toast('已开始并发核验线路…');}catch(e){toast(e.message,true);}};\n"
-                + "$('btnStopVerify').onclick=async()=>{try{const r=await api('verify',{action:'cancel'});ST.verify=r.data;renderHealth();toast('已停止核验');}catch(e){toast(e.message,true);}};\n"
-                + "$('btnCleanFailed').onclick=async()=>{if(!confirm('确认清理失效与不可用线路？（清理后仍可在「源管理 → 恢复已删」找回）'))return;try{const r=await api('clean',{action:'failedSites',includeEmpty:$('cleanEmptySw').checked,includeUnsupported:true});toast(r.message||'已清理');await loadState();}catch(e){toast(e.message,true);}};\n"
+                + "if(cp.limitMb!=null)$('cacheLimitSel').value=String(cp.limitMb);}\n"
                 + "$('btnCleanCache').onclick=async()=>{try{toast('正在清理缓存…');const r=await api('clean',{action:'caches',category:'all'});toast(r.message||'缓存已清理');await loadState();}catch(e){toast(e.message,true);}};\n"
                 + "async function saveCachePolicy(){try{const r=await api('clean',{action:'cachePolicy',autoMode:Number($('cacheAutoSel').value),limitMb:Number($('cacheLimitSel').value)});toast(r.message||'缓存策略已保存 ✓');await loadState();}catch(e){toast(e.message,true);}}\n"
                 + "$('cacheAutoSel').onchange=saveCachePolicy;\n"
@@ -668,7 +542,6 @@ final class TvRemoteConfigServer implements Closeable {
                 // --- ALL SETTINGS ---
                 + "const SECTIONS=[\n"
                 + "{t:'🎬 片源、搜索与直播',f:[\n"
-                + "  {k:'subscription_auto_update',l:'导入的订阅源每天自动更新',type:'bool'},\n"
                 + "  {k:'search_threads',l:'同时搜索的来源数',type:'sel',o:[[2,'2 个 · 轻量'],[4,'4 个 · 均衡'],[6,'6 个 · 快速']]},\n"
                 + "  {k:'search_timeout',l:'单个来源等待时间',type:'sel',o:[[10,'10 秒'],[20,'20 秒'],[30,'30 秒']]},\n"
                 + "  {k:'native_python_enabled',l:'内置 CPython 3.11 爬虫引擎',type:'bool'},\n"
@@ -746,7 +619,6 @@ final class TvRemoteConfigServer implements Closeable {
                 + "  {k:'webdav_user',l:'WebDAV 用户名',type:'text',ph:'账号'},\n"
                 + "  {k:'webdav_pass',l:'WebDAV 密码 / 应用专用密码',type:'pass',ph:'留空保持原密码不变'},\n"
                 + "  {k:'webdav_auto',l:'自动云同步观看历史与收藏',type:'bool'},\n"
-                + "  {k:'webdav_sync_subs',l:'同步片源订阅列表',type:'bool'},\n"
                 + "  {k:'update_mode',l:'软件自动更新策略',type:'sel',o:[['notify','自动检查并提醒'],['download','自动下载后提醒'],['off','仅手动检查']]}\n"
                 + "]}\n"
                 + "];\n"

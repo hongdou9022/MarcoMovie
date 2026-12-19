@@ -1066,32 +1066,7 @@ final class MobileDetailRoutePicker {
         }
 
         private void buildDepotList() {
-            String curOrigin =
-                    (a.config != null
-                                    && a.config.origin != null
-                                    && !a.config.origin.trim().isEmpty())
-                            ? a.config.origin.trim()
-                            : (a.configOrigin == null ? "" : a.configOrigin.trim());
-            String currentName = "当前仓库";
-            Set<String> seenUrls = new LinkedHashSet<>();
-            if (!curOrigin.isEmpty()) seenUrls.add(curOrigin);
-
-            List<DepotOption> extraDepots = new ArrayList<>();
-            if (a.config != null && a.config.depots != null) {
-                for (int i = 0; i < a.config.depots.length(); i++) {
-                    JSONObject dep = a.config.depots.optJSONObject(i);
-                    if (dep == null) continue;
-                    String u = dep.optString("url", "").trim();
-                    String n = dep.optString("name", "").trim();
-                    if (n.isEmpty()) n = "子仓 " + (i + 1);
-                    if (!u.isEmpty() && u.equals(curOrigin)) {
-                        currentName = n;
-                    } else if (!u.isEmpty() && seenUrls.add(u)) {
-                        extraDepots.add(new DepotOption("depot:" + i + ":" + u, n, u, false, null));
-                    }
-                }
-            }
-
+            String curOrigin=""; String currentName="当前网站线路";
             DepotOption curOpt =
                     new DepotOption(CURRENT_DEPOT_ID, currentName, curOrigin, true, null);
             depots.add(curOpt);
@@ -1101,38 +1076,7 @@ final class MobileDetailRoutePicker {
                     collectAvailableCandidatesFromConfig(a, a.config, null));
             states.put(curOpt.id, curState);
 
-            for (DepotOption opt : extraDepots) {
-                depots.add(opt);
-                states.put(opt.id, new DepotState(opt));
-            }
-
-            // Also expose other saved subscriptions (when not in private mode) as selectable
-            // sub-depots
-            if (!a.privateMode && a.configStore != null) {
-                try {
-                    ConfigLibrary lib = new ConfigLibrary(a.configStore.directory);
-                    List<ConfigLibrary.Entry> entries = lib.entries();
-                    for (ConfigLibrary.Entry e : entries) {
-                        if (e == null) continue;
-                        String o = e.origin == null ? "" : e.origin.trim();
-                        if (!o.isEmpty() && !seenUrls.add(o)) continue;
-                        if (o.isEmpty() && a.config != null && a.config.raw != null) {
-                            try {
-                                if (e.digest.equals(ConfigLibrary.hash(a.config.raw))) continue;
-                            } catch (Exception ignored) {
-                            }
-                        }
-                        String label =
-                                (e.name == null || e.name.trim().isEmpty())
-                                        ? "已保存订阅"
-                                        : e.name.trim();
-                        DepotOption libOpt = new DepotOption("lib:" + e.id, label, o, false, e);
-                        depots.add(libOpt);
-                        states.put(libOpt.id, new DepotState(libOpt));
-                    }
-                } catch (Exception ignored) {
-                }
-            }
+            // CT-09: no reading or publishing of legacy saved repositories, even on upgrade.
         }
 
         boolean isAlive() {
@@ -1778,19 +1722,7 @@ final class MobileDetailRoutePicker {
 
     private static Cms.Config loadDepotOptionConfigSync(MainActivity a, DepotOption opt)
             throws Exception {
-        if (a == null || opt == null) return null;
-        if (opt.isCurrent) return a.config;
-        if (opt.libraryEntry != null && a.configStore != null) {
-            ConfigLibrary lib = new ConfigLibrary(a.configStore.directory);
-            String raw = lib.raw(opt.libraryEntry);
-            Cms.Config cfg = Cms.parseConfig(raw, opt.libraryEntry.origin);
-            SourcePicker.applyEdits(a, cfg, opt.libraryEntry.origin);
-            return cfg;
-        }
-        if (!opt.url.isEmpty()) {
-            return MobileSearchPage.loadDepotConfigSync(a, opt.url);
-        }
-        return null;
+        return (a!=null && opt!=null && opt.isCurrent) ? a.config : null;
     }
 
     // =========================================================================

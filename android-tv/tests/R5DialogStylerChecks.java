@@ -1430,9 +1430,15 @@ public final class R5DialogStylerChecks {
         site.key = "fixture-current";
         site.api = "https://fixture.invalid/catalog";
         site.type = 1;
-        SourceEngine original = new JsonCmsEngine(site);
+        boolean rejected=false;try{SourceController.engine(a,site);}catch(java.io.IOException notPublished){rejected=true;}
+        check(rejected, "an unpublished manual URL cannot create an engine");
+        // Exercise the original idle/current/reload checks with a supported personal account provider.
+        Context.setTestStore(AlistAccounts.PREFS_FILE, memoryPreferences());
+        AlistAccounts.save(a,new AlistEngine.MountConfig("fixture","Local QA","https://fixture.invalid","/","","","",""));
+        site.api = "alist://mount/fixture";
+        SourceEngine original = new AlistEngine(a, site);
         a.engines.put(site.key, original);
-        a.engines.put("fixture-idle", new JsonCmsEngine(site));
+        a.engines.put("fixture-idle", new AlistEngine(a, site));
         a.current = new MainActivity.Screen(() -> {});
         a.current.player = true;
         Field field = Unsafe.class.getDeclaredField("theUnsafe");
@@ -1562,14 +1568,9 @@ public final class R5DialogStylerChecks {
             validation.stop(0);
         }
         String replacement = "https://example.invalid/replaced";
-        check(
-                TvLiveSourceManager.editIfUnchanged(a.prefs, saved, 1, "新名称", replacement)
-                        && replacement.equals(a.prefs.getString(Prefs.LIVE_LAST_SOURCE_URL, ""))
-                        && saved.get(0).url.equals(a.prefs.getString(Prefs.LIVE_URL, ""))
-                        && "新名称".equals(TvLiveSourceManager.custom(a.prefs).get(1).name)
-                        && !TvLiveSourceManager.editIfUnchanged(
-                                a.prefs, saved, 1, "旧名称", replacement),
-                "Editing a secondary URL retains index and primary; stale edit cannot overwrite");
+        check(!TvLiveSourceManager.editIfUnchanged(a.prefs,saved,1,"新名称",replacement)
+                && !TvLiveSourceManager.editIfUnchanged(a.prefs,saved,1,"旧名称",replacement)
+                && before.equals(a.prefs.getAll()), "CT-09: valid and stale manual replacements are both inert");
         saved = TvLiveSourceManager.custom(a.prefs);
         android.content.SharedPreferences localPrefs = memoryPreferences();
         localPrefs
@@ -1580,11 +1581,9 @@ public final class R5DialogStylerChecks {
         List<LiveQualityPolicy.CustomLiveSource> local = TvLiveSourceManager.custom(localPrefs);
         check(
                 !TvLiveSourceManager.editIfUnchanged(localPrefs, local, 0, "新名称", replacement)
-                        && TvLiveSourceManager.editIfUnchanged(
-                                localPrefs, local, 0, "新名称", local.get(0).url)
-                        && local.get(0).url.equals(localPrefs.getString(Prefs.LIVE_URL, ""))
-                        && "新名称".equals(localPrefs.getString(Prefs.LIVE_NAME, "")),
-                "Local file sources support renaming only, never URI replacement");
+                        && !TvLiveSourceManager.editIfUnchanged(localPrefs,local,0,"新名称",local.get(0).url)
+                        && local.get(0).url.equals(localPrefs.getString(Prefs.LIVE_URL,""))
+                        && "local".equals(localPrefs.getString(Prefs.LIVE_NAME,"")), "CT-09: historical local source is preserved and not editable");
         TvV17LiveScreen screen = new TvV17LiveScreen(a);
         setField(screen, "sources", LiveController.sourcesFor(a));
         Method pickerMethod = TvV17LiveScreen.class.getDeclaredMethod("chooseSource");
@@ -1595,8 +1594,8 @@ public final class R5DialogStylerChecks {
         View embedded = pickerView.findViewWithTag("v17-live-feeds");
         View manual = pickerView.findViewWithTag("v17-live-custom");
         check(
-                embedded != null && manual != null,
-                "Live screen picker exposes both managers directly");
+                embedded != null && manual == null,
+                "Live picker exposes website feeds, not a historical manual source editor");
         embedded.requestFocus();
         embedded.performClick();
         check(
@@ -1605,45 +1604,15 @@ public final class R5DialogStylerChecks {
                                 != null,
                 "Subscription switcher opens from the live picker");
         a.appDialog.getButton(-2).performClick();
-        manual.requestFocus();
-        manual.performClick();
-        AppDialog manager = a.appDialog;
-        check(
-                manager != picker
-                        && manager.getWindow().getDecorView().findViewWithTag("live-edit-0")
-                                != null,
-                "Manual source editor action is exposed from the same picker");
-        View remove = manager.getWindow().getDecorView().findViewWithTag("live-remove-0");
-        remove.requestFocus();
-        remove.performClick();
-        AppDialog confirmation = a.appDialog;
-        check(
-                confirmation != manager && confirmation.getButton(-2).hasFocus(),
-                "Destructive action opens confirmation with cancel focused");
-        confirmation.getButton(-2).performClick();
-        check(
-                manager.isShowing() && LiveController.rawSourcesFor(a).size() == 5,
-                "Cancel retains the manager and does not write the source list");
-        manager.dismiss();
-        check(picker.isShowing(), "Cancelling manual management leaves the original picker open");
+        TvLiveSourceManager.show(a,saved);
+        check(a.appDialog==null || a.appDialog==picker || !a.appDialog.isShowing(), "No legacy screen can open the manual manager");
         picker.dismiss();
-        check(
-                TvLiveSourceManager.removeIfUnchanged(a.prefs, saved, 0)
-                        && a.prefs.getString(Prefs.LIVE_URL, "").equals(replacement)
-                        && a.prefs.getString(Prefs.LIVE_NAME, "").equals("新名称"),
-                "Removal preserves remaining source identity and the legacy primary entry");
-        check(
-                !TvLiveSourceManager.removeIfUnchanged(a.prefs, saved, 2)
-                        && LiveController.rawSourcesFor(a).size() == 4,
-                "Stale clear-all after a newer edit is rejected");
-        check(
-                TvLiveSourceManager.removeIfUnchanged(a.prefs, saved.subList(1, 2), 1)
-                        && !a.prefs.contains(Prefs.LIVE_URL)
-                        && !a.prefs.contains(Prefs.LIVE_SOURCES_JSON)
-                        && !a.prefs.contains(Prefs.LIVE_NAME)
-                        && LiveController.rawSourcesFor(a).size() == 3
-                        && "[1]".equals(a.prefs.getString(Prefs.LIVE_FAVORITE_CHANNELS, "")),
-                "Clear-all only affects custom sources, not subscriptions and favorites");
+        check(!TvLiveSourceManager.removeIfUnchanged(a.prefs,saved,0)
+            && !TvLiveSourceManager.removeIfUnchanged(a.prefs,saved,2)
+            && !TvLiveSourceManager.removeIfUnchanged(a.prefs,saved.subList(1,2),1)
+            && before.equals(a.prefs.getAll()) && LiveController.rawSourcesFor(a).size()==3
+            && "[1]".equals(a.prefs.getString(Prefs.LIVE_FAVORITE_CHANNELS,"")),
+            "All remove/clear callbacks preserve historical bytes, favorites, and exclusively active published feeds");
         check(
                 TvLiveGuideLayout.safeName("https://example.invalid/?k=1", "直播源").equals("直播源")
                         && TvLiveGuideLayout.safeName("operator@example.invalid", "直播源")

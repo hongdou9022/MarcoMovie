@@ -143,7 +143,7 @@ final class CloudSyncDialog {
     static final String PREF_WEBDAV_SYNC_HISTORY = "webdav_sync_history";
 
     static boolean isSyncSubscriptionsEnabled(MainActivity a) {
-        return a != null && a.prefs != null && a.prefs.getBoolean(Prefs.WEBDAV_SYNC_SUBS, true);
+        return false; // The website alone owns subscriptions; WebDAV still handles progress/favorites.
     }
 
     static boolean isSyncHistoryEnabled(MainActivity a) {
@@ -155,7 +155,7 @@ final class CloudSyncDialog {
         if (a.privateMode) return "隐私空间已隔离（不参与云同步）";
         if (!isConfigured(a)) return "支持坚果云 / Nextcloud / Alist / 群晖 WebDAV 与局域网互传";
         boolean auto = a.prefs.getBoolean(Prefs.WEBDAV_AUTO, true);
-        boolean subs = a.prefs.getBoolean(Prefs.WEBDAV_SYNC_SUBS, true);
+        boolean subs = isSyncSubscriptionsEnabled(a);
         boolean hist = a.prefs.getBoolean(PREF_WEBDAV_SYNC_HISTORY, true);
         long lastTs = a.prefs.getLong(Prefs.SYNC_LAST_TIME, 0L);
         String lastStatus = a.prefs.getString(Prefs.SYNC_LAST_STATUS, "");
@@ -654,14 +654,14 @@ final class CloudSyncDialog {
         }
         final Context appCtx = a.getApplicationContext() != null ? a.getApplicationContext() : a;
         final SharedPreferences appPrefs =
-                appCtx.getSharedPreferences(Prefs.FILE, Context.MODE_PRIVATE);
+                a.prefs; // Capture account-filtered library rather than the raw multi-account file.
         final String url = appPrefs.getString(Prefs.WEBDAV_URL, "").trim();
         final boolean auto = appPrefs.getBoolean(Prefs.WEBDAV_AUTO, true);
         if (url.isEmpty() || !auto) return;
         lastExitPushActivityRef = new WeakReference<>(a);
         RUNTIME.cancelOwned(a);
         final String user = appPrefs.getString(Prefs.WEBDAV_USER, "").trim();
-        final boolean syncSubs = appPrefs.getBoolean(Prefs.WEBDAV_SYNC_SUBS, true);
+        final boolean syncSubs = isSyncSubscriptionsEnabled(a);
         final boolean syncHist = appPrefs.getBoolean(PREF_WEBDAV_SYNC_HISTORY, true);
         final File filesDir = appCtx.getFilesDir();
 
@@ -767,9 +767,9 @@ final class CloudSyncDialog {
     /** Collects non-private subscriptions from {@link ConfigLibrary} and active config. */
     static List<CloudSync.SubscriptionItem> collectPublicSubscriptions(MainActivity a) {
         List<CloudSync.SubscriptionItem> out = new ArrayList<>();
-        if (a == null || a.privateMode || a.configStore == null) return out;
+        if (!isSyncSubscriptionsEnabled(a) || a == null || a.privateMode || a.configStore == null) return out;
         try {
-            ConfigLibrary library = new ConfigLibrary(a.configStore.directory);
+            ConfigLibrary library = ConfigLibrary.forWebsiteClient(a.configStore.directory);
             if (a.config != null
                     && a.config.raw != null
                     && !a.config.raw.isEmpty()
@@ -822,7 +822,7 @@ final class CloudSyncDialog {
         List<CloudSync.SubscriptionItem> out = new ArrayList<>();
         if (filesDir == null || prefs == null) return out;
         try {
-            ConfigLibrary library = new ConfigLibrary(filesDir);
+            ConfigLibrary library = ConfigLibrary.forWebsiteClient(filesDir);
             String currentSelectedSite = prefs.getString(Prefs.SELECTED_SITE, "");
             for (ConfigLibrary.Entry entry : library.entries()) {
                 if (ConfigLibrary.isLocalFileOrigin(entry.origin)) {
@@ -852,7 +852,7 @@ final class CloudSyncDialog {
             File filesDir, List<CloudSync.SubscriptionItem> mergedSubs, String tombstonesJson) {
         if (filesDir == null || mergedSubs == null) return;
         try {
-            ConfigLibrary library = new ConfigLibrary(filesDir);
+            ConfigLibrary library = ConfigLibrary.forWebsiteClient(filesDir);
             CloudSync.Tombstones tombs = CloudSync.Tombstones.read(tombstonesJson);
             Set<String> keepIds = new HashSet<>();
             for (CloudSync.SubscriptionItem sub : mergedSubs) {
@@ -899,10 +899,10 @@ final class CloudSyncDialog {
             List<CloudSync.SubscriptionItem> mergedSubs,
             String tombstonesJson)
             throws Exception {
-        if (a == null || a.privateMode || a.configStore == null || mergedSubs == null) {
+        if (!isSyncSubscriptionsEnabled(a) || a == null || a.privateMode || a.configStore == null || mergedSubs == null) {
             return false;
         }
-        ConfigLibrary library = new ConfigLibrary(a.configStore.directory);
+        ConfigLibrary library = ConfigLibrary.forWebsiteClient(a.configStore.directory);
         CloudSync.Tombstones tombs = CloudSync.Tombstones.read(tombstonesJson);
         Set<String> keepIds = new HashSet<>();
         CloudSync.SubscriptionItem firstValid = null;
@@ -2022,11 +2022,11 @@ final class CloudSyncDialog {
                 });
 
         final boolean[] autoEnabled = {a.prefs.getBoolean(Prefs.WEBDAV_AUTO, true)};
-        final boolean[] syncSubsEnabled = {a.prefs.getBoolean(Prefs.WEBDAV_SYNC_SUBS, true)};
+        final boolean[] syncSubsEnabled = {isSyncSubscriptionsEnabled(a)};
 
         if (tv) {
             final CheckBox autoCheck = new CheckBox(a);
-            autoCheck.setText("开启后台自动云同步（启动自动拉取，播放进度、收藏与订阅变更自动推送）");
+            autoCheck.setText("开启后台自动云同步（启动自动拉取，播放进度与收藏变更自动推送）");
             autoCheck.setTextColor(MainActivity.WHITE);
             autoCheck.setTextSize(13);
             autoCheck.setChecked(autoEnabled[0]);
@@ -2044,7 +2044,7 @@ final class CloudSyncDialog {
                         syncSubsEnabled[0] = checked;
                         a.prefs.edit().putBoolean(Prefs.WEBDAV_SYNC_SUBS, checked).apply();
                     });
-            panel.addView(subsCheck, new LinearLayout.LayoutParams(-1, -2));
+            // Keep original saved switch untouched; it has no authority to re-enable subscriptions.
         } else {
             android.view.View autoRow =
                     MobileSectionGroup.toggleRow(
@@ -2068,7 +2068,7 @@ final class CloudSyncDialog {
             subsRow.setTag("cloud-sync-subs-toggle");
             LinearLayout toggleGroup =
                     MobileSectionGroup.create(
-                            a, null, null, java.util.Arrays.asList(autoRow, subsRow));
+                            a, null, null, java.util.Collections.singletonList(autoRow));
             panel.addView(toggleGroup, new LinearLayout.LayoutParams(-1, -2));
             final int[] intervals = {1, 5, 15, 30};
             TextView interval = a.text("", 14, MobileTheme.of(a).accent);

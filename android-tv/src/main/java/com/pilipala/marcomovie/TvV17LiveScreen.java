@@ -505,13 +505,8 @@ final class TvV17LiveScreen {
                 addMessagePill(buttons, "切换源", TvLiveGlyphs.Icon.CHEVRON_DOWN,
                         "v17-live-switch-source", this::chooseSource);
             } else {
-                addMessagePill(buttons, "导入直播源", null, "v17-live-empty-import",
-                        () -> SourceController.showLiveImportDialog(a));
-                addMessagePill(buttons, "扫码导入", TvLiveGlyphs.Icon.QR, "v17-live-qr-import",
-                        this::openQrImport);
-                if (a.config != null) {
-                    addMessagePill(buttons, "订阅开关", null, "v17-live-feeds", this::showSubscriptions);
-                }
+                addMessagePill(buttons, "网站账号与线路", null, "v17-live-account", () -> TvWebsiteSources.account(a));
+                addMessagePill(buttons, "刷新网站线路", TvLiveGlyphs.Icon.REFRESH, "v17-live-website-refresh", () -> CloudTvTvReceiver.refresh(a,true));
             }
             View target = buttons.getChildAt(0);
             a.tvInitialFocus = target;
@@ -1356,7 +1351,7 @@ final class TvV17LiveScreen {
         AppDialog dialog = new AppDialog.Builder(a).live().setTitle("直播源").setView(list)
                 .setNegativeButton("取消", null)
                 .setNeutralButton("刷新当前源", (d, which) -> loadActiveSource(true))
-                .setPositiveButton("导入与管理", (d, which) -> SourceController.showLiveImportDialog(a))
+                .setPositiveButton("网站账号", (d, which) -> CloudTvTvReceiver.show(a))
                 .create();
         TvLivePill selected = null;
         if (a.config != null) {
@@ -1366,17 +1361,6 @@ final class TvV17LiveScreen {
                         a.refresh();
                     }));
             list.addView(manage, new LinearLayout.LayoutParams(-1, a.dp(TvLiveStyle.PILL_HEIGHT)));
-        }
-        List<LiveQualityPolicy.CustomLiveSource> saved = TvLiveSourceManager.custom(a.prefs);
-        if (!saved.isEmpty()) {
-            TvLivePill edit = new TvLivePill(a, "自定义直播源  ·  编辑或移除", null,
-                    "v17-live-custom", () -> TvLiveSourceManager.show(a, saved, () -> {
-                        dialog.dismiss();
-                        a.refresh();
-                    }));
-            LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(-1, a.dp(TvLiveStyle.PILL_HEIGHT));
-            lp.topMargin = a.dp(8);
-            list.addView(edit, lp);
         }
         for (Map.Entry<String, List<Integer>> section : sections.entrySet()) {
             TextView title = a.text(section.getKey(), TvLiveStyle.T_SUB, TvLiveStyle.MUTED);

@@ -112,6 +112,7 @@ final class SourcePicker {
     }
 
     static void applyEdits(MainActivity a, Cms.Config config, String origin) {
+        if (MobileWebsiteSources.websiteOnly()) return;
         String legacyProfile = profile(origin);
         String depotFallbackOrigin = origin;
         if (!config.origin.isEmpty()) origin = config.origin;
@@ -457,6 +458,7 @@ final class SourcePicker {
 
     static void showSiteActionMenu(
             MainActivity a, Cms.Config config, Cms.Site site, String returnGroup) {
+        if (MobileWebsiteSources.websiteOnly()) { MobileWebsiteSources.choose(a); return; }
         if (a.config != config) return;
         if (!a.isTvDevice()) {
             showAnchoredSiteBubble(a, config, site, null, null);
@@ -940,6 +942,7 @@ final class SourcePicker {
     }
 
     private static void showBatchDeleteDialog(MainActivity a, Cms.Config config) {
+        if (MobileWebsiteSources.websiteOnly()) { MobileWebsiteSources.choose(a); return; }
         if (config.sites.isEmpty()) return;
         String[] labels = new String[config.sites.size()];
         final boolean[] checked = new boolean[config.sites.size()];
@@ -1106,6 +1109,7 @@ final class SourcePicker {
     }
 
     static void show(MainActivity a) {
+        if (MobileWebsiteSources.websiteOnly()) { MobileWebsiteSources.choose(a); return; }
         if(!a.privateMode && !CloudTvSession.get(a).username().isEmpty()) {
             new android.app.AlertDialog.Builder(a).setTitle("选择片源库").setItems(new String[]{"我的手工片源","CloudTV 托管片源"},(dialog,index)->{
                 if(index==0)show(a,"全部");else CloudTvMobilePanel.openLibrary(a);
@@ -1116,6 +1120,7 @@ final class SourcePicker {
     }
 
     static void show(MainActivity a, String requestedGroup) {
+        if (MobileWebsiteSources.websiteOnly()) { MobileWebsiteSources.choose(a); return; }
         if (a.config == null) {
             if (!a.isTvDevice()) UiWidgets.showMobileImportDialog(a);
             else a.importDialog();
@@ -1609,12 +1614,13 @@ final class SourcePicker {
     }
 
     static void showSavedConfigs(MainActivity a) {
+        if (MobileWebsiteSources.websiteOnly()) { MobileWebsiteSources.choose(a); return; }
         if (!a.isTvDevice()) {
             showMobileDepotCardsSheet(a, 1);
             return;
         }
         Cms.Config previous = a.config;
-        ConfigLibrary library = new ConfigLibrary(a.configStore.directory);
+        ConfigLibrary library = ConfigLibrary.forWebsiteClient(a.configStore.directory);
         String previousOrigin = a.configOrigin;
         String previousSelection = a.prefs.getString(Prefs.SELECTED_SITE, "");
         a.worker.execute(
@@ -1842,6 +1848,7 @@ final class SourcePicker {
     }
 
     static void showWarehouses(MainActivity a) {
+        if (MobileWebsiteSources.websiteOnly()) { MobileWebsiteSources.choose(a); return; }
         if (!a.isTvDevice()) {
             showMobileDepotCardsSheet(a, 0);
             return;
@@ -2229,6 +2236,7 @@ final class SourcePicker {
             final Cms.Site site,
             final View anchorView,
             final Runnable onParentMutated) {
+        if (MobileWebsiteSources.websiteOnly()) { MobileWebsiteSources.choose(a); return; }
         if (a == null
                 || a.isFinishing()
                 || (android.os.Build.VERSION.SDK_INT >= 17 && a.isDestroyed())
@@ -2739,6 +2747,7 @@ final class SourcePicker {
      * and one-tap restore.
      */
     static void showMobileFullSourceSheet(final MainActivity a, String requestedGroup) {
+        if (MobileWebsiteSources.websiteOnly()) { MobileWebsiteSources.choose(a); return; }
         if (a == null || a.isFinishing()) return;
         if (a.config == null) {
             UiWidgets.showMobileImportDialog(a);
@@ -3011,6 +3020,7 @@ final class SourcePicker {
 
     /** Clean Mobile Bottom Sheet for batch move group, batch delete, and restoring deleted routes. */
     static void showMobileBatchManageSheet(final MainActivity a, final Runnable onParentMutated) {
+        if (MobileWebsiteSources.websiteOnly()) { MobileWebsiteSources.choose(a); return; }
         if (a == null || a.isFinishing()) return;
         final Cms.Config config = a.config;
         if (config == null) {
@@ -3369,6 +3379,7 @@ final class SourcePicker {
      * sub-depot deletion, restore of deleted sub-depots, merging, and quick jump to route manager.
      */
     static void showMobileDepotCardsSheet(final MainActivity a, int initialTab) {
+        if (MobileWebsiteSources.websiteOnly()) { MobileWebsiteSources.choose(a); return; }
         if (a == null || a.isFinishing()) return;
         final Cms.Config previous = a.config;
         final String previousOrigin = a.configOrigin;
@@ -3377,7 +3388,7 @@ final class SourcePicker {
                         ? previous.origin.trim()
                         : (previousOrigin == null ? "" : previousOrigin.trim());
         final String previousSelection = a.prefs.getString(Prefs.SELECTED_SITE, "");
-        final ConfigLibrary library = new ConfigLibrary(a.configStore.directory);
+        final ConfigLibrary library = ConfigLibrary.forWebsiteClient(a.configStore.directory);
         final MobileTheme.Palette p = MobileTheme.of(a);
         final MobileBottomSheet.SheetHandle[] handleRef = new MobileBottomSheet.SheetHandle[1];
 

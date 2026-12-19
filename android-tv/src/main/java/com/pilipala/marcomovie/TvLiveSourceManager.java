@@ -78,54 +78,7 @@ final class TvLiveSourceManager {
     }
 
     static void show(MainActivity a, List<LiveQualityPolicy.CustomLiveSource> saved, Runnable onChanged) {
-        LinearLayout list = a.vertical();
-        AppDialog manager = new AppDialog.Builder(a).live()
-                .setTitle("管理自定义直播源")
-                .setView(list)
-                .setNegativeButton("返回", null)
-                .create();
-        for (int i = 0; i <= saved.size(); i++) {
-            final int index = i;
-            boolean all = index == saved.size();
-            String name = all ? "全部自定义直播源"
-                    : TvLiveGuideLayout.safeName(saved.get(index).name, "自定义源 " + (index + 1));
-            String label = all ? "清空全部自定义直播源" : "移除";
-            TvLivePill choice = new TvLivePill(a, label, null, "live-remove-" + index, () -> {
-                new AppDialog.Builder(a).live()
-                        .setTitle(all ? "清空全部自定义直播源？" : "移除「" + name + "」？")
-                        .setMessage("订阅自带的直播源、收藏和观看记录不会被删除。")
-                        .setDefaultFocusButton(DialogInterface.BUTTON_NEGATIVE)
-                        .setNegativeButton("取消", null)
-                        .setPositiveButton(all ? "确认清空" : "确认移除", (dialog, which) -> {
-                            if (!manager.isShowing() || a.isFinishing()) return;
-                            if (!removeIfUnchanged(a.prefs, saved, index)) {
-                                a.toast("直播源已变化，请重新选择");
-                            } else {
-                                LiveController.clearCatalogCache();
-                                a.toast(all ? "已清空自定义直播源" : "已移除：" + name);
-                            }
-                            manager.dismiss();
-                            onChanged.run();
-                        }).show();
-            });
-            LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(-1, a.dp(TvLiveStyle.PILL_HEIGHT));
-            lp.topMargin = all ? a.dp(12) : a.dp(8);
-            if (all) {
-                list.addView(choice, lp);
-            } else {
-                LinearLayout row = a.row();
-                row.setBaselineAligned(false);
-                TvLivePill edit = new TvLivePill(a, "编辑  ·  " + name, null, "live-edit-" + index,
-                        () -> edit(a, manager, saved, index, name, onChanged));
-                edit.setGravity(Gravity.START | Gravity.CENTER_VERTICAL);
-                row.addView(edit, new LinearLayout.LayoutParams(0, -1, 1f));
-                LinearLayout.LayoutParams remove = new LinearLayout.LayoutParams(a.dp(88), -1);
-                remove.leftMargin = a.dp(12);
-                row.addView(choice, remove);
-                list.addView(row, lp);
-            }
-        }
-        manager.show();
+        a.toast("直播线路由网站账号管理");
     }
 
     private static void edit(MainActivity a, AppDialog manager,
@@ -238,33 +191,15 @@ final class TvLiveSourceManager {
 
     static boolean editIfUnchanged(SharedPreferences prefs,
             List<LiveQualityPolicy.CustomLiveSource> saved, int index, String name, String url) {
-        if (index < 0 || index >= saved.size() || url == null || url.trim().isEmpty()
-                || TvLiveGuideLayout.safeName(name, "").isEmpty() || !unchanged(prefs, saved)) return false;
-        String old = saved.get(index).url;
-        if (!url.equals(old) && (!Cms.isHttp(old) || !Cms.isHttp(url))) return false;
-        for (int i = 0; i < saved.size(); i++) {
-            if (i != index && url.equals(saved.get(i).url)) return false;
-        }
-        List<LiveQualityPolicy.CustomLiveSource> next = new ArrayList<>(saved);
-        next.set(index, new LiveQualityPolicy.CustomLiveSource(name, url));
-        SharedPreferences.Editor editor = prefs.edit();
-        if (old.equals(prefs.getString(Prefs.LIVE_LAST_SOURCE_URL, ""))) {
-            editor.putString(Prefs.LIVE_LAST_SOURCE_URL, url);
-        }
-        write(editor, next);
-        return true;
+        // CT-09 grandfathered records are retained, never mutated by pre-upgrade callbacks.
+        return false;
     }
 
     /** Refuse stale confirmation (e.g. QR import completed while the dialog was visible). */
     static boolean removeIfUnchanged(SharedPreferences prefs,
             List<LiveQualityPolicy.CustomLiveSource> saved, int index) {
-        if (index < 0 || index > saved.size() || saved.isEmpty()) return false;
-        if (!unchanged(prefs, saved)) return false;
-        List<LiveQualityPolicy.CustomLiveSource> next = new ArrayList<>(saved);
-        if (index == saved.size()) next.clear();
-        else next.remove(index);
-        write(prefs.edit(), next);
-        return true;
+        // CT-09 grandfathered records are retained, never mutated by pre-upgrade callbacks.
+        return false;
     }
 
     private static boolean unchanged(SharedPreferences prefs, List<LiveQualityPolicy.CustomLiveSource> saved) {

@@ -79,23 +79,9 @@ final class MobileSettingsIndex {
         add(SUB_APPEARANCE, "ms-card-subtitle", "外观与导航", "海报下方信息显示", "副标题 角标 海报 标题 清晰度");
 
         // Cluster 2: 内容与观影 — 片源与直播 (subPage = 1)
-        add(SUB_SOURCES, "ms-url-import", "片源与直播", "导入订阅或片源", "粘贴 剪贴板 多仓 zip 本地 文件 订阅源 导入 配置");
-        add(SUB_SOURCES, "ms-switch-site", "片源与直播", "默认首页片源", "换源 站点 默认源 片源");
-        add(
-                SUB_SOURCES,
-                "ms-manage-sources",
-                "片源与直播",
-                "片源与线路管理",
-                "片源管理 线路管理 删除线路 批量删除 恢复线路 分组 排序 编辑线路 站点");
-        add(
-                SUB_SOURCES,
-                "ms-saved-configs",
-                "片源与直播",
-                "订阅源与多仓管理",
-                "多仓 子仓 删除子仓 恢复子仓 批量删除 仓库 订阅 历史配置 合并");
-        add(SUB_SOURCES, "ms-sub-auto", "片源与直播", "每日自动更新订阅", "自动更新 刷新 订阅 静默");
-        add(SUB_SOURCES, "ms-sub-refresh-now", "片源与直播", "立即刷新订阅源", "刷新 拉取 更新 订阅");
-        add(SUB_SOURCES, "ms-live-import", "片源与直播", "电视直播源管理", "直播 频道 iptv m3u txt json");
+        add(SUB_SOURCES,"ms-cloudtv-account","片源与直播","网站账号与设备","登录 设备 撤销 网站账号");
+        add(SUB_SOURCES,"ms-switch-site","片源与直播","选择网站线路","片源 选择 线路");
+        add(SUB_SOURCES,"ms-cloudtv-refresh","片源与直播","刷新网站订阅","刷新 更新 订阅");
         add(SUB_SOURCES, "ms-live-epg", "片源与直播", "直播节目单 (EPG)", "epg xmltv 预告 回看 节目表 节目单");
         add(SUB_SOURCES, "ms-live-hq", "片源与直播", "直播优先高画质与 IPv6", "ipv6 4k 高清 画质 直播");
         add(SUB_SOURCES, "ms-live-merge", "片源与直播", "同名频道多线路合并", "同名 合并 多线路 聚合 直播");

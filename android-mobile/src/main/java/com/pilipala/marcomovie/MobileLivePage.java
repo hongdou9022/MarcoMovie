@@ -934,15 +934,6 @@ final class MobileLivePage {
     static List<MobileEditorialChrome.TopActionSpec> buildLiveTopActions(
             final MainActivity a, final Runnable onRefresh) {
         List<MobileEditorialChrome.TopActionSpec> specs = new ArrayList<>(2);
-        specs.add(
-                new MobileEditorialChrome.TopActionSpec(
-                        "live-import-btn",
-                        null,
-                        "导入直播源",
-                        MobileIcons.IC_PLUS,
-                        "导入源",
-                        true,
-                        () -> SourceController.showLiveImportDialog(a)));
         if (onRefresh != null) {
             specs.add(
                     new MobileEditorialChrome.TopActionSpec(
@@ -993,35 +984,18 @@ final class MobileLivePage {
             page.addView(badge, new LinearLayout.LayoutParams(a.dp(54), a.dp(54)));
             a.gap(page, 16);
 
-            TextView titleEmpty = a.text("尚未导入电视直播源", 18, p.textPrimary);
+            TextView titleEmpty = a.text("网站尚未提供直播频道", 18, p.textPrimary);
             titleEmpty.setTypeface(null, Typeface.BOLD);
             titleEmpty.setGravity(Gravity.CENTER);
             page.addView(titleEmpty);
             a.gap(page, 8);
 
-            TextView hint = a.text("支持常见电视直播频道列表与网络直播流", 13.5f, p.textSecondary);
+            TextView hint = a.text("登录后会展示网站提供的直播频道", 13.5f, p.textSecondary);
             hint.setGravity(Gravity.CENTER);
             page.addView(hint);
             a.gap(page, 22);
 
-            LinearLayout importBtn = a.row();
-            importBtn.setGravity(Gravity.CENTER);
-            importBtn.setPadding(a.dp(20), a.dp(13), a.dp(20), a.dp(13));
-            importBtn.setBackground(MobileTheme.accentPillBg(a, 999));
-
-            MobileIcons.IconView plusIcon =
-                    MobileIcons.create(a, MobileIcons.IC_PLUS, 16f, p.accentOnFill);
-            LinearLayout.LayoutParams pLp = new LinearLayout.LayoutParams(a.dp(16), a.dp(16));
-            pLp.rightMargin = a.dp(7);
-            importBtn.addView(plusIcon, pLp);
-
-            TextView btnLbl = a.text("导入电视直播源", 14, p.accentOnFill);
-            btnLbl.setTypeface(null, Typeface.BOLD);
-            importBtn.addView(btnLbl);
-
-            MobileMotion.bindPress(importBtn, 0.96f);
-            importBtn.setOnClickListener(v -> SourceController.showLiveImportDialog(a));
-            page.addView(importBtn, new LinearLayout.LayoutParams(-1, -2));
+            // A website may legitimately publish no live channels.
             return;
         }
 
@@ -1055,26 +1029,6 @@ final class MobileLivePage {
             TextView title = a.text("电视直播", 20f, p.textPrimary);
             title.setTypeface(null, Typeface.BOLD);
             topRow.addView(title, new LinearLayout.LayoutParams(0, -2, 1f));
-
-            LinearLayout importTopBtn = a.row();
-            importTopBtn.setTag("live-import-btn");
-            importTopBtn.setGravity(Gravity.CENTER_VERTICAL);
-            importTopBtn.setPadding(a.dp(10), a.dp(6), a.dp(11), a.dp(6));
-            importTopBtn.setBackground(MobileTheme.cardBg(a, 999));
-            if (!p.isDark) UiCompat.setElevation(importTopBtn, a.dp(1.5f));
-            MobileIcons.IconView plusIc =
-                    MobileIcons.create(a, MobileIcons.IC_PLUS, 13.5f, p.accent);
-            LinearLayout.LayoutParams piLp = new LinearLayout.LayoutParams(a.dp(13.5f), a.dp(13.5f));
-            piLp.rightMargin = a.dp(4);
-            importTopBtn.addView(plusIc, piLp);
-            TextView importLbl = a.text("导入源", 12f, p.accent);
-            importLbl.setTypeface(null, Typeface.BOLD);
-            importTopBtn.addView(importLbl);
-            MobileMotion.bindPress(importTopBtn, 0.94f);
-            importTopBtn.setOnClickListener(v -> SourceController.showLiveImportDialog(a));
-            LinearLayout.LayoutParams itLp = new LinearLayout.LayoutParams(-2, -2);
-            itLp.rightMargin = a.dp(8);
-            topRow.addView(importTopBtn, itLp);
 
             FrameLayout refreshBtn = new FrameLayout(a);
             refreshBtn.setTag("live-refresh-btn");
@@ -2657,6 +2611,7 @@ final class MobileLivePage {
 
                                 Cms.Site handoffSite = new Cms.Site();
                                 handoffSite.key = "live";
+                                CloudTvManagedSites.rememberLive(a,handoffSite);
                                 handoffSite.name = activeSrc.name;
                                 Cms.Video handoffVideo = new Cms.Video();
                                 handoffVideo.title = targetCh.name;

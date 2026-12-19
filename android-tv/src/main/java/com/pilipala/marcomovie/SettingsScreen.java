@@ -817,6 +817,8 @@ final class SettingsScreen {
     }
 
     void link(String title, String detail, String key, Runnable action) {
+        if ("settings-import".equals(key)||"settings-source-manager".equals(key)||"settings-live-import".equals(key)
+            ||"settings-qr-remote-console".equals(key)||"settings-refresh-subs".equals(key)||"settings-depots".equals(key)||"settings-source-check".equals(key))return;
         boolean tv = a.isTvDevice();
         LinearLayout row = a.row();
         row.setGravity(Gravity.CENTER_VERTICAL);
@@ -988,6 +990,7 @@ final class SettingsScreen {
     }
 
     private void tvSourcesRows() {
+        toggle("自动恢复上次播放位置","cloudtv.resume",true,null);
         boolean configured = hasConfiguredSites();
         if (configured) {
             link("管理订阅", "切换订阅、多源合并自动分组或管理线路", "settings-source-manager", a::chooseOrImport);
@@ -1031,7 +1034,6 @@ final class SettingsScreen {
                         : "当前：" + epgAddr,
                 "settings-live-epg",
                 () -> SourceController.showEpgDialog(a));
-        toggle("导入的订阅源每天自动更新", Prefs.SUBSCRIPTION_AUTO_UPDATE, true, null);
         if (a.config != null && a.config.depots.length() > 1) {
             link(
                     "切换影视仓线路",
@@ -4020,7 +4022,6 @@ final class SettingsScreen {
         if (a.isTvDevice()) {
             link("已添加源与线路管理", "切换订阅、多源合并自动分组或管理线路", "settings-source-manager", a::chooseOrImport);
         }
-        toggle("导入的订阅源每天自动更新", Prefs.SUBSCRIPTION_AUTO_UPDATE, true, null);
         link(
                 "立即刷新全部订阅源",
                 SourceController.subscriptionAutoUpdateSummary(a),
@@ -4995,34 +4996,7 @@ final class SettingsScreen {
                             new BoundedJsonStreamWriter(fos, MAX_BACKUP_BYTES)) {
                 w.writeAscii(
                         "{\"format\":\"MarcoMovie-1\",\"schema\":\"marco-movie-backup\",\"version\":1");
-                w.writeAscii(",\"origin\":");
-                w.writeJsonString(a.configOrigin == null ? "" : a.configOrigin);
-                w.writeAscii(",\"configOrigin\":");
-                w.writeJsonString(a.configOrigin == null ? "" : a.configOrigin);
-                w.writeAscii(",\"config\":");
-                if (a.config != null && a.config.raw != null) {
-                    String cleanRaw = Cms.withoutComments(a.config.raw).trim();
-                    boolean wroteObj = false;
-                    if (cleanRaw.startsWith("{") && cleanRaw.endsWith("}")) {
-                        if (cleanRaw.length() <= 2 * 1024 * 1024) {
-                            try {
-                                org.json.JSONObject cfgObj = new org.json.JSONObject(cleanRaw);
-                                w.writeUtf8Raw(cfgObj.toString());
-                                wroteObj = true;
-                            } catch (Exception ignored) {
-                            }
-                        } else if (isStructurallyValidJsonObjectString(cleanRaw)) {
-                            w.writeUtf8Raw(cleanRaw);
-                            wroteObj = true;
-                        }
-                    }
-                    if (!wroteObj) {
-                        w.writeJsonString(a.config.raw);
-                    }
-                } else {
-                    w.writeAscii("null");
-                }
-
+                w.writeAscii(",\"origin\":\"\",\"configOrigin\":\"\",\"config\":null");
                 w.writeAscii(",\"settings\":{");
                 boolean firstSetting = true;
                 java.util.Map<String, ?> allPrefs = null;
@@ -5042,12 +5016,10 @@ final class SettingsScreen {
                     }
                     for (String dataKey :
                             new String[] {
-                                Prefs.SELECTED_SITE,
-                                Prefs.TV_PLAYER_TOOLBAR_ORDER,
+                                                        Prefs.TV_PLAYER_TOOLBAR_ORDER,
                                 Prefs.LIVE_UDPXY_URL,
                                 Prefs.LIVE_EPG_URL,
-                                Prefs.LIVE_SOURCES_JSON,
-                                Prefs.WATCH_HISTORY,
+                                                        Prefs.WATCH_HISTORY,
                                 Prefs.FAVORITES,
                                 Prefs.GLOBAL_SEARCH_HISTORY
                             }) {
@@ -5063,93 +5035,8 @@ final class SettingsScreen {
                             }
                         }
                     }
-                    String savedLiveUrl = a.prefs.getString(Prefs.LIVE_URL, "");
-                    if (Cms.isHttp(savedLiveUrl)) {
-                        if (!firstSetting) w.writeByte(',');
-                        firstSetting = false;
-                        w.writeJsonString(Prefs.LIVE_URL);
-                        w.writeByte(':');
-                        w.writeJsonString(Cms.normalizeHttp(savedLiveUrl));
-                        w.writeByte(',');
-                        w.writeJsonString(Prefs.LIVE_NAME);
-                        w.writeByte(':');
-                        w.writeJsonString(a.prefs.getString(Prefs.LIVE_NAME, "自定义直播源"));
-                    }
                 }
 
-                if (a.configStore != null) {
-                    ConfigLibrary lib = new ConfigLibrary(a.configStore.directory);
-                    java.util.List<ConfigLibrary.Entry> entries = lib.entries();
-                    java.util.Set<String> exportedIds = new java.util.HashSet<>();
-                    java.util.Set<String> exportedOrigins = new java.util.HashSet<>();
-                    if (!entries.isEmpty()) {
-                        if (!firstSetting) w.writeByte(',');
-                        firstSetting = false;
-                        w.writeAscii("\"saved_subscriptions\":[");
-                        for (int i = 0; i < entries.size(); i++) {
-                            ConfigLibrary.Entry entry = entries.get(i);
-                            String label =
-                                    (entry.name == null || entry.name.trim().isEmpty())
-                                            ? entry.id
-                                            : entry.name.trim();
-                            String rawSub;
-                            try {
-                                rawSub = lib.raw(entry);
-                                validateSavedSubscriptionPayload(rawSub, entry.origin, label);
-                            } catch (Exception memberErr) {
-                                throw new IOException(
-                                        "无法导出备份：订阅「" + label + "」正文损坏或不可读，原备份文件已保留", memberErr);
-                            }
-                            if (i > 0) w.writeByte(',');
-                            w.writeAscii("{\"id\":");
-                            w.writeJsonString(entry.id);
-                            w.writeAscii(",\"name\":");
-                            w.writeJsonString(entry.name);
-                            w.writeAscii(",\"url\":");
-                            w.writeJsonString(entry.origin);
-                            w.writeAscii(",\"rawContent\":");
-                            w.writeJsonString(rawSub);
-                            w.writeAscii(",\"enabled\":true,\"isPrivate\":false}");
-                            exportedIds.add(entry.id);
-                            if (entry.origin != null && !entry.origin.trim().isEmpty()) {
-                                exportedOrigins.add(entry.origin.trim());
-                            }
-                            exportedIds.add(ConfigLibrary.identity(entry.origin, rawSub));
-                            // Release each raw subscription immediately before reading the next.
-                            rawSub = null;
-                        }
-                        w.writeByte(']');
-                    }
-                    if (a.isTvDevice() && a.multiSourceStore != null) {
-                        org.json.JSONObject msJson = a.multiSourceStore.exportStateJsonStrict();
-                        if (msJson != null) {
-                            TvMultiSourceStore.State validated =
-                                    TvMultiSourceStore.validateBackupStateJson(msJson);
-                            if (validated.initialized) {
-                                for (TvMultiSourceStore.SubscriptionRecord rec :
-                                        validated.subscriptions) {
-                                    boolean matched =
-                                            (!rec.libraryEntryId.isEmpty()
-                                                            && exportedIds.contains(
-                                                                    rec.libraryEntryId))
-                                                    || (!rec.origin.isEmpty()
-                                                            && exportedOrigins.contains(
-                                                                    rec.origin));
-                                    if (!matched) {
-                                        throw new IOException(
-                                                "无法导出备份：多源订阅「"
-                                                        + (rec.name.isEmpty() ? rec.id : rec.name)
-                                                        + "」缺少对应原文，原备份文件已保留");
-                                    }
-                                }
-                            }
-                            if (!firstSetting) w.writeByte(',');
-                            firstSetting = false;
-                            w.writeAscii("\"tv_multi_source_state\":");
-                            w.writeUtf8Raw(msJson.toString());
-                        }
-                    }
-                }
                 w.writeAscii("}}");
                 w.flush();
                 fos.getFD().sync();
@@ -7023,12 +6910,10 @@ final class SettingsScreen {
             if (a.prefs.contains(key)) settings.put(key, a.prefs.getAll().get(key));
         for (String dataKey :
                 new String[] {
-                    Prefs.SELECTED_SITE,
-                    Prefs.TV_PLAYER_TOOLBAR_ORDER,
+                                Prefs.TV_PLAYER_TOOLBAR_ORDER,
                     Prefs.LIVE_UDPXY_URL,
                     Prefs.LIVE_EPG_URL,
-                    Prefs.LIVE_SOURCES_JSON,
-                    Prefs.WATCH_HISTORY,
+                                Prefs.WATCH_HISTORY,
                     Prefs.FAVORITES,
                     Prefs.GLOBAL_SEARCH_HISTORY
                 }) {
@@ -7043,7 +6928,7 @@ final class SettingsScreen {
             settings.put(Prefs.LIVE_NAME, a.prefs.getString(Prefs.LIVE_NAME, "自定义直播源"));
         }
         if (a.configStore != null) {
-            ConfigLibrary lib = new ConfigLibrary(a.configStore.directory);
+            ConfigLibrary lib = ConfigLibrary.forWebsiteClient(a.configStore.directory);
             java.util.List<ConfigLibrary.Entry> entries = lib.entries();
             org.json.JSONArray subs = new org.json.JSONArray();
             java.util.Set<String> exportedIds = new java.util.HashSet<>();
@@ -7296,8 +7181,14 @@ final class SettingsScreen {
         if (plan == null) throw new IOException("还原计划为空");
         final long startNs = System.nanoTime();
         final String workerName = Thread.currentThread().getName();
+        if (TvWebsiteSources.websiteOnly()) {
+            // Archived sources are historical data, never an activation route for a signed-in catalog.
+            restoreSettingsPreferencesOnly(a, plan.settings);
+            return new BackupRestoreCommitResult(true,false,null,null,"",plan.settings,
+                    (System.nanoTime()-startNs)/1_000_000L,workerName);
+        }
         ConfigLibrary lib =
-                a.configStore != null ? new ConfigLibrary(a.configStore.directory) : null;
+                a.configStore != null ? ConfigLibrary.forWebsiteClient(a.configStore.directory) : null;
         ConfigLibrary.StagedRestoreBatch stagedBatch = null;
         boolean useMulti =
                 plan.usesMultiSourceRestore()
@@ -7650,13 +7541,9 @@ final class SettingsScreen {
     }
 
     private static final String[] RESTORE_DATA_KEYS = {
-        Prefs.SELECTED_SITE,
         Prefs.TV_PLAYER_TOOLBAR_ORDER,
         Prefs.LIVE_UDPXY_URL,
         Prefs.LIVE_EPG_URL,
-        Prefs.LIVE_SOURCES_JSON,
-        Prefs.LIVE_URL,
-        Prefs.LIVE_NAME,
         Prefs.FAVORITES,
         Prefs.GLOBAL_SEARCH_HISTORY
     };

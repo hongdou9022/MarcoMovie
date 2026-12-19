@@ -2492,7 +2492,7 @@ final class NetdiskCookieSync {
         }
         if (a != null && a.configStore != null && a.configStore.directory != null) {
             try {
-                ConfigLibrary lib = new ConfigLibrary(a.configStore.directory);
+                ConfigLibrary lib = ConfigLibrary.forWebsiteClient(a.configStore.directory);
                 for (ConfigLibrary.Entry entry : lib.entries()) {
                     if (entry == null) continue;
                     try {

@@ -107,6 +107,7 @@ final class SourcePicker {
     }
 
     static void applyEdits(MainActivity a, Cms.Config config, String origin) {
+        if (TvWebsiteSources.websiteOnly()) return;
         String legacyProfile = profile(origin);
         if (!config.origin.isEmpty()) origin = config.origin;
         String currentProfile = profile(origin);
@@ -252,6 +253,7 @@ final class SourcePicker {
 
     private static void showSiteActionMenu(
             MainActivity a, Cms.Config config, Cms.Site site, String returnGroup) {
+        if (TvWebsiteSources.websiteOnly()) { TvWebsiteSources.choose(a); return; }
         if (a.config != config) return;
         int index = config.sites.indexOf(site);
         boolean avail = a.available(site);
@@ -732,6 +734,7 @@ final class SourcePicker {
     }
 
     private static void showBatchDeleteDialog(MainActivity a, Cms.Config config) {
+        if (TvWebsiteSources.websiteOnly()) { TvWebsiteSources.choose(a); return; }
         if (config.sites.isEmpty()) return;
         String[] labels = new String[config.sites.size()];
         final boolean[] checked = new boolean[config.sites.size()];
@@ -1232,6 +1235,7 @@ final class SourcePicker {
     static final int TAB_SUBSCRIPTIONS = 1;
 
     static void show(MainActivity a) {
+        if (TvWebsiteSources.websiteOnly()) { TvWebsiteSources.choose(a); return; }
         if(!a.privateMode && !CloudTvTvStation.of(a).name().isEmpty()) {
             new android.app.AlertDialog.Builder(a).setTitle("选择片源库").setItems(new String[]{"我的手工片源","CloudTV 托管片源"},(dialog,index)->{
                 if(index==0)show(a,"全部");else CloudTvTvReceiver.openLibrary(a);
@@ -1242,6 +1246,7 @@ final class SourcePicker {
     }
 
     static void show(MainActivity a, String requestedGroup) {
+        if (TvWebsiteSources.websiteOnly()) { TvWebsiteSources.choose(a); return; }
         a.markUserInteraction();
         if (a.hasZeroEnabledSubscriptions()) {
             showUnified(a, requestedGroup, TAB_SUBSCRIPTIONS, captureFreshOrigin(a));
@@ -1259,11 +1264,13 @@ final class SourcePicker {
     }
 
     static void showManageSubscriptions(MainActivity a) {
+        if (TvWebsiteSources.websiteOnly()) { TvWebsiteSources.choose(a); return; }
         if (a == null) return;
         showUnified(a, "全部", TAB_SUBSCRIPTIONS, captureFreshOrigin(a));
     }
 
     static void showSavedConfigs(MainActivity a) {
+        if (TvWebsiteSources.websiteOnly()) { TvWebsiteSources.choose(a); return; }
         if (a == null) return;
         if (a.isTvDevice() && a.configStore != null && !a.privateMode) {
             showUnified(a, "全部", TAB_SUBSCRIPTIONS, captureFreshOrigin(a));
@@ -1618,6 +1625,7 @@ final class SourcePicker {
      * and measure/layout during Home idle so continuous poster scrolling stays jank-free.
      */
     static void prewarmForHomeIdle(final MainActivity a) {
+        if (TvWebsiteSources.websiteOnly()) return;
         if (a == null || !a.isTvDevice() || a.config == null) return;
         final int homeGen = a.generation;
         final Runnable task =
@@ -3252,7 +3260,7 @@ final class SourcePicker {
                             return;
                         }
                         final TvMultiSourceStore store = a.multiSourceStore;
-                        final ConfigLibrary lib = new ConfigLibrary(a.configStore.directory);
+                        final ConfigLibrary lib = ConfigLibrary.forWebsiteClient(a.configStore.directory);
                         final String activeRaw =
                                 a.config != null && a.config.raw != null ? a.config.raw : "";
                         final String activeOrigin = a.configOrigin == null ? "" : a.configOrigin;
@@ -4013,6 +4021,7 @@ final class SourcePicker {
             final String requestedGroup,
             final int initialTab,
             final Origin origin) {
+        if (TvWebsiteSources.websiteOnly()) { TvWebsiteSources.choose(a); return; }
         if (a == null || a.isFinishing()) return;
         final long tEnterNs = android.os.SystemClock.elapsedRealtimeNanos();
         final OpenProfile prof = new OpenProfile();
@@ -4218,7 +4227,7 @@ final class SourcePicker {
             final Runnable onStateChanged) {
         if (a == null || a.multiSourceStore == null || a.configStore == null || rec == null) return;
         final TvMultiSourceStore store = a.multiSourceStore;
-        final ConfigLibrary lib = new ConfigLibrary(a.configStore.directory);
+        final ConfigLibrary lib = ConfigLibrary.forWebsiteClient(a.configStore.directory);
         final java.util.List<String> actionLabels = new java.util.ArrayList<>();
         final java.util.List<String> actionKeys = new java.util.ArrayList<>();
         actionLabels.add(rec.enabled ? "停用此源" : "启用此源");
@@ -4642,7 +4651,7 @@ final class SourcePicker {
 
     private static void showLegacySavedConfigs(MainActivity a) {
         Cms.Config previous = a.config;
-        ConfigLibrary library = new ConfigLibrary(a.configStore.directory);
+        ConfigLibrary library = ConfigLibrary.forWebsiteClient(a.configStore.directory);
         String previousOrigin = a.configOrigin;
         String previousSelection = a.prefs.getString(Prefs.SELECTED_SITE, "");
         a.worker.execute(
@@ -4874,6 +4883,7 @@ final class SourcePicker {
     }
 
     static void showWarehouses(MainActivity a) {
+        if (TvWebsiteSources.websiteOnly()) { TvWebsiteSources.choose(a); return; }
         Cms.Config previous = a.config;
         org.json.JSONArray rows = previous == null ? null : previous.depots;
         if (rows == null || rows.length() == 0) {
@@ -4946,7 +4956,7 @@ final class SourcePicker {
                                                     && a.configStore != null
                                                     && a.multiSourceStore.readState().initialized) {
                                                 ConfigLibrary lib =
-                                                        new ConfigLibrary(a.configStore.directory);
+                                                        ConfigLibrary.forWebsiteClient(a.configStore.directory);
                                                 a.multiSourceStore.switchSubscriptionDepot(
                                                         lib,
                                                         rowSubId,

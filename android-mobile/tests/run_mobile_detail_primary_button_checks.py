@@ -21,6 +21,10 @@ ROOT = Path(__file__).resolve().parents[2]
 JDK = resolve_jdk_bin()
 
 STUBS = dict(wave2.EXTRA_RUNTIME_STUBS)
+from run_player_lock_checks import EXTRA_STUBS as PLAYER_FRAMEWORK_STUBS
+STUBS["android/util/LruCache.java"] = PLAYER_FRAMEWORK_STUBS["android/util/LruCache.java"]
+# Android attaches added children to an existing window and detaches removed children.
+STUBS["android/view/ViewGroup.java"] = STUBS["android/view/ViewGroup.java"].replace("child.parent = this;", "child.parent = this; if(isAttachedToWindow()) child.dispatchAttachedToWindow();").replace("child.parent = null;", "if(child.isAttachedToWindow()) child.dispatchDetachedFromWindow(); child.parent = null;")
 
 STUBS["android/view/View.java"] = STUBS["android/view/View.java"].replace(
     "    public interface OnClickListener {\n        void onClick(View v);\n    }\n",
@@ -467,11 +471,38 @@ public class Activity extends Context {
     public boolean isDestroyed() { return false; }
 }
 """
+STUBS["android/view/Choreographer.java"] = """package android.view;
+public final class Choreographer {
+    public interface FrameCallback { void doFrame(long frameTimeNanos); }
+    private static final Choreographer SELF = new Choreographer();
+    private final java.util.Set<FrameCallback> callbacks = new java.util.LinkedHashSet<>();
+    public static Choreographer getInstance() { return SELF; }
+    public void postFrameCallback(FrameCallback c) { if(c!=null) callbacks.add(c); }
+    public void removeFrameCallback(FrameCallback c) { callbacks.remove(c); }
+    public void doTestFrame(long now) {
+        FrameCallback[] frame=callbacks.toArray(new FrameCallback[0]); callbacks.clear();
+        for(FrameCallback cb:frame) cb.doFrame(now);
+    }
+}
+"""
+
 STUBS["android/app/Dialog.java"] = """package android.app;
-public class Dialog {
-    public void show() {}
-    public void dismiss() {}
-    public boolean isShowing() { return false; }
+public class Dialog implements android.content.DialogInterface {
+    public static android.view.View lastRoot;
+    private android.view.View root;
+    private boolean showing;
+    private OnDismissListener onDismiss;
+    public Dialog() {}
+    public Dialog(android.content.Context context, int theme) {}
+    public boolean requestWindowFeature(int feature) { return true; }
+    public void setCanceledOnTouchOutside(boolean enabled) {}
+    public void setOnDismissListener(OnDismissListener listener) { onDismiss = listener; }
+    public void setContentView(android.view.View v, android.view.ViewGroup.LayoutParams lp) { root=v; v.setLayoutParams(lp); }
+    public android.view.Window getWindow() { return null; }
+    public void show() { showing=true; lastRoot=root; if(root!=null) root.dispatchAttachedToWindow(); }
+    public void cancel() { dismiss(); }
+    public void dismiss() { if(!showing) return; showing=false; if(root!=null) root.dispatchDetachedFromWindow(); if(onDismiss!=null) onDismiss.onDismiss(this); }
+    public boolean isShowing() { return showing; }
 }
 """
 STUBS["android/util/Base64.java"] = """package android.util;
@@ -554,6 +585,9 @@ final class SourceController {
         return engine(a, site);
     }
 
+    static boolean hasWarmEngine(MainActivity a,Cms.Site s){return s!=null && a.engines.containsKey(s.key) && !a.engines.get(s.key).isClosed();}
+    static boolean available(MainActivity a,Cms.Config cfg,Cms.Site site){return cfg!=null && cfg.sites.contains(site) && a.available(site);}
+    static boolean available(MainActivity a,Cms.Site site){return available(a,a.config,site);}
     static boolean isConfigOrNetdiskSite(Cms.Site site) { return false; }
 }
 """
@@ -715,6 +749,24 @@ public final class MainActivity extends Activity {
         if (r != null) deferredPageTasks.add(r);
         return CompletableFuture.completedFuture(null);
     }
+    static final java.util.Set<String> QUARANTINED_FINISH_SITES=java.util.Collections.newSetFromMap(new java.util.concurrent.ConcurrentHashMap<String,Boolean>());
+    final java.util.Map<String,SourceEngine> engines=new java.util.HashMap<>();
+    final List<Future<?>> pageRequests=new ArrayList<>();
+    final DetailCache detailCache=new DetailCache();
+    final SingleFlight<String> detailFlights=new SingleFlight<>();
+    final java.util.concurrent.atomic.AtomicInteger activeRaces=new java.util.concurrent.atomic.AtomicInteger();
+    final ExecutorService raceCoord=worker;
+    WatchHistory.Entry playingBookmark;
+    MobileWindowTracker windowTracker;
+    int biliGuestGeneration=-1;
+    java.lang.ref.WeakReference<Cms.Line> biliGuestLine=new java.lang.ref.WeakReference<>(null);
+    boolean isTerminating(){return isFinishing() || isDestroyed();}
+    void beginBackgroundRace(){activeRaces.incrementAndGet();}
+    void endBackgroundRace(){activeRaces.updateAndGet(n -> Math.max(0,n-1));}
+    int measuredFixtureWidth, measuredFixtureHeight;
+    void watchRootLayout(android.widget.FrameLayout page) {
+        if(page!=null){measuredFixtureWidth=page.getWidth(); measuredFixtureHeight=page.getHeight();}
+    }
     SourceEngine engine(Cms.Site s) { return SourceController.engine(this, s); }
 
     LinearLayout vertical() {
@@ -746,6 +798,7 @@ public final class MainActivity extends Activity {
     void open(Screen screen, boolean push) {
         this.current = screen;
         if (screen != null && screen.show != null) screen.show.run();
+        if(this.root!=null && !this.root.isAttachedToWindow()) this.root.dispatchAttachedToWindow();
     }
     void detail(Cms.Site s, Cms.Video listing) {
         MobileDetailScreen.show(this, s, listing, readyDetailVideo);
@@ -775,6 +828,8 @@ public final class ImmersivePoster {
     public static final class Ratings { public double douban; public int rtPercent; }
     static void resolveHdPortraitPoster(MainActivity a, String t, String y, String ac, String d, String p, MainActivity.Done<Bitmap> cb) {}
     static void resolveMediaRatings(MainActivity a, Cms.Video v, MainActivity.Done<Ratings> cb) {}
+    // No external artwork lookup in the fixture; preserve directly supplied durable metadata.
+    static String peekCachedDoubanId(Cms.Video v) {return v==null?"":WatchHistory.sanitizeDoubanId(v.doubanId);}
     static Ratings extractImmediateRatings(Cms.Video v) { return new Ratings(); }
 }
 """
@@ -1073,6 +1128,34 @@ public final class MobileDetailPrimaryButtonChecks {
         e.position = posMs;
         e.duration = 240_000;
         return e;
+    }
+
+    // Hit the management action in the actual route row rendered by the native picker.
+    private static View routeManageControl(String title) {
+        View root=android.app.Dialog.lastRoot;
+        if(root==null) throw new AssertionError("No open native route dialog");
+        View lines=root.findViewWithTag("detail-route-lines");
+        if(lines==null) throw new AssertionError("Native route list not visible");
+        return routeRowManage(lines,title);
+    }
+    private static View routeRowManage(View v,String title) {
+        if(!(v instanceof android.view.ViewGroup)) return null;
+        android.view.ViewGroup parent=(android.view.ViewGroup)v;
+        boolean matches=false; View manage=null;
+        for(int i=0;i<parent.getChildCount();i++) {
+            View child=parent.getChildAt(i);
+            if(child instanceof TextView) {
+                String label=String.valueOf(((TextView)child).getText());
+                if(title.equals(label)) matches=true;
+                if("管理".equals(label)) manage=child;
+            }
+        }
+        if(matches && manage!=null) return manage;
+        for(int i=0;i<parent.getChildCount();i++) {
+            View m=routeRowManage(parent.getChildAt(i),title);
+            if(m!=null) return m;
+        }
+        return null;
     }
 
     private static View findTextViewContaining(View v, String needle) {
@@ -1451,7 +1534,7 @@ public final class MobileDetailPrimaryButtonChecks {
             Button btn = (Button) act.root.findViewWithTag("detail-play");
             act.root.findViewWithTag("episode:夸克:1").performClick();
             act.root.findViewWithTag("detail-source-pill").performClick();
-            View manageBd = MobileBottomSheet.lastContent.findViewWithTag("line-picker-manage:百度");
+            View manageBd = routeManageControl("百度");
             check(manageBd != null, "R13-1b: top picker 百度「管理」button exists");
             manageBd.performClick();
             MobileBottomSheet.pickOptionContaining("置顶此线路");
@@ -1486,7 +1569,7 @@ public final class MobileDetailPrimaryButtonChecks {
             findTextViewContaining(act.root, "51 · 60").performClick();
             act.root.findViewWithTag("episode:夸克:51").performClick();
             act.root.findViewWithTag("detail-source-pill").performClick();
-            MobileBottomSheet.lastContent.findViewWithTag("line-picker-manage:百度").performClick();
+            routeManageControl("百度").performClick();
             MobileBottomSheet.pickOptionContaining("置顶此线路");
             TextView topSrc = (TextView) act.root.findViewWithTag("detail-source-picker");
             check(
@@ -1522,7 +1605,7 @@ public final class MobileDetailPrimaryButtonChecks {
                 act.root.findViewWithTag("detail-line-pill:百度").performLongClick();
             } else {
                 act.root.findViewWithTag("detail-source-pill").performClick();
-                MobileBottomSheet.lastContent.findViewWithTag("line-picker-manage:百度").performClick();
+                routeManageControl("百度").performClick();
             }
             MobileBottomSheet.pickOptionContaining("置顶此线路");
             TextView topSrc = (TextView) act.root.findViewWithTag("detail-source-picker");
@@ -1559,7 +1642,7 @@ public final class MobileDetailPrimaryButtonChecks {
                 act.root.findViewWithTag("detail-line-pill:夸克").performLongClick();
             } else {
                 act.root.findViewWithTag("detail-source-pill").performClick();
-                MobileBottomSheet.lastContent.findViewWithTag("line-picker-manage:夸克").performClick();
+                routeManageControl("夸克").performClick();
             }
             MobileBottomSheet.pickOptionContaining("删除（隐藏）此线路");
             MobileBottomSheet.confirmPending();
@@ -1568,10 +1651,11 @@ public final class MobileDetailPrimaryButtonChecks {
                     act.playCalls.isEmpty()
                             && v.lines.size() == 1
                             && "百度".equals(v.lines.get(0).lineId())
-                            && topSrc != null && "换源".equals(topSrc.getText().toString())
+                            // Current and pre-upgrade UI name the exact selected route, even for a single line.
+                            && topSrc != null && "百度".equals(topSrc.getText().toString())
                             && act.root.findViewWithTag("episode:百度:1") != null
                             && btn.getText().toString().contains("播放 · 第 2 集"),
-                    tag + "-hide: hiding other line 夸克 -> 0 plays, lines=[百度], topSrc='换源', btn='播放 · 第 2 集'");
+                    tag + "-hide: hiding other line 夸克 -> 0 plays, lines=[百度], topSrc='百度', btn='播放 · 第 2 集'");
             btn.performClick();
             check(
                     act.playCalls.size() == 1
@@ -1688,7 +1772,7 @@ public final class MobileDetailPrimaryButtonChecks {
                     act.root.findViewWithTag("detail-line-pill:百度").performLongClick();
                 } else {
                     act.root.findViewWithTag("detail-source-pill").performClick();
-                    MobileBottomSheet.lastContent.findViewWithTag("line-picker-manage:百度").performClick();
+                    routeManageControl("百度").performClick();
                 }
                 MobileBottomSheet.pickOptionContaining("删除（隐藏）此线路");
                 MobileBottomSheet.confirmPending();
@@ -1745,7 +1829,7 @@ public final class MobileDetailPrimaryButtonChecks {
                 act.root.findViewWithTag("detail-line-pill:百度").performLongClick();
             } else {
                 act.root.findViewWithTag("detail-source-pill").performClick();
-                MobileBottomSheet.lastContent.findViewWithTag("line-picker-manage:百度").performClick();
+                routeManageControl("百度").performClick();
             }
             MobileBottomSheet.pickOptionContaining("删除（隐藏）此线路");
             MobileBottomSheet.confirmPending();
@@ -1890,7 +1974,7 @@ public final class MobileDetailPrimaryButtonChecks {
                 act.root.findViewWithTag("detail-line-pill:百度").performLongClick();
             } else {
                 act.root.findViewWithTag("detail-source-pill").performClick();
-                MobileBottomSheet.lastContent.findViewWithTag("line-picker-manage:百度").performClick();
+                routeManageControl("百度").performClick();
             }
             MobileBottomSheet.pickOptionContaining("删除（隐藏）此线路");
             MobileBottomSheet.confirmPending();
@@ -2592,10 +2676,15 @@ def main() -> int:
         test_src_dir = work_dir / "test-src"
         test_cls_dir = work_dir / "test-classes"
         test_cls_dir.mkdir(parents=True, exist_ok=True)
+        # Keep the offline search fixture but exercise the real production site classification.
+        actual = (ROOT / "android-mobile/src/main/java/com/pilipala/marcomovie/SourceController.java").read_text(encoding="utf-8")
+        start = actual.index("static boolean isDedicatedConfigSite(")
+        end = actual.index("\n    }", start) + len("\n    }")
+        fixture_source = SOURCE_CONTROLLER_OVERRIDE.replace("final class SourceController {", "final class SourceController {\n" + actual[start:end])
         overrides = {
             "com/pilipala/marcomovie/MainActivity.java": MAIN_ACTIVITY_OVERRIDE,
             "com/pilipala/marcomovie/MobileInlinePlayer.java": MOBILE_INLINE_PLAYER_OVERRIDE,
-            "com/pilipala/marcomovie/SourceController.java": SOURCE_CONTROLLER_OVERRIDE,
+            "com/pilipala/marcomovie/SourceController.java": fixture_source,
             "com/pilipala/marcomovie/ImmersivePoster.java": IMMERSIVE_POSTER_OVERRIDE,
             "com/pilipala/marcomovie/AiBetaGate.java": AI_BETA_GATE_OVERRIDE,
             "com/pilipala/marcomovie/MobileBottomSheet.java": MOBILE_BOTTOM_SHEET_OVERRIDE,

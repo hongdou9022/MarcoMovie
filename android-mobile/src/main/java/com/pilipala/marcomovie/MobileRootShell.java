@@ -810,7 +810,6 @@ final class MobileRootShell {
         List<DockQuickAction> out = new ArrayList<>();
         switch (tabIndex) {
             case TAB_LIVE:
-                out.add(new DockQuickAction("import_live", "导入直播源", MobileIcons.IC_PLUS));
                 out.add(new DockQuickAction("live_epg", "节目单设置", MobileIcons.IC_BELL));
                 out.add(new DockQuickAction("refresh_live", "刷新频道", MobileIcons.IC_REFRESH));
                 break;
@@ -830,13 +829,11 @@ final class MobileRootShell {
                 break;
             case TAB_SEARCH:
                 out.add(new DockQuickAction("clipboard_search", "剪贴板搜索", MobileIcons.IC_CLIPBOARD));
-                out.add(new DockQuickAction("clipboard_import", "剪贴板导入源", MobileIcons.IC_LINK));
                 out.add(new DockQuickAction("fresh_search", "全站搜索", MobileIcons.IC_SEARCH));
                 break;
             case TAB_HOME:
             default:
                 out.add(new DockQuickAction("switch_source", "切换片源", MobileIcons.IC_SWITCH_SOURCE));
-                out.add(new DockQuickAction("import_source", "导入片源", MobileIcons.IC_PLUS));
                 out.add(new DockQuickAction("manage_sources", "片源管理", MobileIcons.IC_FOLDER));
                 out.add(new DockQuickAction("scroll_top", "回到顶部", MobileIcons.IC_DISCOVER));
                 break;
@@ -1253,7 +1250,8 @@ final class MobileRootShell {
     void resolveActiveSite() {
         activeSite = null;
         if (a.config == null || a.config.sites.isEmpty()) return;
-        String saved = a.prefs.getString(Prefs.SELECTED_SITE, "");
+        String saved = MobileWebsiteSources.selected(a);
+        if(MobileWebsiteSources.websiteOnly()){for(Cms.Site site:a.config.sites)if(site.key.equals(saved)&&MobileWebsiteSources.allowed(site)){activeSite=site;break;}return;}
         String rawSkip = a.prefs.getString(Prefs.RECOVERED_SKIP_SITE, "");
         String skipSite = rawSkip == null ? "" : rawSkip.trim();
         for (Cms.Site s : a.config.sites) {
@@ -2783,201 +2781,10 @@ final class MobileRootShell {
      * Movie Brand Hub pill — replaces cramped multi-pill headers with one calm control sheet.
      */
     void showUnifiedSourceHubSheet() {
-        final MobileTheme.Palette p = MobileTheme.of(a);
-        final MobileBottomSheet.SheetHandle[] handleRef = new MobileBottomSheet.SheetHandle[1];
-        LinearLayout content = a.vertical();
-        content.setPadding(a.dp(2), a.dp(2), a.dp(2), a.dp(6));
-
-        final boolean hasConfig = a.config != null && a.config.sites != null && !a.config.sites.isEmpty();
-        final boolean hasMultiDepots =
-                a.config != null && a.config.depots != null && a.config.depots.length() > 1;
-        final int totalSites = hasConfig ? a.config.sites.size() : 0;
-        final int driveCount = NetdiskStore.loggedInCount(a);
-
-        // 1. Active source summary card
-        LinearLayout statusCard = a.row();
-        statusCard.setGravity(Gravity.CENTER_VERTICAL);
-        statusCard.setPadding(a.dp(14), a.dp(12), a.dp(14), a.dp(12));
-        statusCard.setBackground(MobileTheme.subtleBg(a, 16));
-
-        FrameLayout logoBox = new FrameLayout(a);
-        logoBox.setBackground(MobileTheme.cardBg(a, 10));
-        android.widget.ImageView mark = new android.widget.ImageView(a);
-        mark.setImageResource(R.drawable.logo_mark);
-        mark.setScaleType(android.widget.ImageView.ScaleType.CENTER_CROP);
-        logoBox.addView(mark, new FrameLayout.LayoutParams(-1, -1));
-        if (Build.VERSION.SDK_INT >= 21) {
-            logoBox.setOutlineProvider(android.view.ViewOutlineProvider.BACKGROUND);
-            UiCompat.setClipToOutline(logoBox, true);
-        }
-        LinearLayout.LayoutParams lbLp = new LinearLayout.LayoutParams(a.dp(38), a.dp(38));
-        lbLp.rightMargin = a.dp(12);
-        statusCard.addView(logoBox, lbLp);
-
-        LinearLayout stCol = a.vertical();
-        String curSiteName =
-                activeSite != null && activeSite.name != null && !activeSite.name.isEmpty()
-                        ? activeSite.name
-                        : "当前未选择片源";
-        TextView stTitle = a.text(curSiteName, 15f, p.textPrimary);
-        stTitle.setTypeface(null, Typeface.BOLD);
-        stTitle.setSingleLine(true);
-        stTitle.setEllipsize(android.text.TextUtils.TruncateAt.END);
-        stCol.addView(stTitle);
-
-        String stMeta =
-                (totalSites > 0 ? ("共 " + totalSites + " 个片源") : "尚未导入订阅源")
-                        + " · "
-                        + (driveCount > 0 ? ("已登 " + driveCount + " 个网盘") : "未登录网盘");
-        TextView stSub = a.text(stMeta, 11.5f, p.textSecondary);
-        stSub.setSingleLine(true);
-        stSub.setPadding(0, a.dp(2.5f), 0, 0);
-        stCol.addView(stSub);
-        statusCard.addView(stCol, new LinearLayout.LayoutParams(0, -2, 1f));
-        content.addView(statusCard, new LinearLayout.LayoutParams(-1, -2));
-        a.gap(content, 12);
-
-        // 2. Three main hub cards: 换源 / 多仓 / 配置
-        LinearLayout hubRow = a.row();
-        hubRow.setBaselineAligned(false);
-        int gapPx = a.dp(9);
-
-        hubRow.addView(
-                buildHubActionTile(
-                        p,
-                        "source-switcher",
-                        MobileIcons.IC_SWITCH_SOURCE,
-                        p.accent,
-                        "切换片源",
-                        totalSites > 0 ? (totalSites + " 个站点") : "去导入",
-                        () -> {
-                            if (handleRef[0] != null) handleRef[0].dismiss();
-                            if (hasConfig) showQuickSourceAndModeSheet();
-                            else UiWidgets.showMobileImportDialog(a);
-                        }),
-                withRightMargin(new LinearLayout.LayoutParams(0, -2, 1f), gapPx));
-
-        hubRow.addView(
-                buildHubActionTile(
-                        p,
-                        "home-depot-btn",
-                        MobileIcons.IC_FOLDER,
-                        0xFFF59E0B,
-                        "多仓与订阅",
-                        hasMultiDepots ? (a.config.depots.length() + " 个仓库") : "管理订阅",
-                        () -> {
-                            if (handleRef[0] != null) handleRef[0].dismiss();
-                            SourcePicker.showMobileDepotCardsSheet(
-                                    a, hasConfig && hasMultiDepots ? 0 : 1);
-                        }),
-                withRightMargin(new LinearLayout.LayoutParams(0, -2, 1f), gapPx));
-
-        hubRow.addView(
-                buildHubActionTile(
-                        p,
-                        "home-config-center-btn",
-                        MobileIcons.IC_NETDISK,
-                        driveCount > 0 ? p.success : 0xFF8B5CF6,
-                        "网盘与配置",
-                        driveCount > 0 ? ("已登 " + driveCount + " 盘") : "登录网盘",
-                        () -> {
-                            if (handleRef[0] != null) handleRef[0].dismiss();
-                            AccountPanel.show(a);
-                        }),
-                new LinearLayout.LayoutParams(0, -2, 1f));
-        content.addView(hubRow, new LinearLayout.LayoutParams(-1, -2));
-
-        // 3. Instant 1-tap quick-switch strip for top available sites
-        if (hasConfig) {
-            List<Cms.Site> quickSites = new ArrayList<>();
-            if (activeSite != null) quickSites.add(activeSite);
-            for (Cms.Site s : a.config.sites) {
-                if (s == null || !a.available(s)) continue;
-                if (activeSite != null && s.key.equals(activeSite.key)) continue;
-                if (SourcePreferences.isPreferred(a, s)) {
-                    quickSites.add(s);
-                }
-                if (quickSites.size() >= 6) break;
-            }
-            for (Cms.Site s : a.config.sites) {
-                if (quickSites.size() >= 6) break;
-                if (s == null || !a.available(s)) continue;
-                if (!quickSites.contains(s)) quickSites.add(s);
-            }
-            if (!quickSites.isEmpty()) {
-                a.gap(content, 14);
-                TextView quickTitle = a.text("快捷直达片源", 12f, p.textSecondary);
-                quickTitle.setTypeface(null, Typeface.BOLD);
-                quickTitle.setPadding(a.dp(4), 0, a.dp(4), a.dp(8));
-                content.addView(quickTitle);
-
-                for (int i = 0; i < quickSites.size(); i += 2) {
-                    LinearLayout row = a.row();
-                    for (int c = 0; c < 2; c++) {
-                        LinearLayout.LayoutParams clp = new LinearLayout.LayoutParams(0, a.dp(38), 1f);
-                        if (c == 0) clp.rightMargin = a.dp(8);
-                        if (i + c < quickSites.size()) {
-                            final Cms.Site s = quickSites.get(i + c);
-                            boolean sel = activeSite != null && s.key.equals(activeSite.key);
-                            TextView chip = a.text(s.name, 12.5f, sel ? p.accent : p.textPrimary);
-                            chip.setTypeface(null, sel ? Typeface.BOLD : Typeface.NORMAL);
-                            chip.setSingleLine(true);
-                            chip.setEllipsize(android.text.TextUtils.TruncateAt.END);
-                            chip.setGravity(Gravity.CENTER_VERTICAL);
-                            chip.setPadding(a.dp(12), 0, a.dp(12), 0);
-                            chip.setBackground(MobileTheme.pillBg(a, sel, 12));
-                            MobileMotion.bindPress(chip, 0.95f);
-                            chip.setOnClickListener(
-                                    v -> {
-                                        if (handleRef[0] != null) handleRef[0].dismiss();
-                                        SourcePicker.commitSelectedSiteForCrashGuard(a, s.key);
-                                        activeSite = s;
-                                        switchTab(TAB_HOME);
-                                    });
-                            row.addView(chip, clp);
-                        } else {
-                            row.addView(new View(a), clp);
-                        }
-                    }
-                    LinearLayout.LayoutParams rlp = new LinearLayout.LayoutParams(-1, -2);
-                    rlp.bottomMargin = a.dp(8);
-                    content.addView(row, rlp);
-                }
-            }
-        }
-
-        // 4. Footer actions: Import Config + Group/Sort
-        a.gap(content, 6);
-        LinearLayout foot = a.row();
-        if (hasConfig) {
-            TextView manageBtn = a.text("全部分组与整理", 13f, p.textPrimary);
-            manageBtn.setTypeface(null, Typeface.BOLD);
-            manageBtn.setGravity(Gravity.CENTER);
-            manageBtn.setBackground(MobileTheme.subtleBg(a, 999));
-            MobileMotion.bindPress(manageBtn, 0.95f);
-            manageBtn.setOnClickListener(
-                    v -> {
-                        if (handleRef[0] != null) handleRef[0].dismiss();
-                        SourcePicker.showMobileFullSourceSheet(a, "全部");
-                    });
-            foot.addView(manageBtn, withRightMargin(new LinearLayout.LayoutParams(0, a.dp(40), 1f), a.dp(8)));
-        }
-        TextView importBtn = a.text("导入新配置", 13f, p.accentOnFill);
-        importBtn.setTypeface(null, Typeface.BOLD);
-        importBtn.setGravity(Gravity.CENTER);
-        importBtn.setBackground(MobileTheme.accentPillBg(a, 999));
-        MobileMotion.bindPress(importBtn, 0.95f);
-        importBtn.setOnClickListener(
-                v -> {
-                    if (handleRef[0] != null) handleRef[0].dismiss();
-                    UiWidgets.showMobileImportDialog(a);
-                });
-        foot.addView(importBtn, new LinearLayout.LayoutParams(0, a.dp(40), 1f));
-        content.addView(foot, new LinearLayout.LayoutParams(-1, -2));
-
-        handleRef[0] =
-                MobileBottomSheet.showHandle(
-                        a, "Marco Movie · 源站与配置", "收纳式换源、多仓与网盘配置中心", null, null, content, true);
+        new android.app.AlertDialog.Builder(a).setTitle("片源与账号").setItems(
+            new String[]{"网站线路","网站账号与设备","网盘账号"},(dialog,which)->{
+                if(which==0)MobileWebsiteSources.choose(a);else if(which==1)CloudTvMobilePanel.show(a);else AccountPanel.show(a);
+            }).setNegativeButton("关闭",null).show();
     }
 
     private LinearLayout.LayoutParams withRightMargin(LinearLayout.LayoutParams lp, int rightPx) {
@@ -3022,6 +2829,7 @@ final class MobileRootShell {
     }
 
     void showQuickSourceAndModeSheet() {
+        if(MobileWebsiteSources.websiteOnly()){MobileWebsiteSources.choose(a);return;}
         final MobileTheme.Palette p = MobileTheme.of(a);
         final MobileBottomSheet.SheetHandle[] handleRef = new MobileBottomSheet.SheetHandle[1];
         LinearLayout content = a.vertical();
@@ -3037,12 +2845,12 @@ final class MobileRootShell {
                     final int mySerial = ++buildSerial[0];
                     cardsHost.removeAllViews();
                     if (a.config == null || a.config.sites.isEmpty()) {
-                        TextView empty = a.text("尚未导入片源配置，可先导入订阅源或查看推荐榜单。", 13f, p.textSecondary);
+                        TextView empty = a.text("暂无可用的网站线路。登录并刷新网站订阅，或先浏览推荐榜单。", 13f, p.textSecondary);
                         empty.setPadding(a.dp(4), a.dp(8), a.dp(4), a.dp(12));
                         cardsHost.addView(empty);
                         return;
                     }
-                    String selKey = a.prefs.getString(Prefs.SELECTED_SITE, "");
+                    String selKey = MobileWebsiteSources.selected(a);
                     boolean activePresent = false;
                     for (Cms.Site cand : a.config.sites) {
                         if (cand != null && activeSite != null && cand.key.equals(activeSite.key)) {

@@ -577,9 +577,12 @@ final class ConfigLibrary {
 
     final File directory;
 
-    ConfigLibrary(File configDirectory) {
-        directory = new File(configDirectory, "subscriptions");
-    }
+    private final boolean dormant;
+    ConfigLibrary(File configDirectory) { this(configDirectory,false); }
+    private ConfigLibrary(File configDirectory,boolean dormant) { this.dormant=dormant;directory=new File(configDirectory,"subscriptions"); }
+    /** Client UI and background callbacks cannot enumerate or mutate the archival subscription store. */
+    static ConfigLibrary forWebsiteClient(File dir) {return new ConfigLibrary(dir,true);}
+    private void requireArchiveWriter() throws IOException {if(dormant)throw new IOException("历史订阅只保留，不参与网站订阅");}
 
     static String hash(String value) throws Exception {
         return hashBytes(value.getBytes(StandardCharsets.UTF_8));
@@ -626,6 +629,7 @@ final class ConfigLibrary {
     }
 
     List<Entry> entries() throws Exception {
+        if(dormant)return Collections.emptyList();
         synchronized (LOCK) {
             JSONArray items = index();
             List<Entry> out = new ArrayList<>();
@@ -635,11 +639,13 @@ final class ConfigLibrary {
     }
 
     Entry remember(String raw, String origin, String name, String selected) throws Exception {
+        requireArchiveWriter();
         return remember(raw, origin, name, selected, System.currentTimeMillis());
     }
 
     Entry remember(String raw, String origin, String name, String selected, long updatedAt)
             throws Exception {
+        requireArchiveWriter();
         if (raw == null) throw new IOException("订阅正文为空");
         byte[] rawBytes = raw.getBytes(StandardCharsets.UTF_8);
         if (rawBytes.length > MAX_SUBSCRIPTION_BYTES) {
@@ -726,6 +732,7 @@ final class ConfigLibrary {
      */
     StagedRestoreBatch stageRestoreBatch(List<StagedSubInput> inputs, boolean replaceAllEntries)
             throws Exception {
+        requireArchiveWriter();
         if (inputs == null) {
             throw new IOException("待还原订阅列表为空");
         }
@@ -1318,6 +1325,7 @@ final class ConfigLibrary {
     }
 
     boolean remove(String id) throws Exception {
+        requireArchiveWriter();
         if (id == null || id.isEmpty()) return false;
         synchronized (LOCK) {
             JSONArray items = index();
@@ -1345,6 +1353,7 @@ final class ConfigLibrary {
 
     void rememberIfAbsent(String raw, String origin, String name, String selected)
             throws Exception {
+        requireArchiveWriter();
         synchronized (LOCK) {
             String id = identity(origin, raw);
             for (Entry entry : entries()) if (entry.id.equals(id)) return;
@@ -1353,10 +1362,12 @@ final class ConfigLibrary {
     }
 
     String raw(Entry entry) throws Exception {
+        requireArchiveWriter();
         return read(content(entry), MAX_SUBSCRIPTION_BYTES, entry.digest);
     }
 
     File contentFile(Entry entry) {
+        if(dormant)throw new IllegalStateException("历史订阅不参与网站目录");
         return content(entry);
     }
 

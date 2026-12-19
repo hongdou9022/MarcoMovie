@@ -904,10 +904,10 @@ final class SpiderGatewayServer implements Closeable {
 
             Cms.Config activeCfg = a.config;
             Cms.Site matchedLocal = findMatchingLocalSite(activeCfg, key, api, jar, extStr);
-            if (matchedLocal != null) {
+            if (matchedLocal != null && CloudTvManagedSites.managed(a, matchedLocal)) {
                 return SourceController.engine(a, matchedLocal);
             }
-
+            if (TvWebsiteSources.websiteOnly()) throw new IOException("只能使用当前账号的网站线路");
             if (api.isEmpty()) {
                 throw new IOException("请求缺少站点 api 标识");
             }

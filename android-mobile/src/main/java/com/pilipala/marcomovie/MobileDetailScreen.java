@@ -6498,17 +6498,18 @@ final class MobileDetailScreen {
             noSrcPlay.setTypeface(null, Typeface.BOLD);
             noSrcPlay.setTextColor(p.accentOnFill);
             noSrcPlay.setBackground(MobileTheme.accentPillBg(a, 999));
-            noSrcPlay.setText("暂无数据 · 请添加订阅资源");
+            boolean signedIn = !CloudTvSession.get(a).username().isEmpty();
+            noSrcPlay.setText(signedIn ? "刷新网站线路" : "登录网站账号");
             MobileMotion.bindPress(noSrcPlay, 0.96f);
             noSrcPlay.setOnClickListener(
                     v -> {
-                        a.toast("暂无片源数据，请先添加订阅资源");
-                        UiWidgets.showMobileImportDialog(a);
+                        if (signedIn) CloudTvMobilePanel.refresh(a, true);
+                        else CloudTvMobilePanel.show(a);
                     });
             int noSrcPlayH = resolveLiveMinTouchPx(a);
             noSrcPlay.setMinimumHeight(noSrcPlayH);
             playBtnWrap.addView(noSrcPlay, new LinearLayout.LayoutParams(-1, noSrcPlayH));
-            loadingState.setText("暂无片源数据，请先添加订阅资源后再播放《" + targetVideo.title + "》");
+            loadingState.setText(signedIn ? "当前网站订阅中没有可播放《" + targetVideo.title + "》的线路" : "登录网站账号后，即可从已发布的线路匹配《" + targetVideo.title + "》");
             return;
         }
 

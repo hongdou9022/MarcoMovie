@@ -31,6 +31,15 @@ public final class ConfigLibraryChecks {
         check(
                 first.equals(store.raw(one)) && second.equals(store.raw(two)),
                 "each raw config keeps its own jar headers and extension");
+        ConfigLibrary dormant=ConfigLibrary.forWebsiteClient(directory);
+        check(dormant.entries().isEmpty(), "website client does not enumerate two existing historical entries");
+        boolean deniedRaw=false,deniedRemember=false,deniedDelete=false;
+        try{dormant.raw(one);}catch(IOException denied){deniedRaw=true;}
+        try{dormant.remember(first,"https://third.invalid","Third","");}catch(IOException denied){deniedRemember=true;}
+        try{dormant.remove(two.id);}catch(IOException denied){deniedDelete=true;}
+        check(deniedRaw && deniedRemember && deniedDelete, "old callbacks cannot read/write/remove archived subscription");
+        check(store.entries().size()==2 && first.equals(store.raw(one)) && second.equals(store.raw(two)),
+                "archive and raw data survive website/client legacy actions byte-for-byte");
         ConfigLibrary reopened = new ConfigLibrary(directory);
         List<ConfigLibrary.Entry> saved = reopened.entries();
         check(

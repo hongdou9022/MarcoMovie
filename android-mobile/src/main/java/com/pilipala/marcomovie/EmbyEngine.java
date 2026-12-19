@@ -13,15 +13,11 @@ final class EmbyEngine implements SourceEngine {
         MobileEmbyAccounts.connect(
                 a,
                 site -> {
-                    SourceController.mergeOrSaveConfig(
-                            a,
-                            Cms.parseConfig(
+                    MobilePersonalMedia.site(Cms.parseConfig(
                                     new JSONObject()
                                             .put("sites", new JSONArray().put(site))
                                             .toString(),
-                                    ""),
-                            "",
-                            true);
+                                    ""));
                     openEmbySite(a, site);
                 });
     }
@@ -101,18 +97,14 @@ final class EmbyEngine implements SourceEngine {
                                                 }
                                             }
                                         }
-                                        SourceController.mergeOrSaveConfig(
-                                                a,
-                                                Cms.parseConfig(
+                                        MobilePersonalMedia.site(Cms.parseConfig(
                                                         new JSONObject()
                                                                 .put(
                                                                         "sites",
                                                                         new JSONArray()
                                                                                 .put(updatedSite))
                                                                 .toString(),
-                                                        ""),
-                                                "",
-                                                true);
+                                                        ""));
                                         a.closeEngines();
                                         a.refresh();
                                     });
@@ -166,9 +158,7 @@ final class EmbyEngine implements SourceEngine {
                                                     }
                                                 }
                                             }
-                                            SourceController.mergeOrSaveConfig(
-                                                    a,
-                                                    Cms.parseConfig(
+                                            MobilePersonalMedia.site(Cms.parseConfig(
                                                             new JSONObject()
                                                                     .put(
                                                                             "sites",
@@ -176,9 +166,7 @@ final class EmbyEngine implements SourceEngine {
                                                                                     .put(
                                                                                             updatedSite))
                                                                     .toString(),
-                                                            ""),
-                                                    "",
-                                                    true);
+                                                            ""));
                                             a.closeEngines();
                                             a.refresh();
                                         });
@@ -207,7 +195,7 @@ final class EmbyEngine implements SourceEngine {
         Cms.Site target = findOrAttachEmbySite(a, siteJson);
         if (target != null) {
             final Cms.Site chosen = target;
-            a.prefs.edit().putString(Prefs.SELECTED_SITE, chosen.key).apply();
+            // Independent personal account, not a website selection.
             a.open(new MainActivity.Screen(() -> a.videos(chosen, "", chosen.name, 1, null)), true);
         }
     }
@@ -215,11 +203,6 @@ final class EmbyEngine implements SourceEngine {
     private static Cms.Site findOrAttachEmbySite(MainActivity a, JSONObject siteJson) {
         String api = siteJson.optString("api", "");
         String key = siteJson.optString("key", "");
-        if (a.config != null && a.config.sites != null) {
-            for (Cms.Site s : a.config.sites) {
-                if (s != null && (api.equals(s.api) || key.equals(s.key))) return s;
-            }
-        }
         Cms.Site s = new Cms.Site();
         s.key = key;
         s.name = siteJson.optString("name", "Emby");
@@ -227,9 +210,7 @@ final class EmbyEngine implements SourceEngine {
         s.api = api;
         s.searchable = true;
         s.group = "个人媒体库";
-        if (a.config != null && a.config.sites != null) {
-            a.config.sites.add(s);
-        }
+
         return s;
     }
 
@@ -238,7 +219,7 @@ final class EmbyEngine implements SourceEngine {
      * personal media libraries survive app restarts and remote subscription refreshes!
      */
     static void reattachSavedLibraries(MainActivity a, Cms.Config config) {
-        if (a == null || config == null || config.sites == null) return;
+        if (MobileWebsiteSources.websiteOnly() || a == null || config == null || config.sites == null) return;
         java.util.Set<String> existingApis = new java.util.HashSet<String>();
         for (Cms.Site s : config.sites) {
             if (s != null && s.api != null) existingApis.add(s.api);

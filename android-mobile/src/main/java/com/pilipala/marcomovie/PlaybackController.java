@@ -680,7 +680,7 @@ final class PlaybackController {
         }
         a.activeLine = line;
         a.activeEpisode = ep;
-        if (a.resumeAt == 0) {
+        if (a.resumeAt == 0 && a.prefs.getBoolean("cloudtv.resume",true)) {
             CrossSourceHistoryMerger.EpisodeResumeMatch savedMatch =
                     lookupSavedBookmarkResult(a, s, v, line, ep);
             if (savedMatch != null && savedMatch.resumePositionMs > 0) {
@@ -1672,6 +1672,7 @@ final class PlaybackController {
     }
 
     static void openPlayer(MainActivity a, Cms.Site s, Cms.Video v, Cms.Episode e) {
+        if(a==null||!CloudTvManagedSites.playable(a,s)){if(a!=null)a.toast("此来源不属于当前可用线路");return;}
         if (a != null && a.pendingLiveHandoff == null) {
             MobileFloatingMiniPlayer.closeIfActive(a, true);
         }
@@ -2759,6 +2760,8 @@ final class PlaybackController {
     }
 
     static void playerPage(MainActivity a, Cms.Site s, Cms.Video v, Cms.Episode ep) {
+        if(a==null||!CloudTvManagedSites.playable(a,s)){if(a!=null)a.toast("此来源不属于当前可用线路");return;}
+        a.cloudPlayingManaged=CloudTvManagedSites.managed(a,s)||CloudTvManagedSites.live(a,s);a.cloudPlayingSite=a.cloudPlayingManaged?s:null;
         ep.url = LocalProxy.rewrite(ep.url);
         try {
             String dm = ep.media.optString("danmaku");

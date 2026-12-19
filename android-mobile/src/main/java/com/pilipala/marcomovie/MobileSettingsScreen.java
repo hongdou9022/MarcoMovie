@@ -512,7 +512,7 @@ final class MobileSettingsScreen {
             case MobileSettingsIndex.SUB_SOURCES:
                 {
                     String siteVal =
-                            a.config == null ? "未导入" : (a.config.sites.size() + " 个片源");
+                            a.config == null ? "暂无网站线路" : (a.config.sites.size() + " 个片源");
                     return tagged(
                             MobileSectionGroup.navRow(
                                     a,
@@ -877,7 +877,7 @@ final class MobileSettingsScreen {
         int removedSites = a.config != null ? SourcePicker.countRemovedSites(a, a.config) : 0;
         String routesSummary =
                 a.config == null
-                        ? "未导入"
+                        ? "暂无网站线路"
                         : (removedSites > 0
                                 ? (activeSites + " 条 · 已删 " + removedSites)
                                 : (activeSites + " 条线路"));
@@ -889,86 +889,16 @@ final class MobileSettingsScreen {
                         : "历史订阅";
         String lastAuto = a.prefs.getString(Prefs.SUBSCRIPTION_LAST_AUTO_STATUS, "").trim();
         List<View> cfgRows = new ArrayList<>();
-        cfgRows.add(
-                tagged(
-                        MobileSectionGroup.navRow(
-                                a,
-                                MobileIcons.IC_LINK,
-                                TINT_BLUE,
-                                "导入订阅或片源",
-                                a.configOrigin.isEmpty() ? "未导入" : "已导入",
-                                () -> UiWidgets.showMobileImportDialog(a)),
-                        "ms-url-import"));
-        cfgRows.add(
-                tagged(
-                        MobileSectionGroup.navRow(
-                                a,
-                                MobileIcons.IC_SWITCH_SOURCE,
-                                TINT_TEAL,
-                                "默认首页片源",
-                                shell.activeSite == null ? "未选择" : shell.activeSite.name,
-                                shell::showQuickSourceAndModeSheet),
-                        "ms-switch-site"));
-        cfgRows.add(
-                tagged(
-                        MobileSectionGroup.navRow(
-                                a,
-                                MobileIcons.IC_SLIDERS,
-                                TINT_VIOLET,
-                                "片源与线路管理",
-                                routesSummary,
-                                () -> SourcePicker.showMobileFullSourceSheet(a, "全部")),
-                        "ms-manage-sources"));
-        cfgRows.add(
-                tagged(
-                        MobileSectionGroup.navRow(
-                                a,
-                                MobileIcons.IC_FOLDER,
-                                TINT_AMBER,
-                                "订阅源与多仓管理",
-                                depotsSummary,
-                                () ->
-                                        SourcePicker.showMobileDepotCardsSheet(
-                                                a, hasMultiDepots ? 0 : 1)),
-                        "ms-saved-configs"));
-        cfgRows.add(
-                coreToggleRow(
-                        a,
-                        "ms-sub-auto",
-                        MobileIcons.IC_TIMER,
-                        TINT_VIOLET,
-                        "每日自动更新订阅",
-                        Prefs.SUBSCRIPTION_AUTO_UPDATE,
-                        true,
-                        null));
-        cfgRows.add(
-                tagged(
-                        MobileSectionGroup.actionRow(
-                                a,
-                                MobileIcons.IC_REFRESH,
-                                TINT_BLUE,
-                                "立即刷新订阅源",
-                                lastAuto.isEmpty() ? "立即拉取" : trimCompact(lastAuto, 12),
-                                p.accent,
-                                () -> {
-                                    a.toast("正在后台刷新订阅源…");
-                                    SourceController.runDailyAutoUpdateIfNeeded(a, true);
-                                }),
-                        "ms-sub-refresh-now"));
+        cfgRows.add(tagged(MobileSectionGroup.navRow(a, MobileIcons.IC_LINK,TINT_BLUE,"网站账号与设备",
+                CloudTvSession.get(a).username().isEmpty()?"登录后获取订阅":CloudTvSession.get(a).username(),()->CloudTvMobilePanel.show(a)),"ms-cloudtv-account"));
+        cfgRows.add(tagged(MobileSectionGroup.navRow(a,MobileIcons.IC_SWITCH_SOURCE,TINT_TEAL,"选择网站线路",
+                a.cloudCatalogLabel,()->MobileWebsiteSources.choose(a)),"ms-switch-site"));
+        cfgRows.add(tagged(MobileSectionGroup.navRow(a,MobileIcons.IC_REFRESH,TINT_BLUE,"刷新网站订阅",
+                "获取当前账号已发布的线路",()->CloudTvMobilePanel.refresh(a,true)),"ms-cloudtv-refresh"));
         addSection(a, body, "订阅与片源", null, cfgRows);
 
         // Section ②: 电视直播
         List<View> liveRows = new ArrayList<>();
-        liveRows.add(
-                tagged(
-                        MobileSectionGroup.navRow(
-                                a,
-                                MobileIcons.IC_LIVE,
-                                TINT_CORAL,
-                                "电视直播源管理",
-                                "M3U / TXT",
-                                () -> SourceController.showLiveImportDialog(a)),
-                        "ms-live-import"));
         liveRows.add(
                 coreToggleRow(
                         a,
@@ -2332,6 +2262,7 @@ final class MobileSettingsScreen {
         // Section ①: 多端数据同步
         String syncStatus = CloudSyncDialog.compactSettingsBadge(a);
         addSection(a,body,"CloudTV",null,Arrays.<View>asList(tagged(MobileSectionGroup.navRow(a,MobileIcons.IC_CLOUD_SYNC,TINT_TEAL,"CloudTV 账号与托管线路","登录、同步、配对电视",()->CloudTvMobilePanel.show(a)),"ms-cloudtv-account")));
+        addSection(a,body,"续播",null,Arrays.<View>asList(coreToggleRow(a,"ms-cloudtv-resume",MobileIcons.IC_REFRESH,TINT_BLUE,"自动恢复上次播放位置","cloudtv.resume",true,null)));
         addSection(
                 a,
                 body,
@@ -2387,9 +2318,9 @@ final class MobileSettingsScreen {
                                         a,
                                         MobileIcons.IC_TV_LINK,
                                         TINT_BLUE,
-                                        "扫码推源至电视",
-                                        "推源 / 同步码",
-                                        () -> EditionImpl.showMobileLanTransferSheet(a)),
+                                        "配对电视",
+                                        "CloudTV 账号接播",
+                                        () -> CloudTvMobilePanel.show(a)),
                                 "ms-push-tv"),
                         coreToggleRow(
                                 a,

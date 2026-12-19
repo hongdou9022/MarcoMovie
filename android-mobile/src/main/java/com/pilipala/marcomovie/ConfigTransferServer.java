@@ -215,92 +215,10 @@ final class ConfigTransferServer implements Closeable {
                 serveSync(first[0], headers, host, in, out);
                 return;
             }
-            if (first[0].equals("GET")) {
-                reply(out, 200, "text/html", importer == null ? syncOnlyPage() : page(""));
-                return;
-            }
-            if (importer == null) {
-                reply(out, 405, "text/plain", "此接收码仅用于局域网多端同步");
-                return;
-            }
-            if (!first[0].equals("POST")) {
-                reply(out, 405, "text/plain", "请求方式不支持");
-                return;
-            }
-            String origin = headers.get("origin");
-            if (origin != null && !origin.equals("http://" + host)) {
-                reply(out, 403, "text/plain", "页面来源不匹配");
-                return;
-            }
-            String contentType =
-                    headers.containsKey("content-type") ? headers.get("content-type") : "";
-            if (!contentType.startsWith("application/x-www-form-urlencoded")
-                    || headers.containsKey("transfer-encoding")) {
-                reply(out, 415, "text/plain", "请使用配置页面提交");
-                return;
-            }
-            int length;
-            try {
-                String lenVal =
-                        headers.containsKey("content-length")
-                                ? headers.get("content-length")
-                                : "-1";
-                length = Integer.parseInt(lenVal);
-            } catch (NumberFormatException e) {
-                length = -1;
-            }
-            if (length < 0 || length > 32768) {
-                reply(out, 413, "text/plain", "地址过长");
-                return;
-            }
-            byte[] body = new byte[length];
-            for (int n = 0; n < length; ) {
-                int got = in.read(body, n, length - n);
-                if (got < 0) throw new EOFException();
-                n += got;
-            }
-            String address = "";
-            boolean appendMerge = false;
-            for (String pair : new String(body, "UTF-8").split("&")) {
-                String[] p = pair.split("=", 2);
-                String field = URLDecoder.decode(p[0], "UTF-8");
-                if (field.equals("address") && p.length == 2) {
-                    address = URLDecoder.decode(p[1], "UTF-8").trim();
-                } else if (field.equals("merge") && p.length == 2) {
-                    String mv = URLDecoder.decode(p[1], "UTF-8").trim();
-                    appendMerge =
-                            "1".equals(mv)
-                                    || "true".equalsIgnoreCase(mv)
-                                    || "on".equalsIgnoreCase(mv);
-                }
-            }
-            try {
-                address = SubscriptionManager.validateTransferAddressInput(address);
-            } catch (Exception bad) {
-                reply(out, 400, "text/html", page("请输入有效的 HTTP 或 HTTPS 配置地址（多源请每行粘贴一个地址）"));
-                return;
-            }
-            if (applied.get()) {
-                reply(out, 409, "text/html", page("电视已完成导入，请关闭此页面"));
-                return;
-            }
-            if (!importing.compareAndSet(false, true)) {
-                reply(out, 409, "text/html", page("正在导入，请稍候查看电视"));
-                return;
-            }
-            try {
-                if (applied.get()) {
-                    reply(out, 409, "text/html", page("电视已完成导入，请关闭此页面"));
-                    return;
-                }
-                if (expired()) throw new IOException();
-                importer.apply(address, appendMerge);
-                applied.set(true);
-                reply(out, 200, "text/html", page("配置已导入电视，可以关闭此页面"));
-            } catch (Exception error) {
-                reply(out, 400, "text/html", page("导入未完成，请检查配置地址与电视网络后重试"));
-            } finally {
-                importing.set(false);
+            if (reqPath.equals(path) && importer == null && "GET".equals(first[0])) {
+                reply(out,200,"text/html",syncOnlyPage());
+            } else {
+                reply(out,405,"text/plain","仅支持网站订阅");
             }
         } catch (Exception ignored) {
         }

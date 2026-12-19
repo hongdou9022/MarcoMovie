@@ -48,6 +48,7 @@ final class SourceController {
     }
 
     static String fetchImport(android.content.Context context, String address) throws Exception {
+        if (MobileWebsiteSources.websiteOnly()) throw new java.io.IOException("订阅仅由登录网站提供");
         if (com.pilipala.emby.CheckedScript.matches(address)) {
             return installOrWrapCheckedScript(
                     context, com.pilipala.emby.CheckedScript.read(address));
@@ -137,6 +138,8 @@ final class SourceController {
     }
 
     static boolean available(MainActivity a, Cms.Config cfg, Cms.Site s) {
+        if(CloudTvManagedSites.tagged(s))return MobileWebsiteSources.allowed(s);
+        if(!CloudTvManagedSites.independent(s))return false;
         if (s == null || !isSafeCrossDepotSite(cfg, s)) return false;
         Cms.Config effCfg = s.ownerConfig != null ? s.ownerConfig : cfg;
         String api = s.api == null ? "" : s.api;
@@ -209,7 +212,7 @@ final class SourceController {
 
     static SourceEngine engine(MainActivity a, Cms.Site requestedSite, TvSearchContext context)
             throws Exception {
-        SourceEngine managed=CloudTvDanmu.managedEngine(a,requestedSite);
+        SourceEngine managed=CloudTvManagedSites.managedEngine(a,requestedSite);
         if(managed!=null)return managed;
         if (Thread.currentThread().isInterrupted()) throw new InterruptedException();
         final Cms.Config snapshot;
@@ -522,7 +525,7 @@ final class SourceController {
     }
 
     static SourceEngine engineForPlayback(MainActivity a, Cms.Site site) throws Exception {
-        SourceEngine managed=CloudTvDanmu.managedEngine(a,site);if(managed!=null)return managed;
+        SourceEngine managed=CloudTvManagedSites.managedEngine(a,site);if(managed!=null)return managed;
         SourceEngine stale = null;
         synchronized (a.engines) {
             if (a.engineAwaitingAccountRefresh != null
@@ -1711,6 +1714,7 @@ final class SourceController {
     }
 
     static void pickDocument(MainActivity a, int requestCode, String missingPickerNotice) {
+        if ((requestCode==41 || requestCode==47) && MobileWebsiteSources.websiteOnly()) { MobileWebsiteSources.account(a); return; }
         try {
             Intent intent = new Intent(Intent.ACTION_OPEN_DOCUMENT);
             intent.addCategory(Intent.CATEGORY_OPENABLE);
@@ -1737,6 +1741,7 @@ final class SourceController {
     }
 
     static void addressImportDialog(MainActivity a) {
+        if (MobileWebsiteSources.websiteOnly()) { MobileWebsiteSources.account(a); return; }
         if (!a.isTvDevice()) {
             UiWidgets.showMobileImportDialog(a);
             return;
@@ -1860,10 +1865,11 @@ final class SourceController {
     static SubscriptionManager.MergedResult fetchAndMergeImportSpecs(
             MainActivity a, List<SubscriptionManager.ImportSpec> specs, boolean appendToExisting)
             throws Exception {
+        if (MobileWebsiteSources.websiteOnly()) throw new java.io.IOException("订阅仅由登录网站提供");
         if (specs == null || specs.isEmpty()) {
             throw new IOException("请至少提供一个有效的订阅地址");
         }
-        ConfigLibrary library = new ConfigLibrary(a.configStore.directory);
+        ConfigLibrary library = ConfigLibrary.forWebsiteClient(a.configStore.directory);
         long now = System.currentTimeMillis();
         java.util.LinkedHashMap<String, SubscriptionManager.SourceBundle> ordered =
                 new java.util.LinkedHashMap<String, SubscriptionManager.SourceBundle>();
@@ -1968,7 +1974,7 @@ final class SourceController {
     static void mergeSavedSubscriptions(
             final MainActivity a, final List<ConfigLibrary.Entry> chosen) {
         if (a == null || chosen == null || chosen.isEmpty()) return;
-        final ConfigLibrary library = new ConfigLibrary(a.configStore.directory);
+        final ConfigLibrary library = ConfigLibrary.forWebsiteClient(a.configStore.directory);
         final long importSeq = beginConfigImport(a);
         final boolean snapshotPrivate = a.privateMode;
         a.toast("正在合并 " + chosen.size() + " 个订阅并自动分组…");
@@ -2051,6 +2057,7 @@ final class SourceController {
      * user site edits and multi-source groups.
      */
     static void runDailyAutoUpdateIfNeeded(final MainActivity a, final boolean force) {
+        if (MobileWebsiteSources.websiteOnly()) return;
         if (a == null
                 || a.privateMode
                 || a.prefs == null
@@ -2083,7 +2090,7 @@ final class SourceController {
         final int snapshotEpoch = a.engineEpoch;
         final long snapshotWriteSeq = a.configStore.latestWriteSeq();
         final long snapshotImportSeq = a.configImportSeq.get();
-        final ConfigLibrary library = new ConfigLibrary(a.configStore.directory);
+        final ConfigLibrary library = ConfigLibrary.forWebsiteClient(a.configStore.directory);
         a.worker.execute(
                 () -> {
                     try {
@@ -2353,6 +2360,7 @@ final class SourceController {
     }
 
     static void onActivityResult(MainActivity a, int request, int result, Intent data) {
+        if (request==41 || request==47) return; // Reserved legacy subscription pickers only.
         if (request == UpdateScreen.INSTALL) {
             UpdateScreen.result(a);
             return;
@@ -2974,6 +2982,7 @@ final class SourceController {
     }
 
     static void showLiveImportDialog(MainActivity a) {
+        if (MobileWebsiteSources.websiteOnly()) { MobileWebsiteSources.account(a); return; }
         final boolean tv = a.isTvDevice();
         final MobileTheme.Palette p = tv ? null : MobileTheme.of(a);
         LinearLayout panel = a.vertical();
@@ -3256,6 +3265,7 @@ final class SourceController {
      */
     static String importLiveFileBytesSync(MainActivity a, String fileName, byte[] rawBytes)
             throws Exception {
+        if (MobileWebsiteSources.websiteOnly()) throw new java.io.IOException("订阅仅由登录网站提供");
         if (rawBytes == null || rawBytes.length == 0) {
             throw new IllegalArgumentException("上传的文件为空");
         }
@@ -3363,6 +3373,7 @@ final class SourceController {
     }
 
     static void importLiveTextOrUrl(MainActivity a, String rawInput) {
+        if (MobileWebsiteSources.websiteOnly()) { MobileWebsiteSources.account(a); return; }
         final String text = rawInput == null ? "" : rawInput.trim();
         if (text.isEmpty()) {
             a.toast("请输入直播源网址或内容");
@@ -3427,6 +3438,7 @@ final class SourceController {
 
     static void mergeOrSaveConfig(MainActivity a, Cms.Config incoming, String origin, boolean merge)
             throws Exception {
+        if (MobileWebsiteSources.websiteOnly()) throw new java.io.IOException("订阅仅由登录网站提供");
         mergeOrSaveConfig(a, incoming, origin, merge, null);
     }
 
@@ -3437,6 +3449,7 @@ final class SourceController {
             boolean merge,
             String replaceLegacyKey)
             throws Exception {
+        if (MobileWebsiteSources.websiteOnly()) throw new java.io.IOException("订阅仅由登录网站提供");
         if (!merge || a.config == null || a.config.sites.isEmpty()) {
             saveConfig(a, incoming, origin);
             return;
@@ -4052,11 +4065,13 @@ final class SourceController {
     }
 
     static void importLocalUri(MainActivity a, Uri uri, boolean preferLive) {
+        if (MobileWebsiteSources.websiteOnly()) { MobileWebsiteSources.account(a); return; }
         importLocalUri(a, uri, preferLive, null);
     }
 
     static void importLocalUri(
             MainActivity a, Uri uri, boolean preferLive, String explicitCustomName) {
+        if (MobileWebsiteSources.websiteOnly()) { MobileWebsiteSources.account(a); return; }
         final long importSeq = beginConfigImport(a);
         final boolean snapshotPrivate = a.privateMode;
         final String customName = explicitCustomName == null ? "" : explicitCustomName.trim();
@@ -4309,6 +4324,7 @@ final class SourceController {
             final java.util.List<Uri> uris,
             final java.util.List<String> customNames,
             final boolean preferLive) {
+        if (MobileWebsiteSources.websiteOnly()) { MobileWebsiteSources.account(a); return; }
         if (a == null || uris == null || uris.isEmpty()) return;
         final long importSeq = beginConfigImport(a);
         final boolean snapshotPrivate = a.privateMode;
@@ -4317,7 +4333,7 @@ final class SourceController {
                 () -> {
                     ConfigLibrary library =
                             a.configStore != null
-                                    ? new ConfigLibrary(a.configStore.directory)
+                                    ? ConfigLibrary.forWebsiteClient(a.configStore.directory)
                                     : null;
                     int vodCount = 0;
                     int liveCount = 0;
@@ -4627,12 +4643,14 @@ final class SourceController {
     }
 
     static void saveConfig(MainActivity a, Cms.Config c, String origin) throws Exception {
+        if (MobileWebsiteSources.websiteOnly()) throw new java.io.IOException("订阅仅由登录网站提供");
         saveConfig(a, c, origin, null, null);
     }
 
     static void saveConfig(
             final MainActivity a, Cms.Config c, String origin, final Runnable onCommitted)
             throws Exception {
+        if (MobileWebsiteSources.websiteOnly()) throw new java.io.IOException("订阅仅由登录网站提供");
         saveConfig(a, c, origin, null, onCommitted);
     }
 
@@ -4643,6 +4661,7 @@ final class SourceController {
             String explicitSelectedSite,
             final Runnable onCommitted)
             throws Exception {
+        if (MobileWebsiteSources.websiteOnly()) throw new java.io.IOException("订阅仅由登录网站提供");
         saveConfig(a, c, origin, explicitSelectedSite, null, onCommitted);
     }
 
@@ -4654,6 +4673,7 @@ final class SourceController {
             String explicitCustomName,
             final Runnable onCommitted)
             throws Exception {
+        if (MobileWebsiteSources.websiteOnly()) throw new java.io.IOException("订阅仅由登录网站提供");
         a.configImportSeq.incrementAndGet();
         if (SubscriptionManager.isMergedOrigin(origin)
                 || SubscriptionManager.isMergedOrigin(c.origin)) {
@@ -4665,7 +4685,7 @@ final class SourceController {
         }
         if (origin == null) origin = "";
         final ConfigLibrary library =
-                a.configStore != null ? new ConfigLibrary(a.configStore.directory) : null;
+                a.configStore != null ? ConfigLibrary.forWebsiteClient(a.configStore.directory) : null;
         String selected = a.prefs.getString(Prefs.SELECTED_SITE, "");
         final boolean isLocalFile = ConfigLibrary.isLocalFileOrigin(origin);
         final boolean recordInLibrary = library != null;

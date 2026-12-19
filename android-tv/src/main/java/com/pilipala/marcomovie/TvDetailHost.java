@@ -1107,7 +1107,7 @@ final class TvDetailHost {
         if (a != null && a.multiSourceStore != null && a.configStore != null && !a.privateMode) {
             try {
                 return a.multiSourceStore.resolveActiveWarehouseLabel(
-                        new ConfigLibrary(a.configStore.directory), a.config);
+                        ConfigLibrary.forWebsiteClient(a.configStore.directory), a.config);
             } catch (Throwable ignored) {
             }
         }
@@ -1716,7 +1716,7 @@ final class TvDetailHost {
         }
         a.worker.execute(
                 () -> {
-                    final ConfigLibrary lib = new ConfigLibrary(a.configStore.directory);
+                    final ConfigLibrary lib = ConfigLibrary.forWebsiteClient(a.configStore.directory);
                     final List<TvMultiSourceStore.WarehouseOption> options =
                             a.multiSourceStore.listSwitchableWarehouses(lib, a.config);
                     a.ui.post(
@@ -1791,7 +1791,7 @@ final class TvDetailHost {
         a.worker.execute(
                 () -> {
                     try {
-                        ConfigLibrary lib = new ConfigLibrary(a.configStore.directory);
+                        ConfigLibrary lib = ConfigLibrary.forWebsiteClient(a.configStore.directory);
                         if (!a.privateMode && !a.multiSourceStore.readState().initialized) {
                             a.multiSourceStore.ensureMigrated(
                                     lib,

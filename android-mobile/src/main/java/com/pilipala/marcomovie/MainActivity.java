@@ -17,6 +17,10 @@ import java.util.concurrent.*;
 
 /** Independent first native build. No original APK code or artwork is embedded. */
 public final class MainActivity extends Activity {
+    String cloudCatalogLabel="";
+    boolean cloudPlayingManaged;
+    Cms.Site cloudPlayingSite;
+    private final MobileAccountSyncLifecycle cloudSyncLifecycle=new MobileAccountSyncLifecycle();
     static final int WHITE = 0xfff5f5f7, MUTED = 0xffa1a1aa, DARK = 0xff101013;
     final Handler ui = new Handler(Looper.getMainLooper());
     int cloudFilePlaySequence;
@@ -1678,7 +1682,7 @@ public final class MainActivity extends Activity {
         } else {
             applyMobileSystemBars(false);
         }
-        prefs = getSharedPreferences(privateMode ? "movie-private" : Prefs.FILE, MODE_PRIVATE);
+        prefs = MobileScopedLibrary.wrap(this,getSharedPreferences(privateMode ? "movie-private" : Prefs.FILE, MODE_PRIVATE));
         cleanupLegacyPrivateHistory(getSharedPreferences("movie-private", MODE_PRIVATE));
         final int priorBootCrashes = recordStartupBootGuard(getCacheDir());
         final int[] priorExitInfo = queryLastProcessExitInfo();
@@ -1748,88 +1752,20 @@ public final class MainActivity extends Activity {
                 pendingQaIntent = launchIntent;
             }
         }
-        try {
-            String prefOrigin =
-                    prefs.contains(Prefs.ORIGIN) ? prefs.getString(Prefs.ORIGIN, null) : null;
-            String prefSelected =
-                    prefs.contains(Prefs.SELECTED_SITE)
-                            ? prefs.getString(Prefs.SELECTED_SITE, null)
-                            : null;
-            String prefSubId =
-                    prefs.contains(Prefs.ACTIVE_SUBSCRIPTION_ID)
-                            ? prefs.getString(Prefs.ACTIVE_SUBSCRIPTION_ID, null)
-                            : null;
-            ConfigStore.RecoveredState recovered =
-                    configStore.loadRecoveredState(prefOrigin, prefSelected, prefSubId);
-            if (recovered != null && recovered.raw != null && !recovered.raw.isEmpty()) {
-                configOrigin = recovered.origin == null ? "" : recovered.origin;
-                // Keep crash-recovery decisions intact across snapshot healing: once a confirmed
-                // faulty site has been cleared on boot, never let config-state.json re-select that
-                // same faulty site back into Prefs.SELECTED_SITE.
-                String recoveredSkip = prefs.getString(Prefs.RECOVERED_SKIP_SITE, "");
-                String cleanRecoveredSkip = recoveredSkip == null ? "" : recoveredSkip.trim();
-                boolean suppressCrashedSelectedHeal =
-                        bootGuardResetSite
-                                || (priorLoadingCrash
-                                        && !priorCrashSiteKey.isEmpty()
-                                        && priorCrashSiteKey.equals(recovered.selectedSite))
-                                || (!cleanRecoveredSkip.isEmpty()
-                                        && cleanRecoveredSkip.equals(recovered.selectedSite));
-                boolean needHealOrigin =
-                        recovered.fromAtomicBundle && !Objects.equals(recovered.origin, prefOrigin);
-                boolean needHealSelected =
-                        recovered.fromAtomicBundle
-                                && !suppressCrashedSelectedHeal
-                                && !Objects.equals(recovered.selectedSite, prefSelected);
-                boolean needHealSubId =
-                        recovered.subscriptionId != null
-                                && !recovered.subscriptionId.isEmpty()
-                                && !Objects.equals(recovered.subscriptionId, prefSubId);
-                if (needHealOrigin || needHealSelected || needHealSubId) {
-                    SharedPreferences.Editor heal = prefs.edit();
-                    if (needHealOrigin) {
-                        if (recovered.origin != null) {
-                            heal.putString(Prefs.ORIGIN, recovered.origin);
-                        } else {
-                            heal.remove(Prefs.ORIGIN);
-                        }
-                    }
-                    if (needHealSelected) {
-                        if (recovered.selectedSite != null) {
-                            heal.putString(Prefs.SELECTED_SITE, recovered.selectedSite);
-                        } else {
-                            heal.remove(Prefs.SELECTED_SITE);
-                        }
-                    }
-                    if (needHealSubId) {
-                        heal.putString(Prefs.ACTIVE_SUBSCRIPTION_ID, recovered.subscriptionId);
-                    }
-                    heal.apply();
-                }
-                config = Cms.parseConfig(recovered.raw, configOrigin);
-                EmbyEngine.reattachSavedLibraries(this, config);
-                SourcePicker.applyEdits(this, config, configOrigin);
-                if (priorBootCrashes == 0 && !priorLoadingCrash) {
-                    SourcePreferences.restoreDefault(this);
-                }
-            }
-        } catch (Exception e) {
-            AppLog.w("MainActivity", "load saved config failed", e);
-            config = null;
-        }
-        if (config == null
-                && (!MobileEmbyAccounts.listSaved(this).isEmpty()
-                        || !AlistAccounts.list(this).isEmpty())) {
-            config = new Cms.Config();
-            EmbyEngine.reattachSavedLibraries(this, config);
-        }
+        // No legacy config, warehouse or private-space fallback. Only read this account's verified local file.
+        configOrigin="";config=null;
+        if(!privateMode)try{
+          CloudTvSession session=CloudTvSession.get(this);long g=session.generation();
+          CloudTvManagedCatalog.Snapshot cached=new CloudTvManagedCatalog(this).current();
+          if(cached!=null)MobileWebsiteSources.install(this,cached.owner,g,cached.count==0?null:Cms.parseConfig(cached.raw,""),(cached.count==0?"此账号暂无已启用线路 · ":"")+cached.data.cacheLabel());
+        }catch(Exception unavailable){/* A fresh install starts without a catalogue. */}
         // Phone / tablet only: restore the offline download queue (never started on TV).
         if (!isTvDevice()) {
             DownloadManager.get(this).setPrivateSpaceActive(privateMode);
             MobileDownloadNotifier.install(this);
             if (!privateMode && prefs != null) {
                 final String warmSiteKey = prefs.getString(Prefs.SELECTED_SITE, "");
-                if (warmSiteKey != null && !warmSiteKey.isEmpty()) {
+                if (!MobileWebsiteSources.websiteOnly() && warmSiteKey != null && !warmSiteKey.isEmpty()) {
                     worker.execute(() -> HomeScreen.prewarmDiskSnapshot(this, warmSiteKey));
                 }
             }
@@ -2961,7 +2897,7 @@ public final class MainActivity extends Activity {
                                         !isFinishing()
                                                 && (Build.VERSION.SDK_INT < 17 || !isDestroyed());
                                 if (finishCoordinator.beginFollowUpAction(alive)) {
-                                    importDialog();
+                                    CloudTvMobilePanel.show(MainActivity.this);
                                 }
                             }
 
@@ -3678,6 +3614,7 @@ public final class MainActivity extends Activity {
     }
 
     void importDialog() {
+        if (MobileWebsiteSources.websiteOnly()) { MobileWebsiteSources.account(this); return; }
         if (!isTvDevice()) {
             MobileShell.showMobileImportDialog(this);
             return;
@@ -3688,10 +3625,12 @@ public final class MainActivity extends Activity {
     }
 
     void addressImportDialog() {
+        if (MobileWebsiteSources.websiteOnly()) { MobileWebsiteSources.account(this); return; }
         SourceController.addressImportDialog(this);
     }
 
     void pickConfig() {
+        if (MobileWebsiteSources.websiteOnly()) { MobileWebsiteSources.account(this); return; }
         SourceController.pickDocument(this, 41, "当前设备没有系统文件选择器。请安装文件管理器，或使用配置地址导入。");
     }
 
@@ -3811,6 +3750,8 @@ public final class MainActivity extends Activity {
     }
 
     void detail(Cms.Site s, Cms.Video listing, Cms.Video ready) {
+        // Curated metadata is not a subscription or a playback grant; actual playback still checks the chosen website site.
+        if(!CloudTvManagedSites.playable(this,s)&&!TvCuratedHome.isCuratedSite(s)&&!MobileCuratedDiscovery.isCuratedSite(s)){toast("该节目来源不在当前账号目录中");return;}
         if (!isTvDevice()) {
             MobileDetailScreen.show(this, s, listing, ready);
             return;
@@ -4048,6 +3989,8 @@ public final class MainActivity extends Activity {
     }
 
     void playerPage(Cms.Site s, Cms.Video v, Cms.Episode ep) {
+        if(!CloudTvManagedSites.playable(this,s)){toast("当前账号没有这条播放线路");return;}
+        cloudPlayingManaged=CloudTvManagedSites.managed(this,s)||CloudTvManagedSites.live(this,s);cloudPlayingSite=cloudPlayingManaged?s:null;
         PlaybackController.playerPage(this, s, v, ep);
     }
 
@@ -4715,6 +4658,7 @@ public final class MainActivity extends Activity {
     @Override
     protected void onResume() {
         super.onResume();
+        cloudSyncLifecycle.resume(this);
         if (prefs != null) CloudTvMobilePanel.foreground(this);
         externalActivityPending = false;
         activeActivity = this;
@@ -5071,6 +5015,7 @@ public final class MainActivity extends Activity {
 
     @Override
     protected void onPause() {
+        cloudSyncLifecycle.pause();
         resumed = false;
         clearStartupBootGuard(getCacheDir());
         cancelActiveTransition();

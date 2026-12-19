@@ -124,14 +124,7 @@ final class TvV17WelcomeHomeScreen {
         a.gap(heroCard, 12);
 
         // Lead copy
-        String lead =
-                zeroEnabled
-                        ? "所有已添加订阅当前均已停用。打开「管理订阅源」可重新开启任意订阅，原有配置、分组、收藏与观看历史均已完整保留。"
-                        : (noVodLinesEnabled
-                                ? "已启用订阅下当前没有开启的点播线路（直播频道、配置与观看历史均已保留）。打开「管理订阅源 → 管理线路」可随时恢复。"
-                                : (siteCount > 0
-                                        ? "已导入影视配置，选择一个可用片源即可进入大屏片库；也可以随时扫码追加新源或直接观看电视直播。"
-                                        : "专为客厅大屏打造的原生影音播放器。手机扫码导入影视或直播源，畅享 4K 杜比视界、全景声与丝滑遥控体验。"));
+        String lead=CloudTvTvStation.of(a).name().isEmpty()?(a.cloudCatalogLabel.isEmpty()?"登录网站账号后，已启用的线路将自动出现在首页。":a.cloudCatalogLabel):(a.cloudCatalogLabel.isEmpty()?"等待网站发布，或手动刷新。":a.cloudCatalogLabel);
         TextView subtitle = a.text(lead, 14f, 0xb8ebebf5);
         subtitle.setLineSpacing(a.dp(5), 1f);
         heroCard.addView(subtitle);
@@ -143,38 +136,10 @@ final class TvV17WelcomeHomeScreen {
         primaryRow.setClipChildren(false);
         primaryRow.setClipToPadding(false);
 
-        final View firstPrimary;
-        if (zeroEnabled || noVodLinesEnabled) {
-            firstPrimary =
-                    buildActionPill(
-                            "管理订阅源",
-                            "welcome-manage-subscriptions",
-                            true,
-                            () -> SourcePicker.showManageSubscriptions(a));
-            addPill(primaryRow, firstPrimary, false);
-            addPill(
-                    primaryRow,
-                    buildActionPill("＋ 添加新源", "welcome-add-source", false, a::importDialog),
-                    true);
-        } else if (a.config == null) {
-            firstPrimary = buildActionPill("＋ 导入我的配置", "primary", true, () -> a.importDialog());
-            addPill(primaryRow, firstPrimary, false);
-        } else {
-            firstPrimary = buildActionPill("选择片源开始浏览", "primary", true, a::chooseSources);
-            addPill(primaryRow, firstPrimary, false);
-            addPill(
-                    primaryRow,
-                    buildActionPill("＋ 添加新源", "welcome-add-source", false, a::importDialog),
-                    true);
-        }
-        addPill(
-                primaryRow,
-                buildActionPill(
-                        "电视直播",
-                        "welcome-live",
-                        false,
-                        a::openLiveFromEntryClick),
-                true);
+        final boolean signed=!CloudTvTvStation.of(a).name().isEmpty();
+        final View firstPrimary=buildActionPill(signed?"刷新网站订阅":"登录后获取订阅","primary",true,()->{if(signed)CloudTvTvReceiver.refresh(a,true);else CloudTvTvReceiver.show(a);});
+        addPill(primaryRow,firstPrimary,false);
+        if(signed)addPill(primaryRow,buildActionPill("账号与设备","welcome-account",false,()->CloudTvTvReceiver.show(a)),true);
         heroCard.addView(primaryRow, new LinearLayout.LayoutParams(-1, -2));
         a.gap(heroCard, 12);
 
@@ -228,8 +193,8 @@ final class TvV17WelcomeHomeScreen {
                 rightCol,
                 GLYPH_QR,
                 0xff60a5fa,
-                "扫码即导 · 免遥控打字",
-                "手机扫码即可输入订阅网址，或直接上传本地 TXT / JSON / M3U 直播文件。",
+                "账号订阅 · 离线可用",
+                "登录后自动获取该账号的网站线路，网站暂时离线仍可使用上次有效的目录。",
                 false);
         addFeatureCard(
                 rightCol,

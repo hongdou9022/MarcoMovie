@@ -190,17 +190,6 @@ final class MobileHomePage {
         List<MobileEditorialChrome.TopActionSpec> specs = new ArrayList<>(3);
         specs.add(
                 new MobileEditorialChrome.TopActionSpec(
-                        "home-depot-btn",
-                        null,
-                        "多仓与订阅管理",
-                        MobileIcons.IC_FOLDER,
-                        "多仓",
-                        false,
-                        () ->
-                                SourcePicker.showMobileDepotCardsSheet(
-                                        a, hasConfig && hasMultiDepots ? 0 : 1)));
-        specs.add(
-                new MobileEditorialChrome.TopActionSpec(
                         null,
                         "source-switcher",
                         "换源",
@@ -212,8 +201,8 @@ final class MobileHomePage {
                         "换源",
                         false,
                         hasConfig
-                                ? (Runnable) shell::showQuickSourceAndModeSheet
-                                : () -> UiWidgets.showMobileImportDialog(a)));
+                                ? (Runnable) () -> MobileWebsiteSources.choose(a)
+                                : () -> CloudTvMobilePanel.show(a)));
         specs.add(
                 new MobileEditorialChrome.TopActionSpec(
                         "home-config-center-btn",
@@ -838,10 +827,10 @@ final class MobileHomePage {
                 a,
                 box,
                 MobileIcons.IC_FOLDER,
-                "导入其他配置网址 / 本地包",
+                "网站账号与设备",
                 p.bgSubtle,
                 p.accent,
-                () -> UiWidgets.showMobileImportDialog(a));
+                () -> CloudTvMobilePanel.show(a));
 
         sv.addView(box, new ScrollView.LayoutParams(-1, -2));
         container.addView(sv, new FrameLayout.LayoutParams(-1, -1));
@@ -1160,26 +1149,22 @@ final class MobileHomePage {
     private static final class ClassicHomeTopBar {
         final LinearLayout root;
         final BrandHeaderViews brandHeader;
-        final HeaderActionPill depotPill;
         final HeaderActionPill sourcePill;
         final HeaderActionPill configPill;
 
         ClassicHomeTopBar(
                 LinearLayout root,
                 BrandHeaderViews brandHeader,
-                HeaderActionPill depotPill,
                 HeaderActionPill sourcePill,
                 HeaderActionPill configPill) {
             this.root = root;
             this.brandHeader = brandHeader;
-            this.depotPill = depotPill;
             this.sourcePill = sourcePill;
             this.configPill = configPill;
         }
 
         void applyPolarity(MainActivity a, boolean overHero, MobileTheme.Palette p) {
             brandHeader.applyLightInk(overHero || p.isDark);
-            depotPill.applyPolarity(a, overHero, p);
             sourcePill.applyPolarity(a, overHero, p);
             configPill.applyPolarity(a, overHero, p);
         }
@@ -1315,31 +1300,12 @@ final class MobileHomePage {
         final boolean hasDriveLoggedIn = NetdiskStore.loggedInCount(a) > 0;
         final int heroAccent = 0xFF5AC8FA;
 
-        HeaderActionPill depotPill =
-                buildHeaderActionPill(
-                        a,
-                        "home-depot-btn",
-                        null,
-                        "多仓与订阅管理",
-                        MobileIcons.IC_FOLDER,
-                        "多仓",
-                        p.textSecondary,
-                        heroAccent,
-                        false,
-                        p,
-                        () ->
-                                SourcePicker.showMobileDepotCardsSheet(
-                                        a, hasConfig && hasMultiDepots ? 0 : 1));
-        LinearLayout.LayoutParams dpLp = new LinearLayout.LayoutParams(-2, a.dp(34));
-        dpLp.rightMargin = a.dp(5);
-        topRow.addView(depotPill.root, dpLp);
-
         HeaderActionPill sourcePill =
                 buildHeaderActionPill(
                         a,
                         null,
                         "source-switcher",
-                        hasConfig ? "切换片源" : "导入片源",
+                        hasConfig ? "切换片源" : "登录后获取订阅",
                         hasConfig
                                 ? (a.privateMode
                                         ? MobileIcons.IC_PRIVACY
@@ -1351,8 +1317,8 @@ final class MobileHomePage {
                         false,
                         p,
                         hasConfig
-                                ? (Runnable) shell::showQuickSourceAndModeSheet
-                                : () -> UiWidgets.showMobileImportDialog(a));
+                                ? (Runnable) () -> MobileWebsiteSources.choose(a)
+                                : () -> CloudTvMobilePanel.show(a));
         LinearLayout.LayoutParams spLp = new LinearLayout.LayoutParams(-2, a.dp(34));
         spLp.rightMargin = a.dp(5);
         topRow.addView(sourcePill.root, spLp);
@@ -1373,7 +1339,7 @@ final class MobileHomePage {
         topRow.addView(configPill.root, new LinearLayout.LayoutParams(-2, a.dp(34)));
 
         floatingTopBar.addView(topRow, new LinearLayout.LayoutParams(-1, -2));
-        return new ClassicHomeTopBar(floatingTopBar, brandHeader, depotPill, sourcePill, configPill);
+        return new ClassicHomeTopBar(floatingTopBar, brandHeader, sourcePill, configPill);
     }
 
     private static void renderSourceHome(

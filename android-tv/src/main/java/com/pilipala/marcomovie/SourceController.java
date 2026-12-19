@@ -84,6 +84,7 @@ final class SourceController {
     }
 
     static String fetchImport(android.content.Context context, String address) throws Exception {
+        if (TvWebsiteSources.websiteOnly()) throw new java.io.IOException("订阅仅由登录网站提供");
         if (!com.pilipala.emby.CheckedScript.matches(address)) return Cms.fetchImport(address);
         com.pilipala.emby.CheckedScript script = com.pilipala.emby.CheckedScript.read(address);
         if (com.pilipala.catpaw.CatPawHost.isBundle(script.code))
@@ -106,6 +107,8 @@ final class SourceController {
     }
 
     static boolean available(MainActivity a, Cms.Config cfg, Cms.Site s) {
+        if(CloudTvManagedSites.tagged(s))return TvWebsiteSources.allowed(s);
+        if(!CloudTvManagedSites.independent(s))return false;
         if (s == null) return false;
         String api = s.api == null ? "" : s.api;
         return api.startsWith(com.pilipala.emby.EmbyLibrary.PREFIX)
@@ -195,7 +198,7 @@ final class SourceController {
 
     static SourceEngine engine(MainActivity a, Cms.Site s, TvSearchContext context)
             throws Exception {
-        SourceEngine managed=CloudTvDanmu.managedEngine(a,s);
+        SourceEngine managed=CloudTvManagedSites.managedEngine(a,s);
         if(managed!=null)return managed;
         if (Thread.currentThread().isInterrupted()) throw new InterruptedException();
         final Cms.Config snapshot;
@@ -1697,6 +1700,7 @@ final class SourceController {
     }
 
     static void pickDocument(MainActivity a, int requestCode, String missingPickerNotice) {
+        if ((requestCode==41 || requestCode==47) && TvWebsiteSources.websiteOnly()) { TvWebsiteSources.account(a); return; }
         if (tryLaunchSystemDocumentPicker(a, Intent.ACTION_OPEN_DOCUMENT, requestCode)) {
             return;
         }
@@ -1711,6 +1715,7 @@ final class SourceController {
     }
 
     static void addressImportDialog(MainActivity a) {
+        if (TvWebsiteSources.websiteOnly()) { TvWebsiteSources.account(a); return; }
         String existingOrigin = a.prefs.getString(Prefs.ORIGIN, "");
         if (SubscriptionManager.isMergedOrigin(existingOrigin)) existingOrigin = "";
         AddressInput input =
@@ -1938,6 +1943,7 @@ final class SourceController {
     static SubscriptionManager.MergedResult fetchAndMergeImportSpecs(
             MainActivity a, List<SubscriptionManager.ImportSpec> specs, boolean appendToExisting)
             throws Exception {
+        if (TvWebsiteSources.websiteOnly()) throw new java.io.IOException("订阅仅由登录网站提供");
         return fetchAndMergeImportSpecs(a, specs, appendToExisting, null, "");
     }
 
@@ -1948,10 +1954,11 @@ final class SourceController {
             org.json.JSONArray preserveDepots,
             String preserveWarehouseRoot)
             throws Exception {
+        if (TvWebsiteSources.websiteOnly()) throw new java.io.IOException("订阅仅由登录网站提供");
         if (specs == null || specs.isEmpty()) {
             throw new IOException("请至少提供一个有效的订阅地址");
         }
-        ConfigLibrary library = new ConfigLibrary(a.configStore.directory);
+        ConfigLibrary library = ConfigLibrary.forWebsiteClient(a.configStore.directory);
         long now = System.currentTimeMillis();
         final class FetchedSpecOutcome {
             final SubscriptionManager.ImportSpec spec;
@@ -2236,7 +2243,7 @@ final class SourceController {
     static void mergeSavedSubscriptions(
             final MainActivity a, final List<ConfigLibrary.Entry> chosen) {
         if (a == null || chosen == null || chosen.isEmpty()) return;
-        final ConfigLibrary library = new ConfigLibrary(a.configStore.directory);
+        final ConfigLibrary library = ConfigLibrary.forWebsiteClient(a.configStore.directory);
         a.toast("正在合并 " + chosen.size() + " 个订阅并自动分组…");
         a.worker.execute(
                 () -> {
@@ -2309,6 +2316,7 @@ final class SourceController {
      * user site edits and multi-source groups.
      */
     static void runDailyAutoUpdateIfNeeded(final MainActivity a, final boolean force) {
+        if (TvWebsiteSources.websiteOnly()) return;
         if (a == null
                 || a.privateMode
                 || a.prefs == null
@@ -2336,7 +2344,7 @@ final class SourceController {
         }
         final String snapshotOrigin = a.configOrigin == null ? "" : a.configOrigin;
         final String snapshotRaw = a.config != null && a.config.raw != null ? a.config.raw : "";
-        final ConfigLibrary library = new ConfigLibrary(a.configStore.directory);
+        final ConfigLibrary library = ConfigLibrary.forWebsiteClient(a.configStore.directory);
         a.worker.execute(
                 () -> {
                     try {
@@ -2579,6 +2587,7 @@ final class SourceController {
     }
 
     static void onActivityResult(MainActivity a, int request, int result, Intent data) {
+        if (request==41 || request==47) return; // Reserved legacy subscription pickers only.
         if (request == UpdateScreen.INSTALL) {
             UpdateScreen.result(a);
             return;
@@ -2840,6 +2849,7 @@ final class SourceController {
     }
 
     static void showLiveImportDialog(MainActivity a) {
+        if (TvWebsiteSources.websiteOnly()) { TvWebsiteSources.account(a); return; }
         LinearLayout panel = a.vertical();
         if (!a.isTvDevice()) panel.setPadding(a.dp(4), a.dp(6), a.dp(4), a.dp(4));
 
@@ -3073,6 +3083,7 @@ final class SourceController {
      */
     static String importLiveFileBytesSync(MainActivity a, String fileName, byte[] rawBytes)
             throws Exception {
+        if (TvWebsiteSources.websiteOnly()) throw new java.io.IOException("订阅仅由登录网站提供");
         if (rawBytes == null || rawBytes.length == 0) {
             throw new IllegalArgumentException("上传的文件为空");
         }
@@ -3180,6 +3191,7 @@ final class SourceController {
     }
 
     static void importLiveTextOrUrl(MainActivity a, String rawInput) {
+        if (TvWebsiteSources.websiteOnly()) { TvWebsiteSources.account(a); return; }
         final String text = rawInput == null ? "" : rawInput.trim();
         if (text.isEmpty()) {
             a.toast("请输入直播源网址或内容");
@@ -3249,6 +3261,7 @@ final class SourceController {
 
     static void mergeOrSaveConfig(MainActivity a, Cms.Config incoming, String origin, boolean merge)
             throws Exception {
+        if (TvWebsiteSources.websiteOnly()) throw new java.io.IOException("订阅仅由登录网站提供");
         String resolvedOrigin = origin != null ? origin.trim() : "";
         if (resolvedOrigin.isEmpty() && incoming != null && incoming.origin != null) {
             resolvedOrigin = incoming.origin.trim();
@@ -3264,7 +3277,7 @@ final class SourceController {
                 && !a.privateMode
                 && a.multiSourceStore != null
                 && a.configStore != null) {
-            ConfigLibrary library = new ConfigLibrary(a.configStore.directory);
+            ConfigLibrary library = ConfigLibrary.forWebsiteClient(a.configStore.directory);
             if (!a.multiSourceStore.readState().initialized
                     && a.config != null
                     && a.config.raw != null
@@ -3382,15 +3395,17 @@ final class SourceController {
     }
 
     static void saveConfig(MainActivity a, Cms.Config c, String origin) throws Exception {
+        if (TvWebsiteSources.websiteOnly()) throw new java.io.IOException("订阅仅由登录网站提供");
         saveConfig(a, c, origin, false);
     }
 
     static void saveConfig(MainActivity a, Cms.Config c, String origin, boolean appendToExisting)
             throws Exception {
+        if (TvWebsiteSources.websiteOnly()) throw new java.io.IOException("订阅仅由登录网站提供");
         if (!c.warehouse.isEmpty()) origin = c.warehouse;
         else if (!c.origin.isEmpty()) origin = c.origin;
         if (origin == null) origin = "";
-        ConfigLibrary library = new ConfigLibrary(a.configStore.directory);
+        ConfigLibrary library = ConfigLibrary.forWebsiteClient(a.configStore.directory);
         String selected = a.prefs.getString(Prefs.SELECTED_SITE, "");
         boolean isLocalFile = ConfigLibrary.isLocalFileOrigin(origin);
         boolean incomingIsEffectiveRuntime =

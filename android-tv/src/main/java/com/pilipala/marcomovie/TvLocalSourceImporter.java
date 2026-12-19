@@ -32,7 +32,7 @@ final class TvLocalSourceImporter {
         initialConfig = activity.config;
         initialOrigin = activity.configOrigin;
         store = activity.isTvDevice() && !activity.privateMode ? activity.multiSourceStore : null;
-        library = store == null ? null : new ConfigLibrary(scope.directory);
+        library = store == null ? null : ConfigLibrary.forWebsiteClient(scope.directory);
     }
 
     static void importSelection(MainActivity a, Intent intent, boolean preferLive) {

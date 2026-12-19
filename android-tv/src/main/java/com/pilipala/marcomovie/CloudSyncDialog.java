@@ -109,7 +109,7 @@ final class CloudSyncDialog {
     static final String PREF_WEBDAV_SYNC_HISTORY = "webdav_sync_history";
 
     static boolean isSyncSubscriptionsEnabled(MainActivity a) {
-        return a != null && a.prefs != null && a.prefs.getBoolean(Prefs.WEBDAV_SYNC_SUBS, true);
+        return false; // The website alone owns subscriptions; WebDAV still handles progress/favorites.
     }
 
     static boolean isSyncHistoryEnabled(MainActivity a) {
@@ -121,7 +121,7 @@ final class CloudSyncDialog {
         if (a.privateMode) return "隐私空间已隔离（不参与云同步）";
         if (!isConfigured(a)) return "支持坚果云 / Nextcloud / Alist / 群晖 WebDAV 与局域网互传";
         boolean auto = a.prefs.getBoolean(Prefs.WEBDAV_AUTO, true);
-        boolean subs = a.prefs.getBoolean(Prefs.WEBDAV_SYNC_SUBS, true);
+        boolean subs = isSyncSubscriptionsEnabled(a);
         boolean hist = a.prefs.getBoolean(PREF_WEBDAV_SYNC_HISTORY, true);
         long lastTs = a.prefs.getLong(Prefs.SYNC_LAST_TIME, 0L);
         String lastStatus = a.prefs.getString(Prefs.SYNC_LAST_STATUS, "");
@@ -308,14 +308,14 @@ final class CloudSyncDialog {
         }
         final Context appCtx = a.getApplicationContext() != null ? a.getApplicationContext() : a;
         final SharedPreferences appPrefs =
-                appCtx.getSharedPreferences(Prefs.FILE, Context.MODE_PRIVATE);
+                a.prefs; // Capture account-filtered library rather than the raw multi-account file.
         final String url = appPrefs.getString(Prefs.WEBDAV_URL, "").trim();
         final boolean auto = appPrefs.getBoolean(Prefs.WEBDAV_AUTO, true);
         if (url.isEmpty() || !auto) return;
         lastExitPushActivityRef = new WeakReference<>(a);
         RUNTIME.cancelOwned(a);
         final String user = appPrefs.getString(Prefs.WEBDAV_USER, "").trim();
-        final boolean syncSubs = appPrefs.getBoolean(Prefs.WEBDAV_SYNC_SUBS, true);
+        final boolean syncSubs = isSyncSubscriptionsEnabled(a);
         final boolean syncHist = appPrefs.getBoolean(PREF_WEBDAV_SYNC_HISTORY, true);
         final File filesDir = appCtx.getFilesDir();
 
@@ -416,9 +416,9 @@ final class CloudSyncDialog {
     /** Collects non-private subscriptions from {@link ConfigLibrary} and active config. */
     static List<CloudSync.SubscriptionItem> collectPublicSubscriptions(MainActivity a) {
         List<CloudSync.SubscriptionItem> out = new ArrayList<>();
-        if (a == null || a.privateMode || a.configStore == null) return out;
+        if (!isSyncSubscriptionsEnabled(a) || a == null || a.privateMode || a.configStore == null) return out;
         try {
-            ConfigLibrary library = new ConfigLibrary(a.configStore.directory);
+            ConfigLibrary library = ConfigLibrary.forWebsiteClient(a.configStore.directory);
             if (a.config != null
                     && a.config.raw != null
                     && !a.config.raw.isEmpty()
@@ -483,7 +483,7 @@ final class CloudSyncDialog {
         List<CloudSync.SubscriptionItem> out = new ArrayList<>();
         if (filesDir == null || prefs == null) return out;
         try {
-            ConfigLibrary library = new ConfigLibrary(filesDir);
+            ConfigLibrary library = ConfigLibrary.forWebsiteClient(filesDir);
             TvMultiSourceStore.State switches = new TvMultiSourceStore(filesDir).readState();
             String currentSelectedSite = prefs.getString(Prefs.SELECTED_SITE, "");
             for (ConfigLibrary.Entry entry : library.entries()) {
@@ -515,7 +515,7 @@ final class CloudSyncDialog {
 
     private static void storeMergedSubscriptions(MainActivity a, File filesDir,
             List<CloudSync.SubscriptionItem> mergedSubs, String tombstonesJson) throws Exception {
-        ConfigLibrary library = new ConfigLibrary(filesDir);
+        ConfigLibrary library = ConfigLibrary.forWebsiteClient(filesDir);
         TvMultiSourceStore store = new TvMultiSourceStore(filesDir);
         CloudSync.Tombstones tombs = CloudSync.Tombstones.read(tombstonesJson);
         Set<String> keepIds = new HashSet<>();
@@ -555,14 +555,14 @@ final class CloudSyncDialog {
 
     private static boolean applyMergedSubscriptions(MainActivity a, List<CloudSync.SubscriptionItem> mergedSubs,
             String tombstonesJson) throws Exception {
-        if (a == null || a.privateMode || a.configStore == null || mergedSubs == null) return false;
+        if (!isSyncSubscriptionsEnabled(a) || a == null || a.privateMode || a.configStore == null || mergedSubs == null) return false;
         File dir = a.configStore.directory;
         long previousRevision = a.multiSourceStore.currentRevision();
         storeMergedSubscriptions(a, dir, mergedSubs, tombstonesJson);
         if (previousRevision == a.multiSourceStore.currentRevision()
                 && TvMultiSourceStore.isEffectiveRuntimeConfig(a.config, a.configOrigin)) return true;
         TvMultiSourceStore.EffectiveBuild built = a.multiSourceStore.buildEffectiveConfig(
-                new ConfigLibrary(dir), a.prefs.getString(Prefs.PREFERRED_SITE, ""),
+                ConfigLibrary.forWebsiteClient(dir), a.prefs.getString(Prefs.PREFERRED_SITE, ""),
                 (cfg, site) -> SourceController.available(a, cfg, site));
         runOnMainSync(a, () -> {
             if (a.privateMode || a.isFinishing() || a.isDestroyed()) return;
@@ -1368,7 +1368,7 @@ final class CloudSyncDialog {
         final TvToggleRow autoToggle =
                 new TvToggleRow(
                         a,
-                        "开启后台自动云同步（启动自动拉取，播放进度、收藏与订阅变更自动推送）",
+                        "开启后台自动云同步（启动自动拉取，播放进度与收藏变更自动推送）",
                         "cloud-sync-auto-toggle",
                         a.prefs.getBoolean(Prefs.WEBDAV_AUTO, true),
                         null);
@@ -1380,7 +1380,7 @@ final class CloudSyncDialog {
                         a,
                         "同时同步我的订阅源配置（新设备一次同步即可拿到公开订阅源 + 进度 + 收藏，不含隐私空间）",
                         "cloud-sync-subs-toggle",
-                        a.prefs.getBoolean(Prefs.WEBDAV_SYNC_SUBS, true),
+                        isSyncSubscriptionsEnabled(a),
                         checked ->
                                 a.prefs.edit().putBoolean(Prefs.WEBDAV_SYNC_SUBS, checked).apply());
         panel.addView(subsToggle.row, new LinearLayout.LayoutParams(-1, -2));

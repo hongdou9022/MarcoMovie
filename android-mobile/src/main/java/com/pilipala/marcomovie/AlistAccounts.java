@@ -360,10 +360,7 @@ final class AlistAccounts {
                                                                     cfg -> {
                                                                         JSONObject siteJson =
                                                                                 toSiteJson(cfg);
-                                                                        SourceController
-                                                                                .mergeOrSaveConfig(
-                                                                                        a,
-                                                                                        Cms
+                                                                        MobilePersonalMedia.site(Cms
                                                                                                 .parseConfig(
                                                                                                         new JSONObject()
                                                                                                                 .put(
@@ -372,9 +369,7 @@ final class AlistAccounts {
                                                                                                                                 .put(
                                                                                                                                         siteJson))
                                                                                                                 .toString(),
-                                                                                                        ""),
-                                                                                        "",
-                                                                                        true);
+                                                                                                        ""));
                                                                     },
                                                                     candidate,
                                                                     existing);
@@ -599,41 +594,12 @@ final class AlistAccounts {
 
     private static void openMountInApp(MainActivity a, AlistEngine.MountConfig mount) {
         if (a == null || mount == null) return;
-        Cms.Site target = null;
-        if (a.config != null && a.config.sites != null) {
-            for (Cms.Site s : a.config.sites) {
-                if (s != null && mount.apiUri().equals(s.api)) {
-                    target = s;
-                    break;
-                }
-            }
-        }
-        if (target == null) {
-            try {
-                JSONObject siteJson = toSiteJson(mount);
-                SourceController.mergeOrSaveConfig(
-                        a,
-                        Cms.parseConfig(
-                                new JSONObject()
-                                        .put("sites", new JSONArray().put(siteJson))
-                                        .toString(),
-                                ""),
-                        "",
-                        true);
-            } catch (Exception ignored) {
-            }
-            if (a.config != null && a.config.sites != null) {
-                for (Cms.Site s : a.config.sites) {
-                    if (s != null && mount.apiUri().equals(s.api)) {
-                        target = s;
-                        break;
-                    }
-                }
-            }
-        }
+        Cms.Site target;
+        try{target=MobilePersonalMedia.site(Cms.parseConfig(new JSONObject().put("sites",new JSONArray().put(toSiteJson(mount))).toString(),""));}
+        catch(Exception invalid){a.toast("无法打开个人媒体库");return;}
         if (target != null) {
             final Cms.Site chosen = target;
-            a.prefs.edit().putString(Prefs.SELECTED_SITE, chosen.key).apply();
+            // Personal libraries never select or replace a website line.
             a.open(
                     new MainActivity.Screen(
                             () ->
@@ -648,7 +614,7 @@ final class AlistAccounts {
     }
 
     private static void removeMountFromActiveConfig(MainActivity a, AlistEngine.MountConfig mount) {
-        if (a == null || mount == null || a.config == null || a.config.sites == null) return;
+        if (MobileWebsiteSources.websiteOnly() || a == null || mount == null || a.config == null || a.config.sites == null) return;
         boolean removed = false;
         for (Iterator<Cms.Site> it = a.config.sites.iterator(); it.hasNext(); ) {
             Cms.Site s = it.next();

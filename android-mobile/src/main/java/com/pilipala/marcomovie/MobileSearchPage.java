@@ -3580,7 +3580,7 @@ final class MobileSearchPage {
 
     static void showSearchGroupManagerSheet(final MainActivity a, final Runnable onChanged) {
         if (a == null || a.config == null) {
-            if (a != null) a.toast("请先导入订阅片源配置");
+            if (a != null) a.toast("请先登录网站账号并获取线路");
             return;
         }
         syncPinnedSitesForActiveConfig(a);
@@ -4642,14 +4642,7 @@ final class MobileSearchPage {
     }
 
     static Cms.Config loadDepotConfigSync(MainActivity a, String depotUrl) throws Exception {
-        if (a == null || depotUrl == null || depotUrl.trim().isEmpty()) return null;
-        String cleanUrl = depotUrl.trim();
-        Cms.Config cached = DEPOT_CONFIG_CACHE.get(cleanUrl);
-        if (cached != null) return cached;
-        Cms.Config parsed = Cms.parseConfig(SourceController.fetchImport(a, cleanUrl), cleanUrl);
-        SourcePicker.applyEdits(a, parsed, cleanUrl);
-        DEPOT_CONFIG_CACHE.put(cleanUrl, parsed);
-        return parsed;
+        throw new java.io.IOException("外部仓库已停用，请使用网站线路");
     }
 
     static Cms.Site cloneDepotSite(

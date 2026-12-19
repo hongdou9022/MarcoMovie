@@ -28,9 +28,12 @@ final class ConfigLibrary {
 
     final File directory;
 
-    ConfigLibrary(File configDirectory) {
-        directory = new File(configDirectory, "subscriptions");
-    }
+    private final boolean dormant;
+    ConfigLibrary(File configDirectory) { this(configDirectory,false); }
+    private ConfigLibrary(File configDirectory,boolean dormant) { this.dormant=dormant;directory=new File(configDirectory,"subscriptions"); }
+    /** Client UI and background callbacks cannot enumerate or mutate the archival subscription store. */
+    static ConfigLibrary forWebsiteClient(File dir) {return new ConfigLibrary(dir,true);}
+    private void requireArchiveWriter() throws IOException {if(dormant)throw new IOException("历史订阅只保留，不参与网站订阅");}
 
     static String hash(String value) throws Exception {
         byte[] bytes =
@@ -60,6 +63,7 @@ final class ConfigLibrary {
     }
 
     List<Entry> entries() throws Exception {
+        if(dormant)return Collections.emptyList();
         synchronized (LOCK) {
             JSONArray items = index();
             List<Entry> out = new ArrayList<>();
@@ -69,11 +73,13 @@ final class ConfigLibrary {
     }
 
     Entry remember(String raw, String origin, String name, String selected) throws Exception {
+        requireArchiveWriter();
         return remember(raw, origin, name, selected, System.currentTimeMillis());
     }
 
     Entry remember(String raw, String origin, String name, String selected, long updatedAt)
             throws Exception {
+        requireArchiveWriter();
         synchronized (LOCK) {
             String source = origin == null ? "" : origin.trim();
             String id = identity(source, raw), digest = hash(raw);
@@ -119,6 +125,7 @@ final class ConfigLibrary {
             String newRaw,
             long updatedAt)
             throws Exception {
+        requireArchiveWriter();
         synchronized (LOCK) {
             String source = origin == null ? "" : origin.trim();
             if (source.isEmpty()) return null;
@@ -167,6 +174,7 @@ final class ConfigLibrary {
     }
 
     Entry rename(String id, String newName) throws Exception {
+        requireArchiveWriter();
         if (id == null || id.isEmpty()) return null;
         String clean = newName == null ? "" : newName.trim();
         if (clean.isEmpty()) return null;
@@ -195,6 +203,7 @@ final class ConfigLibrary {
      */
     Entry updateEntry(String oldId, String newOrigin, String newRaw, String newName)
             throws Exception {
+        requireArchiveWriter();
         if (oldId == null || oldId.isEmpty()) return null;
         String cleanName = newName == null ? "" : newName.trim();
         if (cleanName.isEmpty()) return null;
@@ -255,6 +264,7 @@ final class ConfigLibrary {
     }
 
     int removeBatch(Collection<String> ids) throws Exception {
+        requireArchiveWriter();
         if (ids == null || ids.isEmpty()) return 0;
         Set<String> targetIds = new HashSet<>();
         for (String id : ids) {
@@ -287,6 +297,7 @@ final class ConfigLibrary {
     }
 
     boolean remove(String id) throws Exception {
+        requireArchiveWriter();
         if (id == null || id.isEmpty()) return false;
         synchronized (LOCK) {
             JSONArray items = index();
@@ -314,6 +325,7 @@ final class ConfigLibrary {
 
     void rememberIfAbsent(String raw, String origin, String name, String selected)
             throws Exception {
+        requireArchiveWriter();
         synchronized (LOCK) {
             String id = identity(origin, raw);
             for (Entry entry : entries()) if (entry.id.equals(id)) return;
@@ -322,6 +334,7 @@ final class ConfigLibrary {
     }
 
     String raw(Entry entry) throws Exception {
+        requireArchiveWriter();
         String value = read(content(entry), 4 * 1024 * 1024);
         if (!hash(value).equals(entry.digest)) throw new IOException("保存的订阅内容损坏，原文件已保留");
         return value;

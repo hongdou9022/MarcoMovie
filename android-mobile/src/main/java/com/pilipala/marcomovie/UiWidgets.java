@@ -168,6 +168,7 @@ final class UiWidgets {
     }
 
     static void showMobileImportDialog(MainActivity a) {
+        if (MobileWebsiteSources.websiteOnly()){MobileWebsiteSources.account(a);return;}
         final MobileTheme.Palette p = MobileTheme.of(a);
         final MobileBottomSheet.SheetHandle[] handleRef = new MobileBottomSheet.SheetHandle[1];
         LinearLayout panel = a.vertical();

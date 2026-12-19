@@ -565,20 +565,7 @@ final class TvEmbyConnectDialog {
                                                                                         .put(siteJson))
                                                                         .toString(),
                                                                 "");
-                                                SourceController.mergeOrSaveConfig(
-                                                        a, parsedCfg, "", true);
-                                                Cms.Site resolved = null;
-                                                if (a.config != null && a.config.sites != null) {
-                                                    for (Cms.Site s : a.config.sites) {
-                                                        if (s != null && api.equals(s.api)) {
-                                                            resolved = s;
-                                                            break;
-                                                        }
-                                                    }
-                                                }
-                                                if (resolved == null && !parsedCfg.sites.isEmpty()) {
-                                                    resolved = parsedCfg.sites.get(0);
-                                                }
+                                                Cms.Site resolved=TvPersonalMedia.site(parsedCfg);
                                                 savedSiteRef.set(resolved);
                                                 passInput.setText("");
                                                 if (dialogRef[0] != null) dialogRef[0].dismiss();

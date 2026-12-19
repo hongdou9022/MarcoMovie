@@ -37,6 +37,7 @@ final class TvRemoteConfigDialog {
     private TvRemoteConfigDialog() {}
 
     static void show(final MainActivity a, final Runnable onDone) {
+        if(TvWebsiteSources.websiteOnly()){TvWebsiteSources.account(a);return;}
         if (a == null || a.isFinishing()) return;
         final String ip;
         try {
@@ -291,7 +292,7 @@ final class TvRemoteConfigDialog {
             // 2. Subscriptions & Depots
             JSONArray subsArr = new JSONArray();
             if (a.multiSourceStore != null && a.configStore != null && !a.privateMode) {
-                ConfigLibrary lib = new ConfigLibrary(a.configStore.directory);
+                ConfigLibrary lib = ConfigLibrary.forWebsiteClient(a.configStore.directory);
                 String activeRaw = a.config != null && a.config.raw != null ? a.config.raw : "";
                 String activeOrigin = a.configOrigin == null ? "" : a.configOrigin;
                 TvMultiSourceStore.State st =
@@ -580,7 +581,7 @@ final class TvRemoteConfigDialog {
                         && a.configStore != null
                         && !a.privateMode
                         && a.multiSourceStore.readState().initialized) {
-                    ConfigLibrary lib = new ConfigLibrary(a.configStore.directory);
+                    ConfigLibrary lib = ConfigLibrary.forWebsiteClient(a.configStore.directory);
                     a.multiSourceStore.switchSubscriptionDepot(
                             lib, rowSubId, rowWarehouseRoot, selected, System.currentTimeMillis());
                     final TvMultiSourceStore.EffectiveBuild built =
@@ -610,7 +611,7 @@ final class TvRemoteConfigDialog {
                 throw new Exception("当前模式暂不支持多仓管理");
             }
             final TvMultiSourceStore store = a.multiSourceStore;
-            final ConfigLibrary lib = new ConfigLibrary(a.configStore.directory);
+            final ConfigLibrary lib = ConfigLibrary.forWebsiteClient(a.configStore.directory);
             final String subId = body.optString("id", "").trim();
             if (subId.isEmpty()) throw new Exception("缺少订阅 ID");
             if ("toggle".equals(action)) {

@@ -367,8 +367,8 @@ final class LiveController {
                 a.config != null && a.config.origin != null && !a.config.origin.isEmpty()
                         ? a.config.origin
                         : a.configOrigin;
-        String customJson = a.prefs != null ? a.prefs.getString(Prefs.LIVE_SOURCES_JSON, "") : "";
-        String customUrl = a.prefs != null ? a.prefs.getString(Prefs.LIVE_URL, "") : "";
+        String customJson = ""; // No legacy locally imported playlist.
+        String customUrl = "";
         String customName = a.prefs != null ? a.prefs.getString(Prefs.LIVE_NAME, "自定义直播源") : "";
         List<LiveCatalog.Source> out =
                 new java.util.ArrayList<>(
@@ -1253,6 +1253,7 @@ final class LiveController {
                         : LocalProxy.rewrite(effectiveUrl);
         Cms.Site site = new Cms.Site();
         site.key = "live";
+        CloudTvManagedSites.rememberLive(a,site);
         site.name = source.name;
         site.api = resolvedUrl;
         site.type = 1;
@@ -1577,6 +1578,7 @@ final class LiveController {
         }
         Cms.Site site = new Cms.Site();
         site.key = "live";
+        CloudTvManagedSites.rememberLive(a,site);
         site.name = "回看";
         site.api = catchupUrl;
         site.type = 1;

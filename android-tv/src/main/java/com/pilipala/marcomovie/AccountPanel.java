@@ -2034,7 +2034,7 @@ final class AccountPanel {
                                 () -> {
                                     try {
                                         ConfigLibrary lib =
-                                                new ConfigLibrary(a.configStore.directory);
+                                                ConfigLibrary.forWebsiteClient(a.configStore.directory);
                                         java.util.List<ConfigLibrary.Entry> mergeable =
                                                 new java.util.ArrayList<>();
                                         for (ConfigLibrary.Entry e : lib.entries()) {

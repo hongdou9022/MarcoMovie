@@ -112,7 +112,7 @@ final class TvMultiSourceStore {
             try {
                 TvMultiSourceStore.State msState = a.multiSourceStore.readState();
                 if (msState.initialized) {
-                    ConfigLibrary lib = new ConfigLibrary(a.configStore.directory);
+                    ConfigLibrary lib = ConfigLibrary.forWebsiteClient(a.configStore.directory);
                     SiteResolution res =
                             a.multiSourceStore.resolveStoredSiteKey(stored, a.config, lib);
                     if (res.status != SiteResolution.STATUS_AMBIGUOUS

@@ -23,63 +23,109 @@ final class CloudTvSession {
     private CloudTvSession(Context c) {
         app=c; prefs=c.getSharedPreferences(VAULT,Context.MODE_PRIVATE);
         String sealed=prefs.getString("sealed","");
-        if(!sealed.isEmpty())try {active=new JSONObject(SecureStorage.decrypt(sealed));} catch(Exception ignored){prefs.edit().remove("sealed").apply();}
+        if(!prefs.getBoolean("signedOut",false)&&!sealed.isEmpty())try {active=new JSONObject(SecureStorage.decrypt(sealed));} catch(Exception ignored){prefs.edit().remove("sealed").apply();}
     }
-    static String origin(String s) throws Exception {
-        URI u=new URI(s.trim());
-        if(!"https".equalsIgnoreCase(u.getScheme()) || u.getHost()==null || u.getUserInfo()!=null || u.getQuery()!=null || u.getFragment()!=null || !(u.getPath().isEmpty()||"/".equals(u.getPath())))throw new IOException("请输入不带路径的 HTTPS 服务地址");
-        return new URI("https",null,u.getHost().toLowerCase(java.util.Locale.ROOT),u.getPort(),null,null,null).toASCIIString();
-    }
+    static String origin(String value)throws Exception{return MobileAccountOrigin.parse(value);}
     static String identity(String s) throws Exception {
         byte[] bytes=MessageDigest.getInstance("SHA-256").digest(s.getBytes(StandardCharsets.UTF_8));
         StringBuilder out=new StringBuilder();for(byte b:bytes)out.append(String.format(java.util.Locale.ROOT,"%02x",b&255));return out.toString();
     }
     private void keep() {
         if(active==null){prefs.edit().remove("sealed").commit();return;}
-        try {String ciphertext=SecureStorage.encrypt(active.toString());if(ciphertext==null||ciphertext.isEmpty())throw new IOException();prefs.edit().putString("sealed",ciphertext).commit();}
+        try {String ciphertext=SecureStorage.encrypt(active.toString());if(ciphertext==null||ciphertext.isEmpty())throw new IOException();prefs.edit().putString("sealed",ciphertext).remove("signedOut").commit();}
         catch(Exception unavailable){prefs.edit().remove("sealed").commit();} // session stays in memory only
     }
     synchronized String owner() throws Exception {ensure();return identity(active.getString("origin")+"\n"+active.getString("userId"));}
     synchronized String username(){return active==null?"":active.optString("username");}
+    synchronized boolean persisted(){return !prefs.getString("sealed","").isEmpty()&&!prefs.getBoolean("signedOut",false);}
     synchronized String kind() throws Exception {ensure();return active.getString("kind");}
     synchronized String service() throws Exception {ensure();return active.getString("origin");}
     private void ensure() throws IOException {if(active==null)throw new IOException("请先登录 CloudTV");}
-    synchronized void login(String raw,String name,String password) throws Exception {
-        if(active!=null)throw new IOException("请先退出当前账号");
+    private final Object loginLock=new Object();
+    private final java.util.Set<HttpURLConnection> requests=java.util.Collections.newSetFromMap(new java.util.concurrent.ConcurrentHashMap<HttpURLConnection,Boolean>());
+    private void cancelRequests(){for(HttpURLConnection connection:requests)try{connection.disconnect();}catch(RuntimeException ignored){}}
+    void login(String raw,String name,String password) throws Exception {
+        synchronized(loginLock){long started;synchronized(this){started=epoch;if(active!=null)throw new IOException("请先退出当前账号");}
         String base=origin(raw),install=prefs.getString("installation",""),kind=prefs.getString("kind","");
         if(install.isEmpty()){install=UUID.randomUUID().toString();kind=app.getResources().getConfiguration().smallestScreenWidthDp>=600?"android_pad":"android_phone";if(!prefs.edit().putString("installation",install).putString("kind",kind).commit())throw new IOException("无法登记安装实例");}
-        Reply r=request(base,"/api/v2/auth/login","POST",new JSONObject().put("username",name.trim()).put("password",password).put("clientKind",kind).put("installationId",install),null,null,null);r.ok();
+        Reply r=request(base,"/api/v2/auth/login","POST",new JSONObject().put("username",name.trim()).put("password",password).put("clientKind",kind).put("installationId",install),null,null,null);if(r.status==401)throw new IOException("账号或密码错误，或账号不可用");if(r.status==403)throw new IOException("此设备已被撤销或类型不匹配");r.ok();
         JSONObject b=r.json(),user=b.getJSONObject("user");
-        active=new JSONObject().put("origin",base).put("userId",user.getString("id")).put("username",user.getString("username")).put("kind",kind)
-            .put("access",b.getString("accessToken")).put("refresh",b.getString("refreshToken"));keep();
+        JSONObject next=new JSONObject().put("origin",base).put("userId",user.getString("id")).put("username",user.getString("username")).put("kind",kind)
+            .put("deviceId",required(b,"deviceId")).put("access",required(b,"accessToken")).put("refresh",required(b,"refreshToken"));synchronized(this){if(epoch!=started||active!=null)throw new IOException("登录已取消，请重试");active=next;++epoch;keep();}}
     }
-    synchronized void logout() {
-        if(active!=null)try {call("POST","/api/v2/auth/logout",new JSONObject(),null,null);}catch(Exception ignored){}finally{active=null;CloudTvDanmu.clear();keep();}
+    private volatile long epoch;
+    long generation(){return epoch;}
+    private void invalidate() {
+        ++epoch;cancelRequests();
+        try { if(active!=null){String key=owner();
+            // Clear the durable credential before deleting subsidiary caches.
+            prefs.edit().remove("sealed").putBoolean("signedOut",true).commit();
+            new CloudTvManagedCatalog(app).clear(key);
+            app.getSharedPreferences("cloudtv_pref_baseline",0).edit().remove(key).remove(key+".remote").commit();
+        }}catch(Exception ignored){}finally{active=null;keep();}
     }
-    synchronized Reply call(String method,String path,JSONObject body,String header,String value) throws Exception {
-        ensure();String base=active.getString("origin");
-        Reply r=request(base,path,method,body,active.getString("access"),header,value);
+    void logout() {
+        final JSONObject former;
+        synchronized(this){former=active;invalidate();}
+        if(former!=null)try {request(former.getString("origin"),"/api/v2/auth/logout","POST",new JSONObject(),former.getString("access"),null,null);}catch(Exception offline){/* local logout already committed */}
+    }
+    private final Object rotation=new Object();
+    Reply call(String method,String path,JSONObject body,String header,String value) throws Exception {return call(generation(),method,path,body,header,value);}
+    Reply call(long expected,String method,String path,JSONObject body,String header,String value) throws Exception {
+        final long gen; final String base,initial;
+        synchronized(this){assertGeneration(expected); gen=expected;base=active.getString("origin");initial=active.getString("access");}
+        Reply r=request(base,path,method,body,initial,header,value);
+        assertGeneration(gen);
         if(r.status!=401 || "/api/v2/auth/logout".equals(path))return r;
-        Reply refresh=request(base,"/api/v2/auth/refresh","POST",new JSONObject().put("refreshToken",active.getString("refresh")),null,null,null);
-        if(refresh.status==401||refresh.status==403){active=null;CloudTvDanmu.clear();keep();throw new IOException("CloudTV 登录已失效");}
-        refresh.ok();JSONObject j=refresh.json();active.put("access",j.getString("accessToken")).put("refresh",j.getString("refreshToken"));keep();
-        return request(base,path,method,body,active.getString("access"),header,value);
+        final String token;
+        synchronized(rotation){
+            String oldRefresh;
+            synchronized(this){assertGeneration(gen);oldRefresh=initial.equals(active.getString("access"))?active.getString("refresh"):null;}
+            if(oldRefresh!=null){
+                Reply refresh=request(base,"/api/v2/auth/refresh","POST",new JSONObject().put("refreshToken",oldRefresh),null,null,null);
+                synchronized(this){assertGeneration(gen);
+                    if(refresh.status==401||refresh.status==403){invalidate();throw new IOException("CloudTV 登录已失效");}
+                    refresh.ok();JSONObject j=refresh.json();
+                    String access=required(j,"accessToken"),fresh=required(j,"refreshToken");
+                    active.put("access",access).put("refresh",fresh);keep();
+                }
+            }
+            synchronized(this){assertGeneration(gen);token=active.getString("access");}
+        }
+        r=request(base,path,method,body,token,header,value);
+        synchronized(this){assertGeneration(gen);if(r.status==401){invalidate();throw new IOException("CloudTV 登录已失效");}}
+        return r;
     }
+    synchronized void assertGeneration(long gen)throws IOException{ensure();if(gen!=epoch)throw new IOException("账号已切换");}
+    private static String required(JSONObject obj,String key)throws Exception{String s=obj.getString(key);if(s.trim().isEmpty())throw new IOException("账号响应无效");return s;}
+    synchronized String deviceId()throws Exception {ensure();return active.optString("deviceId","");}
+    void verifyIdentity()throws Exception{
+        long gen=generation();Reply r=call("GET","/api/v2/me",null,null,null);r.ok();JSONObject obj=r.json();
+        synchronized(this){assertGeneration(gen);String id=required(obj,"deviceId");if(!active.getString("userId").equals(obj.getString("id"))||!kind().equals(obj.optString("kind"))||(!deviceId().isEmpty()&&!deviceId().equals(id))){invalidate();throw new IOException("账号身份已改变");}
+            if(deviceId().isEmpty()){active.put("deviceId",id);keep();}}
+    }
+    org.json.JSONArray devices()throws Exception{verifyIdentity();Reply r=call("GET","/api/v2/me/devices",null,null,null);r.ok();return new org.json.JSONArray(r.body);}
+    void revoke(String id,long gen)throws Exception{assertGeneration(gen);if(!id.matches("[A-Za-z0-9_-]{1,128}"))throw new IOException("无效设备");String mine=deviceId();if(mine.isEmpty())throw new IOException("设备身份未确认");Reply r=call(gen,"DELETE","/api/v2/me/devices/"+id,null,null,null);r.ok();
+        synchronized(this){assertGeneration(gen);if(id.equals(mine))invalidate();}}
     static final class Reply {final int status;final String body,etag;long revision;Reply(int s,String b,String e){status=s;body=b;etag=e;}Reply at(long value){revision=value;return this;}
         JSONObject json() throws Exception{return new JSONObject(body);}void ok() throws IOException{if(status<200||status>=300)throw new IOException("CloudTV 请求失败（"+status+"）");}}
-    private static Reply request(String base,String path,String method,JSONObject body,String auth,String header,String value) throws Exception {
+    static long retryAt(java.net.HttpURLConnection c){long now=System.currentTimeMillis();String v=c.getHeaderField("Retry-After");if(v==null)return now+30000;
+        try{long sec=Long.parseLong(v.trim());return sec<0?now+30000:now+Math.min(sec,(Long.MAX_VALUE-now)/1000L)*1000L;}catch(Exception date){return Math.max(now+1000L,c.getHeaderFieldDate("Retry-After",now+30000L));}}
+    static String publicError(java.net.HttpURLConnection c){try(java.io.InputStream in=c.getErrorStream()){if(in==null)return "";byte[] b=new byte[4096];int n=0;
+        while(n<b.length){int r=in.read(b,n,b.length-n);if(r<=0)break;n+=r;}String e=new JSONObject(new String(b,0,n,java.nio.charset.StandardCharsets.UTF_8)).optString("error");
+        return "pending".equals(e)?"pending":"";}catch(Exception ignored){return "";}}
+    private Reply request(String base,String path,String method,JSONObject body,String auth,String header,String value) throws Exception {
         if(!path.startsWith("/api/v2/")||path.contains("..")||path.indexOf('?')>=0||path.indexOf('#')>=0)throw new IOException("无效 API");
-        HttpURLConnection h=(HttpURLConnection)new URL(base+path).openConnection(Proxy.NO_PROXY);
-        h.setInstanceFollowRedirects(false);h.setConnectTimeout(8000);h.setReadTimeout(12000);h.setUseCaches(false);h.setRequestMethod(method);
+        HttpURLConnection h=(HttpURLConnection)new URL(base+path).openConnection(Proxy.NO_PROXY);requests.add(h);
+        try{h.setInstanceFollowRedirects(false);h.setConnectTimeout(8000);h.setReadTimeout(12000);h.setUseCaches(false);h.setRequestMethod(method);
         if(auth!=null)h.setRequestProperty("Authorization","Bearer "+auth);
         if(header!=null && ("If-Match".equals(header)||"If-None-Match".equals(header)) && value!=null)h.setRequestProperty(header,value);
-        try{
             if(body!=null){h.setDoOutput(true);h.setRequestProperty("Content-Type","application/json");try(OutputStream out=h.getOutputStream()){out.write(body.toString().getBytes(StandardCharsets.UTF_8));}}
-            int status=h.getResponseCode();if(status>=300&&status!=304)return new Reply(status,"",null);
+            int status=h.getResponseCode();if(status==429)return new Reply(status,"",null).at(retryAt(h));if(status>=300&&status!=304)return new Reply(status,status==503?publicError(h):"",null);
             long rev=0;try{rev=Long.parseLong(h.getHeaderField("X-CloudTV-Revision"));}catch(Exception ignored){}if(status==304)return new Reply(status,"",h.getHeaderField("ETag")).at(rev);
             try(InputStream in=h.getInputStream();ByteArrayOutputStream out=new ByteArrayOutputStream()){byte[] b=new byte[8192];int n;
                 while((n=in.read(b))!=-1){if(out.size()+n>4*1024*1024)throw new IOException("CloudTV 响应超出限制");out.write(b,0,n);}
                 return new Reply(status,new String(out.toByteArray(),StandardCharsets.UTF_8),h.getHeaderField("ETag")).at(rev);}
-        }finally{h.disconnect();}
+        }finally{requests.remove(h);h.disconnect();}
     }
 }
