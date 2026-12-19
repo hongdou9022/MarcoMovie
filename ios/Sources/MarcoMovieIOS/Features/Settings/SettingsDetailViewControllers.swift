@@ -2377,6 +2377,11 @@ public final class DanmuSettingsViewController: MarcoBaseSettingsTableController
 // MARK: - 6. 云同步与扫码快传（WebDAV Presets + Connectivity Test + LanConfigServer + QR Bind）
 
 public final class CloudSyncAndLanSettingsViewController: MarcoBaseSettingsTableController {
+    public override func viewDidLoad() {
+        super.viewDidLoad()
+        navigationItem.rightBarButtonItem = UIBarButtonItem(title:"CloudTV", style:.plain, target:self, action:#selector(openCloudTVAccount))
+    }
+    @objc private func openCloudTVAccount() { navigationController?.pushViewController(CloudTVAccountPanel(store:store),animated:true) }
     private static let webDavPresets: [(name: String, url: String, hint: String)] = [
         ("坚果云（Jianguoyun）", "https://dav.jianguoyun.com/dav/MarcoMovie/", "请填写注册邮箱与坚果云「应用专用密码」"),
         ("Nextcloud", "https://nextcloud.example/remote.php/dav/files/username/MarcoMovie/", "替换域名与 username 为您的 Nextcloud 路径"),

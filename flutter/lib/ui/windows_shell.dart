@@ -2314,6 +2314,7 @@ extension _WindowsShell on _AdaptiveShellState {
     const tabs = <({String label, IconData icon, int group})>[
       (label: '背景与外观', icon: CupertinoIcons.paintbrush, group: 0),
       (label: 'TMDB 与海报', icon: CupertinoIcons.photo_on_rectangle, group: 0),
+      (label: 'CloudTV 账号', icon: CupertinoIcons.cloud, group: 2),
       (label: '首页与排版', icon: CupertinoIcons.rectangle_grid_2x2, group: 0),
       (label: '播放', icon: CupertinoIcons.play_circle, group: 1),
       (label: '内容来源', icon: CupertinoIcons.layers_alt, group: 1),
@@ -2433,6 +2434,7 @@ extension _WindowsShell on _AdaptiveShellState {
     double rowGap = 16.0,
   }) {
     if (_windowsSettings == '背景与外观') return const WindowsAppearanceSettings();
+    if (_windowsSettings == 'CloudTV 账号') return WindowsCloudTvCard(storage: widget.storage, onChanged: () { if (mounted) _updateWindowsState(() {}); });
     if (_windowsSettings == 'TMDB 与海报') {
       return WindowsTmdbSettingsCard(
         storage: widget.storage,

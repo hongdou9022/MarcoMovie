@@ -1232,6 +1232,12 @@ final class SourcePicker {
     static final int TAB_SUBSCRIPTIONS = 1;
 
     static void show(MainActivity a) {
+        if(!a.privateMode && !CloudTvTvStation.of(a).name().isEmpty()) {
+            new android.app.AlertDialog.Builder(a).setTitle("选择片源库").setItems(new String[]{"我的手工片源","CloudTV 托管片源"},(dialog,index)->{
+                if(index==0)show(a,"全部");else CloudTvTvReceiver.openLibrary(a);
+            }).setNegativeButton("取消",null).show();
+            return;
+        }
         show(a, "全部");
     }
 

@@ -17,9 +17,10 @@ class HomeLoadingClient extends CmsClient {
   Future<T> runSourceOperation<T>(
     Future<T> Function() operation, {
     required Completer<void> cancellation,
+    void Function(CmsSite owner, CmsVideo partial)? onPartialDetail,
   }) {
     tokens.add(cancellation);
-    return super.runSourceOperation(operation, cancellation: cancellation);
+    return super.runSourceOperation(operation, cancellation: cancellation,onPartialDetail:onPartialDetail);
   }
 
   @override

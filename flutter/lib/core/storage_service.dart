@@ -494,6 +494,8 @@ class StorageService {
   }
   @visibleForTesting
   SecureCredentialStore get secureStoreForTesting => _secureStore;
+  /// OS-protected credential storage, separate from preferences and export.
+  SecureCredentialStore get cloudTvVault => _secureStore;
   @visibleForTesting
   StorageFileStore get fileStoreForTesting => _fileStore;
   Future<void> _mutationQueue = Future<void>.value();
@@ -4848,7 +4850,7 @@ class StorageService {
 
   String exportBackupJson() {
     final all = getSubscriptions();
-    final public = all.where((s) => !s.isEffectivelyPrivate).map((s) => s.copyWith(rawContent: _publicRawConfig(s.rawContent, s.url))).where((s) => s.rawContent.isNotEmpty).toList();
+    final public = all.where((s) => !s.isEffectivelyPrivate && !s.id.startsWith('cloudtv-managed:')).map((s) => s.copyWith(rawContent: _publicRawConfig(s.rawContent, s.url))).where((s) => s.rawContent.isNotEmpty).toList();
     final primary = public.isEmpty ? null : public.first;
     final publicIds = (_loadImportedConfig()?.sites ?? const <CmsSite>[]).where((s) => !s.isEffectivelyPrivate).map(_siteIdentity).toSet();
     final identityAliases = _pickerIdentities(_loadImportedConfig()?.sites ?? const <CmsSite>[]);

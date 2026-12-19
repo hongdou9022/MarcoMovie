@@ -4673,6 +4673,11 @@ final class PlaybackControls {
                                 a.togglePlayerOrientation();
                             }));
         }
+        if (!live && !a.privateMode && site!=null && site.key.startsWith("ct_") && !CloudTvSession.get(a).username().isEmpty()) {
+            rows.add(buildMobileMoreToolRow(MobileIcons.IC_CAST,"CloudTV 接播","保留本集和进度",()->{
+                if(dlgRef[0]!=null)dlgRef[0].dismiss();CloudTvMobilePanel.sendPlaying(a,site,video,a.activeLine,a.activeEpisode,a.player==null?0:a.player.getCurrentPosition());
+            }));
+        }
         if (!a.privateMode && !a.isCast()) {
             rows.add(
                     buildMobileMoreToolRow(
@@ -5803,7 +5808,7 @@ final class PlaybackControls {
         b.enabled = true;
         DanmuSettingsPanel.DanmuConfig enabledCfg = b.build();
         DanmuSettingsPanel.saveConfig(a, enabledCfg);
-        DandanplayProvider provider = enabledCfg.createProvider();
+        DandanplayProvider provider = CloudTvDanmu.provider(a, site, enabledCfg);
         DanmuSegmentCache cache = new DanmuSegmentCache(provider);
         danmuSegmentCache = cache;
         danmakuLoaded = false;
@@ -5866,7 +5871,7 @@ final class PlaybackControls {
             return;
         }
         danmaku.applyConfig(cfg);
-        final DandanplayProvider provider = cfg.createProvider();
+        final DandanplayProvider provider = CloudTvDanmu.provider(a, site, cfg);
         if (provider.getConfiguredOrigins().isEmpty()) {
             if (showFeedback) {
                 a.toast("未配置自定义弹幕服务源，请在弹幕设置中填写服务地址或导入本地文件");

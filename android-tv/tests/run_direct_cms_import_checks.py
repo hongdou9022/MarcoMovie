@@ -19,7 +19,7 @@ def main():
     classes.mkdir(parents=True, exist_ok=True)
     source = ROOT / 'android-tv/src/main/java/com/pilipala/marcomovie'
     files = [source / name for name in (
-        'Cms.java', 'RequestScope.java', 'SourceEngine.java', 'JsonCmsEngine.java', 'VideoFilters.java')]
+        'Cms.java', 'RequestScope.java', 'SourceEngine.java', 'JsonCmsEngine.java', 'VideoFilters.java', 'ProxyAddress.java')]
     files += [
         ROOT / 'shared/java/com/pilipala/source/Json.java',
         ROOT / 'shared/java/com/pilipala/source/Warehouse.java',

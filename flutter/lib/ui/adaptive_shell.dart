@@ -51,6 +51,7 @@ import 'windows/windows_hero_stage.dart';
 import 'windows/windows_nav_rail.dart';
 import 'windows/windows_source_health_panel.dart';
 import 'windows/windows_tmdb_settings_card.dart';
+import 'windows/windows_cloudtv_card.dart';
 import 'windows_title_bar.dart';
 import '../core/wogg_source.dart';
 import '../core/work_aggregation.dart';

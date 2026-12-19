@@ -5076,7 +5076,7 @@ public final class IOSStorageManager: @unchecked Sendable {
     public func exportBackupJson(exportedAt: Int64 = Int64(Date().timeIntervalSince1970 * 1000)) throws -> String {
         let cfg = buildMergedConfig(isPrivateActive: false, allowCache: false)
         lock.lock()
-        let pubSubs = subscriptionsCache.compactMap { $0.sanitizedForPublicExport() }
+        let pubSubs = subscriptionsCache.filter { !$0.id.hasPrefix("cloudtv-managed:") }.compactMap { $0.sanitizedForPublicExport() }
         let safeHist = historyCache.filter { cfg.isPublicDisplayAllowed($0.site) }
         let safeFavs = favoritesCache.filter { cfg.isPublicDisplayAllowed($0.site) }
         var safePrefs = preferencesCache

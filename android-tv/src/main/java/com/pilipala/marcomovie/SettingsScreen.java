@@ -1682,6 +1682,7 @@ final class SettingsScreen {
     private void tvDataSyncRows() {
         link("观看历史", "查看、继续播放或删除本机观看记录", "settings-history", () -> open(a::historyPage));
         if (!a.privateMode) {
+            link("CloudTV 账号与接播","登录、更新订阅、配对电视和确认接播","settings-cloudtv-account",()->CloudTvTvReceiver.show(a));
             link(
                     "多端网络同步",
                     CloudSyncDialog.statusSummary(a),
@@ -4109,6 +4110,7 @@ final class SettingsScreen {
 
     void backupRows() {
         if (!a.privateMode) {
+            link("CloudTV 账号与接播","登录、更新订阅、配对电视和确认接播","settings-cloudtv-account",()->CloudTvTvReceiver.show(a));
             link(
                     "多端网络同步",
                     CloudSyncDialog.statusSummary(a),

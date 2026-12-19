@@ -3917,7 +3917,7 @@ final class PlaybackControls {
             return;
         }
         danmaku.applyConfig(cfg);
-        final DandanplayProvider provider = cfg.createProvider();
+        final DandanplayProvider provider = CloudTvDanmu.provider(a, site, cfg);
         if (provider.getConfiguredOrigins().isEmpty()) {
             if (showFeedback) {
                 a.toast("未配置自定义弹幕服务源，请在弹幕设置中填写服务地址或导入本地文件");
@@ -4388,7 +4388,7 @@ final class PlaybackControls {
 
     void openManualDanmuSearchDialog(final Runnable onCancelBack) {
         DanmuSettingsPanel.DanmuConfig cfg = playbackDanmuConfig();
-        DandanplayProvider provider = cfg.createProvider();
+        DandanplayProvider provider = CloudTvDanmu.provider(a, site, cfg);
         String rawTitle = video != null && video.title != null ? video.title.trim() : "";
         Cms.Episode ep = a.activeEpisode != null ? a.activeEpisode : resolved;
         String epName = ep != null && ep.name != null ? ep.name.trim() : "";

@@ -209,6 +209,8 @@ final class SourceController {
 
     static SourceEngine engine(MainActivity a, Cms.Site requestedSite, TvSearchContext context)
             throws Exception {
+        SourceEngine managed=CloudTvDanmu.managedEngine(a,requestedSite);
+        if(managed!=null)return managed;
         if (Thread.currentThread().isInterrupted()) throw new InterruptedException();
         final Cms.Config snapshot;
         final int epoch;
@@ -520,6 +522,7 @@ final class SourceController {
     }
 
     static SourceEngine engineForPlayback(MainActivity a, Cms.Site site) throws Exception {
+        SourceEngine managed=CloudTvDanmu.managedEngine(a,site);if(managed!=null)return managed;
         SourceEngine stale = null;
         synchronized (a.engines) {
             if (a.engineAwaitingAccountRefresh != null

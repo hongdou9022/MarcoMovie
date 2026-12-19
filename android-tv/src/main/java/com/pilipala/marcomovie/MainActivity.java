@@ -5419,6 +5419,7 @@ public final class MainActivity extends Activity {
     @Override
     protected void onResume() {
         super.onResume();
+        CloudTvTvReceiver.resume(this);
         activeActivity = this;
         foreground = true;
         startupResumed = true;
@@ -5452,6 +5453,7 @@ public final class MainActivity extends Activity {
 
     @Override
     protected void onPause() {
+        CloudTvTvReceiver.pause(this);
         if (pendingLiveOrderSave != null) pendingLiveOrderSave.run();
         codecWarmupAllowed = false;
         if (playbackControls != null) playbackControls.cancelCommittedSeekPreview();

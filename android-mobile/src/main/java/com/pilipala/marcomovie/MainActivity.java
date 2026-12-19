@@ -4715,6 +4715,7 @@ public final class MainActivity extends Activity {
     @Override
     protected void onResume() {
         super.onResume();
+        if (prefs != null) CloudTvMobilePanel.foreground(this);
         externalActivityPending = false;
         activeActivity = this;
         foreground = true;

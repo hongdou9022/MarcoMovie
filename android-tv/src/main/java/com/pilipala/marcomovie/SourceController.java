@@ -195,6 +195,8 @@ final class SourceController {
 
     static SourceEngine engine(MainActivity a, Cms.Site s, TvSearchContext context)
             throws Exception {
+        SourceEngine managed=CloudTvDanmu.managedEngine(a,s);
+        if(managed!=null)return managed;
         if (Thread.currentThread().isInterrupted()) throw new InterruptedException();
         final Cms.Config snapshot;
         final int epoch;

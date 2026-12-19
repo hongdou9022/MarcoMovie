@@ -6648,8 +6648,8 @@ public final class CinemaPlayerViewController: UIViewController,
     }
 
     private func fetchDanmakuForCurrentEpisode() {
-        let settings = danmuSettings
-        guard settings.enabled, !settings.serverUrls.isEmpty else { return }
+        let saved = danmuSettings
+        guard saved.enabled else { return }
         let title = context.video.title
         let epNum = currentEpisodeIndex + 1
 
@@ -6657,6 +6657,14 @@ public final class CinemaPlayerViewController: UIViewController,
         danmuTask = Task { [weak self] in
             guard let self = self else { return }
             do {
+                var settings = saved
+                if !self.context.isPrivate, let site = self.context.site, !site.isPrivate,
+                   site.subscriptionId.hasPrefix("cloudtv-managed:"), settings.serverUrls.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
+                   settings.appId.isEmpty, settings.appSecret.isEmpty,
+                   let remote = try await CloudTVAccount.shared.danmuOrigin(for: site.subscriptionId) {
+                    settings.serverUrls = remote; settings.authorizedCredentialOrigins = []; settings.pendingAuthOrigins = []
+                }
+                guard !settings.serverUrls.isEmpty else { return }
                 let candidates = try await self.danmuService.searchEpisodes(
                     title: title,
                     episodeIndex: epNum,
@@ -7596,7 +7604,69 @@ public final class CinemaPlayerViewController: UIViewController,
             children.append(makePlayerClearLogoMenu())
             children.append(makeSkipMenu())
         }
+        if !context.isPrivate, !context.isLive, !context.demoPreviewMode,
+           let site = context.site, !site.isPrivate, site.subscriptionId.hasPrefix("cloudtv-managed:"), site.sourceKey.hasPrefix("ct_") {
+            children.append(UIAction(title: "CloudTV 电视接播", image: UIImage(systemName: "tv")) { [weak self] _ in
+                self?.chooseCloudTVReceiver()
+            })
+        }
         return UIMenu(title: "更多播放设置", children: children)
+    }
+
+    private func chooseCloudTVReceiver() {
+        guard !context.isPrivate, !context.isLive, let site = context.site, !site.isPrivate,
+              site.sourceKey.hasPrefix("ct_"), let line = currentLine(), let episode = currentEpisode() else { return }
+        let account = CloudTVAccount.shared
+        let itemID = context.video.id, group = line.name, episodeName = episode.name
+        let lineID = String(site.sourceKey.dropFirst(3)), subscriptionID = site.subscriptionId
+        Task { [weak self] in
+            guard let self else { return }
+            do {
+                guard let owner = await account.owner, subscriptionID == "cloudtv-managed:" + owner else { throw CloudTVError.accountChanged }
+                let data = try await account.devices()
+                let rows = (try JSONSerialization.jsonObject(with: data) as? [[String: Any]] ?? []).filter { $0["status"] as? String == "active" }
+                guard await account.owner == owner else { throw CloudTVError.accountChanged }
+                guard !rows.isEmpty else { self.showToast("未绑定电视，请先在 CloudTV 账号设置中配对"); return }
+                let picker = UIAlertController(title: "选择接播电视", message: "只发送当前集和播放进度，不发送播放地址。", preferredStyle: .alert)
+                for row in rows {
+                    guard let target = row["tv_id"] as? String else { continue }
+                    let label = row["tv_name"] as? String ?? "电视 " + String(target.suffix(6))
+                    picker.addAction(UIAlertAction(title: label, style: .default) { [weak self] _ in
+                        guard let self else { return }
+                        let confirm = UIAlertController(title: "接播到 " + label, message: group + " · " + episodeName, preferredStyle: .alert)
+                        confirm.addAction(UIAlertAction(title: "取消", style: .cancel))
+                        confirm.addAction(UIAlertAction(title: "发送", style: .default) { [weak self] _ in
+                            guard let self, !self.context.isPrivate, self.currentEpisode()?.name == episodeName,
+                                  self.currentLine()?.name == group, self.context.video.id == itemID else { return }
+                            let position = max(0, self.currentPositionMs)
+                            Task { [weak self] in
+                                guard let self else { return }
+                                do {
+                                    guard await account.owner == owner else { throw CloudTVError.accountChanged }
+                                    let ref: [String: Any] = ["messageId": UUID().uuidString.lowercased(), "targetDeviceId": target,
+                                        "publishedRevision": UserDefaults.standard.integer(forKey: "cloudtv.revision." + owner),
+                                        "lineId": lineID, "vodId": itemID, "groupId": group, "episodeId": episodeName, "positionMs": position]
+                                    let messageID = try await account.sendPlayback(JSONSerialization.data(withJSONObject: ref))
+                                    self.showToast("已发送，等待电视接播")
+                                    for _ in 0..<60 {
+                                        try await Task.sleep(nanoseconds: 5_000_000_000)
+                                        guard await account.owner == owner, self.viewIfLoaded?.window != nil else { return }
+                                        let status = try await account.outcome(messageID)
+                                        if let note = ["played": "电视已接播", "rejected": "电视已拒绝接播", "failed": "电视接播失败", "expired": "接播请求已过期"][status] {
+                                            self.showToast(note); return
+                                        }
+                                    }
+                                    self.showToast("接播请求未在有效期内完成")
+                                } catch { self.showToast("无法确认接播状态，请检查账号或网络") }
+                            }
+                        })
+                        self.present(confirm, animated: true)
+                    })
+                }
+                picker.addAction(UIAlertAction(title: "取消", style: .cancel))
+                self.present(picker, animated: true)
+            } catch { self.showToast("无法读取已绑定电视，请检查 CloudTV 登录状态") }
+        }
     }
 
     // MARK: - Player Transparent ClearLogo Title Overlay (V26 Deliverable #5)

@@ -15,6 +15,7 @@ import '../core/ai_service.dart';
 import '../core/anime4k_controller.dart';
 import '../core/bluray_iso_proxy.dart';
 import '../core/cast_service.dart';
+import '../core/cloudtv_windows.dart';
 import '../core/catpaw_host.dart';
 import '../core/cms_client.dart';
 import '../core/container_metadata_reader.dart';
@@ -7373,10 +7374,13 @@ class _PlayerScreenState extends State<PlayerScreen>
     }
     _danmuBoundForEpisode = false;
     final ownsNextProvider = widget.debugDanmuProvider == null;
+    final cloudDanmu = Platform.isWindows && !_activeSite.isEffectivelyPrivate && !_isPrivateBackdrop
+            && _danmuSettings.serverUrls.trim().isEmpty && _danmuSettings.appId.isEmpty && _danmuSettings.appSecret.isEmpty
+        ? CloudTvWindows.danmuOriginFor(_activeSite.subscriptionId) : null;
     final DanmuProvider provider = widget.debugDanmuProvider ??
         (widget.debugDanmuProviderFactory != null
             ? widget.debugDanmuProviderFactory!(_danmuSettings)
-            : _danmuSettings.buildProvider());
+            : cloudDanmu == null ? _danmuSettings.buildProvider() : DandanplayProvider(multilineServerUrls: cloudDanmu));
     _danmuProvider = provider;
     _ownsDanmuProvider = ownsNextProvider;
     final cache = DanmuSegmentCache(provider: provider)

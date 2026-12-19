@@ -2331,6 +2331,7 @@ final class MobileSettingsScreen {
 
         // Section ①: 多端数据同步
         String syncStatus = CloudSyncDialog.compactSettingsBadge(a);
+        addSection(a,body,"CloudTV",null,Arrays.<View>asList(tagged(MobileSectionGroup.navRow(a,MobileIcons.IC_CLOUD_SYNC,TINT_TEAL,"CloudTV 账号与托管线路","登录、同步、配对电视",()->CloudTvMobilePanel.show(a)),"ms-cloudtv-account")));
         addSection(
                 a,
                 body,

@@ -381,6 +381,15 @@ class DefaultSecureCredentialStore implements SecureCredentialStore {
     }
   }
 
+  /// Bypass this instance's cache for keys guarded by a cross-process lock.
+  /// A different Windows process may have just rotated or revoked the stored token.
+  Future<String?> readFresh(String key) async {
+    await _ensureMigrated();
+    final value=await _backend.read(key);
+    if(value==null){_cache.remove(key);}else{_cache[key]=value;}
+    return value;
+  }
+
   @override
   Future<String?> read(String key) async {
     await _ensureMigrated();
