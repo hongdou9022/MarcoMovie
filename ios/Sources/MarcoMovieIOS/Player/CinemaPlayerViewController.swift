@@ -177,8 +177,11 @@ public final class CinemaPlayerViewController: UIViewController,
     private var currentResolvedURL: URL?
     private var currentOriginalStreamURL: String = ""
     private var currentResolvedHeaders: [String: String] = [:]
+    private var currentResolvedDanmakuUrls: [String] = []
     private var currentResolutionBadge: String = ""
     private var hasSniffedFallbackForCurrentLoad = false
+    private var hasRetriedNetdiskTranscodeForCurrentLoad = false
+    private var hasSeenUnknownFormatForCurrentLoad = false
     private var isEscalatingSilently = false
 
     // MARK: Playback & Settings State
@@ -1307,6 +1310,7 @@ public final class CinemaPlayerViewController: UIViewController,
         currentResolvedURL = playbackSession.currentResolvedURL
         currentOriginalStreamURL = playbackSession.currentOriginalStreamURL
         currentResolvedHeaders = playbackSession.currentStreamHeaders
+        currentResolvedDanmakuUrls = playbackSession.currentResolvedPlayback?.danmakuUrls ?? []
         currentResolutionBadge = playbackSession.currentResolutionBadge
         currentPositionMs = playbackSession.currentPositionMs
         currentDurationMs = playbackSession.currentDurationMs
@@ -2402,7 +2406,7 @@ public final class CinemaPlayerViewController: UIViewController,
         ]
         NSLayoutConstraint.activate(portraitOverlayButtonConstraints)
 
-        danmakuView.isHidden = context.isLive
+        danmakuView.isHidden = context.isLive || !danmakuView.isDanmakuEnabled
         reparentSubtitleAndDanmakuForPresentationMode(isPortraitHorizontalStage: false)
     }
 
@@ -4052,7 +4056,15 @@ public final class CinemaPlayerViewController: UIViewController,
             refreshDanmakuButtonAppearance()
             scheduleLegacyMenuUpdateIfNeeded([.danmuSubtitle])
             if nextEnabled && !context.demoPreviewMode {
-                fetchDanmakuForCurrentEpisode()
+                if danmakuView.loadedCommentCount > 0 {
+                    danmakuView.setPaused(!isPlaying)
+                    danmakuView.updatePlaybackTime(ms: currentPositionMs, isPlaying: isPlaying)
+                } else {
+                    fetchDanmakuForCurrentEpisode(userInitiated: true)
+                }
+            } else if !nextEnabled {
+                danmuTask?.cancel()
+                danmuTask = nil
             }
             showTemporaryGesturePill(
                 symbol: nextEnabled ? "captions.bubble.fill" : "captions.bubble",
@@ -4494,7 +4506,8 @@ public final class CinemaPlayerViewController: UIViewController,
     private func openCurrentEpisode(
         startPositionMs: Int64,
         bypassPrewarmer: Bool = false,
-        ensureProxiesHealthy: Bool = false
+        ensureProxiesHealthy: Bool = false,
+        qualityPreferenceOverride: String? = nil
     ) {
         foregroundStallWatchdogWorkItem?.cancel()
         foregroundStallWatchdogWorkItem = nil
@@ -4514,12 +4527,16 @@ public final class CinemaPlayerViewController: UIViewController,
         introHandledForEpisode = false
         outroHandledForEpisode = false
         hasSniffedFallbackForCurrentLoad = false
+        hasRetriedNetdiskTranscodeForCurrentLoad = (qualityPreferenceOverride?.lowercased() == "transcode")
+        hasSeenUnknownFormatForCurrentLoad = false
         isEscalatingSilently = false
         fallbackEscalator = nil
         playbackSession.isStreamLoaded = false
         playbackSession.loadedStreamKey = ""
         playbackSession.currentResolvedPlayback = nil
         currentOriginalStreamURL = ""
+        currentResolvedDanmakuUrls = []
+        danmakuView.clear()
         currentTrackSpec = MediaTrackSpec()
         audioTracks = []
         subtitleTracks = []
@@ -4608,7 +4625,7 @@ public final class CinemaPlayerViewController: UIViewController,
                     badge = self.context.isLive ? "LIVE" : ""
                 } else if let site = self.context.site, let ep = episode {
                     let prewarmed: ResolvedPlayback?
-                    if bypassPrewarmer {
+                    if bypassPrewarmer || qualityPreferenceOverride != nil {
                         prewarmed = nil
                     } else {
                         prewarmed = await PlaybackStreamPrewarmer.shared.takeOrAwaitPrewarmed(
@@ -4633,7 +4650,8 @@ public final class CinemaPlayerViewController: UIViewController,
                             parses: configParses,
                             storage: self.storage,
                             headerProxy: self.headerProxy,
-                            rangeProxy: self.rangeProxy
+                            rangeProxy: self.rangeProxy,
+                            qualityPreferenceOverride: qualityPreferenceOverride
                         )
                     }
                     try Task.checkCancellation()
@@ -4822,12 +4840,28 @@ public final class CinemaPlayerViewController: UIViewController,
         return false
     }
 
+    private var shouldRetainActiveHeaderProxySession: Bool {
+        guard activeHeaderProxySessionId != nil else { return false }
+        let hint = playbackSession.currentResolvedPlayback?.containerHint ?? currentEpisode()?.containerHint ?? ""
+        let allowCert = playbackSession.currentResolvedPlayback?.allowInvalidCert ?? currentEpisode()?.allowInvalidCert ?? false
+        return CmsClient.shouldRetainHeaderProxyForDirectOrMpv(
+            originalUrlString: currentOriginalStreamURL,
+            containerHint: hint,
+            allowInvalidCert: allowCert,
+            headers: currentResolvedHeaders
+        )
+    }
+
     /// Unified unwrap helper for Tier 1 (AVPlayer direct), Tier 3 (libmpv Metal hardware),
     /// and Tier 4 (libmpv multi-core software): preserves active netdisk range proxy, offline
-    /// HLS leases, and netdisk header-proxied HLS sessions, otherwise always unwraps back to
-    /// `currentOriginalStreamURL` + original headers and revokes any stale `LocalHeaderProxyServer` `<SID>`.
+    /// HLS leases, netdisk header-proxied HLS sessions, and HLS/disguised-TS header-proxy sessions;
+    /// only unwraps explicit direct byte-range containers back to `currentOriginalStreamURL`.
     private func unwrappedTargetForDirectOrMpv() -> (url: URL, headers: [String: String])? {
-        if activeRangeProxyResourceId != nil || activeOfflineHlsLease != nil || isActiveNetdiskHeaderProxySession {
+        if activeRangeProxyResourceId != nil
+            || activeOfflineHlsLease != nil
+            || isActiveNetdiskHeaderProxySession
+            || shouldRetainActiveHeaderProxySession
+        {
             guard let retained = currentResolvedURL else { return nil }
             return (retained, currentResolvedHeaders)
         }
@@ -4924,8 +4958,23 @@ public final class CinemaPlayerViewController: UIViewController,
             mpvAvailable: MarcoMpvMetalView.isRuntimeAvailable
         )
 
+        let probedNeedsHlsWash = probeResult?.magicKind == .m3u8Playlist
+            || probeResult?.magicKind == .m3u8WithDisguisedSegments
+            || probeResult?.magicKind == .disguisedImageTs
+            || (!context.isLive && streamProfile.isHls)
+        var effectiveResolvedPlayback = resolvedPlayback
+        if probedNeedsHlsWash, var updatedPlayback = effectiveResolvedPlayback, updatedPlayback.containerHint.isEmpty {
+            updatedPlayback.containerHint = "m3u8"
+            effectiveResolvedPlayback = updatedPlayback
+        }
+        let effectiveHint = probedNeedsHlsWash
+            ? "m3u8"
+            : (effectiveResolvedPlayback?.containerHint ?? streamProfile.containerHint)
+
+        self.playbackSession.currentResolvedPlayback = effectiveResolvedPlayback
         self.currentOriginalStreamURL = effectiveOriginal
         self.currentResolvedHeaders = headers
+        self.currentResolvedDanmakuUrls = effectiveResolvedPlayback?.danmakuUrls ?? []
         self.currentResolvedURL = resolvedURL
 
         var effectiveTier = decision.effectiveExecutionTier
@@ -4933,10 +4982,17 @@ public final class CinemaPlayerViewController: UIViewController,
         var effectivePlan = decision.adaptivePlan
         var finalPlayableURL = resolvedURL
 
-        if decision.requiresProxyWash {
+        let shouldRetainResolvedHeaderProxy = CmsClient.shouldRetainHeaderProxyForDirectOrMpv(
+            originalUrlString: effectiveOriginal,
+            containerHint: effectiveHint,
+            allowInvalidCert: allowInvalidCert,
+            headers: headers
+        )
+
+        if decision.requiresProxyWash || (probedNeedsHlsWash && !Self.isLoopbackHost(resolvedURL.host)) {
             if activeRangeProxyResourceId != nil
                 || activeOfflineHlsLease != nil
-                || (resolvedPlayback?.isProxied == true && Self.isLoopbackHost(resolvedURL.host))
+                || ((resolvedPlayback?.isProxied == true || activeHeaderProxySessionId != nil) && Self.isLoopbackHost(resolvedURL.host))
             {
                 finalPlayableURL = resolvedURL
             } else if let rawUpstream = URL(string: effectiveOriginal) ?? (Self.isLoopbackHost(resolvedURL.host) ? nil : resolvedURL),
@@ -4954,11 +5010,12 @@ public final class CinemaPlayerViewController: UIViewController,
                 // Clean fallback instead of stalling silently if proxy registration fails.
                 finalPlayableURL = unwrapped.url
             }
-        } else if resolvedPlayback?.isProxied == true,
+        } else if (resolvedPlayback?.isProxied == true || activeHeaderProxySessionId != nil),
                   Self.isLoopbackHost(resolvedURL.host),
                   activeRangeProxyResourceId != nil
                       || activeOfflineHlsLease != nil
                       || isActiveNetdiskHeaderProxySession
+                      || shouldRetainResolvedHeaderProxy
                       || ((resolvedPlayback?.headerProxySessionId != nil)
                           && (currentLine()?.isNetdiskLine == true
                               || NetdiskShareResolver.detectDriveKey(for: effectiveOriginal, lineName: currentLine()?.name ?? "") != nil))
@@ -4966,8 +5023,7 @@ public final class CinemaPlayerViewController: UIViewController,
         {
             finalPlayableURL = resolvedURL
         } else if let unwrapped = unwrappedTargetForDirectOrMpv() {
-            // Tier 1 (without wash), Tier 3 (.mpvMetalHardware), and Tier 4 (.mpvMultiCoreSoftware)
-            // ALWAYS unwrap back to direct upstream URL + headers and revoke any stale Tier-2 proxy session.
+            // Only explicit direct byte-range containers (.mp4/.mkv/.mov/etc.) unwrap back to direct upstream URL.
             finalPlayableURL = unwrapped.url
         }
 
@@ -4979,15 +5035,19 @@ public final class CinemaPlayerViewController: UIViewController,
         let chosenURL = finalPlayableURL
 
         await MainActor.run {
-            self.playbackSession.currentResolvedPlayback = resolvedPlayback
+            self.playbackSession.currentResolvedPlayback = effectiveResolvedPlayback
             self.currentResolvedURL = chosenURL
             self.currentOriginalStreamURL = effectiveOriginal
             self.currentResolvedHeaders = headers
+            self.currentResolvedDanmakuUrls = effectiveResolvedPlayback?.danmakuUrls ?? []
             self.currentResolutionBadge = badge
             self.activeDecoderTier = chosenTier
             self.activeAdaptivePlan = chosenPlan
             self.fallbackEscalator = SilentFallbackEscalator(initialTier: chosenTier)
             self.isEscalatingSilently = false
+            if !self.currentResolvedDanmakuUrls.isEmpty {
+                self.scheduleLegacyMenuUpdateIfNeeded([.danmuSubtitle])
+            }
 
             let epUrl = self.currentEpisode()?.url ?? self.context.directStreamURL ?? effectiveOriginal
             self.playbackSession.loadedStreamKey = MarcoSharedPlaybackSession.makeStreamKey(
@@ -5130,6 +5190,28 @@ public final class CinemaPlayerViewController: UIViewController,
         if let authIssue = MarcoError.inferNetdiskAuthIssue(from: reason) {
             setBufferingOverlay(visible: false, text: nil)
             showNetdiskAuthError(authIssue)
+            return
+        }
+        let lowerReason = reason.lowercased()
+        let isUnknownFormat = hasSeenUnknownFormatForCurrentLoad
+            || lowerReason.contains("unrecognized file format")
+            || lowerReason.contains("unknown format")
+        let isNetdiskContext = activeRangeProxyResourceId != nil
+            || currentLine()?.isNetdiskLine == true
+            || (currentEpisode().flatMap { NetdiskShareResolver.detectDriveKey(for: $0.url, lineName: currentLine()?.name ?? "") } != nil)
+        if isUnknownFormat,
+           isNetdiskContext,
+           !hasRetriedNetdiskTranscodeForCurrentLoad,
+           !context.demoPreviewMode,
+           !context.isLive
+        {
+            hasRetriedNetdiskTranscodeForCurrentLoad = true
+            openCurrentEpisode(
+                startPositionMs: currentPositionMs,
+                bypassPrewarmer: true,
+                ensureProxiesHealthy: false,
+                qualityPreferenceOverride: "transcode"
+            )
             return
         }
         let candidateUrl = currentOriginalStreamURL.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -5774,6 +5856,10 @@ public final class CinemaPlayerViewController: UIViewController,
     /// Silent zero-toast escalation along the 4-tier ladder (< 80ms transition, NEVER emits user toast).
     private func attemptSilentTierEscalation(fromPositionMs: Int64, failureReason: String) -> Bool {
         guard !isDismissing, !context.demoPreviewMode, !isEscalatingSilently else { return false }
+        let lowerEscReason = failureReason.lowercased()
+        if lowerEscReason.contains("unrecognized file format") || lowerEscReason.contains("unknown format") {
+            hasSeenUnknownFormatForCurrentLoad = true
+        }
 
         if fallbackEscalator == nil {
             fallbackEscalator = SilentFallbackEscalator(initialTier: activeDecoderTier)
@@ -6647,45 +6733,217 @@ public final class CinemaPlayerViewController: UIViewController,
         storage.upsertWatchHistory(item)
     }
 
-    private func fetchDanmakuForCurrentEpisode() {
-        let saved = danmuSettings
-        guard saved.enabled else { return }
+    private func collectSourceDanmakuCandidates() -> [String] {
+        var candidates: [String] = []
+        var seen = Set<String>()
+
+        func appendCandidate(_ raw: String?) {
+            guard let trimmed = raw?.trimmingCharacters(in: .whitespacesAndNewlines),
+                  !trimmed.isEmpty,
+                  seen.insert(trimmed).inserted
+            else { return }
+            candidates.append(trimmed)
+        }
+
+        // 1. Spider / parser / bridge play-time danmaku candidates (highest specificity)
+        for item in currentResolvedDanmakuUrls {
+            appendCandidate(item)
+        }
+        for item in playbackSession.currentResolvedPlayback?.danmakuUrls ?? [] {
+            appendCandidate(item)
+        }
+
+        // 2. Site-level & subscription-level danmaku URLs/templates (Privacy Space isolated)
+        let configTemplates = AppStateStore.shared.config.effectiveDanmakuUrls(
+            for: context.site,
+            isPrivate: context.isPrivate
+        )
+        if !configTemplates.isEmpty {
+            var episodeUrlCandidates: [String] = []
+            func appendHttpUrl(_ raw: String?) {
+                guard let trimmed = raw?.trimmingCharacters(in: .whitespacesAndNewlines),
+                      !trimmed.isEmpty
+                else { return }
+                let lower = trimmed.lowercased()
+                if (lower.hasPrefix("http://") || lower.hasPrefix("https://")),
+                   !episodeUrlCandidates.contains(trimmed)
+                {
+                    episodeUrlCandidates.append(trimmed)
+                }
+            }
+            if let rawEpUrl = currentEpisode()?.url.trimmingCharacters(in: .whitespacesAndNewlines), !rawEpUrl.isEmpty {
+                appendHttpUrl(rawEpUrl)
+                if let comps = URLComponents(string: rawEpUrl), let items = comps.queryItems {
+                    for key in ["url", "id"] {
+                        if let val = items.first(where: { $0.name == key })?.value {
+                            appendHttpUrl(val)
+                        }
+                    }
+                }
+            }
+            appendHttpUrl(currentOriginalStreamURL)
+
+            let videoTitle = context.video.title
+            for template in configTemplates {
+                if episodeUrlCandidates.isEmpty {
+                    if let resolved = DanmuService.resolveSubscriptionDanmakuCandidate(
+                        template: template,
+                        episodeUrl: "",
+                        videoTitle: videoTitle
+                    ) {
+                        appendCandidate(resolved)
+                    }
+                } else {
+                    for epUrl in episodeUrlCandidates {
+                        if let resolved = DanmuService.resolveSubscriptionDanmakuCandidate(
+                            template: template,
+                            episodeUrl: epUrl,
+                            videoTitle: videoTitle
+                        ) {
+                            appendCandidate(resolved)
+                        }
+                    }
+                }
+            }
+        }
+
+        return candidates
+    }
+
+    private func fetchDanmakuForCurrentEpisode(userInitiated: Bool = false) {
+        guard !context.isLive, !context.demoPreviewMode else { return }
+        let settings = danmuSettings
+        guard settings.enabled else { return }
+
+        let sourceCandidates = collectSourceDanmakuCandidates()
+        let configDanmakuUrls = AppStateStore.shared.config.effectiveDanmakuUrls(
+            for: context.site,
+            isPrivate: context.isPrivate
+        )
+        let siteSnapshot = context.site
+        let videoUrl = currentOriginalStreamURL
+        let videoHeaders = currentResolvedHeaders
         let title = context.video.title
         let epNum = currentEpisodeIndex + 1
+
+        var effectiveServerOrigins = DanmuService.parseConfiguredOrigins(settings.serverUrls)
+        var seenOrigins = Set(effectiveServerOrigins)
+        for origin in DanmuService.extractSubscriptionDanmuServerOrigins(from: configDanmakuUrls) {
+            if seenOrigins.insert(origin).inserted {
+                effectiveServerOrigins.append(origin)
+            }
+        }
+
+        let managedFallback = !context.isPrivate && siteSnapshot?.isPrivate == false
+            && siteSnapshot?.subscriptionId.hasPrefix("cloudtv-managed:") == true
+            && settings.serverUrls.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+            && settings.appId.isEmpty && settings.appSecret.isEmpty
+        guard managedFallback || !sourceCandidates.isEmpty || !effectiveServerOrigins.isEmpty else {
+            if userInitiated {
+                showToast("当前源未自带弹幕，可在弹幕设置配置弹幕库或使用 AI 找弹幕")
+            }
+            return
+        }
 
         danmuTask?.cancel()
         danmuTask = Task { [weak self] in
             guard let self = self else { return }
-            do {
-                var settings = saved
-                if !self.context.isPrivate, let site = self.context.site, !site.isPrivate,
-                   site.subscriptionId.hasPrefix("cloudtv-managed:"), settings.serverUrls.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
-                   settings.appId.isEmpty, settings.appSecret.isEmpty,
-                   let remote = try await CloudTVAccount.shared.danmuOrigin(for: site.subscriptionId) {
-                    settings.serverUrls = remote; settings.authorizedCredentialOrigins = []; settings.pendingAuthOrigins = []
-                }
-                guard !settings.serverUrls.isEmpty else { return }
-                let candidates = try await self.danmuService.searchEpisodes(
-                    title: title,
-                    episodeIndex: epNum,
-                    settings: settings
+
+            // Priority 1: Direct source-provided danmaku (spider / parser / site / subscription)
+            if !sourceCandidates.isEmpty {
+                let resolvedSourceCandidates = await self.cmsClient.resolveDanmakuProxyCandidates(
+                    sourceCandidates,
+                    site: siteSnapshot,
+                    storage: self.storage
                 )
-                guard let best = candidates.first else { return }
-                let comments = try await self.danmuService.fetchComments(
-                    origin: best.sourceOrigin,
-                    episodeId: best.episodeId,
+                if Task.isCancelled { return }
+                if let loaded = await self.danmuService.loadSourceDanmakuChain(
+                    candidates: resolvedSourceCandidates,
+                    videoUrl: videoUrl,
+                    videoHeaders: videoHeaders,
                     settings: settings
-                )
-                try Task.checkCancellation()
-                await MainActor.run {
-                    self.danmakuView.load(comments: comments)
-                    self.danmakuView.updatePlaybackTime(ms: self.currentPositionMs, isPlaying: self.isPlaying)
-                    if !comments.isEmpty {
-                        self.showToast("已加载 \(comments.count) 条弹幕")
+                ) {
+                    if Task.isCancelled { return }
+                    await MainActor.run { [weak self] in
+                        guard let self = self,
+                              !Task.isCancelled,
+                              !self.isDismissing,
+                              self.danmuSettings.enabled,
+                              self.danmakuView.isDanmakuEnabled
+                        else { return }
+                        self.danmakuView.load(comments: loaded.comments)
+                        self.danmakuView.setPaused(!self.isPlaying)
+                        self.danmakuView.updatePlaybackTime(ms: self.currentPositionMs, isPlaying: self.isPlaying)
+                        self.showToast("已加载源自带弹幕（\(loaded.comments.count) 条）")
                     }
+                    return
                 }
-            } catch {
-                // Silent failure for optional danmaku servers
+            }
+
+            if Task.isCancelled { return }
+
+            if managedFallback, effectiveServerOrigins.isEmpty, let site = siteSnapshot,
+               let remote = try? await CloudTVAccount.shared.danmuOrigin(for: site.subscriptionId) {
+                if Task.isCancelled { return }
+                effectiveServerOrigins = DanmuService.parseConfiguredOrigins(remote)
+            }
+            // Priority 2: Configured DandanPlay-compatible servers (plus subscription-declared base origins)
+            if !effectiveServerOrigins.isEmpty {
+                var effectiveSettings = settings
+                if managedFallback {
+                    effectiveSettings.authorizedCredentialOrigins = []
+                    effectiveSettings.pendingAuthOrigins = []
+                }
+                effectiveSettings.serverUrls = effectiveServerOrigins.joined(separator: "\n")
+                do {
+                    let candidates = try await self.danmuService.searchEpisodes(
+                        title: title,
+                        episodeIndex: epNum,
+                        settings: effectiveSettings
+                    )
+                    if let best = candidates.first {
+                        let comments = try await self.danmuService.fetchComments(
+                            origin: best.sourceOrigin,
+                            episodeId: best.episodeId,
+                            settings: effectiveSettings
+                        )
+                        try Task.checkCancellation()
+                        if !comments.isEmpty {
+                            await MainActor.run { [weak self] in
+                                guard let self = self,
+                                      !Task.isCancelled,
+                                      !self.isDismissing,
+                                      self.danmuSettings.enabled,
+                                      self.danmakuView.isDanmakuEnabled
+                                else { return }
+                                self.danmakuView.load(comments: comments)
+                                self.danmakuView.setPaused(!self.isPlaying)
+                                self.danmakuView.updatePlaybackTime(ms: self.currentPositionMs, isPlaying: self.isPlaying)
+                                self.showToast("已加载 \(comments.count) 条弹幕")
+                            }
+                            return
+                        }
+                    }
+                } catch is CancellationError {
+                    return
+                } catch {
+                    // Fall through to optional user-initiated feedback below
+                }
+            }
+
+            if userInitiated && !Task.isCancelled {
+                await MainActor.run { [weak self] in
+                    guard let self = self,
+                          !Task.isCancelled,
+                          !self.isDismissing,
+                          self.danmuSettings.enabled,
+                          self.danmakuView.isDanmakuEnabled
+                    else { return }
+                    let message = !sourceCandidates.isEmpty
+                        ? "源自带弹幕暂未返回内容，可尝试 AI 智能找弹幕"
+                        : "未匹配到当前剧集弹幕，可尝试 AI 智能找弹幕"
+                    self.showToast(message)
+                }
             }
         }
     }
@@ -7266,6 +7524,14 @@ public final class CinemaPlayerViewController: UIViewController,
         if !context.isLive {
             subActions.append(
                 UIAction(
+                    title: "在线搜索字幕…",
+                    image: MarcoSymbols.image("magnifyingglass.circle", pointSize: 14)
+                ) { [weak self] _ in
+                    self?.presentOnlineSubtitleSearchSheet()
+                }
+            )
+            subActions.append(
+                UIAction(
                     title: "导入本地字幕…",
                     image: MarcoSymbols.image("doc.badge.plus", pointSize: 14)
                 ) { [weak self] _ in
@@ -7343,12 +7609,36 @@ public final class CinemaPlayerViewController: UIViewController,
     private func makeDanmuSubtitleMenu() -> UIMenu {
         let subtitleSection = makeSubtitleTrackMenu()
         let danmuOn = danmakuView.isDanmakuEnabled
+        let hasSourceDanmaku = !context.isLive && !context.demoPreviewMode && !collectSourceDanmakuCandidates().isEmpty
+        let toggleTitle: String = {
+            if danmuOn { return "关闭弹幕" }
+            return hasSourceDanmaku ? "开启弹幕（源自带）" : "开启弹幕"
+        }()
         let toggleAction = UIAction(
-            title: danmuOn ? "关闭弹幕" : "开启弹幕",
+            title: toggleTitle,
             image: MarcoSymbols.image("captions.bubble.fill", pointSize: 14),
             state: danmuOn ? .on : .off
         ) { [weak self] _ in
             self?.handleDanmakuToggleTapped()
+        }
+        var danmuChildren: [UIAction] = [toggleAction]
+        if hasSourceDanmaku {
+            let reloadSourceAction = UIAction(
+                title: "加载源自带弹幕",
+                image: MarcoSymbols.image("arrow.clockwise", pointSize: 14)
+            ) { [weak self] _ in
+                guard let self = self else { return }
+                if !self.danmakuView.isDanmakuEnabled {
+                    self.danmakuView.isDanmakuEnabled = true
+                    self.danmuSettings.enabled = true
+                    self.storage.saveDanmuSettings(self.danmuSettings)
+                    self.refreshDanmakuButtonAppearance()
+                    self.scheduleLegacyMenuUpdateIfNeeded([.danmuSubtitle])
+                }
+                self.showToast("正在读取源自带弹幕…")
+                self.fetchDanmakuForCurrentEpisode(userInitiated: true)
+            }
+            danmuChildren.append(reloadSourceAction)
         }
         let settingsAction = UIAction(
             title: "弹幕显示设置",
@@ -7356,7 +7646,8 @@ public final class CinemaPlayerViewController: UIViewController,
         ) { [weak self] _ in
             self?.handleDanmakuSettingsTapped()
         }
-        let danmuSection = UIMenu(title: "弹幕", options: .displayInline, children: [toggleAction, settingsAction])
+        danmuChildren.append(settingsAction)
+        let danmuSection = UIMenu(title: "弹幕", options: .displayInline, children: danmuChildren)
         if context.isLive {
             return UIMenu(title: "字幕/弹幕", children: [subtitleSection, danmuSection])
         }
@@ -9216,6 +9507,44 @@ public final class CinemaPlayerViewController: UIViewController,
         }
     }
 
+    private func presentOnlineSubtitleSearchSheet() {
+        guard !context.isLive else { return }
+        cancelHudAutoHide()
+        let epName = currentEpisode()?.name ?? ""
+        let epBadges = EpisodeScraperService.parseEpisodeBadges(name: epName)
+        let isSeries = (currentLine()?.episodes.count ?? 0) > 1
+        let resolvedEpisode: Int? = epBadges.episodeNumber ?? (isSeries ? (currentEpisodeIndex + 1) : nil)
+        let sheet = OnlineSubtitleSearchSheetViewController(
+            store: AppStateStore.shared,
+            rawTitle: context.video.title,
+            year: context.video.year,
+            seasonNumber: epBadges.seasonNumber,
+            episodeIndex: resolvedEpisode,
+            isPrivateSpace: context.isPrivate
+        ) { [weak self] result in
+            guard let self = self, !self.isDismissing else { return }
+            let key = Self.externalSubtitleKey(for: result.track)
+            self.parsedExternalCuesByKey[key] = result.cues
+            self.rawExternalTextByKey[key] = result.rawUtf8Text
+            self.localUtf8FileUrlByKey[key] = result.localUtf8FileUrl
+            self.locallyImportedExternalSubtitles.removeAll { Self.externalSubtitleKey(for: $0) == key }
+            self.locallyImportedExternalSubtitles.insert(result.track, at: 0)
+            self.availableExternalSubtitles = self.resolvedExternalSubtitlesForCurrentEpisode()
+            self.selectExternalSubtitleTrack(result.track, displayIndex: 0, showBannerToast: false)
+            self.showToast("已挂载在线字幕（\(result.summaryText)）")
+        }
+        sheet.onDismiss = { [weak self] in
+            self?.handlePresentedModalDidDismiss()
+        }
+        let options = makePostureAwareModalOptions(
+            detents: [.medium, .large],
+            preferredFormSheetSize: CGSize(width: 480, height: 560),
+            sourceView: nil,
+            wrapInNavigationController: true
+        )
+        MarcoModalPresenter.present(sheet, from: self, options: options)
+    }
+
     private func presentLocalSubtitleDocumentPicker() {
         let subtitleTypes: [UTType] = [
             UTType(filenameExtension: "srt"),
@@ -9241,7 +9570,12 @@ public final class CinemaPlayerViewController: UIViewController,
                 pickedUrl.stopAccessingSecurityScopedResource()
             }
         }
-        guard let rawData = try? Data(contentsOf: pickedUrl), !rawData.isEmpty else {
+        var coordinatedData: Data?
+        var coordErr: NSError?
+        NSFileCoordinator().coordinate(readingItemAt: pickedUrl, options: [], error: &coordErr) { coordUrl in
+            coordinatedData = try? Data(contentsOf: coordUrl)
+        }
+        guard let rawData = coordinatedData ?? (try? Data(contentsOf: pickedUrl)), !rawData.isEmpty else {
             showToast("无法读取所选字幕文件")
             return
         }
@@ -10332,6 +10666,8 @@ public final class CinemaPlayerViewController: UIViewController,
             ? .overwriteIncomplete
             : aiCfg.subtitleRefinementMode
         let isPrivate = context.isPrivate
+        let assrtToken = storage.assrtApiToken(isPrivateSpace: isPrivate)
+        let openSubtitlesApiKey = storage.openSubtitlesApiKey(isPrivateSpace: isPrivate)
         let hunter = AiSmartSubtitleHunterService(
             aiService: AppStateStore.shared.aiService,
             refinementService: aiSubtitleRefiner
@@ -10349,6 +10685,8 @@ public final class CinemaPlayerViewController: UIViewController,
                     enableBilingualRefinement: true,
                     displayStyle: displayStyle,
                     refinementMode: refinementMode,
+                    assrtToken: assrtToken,
+                    openSubtitlesApiKey: openSubtitlesApiKey,
                     isPrivateSpace: isPrivate
                 )
                 guard !Task.isCancelled else { return }
@@ -11202,9 +11540,22 @@ public final class CinemaPlayerViewController: UIViewController,
         refreshDanmakuButtonAppearance()
         scheduleLegacyMenuUpdateIfNeeded([.danmuSubtitle])
         if nextEnabled && !context.demoPreviewMode {
-            fetchDanmakuForCurrentEpisode()
+            if danmakuView.loadedCommentCount > 0 {
+                danmakuView.setPaused(!isPlaying)
+                danmakuView.updatePlaybackTime(ms: currentPositionMs, isPlaying: isPlaying)
+                showToast("弹幕已开启")
+            } else {
+                let hasSourceCandidates = !collectSourceDanmakuCandidates().isEmpty
+                showToast(hasSourceCandidates ? "弹幕已开启 · 正在读取源自带弹幕…" : "弹幕已开启")
+                fetchDanmakuForCurrentEpisode(userInitiated: true)
+            }
+        } else {
+            if !nextEnabled {
+                danmuTask?.cancel()
+                danmuTask = nil
+            }
+            showToast(nextEnabled ? "弹幕已开启" : "弹幕已关闭")
         }
-        showToast(nextEnabled ? "弹幕已开启" : "弹幕已关闭")
     }
 
     @objc private func handleDanmakuSettingsTapped() {
@@ -11218,6 +11569,10 @@ public final class CinemaPlayerViewController: UIViewController,
                 self.danmuSettings = updated
                 self.danmakuView.applySettings(updated)
                 self.danmakuView.isDanmakuEnabled = updated.enabled
+                if !updated.enabled {
+                    self.danmuTask?.cancel()
+                    self.danmuTask = nil
+                }
             },
             onCommit: { [weak self] committed in
                 guard let self = self else { return }
@@ -11230,8 +11585,16 @@ public final class CinemaPlayerViewController: UIViewController,
                 if enabledChanged {
                     self.refreshDanmakuButtonAppearance()
                     self.scheduleLegacyMenuUpdateIfNeeded([.danmuSubtitle])
-                    if committed.enabled && !self.context.demoPreviewMode {
-                        self.fetchDanmakuForCurrentEpisode()
+                    if !committed.enabled {
+                        self.danmuTask?.cancel()
+                        self.danmuTask = nil
+                    } else if !self.context.demoPreviewMode {
+                        if self.danmakuView.loadedCommentCount > 0 {
+                            self.danmakuView.setPaused(!self.isPlaying)
+                            self.danmakuView.updatePlaybackTime(ms: self.currentPositionMs, isPlaying: self.isPlaying)
+                        } else {
+                            self.fetchDanmakuForCurrentEpisode(userInitiated: true)
+                        }
                     }
                 }
             },
@@ -11994,7 +12357,11 @@ public final class CinemaPlayerViewController: UIViewController,
         pendingNetdiskAuthIssue = nil
         pendingNetdiskAuthPriorCredential = ""
         errorTitleLabel.text = "播放暂时遇到问题"
-        errorDetailLabel.text = detail
+        errorDetailLabel.text = MarcoError.friendlyPlaybackDiagnostic(
+            detail,
+            site: context.site,
+            lineName: currentLine()?.name ?? ""
+        )
         errorAuthActionButton.isHidden = true
         let canSwitchLine = lines.count > 1 || (context.isLive && (lines.first?.episodes.count ?? 0) > 1)
         errorSwitchLineButton.isHidden = !canSwitchLine

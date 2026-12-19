@@ -213,6 +213,7 @@ final class PlayerChrome {
     final Rect windowInsets = new Rect();
     boolean layoutPending;
     String lastBadgeSignature = "";
+    private java.util.List<String> lastRenderedBadges = java.util.Collections.emptyList();
     String lastWallClock = "";
     String lastPersistentClockText = "";
     String lastWallClockText = "";
@@ -616,11 +617,24 @@ final class PlayerChrome {
         return width + "×" + height + " · " + tier;
     }
 
+    void refreshBadgeStyle() {
+        lastBadgeSignature = "";
+        if (!lastRenderedBadges.isEmpty()) {
+            renderBadgePills(lastRenderedBadges);
+        }
+    }
+
     private void renderBadgePills(java.util.List<String> badges) {
         if (badgeRow == null) return;
         float u = modernUnit(a);
+        String packId = TvMediaBadgePacks.activePackId(a);
         StringBuilder sig = new StringBuilder();
-        sig.append(Math.round(u * 100)).append(':').append(modernTv ? '0' : '1').append(':');
+        sig.append(Math.round(u * 100))
+                .append(':')
+                .append(modernTv ? '0' : '1')
+                .append(':')
+                .append(packId)
+                .append(':');
         for (int i = 0; i < badges.size(); i++) {
             if (i > 0) sig.append('|');
             sig.append(badges.get(i));
@@ -628,6 +642,7 @@ final class PlayerChrome {
         String nextSig = sig.toString();
         if (nextSig.equals(lastBadgeSignature)) return;
         lastBadgeSignature = nextSig;
+        lastRenderedBadges = new java.util.ArrayList<>(badges);
         badgeRow.removeAllViews();
         float badgeUnit = u * (modernTv ? 0.96f : 1.12f);
         int gapPx = Math.round(u * (modernTv ? 9.5f : 12.0f));
@@ -905,8 +920,7 @@ final class PlayerChrome {
                 modernArtisticTitle.setMaxTextHeightDp(50);
                 modernArtisticTitle.setMaxTextWidthPx(vp(a, 460));
                 modernArtisticTitle.setStyleVariant(TvArtisticTitleView.STYLE_GILDED);
-                modernTitleSlot.addView(
-                        modernArtisticTitle, new LinearLayout.LayoutParams(-2, -2));
+                modernTitleSlot.addView(modernArtisticTitle, new LinearLayout.LayoutParams(-2, -2));
             } else {
                 modernArtisticTitle = null;
             }

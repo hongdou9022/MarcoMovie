@@ -18,6 +18,7 @@ import android.view.Gravity;
 import android.view.KeyEvent;
 import android.view.View;
 import android.view.ViewGroup;
+import android.view.Window;
 import android.view.WindowManager;
 import android.view.animation.AccelerateInterpolator;
 import android.view.animation.DecelerateInterpolator;
@@ -93,6 +94,7 @@ final class NetdiskQrBubble {
         final long armedAtMs;
         long capturedAtMs;
         PopupWindow popup;
+        TvRemoteDialog tvDialog;
         LinearLayout card;
         ImageView qrView;
         TextView titleView;
@@ -107,8 +109,8 @@ final class NetdiskQrBubble {
         String lastCapturedStatus = "";
         boolean suppressDismissCallback;
         boolean userCancelled;
-        boolean completed;
-        boolean closing;
+        volatile boolean completed;
+        volatile boolean closing;
         Runnable pollTask;
         RemoteInputServer lanInputServer;
         boolean nativeUcTvMode;
@@ -116,7 +118,9 @@ final class NetdiskQrBubble {
         TvUcTvOpenApi.QrSession nativeUcTvSession;
         Runnable nativeUcTvPollTask;
         boolean nativeDirectQrMode;
-        TvNetdiskDirectQr.QrSession nativeDirectQrSession;
+        volatile TvNetdiskDirectQr.QrSession nativeDirectQrSession;
+        final java.util.concurrent.atomic.AtomicInteger nativeRefreshSerial =
+                new java.util.concurrent.atomic.AtomicInteger(0);
         Runnable nativeRefreshAction;
 
         ActiveSession(
@@ -139,7 +143,7 @@ final class NetdiskQrBubble {
         }
     }
 
-    private static ActiveSession active;
+    private static volatile ActiveSession active;
 
     private NetdiskQrBubble() {}
 
@@ -265,16 +269,22 @@ final class NetdiskQrBubble {
         return Math.max(min, Math.min(max, value));
     }
 
+    private static boolean isSessionWindowShowing(ActiveSession s) {
+        if (s == null) return false;
+        if (s.tvDialog != null && s.tvDialog.isShowing()) return true;
+        return s.popup != null && s.popup.isShowing();
+    }
+
     static boolean isArmedOrShowing() {
         ActiveSession s = active;
         if (s == null || s.closing || s.completed) return false;
-        if (s.popup != null && s.popup.isShowing()) return true;
+        if (isSessionWindowShowing(s)) return true;
         return (SystemClock.uptimeMillis() - s.armedAtMs) <= ARM_TTL_MS;
     }
 
     static boolean isBubblePopupShowing() {
         ActiveSession s = active;
-        return s != null && !s.closing && !s.completed && s.popup != null && s.popup.isShowing();
+        return s != null && !s.closing && !s.completed && isSessionWindowShowing(s);
     }
 
     static boolean hasActiveCapturedWindow() {
@@ -398,12 +408,14 @@ final class NetdiskQrBubble {
         ViewGroup prevDecor =
                 session.capturedDecorRef != null ? session.capturedDecorRef.get() : null;
         if (prevDecor != null && prevDecor != decor) return false;
-        if (prevDecor == decor && session.popup != null && session.popup.isShowing()) {
+        if (prevDecor == decor && isSessionWindowShowing(session)) {
             syncCapturedWindow(a, decor);
             return true;
         }
-        if (session.popup == null || !session.popup.isShowing()) {
-            showBubbleWindow(a, anchor, session, "请使用手机扫码确认");
+        if (!isSessionWindowShowing(session)) {
+            if (!showBubbleWindow(a, anchor, session, "请使用手机扫码确认")) {
+                return false;
+            }
         }
         session.capturedDecorRef = new WeakReference<>(decor);
         session.capturedContentRef = new WeakReference<>(content);
@@ -437,8 +449,11 @@ final class NetdiskQrBubble {
         if (active != session) return false;
         View anchor = session.anchorRef.get();
         if (anchor == null || !anchor.isAttachedToWindow()) return false;
-        if (session.popup == null || !session.popup.isShowing()) {
-            showBubbleWindow(a, anchor, session, msg == null || msg.isEmpty() ? "请使用手机扫码" : msg);
+        if (!isSessionWindowShowing(session)) {
+            if (!showBubbleWindow(
+                    a, anchor, session, msg == null || msg.isEmpty() ? "请使用手机扫码" : msg)) {
+                return false;
+            }
         }
         if (session.titleView != null && title != null && !title.isEmpty()) {
             session.titleView.setText(title);
@@ -493,7 +508,9 @@ final class NetdiskQrBubble {
                 new ActiveSession(a, anchor, driveKey, driveLabel, baseline, onLoginSuccess);
         session.nativeDirectQrMode = true;
         active = session;
-        showBubbleWindow(a, anchor, session, "正在获取 " + session.driveLabel + " 二维码…");
+        if (!showBubbleWindow(a, anchor, session, "正在获取 " + session.driveLabel + " 二维码…")) {
+            return false;
+        }
         session.capturedAtMs = SystemClock.uptimeMillis();
         final Runnable fetchQr = () -> startNativeDirectQrFlow(a, session);
         session.nativeRefreshAction = fetchQr;
@@ -509,6 +526,7 @@ final class NetdiskQrBubble {
                 || session.completed) {
             return;
         }
+        final int refreshGen = session.nativeRefreshSerial.incrementAndGet();
         TvNetdiskDirectQr.QrSession prev = session.nativeDirectQrSession;
         if (prev != null) {
             prev.abort();
@@ -543,7 +561,9 @@ final class NetdiskQrBubble {
                                         if (a.isFinishing()
                                                 || active != session
                                                 || session.closing
-                                                || session.completed) {
+                                                || session.completed
+                                                || session.nativeRefreshSerial.get()
+                                                        != refreshGen) {
                                             if (finalQr != null) finalQr.abort();
                                             return;
                                         }
@@ -559,6 +579,11 @@ final class NetdiskQrBubble {
                                             }
                                             return;
                                         }
+                                        TvNetdiskDirectQr.QrSession oldQr =
+                                                session.nativeDirectQrSession;
+                                        if (oldQr != null && oldQr != finalQr) {
+                                            oldQr.abort();
+                                        }
                                         session.nativeDirectQrSession = finalQr;
                                         if (session.qrView != null) {
                                             session.qrView.setImageBitmap(finalBmp);
@@ -570,11 +595,16 @@ final class NetdiskQrBubble {
                                         }
                                     });
                             if (finalQr == null || finalBmp == null) return;
+                            if (session.nativeRefreshSerial.get() != refreshGen) {
+                                finalQr.abort();
+                                return;
+                            }
 
                             while (!finalQr.aborted.get()
                                     && active == session
                                     && !session.closing
                                     && !session.completed
+                                    && session.nativeRefreshSerial.get() == refreshGen
                                     && !a.isFinishing()) {
                                 if (!"baidu".equals(finalQr.driveKey)) {
                                     try {
@@ -588,6 +618,7 @@ final class NetdiskQrBubble {
                                         || active != session
                                         || session.closing
                                         || session.completed
+                                        || session.nativeRefreshSerial.get() != refreshGen
                                         || a.isFinishing()) {
                                     return;
                                 }
@@ -596,6 +627,7 @@ final class NetdiskQrBubble {
                                         || active != session
                                         || session.closing
                                         || session.completed
+                                        || session.nativeRefreshSerial.get() != refreshGen
                                         || a.isFinishing()) {
                                     return;
                                 }
@@ -694,7 +726,9 @@ final class NetdiskQrBubble {
                 new ActiveSession(a, anchor, "uc_tv", "UC TV 原画", baseline, onLoginSuccess);
         session.nativeUcTvMode = true;
         active = session;
-        showBubbleWindow(a, anchor, session, "正在获取 UC TV 原画二维码…");
+        if (!showBubbleWindow(a, anchor, session, "正在获取 UC TV 原画二维码…")) {
+            return false;
+        }
         session.capturedAtMs = SystemClock.uptimeMillis();
         final Runnable fetchQr = () -> startNativeUcTvQrFetch(a, session);
         session.nativeRefreshAction = fetchQr;
@@ -718,6 +752,7 @@ final class NetdiskQrBubble {
             session.nativeDirectQrSession.abort();
             session.nativeDirectQrSession = null;
         }
+        final int refreshGen = session.nativeRefreshSerial.incrementAndGet();
         session.nativeUcTvSession = null;
         session.nativeUcTvInFlight = true;
         if (session.statusView != null) {
@@ -761,7 +796,8 @@ final class NetdiskQrBubble {
                                 if (a.isFinishing()
                                         || active != session
                                         || session.closing
-                                        || session.completed) {
+                                        || session.completed
+                                        || session.nativeRefreshSerial.get() != refreshGen) {
                                     return;
                                 }
                                 if (finalQr == null || finalBmp == null) {
@@ -968,8 +1004,15 @@ final class NetdiskQrBubble {
             session.lanInputServer = server;
             String url = server.address(ip);
             String hint = session.driveLabel + " · 手机扫码填凭据";
-            if (session.popup == null || !session.popup.isShowing()) {
-                showBubbleWindow(a, anchor, session, hint);
+            if (!isSessionWindowShowing(session)) {
+                if (!showBubbleWindow(a, anchor, session, hint)) {
+                    try {
+                        server.close();
+                    } catch (Throwable ignored) {
+                    }
+                    session.lanInputServer = null;
+                    return false;
+                }
             } else if (session.statusView != null) {
                 session.statusView.setText(hint);
             }
@@ -1064,6 +1107,16 @@ final class NetdiskQrBubble {
         ActiveSession session = active;
         if (session == null || session.closing || session.completed) return;
         if (session.capturedDecorRef == null && session.capturedAtMs == 0L) {
+            if (session.tvDialog != null && session.tvDialog.isShowing()) {
+                session.suppressDismissCallback = true;
+                try {
+                    session.tvDialog.dismiss();
+                } catch (Throwable ignored) {
+                } finally {
+                    session.suppressDismissCallback = false;
+                }
+            }
+            session.tvDialog = null;
             if (session.popup != null && session.popup.isShowing()) {
                 session.suppressDismissCallback = true;
                 try {
@@ -1108,40 +1161,93 @@ final class NetdiskQrBubble {
         if (capturedDecor != null) {
             PluginDialogStyler.releaseCapturedDecor(capturedDecor, capturedContent, true);
         }
+        final MainActivity host = session.activityRef.get();
+        final TvRemoteDialog tvDlg = session.tvDialog;
         final PopupWindow pop = session.popup;
         final View card = session.card;
         final View anchor = session.anchorRef.get();
-        if (pop == null) return;
+        final Runnable restoreFocus =
+                () -> {
+                    if (active != null) return;
+                    if (host != null && !host.isFinishing()) {
+                        AccountPanel.setTvOverlaySuspended(host, false);
+                    }
+                    if (anchor != null && anchor.isAttachedToWindow()) {
+                        anchor.post(
+                                () -> {
+                                    if (active == null && anchor.isAttachedToWindow()) {
+                                        anchor.requestFocus();
+                                    }
+                                });
+                    }
+                };
+        if (tvDlg != null) {
+            session.suppressDismissCallback = true;
+            final boolean[] dismissedOnce = {false};
+            final Runnable finishTvDismiss =
+                    () -> {
+                        if (dismissedOnce[0]) return;
+                        dismissedOnce[0] = true;
+                        try {
+                            if (tvDlg.isShowing()) tvDlg.dismiss();
+                        } catch (Throwable ignored) {
+                        } finally {
+                            session.suppressDismissCallback = false;
+                        }
+                        restoreFocus.run();
+                    };
+            if (animate && card != null && tvDlg.isShowing()) {
+                if (session.placement != null) {
+                    card.setPivotX(session.placement.pivotX);
+                    card.setPivotY(session.placement.pivotY);
+                }
+                card.animate().cancel();
+                card.animate()
+                        .scaleX(0.2f)
+                        .scaleY(0.2f)
+                        .alpha(0f)
+                        .setDuration(180)
+                        .setInterpolator(new AccelerateInterpolator())
+                        .withEndAction(finishTvDismiss)
+                        .start();
+                mainHandler().postDelayed(finishTvDismiss, 260L);
+            } else {
+                finishTvDismiss.run();
+            }
+            return;
+        }
+        if (pop == null) {
+            restoreFocus.run();
+            return;
+        }
+        final boolean[] popDismissedOnce = {false};
+        final Runnable finishPopDismiss =
+                () -> {
+                    if (popDismissedOnce[0]) return;
+                    popDismissedOnce[0] = true;
+                    try {
+                        if (pop.isShowing()) pop.dismiss();
+                    } catch (Throwable ignored) {
+                    }
+                    restoreFocus.run();
+                };
         if (animate && card != null && pop.isShowing()) {
             if (session.placement != null) {
                 card.setPivotX(session.placement.pivotX);
                 card.setPivotY(session.placement.pivotY);
             }
+            card.animate().cancel();
             card.animate()
                     .scaleX(0.2f)
                     .scaleY(0.2f)
                     .alpha(0f)
                     .setDuration(200)
                     .setInterpolator(new AccelerateInterpolator())
-                    .withEndAction(
-                            () -> {
-                                try {
-                                    if (pop.isShowing()) pop.dismiss();
-                                } catch (Throwable ignored) {
-                                }
-                                if (anchor != null && anchor.isAttachedToWindow()) {
-                                    anchor.requestFocus();
-                                }
-                            })
+                    .withEndAction(finishPopDismiss)
                     .start();
+            mainHandler().postDelayed(finishPopDismiss, 280L);
         } else {
-            try {
-                if (pop.isShowing()) pop.dismiss();
-            } catch (Throwable ignored) {
-            }
-            if (anchor != null && anchor.isAttachedToWindow()) {
-                anchor.requestFocus();
-            }
+            finishPopDismiss.run();
         }
     }
 
@@ -1195,6 +1301,13 @@ final class NetdiskQrBubble {
                             if (active == session) {
                                 dismissActive(true);
                             } else {
+                                TvRemoteDialog tvDlg = session.tvDialog;
+                                if (tvDlg != null && tvDlg.isShowing()) {
+                                    try {
+                                        tvDlg.dismiss();
+                                    } catch (Throwable ignored) {
+                                    }
+                                }
                                 // Still close popup if replaced
                                 PopupWindow pop = session.popup;
                                 if (pop != null && pop.isShowing()) {
@@ -1241,8 +1354,7 @@ final class NetdiskQrBubble {
                                 CspEngine csp = (CspEngine) centerEng;
                                 java.util.Set<ClassLoader> loaders =
                                         CspEngine.collectPluginLoaders(
-                                                csp.spider.getClass().getClassLoader(),
-                                                csp.spider);
+                                                csp.spider.getClass().getClassLoader(), csp.spider);
                                 String[] pair =
                                         TvFtyQuarkSession.readLiveAccount(
                                                 a.getApplicationContext(),
@@ -1380,7 +1492,7 @@ final class NetdiskQrBubble {
         }
     }
 
-    private static void showBubbleWindow(
+    private static boolean showBubbleWindow(
             final MainActivity a,
             final View anchor,
             final ActiveSession session,
@@ -1410,14 +1522,23 @@ final class NetdiskQrBubble {
         final int bubbleH = bubbleW + captionHeight + captionGap;
 
         int[] loc = new int[2];
-        anchor.getLocationInWindow(loc);
-        int anchorW = Math.max(a.dp(80), anchor.getWidth());
-        int anchorH = Math.max(a.dp(40), anchor.getHeight());
+        anchor.getLocationOnScreen(loc);
+        int anchorW = anchor.getWidth();
+        int anchorH = anchor.getHeight();
+        int winW = Math.max(a.dp(320), a.windowWidth());
+        int winH = Math.max(a.dp(240), a.windowHeight());
+        // Fall back to safe centered anchor if the view isn't laid out on-screen yet
+        if (anchorW <= 0 || anchorH <= 0 || loc[0] < -anchorW || loc[0] > winW || loc[1] > winH) {
+            anchorW = Math.max(a.dp(120), anchorW);
+            anchorH = Math.max(a.dp(48), anchorH);
+            loc[0] = (winW - anchorW) / 2;
+            loc[1] = (winH - anchorH) / 2;
+        }
 
         final BubblePlacement place =
                 computePlacement(
-                        a.windowWidth(),
-                        a.windowHeight(),
+                        winW,
+                        winH,
                         loc[0],
                         loc[1],
                         loc[0] + anchorW,
@@ -1499,7 +1620,22 @@ final class NetdiskQrBubble {
                     if (event.getAction() != KeyEvent.ACTION_UP) return false;
                     if (keyCode == KeyEvent.KEYCODE_BACK || keyCode == KeyEvent.KEYCODE_ESCAPE) {
                         session.userCancelled = true;
-                        dismissActive(true);
+                        if (active == session) {
+                            dismissActive(true);
+                        } else {
+                            if (session.tvDialog != null && session.tvDialog.isShowing()) {
+                                try {
+                                    session.tvDialog.dismiss();
+                                } catch (Throwable ignored) {
+                                }
+                            }
+                            if (session.popup != null && session.popup.isShowing()) {
+                                try {
+                                    session.popup.dismiss();
+                                } catch (Throwable ignored) {
+                                }
+                            }
+                        }
                         return true;
                     }
                     if (keyCode == KeyEvent.KEYCODE_DPAD_CENTER
@@ -1531,19 +1667,6 @@ final class NetdiskQrBubble {
         wrapper.setOnKeyListener(keyListener);
         wrapper.addView(card, new FrameLayout.LayoutParams(bubbleW, bubbleH));
 
-        final PopupWindow pop = new PopupWindow(wrapper, bubbleW, bubbleH, true);
-        pop.setBackgroundDrawable(new ColorDrawable(Color.TRANSPARENT));
-        pop.setOutsideTouchable(!a.isTvDevice());
-        pop.setTouchable(true);
-        pop.setOnDismissListener(
-                () -> {
-                    if (!session.suppressDismissCallback && active == session && !session.closing) {
-                        session.userCancelled = true;
-                        dismissActive(false);
-                    }
-                });
-
-        session.popup = pop;
         session.card = card;
         session.qrView = qrIv;
         session.titleView = titleTv;
@@ -1557,6 +1680,135 @@ final class NetdiskQrBubble {
         card.setScaleY(0.22f);
         card.setAlpha(0f);
 
+        if (a.isTvDevice()) {
+            // On TV, host the QR card in a dedicated focusable TvRemoteDialog window instead of a
+            // PopupWindow attached to AccountPanel's Dialog window token so rightmost drive cards
+            // never clip, fail to attach, or drop remote keys through to the underlying Home page.
+            final TvRemoteDialog dlg =
+                    new TvRemoteDialog(a) {
+                        @Override
+                        public boolean dispatchKeyEvent(KeyEvent event) {
+                            if (super.dispatchKeyEvent(event)) return true;
+                            if (event == null) return true;
+                            int code = event.getKeyCode();
+                            if (code == KeyEvent.KEYCODE_BACK || code == KeyEvent.KEYCODE_ESCAPE) {
+                                if (event.getAction() == KeyEvent.ACTION_UP) {
+                                    session.userCancelled = true;
+                                    if (active == session) {
+                                        dismissActive(true);
+                                    } else {
+                                        try {
+                                            dismiss();
+                                        } catch (Throwable ignored) {
+                                        }
+                                    }
+                                }
+                                return true;
+                            }
+                            if (code == KeyEvent.KEYCODE_DPAD_CENTER
+                                    || code == KeyEvent.KEYCODE_ENTER
+                                    || code == KeyEvent.KEYCODE_MENU) {
+                                if (event.getAction() == KeyEvent.ACTION_UP) {
+                                    if (session.nativeRefreshAction != null) {
+                                        session.nativeRefreshAction.run();
+                                    } else {
+                                        Button src =
+                                                session.sourceRefreshRef != null
+                                                        ? session.sourceRefreshRef.get()
+                                                        : null;
+                                        if (src != null && src.isAttachedToWindow()) {
+                                            src.performClick();
+                                            statusTv.setText("正在刷新二维码…");
+                                        } else {
+                                            session.userCancelled = true;
+                                            dismissActive(true);
+                                        }
+                                    }
+                                }
+                                return true;
+                            }
+                            // Consume stray directional keys while QR modal is open so focus never
+                            // leaks behind the dialog.
+                            return code == KeyEvent.KEYCODE_DPAD_UP
+                                    || code == KeyEvent.KEYCODE_DPAD_DOWN
+                                    || code == KeyEvent.KEYCODE_DPAD_LEFT
+                                    || code == KeyEvent.KEYCODE_DPAD_RIGHT;
+                        }
+                    };
+            dlg.requestWindowFeature(Window.FEATURE_NO_TITLE);
+            dlg.setCancelable(true);
+            dlg.setCanceledOnTouchOutside(false);
+            dlg.setContentView(wrapper);
+            dlg.setOnDismissListener(
+                    d -> {
+                        if (!session.suppressDismissCallback
+                                && active == session
+                                && !session.closing) {
+                            session.userCancelled = true;
+                            dismissActive(false);
+                        }
+                    });
+            session.tvDialog = dlg;
+            try {
+                dlg.show();
+                Window w = dlg.getWindow();
+                if (w != null) {
+                    w.getDecorView().setTag("netdisk-qr-bubble");
+                    w.setBackgroundDrawableResource(android.R.color.transparent);
+                    w.setGravity(Gravity.TOP | Gravity.START);
+                    WindowManager.LayoutParams wlp = w.getAttributes();
+                    wlp.gravity = Gravity.TOP | Gravity.START;
+                    wlp.x = place.x;
+                    wlp.y = place.y;
+                    wlp.width = bubbleW;
+                    wlp.height = bubbleH;
+                    wlp.dimAmount = 0.28f;
+                    w.addFlags(WindowManager.LayoutParams.FLAG_DIM_BEHIND);
+                    w.clearFlags(
+                            WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE
+                                    | WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE);
+                    w.setAttributes(wlp);
+                }
+                card.animate()
+                        .scaleX(1f)
+                        .scaleY(1f)
+                        .alpha(1f)
+                        .setDuration(200)
+                        .setInterpolator(new DecelerateInterpolator())
+                        .start();
+                card.post(card::requestFocus);
+                return true;
+            } catch (Throwable err) {
+                session.tvDialog = null;
+                if (active == session) active = null;
+                session.closing = true;
+                if (session.lanInputServer != null) {
+                    try {
+                        session.lanInputServer.close();
+                    } catch (Throwable ignored) {
+                    }
+                    session.lanInputServer = null;
+                }
+                AccountPanel.setTvOverlaySuspended(a, false);
+                if (anchor.isAttachedToWindow()) anchor.post(anchor::requestFocus);
+                a.toast(session.driveLabel + " 扫码弹窗打开失败，请重试");
+                return false;
+            }
+        }
+
+        final PopupWindow pop = new PopupWindow(wrapper, bubbleW, bubbleH, true);
+        pop.setBackgroundDrawable(new ColorDrawable(Color.TRANSPARENT));
+        pop.setOutsideTouchable(!a.isTvDevice());
+        pop.setTouchable(true);
+        pop.setOnDismissListener(
+                () -> {
+                    if (!session.suppressDismissCallback && active == session && !session.closing) {
+                        session.userCancelled = true;
+                        dismissActive(false);
+                    }
+                });
+        session.popup = pop;
+
         try {
             pop.showAtLocation(anchor.getRootView(), Gravity.NO_GRAVITY, place.x, place.y);
             card.animate()
@@ -1567,8 +1819,21 @@ final class NetdiskQrBubble {
                     .setInterpolator(new DecelerateInterpolator())
                     .start();
             card.post(card::requestFocus);
+            return true;
         } catch (Throwable ignored) {
-            active = null;
+            session.popup = null;
+            if (active == session) active = null;
+            session.closing = true;
+            if (session.lanInputServer != null) {
+                try {
+                    session.lanInputServer.close();
+                } catch (Throwable ignored2) {
+                }
+                session.lanInputServer = null;
+            }
+            AccountPanel.setTvOverlaySuspended(a, false);
+            if (anchor.isAttachedToWindow()) anchor.post(anchor::requestFocus);
+            return false;
         }
     }
 

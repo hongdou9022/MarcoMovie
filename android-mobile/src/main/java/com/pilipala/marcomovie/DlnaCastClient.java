@@ -1,9 +1,11 @@
 package com.pilipala.marcomovie;
 
 import android.app.Dialog;
+import android.content.Context;
 import android.graphics.Color;
 import android.graphics.Typeface;
 import android.graphics.drawable.GradientDrawable;
+import android.net.wifi.WifiManager;
 import android.text.TextUtils;
 import android.view.Gravity;
 import android.view.View;
@@ -16,17 +18,22 @@ import java.io.ByteArrayOutputStream;
 import java.io.IOException;
 import java.io.InputStream;
 import java.io.OutputStream;
+import java.net.ConnectException;
 import java.net.DatagramPacket;
 import java.net.DatagramSocket;
 import java.net.HttpURLConnection;
 import java.net.Inet4Address;
 import java.net.InetAddress;
 import java.net.InetSocketAddress;
+import java.net.InterfaceAddress;
 import java.net.MulticastSocket;
 import java.net.NetworkInterface;
+import java.net.NoRouteToHostException;
+import java.net.Proxy;
 import java.net.SocketTimeoutException;
 import java.net.URI;
 import java.net.URL;
+import java.net.UnknownHostException;
 import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
 import java.util.Collections;
@@ -36,6 +43,13 @@ import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 import java.util.Set;
+import java.util.concurrent.Callable;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+import java.util.concurrent.Future;
+import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.concurrent.atomic.AtomicInteger;
 import javax.xml.parsers.DocumentBuilder;
 import javax.xml.parsers.DocumentBuilderFactory;
 import org.w3c.dom.Document;
@@ -89,10 +103,7 @@ final class DlnaCastClient {
             this.locationUrl = locationUrl == null ? "" : locationUrl.trim();
             this.avTransportControlUrl =
                     avTransportControlUrl == null ? "" : avTransportControlUrl.trim();
-            this.avTransportServiceType =
-                    avTransportServiceType == null || avTransportServiceType.trim().isEmpty()
-                            ? ST_AV_TRANSPORT_1
-                            : avTransportServiceType.trim();
+            this.avTransportServiceType = sanitizeServiceType(avTransportServiceType);
             this.renderingControlUrl =
                     renderingControlUrl == null ? "" : renderingControlUrl.trim();
         }
@@ -100,26 +111,105 @@ final class DlnaCastClient {
 
     private DlnaCastClient() {}
 
-    /** Extracts unique valid LAN HTTP LOCATION URLs from raw SSDP response datagrams. */
+    /**
+     * Strictly validates a UPnP serviceType URN from untrusted device.xml to prevent XML attribute
+     * injection in SOAP envelopes and CRLF header injection in SOAPACTION.
+     */
+    static String sanitizeServiceType(String raw) {
+        if (raw == null) return ST_AV_TRANSPORT_1;
+        String trimmed = raw.trim();
+        if (trimmed.isEmpty() || trimmed.length() > 128) return ST_AV_TRANSPORT_1;
+        for (int i = 0; i < trimmed.length(); i++) {
+            char c = trimmed.charAt(i);
+            boolean ok =
+                    (c >= 'A' && c <= 'Z')
+                            || (c >= 'a' && c <= 'z')
+                            || (c >= '0' && c <= '9')
+                            || c == ':'
+                            || c == '-'
+                            || c == '_'
+                            || c == '.';
+            if (!ok) return ST_AV_TRANSPORT_1;
+        }
+        if (!trimmed.regionMatches(true, 0, "urn:", 0, 4)) {
+            return ST_AV_TRANSPORT_1;
+        }
+        return trimmed;
+    }
+
+    /** Extracts unique valid LAN HTTP LOCATION URLs from raw SSDP response/NOTIFY datagrams. */
     static List<String> parseSsdpLocations(List<String> rawResponses) {
         List<String> out = new ArrayList<>();
         if (rawResponses == null || rawResponses.isEmpty()) return out;
         Set<String> seen = new LinkedHashSet<>();
         for (String resp : rawResponses) {
             if (resp == null || resp.isEmpty()) continue;
+            String foundLocation = "";
+            boolean isByebye = false;
             for (String line : resp.split("\r?\n")) {
                 int colon = line.indexOf(':');
                 if (colon <= 0) continue;
                 String key = line.substring(0, colon).trim().toLowerCase(Locale.ROOT);
-                if (!"location".equals(key)) continue;
-                String loc = line.substring(colon + 1).trim();
-                if (isSafeLanHttpUrl(loc) && seen.add(loc)) {
-                    out.add(loc);
+                String val = line.substring(colon + 1).trim();
+                if ("nts".equals(key) && val.toLowerCase(Locale.ROOT).contains("ssdp:byebye")) {
+                    isByebye = true;
+                    break;
                 }
-                break;
+                if ("location".equals(key) && foundLocation.isEmpty()) {
+                    foundLocation = val;
+                }
+            }
+            if (!isByebye
+                    && !foundLocation.isEmpty()
+                    && isSafeLanHttpUrl(foundLocation)
+                    && seen.add(foundLocation)) {
+                out.add(foundLocation);
             }
         }
         return out;
+    }
+
+    static int[] parseIpv4Literal(String host) {
+        if (host == null || host.isEmpty()) return null;
+        String[] parts = host.split("\\.", -1);
+        if (parts.length != 4) return null;
+        int[] out = new int[4];
+        for (int i = 0; i < 4; i++) {
+            String p = parts[i];
+            if (p.isEmpty() || p.length() > 3) return null;
+            if (p.length() > 1 && p.charAt(0) == '0') return null; // block octal ambiguity
+            int v = 0;
+            for (int j = 0; j < p.length(); j++) {
+                char c = p.charAt(j);
+                if (c < '0' || c > '9') return null;
+                v = v * 10 + (c - '0');
+            }
+            if (v < 0 || v > 255) return null;
+            out[i] = v;
+        }
+        return out;
+    }
+
+    /**
+     * Returns true only for RFC 1918 private LAN (10/8, 172.16/12, 192.168/16) and RFC 6598
+     * hotspot/CGNAT LAN (100.64/10) IPv4 addresses. Explicitly excludes loopback (127/8),
+     * unspecified (0/8), and link-local cloud metadata (169.254/16).
+     */
+    static boolean isPrivateLanIpv4Octets(int b0, int b1) {
+        if (b0 == 10) return true;
+        if (b0 == 172 && b1 >= 16 && b1 <= 31) return true;
+        if (b0 == 192 && b1 == 168) return true;
+        return b0 == 100 && b1 >= 64 && b1 <= 127;
+    }
+
+    static boolean isPrivateLanIpv4Address(InetAddress addr) {
+        if (!(addr instanceof Inet4Address)) return false;
+        if (addr.isLoopbackAddress() || addr.isAnyLocalAddress() || addr.isLinkLocalAddress()) {
+            return false;
+        }
+        byte[] raw = addr.getAddress();
+        if (raw == null || raw.length != 4) return false;
+        return isPrivateLanIpv4Octets(raw[0] & 0xff, raw[1] & 0xff);
     }
 
     static boolean isSafeLanHttpUrl(String raw) {
@@ -131,20 +221,14 @@ final class DlnaCastClient {
             String scheme = uri.getScheme();
             if (scheme == null) return false;
             if (!"http".equalsIgnoreCase(scheme) && !"https".equalsIgnoreCase(scheme)) return false;
+            if (uri.getRawUserInfo() != null && !uri.getRawUserInfo().isEmpty()) return false;
             String host = uri.getHost();
             if (host == null || host.trim().isEmpty()) return false;
-            String low = host.trim().toLowerCase(Locale.ROOT);
-            if ("localhost".equals(low)
-                    || "0.0.0.0".equals(low)
-                    || "::1".equals(low)
-                    || low.startsWith("127.")) {
-                return false;
-            }
-            InetAddress addr = InetAddress.getByName(low);
-            return addr != null
-                    && !addr.isLoopbackAddress()
-                    && !addr.isAnyLocalAddress()
-                    && (addr.isSiteLocalAddress() || addr.isLinkLocalAddress());
+            // Require a literal private LAN IPv4 address (no DNS lookups -> prevents DNS rebinding
+            // SSRF, 169.254.169.254 metadata access, and discovery stalls from rogue hostnames).
+            int[] octets = parseIpv4Literal(host.trim());
+            if (octets == null) return false;
+            return isPrivateLanIpv4Octets(octets[0], octets[1]);
         } catch (Throwable ignored) {
             return false;
         }
@@ -207,19 +291,35 @@ final class DlnaCastClient {
      * DLNA MediaRenderer target. Returns {@code null} if malformed, unsafe, or lacking AVTransport.
      */
     static Device parseDeviceDescriptionXml(String locationUrl, String xml) {
-        if (!isSafeLanHttpUrl(locationUrl) || xml == null || xml.trim().isEmpty()) return null;
-        if (xml.indexOf('\0') >= 0) return null;
-        String upper = xml.toUpperCase(Locale.ROOT);
+        if (!isSafeLanHttpUrl(locationUrl) || xml == null) return null;
+        String cleanXml = xml;
+        if (!cleanXml.isEmpty() && cleanXml.charAt(0) == '\uFEFF') {
+            cleanXml = cleanXml.substring(1);
+        }
+        cleanXml = cleanXml.trim();
+        if (cleanXml.isEmpty()) return null;
+        if (cleanXml.indexOf('\0') >= 0) return null;
+        String upper = cleanXml.toUpperCase(Locale.ROOT);
         if (upper.contains("<!DOCTYPE") || upper.contains("<!ENTITY")) return null;
         try {
             Document doc =
                     newSafeXmlBuilder()
-                            .parse(new ByteArrayInputStream(xml.getBytes(StandardCharsets.UTF_8)));
+                            .parse(
+                                    new ByteArrayInputStream(
+                                            cleanXml.getBytes(StandardCharsets.UTF_8)));
             Element root = doc.getDocumentElement();
             if (root == null) return null;
 
+            URI locUri = new URI(locationUrl);
             String urlBase = firstChildText(root, "URLBase");
-            URI baseUri = new URI(isSafeLanHttpUrl(urlBase) ? urlBase : locationUrl);
+            URI baseUri = locUri;
+            if (isSafeLanHttpUrl(urlBase)) {
+                URI candidateBase = new URI(urlBase);
+                if (locUri.getHost() != null
+                        && locUri.getHost().equalsIgnoreCase(candidateBase.getHost())) {
+                    baseUri = candidateBase;
+                }
+            }
             String hostIp = baseUri.getHost() == null ? "" : baseUri.getHost();
 
             NodeList devices = doc.getElementsByTagName("*");
@@ -278,9 +378,22 @@ final class DlnaCastClient {
         }
     }
 
-    private static String resolveControlUrl(URI baseUri, String rawControlUrl) {
+    static String resolveControlUrl(URI baseUri, String rawControlUrl) {
+        if (baseUri == null || rawControlUrl == null) return "";
         try {
-            URI resolved = baseUri.resolve(rawControlUrl.trim());
+            String ctrl = rawControlUrl.trim();
+            if (ctrl.isEmpty()) return "";
+            // Java's URI.resolve("AVTransport/control") against a pathless authority like
+            // "http://10.0.2.2:49152" produces "http://10.0.2.2:49152AVTransport/control".
+            // Normalize pathless base URIs and non-absolute relative control paths safely.
+            boolean hasScheme = ctrl.contains("://");
+            if (!hasScheme && !ctrl.startsWith("/")) {
+                String basePath = baseUri.getRawPath();
+                if (basePath == null || basePath.isEmpty()) {
+                    ctrl = "/" + ctrl;
+                }
+            }
+            URI resolved = baseUri.resolve(ctrl);
             String str = resolved.toString();
             if (!isSafeLanHttpUrl(str)) return "";
             // Prevent cross-host redirection inside a rogue device.xml
@@ -312,7 +425,7 @@ final class DlnaCastClient {
         if (".m3u8".equals(ext)) protoMime = "application/vnd.apple.mpegurl";
         else if (".mp4".equals(ext)) protoMime = "video/mp4";
         else if (".mkv".equals(ext)) protoMime = "video/x-matroska";
-        else if (".ts".equals(ext)) protoMime = "video/mp2t";
+        else if (".ts".equals(ext) || ".m2ts".equals(ext)) protoMime = "video/mp2t";
         return "<DIDL-Lite xmlns=\"urn:schemas-upnp-org:metadata-1-0/DIDL-Lite/\" "
                 + "xmlns:dc=\"http://purl.org/dc/elements/1.1/\" "
                 + "xmlns:upnp=\"urn:schemas-upnp-org:metadata-1-0/upnp/\">"
@@ -330,17 +443,18 @@ final class DlnaCastClient {
     }
 
     static String buildSoapEnvelope(String serviceType, String action, Map<String, String> args) {
-        String ns =
-                serviceType == null || serviceType.trim().isEmpty()
-                        ? ST_AV_TRANSPORT_1
-                        : serviceType.trim();
+        String ns = sanitizeServiceType(serviceType);
         String safeAction = action == null ? "" : action.replaceAll("[^A-Za-z0-9_]", "");
         StringBuilder sb = new StringBuilder(384);
         sb.append("<?xml version=\"1.0\" encoding=\"utf-8\"?>");
         sb.append(
                 "<s:Envelope xmlns:s=\"http://schemas.xmlsoap.org/soap/envelope/\" "
                         + "s:encodingStyle=\"http://schemas.xmlsoap.org/soap/encoding/\">");
-        sb.append("<s:Body><u:").append(safeAction).append(" xmlns:u=\"").append(ns).append("\">");
+        sb.append("<s:Body><u:")
+                .append(safeAction)
+                .append(" xmlns:u=\"")
+                .append(escapeXml(ns))
+                .append("\">");
         if (args != null) {
             for (Map.Entry<String, String> e : args.entrySet()) {
                 String k = e.getKey() == null ? "" : e.getKey().replaceAll("[^A-Za-z0-9_]", "");
@@ -358,141 +472,435 @@ final class DlnaCastClient {
         return sb.toString();
     }
 
-    static List<Device> discoverDevices(int timeoutMs, String excludeUuid) {
-        int clampedTimeout = Math.max(800, Math.min(4500, timeoutMs));
-        List<String> rawPackets = new ArrayList<>();
-        String[] targets = {ST_RENDERER_1, ST_RENDERER_2, ST_AV_TRANSPORT_1, "ssdp:all"};
-        DatagramSocket socket = null;
+    static final class SoapFaultException extends IOException {
+        final int httpCode;
+        final String upnpErrorCode;
+        final String upnpErrorDesc;
+
+        SoapFaultException(int httpCode, String upnpErrorCode, String upnpErrorDesc) {
+            super(formatMessage(httpCode, upnpErrorCode, upnpErrorDesc));
+            this.httpCode = httpCode;
+            this.upnpErrorCode = upnpErrorCode == null ? "" : upnpErrorCode.trim();
+            this.upnpErrorDesc = upnpErrorDesc == null ? "" : upnpErrorDesc.trim();
+        }
+
+        private static String formatMessage(int httpCode, String code, String desc) {
+            String c = code == null ? "" : code.trim();
+            String d = desc == null ? "" : desc.trim();
+            if (!c.isEmpty() && !d.isEmpty()) {
+                return "设备返回 HTTP " + httpCode + " (UPnP " + c + ": " + d + ")";
+            }
+            if (!c.isEmpty()) {
+                return "设备返回 HTTP " + httpCode + " (UPnP " + c + ")";
+            }
+            return "设备返回 HTTP " + httpCode;
+        }
+    }
+
+    static SoapFaultException parseSoapFault(int httpCode, String errorBody) {
+        String upnpCode = "";
+        String upnpDesc = "";
+        if (errorBody != null && !errorBody.trim().isEmpty()) {
+            upnpCode = extractXmlTagText(errorBody, "errorCode");
+            upnpDesc = extractXmlTagText(errorBody, "errorDescription");
+            if (upnpDesc.isEmpty()) {
+                upnpDesc = extractXmlTagText(errorBody, "faultstring");
+            }
+        }
+        return new SoapFaultException(httpCode, upnpCode, upnpDesc);
+    }
+
+    static String extractXmlTagText(String xml, String tagName) {
+        if (xml == null || xml.isEmpty() || tagName == null || tagName.isEmpty()) return "";
         try {
-            socket = new DatagramSocket(null);
-            socket.setReuseAddress(true);
-            socket.bind(new InetSocketAddress(0));
-            socket.setSoTimeout(350);
+            java.util.regex.Pattern p =
+                    java.util.regex.Pattern.compile(
+                            "<(?:[A-Za-z0-9_.-]+:)?"
+                                    + java.util.regex.Pattern.quote(tagName)
+                                    + "(?:\\s[^>]*)?>([^<]*)</(?:[A-Za-z0-9_.-]+:)?"
+                                    + java.util.regex.Pattern.quote(tagName)
+                                    + ">",
+                            java.util.regex.Pattern.CASE_INSENSITIVE);
+            java.util.regex.Matcher m = p.matcher(xml);
+            if (m.find()) {
+                return m.group(1) == null ? "" : m.group(1).trim();
+            }
+        } catch (Throwable ignored) {
+        }
+        return "";
+    }
+
+    static boolean shouldRetryWithEmptyMetadata(Throwable err) {
+        if (err instanceof SoapFaultException) {
+            SoapFaultException sf = (SoapFaultException) err;
+            // 714 Illegal MIME-type, 402 Invalid Args, 501 Action Failed, 704/716/500 XML quirks
+            return sf.httpCode == 500
+                    || sf.httpCode == 400
+                    || "714".equals(sf.upnpErrorCode)
+                    || "402".equals(sf.upnpErrorCode)
+                    || "501".equals(sf.upnpErrorCode);
+        }
+        return false;
+    }
+
+    static boolean isAlreadyPlayingPlayFault(Throwable err) {
+        if (err instanceof SoapFaultException) {
+            SoapFaultException sf = (SoapFaultException) err;
+            if ("701".equals(sf.upnpErrorCode)) return true;
+            String low = sf.upnpErrorDesc.toLowerCase(Locale.ROOT);
+            return low.contains("transition not available") || low.contains("already playing");
+        }
+        return false;
+    }
+
+    static String extractTransportStateFromXml(String responseXml) {
+        return extractXmlTagText(responseXml, "CurrentTransportState").toUpperCase(Locale.ROOT);
+    }
+
+    private static byte[] buildSsdpSearchBytes(String st) {
+        String msg =
+                "M-SEARCH * HTTP/1.1\r\n"
+                        + "HOST: "
+                        + SSDP_ADDR
+                        + ":"
+                        + SSDP_PORT
+                        + "\r\n"
+                        + "MAN: \"ssdp:discover\"\r\n"
+                        + "MX: 2\r\n"
+                        + "ST: "
+                        + st
+                        + "\r\n"
+                        + "USER-AGENT: Android/12 UPnP/1.0 MarcoMovie/1.0\r\n\r\n";
+        return msg.getBytes(StandardCharsets.UTF_8);
+    }
+
+    static List<Device> discoverDevices(int timeoutMs, String excludeUuid) {
+        return discoverDevices(null, timeoutMs, excludeUuid);
+    }
+
+    static List<Device> discoverDevices(Context context, int timeoutMs, String excludeUuid) {
+        int clampedTimeout = Math.max(800, Math.min(4500, timeoutMs));
+        Set<String> discoveredLocations = new LinkedHashSet<>();
+        String[] targets = {ST_RENDERER_1, ST_RENDERER_2, ST_AV_TRANSPORT_1, "ssdp:all"};
+        WifiManager.MulticastLock mcastLock = null;
+        if (context != null) {
+            try {
+                WifiManager wm =
+                        (WifiManager)
+                                context.getApplicationContext()
+                                        .getSystemService(Context.WIFI_SERVICE);
+                if (wm != null) {
+                    mcastLock = wm.createMulticastLock("marcomovie-dlna-discover");
+                    mcastLock.setReferenceCounted(false);
+                    mcastLock.acquire();
+                }
+            } catch (Throwable ignored) {
+                mcastLock = null;
+            }
+        }
+        List<DatagramSocket> probeSockets = new ArrayList<>();
+        MulticastSocket passiveNotifySocket = null;
+        try {
             InetAddress group = InetAddress.getByName(SSDP_ADDR);
             List<NetworkInterface> lanNifs = activeLanInterfaces();
-            for (String st : targets) {
-                String msg =
-                        "M-SEARCH * HTTP/1.1\r\n"
-                                + "HOST: "
-                                + SSDP_ADDR
-                                + ":"
-                                + SSDP_PORT
-                                + "\r\n"
-                                + "MAN: \"ssdp:discover\"\r\n"
-                                + "MX: 2\r\n"
-                                + "ST: "
-                                + st
-                                + "\r\n"
-                                + "USER-AGENT: Android/12 UPnP/1.0 MarcoMovie/1.0\r\n\r\n";
-                byte[] bytes = msg.getBytes(StandardCharsets.UTF_8);
-                socket.send(new DatagramPacket(bytes, bytes.length, group, SSDP_PORT));
-            }
+            // Keep one bound MulticastSocket OPEN per LAN NIC so unicast replies returning to
+            // each socket's ephemeral source UDP port are actually received instead of dropped.
             for (NetworkInterface nif : lanNifs) {
-                try (MulticastSocket ms = new MulticastSocket()) {
+                MulticastSocket ms = null;
+                try {
+                    ms = new MulticastSocket(null);
+                    ms.setReuseAddress(true);
+                    InetAddress nicIpv4 = firstSiteLocalIpv4(nif);
+                    if (nicIpv4 != null) {
+                        ms.bind(new InetSocketAddress(nicIpv4, 0));
+                    } else {
+                        ms.bind(new InetSocketAddress(0));
+                    }
                     ms.setNetworkInterface(nif);
                     ms.setTimeToLive(4);
-                    for (String st : targets) {
-                        String msg =
-                                "M-SEARCH * HTTP/1.1\r\n"
-                                        + "HOST: "
-                                        + SSDP_ADDR
-                                        + ":"
-                                        + SSDP_PORT
-                                        + "\r\n"
-                                        + "MAN: \"ssdp:discover\"\r\n"
-                                        + "MX: 2\r\n"
-                                        + "ST: "
-                                        + st
-                                        + "\r\n"
-                                        + "USER-AGENT: Android/12 UPnP/1.0 MarcoMovie/1.0\r\n\r\n";
-                        byte[] bytes = msg.getBytes(StandardCharsets.UTF_8);
-                        ms.send(new DatagramPacket(bytes, bytes.length, group, SSDP_PORT));
-                    }
+                    ms.setSoTimeout(90);
+                    probeSockets.add(ms);
+                    ms = null;
                 } catch (Throwable ignored) {
+                    if (ms != null) {
+                        try {
+                            ms.close();
+                        } catch (Throwable ignored2) {
+                        }
+                    }
                 }
             }
+            if (probeSockets.isEmpty()) {
+                DatagramSocket fallback = new DatagramSocket(null);
+                fallback.setReuseAddress(true);
+                fallback.bind(new InetSocketAddress(0));
+                fallback.setSoTimeout(120);
+                probeSockets.add(fallback);
+            }
+            // Best-effort passive SSDP multicast listener across active LAN NICs for NOTIFY.
+            if (!lanNifs.isEmpty()) {
+                MulticastSocket ps = null;
+                try {
+                    ps = new MulticastSocket(null);
+                    ps.setReuseAddress(true);
+                    ps.bind(new InetSocketAddress(SSDP_PORT));
+                    try {
+                        ps.setLoopbackMode(true);
+                    } catch (Throwable ignored) {
+                    }
+                    int joined = 0;
+                    for (int ni = 0; ni < lanNifs.size() && ni < 4; ni++) {
+                        try {
+                            ps.joinGroup(new InetSocketAddress(group, SSDP_PORT), lanNifs.get(ni));
+                            joined++;
+                        } catch (Throwable ignored) {
+                        }
+                    }
+                    if (joined > 0) {
+                        ps.setSoTimeout(50);
+                        passiveNotifySocket = ps;
+                        ps = null;
+                    }
+                } catch (Throwable ignored) {
+                } finally {
+                    if (ps != null) {
+                        try {
+                            ps.close();
+                        } catch (Throwable ignored) {
+                        }
+                    }
+                }
+            }
+
+            // Burst 1 immediately across all open LAN sockets
+            sendSsdpBurst(probeSockets, targets, group);
+            long burst2At = System.currentTimeMillis() + 300L;
+            boolean sentBurst2 = false;
             long deadline = System.currentTimeMillis() + clampedTimeout;
             byte[] buf = new byte[4096];
-            while (System.currentTimeMillis() < deadline && rawPackets.size() < 96) {
-                try {
-                    DatagramPacket pkt = new DatagramPacket(buf, buf.length);
-                    socket.receive(pkt);
-                    rawPackets.add(
-                            new String(
-                                    pkt.getData(),
-                                    pkt.getOffset(),
-                                    pkt.getLength(),
-                                    StandardCharsets.UTF_8));
-                } catch (SocketTimeoutException ignored) {
+            while (System.currentTimeMillis() < deadline && discoveredLocations.size() < 64) {
+                if (!sentBurst2 && System.currentTimeMillis() >= burst2At) {
+                    sentBurst2 = true;
+                    sendSsdpBurst(probeSockets, targets, group);
+                }
+                for (DatagramSocket sock : probeSockets) {
+                    if (System.currentTimeMillis() >= deadline || discoveredLocations.size() >= 64) {
+                        break;
+                    }
+                    try {
+                        DatagramPacket pkt = new DatagramPacket(buf, buf.length);
+                        sock.receive(pkt);
+                        collectSsdpPacketLocations(
+                                new String(
+                                        pkt.getData(),
+                                        pkt.getOffset(),
+                                        pkt.getLength(),
+                                        StandardCharsets.UTF_8),
+                                discoveredLocations);
+                    } catch (SocketTimeoutException ignored) {
+                    } catch (Throwable ignored) {
+                    }
+                }
+                if (passiveNotifySocket != null
+                        && System.currentTimeMillis() < deadline
+                        && discoveredLocations.size() < 64) {
+                    try {
+                        DatagramPacket pkt = new DatagramPacket(buf, buf.length);
+                        passiveNotifySocket.receive(pkt);
+                        collectSsdpPacketLocations(
+                                new String(
+                                        pkt.getData(),
+                                        pkt.getOffset(),
+                                        pkt.getLength(),
+                                        StandardCharsets.UTF_8),
+                                discoveredLocations);
+                    } catch (SocketTimeoutException ignored) {
+                    } catch (Throwable ignored) {
+                    }
                 }
             }
         } catch (Throwable ignored) {
         } finally {
-            if (socket != null) {
+            for (DatagramSocket sock : probeSockets) {
                 try {
-                    socket.close();
+                    sock.close();
+                } catch (Throwable ignored) {
+                }
+            }
+            if (passiveNotifySocket != null) {
+                try {
+                    passiveNotifySocket.close();
+                } catch (Throwable ignored) {
+                }
+            }
+            if (mcastLock != null) {
+                try {
+                    if (mcastLock.isHeld()) mcastLock.release();
                 } catch (Throwable ignored) {
                 }
             }
         }
 
-        List<String> locations = parseSsdpLocations(rawPackets);
+        List<String> locations = new ArrayList<>(discoveredLocations);
         List<Device> devices = new ArrayList<>();
         Set<String> seenKeys = new LinkedHashSet<>();
         String cleanExclude =
                 excludeUuid == null
                         ? ""
                         : CastService.normalizeUuid(excludeUuid).toLowerCase(Locale.ROOT);
-        for (String loc : locations) {
-            String xml = fetchSmallXml(loc, 2400);
-            if (xml == null || xml.isEmpty()) continue;
-            Device dev = parseDeviceDescriptionXml(loc, xml);
-            if (dev == null) continue;
-            String normUdn =
-                    dev.udn.isEmpty()
-                            ? ""
-                            : CastService.normalizeUuid(dev.udn).toLowerCase(Locale.ROOT);
-            if (!cleanExclude.isEmpty() && cleanExclude.equals(normUdn)) {
-                // Do not show this device's own local receiver in its outbound target picker
-                continue;
-            }
-            String dedupKey = !normUdn.isEmpty() ? normUdn : dev.avTransportControlUrl;
-            if (seenKeys.add(dedupKey)) {
-                devices.add(dev);
+        if (!locations.isEmpty()) {
+            int threads = Math.min(6, locations.size());
+            ExecutorService fetchPool =
+                    Executors.newFixedThreadPool(
+                            threads,
+                            r -> {
+                                Thread t = new Thread(r, "dlna-desc-fetch");
+                                t.setDaemon(true);
+                                return t;
+                            });
+            try {
+                List<Future<Device>> futures = new ArrayList<>(locations.size());
+                for (final String loc : locations) {
+                    futures.add(
+                            fetchPool.submit(
+                                    new Callable<Device>() {
+                                        @Override
+                                        public Device call() {
+                                            String xml = fetchSmallXml(loc, 2000);
+                                            if (xml == null || xml.isEmpty()) return null;
+                                            return parseDeviceDescriptionXml(loc, xml);
+                                        }
+                                    }));
+                }
+                long fetchDeadline = System.currentTimeMillis() + 3600L;
+                for (Future<Device> fut : futures) {
+                    try {
+                        long remaining = fetchDeadline - System.currentTimeMillis();
+                        if (remaining <= 0L) break;
+                        Device dev = fut.get(remaining, TimeUnit.MILLISECONDS);
+                        if (dev == null) continue;
+                        String normUdn =
+                                dev.udn.isEmpty()
+                                        ? ""
+                                        : CastService.normalizeUuid(dev.udn)
+                                                .toLowerCase(Locale.ROOT);
+                        if (!cleanExclude.isEmpty() && cleanExclude.equals(normUdn)) {
+                            // Do not show this device's own local receiver in its outbound picker
+                            continue;
+                        }
+                        String dedupKey =
+                                !normUdn.isEmpty() ? normUdn : dev.avTransportControlUrl;
+                        if (seenKeys.add(dedupKey)) {
+                            devices.add(dev);
+                        }
+                    } catch (Throwable ignored) {
+                    }
+                }
+            } finally {
+                fetchPool.shutdownNow();
             }
         }
         Collections.sort(devices, (x, y) -> x.friendlyName.compareToIgnoreCase(y.friendlyName));
         return devices;
     }
 
-    private static String fetchSmallXml(String urlStr, int timeoutMs) {
-        HttpURLConnection conn = null;
-        try {
-            conn = (HttpURLConnection) new URL(urlStr).openConnection();
-            conn.setConnectTimeout(timeoutMs);
-            conn.setReadTimeout(timeoutMs);
-            conn.setInstanceFollowRedirects(false);
-            conn.setRequestProperty("User-Agent", "MarcoMovie-DLNA/1.0");
-            int code = conn.getResponseCode();
-            if (code < 200 || code >= 300) return null;
-            try (InputStream in = conn.getInputStream();
-                    ByteArrayOutputStream out = new ByteArrayOutputStream()) {
-                byte[] buf = new byte[4096];
-                int n;
-                while ((n = in.read(buf)) != -1) {
-                    if (out.size() + n > 256 * 1024) return null;
-                    out.write(buf, 0, n);
-                }
-                return new String(out.toByteArray(), StandardCharsets.UTF_8);
-            }
-        } catch (Throwable ignored) {
-            return null;
-        } finally {
-            if (conn != null) conn.disconnect();
+    private static void collectSsdpPacketLocations(String packet, Set<String> out) {
+        if (packet == null || packet.isEmpty() || out == null) return;
+        // Ignore our own echoed M-SEARCH discovery probes
+        if (packet.regionMatches(true, 0, "M-SEARCH ", 0, 9)) return;
+        List<String> locs = parseSsdpLocations(Collections.singletonList(packet));
+        for (String loc : locs) {
+            if (out.size() >= 64) break;
+            out.add(loc);
         }
     }
 
+    private static void sendSsdpBurst(
+            List<DatagramSocket> sockets, String[] targets, InetAddress group) {
+        for (DatagramSocket sock : sockets) {
+            for (String st : targets) {
+                try {
+                    byte[] bytes = buildSsdpSearchBytes(st);
+                    sock.send(new DatagramPacket(bytes, bytes.length, group, SSDP_PORT));
+                } catch (Throwable ignored) {
+                }
+            }
+        }
+    }
+
+    private static InetAddress firstSiteLocalIpv4(NetworkInterface nif) {
+        if (nif == null) return null;
+        try {
+            for (InetAddress addr : Collections.list(nif.getInetAddresses())) {
+                if (isPrivateLanIpv4Address(addr)) {
+                    return addr;
+                }
+            }
+        } catch (Throwable ignored) {
+        }
+        return null;
+    }
+
+    private static String fetchSmallXml(String urlStr, int timeoutMs) {
+        String current = urlStr;
+        String initialHost = "";
+        for (int hop = 0; hop <= 3; hop++) {
+            if (!isSafeLanHttpUrl(current)) return null;
+            HttpURLConnection conn = null;
+            try {
+                URL parsed = new URL(current);
+                if (hop == 0) {
+                    initialHost = parsed.getHost() == null ? "" : parsed.getHost();
+                } else if (!initialHost.equalsIgnoreCase(parsed.getHost())) {
+                    return null;
+                }
+                // Always bypass system HTTP proxy / VPN proxy for direct LAN UPnP fetches.
+                conn = (HttpURLConnection) parsed.openConnection(Proxy.NO_PROXY);
+                conn.setConnectTimeout(timeoutMs);
+                conn.setReadTimeout(timeoutMs);
+                conn.setInstanceFollowRedirects(false);
+                conn.setRequestProperty("User-Agent", "MarcoMovie-DLNA/1.0");
+                conn.setRequestProperty("Connection", "close");
+                int code = conn.getResponseCode();
+                if (code == 301 || code == 302 || code == 303 || code == 307 || code == 308) {
+                    String loc = conn.getHeaderField("Location");
+                    if (loc == null || loc.trim().isEmpty()) return null;
+                    URL nextUrl = new URL(parsed, loc.trim());
+                    if (!initialHost.equalsIgnoreCase(nextUrl.getHost())) return null;
+                    current = nextUrl.toString();
+                    continue;
+                }
+                if (code < 200 || code >= 300) return null;
+                try (InputStream in = conn.getInputStream();
+                        ByteArrayOutputStream out = new ByteArrayOutputStream()) {
+                    byte[] buf = new byte[4096];
+                    int n;
+                    while ((n = in.read(buf)) != -1) {
+                        if (out.size() + n > 256 * 1024) return null;
+                        out.write(buf, 0, n);
+                    }
+                    return new String(out.toByteArray(), StandardCharsets.UTF_8);
+                }
+            } catch (Throwable ignored) {
+                return null;
+            } finally {
+                if (conn != null) conn.disconnect();
+            }
+        }
+        return null;
+    }
+
     static void castUrl(Device device, String mediaUrl, String title) throws IOException {
+        castUrlInternal(device, mediaUrl, title, false);
+    }
+
+    static void castUrlForTest(Device device, String mediaUrl, String title) throws IOException {
+        castUrlInternal(device, mediaUrl, title, true);
+    }
+
+    private static void castUrlInternal(
+            Device device, String mediaUrl, String title, boolean allowLoopbackForTest)
+            throws IOException {
         if (device == null || device.avTransportControlUrl.isEmpty()) {
             throw new IOException("投屏设备控制地址不可用");
         }
@@ -500,20 +908,118 @@ final class DlnaCastClient {
         if (valid.isEmpty()) {
             throw new IOException("当前视频地址暂不支持局域网设备直接拉流");
         }
+        // 1. Best-effort Stop first: many TVs reject SetAVTransportURI with UPnP 701 while
+        //    already playing or paused from a previous cast session.
+        try {
+            Map<String, String> stopArgs = new LinkedHashMap<>();
+            stopArgs.put("InstanceID", "0");
+            postSoapWithResponse(
+                    device.avTransportControlUrl,
+                    device.avTransportServiceType,
+                    "Stop",
+                    stopArgs,
+                    2500,
+                    allowLoopbackForTest);
+        } catch (Throwable ignored) {
+        }
+
+        // 2. SetAVTransportURI with DIDL-Lite metadata; fall back to empty metadata if strict
+        //    DMR rejects protocolInfo/MIME or XML namespaces (HTTP 500 / UPnP 714 / 402).
         Map<String, String> setArgs = new LinkedHashMap<>();
         setArgs.put("InstanceID", "0");
         setArgs.put("CurrentURI", valid);
         setArgs.put("CurrentURIMetaData", buildDidlMetadata(valid, title));
-        postSoap(
-                device.avTransportControlUrl,
-                device.avTransportServiceType,
-                "SetAVTransportURI",
-                setArgs);
+        try {
+            postSoapWithResponse(
+                    device.avTransportControlUrl,
+                    device.avTransportServiceType,
+                    "SetAVTransportURI",
+                    setArgs,
+                    10_000,
+                    allowLoopbackForTest);
+        } catch (IOException firstErr) {
+            if (!shouldRetryWithEmptyMetadata(firstErr)) {
+                throw firstErr;
+            }
+            Map<String, String> bareArgs = new LinkedHashMap<>();
+            bareArgs.put("InstanceID", "0");
+            bareArgs.put("CurrentURI", valid);
+            bareArgs.put("CurrentURIMetaData", "");
+            postSoapWithResponse(
+                    device.avTransportControlUrl,
+                    device.avTransportServiceType,
+                    "SetAVTransportURI",
+                    bareArgs,
+                    10_000,
+                    allowLoopbackForTest);
+        }
 
+        // 3. Issue Play, tolerating TVs/boxes that auto-start immediately on SetAVTransportURI
+        //    and return UPnP 701 ("Transition not available") or already report PLAYING.
+        try {
+            Thread.sleep(150L);
+        } catch (InterruptedException ie) {
+            Thread.currentThread().interrupt();
+        }
         Map<String, String> playArgs = new LinkedHashMap<>();
         playArgs.put("InstanceID", "0");
         playArgs.put("Speed", "1");
-        postSoap(device.avTransportControlUrl, device.avTransportServiceType, "Play", playArgs);
+        try {
+            postSoapWithResponse(
+                    device.avTransportControlUrl,
+                    device.avTransportServiceType,
+                    "Play",
+                    playArgs,
+                    6000,
+                    allowLoopbackForTest);
+        } catch (IOException playErr) {
+            // Query GetTransportInfo to distinguish TVs that auto-started on SetAVTransportURI
+            // (PLAYING/TRANSITIONING) from TVs whose direct-URL load failed (STOPPED/NO_MEDIA_PRESENT).
+            String state = queryTransportState(device, allowLoopbackForTest);
+            if ("PLAYING".equals(state) || "TRANSITIONING".equals(state)) {
+                return;
+            }
+            if (state.isEmpty() && isAlreadyPlayingPlayFault(playErr)) {
+                return;
+            }
+            throw playErr;
+        }
+    }
+
+    static boolean shouldAutoFallbackToRelay(Throwable err) {
+        if (err == null) return false;
+        if (err instanceof SoapFaultException) return true;
+        if (err instanceof ConnectException
+                || err instanceof NoRouteToHostException
+                || err instanceof UnknownHostException) {
+            return false;
+        }
+        if (err instanceof SocketTimeoutException) {
+            String msg = err.getMessage() == null ? "" : err.getMessage().toLowerCase(Locale.ROOT);
+            // If TCP connect itself timed out, the TV is offline/firewalled; relaying won't help.
+            if (msg.contains("connect") || msg.contains("failed to connect")) return false;
+        }
+        return err instanceof IOException;
+    }
+
+    private static String queryTransportState(
+            Device device, boolean allowLoopbackForTest) {
+        if (device == null || device.avTransportControlUrl.isEmpty()) return "";
+        try {
+            Map<String, String> args = new LinkedHashMap<>();
+            args.put("InstanceID", "0");
+            String resp =
+                    postSoapWithResponse(
+                            device.avTransportControlUrl,
+                            device.avTransportServiceType,
+                            "GetTransportInfo",
+                            args,
+                            2500,
+                            allowLoopbackForTest);
+            return extractTransportStateFromXml(resp);
+        } catch (Throwable ignored) {
+            return "";
+        }
     }
 
     static void sendTransportAction(Device device, String action, Map<String, String> extraArgs)
@@ -530,30 +1036,75 @@ final class DlnaCastClient {
     static void postSoap(
             String controlUrl, String serviceType, String action, Map<String, String> args)
             throws IOException {
-        if (!isSafeLanHttpUrl(controlUrl)) {
+        postSoapWithResponse(controlUrl, serviceType, action, args, 5000, false);
+    }
+
+    static String postSoapWithResponse(
+            String controlUrl,
+            String serviceType,
+            String action,
+            Map<String, String> args,
+            int readTimeoutMs)
+            throws IOException {
+        return postSoapWithResponse(controlUrl, serviceType, action, args, readTimeoutMs, false);
+    }
+
+    private static String postSoapWithResponse(
+            String controlUrl,
+            String serviceType,
+            String action,
+            Map<String, String> args,
+            int readTimeoutMs,
+            boolean allowLoopbackForTest)
+            throws IOException {
+        if (!isSafeLanHttpUrl(controlUrl)
+                && !(allowLoopbackForTest
+                        && controlUrl != null
+                        && controlUrl.startsWith("http://127.0.0.1:"))) {
             throw new IOException("非局域网投屏控制地址已拦截");
         }
-        String body = buildSoapEnvelope(serviceType, action, args);
+        String safeServiceType = sanitizeServiceType(serviceType);
+        String safeAction = action == null ? "" : action.replaceAll("[^A-Za-z0-9_]", "");
+        String body = buildSoapEnvelope(safeServiceType, safeAction, args);
         byte[] payload = body.getBytes(StandardCharsets.UTF_8);
         HttpURLConnection conn = null;
         try {
-            conn = (HttpURLConnection) new URL(controlUrl).openConnection();
+            // Always bypass system/Wi-Fi HTTP proxy for direct LAN SOAP control calls.
+            conn = (HttpURLConnection) new URL(controlUrl).openConnection(Proxy.NO_PROXY);
             conn.setRequestMethod("POST");
-            conn.setConnectTimeout(4500);
-            conn.setReadTimeout(4500);
+            conn.setInstanceFollowRedirects(false);
+            conn.setConnectTimeout(5000);
+            conn.setReadTimeout(Math.max(2000, readTimeoutMs));
             conn.setDoOutput(true);
             conn.setFixedLengthStreamingMode(payload.length);
             conn.setRequestProperty("Content-Type", "text/xml; charset=\"utf-8\"");
-            conn.setRequestProperty("SOAPACTION", "\"" + serviceType + "#" + action + "\"");
+            conn.setRequestProperty("SOAPACTION", "\"" + safeServiceType + "#" + safeAction + "\"");
             conn.setRequestProperty("User-Agent", "MarcoMovie-DLNA/1.0");
+            conn.setRequestProperty("Connection", "close");
             try (OutputStream out = conn.getOutputStream()) {
                 out.write(payload);
                 out.flush();
             }
             int code = conn.getResponseCode();
-            if (code < 200 || code >= 300) {
-                throw new IOException("设备返回 HTTP " + code);
+            InputStream respStream =
+                    (code >= 200 && code < 300) ? conn.getInputStream() : conn.getErrorStream();
+            String respText = "";
+            if (respStream != null) {
+                try (InputStream in = respStream;
+                        ByteArrayOutputStream bos = new ByteArrayOutputStream()) {
+                    byte[] buf = new byte[2048];
+                    int n;
+                    while ((n = in.read(buf)) != -1 && bos.size() < 65536) {
+                        bos.write(buf, 0, n);
+                    }
+                    respText = new String(bos.toByteArray(), StandardCharsets.UTF_8);
+                } catch (Throwable ignored) {
+                }
             }
+            if (code < 200 || code >= 300) {
+                throw parseSoapFault(code, respText);
+            }
+            return respText;
         } finally {
             if (conn != null) conn.disconnect();
         }
@@ -589,37 +1140,64 @@ final class DlnaCastClient {
         }
     }
 
-    /** Returns the device's primary site-local IPv4 LAN address (preferring Wi-Fi / Ethernet). */
+    /** Returns the device's primary LAN IPv4 address (preferring Wi-Fi / Ethernet). */
     static String findLocalLanIpv4() {
+        return findLocalLanIpv4ForTarget("");
+    }
+
+    /**
+     * Picks the best local LAN IPv4 address to advertise to a target TV: prefers an interface
+     * whose IPv4 subnet matches {@code targetHostIp} (handling dual-NIC Wi-Fi + Hotspot setups),
+     * then falls back to the highest-priority RFC 1918 / RFC 6598 (100.64/10) LAN interface while
+     * excluding cellular and VPN interfaces (rmnet, tun, wg, v4-*, dummy).
+     */
+    static String findLocalLanIpv4ForTarget(String targetHostIp) {
+        int[] targetOctets = parseIpv4Literal(targetHostIp == null ? "" : targetHostIp.trim());
+        int targetInt =
+                targetOctets == null
+                        ? 0
+                        : ((targetOctets[0] << 24)
+                                | (targetOctets[1] << 16)
+                                | (targetOctets[2] << 8)
+                                | targetOctets[3]);
         String bestIp = "";
         int bestScore = 0;
         try {
             for (NetworkInterface nif : Collections.list(NetworkInterface.getNetworkInterfaces())) {
                 if (!nif.isUp() || nif.isLoopback()) continue;
                 String name = nif.getName() == null ? "" : nif.getName().toLowerCase(Locale.ROOT);
-                boolean cellularOrVpn =
-                        name.startsWith("rmnet")
-                                || name.startsWith("ccmni")
-                                || name.startsWith("tun")
-                                || name.startsWith("ppp");
-                int score =
+                if (isExcludedNonLanInterfaceName(name)) continue;
+                int baseScore =
                         (name.startsWith("wlan") || name.startsWith("eth"))
                                 ? 3
                                 : ((name.startsWith("swlan")
                                                 || name.startsWith("ap")
                                                 || name.startsWith("en"))
                                         ? 2
-                                        : (cellularOrVpn ? 0 : 1));
-                if (score <= bestScore) continue;
-                for (InetAddress addr : Collections.list(nif.getInetAddresses())) {
-                    if (addr instanceof Inet4Address
-                            && !addr.isLoopbackAddress()
-                            && addr.isSiteLocalAddress()) {
-                        String ip = addr.getHostAddress();
-                        if (score == 3) return ip;
-                        bestScore = score;
+                                        : 1);
+                for (InterfaceAddress ia : nif.getInterfaceAddresses()) {
+                    if (ia == null) continue;
+                    InetAddress addr = ia.getAddress();
+                    if (!isPrivateLanIpv4Address(addr)) continue;
+                    String ip = addr.getHostAddress();
+                    if (targetOctets != null) {
+                        byte[] raw = addr.getAddress();
+                        int localInt =
+                                ((raw[0] & 0xff) << 24)
+                                        | ((raw[1] & 0xff) << 16)
+                                        | ((raw[2] & 0xff) << 8)
+                                        | (raw[3] & 0xff);
+                        int prefix = ia.getNetworkPrefixLength();
+                        if (prefix >= 8 && prefix <= 30) {
+                            int mask = 0xffffffff << (32 - prefix);
+                            if ((localInt & mask) == (targetInt & mask)) {
+                                return ip;
+                            }
+                        }
+                    }
+                    if (baseScore > bestScore) {
+                        bestScore = baseScore;
                         bestIp = ip;
-                        break;
                     }
                 }
             }
@@ -628,12 +1206,45 @@ final class DlnaCastClient {
         return bestIp;
     }
 
-    /**
-     * Resolves an outbound DLNA cast target: uses a direct public HTTP(S) URL when no custom
-     * headers or loopback proxy are needed, and otherwise publishes the stream through {@link
-     * LanCastMediaRelay} so local proxies ({@code 127.0.0.1}), header-protected sources, and local
-     * files can all cast to TVs/boxes on the same Wi-Fi.
-     */
+    static boolean isExcludedNonLanInterfaceName(String lowerName) {
+        if (lowerName == null || lowerName.isEmpty()) return true;
+        return lowerName.startsWith("rmnet")
+                || lowerName.startsWith("r_rmnet")
+                || lowerName.startsWith("ccmni")
+                || lowerName.startsWith("tun")
+                || lowerName.startsWith("utun")
+                || lowerName.startsWith("ppp")
+                || lowerName.startsWith("wg")
+                || lowerName.startsWith("ipsec")
+                || lowerName.startsWith("dummy")
+                || lowerName.startsWith("v4-")
+                || lowerName.equals("lo");
+    }
+
+    static final class CastSourceSpec {
+        final String playUrl;
+        final String fallbackRawUrl;
+        final Map<String, String> headers;
+        final String declaredMime;
+        final String mediaTitle;
+
+        CastSourceSpec(
+                String playUrl,
+                String fallbackRawUrl,
+                Map<String, String> headers,
+                String declaredMime,
+                String mediaTitle) {
+            this.playUrl = playUrl == null ? "" : playUrl.trim();
+            this.fallbackRawUrl = fallbackRawUrl == null ? "" : fallbackRawUrl.trim();
+            this.headers =
+                    headers == null
+                            ? Collections.<String, String>emptyMap()
+                            : Collections.unmodifiableMap(new LinkedHashMap<>(headers));
+            this.declaredMime = declaredMime == null ? "" : declaredMime.trim();
+            this.mediaTitle = mediaTitle == null ? "" : mediaTitle.trim();
+        }
+    }
+
     static CastTarget prepareCastTarget(
             String playUrl,
             String fallbackRawUrl,
@@ -641,12 +1252,42 @@ final class DlnaCastClient {
             String declaredMime,
             String lanIp,
             LanCastMediaRelay relayOverride) {
-        String normalizedPlay = playUrl == null ? "" : LocalProxy.rewrite(playUrl.trim());
-        String normalizedRaw =
-                fallbackRawUrl == null ? "" : LocalProxy.rewrite(fallbackRawUrl.trim());
+        return prepareCastTarget(
+                playUrl, fallbackRawUrl, headers, declaredMime, lanIp, relayOverride, false);
+    }
 
+    /**
+     * Resolves an outbound DLNA cast target: strips inline headers first, uses a direct public
+     * HTTP(S) URL when no custom headers, loopback proxy, or compatibility relay is needed, and
+     * otherwise publishes the stream through {@link LanCastMediaRelay} so local proxies ({@code
+     * 127.0.0.1}), header-protected sources, legacy-TV HTTPS streams, and local files can all cast
+     * to TVs/boxes on the same Wi-Fi.
+     */
+    static CastTarget prepareCastTarget(
+            String playUrl,
+            String fallbackRawUrl,
+            Map<String, String> headers,
+            String declaredMime,
+            String lanIp,
+            LanCastMediaRelay relayOverride,
+            boolean forceRelay) {
         Map<String, String> effectiveHeaders = new LinkedHashMap<>();
         if (headers != null) effectiveHeaders.putAll(headers);
+
+        String strippedPlay =
+                playUrl == null ? "" : MediaOptions.stripInlineHeaders(playUrl.trim(), effectiveHeaders);
+        Map<String, String> fallbackInlineHeaders = new LinkedHashMap<>();
+        String strippedRaw =
+                fallbackRawUrl == null
+                        ? ""
+                        : MediaOptions.stripInlineHeaders(
+                                fallbackRawUrl.trim(), fallbackInlineHeaders);
+        String normalizedPlay = strippedPlay.isEmpty() ? "" : LocalProxy.rewrite(strippedPlay);
+        String normalizedRaw = strippedRaw.isEmpty() ? "" : LocalProxy.rewrite(strippedRaw);
+        if (normalizedPlay.isEmpty() && !fallbackInlineHeaders.isEmpty()) {
+            Cms.mergeHeaders(effectiveHeaders, fallbackInlineHeaders);
+        }
+
         Map<String, String> hlsHeaders = HlsStreamProxy.headersForLocalUrl(normalizedPlay);
         if (hlsHeaders != null && !hlsHeaders.isEmpty()) {
             for (Map.Entry<String, String> e : hlsHeaders.entrySet()) {
@@ -655,9 +1296,19 @@ final class DlnaCastClient {
                 }
             }
         }
+        Map<String, String> diskCacheHeaders = MediaDiskCache.headersForLocalUrl(normalizedPlay);
+        if (diskCacheHeaders != null && !diskCacheHeaders.isEmpty()) {
+            for (Map.Entry<String, String> e : diskCacheHeaders.entrySet()) {
+                if (!effectiveHeaders.containsKey(e.getKey())) {
+                    effectiveHeaders.put(e.getKey(), e.getValue());
+                }
+            }
+        }
 
         String direct = resolveCastableMediaUrl(normalizedPlay, normalizedRaw);
-        if (!direct.isEmpty() && !LanCastMediaRelay.requiresHeaderRelay(effectiveHeaders)) {
+        if (!forceRelay
+                && !direct.isEmpty()
+                && !LanCastMediaRelay.requiresHeaderRelay(effectiveHeaders)) {
             return new CastTarget(direct, false, "");
         }
 
@@ -669,6 +1320,8 @@ final class DlnaCastClient {
         } else if (!normalizedRaw.isEmpty()
                 && (Cms.isHttp(normalizedRaw) || LanCastMediaRelay.isLocalFileUrl(normalizedRaw))) {
             relayTarget = normalizedRaw;
+        } else if (!direct.isEmpty()) {
+            relayTarget = direct;
         }
 
         if (relayTarget.isEmpty()) {
@@ -694,6 +1347,46 @@ final class DlnaCastClient {
         }
     }
 
+    static void showCastDevicePicker(
+            final MainActivity a,
+            final CastSourceSpec spec,
+            final Runnable onCastStarted) {
+        if (a == null || a.isFinishing()) return;
+        if (a.privateMode) {
+            a.toast("隐私空间已隔离局域网投屏，退出后即可使用");
+            return;
+        }
+        if (spec == null) {
+            showCastDevicePicker(a, "", "", onCastStarted);
+            return;
+        }
+        if (!a.isTvDevice()) {
+            showMobileCastDevicePicker(a, "", spec.mediaTitle, spec, onCastStarted);
+            return;
+        }
+        a.worker.execute(
+                () -> {
+                    final CastTarget target =
+                            prepareCastTarget(
+                                    spec.playUrl,
+                                    spec.fallbackRawUrl,
+                                    spec.headers,
+                                    spec.declaredMime,
+                                    findLocalLanIpv4(),
+                                    null,
+                                    false);
+                    a.ui.post(
+                            () -> {
+                                if (a.isFinishing()) return;
+                                if (target.url.isEmpty()) {
+                                    a.toast(target.errorMessage);
+                                    return;
+                                }
+                                showCastDevicePicker(a, target.url, spec.mediaTitle, onCastStarted);
+                            });
+                });
+    }
+
     /**
      * Opens an iQIYI/Youku/Tencent-style selectable DLNA cast device picker dialog during playback
      * or from the Cast hub. Uses a Day/Night {@link MobileBottomSheet} on phones/tablets.
@@ -709,7 +1402,7 @@ final class DlnaCastClient {
             return;
         }
         if (!a.isTvDevice()) {
-            showMobileCastDevicePicker(a, mediaUrl, mediaTitle, onCastStarted);
+            showMobileCastDevicePicker(a, mediaUrl, mediaTitle, null, onCastStarted);
             return;
         }
         final LinearLayout box = a.vertical();
@@ -725,11 +1418,15 @@ final class DlnaCastClient {
 
         final AppDialog[] dlgRef = new AppDialog[1];
         final Runnable[] scanRef = new Runnable[1];
+        final AtomicInteger scanGen = new AtomicInteger(0);
+        final AtomicBoolean castInFlight = new AtomicBoolean(false);
+        final AtomicBoolean pickerClosed = new AtomicBoolean(false);
         final Button rescanBtn =
                 a.button(
                         "重新搜索设备",
                         "dlna-rescan",
                         () -> {
+                            if (castInFlight.get()) return;
                             if (scanRef[0] != null) scanRef[0].run();
                         });
         LinearLayout.LayoutParams rescanLp = new LinearLayout.LayoutParams(-2, a.dp(40));
@@ -742,15 +1439,21 @@ final class DlnaCastClient {
 
         scanRef[0] =
                 () -> {
+                    if (castInFlight.get() || pickerClosed.get()) return;
+                    final int myGen = scanGen.incrementAndGet();
                     status.setText("正在搜索局域网内的可投屏设备…");
                     status.setTextColor(0xff9ec5ff);
                     listHost.removeAllViews();
                     a.worker.execute(
                             () -> {
-                                final List<Device> found = discoverDevices(2200, selfUuid);
+                                final List<Device> found = discoverDevices(a, 2800, selfUuid);
                                 a.ui.post(
                                         () -> {
-                                            if (a.isFinishing()
+                                            if (myGen != scanGen.get()
+                                                    || pickerClosed.get()
+                                                    || castInFlight.get()
+                                                    || a.isFinishing()
+                                                    || a.isDestroyed()
                                                     || dlgRef[0] == null
                                                     || !dlgRef[0].isShowing()) {
                                                 return;
@@ -787,6 +1490,10 @@ final class DlnaCastClient {
                                                                 }
                                                                 return;
                                                             }
+                                                            if (!castInFlight.compareAndSet(
+                                                                    false, true)) {
+                                                                return;
+                                                            }
                                                             status.setText(
                                                                     "正在向「"
                                                                             + dev.friendlyName
@@ -801,6 +1508,19 @@ final class DlnaCastClient {
                                                                                     mediaTitle);
                                                                             a.ui.post(
                                                                                     () -> {
+                                                                                        castInFlight
+                                                                                                .set(
+                                                                                                        false);
+                                                                                        if (pickerClosed
+                                                                                                        .get()
+                                                                                                || a
+                                                                                                        .isFinishing()
+                                                                                                || a
+                                                                                                        .isDestroyed()
+                                                                                                || a
+                                                                                                        .privateMode) {
+                                                                                            return;
+                                                                                        }
                                                                                         if (dlgRef[
                                                                                                         0]
                                                                                                 != null) {
@@ -822,6 +1542,17 @@ final class DlnaCastClient {
                                                                         } catch (Throwable err) {
                                                                             a.ui.post(
                                                                                     () -> {
+                                                                                        castInFlight
+                                                                                                .set(
+                                                                                                        false);
+                                                                                        if (pickerClosed
+                                                                                                        .get()
+                                                                                                || a
+                                                                                                        .isFinishing()
+                                                                                                || a
+                                                                                                        .isDestroyed()) {
+                                                                                            return;
+                                                                                        }
                                                                                         status
                                                                                                 .setText(
                                                                                                         "投屏失败："
@@ -886,6 +1617,7 @@ final class DlnaCastClient {
                         .setNegativeButton("关闭", null);
         AppDialog dlg = b.create();
         dlgRef[0] = dlg;
+        dlg.setOnDismissListener(d -> pickerClosed.set(true));
         dlg.show();
         scanRef[0].run();
     }
@@ -947,9 +1679,13 @@ final class DlnaCastClient {
                                         sendTransportAction(dev, "Stop", null);
                                     } catch (Throwable ignored) {
                                     }
+                                    final String stoppedCloudLease =
+                                            LanCastMediaRelay.activeCloudLeaseId();
                                     LanCastMediaRelay.revokeActive();
                                     a.ui.post(
                                             () -> {
+                                                cleanupOrphanedLeasesAfterCastStop(
+                                                        a, stoppedCloudLease);
                                                 a.toast("已退出投屏");
                                                 if (remoteRef[0] != null) remoteRef[0].dismiss();
                                             });
@@ -990,6 +1726,7 @@ final class DlnaCastClient {
             final MainActivity a,
             final String mediaUrl,
             final String mediaTitle,
+            final CastSourceSpec sourceSpec,
             final Runnable onCastStarted) {
         final MobileTheme.Palette p = MobileTheme.of(a);
         final LinearLayout body = a.vertical();
@@ -1002,8 +1739,54 @@ final class DlnaCastClient {
             mediaBanner.setPadding(a.dp(12), a.dp(8), a.dp(12), a.dp(8));
             mediaBanner.setBackground(MobileTheme.subtleBg(a, 12));
             LinearLayout.LayoutParams mbLp = new LinearLayout.LayoutParams(-1, -2);
-            mbLp.bottomMargin = a.dp(12);
+            mbLp.bottomMargin = a.dp(10);
             body.addView(mediaBanner, mbLp);
+        }
+
+        final AtomicBoolean forceRelayMode = new AtomicBoolean(false);
+        if (sourceSpec != null
+                || (mediaUrl != null
+                        && !mediaUrl.trim().isEmpty()
+                        && !LanCastMediaRelay.isRelayUrl(mediaUrl))) {
+            LinearLayout relayRow = a.row();
+            relayRow.setTag("dlna-relay-toggle");
+            relayRow.setGravity(Gravity.CENTER_VERTICAL);
+            relayRow.setPadding(a.dp(12), a.dp(8), a.dp(12), a.dp(8));
+            relayRow.setBackground(MobileTheme.subtleBg(a, 12));
+            LinearLayout relayCopy = a.vertical();
+            TextView relayTitle = a.text("兼容中继模式", 13f, p.textPrimary);
+            relayTitle.setTypeface(null, Typeface.BOLD);
+            relayCopy.addView(relayTitle);
+            TextView relaySub =
+                    a.text("老电视 / HTTPS 黑屏或投屏失败时，改由手机局域网中继推送", 11.5f, p.textTertiary);
+            relaySub.setPadding(0, a.dp(2), 0, 0);
+            relayCopy.addView(relaySub);
+            relayRow.addView(relayCopy, new LinearLayout.LayoutParams(0, -2, 1f));
+            final TextView relayBadge = a.text("自动", 11.5f, p.textSecondary);
+            relayBadge.setTypeface(null, Typeface.BOLD);
+            relayBadge.setPadding(a.dp(10), a.dp(4), a.dp(10), a.dp(4));
+            relayBadge.setBackground(MobileTheme.cardBg(a, 999));
+            LinearLayout.LayoutParams rbLp = new LinearLayout.LayoutParams(-2, -2);
+            rbLp.leftMargin = a.dp(8);
+            relayRow.addView(relayBadge, rbLp);
+            MobileMotion.bindPress(relayRow, 0.98f);
+            relayRow.setOnClickListener(
+                    v -> {
+                        boolean next = !forceRelayMode.get();
+                        forceRelayMode.set(next);
+                        relayBadge.setText(next ? "已开启" : "自动");
+                        relayBadge.setTextColor(next ? p.accent : p.textSecondary);
+                        relayBadge.setBackground(
+                                next
+                                        ? a.bg(
+                                                MobileTheme.withAlpha(
+                                                        p.accent, p.isDark ? 0x33 : 0x1E),
+                                                999)
+                                        : MobileTheme.cardBg(a, 999));
+                    });
+            LinearLayout.LayoutParams rrLp = new LinearLayout.LayoutParams(-1, -2);
+            rrLp.bottomMargin = a.dp(10);
+            body.addView(relayRow, rrLp);
         }
 
         LinearLayout statusBar = a.row();
@@ -1022,6 +1805,9 @@ final class DlnaCastClient {
         statusBar.addView(status, new LinearLayout.LayoutParams(0, -2, 1f));
 
         final Runnable[] scanRef = new Runnable[1];
+        final AtomicInteger scanGen = new AtomicInteger(0);
+        final AtomicBoolean castInFlight = new AtomicBoolean(false);
+        final AtomicBoolean pickerClosed = new AtomicBoolean(false);
         LinearLayout rescanPill = a.row();
         rescanPill.setTag("dlna-rescan");
         rescanPill.setGravity(Gravity.CENTER_VERTICAL);
@@ -1038,6 +1824,7 @@ final class DlnaCastClient {
         MobileMotion.bindPress(rescanPill, 0.94f);
         rescanPill.setOnClickListener(
                 v -> {
+                    if (castInFlight.get()) return;
                     if (scanRef[0] != null) scanRef[0].run();
                 });
         LinearLayout.LayoutParams rpLp = new LinearLayout.LayoutParams(-2, -2);
@@ -1056,6 +1843,8 @@ final class DlnaCastClient {
 
         scanRef[0] =
                 () -> {
+                    if (castInFlight.get() || pickerClosed.get()) return;
+                    final int myGen = scanGen.incrementAndGet();
                     spinner.setVisibility(View.VISIBLE);
                     spinner.setActive(true);
                     status.setText("正在搜索同一局域网内的可投屏设备…");
@@ -1063,10 +1852,14 @@ final class DlnaCastClient {
                     listHost.removeAllViews();
                     a.worker.execute(
                             () -> {
-                                final List<Device> found = discoverDevices(2200, selfUuid);
+                                final List<Device> found = discoverDevices(a, 2800, selfUuid);
                                 a.ui.post(
                                         () -> {
-                                            if (a.isFinishing()
+                                            if (myGen != scanGen.get()
+                                                    || pickerClosed.get()
+                                                    || castInFlight.get()
+                                                    || a.isFinishing()
+                                                    || a.isDestroyed()
                                                     || dlgRef[0] == null
                                                     || !dlgRef[0].isShowing()) {
                                                 return;
@@ -1164,8 +1957,13 @@ final class DlnaCastClient {
                                                 MobileMotion.bindPress(row, 0.97f);
                                                 row.setOnClickListener(
                                                         v -> {
-                                                            if (mediaUrl == null
-                                                                    || mediaUrl.trim().isEmpty()) {
+                                                            boolean hasMedia =
+                                                                    sourceSpec != null
+                                                                            || (mediaUrl != null
+                                                                                    && !mediaUrl
+                                                                                            .trim()
+                                                                                            .isEmpty());
+                                                            if (!hasMedia) {
                                                                 a.toast(
                                                                         "已选中设备："
                                                                                 + dev.friendlyName
@@ -1175,6 +1973,12 @@ final class DlnaCastClient {
                                                                 }
                                                                 return;
                                                             }
+                                                            if (!castInFlight.compareAndSet(
+                                                                    false, true)) {
+                                                                return;
+                                                            }
+                                                            final boolean wantRelay =
+                                                                    forceRelayMode.get();
                                                             spinner.setVisibility(View.VISIBLE);
                                                             spinner.setActive(true);
                                                             status.setText(
@@ -1184,13 +1988,163 @@ final class DlnaCastClient {
                                                             status.setTextColor(p.accent);
                                                             a.worker.execute(
                                                                     () -> {
+                                                                        boolean publishedNewRelay =
+                                                                                false;
                                                                         try {
-                                                                            castUrl(
-                                                                                    dev,
-                                                                                    mediaUrl,
-                                                                                    mediaTitle);
+                                                                            String lanIp =
+                                                                                    findLocalLanIpv4ForTarget(
+                                                                                            dev.hostIp);
+                                                                            CastTarget resolvedTarget;
+                                                                            if (sourceSpec
+                                                                                    != null) {
+                                                                                resolvedTarget =
+                                                                                        prepareCastTarget(
+                                                                                                sourceSpec
+                                                                                                        .playUrl,
+                                                                                                sourceSpec
+                                                                                                        .fallbackRawUrl,
+                                                                                                sourceSpec
+                                                                                                        .headers,
+                                                                                                sourceSpec
+                                                                                                        .declaredMime,
+                                                                                                lanIp,
+                                                                                                null,
+                                                                                                wantRelay);
+                                                                                publishedNewRelay =
+                                                                                        resolvedTarget
+                                                                                                .relayed;
+                                                                            } else if (wantRelay
+                                                                                    && !LanCastMediaRelay
+                                                                                            .isRelayUrl(
+                                                                                                    mediaUrl)) {
+                                                                                resolvedTarget =
+                                                                                        prepareCastTarget(
+                                                                                                mediaUrl,
+                                                                                                "",
+                                                                                                Collections
+                                                                                                        .emptyMap(),
+                                                                                                "",
+                                                                                                lanIp,
+                                                                                                null,
+                                                                                                true);
+                                                                                publishedNewRelay =
+                                                                                        resolvedTarget
+                                                                                                .relayed;
+                                                                            } else {
+                                                                                resolvedTarget =
+                                                                                        new CastTarget(
+                                                                                                mediaUrl,
+                                                                                                LanCastMediaRelay
+                                                                                                        .isRelayUrl(
+                                                                                                                mediaUrl),
+                                                                                                "");
+                                                                            }
+                                                                            if (resolvedTarget.url
+                                                                                    .isEmpty()) {
+                                                                                throw new IOException(
+                                                                                        resolvedTarget
+                                                                                                        .errorMessage
+                                                                                                        .isEmpty()
+                                                                                                ? "当前播放流暂不支持投屏"
+                                                                                                : resolvedTarget
+                                                                                                        .errorMessage);
+                                                                            }
+                                                                            String castFinalUrl =
+                                                                                    resolvedTarget
+                                                                                            .url;
+                                                                            try {
+                                                                                castUrl(
+                                                                                        dev,
+                                                                                        castFinalUrl,
+                                                                                        mediaTitle);
+                                                                            } catch (IOException
+                                                                                    directErr) {
+                                                                                // Automatic fallback: only when TV was reachable and rejected direct remote URL (not offline/unreachable).
+                                                                                if (!resolvedTarget
+                                                                                                .relayed
+                                                                                        && !lanIp
+                                                                                                .isEmpty()
+                                                                                        && shouldAutoFallbackToRelay(
+                                                                                                directErr)) {
+                                                                                    CastTarget
+                                                                                            relayedFallback =
+                                                                                                    sourceSpec
+                                                                                                                    != null
+                                                                                                            ? prepareCastTarget(
+                                                                                                                    sourceSpec
+                                                                                                                            .playUrl,
+                                                                                                                    sourceSpec
+                                                                                                                            .fallbackRawUrl,
+                                                                                                                    sourceSpec
+                                                                                                                            .headers,
+                                                                                                                    sourceSpec
+                                                                                                                            .declaredMime,
+                                                                                                                    lanIp,
+                                                                                                                    null,
+                                                                                                                    true)
+                                                                                                            : prepareCastTarget(
+                                                                                                                    castFinalUrl,
+                                                                                                                    "",
+                                                                                                                    Collections
+                                                                                                                            .emptyMap(),
+                                                                                                                    "",
+                                                                                                                    lanIp,
+                                                                                                                    null,
+                                                                                                                    true);
+                                                                                    if (!relayedFallback
+                                                                                            .url
+                                                                                            .isEmpty()) {
+                                                                                        publishedNewRelay =
+                                                                                                true;
+                                                                                        castFinalUrl =
+                                                                                                relayedFallback
+                                                                                                        .url;
+                                                                                        castUrl(
+                                                                                                dev,
+                                                                                                castFinalUrl,
+                                                                                                mediaTitle);
+                                                                                    } else {
+                                                                                        throw directErr;
+                                                                                    }
+                                                                                } else {
+                                                                                    throw directErr;
+                                                                                }
+                                                                            }
+                                                                            if (pickerClosed.get()
+                                                                                    || a.privateMode) {
+                                                                                if (publishedNewRelay) {
+                                                                                    LanCastMediaRelay
+                                                                                            .revokeActive();
+                                                                                }
+                                                                                castInFlight.set(
+                                                                                        false);
+                                                                                return;
+                                                                            }
+                                                                            final String
+                                                                                    deliveredUrl =
+                                                                                            castFinalUrl;
+                                                                            final boolean
+                                                                                    didPublishRelay =
+                                                                                            publishedNewRelay;
                                                                             a.ui.post(
                                                                                     () -> {
+                                                                                        castInFlight
+                                                                                                .set(
+                                                                                                        false);
+                                                                                        if (pickerClosed
+                                                                                                        .get()
+                                                                                                || a
+                                                                                                        .isFinishing()
+                                                                                                || a
+                                                                                                        .isDestroyed()
+                                                                                                || a
+                                                                                                        .privateMode) {
+                                                                                            if (didPublishRelay) {
+                                                                                                LanCastMediaRelay
+                                                                                                        .revokeActive();
+                                                                                            }
+                                                                                            return;
+                                                                                        }
                                                                                         if (dlgRef[
                                                                                                         0]
                                                                                                 != null) {
@@ -1206,12 +2160,28 @@ final class DlnaCastClient {
                                                                                         showMobileActiveRemoteSheet(
                                                                                                 a,
                                                                                                 dev,
-                                                                                                mediaUrl,
-                                                                                                mediaTitle);
+                                                                                                deliveredUrl,
+                                                                                                mediaTitle,
+                                                                                                sourceSpec);
                                                                                     });
                                                                         } catch (Throwable err) {
+                                                                            if (publishedNewRelay) {
+                                                                                LanCastMediaRelay
+                                                                                        .revokeActive();
+                                                                            }
                                                                             a.ui.post(
                                                                                     () -> {
+                                                                                        castInFlight
+                                                                                                .set(
+                                                                                                        false);
+                                                                                        if (pickerClosed
+                                                                                                        .get()
+                                                                                                || a
+                                                                                                        .isFinishing()
+                                                                                                || a
+                                                                                                        .isDestroyed()) {
+                                                                                            return;
+                                                                                        }
                                                                                         spinner
                                                                                                 .setActive(
                                                                                                         false);
@@ -1246,6 +2216,9 @@ final class DlnaCastClient {
 
         dlgRef[0] =
                 MobileBottomSheet.show(a, "投屏到设备", "选择同一 Wi-Fi 下的电视或投屏盒子", null, null, body, true);
+        if (dlgRef[0] != null) {
+            dlgRef[0].setOnDismissListener(d -> pickerClosed.set(true));
+        }
         scanRef[0].run();
     }
 
@@ -1253,7 +2226,8 @@ final class DlnaCastClient {
             final MainActivity a,
             final Device dev,
             final String mediaUrl,
-            final String mediaTitle) {
+            final String mediaTitle,
+            final CastSourceSpec sourceSpec) {
         if (a == null || a.isFinishing()) return;
         final MobileTheme.Palette p = MobileTheme.of(a);
         LinearLayout body = a.vertical();
@@ -1334,7 +2308,11 @@ final class DlnaCastClient {
         Runnable sendSwitch =
                 () -> {
                     if (remoteRef[0] != null) remoteRef[0].dismiss();
-                    showCastDevicePicker(a, mediaUrl, mediaTitle, null);
+                    if (sourceSpec != null) {
+                        showCastDevicePicker(a, sourceSpec, null);
+                    } else {
+                        showCastDevicePicker(a, mediaUrl, mediaTitle, null);
+                    }
                 };
         Runnable sendStop =
                 () ->
@@ -1344,9 +2322,13 @@ final class DlnaCastClient {
                                         sendTransportAction(dev, "Stop", null);
                                     } catch (Throwable ignored) {
                                     }
+                                    final String stoppedCloudLease =
+                                            LanCastMediaRelay.activeCloudLeaseId();
                                     LanCastMediaRelay.revokeActive();
                                     a.ui.post(
                                             () -> {
+                                                cleanupOrphanedLeasesAfterCastStop(
+                                                        a, stoppedCloudLease);
                                                 a.toast("已退出投屏");
                                                 if (remoteRef[0] != null) remoteRef[0].dismiss();
                                             });
@@ -1392,21 +2374,83 @@ final class DlnaCastClient {
         remoteRef[0] = MobileBottomSheet.show(a, "投屏遥控", null, null, null, body, false);
     }
 
-    /** Returns active site-local IPv4 network interfaces for multi-NIC SSDP sending. */
+    private static void cleanupOrphanedLeasesAfterCastStop(
+            MainActivity a, String stoppedCloudLease) {
+        if (a == null) return;
+        try {
+            BlurayIsoProxy.releaseInactiveLeases(a);
+        } catch (Throwable ignored) {
+        }
+        if (stoppedCloudLease == null || stoppedCloudLease.trim().isEmpty()) return;
+        final String targetLease = stoppedCloudLease.trim();
+        try {
+            Set<String> activeLocalCloudLeases = new LinkedHashSet<>();
+            if (a.activeEpisode != null && a.activeEpisode.media != null) {
+                String id = a.activeEpisode.media.optString("_cloudLeaseId", "").trim();
+                if (!id.isEmpty()) activeLocalCloudLeases.add(id);
+            }
+            if (a.inlineReturnLeaseId != null && !a.inlineReturnLeaseId.trim().isEmpty()) {
+                activeLocalCloudLeases.add(a.inlineReturnLeaseId.trim());
+            }
+            if (a.inlinePlayer != null) {
+                String inlineCloud = a.inlinePlayer.activeCloudLeaseId();
+                if (!inlineCloud.isEmpty()) activeLocalCloudLeases.add(inlineCloud);
+            }
+            if (a.pendingLiveHandoff != null
+                    && a.pendingLiveHandoff.cloudLeaseId != null
+                    && !a.pendingLiveHandoff.cloudLeaseId.trim().isEmpty()) {
+                activeLocalCloudLeases.add(a.pendingLiveHandoff.cloudLeaseId.trim());
+            }
+            if (a.fullscreenInlineReturn != null
+                    && a.fullscreenInlineReturn.resolved != null
+                    && a.fullscreenInlineReturn.resolved.media != null) {
+                String id =
+                        a.fullscreenInlineReturn.resolved.media.optString("_cloudLeaseId", "").trim();
+                if (!id.isEmpty()) activeLocalCloudLeases.add(id);
+            }
+            String miniCloud = MobileFloatingMiniPlayer.activeCloudLeaseId(a);
+            if (miniCloud != null && !miniCloud.trim().isEmpty()) {
+                activeLocalCloudLeases.add(miniCloud.trim());
+            }
+            if (!activeLocalCloudLeases.contains(targetLease)) {
+                a.worker.execute(() -> PersonalNetdiskBrowser.releaseLeaseById(targetLease));
+            }
+        } catch (Throwable ignored) {
+        }
+    }
+
+    /**
+     * Returns active LAN IPv4 network interfaces ordered with Wi-Fi / Ethernet first, excluding
+     * cellular ({@code rmnet*}/{@code ccmni*}) and VPN ({@code tun*}/{@code wg*}/{@code ppp*})
+     * interfaces so SSDP M-SEARCH probes never route out of the wrong interface.
+     */
     static List<NetworkInterface> activeLanInterfaces() {
-        List<NetworkInterface> list = new ArrayList<>();
+        List<NetworkInterface> primary = new ArrayList<>();
+        List<NetworkInterface> secondary = new ArrayList<>();
         try {
             for (NetworkInterface nif : Collections.list(NetworkInterface.getNetworkInterfaces())) {
                 if (!nif.isUp() || nif.isLoopback() || !nif.supportsMulticast()) continue;
+                String name = nif.getName() == null ? "" : nif.getName().toLowerCase(Locale.ROOT);
+                if (isExcludedNonLanInterfaceName(name)) {
+                    continue;
+                }
+                boolean hasLanIpv4 = false;
                 for (InetAddress addr : Collections.list(nif.getInetAddresses())) {
-                    if (addr instanceof Inet4Address && addr.isSiteLocalAddress()) {
-                        list.add(nif);
+                    if (isPrivateLanIpv4Address(addr)) {
+                        hasLanIpv4 = true;
                         break;
                     }
+                }
+                if (!hasLanIpv4) continue;
+                if (name.startsWith("wlan") || name.startsWith("eth")) {
+                    primary.add(nif);
+                } else {
+                    secondary.add(nif);
                 }
             }
         } catch (Throwable ignored) {
         }
-        return list;
+        primary.addAll(secondary);
+        return primary;
     }
 }

@@ -375,7 +375,17 @@ void main() {
           find.byKey(const Key('player-video-stack')),
         );
         final keys = stack.children.map((w) => w.key).toList();
-        final videoIdx = keys.indexOf(const Key('player-video-surface-layer'));
+        var videoIdx = keys.indexOf(const Key('player-video-surface-layer'));
+        if (videoIdx < 0) {
+          videoIdx = keys.indexOf(const Key('ohos-video-safe-area'));
+          expect(
+            find.descendant(
+              of: find.byKey(const Key('ohos-video-safe-area')),
+              matching: find.byKey(const Key('player-video-surface-layer')),
+            ),
+            findsOneWidget,
+          );
+        }
         final danmuIdx = keys.indexOf(const Key('player-danmu-layer'));
         final subIdx = keys.indexOf(const Key('player-subtitle-layer'));
         expect(videoIdx, greaterThanOrEqualTo(0));

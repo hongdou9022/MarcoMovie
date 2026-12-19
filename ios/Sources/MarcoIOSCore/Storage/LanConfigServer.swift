@@ -222,14 +222,23 @@ public final class LanConfigServer: @unchecked Sendable {
             }
         }
         connection.start(queue: queue)
-        readHttpMessage(connection: connection, buffer: Data(), expectedBodyLength: nil, headerEndOffset: nil)
+        readHttpMessage(
+            connection: connection,
+            buffer: Data(),
+            expectedBodyLength: nil,
+            headerEndOffset: nil,
+            sentContinue: false
+        )
     }
+
+    public static let maxLanUploadPayloadBytes = 36 * 1024 * 1024
 
     private func readHttpMessage(
         connection: LoopbackTcpConnection,
         buffer: Data,
         expectedBodyLength: Int?,
-        headerEndOffset: Int?
+        headerEndOffset: Int?,
+        sentContinue: Bool
     ) {
         connection.receive(minimumIncompleteLength: 1, maximumLength: 65_536) { [weak self] chunk, isComplete, error in
             guard let self = self else {
@@ -244,19 +253,30 @@ public final class LanConfigServer: @unchecked Sendable {
             if let chunk = chunk, !chunk.isEmpty {
                 data.append(chunk)
             }
-            if data.count > WebDavSyncService.maxSyncPayloadBytes + 16_384 {
-                self.sendText(connection: connection, status: 413, text: "同步数据超过 8 MB 限制")
+            if data.count > Self.maxLanUploadPayloadBytes + 32_768 {
+                self.sendJsonObject(connection: connection, status: 413, obj: ["ok": false, "error": "上传文件数据超过上限（最大支持 28 MB 文本配置）"])
                 return
             }
 
             var hdrEnd = headerEndOffset
             var bodyLen = expectedBodyLength
+            var didSendContinue = sentContinue
 
             if hdrEnd == nil, let sepRange = data.range(of: Data([0x0D, 0x0A, 0x0D, 0x0A])) {
                 hdrEnd = sepRange.upperBound
                 let headerSlice = data.subdata(in: 0..<sepRange.lowerBound)
                 let headerStr = String(decoding: headerSlice, as: UTF8.self)
                 bodyLen = Self.extractContentLength(from: headerStr)
+                if (bodyLen ?? 0) > Self.maxLanUploadPayloadBytes {
+                    self.sendJsonObject(connection: connection, status: 413, obj: ["ok": false, "error": "上传文件数据超过上限（最大支持 28 MB 文本配置）"])
+                    return
+                }
+                if !didSendContinue && Self.headerRequests100Continue(headerStr) {
+                    didSendContinue = true
+                    if data.count - sepRange.upperBound < (bodyLen ?? 0) {
+                        connection.send(content: Data("HTTP/1.1 100 Continue\r\n\r\n".utf8), isComplete: false) { _ in }
+                    }
+                }
             }
 
             if let hEnd = hdrEnd {
@@ -277,9 +297,22 @@ public final class LanConfigServer: @unchecked Sendable {
                 connection: connection,
                 buffer: data,
                 expectedBodyLength: bodyLen,
-                headerEndOffset: hdrEnd
+                headerEndOffset: hdrEnd,
+                sentContinue: didSendContinue
             )
         }
+    }
+
+    private static func headerRequests100Continue(_ headerText: String) -> Bool {
+        for line in headerText.components(separatedBy: "\r\n").dropFirst() {
+            guard let colon = line.firstIndex(of: ":") else { continue }
+            let key = line[..<colon].trimmingCharacters(in: .whitespaces).lowercased()
+            if key == "expect" {
+                let val = line[line.index(after: colon)...].trimmingCharacters(in: .whitespaces).lowercased()
+                if val.contains("100-continue") { return true }
+            }
+        }
+        return false
     }
 
     private static func extractContentLength(from headerText: String) -> Int {
@@ -427,6 +460,10 @@ public final class LanConfigServer: @unchecked Sendable {
                 sendText(connection: connection, status: 405, text: "请求方式不支持")
                 return
             }
+            if bodyData.count > WebDavSyncService.maxSyncPayloadBytes {
+                sendText(connection: connection, status: 413, text: "同步数据超过 8 MB 限制")
+                return
+            }
             do {
                 let bodyText = String(decoding: bodyData, as: UTF8.self)
                 let merged = try syncService.mergeSyncPayload(bodyText)
@@ -458,10 +495,21 @@ public final class LanConfigServer: @unchecked Sendable {
                 let subUrl = ((json["url"] as? String) ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
                 let rawConfig = ((json["rawConfig"] as? String) ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
                 let backupJson = ((json["backupJson"] as? String) ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+                let fileContent = ((json["fileContent"] as? String) ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+                let rawFileName = ((json["fileName"] as? String) ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
                 let customName = ((json["name"] as? String) ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
 
-                if !backupJson.isEmpty || BackupCodec.isBackupPayload(rawConfig) {
-                    let backupText = !backupJson.isEmpty ? backupJson : rawConfig
+                let uploadedPayload = !fileContent.isEmpty ? fileContent : backupJson
+                let fileStem = (rawFileName as NSString).deletingPathExtension.trimmingCharacters(in: .whitespacesAndNewlines)
+                let fileExt = (rawFileName as NSString).pathExtension.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+                let effectiveName = !customName.isEmpty ? customName : fileStem
+
+                if (!uploadedPayload.isEmpty && BackupCodec.isBackupPayload(uploadedPayload))
+                    || BackupCodec.isBackupPayload(rawConfig)
+                {
+                    let backupText = !uploadedPayload.isEmpty && BackupCodec.isBackupPayload(uploadedPayload)
+                        ? uploadedPayload
+                        : rawConfig
                     let cfg = try self.storage.importBackupJson(backupText)
                     let evt = LanConfigAppliedEvent(
                         historyCount: self.storage.publicWatchHistory().count,
@@ -474,53 +522,90 @@ public final class LanConfigServer: @unchecked Sendable {
                     return
                 }
 
-                if !rawConfig.isEmpty || !subUrl.isEmpty {
-                    let resolved = try await self.cmsClient.resolveSubscriptionInput(
-                        urlInput: subUrl,
-                        rawTextInput: rawConfig,
-                        defaultName: customName
+                let candidateRawText = !uploadedPayload.isEmpty ? uploadedPayload : rawConfig
+                let looksLikeStandaloneLive = !candidateRawText.isEmpty && subUrl.isEmpty && (
+                    fileExt == "m3u"
+                        || fileExt == "m3u8"
+                        || candidateRawText.hasPrefix("#EXTM3U")
+                        || candidateRawText.contains(",#genre#")
+                )
+                if looksLikeStandaloneLive {
+                    let liveName = effectiveName.isEmpty ? "局域网上传直播源" : effectiveName
+                    let entry = StandaloneLiveSource(
+                        id: UUID().uuidString,
+                        name: liveName,
+                        url: "",
+                        inlineContent: candidateRawText,
+                        enabled: true,
+                        updatedAt: Int64(Date().timeIntervalSince1970 * 1000),
+                        isPrivate: false
                     )
-                    let resolvedDisplayName: String = {
-                        if !customName.isEmpty { return customName }
-                        if !resolved.depots.isEmpty {
-                            let host = URL(string: resolved.warehouseUrl.isEmpty ? resolved.origin : resolved.warehouseUrl)?.host ?? ""
-                            if !host.isEmpty { return "\(host) 多仓" }
-                            if !resolved.activeDepotName.isEmpty { return resolved.activeDepotName }
-                            return "多仓订阅"
-                        }
-                        return ""
-                    }()
-                    let (_, cfg) = try self.storage.upsertSubscription(
-                        name: resolvedDisplayName,
-                        url: resolved.origin,
-                        rawContent: resolved.rawContent,
-                        isPrivate: false,
-                        warehouseUrl: resolved.warehouseUrl,
-                        activeDepotUrl: resolved.activeDepotUrl,
-                        activeDepotName: resolved.activeDepotName,
-                        depots: resolved.depots
-                    )
-                    let publicAvailableCount = cfg.publicAvailableSites.count
-                    let publicTotalCount = cfg.sites.filter { !$0.isEffectivelyPrivate }.count
-                    let msg: String
-                    if !resolved.depots.isEmpty {
-                        let activeLabel = resolved.activeDepotName.isEmpty ? "默认仓" : resolved.activeDepotName
-                        msg = "多仓已加载（共 \(resolved.depots.count) 个子仓 · 当前：\(activeLabel)，可用片源 \(publicAvailableCount) / 共 \(publicTotalCount)）"
-                    } else {
-                        msg = "订阅源已导入（可用片源 \(publicAvailableCount) / 共 \(publicTotalCount)）"
-                    }
+                    self.storage.upsertStandaloneLiveSource(entry)
                     let evt = LanConfigAppliedEvent(
                         historyCount: self.storage.publicWatchHistory().count,
                         favoriteCount: self.storage.favorites().count,
                         subscriptionCount: self.storage.subscriptions().filter { !$0.isEffectivelyPrivate }.count,
-                        message: msg
+                        message: "本地直播列表「\(liveName)」已上传导入，可在电视直播页查看"
                     )
                     self.onApplied?(evt)
                     self.sendJsonObject(connection: connection, status: 200, obj: ["ok": true, "message": evt.message])
                     return
                 }
 
-                self.sendJsonObject(connection: connection, status: 400, obj: ["ok": false, "error": "请输入订阅地址、JSON 配置或上传备份文件"])
+                if !candidateRawText.isEmpty || !subUrl.isEmpty {
+                    do {
+                        let resolved = try await self.cmsClient.resolveSubscriptionInput(
+                            urlInput: subUrl,
+                            rawTextInput: candidateRawText,
+                            defaultName: effectiveName
+                        )
+                        let resolvedDisplayName: String = {
+                            if !effectiveName.isEmpty { return effectiveName }
+                            if !resolved.depots.isEmpty {
+                                let host = URL(string: resolved.warehouseUrl.isEmpty ? resolved.origin : resolved.warehouseUrl)?.host ?? ""
+                                if !host.isEmpty { return "\(host) 多仓" }
+                                if !resolved.activeDepotName.isEmpty { return resolved.activeDepotName }
+                                return "多仓订阅"
+                            }
+                            return ""
+                        }()
+                        let (_, cfg) = try self.storage.upsertSubscription(
+                            name: resolvedDisplayName,
+                            url: resolved.origin,
+                            rawContent: resolved.rawContent,
+                            isPrivate: false,
+                            warehouseUrl: resolved.warehouseUrl,
+                            activeDepotUrl: resolved.activeDepotUrl,
+                            activeDepotName: resolved.activeDepotName,
+                            depots: resolved.depots
+                        )
+                        let publicAvailableCount = cfg.publicAvailableSites.count
+                        let publicTotalCount = cfg.sites.filter { !$0.isEffectivelyPrivate }.count
+                        let msg: String
+                        if !resolved.depots.isEmpty {
+                            let activeLabel = resolved.activeDepotName.isEmpty ? "默认仓" : resolved.activeDepotName
+                            msg = "多仓已加载（共 \(resolved.depots.count) 个子仓 · 当前：\(activeLabel)，可用片源 \(publicAvailableCount) / 共 \(publicTotalCount)）"
+                        } else {
+                            msg = "订阅源已导入（可用片源 \(publicAvailableCount) / 共 \(publicTotalCount)）"
+                        }
+                        let evt = LanConfigAppliedEvent(
+                            historyCount: self.storage.publicWatchHistory().count,
+                            favoriteCount: self.storage.favorites().count,
+                            subscriptionCount: self.storage.subscriptions().filter { !$0.isEffectivelyPrivate }.count,
+                            message: msg
+                        )
+                        self.onApplied?(evt)
+                        self.sendJsonObject(connection: connection, status: 200, obj: ["ok": true, "message": evt.message])
+                        return
+                    } catch {
+                        if !backupJson.isEmpty && fileContent.isEmpty {
+                            _ = try self.storage.importBackupJson(backupJson)
+                        }
+                        throw error
+                    }
+                }
+
+                self.sendJsonObject(connection: connection, status: 400, obj: ["ok": false, "error": "请输入订阅地址、JSON 配置或选择本地文件上传"])
             } catch {
                 self.sendJsonObject(connection: connection, status: 400, obj: ["ok": false, "error": error.localizedDescription])
             }
@@ -653,8 +738,15 @@ public final class LanConfigServer: @unchecked Sendable {
         ].joined(separator: "\r\n")
         var packet = Data(header.utf8)
         packet.append(body)
+        let q = self.queue
         connection.send(content: packet, isComplete: true) { _ in
-            connection.cancel()
+            if status >= 400 {
+                q.asyncAfter(deadline: .now() + 0.6) {
+                    connection.cancel()
+                }
+            } else {
+                connection.cancel()
+            }
         }
     }
 
@@ -683,24 +775,26 @@ public final class LanConfigServer: @unchecked Sendable {
         input,textarea,select{width:100%;box-sizing:border-box;background:#0f1118;border:1px solid #32384f;border-radius:12px;color:#fff;padding:12px;font-size:14px}
         textarea{min-height:110px;font-family:ui-monospace,monospace}
         button{margin-top:12px;width:100%;background:linear-gradient(135deg,#3b82f6,#6366f1);color:#fff;border:0;border-radius:12px;padding:13px;font-size:15px;font-weight:600;cursor:pointer}
-        .status{margin-top:14px;padding:12px;border-radius:12px;display:none;background:#1e293b;color:#93c5fd}
+        button:disabled{opacity:.65;cursor:wait}
+        .status{margin-top:14px;padding:12px;border-radius:12px;display:none;background:#1e293b;color:#93c5fd;line-height:1.5;word-break:break-word}
         code{display:block;background:#0f1118;padding:10px 12px;border-radius:10px;color:#60a5fa;word-break:break-all;font-size:13px}
         </style>
         </head>
         <body>
         <main>
           <h1>Marco Movie · iOS 局域网快传</h1>
-          <p>粘贴订阅链接、JSON/M3U 配置、网盘会话凭据，或上传 <b>marco-movie-backup.json</b> 备份文件一键同步至本机。</p>
+          <p>粘贴订阅链接、JSON/M3U 配置、网盘会话凭据，或上传本地订阅 JSON / M3U 直播列表 / <b>marco-movie-backup.json</b> 备份文件一键同步至本机。</p>
           <label>1. 订阅 / 多仓地址</label>
           <input id="subUrl" type="url" placeholder="粘贴 HTTP(S) 订阅或仓库地址">
           <input id="subName" type="text" placeholder="可选备注名称" style="margin-top:8px">
-          <button onclick="pushUrl()">推送订阅地址</button>
+          <button type="button" onclick="pushUrl()">推送订阅地址</button>
           <label>2. 粘贴配置 JSON / M3U / 备份内容</label>
           <textarea id="rawText" placeholder="可直接粘贴 TVBox JSON、M3U 直播列表或 marco-movie-backup JSON"></textarea>
-          <button onclick="pushRaw()">推送文本配置</button>
-          <label>3. 上传 marco-movie-backup.json 文件</label>
-          <input id="backupFile" type="file" accept=".json,application/json">
-          <button onclick="pushFile()">上传并恢复备份</button>
+          <button type="button" onclick="pushRaw()">推送文本配置</button>
+          <label>3. 上传本地文件（订阅 JSON / TXT、M3U 直播源、marco-movie-backup.json）</label>
+          <input id="backupFile" type="file" accept=".json,.txt,.m3u,.m3u8,application/json,text/plain,audio/x-mpegurl,application/vnd.apple.mpegurl">
+          <button id="uploadBtn" type="button" onclick="pushFile()">上传并导入本地文件</button>
+          <div id="uploadStatusBox" class="status"></div>
           <label>4. 推送 4K 网盘 Cookie / 刷新令牌（仅存系统钥匙串）</label>
           <select id="netdiskDrive">
             <option value="quark">夸克网盘 (__pus / __puus)</option>
@@ -710,7 +804,7 @@ public final class LanConfigServer: @unchecked Sendable {
             <option value="115">115 网盘 (UID / CID / SEID)</option>
           </select>
           <textarea id="netdiskCred" style="min-height:76px;margin-top:8px" placeholder="粘贴对应网盘 Cookie 或阿里云盘 refreshToken"></textarea>
-          <button onclick="pushNetdisk()">推送网盘凭据</button>
+          <button type="button" onclick="pushNetdisk()">推送网盘凭据</button>
           <div id="statusBox" class="status"></div>
           <label>多端双向同步接口地址</label>
           <code>\(safeUrl)</code>
@@ -719,14 +813,21 @@ public final class LanConfigServer: @unchecked Sendable {
         const basePath = location.pathname.replace(/\\/$/, '');
         const pushEndpoint = basePath + '/push';
         const netdiskEndpoint = basePath + '/netdisk';
-        function showMsg(msg, isErr) {
-          const box = document.getElementById('statusBox');
+        function renderBox(id, msg, isErr) {
+          const box = document.getElementById(id);
+          if (!box) return;
           box.style.display = 'block';
           box.style.color = isErr ? '#fca5a5' : '#86efac';
           box.textContent = msg;
         }
-        async function postPayload(body, endpoint) {
-          showMsg('正在推送…', false);
+        function showMsg(msg, isErr, extraBoxId) {
+          renderBox('statusBox', msg, isErr);
+          if (extraBoxId && extraBoxId !== 'statusBox') {
+            renderBox(extraBoxId, msg, isErr);
+          }
+        }
+        async function postPayload(body, endpoint, extraBoxId) {
+          showMsg('正在上传并解析配置…', false, extraBoxId);
           try {
             const r = await fetch(endpoint || pushEndpoint, {
               method: 'POST',
@@ -736,19 +837,63 @@ public final class LanConfigServer: @unchecked Sendable {
             const rawText = await r.text();
             let data = null;
             try { data = JSON.parse(rawText); } catch (_) {}
-            if (r.ok && data && data.ok) showMsg(data.message || '推送成功！', false);
-            else showMsg((data && data.error) || rawText || ('推送失败 (HTTP ' + r.status + ')'), true);
+            if (r.ok && data && data.ok) {
+              showMsg(data.message || '推送成功！', false, extraBoxId);
+              return true;
+            }
+            showMsg((data && data.error) || rawText || ('推送失败 (HTTP ' + r.status + ')'), true, extraBoxId);
+            return false;
           } catch (e) {
-            showMsg('网络请求失败：' + e, true);
+            showMsg('网络请求失败：' + e, true, extraBoxId);
+            return false;
           }
         }
         function pushUrl() { postPayload({ url: document.getElementById('subUrl').value, name: document.getElementById('subName').value }); }
         function pushRaw() { postPayload({ rawConfig: document.getElementById('rawText').value, name: document.getElementById('subName').value }); }
         function pushFile() {
-          const f = document.getElementById('backupFile').files[0];
-          if (!f) { showMsg('请先选择备份 JSON 文件', true); return; }
+          const input = document.getElementById('backupFile');
+          const btn = document.getElementById('uploadBtn');
+          const f = input && input.files ? input.files[0] : null;
+          if (!f) {
+            showMsg('请先点击上方文件框选择要上传的本地文件（支持 .json / .txt / .m3u / .m3u8）', true, 'uploadStatusBox');
+            return;
+          }
+          if (f.size > 28 * 1024 * 1024) {
+            showMsg('所选文件超过 28 MB 上限，无法作为文本配置上传', true, 'uploadStatusBox');
+            return;
+          }
+          const resetBtn = () => {
+            if (btn) {
+              btn.disabled = false;
+              btn.textContent = '上传并导入本地文件';
+            }
+          };
+          if (btn) {
+            btn.disabled = true;
+            btn.textContent = '正在读取并上传…';
+          }
+          showMsg('正在读取本地文件「' + f.name + '」…', false, 'uploadStatusBox');
           const reader = new FileReader();
-          reader.onload = () => postPayload({ backupJson: String(reader.result || '') });
+          reader.onerror = () => {
+            resetBtn();
+            showMsg('无法读取所选本地文件，请确认文件有读取权限后重试', true, 'uploadStatusBox');
+          };
+          reader.onload = async () => {
+            try {
+              const content = String(reader.result || '');
+              if (!content.trim()) {
+                showMsg('所选文件内容为空，请检查后重试', true, 'uploadStatusBox');
+                return;
+              }
+              await postPayload({
+                fileContent: content,
+                fileName: f.name || '',
+                name: document.getElementById('subName').value
+              }, pushEndpoint, 'uploadStatusBox');
+            } finally {
+              resetBtn();
+            }
+          };
           reader.readAsText(f, 'utf-8');
         }
         function pushNetdisk() { postPayload({ drive: document.getElementById('netdiskDrive').value, credential: document.getElementById('netdiskCred').value }, netdiskEndpoint); }

@@ -251,11 +251,11 @@ public enum ExternalMediaLibraryDispatcher {
     }
 
     /// Resolves the dynamic client version from `Bundle.main` (`CFBundleShortVersionString`),
-    /// falling back to `"0.8.17"` in CLI/unit-test environments without a host app bundle.
+    /// falling back to `"0.8.19"` in CLI/unit-test environments without a host app bundle.
     public static var clientAppVersion: String {
         let bundled = (Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String)?
             .trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
-        return bundled.isEmpty ? "0.8.17" : bundled
+        return bundled.isEmpty ? "0.8.19" : bundled
     }
 
     public static func embyAuthorizationHeader(deviceId: String, token: String = "") -> String {

@@ -183,7 +183,7 @@ void main() {
 
   test('independent mirror feed wins without changing the legacy Android feed', () async {
     final client = MockClient((request) async {
-      expect(request.url.path, '/movie/updates/ios.json');
+      expect(request.url.path, '/movie/updates/ios-ota.json');
       return http.Response(jsonEncode({
         'platform': 'ios', 'versionName': '0.5.1', 'notes': 'iPhone update',
         'package': {'url':'https://marcotv.wlj9919.top/movie/MarcoMovie-0.5.1-ios-unsigned.ipa',
@@ -216,7 +216,7 @@ void main() {
     expect(AppUpdate.defaultUpdatePublicKeyHex, isEmpty);
 
     final client = MockClient((request) async {
-      expect(request.url.path, '/movie/updates/windows.json');
+      expect(request.url.path, '/movie/updates/windows-ota.json');
       return http.Response(jsonEncode({
         'platform': 'windows',
         'versionName': '0.5.30',
@@ -417,7 +417,7 @@ void main() {
       },
     };
     final mirrorClient = MockClient((request) async {
-      expect(request.url.path, '/movie/updates/ios.json');
+      expect(request.url.path, '/movie/updates/ios-ota.json');
       return http.Response(jsonEncode(mirrorFeed), 200);
     });
 
@@ -536,14 +536,14 @@ void main() {
       expect(AppUpdate.currentPlatform, 'harmonyos');
     });
 
-    test('reads /movie/updates/harmonyos.json packages and verifies HAP metadata & file digest', () async {
+    test('reads /movie/updates/harmonyos-ota.json packages and verifies HAP metadata & file digest', () async {
       OhosRuntime.debugIsOhosOverride = true;
       final hapBytes = utf8.encode('harmonyos-candidate-hap-fixture');
       final digest = sha256.convert(hapBytes).toString();
       final requestedPaths = <String>[];
       final client = MockClient((request) async {
         requestedPaths.add(request.url.path);
-        expect(request.url.path, '/movie/updates/harmonyos.json');
+        expect(request.url.path, '/movie/updates/harmonyos-ota.json');
         return http.Response.bytes(
           utf8.encode(
             jsonEncode({
@@ -570,7 +570,7 @@ void main() {
       });
 
       final release = await AppUpdate.check(client: client);
-      expect(requestedPaths, ['/movie/updates/harmonyos.json']);
+      expect(requestedPaths, ['/movie/updates/harmonyos-ota.json']);
       expect(release.version, '0.1.2');
       expect(release.windowsUrl, isNull);
       expect(release.iosUrl, isNull);

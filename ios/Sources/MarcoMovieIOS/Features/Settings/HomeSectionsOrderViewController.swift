@@ -98,12 +98,15 @@ private struct HomeSectionDescriptor {
 
 private final class HomeSectionOrderCell: UITableViewCell {
     static let reuseIdentifier = "HomeSectionOrderCell"
+    static let staticReuseIdentifier = "HomeSectionOrderStaticCell"
 
     private let iconBadge = UIView()
     private let iconView = UIImageView()
+    private let textStack = UIStackView()
     private let titleLabel = UILabel()
     private let subtitleLabel = UILabel()
     private let toggleSwitch = UISwitch()
+    private var switchTrailingConstraint: NSLayoutConstraint?
     private var onToggle: ((Bool) -> Void)?
 
     override init(style: UITableViewCell.CellStyle, reuseIdentifier: String?) {
@@ -114,6 +117,16 @@ private final class HomeSectionOrderCell: UITableViewCell {
     @available(*, unavailable)
     required init?(coder: NSCoder) {
         fatalError("init(coder:) has not been implemented")
+    }
+
+    override func prepareForReuse() {
+        super.prepareForReuse()
+        onToggle = nil
+        showsReorderControl = false
+        titleLabel.alpha = 1.0
+        subtitleLabel.alpha = 1.0
+        iconBadge.alpha = 1.0
+        switchTrailingConstraint?.constant = -12
     }
 
     private func setup() {
@@ -128,23 +141,69 @@ private final class HomeSectionOrderCell: UITableViewCell {
         iconView.contentMode = .scaleAspectFit
         iconBadge.addSubview(iconView)
 
-        titleLabel.translatesAutoresizingMaskIntoConstraints = false
         titleLabel.font = MarcoTypography.cardTitle
         titleLabel.textColor = MarcoColors.primaryText
-        contentView.addSubview(titleLabel)
+        titleLabel.numberOfLines = 1
+        titleLabel.lineBreakMode = .byTruncatingTail
+        titleLabel.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
+        titleLabel.setContentHuggingPriority(.defaultLow, for: .horizontal)
+        titleLabel.setContentCompressionResistancePriority(.required, for: .vertical)
 
-        subtitleLabel.translatesAutoresizingMaskIntoConstraints = false
         subtitleLabel.font = MarcoTypography.caption
         subtitleLabel.textColor = MarcoColors.secondaryText
         subtitleLabel.numberOfLines = 2
-        contentView.addSubview(subtitleLabel)
+        subtitleLabel.lineBreakMode = .byTruncatingTail
+        subtitleLabel.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
+        subtitleLabel.setContentHuggingPriority(.defaultLow, for: .horizontal)
+        subtitleLabel.setContentCompressionResistancePriority(.required, for: .vertical)
+
+        textStack.translatesAutoresizingMaskIntoConstraints = false
+        textStack.axis = .vertical
+        textStack.alignment = .fill
+        textStack.distribution = .fill
+        textStack.spacing = 2
+        textStack.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
+        textStack.setContentHuggingPriority(.defaultLow, for: .horizontal)
+        textStack.addArrangedSubview(titleLabel)
+        textStack.addArrangedSubview(subtitleLabel)
+        contentView.addSubview(textStack)
 
         toggleSwitch.translatesAutoresizingMaskIntoConstraints = false
         toggleSwitch.onTintColor = MarcoColors.accentTint
+        // Keep UISwitch strictly at its native intrinsic size so long subtitles
+        // (e.g. "我的资源库") can never compress its frame and shift the rendered
+        // pill rightward onto the editing reorder grabber.
+        toggleSwitch.setContentCompressionResistancePriority(UILayoutPriority(999), for: .horizontal)
+        toggleSwitch.setContentHuggingPriority(UILayoutPriority(999), for: .horizontal)
+        toggleSwitch.setContentCompressionResistancePriority(UILayoutPriority(999), for: .vertical)
+        toggleSwitch.setContentHuggingPriority(UILayoutPriority(999), for: .vertical)
         toggleSwitch.addTarget(self, action: #selector(handleSwitchChanged), for: .valueChanged)
         contentView.addSubview(toggleSwitch)
 
+        let trailingConstraint = toggleSwitch.trailingAnchor.constraint(
+            equalTo: contentView.trailingAnchor,
+            constant: -12
+        )
+        switchTrailingConstraint = trailingConstraint
+
+        let minHeightConstraint = contentView.heightAnchor.constraint(greaterThanOrEqualToConstant: 56)
+        minHeightConstraint.priority = UILayoutPriority(999)
+
+        let stackTopConstraint = textStack.topAnchor.constraint(
+            greaterThanOrEqualTo: contentView.topAnchor,
+            constant: 10
+        )
+        stackTopConstraint.priority = UILayoutPriority(999)
+
+        let stackBottomConstraint = textStack.bottomAnchor.constraint(
+            lessThanOrEqualTo: contentView.bottomAnchor,
+            constant: -10
+        )
+        stackBottomConstraint.priority = UILayoutPriority(999)
+
         NSLayoutConstraint.activate([
+            minHeightConstraint,
+
             iconBadge.leadingAnchor.constraint(equalTo: contentView.leadingAnchor, constant: 14),
             iconBadge.centerYAnchor.constraint(equalTo: contentView.centerYAnchor),
             iconBadge.widthAnchor.constraint(equalToConstant: 30),
@@ -152,23 +211,29 @@ private final class HomeSectionOrderCell: UITableViewCell {
 
             iconView.centerXAnchor.constraint(equalTo: iconBadge.centerXAnchor),
             iconView.centerYAnchor.constraint(equalTo: iconBadge.centerYAnchor),
+            iconView.widthAnchor.constraint(lessThanOrEqualToConstant: 20),
+            iconView.heightAnchor.constraint(lessThanOrEqualToConstant: 20),
 
-            toggleSwitch.trailingAnchor.constraint(equalTo: contentView.trailingAnchor, constant: -10),
+            trailingConstraint,
             toggleSwitch.centerYAnchor.constraint(equalTo: contentView.centerYAnchor),
 
-            titleLabel.topAnchor.constraint(equalTo: contentView.topAnchor, constant: 10),
-            titleLabel.leadingAnchor.constraint(equalTo: iconBadge.trailingAnchor, constant: 12),
-            titleLabel.trailingAnchor.constraint(lessThanOrEqualTo: toggleSwitch.leadingAnchor, constant: -10),
-
-            subtitleLabel.topAnchor.constraint(equalTo: titleLabel.bottomAnchor, constant: 2),
-            subtitleLabel.leadingAnchor.constraint(equalTo: titleLabel.leadingAnchor),
-            subtitleLabel.trailingAnchor.constraint(lessThanOrEqualTo: toggleSwitch.leadingAnchor, constant: -10),
-            subtitleLabel.bottomAnchor.constraint(equalTo: contentView.bottomAnchor, constant: -10),
+            textStack.leadingAnchor.constraint(equalTo: iconBadge.trailingAnchor, constant: 12),
+            textStack.trailingAnchor.constraint(equalTo: toggleSwitch.leadingAnchor, constant: -12),
+            stackTopConstraint,
+            stackBottomConstraint,
+            textStack.centerYAnchor.constraint(equalTo: contentView.centerYAnchor),
         ])
     }
 
-    func configure(descriptor: HomeSectionDescriptor, isVisible: Bool, onToggle: @escaping (Bool) -> Void) {
+    func configure(
+        descriptor: HomeSectionDescriptor,
+        isVisible: Bool,
+        isReorderable: Bool,
+        onToggle: @escaping (Bool) -> Void
+    ) {
         self.onToggle = onToggle
+        showsReorderControl = isReorderable
+        switchTrailingConstraint?.constant = isReorderable ? -12 : -16
         iconBadge.backgroundColor = descriptor.badgeColor
         iconView.image = MarcoSymbols.image(
             descriptor.symbolName,
@@ -204,6 +269,7 @@ public final class HomeSectionsOrderViewController: UITableViewController {
     private var hiddenSet: Set<String> = []
     private var showHeroBanner: Bool = true
     private var lastHeaderLayoutWidth: CGFloat = 0
+    private var isPersistingLocalChange: Bool = false
 
     public init(store: AppStateStore = .shared) {
         self.store = store
@@ -241,9 +307,13 @@ public final class HomeSectionsOrderViewController: UITableViewController {
         navigationItem.title = "首页板块排序"
         navigationItem.largeTitleDisplayMode = .never
         tableView.backgroundColor = MarcoColors.canvasBackground
+        tableView.rowHeight = UITableView.automaticDimension
+        tableView.estimatedRowHeight = 64
+        tableView.separatorInset = UIEdgeInsets(top: 0, left: 56, bottom: 0, right: 0)
         tableView.contentInset.bottom = 24
         tableView.verticalScrollIndicatorInsets.bottom = 24
         tableView.register(HomeSectionOrderCell.self, forCellReuseIdentifier: HomeSectionOrderCell.reuseIdentifier)
+        tableView.register(HomeSectionOrderCell.self, forCellReuseIdentifier: HomeSectionOrderCell.staticReuseIdentifier)
         tableView.isEditing = true
         tableView.allowsSelectionDuringEditing = true
 
@@ -255,8 +325,8 @@ public final class HomeSectionsOrderViewController: UITableViewController {
         )
 
         let nc = NotificationCenter.default
-        nc.addObserver(self, selector: #selector(handleSpaceOrStateChanged), name: .marcoPrivacyDidChange, object: nil)
-        nc.addObserver(self, selector: #selector(handleSpaceOrStateChanged), name: .marcoStateDidChange, object: nil)
+        nc.addObserver(self, selector: #selector(handleSpaceOrStateChanged(_:)), name: .marcoPrivacyDidChange, object: nil)
+        nc.addObserver(self, selector: #selector(handleSpaceOrStateChanged(_:)), name: .marcoStateDidChange, object: nil)
 
         loadFromPreferences()
         updatePrivacyImportBanner(force: true)
@@ -274,7 +344,10 @@ public final class HomeSectionsOrderViewController: UITableViewController {
         dismiss(animated: true)
     }
 
-    @objc private func handleSpaceOrStateChanged() {
+    @objc private func handleSpaceOrStateChanged(_ note: Notification) {
+        if note.name == .marcoStateDidChange && isPersistingLocalChange {
+            return
+        }
         loadFromPreferences()
         updatePrivacyImportBanner(force: true)
     }
@@ -422,6 +495,8 @@ public final class HomeSectionsOrderViewController: UITableViewController {
             prefs.showCuratedDiscovery = anyDiscoveryVisible
             prefs.showMountedLibraries = mountedLibrariesVisible
         }
+        isPersistingLocalChange = true
+        defer { isPersistingLocalChange = false }
         NotificationCenter.default.post(name: .marcoStateDidChange, object: store)
     }
 
@@ -468,7 +543,7 @@ public final class HomeSectionsOrderViewController: UITableViewController {
         switch indexPath.section {
         case 0:
             let cell = tableView.dequeueReusableCell(
-                withIdentifier: HomeSectionOrderCell.reuseIdentifier,
+                withIdentifier: HomeSectionOrderCell.staticReuseIdentifier,
                 for: indexPath
             ) as! HomeSectionOrderCell
             let heroDesc = HomeSectionDescriptor(
@@ -478,7 +553,7 @@ public final class HomeSectionsOrderViewController: UITableViewController {
                 symbolName: "star.fill",
                 badgeColor: UIColor(red: 0.94, green: 0.56, blue: 0.14, alpha: 1.0)
             )
-            cell.configure(descriptor: heroDesc, isVisible: showHeroBanner) { [weak self] on in
+            cell.configure(descriptor: heroDesc, isVisible: showHeroBanner, isReorderable: false) { [weak self] on in
                 self?.showHeroBanner = on
                 self?.persistChanges()
             }
@@ -492,7 +567,7 @@ public final class HomeSectionsOrderViewController: UITableViewController {
             let id = orderedIds[indexPath.row]
             let desc = HomeSectionDescriptor.descriptor(for: id)
             let isVisible = !hiddenSet.contains(id)
-            cell.configure(descriptor: desc, isVisible: isVisible) { [weak self] on in
+            cell.configure(descriptor: desc, isVisible: isVisible, isReorderable: true) { [weak self] on in
                 guard let self = self else { return }
                 if on {
                     self.hiddenSet.remove(id)

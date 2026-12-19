@@ -2665,9 +2665,17 @@ final class PersonalNetdiskLibrary {
         }
         if (json == null) return;
         int errno = json.optInt("errno", 0);
-        if (errno == -6 || errno == 110 || errno == 111 || errno == -3) {
+        int errorCode = json.optInt("error_code", 0);
+        if (errno == -6
+                || errno == 110
+                || errno == 111
+                || errno == -3
+                || errorCode == 110
+                || errorCode == 111
+                || errorCode == 31045) {
+            int codeToShow = errno != 0 ? errno : errorCode;
             throw new PersonalCloudException(
-                    "auth_expired", "百度网盘登录已失效（errno=" + errno + "），请重新授权", true);
+                    "auth_expired", "百度网盘登录已失效（errno=" + codeToShow + "），请重新授权", true);
         }
     }
 
@@ -3252,5 +3260,1013 @@ final class PersonalNetdiskLibrary {
         } catch (Exception e) {
             return s == null ? "" : s;
         }
+    }
+
+    // ---- Config Backup Upload / List / Download across Logged-In Personal Netdisks ----
+
+    static final String BACKUP_FOLDER_NAME = "MarcoMovieBackups";
+
+    static final class BackupFileEntry {
+        final String driveKey;
+        final String name;
+        final String fileId;
+        final String path;
+        final long size;
+        final long modifiedAt;
+
+        BackupFileEntry(
+                String driveKey,
+                String name,
+                String fileId,
+                String path,
+                long size,
+                long modifiedAt) {
+            this.driveKey = driveKey == null ? "" : driveKey;
+            this.name = name == null ? "" : name;
+            this.fileId = fileId == null ? "" : fileId;
+            this.path = path == null ? "" : path;
+            this.size = size;
+            this.modifiedAt = modifiedAt;
+        }
+    }
+
+    void uploadConfigBackup(String driveKey, String fileName, byte[] jsonBytes) throws IOException {
+        String dk = NetdiskStore.normalizeDriveKey(driveKey);
+        if (jsonBytes == null || jsonBytes.length == 0) {
+            throw new IOException("备份内容为空");
+        }
+        String safeName =
+                (fileName == null || fileName.trim().isEmpty())
+                        ? "MarcoMovie-mobile-backup.json"
+                        : fileName.trim().replace('/', '_').replace('\\', '_');
+        if (!safeName.toLowerCase(Locale.ROOT).endsWith(".json")) safeName += ".json";
+        switch (dk) {
+            case NetdiskStore.DRIVE_ALI:
+                uploadAliBackup(safeName, jsonBytes);
+                return;
+            case NetdiskStore.DRIVE_BAIDU:
+                uploadBaiduBackup(safeName, jsonBytes);
+                return;
+            case NetdiskStore.DRIVE_QUARK:
+                uploadQuarkOrUcBackup(false, safeName, jsonBytes);
+                return;
+            case NetdiskStore.DRIVE_UC:
+                uploadQuarkOrUcBackup(true, safeName, jsonBytes);
+                return;
+            default:
+                throw new IOException("当前网盘暂不支持直接配置备份：" + driveKey);
+        }
+    }
+
+    List<BackupFileEntry> listConfigBackups(String driveKey) throws IOException {
+        String dk = NetdiskStore.normalizeDriveKey(driveKey);
+        switch (dk) {
+            case NetdiskStore.DRIVE_ALI:
+                return listAliBackups();
+            case NetdiskStore.DRIVE_BAIDU:
+                return listBaiduBackups();
+            case NetdiskStore.DRIVE_QUARK:
+                return listQuarkOrUcBackups(false);
+            case NetdiskStore.DRIVE_UC:
+                return listQuarkOrUcBackups(true);
+            default:
+                throw new IOException("当前网盘暂不支持读取配置备份：" + driveKey);
+        }
+    }
+
+    String downloadConfigBackup(String driveKey, BackupFileEntry entry) throws IOException {
+        if (entry == null) throw new IOException("未指定备份文件");
+        String dk = NetdiskStore.normalizeDriveKey(driveKey);
+        switch (dk) {
+            case NetdiskStore.DRIVE_ALI:
+                return downloadAliBackup(entry);
+            case NetdiskStore.DRIVE_BAIDU:
+                return downloadBaiduBackup(entry);
+            case NetdiskStore.DRIVE_QUARK:
+                return downloadQuarkOrUcBackup(false, entry);
+            case NetdiskStore.DRIVE_UC:
+                return downloadQuarkOrUcBackup(true, entry);
+            default:
+                throw new IOException("当前网盘暂不支持下载配置备份：" + driveKey);
+        }
+    }
+
+    // -- Aliyun Drive backup --
+
+    private String ensureAliBackupFolder(AliSession session, boolean createIfMissing)
+            throws IOException {
+        String marker = "";
+        for (int page = 0; page < 20; page++) {
+            JSONObject listBody = new JSONObject();
+            try {
+                listBody.put("drive_id", session.driveId);
+                listBody.put("parent_file_id", "root");
+                listBody.put("limit", 100);
+                listBody.put("type", "folder");
+                if (!marker.isEmpty()) listBody.put("marker", marker);
+            } catch (Exception ignored) {
+            }
+            HttpRes res =
+                    httpRequest(
+                            "POST",
+                            endpoints.aliApiBase + "/adrive/v3/file/list",
+                            aliHeaders(session),
+                            listBody.toString(),
+                            null);
+            JSONObject json = parseJsonOrThrow(res, "阿里云盘");
+            checkAliAuthError(res.code, json);
+            if (res.code >= 400) {
+                throw new IOException("阿里云盘读取根目录失败（HTTP " + res.code + "）");
+            }
+            JSONArray items = json.optJSONArray("items");
+            if (items != null) {
+                for (int i = 0; i < items.length(); i++) {
+                    JSONObject row = items.optJSONObject(i);
+                    if (row != null
+                            && "folder".equals(row.optString("type", ""))
+                            && BACKUP_FOLDER_NAME.equals(row.optString("name", ""))) {
+                        String fid = row.optString("file_id", "").trim();
+                        if (!fid.isEmpty()) return fid;
+                    }
+                }
+            }
+            String nextMarker = json.optString("next_marker", "").trim();
+            if (nextMarker.isEmpty() || nextMarker.equals(marker)) break;
+            marker = nextMarker;
+        }
+        if (!createIfMissing) return "";
+        JSONObject mkBody = new JSONObject();
+        try {
+            mkBody.put("drive_id", session.driveId);
+            mkBody.put("parent_file_id", "root");
+            mkBody.put("name", BACKUP_FOLDER_NAME);
+            mkBody.put("type", "folder");
+            mkBody.put("check_name_mode", "refuse");
+        } catch (Exception ignored) {
+        }
+        HttpRes mkRes =
+                httpRequest(
+                        "POST",
+                        endpoints.aliPdsBase + "/adrive/v2/file/createWithFolders",
+                        aliHeaders(session),
+                        mkBody.toString(),
+                        null);
+        JSONObject mkJson = parseJsonOrThrow(mkRes, "阿里云盘");
+        checkAliAuthError(mkRes.code, mkJson);
+        String createdId = mkJson.optString("file_id", "").trim();
+        if (createdId.isEmpty()) throw new IOException("阿里云盘创建备份目录失败");
+        return createdId;
+    }
+
+    private void uploadAliBackup(String fileName, byte[] data) throws IOException {
+        AliSession session = requireAliSession(requireCredential(NetdiskStore.DRIVE_ALI));
+        String folderId = ensureAliBackupFolder(session, true);
+        JSONObject createBody = new JSONObject();
+        try {
+            createBody.put("drive_id", session.driveId);
+            createBody.put("parent_file_id", folderId);
+            createBody.put("name", fileName);
+            createBody.put("type", "file");
+            createBody.put("check_name_mode", "auto_rename");
+            createBody.put("size", data.length);
+            createBody.put(
+                    "part_info_list", new JSONArray().put(new JSONObject().put("part_number", 1)));
+        } catch (Exception ignored) {
+        }
+        HttpRes createRes =
+                httpRequest(
+                        "POST",
+                        endpoints.aliPdsBase + "/adrive/v2/file/createWithFolders",
+                        aliHeaders(session),
+                        createBody.toString(),
+                        null);
+        JSONObject createJson = parseJsonOrThrow(createRes, "阿里云盘");
+        checkAliAuthError(createRes.code, createJson);
+        String fileId = createJson.optString("file_id", "").trim();
+        String uploadId = createJson.optString("upload_id", "").trim();
+        JSONArray parts = createJson.optJSONArray("part_info_list");
+        String uploadUrl =
+                parts != null && parts.length() > 0 && parts.optJSONObject(0) != null
+                        ? parts.optJSONObject(0).optString("upload_url", "").trim()
+                        : "";
+        if (fileId.isEmpty() || uploadUrl.isEmpty()) {
+            throw new IOException(
+                    "阿里云盘创建上传任务失败：" + createJson.optString("message", "缺少 upload_url"));
+        }
+        Map<String, String> putHdrs = new LinkedHashMap<>();
+        putHdrs.put("Content-Type", "");
+        putBinaryBytes(uploadUrl, putHdrs, data);
+
+        JSONObject doneBody = new JSONObject();
+        try {
+            doneBody.put("drive_id", session.driveId);
+            doneBody.put("file_id", fileId);
+            doneBody.put("upload_id", uploadId);
+        } catch (Exception ignored) {
+        }
+        HttpRes doneRes =
+                httpRequest(
+                        "POST",
+                        endpoints.aliPdsBase + "/v2/file/complete",
+                        aliHeaders(session),
+                        doneBody.toString(),
+                        null);
+        JSONObject doneJson = parseJsonOrThrow(doneRes, "阿里云盘");
+        checkAliAuthError(doneRes.code, doneJson);
+        if (doneRes.code >= 400) {
+            throw new IOException("阿里云盘完成上传失败（HTTP " + doneRes.code + "）");
+        }
+    }
+
+    private List<BackupFileEntry> listAliBackups() throws IOException {
+        AliSession session = requireAliSession(requireCredential(NetdiskStore.DRIVE_ALI));
+        String folderId = ensureAliBackupFolder(session, false);
+        if (folderId.isEmpty()) return Collections.emptyList();
+        JSONObject body = new JSONObject();
+        try {
+            body.put("drive_id", session.driveId);
+            body.put("parent_file_id", folderId);
+            body.put("limit", 50);
+            body.put("order_by", "updated_at");
+            body.put("order_direction", "DESC");
+        } catch (Exception ignored) {
+        }
+        HttpRes res =
+                httpRequest(
+                        "POST",
+                        endpoints.aliApiBase + "/adrive/v3/file/list",
+                        aliHeaders(session),
+                        body.toString(),
+                        null);
+        JSONObject json = parseJsonOrThrow(res, "阿里云盘");
+        checkAliAuthError(res.code, json);
+        if (res.code >= 400) {
+            throw new IOException("阿里云盘读取备份目录失败（HTTP " + res.code + "）");
+        }
+        List<BackupFileEntry> out = new ArrayList<>();
+        JSONArray items = json.optJSONArray("items");
+        if (items != null) {
+            for (int i = 0; i < items.length(); i++) {
+                JSONObject row = items.optJSONObject(i);
+                if (row == null || "folder".equals(row.optString("type", ""))) continue;
+                String name = row.optString("name", "").trim();
+                if (!name.toLowerCase(Locale.ROOT).endsWith(".json")) continue;
+                String fid = row.optString("file_id", "").trim();
+                if (fid.isEmpty()) continue;
+                long updatedMs = parseIsoTimestampMs(row.optString("updated_at", ""));
+                out.add(
+                        new BackupFileEntry(
+                                NetdiskStore.DRIVE_ALI,
+                                name,
+                                fid,
+                                "/" + BACKUP_FOLDER_NAME + "/" + name,
+                                row.optLong("size", 0L),
+                                updatedMs));
+            }
+        }
+        return out;
+    }
+
+    private String downloadAliBackup(BackupFileEntry entry) throws IOException {
+        AliSession session = requireAliSession(requireCredential(NetdiskStore.DRIVE_ALI));
+        JSONObject req = new JSONObject();
+        try {
+            req.put("drive_id", session.driveId);
+            req.put("file_id", entry.fileId);
+            req.put("expire_sec", 600);
+        } catch (Exception ignored) {
+        }
+        HttpRes res =
+                httpRequest(
+                        "POST",
+                        endpoints.aliPdsBase + "/v2/file/get_download_url",
+                        aliHeaders(session),
+                        req.toString(),
+                        null);
+        JSONObject json = parseJsonOrThrow(res, "阿里云盘");
+        checkAliAuthError(res.code, json);
+        String url = json.optString("url", "").trim();
+        if (url.isEmpty()) throw new IOException("阿里云盘未返回备份文件下载地址");
+        Map<String, String> hdrs = new LinkedHashMap<>();
+        hdrs.put("Referer", endpoints.aliReferer);
+        hdrs.put("User-Agent", BAIDU_WEB_UA);
+        return fetchBackupText(url, hdrs);
+    }
+
+    // -- Baidu Netdisk backup --
+
+    private void uploadBaiduBackup(String fileName, byte[] data) throws IOException {
+        String cookie = requireCredential(NetdiskStore.DRIVE_BAIDU);
+        String targetPath = "/" + BACKUP_FOLDER_NAME + "/" + fileName;
+        String url =
+                "https://c.pcs.baidu.com/rest/2.0/pcs/file?method=upload&app_id=250528&ondup=overwrite&path="
+                        + urlEncode(targetPath);
+        String boundary = "----MarcoBackup" + System.currentTimeMillis();
+        ByteArrayOutputStream form = new ByteArrayOutputStream(data.length + 512);
+        String safeDispName =
+                fileName == null
+                        ? "backup.json"
+                        : fileName.replace("\"", "_")
+                                .replace("\r", "")
+                                .replace("\n", "")
+                                .replace("\\", "_");
+        String partHeader =
+                "--"
+                        + boundary
+                        + "\r\nContent-Disposition: form-data; name=\"file\"; filename=\""
+                        + safeDispName
+                        + "\"\r\nContent-Type: application/json\r\n\r\n";
+        form.write(partHeader.getBytes(StandardCharsets.UTF_8));
+        form.write(data);
+        form.write(("\r\n--" + boundary + "--\r\n").getBytes(StandardCharsets.UTF_8));
+        byte[] payload = form.toByteArray();
+
+        HttpURLConnection conn = ProxyAddress.openHttpConnection(new URL(url));
+        try {
+            conn.setRequestMethod("POST");
+            conn.setConnectTimeout(15_000);
+            conn.setReadTimeout(25_000);
+            conn.setDoOutput(true);
+            conn.setRequestProperty("Cookie", cookie);
+            conn.setRequestProperty("User-Agent", BAIDU_WEB_UA);
+            conn.setRequestProperty("Referer", endpoints.baiduPanBase + "/");
+            conn.setRequestProperty("Content-Type", "multipart/form-data; boundary=" + boundary);
+            conn.setFixedLengthStreamingMode(payload.length);
+            try (OutputStream os = conn.getOutputStream()) {
+                os.write(payload);
+            }
+            int code = conn.getResponseCode();
+            InputStream in = code >= 400 ? conn.getErrorStream() : conn.getInputStream();
+            String body = in != null ? readUtf8(in, 256 * 1024) : "";
+            JSONObject json = parseJsonSafe(body);
+            checkBaiduAuthError(code, json);
+            if (code < 200 || code >= 300 || (json != null && json.optInt("error_code", 0) != 0)) {
+                throw new IOException(
+                        "百度网盘备份上传失败："
+                                + (json != null
+                                        ? json.optString("error_msg", "HTTP " + code)
+                                        : ("HTTP " + code)));
+            }
+        } finally {
+            conn.disconnect();
+        }
+    }
+
+    private List<BackupFileEntry> listBaiduBackups() throws IOException {
+        String cookie = requireCredential(NetdiskStore.DRIVE_BAIDU);
+        String url =
+                endpoints.baiduPanBase
+                        + "/api/list?dir="
+                        + urlEncode("/" + BACKUP_FOLDER_NAME)
+                        + "&order=time&desc=1&start=0&limit=50&web=1&showempty=0";
+        HttpRes res = httpRequest("GET", url, baiduHeaders(cookie, BAIDU_WEB_UA), null, null);
+        JSONObject json = parseJsonOrThrow(res, "百度网盘");
+        checkBaiduAuthError(res.code, json);
+        int errno = json.optInt("errno", 0);
+        if (errno == -9) return Collections.emptyList(); // folder does not exist yet
+        if (errno != 0) throw new IOException("百度网盘读取备份目录失败（errno=" + errno + "）");
+        List<BackupFileEntry> out = new ArrayList<>();
+        JSONArray list = json.optJSONArray("list");
+        if (list != null) {
+            for (int i = 0; i < list.length(); i++) {
+                JSONObject row = list.optJSONObject(i);
+                if (row == null || row.optInt("isdir", 0) == 1) continue;
+                String name = row.optString("server_filename", "").trim();
+                String path = row.optString("path", "").trim();
+                if (!name.toLowerCase(Locale.ROOT).endsWith(".json")) continue;
+                String fsId = String.valueOf(row.optLong("fs_id", 0L));
+                out.add(
+                        new BackupFileEntry(
+                                NetdiskStore.DRIVE_BAIDU,
+                                name,
+                                fsId,
+                                path,
+                                row.optLong("size", 0L),
+                                row.optLong("server_mtime", 0L) * 1000L));
+            }
+        }
+        return out;
+    }
+
+    private String downloadBaiduBackup(BackupFileEntry entry) throws IOException {
+        String cookie = requireCredential(NetdiskStore.DRIVE_BAIDU);
+        Map<String, String> mediaHeaders = baiduHeaders(cookie, BAIDU_MEDIA_UA);
+        String dlUrl = "";
+        if (entry.fileId != null && entry.fileId.matches("\\d+")) {
+            String metaUrl =
+                    endpoints.baiduPanBase
+                            + "/api/filemetas?dlink=1&fsids="
+                            + urlEncode("[" + entry.fileId + "]");
+            HttpRes mRes = httpRequest("GET", metaUrl, mediaHeaders, null, null);
+            JSONObject mJson = parseJsonSafe(mRes.body);
+            checkBaiduAuthError(mRes.code, mJson);
+            JSONArray info = mJson != null ? mJson.optJSONArray("info") : null;
+            if (info != null && info.length() > 0 && info.optJSONObject(0) != null) {
+                dlUrl = info.optJSONObject(0).optString("dlink", "").trim();
+            }
+        }
+        if (dlUrl.isEmpty() && !entry.path.isEmpty()) {
+            dlUrl =
+                    endpoints.baiduPcsBase
+                            + "/rest/2.0/pcs/file?method=download&app_id=250528&path="
+                            + urlEncode(entry.path);
+        }
+        if (dlUrl.isEmpty()) throw new IOException("无法获取百度网盘备份文件地址");
+        return fetchBackupText(dlUrl, mediaHeaders);
+    }
+
+    // -- Quark & UC shared backup --
+
+    private HttpRes quarkOrUcJsonPost(
+            boolean isUc, String url, String body, Map<String, String> cookies) throws IOException {
+        Map<String, String> hdrs = isUc ? ucHeaders() : quarkCookieHeaders(cookies, true);
+        hdrs.put("Content-Type", "application/json; charset=UTF-8");
+        HttpRes res = httpRequest("POST", url, hdrs, body, cookies);
+        JSONObject json = parseJsonSafe(res.body);
+        if (isUc) {
+            checkUcAuthError(res.code, json);
+        } else {
+            checkQuarkAuthFailure(res);
+            if (isQuarkPreconditionFailed(res, json)) {
+                refreshQuarkPuus(cookies);
+                Map<String, String> retryHdrs = quarkCookieHeaders(cookies, true, QUARK_UA_V3);
+                retryHdrs.put("Content-Type", "application/json; charset=UTF-8");
+                res = httpRequest("POST", url, retryHdrs, body, cookies);
+                checkQuarkAuthFailure(res);
+            }
+        }
+        return res;
+    }
+
+    private String ensureQuarkOrUcBackupFolder(
+            boolean isUc, Map<String, String> cookies, boolean createIfMissing) throws IOException {
+        String base = isUc ? endpoints.ucApiBase : endpoints.quarkDriveBase;
+        String pr = isUc ? "UCBrowser" : "ucpro";
+        String sortUrl =
+                base
+                        + "/1/clouddrive/file/sort?pr="
+                        + pr
+                        + "&fr=pc&pdir_fid=0&_page=1&_size=100&_fetch_total=1&_fetch_sub_dirs=0&_sort=file_type:asc,updated_at:desc";
+        Map<String, String> hdrs = isUc ? ucHeaders() : quarkCookieHeaders(cookies, false);
+        HttpRes res = httpRequest("GET", sortUrl, hdrs, null, cookies);
+        JSONObject json = parseJsonSafe(res.body);
+        if (isUc) {
+            checkUcAuthError(res.code, json);
+        } else {
+            checkQuarkAuthFailure(res);
+            if (isQuarkPreconditionFailed(res, json)) {
+                refreshQuarkPuus(cookies);
+                res =
+                        httpRequest(
+                                "GET",
+                                sortUrl,
+                                quarkCookieHeaders(cookies, false, QUARK_UA_V3),
+                                null,
+                                cookies);
+                checkQuarkAuthFailure(res);
+                json = parseJsonSafe(res.body);
+            }
+        }
+        JSONObject data = json != null ? json.optJSONObject("data") : null;
+        JSONArray rows = data != null ? data.optJSONArray("list") : null;
+        if (rows != null) {
+            for (int i = 0; i < rows.length(); i++) {
+                JSONObject row = rows.optJSONObject(i);
+                if (row == null) continue;
+                boolean isDir = row.optBoolean("dir", false) || row.optInt("file_type", 1) == 0;
+                if (isDir && BACKUP_FOLDER_NAME.equals(row.optString("file_name", ""))) {
+                    String fid = row.optString("fid", "").trim();
+                    if (!fid.isEmpty()) return fid;
+                }
+            }
+        }
+        if (!createIfMissing) return "";
+        String mkUrl = base + "/1/clouddrive/file?pr=" + pr + "&fr=pc";
+        JSONObject mkBody = new JSONObject();
+        try {
+            mkBody.put("pdir_fid", "0");
+            mkBody.put("file_name", BACKUP_FOLDER_NAME);
+            mkBody.put("dir_path", "");
+            mkBody.put("dir_init_lock", false);
+        } catch (Exception ignored) {
+        }
+        HttpRes mkRes = quarkOrUcJsonPost(isUc, mkUrl, mkBody.toString(), cookies);
+        JSONObject mkJson = parseJsonSafe(mkRes.body);
+        JSONObject mkData = mkJson != null ? mkJson.optJSONObject("data") : null;
+        String fid = mkData != null ? mkData.optString("fid", "").trim() : "";
+        if (fid.isEmpty()) throw new IOException((isUc ? "UC网盘" : "夸克网盘") + "创建备份目录失败");
+        return fid;
+    }
+
+    private void uploadQuarkOrUcBackup(boolean isUc, String fileName, byte[] data)
+            throws IOException {
+        String label = isUc ? "UC网盘" : "夸克网盘";
+        Map<String, String> cookies;
+        if (isUc) {
+            prepareUcSession(requireCredential(NetdiskStore.DRIVE_UC));
+            cookies = ucSession.cookies;
+        } else {
+            cookies =
+                    new LinkedHashMap<>(
+                            NetdiskStore.parseCookieMap(requireCredential(NetdiskStore.DRIVE_QUARK)));
+        }
+        String folderFid = ensureQuarkOrUcBackupFolder(isUc, cookies, true);
+        String base = isUc ? endpoints.ucApiBase : endpoints.quarkDriveBase;
+        String pr = isUc ? "UCBrowser" : "ucpro";
+        String md5Hex = digestHex("MD5", data);
+        String sha1Hex = digestHex("SHA-1", data);
+        long now = System.currentTimeMillis();
+
+        // Step 1: /upload/pre
+        JSONObject preBody = new JSONObject();
+        try {
+            preBody.put("ccp_hash_update", true);
+            preBody.put("dir_name", "");
+            preBody.put("file_name", fileName);
+            preBody.put("format_type", "application/json");
+            preBody.put("l_created_at", now);
+            preBody.put("l_updated_at", now);
+            preBody.put("pdir_fid", folderFid);
+            preBody.put("size", data.length);
+        } catch (Exception ignored) {
+        }
+        HttpRes preRes =
+                quarkOrUcJsonPost(
+                        isUc,
+                        base + "/1/clouddrive/file/upload/pre?pr=" + pr + "&fr=pc",
+                        preBody.toString(),
+                        cookies);
+        JSONObject preJson = parseJsonOrThrow(preRes, label);
+        JSONObject preData = preJson.optJSONObject("data");
+        if (preData == null) throw new IOException(label + "预上传失败");
+        if (preData.optBoolean("finish", false)) return;
+
+        String taskId = preData.optString("task_id", "").trim();
+        String uploadId = preData.optString("upload_id", "").trim();
+        String objKey = preData.optString("obj_key", "").trim().replaceFirst("^/+", "");
+        String bucket = preData.optString("bucket", "").trim();
+        String uploadUrlHost =
+                preData.optString("upload_url", "")
+                        .trim()
+                        .replaceFirst("^https?://", "")
+                        .replaceAll("/+$", "");
+        String authInfo = preData.optString("auth_info", "").trim();
+        String callbackJson = preData.optJSONObject("callback") != null
+                ? preData.optJSONObject("callback").toString()
+                : "";
+        if (taskId.isEmpty() || objKey.isEmpty() || bucket.isEmpty() || uploadUrlHost.isEmpty()) {
+            throw new IOException(label + "预上传参数不完整");
+        }
+
+        // Step 2: /update/hash
+        JSONObject hashBody = new JSONObject();
+        try {
+            hashBody.put("md5", md5Hex);
+            hashBody.put("sha1", sha1Hex);
+            hashBody.put("task_id", taskId);
+        } catch (Exception ignored) {
+        }
+        HttpRes hashRes =
+                quarkOrUcJsonPost(
+                        isUc,
+                        base + "/1/clouddrive/file/update/hash?pr=" + pr + "&fr=pc",
+                        hashBody.toString(),
+                        cookies);
+        JSONObject hashJson = parseJsonSafe(hashRes.body);
+        if (hashJson != null
+                && hashJson.optJSONObject("data") != null
+                && hashJson.optJSONObject("data").optBoolean("finish", false)) {
+            return;
+        }
+
+        // Step 3: /upload/auth -> OSS PUT
+        String ossDate = formatRfc1123GmtNow();
+        String ossUa = "aliyun-sdk-js/6.6.1 Chrome 122.0.0.0 on Android";
+        String ossCanonical =
+                "PUT\n\napplication/json\n"
+                        + ossDate
+                        + "\nx-oss-date:"
+                        + ossDate
+                        + "\nx-oss-user-agent:"
+                        + ossUa
+                        + "\n/"
+                        + bucket
+                        + "/"
+                        + objKey
+                        + "?partNumber=1&uploadId="
+                        + uploadId;
+        JSONObject authBody = new JSONObject();
+        try {
+            authBody.put("auth_info", authInfo);
+            authBody.put("auth_meta", ossCanonical);
+            authBody.put("task_id", taskId);
+        } catch (Exception ignored) {
+        }
+        HttpRes authRes =
+                quarkOrUcJsonPost(
+                        isUc,
+                        base + "/1/clouddrive/file/upload/auth?pr=" + pr + "&fr=pc",
+                        authBody.toString(),
+                        cookies);
+        JSONObject authJson = parseJsonOrThrow(authRes, label);
+        JSONObject authData = authJson.optJSONObject("data");
+        String authKey = authData != null ? authData.optString("auth_key", "").trim() : "";
+        if (authKey.isEmpty()) throw new IOException(label + "获取上传签名失败");
+
+        String partUrl =
+                "https://"
+                        + bucket
+                        + "."
+                        + uploadUrlHost
+                        + "/"
+                        + objKey
+                        + "?partNumber=1&uploadId="
+                        + urlEncode(uploadId);
+        Map<String, String> ossHdrs = new LinkedHashMap<>();
+        ossHdrs.put("Authorization", authKey);
+        ossHdrs.put("Content-Type", "application/json");
+        ossHdrs.put("x-oss-date", ossDate);
+        ossHdrs.put("x-oss-user-agent", ossUa);
+        String etag = putBinaryBytes(partUrl, ossHdrs, data);
+
+        // Step 4: OSS CompleteMultipartUpload
+        String cleanEtag = etag == null ? "" : etag.replace("\"", "").trim();
+        String completeXml =
+                "<CompleteMultipartUpload><Part><PartNumber>1</PartNumber><ETag>\""
+                        + cleanEtag
+                        + "\"</ETag></Part></CompleteMultipartUpload>";
+        byte[] xmlBytes = completeXml.getBytes(StandardCharsets.UTF_8);
+        String xmlMd5B64 =
+                android.util.Base64.encodeToString(
+                        digestRaw("MD5", xmlBytes), android.util.Base64.NO_WRAP);
+        String cbB64 =
+                callbackJson.isEmpty()
+                        ? ""
+                        : android.util.Base64.encodeToString(
+                                callbackJson.getBytes(StandardCharsets.UTF_8),
+                                android.util.Base64.NO_WRAP);
+        String completeDate = formatRfc1123GmtNow();
+        StringBuilder compMeta = new StringBuilder();
+        compMeta.append("POST\n").append(xmlMd5B64).append("\napplication/xml\n").append(completeDate);
+        if (!cbB64.isEmpty()) compMeta.append("\nx-oss-callback:").append(cbB64);
+        compMeta.append("\nx-oss-date:").append(completeDate);
+        compMeta.append("\nx-oss-user-agent:").append(ossUa);
+        compMeta.append("\n/").append(bucket).append("/").append(objKey).append("?uploadId=").append(uploadId);
+
+        JSONObject auth2Body = new JSONObject();
+        try {
+            auth2Body.put("auth_info", authInfo);
+            auth2Body.put("auth_meta", compMeta.toString());
+            auth2Body.put("task_id", taskId);
+        } catch (Exception ignored) {
+        }
+        HttpRes auth2Res =
+                quarkOrUcJsonPost(
+                        isUc,
+                        base + "/1/clouddrive/file/upload/auth?pr=" + pr + "&fr=pc",
+                        auth2Body.toString(),
+                        cookies);
+        JSONObject auth2Json = parseJsonOrThrow(auth2Res, label);
+        String authKey2 =
+                auth2Json.optJSONObject("data") != null
+                        ? auth2Json.optJSONObject("data").optString("auth_key", "").trim()
+                        : "";
+        if (authKey2.isEmpty()) throw new IOException(label + "完成上传签名失败");
+        Map<String, String> compHdrs = new LinkedHashMap<>();
+        compHdrs.put("Authorization", authKey2);
+        compHdrs.put("Content-Type", "application/xml");
+        compHdrs.put("Content-MD5", xmlMd5B64);
+        if (!cbB64.isEmpty()) compHdrs.put("x-oss-callback", cbB64);
+        compHdrs.put("x-oss-date", completeDate);
+        compHdrs.put("x-oss-user-agent", ossUa);
+        postBinaryBytes(
+                "https://" + bucket + "." + uploadUrlHost + "/" + objKey + "?uploadId=" + urlEncode(uploadId),
+                compHdrs,
+                xmlBytes);
+
+        // Step 5: /upload/finish
+        JSONObject finBody = new JSONObject();
+        try {
+            finBody.put("obj_key", objKey);
+            finBody.put("task_id", taskId);
+        } catch (Exception ignored) {
+        }
+        HttpRes finRes =
+                quarkOrUcJsonPost(
+                        isUc,
+                        base + "/1/clouddrive/file/upload/finish?pr=" + pr + "&fr=pc",
+                        finBody.toString(),
+                        cookies);
+        JSONObject finJson = parseJsonSafe(finRes.body);
+        if (finRes.code >= 400 || (finJson != null && finJson.optInt("status", 200) >= 400)) {
+            throw new IOException(label + "确认备份文件失败（HTTP " + finRes.code + "）");
+        }
+    }
+
+    private List<BackupFileEntry> listQuarkOrUcBackups(boolean isUc) throws IOException {
+        Map<String, String> cookies;
+        if (isUc) {
+            prepareUcSession(requireCredential(NetdiskStore.DRIVE_UC));
+            cookies = ucSession.cookies;
+        } else {
+            cookies =
+                    new LinkedHashMap<>(
+                            NetdiskStore.parseCookieMap(requireCredential(NetdiskStore.DRIVE_QUARK)));
+        }
+        String folderFid = ensureQuarkOrUcBackupFolder(isUc, cookies, false);
+        if (folderFid.isEmpty()) return Collections.emptyList();
+        String base = isUc ? endpoints.ucApiBase : endpoints.quarkDriveBase;
+        String pr = isUc ? "UCBrowser" : "ucpro";
+        String url =
+                base
+                        + "/1/clouddrive/file/sort?pr="
+                        + pr
+                        + "&fr=pc&pdir_fid="
+                        + urlEncode(folderFid)
+                        + "&_page=1&_size=50&_fetch_total=1&_fetch_sub_dirs=0&_sort=updated_at:desc";
+        Map<String, String> hdrs = isUc ? ucHeaders() : quarkCookieHeaders(cookies, false);
+        HttpRes res = httpRequest("GET", url, hdrs, null, cookies);
+        JSONObject json = parseJsonSafe(res.body);
+        if (isUc) {
+            checkUcAuthError(res.code, json);
+        } else {
+            checkQuarkAuthFailure(res);
+            if (isQuarkPreconditionFailed(res, json)) {
+                refreshQuarkPuus(cookies);
+                res =
+                        httpRequest(
+                                "GET",
+                                url,
+                                quarkCookieHeaders(cookies, false, QUARK_UA_V3),
+                                null,
+                                cookies);
+                checkQuarkAuthFailure(res);
+                json = parseJsonSafe(res.body);
+            }
+        }
+        if (json == null) json = parseJsonOrThrow(res, isUc ? "UC网盘" : "夸克网盘");
+        List<BackupFileEntry> out = new ArrayList<>();
+        JSONObject data = json.optJSONObject("data");
+        JSONArray rows = data != null ? data.optJSONArray("list") : null;
+        if (rows != null) {
+            for (int i = 0; i < rows.length(); i++) {
+                JSONObject row = rows.optJSONObject(i);
+                if (row == null) continue;
+                boolean isDir = row.optBoolean("dir", false) || row.optInt("file_type", 1) == 0;
+                if (isDir) continue;
+                String name = row.optString("file_name", "").trim();
+                if (!name.toLowerCase(Locale.ROOT).endsWith(".json")) continue;
+                String fid = row.optString("fid", "").trim();
+                if (fid.isEmpty()) continue;
+                out.add(
+                        new BackupFileEntry(
+                                isUc ? NetdiskStore.DRIVE_UC : NetdiskStore.DRIVE_QUARK,
+                                name,
+                                fid,
+                                "/" + BACKUP_FOLDER_NAME + "/" + name,
+                                row.optLong("size", 0L),
+                                row.optLong("updated_at", 0L)));
+            }
+        }
+        return out;
+    }
+
+    private String downloadQuarkOrUcBackup(boolean isUc, BackupFileEntry entry) throws IOException {
+        String label = isUc ? "UC网盘" : "夸克网盘";
+        Map<String, String> cookies;
+        String cookieRaw;
+        if (isUc) {
+            cookieRaw = requireCredential(NetdiskStore.DRIVE_UC);
+            prepareUcSession(cookieRaw);
+            cookies = ucSession.cookies;
+        } else {
+            cookieRaw = requireCredential(NetdiskStore.DRIVE_QUARK);
+            cookies = new LinkedHashMap<>(NetdiskStore.parseCookieMap(cookieRaw));
+        }
+        String base = isUc ? endpoints.ucApiBase : endpoints.quarkDriveBase;
+        String pr = isUc ? "UCBrowser" : "ucpro";
+        String dlUrl = base + "/1/clouddrive/file/download?pr=" + pr + "&fr=pc";
+        JSONObject dlBody = new JSONObject();
+        try {
+            dlBody.put("fids", new JSONArray().put(entry.fileId));
+        } catch (Exception ignored) {
+        }
+        Map<String, String> reqHdrs = isUc ? ucHeaders() : quarkCookieHeaders(cookies, true);
+        reqHdrs.put("Content-Type", "application/json; charset=UTF-8");
+        String downloadUa = isUc ? UC_UA : QUARK_UA;
+        HttpRes dlRes = httpRequest("POST", dlUrl, reqHdrs, dlBody.toString(), cookies);
+        JSONObject dlJson = parseJsonSafe(dlRes.body);
+        if (isUc) {
+            checkUcAuthError(dlRes.code, dlJson);
+        } else {
+            checkQuarkAuthFailure(dlRes);
+            if (isQuarkPreconditionFailed(dlRes, dlJson)) {
+                refreshQuarkPuus(cookies);
+                downloadUa = QUARK_UA_V3;
+                reqHdrs = quarkCookieHeaders(cookies, true, downloadUa);
+                dlRes = httpRequest("POST", dlUrl, reqHdrs, dlBody.toString(), cookies);
+                checkQuarkAuthFailure(dlRes);
+                dlJson = parseJsonSafe(dlRes.body);
+            }
+        }
+        JSONArray data = dlJson != null ? dlJson.optJSONArray("data") : null;
+        String directUrl =
+                data != null && data.length() > 0 && data.optJSONObject(0) != null
+                        ? data.optJSONObject(0).optString("download_url", "").trim()
+                        : "";
+        if (directUrl.isEmpty()) throw new IOException(label + "未返回备份下载地址");
+        String refreshedCookie = NetdiskAuthService.formatCookieMap(cookies);
+        Map<String, String> mediaHdrs = new LinkedHashMap<>();
+        mediaHdrs.put("Cookie", refreshedCookie.isEmpty() ? cookieRaw : refreshedCookie);
+        mediaHdrs.put("User-Agent", downloadUa);
+        mediaHdrs.put("Referer", isUc ? (endpoints.ucOrigin + "/") : endpoints.quarkReferer);
+        if (!isUc) mediaHdrs.put("Origin", quarkOrigin());
+        return fetchBackupText(directUrl, mediaHdrs);
+    }
+
+    private static String fetchBackupText(String url, Map<String, String> headers)
+            throws IOException {
+        final int maxBytes = 16 * 1024 * 1024;
+        String current = url;
+        java.net.URI originUri = null;
+        try {
+            originUri = java.net.URI.create(url);
+        } catch (Exception ignored) {
+        }
+        for (int hop = 0; hop < 6; hop++) {
+            HttpURLConnection conn = ProxyAddress.openHttpConnection(new URL(current));
+            try {
+                conn.setRequestMethod("GET");
+                conn.setInstanceFollowRedirects(false);
+                conn.setConnectTimeout(15_000);
+                conn.setReadTimeout(25_000);
+                boolean sendAuth = true;
+                if (hop > 0 && originUri != null) {
+                    try {
+                        java.net.URI curUri = java.net.URI.create(current);
+                        sendAuth =
+                                sameOrigin(originUri, curUri)
+                                        || CloudMediaProxy.isSameVendorCloudRedirect(
+                                                originUri, curUri);
+                    } catch (Exception ignored) {
+                        sendAuth = false;
+                    }
+                }
+                if (headers != null) {
+                    for (Map.Entry<String, String> e : headers.entrySet()) {
+                        String k = e.getKey();
+                        String v = e.getValue();
+                        if (k == null || v == null) continue;
+                        if (!sendAuth
+                                && ("cookie".equalsIgnoreCase(k)
+                                        || "authorization".equalsIgnoreCase(k)
+                                        || "referer".equalsIgnoreCase(k)
+                                        || "origin".equalsIgnoreCase(k))) {
+                            continue;
+                        }
+                        conn.setRequestProperty(k, v);
+                    }
+                }
+                int code = conn.getResponseCode();
+                if (code == 301 || code == 302 || code == 303 || code == 307 || code == 308) {
+                    String loc = conn.getHeaderField("Location");
+                    if (loc == null || loc.trim().isEmpty()) {
+                        throw new IOException("下载网盘备份重定向缺少目标地址（HTTP " + code + "）");
+                    }
+                    current = new URL(new URL(current), loc.trim()).toString();
+                    continue;
+                }
+                if (code < 200 || code >= 300) {
+                    throw new IOException("下载网盘备份失败（HTTP " + code + "）");
+                }
+                InputStream in = conn.getInputStream();
+                if (in == null) return "";
+                try (InputStream stream = in) {
+                    ByteArrayOutputStream out = new ByteArrayOutputStream();
+                    byte[] buf = new byte[8192];
+                    int total = 0;
+                    int n;
+                    while ((n = stream.read(buf)) >= 0) {
+                        total += n;
+                        if (total > maxBytes) {
+                            throw new IOException("网盘备份文件过大（超过 16MB 限制）");
+                        }
+                        out.write(buf, 0, n);
+                    }
+                    return out.toString(StandardCharsets.UTF_8.name());
+                }
+            } finally {
+                conn.disconnect();
+            }
+        }
+        throw new IOException("下载网盘备份重定向次数过多");
+    }
+
+    private static boolean sameOrigin(java.net.URI a, java.net.URI b) {
+        if (a == null || b == null) return false;
+        String sa = a.getScheme() == null ? "" : a.getScheme().toLowerCase(Locale.ROOT);
+        String sb = b.getScheme() == null ? "" : b.getScheme().toLowerCase(Locale.ROOT);
+        String ha = a.getHost() == null ? "" : a.getHost().toLowerCase(Locale.ROOT);
+        String hb = b.getHost() == null ? "" : b.getHost().toLowerCase(Locale.ROOT);
+        int pa = a.getPort() > 0 ? a.getPort() : ("https".equals(sa) ? 443 : 80);
+        int pb = b.getPort() > 0 ? b.getPort() : ("https".equals(sb) ? 443 : 80);
+        return !sa.isEmpty() && sa.equals(sb) && !ha.isEmpty() && ha.equals(hb) && pa == pb;
+    }
+
+    private static long parseIsoTimestampMs(String iso) {
+        if (iso == null) return 0L;
+        String s = iso.trim();
+        if (s.isEmpty()) return 0L;
+        String[] patterns = {
+            "yyyy-MM-dd'T'HH:mm:ss.SSS'Z'",
+            "yyyy-MM-dd'T'HH:mm:ss'Z'",
+            "yyyy-MM-dd HH:mm:ss"
+        };
+        for (String p : patterns) {
+            try {
+                java.text.SimpleDateFormat fmt = new java.text.SimpleDateFormat(p, Locale.US);
+                fmt.setTimeZone(java.util.TimeZone.getTimeZone("UTC"));
+                java.util.Date d = fmt.parse(s);
+                if (d != null) return d.getTime();
+            } catch (Exception ignored) {
+            }
+        }
+        return 0L;
+    }
+
+    private String putBinaryBytes(String url, Map<String, String> headers, byte[] data)
+            throws IOException {
+        HttpURLConnection conn = ProxyAddress.openHttpConnection(new URL(url));
+        try {
+            conn.setRequestMethod("PUT");
+            conn.setConnectTimeout(15_000);
+            conn.setReadTimeout(25_000);
+            conn.setDoOutput(true);
+            for (Map.Entry<String, String> e : headers.entrySet()) {
+                conn.setRequestProperty(e.getKey(), e.getValue());
+            }
+            conn.setFixedLengthStreamingMode(data.length);
+            try (OutputStream os = conn.getOutputStream()) {
+                os.write(data);
+            }
+            int code = conn.getResponseCode();
+            if (code < 200 || code >= 300) {
+                throw new IOException("云端对象写入失败（HTTP " + code + "）");
+            }
+            String etag = conn.getHeaderField("ETag");
+            return etag == null ? "" : etag;
+        } finally {
+            conn.disconnect();
+        }
+    }
+
+    private void postBinaryBytes(String url, Map<String, String> headers, byte[] data)
+            throws IOException {
+        HttpURLConnection conn = ProxyAddress.openHttpConnection(new URL(url));
+        try {
+            conn.setRequestMethod("POST");
+            conn.setConnectTimeout(15_000);
+            conn.setReadTimeout(25_000);
+            conn.setDoOutput(true);
+            for (Map.Entry<String, String> e : headers.entrySet()) {
+                conn.setRequestProperty(e.getKey(), e.getValue());
+            }
+            conn.setFixedLengthStreamingMode(data.length);
+            try (OutputStream os = conn.getOutputStream()) {
+                os.write(data);
+            }
+            int code = conn.getResponseCode();
+            if (code < 200 || code >= 300 || code == 203) {
+                throw new IOException("云端合并上传失败（HTTP " + code + "）");
+            }
+        } finally {
+            conn.disconnect();
+        }
+    }
+
+    private static byte[] digestRaw(String alg, byte[] data) {
+        try {
+            java.security.MessageDigest md = java.security.MessageDigest.getInstance(alg);
+            return md.digest(data);
+        } catch (Exception e) {
+            return new byte[0];
+        }
+    }
+
+    private static String digestHex(String alg, byte[] data) {
+        byte[] raw = digestRaw(alg, data);
+        StringBuilder sb = new StringBuilder(raw.length * 2);
+        for (byte b : raw) {
+            sb.append(Character.forDigit((b >>> 4) & 0xF, 16));
+            sb.append(Character.forDigit(b & 0xF, 16));
+        }
+        return sb.toString();
+    }
+
+    private static String formatRfc1123GmtNow() {
+        java.text.SimpleDateFormat fmt =
+                new java.text.SimpleDateFormat("EEE, dd MMM yyyy HH:mm:ss 'GMT'", Locale.US);
+        fmt.setTimeZone(java.util.TimeZone.getTimeZone("GMT"));
+        return fmt.format(new java.util.Date());
     }
 }

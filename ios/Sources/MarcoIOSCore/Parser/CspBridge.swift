@@ -533,10 +533,25 @@ public final class CspBridge: @unchecked Sendable {
         let lowerName = site.name.lowercased()
         let lowerKey = site.key.lowercased()
         if lowerName.contains("秒播")
-            || lowerApi.hasPrefix("csp_wex")
             || lowerApi.contains("ikanbot")
             || lowerApi.contains("yiys")
+            || lowerApi.hasPrefix("csp_ainewlibvio")
         {
+            return false
+        }
+        let wexNetdiskPrefixes = [
+            "csp_wexwogg", "csp_wexduoduo", "csp_wexmuou", "csp_wexlabi", "csp_wexzhizhen",
+            "csp_wexshandian", "csp_wexxiaopan", "csp_wexhuban", "csp_wexhuajuan",
+            "csp_wexkuaiying", "csp_wexjutou", "csp_wexzhinan", "csp_wexwoniu",
+            "csp_wexpianku", "csp_wexqiwei", "csp_wexqwmkv", "csp_wexyidong",
+            "csp_wexxiaomi", "csp_wexerxiao", "csp_wexouge", "csp_wexleijing", "csp_wextudou",
+            "csp_wexaipanso", "csp_wexhaiyin", "csp_wexquanpan", "csp_wexkaka",
+            "csp_wexaiyueyue",
+        ]
+        if wexNetdiskPrefixes.contains(where: { lowerApi.hasPrefix($0) }) {
+            return true
+        }
+        if lowerApi.hasPrefix("csp_wex") {
             return false
         }
         let apiHints = [
@@ -1078,12 +1093,34 @@ public final class CspBridge: @unchecked Sendable {
         return try await fetchConfiguredDetail(site: site, fallback: fallback)
     }
 
+    public struct ResolvedCspPlay: Equatable, Sendable {
+        public let url: String
+        public let headers: [String: String]
+        public let danmakuUrls: [String]
+
+        public init(url: String, headers: [String: String] = [:], danmakuUrls: [String] = []) {
+            self.url = url
+            self.headers = headers
+            self.danmakuUrls = danmakuUrls
+        }
+    }
+
     /// Resolves wrapper episode URLs (Bilibili playurl JSON, FirstAid Youlai HTML,
     /// Tuxiaobei HTML, Huya room JSON, or CspRuleEngines play page) into direct stream URLs.
     public func resolvePlayUrl(
         site: CmsSite,
         episodeUrl: String
     ) async throws -> (url: String, headers: [String: String])? {
+        guard let resolved = try await resolvePlayStream(site: site, episodeUrl: episodeUrl) else {
+            return nil
+        }
+        return (resolved.url, resolved.headers)
+    }
+
+    public func resolvePlayStream(
+        site: CmsSite,
+        episodeUrl: String
+    ) async throws -> ResolvedCspPlay? {
         if CspRuleEngines.supports(site) {
             let resolved = try await CspRuleEngines.resolvePlayUrl(
                 site: site,
@@ -1091,12 +1128,75 @@ public final class CspBridge: @unchecked Sendable {
                 jarBytesFetcher: makeBytesFetcher(),
                 fetchText: makeFetcher()
             )
-            return resolved
+            return ResolvedCspPlay(url: resolved.url, headers: resolved.headers)
         }
 
         let rawUrl = episodeUrl.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !rawUrl.isEmpty else { return nil }
         let lowerUrl = rawUrl.lowercased()
+
+        // 0. AppV2 / LiteApple / Nangua / AppRJ / AppFox `mmcsp://play?parse=<api>&id=<raw>`
+        if lowerUrl.hasPrefix("mmcsp://play?"),
+           let comps = URLComponents(string: rawUrl),
+           let items = comps.queryItems
+        {
+            let rawParseList = items.first(where: { $0.name == "parse" })?.value ?? ""
+            let rawId = items.first(where: { $0.name == "id" })?.value ?? ""
+            let parseCandidates = rawParseList
+                .components(separatedBy: ",")
+                .map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
+                .filter { $0.lowercased().hasPrefix("http://") || $0.lowercased().hasPrefix("https://") }
+            var reqHeaders = site.headers
+            if !reqHeaders.keys.contains(where: { $0.lowercased() == "user-agent" }) {
+                reqHeaders["User-Agent"] = site.ua.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+                    ? Self.mobileSafariUa
+                    : site.ua
+            }
+            for parseBase in parseCandidates {
+                let encodedId = Self.queryEncode(rawId)
+                let requestUrl: String
+                if rawId.isEmpty || parseBase.contains(rawId) || (!encodedId.isEmpty && parseBase.contains(encodedId)) {
+                    requestUrl = parseBase
+                } else if parseBase.hasSuffix("=") || parseBase.hasSuffix("?") || parseBase.hasSuffix("&") {
+                    requestUrl = parseBase + encodedId
+                } else if parseBase.contains("?") {
+                    requestUrl = parseBase + "&url=" + encodedId
+                } else {
+                    requestUrl = parseBase + "?url=" + encodedId
+                }
+                if let respText = try? await fetchText(url: requestUrl, headers: reqHeaders),
+                   let data = ConfigDecoder.stripJsonComments(respText).data(using: .utf8),
+                   let obj = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any]
+                {
+                    let innerData = obj["data"] as? [String: Any]
+                    let cand = ((obj["url"] as? String) ?? (innerData?["url"] as? String) ?? "")
+                        .trimmingCharacters(in: .whitespacesAndNewlines)
+                    var outHeaders: [String: String] = [:]
+                    if let hMap = (obj["header"] ?? obj["headers"] ?? innerData?["header"] ?? innerData?["headers"]) as? [String: Any] {
+                        for (k, v) in hMap where !(v is NSNull) {
+                            let val = String(describing: v).trimmingCharacters(in: .whitespacesAndNewlines)
+                            if !val.isEmpty { outHeaders[k] = val }
+                        }
+                    }
+                    if let ua = ((obj["user-agent"] ?? obj["ua"] ?? innerData?["user-agent"] ?? innerData?["ua"]) as? String)?
+                        .trimmingCharacters(in: .whitespacesAndNewlines), !ua.isEmpty
+                    {
+                        outHeaders["User-Agent"] = ua
+                    }
+                    let danmakuUrls = DanmuService.extractSourceDanmakuCandidates(from: obj, baseOrigin: requestUrl)
+                    if cand.lowercased().hasPrefix("http://")
+                        || cand.lowercased().hasPrefix("https://")
+                        || cand.lowercased().hasPrefix("data:")
+                    {
+                        return ResolvedCspPlay(url: cand, headers: outHeaders, danmakuUrls: danmakuUrls)
+                    }
+                }
+            }
+            if rawId.lowercased().hasPrefix("http://") || rawId.lowercased().hasPrefix("https://") {
+                return ResolvedCspPlay(url: rawId, headers: [:])
+            }
+            return nil
+        }
 
         // 1. Tuxiaobei `/play/{id}` -> extract `video-src` MP4
         if lowerUrl.contains("tuxiaobei.com/play/") {
@@ -1111,7 +1211,7 @@ public final class CspBridge: @unchecked Sendable {
                 let rawMp4 = String(html[r1]).trimmingCharacters(in: .whitespacesAndNewlines)
                 if !rawMp4.isEmpty {
                     let finalMp4 = rawMp4.hasPrefix("//") ? "https:\(rawMp4)" : rawMp4
-                    return (finalMp4, ["User-Agent": Self.mobileSafariUa])
+                    return ResolvedCspPlay(url: finalMp4, headers: ["User-Agent": Self.mobileSafariUa])
                 }
             }
             return nil
@@ -1129,19 +1229,30 @@ public final class CspBridge: @unchecked Sendable {
             {
                 let mp4 = String(html[r0]).trimmingCharacters(in: .whitespacesAndNewlines)
                 if !mp4.isEmpty {
-                    return (mp4, ["User-Agent": Self.mobileSafariUa])
+                    return ResolvedCspPlay(url: mp4, headers: ["User-Agent": Self.mobileSafariUa])
                 }
             }
             return nil
         }
 
-        // 3. Bilibili `api.bilibili.com/x/player/playurl` -> `data.durl[0].url`
+        // 3. Bilibili `api.bilibili.com/x/player/playurl` -> `data.durl[0].url` + native `api.bilibili.com/x/v1/dm/list.so?oid=<cid>`
         if lowerUrl.contains("api.bilibili.com/x/player/playurl") {
             let biliHeaders: [String: String] = [
                 "User-Agent": Self.desktopSafariUa,
                 "Referer": "https://www.bilibili.com/",
                 "Cookie": ResilientHttpClient.bilibiliVisitorCookieHeader(),
             ]
+            let biliDanmakuUrls: [String] = {
+                if let comps = URLComponents(string: rawUrl),
+                   let cid = comps.queryItems?.first(where: { $0.name.lowercased() == "cid" })?.value?
+                    .trimmingCharacters(in: .whitespacesAndNewlines),
+                   !cid.isEmpty,
+                   cid.allSatisfy({ $0.isNumber })
+                {
+                    return ["https://api.bilibili.com/x/v1/dm/list.so?oid=\(cid)"]
+                }
+                return []
+            }()
             let jsonStr = try await fetchText(url: rawUrl, headers: biliHeaders)
             if let data = jsonStr.data(using: .utf8),
                let decoded = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any],
@@ -1153,7 +1264,7 @@ public final class CspBridge: @unchecked Sendable {
                 {
                     let trimmed = streamUrl.trimmingCharacters(in: .whitespacesAndNewlines)
                     if !trimmed.isEmpty {
-                        return (trimmed, biliHeaders)
+                        return ResolvedCspPlay(url: trimmed, headers: biliHeaders, danmakuUrls: biliDanmakuUrls)
                     }
                 }
                 if let dash = innerData["dash"] as? [String: Any],
@@ -1163,7 +1274,7 @@ public final class CspBridge: @unchecked Sendable {
                 {
                     let trimmed = streamUrl.trimmingCharacters(in: .whitespacesAndNewlines)
                     if !trimmed.isEmpty {
-                        return (trimmed, biliHeaders)
+                        return ResolvedCspPlay(url: trimmed, headers: biliHeaders, danmakuUrls: biliDanmakuUrls)
                     }
                 }
             }
@@ -1190,7 +1301,7 @@ public final class CspBridge: @unchecked Sendable {
                 {
                     let trimmed = streamUrl.trimmingCharacters(in: .whitespacesAndNewlines)
                     if !trimmed.isEmpty {
-                        return (trimmed, ["User-Agent": Self.mobileSafariUa])
+                        return ResolvedCspPlay(url: trimmed, headers: ["User-Agent": Self.mobileSafariUa])
                     }
                 }
             }
@@ -2295,20 +2406,74 @@ public final class CspBridge: @unchecked Sendable {
                     lines.append(CmsLine(name: "默认线路", episodes: eps))
                 }
             } else if let playList = (item["vod_play_list"] ?? item["play_list"]) as? [[String: Any]], !playList.isEmpty {
+                func isDirectAppMediaStream(_ raw: String) -> Bool {
+                    let lower = raw.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+                    guard lower.hasPrefix("http://") || lower.hasPrefix("https://") else { return false }
+                    let wrapperHosts = ["v.qq.com/", "iqiyi.com/", "youku.com/", "mgtv.com/", "bilibili.com/", "sohu.com/", "le.com/", "pptv.com/"]
+                    if wrapperHosts.contains(where: { lower.contains($0) }) { return false }
+                    let noFrag = lower.components(separatedBy: "#").first ?? lower
+                    let pathPart = noFrag.components(separatedBy: "?").first ?? noFrag
+                    let mediaExts = [".m3u8", ".m3u", ".mp4", ".flv", ".mkv", ".ts", ".webm", ".mov", ".avi", ".m4v"]
+                    if mediaExts.contains(where: { pathPart.hasSuffix($0) }) { return true }
+                    return noFrag.contains(".m3u8?") || noFrag.contains("type=m3u8") || noFrag.contains("format=hls")
+                }
+
                 for (i, group) in playList.enumerated() {
+                    let playerInfo = group["player_info"] as? [String: Any]
                     let lineName = stringValue(
-                        (group["player_info"] as? [String: Any])?["show"]
+                        playerInfo?["show"]
                             ?? group["show"]
                             ?? group["name"]
                             ?? group["from"]
                     ).nonEmptyOrFallback("线路 \(i + 1)")
+                    var groupHeaders: [String: String] = [:]
+                    let uaCandidate = stringValue(playerInfo?["user_agent"] ?? playerInfo?["ua"] ?? group["user_agent"] ?? group["ua"])
+                    if !uaCandidate.isEmpty {
+                        groupHeaders["User-Agent"] = uaCandidate
+                    }
+                    let refCandidate = stringValue(playerInfo?["referer"] ?? group["referer"])
+                    if !refCandidate.isEmpty {
+                        groupHeaders["Referer"] = refCandidate
+                    }
+                    if let hObj = (playerInfo?["headers"] ?? playerInfo?["header"] ?? group["headers"] ?? group["header"]) as? [String: Any] {
+                        for (hk, hv) in hObj where !(hv is NSNull) {
+                            let val = String(describing: hv).trimmingCharacters(in: .whitespacesAndNewlines)
+                            if !val.isEmpty { groupHeaders[hk] = val }
+                        }
+                    }
+                    let groupParseParts = [
+                        stringValue(playerInfo?["parse"]),
+                        stringValue(playerInfo?["parse2"]),
+                        stringValue(group["parse_api_url"]),
+                    ]
+                        .flatMap { $0.components(separatedBy: ",") }
+                        .map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
+                        .filter { $0.lowercased().hasPrefix("http://") || $0.lowercased().hasPrefix("https://") }
+                    let groupParseJoined = groupParseParts.joined(separator: ",")
+
+                    func buildAppEpisode(name: String, rawUrl: String, itemParse: String) -> CmsEpisode {
+                        let cleanItemParse = itemParse.trimmingCharacters(in: .whitespacesAndNewlines)
+                        let effectiveParse: String
+                        if cleanItemParse.lowercased().hasPrefix("http://") || cleanItemParse.lowercased().hasPrefix("https://") {
+                            effectiveParse = groupParseJoined.isEmpty ? cleanItemParse : "\(cleanItemParse),\(groupParseJoined)"
+                        } else {
+                            effectiveParse = groupParseJoined
+                        }
+                        if !effectiveParse.isEmpty && !isDirectAppMediaStream(rawUrl) && !CmsEpisode(name: name, url: rawUrl).isNetdiskUrl {
+                            let wrapped = "mmcsp://play?parse=\(queryEncode(effectiveParse))&id=\(queryEncode(rawUrl))"
+                            return CmsEpisode(name: name, url: wrapped, headers: groupHeaders)
+                        }
+                        return CmsEpisode(name: name, url: rawUrl, headers: groupHeaders)
+                    }
+
                     var eps: [CmsEpisode] = []
                     if let urlItems = (group["urls"] ?? group["url_list"]) as? [[String: Any]] {
                         for (idx, u) in urlItems.enumerated() {
                             let epName = stringValue(u["name"] ?? u["title"] ?? u["key"]).nonEmptyOrFallback("第\(idx + 1)集")
                             let epUrl = stringValue(u["url"] ?? u["play_url"])
+                            let itemParse = stringValue(u["parse_api_url"])
                             if !epUrl.isEmpty {
-                                eps.append(CmsEpisode(name: epName, url: epUrl))
+                                eps.append(buildAppEpisode(name: epName, rawUrl: epUrl, itemParse: itemParse))
                             }
                         }
                     } else if let rawUrlStr = group["url"] as? String, !rawUrlStr.isEmpty {
@@ -2318,7 +2483,13 @@ public final class CspBridge: @unchecked Sendable {
                                 let epName = pair[0].trimmingCharacters(in: .whitespacesAndNewlines)
                                 let epUrl = pair[1].trimmingCharacters(in: .whitespacesAndNewlines)
                                 if !epUrl.isEmpty {
-                                    eps.append(CmsEpisode(name: epName.isEmpty ? "第\(idx + 1)集" : epName, url: epUrl))
+                                    eps.append(
+                                        buildAppEpisode(
+                                            name: epName.isEmpty ? "第\(idx + 1)集" : epName,
+                                            rawUrl: epUrl,
+                                            itemParse: ""
+                                        )
+                                    )
                                 }
                             }
                         }

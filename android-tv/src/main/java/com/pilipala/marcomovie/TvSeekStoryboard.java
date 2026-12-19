@@ -22,7 +22,7 @@ final class TvSeekStoryboard {
     private static final Pattern CROP =
             Pattern.compile("xywh=(?:pixel:)?([0-9]{1,5}),([0-9]{1,5}),([0-9]{1,5}),([0-9]{1,5})");
     private static final Pattern PREFIX_RANGE =
-            Pattern.compile("bytes 0-([0-9]{1,18})/([0-9]{1,18})");
+            Pattern.compile("bytes ([0-9]{1,18})-([0-9]{1,18})/([0-9]{1,18}|\\*)");
     static final int MAX_INDEX = 512 * 1024, MAX_SHEET = 1536 * 1024;
 
     static final class Cue {
@@ -194,7 +194,21 @@ final class TvSeekStoryboard {
 
     static byte[] download(URI uri, int maxBytes, TvPreviewRangeFile.Budget budget, boolean prefix)
             throws IOException {
+        return download(uri, maxBytes, budget, prefix, -1L, -1L);
+    }
+
+    static byte[] download(
+            URI uri,
+            int maxBytes,
+            TvPreviewRangeFile.Budget budget,
+            boolean prefix,
+            long rangeStart,
+            long rangeLength)
+            throws IOException {
         if (!budget.active()) throw new IOException("Preview cancelled");
+        boolean explicitRange = budget.playbackMode && rangeStart >= 0L && rangeLength > 0L;
+        int effectiveMax = explicitRange ? (int) Math.min((long) maxBytes, rangeLength) : maxBytes;
+        if (effectiveMax <= 0) throw new IOException("Invalid preview range");
         long deadline =
                 System.nanoTime()
                         + (budget.playbackMode
@@ -209,13 +223,15 @@ final class TvSeekStoryboard {
                 budget.attach(connection);
                 connection.setInstanceFollowRedirects(false);
                 int timeout =
-                        budget.playbackMode
-                                ? budget.timeoutMs
-                                : (budget.seekHls ? 2000 : 1500);
+                        budget.playbackMode ? budget.timeoutMs : (budget.seekHls ? 2000 : 1500);
                 connection.setConnectTimeout(timeout);
                 connection.setReadTimeout(timeout);
                 connection.setUseCaches(false);
-                connection.setRequestProperty("Accept-Encoding", "identity");
+                connection.setRequestProperty(
+                        "Accept-Encoding",
+                        budget.playbackMode && !prefix && !explicitRange
+                                ? "gzip, identity"
+                                : "identity");
                 if (budget.playbackMode && budget.playbackHeaders != null) {
                     java.util.Map<String, String> safeHeaders =
                             TvPreviewRangeFile.sanitizeHeadersForTarget(
@@ -224,7 +240,12 @@ final class TvSeekStoryboard {
                         connection.setRequestProperty(entry.getKey(), entry.getValue());
                     }
                 }
-                if (prefix) connection.setRequestProperty("Range", "bytes=0-" + (maxBytes - 1));
+                if (explicitRange) {
+                    long rangeEnd = rangeStart + effectiveMax - 1L;
+                    connection.setRequestProperty("Range", "bytes=" + rangeStart + "-" + rangeEnd);
+                } else if (prefix) {
+                    connection.setRequestProperty("Range", "bytes=0-" + (effectiveMax - 1));
+                }
                 if (budget.userAgent != null)
                     connection.setRequestProperty("User-Agent", budget.userAgent);
                 int status = connection.getResponseCode();
@@ -250,45 +271,81 @@ final class TvSeekStoryboard {
                     hops++;
                     continue;
                 }
-                if (status != 200 && !(prefix && status == 206)) throw new HttpFailure(status);
+                if (status != 200 && !((prefix || explicitRange) && status == 206))
+                    throw new HttpFailure(status);
                 int length = connection.getContentLength();
                 if (status == 206) {
                     String range = connection.getHeaderField("Content-Range");
                     Matcher m = PREFIX_RANGE.matcher(range == null ? "" : range);
                     if (!m.matches()) throw new IOException("Invalid preview range");
-                    long last = Long.parseLong(m.group(1));
-                    long total = Long.parseLong(m.group(2));
-                    if (last >= total || last >= maxBytes || (length >= 0 && length != last + 1))
+                    long first = Long.parseLong(m.group(1));
+                    long last = Long.parseLong(m.group(2));
+                    String totalStr = m.group(3);
+                    long total = "*".equals(totalStr) ? -1L : Long.parseLong(totalStr);
+                    long expectedStart = explicitRange ? rangeStart : 0L;
+                    long span = last - first + 1L;
+                    if (first != expectedStart
+                            || last < first
+                            || (total >= 0L && last >= total)
+                            || span > effectiveMax
+                            || (length >= 0 && length != span))
                         throw new IOException("Invalid preview range");
-                    length = (int) last + 1;
+                    length = (int) span;
                 }
                 String coding = connection.getHeaderField("Content-Encoding");
-                if ((!prefix && length > maxBytes)
-                        || (coding != null && !"identity".equalsIgnoreCase(coding)))
-                    throw new IOException("Preview too large");
+                boolean isGzip =
+                        budget.playbackMode
+                                && !prefix
+                                && !explicitRange
+                                && coding != null
+                                && "gzip".equalsIgnoreCase(coding.trim());
+                if ((!prefix && !explicitRange && !isGzip && length > effectiveMax)
+                        || (coding != null
+                                && !"identity".equalsIgnoreCase(coding.trim())
+                                && !isGzip)) throw new IOException("Preview too large");
+                boolean cappedRead = prefix || explicitRange;
                 ByteArrayOutputStream bytes =
-                        new ByteArrayOutputStream(Math.min(maxBytes, length > 0 ? length : 8192));
+                        new ByteArrayOutputStream(
+                                Math.min(effectiveMax, length > 0 ? length : 8192));
                 byte[] buf = new byte[8192];
-                try (InputStream input = connection.getInputStream()) {
+                InputStream rawInput = connection.getInputStream();
+                try (InputStream input =
+                        isGzip ? new java.util.zip.GZIPInputStream(rawInput) : rawInput) {
+                    if (explicitRange && status == 200 && rangeStart > 0L) {
+                        long remaining = rangeStart;
+                        while (remaining > 0L) {
+                            int skipRead =
+                                    input.read(
+                                            buf, 0, (int) Math.min((long) buf.length, remaining));
+                            if (skipRead <= 0) throw new IOException("Incomplete preview");
+                            budget.charge(skipRead);
+                            if (System.nanoTime() > deadline)
+                                throw new IOException("Preview deadline");
+                            remaining -= skipRead;
+                        }
+                    }
                     int n;
-                    while ((!prefix || bytes.size() < maxBytes)
+                    while ((!cappedRead || bytes.size() < effectiveMax)
                             && (n =
                                             input.read(
                                                     buf,
                                                     0,
-                                                    prefix
+                                                    cappedRead
                                                             ? Math.min(
                                                                     buf.length,
-                                                                    maxBytes - bytes.size())
+                                                                    effectiveMax - bytes.size())
                                                             : buf.length))
                                     > 0) {
                         budget.charge(n);
                         if (System.nanoTime() > deadline) throw new IOException("Preview deadline");
-                        if (n > maxBytes - bytes.size()) throw new IOException("Preview limit");
+                        if (n > effectiveMax - bytes.size()) throw new IOException("Preview limit");
                         bytes.write(buf, 0, n);
                     }
                 }
-                if (length >= 0 && (prefix ? Math.min(maxBytes, length) : length) != bytes.size())
+                if (!isGzip
+                        && !explicitRange
+                        && length >= 0
+                        && (prefix ? Math.min(effectiveMax, length) : length) != bytes.size())
                     throw new IOException("Incomplete preview");
                 return bytes.toByteArray();
             } finally {

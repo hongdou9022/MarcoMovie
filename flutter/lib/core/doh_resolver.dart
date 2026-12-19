@@ -26,6 +26,72 @@ class CmsDohResolver {
     ('https://dns.google/resolve', '8.8.8.8'),
   ];
 
+  /// International artwork/API hosts (such as TMDB) that frequently receive
+  /// poisoned ISP DNS answers without throwing a lookup error. Resolving them
+  /// via DoH first (when no HTTP proxy is configured) prevents 4s connect
+  /// blackholes while keeping TLS SNI and certificate verification untouched.
+  static bool shouldPreferDohFirst(String host) {
+    final lower = host.trim().toLowerCase().replaceFirst(RegExp(r'\.$'), '');
+    return lower == 'api.themoviedb.org' ||
+        lower == 'image.tmdb.org' ||
+        lower == 'media.themoviedb.org' ||
+        lower == 'www.themoviedb.org' ||
+        lower.endsWith('.themoviedb.org') ||
+        lower.endsWith('.tmdb.org');
+  }
+
+  /// Returns `true` for RFC 2544 benchmark space (`198.18.0.0/15`), which
+  /// desktop TUN proxies (Clash / Mihomo / sing-box) use for local Fake-IP.
+  static bool isFakeIpAddress(InternetAddress address) {
+    if (address.type != InternetAddressType.IPv4) return false;
+    final b = address.rawAddress;
+    return b.length == 4 && b[0] == 198 && (b[1] == 18 || b[1] == 19);
+  }
+
+  static bool isSuspiciousPublicAddress(InternetAddress address) {
+    if (address.isLoopback || address.isLinkLocal || address.isMulticast) {
+      return true;
+    }
+    if (address.address == '0.0.0.0' || address.address == '::') return true;
+    if (isFakeIpAddress(address)) return true;
+    if (address.type == InternetAddressType.IPv4) {
+      final b = address.rawAddress;
+      if (b.length == 4) {
+        if (b[0] == 0 || b[0] == 10 || b[0] == 127) return true;
+        if (b[0] == 169 && b[1] == 254) return true;
+        if (b[0] == 172 && b[1] >= 16 && b[1] <= 31) return true;
+        if (b[0] == 192 && b[1] == 168) return true;
+        // Common ISP/GFW DNS-poisoning sinkholes returned for TMDB.
+        if (b[0] == 31 && b[1] == 13 && b[2] >= 64 && b[2] <= 127) return true;
+        if (b[0] == 157 && b[1] == 240) return true;
+        if (b[0] == 199 && b[1] == 59 && b[2] >= 148 && b[2] <= 151) {
+          return true;
+        }
+        if (b[0] == 108 && b[1] == 160 && b[2] >= 160 && b[2] <= 175) {
+          return true;
+        }
+      }
+    }
+    return false;
+  }
+
+  static List<InternetAddress> _preferIpv4First(
+    List<InternetAddress> addresses,
+  ) {
+    if (addresses.length <= 1) return addresses;
+    final v4 = <InternetAddress>[];
+    final other = <InternetAddress>[];
+    for (final a in addresses) {
+      if (a.type == InternetAddressType.IPv4) {
+        v4.add(a);
+      } else {
+        other.add(a);
+      }
+    }
+    if (v4.isEmpty || other.isEmpty) return addresses;
+    return <InternetAddress>[...v4, ...other];
+  }
+
   CmsDohResolver({
     Future<List<InternetAddress>> Function(String)? systemLookup,
     this.client,
@@ -51,39 +117,20 @@ class CmsDohResolver {
       if (cancelled) throw const SocketException('DNS lookup cancelled');
     }
 
-    Future<List<InternetAddress>> work() async {
-      check();
-      final cleanHost = host.startsWith('[') && host.endsWith(']')
-          ? host.substring(1, host.length - 1)
-          : host;
-      final literal = InternetAddress.tryParse(cleanHost);
-      if (literal != null) return [literal];
-      try {
-        final addresses = await systemLookup(host).timeout(lookupTimeout);
-        check();
-        if (addresses.isNotEmpty) return addresses;
-      } on SocketException {
-        check();
-      } on TimeoutException {
-        check();
-      }
-      // Private/LAN names must not leak to public resolvers.
-      final name = host.toLowerCase().replaceFirst(RegExp(r'\.$'), '');
-      if (!name.contains('.') ||
-          name.endsWith('.local') ||
-          name.endsWith('.localhost') ||
-          name.endsWith('.lan') ||
-          name.endsWith('.invalid') ||
-          name.endsWith('.test') ||
-          name.endsWith('.example')) {
-        throw const SocketException('Local DNS lookup failed');
-      }
+    Future<List<InternetAddress>> queryDoh({
+      required String name,
+      required bool filterPoisoned,
+    }) async {
       final cached = _cache[name];
       if (cached != null && now().isBefore(cached.expires)) {
         return cached.addresses;
       }
       _cache.remove(name);
-      for (final (endpoint, bootstrap) in _providers) {
+
+      Future<({List<InternetAddress> addresses, int ttl})?> queryProvider(
+        String endpoint,
+        String bootstrap,
+      ) async {
         check();
         final results = await Future.wait([
           for (final type in const ['A', 'AAAA'])
@@ -130,6 +177,9 @@ class CmsDohResolver {
                       (address.type == InternetAddressType.IPv4)) {
                 continue;
               }
+              if (filterPoisoned && isSuspiciousPublicAddress(address)) {
+                continue;
+              }
               if (seen.add(address.address)) addresses.add(address);
               final seconds = int.tryParse('${r['TTL']}') ?? 0;
               if (seconds < ttl) ttl = seconds.clamp(0, 300);
@@ -138,16 +188,105 @@ class CmsDohResolver {
             // Try the other family/provider.
           }
         }
-        if (addresses.isNotEmpty) {
+        if (addresses.isEmpty) return null;
+        return (addresses: _preferIpv4First(addresses), ttl: ttl);
+      }
+
+      if (filterPoisoned) {
+        // Race all DoH providers in parallel so the fastest clean global/domestic
+        // resolver wins immediately without waiting for blocked endpoints.
+        final winner = Completer<({List<InternetAddress> addresses, int ttl})?>();
+        var pending = _providers.length;
+        for (final (endpoint, bootstrap) in _providers) {
+          unawaited(
+            queryProvider(endpoint, bootstrap).then((res) {
+              if (res != null && res.addresses.isNotEmpty && !winner.isCompleted) {
+                winner.complete(res);
+              }
+            }).catchError((Object _) {}).whenComplete(() {
+              pending--;
+              if (pending == 0 && !winner.isCompleted) {
+                winner.complete(null);
+              }
+            }),
+          );
+        }
+        final resolved = await winner.future;
+        check();
+        if (resolved != null && resolved.addresses.isNotEmpty) {
           if (_cache.length >= 128) _cache.remove(_cache.keys.first);
-          if (ttl > 0) {
+          if (resolved.ttl > 0) {
             _cache[name] = (
-              addresses: addresses,
-              expires: now().add(Duration(seconds: ttl)),
+              addresses: resolved.addresses,
+              expires: now().add(Duration(seconds: resolved.ttl)),
             );
           }
-          return addresses;
+          return resolved.addresses;
         }
+        return const <InternetAddress>[];
+      }
+
+      for (final (endpoint, bootstrap) in _providers) {
+        final resolved = await queryProvider(endpoint, bootstrap);
+        if (resolved != null && resolved.addresses.isNotEmpty) {
+          if (_cache.length >= 128) _cache.remove(_cache.keys.first);
+          if (resolved.ttl > 0) {
+            _cache[name] = (
+              addresses: resolved.addresses,
+              expires: now().add(Duration(seconds: resolved.ttl)),
+            );
+          }
+          return resolved.addresses;
+        }
+      }
+      return const <InternetAddress>[];
+    }
+
+    Future<List<InternetAddress>> work() async {
+      check();
+      final cleanHost = host.startsWith('[') && host.endsWith(']')
+          ? host.substring(1, host.length - 1)
+          : host;
+      final literal = InternetAddress.tryParse(cleanHost);
+      if (literal != null) return [literal];
+      final name = cleanHost.toLowerCase().replaceFirst(RegExp(r'\.$'), '');
+      final preferDoh = shouldPreferDohFirst(name);
+      if (preferDoh) {
+        final dohFirst = await queryDoh(name: name, filterPoisoned: true);
+        if (dohFirst.isNotEmpty) return dohFirst;
+      }
+      try {
+        final addresses = await systemLookup(host).timeout(lookupTimeout);
+        check();
+        if (addresses.isNotEmpty) {
+          // On system-DNS fallback, allow Clash/sing-box TUN Fake-IP (198.18/15)
+          // while still filtering dead blackholes and ISP-poisoned sinkholes.
+          final filtered = preferDoh
+              ? addresses
+                  .where((a) => isFakeIpAddress(a) || !isSuspiciousPublicAddress(a))
+                  .toList()
+              : addresses;
+          if (filtered.isNotEmpty) return _preferIpv4First(filtered);
+          if (!preferDoh) return _preferIpv4First(addresses);
+        }
+      } on SocketException {
+        check();
+      } on TimeoutException {
+        check();
+      }
+      // Private/LAN names must not leak to public resolvers.
+      if (!name.contains('.') ||
+          name.endsWith('.local') ||
+          name.endsWith('.localhost') ||
+          name.endsWith('.lan') ||
+          name.endsWith('.invalid') ||
+          name.endsWith('.test') ||
+          name.endsWith('.example')) {
+        throw const SocketException('Local DNS lookup failed');
+      }
+      if (!preferDoh) {
+        final dohAddresses = await queryDoh(name: name, filterPoisoned: false);
+        if (dohAddresses.isNotEmpty) return dohAddresses;
       }
       throw const SocketException('System DNS and DoH lookup failed');
     }

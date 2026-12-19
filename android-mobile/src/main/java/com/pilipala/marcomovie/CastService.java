@@ -492,17 +492,107 @@ final class CastService implements Closeable {
             if (lowerHost.startsWith("[") && lowerHost.endsWith("]")) {
                 lowerHost = lowerHost.substring(1, lowerHost.length() - 1);
             }
+            while (lowerHost.endsWith(".")) {
+                lowerHost = lowerHost.substring(0, lowerHost.length() - 1);
+            }
+            if (lowerHost.isEmpty()) return "";
             if ("localhost".equals(lowerHost)
+                    || lowerHost.endsWith(".localhost")
                     || "0.0.0.0".equals(lowerHost)
+                    || "::".equals(lowerHost)
                     || "::1".equals(lowerHost)
                     || "0:0:0:0:0:0:0:1".equals(lowerHost)
+                    || "0:0:0:0:0:0:0:0".equals(lowerHost)
                     || lowerHost.startsWith("127.")) {
+                return "";
+            }
+            if (isDisallowedNumericOrIpv6LoopbackHost(lowerHost)) {
                 return "";
             }
             return parseTarget;
         } catch (Exception bad) {
             return "";
         }
+    }
+
+    /**
+     * Blocks alternate IPv4 encodings (single-integer, octal/hex dotted forms like 2130706433 /
+     * 0177.0.0.1 / 0x7f.0.0.1) and IPv6/IPv4-mapped loopback or unspecified literals (e.g.
+     * ::ffff:127.0.0.1, ::ffff:7f00:1, 0000::1, ::) without issuing DNS lookups for regular
+     * hostnames.
+     */
+    private static boolean isDisallowedNumericOrIpv6LoopbackHost(String lowerHost) {
+        if (lowerHost == null || lowerHost.isEmpty()) return true;
+        if (lowerHost.contains(":")) {
+            // Bracketed IPv6 literal: parse strictly as IP literal via InetAddress (no DNS).
+            try {
+                InetAddress addr = InetAddress.getByName("[" + lowerHost + "]");
+                if (addr == null
+                        || addr.isLoopbackAddress()
+                        || addr.isAnyLocalAddress()) {
+                    return true;
+                }
+                byte[] b = addr.getAddress();
+                if (b != null && b.length == 4) {
+                    int b0 = b[0] & 0xff;
+                    if (b0 == 127 || b0 == 0) return true;
+                }
+            } catch (Throwable ignored) {
+                return true;
+            }
+            return false;
+        }
+        // Check for numeric-only / octal / hex IPv4 aliases (e.g. 2130706433, 0177.0.0.1, 0x7f.1)
+        String[] parts = lowerHost.split("\\.", -1);
+        boolean allNumericTokens = parts.length >= 1 && parts.length <= 4;
+        for (String part : parts) {
+            if (part.isEmpty()) {
+                allNumericTokens = false;
+                break;
+            }
+            if (part.startsWith("0x")) {
+                if (part.length() <= 2) {
+                    allNumericTokens = false;
+                    break;
+                }
+                for (int i = 2; i < part.length(); i++) {
+                    char c = part.charAt(i);
+                    boolean hex =
+                            (c >= '0' && c <= '9') || (c >= 'a' && c <= 'f');
+                    if (!hex) {
+                        allNumericTokens = false;
+                        break;
+                    }
+                }
+            } else {
+                for (int i = 0; i < part.length(); i++) {
+                    char c = part.charAt(i);
+                    if (c < '0' || c > '9') {
+                        allNumericTokens = false;
+                        break;
+                    }
+                }
+            }
+            if (!allNumericTokens) break;
+        }
+        if (!allNumericTokens) return false;
+        // Reject non-canonical integer / octal / hex IPv4 forms outright
+        if (parts.length != 4) return true;
+        int[] octets = new int[4];
+        for (int i = 0; i < 4; i++) {
+            String part = parts[i];
+            if (part.startsWith("0x") || (part.length() > 1 && part.startsWith("0"))) {
+                return true;
+            }
+            try {
+                int v = Integer.parseInt(part);
+                if (v < 0 || v > 255) return true;
+                octets[i] = v;
+            } catch (NumberFormatException e) {
+                return true;
+            }
+        }
+        return octets[0] == 127 || octets[0] == 0;
     }
 
     private void serveHttp(Socket client) {

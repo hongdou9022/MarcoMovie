@@ -34,6 +34,14 @@ globalThis.__movieSelectSpider = function(module, options = {}) {
     globalThis.__movieCatApi = true;
     options = Object.assign({}, options, {preserveInit: true});
   }
+  if (globalThis.__JS_SPIDER__ != null &&
+      (!spider || (typeof spider === 'object' && Object.keys(spider).length === 0))) {
+    spider = globalThis.__JS_SPIDER__;
+    if (spider && spider.is_cat) {
+      globalThis.__movieCatApi = true;
+      options = Object.assign({}, options, {preserveInit: true});
+    }
+  }
   if (!spider || (typeof spider !== 'object' && typeof spider !== 'function'))
     throw new Error('Script has no Spider export');
   const aliases = {

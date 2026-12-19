@@ -162,10 +162,7 @@ final class TvPreviewRangeFile implements Closeable {
         }
 
         static Budget forPlayback(
-                String userAgent,
-                boolean seekHls,
-                Map<String, String> headers,
-                Pages reusedPages) {
+                String userAgent, boolean seekHls, Map<String, String> headers, Pages reusedPages) {
             return new Budget(
                     userAgent,
                     seekHls,
@@ -288,7 +285,11 @@ final class TvPreviewRangeFile implements Closeable {
                 return false;
             }
             String path = uri.getPath() == null ? "" : uri.getPath().toLowerCase(Locale.ROOT);
-            if (path.endsWith(".m3u8") || path.endsWith(".mpd") || path.endsWith(".ism")) {
+            if (path.endsWith(".m3u8")
+                    || path.endsWith(".mpd")
+                    || path.endsWith(".ism")
+                    || path.endsWith(".iso")
+                    || path.contains("/bluray/")) {
                 return false;
             }
             String mime = declaredMime == null ? "" : declaredMime.toLowerCase(Locale.ROOT);
@@ -441,7 +442,8 @@ final class TvPreviewRangeFile implements Closeable {
                 }
                 con.setRequestProperty("Range", "bytes=" + at + "-" + end);
                 con.setRequestProperty("Accept-Encoding", "identity");
-                if (budget.userAgent != null) con.setRequestProperty("User-Agent", budget.userAgent);
+                if (budget.userAgent != null)
+                    con.setRequestProperty("User-Agent", budget.userAgent);
                 if (validator != null && !budget.playbackMode)
                     con.setRequestProperty("If-Range", validator);
                 int status = con.getResponseCode();

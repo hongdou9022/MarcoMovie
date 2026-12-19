@@ -46,12 +46,20 @@ void main() {
   });
 
   test('unsupported cloud sources never map to another provider', () {
-    for (final api in ['csp_WoGGGuard', 'csp_S_zpsGuard', 'csp_Ucss', 'csp_Bpanso']) {
+    for (final api in ['csp_S_zpsGuard', 'csp_Ucss', 'csp_Bpanso']) {
       final site = CmsSite(key: api, name: api, type: 3, api: api,
           ext: 'https://html-source.invalid/');
       expect(CspBridge.backendsForSite(site), isEmpty, reason: api);
       expect(site.canBrowse, isFalse, reason: api);
     }
+    const unconfiguredWogg = CmsSite(
+      key: 'csp_WoGGGuard',
+      name: 'csp_WoGGGuard',
+      type: 3,
+      api: 'csp_WoGGGuard',
+    );
+    expect(CspBridge.backendsForSite(unconfiguredWogg), isEmpty);
+    expect(unconfiguredWogg.canBrowse, isFalse);
   });
 
   test('unconfigured WoGG rejects operations before sending requests', () async {
@@ -62,7 +70,7 @@ void main() {
       return http.Response(_detail(), 200);
     }));
     final unsupported = isA<FormatException>().having(
-        (e) => e.message, 'message', contains('原始网盘线路'));
+        (e) => e.message, 'message', contains('原始插件尚未内置适配'));
     await expectLater(client.fetchHome(source), throwsA(unsupported));
     await expectLater(client.fetchCategory(source, '1', 1), throwsA(unsupported));
     await expectLater(client.fetchSearch(source, '测试剧集'), throwsA(unsupported));

@@ -1,6 +1,9 @@
 // Copyright (C) 2026 Pilipala. SPDX-License-Identifier: GPL-3.0-only
 
+import Compression
+import CoreFoundation
 import CryptoKit
+import Darwin
 import Foundation
 
 public struct DanmuMatchCandidate: Equatable, Hashable, Identifiable, Sendable {
@@ -1548,32 +1551,96 @@ public enum DanmuSourceSyncMerger {
 
 // MARK: - DandanPlay-Compatible Danmaku Service
 
-/// Clean-room DandanPlay Open API v2 compatible segmented & full-episode danmaku service.
+/// Stateless delegate preventing URLSession from auto-following HTTP redirects so
+/// `DanmuService` can manually validate redirect targets and strip cross-origin credentials.
+private final class DanmuNoRedirectDelegate: NSObject, URLSessionTaskDelegate, @unchecked Sendable {
+    func urlSession(
+        _ session: URLSession,
+        task: URLSessionTask,
+        willPerformHTTPRedirection response: HTTPURLResponse,
+        newRequest request: URLRequest,
+        completionHandler: @escaping (URLRequest?) -> Void
+    ) {
+        completionHandler(nil)
+    }
+}
+
+/// Clean-room DandanPlay Open API v2 compatible segmented & full-episode danmaku service,
+/// plus direct source-provided danmaku (XML / JSON / DPlayer / ArtPlayer / Bilibili) fetching.
 /// Security contracts:
 /// - Default `serverUrls` is strictly `""` (zero built-in third-party endpoints).
 /// - `appId`/`appSecret` signature headers are sent ONLY to explicitly authorized origins.
+/// - Cross-origin video CDN credentials (`Cookie`/`Authorization`/`Referer`/`User-Agent`) are
+///   NEVER forwarded to source-provided danmaku hosts or cross-origin redirects.
 /// - XML parsing strictly rejects `<!DOCTYPE` and `<!ENTITY` to prevent XXE attacks.
 public final class DanmuService: @unchecked Sendable {
     public static let maxServers = 8
     public static let maxPayloadBytes = 8 * 1024 * 1024
     public static let maxFullEpisodeItems = 20_000
+    public static let maxSourceCandidates = 16
+
+    public static let sourceDanmakuKeys: [String] = [
+        "danmaku",
+        "danmakuList",
+        "dm",
+        "danmu",
+        "danmuku",
+        "barrage",
+        "danmakuUrl",
+        "danmuUrl",
+        "danmaku_url",
+        "danmu_url",
+        "dmUrl",
+        "danmaku_api",
+        "danmu_api",
+    ]
+
+    private static let defaultDirectUserAgent =
+        "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0.0.0 Safari/537.36"
 
     private static let xmlDanmuTagRegex = try! NSRegularExpression(
-        pattern: #"<d\b[^>]*\bp\s*=\s*["']([^"']+)["'][^>]*>([\s\S]*?)</d>"#,
+        pattern: #"<d\b[^>]*\bp\s*=\s*(?:"([^"]*)"|'([^']*)')[^>]*?(?<!/)>([\s\S]*?)</d>"#,
         options: [.caseInsensitive]
     )
 
+    private static let xmlNumericEntityRegex = try! NSRegularExpression(
+        pattern: #"&#(?:x([0-9a-fA-F]{1,6})|([0-9]{1,7}));"#,
+        options: []
+    )
+
     private let session: URLSession
+    private let directSession: URLSession
+    private let ownsSession: Bool
 
     public init(session: URLSession? = nil) {
         if let session = session {
             self.session = session
+            self.directSession = session
+            self.ownsSession = false
         } else {
             let cfg = URLSessionConfiguration.ephemeral
             cfg.timeoutIntervalForRequest = 12
             cfg.timeoutIntervalForResource = 25
             cfg.httpShouldSetCookies = false
             self.session = URLSession(configuration: cfg)
+
+            let directCfg = URLSessionConfiguration.ephemeral
+            directCfg.timeoutIntervalForRequest = 15
+            directCfg.timeoutIntervalForResource = 30
+            directCfg.httpShouldSetCookies = false
+            self.directSession = URLSession(
+                configuration: directCfg,
+                delegate: DanmuNoRedirectDelegate(),
+                delegateQueue: nil
+            )
+            self.ownsSession = true
+        }
+    }
+
+    deinit {
+        if ownsSession {
+            session.finishTasksAndInvalidate()
+            directSession.finishTasksAndInvalidate()
         }
     }
 
@@ -1835,6 +1902,1080 @@ public final class DanmuService: @unchecked Sendable {
         return try Self.parseCommentsPayload(data, settings: settings)
     }
 
+    // MARK: - Source-Provided Danmaku Extraction & Resolution
+
+    /// Extracts all source-provided danmaku URLs or inline XML/JSON payloads from a spider/parser
+    /// JSON response dictionary (checking top-level and nested `extra`/`data`/`play`/`json` maps).
+    public static func extractSourceDanmakuCandidates(
+        from obj: [String: Any],
+        baseOrigin: String = ""
+    ) -> [String] {
+        var out: [String] = []
+        var seen = Set<String>()
+
+        func scanDict(_ dict: [String: Any]) {
+            for key in sourceDanmakuKeys {
+                if let val = dict[key], !(val is NSNull) {
+                    collectSourceDanmakuCandidate(val, baseOrigin: baseOrigin, into: &out, seen: &seen)
+                }
+            }
+        }
+
+        scanDict(obj)
+        for nestedKey in ["extra", "data", "play", "json"] {
+            if let nested = obj[nestedKey] as? [String: Any] {
+                scanDict(nested)
+            } else if let nestedStr = obj[nestedKey] as? String {
+                let trim = nestedStr.trimmingCharacters(in: .whitespacesAndNewlines)
+                if trim.hasPrefix("{"),
+                   let data = trim.data(using: .utf8),
+                   let nested = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any]
+                {
+                    scanDict(nested)
+                }
+            }
+        }
+        return out
+    }
+
+    /// Extracts source-provided danmaku candidates from a single raw string or JSON value.
+    public static func extractSourceDanmakuCandidates(
+        fromRawValue raw: Any?,
+        baseOrigin: String = ""
+    ) -> [String] {
+        var out: [String] = []
+        var seen = Set<String>()
+        collectSourceDanmakuCandidate(raw, baseOrigin: baseOrigin, into: &out, seen: &seen)
+        return out
+    }
+
+    private static func collectSourceDanmakuCandidate(
+        _ raw: Any?,
+        baseOrigin: String,
+        into out: inout [String],
+        seen: inout Set<String>
+    ) {
+        guard let raw, !(raw is NSNull), out.count < maxSourceCandidates else { return }
+
+        func appendCandidate(_ candidate: String) {
+            let trimmed = candidate.trimmingCharacters(in: .whitespacesAndNewlines)
+            guard !trimmed.isEmpty, out.count < maxSourceCandidates else { return }
+            let lower = trimmed.lowercased()
+            let placeholders: Set<String> = ["null", "undefined", "none", "nil", "false", "0", "#"]
+            guard !placeholders.contains(lower) else { return }
+            if seen.insert(trimmed).inserted {
+                out.append(trimmed)
+            }
+        }
+
+        if let str = raw as? String {
+            let s = str.trimmingCharacters(in: .whitespacesAndNewlines)
+            guard !s.isEmpty else { return }
+
+            // Preserve inline XML danmaku payloads verbatim.
+            if looksLikeInlineXmlDanmaku(s) {
+                if s.utf8.count <= maxPayloadBytes {
+                    appendCandidate(s)
+                }
+                return
+            }
+
+            if s.hasPrefix("[") || s.hasPrefix("{") {
+                if let data = s.data(using: .utf8),
+                   let parsed = try? JSONSerialization.jsonObject(with: data)
+                {
+                    if looksLikeInlineJsonComments(parsed) {
+                        if s.utf8.count <= maxPayloadBytes {
+                            appendCandidate(s)
+                        }
+                        return
+                    }
+                    collectSourceDanmakuCandidate(parsed, baseOrigin: baseOrigin, into: &out, seen: &seen)
+                    return
+                }
+            }
+
+            if s.contains("$$$") {
+                for part in s.components(separatedBy: "$$$") {
+                    collectSourceDanmakuCandidate(part, baseOrigin: baseOrigin, into: &out, seen: &seen)
+                }
+                return
+            }
+
+            let lower = s.lowercased()
+            let startsWithKnownScheme = lower.hasPrefix("http://")
+                || lower.hasPrefix("https://")
+                || lower.hasPrefix("proxy://")
+                || lower.hasPrefix("catpaw://")
+            let baseIsRemoteHttp: Bool = {
+                let lb = baseOrigin.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+                return lb.hasPrefix("http://") || lb.hasPrefix("https://")
+            }()
+
+            if !startsWithKnownScheme,
+               (s.contains("$http://")
+                    || s.contains("$https://")
+                    || s.contains("$proxy://")
+                    || s.contains("$catpaw://")
+                    || s.contains("$/"))
+            {
+                for entry in s.components(separatedBy: "#") {
+                    let trimmedEntry = entry.trimmingCharacters(in: .whitespacesAndNewlines)
+                    let lowEntry = trimmedEntry.lowercased()
+                    if lowEntry.hasPrefix("http://")
+                        || lowEntry.hasPrefix("https://")
+                        || lowEntry.hasPrefix("proxy://")
+                        || lowEntry.hasPrefix("catpaw://")
+                    {
+                        collectSourceDanmakuCandidate(trimmedEntry, baseOrigin: baseOrigin, into: &out, seen: &seen)
+                    } else if let dollar = trimmedEntry.firstIndex(of: "$") {
+                        let tail = String(trimmedEntry[trimmedEntry.index(after: dollar)...]).trimmingCharacters(in: .whitespacesAndNewlines)
+                        collectSourceDanmakuCandidate(tail, baseOrigin: baseOrigin, into: &out, seen: &seen)
+                    } else {
+                        collectSourceDanmakuCandidate(trimmedEntry, baseOrigin: baseOrigin, into: &out, seen: &seen)
+                    }
+                }
+                return
+            }
+
+            if s.hasPrefix("//") {
+                appendCandidate("https:\(s)")
+                return
+            }
+
+            if startsWithKnownScheme {
+                appendCandidate(s)
+                return
+            }
+
+            if lower.hasPrefix("file://") {
+                if !baseIsRemoteHttp {
+                    appendCandidate(s)
+                }
+                return
+            }
+
+            if s.hasPrefix("/") {
+                if lower.hasPrefix("/proxy") {
+                    appendCandidate(s)
+                } else if baseIsRemoteHttp {
+                    appendCandidate(CmsParser.resolveUrl(base: baseOrigin, relative: s))
+                } else if !baseOrigin.isEmpty && !lower.hasPrefix("/var/") && !lower.hasPrefix("/private/") && !lower.hasPrefix("/tmp/") {
+                    appendCandidate(CmsParser.resolveUrl(base: baseOrigin, relative: s))
+                } else {
+                    appendCandidate(s)
+                }
+                return
+            }
+
+            if !baseOrigin.isEmpty {
+                let resolved = CmsParser.resolveUrl(base: baseOrigin, relative: s)
+                let lowerRes = resolved.lowercased()
+                if lowerRes.hasPrefix("http://") || lowerRes.hasPrefix("https://") {
+                    appendCandidate(resolved)
+                }
+            }
+            return
+        }
+
+        if let dict = raw as? [String: Any] {
+            if looksLikeInlineJsonComments(dict) {
+                if let data = try? JSONSerialization.data(withJSONObject: dict),
+                   data.count <= maxPayloadBytes,
+                   let jsonStr = String(data: data, encoding: .utf8)
+                {
+                    appendCandidate(jsonStr)
+                }
+                return
+            }
+            for field in ["url", "uri", "src", "path", "api", "server"] {
+                if let val = dict[field], !(val is NSNull) {
+                    collectSourceDanmakuCandidate(val, baseOrigin: baseOrigin, into: &out, seen: &seen)
+                }
+            }
+            return
+        }
+
+        if let arr = raw as? [Any] {
+            if looksLikeInlineJsonComments(arr) {
+                if let data = try? JSONSerialization.data(withJSONObject: arr),
+                   data.count <= maxPayloadBytes,
+                   let jsonStr = String(data: data, encoding: .utf8)
+                {
+                    appendCandidate(jsonStr)
+                }
+                return
+            }
+            for elem in arr {
+                collectSourceDanmakuCandidate(elem, baseOrigin: baseOrigin, into: &out, seen: &seen)
+            }
+        }
+    }
+
+    private static func looksLikeInlineXmlDanmaku(_ text: String) -> Bool {
+        let lower = text.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        guard lower.hasPrefix("<") else { return false }
+        return (lower.hasPrefix("<?xml") || lower.hasPrefix("<i") || lower.hasPrefix("<d ") || lower.hasPrefix("<danmaku"))
+            && (lower.contains("<d ") || lower.contains("<d\t") || lower.contains("</d>"))
+    }
+
+    private static func looksLikeInlineJsonComments(_ root: Any) -> Bool {
+        if let arr = root as? [Any], let first = arr.first {
+            if let tuple = first as? [Any], tuple.count >= 3, doubleValue(tuple[0]) != nil {
+                return true
+            }
+            if let item = first as? [String: Any] {
+                let hasPayloadKeys = item["p"] != nil
+                    || item["m"] != nil
+                    || item["time"] != nil
+                    || item["timeMs"] != nil
+                    || item["timepoint"] != nil
+                let hasUrlOnly = item["url"] != nil && !hasPayloadKeys
+                if hasPayloadKeys && !hasUrlOnly { return true }
+            }
+        } else if let dict = root as? [String: Any] {
+            for key in ["comments", "danmuku", "danmaku", "danmu", "data", "list", "items", "barrage"] {
+                if let arr = dict[key] as? [Any], looksLikeInlineJsonComments(arr) {
+                    return true
+                }
+            }
+            if let inner = dict["data"] as? [String: Any] {
+                for key in ["comments", "danmuku", "danmaku", "danmu", "list", "items", "barrage"] {
+                    if let arr = inner[key] as? [Any], looksLikeInlineJsonComments(arr) {
+                        return true
+                    }
+                }
+            }
+        }
+        return false
+    }
+
+    /// Resolves a config-level or site-level danmaku template/endpoint into a direct fetchable
+    /// danmaku URL (returns `nil` when the URL is a bare DandanPlay server origin rather than a
+    /// direct/templated danmaku endpoint).
+    public static func resolveSubscriptionDanmakuCandidate(
+        template rawTemplate: String,
+        episodeUrl: String,
+        videoTitle: String
+    ) -> String? {
+        let t = rawTemplate.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !t.isEmpty else { return nil }
+        let safeEp = episodeUrl.trimmingCharacters(in: .whitespacesAndNewlines)
+        let safeTitle = videoTitle.trimmingCharacters(in: .whitespacesAndNewlines)
+        let epIsHttp = safeEp.lowercased().hasPrefix("http://") || safeEp.lowercased().hasPrefix("https://")
+
+        func encodeQueryValue(_ value: String) -> String {
+            var allowed = CharacterSet.urlQueryAllowed
+            allowed.remove(charactersIn: "&+=?#:/")
+            return value.addingPercentEncoding(withAllowedCharacters: allowed) ?? value
+        }
+
+        // Normalize percent-encoded template placeholders produced on older Foundation URL parsers
+        var normalizedTemplate = t
+        for (encoded, literal) in [
+            ("%7Burl%7D", "{url}"),
+            ("%7burl%7d", "{url}"),
+            ("%7BplayUrl%7D", "{playUrl}"),
+            ("%7bplayUrl%7d", "{playUrl}"),
+            ("%7Btitle%7D", "{title}"),
+            ("%7btitle%7d", "{title}"),
+            ("%7Bname%7D", "{name}"),
+            ("%7bname%7d", "{name}"),
+            ("%25s", "%s"),
+        ] {
+            if normalizedTemplate.contains(encoded) {
+                normalizedTemplate = normalizedTemplate.replacingOccurrences(of: encoded, with: literal)
+            }
+        }
+
+        if normalizedTemplate.contains("{url}") || normalizedTemplate.contains("{playUrl}") || normalizedTemplate.contains("%s") {
+            guard epIsHttp else { return nil }
+            let enc = encodeQueryValue(safeEp)
+            var out = normalizedTemplate
+                .replacingOccurrences(of: "{url}", with: enc)
+                .replacingOccurrences(of: "{playUrl}", with: enc)
+                .replacingOccurrences(of: "%s", with: enc)
+            if out.contains("{title}") || out.contains("{name}") {
+                let encTitle = encodeQueryValue(safeTitle)
+                out = out
+                    .replacingOccurrences(of: "{title}", with: encTitle)
+                    .replacingOccurrences(of: "{name}", with: encTitle)
+            }
+            return out
+        }
+
+        if normalizedTemplate.contains("{title}") || normalizedTemplate.contains("{name}") {
+            guard !safeTitle.isEmpty else { return nil }
+            let encTitle = encodeQueryValue(safeTitle)
+            return normalizedTemplate
+                .replacingOccurrences(of: "{title}", with: encTitle)
+                .replacingOccurrences(of: "{name}", with: encTitle)
+        }
+
+        let lower = normalizedTemplate.lowercased()
+        if lower.hasSuffix("url=")
+            || lower.hasSuffix("?v=")
+            || lower.hasSuffix("&v=")
+            || lower.hasSuffix("?id=")
+            || lower.hasSuffix("&id=")
+        {
+            guard epIsHttp else { return nil }
+            return normalizedTemplate + encodeQueryValue(safeEp)
+        }
+
+        if lower.contains(".xml")
+            || lower.contains(".json")
+            || lower.contains("ac=dm")
+            || lower.contains("do=danm")
+            || lower.hasPrefix("proxy://")
+            || lower.hasPrefix("catpaw://")
+            || lower.contains("/proxy?")
+        {
+            return normalizedTemplate
+        }
+        return nil
+    }
+
+    /// Extracts DandanPlay-compatible base server origins from subscription config `danmakuUrls`,
+    /// skipping templated or direct XML/JSON danmaku endpoints.
+    public static func extractSubscriptionDanmuServerOrigins(from urls: [String]) -> [String] {
+        var out: [String] = []
+        var seen = Set<String>()
+        for raw in urls {
+            let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+            guard !trimmed.isEmpty else { continue }
+            let lower = trimmed.lowercased()
+            guard lower.hasPrefix("http://") || lower.hasPrefix("https://") else { continue }
+            if lower.contains("{url}")
+                || lower.contains("%7burl%7d")
+                || lower.contains("{playurl}")
+                || lower.contains("%7bplayurl%7d")
+                || lower.contains("{title}")
+                || lower.contains("%7btitle%7d")
+                || lower.contains("{name}")
+                || lower.contains("%7bname%7d")
+                || trimmed.contains("%s")
+                || lower.contains("%25s")
+                || lower.hasSuffix("url=")
+                || lower.hasSuffix("?v=")
+                || lower.hasSuffix("&v=")
+                || lower.hasSuffix("?id=")
+                || lower.hasSuffix("&id=")
+                || lower.contains(".xml")
+                || lower.contains(".json")
+                || lower.contains("ac=dm")
+                || lower.contains("do=danm")
+                || lower.contains("/proxy?")
+            {
+                continue
+            }
+            guard var origin = normalizeOrigin(trimmed) else { continue }
+            if origin.lowercased().hasSuffix("/api/v2") {
+                origin = String(origin.dropLast("/api/v2".count))
+            }
+            if !origin.isEmpty, seen.insert(origin).inserted {
+                out.append(origin)
+            }
+        }
+        return out
+    }
+
+    /// Sanitizes playback headers before sending them to a source-provided danmaku URL.
+    /// Cross-origin danmaku requests receive NO playback headers so video CDN / netdisk / Emby
+    /// cookies, bearer tokens, custom auth headers, referers, or custom UAs can never leak.
+    public static func sanitizeSourceDanmakuHeaders(
+        danmakuUrl: String,
+        videoUrl: String,
+        videoHeaders: [String: String]
+    ) -> [String: String] {
+        guard !videoHeaders.isEmpty else { return [:] }
+        guard areSameHttpOrigin(danmakuUrl, videoUrl) else { return [:] }
+        var clean: [String: String] = [:]
+        for (rawKey, rawVal) in videoHeaders {
+            let k = rawKey.trimmingCharacters(in: .whitespacesAndNewlines)
+            let v = rawVal.trimmingCharacters(in: .whitespacesAndNewlines)
+            guard !k.isEmpty, !v.isEmpty else { continue }
+            let lower = k.lowercased()
+            if lower == "range"
+                || lower == "if-range"
+                || lower == "host"
+                || lower == "origin"
+                || lower == "content-length"
+                || lower == "accept-encoding"
+            {
+                continue
+            }
+            clean[k] = v
+        }
+        return clean
+    }
+
+    /// Rewrites a spider-emitted `proxy://...`, relative `/proxy?...`, or legacy loopback
+    /// `http://127.0.0.1:9978/proxy?...` danmaku URI against the spider's active loopback
+    /// `proxyBaseURL` (`http://127.0.0.1:<port>/_spider/<token>/proxy?do=...&siteKey=<token>`),
+    /// preserving the loopback token (`siteKey`) while forwarding all query parameters to `localProxy`.
+    public static func rewriteProxySchemeUrl(
+        _ candidate: String,
+        proxyBaseURL: String?
+    ) -> String? {
+        let trimmed = candidate.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard let rawBase = proxyBaseURL?.trimmingCharacters(in: .whitespacesAndNewlines),
+              !rawBase.isEmpty,
+              var baseComps = URLComponents(string: rawBase),
+              let baseScheme = baseComps.scheme?.lowercased(),
+              baseScheme == "http" || baseScheme == "https"
+        else {
+            return nil
+        }
+
+        let lower = trimmed.lowercased()
+        let rawQuery: String
+        if lower.hasPrefix("proxy://") {
+            var rest = String(trimmed.dropFirst("proxy://".count))
+            if rest.lowercased().hasPrefix("proxy?") {
+                rest = String(rest.dropFirst("proxy?".count))
+            } else if rest.hasPrefix("?") {
+                rest.removeFirst()
+            }
+            rawQuery = rest
+        } else if lower.hasPrefix("/proxy?"), let qIdx = trimmed.firstIndex(of: "?") {
+            rawQuery = String(trimmed[trimmed.index(after: qIdx)...])
+        } else if (lower.hasPrefix("http://127.0.0.1:9978/proxy?") || lower.hasPrefix("http://localhost:9978/proxy?")),
+                  let qIdx = trimmed.firstIndex(of: "?")
+        {
+            rawQuery = String(trimmed[trimmed.index(after: qIdx)...])
+        } else {
+            return nil
+        }
+
+        let incomingItems = parseLooseQueryItems(fromQueryString: rawQuery)
+        guard !incomingItems.isEmpty else { return nil }
+
+        var mergedItems = baseComps.queryItems ?? []
+        for item in incomingItems {
+            let lowerName = item.name.lowercased()
+            if lowerName == "sitekey" {
+                continue
+            }
+            if lowerName == "do" {
+                let incomingDo = item.value.trimmingCharacters(in: .whitespacesAndNewlines)
+                if !incomingDo.isEmpty {
+                    if let existingIdx = mergedItems.firstIndex(where: { $0.name.lowercased() == "do" }) {
+                        mergedItems[existingIdx] = URLQueryItem(name: "do", value: incomingDo)
+                    } else {
+                        mergedItems.append(URLQueryItem(name: "do", value: incomingDo))
+                    }
+                }
+                continue
+            }
+            mergedItems.append(URLQueryItem(name: item.name, value: item.value))
+        }
+        baseComps.queryItems = mergedItems
+        return baseComps.url?.absoluteString
+    }
+
+    /// Expands `proxy://...` candidates using the spider's active loopback `proxyBaseURL`, keeping the
+    /// rewritten loopback URL first and preserving the original `proxy://...` candidate as fallback.
+    public static func expandProxySchemeDanmakuCandidates(
+        _ candidates: [String],
+        proxyBaseURL: String?
+    ) -> [String] {
+        guard !candidates.isEmpty else { return [] }
+        var out: [String] = []
+        var seen = Set<String>()
+        for raw in candidates {
+            let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+            guard !trimmed.isEmpty else { continue }
+            if let rewritten = rewriteProxySchemeUrl(trimmed, proxyBaseURL: proxyBaseURL),
+               seen.insert(rewritten).inserted
+            {
+                out.append(rewritten)
+            }
+            if seen.insert(trimmed).inserted {
+                out.append(trimmed)
+            }
+        }
+        return out
+    }
+
+    /// Fetches and parses comments from a direct source-provided danmaku candidate (HTTP(S) URL,
+    /// loopback spider proxy URL, `proxy://` fallback URL, local `file://` path when playing local media
+    /// or explicitly allowed, or inline XML/JSON).
+    public func fetchDirectDanmaku(
+        candidate rawCandidate: String,
+        videoUrl: String = "",
+        videoHeaders: [String: String] = [:],
+        settings: DanmuSettings = DanmuSettings(),
+        allowLocalFiles: Bool = false
+    ) async throws -> [DanmuComment] {
+        let trimmed = rawCandidate.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { return [] }
+
+        // 1. Inline XML / JSON comment payload directly returned by spider
+        if Self.looksLikeInlineXmlDanmaku(trimmed) {
+            return try Self.parseCommentsPayload(Data(trimmed.utf8), settings: settings)
+        }
+        if trimmed.hasPrefix("{") || trimmed.hasPrefix("[") {
+            let rawData = Data(trimmed.utf8)
+            if let parsedObj = try? JSONSerialization.jsonObject(with: rawData) {
+                if Self.looksLikeInlineJsonComments(parsedObj) {
+                    return try Self.parseCommentsPayload(rawData, settings: settings)
+                }
+                let unwrapped = Self.extractSourceDanmakuCandidates(fromRawValue: parsedObj)
+                if let first = unwrapped.first, first != trimmed {
+                    return try await fetchDirectDanmaku(
+                        candidate: first,
+                        videoUrl: videoUrl,
+                        videoHeaders: videoHeaders,
+                        settings: settings,
+                        allowLocalFiles: allowLocalFiles
+                    )
+                }
+            }
+        }
+
+        // 2. Local XML/JSON danmaku file (`file://` or absolute sandbox path) — ONLY allowed for local playback
+        //    or explicit local file loading; remote HTTP(S) spiders can never read local files or `/dev/zero`.
+        let lower = trimmed.lowercased()
+        if lower.hasPrefix("file://") || (trimmed.hasPrefix("/") && !lower.hasPrefix("/proxy")) {
+            let videoTrimmed = videoUrl.trimmingCharacters(in: .whitespacesAndNewlines)
+            let videoLower = videoTrimmed.lowercased()
+            let videoIsLocal = videoLower.hasPrefix("file://") || videoTrimmed.hasPrefix("/")
+            guard allowLocalFiles || videoIsLocal else {
+                throw MarcoError.invalidFormat("远程片源禁止读取本地文件弹幕路径")
+            }
+            let rawFileUrl: URL
+            if lower.hasPrefix("file://"), let parsed = URL(string: trimmed) {
+                rawFileUrl = parsed
+            } else {
+                let rawPath = lower.hasPrefix("file://")
+                    ? (String(trimmed.dropFirst(7)).removingPercentEncoding ?? String(trimmed.dropFirst(7)))
+                    : trimmed
+                rawFileUrl = URL(fileURLWithPath: rawPath)
+            }
+            let resolvedFileUrl = rawFileUrl.resolvingSymlinksInPath()
+            let resolvedPath = resolvedFileUrl.path
+            guard !resolvedPath.isEmpty, !resolvedPath.hasPrefix("/dev/") else {
+                throw MarcoError.invalidFormat("禁止读取系统设备路径作为弹幕文件")
+            }
+            let attrs = try FileManager.default.attributesOfItem(atPath: resolvedPath)
+            guard (attrs[.type] as? FileAttributeType) == .typeRegular else {
+                throw MarcoError.invalidFormat("本地弹幕路径必须是普通文件")
+            }
+            if let fileSize = (attrs[.size] as? NSNumber)?.intValue, fileSize > Self.maxPayloadBytes {
+                throw MarcoError.invalidFormat("本地弹幕文件超过 8 MB 大小限制")
+            }
+            let fileData = try Data(contentsOf: resolvedFileUrl, options: [.mappedIfSafe])
+            guard fileData.count <= Self.maxPayloadBytes else {
+                throw MarcoError.invalidFormat("本地弹幕文件超过 8 MB 大小限制")
+            }
+            return try Self.parseCommentsPayload(fileData, settings: settings)
+        }
+
+        // 3. `proxy://` scheme fallback: extract embedded upstream `url`/`danmaku`/`danmu` HTTP(S) target
+        var effectiveUrl = trimmed
+        if lower.hasPrefix("proxy://") {
+            if let directFallback = Self.extractProxyFallbackHttpUrl(from: trimmed) {
+                effectiveUrl = directFallback
+            } else {
+                throw MarcoError.invalidFormat("当前 proxy:// 弹幕地址缺少可访问的上游地址")
+            }
+        }
+
+        let effectiveLower = effectiveUrl.lowercased()
+        guard effectiveLower.hasPrefix("http://") || effectiveLower.hasPrefix("https://") else {
+            throw MarcoError.invalidFormat("来源未提供有效的 HTTP 弹幕地址")
+        }
+
+        let isEffectiveLoopback = Self.isLoopbackHost(URL(string: CmsParser.normalizeUrl(effectiveUrl))?.host)
+        let sanitizedHeaders = Self.sanitizeSourceDanmakuHeaders(
+            danmakuUrl: effectiveUrl,
+            videoUrl: videoUrl,
+            videoHeaders: videoHeaders
+        )
+
+        do {
+            let firstAttempt = try await fetchDirectDanmakuOnce(
+                urlString: effectiveUrl,
+                headers: sanitizedHeaders,
+                allowCompressed: true
+            )
+            let parsedFirst = try Self.parseCommentsPayload(
+                firstAttempt.data,
+                settings: settings,
+                contentEncoding: firstAttempt.contentEncoding
+            )
+            if !parsedFirst.isEmpty {
+                return parsedFirst
+            }
+        } catch is CancellationError {
+            throw CancellationError()
+        } catch let err as MarcoError {
+            // Immediately rethrow deterministic validation / security rejections without wasting a retry sleep.
+            switch err {
+            case .invalidFormat(let msg)
+                where msg.contains("禁止")
+                    || msg.contains("超过")
+                    || msg.contains("无效的弹幕请求地址")
+                    || msg.contains("缺少可访问的上游地址")
+                    || msg.contains("必须是普通文件"):
+                throw err
+            case .networkFailure(let msg) where msg.contains("禁止"):
+                throw err
+            default:
+                break
+            }
+            // Only extract embedded upstream fallback from loopback proxy URLs (never remote URLs -> prevents SSRF).
+            if isEffectiveLoopback,
+               let directFallback = Self.extractProxyFallbackHttpUrl(from: effectiveUrl),
+               directFallback != effectiveUrl,
+               let fallbackAttempt = try? await fetchDirectDanmakuOnce(
+                   urlString: directFallback,
+                   headers: [:],
+                   allowCompressed: true
+               ),
+               let fallbackParsed = try? Self.parseCommentsPayload(
+                   fallbackAttempt.data,
+                   settings: settings,
+                   contentEncoding: fallbackAttempt.contentEncoding
+               ),
+               !fallbackParsed.isEmpty
+            {
+                return fallbackParsed
+            }
+            // Retry once cleanly with identity encoding and empty custom headers
+            try await Task.sleep(nanoseconds: 350_000_000)
+            let retryAttempt = try await fetchDirectDanmakuOnce(
+                urlString: effectiveUrl,
+                headers: [:],
+                allowCompressed: false
+            )
+            return try Self.parseCommentsPayload(
+                retryAttempt.data,
+                settings: settings,
+                contentEncoding: retryAttempt.contentEncoding
+            )
+        } catch {
+            if isEffectiveLoopback,
+               let directFallback = Self.extractProxyFallbackHttpUrl(from: effectiveUrl),
+               directFallback != effectiveUrl,
+               let fallbackAttempt = try? await fetchDirectDanmakuOnce(
+                   urlString: directFallback,
+                   headers: [:],
+                   allowCompressed: true
+               ),
+               let fallbackParsed = try? Self.parseCommentsPayload(
+                   fallbackAttempt.data,
+                   settings: settings,
+                   contentEncoding: fallbackAttempt.contentEncoding
+               ),
+               !fallbackParsed.isEmpty
+            {
+                return fallbackParsed
+            }
+            try await Task.sleep(nanoseconds: 350_000_000)
+            let retryAttempt = try await fetchDirectDanmakuOnce(
+                urlString: effectiveUrl,
+                headers: [:],
+                allowCompressed: false
+            )
+            return try Self.parseCommentsPayload(
+                retryAttempt.data,
+                settings: settings,
+                contentEncoding: retryAttempt.contentEncoding
+            )
+        }
+
+        // First attempt returned 2xx with empty body or 0 comments: retry once cleanly after brief wait.
+        try await Task.sleep(nanoseconds: 350_000_000)
+        let retryAttempt = try await fetchDirectDanmakuOnce(
+            urlString: effectiveUrl,
+            headers: [:],
+            allowCompressed: false
+        )
+        let retryComments = try Self.parseCommentsPayload(
+            retryAttempt.data,
+            settings: settings,
+            contentEncoding: retryAttempt.contentEncoding
+        )
+        if !retryComments.isEmpty {
+            return retryComments
+        }
+        if isEffectiveLoopback,
+           let directFallback = Self.extractProxyFallbackHttpUrl(from: effectiveUrl),
+           directFallback != effectiveUrl
+        {
+            let fallbackAttempt = try await fetchDirectDanmakuOnce(
+                urlString: directFallback,
+                headers: [:],
+                allowCompressed: true
+            )
+            return try Self.parseCommentsPayload(
+                fallbackAttempt.data,
+                settings: settings,
+                contentEncoding: fallbackAttempt.contentEncoding
+            )
+        }
+        return []
+    }
+
+    /// Tries a prioritized list of source-provided danmaku candidates and returns the first
+    /// candidate that produces at least one comment.
+    public func loadSourceDanmakuChain(
+        candidates: [String],
+        videoUrl: String = "",
+        videoHeaders: [String: String] = [:],
+        settings: DanmuSettings = DanmuSettings(),
+        allowLocalFiles: Bool = false
+    ) async -> (comments: [DanmuComment], loadedCandidate: String)? {
+        guard !candidates.isEmpty else { return nil }
+        for candidate in candidates.prefix(Self.maxSourceCandidates) {
+            if Task.isCancelled { return nil }
+            let trimmed = candidate.trimmingCharacters(in: .whitespacesAndNewlines)
+            guard !trimmed.isEmpty else { continue }
+            if let comments = try? await fetchDirectDanmaku(
+                candidate: trimmed,
+                videoUrl: videoUrl,
+                videoHeaders: videoHeaders,
+                settings: settings,
+                allowLocalFiles: allowLocalFiles
+            ), !comments.isEmpty {
+                return (comments, trimmed)
+            }
+        }
+        return nil
+    }
+
+    private func fetchDirectDanmakuOnce(
+        urlString: String,
+        headers: [String: String],
+        allowCompressed: Bool
+    ) async throws -> (data: Data, contentEncoding: String?) {
+        let normalized = CmsParser.normalizeUrl(urlString)
+        guard var currentUrl = URL(string: normalized),
+              let initialScheme = currentUrl.scheme?.lowercased(),
+              initialScheme == "http" || initialScheme == "https"
+        else {
+            throw MarcoError.invalidFormat("无效的弹幕请求地址")
+        }
+        guard currentUrl.user == nil, currentUrl.password == nil else {
+            throw MarcoError.invalidFormat("弹幕地址禁止内嵌认证凭据")
+        }
+
+        var currentHeaders = headers
+        var redirectCookiesByOrigin: [String: [String: String]] = [:]
+
+        for _ in 0..<6 {
+            try Task.checkCancellation()
+            let isLoopback = Self.isLoopbackHost(currentUrl.host)
+            var req = URLRequest(url: currentUrl, cachePolicy: .reloadIgnoringLocalCacheData, timeoutInterval: 15)
+            req.httpMethod = "GET"
+            req.setValue(Self.defaultDirectUserAgent, forHTTPHeaderField: "User-Agent")
+            req.setValue("*/*", forHTTPHeaderField: "Accept")
+            req.setValue(allowCompressed ? "gzip, deflate" : "identity", forHTTPHeaderField: "Accept-Encoding")
+            for (k, v) in currentHeaders {
+                let lk = k.lowercased()
+                if isLoopback && (lk == "origin" || lk == "host") { continue }
+                req.setValue(v, forHTTPHeaderField: k)
+            }
+            if let originKey = Self.httpOriginKey(for: currentUrl),
+               let storedCookies = redirectCookiesByOrigin[originKey],
+               !storedCookies.isEmpty
+            {
+                let cookieHeader = storedCookies.map { "\($0.key)=\($0.value)" }.joined(separator: "; ")
+                if let existing = req.value(forHTTPHeaderField: "Cookie"), !existing.isEmpty {
+                    req.setValue("\(existing); \(cookieHeader)", forHTTPHeaderField: "Cookie")
+                } else {
+                    req.setValue(cookieHeader, forHTTPHeaderField: "Cookie")
+                }
+            }
+
+            let (data, resp) = try await directSession.marcoData(for: req)
+            guard let http = resp as? HTTPURLResponse else {
+                guard data.count <= Self.maxPayloadBytes else {
+                    throw MarcoError.invalidFormat("弹幕数据超过 8 MB 大小限制")
+                }
+                return (data, nil)
+            }
+
+            if let originKey = Self.httpOriginKey(for: currentUrl),
+               let rawSetCookie = http.value(forHTTPHeaderField: "Set-Cookie"),
+               !rawSetCookie.isEmpty
+            {
+                let parsedCookies = Self.parseSimpleSetCookiePairs(rawSetCookie)
+                if !parsedCookies.isEmpty {
+                    var bucket = redirectCookiesByOrigin[originKey] ?? [:]
+                    for (ck, cv) in parsedCookies { bucket[ck] = cv }
+                    redirectCookiesByOrigin[originKey] = bucket
+                }
+            }
+
+            if [301, 302, 303, 307, 308].contains(http.statusCode) {
+                guard let rawLocation = http.value(forHTTPHeaderField: "Location")?
+                    .trimmingCharacters(in: .whitespacesAndNewlines),
+                    !rawLocation.isEmpty
+                else {
+                    throw MarcoError.networkFailure("弹幕重定向缺少 Location 地址")
+                }
+                let resolvedLoc = CmsParser.resolveUrl(base: currentUrl.absoluteString, relative: rawLocation)
+                guard let nextUrl = URL(string: resolvedLoc),
+                      let nextScheme = nextUrl.scheme?.lowercased(),
+                      nextScheme == "http" || nextScheme == "https"
+                else {
+                    throw MarcoError.networkFailure("弹幕重定向协议不受支持")
+                }
+                guard nextUrl.user == nil, nextUrl.password == nil else {
+                    throw MarcoError.networkFailure("弹幕重定向禁止注入登录凭据")
+                }
+                if !Self.isLoopbackHost(currentUrl.host) && Self.isLoopbackHost(nextUrl.host) {
+                    throw MarcoError.networkFailure("弹幕重定向禁止跳转到本地回环地址")
+                }
+                if !Self.areSameHttpOrigin(currentUrl.absoluteString, nextUrl.absoluteString) {
+                    currentHeaders = [:]
+                }
+                currentUrl = nextUrl
+                continue
+            }
+
+            guard (200...299).contains(http.statusCode) else {
+                throw MarcoError.networkFailure("弹幕服务器返回 HTTP \(http.statusCode)")
+            }
+            guard data.count <= Self.maxPayloadBytes else {
+                throw MarcoError.invalidFormat("弹幕数据超过 8 MB 大小限制")
+            }
+            return (data, http.value(forHTTPHeaderField: "Content-Encoding"))
+        }
+
+        throw MarcoError.networkFailure("弹幕重定向次数过多")
+    }
+
+    // MARK: - Bounded Decompression & Text Decoding
+
+    /// Decodes raw/gzip/zlib/raw-deflate danmaku bytes into a string with strict `maxPayloadBytes`
+    /// decompression cap and UTF-8 -> GB18030 fallback decoding.
+    public static func decodeResponseData(
+        _ data: Data,
+        contentEncoding: String? = nil,
+        maxBytes: Int = maxPayloadBytes
+    ) throws -> String {
+        guard data.count <= maxBytes else {
+            throw MarcoError.invalidFormat("弹幕数据超过 8 MB 大小限制")
+        }
+        guard !data.isEmpty else { return "" }
+
+        let enc = (contentEncoding ?? "").trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        let bytes = [UInt8](data)
+
+        var decodedData = data
+        let hasGzipMagic = bytes.count >= 2 && bytes[0] == 0x1F && bytes[1] == 0x8B
+        if hasGzipMagic {
+            do {
+                decodedData = try boundedGunzip(bytes, maxBytes: maxBytes)
+            } catch let err as MarcoError {
+                if case .invalidFormat(let msg) = err, msg.contains("超过") {
+                    throw err
+                }
+                if enc.contains("gzip") || (bytes.count >= 18 && bytes[2] == 0x08) {
+                    throw err
+                }
+            }
+        } else {
+            let looksLikePlainMarkup = looksLikePlainUtf8DanmakuMarkup(data)
+            if enc.contains("deflate") || !looksLikePlainMarkup {
+                // 1. Try zlib wrapper (RFC 1950) when CM=8, CINFO<=7, and header checksum matches
+                if bytes.count >= 6,
+                   (bytes[0] & 0x0F) == 0x08,
+                   (bytes[0] >> 4) <= 7,
+                   ((Int(bytes[0]) << 8) | Int(bytes[1])) % 31 == 0
+                {
+                    let hasDict = (bytes[1] & 0x20) != 0
+                    let start = hasDict ? 6 : 2
+                    if start < bytes.count - 4 {
+                        let rawDeflate = Data(bytes[start..<(bytes.count - 4)])
+                        do {
+                            let inflated = try boundedInflateRawDeflate(rawDeflate, maxBytes: maxBytes)
+                            if !inflated.isEmpty && (looksLikeDanmakuBytes(inflated) || enc.contains("deflate")) {
+                                decodedData = inflated
+                            }
+                        } catch let err as MarcoError {
+                            if case .invalidFormat(let msg) = err, msg.contains("超过") {
+                                throw err
+                            }
+                        } catch {
+                            // Not valid zlib; continue to raw deflate / plain text fallback
+                        }
+                    }
+                }
+                // 2. Try raw RFC 1951 deflate (standard on Bilibili XML danmaku API)
+                if decodedData == data {
+                    do {
+                        let inflated = try boundedInflateRawDeflate(data, maxBytes: maxBytes)
+                        if !inflated.isEmpty && (looksLikeDanmakuBytes(inflated) || enc.contains("deflate")) {
+                            decodedData = inflated
+                        }
+                    } catch let err as MarcoError {
+                        if case .invalidFormat(let msg) = err, msg.contains("超过") {
+                            throw err
+                        }
+                    } catch {
+                        // Not raw deflate; fall back to plain text decoding
+                    }
+                }
+            }
+        }
+
+        guard decodedData.count <= maxBytes else {
+            throw MarcoError.invalidFormat("弹幕数据超过 8 MB 大小限制")
+        }
+        if let utf8 = String(data: decodedData, encoding: .utf8) {
+            return utf8
+        }
+        let gbEncoding = String.Encoding(
+            rawValue: CFStringConvertEncodingToNSStringEncoding(
+                CFStringEncoding(CFStringEncodings.GB_18030_2000.rawValue)
+            )
+        )
+        if let gbStr = String(data: decodedData, encoding: gbEncoding) {
+            return gbStr
+        }
+        return String(decoding: decodedData, as: UTF8.self)
+    }
+
+    private static func looksLikePlainUtf8DanmakuMarkup(_ data: Data) -> Bool {
+        guard !data.isEmpty else { return false }
+        let sampleLen = min(data.count, 512)
+        let decoded = String(decoding: data.prefix(sampleLen), as: UTF8.self)
+        // Allow up to 3 trailing truncated UTF-8 bytes at the 512-byte boundary, but reject binary streams.
+        let checkRegion = data.count > sampleLen ? decoded.dropLast(min(3, decoded.count)) : decoded[...]
+        guard !checkRegion.contains("\u{FFFD}") else {
+            return false
+        }
+        var trimmed = decoded.trimmingCharacters(in: .whitespacesAndNewlines)
+        if trimmed.hasPrefix("\u{FEFF}") {
+            trimmed.removeFirst()
+            trimmed = trimmed.trimmingCharacters(in: .whitespacesAndNewlines)
+        }
+        let lower = trimmed.lowercased()
+        if lower.hasPrefix("<?xml")
+            || lower.hasPrefix("<!doctype")
+            || lower.hasPrefix("<i>")
+            || lower.hasPrefix("<i ")
+            || lower.hasPrefix("<d ")
+            || lower.hasPrefix("<d>")
+            || lower.hasPrefix("<danmaku")
+            || lower.hasPrefix("<comments")
+        {
+            return true
+        }
+        if trimmed.hasPrefix("{") || trimmed.hasPrefix("[") {
+            // Confirm no unexpected NUL/binary control bytes in the JSON prefix
+            return !trimmed.unicodeScalars.contains { scalar in
+                let v = scalar.value
+                return v < 0x20 && v != 0x09 && v != 0x0A && v != 0x0D
+            }
+        }
+        return false
+    }
+
+    private static func looksLikeDanmakuBytes(_ data: Data) -> Bool {
+        for b in data {
+            if b == 0x20 || b == 0x09 || b == 0x0A || b == 0x0D || b == 0xEF || b == 0xBB || b == 0xBF {
+                continue
+            }
+            return b == 0x3C || b == 0x7B || b == 0x5B // '<', '{', '['
+        }
+        return false
+    }
+
+    private static func boundedGunzip(_ bytes: [UInt8], maxBytes: Int) throws -> Data {
+        guard bytes.count >= 18, bytes[0] == 0x1F, bytes[1] == 0x8B, bytes[2] == 0x08 else {
+            throw MarcoError.invalidFormat("无效的 GZIP 弹幕压缩流")
+        }
+        let flg = bytes[3]
+        var idx = 10
+        if (flg & 0x04) != 0 {
+            guard idx + 2 <= bytes.count else { throw MarcoError.invalidFormat("GZIP 弹幕扩展头损坏") }
+            let xlen = Int(bytes[idx]) | (Int(bytes[idx + 1]) << 8)
+            idx += 2 + xlen
+        }
+        if (flg & 0x08) != 0 {
+            while idx < bytes.count && bytes[idx] != 0 { idx += 1 }
+            idx += 1
+        }
+        if (flg & 0x10) != 0 {
+            while idx < bytes.count && bytes[idx] != 0 { idx += 1 }
+            idx += 1
+        }
+        if (flg & 0x02) != 0 { idx += 2 }
+        guard idx < bytes.count - 8 else {
+            throw MarcoError.invalidFormat("GZIP 弹幕压缩流不完整")
+        }
+        return try boundedInflateRawDeflate(Data(bytes[idx..<(bytes.count - 8)]), maxBytes: maxBytes)
+    }
+
+    private static func boundedInflateRawDeflate(_ rawDeflate: Data, maxBytes: Int) throws -> Data {
+        if rawDeflate.isEmpty { return Data() }
+        let streamPtr = UnsafeMutablePointer<compression_stream>.allocate(capacity: 1)
+        defer { streamPtr.deallocate() }
+        let initStatus = compression_stream_init(streamPtr, COMPRESSION_STREAM_DECODE, COMPRESSION_ZLIB)
+        guard initStatus != COMPRESSION_STATUS_ERROR else {
+            throw MarcoError.invalidFormat("弹幕流解压初始化失败")
+        }
+        defer { compression_stream_destroy(streamPtr) }
+
+        let chunkSize = 64 * 1024
+        let dstBuf = UnsafeMutablePointer<UInt8>.allocate(capacity: chunkSize)
+        defer { dstBuf.deallocate() }
+
+        var output = Data()
+        var exceededLimit = false
+        var failedDecode = false
+
+        rawDeflate.withUnsafeBytes { rawBuf in
+            guard let baseAddr = rawBuf.bindMemory(to: UInt8.self).baseAddress else {
+                failedDecode = true
+                return
+            }
+            streamPtr.pointee.src_ptr = baseAddr
+            streamPtr.pointee.src_size = rawDeflate.count
+
+            while true {
+                streamPtr.pointee.dst_ptr = dstBuf
+                streamPtr.pointee.dst_size = chunkSize
+                let status = compression_stream_process(streamPtr, Int32(COMPRESSION_STREAM_FINALIZE.rawValue))
+                let produced = chunkSize - streamPtr.pointee.dst_size
+                if produced > 0 {
+                    if output.count + produced > maxBytes {
+                        exceededLimit = true
+                        return
+                    }
+                    output.append(dstBuf, count: produced)
+                }
+                if status == COMPRESSION_STATUS_END {
+                    return
+                }
+                if status == COMPRESSION_STATUS_ERROR {
+                    failedDecode = true
+                    return
+                }
+                if produced == 0 && streamPtr.pointee.src_size == 0 {
+                    failedDecode = true
+                    return
+                }
+            }
+        }
+
+        if exceededLimit {
+            throw MarcoError.invalidFormat("弹幕解压后体积超过 8 MB 大小限制")
+        }
+        if failedDecode {
+            throw MarcoError.invalidFormat("弹幕压缩流解码失败")
+        }
+        return output
+    }
+
+    // MARK: - Universal Comment Payload Parser
+
     /// Preserved non-throwing JSON comment parser supporting `{p, m}` objects and tuple arrays.
     public static func parseCommentsJson(_ data: Data, settings: DanmuSettings) -> [DanmuComment] {
         (try? parseCommentsPayload(data, settings: settings)) ?? []
@@ -1842,22 +2983,38 @@ public final class DanmuService: @unchecked Sendable {
 
     /// Full danmaku payload parser supporting:
     /// - DandanPlay JSON objects (`{p, m, cid}` or `{time, mode, color, text, id}`)
-    /// - Tuple JSON arrays (`[timeSec, mode, color, text, id?]`)
-    /// - Bilibili / DandanPlay XML (`<d p="t,mode,size,color,...">text</d>`) with strict XXE
-    ///   (`<!DOCTYPE` / `<!ENTITY`) rejection.
+    /// - DPlayer / dmku 5-tuples (`[timeSec, mode, color, author, text]`), 4-tuples, 3-tuples,
+    ///   and legacy Marco 5-tuples (`[timeSec, bilibiliMode, color, text, cid]`)
+    /// - Bilibili / DandanPlay XML (`<d p="t,mode,size,color,...">text</d>` and 3-part `p`)
+    ///   with CDATA, numeric entities, hex/rgb colors, gzip/zlib/raw-deflate decoding, and
+    ///   strict XXE (`<!DOCTYPE` / `<!ENTITY`) rejection.
     public static func parseCommentsPayload(
         _ data: Data,
         settings: DanmuSettings = DanmuSettings(),
-        maxItems: Int = maxFullEpisodeItems
+        maxItems: Int = maxFullEpisodeItems,
+        contentEncoding: String? = nil
     ) throws -> [DanmuComment] {
         guard data.count <= maxPayloadBytes else {
             throw MarcoError.invalidFormat("弹幕数据超过 8 MB 大小限制")
         }
-        var content = String(decoding: data, as: UTF8.self).trimmingCharacters(in: .whitespacesAndNewlines)
+        var content = try decodeResponseData(data, contentEncoding: contentEncoding, maxBytes: maxPayloadBytes)
+            .trimmingCharacters(in: .whitespacesAndNewlines)
         if content.hasPrefix("\u{FEFF}") {
             content = String(content.dropFirst()).trimmingCharacters(in: .whitespacesAndNewlines)
         }
         guard !content.isEmpty else { return [] }
+
+        if !content.hasPrefix("<") && !content.hasPrefix("{") && !content.hasPrefix("[") {
+            let prefixWindow = String(content.prefix(512))
+            if let range = prefixWindow.range(of: "<?xml", options: [.caseInsensitive])
+                ?? prefixWindow.range(of: "<i", options: [.caseInsensitive])
+                ?? prefixWindow.range(of: "<d ", options: [.caseInsensitive])
+                ?? prefixWindow.range(of: "<danmaku", options: [.caseInsensitive])
+            {
+                let offset = prefixWindow.distance(from: prefixWindow.startIndex, to: range.lowerBound)
+                content = String(content.dropFirst(offset)).trimmingCharacters(in: .whitespacesAndNewlines)
+            }
+        }
 
         let filter = DanmuBlockFilter(rules: settings.blockRules)
         var parsed: [DanmuComment] = []
@@ -1867,19 +3024,22 @@ public final class DanmuService: @unchecked Sendable {
             if upper.contains("<!DOCTYPE") || upper.contains("<!ENTITY") {
                 throw MarcoError.invalidFormat("XML 弹幕禁止包含 DOCTYPE 或 ENTITY 声明")
             }
-            let range = NSRange(content.startIndex..., in: content)
-            for match in xmlDanmuTagRegex.matches(in: content, range: range) {
+            let sanitized = stripIllegalXmlControlChars(content)
+            let range = NSRange(sanitized.startIndex..., in: sanitized)
+            for match in xmlDanmuTagRegex.matches(in: sanitized, range: range) {
                 if parsed.count >= maxItems { break }
-                guard let pRange = Range(match.range(at: 1), in: content),
-                      let textRange = Range(match.range(at: 2), in: content)
+                let pNsRange = match.range(at: 1).location != NSNotFound ? match.range(at: 1) : match.range(at: 2)
+                guard let pRange = Range(pNsRange, in: sanitized),
+                      let textRange = Range(match.range(at: 3), in: sanitized)
                 else { continue }
-                let pParts = String(content[pRange]).components(separatedBy: ",")
-                guard pParts.count >= 4,
-                      let timeSec = Double(pParts[0].trimmingCharacters(in: .whitespaces)),
-                      let modeRaw = Int(pParts[1].trimmingCharacters(in: .whitespaces)),
-                      let colorRaw = UInt32(pParts[3].trimmingCharacters(in: .whitespaces))
+                let pParts = splitCommaPreservingParens(String(sanitized[pRange]))
+                guard pParts.count >= 3,
+                      let timeSec = Double(pParts[0].trimmingCharacters(in: .whitespaces))
                 else { continue }
-                let text = unescapeXml(String(content[textRange])).trimmingCharacters(in: .whitespacesAndNewlines)
+                let modeRaw = parseModeCode(pParts[1], fallback: 1, dplayerNumeric: false)
+                let colorToken = pParts.count >= 4 ? pParts[3] : pParts[2]
+                let colorRaw = parseColorValue(colorToken, fallback: 0xFFFFFF)
+                let text = unescapeXml(String(sanitized[textRange])).trimmingCharacters(in: .whitespacesAndNewlines)
                 let cid = pParts.count >= 8 ? pParts[7].trimmingCharacters(in: .whitespaces) : ""
                 appendIfAllowed(
                     to: &parsed,
@@ -1898,14 +3058,60 @@ public final class DanmuService: @unchecked Sendable {
             guard let list = rawList else { return [] }
             parsed.reserveCapacity(min(list.count, maxItems))
 
+            let batchTupleKind = detectFiveTupleConvention(in: list)
+
             for entry in list {
                 if parsed.count >= maxItems { break }
-                if let tuple = entry as? [Any], tuple.count >= 4 {
+                if let tuple = entry as? [Any], tuple.count >= 3 {
                     guard let timeSec = doubleValue(tuple[0]) else { continue }
-                    let modeRaw = intValue(tuple[1]) ?? 1
-                    let colorRaw = UInt32(max(0, intValue(tuple[2]) ?? 0xFFFFFF))
-                    let text = stringValueStatic(tuple[3])
-                    let cid = tuple.count > 4 ? stringValueStatic(tuple[4]) : ""
+                    let modeRaw: Int
+                    let colorRaw: UInt32
+                    let text: String
+                    let cid: String
+
+                    if tuple.count >= 5 {
+                        let isDPlayerTuple: Bool
+                        let useDPlayerNumericModes: Bool
+                        switch batchTupleKind {
+                        case .dplayerNumeric:
+                            isDPlayerTuple = true
+                            useDPlayerNumericModes = true
+                        case .dplayerStandard:
+                            isDPlayerTuple = true
+                            useDPlayerNumericModes = false
+                        case .legacyTextCid:
+                            isDPlayerTuple = false
+                            useDPlayerNumericModes = false
+                        case .auto:
+                            isDPlayerTuple = isSingleFiveTupleDPlayer(tuple)
+                            useDPlayerNumericModes = isDPlayerTuple && isNumericZeroOneTwo(tuple[1])
+                        }
+
+                        modeRaw = parseModeCode(tuple[1], fallback: 1, dplayerNumeric: useDPlayerNumericModes)
+                        colorRaw = parseColorValue(tuple[2], fallback: 0xFFFFFF)
+                        if isDPlayerTuple {
+                            let body = stringValueStatic(tuple[4])
+                            let fallbackAuthor = stringValueStatic(tuple[3])
+                            text = body.isEmpty ? fallbackAuthor : body
+                            cid = tuple.count > 5 ? stringValueStatic(tuple[5]) : ""
+                        } else {
+                            text = stringValueStatic(tuple[3])
+                            cid = stringValueStatic(tuple[4])
+                        }
+                    } else if tuple.count == 4 {
+                        let dplayerNum = isNumericZeroOneTwo(tuple[1]) && (intValue(tuple[1]) == 0 || intValue(tuple[1]) == 2)
+                        modeRaw = parseModeCode(tuple[1], fallback: 1, dplayerNumeric: dplayerNum)
+                        colorRaw = parseColorValue(tuple[2], fallback: 0xFFFFFF)
+                        text = stringValueStatic(tuple[3])
+                        cid = ""
+                    } else {
+                        // 3-tuple: [timeSec, color, text]
+                        modeRaw = 1
+                        colorRaw = parseColorValue(tuple[1], fallback: 0xFFFFFF)
+                        text = stringValueStatic(tuple[2])
+                        cid = ""
+                    }
+
                     appendIfAllowed(
                         to: &parsed,
                         id: cid,
@@ -1917,23 +3123,42 @@ public final class DanmuService: @unchecked Sendable {
                         filter: filter
                     )
                 } else if let dict = entry as? [String: Any] {
-                    let text = stringValueStatic(dict["m"] ?? dict["text"] ?? dict["content"])
-                    var timeSec = doubleValue(dict["time"] ?? dict["t"]) ?? -1.0
+                    let text = firstNonEmptyCommentText(in: dict)
+                    var timeSec = doubleValue(dict["time"] ?? dict["t"] ?? dict["timepoint"]) ?? -1.0
                     if let tMs = intValue(dict["timeMs"]) {
                         timeSec = Double(tMs) / 1000.0
                     }
-                    var modeRaw = intValue(dict["mode"]) ?? 1
-                    var colorRaw = UInt32(max(0, intValue(dict["color"] ?? dict["rgbColor"]) ?? 0xFFFFFF))
+                    var modeRaw = parseModeCode(dict["mode"] ?? dict["type"], fallback: 1, dplayerNumeric: false)
+                    var colorRaw = parseColorValue(dict["color"] ?? dict["rgbColor"], fallback: 0xFFFFFF)
                     if let pField = dict["p"] as? String {
-                        let parts = pField.components(separatedBy: ",")
+                        let parts = splitCommaPreservingParens(pField)
                         if let t = Double(parts.first?.trimmingCharacters(in: .whitespaces) ?? "") {
                             timeSec = t
                         }
-                        if parts.count > 1, let m = Int(parts[1].trimmingCharacters(in: .whitespaces)) {
-                            modeRaw = m
-                        }
-                        if parts.count > 2, let c = UInt32(parts[2].trimmingCharacters(in: .whitespaces)) {
-                            colorRaw = c
+                        if parts.count > 2 {
+                            let s1 = parts[1].trimmingCharacters(in: .whitespaces)
+                            let s2 = parts[2].trimmingCharacters(in: .whitespaces)
+                            let s1HexOrBig = s1.hasPrefix("#") || s1.lowercased().hasPrefix("0x") || s1.lowercased().hasPrefix("rgb(") || s1.count > 2
+                            let s2HexOrBig = s2.hasPrefix("#") || s2.lowercased().hasPrefix("0x") || s2.lowercased().hasPrefix("rgb(") || s2.count > 2
+                            if !s1HexOrBig && s2HexOrBig {
+                                modeRaw = parseModeCode(s1, fallback: 1, dplayerNumeric: false)
+                                colorRaw = parseColorValue(s2, fallback: 0xFFFFFF)
+                            } else if s1HexOrBig && !s2HexOrBig {
+                                colorRaw = parseColorValue(s1, fallback: 0xFFFFFF)
+                                modeRaw = parseModeCode(s2, fallback: 1, dplayerNumeric: false)
+                            } else {
+                                let v1 = parseModeCode(s1, fallback: 1, dplayerNumeric: false)
+                                let v2 = parseColorValue(s2, fallback: 0xFFFFFF)
+                                if v1 <= 8 && v2 > 8 {
+                                    modeRaw = v1
+                                    colorRaw = v2
+                                } else {
+                                    colorRaw = parseColorValue(s1, fallback: 0xFFFFFF)
+                                    modeRaw = parseModeCode(s2, fallback: 1, dplayerNumeric: false)
+                                }
+                            }
+                        } else if parts.count > 1 {
+                            colorRaw = parseColorValue(parts[1], fallback: 0xFFFFFF)
                         }
                     }
                     guard timeSec >= 0 else { continue }
@@ -1961,14 +3186,422 @@ public final class DanmuService: @unchecked Sendable {
 
     // MARK: - Private Helpers
 
+    /// Splits a comma-separated attribute list (`p="..."`) without breaking `rgb(r,g,b)` tuples.
+    private static func splitCommaPreservingParens(_ raw: String) -> [String] {
+        var parts: [String] = []
+        var current = ""
+        var depth = 0
+        for ch in raw {
+            if ch == "(" {
+                depth += 1
+                current.append(ch)
+            } else if ch == ")" {
+                if depth > 0 { depth -= 1 }
+                current.append(ch)
+            } else if ch == "," && depth == 0 {
+                parts.append(current)
+                current = ""
+            } else {
+                current.append(ch)
+            }
+        }
+        parts.append(current)
+        return parts
+    }
+
+    private enum FiveTupleConvention {
+        case dplayerNumeric
+        case dplayerStandard
+        case legacyTextCid
+        case auto
+    }
+
+    private static func detectFiveTupleConvention(in list: [Any]) -> FiveTupleConvention {
+        var sawFiveTuple = false
+        var sawStringMode = false
+        var sawHexOrCssColor = false
+        var sawZeroOrTwoMode = false
+        var sawFourOrFiveMode = false
+        var sawEmptyAuthorWithText = false
+        var sawDPlayerSingleHeuristic = false
+        var sawLegacyTextCidHeuristic = false
+
+        var inspected = 0
+        for entry in list {
+            guard let tuple = entry as? [Any], tuple.count >= 5 else { continue }
+            sawFiveTuple = true
+            inspected += 1
+            if let s = tuple[1] as? String {
+                let low = s.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+                if ["right", "top", "bottom", "scroll", "rtl", "left", "ltr", "normal"].contains(low) {
+                    sawStringMode = true
+                } else if let m = Int(low) {
+                    if m == 0 || m == 2 { sawZeroOrTwoMode = true }
+                    if m == 4 || m == 5 { sawFourOrFiveMode = true }
+                }
+            } else if let m = intValue(tuple[1]) {
+                if m == 0 || m == 2 { sawZeroOrTwoMode = true }
+                if m == 4 || m == 5 { sawFourOrFiveMode = true }
+            }
+            if let cs = tuple[2] as? String {
+                let trimC = cs.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+                if trimC.hasPrefix("#") || trimC.hasPrefix("0x") || trimC.hasPrefix("rgb(") {
+                    sawHexOrCssColor = true
+                }
+            }
+            let s3 = stringValueStatic(tuple[3])
+            let s4 = stringValueStatic(tuple[4])
+            if s3.isEmpty && !s4.isEmpty {
+                sawEmptyAuthorWithText = true
+            } else if !s3.isEmpty && !s4.isEmpty {
+                let s3LooksId = looksLikeShortAsciiIdentifier(s3)
+                let s4LooksId = looksLikeShortAsciiIdentifier(s4)
+                if s3LooksId && !s4LooksId {
+                    sawDPlayerSingleHeuristic = true
+                } else if !s3LooksId && s4LooksId {
+                    sawLegacyTextCidHeuristic = true
+                }
+            }
+            if inspected >= 48 { break }
+        }
+
+        guard sawFiveTuple else { return .auto }
+        if sawZeroOrTwoMode && !sawFourOrFiveMode {
+            return .dplayerNumeric
+        }
+        if sawFourOrFiveMode
+            && sawLegacyTextCidHeuristic
+            && !sawStringMode
+            && !sawEmptyAuthorWithText
+            && !sawDPlayerSingleHeuristic
+        {
+            return .legacyTextCid
+        }
+        if sawStringMode || sawHexOrCssColor || sawEmptyAuthorWithText || sawZeroOrTwoMode {
+            return .dplayerStandard
+        }
+        if sawDPlayerSingleHeuristic && !sawLegacyTextCidHeuristic {
+            return .dplayerStandard
+        }
+        if sawLegacyTextCidHeuristic && !sawDPlayerSingleHeuristic {
+            return .legacyTextCid
+        }
+        return .auto
+    }
+
+    private static func isSingleFiveTupleDPlayer(_ tuple: [Any]) -> Bool {
+        guard tuple.count >= 5 else { return false }
+        if let s = tuple[1] as? String {
+            let low = s.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+            if ["right", "top", "bottom", "scroll", "rtl", "left", "ltr", "normal"].contains(low) {
+                return true
+            }
+        }
+        if let m = intValue(tuple[1]), m == 0 || m == 2 {
+            return true
+        }
+        let s3 = stringValueStatic(tuple[3])
+        let s4 = stringValueStatic(tuple[4])
+        if s3.isEmpty && !s4.isEmpty { return true }
+        if !s4.isEmpty && looksLikeShortAsciiIdentifier(s3) && !looksLikeShortAsciiIdentifier(s4) {
+            return true
+        }
+        if let m = intValue(tuple[1]), (m == 4 || m == 5),
+           !s3.isEmpty && !s4.isEmpty && !looksLikeShortAsciiIdentifier(s3) && looksLikeShortAsciiIdentifier(s4)
+        {
+            return false
+        }
+        if let cs = tuple[2] as? String {
+            let low = cs.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+            if low.hasPrefix("#") || low.hasPrefix("0x") || low.hasPrefix("rgb(") {
+                return true
+            }
+        }
+        return false
+    }
+
+    private static func isNumericZeroOneTwo(_ raw: Any?) -> Bool {
+        guard let v = intValue(raw) else { return false }
+        return v == 0 || v == 1 || v == 2
+    }
+
+    private static func looksLikeShortAsciiIdentifier(_ s: String) -> Bool {
+        guard !s.isEmpty, s.count <= 32 else { return false }
+        return s.unicodeScalars.allSatisfy { u in
+            (u.value >= 0x30 && u.value <= 0x39)
+                || (u.value >= 0x41 && u.value <= 0x5A)
+                || (u.value >= 0x61 && u.value <= 0x7A)
+                || u == "_" || u == "-" || u == "."
+        }
+    }
+
+    private static func firstNonEmptyCommentText(in dict: [String: Any]) -> String {
+        for key in ["m", "text", "content", "txt", "msg", "v", "body"] {
+            let candidate = stringValueStatic(dict[key])
+            if !candidate.isEmpty { return candidate }
+        }
+        return ""
+    }
+
+    private static func parseModeCode(_ raw: Any?, fallback: Int, dplayerNumeric: Bool) -> Int {
+        guard let raw, !(raw is NSNull) else { return fallback }
+        if let n = raw as? NSNumber, CFGetTypeID(n) != CFBooleanGetTypeID() {
+            let v = n.intValue
+            if dplayerNumeric {
+                switch v {
+                case 0: return 1
+                case 1: return 5
+                case 2: return 4
+                default: break
+                }
+            }
+            return v <= 0 ? 1 : v
+        }
+        let s = stringValueStatic(raw).lowercased()
+        guard !s.isEmpty else { return fallback }
+        switch s {
+        case "right", "scroll", "rtl", "normal": return 1
+        case "top": return 5
+        case "bottom": return 4
+        case "left", "ltr": return 6
+        default: break
+        }
+        if let v = Int(s) {
+            if dplayerNumeric {
+                switch v {
+                case 0: return 1
+                case 1: return 5
+                case 2: return 4
+                default: break
+                }
+            }
+            return v <= 0 ? 1 : v
+        }
+        return fallback
+    }
+
+    private static func parseColorValue(_ raw: Any?, fallback: UInt32) -> UInt32 {
+        guard let raw, !(raw is NSNull) else { return fallback }
+        if let n = raw as? NSNumber, CFGetTypeID(n) != CFBooleanGetTypeID() {
+            let v = n.int64Value
+            return v < 0 ? fallback : UInt32(v & 0x00FF_FFFF)
+        }
+        let s = stringValueStatic(raw)
+        guard !s.isEmpty else { return fallback }
+        let lower = s.lowercased()
+        if lower.hasPrefix("#") {
+            var hex = String(lower.dropFirst()).trimmingCharacters(in: .whitespaces)
+            if hex.count == 3 {
+                let chars = Array(hex)
+                hex = "\(chars[0])\(chars[0])\(chars[1])\(chars[1])\(chars[2])\(chars[2])"
+            } else if hex.count == 8 {
+                hex = String(hex.dropFirst(2))
+            }
+            if let v = UInt32(hex, radix: 16) {
+                return v & 0x00FF_FFFF
+            }
+            return fallback
+        }
+        if lower.hasPrefix("0x") {
+            if let v = UInt32(String(lower.dropFirst(2)), radix: 16) {
+                return v & 0x00FF_FFFF
+            }
+            return fallback
+        }
+        if lower.hasPrefix("rgb("), lower.hasSuffix(")") {
+            let inner = String(lower.dropFirst(4).dropLast())
+            let parts = inner.components(separatedBy: ",")
+            if parts.count >= 3,
+               let r = Int(parts[0].trimmingCharacters(in: .whitespaces)),
+               let g = Int(parts[1].trimmingCharacters(in: .whitespaces)),
+               let b = Int(parts[2].trimmingCharacters(in: .whitespaces))
+            {
+                let cr = UInt32(min(max(r, 0), 255))
+                let cg = UInt32(min(max(g, 0), 255))
+                let cb = UInt32(min(max(b, 0), 255))
+                return (cr << 16) | (cg << 8) | cb
+            }
+            return fallback
+        }
+        if s.allSatisfy({ $0.isNumber }), let v = UInt64(s) {
+            return UInt32(v & 0x00FF_FFFF)
+        }
+        if s.count == 6, let v = UInt32(s, radix: 16) {
+            return v & 0x00FF_FFFF
+        }
+        return fallback
+    }
+
+    private static func stripIllegalXmlControlChars(_ s: String) -> String {
+        var out = ""
+        out.reserveCapacity(s.count)
+        for scalar in s.unicodeScalars {
+            let v = scalar.value
+            if v == 0x09 || v == 0x0A || v == 0x0D || (v >= 0x20 && v <= 0xD7FF) || (v >= 0xE000 && v <= 0xFFFD) || (v >= 0x10000 && v <= 0x10FFFF) {
+                out.unicodeScalars.append(scalar)
+            }
+        }
+        return out
+    }
+
+    private static func parseLooseQueryItems(fromQueryString rawQuery: String) -> [(name: String, value: String)] {
+        let trimmed = rawQuery.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { return [] }
+        if let comps = URLComponents(string: "http://proxy.invalid/?" + trimmed),
+           let items = comps.queryItems,
+           !items.isEmpty
+        {
+            return items.map { ($0.name, $0.value ?? "") }
+        }
+        // Fallback for TVBox proxy URIs containing unencoded non-ASCII characters (e.g. Chinese titles)
+        var out: [(String, String)] = []
+        for pair in trimmed.split(separator: "&", omittingEmptySubsequences: true) {
+            if let eq = pair.firstIndex(of: "=") {
+                let rawK = String(pair[..<eq])
+                let rawV = String(pair[pair.index(after: eq)...])
+                let k = rawK.replacingOccurrences(of: "+", with: " ").removingPercentEncoding ?? rawK
+                let v = rawV.replacingOccurrences(of: "+", with: " ").removingPercentEncoding ?? rawV
+                if !k.isEmpty { out.append((k, v)) }
+            } else {
+                let rawK = String(pair)
+                let k = rawK.replacingOccurrences(of: "+", with: " ").removingPercentEncoding ?? rawK
+                if !k.isEmpty { out.append((k, "")) }
+            }
+        }
+        return out
+    }
+
+    private static func extractProxyFallbackHttpUrl(from raw: String) -> String? {
+        let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { return nil }
+        let lower = trimmed.lowercased()
+        let queryPart: String?
+        if lower.hasPrefix("proxy://") {
+            var rest = String(trimmed.dropFirst("proxy://".count))
+            if rest.lowercased().hasPrefix("proxy?") {
+                rest = String(rest.dropFirst("proxy?".count))
+            } else if rest.hasPrefix("?") {
+                rest.removeFirst()
+            }
+            queryPart = rest
+        } else if let qIdx = trimmed.firstIndex(of: "?") {
+            queryPart = String(trimmed[trimmed.index(after: qIdx)...])
+        } else {
+            queryPart = nil
+        }
+        guard let q = queryPart, !q.isEmpty else { return nil }
+        let items = parseLooseQueryItems(fromQueryString: q)
+        for key in ["url", "danmaku", "danmu", "path"] {
+            if let rawVal = items.first(where: { $0.name.lowercased() == key })?.value {
+                let candidate = rawVal.trimmingCharacters(in: .whitespacesAndNewlines)
+                let low = candidate.lowercased()
+                guard low.hasPrefix("http://") || low.hasPrefix("https://"),
+                      let parsed = URL(string: CmsParser.normalizeUrl(candidate)),
+                      parsed.user == nil,
+                      parsed.password == nil,
+                      !isLoopbackHost(parsed.host)
+                else { continue }
+                return candidate
+            }
+        }
+        return nil
+    }
+
+    private static func httpOriginKey(for url: URL) -> String? {
+        guard let scheme = url.scheme?.lowercased(),
+              (scheme == "http" || scheme == "https"),
+              let host = url.host?.lowercased(),
+              !host.isEmpty
+        else { return nil }
+        let port = url.port ?? (scheme == "https" ? 443 : 80)
+        return "\(scheme)://\(host):\(port)"
+    }
+
+    private static func areSameHttpOrigin(_ a: String, _ b: String) -> Bool {
+        guard let ua = URL(string: CmsParser.normalizeUrl(a)),
+              let ub = URL(string: CmsParser.normalizeUrl(b)),
+              let ka = httpOriginKey(for: ua),
+              let kb = httpOriginKey(for: ub)
+        else { return false }
+        return ka == kb
+    }
+
+    private static func isLoopbackIPv4(_ addr: in_addr) -> Bool {
+        let hostOrder = UInt32(bigEndian: addr.s_addr)
+        let firstOctet = (hostOrder >> 24) & 0xFF
+        return firstOctet == 127 || hostOrder == 0
+    }
+
+    private static func isLoopbackHost(_ rawHost: String?) -> Bool {
+        guard var host = rawHost?.trimmingCharacters(in: .whitespacesAndNewlines).lowercased(),
+              !host.isEmpty
+        else { return false }
+        if host.hasPrefix("[") && host.hasSuffix("]") && host.count >= 2 {
+            host = String(host.dropFirst().dropLast())
+        }
+        while host.hasSuffix(".") {
+            host.removeLast()
+        }
+        guard !host.isEmpty else { return false }
+        if host == "localhost" || host.hasSuffix(".localhost") {
+            return true
+        }
+        var v4 = in_addr()
+        if host.withCString({ inet_pton(AF_INET, $0, &v4) == 1 }) {
+            return isLoopbackIPv4(v4)
+        }
+        if host.withCString({ inet_aton($0, &v4) != 0 }) {
+            return isLoopbackIPv4(v4)
+        }
+        var v6 = in6_addr()
+        if host.withCString({ inet_pton(AF_INET6, $0, &v6) == 1 }) {
+            let bytes: [UInt8] = withUnsafeBytes(of: &v6) { Array($0) }
+            guard bytes.count == 16 else { return false }
+            let isUnspecified = bytes.allSatisfy { $0 == 0 }
+            let isLoopback = bytes[0..<15].allSatisfy { $0 == 0 } && bytes[15] == 1
+            if isUnspecified || isLoopback { return true }
+            let isV4Mapped = bytes[0..<10].allSatisfy { $0 == 0 }
+                && bytes[10] == 0xFF && bytes[11] == 0xFF
+            if isV4Mapped {
+                let mappedRaw = (UInt32(bytes[12]) << 24)
+                    | (UInt32(bytes[13]) << 16)
+                    | (UInt32(bytes[14]) << 8)
+                    | UInt32(bytes[15])
+                return isLoopbackIPv4(in_addr(s_addr: mappedRaw.bigEndian))
+            }
+        }
+        return false
+    }
+
+    private static func parseSimpleSetCookiePairs(_ header: String) -> [String: String] {
+        var out: [String: String] = [:]
+        let attrNames: Set<String> = [
+            "path", "domain", "expires", "max-age", "samesite", "priority", "partitioned",
+        ]
+        // Split cookie definitions without breaking Expires weekday commas
+        let segments = header.components(separatedBy: ";")
+        for seg in segments {
+            let trimmed = seg.trimmingCharacters(in: .whitespacesAndNewlines)
+            guard let eq = trimmed.firstIndex(of: "=") else { continue }
+            var name = String(trimmed[..<eq]).trimmingCharacters(in: .whitespacesAndNewlines)
+            let value = String(trimmed[trimmed.index(after: eq)...]).trimmingCharacters(in: .whitespacesAndNewlines)
+            if let comma = name.lastIndex(of: ",") {
+                name = String(name[name.index(after: comma)...]).trimmingCharacters(in: .whitespacesAndNewlines)
+            }
+            guard !name.isEmpty, !attrNames.contains(name.lowercased()) else { continue }
+            out[name] = value
+        }
+        return out
+    }
+
     private static func extractJsonCommentList(from root: Any) -> [Any]? {
         if let arr = root as? [Any] { return arr }
         guard let map = root as? [String: Any] else { return nil }
-        for key in ["comments", "danmuku", "danmaku", "danmu", "data", "list"] {
+        for key in ["comments", "danmuku", "danmaku", "danmu", "data", "list", "items", "barrage"] {
             if let arr = map[key] as? [Any] { return arr }
         }
         if let inner = map["data"] as? [String: Any] {
-            for key in ["comments", "danmuku", "danmaku", "danmu", "list"] {
+            for key in ["comments", "danmuku", "danmaku", "danmu", "list", "items", "barrage"] {
                 if let arr = inner[key] as? [Any] { return arr }
             }
         }
@@ -1991,7 +3624,10 @@ public final class DanmuService: @unchecked Sendable {
         filter: DanmuBlockFilter
     ) {
         guard timeSec.isFinite, timeSec >= 0 else { return }
-        let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        let cleaned = text.unicodeScalars.map { scalar -> String in
+            CharacterSet.controlCharacters.contains(scalar) ? " " : String(scalar)
+        }.joined()
+        let trimmed = cleaned.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty, !filter.shouldBlock(trimmed) else { return }
         let mode: DanmuMode
         switch modeCode {
@@ -2035,8 +3671,40 @@ public final class DanmuService: @unchecked Sendable {
         request.setValue(digest, forHTTPHeaderField: "X-Signature")
     }
 
-    private static func unescapeXml(_ s: String) -> String {
-        s.replacingOccurrences(of: "&lt;", with: "<")
+    private static func unescapeXml(_ raw: String) -> String {
+        var s = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+        if s.hasPrefix("<![CDATA[") && s.hasSuffix("]]>") {
+            let inner = String(s.dropFirst(9).dropLast(3))
+            if !inner.contains("]]>") {
+                return inner
+            }
+            s = inner
+        } else if s.contains("<![CDATA[") {
+            s = s.replacingOccurrences(of: "<![CDATA[", with: "").replacingOccurrences(of: "]]>", with: "")
+        }
+        if s.contains("&#") {
+            let ns = s as NSString
+            let matches = xmlNumericEntityRegex.matches(in: s, range: NSRange(location: 0, length: ns.length))
+            if !matches.isEmpty {
+                var rebuilt = s
+                for m in matches.reversed() {
+                    guard let fullRange = Range(m.range, in: rebuilt) else { continue }
+                    let codePoint: UInt32?
+                    if m.range(at: 1).location != NSNotFound, let hexRange = Range(m.range(at: 1), in: rebuilt) {
+                        codePoint = UInt32(rebuilt[hexRange], radix: 16)
+                    } else if m.range(at: 2).location != NSNotFound, let decRange = Range(m.range(at: 2), in: rebuilt) {
+                        codePoint = UInt32(rebuilt[decRange], radix: 10)
+                    } else {
+                        codePoint = nil
+                    }
+                    if let cp = codePoint, let scalar = UnicodeScalar(cp) {
+                        rebuilt.replaceSubrange(fullRange, with: String(scalar))
+                    }
+                }
+                s = rebuilt
+            }
+        }
+        return s.replacingOccurrences(of: "&lt;", with: "<")
             .replacingOccurrences(of: "&gt;", with: ">")
             .replacingOccurrences(of: "&quot;", with: "\"")
             .replacingOccurrences(of: "&apos;", with: "'")
@@ -2045,13 +3713,13 @@ public final class DanmuService: @unchecked Sendable {
     }
 
     private static func doubleValue(_ any: Any?) -> Double? {
-        if let n = any as? NSNumber { return n.doubleValue }
+        if let n = any as? NSNumber, CFGetTypeID(n) != CFBooleanGetTypeID() { return n.doubleValue }
         if let s = any as? String { return Double(s.trimmingCharacters(in: .whitespacesAndNewlines)) }
         return nil
     }
 
     private static func intValue(_ any: Any?) -> Int? {
-        if let n = any as? NSNumber { return n.intValue }
+        if let n = any as? NSNumber, CFGetTypeID(n) != CFBooleanGetTypeID() { return n.intValue }
         if let s = any as? String { return Int(s.trimmingCharacters(in: .whitespacesAndNewlines)) }
         return nil
     }
@@ -2059,7 +3727,7 @@ public final class DanmuService: @unchecked Sendable {
     private static func stringValueStatic(_ any: Any?) -> String {
         guard let any = any, !(any is NSNull) else { return "" }
         if let s = any as? String { return s.trimmingCharacters(in: .whitespacesAndNewlines) }
-        if let n = any as? NSNumber { return n.stringValue }
+        if let n = any as? NSNumber, CFGetTypeID(n) != CFBooleanGetTypeID() { return n.stringValue }
         return ""
     }
 

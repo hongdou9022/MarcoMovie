@@ -50,11 +50,16 @@ public final class SceneDelegate: UIResponder, UIWindowSceneDelegate {
         self.window = window
         self.rootCoordinator = coordinator
 
+        SimulatorVerificationHook.applyIfNeeded(to: coordinator)
+        RemoteNoticeCoordinator.shared.attach(windowScene: windowScene, rootController: coordinator)
+
         if let urlContext = connectionOptions.urlContexts.first {
             handleIncomingDeepLink(urlContext.url)
         }
+    }
 
-        SimulatorVerificationHook.applyIfNeeded(to: coordinator)
+    public func sceneDidDisconnect(_ scene: UIScene) {
+        RemoteNoticeCoordinator.shared.detach(windowScene: scene as? UIWindowScene)
     }
 
     public func scene(_ scene: UIScene, openURLContexts URLContexts: Set<UIOpenURLContext>) {
@@ -65,6 +70,7 @@ public final class SceneDelegate: UIResponder, UIWindowSceneDelegate {
     public func sceneWillEnterForeground(_ scene: UIScene) {
         NetworkPathTransitionCoordinator.shared.sampleNow(trigger: "sceneWillEnterForeground")
         AppStateStore.shared.handleSceneWillEnterForeground()
+        RemoteNoticeCoordinator.shared.onForeground(windowScene: scene as? UIWindowScene)
     }
 
     public func sceneDidBecomeActive(_ scene: UIScene) {
@@ -78,8 +84,10 @@ public final class SceneDelegate: UIResponder, UIWindowSceneDelegate {
     }
 
     private func handleIncomingDeepLink(_ url: URL) {
+        guard !RemoteNoticeCoordinator.shared.isBlockingActive else { return }
         Task { @MainActor [weak self] in
             guard let self = self, let root = self.rootCoordinator else { return }
+            guard !RemoteNoticeCoordinator.shared.isBlockingActive else { return }
             do {
                 guard let message = try await AppStateStore.shared.handleDeepLink(url) else { return }
                 let alert = UIAlertController(title: "配置绑定", message: message, preferredStyle: .alert)

@@ -38,7 +38,7 @@ on:
       - "v*"
 
 concurrency:
-  group: ${{ github.workflow }}-${{ github.ref }}${{ inputs.target == 'harmonyos-native-preview' && '-native-preview' || '' }}
+  group: ${{ github.workflow }}-${{ github.ref }}${{ inputs.target && format('-{0}', inputs.target) || '' }}
   cancel-in-progress: true
 
 jobs:

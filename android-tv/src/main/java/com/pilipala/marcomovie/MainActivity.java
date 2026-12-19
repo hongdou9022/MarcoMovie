@@ -646,7 +646,7 @@ public final class MainActivity extends Activity {
     Screen current;
     Cms.Config config;
     android.content.SharedPreferences prefs;
-    boolean privateMode, switchingPrivacy;
+    volatile boolean privateMode, switchingPrivacy;
 
     @Override
     public File getFilesDir() {
@@ -1050,6 +1050,9 @@ public final class MainActivity extends Activity {
 
     /** Foreground activity that source extensions may need for dialogs; cleared on destroy. */
     static volatile MainActivity activeActivity;
+
+    /** Plugin site key that crashed the prior launch; kept manual on recovery to avoid crash loops. */
+    String crashRecoveredDeferredSite = "";
 
     /**
      * Extension background threads must never take the whole app down. Main-thread errors and
@@ -1547,7 +1550,8 @@ public final class MainActivity extends Activity {
         if (NetdiskCookieSync.recordObservedPluginPref(name)) {
             AppLog.i("CspEngine", "activity opened SharedPreferences: " + name);
         }
-        return CspEngine.wrapObservedSharedPreferences(name, super.getSharedPreferences(name, mode));
+        return CspEngine.wrapObservedSharedPreferences(
+                name, super.getSharedPreferences(name, mode));
     }
 
     @Override
@@ -1822,6 +1826,11 @@ public final class MainActivity extends Activity {
             if (isTvDevice()) {
                 ImageLoader.prewarmDiskIndexAsync(this);
                 ImmersivePoster.prewarmDiskIndexAsync(this);
+                if (worker != null) {
+                    final android.content.SharedPreferences bootPrefs = prefs;
+                    worker.execute(
+                            () -> TvHardwareCapability.syncDisabledPrefsIfNeeded(this, bootPrefs));
+                }
                 if (!privateMode) {
                     DoubanScoreRepository.prewarmDiskCacheAsync(this);
                 }
@@ -1836,6 +1845,7 @@ public final class MainActivity extends Activity {
             if (HomeScreen.canRestoreDeferredLibrary(
                     isTvDevice() && !privateMode, config, selected, crashedSite)) {
                 // The public home can show this source without executing the failed operation.
+                crashRecoveredDeferredSite = selected == null ? "" : selected;
                 prefs.edit().putString(Prefs.LOADING_SITE, "").apply();
             } else {
                 clearRecoveredCrashSite(prefs);
@@ -1885,9 +1895,7 @@ public final class MainActivity extends Activity {
                         if (isFinishing() || isDestroyed()) return;
                         if (isTvDevice()
                                 && !tryClaimColdStartupTaskSlot(
-                                        "startup_maint",
-                                        TV_STARTUP_QUIET_WINDOW_MS,
-                                        deferCount)) {
+                                        "startup_maint", TV_STARTUP_QUIET_WINDOW_MS, deferCount)) {
                             deferCount++;
                             ui.postDelayed(this, nextColdStartupRetryDelayMs(4500L));
                             return;
@@ -1917,8 +1925,7 @@ public final class MainActivity extends Activity {
                     }
                 };
         ui.postDelayed(
-                deferredStartupMaintenance,
-                isTvDevice() ? TV_MAINTENANCE_INITIAL_DELAY_MS : 4200L);
+                deferredStartupMaintenance, isTvDevice() ? TV_MAINTENANCE_INITIAL_DELAY_MS : 4200L);
         if (recoveredFromCrash) {
             toast("上次加载该片源时异常退出，已自动重置片源选择");
         } else if (priorBootCrashes >= 2) {
@@ -2776,6 +2783,7 @@ public final class MainActivity extends Activity {
     }
 
     void renderPage(String title, String eyebrow, boolean navigation) {
+        updateScreen = null;
         preparePage(navigation);
         root = newGlassBackdropRoot();
         root.setClipChildren(false);
@@ -3258,10 +3266,12 @@ public final class MainActivity extends Activity {
 
     private boolean isFreshTvGuideInstall() {
         try {
-            android.content.pm.PackageInfo info = getPackageManager().getPackageInfo(getPackageName(), 0);
+            android.content.pm.PackageInfo info =
+                    getPackageManager().getPackageInfo(getPackageName(), 0);
             return OnboardingScreen.Controller.isFreshInstallation(
                     info.firstInstallTime, info.lastUpdateTime);
-        } catch (android.content.pm.PackageManager.NameNotFoundException | RuntimeException ignored) {
+        } catch (android.content.pm.PackageManager.NameNotFoundException
+                | RuntimeException ignored) {
             // Missing platform evidence must not trigger a repeat first-run experience on TV.
             return false;
         }
@@ -3562,6 +3572,9 @@ public final class MainActivity extends Activity {
     @Override
     public void onBackPressed() {
         invalidateLiveAutoPlayIntents();
+        if (RemoteNoticeManager.get(this).handleBackPressed(this)) {
+            return;
+        }
         if (!layoutReady && current == null) {
             super.onBackPressed();
             return;
@@ -4792,6 +4805,7 @@ public final class MainActivity extends Activity {
     private String cachedDisplayWatchHistoryRaw;
     private Cms.Config cachedDisplayWatchHistoryConfig;
     private int cachedDisplayWatchHistorySiteCount = -1;
+    private Boolean cachedDisplayWatchHistoryCrossSourceMerge;
     private java.util.List<WatchHistory.Entry> cachedDisplayWatchHistoryEntries;
 
     void invalidateWatchHistoryCache() {
@@ -4801,6 +4815,7 @@ public final class MainActivity extends Activity {
             cachedDisplayWatchHistoryRaw = null;
             cachedDisplayWatchHistoryConfig = null;
             cachedDisplayWatchHistorySiteCount = -1;
+            cachedDisplayWatchHistoryCrossSourceMerge = null;
             cachedDisplayWatchHistoryEntries = null;
         }
     }
@@ -4814,6 +4829,7 @@ public final class MainActivity extends Activity {
             Cms.Config snapConfig = config;
             int snapSiteCount =
                     snapConfig != null && snapConfig.sites != null ? snapConfig.sites.size() : 0;
+            boolean mergeAcrossSources = TvCrossSourceHistoryMerger.isEnabled(this);
             java.util.List<WatchHistory.Entry> parsed;
             synchronized (WATCH_HISTORY_CACHE_LOCK) {
                 if (cachedWatchHistoryEntries != null && raw.equals(cachedWatchHistoryRaw)) {
@@ -4821,7 +4837,9 @@ public final class MainActivity extends Activity {
                     if (cachedDisplayWatchHistoryEntries != null
                             && raw.equals(cachedDisplayWatchHistoryRaw)
                             && cachedDisplayWatchHistoryConfig == snapConfig
-                            && cachedDisplayWatchHistorySiteCount == snapSiteCount) {
+                            && cachedDisplayWatchHistorySiteCount == snapSiteCount
+                            && Boolean.valueOf(mergeAcrossSources)
+                                    .equals(cachedDisplayWatchHistoryCrossSourceMerge)) {
                         return;
                     }
                 } else {
@@ -4840,13 +4858,16 @@ public final class MainActivity extends Activity {
             }
             if (!WatchHistory.isCorrupted()) {
                 java.util.List<WatchHistory.Entry> collapsed =
-                        WatchHistory.collapseCrossDeviceDuplicates(
-                                parsed, snapConfig != null ? snapConfig.sites : null);
+                        TvCrossSourceHistoryMerger.collapseForDisplay(
+                                parsed,
+                                snapConfig != null ? snapConfig.sites : null,
+                                mergeAcrossSources);
                 synchronized (WATCH_HISTORY_CACHE_LOCK) {
                     if (!WatchHistory.isCorrupted() && raw.equals(cachedWatchHistoryRaw)) {
                         cachedDisplayWatchHistoryRaw = raw;
                         cachedDisplayWatchHistoryConfig = snapConfig;
                         cachedDisplayWatchHistorySiteCount = snapSiteCount;
+                        cachedDisplayWatchHistoryCrossSourceMerge = mergeAcrossSources;
                         cachedDisplayWatchHistoryEntries = collapsed;
                     }
                 }
@@ -4918,6 +4939,7 @@ public final class MainActivity extends Activity {
         Cms.Config snapConfig = config;
         int snapSiteCount =
                 snapConfig != null && snapConfig.sites != null ? snapConfig.sites.size() : 0;
+        boolean mergeAcrossSources = TvCrossSourceHistoryMerger.isEnabled(this);
         String currentRaw;
         synchronized (WATCH_HISTORY_CACHE_LOCK) {
             currentRaw = cachedWatchHistoryRaw;
@@ -4925,19 +4947,24 @@ public final class MainActivity extends Activity {
                     && currentRaw != null
                     && currentRaw.equals(cachedDisplayWatchHistoryRaw)
                     && cachedDisplayWatchHistoryConfig == snapConfig
-                    && cachedDisplayWatchHistorySiteCount == snapSiteCount) {
+                    && cachedDisplayWatchHistorySiteCount == snapSiteCount
+                    && Boolean.valueOf(mergeAcrossSources)
+                            .equals(cachedDisplayWatchHistoryCrossSourceMerge)) {
                 return cachedDisplayWatchHistoryEntries;
             }
         }
         java.util.List<WatchHistory.Entry> collapsed =
-                WatchHistory.collapseCrossDeviceDuplicates(
-                        rawEntries, snapConfig != null ? snapConfig.sites : null);
+                TvCrossSourceHistoryMerger.collapseForDisplay(
+                        rawEntries,
+                        snapConfig != null ? snapConfig.sites : null,
+                        mergeAcrossSources);
         if (currentRaw != null && !WatchHistory.isCorrupted()) {
             synchronized (WATCH_HISTORY_CACHE_LOCK) {
                 if (currentRaw.equals(cachedWatchHistoryRaw)) {
                     cachedDisplayWatchHistoryRaw = currentRaw;
                     cachedDisplayWatchHistoryConfig = snapConfig;
                     cachedDisplayWatchHistorySiteCount = snapSiteCount;
+                    cachedDisplayWatchHistoryCrossSourceMerge = mergeAcrossSources;
                     cachedDisplayWatchHistoryEntries = collapsed;
                 }
             }
@@ -4964,8 +4991,11 @@ public final class MainActivity extends Activity {
     void removeWatchHistoryEntry(final WatchHistory.Entry target, final Runnable onUiComplete) {
         if (target == null) return;
         final java.util.List<String> keys =
-                WatchHistory.matchingDuplicateKeys(
-                        watchHistory(), target, config != null ? config.sites : null);
+                TvCrossSourceHistoryMerger.matchingKeysForRemoval(
+                        watchHistory(),
+                        target,
+                        config != null ? config.sites : null,
+                        TvCrossSourceHistoryMerger.isEnabled(this));
         invalidateWatchHistoryCache();
         WatchHistory.enqueueRemoveAll(
                 historyPersistence(),
@@ -5130,6 +5160,13 @@ public final class MainActivity extends Activity {
 
         if (markerHost != null && markerHost.key(event)) return true;
 
+        // Hard guard: while an owned modal TV dialog or QR bubble is showing, never let stray
+        // remote keys leak through to the underlying Home/Detail/Player window during focus
+        // handoff.
+        if (isTvDevice() && isOwnModalDialogShowing()) {
+            return true;
+        }
+
         if (shortcutScreen != current) {
             homeKeys.reset();
             shortcutScreen = current;
@@ -5197,7 +5234,9 @@ public final class MainActivity extends Activity {
     boolean isOwnModalDialogShowing() {
         return (sourceDialog != null && sourceDialog.isShowing())
                 || (appDialog != null && appDialog.isShowing())
-                || (accountDialog != null && accountDialog.isShowing());
+                || (accountDialog != null && accountDialog.isShowing())
+                || NetdiskQrBubble.isBubblePopupShowing()
+                || RemoteNoticeManager.isAnyDialogShowing();
     }
 
     @Override
@@ -5237,6 +5276,9 @@ public final class MainActivity extends Activity {
         }
         ImmersivePoster.trimMemory(level);
         GlobalSearchScreen.trimMemory(level);
+        if (level >= TRIM_MEMORY_RUNNING_LOW) {
+            TvMediaBadgePacks.clearCache();
+        }
     }
 
     @Override
@@ -5258,6 +5300,7 @@ public final class MainActivity extends Activity {
         }
         ImmersivePoster.trimMemory(TRIM_MEMORY_COMPLETE);
         GlobalSearchScreen.trimMemory(TRIM_MEMORY_COMPLETE);
+        TvMediaBadgePacks.clearCache();
     }
 
     volatile long lastUserInteractionUptimeMs;
@@ -5337,9 +5380,7 @@ public final class MainActivity extends Activity {
                         });
         ui.removeCallbacks(automaticUpdate);
         autoUpdateDeferCount = 0;
-        ui.postDelayed(
-                automaticUpdate,
-                isTvDevice() ? TV_AUTO_UPDATE_INITIAL_DELAY_MS : 4000L);
+        ui.postDelayed(automaticUpdate, isTvDevice() ? TV_AUTO_UPDATE_INITIAL_DELAY_MS : 4000L);
     }
 
     @Override
@@ -5368,6 +5409,7 @@ public final class MainActivity extends Activity {
         if (layoutReady && !privateMode) {
             SourceController.runDailyAutoUpdateIfNeeded(this, false);
         }
+        RemoteNoticeManager.get(this).onActivityForeground(this);
     }
 
     @Override
@@ -5415,6 +5457,7 @@ public final class MainActivity extends Activity {
             if (session.dialog != null) session.dialog.dismiss();
         }
         CrashReportDialog.closeActiveShareSession();
+        NetdiskQrBubble.dismissActive(false);
         TvQrInputHelper.dismissActive();
         if (searchScreen != null) {
             searchScreen.closeQrServer();
@@ -5465,9 +5508,18 @@ public final class MainActivity extends Activity {
             PrivacySpace.active = false;
         }
         if (activeActivity == this) activeActivity = null;
+        RemoteNoticeManager.get(this).onActivityDestroyed(this);
         cancelActiveTransition();
         dismissOnboarding();
         clearPlaybackLoading();
+        NetdiskQrBubble.dismissActive(false);
+        if (accountDialog != null) {
+            try {
+                if (accountDialog.isShowing()) accountDialog.dismiss();
+            } catch (Throwable ignored) {
+            }
+            accountDialog = null;
+        }
         TvQrInputHelper.dismissActive();
         SourcePicker.clearCachedShell(this);
         detachRetainedHistoryRoot();
@@ -5486,6 +5538,9 @@ public final class MainActivity extends Activity {
         stopMagnet();
         generation++;
         releasePlayer();
+        if (isFinishing() || activeActivity == null) {
+            BlurayIsoProxy.releaseInactiveLeases(null, "");
+        }
         pendingHistoryMigration = null;
         if (layoutReady
                 && !privateMode

@@ -2560,13 +2560,24 @@ final class BlurayIsoProxy implements Closeable {
 
     static void releaseLeaseIfActive(String leaseId) {
         if (leaseId == null || leaseId.trim().isEmpty()) return;
+        String cleanId = leaseId.trim();
+        if (cleanId.equals(LanCastMediaRelay.activeBlurayLeaseId())) return;
         BlurayIsoProxy inst = sharedInstance;
         if (inst == null || inst.closed) return;
-        inst.releaseLease(leaseId.trim());
+        inst.releaseLease(cleanId);
     }
 
     static void releaseInactiveLeases(MainActivity a) {
         releaseInactiveLeases(a, "");
+    }
+
+    static String activeLeaseUrlById(String leaseId) {
+        if (leaseId == null || leaseId.trim().isEmpty()) return "";
+        BlurayIsoProxy inst = sharedInstance;
+        if (inst == null || inst.closed) return "";
+        Lease lease = inst.leases.get(leaseId.trim());
+        if (lease == null || lease.revoked.get()) return "";
+        return inst.leaseUrl(lease);
     }
 
     static void releaseInactiveLeases(MainActivity a, String extraKeepLeaseId) {
@@ -2575,6 +2586,10 @@ final class BlurayIsoProxy implements Closeable {
         Set<String> keep = new HashSet<>();
         if (extraKeepLeaseId != null && !extraKeepLeaseId.trim().isEmpty()) {
             keep.add(extraKeepLeaseId.trim());
+        }
+        String castBlurayLease = LanCastMediaRelay.activeBlurayLeaseId();
+        if (!castBlurayLease.isEmpty()) {
+            keep.add(castBlurayLease);
         }
         if (a != null) {
             collectLeaseId(keep, a.activeEpisode);

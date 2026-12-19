@@ -14,9 +14,9 @@ void main() {
     test('Verbatim Chinese strings match all 7 unified statuses and fallback', () {
       final expectedReasons = <String, String>{
         CmsSite.statusOk: '正常可用',
-        CmsSite.statusNeedsJar: '此来源需要 Spider / JS / JAR 运行环境，基础版尚未支持',
+        CmsSite.statusNeedsJar: '此来源依赖 Android 原生组件（.jar / .so），可在「设置 → 蜘蛛扩展与网关」配对网关或导入脚本扩展包',
         CmsSite.statusUnsupportedType: '暂不支持此类型来源，已保留在列表中',
-        CmsSite.statusAdapterMissing: '此网盘源的原始插件尚未适配当前设备，无法读取原始网盘线路',
+        CmsSite.statusAdapterMissing: '此网盘源的原始插件尚未内置适配，可在「设置 → 蜘蛛扩展与网关」导入脚本扩展包或配对局域网 Android 网关',
         CmsSite.statusExtTooLarge: '扩展参数超过大小上限，无法加载',
         CmsSite.statusCustomSiteUrl: '此来源不是可直接请求的 HTTP(S) CMS',
         CmsSite.statusParserRequired: '需要解析器，当前环境缺少可用解析配置',
@@ -421,7 +421,7 @@ void main() {
       final failureCases = [
         (
           CmsSite(key: 'jar_case', name: 'Spider源', type: 3, api: 'https://site.test/s.jar'),
-          '此来源需要 Spider / JS / JAR 运行环境，基础版尚未支持',
+          '请提供含 csp_ 入口类与 jar/spider 声明的订阅，并配对运行该插件的 Android 网关',
         ),
         (
           CmsSite(key: 'type_case', name: '未知类型源', type: 99, api: 'https://site.test/api'),
@@ -429,7 +429,7 @@ void main() {
         ),
         (
           CmsSite(key: 'adapter_case', name: '网盘未适配源', type: 3, api: 'csp_Pansou'),
-          '此网盘源的原始插件尚未适配当前设备，无法读取原始网盘线路',
+          '此网盘源的原始插件尚未内置适配，可在「设置 → 蜘蛛扩展与网关」导入脚本扩展包或配对局域网 Android 网关',
         ),
         (
           CmsSite(key: 'ext_case', name: '超大参数源', type: 1, api: 'https://site.test/api', extTooLarge: true),

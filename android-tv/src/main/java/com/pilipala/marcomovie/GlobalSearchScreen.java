@@ -104,6 +104,8 @@ public final class GlobalSearchScreen implements AutoCloseable {
     TvSearchImeState imeDraft = new TvSearchImeState();
     Runnable pendingSearch, pendingRender;
     java.util.concurrent.Future<?> suggestionWork;
+    java.util.concurrent.Future<?> onlineSuggestWork;
+    Runnable pendingOnlineSuggest;
     int suggestionSerial;
     int renderedSuggestionTicket = -1;
     String suggestedQuery;
@@ -246,9 +248,7 @@ public final class GlobalSearchScreen implements AutoCloseable {
         if (sub.equals(typed)) return true;
         String pFor = safeTrim(predictedFor);
         String pTitle = safeTrim(predictedTitle);
-        return !typed.isEmpty()
-                && typed.equals(pFor)
-                && (pTitle.isEmpty() || sub.equals(pTitle));
+        return !typed.isEmpty() && typed.equals(pFor) && (pTitle.isEmpty() || sub.equals(pTitle));
     }
 
     static boolean shouldReuseSearchState(
@@ -845,11 +845,15 @@ public final class GlobalSearchScreen implements AutoCloseable {
                     tvResultLayout.scrollToPositionWithOffset(pos, off);
                 }
                 if (targetTag != null && !targetTag.isEmpty()) {
-                    View immediate = retainedRoot != null ? retainedRoot.findViewWithTag(targetTag) : null;
+                    View immediate =
+                            retainedRoot != null ? retainedRoot.findViewWithTag(targetTag) : null;
                     if (immediate != null && immediate.isShown() && immediate.isFocusable()) {
                         a.tvInitialFocus = immediate;
                     } else {
-                        int idx = tvResultAdapter != null ? tvResultAdapter.indexOfTag(targetTag) : -1;
+                        int idx =
+                                tvResultAdapter != null
+                                        ? tvResultAdapter.indexOfTag(targetTag)
+                                        : -1;
                         if (idx >= 0) {
                             focusRestoredCard(idx, pos, off);
                         } else {
@@ -858,8 +862,9 @@ public final class GlobalSearchScreen implements AutoCloseable {
                             tvResultRecycler.post(
                                     () -> {
                                         pendingRestoredResultFocus = false;
-                                        if (!current() || serial != searchSerial || retainedRoot == null)
-                                            return;
+                                        if (!current()
+                                                || serial != searchSerial
+                                                || retainedRoot == null) return;
                                         View delayed = retainedRoot.findViewWithTag(targetTag);
                                         if (delayed != null
                                                 && delayed.isShown()
@@ -1007,7 +1012,9 @@ public final class GlobalSearchScreen implements AutoCloseable {
                         nowMs - resultTime);
         if (reuse) {
             shownLimit =
-                    sourceLimits.containsKey(activeFilter) ? sourceLimits.get(activeFilter) : shownLimit;
+                    sourceLimits.containsKey(activeFilter)
+                            ? sourceLimits.get(activeFilter)
+                            : shownLimit;
             savedResultScroll =
                     sourceScroll.containsKey(activeFilter)
                             ? sourceScroll.get(activeFilter)
@@ -1842,10 +1849,7 @@ public final class GlobalSearchScreen implements AutoCloseable {
             TvCuratedHome.loadAsync(
                     a,
                     catalog -> {
-                        if (current()
-                                && !a.privateMode
-                                && catalog != null
-                                && catalog.live) {
+                        if (current() && !a.privateMode && catalog != null && catalog.live) {
                             HotTitleCatalog.applyToIndex(a, catalog);
                             if (!submitted.isEmpty()) return;
                             if (tvRecentContainer != null
@@ -4133,7 +4137,8 @@ public final class GlobalSearchScreen implements AutoCloseable {
             lChip.setOnClickListener(
                     v -> {
                         if (!current() || a.privateMode || imeDraft.composing()) return;
-                        if (requireTicketMatch && renderedSuggestionTicket != suggestionSerial) return;
+                        if (requireTicketMatch && renderedSuggestionTicket != suggestionSerial)
+                            return;
                         imeDraft.clear();
                         keyboard.set(lTitle);
                         changed();
@@ -4218,6 +4223,14 @@ public final class GlobalSearchScreen implements AutoCloseable {
         renderedSuggestionTicket = -1;
         suggestedQuery = null;
         suggestionUiCallbackPending = false;
+        if (pendingOnlineSuggest != null) {
+            a.ui.removeCallbacks(pendingOnlineSuggest);
+            pendingOnlineSuggest = null;
+        }
+        if (onlineSuggestWork != null) {
+            onlineSuggestWork.cancel(true);
+            onlineSuggestWork = null;
+        }
         if (suggestionWork != null) {
             suggestionWork.cancel(true);
             suggestionWork = null;
@@ -4250,6 +4263,7 @@ public final class GlobalSearchScreen implements AutoCloseable {
     private void updateTitleSuggestions(final boolean suppressAutoSearch) {
         if (suggestionScroll == null || !current() || keyboard == null) return;
         if (a.privateMode || imeDraft.composing()) {
+            if (a.privateMode) TvOnlineSuggest.clearCache();
             hasTitleSuggestionsMatched = false;
             cancelSuggestions();
             if (a.isTvDevice() && tvReservedSuggestZone != null) {
@@ -4296,7 +4310,8 @@ public final class GlobalSearchScreen implements AutoCloseable {
         final boolean numericInitialsAuto =
                 a.isTvDevice()
                         && keyboard.composition().isEmpty()
-                        && isNumericInitialsQuery(query, keyboard.mode(), keyboard.hasPinyinOrigin());
+                        && isNumericInitialsQuery(
+                                query, keyboard.mode(), keyboard.hasPinyinOrigin());
         final boolean pendingNumericTransition =
                 a.isTvDevice()
                         && keyboard.composition().isEmpty()
@@ -4320,244 +4335,302 @@ public final class GlobalSearchScreen implements AutoCloseable {
                                     }
                                 if (Thread.currentThread().isInterrupted()) return;
                                 PhoneticSearchIndex index = a.phonetic;
-                                final List<String> values =
+                                final List<String> localValues =
                                         index == null
                                                 ? Collections.emptyList()
-                                                : index.suggestTitles(query, 8, pinyinInput, recentTitles);
-                                final String strongNumericPrediction;
-                                if (numericInitialsAuto && index != null) {
-                                    String hit = "";
-                                    for (String cand : values) {
-                                        if (index.isStrongNumericInitialsMatch(cand, query)) {
-                                            hit = cand;
-                                            break;
-                                        }
-                                    }
-                                    strongNumericPrediction = hit;
-                                } else {
-                                    strongNumericPrediction = "";
-                                }
+                                                : index.suggestTitles(
+                                                        query, 8, pinyinInput, recentTitles);
+                                final List<String> cachedOnline =
+                                        a.privateMode
+                                                ? Collections.emptyList()
+                                                : TvOnlineSuggest.peekCached(query, false);
+                                final boolean usedCachedOnline = !cachedOnline.isEmpty();
+                                final List<String> initialValues =
+                                        usedCachedOnline
+                                                ? TvOnlineSuggest.mergeSuggestions(
+                                                        cachedOnline, localValues, query, index, 8)
+                                                : localValues;
+                                final String strongInitialPrediction =
+                                        TvOnlineSuggest.selectAutoPrediction(
+                                                initialValues,
+                                                query,
+                                                index,
+                                                numericInitialsAuto,
+                                                usedCachedOnline);
                                 a.ui.post(
                                         () -> {
                                             if (ticket == suggestionSerial) {
                                                 suggestionUiCallbackPending = false;
                                             }
                                             if (!acceptsTitleSuggestions(ticket, query)) return;
-                                            if (a.isTvDevice() && !suppressAutoSearch) {
-                                                if (!keyboard.composition().isEmpty()) {
-                                                    predictedFor = query;
-                                                    predictedTitle =
-                                                            values.isEmpty() ? "" : values.get(0);
-                                                    scheduleSearch();
-                                                } else if (isNumericInitialsQuery(
+                                            applyTitleSuggestionResults(
+                                                    ticket,
+                                                    query,
+                                                    initialValues,
+                                                    strongInitialPrediction,
+                                                    suppressAutoSearch,
+                                                    usedCachedOnline);
+                                            if (!usedCachedOnline
+                                                    && !a.privateMode
+                                                    && query.length() <= 36) {
+                                                scheduleOnlineTitleSuggestions(
+                                                        ticket,
                                                         query,
-                                                        keyboard.mode(),
-                                                        keyboard.hasPinyinOrigin())) {
-                                                    predictedFor = query;
-                                                    predictedTitle = strongNumericPrediction;
-                                                    scheduleSearch();
-                                                } else if (isPendingNumericInitialsTransition(
-                                                        query,
-                                                        keyboard.mode(),
-                                                        keyboard.hasPinyinOrigin())) {
-                                                    predictedFor = query;
-                                                    predictedTitle =
-                                                            values.isEmpty() ? "" : values.get(0);
-                                                    scheduleSearch();
-                                                }
+                                                        localValues,
+                                                        index,
+                                                        numericInitialsAuto,
+                                                        suppressAutoSearch);
                                             }
-                                            hasTitleSuggestionsMatched = !values.isEmpty();
-                                            if (keyboard != null
-                                                    && !keyboard.composition().isEmpty()
-                                                    && keyboard.candidates().isEmpty()) {
-                                                renderCandidates();
-                                            }
-                                            renderedSuggestionTicket = ticket;
-                                            if (values.equals(lastRenderedSuggestionValues)
-                                                    && !values.isEmpty()
-                                                    && titleSuggestions.getChildCount() > 0) {
-                                                return;
-                                            }
-                                            lastRenderedSuggestionValues =
-                                                    values.isEmpty()
-                                                            ? Collections.emptyList()
-                                                            : new ArrayList<>(values);
-                                            titleSuggestions.removeAllViews();
-                                            if (values.isEmpty()) {
-                                                suggestionScroll.setVisibility(View.GONE);
-                                                if (a.isTvDevice()
-                                                        && tvReservedSuggestZone != null) {
-                                                    renderTvLeftSuggestionGuide("继续输入可实时联想片名…");
-                                                }
-                                                return;
-                                            }
-                                            if (a.isTvDevice()
-                                                    && tvLeftSuggestions != null
-                                                    && tvLeftSuggestionScroll != null) {
-                                                renderTvLeftSuggestionPills(values, ticket, true);
-                                            }
-                                            TextView label = a.text("片名补全", 11.5f, TEXT_MUTED);
-                                            label.setTypeface(null, Typeface.BOLD);
-                                            label.setPadding(0, 0, a.dp(8), 0);
-                                            titleSuggestions.addView(label);
-                                            for (int sugIdx = 0; sugIdx < values.size(); sugIdx++) {
-                                                final String title = values.get(sugIdx);
-                                                final boolean isFirstSuggestion = (sugIdx == 0);
-                                                final Button choice = new Button(a);
-                                                choice.setText(title);
-                                                choice.setTag("search-title:" + title);
-                                                choice.setAllCaps(false);
-                                                choice.setIncludeFontPadding(false);
-                                                choice.setStateListAnimator(null);
-                                                choice.setOutlineProvider(null);
-                                                UiCompat.setDefaultFocusHighlightEnabled(
-                                                        choice, false);
-                                                choice.setTextSize(12.5f);
-                                                choice.setSingleLine(true);
-                                                choice.setMaxWidth(a.dp(210));
-                                                choice.setEllipsize(TextUtils.TruncateAt.END);
-                                                choice.setMinWidth(0);
-                                                choice.setMinimumWidth(0);
-                                                choice.setMinHeight(0);
-                                                choice.setMinimumHeight(0);
-                                                choice.setPadding(a.dp(14), 0, a.dp(14), 0);
-                                                final GradientDrawable cBg = new GradientDrawable();
-                                                cBg.setColor(BG_FILTER);
-                                                cBg.setCornerRadius(a.dp(16));
-                                                choice.setBackground(cBg);
-                                                choice.setTextColor(TEXT_PRIMARY);
-                                                choice.setFocusable(true);
-                                                choice.setFocusableInTouchMode(true);
-                                                choice.setOnClickListener(
-                                                        v -> {
-                                                            if (!current()
-                                                                    || renderedSuggestionTicket
-                                                                            != suggestionSerial
-                                                                    || a.privateMode
-                                                                    || imeDraft.composing()) return;
-                                                            imeDraft.clear();
-                                                            keyboard.set(title);
-                                                            changed();
-                                                            submit(true);
-                                                        });
-                                                final FocusMotion.SpringHandle cSpring =
-                                                        FocusMotion.bindCustomSpring(
-                                                                a,
-                                                                choice,
-                                                                1.04f,
-                                                                p -> {
-                                                                    cBg.setColor(
-                                                                            FocusMotion.lerpColor(
-                                                                                    BG_FILTER,
-                                                                                    TvV17Theme
-                                                                                            .FOCUS,
-                                                                                    p));
-                                                                    choice.setTextColor(
-                                                                            FocusMotion.lerpColor(
-                                                                                    TEXT_PRIMARY,
-                                                                                    TEXT_ON_LIGHT,
-                                                                                    p));
-                                                                });
-                                                choice.setOnFocusChangeListener(
-                                                        (v, focused) -> {
-                                                            if (focused
-                                                                    && suggestionScroll != null) {
-                                                                userMovedRightPaneFocus = true;
-                                                                suggestionScroll.post(
-                                                                        () -> {
-                                                                            if (suggestionScroll
-                                                                                            == null
-                                                                                    || choice
-                                                                                                    .getParent()
-                                                                                            == null)
-                                                                                return;
-                                                                            int sw =
-                                                                                    suggestionScroll
-                                                                                            .getWidth();
-                                                                            if (sw > 0) {
-                                                                                int tx =
-                                                                                        Math.max(
-                                                                                                0,
-                                                                                                choice
-                                                                                                                .getLeft()
-                                                                                                        - (sw
-                                                                                                                        - choice
-                                                                                                                                .getWidth())
-                                                                                                                / 2);
-                                                                                suggestionScroll
-                                                                                        .smoothScrollTo(
-                                                                                                tx,
-                                                                                                0);
-                                                                            }
-                                                                        });
-                                                            }
-                                                            cSpring.setFocused(focused);
-                                                        });
-                                                if (a.isTvDevice()) {
-                                                    choice.setOnKeyListener(
-                                                            (v, keyCode, event) -> {
-                                                                if (event.getAction()
-                                                                        != KeyEvent.ACTION_DOWN)
-                                                                    return false;
-                                                                if (isFirstSuggestion
-                                                                        && keyCode
-                                                                                == KeyEvent
-                                                                                        .KEYCODE_DPAD_LEFT) {
-                                                                    return restoreLeftFocus();
-                                                                }
-                                                                if (keyCode
-                                                                        == KeyEvent
-                                                                                .KEYCODE_DPAD_DOWN) {
-                                                                    if (focusSelectedResultsInternal())
-                                                                        return true;
-                                                                    if (tvRecentContainer != null
-                                                                            && tvRecentContainer
-                                                                                            .getVisibility()
-                                                                                    == View
-                                                                                            .VISIBLE) {
-                                                                        View dCard =
-                                                                                findFirstDiscoverCard(
-                                                                                        tvRecentContainer);
-                                                                        if (dCard == null)
-                                                                            dCard =
-                                                                                    findFirstFocusable(
-                                                                                            tvRecentContainer);
-                                                                        if (dCard != null) {
-                                                                            dCard.requestFocus();
-                                                                            return true;
-                                                                        }
-                                                                    }
-                                                                    return focusActiveFilterPill();
-                                                                }
-                                                                if (keyCode
-                                                                        == KeyEvent
-                                                                                .KEYCODE_DPAD_UP) {
-                                                                    if (focusActiveFilterPill())
-                                                                        return true;
-                                                                    if (groupScopeBtn != null
-                                                                            && groupScopeBtn
-                                                                                    .isShown()) {
-                                                                        groupScopeBtn
-                                                                                .requestFocus();
-                                                                        return true;
-                                                                    }
-                                                                }
-                                                                return false;
-                                                            });
-                                                }
-                                                LinearLayout.LayoutParams size =
-                                                        new LinearLayout.LayoutParams(-2, a.dp(28));
-                                                size.rightMargin = a.dp(8);
-                                                titleSuggestions.addView(choice, size);
-                                            }
-                                            suggestionScroll.scrollTo(0, 0);
-                                            suggestionScroll.setVisibility(View.VISIBLE);
                                         });
                             });
         } catch (java.util.concurrent.RejectedExecutionException ignored) {
             suggestionWork = null;
             suggestionUiCallbackPending = false;
         }
+    }
+
+    private void scheduleOnlineTitleSuggestions(
+            final int ticket,
+            final String query,
+            final List<String> localValues,
+            final PhoneticSearchIndex index,
+            final boolean numericInitialsAuto,
+            final boolean suppressAutoSearch) {
+        if (a.privateMode || !acceptsTitleSuggestions(ticket, query)) return;
+        if (pendingOnlineSuggest != null) {
+            a.ui.removeCallbacks(pendingOnlineSuggest);
+            pendingOnlineSuggest = null;
+        }
+        if (onlineSuggestWork != null) {
+            onlineSuggestWork.cancel(true);
+            onlineSuggestWork = null;
+        }
+        final Runnable dispatch =
+                () -> {
+                    pendingOnlineSuggest = null;
+                    final boolean isPrivate = a.privateMode;
+                    if (isPrivate
+                            || !acceptsTitleSuggestions(ticket, query)
+                            || (userMovedRightPaneFocus && !submitted.isEmpty())
+                            || tvLeftCollapsed) return;
+                    try {
+                        onlineSuggestWork =
+                                a.worker.submit(
+                                        () -> {
+                                            if (isPrivate
+                                                    || a.privateMode
+                                                    || Thread.currentThread().isInterrupted()) {
+                                                return;
+                                            }
+                                            final List<String> online =
+                                                    TvOnlineSuggest.fetch(
+                                                            query, isPrivate, index, 8);
+                                            if (online.isEmpty()
+                                                    || Thread.currentThread().isInterrupted()) {
+                                                return;
+                                            }
+                                            final List<String> merged =
+                                                    TvOnlineSuggest.mergeSuggestions(
+                                                            online, localValues, query, index, 8);
+                                            final String strongMerged =
+                                                    TvOnlineSuggest.selectAutoPrediction(
+                                                            merged,
+                                                            query,
+                                                            index,
+                                                            numericInitialsAuto,
+                                                            true);
+                                            a.ui.post(
+                                                    () -> {
+                                                        if (a.privateMode
+                                                                || !acceptsTitleSuggestions(
+                                                                        ticket, query)
+                                                                || (userMovedRightPaneFocus
+                                                                        && !submitted.isEmpty())
+                                                                || tvLeftCollapsed) return;
+                                                        // Keep suggestion pills stable if the
+                                                        // viewer already moved D-pad focus onto a
+                                                        // chip to confirm it.
+                                                        if (focusedTag(tvLeftSuggestions) != null
+                                                                || focusedTag(titleSuggestions)
+                                                                        != null) {
+                                                            return;
+                                                        }
+                                                        applyTitleSuggestionResults(
+                                                                ticket,
+                                                                query,
+                                                                merged,
+                                                                strongMerged,
+                                                                suppressAutoSearch,
+                                                                true);
+                                                    });
+                                        });
+                    } catch (java.util.concurrent.RejectedExecutionException ignored) {
+                        onlineSuggestWork = null;
+                    }
+                };
+        pendingOnlineSuggest = dispatch;
+        a.ui.postDelayed(dispatch, 130L);
+    }
+
+    private void applyTitleSuggestionResults(
+            final int ticket,
+            final String query,
+            final List<String> values,
+            final String strongPrediction,
+            final boolean suppressAutoSearch,
+            final boolean fromOnline) {
+        if (a.isTvDevice() && !suppressAutoSearch) {
+            boolean shouldPredict =
+                    !keyboard.composition().isEmpty()
+                            || isNumericInitialsQuery(
+                                    query, keyboard.mode(), keyboard.hasPinyinOrigin())
+                            || isPendingNumericInitialsTransition(
+                                    query, keyboard.mode(), keyboard.hasPinyinOrigin());
+            if (shouldPredict) {
+                boolean changedPrediction =
+                        !query.equals(predictedFor) || !strongPrediction.equals(predictedTitle);
+                predictedFor = query;
+                predictedTitle = strongPrediction;
+                if (!fromOnline || changedPrediction) {
+                    scheduleSearch();
+                }
+            }
+        }
+        hasTitleSuggestionsMatched = !values.isEmpty();
+        if (keyboard != null
+                && !keyboard.composition().isEmpty()
+                && keyboard.candidates().isEmpty()) {
+            renderCandidates();
+        }
+        renderedSuggestionTicket = ticket;
+        if (values.equals(lastRenderedSuggestionValues)
+                && !values.isEmpty()
+                && titleSuggestions.getChildCount() > 0) {
+            return;
+        }
+        lastRenderedSuggestionValues =
+                values.isEmpty() ? Collections.emptyList() : new ArrayList<>(values);
+        titleSuggestions.removeAllViews();
+        if (values.isEmpty()) {
+            suggestionScroll.setVisibility(View.GONE);
+            if (a.isTvDevice() && tvReservedSuggestZone != null) {
+                renderTvLeftSuggestionGuide("继续输入可实时联想片名…");
+            }
+            return;
+        }
+        if (a.isTvDevice() && tvLeftSuggestions != null && tvLeftSuggestionScroll != null) {
+            renderTvLeftSuggestionPills(values, ticket, true);
+        }
+        TextView label = a.text("片名补全", 11.5f, TEXT_MUTED);
+        label.setTypeface(null, Typeface.BOLD);
+        label.setPadding(0, 0, a.dp(8), 0);
+        titleSuggestions.addView(label);
+        for (int sugIdx = 0; sugIdx < values.size(); sugIdx++) {
+            final String title = values.get(sugIdx);
+            final boolean isFirstSuggestion = (sugIdx == 0);
+            final Button choice = new Button(a);
+            choice.setText(title);
+            choice.setTag("search-title:" + title);
+            choice.setAllCaps(false);
+            choice.setIncludeFontPadding(false);
+            choice.setStateListAnimator(null);
+            choice.setOutlineProvider(null);
+            UiCompat.setDefaultFocusHighlightEnabled(choice, false);
+            choice.setTextSize(12.5f);
+            choice.setSingleLine(true);
+            choice.setMaxWidth(a.dp(210));
+            choice.setEllipsize(TextUtils.TruncateAt.END);
+            choice.setMinWidth(0);
+            choice.setMinimumWidth(0);
+            choice.setMinHeight(0);
+            choice.setMinimumHeight(0);
+            choice.setPadding(a.dp(14), 0, a.dp(14), 0);
+            final GradientDrawable cBg = new GradientDrawable();
+            cBg.setColor(BG_FILTER);
+            cBg.setCornerRadius(a.dp(16));
+            choice.setBackground(cBg);
+            choice.setTextColor(TEXT_PRIMARY);
+            choice.setFocusable(true);
+            choice.setFocusableInTouchMode(true);
+            choice.setOnClickListener(
+                    v -> {
+                        if (!current()
+                                || renderedSuggestionTicket != suggestionSerial
+                                || a.privateMode
+                                || imeDraft.composing()) return;
+                        imeDraft.clear();
+                        keyboard.set(title);
+                        changed();
+                        submit(true);
+                    });
+            final FocusMotion.SpringHandle cSpring =
+                    FocusMotion.bindCustomSpring(
+                            a,
+                            choice,
+                            1.04f,
+                            p -> {
+                                cBg.setColor(FocusMotion.lerpColor(BG_FILTER, TvV17Theme.FOCUS, p));
+                                choice.setTextColor(
+                                        FocusMotion.lerpColor(TEXT_PRIMARY, TEXT_ON_LIGHT, p));
+                            });
+            choice.setOnFocusChangeListener(
+                    (v, focused) -> {
+                        if (focused && suggestionScroll != null) {
+                            userMovedRightPaneFocus = true;
+                            suggestionScroll.post(
+                                    () -> {
+                                        if (suggestionScroll == null || choice.getParent() == null)
+                                            return;
+                                        int sw = suggestionScroll.getWidth();
+                                        if (sw > 0) {
+                                            int tx =
+                                                    Math.max(
+                                                            0,
+                                                            choice.getLeft()
+                                                                    - (sw - choice.getWidth()) / 2);
+                                            suggestionScroll.smoothScrollTo(tx, 0);
+                                        }
+                                    });
+                        }
+                        cSpring.setFocused(focused);
+                    });
+            if (a.isTvDevice()) {
+                choice.setOnKeyListener(
+                        (v, keyCode, event) -> {
+                            if (event.getAction() != KeyEvent.ACTION_DOWN) return false;
+                            if (isFirstSuggestion && keyCode == KeyEvent.KEYCODE_DPAD_LEFT) {
+                                return restoreLeftFocus();
+                            }
+                            if (keyCode == KeyEvent.KEYCODE_DPAD_DOWN) {
+                                if (focusSelectedResultsInternal()) return true;
+                                if (tvRecentContainer != null
+                                        && tvRecentContainer.getVisibility() == View.VISIBLE) {
+                                    View dCard = findFirstDiscoverCard(tvRecentContainer);
+                                    if (dCard == null)
+                                        dCard = findFirstFocusable(tvRecentContainer);
+                                    if (dCard != null) {
+                                        dCard.requestFocus();
+                                        return true;
+                                    }
+                                }
+                                return focusActiveFilterPill();
+                            }
+                            if (keyCode == KeyEvent.KEYCODE_DPAD_UP) {
+                                if (focusActiveFilterPill()) return true;
+                                if (groupScopeBtn != null && groupScopeBtn.isShown()) {
+                                    groupScopeBtn.requestFocus();
+                                    return true;
+                                }
+                            }
+                            return false;
+                        });
+            }
+            LinearLayout.LayoutParams size = new LinearLayout.LayoutParams(-2, a.dp(28));
+            size.rightMargin = a.dp(8);
+            titleSuggestions.addView(choice, size);
+        }
+        suggestionScroll.scrollTo(0, 0);
+        suggestionScroll.setVisibility(View.VISIBLE);
     }
 
     boolean acceptsTitleSuggestions(int ticket, String query) {
@@ -4928,14 +5001,17 @@ public final class GlobalSearchScreen implements AutoCloseable {
         // One initial can match hundreds of titles. Keep completion local until a second
         // character arrives or the viewer explicitly presses Search / chooses a title.
         String typed = keyboard.query().trim();
-        boolean initialsOnly = a.isTvDevice() && typed.length() == 1
-                && ((typed.charAt(0) >= 'a' && typed.charAt(0) <= 'z')
-                        || (typed.charAt(0) >= 'A' && typed.charAt(0) <= 'Z'));
+        boolean initialsOnly =
+                a.isTvDevice()
+                        && typed.length() == 1
+                        && ((typed.charAt(0) >= 'a' && typed.charAt(0) <= 'z')
+                                || (typed.charAt(0) >= 'A' && typed.charAt(0) <= 'Z'));
         boolean composingPinyin = a.isTvDevice() && !keyboard.composition().isEmpty();
         boolean numericInitialsAuto =
                 a.isTvDevice()
                         && keyboard.composition().isEmpty()
-                        && isNumericInitialsQuery(typed, keyboard.mode(), keyboard.hasPinyinOrigin());
+                        && isNumericInitialsQuery(
+                                typed, keyboard.mode(), keyboard.hasPinyinOrigin());
         boolean pendingNumericTransition =
                 a.isTvDevice()
                         && keyboard.composition().isEmpty()
@@ -5146,7 +5222,9 @@ public final class GlobalSearchScreen implements AutoCloseable {
                 baseSites == null ? Collections.emptyList() : new ArrayList<>(baseSites);
         final String activeOrigin = cfgSnap.origin == null ? "" : cfgSnap.origin.trim();
         final List<String[]> depotSpecs = new ArrayList<>();
-        for (int i = 0; i < cfgSnap.depots.length() && depotSpecs.size() < MAX_DEPOTS_IN_SEARCH; i++) {
+        for (int i = 0;
+                i < cfgSnap.depots.length() && depotSpecs.size() < MAX_DEPOTS_IN_SEARCH;
+                i++) {
             org.json.JSONObject row = cfgSnap.depots.optJSONObject(i);
             if (row == null) continue;
             String url = Cms.optSafeString(row, "url", "").trim();
@@ -5402,6 +5480,17 @@ public final class GlobalSearchScreen implements AutoCloseable {
         if (pendingSearch != null) {
             a.ui.removeCallbacks(pendingSearch);
             pendingSearch = null;
+        }
+        if (remember) {
+            suggestionSerial++;
+            if (pendingOnlineSuggest != null) {
+                a.ui.removeCallbacks(pendingOnlineSuggest);
+                pendingOnlineSuggest = null;
+            }
+            if (onlineSuggestWork != null) {
+                onlineSuggestWork.cancel(true);
+                onlineSuggestWork = null;
+            }
         }
         final String rawQuery = effectiveSearchTerm(remember);
         if (TvSearchMatcher.isBlankQuery(rawQuery)) {
@@ -6392,6 +6481,15 @@ public final class GlobalSearchScreen implements AutoCloseable {
             a.ui.removeCallbacks(pendingRender);
             pendingRender = null;
         }
+        if (pendingOnlineSuggest != null) {
+            a.ui.removeCallbacks(pendingOnlineSuggest);
+            pendingOnlineSuggest = null;
+        }
+        if (onlineSuggestWork != null) {
+            onlineSuggestWork.cancel(true);
+            onlineSuggestWork = null;
+        }
+        suggestionSerial++;
     }
 
     void clearCards() {
@@ -6995,8 +7093,7 @@ public final class GlobalSearchScreen implements AutoCloseable {
         return moreResults != null && moreResults.isShown() && moreResults.requestFocus();
     }
 
-    private void focusRestoredCard(
-            final int position, final int restorePos, final int restoreOff) {
+    private void focusRestoredCard(final int position, final int restorePos, final int restoreOff) {
         if (tvResultRecycler == null
                 || tvResultLayout == null
                 || tvResultAdapter == null
@@ -7800,7 +7897,8 @@ public final class GlobalSearchScreen implements AutoCloseable {
         final Paint focusRimPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
         final Paint badgeBgPaint = new Paint();
         final Paint badgeTextPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
-        final android.text.TextPaint sourcePaint = new android.text.TextPaint(Paint.ANTI_ALIAS_FLAG);
+        final android.text.TextPaint sourcePaint =
+                new android.text.TextPaint(Paint.ANTI_ALIAS_FLAG);
         final float badgePadH, badgePadV, badgeMargin, badgeBoxH, badgeBaseline;
         final float artCornerRadiusPx;
         final Bitmap normalCornerAtlas;
@@ -7970,11 +8068,16 @@ public final class GlobalSearchScreen implements AutoCloseable {
 
         private void measureSource() {
             float width = Math.max(0f, t.artW - 2f * (t.badgeMargin + t.badgePadH));
-            sourceText = TextUtils.ellipsize(sourceName, t.sourcePaint, width,
-                    TextUtils.TruncateAt.MIDDLE).toString();
+            sourceText =
+                    TextUtils.ellipsize(
+                                    sourceName, t.sourcePaint, width, TextUtils.TruncateAt.MIDDLE)
+                            .toString();
             float bottom = t.artH - t.badgeMargin;
-            sourceRect.set(t.badgeMargin, bottom - t.badgeBoxH,
-                    t.badgeMargin + t.badgePadH * 2 + t.sourcePaint.measureText(sourceText), bottom);
+            sourceRect.set(
+                    t.badgeMargin,
+                    bottom - t.badgeBoxH,
+                    t.badgeMargin + t.badgePadH * 2 + t.sourcePaint.measureText(sourceText),
+                    bottom);
         }
 
         void setBadgeText(String text) {
@@ -8053,8 +8156,11 @@ public final class GlobalSearchScreen implements AutoCloseable {
             }
             if (!sourceText.isEmpty()) {
                 canvas.drawRoundRect(sourceRect, t.badgePadH, t.badgePadH, t.badgeBgPaint);
-                canvas.drawText(sourceText, sourceRect.left + t.badgePadH,
-                        sourceRect.top + t.badgePadV + t.badgeBaseline, t.sourcePaint);
+                canvas.drawText(
+                        sourceText,
+                        sourceRect.left + t.badgePadH,
+                        sourceRect.top + t.badgePadV + t.badgeBaseline,
+                        t.sourcePaint);
             }
             Bitmap corners = t.normalCornerAtlas;
             if (corners != null && !corners.isRecycled()) {

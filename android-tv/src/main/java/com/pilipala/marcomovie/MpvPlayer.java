@@ -313,7 +313,13 @@ public final class MpvPlayer extends MoviePlayer {
             String unsafeCsv,
             String knownCodec) {
         return selectHwdecModeForToneMap(
-                decoderMode, anime4k, hdrToneMapping, displaySupportsHdr, false, unsafeCsv, knownCodec);
+                decoderMode,
+                anime4k,
+                hdrToneMapping,
+                displaySupportsHdr,
+                false,
+                unsafeCsv,
+                knownCodec);
     }
 
     static String selectHwdecModeForToneMap(
@@ -342,6 +348,95 @@ public final class MpvPlayer extends MoviePlayer {
 
     static String selectVo(boolean hdrToneMapping, boolean anime4k) {
         return (hdrToneMapping || anime4k) ? "gpu-next" : "gpu";
+    }
+
+    /**
+     * Shipped Android {@code libmpv.so} uses {@code gpu-context=android} + {@code opengl-es=yes}
+     * without {@code EGL_EXT_gl_colorspace_bt2020_pq}, so the EGL swapchain is always SDR sRGB.
+     */
+    static boolean supportsAndroidEglHdrPassthrough() {
+        return false;
+    }
+
+    static String resolveTargetColorspaceHint(boolean eglHdrPassthrough) {
+        return eglHdrPassthrough ? "yes" : "no";
+    }
+
+    private static volatile Boolean cachedMaliGlesLibraryPresent;
+
+    private static boolean hasSystemMaliGlesDriver() {
+        Boolean cached = cachedMaliGlesLibraryPresent;
+        if (cached != null) return cached;
+        boolean present = false;
+        try {
+            present =
+                    new File("/vendor/lib/egl/libGLES_mali.so").exists()
+                            || new File("/vendor/lib64/egl/libGLES_mali.so").exists()
+                            || new File("/system/vendor/lib/egl/libGLES_mali.so").exists()
+                            || new File("/system/vendor/lib64/egl/libGLES_mali.so").exists();
+        } catch (Throwable ignored) {
+        }
+        cachedMaliGlesLibraryPresent = present;
+        return present;
+    }
+
+    /**
+     * Protects 32-bit ARM Mali / MediaTek TV platforms (such as MT9653 {@code MiTV-MFTR0} on
+     * Android 14 and newer Mali drivers) from deterministic {@code vo=gpu-next} ({@code
+     * libplacebo}) startup {@code SIGABRT} crashes during {@code PLAYER_OPENING}. Using {@code
+     * vo=gpu} retains hardware decoding and tone-mapping without triggering Mali libplacebo aborts.
+     */
+    static boolean isUnsafeGpuNextMaliTvPlatform(
+            boolean is64Bit,
+            int sdkInt,
+            String hardware,
+            String board,
+            String socModel,
+            boolean maliGlesLibraryPresent) {
+        boolean isMaliOrMtk = maliGlesLibraryPresent;
+        if (!isMaliOrMtk) {
+            String merged =
+                    ((hardware == null ? "" : hardware)
+                                    + " "
+                                    + (board == null ? "" : board)
+                                    + " "
+                                    + (socModel == null ? "" : socModel))
+                            .toLowerCase(Locale.ROOT)
+                            .trim();
+            if (!merged.isEmpty()) {
+                isMaliOrMtk =
+                        merged.contains("mali")
+                                || merged.contains("immortalis")
+                                || merged.contains("mediatek")
+                                || merged.contains("freeguy")
+                                || merged.matches(
+                                        ".*\\b(?:mt9\\d{3}|mt8\\d{3}|mt6\\d{3}|mt5\\d{3}|mtk\\w*)\\b.*");
+            }
+        }
+        if (!isMaliOrMtk) return false;
+        return !is64Bit || sdkInt >= 34;
+    }
+
+    private static boolean isCurrentDeviceUnsafeGpuNextMaliTv(boolean is64Bit) {
+        String soc = android.os.Build.VERSION.SDK_INT >= 31 ? android.os.Build.SOC_MODEL : "";
+        return isUnsafeGpuNextMaliTvPlatform(
+                is64Bit,
+                android.os.Build.VERSION.SDK_INT,
+                android.os.Build.HARDWARE,
+                android.os.Build.BOARD,
+                soc,
+                hasSystemMaliGlesDriver());
+    }
+
+    static String selectSafeTvVo(
+            boolean hdrToneMapping,
+            boolean anime4k,
+            boolean forceDvToneMap,
+            boolean unsafeGpuNextMali) {
+        if (forceDvToneMap) return "gpu-next";
+        if (anime4k) return "gpu-next";
+        if (unsafeGpuNextMali) return "gpu";
+        return selectVo(hdrToneMapping, false);
     }
 
     static int mpvBufferBytes(long maxHeapBytes, boolean is64Bit) {
@@ -500,8 +595,8 @@ public final class MpvPlayer extends MoviePlayer {
     private final Handler main = new Handler(Looper.getMainLooper());
     private final AudioManager audio;
     private final long lifecycleGen;
-    private boolean nativeCreated;
-    private boolean initialized;
+    private volatile boolean nativeCreated;
+    private volatile boolean initialized;
     private boolean surfaceAttached;
     private volatile boolean nativeSurfaceAttached;
     private volatile Surface attachedSurface;
@@ -518,6 +613,13 @@ public final class MpvPlayer extends MoviePlayer {
     private float speed = 1.0f;
     private String configuredVo = "gpu";
     private String configuredHwdec = "mediacodec,mediacodec-copy";
+    private int configuredMaxCacheBytes;
+    private String configuredAudioSpdif = "";
+    private volatile int configuredLoudnessBoostDb;
+    private volatile boolean configuredDisplayHdr;
+    private volatile JSONObject liveMpvStats;
+    private final java.util.concurrent.atomic.AtomicBoolean liveStatsInFlight =
+            new java.util.concurrent.atomic.AtomicBoolean(false);
     private boolean anime4kActive;
     private boolean hdrToneMappingActive;
     private volatile boolean prepared;
@@ -600,148 +702,191 @@ public final class MpvPlayer extends MoviePlayer {
             new MPVLib.EventObserver() {
                 @Override
                 public void eventProperty(String property) {
-                    if (!released && "track-list".equals(property)) {
-                        main.post(MpvPlayer.this::refreshTrackSnapshot);
+                    try {
+                        if (!released && "track-list".equals(property)) {
+                            main.post(MpvPlayer.this::refreshTrackSnapshot);
+                        }
+                    } catch (Throwable ignored) {
+                        // Never allow Java exceptions to unwind into libplayer.so event_thread
+                        // JNI, which lacks ExceptionCheck() and triggers ART SIGABRT.
                     }
                 }
 
                 @Override
                 public void eventProperty(String property, long value) {
-                    if (released) return;
-                    if ("dwidth".equals(property)) {
-                        width = (int) Math.max(0L, value);
-                        notifyVideoSize();
-                    } else if ("dheight".equals(property)) {
-                        height = (int) Math.max(0L, value);
-                        notifyVideoSize();
-                    } else if ("width".equals(property)) {
-                        rawWidth = (int) Math.max(0L, value);
-                        if (width <= 0 && rawWidth > 0) {
-                            width = rawWidth;
+                    try {
+                        if (released) return;
+                        if ("dwidth".equals(property)) {
+                            width = (int) Math.max(0L, value);
                             notifyVideoSize();
-                        }
-                    } else if ("height".equals(property)) {
-                        rawHeight = (int) Math.max(0L, value);
-                        if (height <= 0 && rawHeight > 0) {
-                            height = rawHeight;
+                        } else if ("dheight".equals(property)) {
+                            height = (int) Math.max(0L, value);
                             notifyVideoSize();
+                        } else if ("width".equals(property)) {
+                            rawWidth = (int) Math.max(0L, value);
+                            if (width <= 0 && rawWidth > 0) {
+                                width = rawWidth;
+                                notifyVideoSize();
+                            }
+                        } else if ("height".equals(property)) {
+                            rawHeight = (int) Math.max(0L, value);
+                            if (height <= 0 && rawHeight > 0) {
+                                height = rawHeight;
+                                notifyVideoSize();
+                            }
+                        } else if ("cache-speed".equals(property)) {
+                            cacheSpeedBytesPerSec = Math.max(0L, value);
+                        } else if ("cache-buffering-state".equals(property)) {
+                            cacheBufferingState = (int) Math.max(0L, Math.min(100L, value));
+                            if (pausedForCache && prepared) {
+                                notifyBufferingChanged(true, cacheBufferingState);
+                            }
                         }
-                    } else if ("cache-speed".equals(property)) {
-                        cacheSpeedBytesPerSec = Math.max(0L, value);
-                    } else if ("cache-buffering-state".equals(property)) {
-                        cacheBufferingState = (int) Math.max(0L, Math.min(100L, value));
-                        if (pausedForCache && prepared) {
-                            notifyBufferingChanged(true, cacheBufferingState);
-                        }
+                    } catch (Throwable ignored) {
                     }
                 }
 
                 @Override
                 public void eventProperty(String property, double value) {
-                    if (released) return;
-                    if ("time-pos".equals(property) && value >= 0) {
-                        positionSec = value;
-                    } else if ("duration".equals(property) && value > 0) {
-                        durationSec = value;
+                    try {
+                        if (released) return;
+                        if ("time-pos".equals(property) && value >= 0) {
+                            positionSec = value;
+                        } else if ("duration".equals(property) && value > 0) {
+                            durationSec = value;
+                        }
+                    } catch (Throwable ignored) {
                     }
                 }
 
                 @Override
                 public void eventProperty(String property, boolean value) {
-                    if (released) return;
-                    if ("pause".equals(property)) {
-                        paused = value;
-                    } else if ("eof-reached".equals(property)) {
-                        eofReached = value;
-                    } else if ("vo-configured".equals(property)) {
-                        observedVoFlag = value;
-                        final Surface surf = attachedSurface;
-                        final int surfId = attachedSurfaceId;
-                        final boolean activeVo =
-                                value && surf != null && surf.isValid() && surfId != 0;
-                        voConfigured = activeVo;
-                        voConfiguredSurfaceId = activeVo ? surfId : 0;
-                        if (surf != null && surfId != 0) {
-                            main.post(
-                                    () -> {
-                                        if (!released
-                                                && surf == attachedSurface
-                                                && surfId == attachedSurfaceId) {
-                                            notifyVideoOutputConfigured(surf, activeVo);
-                                        }
-                                    });
+                    try {
+                        if (released) return;
+                        if ("pause".equals(property)) {
+                            paused = value;
+                        } else if ("eof-reached".equals(property)) {
+                            eofReached = value;
+                        } else if ("vo-configured".equals(property)) {
+                            observedVoFlag = value;
+                            final Surface surf = attachedSurface;
+                            final int surfId = attachedSurfaceId;
+                            final boolean voNameValid =
+                                    currentVo == null
+                                            || currentVo.isEmpty()
+                                            || !"null".equalsIgnoreCase(currentVo);
+                            final boolean activeVo =
+                                    value
+                                            && voNameValid
+                                            && surf != null
+                                            && surf.isValid()
+                                            && surfId != 0;
+                            voConfigured = activeVo;
+                            voConfiguredSurfaceId = activeVo ? surfId : 0;
+                            if (surf != null && surfId != 0) {
+                                main.post(
+                                        () -> {
+                                            if (!released
+                                                    && surf == attachedSurface
+                                                    && surfId == attachedSurfaceId) {
+                                                notifyVideoOutputConfigured(surf, activeVo);
+                                            }
+                                        });
+                            }
+                        } else if ("paused-for-cache".equals(property)) {
+                            pausedForCache = value;
+                            if (prepared) {
+                                notifyBufferingChanged(value, value ? cacheBufferingState : 100);
+                            }
+                        } else if ("seeking".equals(property)) {
+                            mpvSeeking = value;
                         }
-                    } else if ("paused-for-cache".equals(property)) {
-                        pausedForCache = value;
-                        if (prepared) {
-                            notifyBufferingChanged(value, value ? cacheBufferingState : 100);
-                        }
-                    } else if ("seeking".equals(property)) {
-                        mpvSeeking = value;
+                    } catch (Throwable ignored) {
                     }
                 }
 
                 @Override
                 public void eventProperty(String property, String value) {
-                    if (released) return;
-                    String text = value == null ? "" : value;
-                    if ("video-codec".equals(property)) {
-                        videoCodec = text;
-                    } else if ("audio-codec-name".equals(property)) {
-                        audioCodec = text;
-                    } else if ("current-vo".equals(property)) {
-                        currentVo = text;
-                    } else if ("vid".equals(property)) {
-                        activeVid = text;
-                    } else if ("video-params/gamma".equals(property)) {
-                        boolean wasHdr = isHdrGammaOrCodec(videoGamma, videoCodec);
-                        videoGamma = text;
-                        boolean nowHdr = isHdrGammaOrCodec(videoGamma, videoCodec);
-                        if (nowHdr != wasHdr) {
-                            final OnHdrChangedListener listener = hdrChangedListener;
-                            if (listener != null) {
-                                final boolean hdrFlag = nowHdr;
-                                main.post(
-                                        () -> {
-                                            if (!released) listener.onHdrChanged(hdrFlag);
-                                        });
+                    try {
+                        if (released) return;
+                        String text = value == null ? "" : value;
+                        if ("video-codec".equals(property)) {
+                            videoCodec = text;
+                        } else if ("audio-codec-name".equals(property)) {
+                            audioCodec = text;
+                        } else if ("current-vo".equals(property)) {
+                            currentVo = text;
+                            if (observedVoFlag && !text.isEmpty()) {
+                                final Surface surf = attachedSurface;
+                                final int surfId = attachedSurfaceId;
+                                final boolean activeVo =
+                                        !"null".equalsIgnoreCase(text)
+                                                && surf != null
+                                                && surf.isValid()
+                                                && surfId != 0;
+                                if (activeVo != voConfigured) {
+                                    voConfigured = activeVo;
+                                    voConfiguredSurfaceId = activeVo ? surfId : 0;
+                                    if (surf != null && surfId != 0) {
+                                        main.post(
+                                                () -> {
+                                                    if (!released
+                                                            && surf == attachedSurface
+                                                            && surfId == attachedSurfaceId) {
+                                                        notifyVideoOutputConfigured(surf, activeVo);
+                                                    }
+                                                });
+                                    }
+                                }
                             }
+                        } else if ("vid".equals(property)) {
+                            activeVid = text;
+                        } else if ("video-params/gamma".equals(property)) {
+                            boolean wasHdr = isHdrGammaOrCodec(videoGamma, videoCodec);
+                            videoGamma = text;
+                            boolean nowHdr = isHdrGammaOrCodec(videoGamma, videoCodec);
+                            if (nowHdr != wasHdr) {
+                                final OnHdrChangedListener listener = hdrChangedListener;
+                                if (listener != null) {
+                                    final boolean hdrFlag = nowHdr;
+                                    main.post(
+                                            () -> {
+                                                if (!released) listener.onHdrChanged(hdrFlag);
+                                            });
+                                }
+                            }
+                        } else if ("hwdec-current".equals(property)) {
+                            hwdecCurrent = text;
                         }
-                    } else if ("hwdec-current".equals(property)) {
-                        hwdecCurrent = text;
-                    } else if ("sub-text".equals(property)) {
-                        final SubtitleListener listener = subtitleListener;
-                        if (listener != null) {
-                            main.post(
-                                    () -> {
-                                        if (!released) listener.text(text);
-                                    });
-                        }
+                    } catch (Throwable ignored) {
                     }
                 }
 
                 @Override
                 public void event(int eventId) {
-                    if (released) return;
-                    if (eventId == MPVLib.MPV_EVENT_FILE_LOADED) {
-                        main.post(MpvPlayer.this::handleFileLoaded);
-                    } else if (eventId == MPVLib.MPV_EVENT_VIDEO_RECONFIG) {
-                        main.post(MpvPlayer.this::syncVideoDimensions);
-                    } else if (eventId == MPVLib.MPV_EVENT_END_FILE) {
-                        main.post(MpvPlayer.this::handleEndFile);
-                    } else if (eventId == MPVLib.MPV_EVENT_SEEK) {
-                        mpvSeeking = true;
-                        observedSeekSerial = issuedSeekSerial;
-                    } else if (eventId == MPVLib.MPV_EVENT_PLAYBACK_RESTART) {
-                        long serial = issuedSeekSerial;
-                        if (serial > 0
-                                && serial == requestedSeekSerial
-                                && mpvPendingSeekGen > completedSeekGeneration()) {
-                            LIFECYCLE.enqueueCommand(
-                                    lifecycleGen,
-                                    MPV_DESTROY_POOL,
-                                    () -> handlePlaybackRestart(serial));
+                    try {
+                        if (released) return;
+                        if (eventId == MPVLib.MPV_EVENT_FILE_LOADED) {
+                            main.post(MpvPlayer.this::handleFileLoaded);
+                        } else if (eventId == MPVLib.MPV_EVENT_VIDEO_RECONFIG) {
+                            main.post(MpvPlayer.this::syncVideoDimensions);
+                        } else if (eventId == MPVLib.MPV_EVENT_END_FILE) {
+                            main.post(MpvPlayer.this::handleEndFile);
+                        } else if (eventId == MPVLib.MPV_EVENT_SEEK) {
+                            mpvSeeking = true;
+                            observedSeekSerial = issuedSeekSerial;
+                        } else if (eventId == MPVLib.MPV_EVENT_PLAYBACK_RESTART) {
+                            long serial = issuedSeekSerial;
+                            if (serial > 0
+                                    && serial == requestedSeekSerial
+                                    && mpvPendingSeekGen > completedSeekGeneration()) {
+                                LIFECYCLE.enqueueCommand(
+                                        lifecycleGen,
+                                        MPV_DESTROY_POOL,
+                                        () -> handlePlaybackRestart(serial));
+                            }
                         }
+                    } catch (Throwable ignored) {
                     }
                 }
             };
@@ -777,9 +922,14 @@ public final class MpvPlayer extends MoviePlayer {
         }
         try {
             return new MpvPlayer(host, leaseGen, cancelled, forceDvToneMap);
-        } catch (RuntimeException err) {
-            LIFECYCLE.abortCreateLease(leaseGen);
-            throw err;
+        } catch (Throwable err) {
+            // Do NOT unconditionally abortCreateLease here: MpvPlayer's constructor owns the
+            // atomic PENDING->ENTERED handoff and aborts the lease only if the main thread never
+            // entered initNativeMpv(). If main thread already entered, it must hold the lease so
+            // releaseInternal() -> scheduleDestroy() executes MPVLib.destroy().
+            if (err instanceof RuntimeException) throw (RuntimeException) err;
+            if (err instanceof Error) throw (Error) err;
+            throw new IllegalStateException("MPV creation failed", err);
         }
     }
 
@@ -822,15 +972,23 @@ public final class MpvPlayer extends MoviePlayer {
             LIFECYCLE.abortCreateLease(leaseGen);
             throw new IllegalStateException("libmpv native library unavailable");
         }
+        // Atomic handoff between caller thread and main thread:
+        // 0 = PENDING, 1 = ENTERED_MAIN_INIT, 2 = ABORTED_BEFORE_ENTER.
+        final java.util.concurrent.atomic.AtomicInteger initState =
+                new java.util.concurrent.atomic.AtomicInteger(0);
         final java.util.concurrent.atomic.AtomicBoolean abandoned =
                 new java.util.concurrent.atomic.AtomicBoolean(false);
         try {
             onMain(
                     () -> {
-                        if (abandoned.get() || (cancelled != null && cancelled.isCancelled())) {
+                        if (abandoned.get()
+                                || (cancelled != null && cancelled.isCancelled())
+                                || !initState.compareAndSet(0, 1)) {
                             released = true;
                             markBaseReleased();
-                            LIFECYCLE.abortCreateLease(lifecycleGen);
+                            if (initState.compareAndSet(0, 2)) {
+                                LIFECYCLE.abortCreateLease(lifecycleGen);
+                            }
                             return null;
                         }
                         activeInstance = MpvPlayer.this;
@@ -843,12 +1001,14 @@ public final class MpvPlayer extends MoviePlayer {
             if (released && cancelled != null && cancelled.isCancelled()) {
                 throw new IllegalStateException("MPV creation cancelled");
             }
-        } catch (RuntimeException err) {
+        } catch (Throwable err) {
             abandoned.set(true);
-            if (!nativeCreated) {
+            if (initState.compareAndSet(0, 2)) {
                 LIFECYCLE.abortCreateLease(lifecycleGen);
             }
-            throw err;
+            if (err instanceof RuntimeException) throw (RuntimeException) err;
+            if (err instanceof Error) throw (Error) err;
+            throw new IllegalStateException("MPV creation failed", err);
         }
     }
 
@@ -858,10 +1018,15 @@ public final class MpvPlayer extends MoviePlayer {
             nativeCreated = true;
             try {
                 int decoderMode = prefs.getInt(Prefs.DECODER_MODE, 0);
-                anime4kActive = prefs.getBoolean(Prefs.ANIME4K_ENABLED, false);
+                anime4kActive =
+                        TvHardwareCapability.isEffectiveEnabled(
+                                context, prefs, Prefs.ANIME4K_ENABLED, false);
                 hdrToneMappingActive =
-                        forceDvToneMap || prefs.getBoolean(Prefs.HDR_TONE_MAPPING, true);
+                        forceDvToneMap
+                                || TvHardwareCapability.isEffectiveEnabled(
+                                        context, prefs, Prefs.HDR_TONE_MAPPING, true);
                 boolean displayHdr = DecoderRenderersFactory.hasDisplayHdrSupport(context);
+                configuredDisplayHdr = displayHdr;
                 boolean is64Bit = is64BitProcess();
                 String unsafeCsv = prefs.getString(Prefs.MPV_UNSAFE_DIRECT_CODECS, "");
                 configuredHwdec =
@@ -873,8 +1038,10 @@ public final class MpvPlayer extends MoviePlayer {
                                 forceDvToneMap,
                                 unsafeCsv,
                                 "");
+                boolean unsafeMaliTv = isCurrentDeviceUnsafeGpuNextMaliTv(is64Bit);
                 configuredVo =
-                        forceDvToneMap ? "gpu-next" : selectVo(hdrToneMappingActive, anime4kActive);
+                        selectSafeTvVo(
+                                hdrToneMappingActive, anime4kActive, forceDvToneMap, unsafeMaliTv);
                 AppLog.i(
                         "MpvPlayer",
                         "init vo="
@@ -884,10 +1051,13 @@ public final class MpvPlayer extends MoviePlayer {
                                 + " dvToneMap="
                                 + forceDvToneMap
                                 + " displayHdr="
-                                + displayHdr);
+                                + displayHdr
+                                + " unsafeMaliTv="
+                                + unsafeMaliTv);
                 int bufferSeconds =
                         Math.max(15, Math.min(60, prefs.getInt(Prefs.BUFFER_SECONDS, 30)));
                 int maxBytes = mpvBufferBytes(readEffectiveHeapBudgetBytes(context), is64Bit);
+                configuredMaxCacheBytes = maxBytes;
                 int backBytes = Math.min(16 * 1024 * 1024, maxBytes / 4);
 
                 // Start with vo=null until an Android Surface is attached; enabling gpu/gpu-next
@@ -915,9 +1085,11 @@ public final class MpvPlayer extends MoviePlayer {
                 MPVLib.setOptionString("framedrop", "vo");
                 MPVLib.setOptionString("audio-pitch-correction", "yes");
                 String passthrough =
-                        prefs.getBoolean(Prefs.TV_MPV_PASSTHROUGH, false)
+                        TvHardwareCapability.isEffectiveEnabled(
+                                        context, prefs, Prefs.TV_MPV_PASSTHROUGH, false)
                                 ? hdmiPassthroughFormats(audio)
                                 : "";
+                configuredAudioSpdif = passthrough;
                 if (passthrough.isEmpty()) MPVLib.setOptionString("af", "scaletempo");
                 else MPVLib.setOptionString("audio-spdif", passthrough);
                 MPVLib.setOptionString("sub-auto", "no");
@@ -931,13 +1103,14 @@ public final class MpvPlayer extends MoviePlayer {
                 MPVLib.setOptionString("save-position-on-quit", "no");
                 MPVLib.setOptionString("volume-max", "200");
                 MPVLib.setOptionString("pause", "yes");
+                MPVLib.setOptionString("hdr-compute-peak", resolveHdrComputePeak(is64Bit));
+                MPVLib.setOptionString(
+                        "target-colorspace-hint",
+                        resolveTargetColorspaceHint(supportsAndroidEglHdrPassthrough()));
                 boolean dv5HwShaderPath = forceDvToneMap && !"no".equals(configuredHwdec);
                 if (hdrToneMappingActive && !dv5HwShaderPath) {
                     MPVLib.setOptionString("tone-mapping", "auto");
-                    MPVLib.setOptionString("hdr-compute-peak", resolveHdrComputePeak(is64Bit));
                     MPVLib.setOptionString("gamut-mapping-mode", "auto");
-                    MPVLib.setOptionString(
-                            "target-colorspace-hint", (!forceDvToneMap && displayHdr) ? "yes" : "no");
                 }
                 List<String> shaderPaths = new ArrayList<>(2);
                 if (forceDvToneMap) {
@@ -1011,7 +1184,10 @@ public final class MpvPlayer extends MoviePlayer {
                 MPVLib.observeProperty("audio-codec-name", MPVLib.MPV_FORMAT_STRING);
                 MPVLib.observeProperty("video-params/gamma", MPVLib.MPV_FORMAT_STRING);
                 MPVLib.observeProperty("hwdec-current", MPVLib.MPV_FORMAT_STRING);
-                MPVLib.observeProperty("sub-text", MPVLib.MPV_FORMAT_STRING);
+                // Do NOT observe "sub-text" over MPV_FORMAT_STRING: libmpv renders styled ASS/SRT
+                // natively via libass, whereas libplayer.so returns raw UTF-8 without
+                // Modified-UTF-8
+                // sanitization or JNI ExceptionCheck(), causing deterministic ART SIGABRT crashes.
                 MPVLib.observeProperty("paused-for-cache", MPVLib.MPV_FORMAT_FLAG);
                 MPVLib.observeProperty("cache-buffering-state", MPVLib.MPV_FORMAT_INT64);
                 MPVLib.observeProperty("cache-speed", MPVLib.MPV_FORMAT_INT64);
@@ -1080,9 +1256,7 @@ public final class MpvPlayer extends MoviePlayer {
         // MPVLib.getProperty* on the Android main thread (prevents ANR when libmpv holds
         // its core lock during codec reconfig / seek).
         boolean voNameValid =
-                currentVo == null
-                        || currentVo.isEmpty()
-                        || !"null".equalsIgnoreCase(currentVo);
+                currentVo == null || currentVo.isEmpty() || !"null".equalsIgnoreCase(currentVo);
         boolean activeVo = observedVoFlag && voNameValid;
         boolean changed =
                 (activeVo != voConfigured) || (activeVo && voConfiguredSurfaceId != surfId);
@@ -1303,12 +1477,19 @@ public final class MpvPlayer extends MoviePlayer {
         try {
             MPVLib.attachSurface(target);
             nativeSurfaceAttached = true;
-            MPVLib.setPropertyString("vo", configuredVo);
             int w = desiredSurfaceWidth;
             int h = desiredSurfaceHeight;
+            if ((w <= 0 || h <= 0) && context != null && context.getResources() != null) {
+                android.util.DisplayMetrics dm = context.getResources().getDisplayMetrics();
+                if (dm != null && dm.widthPixels > 0 && dm.heightPixels > 0) {
+                    w = dm.widthPixels;
+                    h = dm.heightPixels;
+                }
+            }
             if (w > 0 && h > 0) {
                 MPVLib.setPropertyString("android-surface-size", w + "x" + h);
             }
+            MPVLib.setPropertyString("vo", configuredVo);
         } catch (Throwable error) {
             AppLog.w("MpvPlayer", "async attachSurface failed", error);
         }
@@ -1622,30 +1803,34 @@ public final class MpvPlayer extends MoviePlayer {
         pauseCommandQueued = true;
         // Some TV builds block in the synchronous native setter. Keep the UI responsive and
         // coalesce rapid toggles while the native worker is busy.
-        LIFECYCLE.enqueueCommand(lifecycleGen, MPV_DESTROY_POOL, () -> {
-            Boolean requested = pendingPause;
-            if (released || requested == null) return;
-            boolean succeeded;
-            try {
-                MPVLib.setPropertyBoolean("pause", requested);
-                succeeded = true;
-            } catch (RuntimeException error) {
-                succeeded = false;
-                AppLog.w("MpvPlayer", "Failed to apply play/pause", error);
-            }
-            final boolean applied = succeeded;
-            main.post(() -> {
-                pauseCommandQueued = false;
-                if (released) return;
-                if (!requested.equals(pendingPause)) {
-                    dispatchPauseProperty();
-                    return;
-                }
-                if (applied) paused = requested;
-                pendingPause = null;
-                if (!applied) notifyPlayIntent(!paused);
-            });
-        });
+        LIFECYCLE.enqueueCommand(
+                lifecycleGen,
+                MPV_DESTROY_POOL,
+                () -> {
+                    Boolean requested = pendingPause;
+                    if (released || requested == null) return;
+                    boolean succeeded;
+                    try {
+                        MPVLib.setPropertyBoolean("pause", requested);
+                        succeeded = true;
+                    } catch (RuntimeException error) {
+                        succeeded = false;
+                        AppLog.w("MpvPlayer", "Failed to apply play/pause", error);
+                    }
+                    final boolean applied = succeeded;
+                    main.post(
+                            () -> {
+                                pauseCommandQueued = false;
+                                if (released) return;
+                                if (!requested.equals(pendingPause)) {
+                                    dispatchPauseProperty();
+                                    return;
+                                }
+                                if (applied) paused = requested;
+                                pendingPause = null;
+                                if (!applied) notifyPlayIntent(!paused);
+                            });
+                });
     }
 
     private void handlePlaybackRestart(long serial) {
@@ -1765,7 +1950,8 @@ public final class MpvPlayer extends MoviePlayer {
     }
 
     public void applyLoudnessBoost(int boostDb) {
-        final int targetVolume = Math.min(200, 100 + Math.max(0, Math.min(15, boostDb)) * 6);
+        configuredLoudnessBoostDb = Math.max(0, Math.min(15, boostDb));
+        final int targetVolume = Math.min(200, 100 + configuredLoudnessBoostDb * 6);
         LIFECYCLE.enqueueCommand(
                 lifecycleGen,
                 MPV_DESTROY_POOL,
@@ -1860,6 +2046,207 @@ public final class MpvPlayer extends MoviePlayer {
         return "NONE";
     }
 
+    private static String safeMpvString(String prop) {
+        try {
+            String v = MPVLib.getPropertyString(prop);
+            return v != null ? v.trim() : "";
+        } catch (Throwable ignored) {
+            return "";
+        }
+    }
+
+    private static Double safeMpvDouble(String prop) {
+        try {
+            return MPVLib.getPropertyDouble(prop);
+        } catch (Throwable ignored) {
+            return null;
+        }
+    }
+
+    private static Integer safeMpvInt(String prop) {
+        try {
+            return MPVLib.getPropertyInt(prop);
+        } catch (Throwable ignored) {
+            return null;
+        }
+    }
+
+    @Override
+    public void refreshLiveTelemetryAsync(final Runnable onReady) {
+        if (released || !initialized) {
+            if (onReady != null) main.post(onReady);
+            return;
+        }
+        if (!liveStatsInFlight.compareAndSet(false, true)) {
+            return;
+        }
+        LIFECYCLE.enqueueCommand(
+                lifecycleGen,
+                MPV_DESTROY_POOL,
+                () -> {
+                    try {
+                        if (released || !initialized) return;
+                        JSONObject s = new JSONObject();
+                        String pixFmt = safeMpvString("video-params/pixelformat");
+                        String hwPixFmt = safeMpvString("video-params/hw-pixelformat");
+                        String primaries = safeMpvString("video-params/primaries");
+                        String gamma = safeMpvString("video-params/gamma");
+                        String colormatrix = safeMpvString("video-params/colormatrix");
+                        String colorlevels = safeMpvString("video-params/colorlevels");
+                        Double sigPeak = safeMpvDouble("video-params/sig-peak");
+                        Double videoBitrate = safeMpvDouble("video-bitrate");
+                        Double audioBitrate = safeMpvDouble("audio-bitrate");
+                        Double containerFps = safeMpvDouble("container-fps");
+                        Double estimatedFps = safeMpvDouble("estimated-vf-fps");
+                        Integer voDrops = safeMpvInt("frame-drop-count");
+                        Integer decDrops = safeMpvInt("decoder-frame-drop-count");
+                        Double avsyncSec = safeMpvDouble("avsync");
+                        String videoCodecFull = safeMpvString("video-codec");
+                        String videoFormat = safeMpvString("video-format");
+                        String audioCodecFull = safeMpvString("audio-codec");
+                        Integer audioSampleRate = safeMpvInt("audio-params/samplerate");
+                        Integer audioChannels = safeMpvInt("audio-params/channel-count");
+                        String audioHrChannels = safeMpvString("audio-params/hr-channels");
+                        String currentAo = safeMpvString("current-ao");
+                        String audioOutFmt = safeMpvString("audio-out-params/format");
+                        Integer audioOutRate = safeMpvInt("audio-out-params/samplerate");
+                        Integer audioOutCh = safeMpvInt("audio-out-params/channel-count");
+                        String audioOutHrCh = safeMpvString("audio-out-params/hr-channels");
+                        String activeAf = safeMpvString("af");
+                        Double cacheDurationSec = safeMpvDouble("demuxer-cache-duration");
+                        Double cacheFwBytes = safeMpvDouble("demuxer-cache-state/fw-bytes");
+                        if (cacheFwBytes == null || cacheFwBytes < 0) {
+                            cacheFwBytes = safeMpvDouble("demuxer-cache-state/total-bytes");
+                        }
+                        String fileFormat = safeMpvString("file-format");
+                        Double fileSize = safeMpvDouble("file-size");
+
+                        if (!pixFmt.isEmpty()) s.put("mpv_pixelformat", pixFmt);
+                        if (!hwPixFmt.isEmpty()) s.put("mpv_hw_pixelformat", hwPixFmt);
+                        if (!primaries.isEmpty()) s.put("mpv_primaries", primaries);
+                        if (!gamma.isEmpty()) s.put("mpv_gamma", gamma);
+                        if (!colormatrix.isEmpty()) s.put("mpv_colormatrix", colormatrix);
+                        if (!colorlevels.isEmpty()) s.put("mpv_colorlevels", colorlevels);
+                        if (sigPeak != null && sigPeak > 0) s.put("mpv_sig_peak", sigPeak);
+                        if (videoBitrate != null && videoBitrate > 0) {
+                            s.put("video_bitrate", Math.round(videoBitrate));
+                        }
+                        if (audioBitrate != null && audioBitrate > 0) {
+                            s.put("audio_bitrate", Math.round(audioBitrate));
+                        }
+                        if (containerFps != null && containerFps > 0) {
+                            s.put("frame_rate", containerFps);
+                        }
+                        if (estimatedFps != null && estimatedFps > 0) {
+                            s.put("measured_fps", estimatedFps);
+                        }
+                        if (voDrops != null && voDrops >= 0) {
+                            s.put("mpv_vo_dropped", voDrops);
+                        }
+                        if (decDrops != null && decDrops >= 0) {
+                            s.put("mpv_decoder_dropped", decDrops);
+                        }
+                        if (avsyncSec != null
+                                && !Double.isNaN(avsyncSec)
+                                && !Double.isInfinite(avsyncSec)) {
+                            s.put("avsync_ms", avsyncSec * 1000.0);
+                        }
+                        if (!videoCodecFull.isEmpty()) s.put("mpv_video_codec", videoCodecFull);
+                        if (!videoFormat.isEmpty()) s.put("mpv_video_format", videoFormat);
+                        if (!audioCodecFull.isEmpty()) s.put("mpv_audio_codec", audioCodecFull);
+                        if (audioSampleRate != null && audioSampleRate > 0) {
+                            s.put("audio_sample_rate", audioSampleRate);
+                        }
+                        if (audioChannels != null && audioChannels > 0) {
+                            s.put("audio_channels", audioChannels);
+                        }
+                        if (!audioHrChannels.isEmpty()) s.put("audio_hr_channels", audioHrChannels);
+                        if (!currentAo.isEmpty()) s.put("mpv_current_ao", currentAo);
+                        if (!audioOutFmt.isEmpty()) s.put("mpv_audio_out_format", audioOutFmt);
+                        if (audioOutRate != null && audioOutRate > 0) {
+                            s.put("audio_track_sample_rate", audioOutRate);
+                        }
+                        if (audioOutCh != null && audioOutCh > 0) {
+                            s.put("audio_track_channels", audioOutCh);
+                        }
+                        if (!audioOutHrCh.isEmpty())
+                            s.put("mpv_audio_out_hr_channels", audioOutHrCh);
+                        if (!activeAf.isEmpty()) s.put("mpv_af", activeAf);
+                        if (cacheDurationSec != null && cacheDurationSec >= 0) {
+                            s.put("buffered_duration_ms", Math.round(cacheDurationSec * 1000.0));
+                        }
+                        if (cacheFwBytes != null && cacheFwBytes >= 0) {
+                            s.put("buffer_allocated_bytes", Math.round(cacheFwBytes));
+                        }
+                        if (!fileFormat.isEmpty()) s.put("container_format", fileFormat);
+                        if (fileSize != null && fileSize > 0) {
+                            s.put("content_length_bytes", Math.round(fileSize));
+                        }
+                        liveMpvStats = s;
+                    } catch (Throwable ignored) {
+                    } finally {
+                        liveStatsInFlight.set(false);
+                        if (onReady != null && !released) {
+                            main.post(onReady);
+                        }
+                    }
+                });
+    }
+
+    @Override
+    public JSONObject playbackTelemetry() {
+        JSONObject info = new JSONObject();
+        try {
+            info.put("engine", "mpv");
+            info.put("engine_label", "MPV (libmpv)");
+            info.put("playing", !paused && !eofReached);
+            info.put("speed", speed);
+            info.put("position_ms", Math.round(Math.max(0.0, positionSec) * 1000.0));
+            info.put("duration_ms", Math.round(Math.max(0.0, durationSec) * 1000.0));
+            info.put("vo", currentVo.isEmpty() ? configuredVo : currentVo);
+            info.put("configured_vo", configuredVo);
+            info.put("vo_configured", voConfigured);
+            info.put("hwdec", hwdecCurrent.isEmpty() ? configuredHwdec : hwdecCurrent);
+            info.put("hwdec_current", hwdecCurrent);
+            info.put("video_decoder", hwdecCurrent.isEmpty() ? configuredHwdec : hwdecCurrent);
+            info.put("video_mime", videoCodec);
+            info.put("audio_mime", audioCodec);
+            info.put("audio_decoder", audioCodec);
+            info.put("width", width > 0 ? width : rawWidth);
+            info.put("height", height > 0 ? height : rawHeight);
+            info.put("anime4k", anime4kActive);
+            info.put("hdr_tone_mapping", hdrToneMappingActive);
+            info.put("hdr_compute_peak", resolveHdrComputePeak(is64BitProcess()));
+            info.put(
+                    "target_colorspace_hint",
+                    resolveTargetColorspaceHint(supportsAndroidEglHdrPassthrough()));
+            info.put("dv5_gl_tonemap", forceDvToneMap);
+            info.put("mpv_display_hdr", configuredDisplayHdr);
+            info.put("mpv_audio_spdif", configuredAudioSpdif);
+            info.put("audio_loudness_boost_db", configuredLoudnessBoostDb);
+            if (!videoGamma.isEmpty()) info.put("mpv_gamma", videoGamma);
+            if (configuredMaxCacheBytes > 0) {
+                info.put("buffer_target_bytes", configuredMaxCacheBytes);
+            }
+            info.put("file_loaded_ms", fileLoadedMs);
+            info.put("first_frame_ms", firstFrameMs);
+            info.put("output_state", videoOutputStateName());
+            info.put("media_url", mediaUri != null ? mediaUri.toString() : "");
+            info.put("last_error", lastError != null ? lastError : "");
+
+            JSONObject live = liveMpvStats;
+            if (live != null) {
+                java.util.Iterator<String> keys = live.keys();
+                while (keys.hasNext()) {
+                    String k = keys.next();
+                    info.put(k, live.get(k));
+                }
+            }
+        } catch (Exception ignored) {
+        }
+        return info;
+    }
+
     @Override
     public JSONObject decoderDiagnostics() {
         JSONObject info = new JSONObject();
@@ -1901,7 +2288,12 @@ public final class MpvPlayer extends MoviePlayer {
                 .append(width)
                 .append(" × ")
                 .append(height);
-        if (hdrToneMappingActive) sb.append("\nHDR 映射：libplacebo 自动峰值色调映射");
+        if (hdrToneMappingActive) {
+            sb.append(
+                    "gpu-next".equalsIgnoreCase(configuredVo)
+                            ? "\nHDR 映射：libplacebo SDR 色调映射"
+                            : "\nHDR 映射：OpenGL ES SDR 色调映射");
+        }
         if (anime4kActive) sb.append("\n超分滤镜：Anime4K CNN x2");
         if (!lastError.isEmpty()) sb.append("\n").append(lastError);
         return sb.toString();
@@ -1999,35 +2391,40 @@ public final class MpvPlayer extends MoviePlayer {
         }
         trackRefreshInFlight = true;
         final int generation = trackGeneration;
-        LIFECYCLE.enqueueCommand(lifecycleGen, MPV_DESTROY_POOL, () -> {
-            JSONArray snapshot = null;
-            try {
-                if (generation == trackGeneration && !released) snapshot = readTrackSnapshot(generation);
-            } catch (Exception error) {
-                AppLog.w("MpvPlayer", "Failed to refresh playback tracks", error);
-            }
-            final JSONArray result = snapshot;
-            main.post(() -> {
-                trackRefreshInFlight = false;
-                if (released) return;
-                if (generation == trackGeneration && result != null) {
-                    trackSnapshot = result;
-                    if (hasVideoTrack == null) {
-                        boolean hasVideo = detectMpvHasVideoTrack();
-                        hasVideoTrack = hasVideo;
-                        notifyVideoTrackPresence(hasVideo);
+        LIFECYCLE.enqueueCommand(
+                lifecycleGen,
+                MPV_DESTROY_POOL,
+                () -> {
+                    JSONArray snapshot = null;
+                    try {
+                        if (generation == trackGeneration && !released)
+                            snapshot = readTrackSnapshot(generation);
+                    } catch (Exception error) {
+                        AppLog.w("MpvPlayer", "Failed to refresh playback tracks", error);
                     }
-                    if (audioTracksChangedListener != null)
-                        audioTracksChangedListener.onAudioTracksChanged();
-                    if (textTracksChangedListener != null)
-                        textTracksChangedListener.onTextTracksChanged();
-                }
-                if (trackRefreshPending) {
-                    trackRefreshPending = false;
-                    refreshTrackSnapshot();
-                }
-            });
-        });
+                    final JSONArray result = snapshot;
+                    main.post(
+                            () -> {
+                                trackRefreshInFlight = false;
+                                if (released) return;
+                                if (generation == trackGeneration && result != null) {
+                                    trackSnapshot = result;
+                                    if (hasVideoTrack == null) {
+                                        boolean hasVideo = detectMpvHasVideoTrack();
+                                        hasVideoTrack = hasVideo;
+                                        notifyVideoTrackPresence(hasVideo);
+                                    }
+                                    if (audioTracksChangedListener != null)
+                                        audioTracksChangedListener.onAudioTracksChanged();
+                                    if (textTracksChangedListener != null)
+                                        textTracksChangedListener.onTextTracksChanged();
+                                }
+                                if (trackRefreshPending) {
+                                    trackRefreshPending = false;
+                                    refreshTrackSnapshot();
+                                }
+                            });
+                });
     }
 
     private JSONArray readTrackSnapshot(int generation) throws Exception {
@@ -2053,7 +2450,8 @@ public final class MpvPlayer extends MoviePlayer {
                 track.put("title", MPVLib.getPropertyString(key + "title"));
                 track.put("lang", MPVLib.getPropertyString(key + "lang"));
                 if ("audio".equals(type)) {
-                    track.put("demux-channel-count",
+                    track.put(
+                            "demux-channel-count",
                             MPVLib.getPropertyInt(key + "demux-channel-count"));
                 }
             }
@@ -2115,9 +2513,12 @@ public final class MpvPlayer extends MoviePlayer {
     @Override
     public void selectTrack(int type, int index) {
         if (released || !initialized) return;
-        String property = type == C.TRACK_TYPE_VIDEO ? "vid"
-                : type == C.TRACK_TYPE_AUDIO ? "aid"
-                : type == C.TRACK_TYPE_TEXT ? "sid" : "";
+        String property =
+                type == C.TRACK_TYPE_VIDEO
+                        ? "vid"
+                        : type == C.TRACK_TYPE_AUDIO
+                                ? "aid"
+                                : type == C.TRACK_TYPE_TEXT ? "sid" : "";
         if (property.isEmpty()) return;
         final String selection;
         if (index < 0) {
@@ -2128,15 +2529,18 @@ public final class MpvPlayer extends MoviePlayer {
             selection = String.valueOf(tracks.get(index).optInt("id"));
         }
         final int generation = trackGeneration;
-        LIFECYCLE.enqueueCommand(lifecycleGen, MPV_DESTROY_POOL, () -> {
-            if (released || generation != trackGeneration) return;
-            try {
-                MPVLib.setPropertyString(property, selection);
-            } catch (RuntimeException error) {
-                AppLog.w("MpvPlayer", "Failed to select playback track", error);
-            }
-            main.post(this::refreshTrackSnapshot);
-        });
+        LIFECYCLE.enqueueCommand(
+                lifecycleGen,
+                MPV_DESTROY_POOL,
+                () -> {
+                    if (released || generation != trackGeneration) return;
+                    try {
+                        MPVLib.setPropertyString(property, selection);
+                    } catch (RuntimeException error) {
+                        AppLog.w("MpvPlayer", "Failed to select playback track", error);
+                    }
+                    main.post(this::refreshTrackSnapshot);
+                });
     }
 
     @Override
@@ -2172,27 +2576,37 @@ public final class MpvPlayer extends MoviePlayer {
         }
         if (nativeCreated) {
             nativeCreated = false;
-            // Pause and surface detachment can block just as long as destroy on a stalled stream.
-            pendingNativeDestroy =
-                    LIFECYCLE.scheduleDestroy(
-                            lifecycleGen,
-                            MPV_DESTROY_POOL,
-                            () -> destroyNativePlayer(wasInitialized, hadSurface));
+            if (wasInitialized) {
+                // Pause and surface detachment can block just as long as destroy on a stalled
+                // stream.
+                pendingNativeDestroy =
+                        LIFECYCLE.scheduleDestroy(
+                                lifecycleGen,
+                                MPV_DESTROY_POOL,
+                                () -> destroyNativePlayer(true, hadSurface));
+            } else {
+                // Only invoke MPVLib.destroy() if MPVLib.init() actually started the native event
+                // thread; calling destroy() before init() passes an uninitialized pthread_t to
+                // pthread_join() in libplayer.so, aborting the process with SIGABRT on Bionic.
+                // Disable MPV for the remainder of this process so a subsequent MPVLib.create()
+                // cannot abort with die("mpv is already initialized").
+                available = Boolean.FALSE;
+                LIFECYCLE.abortCreateLease(lifecycleGen);
+            }
         } else {
             LIFECYCLE.abortCreateLease(lifecycleGen);
         }
     }
 
     private void destroyNativePlayer(boolean wasInitialized, boolean hadSurface) {
-        if (wasInitialized) {
-            try {
-                MPVLib.removeObserver(observer);
-            } catch (Throwable ignored) {
-            }
-            try {
-                MPVLib.setPropertyBoolean("pause", Boolean.TRUE);
-            } catch (Throwable ignored) {
-            }
+        if (!wasInitialized) return;
+        try {
+            MPVLib.removeObserver(observer);
+        } catch (Throwable ignored) {
+        }
+        try {
+            MPVLib.setPropertyBoolean("pause", Boolean.TRUE);
+        } catch (Throwable ignored) {
         }
         if (hadSurface || nativeSurfaceAttached) {
             try {

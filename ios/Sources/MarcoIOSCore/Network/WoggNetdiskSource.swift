@@ -508,10 +508,18 @@ public final class WoggNetdiskSource: @unchecked Sendable {
             idx += 1
             guard visited.insert(ref.absoluteString).inserted else { continue }
             do {
-                let text = try await fetchText(
-                    ref.absoluteString,
-                    Self.headers(for: site, target: ref, credentialOrigin: credentialOrigin)
-                )
+                let text: String
+                if !site.isEffectivelyPrivate,
+                   NetdiskCredentialSyncBridge.isVirtualLocalConfigUrl(ref.absoluteString),
+                   let virtual = NetdiskCredentialSyncBridge.virtualLocalConfigResponse(for: ref.absoluteString)
+                {
+                    text = String(decoding: virtual.data, as: UTF8.self)
+                } else {
+                    text = try await fetchText(
+                        ref.absoluteString,
+                        Self.headers(for: site, target: ref, credentialOrigin: credentialOrigin)
+                    )
+                }
                 if text.trimmingCharacters(in: .whitespacesAndNewlines).hasPrefix("<") {
                     state.prefetched[ref] = text
                     if !Self.isConfigFileUrl(ref) && !domains.contains(ref) {
@@ -567,6 +575,18 @@ public final class WoggNetdiskSource: @unchecked Sendable {
                     headers: site.headers,
                     fetcher: bytesFetcher
                 ) {
+                    let rawExt = (site.rawExtension ?? site.ext).trimmingCharacters(in: .whitespacesAndNewlines)
+                    if !rawExt.isEmpty {
+                        let decodedExt = JarDexAnalyzer.decodeGuardExtension(rawExt, jarData: fetched.data)
+                        if decodedExt != rawExt && !decodedExt.isEmpty {
+                            for d in Self.parseDomains(from: decodedExt, siteKey: site.api) where !domains.contains(d) {
+                                domains.append(d)
+                            }
+                            for d in Self.parseDomains(from: decodedExt, siteKey: site.sourceKey) where !domains.contains(d) {
+                                domains.append(d)
+                            }
+                        }
+                    }
                     let analysis = JarDexAnalyzer.analyze(
                         jarData: fetched.data,
                         api: site.api,

@@ -1093,8 +1093,12 @@ final class SettingsScreen {
                             Prefs.WEBVIEW_JS_FALLBACK,
                             true,
                             a::closeEngines);
-                    boolean nodeGuarded =
-                            com.pilipala.catpaw.NodeRuntime.isDisabledByCrashGuard(a);
+                    TvHardwareCapability.Report srcHwReport = TvHardwareCapability.probe(a);
+                    if (srcHwReport.catpawNode.marginal) {
+                        addBorderlineOverrideRowIfNeeded(
+                                srcHwReport, "setting-tv-borderline-sources");
+                    }
+                    boolean nodeGuarded = com.pilipala.catpaw.NodeRuntime.isDisabledByCrashGuard(a);
                     toggle(
                             nodeGuarded
                                     ? "CatPaw Node 运行环境（上次启动闪退已自动保护）"
@@ -1179,6 +1183,12 @@ final class SettingsScreen {
     }
 
     private void tvPlaybackRows() {
+        TvHardwareCapability.syncDisabledPrefsIfNeeded(a, a.prefs);
+        TvHardwareCapability.Report hwReport = TvHardwareCapability.probe(a);
+        a.paragraph("本机硬件探测：" + hwReport.snapshot.summaryLabel() + "。不满足从容使用条件的高负载项已自动关闭并置灰。");
+        if (hwReport.hdrToneMapping.marginal) {
+            addBorderlineOverrideRowIfNeeded(hwReport, "setting-tv-borderline-playback");
+        }
         toggle(
                 "MPV · HDMI 音频直通",
                 "仅透传 HDMI 设备声明支持的音轨；关闭后由电视解码",
@@ -1202,7 +1212,7 @@ final class SettingsScreen {
                             .setTitle("默认倍速说明")
                             .setMessage(
                                     "电视端每次从主页或新剧集进入均默认 1.0×"
-                                        + " 原速播放；播放中调节的倍速仅在同一部剧连续选集播放时保持，返回主页或切换其他剧集后自动重置为 1.0×。")
+                                            + " 原速播放；播放中调节的倍速仅在同一部剧连续选集播放时保持，返回主页或切换其他剧集后自动重置为 1.0×。")
                             .setPositiveButton("知道了", null)
                             .show();
                 });
@@ -1497,6 +1507,13 @@ final class SettingsScreen {
         addTvHomeSectionsCapsuleCard();
         toggle("选集详情卡", "显示每集剧照和小结，关闭后使用原版集数按钮", Prefs.TV_EPISODE_CARDS, true, null);
         toggle("快进预览小窗", "移动进度时在节点上方预览画面，关闭后使用原版进度提示", Prefs.TV_SEEK_PREVIEW, true, null);
+        TvHardwareCapability.Report appHwReport = TvHardwareCapability.probe(a);
+        if (appHwReport.seekPreview.marginal) {
+            addBorderlineOverrideRowIfNeeded(appHwReport, "setting-tv-borderline-appearance");
+        }
+        if (appHwReport.disabledFeatureCount() > 0) {
+            a.paragraph("硬件自动适配：" + appHwReport.snapshot.summaryLabel() + " · 不满足条件的高负载项已自动关闭并置灰。");
+        }
         link("TMDB 高清横版海报", "配置海报来源与致谢", "setting-tmdb-artwork", this::tmdbArtworkDialog);
         toggle(
                 "在线补充分集资料",
@@ -1519,7 +1536,7 @@ final class SettingsScreen {
                                 .setTitle("TVmaze · CC BY-SA")
                                 .setMessage(
                                         "分集原文及剧照来源于"
-                                            + " TVmaze。资料授权与归属：https://www.tvmaze.com/api#licensing")
+                                                + " TVmaze。资料授权与归属：https://www.tvmaze.com/api#licensing")
                                 .setPositiveButton("关闭", null)
                                 .show();
                     }
@@ -1617,6 +1634,11 @@ final class SettingsScreen {
                 new String[] {"最多 5 张 · 舒展", "最多 6 张", "最多 7 张", "最多 8 张"},
                 new int[] {5, 6, 7, 8},
                 5);
+        link(
+                "媒体徽章样式",
+                TvMediaBadgePacks.activePackDisplayName(a),
+                "setting-" + Prefs.TV_MEDIA_BADGE_PACK,
+                () -> TvMediaBadgePacks.showPackPickerDialog(a, () -> a.refresh(), null));
         int savedGlassPref = TvGlassTier.clampPref(a.prefs.getInt(Prefs.TV_GLASS_TIER, 0));
         int effectiveGlass = TvGlassTier.currentTier(a);
         link(
@@ -1624,10 +1646,11 @@ final class SettingsScreen {
                 TvGlassTier.tierSummaryLabel(savedGlassPref, effectiveGlass),
                 "setting-" + Prefs.TV_GLASS_TIER,
                 () -> {
+                    boolean cinemaGlassOk = TvHardwareCapability.probe(a).cinemaGlass.supported;
                     String[] labels =
                             new String[] {
                                 "自动推荐（按系统版本与内存智能分级）",
-                                "影院通透玻璃（多层镜面高光与静态景深）",
+                                cinemaGlassOk ? "影院通透玻璃（多层镜面高光与静态景深）" : "影院通透玻璃（本机硬件受限，将自动降级为平衡柔光）",
                                 "平衡柔光玻璃（Android 6.0+ 全机型流畅）",
                                 "极简高对比（省电 / 低内存盒子推荐）"
                             };
@@ -1683,6 +1706,12 @@ final class SettingsScreen {
 
     private void tvDataSyncRows() {
         link("观看历史", "查看、继续播放或删除本机观看记录", "settings-history", () -> open(a::historyPage));
+        toggle(
+                "历史记录多源同步",
+                "按 TMDB / 豆瓣 / 片名自动合并不同片源的观看记录，换源自动续播进度，删除时联动清理",
+                TvCrossSourceHistoryMerger.PREF_HISTORY_CROSS_SOURCE_MERGE,
+                true,
+                a::invalidateWatchHistoryCache);
         if (!a.privateMode) {
             link("CloudTV 账号与接播","登录、更新订阅、配对电视和确认接播","settings-cloudtv-account",()->CloudTvTvReceiver.show(a));
             link(
@@ -2431,6 +2460,11 @@ final class SettingsScreen {
                 new String[] {"最多 5 张 · 舒展", "最多 6 张", "最多 7 张", "最多 8 张"},
                 new int[] {5, 6, 7, 8},
                 5);
+        link(
+                "媒体徽章样式",
+                TvMediaBadgePacks.activePackDisplayName(a),
+                "setting-" + Prefs.TV_MEDIA_BADGE_PACK,
+                () -> TvMediaBadgePacks.showPackPickerDialog(a, () -> a.refresh(), null));
         int savedGlassPref = TvGlassTier.clampPref(a.prefs.getInt(Prefs.TV_GLASS_TIER, 0));
         int effectiveGlass = TvGlassTier.currentTier(a);
         link(
@@ -2438,10 +2472,11 @@ final class SettingsScreen {
                 TvGlassTier.tierSummaryLabel(savedGlassPref, effectiveGlass),
                 "setting-" + Prefs.TV_GLASS_TIER,
                 () -> {
+                    boolean cinemaGlassOk = TvHardwareCapability.probe(a).cinemaGlass.supported;
                     String[] labels =
                             new String[] {
                                 "自动推荐（按系统版本与内存智能分级）",
-                                "影院通透玻璃（多层镜面高光与静态景深）",
+                                cinemaGlassOk ? "影院通透玻璃（多层镜面高光与静态景深）" : "影院通透玻璃（本机硬件受限，将自动降级为平衡柔光）",
                                 "平衡柔光玻璃（Android 6.0+ 全机型流畅）",
                                 "极简高对比（省电 / 低内存盒子推荐）"
                             };
@@ -3219,7 +3254,7 @@ final class SettingsScreen {
                             .setTitle("默认倍速说明")
                             .setMessage(
                                     "电视端每次从主页或新剧集进入均默认 1.0×"
-                                        + " 原速播放；播放中调节的倍速仅在同一部剧连续选集播放时保持，返回主页或切换其他剧集后自动重置为 1.0×。")
+                                            + " 原速播放；播放中调节的倍速仅在同一部剧连续选集播放时保持，返回主页或切换其他剧集后自动重置为 1.0×。")
                             .setPositiveButton("知道了", null)
                             .show();
                 });
@@ -4405,10 +4440,119 @@ final class SettingsScreen {
         toggle(title, "", key, defaultValue, after);
     }
 
+    private void addBorderlineOverrideRowIfNeeded(TvHardwareCapability.Report report, String tag) {
+        if (!a.isTvDevice() || report == null || !report.hasMarginalFeatures()) return;
+        boolean unlocked = TvHardwareCapability.isBorderlineOverrideEnabled(a.prefs);
+        int count = report.marginalFeatureCount();
+        String marginalNames = report.formatMarginalNames();
+        String title = "边缘临界配置解锁（自担风险）";
+        String sub =
+                unlocked
+                        ? "已确认风险并解锁 " + count + " 项临界开关（" + marginalNames + "）· 点击可恢复默认保护"
+                        : "检测到本机内存处于临界区间（"
+                                + report.snapshot.formattedRam()
+                                + "），"
+                                + count
+                                + " 项已默认锁定 · 点击查看异常说明并确认解锁";
+        LinearLayout row = a.row();
+        row.setTag(tag);
+        row.setId(View.generateViewId());
+        row.setGravity(Gravity.CENTER_VERTICAL);
+        row.setPadding(a.dp(22), a.dp(18), a.dp(22), a.dp(18));
+        MobileShell.SettingIconView icon =
+                new MobileShell.SettingIconView(
+                        a,
+                        MobileShell.SettingIconView.kindForSetting(
+                                TvHardwareCapability.PREF_BORDERLINE_OVERRIDE, title));
+        LinearLayout.LayoutParams iconLp = new LinearLayout.LayoutParams(a.dp(36), a.dp(36));
+        iconLp.rightMargin = a.dp(16);
+        row.addView(icon, iconLp);
+        LinearLayout copy = a.vertical();
+        final TextView titleView = a.text(title, 16, MainActivity.WHITE);
+        titleView.setTypeface(null, Typeface.BOLD);
+        copy.addView(titleView);
+        final int idleNoteColor = unlocked ? 0xfffbbf24 : 0xa8ebebf5;
+        final TextView noteView = a.text(sub, 12f, idleNoteColor);
+        noteView.setPadding(0, a.dp(3), 0, 0);
+        copy.addView(noteView);
+        row.addView(copy, new LinearLayout.LayoutParams(0, -2, 1));
+
+        TextView badge = a.text(unlocked ? "已解锁" : "查看风险", 11f, unlocked ? 0xfffbbf24 : 0xffe2eaf8);
+        badge.setTypeface(null, Typeface.BOLD);
+        badge.setPadding(a.dp(9), a.dp(4), a.dp(9), a.dp(4));
+        badge.setBackground(
+                TvV17Surface.rounded(
+                        unlocked ? 0x30f59e0b : 0x24ffffff,
+                        a.dp(10),
+                        unlocked ? 0x80f59e0b : 0x36ffffff,
+                        Math.max(1, a.dp(0.8f))));
+        LinearLayout.LayoutParams badgeLp = new LinearLayout.LayoutParams(-2, -2);
+        badgeLp.leftMargin = a.dp(8);
+        row.addView(badge, badgeLp);
+
+        MobileShell.IosSwitchView sw = new MobileShell.IosSwitchView(a, unlocked);
+        LinearLayout.LayoutParams swLp = new LinearLayout.LayoutParams(a.dp(50), a.dp(30));
+        swLp.leftMargin = a.dp(8);
+        row.addView(sw, swLp);
+
+        row.setFocusable(true);
+        row.setFocusableInTouchMode(true);
+        UiCompat.setDefaultFocusHighlightEnabled(row, false);
+        row.setClickable(true);
+        final int surface =
+                a.prefs.getBoolean(Prefs.REDUCED_TRANSPARENCY, false) ? 0xee1c212b : 0xbf1a1f29;
+        final android.graphics.drawable.GradientDrawable rowBg =
+                TvV17Surface.rounded(
+                        surface,
+                        a.dp(14),
+                        unlocked ? 0x60f59e0b : android.graphics.Color.TRANSPARENT,
+                        unlocked ? Math.max(1, a.dp(1)) : 0);
+        row.setBackground(rowBg);
+        final FocusMotion.SpringHandle tvRowSpring =
+                FocusMotion.bindCustomSpring(
+                        a,
+                        row,
+                        1.018f,
+                        p -> {
+                            rowBg.setColor(FocusMotion.lerpColor(surface, 0xfff5f5f7, p));
+                            titleView.setTextColor(
+                                    FocusMotion.lerpColor(MainActivity.WHITE, 0xff101013, p));
+                            noteView.setTextColor(
+                                    FocusMotion.lerpColor(idleNoteColor, 0xff48484a, p));
+                        });
+        row.setOnFocusChangeListener((v, f) -> tvRowSpring.setFocused(f));
+        a.pressFeedback(row);
+        registerTvRightControl(row);
+        row.setOnClickListener(
+                v -> TvHardwareCapability.showBorderlineOverrideDialog(a, a::refresh));
+        LinearLayout.LayoutParams size = new LinearLayout.LayoutParams(-1, -2);
+        size.bottomMargin = a.dp(14);
+        a.body.addView(row, size);
+    }
+
     void toggle(
             String title, String subtitleNote, String key, boolean defaultValue, Runnable after) {
         boolean tv = a.isTvDevice();
-        boolean initial = a.prefs.getBoolean(key, defaultValue);
+        final TvHardwareCapability.Gate hwGate = tv ? TvHardwareCapability.gateFor(a, key) : null;
+        final boolean hwUnlocked =
+                hwGate == null || TvHardwareCapability.isGateUnlocked(hwGate, a.prefs);
+        final boolean hwLocked = !hwUnlocked;
+        final boolean marginalUnlocked =
+                hwGate != null && !hwGate.supported && hwGate.marginal && hwUnlocked;
+        if (hwLocked && !hwGate.dynamicPeripheral && a.prefs.getBoolean(key, defaultValue)) {
+            a.prefs.edit().putBoolean(key, false).apply();
+        }
+        final boolean effectiveDefault = marginalUnlocked ? false : defaultValue;
+        boolean initial = hwLocked ? false : a.prefs.getBoolean(key, effectiveDefault);
+        String effectiveSubtitle =
+                hwLocked
+                        ? hwGate.disabledReason
+                        : (marginalUnlocked
+                                ? ("[临界自担风险] "
+                                        + (subtitleNote == null || subtitleNote.trim().isEmpty()
+                                                ? hwGate.riskNotice
+                                                : subtitleNote.trim()))
+                                : subtitleNote);
         LinearLayout row = a.row();
         row.setGravity(Gravity.CENTER_VERTICAL);
         row.setPadding(
@@ -4421,12 +4565,13 @@ final class SettingsScreen {
         iconLp.rightMargin = a.dp(tv ? 16 : 14);
         row.addView(icon, iconLp);
         LinearLayout copy = a.vertical();
-        final TextView titleView = a.text(title, tv ? 16 : 17, MainActivity.WHITE);
+        final TextView titleView =
+                a.text(title, tv ? 16 : 17, hwLocked ? 0x99cbd5e1 : MainActivity.WHITE);
         titleView.setTypeface(null, Typeface.BOLD);
         copy.addView(titleView);
         final TextView noteView;
-        if (subtitleNote != null && !subtitleNote.trim().isEmpty()) {
-            noteView = a.text(subtitleNote.trim(), 12f, 0xa8ebebf5);
+        if (effectiveSubtitle != null && !effectiveSubtitle.trim().isEmpty()) {
+            noteView = a.text(effectiveSubtitle.trim(), 12f, hwLocked ? 0x8094a3b8 : 0xa8ebebf5);
             noteView.setPadding(0, a.dp(3), 0, 0);
             copy.addView(noteView);
         } else {
@@ -4439,7 +4584,30 @@ final class SettingsScreen {
         }
         row.addView(copy, new LinearLayout.LayoutParams(0, -2, 1));
 
+        if (hwLocked && !hwGate.shortTag.isEmpty()) {
+            TextView lockTag = a.text(hwGate.shortTag, 11f, 0x99cbd5e1);
+            lockTag.setTypeface(null, Typeface.BOLD);
+            lockTag.setPadding(a.dp(9), a.dp(4), a.dp(9), a.dp(4));
+            lockTag.setBackground(
+                    TvV17Surface.rounded(
+                            0x20ffffff, a.dp(10), 0x26ffffff, Math.max(1, a.dp(0.8f))));
+            LinearLayout.LayoutParams tagLp = new LinearLayout.LayoutParams(-2, -2);
+            tagLp.leftMargin = a.dp(8);
+            row.addView(lockTag, tagLp);
+        } else if (marginalUnlocked) {
+            TextView riskTag = a.text("临界解锁", 11f, 0xfffbbf24);
+            riskTag.setTypeface(null, Typeface.BOLD);
+            riskTag.setPadding(a.dp(9), a.dp(4), a.dp(9), a.dp(4));
+            riskTag.setBackground(
+                    TvV17Surface.rounded(
+                            0x2cf59e0b, a.dp(10), 0x70f59e0b, Math.max(1, a.dp(0.8f))));
+            LinearLayout.LayoutParams tagLp = new LinearLayout.LayoutParams(-2, -2);
+            tagLp.leftMargin = a.dp(8);
+            row.addView(riskTag, tagLp);
+        }
+
         final MobileShell.IosSwitchView toggleSwitch = new MobileShell.IosSwitchView(a, initial);
+        toggleSwitch.setEnabled(!hwLocked);
         LinearLayout.LayoutParams switchLp = new LinearLayout.LayoutParams(a.dp(50), a.dp(30));
         switchLp.leftMargin = a.dp(8);
         row.addView(toggleSwitch, switchLp);
@@ -4458,11 +4626,26 @@ final class SettingsScreen {
                             info.setClassName("android.widget.Switch");
                             info.setContentDescription(title);
                             info.setCheckable(true);
-                            info.setChecked(a.prefs.getBoolean(key, defaultValue));
+                            info.setEnabled(!hwLocked);
+                            info.setChecked(!hwLocked && a.prefs.getBoolean(key, effectiveDefault));
                         }
                     });
         }
         row.setId(View.generateViewId());
+        if (hwLocked) {
+            row.setAlpha(0.46f);
+            row.setEnabled(false);
+            row.setFocusable(false);
+            row.setFocusableInTouchMode(false);
+            row.setClickable(false);
+            row.setBackground(
+                    TvV17Surface.rounded(
+                            0x7a141820, a.dp(14), 0x18ffffff, Math.max(1, a.dp(0.8f))));
+            LinearLayout.LayoutParams size = new LinearLayout.LayoutParams(-1, -2);
+            size.bottomMargin = a.dp(14);
+            a.body.addView(row, size);
+            return;
+        }
         row.setFocusable(tv);
         row.setFocusableInTouchMode(tv);
         row.setClickable(true);
@@ -4524,7 +4707,7 @@ final class SettingsScreen {
         }
         row.setOnClickListener(
                 v -> {
-                    final boolean current = a.prefs.getBoolean(key, defaultValue);
+                    final boolean current = a.prefs.getBoolean(key, effectiveDefault);
                     final boolean nextVal = !current;
                     Runnable applyChange =
                             () -> {
@@ -6559,7 +6742,7 @@ final class SettingsScreen {
                                                                                             .MAX_SUBSCRIPTION_BYTES) {
                                                                                 throw new IOException(
                                                                                         "订阅正文超过 16"
-                                                                                            + " MB 限制");
+                                                                                                + " MB 限制");
                                                                             }
                                                                             try (FileOutputStream
                                                                                     fos =
@@ -7772,6 +7955,9 @@ final class SettingsScreen {
             throws IOException {
         if (settings == null || a == null || a.prefs == null) return;
         applyRestorablePrefsSnapshot(a.prefs, settings, a.ui != null, tx);
+        if (a.isTvDevice()) {
+            TvHardwareCapability.syncDisabledPrefsIfNeeded(a, a.prefs);
+        }
     }
 
     static void restoreSettings(MainActivity a, org.json.JSONObject settings) {

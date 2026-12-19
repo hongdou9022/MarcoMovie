@@ -54,8 +54,10 @@ public final class UpdateEditionChecks {
             String platform = UpdatePolicy.platform(mobile);
             for (String channel : new String[] {"stable", "preview"}) {
                 String[] feeds = UpdatePolicy.feeds(channel, mobile);
-                check(feeds[0].contains("/" + platform), "own mirror feed first");
-                check(feeds[1].contains("/" + platform), "own raw feed second");
+                String expectedSuffix =
+                        platform + "-ota" + ("preview".equals(channel) ? "-preview" : "") + ".json";
+                check(feeds[0].endsWith("/" + expectedSuffix), "own OTA mirror feed first");
+                check(feeds[1].endsWith("/" + expectedSuffix), "own OTA raw feed second");
                 check(
                         feeds[2].equals(UpdatePolicy.feeds(channel)[0]),
                         "legacy transition fallback");
@@ -64,8 +66,19 @@ public final class UpdateEditionChecks {
             UpdateRelease release = new UpdateRelease(own, "stable", mobile);
             check(release.code == 57 && release.version.equals("0.5.7"), "own version");
             check(
+                    release.downloads[0].equals(
+                            UpdatePolicy.MIRROR + "ota/MarcoMovie-0.5.7-" + platform + ".apk"),
+                    "named APK routes through /movie/ota/ proxy first");
+            check(
                     release.downloads[1].contains("/" + platform + "-v0.5.7/"),
                     "actual release tag retained");
+            JSONObject otaOwn = feed(mobile, "0.7.27", 139);
+            otaOwn.put("url", UpdatePolicy.MIRROR + "ota/MarcoMovie-0.7.27-" + platform + ".apk");
+            UpdateRelease otaRelease = new UpdateRelease(otaOwn, "stable", mobile);
+            check(
+                    otaRelease.downloads[0].equals(
+                            UpdatePolicy.MIRROR + "ota/MarcoMovie-0.7.27-" + platform + ".apk"),
+                    "explicit /movie/ota/ URL accepted and prioritized");
             rejects("opposite edition metadata", () -> new UpdateRelease(own, "stable", !mobile));
             JSONObject mislabeled = feed(!mobile, "0.5.7", 57).put("platform", platform);
             rejects(

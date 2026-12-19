@@ -153,7 +153,8 @@ final class TvLiveOsd extends FrameLayout {
         topGlassPill.addView(state, new LinearLayout.LayoutParams(-2, -2));
 
         topDiv1 = buildVerticalDivider(a.dp(12));
-        LinearLayout.LayoutParams div1Lp = new LinearLayout.LayoutParams(Math.max(1, a.dp(1)), a.dp(12));
+        LinearLayout.LayoutParams div1Lp =
+                new LinearLayout.LayoutParams(Math.max(1, a.dp(1)), a.dp(12));
         div1Lp.leftMargin = a.dp(10);
         div1Lp.rightMargin = a.dp(10);
         topGlassPill.addView(topDiv1, div1Lp);
@@ -172,7 +173,8 @@ final class TvLiveOsd extends FrameLayout {
         topGlassPill.addView(line, new LinearLayout.LayoutParams(-2, -2));
 
         topDiv2 = buildVerticalDivider(a.dp(12));
-        LinearLayout.LayoutParams div2Lp = new LinearLayout.LayoutParams(Math.max(1, a.dp(1)), a.dp(12));
+        LinearLayout.LayoutParams div2Lp =
+                new LinearLayout.LayoutParams(Math.max(1, a.dp(1)), a.dp(12));
         div2Lp.leftMargin = a.dp(10);
         div2Lp.rightMargin = a.dp(10);
         topGlassPill.addView(topDiv2, div2Lp);
@@ -181,8 +183,7 @@ final class TvLiveOsd extends FrameLayout {
         bannerClock = a.text("", 14.5f, 0xfaffffff);
         bannerClock.setTag("live-banner-clock");
         bannerClock.setTextSize(android.util.TypedValue.COMPLEX_UNIT_PX, u * 14.8f);
-        bannerClock.setTypeface(
-                Typeface.create(PlayerChrome.HUD_CLOCK_FONT_FAMILY, Typeface.BOLD));
+        bannerClock.setTypeface(Typeface.create(PlayerChrome.HUD_CLOCK_FONT_FAMILY, Typeface.BOLD));
         bannerClock.setFontFeatureSettings("tnum");
         if (android.os.Build.VERSION.SDK_INT >= 21) {
             bannerClock.setLetterSpacing(0.04f);
@@ -335,8 +336,7 @@ final class TvLiveOsd extends FrameLayout {
 
         // Integrated Optical-Fiber Progress & Connecting Shimmer along lower arc of the pill
         opticalProgress = new TvLiveLiquidGlass.OpticalProgressView(a);
-        FrameLayout.LayoutParams progLp =
-                new FrameLayout.LayoutParams(-1, a.dp(7), Gravity.BOTTOM);
+        FrameLayout.LayoutParams progLp = new FrameLayout.LayoutParams(-1, a.dp(7), Gravity.BOTTOM);
         progLp.leftMargin = a.dp(36);
         progLp.rightMargin = a.dp(36);
         progLp.bottomMargin = a.dp(1);
@@ -393,9 +393,17 @@ final class TvLiveOsd extends FrameLayout {
                                     a.playbackControls != null && a.playbackControls.dialogOpen,
                                     TvLiveChannelDrawer.isShowing())) {
                                 LiveController.cancelLiveStep(a);
-                                if (index != owner.index)
-                                    LiveController.tuneLive(a, index, LiveController.AUTO_QUALITY);
-                                else showBanner(index, !a.prepared);
+                                if (index != owner.index) {
+                                    LiveController.tuneLive(
+                                            a, index, LiveController.AUTO_QUALITY, "");
+                                } else {
+                                    owner.setActiveGroup("");
+                                    if (index >= 0 && index < owner.channels.size()) {
+                                        TvV17LiveScreen.rememberLiveChannel(
+                                                owner.source, owner, owner.channels.get(index));
+                                    }
+                                    showBanner(index, !a.prepared);
+                                }
                             }
                         });
         numberInput.setOnInputVisibility(
@@ -410,8 +418,7 @@ final class TvLiveOsd extends FrameLayout {
         statusChip.setTag("live-status-chip");
         statusChip.setTypeface(Typeface.create("sans-serif-medium", Typeface.BOLD));
         statusChip.setPadding(a.dp(16), a.dp(8), a.dp(16), a.dp(8));
-        statusChip.setBackground(
-                new TvLiveLiquidGlass(a, a.dp(18), reducedTransparency, true));
+        statusChip.setBackground(new TvLiveLiquidGlass(a, a.dp(18), reducedTransparency, true));
         UiCompat.setElevation(statusChip, a.dp(8));
         FrameLayout.LayoutParams statusParams =
                 new FrameLayout.LayoutParams(-2, -2, Gravity.TOP | Gravity.LEFT);
@@ -469,7 +476,9 @@ final class TvLiveOsd extends FrameLayout {
         if (a.ui != null) {
             a.ui.removeCallbacks(clockTick);
             if (enabled && isAttachedToWindow()) {
-                long delay = Math.max(1000L, ChannelVm.nextMinuteDelay(System.currentTimeMillis()) + 50L);
+                long delay =
+                        Math.max(
+                                1000L, ChannelVm.nextMinuteDelay(System.currentTimeMillis()) + 50L);
                 a.ui.postDelayed(clockTick, delay);
             }
         }
@@ -596,11 +605,18 @@ final class TvLiveOsd extends FrameLayout {
         if (u.contains("HLG")) return "HDR HLG";
         if ("HDR".equals(u)) return "HDR";
         if (u.contains("ATMOS")) return "ATMOS";
-        if (u.startsWith("DD+") || u.startsWith("DD ") || u.startsWith("DD5") || u.contains("AC3")) {
+        if (u.startsWith("DD+")
+                || u.startsWith("DD ")
+                || u.startsWith("DD5")
+                || u.contains("AC3")) {
             return t;
         }
         if (u.endsWith("FPS")) return t;
-        if ("4K".equals(u) || "8K".equals(u) || "2K".equals(u) || "1080P".equals(u) || "720P".equals(u)) {
+        if ("4K".equals(u)
+                || "8K".equals(u)
+                || "2K".equals(u)
+                || "1080P".equals(u)
+                || "720P".equals(u)) {
             return u;
         }
         return "";
@@ -729,6 +745,12 @@ final class TvLiveOsd extends FrameLayout {
         if (bannerVisible()) showBanner(session.index, connecting);
     }
 
+    void refreshActiveGroup() {
+        if (bannerVisible() && !previewing) {
+            showBanner(session.index, connecting);
+        }
+    }
+
     boolean handlePreviewBack(KeyEvent event) {
         if (event.getAction() == KeyEvent.ACTION_DOWN && previewing) {
             previewBack = event.getDownTime();
@@ -796,12 +818,16 @@ final class TvLiveOsd extends FrameLayout {
         }
         String groupName = "";
         if (!previewing) {
-            for (LiveCatalog.Group group : session.groups) {
-                if (!LiveSession.FAVORITES_GROUP_NAME.equals(group.name)
-                        && group.channels.contains(channel)) {
-                    groupName = group.name;
-                    break;
-                }
+            LiveCatalog.Group preferred = session.preferredGroupFor(session.groups, channel);
+            if (preferred != null && preferred.channels.contains(channel)) {
+                groupName = preferred.name;
+            }
+        } else if (LiveSession.FAVORITES_GROUP_NAME.equals(session.activeGroupName())) {
+            LiveCatalog.Group favGroup = session.favoritesGroup();
+            if (favGroup != null
+                    && favGroup.channels.size() >= 2
+                    && favGroup.channels.contains(channel)) {
+                groupName = favGroup.name;
             }
         }
         sourceName = TvLiveHudPolicy.display(sourceName, "");
@@ -890,10 +916,7 @@ final class TvLiveOsd extends FrameLayout {
         if (shown == null) return;
         // Wall-clock EPG progress only — never a seek bar or buffer estimate.
         String current = TvLiveHudPolicy.display(shown.nowTitle, "");
-        programme.setText(
-                current.isEmpty()
-                        ? session.epgLoading ? "正在获取节目单…" : "暂无节目单"
-                        : current);
+        programme.setText(current.isEmpty() ? session.epgLoading ? "正在获取节目单…" : "暂无节目单" : current);
         programme.setTextColor(current.isEmpty() ? 0xd2ffffff : TvLiveStyle.TEXT);
         int split = shown.nowRange.indexOf('-');
         boolean timed =

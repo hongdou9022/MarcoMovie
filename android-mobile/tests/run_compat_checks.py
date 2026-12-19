@@ -11,6 +11,10 @@ if not os.environ.get('MARCOMOVIE_ANDROID_JAR'):
     prepare_android()
 jar = ensure_json_jar()
 ensure_java_dependencies('OkHttp', 'Okio', 'Gson', 'jsoup', 'wrapper-android', 'wrapper-java')
+for item in json.loads((ROOT / 'android-mobile/media-dependencies.json').read_text(encoding='utf-8')):
+    if item.get('name') == 'kotlin-stdlib':
+        filename = item['url'].rsplit('/', 1)[1]
+        verified_file(ROOT / 'tools/java-dependencies' / filename, item['url'], item['sha256'])
 for item in json.loads((ROOT / 'android-mobile/torrent-dependencies.json').read_text(encoding='utf-8')):
     if item.get('java_classes'):
         filename = item['url'].rsplit('/', 1)[1]

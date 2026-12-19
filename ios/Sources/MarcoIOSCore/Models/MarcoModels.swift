@@ -151,6 +151,49 @@ public enum MarcoError: LocalizedError, Equatable, Sendable {
         if lower.contains("pikpak") { return "pikpak" }
         return ""
     }
+
+    /// Converts raw player/spider failures (e.g. `libmpv` `"unrecognized file format"`, anti-leech HTML/JSON
+    /// intercepts, P2P `tvbox-xg`, or unadapted Android JAR plugins) into clear, actionable Chinese hints.
+    public static func friendlyPlaybackDiagnostic(
+        _ rawMessage: String,
+        site: CmsSite? = nil,
+        lineName: String = ""
+    ) -> String {
+        let cleaned = rawMessage
+            .replacingOccurrences(of: "\r\n", with: " ")
+            .replacingOccurrences(of: "\n", with: " ")
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !cleaned.isEmpty else {
+            return "当前线路解析失败，请尝试切换其他播放线路"
+        }
+        let lower = cleaned.lowercased()
+
+        if lower.contains("unrecognized file format")
+            || lower.contains("unknown format")
+            || lower.contains("failed to recognize file format")
+            || lower.contains("non-media error payload")
+        {
+            if !lineName.isEmpty && (lineName.contains("夸克") || lineName.contains("UC") || lineName.contains("百度") || lineName.contains("网盘") || lineName.contains("云盘")) {
+                return "网盘线路返回了非视频响应（可能转码未就绪、凭证过期或触发风控），建议在配置中心刷新网盘登录或切换其他线路"
+            }
+            if let site = site, site.isHeuristicJarFallbackOnly {
+                return "当前站点（\(site.name)）依赖 Android 加密 JAR 插件，线路返回了非视频数据，建议切换同仓其他已原生适配片源"
+            }
+            return "当前线路返回了非媒体数据（疑似防盗链拦截、链接已失效或需二次解析），请尝试切换其他播放线路"
+        }
+
+        if lower.contains("tvbox-xg") || lower.contains("xgplay") {
+            return "当前线路采用 P2P 专有协议（tvbox-xg），iOS 端暂不支持，请切换该影片的其他播放线路"
+        }
+
+        if lower.contains("guard_artifact_unsupported") {
+            let siteLabel = site?.name.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+            let prefix = siteLabel.isEmpty ? "当前站点" : "「\(siteLabel)」"
+            return "\(prefix)使用的加密 JAR 插件版本暂未完成 iOS 原生提取适配，建议切换同订阅内其他片源或配置蜘蛛网关"
+        }
+
+        return cleaned
+    }
 }
 
 public extension Error {
@@ -565,6 +608,7 @@ public struct SiteOverride: Codable, Hashable, Sendable {
             type: nextType,
             api: (nextApiTrimmed != nil && !nextApiTrimmed!.isEmpty) ? nextApiTrimmed! : site.api,
             playUrl: nextPlayUrl,
+            danmakuUrl: site.danmakuUrl,
             searchable: searchable ?? site.searchable,
             ext: nextExt,
             extTooLarge: ext != nil ? (nextExt.utf16.count > CmsSite.maxExtSize) : site.extTooLarge,
@@ -871,6 +915,7 @@ public struct CmsSite: Codable, Hashable, Identifiable, Sendable {
     public var type: Int
     public var api: String
     public var playUrl: String
+    public var danmakuUrl: String
     public var searchable: Bool
     public var ext: String
     public var extTooLarge: Bool
@@ -889,7 +934,7 @@ public struct CmsSite: Codable, Hashable, Identifiable, Sendable {
     public var sourceApi: String { originalApi ?? api }
 
     private enum CodingKeys: String, CodingKey {
-        case key, rawKey, originalKey, originalApi, name, type, api, playUrl, searchable
+        case key, rawKey, originalKey, originalApi, name, type, api, playUrl, danmakuUrl, searchable
         case ext, extTooLarge, requiresParser, rawExtension, jar, spider, headers, ua
         case categories, group, isPrivate, subscriptionId
     }
@@ -903,6 +948,7 @@ public struct CmsSite: Codable, Hashable, Identifiable, Sendable {
         type: Int,
         api: String,
         playUrl: String = "",
+        danmakuUrl: String = "",
         searchable: Bool = true,
         ext: String = "",
         extTooLarge: Bool = false,
@@ -925,6 +971,7 @@ public struct CmsSite: Codable, Hashable, Identifiable, Sendable {
         self.type = type
         self.api = api
         self.playUrl = playUrl
+        self.danmakuUrl = danmakuUrl
         self.searchable = searchable
         self.ext = ext
         self.extTooLarge = extTooLarge
@@ -961,6 +1008,7 @@ public struct CmsSite: Codable, Hashable, Identifiable, Sendable {
         }
         self.api = try c.decodeIfPresent(String.self, forKey: .api) ?? ""
         self.playUrl = try c.decodeIfPresent(String.self, forKey: .playUrl) ?? ""
+        self.danmakuUrl = try c.decodeIfPresent(String.self, forKey: .danmakuUrl) ?? ""
         self.searchable = try c.decodeIfPresent(Bool.self, forKey: .searchable) ?? true
         self.ext = try c.decodeIfPresent(String.self, forKey: .ext) ?? ""
         self.extTooLarge = try c.decodeIfPresent(Bool.self, forKey: .extTooLarge) ?? false
@@ -1348,6 +1396,120 @@ public struct CmsSite: Codable, Hashable, Identifiable, Sendable {
         "csp_sportaikanqiu": "wexkanqiu-v1",
         "csp_sportaiwweguard": "wexwwe-v1",
         "csp_sportaiwwe": "wexwwe-v1",
+        // Direct Fangniuwa (`csp_Wex*`) aliases without `AiNew` / `WexAi` prefix
+        "csp_wexwoggguard": "wexwogg-v1",
+        "csp_wexwogg": "wexwogg-v1",
+        "csp_wexduoduoguard": "wexduoduo-v1",
+        "csp_wexduoduo": "wexduoduo-v1",
+        "csp_wexmuouguard": "wexmuou-v1",
+        "csp_wexmuou": "wexmuou-v1",
+        "csp_wexlabiguard": "wexlabi-v1",
+        "csp_wexlabi": "wexlabi-v1",
+        "csp_wexzhizhenguard": "wexzhizhen-v1",
+        "csp_wexzhizhen": "wexzhizhen-v1",
+        "csp_wexshandianguard": "wexshandian-v1",
+        "csp_wexshandian": "wexshandian-v1",
+        "csp_wexxiaopanguard": "wexxiaopan-v1",
+        "csp_wexxiaopan": "wexxiaopan-v1",
+        "csp_wexhubanguard": "wexhuban-v1",
+        "csp_wexhuban": "wexhuban-v1",
+        "csp_wexhuajuanguard": "wexhuajuan-v1",
+        "csp_wexhuajuan": "wexhuajuan-v1",
+        "csp_wexkuaiyingguard": "wexkuaiying-v1",
+        "csp_wexkuaiying": "wexkuaiying-v1",
+        "csp_wexjutouguard": "wexjutou-v1",
+        "csp_wexjutou": "wexjutou-v1",
+        "csp_wexzhinanguard": "wexzhinan-v1",
+        "csp_wexzhinan": "wexzhinan-v1",
+        "csp_wexzhinan4kguard": "wexzhinan-v1",
+        "csp_wexzhinan4k": "wexzhinan-v1",
+        "csp_wexwoniuguard": "wexwoniu-v1",
+        "csp_wexwoniu": "wexwoniu-v1",
+        "csp_wexwoniu4kguard": "wexwoniu-v1",
+        "csp_wexwoniu4k": "wexwoniu-v1",
+        "csp_wexpiankuguard": "wexpianku-v1",
+        "csp_wexpianku": "wexpianku-v1",
+        "csp_wexqiweiguard": "wexqiwei-v1",
+        "csp_wexqiwei": "wexqiwei-v1",
+        "csp_wexqwmkvguard": "wexqiwei-v1",
+        "csp_wexqwmkv": "wexqiwei-v1",
+        "csp_wexyidongguard": "wexyidong-v1",
+        "csp_wexyidong": "wexyidong-v1",
+        "csp_wexyidong4kguard": "wexyidong-v1",
+        "csp_wexyidong4k": "wexyidong-v1",
+        "csp_wexaipansoguard": "wexaipanso-v1",
+        "csp_wexaipanso": "wexaipanso-v1",
+        "csp_wexhaiyinguard": "wexhaiyin-v1",
+        "csp_wexhaiyin": "wexhaiyin-v1",
+        "csp_wexquanpanguard": "wexquanpan-v1",
+        "csp_wexquanpan": "wexquanpan-v1",
+        "csp_wexkakaguard": "wexkaka-v1",
+        "csp_wexkaka": "wexkaka-v1",
+        "csp_wexguaziguard": "wexguazi-v1",
+        "csp_wexguazi": "wexguazi-v1",
+        "csp_wexdubokuguard": "wexduboku-v1",
+        "csp_wexduboku": "wexduboku-v1",
+        "csp_wexwencaiguard": "wexwencai-v1",
+        "csp_wexwencai": "wexwencai-v1",
+        "csp_wexfengyeguard": "wexfengye-v1",
+        "csp_wexfengye": "wexfengye-v1",
+        "csp_wexjianpianguard": "wexjianpian-v1",
+        "csp_wexjianpian": "wexjianpian-v1",
+        "csp_wexjuxiafanguard": "wexjuxiafan-v1",
+        "csp_wexjuxiafan": "wexjuxiafan-v1",
+        "csp_wexreboguard": "wexrebo-v1",
+        "csp_wexrebo": "wexrebo-v1",
+        "csp_wexboboguard": "wexbobo-v1",
+        "csp_wexbobo": "wexbobo-v1",
+        "csp_wexikanbotguard": "wexikanbot-v1",
+        "csp_wexikanbot": "wexikanbot-v1",
+        "csp_wexyiysguard": "wexyiys-v1",
+        "csp_wexyiys": "wexyiys-v1",
+        "csp_wexhanxiaoquanguard": "wexhanxiaoquan-v1",
+        "csp_wexhanxiaoquan": "wexhanxiaoquan-v1",
+        "csp_wexmoduguard": "wexmodu-v1",
+        "csp_wexmodu": "wexmodu-v1",
+        "csp_wexhaokanguard": "wexhaokan-v1",
+        "csp_wexhaokan": "wexhaokan-v1",
+        "csp_wexqimiaoguard": "wexqimiao-v1",
+        "csp_wexqimiao": "wexqimiao-v1",
+        "csp_wexkuwoaguard": "wexkuwoa-v1",
+        "csp_wexkuwoa": "wexkuwoa-v1",
+        "csp_wexqingtingguard": "wexqingting-v1",
+        "csp_wexqingting": "wexqingting-v1",
+        "csp_wexsportguaziguard": "wexsportguazi-v1",
+        "csp_wexsportguazi": "wexsportguazi-v1",
+        "csp_wexkafeiguard": "wexkafei-v1",
+        "csp_wexkafei": "wexkafei-v1",
+        "csp_wexkanqiutongguard": "wexkanqiutong-v1",
+        "csp_wexkanqiutong": "wexkanqiutong-v1",
+        "csp_wexkanqiuguard": "wexkanqiu-v1",
+        "csp_wexkanqiu": "wexkanqiu-v1",
+        "csp_wexwweguard": "wexwwe-v1",
+        "csp_wexwwe": "wexwwe-v1",
+        "csp_wexallliveguard": "alllive-v1",
+        "csp_wexalllive": "alllive-v1",
+        // Cross-repo (饭太硬 / 肥猫 / 小米 / OK / 摸鱼) shared Guard spider aliases
+        "csp_wencaiguard": "wexwencai-v1",
+        "csp_wencai": "wexwencai-v1",
+        "csp_guaziguard": "wexguazi-v1",
+        "csp_guazi": "wexguazi-v1",
+        "csp_ikanbotguard": "wexikanbot-v1",
+        "csp_ikanbot": "wexikanbot-v1",
+        "csp_nmysguard": "nmyswv-v1",
+        "csp_nmys": "nmyswv-v1",
+        "csp_dubokuguard": "wexduboku-v1",
+        "csp_duboku": "wexduboku-v1",
+        "csp_reboguard": "wexrebo-v1",
+        "csp_rebo": "wexrebo-v1",
+        "csp_rebovodguard": "wexrebo-v1",
+        "csp_rebovod": "wexrebo-v1",
+        "csp_juxiafanguard": "wexjuxiafan-v1",
+        "csp_juxiafan": "wexjuxiafan-v1",
+        "csp_boboguard": "wexbobo-v1",
+        "csp_bobo": "wexbobo-v1",
+        "csp_yiysguard": "wexyiys-v1",
+        "csp_yiys": "wexyiys-v1",
     ]
 
     public var isScriptOrJarApi: Bool {
@@ -1391,6 +1553,12 @@ public struct CmsSite: Codable, Hashable, Identifiable, Sendable {
 
     public var isNetdiskSite: Bool {
         let lower = api.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        let nonNetdiskExactPrefixes = [
+            "csp_ainewlibvio", "csp_ainewikanbot", "csp_ainewyiys", "csp_wexfengye",
+        ]
+        if nonNetdiskExactPrefixes.contains(where: { lower.hasPrefix($0) }) {
+            return false
+        }
         let netdiskPrefixes = [
             "csp_wogg", "csp_wobg", "csp_ali", "csp_alipan", "csp_quark", "csp_uc",
             "csp_baidu", "csp_pan", "csp_tudou", "csp_wanou", "csp_mogg", "csp_115",
@@ -1398,6 +1566,12 @@ public struct CmsSite: Codable, Hashable, Identifiable, Sendable {
             "csp_erxiao", "csp_ouge", "csp_labi", "csp_duoduo", "csp_huban",
             "csp_huajuan", "csp_xiaopan", "csp_kuaiying", "csp_qingying", "csp_woniu",
             "csp_zhinan", "csp_yidong", "csp_fengye", "csp_ainew",
+            "csp_wexwogg", "csp_wexduoduo", "csp_wexmuou", "csp_wexlabi", "csp_wexzhizhen",
+            "csp_wexshandian", "csp_wexxiaopan", "csp_wexhuban", "csp_wexhuajuan",
+            "csp_wexkuaiying", "csp_wexjutou", "csp_wexzhinan", "csp_wexwoniu",
+            "csp_wexpianku", "csp_wexqiwei", "csp_wexqwmkv", "csp_wexyidong",
+            "csp_wexxiaomi", "csp_wexerxiao", "csp_wexouge", "csp_wexleijing", "csp_wextudou",
+            "csp_wexaipanso", "csp_wexhaiyin", "csp_wexquanpan", "csp_wexkaka",
             "csp_xunlei", "csp_guangya", "csp_tianyi", "csp_189", "csp_139",
             "csp_123", "csp_pan123", "csp_pikpak",
         ]
@@ -1410,6 +1584,27 @@ public struct CmsSite: Codable, Hashable, Identifiable, Sendable {
 
     public var isEffectivelyPrivate: Bool {
         isPrivate || group.contains("隐私") || group.contains("私密")
+    }
+
+    /// `true` when a `type == 3` custom Android JAR spider has no dedicated native/QuickJS/Guard/Rule/Gateway
+    /// adapter and relies solely on static `JarDexAnalyzer` DEX literal fallback.
+    public var isHeuristicJarFallbackOnly: Bool {
+        guard hasJarDexFallback else { return false }
+        if isExternalMediaLibrary || isCatPaw || isPythonSource { return false }
+        if isCspRuleEngine
+            || isWoggSource
+            || isWoggNetdiskSource
+            || isAppGetNativeSource
+            || isNetdiskSearchSource
+            || isMacCmsHtmlFallbackSource
+            || isCspBridgeBuiltin
+        {
+            return false
+        }
+        if (type == 3 || isScriptOrJarApi) && hasQuickJsAdapter { return false }
+        if isM3uVodApi || (type == 4 && isHttpApi) { return false }
+        if SpiderPluginRegistry.shared.hasPluginOrGatewaySupport(for: self) { return false }
+        return true
     }
 
     public var capabilityStatus: String {
@@ -2578,6 +2773,8 @@ public struct CmsConfig: Codable, Hashable, Sendable {
     public var rules: [CmsSniffRule]
     public var ads: [String]
     public var spider: String
+    public var danmakuUrls: [String]
+    public var danmakuUrlsBySubscription: [String: [String]]
     public var siteOwners: [SiteOwnershipRecord] {
         didSet { rebuildIndices() }
     }
@@ -2605,7 +2802,8 @@ public struct CmsConfig: Codable, Hashable, Sendable {
     public var ambiguousRawKeys: Set<String> { indexBox.ambiguousRawKeys }
 
     private enum CodingKeys: String, CodingKey {
-        case sites, lives, depots, parses, rules, ads, spider, siteOwners, privateSubscriptionIds
+        case sites, lives, depots, parses, rules, ads, spider, danmakuUrls, danmakuUrlsBySubscription
+        case siteOwners, privateSubscriptionIds
         case publicSubscriptionIds, unhydratedPublicSubscriptionIds, knownPrivateSiteKeys, ambiguousLegacyRawKeys
     }
 
@@ -2617,6 +2815,8 @@ public struct CmsConfig: Codable, Hashable, Sendable {
         rules: [CmsSniffRule] = [],
         ads: [String] = [],
         spider: String = "",
+        danmakuUrls: [String] = [],
+        danmakuUrlsBySubscription: [String: [String]] = [:],
         siteOwners: [SiteOwnershipRecord] = [],
         privateSubscriptionIds: Set<String> = [],
         publicSubscriptionIds: Set<String> = [],
@@ -2631,6 +2831,8 @@ public struct CmsConfig: Codable, Hashable, Sendable {
         self.rules = rules
         self.ads = ads
         self.spider = spider
+        self.danmakuUrls = danmakuUrls
+        self.danmakuUrlsBySubscription = danmakuUrlsBySubscription
         self.siteOwners = siteOwners
         self.privateSubscriptionIds = privateSubscriptionIds
         self.publicSubscriptionIds = publicSubscriptionIds
@@ -2658,6 +2860,8 @@ public struct CmsConfig: Codable, Hashable, Sendable {
         let decodedRules = try c.decodeIfPresent([CmsSniffRule].self, forKey: .rules) ?? []
         let decodedAds = try c.decodeIfPresent([String].self, forKey: .ads) ?? []
         let decodedSpider = try c.decodeIfPresent(String.self, forKey: .spider) ?? ""
+        let decodedDanmakuUrls = try c.decodeIfPresent([String].self, forKey: .danmakuUrls) ?? []
+        let decodedDanmakuBySub = try c.decodeIfPresent([String: [String]].self, forKey: .danmakuUrlsBySubscription) ?? [:]
         let decodedOwners = try c.decodeIfPresent([SiteOwnershipRecord].self, forKey: .siteOwners) ?? []
         let decodedPrivSubIds = try c.decodeIfPresent(Set<String>.self, forKey: .privateSubscriptionIds) ?? []
         let decodedPubSubIds = try c.decodeIfPresent(Set<String>.self, forKey: .publicSubscriptionIds) ?? []
@@ -2672,6 +2876,8 @@ public struct CmsConfig: Codable, Hashable, Sendable {
             rules: decodedRules,
             ads: decodedAds,
             spider: decodedSpider,
+            danmakuUrls: decodedDanmakuUrls,
+            danmakuUrlsBySubscription: decodedDanmakuBySub,
             siteOwners: decodedOwners,
             privateSubscriptionIds: decodedPrivSubIds,
             publicSubscriptionIds: decodedPubSubIds,
@@ -2690,6 +2896,12 @@ public struct CmsConfig: Codable, Hashable, Sendable {
         try c.encode(rules, forKey: .rules)
         try c.encode(ads, forKey: .ads)
         try c.encode(spider, forKey: .spider)
+        if !danmakuUrls.isEmpty {
+            try c.encode(danmakuUrls, forKey: .danmakuUrls)
+        }
+        if !danmakuUrlsBySubscription.isEmpty {
+            try c.encode(danmakuUrlsBySubscription, forKey: .danmakuUrlsBySubscription)
+        }
         try c.encode(siteOwners, forKey: .siteOwners)
         try c.encode(privateSubscriptionIds, forKey: .privateSubscriptionIds)
         try c.encode(publicSubscriptionIds, forKey: .publicSubscriptionIds)
@@ -2706,6 +2918,8 @@ public struct CmsConfig: Codable, Hashable, Sendable {
             && lhs.rules == rhs.rules
             && lhs.ads == rhs.ads
             && lhs.spider == rhs.spider
+            && lhs.danmakuUrls == rhs.danmakuUrls
+            && lhs.danmakuUrlsBySubscription == rhs.danmakuUrlsBySubscription
             && lhs.siteOwners == rhs.siteOwners
             && lhs.privateSubscriptionIds == rhs.privateSubscriptionIds
             && lhs.publicSubscriptionIds == rhs.publicSubscriptionIds
@@ -2722,12 +2936,43 @@ public struct CmsConfig: Codable, Hashable, Sendable {
         hasher.combine(rules)
         hasher.combine(ads)
         hasher.combine(spider)
+        hasher.combine(danmakuUrls)
+        hasher.combine(danmakuUrlsBySubscription)
         hasher.combine(siteOwners)
         hasher.combine(privateSubscriptionIds)
         hasher.combine(publicSubscriptionIds)
         hasher.combine(unhydratedPublicSubscriptionIds)
         hasher.combine(knownPrivateSiteKeys)
         hasher.combine(ambiguousLegacyRawKeys)
+    }
+
+    /// Returns config/site-declared danmaku endpoints applicable to `site`, strictly isolating
+    /// private subscription / private playback contexts from public danmaku URLs.
+    public func effectiveDanmakuUrls(for site: CmsSite?, isPrivate: Bool = false) -> [String] {
+        var out: [String] = []
+        var seen = Set<String>()
+        func append(_ raw: String) {
+            for part in raw.components(separatedBy: "$$$") {
+                let trimmed = part.trimmingCharacters(in: .whitespacesAndNewlines)
+                if !trimmed.isEmpty, seen.insert(trimmed).inserted {
+                    out.append(trimmed)
+                }
+            }
+        }
+        let effectivePrivate = isPrivate || (site?.isEffectivelyPrivate == true)
+        if let site {
+            append(site.danmakuUrl)
+            let subId = site.subscriptionId.trimmingCharacters(in: .whitespacesAndNewlines)
+            if !subId.isEmpty, let subUrls = danmakuUrlsBySubscription[subId] {
+                for u in subUrls { append(u) }
+            }
+            if !effectivePrivate {
+                for u in danmakuUrls { append(u) }
+            }
+        } else if !effectivePrivate {
+            for u in danmakuUrls { append(u) }
+        }
+        return out
     }
 
     private mutating func rebuildIndices() {
@@ -6689,6 +6934,7 @@ public struct ResolvedPlayback: Hashable, Sendable {
     public var allowInvalidCert: Bool
     public var subtitleUrls: [String]
     public var externalSubtitles: [ExternalSubtitleTrack]
+    public var danmakuUrls: [String]
     public var containerHint: String
     public var audioCodecHint: String
     public var embyPlaybackSession: EmbyPlaybackSessionMetadata?
@@ -6705,6 +6951,7 @@ public struct ResolvedPlayback: Hashable, Sendable {
         allowInvalidCert: Bool = false,
         subtitleUrls: [String] = [],
         externalSubtitles: [ExternalSubtitleTrack] = [],
+        danmakuUrls: [String] = [],
         containerHint: String = "",
         audioCodecHint: String = "",
         embyPlaybackSession: EmbyPlaybackSessionMetadata? = nil
@@ -6720,6 +6967,7 @@ public struct ResolvedPlayback: Hashable, Sendable {
         self.allowInvalidCert = allowInvalidCert
         self.subtitleUrls = subtitleUrls
         self.externalSubtitles = externalSubtitles
+        self.danmakuUrls = danmakuUrls
         self.containerHint = containerHint
         self.audioCodecHint = audioCodecHint
         self.embyPlaybackSession = embyPlaybackSession

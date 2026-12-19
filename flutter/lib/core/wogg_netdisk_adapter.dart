@@ -43,7 +43,7 @@ class WoggNetdiskAdapter {
     if (site.type != 3 || site.ext.trim().isEmpty) return false;
     final api = site.api.trim();
     if (!RegExp(
-      r'^csp_(?:wobg|wogg|wogg4k|wanou|mogg|panhub|panku|pianku|zhizhen|zhizhen4k|mihdr|muou|muou4k|shandian|shandian4k|xiaomi|xiaomi4k|erxiao|erxiao4k|ouge|ouge4k|tudou|labi|labi4k|duoduo|duoduo4k|huban|huban4k|huajuan|xiaopan|xiaofan|kuaiying|qingying|woniu|zhinan|yidong|yidong4k|fengye|fengye4k|fengqi4k|kaka|jike|qiwei|leijing|haimian|panta|yiso|tuanzhang|aomi|mili|tianyi|baidupan|quark)(?:guard)?$',
+      r'^csp_(?:wobg|wogg|wogg4k|wanou|mogg|panhub|panku|pianku|zhizhen|zhizhen4k|mihdr|muou|muou4k|shandian|shandian4k|xiaomi|xiaomi4k|erxiao|erxiao4k|ouge|ouge4k|tudou|labi|labi4k|duoduo|duoduo4k|huban|huban4k|huajuan|xiaopan|xiaofan|kuaiying|qingying|woniu|zhinan|yidong|yidong4k|fengye|fengye4k|fengqi4k|kaka|jike|qiwei|leijing|haimian|panta|yiso|tuanzhang|aomi|mili|tianyi|baidupan|quark|maccms|fishcloud|panwebshare|pancms|duopan|hmxz|xiaozhang|fourkzn|fourkfox|fourkfm|guanying|moli|ddys|meijumi|libvio|hdh|hdhive|xb6v|eighteight|dapanso|pikaso|qianfan|yunso|hunhepan|miaosou|quarkpanso|pansearch|pansou|misou|jpys|guazi)(?:guard)?$',
       caseSensitive: false,
     ).hasMatch(api)) {
       return false;
@@ -57,16 +57,23 @@ class WoggNetdiskAdapter {
 
   static const _domainKeys = {
     'siteurl',
+    'site_url',
     'siteurls',
+    'site_urls',
     'site',
     'url',
     'urls',
     'host',
     'hosts',
+    'host_url',
     'domain',
     'domains',
+    'domain_url',
     'baseurl',
     'base_url',
+    'base_urls',
+    'mirrors',
+    'mirror',
     'home',
     'api',
     'server',
@@ -92,8 +99,23 @@ class WoggNetdiskAdapter {
     return text;
   }
 
+  static bool _isCredentialConfigFile(Uri uri) {
+    final lowerPath = uri.path.toLowerCase();
+    if (lowerPath.startsWith('/file/')) return true;
+    return RegExp(
+      r'(?:^|/)(?:tokenm?|peizhi|wexfnwconfig|config_center|cloud-drive|kk|ali_token|quark_cookie|uc_cookie|baidu_cookie)\.(?:json|txt)$',
+      caseSensitive: false,
+    ).hasMatch(lowerPath);
+  }
+
   static Uri? _domain(String raw) {
     var value = raw.trim();
+    if (value.isEmpty) return null;
+    final lowerVal = value.toLowerCase();
+    if (const {'null', 'proxy', 'noproxy', 'db', '1', '0', 'true', 'false'}
+        .contains(lowerVal)) {
+      return null;
+    }
     if (value.startsWith('//')) value = 'https:$value';
     if (!value.contains('://') &&
         RegExp(r'^[a-zA-Z0-9.-]+\.[a-zA-Z]{2,}(?::\d+)?(?:/[^\s]*)?$')
@@ -105,6 +127,7 @@ class WoggNetdiskAdapter {
         !['https', 'http'].contains(uri.scheme) ||
         uri.host.isEmpty ||
         uri.userInfo.isNotEmpty ||
+        _isCredentialConfigFile(uri) ||
         ResilientHttpClient.cloudProviderForShare(value) != null ||
         RegExp(r'\.(?:jar|js|mjs|py|zip|png|jpg)$', caseSensitive: false)
             .hasMatch(uri.path)) {
@@ -156,12 +179,15 @@ class WoggNetdiskAdapter {
           }
         }
       } else if (value is String && value.length < 256 * 1024) {
-        for (final token in value.split(RegExp(r'[\s,;|]+'))) {
-          final uri = _domain(token);
-          if (uri != null &&
-              (configsOnly ? config || _configFile(uri) : !config) &&
-              seen.add(uri.toString())) {
-            result.add(uri);
+        for (final segment in value.split(r'$$$')) {
+          for (final token in segment.split(RegExp(r'[\s,;|]+'))) {
+            final uri = _domain(token);
+            if (uri != null &&
+                (configsOnly ? config || _configFile(uri) : !config) &&
+                seen.add(uri.toString())) {
+              result.add(uri);
+            }
+            if (result.length >= 8) break;
           }
           if (result.length >= 8) break;
         }
@@ -507,13 +533,13 @@ class WoggNetdiskAdapter {
           page: page < 1 ? 1 : page,
           filter: filter,
         );
-        if (route >= routes.length || clock.elapsedMilliseconds >= 18000) {
+        if (route >= routes.length || clock.elapsedMilliseconds >= 22000) {
           continue;
         }
         final target = routes[route];
         try {
-          final remaining = 18000 - clock.elapsedMilliseconds;
-          final timeout = Duration(milliseconds: remaining.clamp(1, 7000));
+          final remaining = 22000 - clock.elapsedMilliseconds;
+          final timeout = Duration(milliseconds: remaining.clamp(1, 9500));
           final headers = _headers(target, config.credentials);
           final String raw;
           if (action == 'search' && _postSearch) {
@@ -587,20 +613,25 @@ class WoggNetdiskAdapter {
   }
 
   Future<(List<CmsCategory>, CmsListing)> home() =>
-      _request('home', (raw, uri) async {
-        final categories = parseCategories(raw, uri);
-        var listing = parseListing(raw, uri);
-        if (listing.videos.isEmpty && categories.isNotEmpty) {
-          try {
-            listing = await category(categories.first.id, 1);
-          } on RequestAbortedException {
-            rethrow;
-          } on WoggSiteUnavailable {
-            // Keep reachable categories.
+      _request<(List<CmsCategory>, CmsListing)>(
+        'home',
+        (raw, uri) async {
+          final categories = parseCategories(raw, uri);
+          var listing = parseListing(raw, uri);
+          if (listing.videos.isEmpty && categories.isNotEmpty) {
+            try {
+              listing = await category(categories.first.id, 1);
+            } on RequestAbortedException {
+              rethrow;
+            } on WoggSiteUnavailable {
+              // Keep reachable categories.
+            }
           }
-        }
-        return (categories, listing);
-      });
+          return (categories, listing);
+        },
+        acceptResult: (result) =>
+            result.$1.isNotEmpty || result.$2.videos.isNotEmpty,
+      );
 
   Future<CmsListing> category(
     String id,
@@ -718,6 +749,20 @@ class WoggNetdiskAdapter {
     return clean.isEmpty ? fallback : clean;
   }
 
+  static bool _isCompatibleOrigin(Uri target, Uri base) {
+    if (target.origin == base.origin) return true;
+    String normHost(String h) {
+      final lower = h.toLowerCase();
+      return lower.startsWith('www.') ? lower.substring(4) : lower;
+    }
+    bool isDefaultPort(Uri u) =>
+        (u.scheme == 'http' && u.port == 80) ||
+        (u.scheme == 'https' && u.port == 443);
+    final portMatches = target.port == base.port ||
+        (isDefaultPort(target) && isDefaultPort(base));
+    return normHost(target.host) == normHost(base.host) && portMatches;
+  }
+
   static List<CmsCategory> parseCategories(String raw, Uri base) {
     if (!raw.trimLeft().startsWith('<')) {
       final data = jsonDecode(raw);
@@ -740,7 +785,7 @@ class WoggNetdiskAdapter {
     final result = <String, CmsCategory>{};
     for (final a in html.parse(raw).querySelectorAll('a[href]')) {
       final target = base.resolve(a.attributes['href']!);
-      if (target.origin == base.origin &&
+      if (_isCompatibleOrigin(target, base) &&
           RegExp(r'/(?:vodtype|vodshow|vod/type|vod/show|type|category)[/\-]')
               .hasMatch(target.path)) {
         final name = a.text.trim();
@@ -835,7 +880,7 @@ class WoggNetdiskAdapter {
     final videos = <String, CmsVideo>{};
     for (final a in doc.querySelectorAll('a[href]')) {
       final uri = base.resolve(a.attributes['href']!);
-      if (uri.origin != base.origin ||
+      if (!_isCompatibleOrigin(uri, base) ||
           !RegExp(r'/(?:voddetail|vod/detail|detail|movie|subject)[/\-]')
               .hasMatch(uri.path)) {
         continue;

@@ -28,6 +28,7 @@ import 'cloud_media_proxy.dart';
 import 'cloud_share.dart';
 import 'ali_share.dart';
 import 'doh_resolver.dart';
+import 'windows_system_proxy.dart';
 import 'source_playback.dart';
 import 'source_verification.dart';
 import 'models.dart';
@@ -335,6 +336,8 @@ class CmsClient {
       ..maxConnectionsPerHost = 6;
     if (directOnly) {
       ioHttp.findProxy = (_) => 'DIRECT';
+    } else {
+      ioHttp.findProxy = WindowsSystemProxy.findProxy;
     }
     if (HttpOverrides.current == null) {
       ioHttp.connectionFactory = CmsDohResolver.shared.connect;
@@ -394,6 +397,99 @@ class CmsClient {
     });
     return headers;
   }
+  /// Matches local TVBox virtual file URLs such as
+  /// `http://127.0.0.1:9978/file/fatcat/kk.txt` or `.../file/tvfan/Cloud-drive.txt`.
+  static String? extractLocalTvboxFilePath(Uri uri) {
+    if (!LiveCatalogParser.isLoopbackHost(uri.host)) return null;
+    if (uri.port != 9978 && uri.port != 9966) return null;
+    final path = uri.path;
+    if (!path.startsWith('/file/')) return null;
+    final rel = Uri.decodeComponent(path.substring(6)).trim();
+    return rel.isEmpty ? null : rel;
+  }
+
+  static bool _isPrivateOrLoopbackHost(String rawHost) {
+    final clean = rawHost.trim().toLowerCase();
+    final host = clean.startsWith('[') && clean.endsWith(']') && clean.length > 2
+        ? clean.substring(1, clean.length - 1)
+        : clean;
+    if (host.isEmpty) return true;
+    if (LiveCatalogParser.isLoopbackHost(host) ||
+        host.endsWith('.local') ||
+        host.endsWith('.localhost') ||
+        host.endsWith('.lan')) {
+      return true;
+    }
+    final ip = InternetAddress.tryParse(host);
+    if (ip == null) return false;
+    if (ip.isLoopback || ip.isLinkLocal || ip.isMulticast) return true;
+    if (ip.address == '0.0.0.0' || ip.address == '::') return true;
+    if (ip.type == InternetAddressType.IPv4) {
+      final b = ip.rawAddress;
+      if (b.length == 4) {
+        if (b[0] == 0 || b[0] == 10 || b[0] == 127) return true;
+        if (b[0] == 169 && b[1] == 254) return true;
+        if (b[0] == 172 && b[1] >= 16 && b[1] <= 31) return true;
+        if (b[0] == 192 && b[1] == 168) return true;
+        if (b[0] == 100 && b[1] >= 64 && b[1] <= 127) return true;
+      }
+    } else if (ip.type == InternetAddressType.IPv6) {
+      final b = ip.rawAddress;
+      if (b.length == 16) {
+        if ((b[0] & 0xFE) == 0xFC) return true; // fc00::/7 ULA
+      }
+    }
+    return false;
+  }
+
+  /// Unwraps local Go-proxy wrapper URLs used by PG / TVBox configs such as
+  /// `http://127.0.0.1:10079/p/0/proxy/https://source.example/api` when no local
+  /// Go proxy is running on Windows.
+  ///
+  /// Strictly rejects loopback, link-local, private-LAN, or userinfo-bearing
+  /// inner targets to prevent SSRF via untrusted configs.
+  static String? unwrapLocalProxyForwardUrl(String rawUrl) {
+    final trimmed = rawUrl.trim();
+    final match = RegExp(
+      r'^https?://(?:127\.0\.0\.1|localhost)(?::\d+)?/p/\d+/proxy/(.+)$',
+      caseSensitive: false,
+    ).firstMatch(trimmed);
+    if (match == null) return null;
+    var inner = match.group(1)!.trim();
+    if (inner.startsWith('http%3A') ||
+        inner.startsWith('https%3A') ||
+        inner.startsWith('http%3a') ||
+        inner.startsWith('https%3a')) {
+      try {
+        inner = Uri.decodeComponent(inner);
+      } catch (_) {}
+    }
+    if (!inner.startsWith('http://') && !inner.startsWith('https://')) {
+      return null;
+    }
+    final normalized = CmsParser.normalizeUrl(inner);
+    final parsed = Uri.tryParse(normalized);
+    if (parsed == null ||
+        !const ['http', 'https'].contains(parsed.scheme.toLowerCase()) ||
+        parsed.host.isEmpty ||
+        parsed.userInfo.isNotEmpty ||
+        _isPrivateOrLoopbackHost(parsed.host)) {
+      return null;
+    }
+    return normalized;
+  }
+
+  /// Reads a local TVBox `/file/...` virtual credential file explicitly for
+  /// trusted local configuration flows. Never exposed to untrusted remote T4
+  /// or spider network fetches.
+  Future<String?> readLocalVirtualFile(String url) async {
+    final uri = Uri.tryParse(CmsParser.normalizeUrl(url));
+    if (uri == null) return null;
+    final localFilePath = extractLocalTvboxFilePath(uri);
+    if (localFilePath == null) return null;
+    return _scriptHost.readSyncedVirtualFile(localFilePath);
+  }
+
   Future<Uint8List> _getBytes(
     String url, {
     Map<String, String> headers = const {},
@@ -401,10 +497,21 @@ class CmsClient {
     String defaultUa = tvBoxUserAgent,
     int byteLimit = maxResponseBytes,
     Map<String, String>? form,
+    bool allowLocalVirtualFile = false,
     void Function(Uri, Map<String, String>)? onResponse,
   }) async {
     final normalized = CmsParser.normalizeUrl(url);
     final uri = Uri.parse(normalized);
+    if (allowLocalVirtualFile) {
+      final localFilePath = extractLocalTvboxFilePath(uri);
+      if (localFilePath != null) {
+        final virtualContent =
+            await _scriptHost.readSyncedVirtualFile(localFilePath);
+        if (virtualContent != null) {
+          return Uint8List.fromList(utf8.encode(virtualContent));
+        }
+      }
+    }
     var usedDirectFallback = LiveCatalogParser.isLoopbackHost(uri.host);
     var ephemeralTransport = false;
     late http.Client transport;
@@ -491,7 +598,26 @@ class CmsClient {
         try {
           response = await transport.send(buildRequest());
         } catch (error) {
-          if (_http == null &&
+          final unwrapped = unwrapLocalProxyForwardUrl(current.toString());
+          if (unwrapped != null && !abort.isCompleted) {
+            final directUri = Uri.parse(unwrapped);
+            // Strip local-origin auth/cookie headers when forwarding to remote host.
+            requestHeaders.removeWhere((name, _) => const [
+                  'authorization',
+                  'proxy-authorization',
+                  'cookie',
+                  'cookie2',
+                ].contains(name.toLowerCase()));
+            current = directUri.replace(userInfo: '').removeFragment();
+            if (_http == null) {
+              if (ephemeralTransport) transport.close();
+              usedDirectFallback = false;
+              final acquired = _acquireDefaultTransport(directOnly: false);
+              transport = acquired.client;
+              ephemeralTransport = acquired.ephemeral;
+            }
+            response = await transport.send(buildRequest());
+          } else if (_http == null &&
               !usedDirectFallback &&
               !abort.isCompleted &&
               isDeadLocalSystemProxyError(current, error)) {
@@ -588,6 +714,12 @@ class CmsClient {
       final uri = Uri.tryParse(value);
       if (uri == null || !['http', 'https'].contains(uri.scheme) || uri.host.isEmpty) return value;
       final api = Uri.parse(site.api);
+      // Never allow an untrusted remote T4 endpoint to exfiltrate local/LAN
+      // resources (such as 127.0.0.1:9978/file/... credential files) via `ext`.
+      if (_isPrivateOrLoopbackHost(uri.host) &&
+          !LiveCatalogParser.isLoopbackHost(api.host)) {
+        return '';
+      }
       final same = api.scheme == uri.scheme && api.host == uri.host && api.port == uri.port;
       final headers = Map<String, String>.of(site.headers);
       if (!same) headers.removeWhere((key, _) => const [
@@ -3492,7 +3624,26 @@ class CmsClient {
         try {
           response = await transport.send(buildRequest());
         } catch (error) {
-          if (_http == null &&
+          final unwrapped = unwrapLocalProxyForwardUrl(current.toString());
+          if (unwrapped != null && !abort.isCompleted) {
+            final directUri = Uri.parse(unwrapped);
+            // Strip local-origin auth/cookie headers when forwarding to remote host.
+            requestHeaders.removeWhere((name, _) => const [
+                  'authorization',
+                  'proxy-authorization',
+                  'cookie',
+                  'cookie2',
+                ].contains(name.toLowerCase()));
+            current = directUri.replace(userInfo: '').removeFragment();
+            if (_http == null) {
+              if (ephemeralTransport) transport.close();
+              usedDirectFallback = false;
+              final acquired = _acquireDefaultTransport(directOnly: false);
+              transport = acquired.client;
+              ephemeralTransport = acquired.ephemeral;
+            }
+            response = await transport.send(buildRequest());
+          } else if (_http == null &&
               !usedDirectFallback &&
               !abort.isCompleted &&
               isDeadLocalSystemProxyError(current, error)) {

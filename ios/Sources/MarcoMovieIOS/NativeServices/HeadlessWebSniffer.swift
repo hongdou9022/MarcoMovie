@@ -145,9 +145,9 @@ public final class HeadlessMediaWebSniffer: NSObject, WKNavigationDelegate, WKUI
             for (var i = 0; i < customRegexes.length; i++) {
               if (customRegexes[i].test(trimmed)) return true;
             }
+            if (/[?&](?:type|format|mime|ext)=[^&#]*(?:m3u8|mp4|flv|mpegurl|video)/i.test(trimmed)) return true;
             if (/\\.(?:js|mjs|css|png|jpe?g|gif|webp|svg|ico|woff2?|ttf|json|xml|vtt|srt|html?|php)(?:$|[?#])/i.test(trimmed)) return false;
-            return /\\.(?:m3u8?|mp4|flv|mkv|mpd|webm|m4v|mov)(?:$|[?#])/i.test(trimmed) ||
-                   /[?&](?:type|format|mime)=[^&#]*(?:m3u8|mp4|flv|mpegurl|video)/i.test(trimmed);
+            return /\\.(?:m3u8?|mp4|flv|mkv|mpd|webm|m4v|mov)(?:$|[?#])/i.test(trimmed);
           }
 
           function report(raw) {
@@ -501,19 +501,19 @@ public final class HeadlessMediaWebSniffer: NSObject, WKNavigationDelegate, WKUI
         }
         let lower = raw.lowercased()
         if lower.range(
+            of: #"[?&](?:type|format|mime|ext)=[^&#]*(?:m3u8|mp4|flv|mpegurl|video)"#,
+            options: .regularExpression
+        ) != nil {
+            return true
+        }
+        if lower.range(
             of: #"\.(?:js|mjs|css|png|jpe?g|gif|webp|svg|ico|woff2?|ttf|json|xml|vtt|srt|html?|php)(?:$|[?#])"#,
             options: .regularExpression
         ) != nil {
             return false
         }
-        if lower.range(
-            of: #"\.(?:m3u8?|mp4|flv|mkv|mpd|webm|m4v|mov)(?:$|[?#])"#,
-            options: .regularExpression
-        ) != nil {
-            return true
-        }
         return lower.range(
-            of: #"[?&](?:type|format|mime)=[^&#]*(?:m3u8|mp4|flv|mpegurl|video)"#,
+            of: #"\.(?:m3u8?|mp4|flv|mkv|mpd|webm|m4v|mov)(?:$|[?#])"#,
             options: .regularExpression
         ) != nil
     }

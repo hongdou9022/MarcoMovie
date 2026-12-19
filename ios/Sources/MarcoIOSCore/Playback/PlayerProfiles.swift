@@ -862,6 +862,22 @@ public struct StreamFeatureProfile: Equatable, Sendable {
         urlPathLower.hasSuffix(".mpd") || Self.matches(Self.dashManifestExtensionRegex, in: urlPathAndQueryLower)
     }
 
+    /// True when the URL, query, or `containerHint` identifies an HLS (`.m3u8` / `.m3u` / `hls` / `mpegurl`) stream.
+    public var isHls: Bool {
+        let cleanContainer = containerHint.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        if cleanContainer == "m3u8" || cleanContainer == "m3u" || cleanContainer == "hls"
+            || cleanContainer.contains("mpegurl")
+        {
+            return true
+        }
+        let pathLower = urlPathLower
+        if pathLower.hasSuffix(".m3u8") || pathLower.hasSuffix(".m3u") || pathLower.contains(".m3u8") {
+            return true
+        }
+        let pq = urlPathAndQueryLower
+        return pq.contains(".m3u8") || pq.contains("format=hls") || pq.contains("type=hls")
+    }
+
     /// True when the stream uses an Apple-native container (`.m3u8`, `.mp4`, `.mov`, `.m4v`)
     /// over a standard HTTP(S)/file URL (including netdisk HTTP(S) proxy URLs) without
     /// incompatible containers, legacy schemes, styled/bitmap subtitles, or remux packaging.

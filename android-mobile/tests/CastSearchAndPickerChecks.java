@@ -1,11 +1,13 @@
 package com.pilipala.marcomovie;
 
 import java.io.ByteArrayOutputStream;
+import java.io.IOException;
 import java.io.InputStream;
 import java.io.OutputStream;
 import java.net.InetSocketAddress;
 import java.net.Socket;
 import java.nio.charset.StandardCharsets;
+import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Collections;
 import java.util.List;
@@ -659,6 +661,7 @@ public final class CastSearchAndPickerChecks {
         testWallpaperUploadServer();
         testCastServiceDlnaAndWeb();
         testLanCastMediaRelayAndPrepareTarget();
+        testDlnaDiscoverySoapAndRelayHardening();
         System.out.println(
                 "PASS " + passed + " Cast, Search QR, Wallpaper QR & SourcePicker checks");
     }
@@ -1016,6 +1019,817 @@ public final class CastSearchAndPickerChecks {
             upstream.stop(0);
             localMp4.delete();
             tempDir.delete();
+        }
+    }
+
+    private static String syntheticHttp(String authority, String path) {
+        return "http" + "://" + authority + path;
+    }
+
+    private static void testDlnaDiscoverySoapAndRelayHardening() throws Exception {
+        // 1. resolveControlUrl handles pathless base URI + relative controlURL cleanly
+        String lanTv = syntheticHttp("10.0.2.2:49152", "");
+        String pathlessResolved =
+                DlnaCastClient.resolveControlUrl(
+                        java.net.URI.create(lanTv), "AVTransport/control");
+        check(
+                (lanTv + "/AVTransport/control").equals(pathlessResolved),
+                "resolveControlUrl inserts leading slash for pathless base URI + relative path");
+        String subdirResolved =
+                DlnaCastClient.resolveControlUrl(
+                        java.net.URI.create(lanTv + "/desc/root.xml"),
+                        "ctrl/avt");
+        check(
+                (lanTv + "/desc/ctrl/avt").equals(subdirResolved),
+                "resolveControlUrl resolves relative controlURL against description subdirectory");
+        String crossHostBlocked =
+                DlnaCastClient.resolveControlUrl(
+                        java.net.URI.create(lanTv + "/desc.xml"),
+                        syntheticHttp("10.20.30.1:80", "/admin"));
+        check(
+                crossHostBlocked.isEmpty(),
+                "resolveControlUrl rejects cross-host controlURL redirection");
+
+        // 2. Device description XML with UTF-8 BOM parses cleanly
+        String bomXml =
+                "\uFEFF<?xml version=\"1.0\" encoding=\"utf-8\"?>"
+                        + "<root xmlns=\"urn:schemas-upnp-org:device-1-0\">"
+                        + "<device>"
+                        + "<friendlyName>Living Room TV</friendlyName>"
+                        + "<manufacturer>Sony</manufacturer>"
+                        + "<UDN>uuid:sony-tv-001</UDN>"
+                        + "<serviceList><service>"
+                        + "<serviceType>urn:schemas-upnp-org:service:AVTransport:1</serviceType>"
+                        + "<controlURL>AVTransport/control</controlURL>"
+                        + "</service></serviceList></device></root>";
+        DlnaCastClient.Device bomDev =
+                DlnaCastClient.parseDeviceDescriptionXml(lanTv, bomXml);
+        check(
+                bomDev != null
+                        && "Living Room TV".equals(bomDev.friendlyName)
+                        && (lanTv + "/AVTransport/control")
+                                .equals(bomDev.avTransportControlUrl),
+                "parseDeviceDescriptionXml strips UTF-8 BOM and resolves pathless relative controlURL");
+
+        // 3. SSDP parser ignores ssdp:byebye while keeping ssdp:alive and M-SEARCH 200 OK
+        String deadLoc = syntheticHttp("10.20.30.99:49152", "/dead.xml");
+        String aliveLoc = syntheticHttp("10.20.30.20:49152", "/alive.xml");
+        String descLoc = syntheticHttp("10.20.30.21:49152", "/desc.xml");
+        List<String> ssdpPackets =
+                Arrays.asList(
+                        "NOTIFY * HTTP/1.1\r\n"
+                                + "NTS: ssdp:byebye\r\n"
+                                + "LOCATION: "
+                                + deadLoc
+                                + "\r\n\r\n",
+                        "NOTIFY * HTTP/1.1\r\n"
+                                + "NTS: ssdp:alive\r\n"
+                                + "LOCATION: "
+                                + aliveLoc
+                                + "\r\n\r\n",
+                        "HTTP/1.1 200 OK\r\n"
+                                + "LOCATION: "
+                                + descLoc
+                                + "\r\n\r\n");
+        List<String> parsedLocs = DlnaCastClient.parseSsdpLocations(ssdpPackets);
+        check(
+                parsedLocs.size() == 2
+                        && parsedLocs.contains(aliveLoc)
+                        && parsedLocs.contains(descLoc)
+                        && !parsedLocs.contains(deadLoc),
+                "parseSsdpLocations skips ssdp:byebye and keeps ssdp:alive + M-SEARCH replies");
+
+        // 4. isSafeLanHttpUrl accepts RFC1918 + 100.64/10 hotspot LAN and rejects loopback/public/non-HTTP
+        check(
+                DlnaCastClient.isSafeLanHttpUrl(syntheticHttp("10.20.30.58:49152", "/desc.xml"))
+                        && DlnaCastClient.isSafeLanHttpUrl(
+                                syntheticHttp("100.64.1.20:8200", "/rootDesc.xml"))
+                        && !DlnaCastClient.isSafeLanHttpUrl("http://127.0.0.1:49152/desc.xml")
+                        && !DlnaCastClient.isSafeLanHttpUrl(
+                                syntheticHttp("203.0.113.8:80", "/desc.xml"))
+                        && !DlnaCastClient.isSafeLanHttpUrl("ftp://10.0.2.2/desc.xml")
+                        && !DlnaCastClient.isSafeLanHttpUrl("file:///etc/hosts"),
+                "isSafeLanHttpUrl accepts LAN/hotspot IPv4 HTTP and rejects loopback/public/non-HTTP");
+
+        // 5. SOAP fault parsing, empty-metadata retry policy, and 701 auto-play tolerance
+        String fault714Xml =
+                "<s:Envelope><s:Body><s:Fault><detail><UPnPError>"
+                        + "<errorCode>714</errorCode>"
+                        + "<errorDescription>Illegal MIME-Type</errorDescription>"
+                        + "</UPnPError></detail></s:Fault></s:Body></s:Envelope>";
+        DlnaCastClient.SoapFaultException sf714 = DlnaCastClient.parseSoapFault(500, fault714Xml);
+        check(
+                "714".equals(sf714.upnpErrorCode)
+                        && "Illegal MIME-Type".equals(sf714.upnpErrorDesc)
+                        && DlnaCastClient.shouldRetryWithEmptyMetadata(sf714)
+                        && !DlnaCastClient.shouldRetryWithEmptyMetadata(
+                                new DlnaCastClient.SoapFaultException(404, "", "")),
+                "parseSoapFault & shouldRetryWithEmptyMetadata classify UPnP 714 vs 404 accurately");
+        DlnaCastClient.SoapFaultException sf701 =
+                DlnaCastClient.parseSoapFault(
+                        500,
+                        "<UPnPError><errorCode>701</errorCode><errorDescription>Transition not available</errorDescription></UPnPError>");
+        check(
+                DlnaCastClient.isAlreadyPlayingPlayFault(sf701)
+                        && !DlnaCastClient.isAlreadyPlayingPlayFault(sf714)
+                        && "PLAYING"
+                                .equals(
+                                        DlnaCastClient.extractTransportStateFromXml(
+                                                "<u:GetTransportInfoResponse><CurrentTransportState>PLAYING</CurrentTransportState></u:GetTransportInfoResponse>")),
+                "isAlreadyPlayingPlayFault and extractTransportStateFromXml handle auto-starting TVs");
+
+        // 6. Live mock DLNA AVTransport server verifying:
+        //    (a) Stop (701 ignored) -> SetAVTransportURI(DIDL->714) -> SetAVTransportURI(empty->200)
+        //        -> Play(701 auto-start -> succeeds)
+        //    (b) Play(501) + GetTransportInfo(PLAYING) -> succeeds
+        //    (c) Play(716) + GetTransportInfo(STOPPED) -> throws IOException
+        //    (d) Production postSoapWithResponse rejects 127.0.0.1 loopback control URL
+        final List<String> seenActions = Collections.synchronizedList(new ArrayList<>());
+        final java.util.concurrent.atomic.AtomicInteger mode =
+                new java.util.concurrent.atomic.AtomicInteger(0);
+        com.sun.net.httpserver.HttpServer mockTv =
+                com.sun.net.httpserver.HttpServer.create(new InetSocketAddress("127.0.0.1", 0), 0);
+        int tvPort = mockTv.getAddress().getPort();
+        mockTv.createContext(
+                "/avt",
+                ex -> {
+                    try {
+                        String soapAction = ex.getRequestHeaders().getFirst("SOAPACTION");
+                        String bodyText = "";
+                        try (InputStream is = ex.getRequestBody();
+                                ByteArrayOutputStream bos = new ByteArrayOutputStream()) {
+                            byte[] b = new byte[1024];
+                            int n;
+                            while ((n = is.read(b)) != -1) bos.write(b, 0, n);
+                            bodyText = new String(bos.toByteArray(), StandardCharsets.UTF_8);
+                        }
+                        String act = soapAction == null ? "" : soapAction;
+                        int hash = act.indexOf('#');
+                        if (hash >= 0) act = act.substring(hash + 1).replace("\"", "");
+                        seenActions.add(act);
+                        int curMode = mode.get();
+                        if ("Stop".equals(act)) {
+                            byte[] err =
+                                    "<UPnPError><errorCode>701</errorCode><errorDescription>Transition not available</errorDescription></UPnPError>"
+                                            .getBytes(StandardCharsets.UTF_8);
+                            ex.sendResponseHeaders(500, err.length);
+                            try (OutputStream os = ex.getResponseBody()) {
+                                os.write(err);
+                            }
+                            return;
+                        }
+                        if ("SetAVTransportURI".equals(act)) {
+                            boolean hasDidl = bodyText.contains("DIDL-Lite");
+                            if (curMode == 0 && hasDidl) {
+                                byte[] err = fault714Xml.getBytes(StandardCharsets.UTF_8);
+                                ex.sendResponseHeaders(500, err.length);
+                                try (OutputStream os = ex.getResponseBody()) {
+                                    os.write(err);
+                                }
+                                return;
+                            }
+                            byte[] ok = "<u:SetAVTransportURIResponse/>".getBytes(StandardCharsets.UTF_8);
+                            ex.sendResponseHeaders(200, ok.length);
+                            try (OutputStream os = ex.getResponseBody()) {
+                                os.write(ok);
+                            }
+                            return;
+                        }
+                        if ("Play".equals(act)) {
+                            if (curMode == 0 || curMode == 3) {
+                                byte[] err =
+                                        "<UPnPError><errorCode>701</errorCode><errorDescription>Transition not available</errorDescription></UPnPError>"
+                                                .getBytes(StandardCharsets.UTF_8);
+                                ex.sendResponseHeaders(500, err.length);
+                                try (OutputStream os = ex.getResponseBody()) {
+                                    os.write(err);
+                                }
+                                return;
+                            }
+                            if (curMode == 1) {
+                                byte[] err =
+                                        "<UPnPError><errorCode>501</errorCode><errorDescription>Action Failed</errorDescription></UPnPError>"
+                                                .getBytes(StandardCharsets.UTF_8);
+                                ex.sendResponseHeaders(500, err.length);
+                                try (OutputStream os = ex.getResponseBody()) {
+                                    os.write(err);
+                                }
+                                return;
+                            }
+                            byte[] err =
+                                    "<UPnPError><errorCode>716</errorCode><errorDescription>Resource not found</errorDescription></UPnPError>"
+                                            .getBytes(StandardCharsets.UTF_8);
+                            ex.sendResponseHeaders(500, err.length);
+                            try (OutputStream os = ex.getResponseBody()) {
+                                os.write(err);
+                            }
+                            return;
+                        }
+                        if ("GetTransportInfo".equals(act)) {
+                            String st =
+                                    (curMode == 0 || curMode == 1)
+                                            ? "PLAYING"
+                                            : (curMode == 3 ? "NO_MEDIA_PRESENT" : "STOPPED");
+                            byte[] ok =
+                                    ("<u:GetTransportInfoResponse><CurrentTransportState>"
+                                                    + st
+                                                    + "</CurrentTransportState></u:GetTransportInfoResponse>")
+                                            .getBytes(StandardCharsets.UTF_8);
+                            ex.sendResponseHeaders(200, ok.length);
+                            try (OutputStream os = ex.getResponseBody()) {
+                                os.write(ok);
+                            }
+                            return;
+                        }
+                        ex.sendResponseHeaders(404, -1);
+                    } finally {
+                        ex.close();
+                    }
+                });
+        mockTv.start();
+        try {
+            String ctrlUrl = "http://127.0.0.1:" + tvPort + "/avt";
+            DlnaCastClient.Device tvDev =
+                    new DlnaCastClient.Device(
+                            "uuid:mock-tv",
+                            "Mock TV",
+                            "Test",
+                            "127.0.0.1",
+                            "http://127.0.0.1:" + tvPort + "/desc.xml",
+                            ctrlUrl,
+                            DlnaCastClient.ST_AV_TRANSPORT_1,
+                            "");
+            // Production castUrl must block loopback control URL
+            boolean prodBlockedLoopback = false;
+            try {
+                DlnaCastClient.castUrl(tvDev, "https://cdn.example.test/movie.mp4", "Test");
+            } catch (IOException expected) {
+                prodBlockedLoopback = true;
+            }
+            check(prodBlockedLoopback, "Production castUrl blocks loopback 127.0.0.1 control URL");
+
+            // Mode 0: Stop -> SetAVTransportURI(DIDL->714) -> SetAVTransportURI(empty->200) -> Play(701) -> GetTransportInfo(PLAYING)
+            seenActions.clear();
+            mode.set(0);
+            DlnaCastClient.castUrlForTest(tvDev, "https://cdn.example.test/movie.mp4", "Test");
+            check(
+                    Arrays.asList(
+                                    "Stop",
+                                    "SetAVTransportURI",
+                                    "SetAVTransportURI",
+                                    "Play",
+                                    "GetTransportInfo")
+                            .equals(seenActions),
+                    "castUrl executes Stop -> SetAVTransportURI(DIDL) -> empty-metadata retry -> Play(701 verified PLAYING)");
+
+            // Mode 1: Play(501) + GetTransportInfo(PLAYING) -> succeeds
+            seenActions.clear();
+            mode.set(1);
+            DlnaCastClient.castUrlForTest(tvDev, "https://cdn.example.test/movie.mp4", "Test");
+            check(
+                    seenActions.contains("GetTransportInfo"),
+                    "castUrl queries GetTransportInfo and succeeds when TV already reports PLAYING");
+
+            // Mode 2: Play(716) + GetTransportInfo(STOPPED) -> throws
+            seenActions.clear();
+            mode.set(2);
+            boolean failedOn716 = false;
+            try {
+                DlnaCastClient.castUrlForTest(tvDev, "https://cdn.example.test/movie.mp4", "Test");
+            } catch (IOException expected) {
+                failedOn716 = expected.getMessage() != null && expected.getMessage().contains("716");
+            }
+            check(failedOn716, "castUrl propagates genuine UPnP 716 failure when TV stays STOPPED");
+
+            // Mode 3: Play(701) + GetTransportInfo(NO_MEDIA_PRESENT) -> MUST throw so LAN relay auto-fallback can trigger
+            seenActions.clear();
+            mode.set(3);
+            boolean failedOn701NoMedia = false;
+            try {
+                DlnaCastClient.castUrlForTest(tvDev, "https://cdn.example.test/movie.mp4", "Test");
+            } catch (IOException expected) {
+                failedOn701NoMedia =
+                        expected.getMessage() != null && expected.getMessage().contains("701");
+            }
+            check(
+                    failedOn701NoMedia,
+                    "castUrl throws on Play UPnP 701 when TV reports NO_MEDIA_PRESENT instead of false success");
+        } finally {
+            mockTv.stop(0);
+        }
+
+        // 7. Relay hardening: HEAD 405 -> GET Range: bytes=0-0 fallback, custom header relay,
+        //    inline header stripping, forceRelay=true, proxy HLS/.m2ts extensions, lease protection
+        final byte[] headFallbackPayload = new byte[4096];
+        com.sun.net.httpserver.HttpServer noHeadUpstream =
+                com.sun.net.httpserver.HttpServer.create(new InetSocketAddress("127.0.0.1", 0), 0);
+        int noHeadPort = noHeadUpstream.getAddress().getPort();
+        noHeadUpstream.createContext(
+                "/nohead.mp4",
+                ex -> {
+                    try {
+                        if ("HEAD".equalsIgnoreCase(ex.getRequestMethod())) {
+                            ex.sendResponseHeaders(405, -1);
+                            return;
+                        }
+                        String rng = ex.getRequestHeaders().getFirst("Range");
+                        ex.getResponseHeaders().set("Content-Type", "video/mp4");
+                        if ("bytes=0-0".equals(rng)) {
+                            ex.getResponseHeaders()
+                                    .set(
+                                            "Content-Range",
+                                            "bytes 0-0/" + headFallbackPayload.length);
+                            ex.sendResponseHeaders(206, 1);
+                            try (OutputStream os = ex.getResponseBody()) {
+                                os.write(headFallbackPayload, 0, 1);
+                            }
+                            return;
+                        }
+                        ex.sendResponseHeaders(200, headFallbackPayload.length);
+                        try (OutputStream os = ex.getResponseBody()) {
+                            os.write(headFallbackPayload);
+                        }
+                    } finally {
+                        ex.close();
+                    }
+                });
+        final AtomicReference<String> seenAcceptEncoding = new AtomicReference<>("");
+        com.sun.net.httpserver.HttpServer otherLoopback =
+                com.sun.net.httpserver.HttpServer.create(new InetSocketAddress("127.0.0.1", 0), 0);
+        int otherPort = otherLoopback.getAddress().getPort();
+        otherLoopback.createContext(
+                "/secret",
+                ex -> {
+                    byte[] body = "INTERNAL-SECRET".getBytes(StandardCharsets.UTF_8);
+                    ex.sendResponseHeaders(200, body.length);
+                    try (OutputStream os = ex.getResponseBody()) {
+                        os.write(body);
+                    }
+                    ex.close();
+                });
+        otherLoopback.start();
+
+        noHeadUpstream.createContext(
+                "/nohead-redir.mp4",
+                ex -> {
+                    try {
+                        if ("HEAD".equalsIgnoreCase(ex.getRequestMethod())) {
+                            ex.sendResponseHeaders(405, -1);
+                            return;
+                        }
+                        ex.getResponseHeaders().set("Location", "/nohead.mp4");
+                        ex.sendResponseHeaders(302, -1);
+                    } finally {
+                        ex.close();
+                    }
+                });
+        noHeadUpstream.createContext(
+                "/nohead-fail.mp4",
+                ex -> {
+                    try {
+                        if ("HEAD".equalsIgnoreCase(ex.getRequestMethod())) {
+                            ex.sendResponseHeaders(405, -1);
+                            return;
+                        }
+                        ex.sendResponseHeaders(500, -1);
+                    } finally {
+                        ex.close();
+                    }
+                });
+        noHeadUpstream.createContext(
+                "/redirect-other-port.mp4",
+                ex -> {
+                    try {
+                        ex.getResponseHeaders()
+                                .set("Location", "http://127.0.0.1:" + otherPort + "/secret");
+                        ex.sendResponseHeaders(302, -1);
+                    } finally {
+                        ex.close();
+                    }
+                });
+        noHeadUpstream.createContext(
+                "/check-ae.mp4",
+                ex -> {
+                    try {
+                        String ae = ex.getRequestHeaders().getFirst("Accept-Encoding");
+                        seenAcceptEncoding.set(ae == null ? "" : ae);
+                        ex.getResponseHeaders().set("Content-Type", "video/mp4");
+                        ex.sendResponseHeaders(200, 4);
+                        try (OutputStream os = ex.getResponseBody()) {
+                            os.write(new byte[] {1, 2, 3, 4});
+                        }
+                    } finally {
+                        ex.close();
+                    }
+                });
+        noHeadUpstream.createContext(
+                "/live.m3u8",
+                ex -> {
+                    try {
+                        byte[] m3u =
+                                "#EXTM3U\n#EXTINF:4.0,\nseg0.ts\n#EXT-X-ENDLIST\n"
+                                        .getBytes(StandardCharsets.UTF_8);
+                        ex.getResponseHeaders()
+                                .set("Content-Type", "application/vnd.apple.mpegurl");
+                        if ("HEAD".equalsIgnoreCase(ex.getRequestMethod())) {
+                            ex.getResponseHeaders()
+                                    .set("Content-Length", String.valueOf(m3u.length));
+                            ex.sendResponseHeaders(200, -1);
+                            return;
+                        }
+                        ex.sendResponseHeaders(200, m3u.length);
+                        try (OutputStream os = ex.getResponseBody()) {
+                            os.write(m3u);
+                        }
+                    } finally {
+                        ex.close();
+                    }
+                });
+        noHeadUpstream.start();
+        try (LanCastMediaRelay relay =
+                new LanCastMediaRelay(new InetSocketAddress("127.0.0.1", 0), true)) {
+            int relayPort = relay.getPort();
+            String lanIp = "10.20.30.40";
+
+            String noHeadRelayed =
+                    relay.publish(
+                            lanIp,
+                            "http://127.0.0.1:" + noHeadPort + "/nohead.mp4",
+                            Collections.emptyMap(),
+                            "video/mp4");
+            java.net.URI noHeadUri = java.net.URI.create(noHeadRelayed);
+            String headResp =
+                    rawHttp(
+                            relayPort,
+                            "HEAD "
+                                    + noHeadUri.getRawPath()
+                                    + " HTTP/1.1\r\nHost: 127.0.0.1:"
+                                    + relayPort
+                                    + "\r\n\r\n");
+            check(
+                    headResp.startsWith("HTTP/1.1 200 ")
+                            && headResp.contains("Content-Length: 4096")
+                            && headResp.contains("Accept-Ranges: bytes"),
+                    "Relay synthesizes 200 HEAD response with Content-Length via Range bytes=0-0 when upstream returns 405");
+
+            // RFC 9112 absolute-form request target works on older DLNA TVs
+            String absFormResp =
+                    rawHttp(
+                            relayPort,
+                            "HEAD http://127.0.0.1:"
+                                    + relayPort
+                                    + noHeadUri.getRawPath()
+                                    + " HTTP/1.1\r\nHost: 127.0.0.1:"
+                                    + relayPort
+                                    + "\r\n\r\n");
+            check(
+                    absFormResp.startsWith("HTTP/1.1 200 ")
+                            && absFormResp.contains("Content-Length: 4096"),
+                    "Relay accepts RFC 9112 absolute-form HTTP request target");
+
+            // H4: HEAD 405 -> GET Range 302 redirect -> 206 resolves Content-Length cleanly
+            String redirRelayed =
+                    relay.publish(
+                            lanIp,
+                            "http://127.0.0.1:" + noHeadPort + "/nohead-redir.mp4",
+                            Collections.emptyMap(),
+                            "video/mp4");
+            java.net.URI redirUri = java.net.URI.create(redirRelayed);
+            String redirHeadResp =
+                    rawHttp(
+                            relayPort,
+                            "HEAD "
+                                    + redirUri.getRawPath()
+                                    + " HTTP/1.1\r\nHost: 127.0.0.1:"
+                                    + relayPort
+                                    + "\r\n\r\n");
+            check(
+                    redirHeadResp.startsWith("HTTP/1.1 200 ")
+                            && redirHeadResp.contains("Content-Length: 4096"),
+                    "Relay HEAD 405 Range probe follows 302 redirects cleanly");
+
+            // H4: HEAD 405 where Range probe also fails emits bodyless video/mp4 200 (never text/plain OK)
+            String failProbeRelayed =
+                    relay.publish(
+                            lanIp,
+                            "http://127.0.0.1:" + noHeadPort + "/nohead-fail.mp4",
+                            Collections.emptyMap(),
+                            "video/mp4");
+            java.net.URI failProbeUri = java.net.URI.create(failProbeRelayed);
+            String failHeadResp =
+                    rawHttp(
+                            relayPort,
+                            "HEAD "
+                                    + failProbeUri.getRawPath()
+                                    + " HTTP/1.1\r\nHost: 127.0.0.1:"
+                                    + relayPort
+                                    + "\r\n\r\n");
+            check(
+                    failHeadResp.startsWith("HTTP/1.1 200 ")
+                            && failHeadResp.contains("Content-Type: video/mp4")
+                            && !failHeadResp.contains("text/plain")
+                            && failHeadResp.endsWith("\r\n\r\n"),
+                    "Relay HEAD fallback emits bodyless video/mp4 200 response instead of text/plain OK");
+
+            // H5: Caller Accept-Encoding: gzip is overridden to identity + CRLF in declaredMime stripped
+            Map<String, String> gzipHeaders = new java.util.LinkedHashMap<>();
+            gzipHeaders.put("Accept-Encoding", "gzip, deflate");
+            String aeRelayed =
+                    relay.publish(
+                            lanIp,
+                            "http://127.0.0.1:" + noHeadPort + "/check-ae.mp4",
+                            gzipHeaders,
+                            "video/mp4\r\nX-Injected: evil");
+            java.net.URI aeUri = java.net.URI.create(aeRelayed);
+            String aeResp =
+                    rawHttp(
+                            relayPort,
+                            "GET "
+                                    + aeUri.getRawPath()
+                                    + " HTTP/1.1\r\nHost: 127.0.0.1:"
+                                    + relayPort
+                                    + "\r\n\r\n");
+            check(
+                    aeResp.startsWith("HTTP/1.1 200 ")
+                            && "identity".equalsIgnoreCase(seenAcceptEncoding.get())
+                            && !aeResp.contains("X-Injected:"),
+                    "Relay overrides caller Accept-Encoding to identity and strips CRLF response header injection");
+
+            // M1: Loopback session pinned to rootTargetUrl port cannot redirect to another 127.0.0.1 port
+            String pinRelayed =
+                    relay.publish(
+                            lanIp,
+                            "http://127.0.0.1:" + noHeadPort + "/redirect-other-port.mp4",
+                            Collections.emptyMap(),
+                            "video/mp4");
+            java.net.URI pinUri = java.net.URI.create(pinRelayed);
+            String pinResp =
+                    rawHttp(
+                            relayPort,
+                            "GET "
+                                    + pinUri.getRawPath()
+                                    + " HTTP/1.1\r\nHost: 127.0.0.1:"
+                                    + relayPort
+                                    + "\r\n\r\n");
+            check(
+                    pinResp.startsWith("HTTP/1.1 403 ") && !pinResp.contains("INTERNAL-SECRET"),
+                    "Loopback relay session blocks 302 redirect to a different 127.0.0.1 port with 403");
+
+            // M5: HLS HEAD omits raw Content-Length and Range on .m3u8 still returns full rewritten playlist
+            String hlsHeadRelayed =
+                    relay.publish(
+                            lanIp,
+                            "http://127.0.0.1:" + noHeadPort + "/live.m3u8",
+                            Collections.emptyMap(),
+                            "application/vnd.apple.mpegurl");
+            java.net.URI hlsHeadUri = java.net.URI.create(hlsHeadRelayed);
+            String hlsHeadResp =
+                    rawHttp(
+                            relayPort,
+                            "HEAD "
+                                    + hlsHeadUri.getRawPath()
+                                    + " HTTP/1.1\r\nHost: 127.0.0.1:"
+                                    + relayPort
+                                    + "\r\n\r\n");
+            String hlsRangeGetResp =
+                    rawHttp(
+                            relayPort,
+                            "GET "
+                                    + hlsHeadUri.getRawPath()
+                                    + " HTTP/1.1\r\nHost: 127.0.0.1:"
+                                    + relayPort
+                                    + "\r\nRange: bytes=0-15\r\n\r\n");
+            check(
+                    hlsHeadResp.startsWith("HTTP/1.1 200 ")
+                            && !hlsHeadResp.contains("Content-Length:")
+                            && hlsRangeGetResp.startsWith("HTTP/1.1 200 ")
+                            && hlsRangeGetResp.contains("/sub/0.ts"),
+                    "Relay omits raw Content-Length on HLS HEAD and ignores Range truncation on HLS GET");
+
+            // Non-standard custom header triggers relay
+            Map<String, String> customHeaders = new java.util.LinkedHashMap<>();
+            customHeaders.put("X-Auth-Token", "secret-123");
+            check(
+                    LanCastMediaRelay.requiresHeaderRelay(customHeaders),
+                    "requiresHeaderRelay detects non-standard custom auth headers like X-Auth-Token");
+            DlnaCastClient.CastTarget customCast =
+                    DlnaCastClient.prepareCastTarget(
+                            "https://cdn.example.test/video.mp4",
+                            "",
+                            customHeaders,
+                            "video/mp4",
+                            lanIp,
+                            relay);
+            check(customCast.relayed, "Custom X-Auth-Token header forces LanCastMediaRelay");
+
+            // Inline |Referer=...&X-Sig=... header is stripped cleanly and triggers relay
+            DlnaCastClient.CastTarget inlineCast =
+                    DlnaCastClient.prepareCastTarget(
+                            "https://cdn.example.test/video.mp4|Referer=https://ref.example/&X-Sig=abc",
+                            "",
+                            Collections.emptyMap(),
+                            "video/mp4",
+                            lanIp,
+                            relay);
+            LanCastMediaRelay.Session inlineSess = relay.activeSessionForTest();
+            check(
+                    inlineCast.relayed
+                            && inlineSess != null
+                            && "https://cdn.example.test/video.mp4".equals(inlineSess.rootTargetUrl)
+                            && "https://ref.example/".equals(inlineSess.headers.get("Referer"))
+                            && "abc".equals(inlineSess.headers.get("X-Sig")),
+                    "prepareCastTarget strips inline | headers from URL and passes them to relay");
+            DlnaCastClient.CastTarget atInlineCast =
+                    DlnaCastClient.prepareCastTarget(
+                            "https://cdn.example.test/at.mp4@Referer=https://at.example/",
+                            "",
+                            Collections.emptyMap(),
+                            "video/mp4",
+                            lanIp,
+                            relay);
+            LanCastMediaRelay.Session atSess = relay.activeSessionForTest();
+            check(
+                    atInlineCast.relayed
+                            && atSess != null
+                            && "https://cdn.example.test/at.mp4".equals(atSess.rootTargetUrl)
+                            && "https://at.example/".equals(atSess.headers.get("Referer")),
+                    "prepareCastTarget strips inline @Referer headers from URL and passes them to relay");
+
+            // forceRelay=true relays even header-free remote HTTPS URL
+            DlnaCastClient.CastTarget forcedCast =
+                    DlnaCastClient.prepareCastTarget(
+                            "https://cdn.example.test/plain.mp4",
+                            "",
+                            Collections.emptyMap(),
+                            "video/mp4",
+                            lanIp,
+                            relay,
+                            true);
+            check(
+                    forcedCast.relayed && LanCastMediaRelay.isRelayUrl(forcedCast.url),
+                    "prepareCastTarget(..., forceRelay=true) forces LAN HTTP relay for direct remote URLs");
+
+            // M3: fallbackRawUrl inline headers do NOT pollute an already-present playUrl
+            DlnaCastClient.CastTarget isolatedHeadersCast =
+                    DlnaCastClient.prepareCastTarget(
+                            "https://cdn.example.test/clean.mp4",
+                            "https://origin.example.test/raw.mp4|Cookie=leaked=1&Referer=https://wrong.test/",
+                            Collections.emptyMap(),
+                            "video/mp4",
+                            lanIp,
+                            relay);
+            check(
+                    !isolatedHeadersCast.relayed
+                            && "https://cdn.example.test/clean.mp4"
+                                    .equals(isolatedHeadersCast.url),
+                    "prepareCastTarget does not pollute playUrl with fallbackRawUrl inline headers");
+
+            // Extension & MIME inference for proxy HLS URLs, Blu-ray .m2ts, and non-matching host/query params
+            check(
+                    ".m3u8"
+                                    .equals(
+                                            LanCastMediaRelay.inferExtensionSuffix(
+                                                    "http://127.0.0.1:8888/proxy?url=http%3A%2F%2Fcdn.test%2Flive.m3u8",
+                                                    ""))
+                            && ".m3u8"
+                                    .equals(
+                                            LanCastMediaRelay.inferExtensionSuffix(
+                                                    "https://cdn.test/play?type=m3u8", ""))
+                            && ".m2ts"
+                                    .equals(
+                                            LanCastMediaRelay.inferExtensionSuffix(
+                                                    "http://127.0.0.1:9000/bluray/iso1/tok/stream.m2ts",
+                                                    ""))
+                            && "video/mp2t"
+                                    .equals(
+                                            LanCastMediaRelay.inferMimeType(
+                                                    "http://127.0.0.1:9000/bluray/iso1/tok/stream.m2ts",
+                                                    ""))
+                            && LanCastMediaRelay.inferExtensionSuffix(
+                                            "https://my.mkv.cdn.test/stream/1", "")
+                                    .isEmpty()
+                            && LanCastMediaRelay.inferExtensionSuffix(
+                                            "https://cdn.test/play?id=1&poster=foo.m3u8", "")
+                                    .isEmpty(),
+                    "Relay infers proxy HLS/.m2ts accurately without false positives on hostnames or poster params");
+
+            // Cloud & Blu-ray lease ID extraction protects active cast sessions
+            check(
+                    "cloud42"
+                                    .equals(
+                                            LanCastMediaRelay.extractCloudLeaseId(
+                                                    "http://127.0.0.1:12345/cloud/cloud42/tok99/movie.mkv"))
+                            && "bd77"
+                                    .equals(
+                                            LanCastMediaRelay.extractBlurayLeaseId(
+                                                    "http://127.0.0.1:12346/bluray/bd77/tok88/stream.m2ts"))
+                            && LanCastMediaRelay.extractCloudLeaseId(
+                                            "https://evil.test/cloud/cloud42/tok99/movie.mkv")
+                                    .isEmpty(),
+                    "Relay extracts loopback Cloud/Bluray lease IDs and ignores non-loopback hosts");
+            relay.publish(
+                    lanIp,
+                    "http://127.0.0.1:12345/cloud/cloud42/tok99/movie.mkv",
+                    Collections.emptyMap(),
+                    "video/x-matroska");
+            LanCastMediaRelay.Session cloudSess = relay.activeSessionForTest();
+            check(
+                    cloudSess != null && "cloud42".equals(cloudSess.cloudLeaseId),
+                    "Active relay session tracks cloudLeaseId for lease protection");
+
+            // H2: serviceType sanitization rejects CRLF/XML injection and keeps valid AVTransport:2
+            check(
+                    DlnaCastClient.ST_AV_TRANSPORT_1.equals(
+                                    DlnaCastClient.sanitizeServiceType(
+                                            "urn:schemas-upnp-org:service:AVTransport:1\r\nX-Evil: 1"))
+                            && DlnaCastClient.ST_AV_TRANSPORT_1.equals(
+                                    DlnaCastClient.sanitizeServiceType(
+                                            "urn:evil\" onclick=\"x"))
+                            && DlnaCastClient.ST_AV_TRANSPORT_2.equals(
+                                    DlnaCastClient.sanitizeServiceType(
+                                            DlnaCastClient.ST_AV_TRANSPORT_2)),
+                    "sanitizeServiceType blocks CRLF/XML attribute injection and allows valid AVTransport URN");
+
+            // H3: isSafeLanHttpUrl rejects 169.254.169.254 metadata, DNS hostnames, userinfo, and octal IPs
+            check(
+                    !DlnaCastClient.isSafeLanHttpUrl(
+                                    syntheticHttp("169.254.169.254", "/latest/meta-data/"))
+                            && !DlnaCastClient.isSafeLanHttpUrl(
+                                    "http://rebind.evil.test:49152/d.xml")
+                            && !DlnaCastClient.isSafeLanHttpUrl(
+                                    syntheticHttp("user:pass@10.0.2.2", "/d.xml"))
+                            && !DlnaCastClient.isSafeLanHttpUrl(
+                                    syntheticHttp("0177.0.0.1:49152", "/d.xml")),
+                    "isSafeLanHttpUrl blocks 169.254 metadata, DNS hostnames, userinfo, and octal IPv4");
+
+            // H6: CastService.validateCastMediaUrl blocks IPv4-mapped IPv6, ::, trailing-dot localhost, and numeric IPv4 aliases
+            check(
+                    CastService.validateCastMediaUrl(syntheticHttp("[::ffff:127.0.0.1]:9978", "/x"))
+                                    .isEmpty()
+                            && CastService.validateCastMediaUrl(
+                                            syntheticHttp("[::ffff:7f00:1]:9978", "/x"))
+                                    .isEmpty()
+                            && CastService.validateCastMediaUrl(syntheticHttp("[::]:9978", "/x"))
+                                    .isEmpty()
+                            && CastService.validateCastMediaUrl(
+                                            syntheticHttp("[0000::1]:9978", "/x"))
+                                    .isEmpty()
+                            && CastService.validateCastMediaUrl(
+                                            syntheticHttp("localhost.:9978", "/x"))
+                                    .isEmpty()
+                            && CastService.validateCastMediaUrl(
+                                            syntheticHttp("2130706433:9978", "/x"))
+                                    .isEmpty()
+                            && CastService.validateCastMediaUrl(
+                                            syntheticHttp("0177.0.0.1:9978", "/x"))
+                                    .isEmpty()
+                            && CastService.validateCastMediaUrl(
+                                            syntheticHttp("0x7f.0.0.1:9978", "/x"))
+                                    .isEmpty()
+                            && !CastService.validateCastMediaUrl("https://cdn.example.test/v.mp4")
+                                    .isEmpty(),
+                    "validateCastMediaUrl blocks IPv6/IPv4-mapped/numeric/trailing-dot loopback bypasses");
+
+            // H7 & H9: VPN/cellular interface filtering & smart auto-fallback gating
+            check(
+                    DlnaCastClient.isExcludedNonLanInterfaceName("wg0")
+                            && DlnaCastClient.isExcludedNonLanInterfaceName("utun0")
+                            && DlnaCastClient.isExcludedNonLanInterfaceName("r_rmnet_data0")
+                            && DlnaCastClient.isExcludedNonLanInterfaceName("v4-rmnet_data0")
+                            && DlnaCastClient.isExcludedNonLanInterfaceName("dummy0")
+                            && !DlnaCastClient.isExcludedNonLanInterfaceName("wlan0")
+                            && !DlnaCastClient.isExcludedNonLanInterfaceName("ap0"),
+                    "Non-LAN interface filter excludes WireGuard/464XLAT/cellular/dummy while keeping Wi-Fi & hotspot");
+            check(
+                    DlnaCastClient.shouldAutoFallbackToRelay(sf714)
+                            && !DlnaCastClient.shouldAutoFallbackToRelay(
+                                    new java.net.ConnectException("Connection refused"))
+                            && !DlnaCastClient.shouldAutoFallbackToRelay(
+                                    new java.net.NoRouteToHostException("No route"))
+                            && !DlnaCastClient.shouldAutoFallbackToRelay(
+                                    new java.net.UnknownHostException("bad")),
+                    "shouldAutoFallbackToRelay triggers on SOAP faults and skips unreachable/offline TV errors");
+
+            // H1: PrivacySpace and MainActivity.onDestroy both wire LanCastMediaRelay.revokeActive()
+            String privacySrc =
+                    new String(
+                            java.nio.file.Files.readAllBytes(
+                                    java.nio.file.Paths.get(
+                                            "android-mobile/src/main/java/com/pilipala/marcomovie/PrivacySpace.java")),
+                            StandardCharsets.UTF_8);
+            String mainSrc =
+                    new String(
+                            java.nio.file.Files.readAllBytes(
+                                    java.nio.file.Paths.get(
+                                            "android-mobile/src/main/java/com/pilipala/marcomovie/MainActivity.java")),
+                            StandardCharsets.UTF_8);
+            check(
+                    privacySrc.contains("LanCastMediaRelay.revokeActive();")
+                            && mainSrc.contains("LanCastMediaRelay.revokeActive();"),
+                    "PrivacySpace.switchSpace and MainActivity.onDestroy revoke active LAN cast relay sessions");
+        } finally {
+            noHeadUpstream.stop(0);
+            otherLoopback.stop(0);
         }
     }
 }

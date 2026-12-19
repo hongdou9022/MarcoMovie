@@ -114,7 +114,12 @@ final class MediaOptions {
     // Kept for a single automatic recovery chain, even if a detail refresh or parser
     // replaces the episode object. A new user play starts with a fresh retry budget.
     private static final String[] RECOVERY_KEYS = {
-        "_lineHopCount", "_triedLines", "_freshReResolve", "_ioReconnectCount", "_eofReconnectCount"
+        "_lineHopCount",
+        "_triedLines",
+        "_freshReResolve",
+        "_fastPlayerReResolve",
+        "_ioReconnectCount",
+        "_eofReconnectCount"
     };
 
     static void copyRecoveryState(Cms.Episode previous, Cms.Episode next) {

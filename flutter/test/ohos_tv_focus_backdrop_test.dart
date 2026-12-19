@@ -289,7 +289,12 @@ void main() {
         ));
       }
       await tester.pumpWidget(const SizedBox.shrink());
+      await tester.runAsync(
+          () => Future<void>.delayed(const Duration(milliseconds: 150)));
       await tester.pump(const Duration(seconds: 1));
+      await tester.runAsync(
+          () => Future<void>.delayed(const Duration(milliseconds: 50)));
+      await tester.pump();
     });
   }
 }

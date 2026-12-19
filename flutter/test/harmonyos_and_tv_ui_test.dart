@@ -1417,7 +1417,7 @@ void main() {
             }
             return http.Response('[]', 200);
           }
-          expect(request.url.path, '/movie/updates/harmonyos.json');
+          expect(request.url.path, '/movie/updates/harmonyos-ota.json');
           return http.Response.bytes(
             utf8.encode(
               jsonEncode({
@@ -2453,7 +2453,7 @@ http://127.0.0.1:18080/b1.m3u8
 
         final validDigest = 'd' * 64;
         AppUpdate.debugHttpClientOverride = MockClient((request) async {
-          expect(request.url.path, '/movie/updates/harmonyos.json');
+          expect(request.url.path, '/movie/updates/harmonyos-ota.json');
           return http.Response.bytes(
             utf8.encode(
               jsonEncode({

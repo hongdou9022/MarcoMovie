@@ -39,7 +39,7 @@ public enum SettingsCategory: Int, CaseIterable, Hashable, Sendable {
         case .netdisk: return "夸克 / UC / 阿里 / 百度 / 115 / 迅雷 / 光鸭 / 天翼 / 移动 / 123 / PikPak"
         case .mediaLibrary: return "Emby / Jellyfin / Plex / WebDAV / SMB / AList"
         case .playback: return "AVPlayer / libmpv、双击手势、工具栏与片头片尾"
-        case .danmu: return "三轨道、速度字号、屏蔽词与弹弹服务器"
+        case .danmu: return "弹幕轨道、屏蔽词、在线字幕 API 与精译"
         case .cloudSync: return "WebDAV 预设与连通测试、局域网扫码快传"
         case .aiLab: return "Ed25519 口令、13 家模型预设与连通测试"
         case .appearance: return "深浅外观、海报密度、首页板块排序与缓存"
@@ -48,8 +48,8 @@ public enum SettingsCategory: Int, CaseIterable, Hashable, Sendable {
             let info = Bundle.main.infoDictionary
             let ver = (info?["CFBundleShortVersionString"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines)
             let build = (info?["CFBundleVersion"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines)
-            let resolvedVer = (ver?.isEmpty == false) ? ver! : "0.8.17"
-            let resolvedBuild = (build?.isEmpty == false) ? build! : "124"
+            let resolvedVer = (ver?.isEmpty == false) ? ver! : "0.8.19"
+            let resolvedBuild = (build?.isEmpty == false) ? build! : "126"
             return "版本 \(resolvedVer) (\(resolvedBuild))、更新与数据迁移"
         }
     }
@@ -103,6 +103,7 @@ private enum SettingsSearchAction {
     case openPlayerToolbar
     case openDrivePriority
     case openAddResourceLibrary
+    case openOnlineSubtitleApiConfig
 }
 
 private struct SettingsSearchEntry {
@@ -153,6 +154,7 @@ private struct SettingsSearchEntry {
 
         SettingsSearchEntry(title: "弹幕与字幕（三轨道与排版）", subtitle: "滚动 / 顶部 / 底部轨道、速度、字号与透明度", category: .danmu, keywords: ["弹幕与字幕", "弹幕", "字幕", "轨道", "速度", "字号", "透明度", "行数", "danmu"], action: .categoryOnly),
         SettingsSearchEntry(title: "弹幕屏蔽词与自定义弹弹服务器", subtitle: "管理关键词 / 正则屏蔽规则与 DandanPlay 服务器", category: .danmu, keywords: ["弹幕", "屏蔽", "正则", "弹弹", "dandan", "服务器"], action: .categoryOnly),
+        SettingsSearchEntry(title: "在线字幕搜索与 API 配置", subtitle: "配置射手网 (ASSRT)、OpenSubtitles 或自定义字幕搜索接口", category: .danmu, keywords: ["在线字幕", "搜索字幕", "字幕", "射手网", "assrt", "opensubtitles", "api", "token", "subtitle"], action: .openOnlineSubtitleApiConfig),
 
         // 3. 外观与定制
         SettingsSearchEntry(title: "外观与首页定制", subtitle: "深浅外观、网格密度、副标题模式与海报缓存", category: .appearance, keywords: ["外观与首页定制", "外观", "主题", "深色", "浅色", "密度", "副标题", "缓存", "tmdb", "镜像"], action: .categoryOnly),
@@ -1227,7 +1229,7 @@ public final class SettingsSplitViewController: UIViewController,
         case .about:
             let ver = (Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String)?
                 .trimmingCharacters(in: .whitespacesAndNewlines)
-            return (ver?.isEmpty == false) ? ver! : "0.8.17"
+            return (ver?.isEmpty == false) ? ver! : "0.8.19"
         }
     }
 
@@ -1344,6 +1346,13 @@ public final class SettingsSplitViewController: UIViewController,
         case .openAddResourceLibrary:
             if isRegular { openCategory(hit.category) }
             AddResourceLibraryViewController.presentSheet(from: self, store: store)
+        case .openOnlineSubtitleApiConfig:
+            if isRegular { openCategory(hit.category) }
+            let vc = OnlineSubtitleApiConfigViewController(
+                store: store,
+                isPrivateSpace: store.isPrivacySpaceUnlocked
+            )
+            targetNav?.pushViewController(vc, animated: true)
         }
     }
 

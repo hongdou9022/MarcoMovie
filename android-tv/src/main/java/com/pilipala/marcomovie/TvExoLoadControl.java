@@ -17,13 +17,13 @@ final class TvExoLoadControl extends DefaultLoadControl {
     volatile boolean progressiveVod;
     volatile boolean localFile;
     volatile StartupTransferRate startupRate;
-    private long selectedBps;
+    private volatile long selectedBps;
     private long durationUs;
     private final androidx.media3.common.Timeline.Period moviePeriod =
             new androidx.media3.common.Timeline.Period();
     private boolean demandingVideo;
-    private int selectedBytes;
-    private Allocator selectedAllocator;
+    private volatile int selectedBytes;
+    private volatile Allocator selectedAllocator;
 
     TvExoLoadControl(MoviePlayer.LoadControlProfile profile, int memoryClassMb, boolean lowRam) {
         super(
@@ -77,6 +77,25 @@ final class TvExoLoadControl extends DefaultLoadControl {
 
     boolean canReadLargeChunks() {
         return !lowRam && memoryClassMb >= 256;
+    }
+
+    int getAllocatedBufferBytes() {
+        Allocator allocator = selectedAllocator;
+        if (allocator == null) return -1;
+        try {
+            return allocator.getTotalBytesAllocated();
+        } catch (Throwable ignored) {
+            return -1;
+        }
+    }
+
+    int getTargetBufferBytes() {
+        int current = selectedBytes;
+        return current > 0 ? current : baseBytes;
+    }
+
+    long getSelectedTracksBitrateBps() {
+        return selectedBps;
     }
 
     static boolean isDemandingVideo(int width, int height, int bitrate) {

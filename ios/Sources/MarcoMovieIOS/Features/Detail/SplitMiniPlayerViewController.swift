@@ -137,6 +137,8 @@ public final class SplitMiniPlayerViewController: UIViewController,
     private var isEscalatingSilently: Bool = false
     private var hasTriedAvPlayerForCurrentLoad: Bool = false
     private var hasTriedMpvForCurrentLoad: Bool = false
+    private var hasRetriedNetdiskTranscodeForCurrentLoad: Bool = false
+    private var hasSeenUnknownFormatForCurrentLoad: Bool = false
     private var hasPlaybackErroredForCurrentLoad: Bool = false
     private var isShowingPlaybackErrorOverlay: Bool = false
     private var lastPlaybackErrorMessage: String = ""
@@ -3408,13 +3410,18 @@ public final class SplitMiniPlayerViewController: UIViewController,
                 pendingNetdiskAuthWasExpired = false
                 pendingNetdiskAuthInitialCredential = store.storage.netdiskCredential(for: dk)
             }
+            let friendlyReason = MarcoError.friendlyPlaybackDiagnostic(
+                trimmedReason,
+                site: activeSite,
+                lineName: currentActiveLine?.name ?? ""
+            )
             let displayMsg: String
             if trimmedReason.isEmpty {
                 displayMsg = "所有解码器与可用线路均播放失败，请重试或切换线路"
-            } else if trimmedReason.count > 64 {
-                displayMsg = String(trimmedReason.prefix(64)) + "…"
+            } else if friendlyReason.count > 72 {
+                displayMsg = String(friendlyReason.prefix(72)) + "…"
             } else {
-                displayMsg = trimmedReason
+                displayMsg = friendlyReason
             }
             miniStatusText = "播放失败"
             showMiniPlaybackErrorOverlay(
@@ -3428,6 +3435,32 @@ public final class SplitMiniPlayerViewController: UIViewController,
 
     private func handleExhaustedMiniPlaybackFailure(positionMs: Int64, failureReason: String) {
         let currentEpIdx = sharedPlaybackSession.currentEpisodeIndex
+        let lowerReason = failureReason.lowercased()
+        let isUnknownFormat = hasSeenUnknownFormatForCurrentLoad
+            || lowerReason.contains("unrecognized file format")
+            || lowerReason.contains("unknown format")
+        let isNetdiskContext = sharedPlaybackSession.activeRangeProxyResourceId != nil
+            || currentActiveLine?.isNetdiskLine == true
+            || (focusedEpisode().flatMap { NetdiskShareResolver.detectDriveKey(for: $0.url, lineName: currentActiveLine?.name ?? "") } != nil)
+        if isUnknownFormat,
+           isNetdiskContext,
+           !hasRetriedNetdiskTranscodeForCurrentLoad,
+           let line = currentActiveLine,
+           line.episodes.indices.contains(currentEpIdx)
+        {
+            hasRetriedNetdiskTranscodeForCurrentLoad = true
+            let ep = line.episodes[currentEpIdx]
+            startMiniPlaybackForEpisode(
+                line: line,
+                lineIndex: selectedLineIndex,
+                episode: ep,
+                episodeIndex: currentEpIdx,
+                startPositionMs: max(sharedPlaybackSession.currentPositionMs, positionMs),
+                bypassPrewarmer: true,
+                qualityPreferenceOverride: "transcode"
+            )
+            return
+        }
         let inferredAuthDrive: String? = MarcoError.inferNetdiskAuthIssue(from: failureReason).map { issue in
             if !issue.driveKey.isEmpty { return issue.driveKey }
             return currentActiveLine?.netdiskDriveKey
@@ -3600,14 +3633,15 @@ public final class SplitMiniPlayerViewController: UIViewController,
             return "网盘空间不足 · 已尝试清理临时目录，请清理空间或切换线路"
         }
 
-        guard !cleaned.isEmpty else {
+        let friendly = MarcoError.friendlyPlaybackDiagnostic(cleaned)
+        guard !friendly.isEmpty else {
             return "解析失败 · 可尝试切换线路"
         }
-        let maxChars = 48
-        if cleaned.count > maxChars {
-            return String(cleaned.prefix(maxChars)) + "…"
+        let maxChars = 64
+        if friendly.count > maxChars {
+            return String(friendly.prefix(maxChars)) + "…"
         }
-        return cleaned
+        return friendly
     }
 
     private func completeNetdiskAuthAndRetryPlayback() {
@@ -3773,12 +3807,16 @@ public final class SplitMiniPlayerViewController: UIViewController,
         lineIndex: Int,
         episode: CmsEpisode,
         episodeIndex: Int,
-        startPositionMs: Int64
+        startPositionMs: Int64,
+        bypassPrewarmer: Bool = false,
+        qualityPreferenceOverride: String? = nil
     ) {
         miniResolveTask?.cancel()
         isEscalatingSilently = false
         hasTriedAvPlayerForCurrentLoad = false
         hasTriedMpvForCurrentLoad = false
+        hasRetriedNetdiskTranscodeForCurrentLoad = (qualityPreferenceOverride?.lowercased() == "transcode")
+        hasSeenUnknownFormatForCurrentLoad = false
         hasPlaybackErroredForCurrentLoad = false
         attemptedLineIndicesForCurrentEpisode.insert(lineIndex)
         hideNetdiskAuthOverlay()
@@ -3887,14 +3925,20 @@ public final class SplitMiniPlayerViewController: UIViewController,
                 }
 
                 let resolved: ResolvedPlayback
-                if let prewarmed = await PlaybackStreamPrewarmer.shared.takeOrAwaitPrewarmed(
-                    siteKey: targetSite.key,
-                    lineId: line.id,
-                    episodeUrl: episode.url,
-                    timeoutSeconds: 3.0,
-                    headerProxy: prewarmHeaderProxy,
-                    rangeProxy: prewarmRangeProxy
-                ) {
+                let prewarmed: ResolvedPlayback?
+                if bypassPrewarmer || qualityPreferenceOverride != nil {
+                    prewarmed = nil
+                } else {
+                    prewarmed = await PlaybackStreamPrewarmer.shared.takeOrAwaitPrewarmed(
+                        siteKey: targetSite.key,
+                        lineId: line.id,
+                        episodeUrl: episode.url,
+                        timeoutSeconds: 3.0,
+                        headerProxy: prewarmHeaderProxy,
+                        rangeProxy: prewarmRangeProxy
+                    )
+                }
+                if let prewarmed = prewarmed {
                     resolved = prewarmed
                 } else {
                     let parses = self.store.config.parses
@@ -3905,7 +3949,8 @@ public final class SplitMiniPlayerViewController: UIViewController,
                         parses: parses,
                         storage: storage,
                         headerProxy: headerProxy,
-                        rangeProxy: rangeProxy
+                        rangeProxy: rangeProxy,
+                        qualityPreferenceOverride: qualityPreferenceOverride
                     )
                 }
                 newlyOwnedHeaderSid = resolved.headerProxySessionId
@@ -3987,8 +4032,13 @@ public final class SplitMiniPlayerViewController: UIViewController,
                     mpvAvailable: MarcoMpvMetalView.isRuntimeAvailable
                 )
 
-                // Tier 2 (Proxy Wash): automatically wrap through LocalHeaderProxyServer if not already proxied.
-                if decision.effectiveExecutionTier == .avPlayerProxyWash,
+                // Wrap through LocalHeaderProxyServer when Tier 2 (Proxy Wash) is chosen OR when probing
+                // reveals an unwrapped HLS / disguised-TS stream so fake PNG/JPEG segment headers are stripped.
+                let probedNeedsHlsWash = probeResult?.magicKind == .m3u8Playlist
+                    || probeResult?.magicKind == .m3u8WithDisguisedSegments
+                    || probeResult?.magicKind == .disguisedImageTs
+                    || (!liveMode && streamProfile.isHls)
+                if (decision.effectiveExecutionTier == .avPlayerProxyWash || probedNeedsHlsWash),
                    headerProxySid == nil,
                    newlyOwnedOfflineLease == nil,
                    resolved.rangeProxyResourceId == nil,
@@ -4014,14 +4064,19 @@ public final class SplitMiniPlayerViewController: UIViewController,
                           resolved.rangeProxyResourceId == nil,
                           newlyOwnedOfflineLease == nil,
                           !(isNetdiskSource && headerProxySid != nil),
+                          !(headerProxySid != nil && CmsClient.shouldRetainHeaderProxyForDirectOrMpv(
+                              originalUrlString: originalUrlStr,
+                              containerHint: streamProfile.containerHint,
+                              allowInvalidCert: mergedAllowInvalidCert,
+                              headers: resolvedHeaders
+                          )),
                           !originalUrlStr.isEmpty,
                           let directOrigUrl = URL(string: originalUrlStr),
                           let directScheme = directOrigUrl.scheme?.lowercased(),
                           (directScheme == "http" || directScheme == "https")
                 {
-                    // Direct libmpv start: avoid unnecessary LocalHeaderProxy wrapper when no range proxy
-                    // or netdisk origin-isolated HLS header proxy is needed.
-                    // Never unwrap or revoke rangeProxyResourceId or netdisk headerProxySid!
+                    // Direct libmpv start ONLY for explicit direct byte-range containers (.mp4/.mkv/.mov/etc.)
+                    // that do not require LocalHeaderProxyServer HLS disguised-segment washing or cert bypass.
                     if let sid = headerProxySid {
                         if sid != previousHeaderSid {
                             headerProxy.revokeSession(sid)
@@ -4036,6 +4091,10 @@ public final class SplitMiniPlayerViewController: UIViewController,
                 let adoptedPlayableUrl = finalPlayableUrl
                 let adoptedHeaderProxySid = headerProxySid
                 let adoptedOfflineLease = newlyOwnedOfflineLease
+                var adoptedResolved = resolved
+                if probedNeedsHlsWash && adoptedResolved.containerHint.isEmpty {
+                    adoptedResolved.containerHint = "m3u8"
+                }
 
                 let adopted: Bool = await MainActor.run { [weak self] in
                     guard let self = self, !self.isSessionHandedOffToFullscreen else { return false }
@@ -4045,7 +4104,7 @@ public final class SplitMiniPlayerViewController: UIViewController,
                     let activePrevOfflineLease = session.activeOfflineHlsLease ?? previousOfflineLease
 
                     session.activeHeaderProxySessionId = adoptedHeaderProxySid
-                    session.activeRangeProxyResourceId = resolved.rangeProxyResourceId
+                    session.activeRangeProxyResourceId = adoptedResolved.rangeProxyResourceId
                     session.activeOfflineHlsLease = adoptedOfflineLease
 
                     // Revoke ONLY previous leases whose IDs differ from newly adopted leases.
@@ -4055,7 +4114,7 @@ public final class SplitMiniPlayerViewController: UIViewController,
                     if let oldSid = activePrevHeaderSid, !oldSid.isEmpty, oldSid != adoptedHeaderProxySid {
                         session.headerProxy.revokeSession(oldSid)
                     }
-                    if let oldRid = activePrevRangeRid, !oldRid.isEmpty, oldRid != resolved.rangeProxyResourceId {
+                    if let oldRid = activePrevRangeRid, !oldRid.isEmpty, oldRid != adoptedResolved.rangeProxyResourceId {
                         let rp = session.rangeProxy
                         Task {
                             await rp.revokeResource(oldRid)
@@ -4065,7 +4124,7 @@ public final class SplitMiniPlayerViewController: UIViewController,
                     session.currentLineIndex = lineIndex
                     session.currentEpisodeIndex = episodeIndex
                     session.currentPositionMs = startPositionMs
-                    session.currentResolvedPlayback = resolved
+                    session.currentResolvedPlayback = adoptedResolved
                     session.currentResolvedURL = adoptedPlayableUrl
                     session.currentOriginalStreamURL = originalUrlStr
                     session.currentResolvedHeaders = resolvedHeaders
@@ -4316,6 +4375,10 @@ public final class SplitMiniPlayerViewController: UIViewController,
     /// playable line, or surfaces the stage error recovery overlay if all routes are exhausted.
     private func escalateMiniPlayerSilently(positionMs: Int64, failureReason: String = "") {
         guard !isSessionHandedOffToFullscreen, !isEscalatingSilently else { return }
+        let lowerEscReason = failureReason.lowercased()
+        if lowerEscReason.contains("unrecognized file format") || lowerEscReason.contains("unknown format") {
+            hasSeenUnknownFormatForCurrentLoad = true
+        }
         let session = sharedPlaybackSession
         let rawUrlStr = session.currentOriginalStreamURL.isEmpty
             ? (session.currentResolvedURL?.absoluteString ?? "")
@@ -4505,8 +4568,8 @@ public final class SplitMiniPlayerViewController: UIViewController,
         }
 
         // Proxy Unwrap for Tiers 3 & 4 (libmpv Metal Hardware / Multi-Core Software):
-        // Strip LocalHeaderProxyServer wrapper unless netdisk range proxy, offline HLS lease,
-        // or a netdisk origin-isolated HLS header proxy session is active.
+        // Preserve LocalHeaderProxyServer wrapper for netdisk sessions, HLS/disguised-TS sessions,
+        // and cert-bypass sessions; only unwrap explicit direct byte-range container files.
         let playUrl: URL
         if targetTier == .mpvMetalHardware || targetTier == .mpvMultiCoreSoftware {
             let activeLine = self.currentActiveLine
@@ -4520,9 +4583,17 @@ public final class SplitMiniPlayerViewController: UIViewController,
                         NetdiskShareResolver.detectDriveKey(for: $0.url, lineName: activeLine?.name ?? "") != nil
                     } ?? false)
             )
+            let activeShouldRetainHlsOrProxy = session.activeHeaderProxySessionId != nil
+                && CmsClient.shouldRetainHeaderProxyForDirectOrMpv(
+                    originalUrlString: session.currentOriginalStreamURL,
+                    containerHint: session.currentResolvedPlayback?.containerHint ?? "",
+                    allowInvalidCert: session.currentResolvedPlayback?.allowInvalidCert ?? false,
+                    headers: headers
+                )
             if session.activeRangeProxyResourceId != nil
                 || session.activeOfflineHlsLease != nil
                 || activeIsNetdiskHeaderProxy
+                || activeShouldRetainHlsOrProxy
             {
                 playUrl = session.currentResolvedURL ?? baseUrl
             } else if !session.currentOriginalStreamURL.isEmpty,

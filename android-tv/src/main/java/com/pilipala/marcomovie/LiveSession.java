@@ -19,7 +19,12 @@ final class LiveSession {
     final IdentityHashMap<LiveCatalog.Channel, List<String>> rawKeysByChannel =
             new IdentityHashMap<>();
     volatile LiveEpgService.Guide epgGuide;
-    enum EpgUpdate { SNAPSHOT, COMPLETE, SUPERSEDED }
+
+    enum EpgUpdate {
+        SNAPSHOT,
+        COMPLETE,
+        SUPERSEDED
+    }
 
     interface EpgListener {
         void receive(LiveEpgService.Guide guide, EpgUpdate update);
@@ -31,6 +36,7 @@ final class LiveSession {
     LiveEpgService.Request epgRequest;
     long epgCheckedAt;
     int index = -1;
+    private String activeGroupName = "";
     private LiveCatalog.Channel pendingStep;
     String digits = "";
 
@@ -133,7 +139,9 @@ final class LiveSession {
         // Historical single-first-stream key for multi-stream rows (only retained on channels
         // whose catalog-wide ownership of that single stream key is strictly unique).
         for (String legacyLineFav : channel.legacySingleLineFavoriteKeys) {
-            if (legacyLineFav != null && !legacyLineFav.isEmpty() && favorites.contains(legacyLineFav)) {
+            if (legacyLineFav != null
+                    && !legacyLineFav.isEmpty()
+                    && favorites.contains(legacyLineFav)) {
                 return legacyLineFav;
             }
         }
@@ -250,8 +258,12 @@ final class LiveSession {
     }
 
     static List<LiveCatalog.Group> buildDisplayGroups(
-            LiveCatalog.Catalog raw, Set<String> favorites, Set<String> blockedGroups,
-            String searchQuery, Map<String, List<String>> groupOrders, LiveEpgService.Guide guide) {
+            LiveCatalog.Catalog raw,
+            Set<String> favorites,
+            Set<String> blockedGroups,
+            String searchQuery,
+            Map<String, List<String>> groupOrders,
+            LiveEpgService.Guide guide) {
         List<LiveCatalog.Group> out = new ArrayList<LiveCatalog.Group>();
         if (raw == null || raw.groups == null || raw.groups.isEmpty()) return out;
         String q = searchQuery == null ? "" : searchQuery.trim().toLowerCase(Locale.ROOT);
@@ -275,8 +287,11 @@ final class LiveSession {
                 for (int i = 0; i < g.channels.size(); i++) {
                     LiveCatalog.Channel ch = g.channels.get(i);
                     if (ch == null || ch.name == null) continue;
-                    LiveEpgService.Program programme = guide == null ? null
-                            : guide.currentProgram(ch.id, ch.options.get("tvg-name"), ch.name, now);
+                    LiveEpgService.Program programme =
+                            guide == null
+                                    ? null
+                                    : guide.currentProgram(
+                                            ch.id, ch.options.get("tvg-name"), ch.name, now);
                     String epg = programme == null ? ch.options.get("epg") : programme.title;
                     boolean matchName = ch.name.toLowerCase(Locale.ROOT).contains(q);
                     if (!matchName && !ch.streams.isEmpty()) {
@@ -372,7 +387,6 @@ final class LiveSession {
         channelByScopedRawKey.clear();
         rawKeysByChannel.clear();
         displayGroups = buildDisplayGroups(catalog, favorites, blockedGroups, "", groupOrders);
-        IdentityHashMap<LiveCatalog.Channel, Boolean> seen = new IdentityHashMap<>();
         for (LiveCatalog.Group g : displayGroups) {
             if (g == null || g.channels == null) continue;
             LiveCatalog.Group playable = new LiveCatalog.Group();
@@ -383,9 +397,6 @@ final class LiveSession {
                 LiveCatalog.Channel ch = g.channels.get(i);
                 if (ch != null && !ch.streams.isEmpty()) {
                     playable.channels.add(ch);
-                    if (seen.put(ch, Boolean.TRUE) == null) {
-                        channels.add(ch);
-                    }
                     String dispKey = i < keys.size() ? keys.get(i) : "";
                     if (!dispKey.isEmpty() && !FAVORITES_GROUP_NAME.equals(gScope)) {
                         channelByScopedRawKey.put(gScope + "\u0000" + dispKey, ch);
@@ -402,6 +413,26 @@ final class LiveSession {
             }
             if (!playable.channels.isEmpty()) {
                 groups.add(playable);
+            }
+        }
+        // Build the flat playback & numbering table from real visible groups first so favoriting a
+        // channel (e.g. CCTV6 between CCTV5 and CCTV7) never pulls it out of its natural position
+        // or causes UP/DOWN stepping to skip it.
+        IdentityHashMap<LiveCatalog.Channel, Boolean> seen = new IdentityHashMap<>();
+        for (LiveCatalog.Group g : groups) {
+            if (g == null || FAVORITES_GROUP_NAME.equals(g.name)) continue;
+            for (LiveCatalog.Channel ch : g.channels) {
+                if (seen.put(ch, Boolean.TRUE) == null) {
+                    channels.add(ch);
+                }
+            }
+        }
+        for (LiveCatalog.Group g : groups) {
+            if (g == null || !FAVORITES_GROUP_NAME.equals(g.name)) continue;
+            for (LiveCatalog.Channel ch : g.channels) {
+                if (seen.put(ch, Boolean.TRUE) == null) {
+                    channels.add(ch);
+                }
             }
         }
     }
@@ -429,9 +460,120 @@ final class LiveSession {
         return null;
     }
 
+    private static String normalizedGroupName(LiveCatalog.Group group) {
+        return group == null || group.name == null ? "" : group.name.trim();
+    }
+
+    String activeGroupName() {
+        return activeGroupName;
+    }
+
+    void setActiveGroup(String groupName) {
+        String clean = groupName == null ? "" : groupName.trim();
+        if (SEARCH_GROUP_NAME.equals(clean)) clean = "";
+        activeGroupName = clean;
+    }
+
+    void syncActiveGroupForChannel(LiveCatalog.Channel channel) {
+        if (channel == null) return;
+        if (FAVORITES_GROUP_NAME.equals(activeGroupName)) {
+            LiveCatalog.Group fav = favoritesGroup();
+            if (fav == null || !fav.channels.contains(channel)) {
+                activeGroupName = "";
+            }
+            return;
+        }
+        if (!activeGroupName.isEmpty()) {
+            for (LiveCatalog.Group g : groups) {
+                if (g != null
+                        && activeGroupName.equals(normalizedGroupName(g))
+                        && g.channels.contains(channel)) {
+                    return;
+                }
+            }
+            activeGroupName = "";
+        }
+    }
+
+    LiveCatalog.Group favoritesGroup() {
+        if (groups.isEmpty() || !FAVORITES_GROUP_NAME.equals(normalizedGroupName(groups.get(0)))) {
+            return null;
+        }
+        return groups.get(0);
+    }
+
+    LiveCatalog.Group realGroupFor(
+            List<LiveCatalog.Group> candidates, LiveCatalog.Channel channel) {
+        if (candidates == null || candidates.isEmpty() || channel == null) return null;
+        for (LiveCatalog.Group g : candidates) {
+            String name = normalizedGroupName(g);
+            if (g != null
+                    && !FAVORITES_GROUP_NAME.equals(name)
+                    && !SEARCH_GROUP_NAME.equals(name)
+                    && g.channels.contains(channel)) {
+                return g;
+            }
+        }
+        return null;
+    }
+
+    LiveCatalog.Group preferredGroupFor(
+            List<LiveCatalog.Group> candidates, LiveCatalog.Channel channel) {
+        if (candidates == null || candidates.isEmpty()) return null;
+        if (channel != null) {
+            if (!activeGroupName.isEmpty()) {
+                for (LiveCatalog.Group g : candidates) {
+                    if (g != null
+                            && activeGroupName.equals(normalizedGroupName(g))
+                            && g.channels.contains(channel)) {
+                        return g;
+                    }
+                }
+            }
+            LiveCatalog.Group real = realGroupFor(candidates, channel);
+            if (real != null) return real;
+            for (LiveCatalog.Group g : candidates) {
+                if (g != null && g.channels.contains(channel)) return g;
+            }
+        }
+        return candidates.get(0);
+    }
+
     Set<LiveCatalog.Channel> numbersAssignedInFavorites() {
-        if (groups.isEmpty() || !FAVORITES_GROUP_NAME.equals(groups.get(0).name)) return Collections.emptySet();
-        return new HashSet<>(groups.get(0).channels);
+        return Collections.emptySet();
+    }
+
+    Set<LiveCatalog.Channel> fixedNumbersForGroup(String groupName) {
+        String target = groupName == null ? "" : groupName.trim();
+        if (target.isEmpty() || groups.isEmpty()) return Collections.emptySet();
+        if (FAVORITES_GROUP_NAME.equals(target)) {
+            LiveCatalog.Group fav = favoritesGroup();
+            return fav == null ? Collections.emptySet() : new HashSet<>(fav.channels);
+        }
+        Set<LiveCatalog.Channel> earlier = new HashSet<>();
+        for (LiveCatalog.Group g : groups) {
+            String name = normalizedGroupName(g);
+            if (g == null || FAVORITES_GROUP_NAME.equals(name)) continue;
+            if (target.equals(name)) {
+                return earlier;
+            }
+            earlier.addAll(g.channels);
+        }
+        return Collections.emptySet();
+    }
+
+    private void sanitizePendingStep() {
+        if (pendingStep == null) return;
+        if (!channels.contains(pendingStep)) {
+            pendingStep = null;
+            return;
+        }
+        if (FAVORITES_GROUP_NAME.equals(activeGroupName)) {
+            LiveCatalog.Group fav = favoritesGroup();
+            if (fav == null || !fav.channels.contains(pendingStep)) {
+                pendingStep = null;
+            }
+        }
     }
 
     void refresh(
@@ -445,6 +587,8 @@ final class LiveSession {
             int exact = channels.indexOf(current);
             if (exact >= 0) {
                 index = exact;
+                syncActiveGroupForChannel(current);
+                sanitizePendingStep();
                 return;
             }
             String curKey = channelFavoriteKey(current);
@@ -452,12 +596,16 @@ final class LiveSession {
                 for (int i = 0; i < channels.size(); i++) {
                     if (curKey.equals(channelFavoriteKey(channels.get(i)))) {
                         index = i;
+                        syncActiveGroupForChannel(channels.get(i));
+                        sanitizePendingStep();
                         return;
                     }
                 }
             }
         }
         index = channels.isEmpty() ? -1 : Math.max(0, Math.min(index, channels.size() - 1));
+        syncActiveGroupForChannel(index >= 0 ? channels.get(index) : null);
+        sanitizePendingStep();
     }
 
     int step(int direction) {
@@ -484,6 +632,19 @@ final class LiveSession {
     private int stepFrom(int current, int direction) {
         if (channels.isEmpty()) return -1;
         if (current < 0) return direction < 0 ? channels.size() - 1 : 0;
+        if (FAVORITES_GROUP_NAME.equals(activeGroupName) && current < channels.size()) {
+            LiveCatalog.Group favGroup = favoritesGroup();
+            if (favGroup != null && favGroup.channels.size() >= 2) {
+                LiveCatalog.Channel curCh = channels.get(current);
+                int favIdx = favGroup.channels.indexOf(curCh);
+                if (favIdx >= 0) {
+                    int favSize = favGroup.channels.size();
+                    int nextFavIdx = ((favIdx + direction) % favSize + favSize) % favSize;
+                    int globalTarget = channels.indexOf(favGroup.channels.get(nextFavIdx));
+                    if (globalTarget >= 0) return globalTarget;
+                }
+            }
+        }
         int n = channels.size();
         return ((current + direction) % n + n) % n;
     }

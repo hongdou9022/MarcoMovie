@@ -18,6 +18,7 @@ import android.view.Window;
 import android.view.WindowManager;
 import android.widget.EditText;
 import android.widget.FrameLayout;
+import android.widget.HorizontalScrollView;
 import android.widget.LinearLayout;
 import android.widget.ScrollView;
 import android.widget.SeekBar;
@@ -43,6 +44,8 @@ public final class DanmuSettingsPanel {
     public static final String KEY_APP_SECRET = "danmu_app_secret";
     static final String KEY_COLOR_MODE = "danmu_color_mode";
     static final String KEY_COLORS = "danmu_colors";
+    public static final String KEY_FONT_STYLE = "danmu_font_style";
+    public static final String KEY_FONT_WEIGHT = "danmu_font_weight";
     public static final String KEY_OPACITY = "danmu_opacity";
     public static final String KEY_DISPLAY_AREA = "danmu_display_area";
     public static final String KEY_FONT_SIZE = "danmu_font_size";
@@ -73,6 +76,40 @@ public final class DanmuSettingsPanel {
     public static final String[] FONT_PRESET_LABELS = new String[] {"小", "标准", "大", "特大"};
     public static final String[] SPEED_PRESET_LABELS = new String[] {"慢", "标准", "较快", "快"};
     public static final String[] AREA_PRESET_LABELS = new String[] {"1/4屏", "半屏", "3/4屏", "全屏"};
+
+    public static final int FONT_STYLE_SANS = 0;
+    public static final int FONT_STYLE_SERIF = 1;
+    public static final int FONT_STYLE_CONDENSED = 2;
+    public static final int FONT_STYLE_MONO = 3;
+    public static final int FONT_STYLE_ITALIC = 4;
+    public static final int DEFAULT_FONT_WEIGHT = 70;
+    public static final String[] FONT_STYLE_LABELS =
+            new String[] {"黑体", "宋体", "紧凑", "等宽", "斜体"};
+    public static final int[] FONT_WEIGHT_PRESETS = new int[] {15, 40, 60, 75, 95};
+    public static final String[] FONT_WEIGHT_LABELS =
+            new String[] {"细", "常规", "中粗", "加粗", "特粗"};
+
+    static final String[][] SOLID_COLOR_PRESETS =
+            new String[][] {
+                {"纯白", "#FFFFFF"},
+                {"暖金", "#FFD76A"},
+                {"薄荷", "#77EAD3"},
+                {"天蓝", "#7CC8FF"},
+                {"樱粉", "#FF98D4"},
+                {"珊瑚", "#FF7A59"},
+                {"紫罗兰", "#C79BFF"},
+                {"青柠", "#B6F46E"}
+            };
+
+    static final String[][] PALETTE_COLOR_PRESETS =
+            new String[][] {
+                {"霓虹流光", "#FFD76A #77EAD3 #99BAFF #FF98D4"},
+                {"落日余晖", "#FF6B6B #FFA36C #FFD93D"},
+                {"极光青蓝", "#43E97B #38F9D7 #4FACFE"},
+                {"赛博紫粉", "#F953C6 #B91D73 #7F7FD5"},
+                {"冰川星海", "#E0F2FE #7DD3FC #818CF8"},
+                {"复古金橙", "#FFE29F #FFA99F #FF719A"}
+            };
 
     private static final int COLOR_MODAL_BG = 0xFA131822;
     private static final int COLOR_MODAL_OPAQUE = 0xFF151B24;
@@ -264,6 +301,8 @@ public final class DanmuSettingsPanel {
         public final float opacity;
         public final float displayArea;
         public final float fontSizeSp;
+        public final int fontStyle;
+        public final int fontWeight;
         public final float speedMultiplier;
         public final long timeOffsetMs;
         public final boolean showScroll;
@@ -305,7 +344,9 @@ public final class DanmuSettingsPanel {
                     maxRows,
                     blockRules,
                     tvProfile,
-                    DanmuColors.DEFAULT);
+                    DanmuColors.DEFAULT,
+                    FONT_STYLE_SANS,
+                    DEFAULT_FONT_WEIGHT);
         }
 
         private DanmuConfig(
@@ -324,8 +365,10 @@ public final class DanmuSettingsPanel {
                 int maxRows,
                 List<String> blockRules,
                 boolean tvProfile,
-                DanmuColors colors) {
-            this.colors = colors;
+                DanmuColors colors,
+                int fontStyle,
+                int fontWeight) {
+            this.colors = colors == null ? DanmuColors.DEFAULT : colors;
             this.tvProfile = tvProfile;
             this.enabled = enabled;
             this.serverUrls = serverUrls == null ? "" : serverUrls.trim();
@@ -334,6 +377,8 @@ public final class DanmuSettingsPanel {
             this.opacity = clampOpacity(opacity);
             this.displayArea = snapArea(displayArea);
             this.fontSizeSp = clampFontSize(fontSizeSp, tvProfile);
+            this.fontStyle = clampFontStyle(fontStyle);
+            this.fontWeight = clampFontWeight(fontWeight);
             this.speedMultiplier =
                     tvProfile ? snapSpeed(speedMultiplier) : clampSpeed(speedMultiplier);
             this.timeOffsetMs = clampTimeOffsetMs(timeOffsetMs);
@@ -384,6 +429,8 @@ public final class DanmuSettingsPanel {
             float opacity;
             float displayArea;
             float fontSizeSp;
+            int fontStyle;
+            int fontWeight;
             float speedMultiplier;
             long timeOffsetMs;
             boolean showScroll;
@@ -402,6 +449,8 @@ public final class DanmuSettingsPanel {
                 this.opacity = src.opacity;
                 this.displayArea = src.displayArea;
                 this.fontSizeSp = src.fontSizeSp;
+                this.fontStyle = src.fontStyle;
+                this.fontWeight = src.fontWeight;
                 this.speedMultiplier = src.speedMultiplier;
                 this.timeOffsetMs = src.timeOffsetMs;
                 this.showScroll = src.showScroll;
@@ -429,7 +478,9 @@ public final class DanmuSettingsPanel {
                         maxRows,
                         blockRules,
                         tvProfile,
-                        colors);
+                        colors,
+                        fontStyle,
+                        fontWeight);
             }
         }
     }
@@ -464,6 +515,8 @@ public final class DanmuSettingsPanel {
         b.opacity = def.opacity;
         b.displayArea = def.displayArea;
         b.fontSizeSp = def.fontSizeSp;
+        b.fontStyle = def.fontStyle;
+        b.fontWeight = def.fontWeight;
         b.speedMultiplier = def.speedMultiplier;
         b.timeOffsetMs = def.timeOffsetMs;
         b.showScroll = def.showScroll;
@@ -534,6 +587,64 @@ public final class DanmuSettingsPanel {
             }
         }
         return best;
+    }
+
+    public static int clampFontStyle(int style) {
+        if (style < FONT_STYLE_SANS || style > FONT_STYLE_ITALIC) return FONT_STYLE_SANS;
+        return style;
+    }
+
+    public static int clampFontWeight(int weight) {
+        return Math.max(0, Math.min(100, weight));
+    }
+
+    public static String formatFontStyleLabel(int style) {
+        int s = clampFontStyle(style);
+        return FONT_STYLE_LABELS[s];
+    }
+
+    public static String formatFontWeightLabel(int weight) {
+        int w = clampFontWeight(weight);
+        if (w <= 20) return "细";
+        if (w <= 45) return "常规";
+        if (w <= 64) return "中粗";
+        if (w <= 84) return "加粗";
+        return "特粗";
+    }
+
+    public static int nearestFontWeightPresetIndex(int weight) {
+        int w = clampFontWeight(weight);
+        int bestIdx = 0;
+        int bestDiff = Integer.MAX_VALUE;
+        for (int i = 0; i < FONT_WEIGHT_PRESETS.length; i++) {
+            int diff = Math.abs(w - FONT_WEIGHT_PRESETS[i]);
+            if (diff < bestDiff) {
+                bestDiff = diff;
+                bestIdx = i;
+            }
+        }
+        return bestIdx;
+    }
+
+    private static void styleSwatchChip(
+            LinearLayout chip,
+            TextView lbl,
+            boolean active,
+            boolean focused,
+            float d,
+            PanelTheme th) {
+        GradientDrawable chipBg =
+                chip.getBackground() instanceof GradientDrawable
+                        ? (GradientDrawable) chip.getBackground()
+                        : new GradientDrawable();
+        chipBg.setCornerRadius(dp(d, 14));
+        chipBg.setColor(active ? th.accentSoft : th.pillIdle);
+        int strokeColor =
+                focused ? th.inputFocusStroke : (active ? th.accent : th.cardStroke);
+        int strokeWidth = Math.max(1, dp(d, (focused || active) ? 1.8f : 1f));
+        chipBg.setStroke(strokeWidth, strokeColor);
+        chip.setBackground(chipBg);
+        lbl.setTextColor(active || focused ? th.accentText : th.pillIdleText);
     }
 
     public static float clampFontSize(float sp, boolean isTv) {
@@ -636,7 +747,9 @@ public final class DanmuSettingsPanel {
                 isTv,
                 DanmuColors.restore(
                         prefs.getInt(KEY_COLOR_MODE, DanmuColors.ORIGINAL),
-                        prefs.getString(KEY_COLORS, DanmuColors.DEFAULT.hex)));
+                        prefs.getString(KEY_COLORS, DanmuColors.DEFAULT.hex)),
+                prefs.getInt(KEY_FONT_STYLE, def.fontStyle),
+                prefs.getInt(KEY_FONT_WEIGHT, def.fontWeight));
     }
 
     public static void saveConfig(Context context, DanmuConfig config) {
@@ -654,6 +767,8 @@ public final class DanmuSettingsPanel {
                 .putString(KEY_APP_SECRET, config.appSecret)
                 .putInt(KEY_COLOR_MODE, config.colors.mode)
                 .putString(KEY_COLORS, config.colors.hex)
+                .putInt(KEY_FONT_STYLE, config.fontStyle)
+                .putInt(KEY_FONT_WEIGHT, config.fontWeight)
                 .putFloat(KEY_OPACITY, config.opacity)
                 .putFloat(KEY_DISPLAY_AREA, config.displayArea)
                 .putFloat(KEY_FONT_SIZE, config.fontSizeSp)
@@ -1068,6 +1183,8 @@ public final class DanmuSettingsPanel {
 
         final TextView rowsBadge = makeValueBadge(context, d, th);
         final TextView fontBadge = makeValueBadge(context, d, th);
+        final TextView fontStyleBadge = makeValueBadge(context, d, th);
+        final TextView fontWeightBadge = makeValueBadge(context, d, th);
         final TextView speedBadge = makeValueBadge(context, d, th);
         final TextView opacityBadge = makeValueBadge(context, d, th);
         final TextView areaBadge = makeValueBadge(context, d, th);
@@ -1075,11 +1192,15 @@ public final class DanmuSettingsPanel {
 
         final TextView[] rowPills = isTv ? new TextView[rowPresetValues.length] : new TextView[0];
         final TextView[] fontPills = isTv ? new TextView[fontPresetValues.length] : new TextView[0];
+        final TextView[] fontStylePills = new TextView[FONT_STYLE_LABELS.length];
+        final TextView[] fontWeightPills =
+                isTv ? new TextView[FONT_WEIGHT_PRESETS.length] : new TextView[0];
         final TextView[] speedPills = isTv ? new TextView[SPEED_OPTIONS.length] : new TextView[0];
         final TextView[] opacityPills =
                 isTv ? new TextView[opacityPresetValues.length] : new TextView[0];
         final SeekBar rowsSeekBar = isTv ? null : makeLinearSlider(context, 13, th);
         final SeekBar fontSeekBar = isTv ? null : makeLinearSlider(context, 200, th);
+        final SeekBar fontWeightSeekBar = isTv ? null : makeLinearSlider(context, 100, th);
         final SeekBar speedSeekBar = isTv ? null : makeLinearSlider(context, 150, th);
         final SeekBar opacitySeekBar = isTv ? null : makeLinearSlider(context, 100, th);
         final boolean[] syncingSliders = {false};
@@ -1133,6 +1254,170 @@ public final class DanmuSettingsPanel {
                     controlsCard, context, "字体大小", fontBadge, fontSeekBar, d, false, true, th);
         }
 
+        // 2b. 实时效果预览条（始终显示字体样式、字重粗细、描边、不透明度与配色效果）
+        final DanmuInk previewInk = new DanmuInk(3);
+        final View colorPreview =
+                new View(context) {
+                    final android.graphics.Paint sample =
+                            new android.graphics.Paint(
+                                    android.graphics.Paint.ANTI_ALIAS_FLAG
+                                            | android.graphics.Paint.SUBPIXEL_TEXT_FLAG);
+                    final android.graphics.Paint sampleStroke =
+                            new android.graphics.Paint(
+                                    android.graphics.Paint.ANTI_ALIAS_FLAG
+                                            | android.graphics.Paint.SUBPIXEL_TEXT_FLAG);
+                    final android.graphics.Paint bgPaint =
+                            new android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG);
+                    final android.graphics.RectF bgRect = new android.graphics.RectF();
+                    final android.graphics.Path clipPath = new android.graphics.Path();
+                    final int[] origDemoColors = new int[] {0xFFFFFF, 0xFFD76A, 0x77EAD3};
+                    final String[] demoLabels = new String[] {"精彩弹幕", "前方高能", "名场面"};
+                    int cachedStyle = -1;
+                    int cachedWeight = -1;
+                    Typeface cachedTf = null;
+
+                    {
+                        bgPaint.setColor(0xFF1A1E28);
+                        sample.setStyle(android.graphics.Paint.Style.FILL);
+                        sampleStroke.setStyle(android.graphics.Paint.Style.STROKE);
+                        sampleStroke.setStrokeJoin(android.graphics.Paint.Join.ROUND);
+                        sampleStroke.setStrokeCap(android.graphics.Paint.Cap.ROUND);
+                    }
+
+                    @Override
+                    protected void onDraw(android.graphics.Canvas canvas) {
+                        int vw = getWidth();
+                        int vh = getHeight();
+                        if (vw <= 0 || vh <= 0) return;
+                        DanmuConfig cur = state[0];
+                        float radius = dp(d, 10);
+                        bgRect.set(0f, 0f, vw, vh);
+                        canvas.drawRoundRect(bgRect, radius, radius, bgPaint);
+
+                        if (cachedTf == null
+                                || cachedStyle != cur.fontStyle
+                                || cachedWeight != cur.fontWeight) {
+                            cachedStyle = cur.fontStyle;
+                            cachedWeight = cur.fontWeight;
+                            cachedTf = DanmakuView.resolveTypeface(cur.fontStyle, cur.fontWeight);
+                        }
+                        float previewPx =
+                                Math.max(
+                                        dp(d, 12),
+                                        Math.min(dp(d, 21), dp(d, cur.fontSizeSp * 0.78f)));
+                        DanmakuView.applyTypographyToPaint(
+                                sample, cachedTf, cur.fontStyle, cur.fontWeight, false);
+                        DanmakuView.applyTypographyToPaint(
+                                sampleStroke, cachedTf, cur.fontStyle, cur.fontWeight, true);
+                        sample.setTextSize(previewPx);
+                        float slotW = Math.max(1f, (vw - dp(d, 16)) / (float) demoLabels.length);
+                        float maxLabelW = 0f;
+                        for (String lbl : demoLabels) {
+                            maxLabelW = Math.max(maxLabelW, sample.measureText(lbl));
+                        }
+                        if (maxLabelW > slotW * 0.92f && maxLabelW > 1f) {
+                            previewPx = Math.max(dp(d, 9), previewPx * (slotW * 0.92f / maxLabelW));
+                            sample.setTextSize(previewPx);
+                        }
+                        sampleStroke.setTextSize(previewPx);
+                        sampleStroke.setStrokeWidth(
+                                Math.max(
+                                        1.0f,
+                                        DanmakuView.resolveStrokeWidthDp(cur.fontWeight) * d * 0.85f));
+                        int alpha = Math.max(0, Math.min(255, Math.round(cur.opacity * 255f)));
+                        sampleStroke.setColor(0xD8000000);
+                        sampleStroke.setAlpha(Math.min(255, Math.round(alpha * 0.90f)));
+
+                        int saveCount = canvas.save();
+                        clipPath.reset();
+                        clipPath.addRoundRect(
+                                bgRect, radius, radius, android.graphics.Path.Direction.CW);
+                        canvas.clipPath(clipPath);
+                        float baseline =
+                                vh * 0.5f - (sample.descent() + sample.ascent()) * 0.5f;
+                        for (int i = 0; i < demoLabels.length; i++) {
+                            String label = demoLabels[i];
+                            float width = sample.measureText(label);
+                            float x = vw * (i + 0.5f) / demoLabels.length - width / 2f;
+                            canvas.drawText(label, x, baseline, sampleStroke);
+                            previewInk.draw(
+                                    canvas,
+                                    sample,
+                                    i,
+                                    i,
+                                    label,
+                                    x,
+                                    baseline,
+                                    width,
+                                    origDemoColors[i],
+                                    alpha);
+                        }
+                        canvas.restoreToCount(saveCount);
+                    }
+                };
+        colorPreview.setContentDescription("弹幕字体样式与颜色实时预览");
+        LinearLayout previewWrap = new LinearLayout(context);
+        previewWrap.setOrientation(LinearLayout.VERTICAL);
+        previewWrap.setPadding(dp(d, 14), dp(d, 8), dp(d, 14), dp(d, 4));
+        previewWrap.addView(colorPreview, new LinearLayout.LayoutParams(-1, dp(d, 44)));
+        controlsCard.addView(previewWrap);
+
+        // 2c. 字体样式 (黑体 / 宋体 / 紧凑 / 等宽 / 斜体)
+        LinearLayout fontStyleTrack = makeSegmentTrack(context, d, th);
+        for (int i = 0; i < FONT_STYLE_LABELS.length; i++) {
+            fontStylePills[i] =
+                    makePill(
+                            context,
+                            FONT_STYLE_LABELS[i],
+                            d,
+                            isTv,
+                            reducedMotion,
+                            PillStyle.SEGMENT,
+                            th);
+            addSegmentPill(fontStyleTrack, fontStylePills[i], d, isTv);
+        }
+        addControlRow(
+                controlsCard, context, "字体样式", fontStyleBadge, fontStyleTrack, d, isTv, true, th);
+
+        // 2d. 字体粗细 (0..100 细/常规/中粗/加粗/特粗)
+        if (isTv) {
+            LinearLayout weightTrack = makeSegmentTrack(context, d, th);
+            for (int i = 0; i < FONT_WEIGHT_PRESETS.length; i++) {
+                fontWeightPills[i] =
+                        makePill(
+                                context,
+                                FONT_WEIGHT_LABELS[i],
+                                d,
+                                true,
+                                reducedMotion,
+                                PillStyle.SEGMENT,
+                                th);
+                addSegmentPill(weightTrack, fontWeightPills[i], d, true);
+            }
+            addControlRow(
+                    controlsCard,
+                    context,
+                    "字体粗细",
+                    fontWeightBadge,
+                    weightTrack,
+                    d,
+                    true,
+                    true,
+                    th);
+        } else {
+            addControlRow(
+                    controlsCard,
+                    context,
+                    "字体粗细",
+                    fontWeightBadge,
+                    fontWeightSeekBar,
+                    d,
+                    false,
+                    true,
+                    th);
+        }
+
+        // 2e. 字体颜色（原色 / 单色 / 轮转 / 渐变 + 可视化色板与色值输入）
         final String[] colorModes = {"原色", "单色", "轮转", "渐变"};
         final TextView[] colorPills = new TextView[colorModes.length];
         LinearLayout colorTrack = makeSegmentTrack(context, d, th);
@@ -1144,37 +1429,18 @@ public final class DanmuSettingsPanel {
         addControlRow(controlsCard, context, "字体颜色", null, colorTrack, d, isTv, true, th);
         final LinearLayout colorEditor = new LinearLayout(context);
         colorEditor.setOrientation(LinearLayout.VERTICAL);
-        colorEditor.setPadding(dp(d, 14), 0, dp(d, 14), dp(d, 6));
-        final DanmuInk previewInk = new DanmuInk(3);
-        final View colorPreview =
-                new View(context) {
-                    final android.graphics.Paint sample =
-                            new android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG);
+        colorEditor.setPadding(dp(d, 14), dp(d, 2), dp(d, 14), dp(d, 8));
 
-                    @Override
-                    protected void onDraw(android.graphics.Canvas canvas) {
-                        canvas.drawColor(0xff20232b);
-                        sample.setTextSize(dp(d, 15));
-                        String label = "精彩弹幕";
-                        float width = sample.measureText(label);
-                        for (int i = 0; i < 3; i++) {
-                            float x = getWidth() * (i + 0.5f) / 3 - width / 2;
-                            previewInk.draw(
-                                    canvas,
-                                    sample,
-                                    i,
-                                    i,
-                                    label,
-                                    x,
-                                    getHeight() * 0.65f,
-                                    width,
-                                    0xffffff,
-                                    255);
-                        }
-                    }
-                };
-        colorPreview.setContentDescription("弹幕字体颜色预览");
-        colorEditor.addView(colorPreview, new LinearLayout.LayoutParams(-1, dp(d, 36)));
+        final HorizontalScrollView swatchScroll = new HorizontalScrollView(context);
+        swatchScroll.setHorizontalScrollBarEnabled(false);
+        final LinearLayout swatchBar = new LinearLayout(context);
+        swatchBar.setOrientation(LinearLayout.HORIZONTAL);
+        swatchBar.setGravity(Gravity.CENTER_VERTICAL);
+        swatchScroll.addView(swatchBar);
+        LinearLayout.LayoutParams swatchScrollLp = new LinearLayout.LayoutParams(-1, -2);
+        swatchScrollLp.bottomMargin = dp(d, 6);
+        colorEditor.addView(swatchScroll, swatchScrollLp);
+
         final TextView colorHint = makeCardCaption(context, "", d, th);
         colorEditor.addView(colorHint);
         LinearLayout colorRow = new LinearLayout(context);
@@ -1187,7 +1453,13 @@ public final class DanmuSettingsPanel {
         colorRow.addView(colorInput, new LinearLayout.LayoutParams(0, -2, 1f));
         final TextView colorApply =
                 makePill(context, "应用", d, isTv, reducedMotion, PillStyle.SUBTLE, th);
-        colorRow.addView(colorApply);
+        LinearLayout.LayoutParams applyLp = new LinearLayout.LayoutParams(-2, dp(d, 34));
+        applyLp.leftMargin = dp(d, 8);
+        colorRow.addView(colorApply, applyLp);
+        final int[] renderedSwatchGroup = {-1}; // 0=none, 1=solid, 2=palette
+        final List<LinearLayout> swatchChips = new ArrayList<>();
+        final List<TextView> swatchLabels = new ArrayList<>();
+        final List<String> swatchHexes = new ArrayList<>();
         colorEditor.addView(colorRow);
         controlsCard.addView(colorEditor);
 
@@ -1503,6 +1775,19 @@ public final class DanmuSettingsPanel {
                             masterIosSwitch.setChecked(cfg.enabled, !reducedMotion);
                         }
                         controlsCard.setAlpha(cfg.enabled ? 1.0f : 0.72f);
+                        for (int i = 0; i < fontStylePills.length; i++) {
+                            fontStylePills[i].setSelected(i == cfg.fontStyle);
+                            stylePill(
+                                    fontStylePills[i],
+                                    fontStylePills[i].hasFocus(),
+                                    d,
+                                    isTv,
+                                    reducedMotion,
+                                    th);
+                        }
+                        fontStyleBadge.setText(formatFontStyleLabel(cfg.fontStyle));
+                        fontWeightBadge.setText(
+                                formatFontWeightLabel(cfg.fontWeight) + " · " + cfg.fontWeight);
                         for (int i = 0; i < colorPills.length; i++) {
                             colorPills[i].setSelected(i == cfg.colors.mode);
                             stylePill(
@@ -1517,11 +1802,165 @@ public final class DanmuSettingsPanel {
                                 cfg.colors.mode == DanmuColors.ORIGINAL ? View.GONE : View.VISIBLE);
                         colorHint.setText(
                                 cfg.colors.mode == DanmuColors.SOLID
-                                        ? "输入 #RRGGBB，单色取第一色"
+                                        ? "点选色块快速切换，或输入自定义 #RRGGBB"
                                         : (cfg.colors.mode == DanmuColors.ROTATE
-                                                        ? "逐条轮转"
-                                                        : "单条文字从左到右渐变")
-                                                + " · 2 至 6 个 #RRGGBB，空格分隔");
+                                                        ? "点选预设配色或输入 2~6 个 #RRGGBB（逐条轮转）"
+                                                        : "点选预设配色或输入 2~6 个 #RRGGBB（文字渐变）"));
+                        int targetSwatchGroup =
+                                cfg.colors.mode == DanmuColors.SOLID
+                                        ? 1
+                                        : ((cfg.colors.mode == DanmuColors.ROTATE
+                                                        || cfg.colors.mode == DanmuColors.GRADIENT)
+                                                ? 2
+                                                : 0);
+                        if (targetSwatchGroup != renderedSwatchGroup[0]) {
+                            renderedSwatchGroup[0] = targetSwatchGroup;
+                            swatchBar.removeAllViews();
+                            swatchChips.clear();
+                            swatchLabels.clear();
+                            swatchHexes.clear();
+                            if (targetSwatchGroup == 1) {
+                                for (int i = 0; i < SOLID_COLOR_PRESETS.length; i++) {
+                                    final String presetName = SOLID_COLOR_PRESETS[i][0];
+                                    final String presetHex = SOLID_COLOR_PRESETS[i][1];
+                                    int swatchRgb =
+                                            0xFF000000
+                                                    | Integer.parseInt(presetHex.substring(1), 16);
+                                    LinearLayout chip = new LinearLayout(context);
+                                    chip.setOrientation(LinearLayout.HORIZONTAL);
+                                    chip.setGravity(Gravity.CENTER_VERTICAL);
+                                    chip.setPadding(dp(d, 8), dp(d, 5), dp(d, 10), dp(d, 5));
+                                    chip.setClickable(true);
+                                    chip.setFocusable(isTv);
+                                    chip.setFocusableInTouchMode(false);
+                                    View dot = new View(context);
+                                    GradientDrawable dotBg = new GradientDrawable();
+                                    dotBg.setShape(GradientDrawable.OVAL);
+                                    dotBg.setColor(swatchRgb);
+                                    dotBg.setStroke(Math.max(1, dp(d, 1)), 0x55000000);
+                                    dot.setBackground(dotBg);
+                                    LinearLayout.LayoutParams dlp =
+                                            new LinearLayout.LayoutParams(dp(d, 14), dp(d, 14));
+                                    dlp.rightMargin = dp(d, 5);
+                                    chip.addView(dot, dlp);
+                                    TextView lbl = new TextView(context);
+                                    lbl.setText(presetName);
+                                    lbl.setTextSize(TypedValue.COMPLEX_UNIT_SP, 11.5f);
+                                    lbl.setSingleLine(true);
+                                    chip.addView(lbl);
+                                    final int idx = i;
+                                    chip.setOnFocusChangeListener(
+                                            (v, hasFocus) -> {
+                                                boolean act =
+                                                        presetHex.equalsIgnoreCase(
+                                                                state[0].colors.hex.split("\\s+")[0]);
+                                                styleSwatchChip(
+                                                        chip, lbl, act, hasFocus, d, th);
+                                            });
+                                    chip.setOnClickListener(
+                                            v -> {
+                                                DanmuColors parsed =
+                                                        DanmuColors.parse(
+                                                                DanmuColors.SOLID, presetHex);
+                                                if (parsed == null) return;
+                                                DanmuConfig.Builder b = state[0].toBuilder();
+                                                b.colors = parsed;
+                                                state[0] = b.build();
+                                                colorInput.setText(parsed.hex);
+                                                colorInput.setError(null);
+                                                persistAndNotify(context, state[0], listener);
+                                                run();
+                                            });
+                                    LinearLayout.LayoutParams clp =
+                                            new LinearLayout.LayoutParams(-2, -2);
+                                    clp.rightMargin = dp(d, 6);
+                                    swatchBar.addView(chip, clp);
+                                    swatchChips.add(chip);
+                                    swatchLabels.add(lbl);
+                                    swatchHexes.add(presetHex);
+                                }
+                            } else if (targetSwatchGroup == 2) {
+                                for (int i = 0; i < PALETTE_COLOR_PRESETS.length; i++) {
+                                    final String presetName = PALETTE_COLOR_PRESETS[i][0];
+                                    final String presetHex = PALETTE_COLOR_PRESETS[i][1];
+                                    DanmuColors previewPal =
+                                            DanmuColors.parse(DanmuColors.GRADIENT, presetHex);
+                                    int[] stops =
+                                            previewPal != null
+                                                    ? previewPal.gradientStops()
+                                                    : new int[] {0xFFFFD76A, 0xFF77EAD3};
+                                    LinearLayout chip = new LinearLayout(context);
+                                    chip.setOrientation(LinearLayout.HORIZONTAL);
+                                    chip.setGravity(Gravity.CENTER_VERTICAL);
+                                    chip.setPadding(dp(d, 8), dp(d, 5), dp(d, 10), dp(d, 5));
+                                    chip.setClickable(true);
+                                    chip.setFocusable(isTv);
+                                    chip.setFocusableInTouchMode(false);
+                                    View bar = new View(context);
+                                    GradientDrawable barBg =
+                                            new GradientDrawable(
+                                                    GradientDrawable.Orientation.LEFT_RIGHT, stops);
+                                    barBg.setCornerRadius(dp(d, 6));
+                                    bar.setBackground(barBg);
+                                    LinearLayout.LayoutParams blp =
+                                            new LinearLayout.LayoutParams(dp(d, 22), dp(d, 12));
+                                    blp.rightMargin = dp(d, 6);
+                                    chip.addView(bar, blp);
+                                    TextView lbl = new TextView(context);
+                                    lbl.setText(presetName);
+                                    lbl.setTextSize(TypedValue.COMPLEX_UNIT_SP, 11.5f);
+                                    lbl.setSingleLine(true);
+                                    chip.addView(lbl);
+                                    chip.setOnFocusChangeListener(
+                                            (v, hasFocus) -> {
+                                                boolean act =
+                                                        presetHex.equalsIgnoreCase(
+                                                                state[0].colors.hex.trim());
+                                                styleSwatchChip(
+                                                        chip, lbl, act, hasFocus, d, th);
+                                            });
+                                    chip.setOnClickListener(
+                                            v -> {
+                                                int modeNow = state[0].colors.mode;
+                                                DanmuColors parsed =
+                                                        DanmuColors.parse(modeNow, presetHex);
+                                                if (parsed == null) return;
+                                                DanmuConfig.Builder b = state[0].toBuilder();
+                                                b.colors = parsed;
+                                                state[0] = b.build();
+                                                colorInput.setText(parsed.hex);
+                                                colorInput.setError(null);
+                                                persistAndNotify(context, state[0], listener);
+                                                run();
+                                            });
+                                    LinearLayout.LayoutParams clp =
+                                            new LinearLayout.LayoutParams(-2, -2);
+                                    clp.rightMargin = dp(d, 6);
+                                    swatchBar.addView(chip, clp);
+                                    swatchChips.add(chip);
+                                    swatchLabels.add(lbl);
+                                    swatchHexes.add(presetHex);
+                                }
+                            }
+                        }
+                        if (targetSwatchGroup == 1) {
+                            String activeHex =
+                                    cfg.colors.hex.split("\\s+")[0].toUpperCase(Locale.ROOT);
+                            for (int i = 0; i < swatchChips.size(); i++) {
+                                boolean active = swatchHexes.get(i).equalsIgnoreCase(activeHex);
+                                LinearLayout chip = swatchChips.get(i);
+                                styleSwatchChip(
+                                        chip, swatchLabels.get(i), active, chip.hasFocus(), d, th);
+                            }
+                        } else if (targetSwatchGroup == 2) {
+                            String activeHex = cfg.colors.hex.trim();
+                            for (int i = 0; i < swatchChips.size(); i++) {
+                                boolean active = swatchHexes.get(i).equalsIgnoreCase(activeHex);
+                                LinearLayout chip = swatchChips.get(i);
+                                styleSwatchChip(
+                                        chip, swatchLabels.get(i), active, chip.hasFocus(), d, th);
+                            }
+                        }
                         previewInk.configure(cfg.colors);
                         colorPreview.invalidate();
 
@@ -1556,6 +1995,18 @@ public final class DanmuSettingsPanel {
                                 stylePill(
                                         fontPills[i],
                                         fontPills[i].hasFocus(),
+                                        d,
+                                        true,
+                                        reducedMotion,
+                                        th);
+                            }
+                            // Font weight presets (strict single nearest preset selection)
+                            int nearestWeightIdx = nearestFontWeightPresetIndex(cfg.fontWeight);
+                            for (int i = 0; i < FONT_WEIGHT_PRESETS.length; i++) {
+                                fontWeightPills[i].setSelected(i == nearestWeightIdx);
+                                stylePill(
+                                        fontWeightPills[i],
+                                        fontWeightPills[i].hasFocus(),
                                         d,
                                         true,
                                         reducedMotion,
@@ -1597,6 +2048,9 @@ public final class DanmuSettingsPanel {
                                                 Math.min(
                                                         200,
                                                         Math.round((cfg.fontSizeSp - 10f) * 10f))));
+                            }
+                            if (fontWeightSeekBar != null) {
+                                fontWeightSeekBar.setProgress(clampFontWeight(cfg.fontWeight));
                             }
                             if (speedSeekBar != null) {
                                 speedSeekBar.setProgress(
@@ -1650,6 +2104,17 @@ public final class DanmuSettingsPanel {
                         rulesSummary.setText(formatRulesSummary(cfg.blockRules));
                     }
                 };
+        for (int i = 0; i < fontStylePills.length; i++) {
+            final int styleIdx = i;
+            fontStylePills[i].setOnClickListener(
+                    v -> {
+                        DanmuConfig.Builder b = state[0].toBuilder();
+                        b.fontStyle = styleIdx;
+                        state[0] = b.build();
+                        persistAndNotify(context, state[0], listener);
+                        refreshAll.run();
+                    });
+        }
         for (int i = 0; i < colorPills.length; i++) {
             final int mode = i;
             colorPills[i].setOnClickListener(
@@ -1766,6 +2231,22 @@ public final class DanmuSettingsPanel {
                         });
             }
 
+            // Font weight presets
+            for (int i = 0; i < FONT_WEIGHT_PRESETS.length; i++) {
+                final int wVal = FONT_WEIGHT_PRESETS[i];
+                fontWeightPills[i].setOnClickListener(
+                        new View.OnClickListener() {
+                            @Override
+                            public void onClick(View v) {
+                                DanmuConfig.Builder b = state[0].toBuilder();
+                                b.fontWeight = wVal;
+                                state[0] = b.build();
+                                persistAndNotify(context, state[0], listener);
+                                refreshAll.run();
+                            }
+                        });
+            }
+
             // Speed presets
             for (int i = 0; i < SPEED_OPTIONS.length; i++) {
                 final float speed = SPEED_OPTIONS[i];
@@ -1811,8 +2292,11 @@ public final class DanmuSettingsPanel {
                                 fontBadge.setText(
                                         String.format(Locale.US, "%.1fsp", cfg.fontSizeSp));
                             }
+                            fontWeightBadge.setText(
+                                    formatFontWeightLabel(cfg.fontWeight) + " · " + cfg.fontWeight);
                             speedBadge.setText(formatSpeedShort(cfg.speedMultiplier));
                             opacityBadge.setText(Math.round(cfg.opacity * 100f) + "%");
+                            colorPreview.invalidate();
                         }
                     };
             rowsSeekBar.setOnSeekBarChangeListener(
@@ -1842,6 +2326,25 @@ public final class DanmuSettingsPanel {
                             if (!fromUser || syncingSliders[0]) return;
                             DanmuConfig.Builder b = state[0].toBuilder();
                             b.fontSizeSp = 10f + progress / 10f;
+                            state[0] = b.build();
+                            persistAndNotify(context, state[0], listener);
+                            refreshSliderTextOnly.run();
+                        }
+
+                        @Override
+                        public void onStartTrackingTouch(SeekBar seekBar) {}
+
+                        @Override
+                        public void onStopTrackingTouch(SeekBar seekBar) {}
+                    });
+            fontWeightSeekBar.setOnSeekBarChangeListener(
+                    new SeekBar.OnSeekBarChangeListener() {
+                        @Override
+                        public void onProgressChanged(
+                                SeekBar seekBar, int progress, boolean fromUser) {
+                            if (!fromUser || syncingSliders[0]) return;
+                            DanmuConfig.Builder b = state[0].toBuilder();
+                            b.fontWeight = clampFontWeight(progress);
                             state[0] = b.build();
                             persistAndNotify(context, state[0], listener);
                             refreshSliderTextOnly.run();

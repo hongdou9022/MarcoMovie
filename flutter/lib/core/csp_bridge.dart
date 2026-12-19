@@ -150,7 +150,16 @@ class CspBridge {
     );
   }
 
-  static String? guardAdapterFor(CmsSite site) => site.type != 3 ? null : const {
+  static String? guardAdapterFor(CmsSite site) {
+    if (site.type != 3) return null;
+    final lowerApi = site.api.toLowerCase();
+    // Non-Guard sites that supply explicit site URLs (e.g. PG/Dongli `csp_Libvio`,
+    // FatCat/Xiaomi `csp_Jpys`) should route through the native domain adapter
+    // instead of forcing an FTY-only Guard JAR bootstrap.
+    if (!lowerApi.endsWith('guard') && WoggNetdiskAdapter.supports(site)) {
+      return null;
+    }
+    return const {
     'csp_dm84guard': 'dm84-v1',
     'csp_dm84': 'dm84-v1',
     'csp_aueteguard': 'auete-v1',
@@ -299,7 +308,8 @@ class CspBridge {
     'csp_sportaikanqiu': 'wexkanqiu-v1',
     'csp_sportaiwweguard': 'wexwwe-v1',
     'csp_sportaiwwe': 'wexwwe-v1',
-  }[site.api.toLowerCase()];
+    }[lowerApi];
+  }
 
   static bool hasAdapter(CmsSite site) {
     if (CmsSite.isAndroidBinaryUrl(site.api)) return false;
@@ -351,7 +361,6 @@ class CspBridge {
     final lowerName = site.name.toLowerCase();
     final lowerKey = site.key.toLowerCase();
     return lowerApi.contains('mydrive') ||
-        lowerApi.contains('panwebshare') ||
         lowerApi.contains('panconfig') ||
         lowerApi.contains('configcenter') ||
         lowerApi.contains('localconfig') ||
@@ -371,6 +380,9 @@ class CspBridge {
         lowerName.contains('我的网盘') ||
         lowerName.contains('云盘配置') ||
         lowerName.contains('网盘配置') ||
+        lowerName.contains('网盘及彈幕配置') ||
+        lowerName.contains('网盘及弹幕配置') ||
+        lowerName.contains('配置┃中心') ||
         lowerName.contains('配置中心');
   }
 
@@ -1684,7 +1696,8 @@ class CspBridge {
     if (jsonUrl.startsWith('http://') || jsonUrl.startsWith('https://')) {
       try {
         final raw = await fetchText(jsonUrl, headers: site.headers);
-        categories = CmsParser.parseCategories(raw)
+        final unpacked = CmsParser.unpackConfigText(raw);
+        categories = CmsParser.parseCategories(unpacked)
             .where((c) => c.id != 'peizhi' && !c.name.contains('配置'))
             .toList(growable: false);
       } catch (_) {}

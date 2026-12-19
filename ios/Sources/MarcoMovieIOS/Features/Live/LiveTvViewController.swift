@@ -5,6 +5,7 @@
 import AVKit
 import MarcoIOSCore
 import UIKit
+import UniformTypeIdentifiers
 
 // MARK: - Thread-Safe Progress Throttle for Background Channel Probing
 
@@ -705,7 +706,7 @@ private final class LiveEpgScheduleSheetViewController: UITableViewController {
 
 // MARK: - Standalone Live Source Manager (Add / Edit / Toggle / Delete)
 
-private final class StandaloneLiveManagerViewController: UITableViewController {
+private final class StandaloneLiveManagerViewController: UITableViewController, UIDocumentPickerDelegate {
     private let store: AppStateStore
     private var entries: [StandaloneLiveSource] = []
     private let onMutated: () -> Void
@@ -776,7 +777,7 @@ private final class StandaloneLiveManagerViewController: UITableViewController {
 
     private func promptEditor(existingIndex: Int?) {
         let existing = existingIndex.map { entries[$0] }
-        let baseMsg = "支持您自有的 M3U / M3U8 / TXT 直播频道列表地址。"
+        let baseMsg = "支持填写 M3U / M3U8 / TXT 直播频道列表地址，或从本地文件导入。"
         let alertMsg = store.isPrivacySpaceUnlocked
             ? "当前处于隐私空间 · 新增直播源仅保存在隐私空间内，退出后自动隐藏且绝不云同步。\n\n\(baseMsg)"
             : baseMsg
@@ -802,6 +803,11 @@ private final class StandaloneLiveManagerViewController: UITableViewController {
             $0.keyboardType = .URL
             $0.autocapitalizationType = .none
             $0.autocorrectionType = .no
+        }
+        if existing == nil {
+            alert.addAction(UIAlertAction(title: "从本地文件导入 (M3U / TXT)", style: .default) { [weak self] _ in
+                self?.presentLocalLiveFilePicker()
+            })
         }
         alert.addAction(UIAlertAction(title: "取消", style: .cancel))
         alert.addAction(UIAlertAction(title: "保存", style: .default) { [weak self, weak alert] _ in
@@ -832,6 +838,112 @@ private final class StandaloneLiveManagerViewController: UITableViewController {
             }
             self.finishMutation()
         })
+        present(alert, animated: true)
+    }
+
+    private func presentLocalLiveFilePicker() {
+        var types: [UTType] = [.plainText, .data, .item]
+        for ext in ["m3u", "m3u8"] {
+            if let t = UTType(filenameExtension: ext), !types.contains(t) {
+                types.append(t)
+            }
+        }
+        let picker = UIDocumentPickerViewController(forOpeningContentTypes: types, asCopy: true)
+        picker.delegate = self
+        picker.allowsMultipleSelection = true
+        present(picker, animated: true)
+    }
+
+    func documentPicker(_ controller: UIDocumentPickerViewController, didPickDocumentsAt urls: [URL]) {
+        guard !urls.isEmpty else { return }
+        let isPriv = store.isPrivacySpaceUnlocked
+        Task { [weak self] in
+            let loaded: (items: [(name: String, text: String)], lastError: Error?) = await Task.detached(priority: .userInitiated) {
+                var out: [(name: String, text: String)] = []
+                var err: Error?
+                for url in urls {
+                    do {
+                        let data = try AddResourceLibraryViewController.readSecurityScopedData(
+                            from: url,
+                            maxBytes: 24 * 1024 * 1024
+                        )
+                        let text = ConfigDecoder.decodeText(data).trimmingCharacters(in: .whitespacesAndNewlines)
+                        guard !text.isEmpty else { continue }
+                        let stem = url.deletingPathExtension().lastPathComponent.trimmingCharacters(in: .whitespacesAndNewlines)
+                        out.append((name: stem.isEmpty ? "本地直播源" : stem, text: text))
+                    } catch {
+                        err = error
+                    }
+                }
+                return (out, err)
+            }.value
+
+            guard let self = self else { return }
+            let nowMs = Int64(Date().timeIntervalSince1970 * 1000)
+            for item in loaded.items {
+                let created = StandaloneLiveSource(
+                    id: UUID().uuidString,
+                    name: item.name,
+                    url: "",
+                    inlineContent: item.text,
+                    enabled: true,
+                    updatedAt: nowMs,
+                    isPrivate: isPriv
+                )
+                self.store.storage.upsertStandaloneLiveSource(created)
+            }
+            if !loaded.items.isEmpty {
+                MarcoHaptics.success()
+                self.finishMutation()
+            } else {
+                MarcoHaptics.error()
+                self.presentManagerAlertAfterPickerDismissal(
+                    title: "读取直播文件失败",
+                    message: loaded.lastError?.localizedDescription ?? "所选文件为空或无法读取，请选择有效的 .m3u / .m3u8 / .txt 直播列表文件。"
+                )
+            }
+        }
+    }
+
+    private func presentManagerAlertAfterPickerDismissal(
+        title: String,
+        message: String,
+        retriesRemaining: Int = 30
+    ) {
+        guard isViewLoaded, view.window != nil else {
+            if retriesRemaining > 0 {
+                DispatchQueue.main.asyncAfter(deadline: .now() + 0.08) { [weak self] in
+                    self?.presentManagerAlertAfterPickerDismissal(
+                        title: title,
+                        message: message,
+                        retriesRemaining: retriesRemaining - 1
+                    )
+                }
+            }
+            return
+        }
+        if let existing = presentedViewController {
+            if existing is UIDocumentPickerViewController || existing.isBeingDismissed || existing.isBeingPresented {
+                if retriesRemaining > 0 {
+                    DispatchQueue.main.asyncAfter(deadline: .now() + 0.08) { [weak self] in
+                        self?.presentManagerAlertAfterPickerDismissal(
+                            title: title,
+                            message: message,
+                            retriesRemaining: retriesRemaining - 1
+                        )
+                    }
+                    return
+                }
+            }
+            if !existing.isBeingDismissed {
+                let alert = UIAlertController(title: title, message: message, preferredStyle: .alert)
+                alert.addAction(UIAlertAction(title: "好的", style: .default))
+                existing.present(alert, animated: true)
+                return
+            }
+        }
+        let alert = UIAlertController(title: title, message: message, preferredStyle: .alert)
+        alert.addAction(UIAlertAction(title: "好的", style: .default))
         present(alert, animated: true)
     }
 
@@ -907,6 +1019,7 @@ private final class StandaloneLiveManagerViewController: UITableViewController {
 public final class LiveTvViewController: UIViewController,
     UICollectionViewDelegate,
     UISearchBarDelegate,
+    UIDocumentPickerDelegate,
     MarcoAvPlayerEngineDelegate,
     MarcoMpvMetalViewDelegate {
 
@@ -1034,6 +1147,8 @@ public final class LiveTvViewController: UIViewController,
     public var pageTitleTopViewForTesting: UIView {
         inlineHeaderView.isHidden ? view : inlineHeaderView.titleLabelForTesting
     }
+    public var isInlineHeaderHiddenForTesting: Bool { inlineHeaderView.isHidden }
+    public var inlineSearchBarForTesting: UISearchBar { inlineSearchBar }
 
     public var isDualColumnVisibleForTesting: Bool {
         guard isViewLoaded else { return false }
@@ -1979,10 +2094,17 @@ public final class LiveTvViewController: UIViewController,
         let pixelW = 1.0 / max(UIScreen.main.scale, 1.0)
 
         if snapshot.isAnyDuoPosture && !isPadRegularNav {
-            NSLayoutConstraint.deactivate(compactHeaderConstraints)
-            NSLayoutConstraint.deactivate(regularHeaderConstraints)
-            NSLayoutConstraint.activate(duoHeaderConstraints)
-            inlineHeaderView.isHidden = false
+            if usesExternalEditorialTopBar {
+                NSLayoutConstraint.deactivate(duoHeaderConstraints)
+                NSLayoutConstraint.deactivate(compactHeaderConstraints)
+                NSLayoutConstraint.activate(regularHeaderConstraints)
+                inlineHeaderView.isHidden = true
+            } else {
+                NSLayoutConstraint.deactivate(compactHeaderConstraints)
+                NSLayoutConstraint.deactivate(regularHeaderConstraints)
+                NSLayoutConstraint.activate(duoHeaderConstraints)
+                inlineHeaderView.isHidden = false
+            }
 
             let header = snapshot.statusHeaderGeometry
             let row1CenterY = CGFloat(header.rowCenterY > 0.0 ? header.rowCenterY : Double(snapshot.topRowCenterY > 0 ? snapshot.topRowCenterY : 48.0))
@@ -3505,7 +3627,7 @@ public final class LiveTvViewController: UIViewController,
     // MARK: - Standalone Live Source Management
 
     @objc private func addStandaloneLiveSourceTapped() {
-        let baseMessage = "支持您自有的 M3U / M3U8 / TXT 直播频道列表地址。"
+        let baseMessage = "支持填写 M3U / M3U8 / TXT 直播频道列表地址，或从本地文件导入。"
         let message = store.isPrivacySpaceUnlocked
             ? "当前处于隐私空间 · 新增直播源仅保存在隐私空间内，退出后自动隐藏且绝不云同步。\n\n\(baseMessage)"
             : baseMessage
@@ -3521,6 +3643,9 @@ public final class LiveTvViewController: UIViewController,
             $0.autocapitalizationType = .none
             $0.autocorrectionType = .no
         }
+        alert.addAction(UIAlertAction(title: "从本地文件导入 (M3U / TXT)", style: .default) { [weak self] _ in
+            self?.presentStandaloneLiveFilePicker()
+        })
         alert.addAction(UIAlertAction(title: "取消", style: .cancel))
         alert.addAction(UIAlertAction(title: "保存", style: .default) { [weak self, weak alert] _ in
             guard let self = self else { return }
@@ -3536,7 +3661,110 @@ public final class LiveTvViewController: UIViewController,
             )
             self.store.storage.upsertStandaloneLiveSource(created)
             self.store.reloadConfig()
+            self.refreshIfLiveSignatureChanged()
         })
+        present(alert, animated: true)
+    }
+
+    private func presentStandaloneLiveFilePicker() {
+        var types: [UTType] = [.plainText, .data, .item]
+        for ext in ["m3u", "m3u8"] {
+            if let t = UTType(filenameExtension: ext), !types.contains(t) {
+                types.append(t)
+            }
+        }
+        let picker = UIDocumentPickerViewController(forOpeningContentTypes: types, asCopy: true)
+        picker.delegate = self
+        picker.allowsMultipleSelection = true
+        present(picker, animated: true)
+    }
+
+    public func documentPicker(_ controller: UIDocumentPickerViewController, didPickDocumentsAt urls: [URL]) {
+        guard !urls.isEmpty else { return }
+        var importedNames: [String] = []
+        var lastError: Error?
+        let nowMs = Int64(Date().timeIntervalSince1970 * 1000)
+        for url in urls {
+            do {
+                let data = try AddResourceLibraryViewController.readSecurityScopedData(
+                    from: url,
+                    maxBytes: 24 * 1024 * 1024
+                )
+                let text = ConfigDecoder.decodeText(data).trimmingCharacters(in: .whitespacesAndNewlines)
+                guard !text.isEmpty else { continue }
+                let stem = url.deletingPathExtension().lastPathComponent.trimmingCharacters(in: .whitespacesAndNewlines)
+                let displayName = stem.isEmpty ? "本地直播列表" : stem
+                let created = StandaloneLiveSource(
+                    id: UUID().uuidString,
+                    name: displayName,
+                    url: "",
+                    inlineContent: text,
+                    enabled: true,
+                    updatedAt: nowMs,
+                    isPrivate: store.isPrivacySpaceUnlocked
+                )
+                store.storage.upsertStandaloneLiveSource(created)
+                importedNames.append(displayName)
+            } catch {
+                lastError = error
+            }
+        }
+        if !importedNames.isEmpty {
+            store.reloadConfig()
+            refreshIfLiveSignatureChanged()
+            MarcoHaptics.success()
+            presentLiveAlertAfterPickerDismissal(
+                title: "本地直播源已导入",
+                message: "已添加「\(importedNames.joined(separator: "、"))」，频道列表已刷新。"
+            )
+        } else {
+            MarcoHaptics.error()
+            presentLiveAlertAfterPickerDismissal(
+                title: "导入直播文件失败",
+                message: lastError?.localizedDescription ?? "所选文件为空或无法读取，请选择有效的 .m3u / .m3u8 / .txt 直播列表文件。"
+            )
+        }
+    }
+
+    private func presentLiveAlertAfterPickerDismissal(
+        title: String,
+        message: String,
+        retriesRemaining: Int = 30
+    ) {
+        guard isViewLoaded, view.window != nil else {
+            if retriesRemaining > 0 {
+                DispatchQueue.main.asyncAfter(deadline: .now() + 0.08) { [weak self] in
+                    self?.presentLiveAlertAfterPickerDismissal(
+                        title: title,
+                        message: message,
+                        retriesRemaining: retriesRemaining - 1
+                    )
+                }
+            }
+            return
+        }
+        if let existing = presentedViewController {
+            if existing is UIDocumentPickerViewController || existing.isBeingDismissed || existing.isBeingPresented {
+                if retriesRemaining > 0 {
+                    DispatchQueue.main.asyncAfter(deadline: .now() + 0.08) { [weak self] in
+                        self?.presentLiveAlertAfterPickerDismissal(
+                            title: title,
+                            message: message,
+                            retriesRemaining: retriesRemaining - 1
+                        )
+                    }
+                    return
+                }
+            }
+            if !existing.isBeingDismissed {
+                let alert = UIAlertController(title: title, message: message, preferredStyle: .alert)
+                alert.addAction(UIAlertAction(title: "好的", style: .default))
+                existing.present(alert, animated: true)
+                return
+            }
+        }
+        let alert = UIAlertController(title: title, message: message, preferredStyle: .alert)
+        alert.addAction(UIAlertAction(title: "好的", style: .default))
         present(alert, animated: true)
     }
 

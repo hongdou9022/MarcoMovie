@@ -209,7 +209,7 @@ void main() {
         });
         PosterLoader.seedMemoryForTest(posterUrl, posterPng, asHd: true);
 
-        ui.Image? capturedBackdrop;
+        final capturedBackdrop = _createDetailBackdropImage(390, 844);
         PlayerTransitionMode? resolvedMode;
         final observer = _RouteRecorder();
 
@@ -222,10 +222,7 @@ void main() {
               client: _InstantDetailClient(),
               storage: storage,
               debugTransitionShaderProgram: program,
-              debugTransitionCapturer: (_) async {
-                capturedBackdrop = _createDetailBackdropImage(390, 844);
-                return capturedBackdrop;
-              },
+              debugTransitionCapturer: (_) async => capturedBackdrop,
               debugOnTransitionModeResolved: (m) => resolvedMode = m,
               debugPlayerBuilder: (_, __, ___, ____, _____, ______) =>
                   const Scaffold(body: Text('portrait-player-mounted')),

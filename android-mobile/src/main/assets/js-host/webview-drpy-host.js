@@ -243,12 +243,29 @@
   window.base64Decode = base64Decode;
   window.md5X = md5X;
   window.Crypto = window.CryptoJS;
+  window.__JS_SPIDER__ = null;
 
-  async function instantiateCode(code) {
+  function rewriteRelativeModuleSpecifiers(src, baseUrl) {
+    if (!baseUrl || !/^https?:\/\//i.test(baseUrl)) return src;
+    return src.replace(
+      /(\b(?:import|export)\b[^'"\n;]*?\bfrom\s*|\bimport\s*\(\s*|\bimport\s+)(['"])(\.\.?\/[^'"]+)\2/g,
+      function (match, prefix, quote, rel) {
+        try {
+          return prefix + quote + new URL(rel, baseUrl).href + quote;
+        } catch (e) {
+          return match;
+        }
+      }
+    );
+  }
+
+  async function instantiateCode(code, scriptUrl) {
     var src = String(code || '');
+    window.__JS_SPIDER__ = null;
     var looksEsModule = /(?:^|[;\n])\s*(?:export\s+(?:default\b|(?:async\s+)?function\b|const\b|let\b|var\b|class\b|\{|\*)|import\s)/.test(src);
     if (looksEsModule) {
-      var blob = new Blob([src], { type: 'text/javascript' });
+      var rewritten = rewriteRelativeModuleSpecifiers(src, scriptUrl);
+      var blob = new Blob([rewritten], { type: 'text/javascript' });
       var blobUrl = URL.createObjectURL(blob);
       try {
         var mod = await import(blobUrl);
@@ -258,6 +275,9 @@
           return mod.default;
         }
         if (mod && typeof mod.__jsEvalReturn === 'function') return mod.__jsEvalReturn();
+        if (mod && Object.keys(mod).length === 0 && window.__JS_SPIDER__) {
+          return window.__JS_SPIDER__;
+        }
         return mod;
       } finally {
         URL.revokeObjectURL(blobUrl);
@@ -276,7 +296,7 @@
       'local',
       'CryptoJS',
       'Crypto',
-      src + '\n;if (typeof __jsEvalReturn === "function") return __jsEvalReturn(); return module.exports;'
+      src + '\n;if (typeof __jsEvalReturn === "function") return __jsEvalReturn(); if (window.__JS_SPIDER__) return window.__JS_SPIDER__; return module.exports;'
     );
     var res = factory(
       moduleObj,
@@ -306,7 +326,7 @@
       Promise.resolve()
         .then(async function () {
           var cfg = JSON.parse(cfgJson || '{}');
-          activeSpider = await instantiateCode(code);
+          activeSpider = await instantiateCode(code, cfg.scriptUrl || '');
           if (!activeSpider || typeof activeSpider !== 'object') {
             throw new Error('Spider module did not export an object');
           }

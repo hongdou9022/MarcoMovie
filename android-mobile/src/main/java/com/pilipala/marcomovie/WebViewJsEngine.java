@@ -146,6 +146,7 @@ public final class WebViewJsEngine implements SourceEngine {
             cfg.put("skey", site.key);
             cfg.put("stype", site.type);
             cfg.put("ext", site.ext == null ? "" : site.ext);
+            cfg.put("scriptUrl", site.api == null ? "" : site.api);
             cfg.put("proxyUrl", LocalProxy.address() + "/proxy?do=js&site=" + proxyKey);
             String callId = nextCallId();
             PendingSlot future = registerFuture(callId);

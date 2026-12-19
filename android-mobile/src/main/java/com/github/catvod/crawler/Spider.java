@@ -295,7 +295,26 @@ public class Spider {
                 return new ArrayList<>(won.addresses);
             }
         }
-        return Dns.SYSTEM.lookup(trimmed);
+        return preferIpv4First(Dns.SYSTEM.lookup(trimmed));
+    }
+
+    static List<InetAddress> preferIpv4First(List<InetAddress> addresses) {
+        if (addresses == null || addresses.size() <= 1) return addresses;
+        boolean hasV4 = false;
+        boolean hasV6 = false;
+        for (InetAddress addr : addresses) {
+            if (addr instanceof java.net.Inet4Address) hasV4 = true;
+            else if (addr instanceof java.net.Inet6Address) hasV6 = true;
+        }
+        if (!hasV4 || !hasV6) return addresses;
+        List<InetAddress> ordered = new ArrayList<>(addresses.size());
+        for (InetAddress addr : addresses) {
+            if (addr instanceof java.net.Inet4Address) ordered.add(addr);
+        }
+        for (InetAddress addr : addresses) {
+            if (!(addr instanceof java.net.Inet4Address)) ordered.add(addr);
+        }
+        return ordered;
     }
 
     private static void cacheDnsAnswer(String key, DohAnswer answer) {

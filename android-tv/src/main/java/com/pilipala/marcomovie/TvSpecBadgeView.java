@@ -49,6 +49,8 @@ final class TvSpecBadgeView extends View {
     private final String codecPart;
     private final String channelLayout;
     private final float unitPx;
+    private final String packId;
+    private final TvMediaBadgePacks.PlaqueRenderer plaqueRenderer;
 
     private final Paint shadowPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
     private final Paint glowPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
@@ -68,6 +70,10 @@ final class TvSpecBadgeView extends View {
     private int cachedShaderH;
 
     TvSpecBadgeView(Context context, String label, float unitPx) {
+        this(context, label, unitPx, null);
+    }
+
+    TvSpecBadgeView(Context context, String label, float unitPx, String forcedPackId) {
         super(context);
         this.rawLabel = label == null ? "" : label.trim();
         this.kind = classifyKind(this.rawLabel);
@@ -78,12 +84,23 @@ final class TvSpecBadgeView extends View {
         this.channelLayout = extractChannelLayout(this.rawLabel);
         this.codecPart = stripChannelLayout(this.rawLabel, this.channelLayout);
         this.unitPx = Math.max(1f, unitPx);
+        this.packId =
+                forcedPackId != null
+                        ? TvMediaBadgePacks.normalizePackId(forcedPackId)
+                        : TvMediaBadgePacks.activePackId(context);
+        this.plaqueRenderer =
+                TvMediaBadgePacks.PACK_TV_FRAMELESS.equals(this.packId)
+                        ? null
+                        : new TvMediaBadgePacks.PlaqueRenderer(
+                                context, this.rawLabel, this.packId, this.unitPx);
 
         setFocusable(false);
         setClickable(false);
         setContentDescription(this.rawLabel);
 
-        initMetricsAndPaints();
+        if (this.plaqueRenderer == null) {
+            initMetricsAndPaints();
+        }
     }
 
     static int classifyKind(String rawLabel) {
@@ -404,6 +421,12 @@ final class TvSpecBadgeView extends View {
 
     @Override
     protected void onMeasure(int widthMeasureSpec, int heightMeasureSpec) {
+        if (plaqueRenderer != null) {
+            setMeasuredDimension(
+                    resolveSize(plaqueRenderer.measureWidthPx(), widthMeasureSpec),
+                    resolveSize(plaqueRenderer.measureHeightPx(), heightMeasureSpec));
+            return;
+        }
         int desiredW = Math.max(Math.round(unitPx * 24f), Math.round(measuredContentW));
         int desiredH = Math.round(badgeHeightPx);
         setMeasuredDimension(
@@ -415,6 +438,10 @@ final class TvSpecBadgeView extends View {
         int w = getWidth();
         int h = getHeight();
         if (w <= 4 || h <= 4) return;
+        if (plaqueRenderer != null) {
+            plaqueRenderer.draw(c, w, h);
+            return;
+        }
         float cy = h * 0.50f;
         float x = unitPx * 1.6f;
 

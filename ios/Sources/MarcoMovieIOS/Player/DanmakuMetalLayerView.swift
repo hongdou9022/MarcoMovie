@@ -53,9 +53,15 @@ public final class DanmakuMetalLayerView: UIView {
             isHidden = !isDanmakuEnabled
             if !isDanmakuEnabled {
                 recycleAllActiveNodes()
+            } else if !comments.isEmpty {
+                seekCursor(toMs: currentInterpolatedTimeMs())
             }
             updateDisplayLinkActivity()
         }
+    }
+
+    public var loadedCommentCount: Int {
+        comments.count
     }
 
     private var comments: [DanmuComment] = []

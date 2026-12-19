@@ -1827,9 +1827,41 @@ extension _WindowsShell on _AdaptiveShellState {
                   icon: CupertinoIcons.cloud, onPressed: _openCloudSyncCenter),
             if (segment == 1 && history.isNotEmpty)
               WinButton('管理记录', onPressed: _showWatchHistorySheet),
-            if (segment == 2 && DownloadService.instance.canOpenFolder)
+            if (segment == 2 && DownloadService.instance.canOpenFolder) ...[
+              WinButton(
+                '下载位置',
+                key: const ValueKey('windows-downloads-change-dir'),
+                icon: CupertinoIcons.folder,
+                onPressed: () async {
+                  final picked = await WindowsStoragePathsHelper.pickDirectory(
+                    dialogTitle: '选择离线下载保存位置',
+                    initialDirectory:
+                        await DownloadService.instance.resolveCurrentRootPath(),
+                  );
+                  if (picked == null || picked.trim().isEmpty) return;
+                  try {
+                    await WindowsStoragePathsHelper.applyCustomDownloadDir(
+                      widget.storage,
+                      picked,
+                    );
+                    if (mounted) {
+                      ScaffoldMessenger.maybeOf(context)?.showSnackBar(
+                        SnackBar(content: Text('离线下载位置已更新：$picked')),
+                      );
+                      _updateWindowsState(() {});
+                    }
+                  } catch (e) {
+                    if (mounted) {
+                      ScaffoldMessenger.maybeOf(context)?.showSnackBar(
+                        SnackBar(content: Text(CmsClient.cleanErrorMessage(e))),
+                      );
+                    }
+                  }
+                },
+              ),
               WinButton('打开文件夹',
                   onPressed: DownloadService.instance.openFolder),
+            ],
           ]),
           WinFluentPivotBar(
             items: pivotItems,
@@ -2721,9 +2753,11 @@ extension _WindowsShell on _AdaptiveShellState {
         widget.storage.getSearchHistory(forPrivate: _privateSessionUnlocked);
     final isGridLayout = widget.storage.windowsSearchLayout != 'list';
     final isDark = winDark(context);
-    return Padding(
-        padding: EdgeInsets.fromLTRB(pad, 8, pad, 20),
-        child: Column(children: [
+    return Stack(
+      children: [
+        Padding(
+          padding: EdgeInsets.fromLTRB(pad, 8, pad, 20),
+          child: Column(children: [
           _windowsHeading(_privateSessionUnlocked ? '隐私空间搜索' : '搜索', actions: [
             Container(
               padding: const EdgeInsets.all(3),
@@ -2842,26 +2876,6 @@ extension _WindowsShell on _AdaptiveShellState {
                 ],
               )),
           if (_searching) const LinearProgressIndicator(minHeight: 2),
-          if (_searchNotices.isNotEmpty)
-            ConstrainedBox(
-                constraints: const BoxConstraints(maxHeight: 120),
-                child: SingleChildScrollView(
-                    child: Column(
-                        crossAxisAlignment: CrossAxisAlignment.start,
-                        children: [
-                      for (final entry in _searchNotices.entries)
-                        Row(children: [
-                          Expanded(
-                              child: Text(entry.value,
-                                  style: TextStyle(color: winMuted(context)))),
-                          if (_searchVerificationSites[entry.key]
-                              case final site?)
-                            SourceVerificationButton(
-                                client: widget.client,
-                                site: site,
-                                onVerified: () => _retryVerifiedSearch(site)),
-                        ]),
-                    ]))),
           const SizedBox(height: 16),
           Expanded(
               child: groups.isEmpty
@@ -2878,7 +2892,24 @@ extension _WindowsShell on _AdaptiveShellState {
                           ? _windowsSearchPosterGrid(groups, box.maxWidth)
                           : _windowsSearchAdaptiveList(groups, box.maxWidth),
                     )),
-        ]));
+        ]),
+        ),
+        Positioned(
+          left: pad,
+          right: pad,
+          bottom: 20,
+          child: WindowsSearchNoticeToast(
+            key: const ValueKey('windows-search-notice-toast-host'),
+            searchEpoch: _searchEpoch,
+            notices: Map<String, String>.unmodifiable(_searchNotices),
+            verificationSites:
+                Map<String, CmsSite>.unmodifiable(_searchVerificationSites),
+            client: widget.client,
+            onVerified: (site) => unawaited(_retryVerifiedSearch(site)),
+          ),
+        ),
+      ],
+    );
   }
 
   Widget _windowsSearchLayoutToggleButton({
@@ -3265,12 +3296,17 @@ class _WindowsPlaybackEnhancementGroupState
       widget.storage.windowsPlaybackEngine,
     );
     _hudPrefs.addListener(_onHudPrefsChanged);
+    PlayerHudPrefs.sharedRevision.addListener(_onSharedHudPrefsChanged);
     unawaited(_hudPrefs.load());
     unawaited(_loadPresets());
   }
 
   void _onHudPrefsChanged() {
     if (mounted) setState(() {});
+  }
+
+  void _onSharedHudPrefsChanged() {
+    unawaited(_hudPrefs.load());
   }
 
   Future<void> _loadPresets() async {
@@ -3286,6 +3322,7 @@ class _WindowsPlaybackEnhancementGroupState
 
   @override
   void dispose() {
+    PlayerHudPrefs.sharedRevision.removeListener(_onSharedHudPrefsChanged);
     _hudPrefs.removeListener(_onHudPrefsChanged);
     _hudPrefs.dispose();
     _qualityController.dispose();
@@ -3295,7 +3332,25 @@ class _WindowsPlaybackEnhancementGroupState
   @override
   Widget build(BuildContext context) {
     final isMdk = _windowsEngine == WindowsPlaybackEngine.mdk;
-    return WinSettingsGroup(
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        WinSettingsGroup(
+          header: '播放页透明艺术字',
+          footer: '支持常显 / 渐隐 / 隐藏、四角位置与 50%–180% 线性缩放；播放中也可在右下角「更多」实时调整。',
+          children: [
+            Padding(
+              key: const ValueKey('windows-settings-artistic-title'),
+              padding: const EdgeInsets.symmetric(horizontal: 18, vertical: 16),
+              child: PlayerArtisticTitleSettingsPanel(
+                hudPrefs: _hudPrefs,
+                onChanged: widget.onChanged,
+              ),
+            ),
+          ],
+        ),
+        const SizedBox(height: 22),
+        WinSettingsGroup(
       header: 'Windows 播放引擎、画质与流媒体净化',
       footer: isMdk
           ? '当前已选用 MDK 核显兼容引擎：采用原生 D3D11 / MFT / DXVA 零拷贝硬解，显著降低 Intel / AMD 核显占用并提升 4K/HDR 流畅度；播放页右下角「更多」可随时热切引擎。'
@@ -3544,13 +3599,133 @@ class _WindowsPlaybackEnhancementGroupState
                         widget.onChanged();
                       },
                     ),
-                ],
-              ),
-            ],
+                  ],
+                ),
+              ],
+            ),
           ),
-        ),
+        ],
+      ),
       ],
     );
+  }
+}
+
+class WindowsStoragePathsHelper {
+  @visibleForTesting
+  static Future<String?> Function({
+    String? dialogTitle,
+    String? initialDirectory,
+  })? debugDirectoryPickerOverride;
+
+  static Future<String?> pickDirectory({
+    String? dialogTitle,
+    String? initialDirectory,
+  }) async {
+    final override = debugDirectoryPickerOverride;
+    if (override != null) {
+      return override(
+        dialogTitle: dialogTitle,
+        initialDirectory: initialDirectory,
+      );
+    }
+    return FilePicker.platform.getDirectoryPath(
+      dialogTitle: dialogTitle,
+      initialDirectory:
+          (initialDirectory != null && initialDirectory.trim().isNotEmpty)
+              ? initialDirectory.trim()
+              : null,
+    );
+  }
+
+  static Future<void> _verifyWritable(Directory dir) async {
+    await dir.create(recursive: true);
+    var base = dir.path.trim();
+    while (base.length > 1 && (base.endsWith('/') || base.endsWith('\\'))) {
+      if (Platform.isWindows && base.length == 3 && base[1] == ':') break;
+      base = base.substring(0, base.length - 1);
+    }
+    final probeName =
+        '.marco_cache_probe_${pid}_${DateTime.now().microsecondsSinceEpoch}';
+    final probePath = (base.endsWith('/') || base.endsWith('\\'))
+        ? '$base$probeName'
+        : '$base${Platform.pathSeparator}$probeName';
+    final probe = File(probePath);
+    try {
+      await probe.writeAsString('ok', flush: true);
+    } finally {
+      try {
+        if (await probe.exists()) await probe.delete();
+      } catch (_) {}
+    }
+  }
+
+  static Future<String> applyCustomDownloadDir(
+    StorageService storage,
+    String? rawPath,
+  ) async {
+    final trimmed = (rawPath ?? '').trim();
+    final resolved = await DownloadService.instance.setCustomRootDirectory(
+      trimmed.isEmpty ? null : trimmed,
+    );
+    await storage.setCustomDownloadDir(trimmed.isEmpty ? '' : resolved.path);
+    return resolved.path;
+  }
+
+  static Future<String> applyCustomCacheDir(
+    StorageService storage,
+    String? rawPath,
+  ) async {
+    final trimmed = (rawPath ?? '').trim();
+    if (trimmed.isEmpty) {
+      await storage.setCustomCacheDir('');
+      final mediaDir = await DiskBlockCache.instance.setBaseCacheDirectory(null);
+      await PosterLoader.setCustomCacheDirectory(null);
+      await HeroArtworkCoordinator.instance.configureStorage(
+        storage.dataDirectory,
+      );
+      return mediaDir.parent.path;
+    }
+    final target = Directory(trimmed);
+    try {
+      await _verifyWritable(target);
+    } catch (_) {
+      throw const FormatException('所选缓存目录无法创建或写入，请检查权限或更换目录');
+    }
+    await storage.setCustomCacheDir(target.path);
+    await DiskBlockCache.instance.setBaseCacheDirectory(target);
+    await PosterLoader.setCustomCacheDirectory(target);
+    await HeroArtworkCoordinator.instance.configureStorage(target);
+    return target.path;
+  }
+
+  static Future<String> resolveCurrentCacheRootPath(
+    StorageService storage,
+  ) async {
+    if (storage.customCacheDir.isNotEmpty) return storage.customCacheDir;
+    try {
+      final mediaPath = await DiskBlockCache.instance.currentCacheDirectoryPath();
+      return Directory(mediaPath).parent.path;
+    } catch (_) {
+      return storage.dataDirectory.path;
+    }
+  }
+
+  static Future<void> openDirectoryInExplorer(String path) async {
+    final trimmed = path.trim();
+    if (trimmed.isEmpty || kIsWeb) return;
+    try {
+      await Directory(trimmed).create(recursive: true);
+    } catch (_) {}
+    try {
+      if (Platform.isWindows) {
+        await Process.run('explorer', [trimmed]);
+      } else if (Platform.isMacOS) {
+        await Process.run('open', [trimmed]);
+      } else if (Platform.isLinux) {
+        await Process.run('xdg-open', [trimmed]);
+      }
+    } catch (_) {}
   }
 }
 
@@ -3571,6 +3746,12 @@ class _WindowsMediaCacheAndRuntimeSection extends StatefulWidget {
 class _WindowsMediaCacheAndRuntimeSectionState
     extends State<_WindowsMediaCacheAndRuntimeSection> {
   int _cacheBytes = 0;
+  int _posterAndArtworkCacheBytes = 0;
+  String _downloadDirPath = '';
+  String _cacheDirPath = '';
+  String _pathFeedback = '';
+  bool _pathFeedbackError = false;
+  bool _updatingPath = false;
   bool _clearingCache = false;
   late PythonRuntimeStatus _pythonStatus;
   bool _catPawNodeReady = false;
@@ -3596,6 +3777,10 @@ class _WindowsMediaCacheAndRuntimeSectionState
     final (nodeReady, nodePath) = _probeCatPawNodeRuntime();
     _catPawNodeReady = nodeReady;
     _catPawNodePath = nodePath;
+    _downloadDirPath = widget.storage.customDownloadDir.isNotEmpty
+        ? widget.storage.customDownloadDir
+        : DownloadService.instance.rootPath;
+    _cacheDirPath = widget.storage.customCacheDir;
     unawaited(_refreshStatus());
   }
 
@@ -3617,7 +3802,171 @@ class _WindowsMediaCacheAndRuntimeSectionState
       if (!mounted) return;
       setState(() => _cacheBytes = b);
     });
-    await Future.wait<void>([webviewFuture, bytesFuture]);
+    final artworkPosterFuture = Future.wait<int>([
+      PosterLoader.diskCacheBytes(),
+      HeroArtworkCoordinator.instance.diskCacheBytes(),
+    ]).then((vals) {
+      if (!mounted) return;
+      setState(() => _posterAndArtworkCacheBytes = vals[0] + vals[1]);
+    });
+    final downloadDirFuture =
+        DownloadService.instance.resolveCurrentRootPath().then((p) {
+      if (!mounted || p.isEmpty) return;
+      setState(() => _downloadDirPath = p);
+    });
+    final cacheDirFuture =
+        WindowsStoragePathsHelper.resolveCurrentCacheRootPath(widget.storage)
+            .then((p) {
+      if (!mounted || p.isEmpty) return;
+      setState(() => _cacheDirPath = p);
+    });
+    await Future.wait<void>([
+      webviewFuture,
+      bytesFuture,
+      artworkPosterFuture,
+      downloadDirFuture,
+      cacheDirFuture,
+    ]);
+  }
+
+  Future<void> _pickDownloadDirectory() async {
+    if (_updatingPath) return;
+    final picked = await WindowsStoragePathsHelper.pickDirectory(
+      dialogTitle: '选择离线下载保存目录',
+      initialDirectory: _downloadDirPath,
+    );
+    if (picked == null || picked.trim().isEmpty) return;
+    setState(() {
+      _updatingPath = true;
+      _pathFeedback = '';
+      _pathFeedbackError = false;
+    });
+    try {
+      final resolved = await WindowsStoragePathsHelper.applyCustomDownloadDir(
+        widget.storage,
+        picked,
+      );
+      if (mounted) {
+        setState(() {
+          _downloadDirPath = resolved;
+          _pathFeedback = '离线下载目录已切换至：$resolved';
+          _pathFeedbackError = false;
+        });
+      }
+      widget.onChanged();
+    } catch (e) {
+      if (mounted) {
+        setState(() {
+          _pathFeedback = CmsClient.cleanErrorMessage(e);
+          _pathFeedbackError = true;
+        });
+      }
+    } finally {
+      if (mounted) setState(() => _updatingPath = false);
+    }
+  }
+
+  Future<void> _resetDownloadDirectory() async {
+    if (_updatingPath) return;
+    setState(() {
+      _updatingPath = true;
+      _pathFeedback = '';
+      _pathFeedbackError = false;
+    });
+    try {
+      final resolved = await WindowsStoragePathsHelper.applyCustomDownloadDir(
+        widget.storage,
+        null,
+      );
+      if (mounted) {
+        setState(() {
+          _downloadDirPath = resolved;
+          _pathFeedback = '离线下载目录已恢复默认位置';
+          _pathFeedbackError = false;
+        });
+      }
+      widget.onChanged();
+    } catch (e) {
+      if (mounted) {
+        setState(() {
+          _pathFeedback = CmsClient.cleanErrorMessage(e);
+          _pathFeedbackError = true;
+        });
+      }
+    } finally {
+      if (mounted) setState(() => _updatingPath = false);
+    }
+  }
+
+  Future<void> _pickCacheDirectory() async {
+    if (_updatingPath) return;
+    final picked = await WindowsStoragePathsHelper.pickDirectory(
+      dialogTitle: '选择缓存存储目录',
+      initialDirectory: _cacheDirPath,
+    );
+    if (picked == null || picked.trim().isEmpty) return;
+    setState(() {
+      _updatingPath = true;
+      _pathFeedback = '';
+      _pathFeedbackError = false;
+    });
+    try {
+      final resolved = await WindowsStoragePathsHelper.applyCustomCacheDir(
+        widget.storage,
+        picked,
+      );
+      await _refreshStatus();
+      if (mounted) {
+        setState(() {
+          _cacheDirPath = resolved;
+          _pathFeedback = '缓存目录已切换至：$resolved（新缓存将写入该位置）';
+          _pathFeedbackError = false;
+        });
+      }
+      widget.onChanged();
+    } catch (e) {
+      if (mounted) {
+        setState(() {
+          _pathFeedback = CmsClient.cleanErrorMessage(e);
+          _pathFeedbackError = true;
+        });
+      }
+    } finally {
+      if (mounted) setState(() => _updatingPath = false);
+    }
+  }
+
+  Future<void> _resetCacheDirectory() async {
+    if (_updatingPath) return;
+    setState(() {
+      _updatingPath = true;
+      _pathFeedback = '';
+      _pathFeedbackError = false;
+    });
+    try {
+      final resolved = await WindowsStoragePathsHelper.applyCustomCacheDir(
+        widget.storage,
+        null,
+      );
+      await _refreshStatus();
+      if (mounted) {
+        setState(() {
+          _cacheDirPath = resolved;
+          _pathFeedback = '缓存目录已恢复默认位置';
+          _pathFeedbackError = false;
+        });
+      }
+      widget.onChanged();
+    } catch (e) {
+      if (mounted) {
+        setState(() {
+          _pathFeedback = CmsClient.cleanErrorMessage(e);
+          _pathFeedbackError = true;
+        });
+      }
+    } finally {
+      if (mounted) setState(() => _updatingPath = false);
+    }
   }
 
   static String _formatBytes(int bytes) {
@@ -3653,10 +4002,184 @@ class _WindowsMediaCacheAndRuntimeSectionState
         : (wvReady
             ? '已就绪${wvVersion.isNotEmpty ? " · v$wvVersion" : ""}'
             : '不可用 ($wvReason)');
+    final hasCustomDownload = widget.storage.customDownloadDir.isNotEmpty;
+    final hasCustomCache = widget.storage.customCacheDir.isNotEmpty;
+    final totalCacheBytes = _cacheBytes + _posterAndArtworkCacheBytes;
+
+    Widget buildStoragePathTile({
+      required Key key,
+      required Key pathKey,
+      required Key pickKey,
+      required Key resetKey,
+      required IconData icon,
+      required String title,
+      required String pathText,
+      required bool isCustom,
+      required VoidCallback onPick,
+      required VoidCallback onOpen,
+      required VoidCallback onReset,
+    }) {
+      return Padding(
+        key: key,
+        padding: const EdgeInsets.symmetric(horizontal: 18, vertical: 14),
+        child: LayoutBuilder(
+          builder: (ctx, constraints) {
+            final compact = constraints.maxWidth < 560;
+            final info = Row(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Padding(
+                  padding: const EdgeInsets.only(top: 2),
+                  child: Icon(icon, size: 20, color: winMuted(ctx)),
+                ),
+                const SizedBox(width: 14),
+                Expanded(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Wrap(
+                        spacing: 8,
+                        runSpacing: 4,
+                        crossAxisAlignment: WrapCrossAlignment.center,
+                        children: [
+                          Text(
+                            title,
+                            style: TextStyle(
+                              color: winInk(ctx),
+                              fontSize: 14,
+                              fontWeight: FontWeight.w600,
+                            ),
+                          ),
+                          Text(
+                            isCustom ? '自定义' : '默认',
+                            style: TextStyle(
+                              color: isCustom ? winAccent(ctx) : winMuted(ctx),
+                              fontSize: 11.5,
+                              fontWeight: FontWeight.w600,
+                            ),
+                          ),
+                        ],
+                      ),
+                      const SizedBox(height: 3),
+                      Text(
+                        pathText,
+                        key: pathKey,
+                        maxLines: 2,
+                        overflow: TextOverflow.ellipsis,
+                        style: TextStyle(
+                          color: winMuted(ctx),
+                          fontSize: 12,
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+              ],
+            );
+            final buttons = Wrap(
+              spacing: 8,
+              runSpacing: 6,
+              children: [
+                WinButton(
+                  '更改目录',
+                  key: pickKey,
+                  onPressed: _updatingPath ? null : onPick,
+                ),
+                if (DownloadService.instance.canOpenFolder)
+                  WinButton(
+                    '打开目录',
+                    onPressed: onOpen,
+                  ),
+                if (isCustom)
+                  WinButton(
+                    '恢复默认',
+                    key: resetKey,
+                    onPressed: _updatingPath ? null : onReset,
+                  ),
+              ],
+            );
+            if (compact) {
+              return Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  info,
+                  const SizedBox(height: 10),
+                  Padding(
+                    padding: const EdgeInsets.only(left: 34),
+                    child: buttons,
+                  ),
+                ],
+              );
+            }
+            return Row(
+              crossAxisAlignment: CrossAxisAlignment.center,
+              children: [
+                Expanded(child: info),
+                const SizedBox(width: 12),
+                buttons,
+              ],
+            );
+          },
+        ),
+      );
+    }
 
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
+        WinSettingsGroup(
+          header: '缓存与下载位置',
+          footer: '自定义路径仅保存在本机，不会覆盖其他设备配置；切换离线下载目录后，已完成的历史下载仍保留原路径可直接播放。',
+          children: [
+            buildStoragePathTile(
+              key: const ValueKey('windows-settings-download-dir'),
+              pathKey: const ValueKey('windows-settings-download-dir-path'),
+              pickKey: const ValueKey('windows-settings-pick-download-dir'),
+              resetKey: const ValueKey('windows-settings-reset-download-dir'),
+              icon: CupertinoIcons.arrow_down_circle,
+              title: '离线下载保存位置',
+              pathText: _downloadDirPath.isNotEmpty
+                  ? _downloadDirPath
+                  : '系统默认下载目录 (Downloads\\Marco Movie)',
+              isCustom: hasCustomDownload,
+              onPick: _pickDownloadDirectory,
+              onOpen: DownloadService.instance.openFolder,
+              onReset: _resetDownloadDirectory,
+            ),
+            buildStoragePathTile(
+              key: const ValueKey('windows-settings-cache-dir'),
+              pathKey: const ValueKey('windows-settings-cache-dir-path'),
+              pickKey: const ValueKey('windows-settings-pick-cache-dir'),
+              resetKey: const ValueKey('windows-settings-reset-cache-dir'),
+              icon: CupertinoIcons.folder,
+              title: '媒体与海报缓存位置',
+              pathText: _cacheDirPath.isNotEmpty
+                  ? _cacheDirPath
+                  : '系统默认缓存目录 (LocalAppData\\MarcoMovie\\cache)',
+              isCustom: hasCustomCache,
+              onPick: _pickCacheDirectory,
+              onOpen: () => WindowsStoragePathsHelper.openDirectoryInExplorer(
+                _cacheDirPath,
+              ),
+              onReset: _resetCacheDirectory,
+            ),
+            if (_pathFeedback.isNotEmpty)
+              Padding(
+                padding: const EdgeInsets.fromLTRB(18, 0, 18, 12),
+                child: Text(
+                  _pathFeedback,
+                  key: const ValueKey('windows-settings-path-feedback'),
+                  style: TextStyle(
+                    color: _pathFeedbackError
+                        ? AppleColors.systemRed
+                        : AppleColors.systemGreen,
+                    fontSize: 12,
+                  ),
+                ),
+              ),
+          ],
+        ),
+        const SizedBox(height: 22),
         WinSettingsGroup(
           header: '媒体磁盘块缓存',
           footer: '点播直链按 256 KiB 对齐分块落盘缓存，加速拖动回放并降低网盘/直链重复拉流。',
@@ -3686,7 +4209,8 @@ class _WindowsMediaCacheAndRuntimeSectionState
                             ),
                             const SizedBox(height: 3),
                             Text(
-                              '当前已用空间：${_formatBytes(_cacheBytes)}',
+                              '当前已用空间：${_formatBytes(_cacheBytes)}'
+                              '${_posterAndArtworkCacheBytes > 0 ? ' · 海报/艺术字 ${_formatBytes(_posterAndArtworkCacheBytes)}（共 ${_formatBytes(totalCacheBytes)}）' : ''}',
                               key: const ValueKey(
                                   'windows-settings-disk-cache-used'),
                               style: TextStyle(
@@ -3707,6 +4231,9 @@ class _WindowsMediaCacheAndRuntimeSectionState
                                 try {
                                   await DiskBlockCache.instance
                                       .clearDiskCache();
+                                  await PosterLoader.clearCache();
+                                  await HeroArtworkCoordinator.instance
+                                      .clearCache();
                                   await _refreshStatus();
                                 } finally {
                                   if (mounted) {
@@ -4236,6 +4763,322 @@ class _WinFluentPosterCardState extends State<_WinFluentPosterCard> {
               ),
             ],
           ],
+        ),
+      ),
+    );
+  }
+}
+
+/// Compact bottom floating toast for Windows search source failure notices.
+///
+/// Replaces the old tall inline error list above search results so the poster
+/// grid starts immediately underneath the site filter chips. Automatically
+/// fades out after [autoDismissDuration] (pausing while hovered) and retains
+/// one-click verification when any source requires human verification.
+class WindowsSearchNoticeToast extends StatefulWidget {
+  final int searchEpoch;
+  final Map<String, String> notices;
+  final Map<String, CmsSite> verificationSites;
+  final CmsClient client;
+  final ValueChanged<CmsSite> onVerified;
+  final Duration autoDismissDuration;
+
+  const WindowsSearchNoticeToast({
+    super.key,
+    required this.searchEpoch,
+    required this.notices,
+    required this.verificationSites,
+    required this.client,
+    required this.onVerified,
+    this.autoDismissDuration = const Duration(milliseconds: 4200),
+  });
+
+  @override
+  State<WindowsSearchNoticeToast> createState() =>
+      _WindowsSearchNoticeToastState();
+}
+
+class _WindowsSearchNoticeToastState extends State<WindowsSearchNoticeToast> {
+  Timer? _hideTimer;
+  bool _visible = false;
+  bool _hovered = false;
+  String _lastSignature = '';
+  int _lastEpoch = -1;
+  List<MapEntry<String, String>> _snapshotEntries = const [];
+
+  @override
+  void initState() {
+    super.initState();
+    _syncNotices(initial: true);
+  }
+
+  @override
+  void didUpdateWidget(covariant WindowsSearchNoticeToast oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    _syncNotices(initial: false);
+  }
+
+  String _computeSignature(Map<String, String> map) {
+    if (map.isEmpty) return '';
+    return map.entries.map((e) => '${e.key}=${e.value}').join('\n');
+  }
+
+  void _syncNotices({required bool initial}) {
+    final sig = _computeSignature(widget.notices);
+    if (widget.notices.isEmpty) {
+      _hideTimer?.cancel();
+      _hideTimer = null;
+      _lastSignature = '';
+      _lastEpoch = widget.searchEpoch;
+      if (_visible) {
+        if (initial) {
+          _visible = false;
+        } else {
+          setState(() => _visible = false);
+        }
+      }
+      return;
+    }
+
+    if (sig != _lastSignature || widget.searchEpoch != _lastEpoch) {
+      _lastSignature = sig;
+      _lastEpoch = widget.searchEpoch;
+      _snapshotEntries = widget.notices.entries.toList(growable: false);
+      if (initial) {
+        _visible = true;
+      } else {
+        setState(() => _visible = true);
+      }
+      _restartTimer();
+    }
+  }
+
+  void _restartTimer() {
+    _hideTimer?.cancel();
+    if (_hovered) return;
+    final hasVerify = widget.verificationSites.isNotEmpty;
+    final delay = hasVerify
+        ? widget.autoDismissDuration + const Duration(milliseconds: 2200)
+        : widget.autoDismissDuration;
+    _hideTimer = Timer(delay, () {
+      if (mounted && !_hovered) {
+        setState(() => _visible = false);
+      }
+    });
+  }
+
+  void _dismissNow() {
+    _hideTimer?.cancel();
+    _hideTimer = null;
+    if (mounted && _visible) {
+      setState(() => _visible = false);
+    }
+  }
+
+  void _showAllNoticesDialog(BuildContext context) {
+    final entries = _snapshotEntries;
+    if (entries.isEmpty) return;
+    unawaited(
+      showWinFluentDialog<void>(
+        context: context,
+        title: '搜索片源提示（${entries.length}）',
+        subtitle: '部分片源当前连接失败或请求超时，不影响其他已返回结果的片源',
+        maxWidth: 560,
+        maxHeight: 440,
+        builder: (ctx) => ListView.separated(
+          shrinkWrap: true,
+          itemCount: entries.length,
+          separatorBuilder: (_, __) => Divider(
+            height: 12,
+            color: winSurfaceBorder(ctx),
+          ),
+          itemBuilder: (ctx, idx) {
+            final entry = entries[idx];
+            final site = widget.verificationSites[entry.key];
+            return Row(
+              children: [
+                Icon(
+                  CupertinoIcons.exclamationmark_triangle_fill,
+                  size: 14,
+                  color: WinFluentTokens.of(ctx).warning,
+                ),
+                const SizedBox(width: 10),
+                Expanded(
+                  child: Text(
+                    entry.value,
+                    style: TextStyle(
+                      color: winInk(ctx),
+                      fontSize: 13,
+                      height: 1.4,
+                    ),
+                  ),
+                ),
+                if (site != null) ...[
+                  const SizedBox(width: 8),
+                  SourceVerificationButton(
+                    client: widget.client,
+                    site: site,
+                    onVerified: () async {
+                      widget.onVerified(site);
+                    },
+                  ),
+                ],
+              ],
+            );
+          },
+        ),
+      ),
+    );
+  }
+
+  @override
+  void dispose() {
+    _hideTimer?.cancel();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    if (_snapshotEntries.isEmpty) return const SizedBox.shrink();
+    final t = WinFluentTokens.of(context);
+    final isDark = winDark(context);
+    final count = _snapshotEntries.length;
+    final latest = _snapshotEntries.last.value;
+    final summary = count == 1
+        ? latest
+        : '$count 个片源暂时不可用 · $latest';
+    final firstVerifySite = widget.verificationSites.values.isNotEmpty
+        ? widget.verificationSites.values.first
+        : null;
+
+    return IgnorePointer(
+      ignoring: !_visible,
+      child: Center(
+        child: AnimatedSlide(
+          offset: _visible ? Offset.zero : const Offset(0, 0.35),
+          duration: const Duration(milliseconds: 220),
+          curve: Curves.easeOutCubic,
+          child: AnimatedOpacity(
+            opacity: _visible ? 1.0 : 0.0,
+            duration: const Duration(milliseconds: 240),
+            curve: Curves.easeOut,
+            child: MouseRegion(
+              onEnter: (_) {
+                _hovered = true;
+                _hideTimer?.cancel();
+              },
+              onExit: (_) {
+                _hovered = false;
+                if (_visible) _restartTimer();
+              },
+              child: ConstrainedBox(
+                constraints: const BoxConstraints(maxWidth: 640),
+                child: Container(
+                  key: const ValueKey('windows-search-notice-toast'),
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: 14,
+                    vertical: 9,
+                  ),
+                  decoration: BoxDecoration(
+                    color: isDark
+                        ? const Color(0xF01C1917)
+                        : const Color(0xF5FFFDFA),
+                    borderRadius: BorderRadius.circular(14),
+                    border: Border.all(
+                      color: isDark
+                          ? const Color(0x30E2BD82)
+                          : const Color(0x269A6B2F),
+                    ),
+                    boxShadow: [
+                      BoxShadow(
+                        color: Colors.black.withValues(
+                          alpha: isDark ? 0.45 : 0.14,
+                        ),
+                        blurRadius: 20,
+                        offset: const Offset(0, 8),
+                      ),
+                    ],
+                  ),
+                  child: Row(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      Icon(
+                        CupertinoIcons.exclamationmark_circle_fill,
+                        size: 16,
+                        color: t.warning,
+                      ),
+                      const SizedBox(width: 9),
+                      Flexible(
+                        child: Text(
+                          summary,
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: TextStyle(
+                            color: t.inkPrimary,
+                            fontSize: 12.5,
+                            fontWeight: FontWeight.w500,
+                          ),
+                        ),
+                      ),
+                      if (firstVerifySite != null) ...[
+                        const SizedBox(width: 8),
+                        SourceVerificationButton(
+                          client: widget.client,
+                          site: firstVerifySite,
+                          onVerified: () async {
+                            widget.onVerified(firstVerifySite);
+                          },
+                        ),
+                      ],
+                      if (count > 1) ...[
+                        const SizedBox(width: 6),
+                        TextButton(
+                          key: const ValueKey(
+                            'windows-search-notice-toast-details',
+                          ),
+                          style: TextButton.styleFrom(
+                            foregroundColor: t.accent,
+                            padding: const EdgeInsets.symmetric(
+                              horizontal: 8,
+                              vertical: 4,
+                            ),
+                            minimumSize: Size.zero,
+                            tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                          ),
+                          onPressed: () => _showAllNoticesDialog(context),
+                          child: const Text(
+                            '详情',
+                            style: TextStyle(
+                              fontSize: 12,
+                              fontWeight: FontWeight.w600,
+                            ),
+                          ),
+                        ),
+                      ],
+                      const SizedBox(width: 2),
+                      IconButton(
+                        key: const ValueKey(
+                          'windows-search-notice-toast-close',
+                        ),
+                        tooltip: '关闭提示',
+                        constraints: const BoxConstraints.tightFor(
+                          width: 24,
+                          height: 24,
+                        ),
+                        padding: EdgeInsets.zero,
+                        icon: Icon(
+                          CupertinoIcons.xmark,
+                          size: 13,
+                          color: t.inkTertiary,
+                        ),
+                        onPressed: _dismissNow,
+                      ),
+                    ],
+                  ),
+                ),
+              ),
+            ),
+          ),
         ),
       ),
     );

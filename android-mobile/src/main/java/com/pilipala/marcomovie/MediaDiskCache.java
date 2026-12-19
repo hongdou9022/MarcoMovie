@@ -77,6 +77,7 @@ public final class MediaDiskCache {
 
     private final File rootDir;
     private volatile long maxBytes;
+    static volatile boolean hlsAdStripEnabled = false;
     private volatile String latestRegisteredKey = "";
     private final ConcurrentHashMap<String, java.util.concurrent.atomic.AtomicInteger>
             activeServingKeys = new ConcurrentHashMap<>();
@@ -202,6 +203,27 @@ public final class MediaDiskCache {
         }
     }
 
+    public static Map<String, String> headersForLocalUrl(String localUrl) {
+        if (localUrl == null || localUrl.trim().isEmpty()) return Collections.emptyMap();
+        MediaDiskCache cache = currentInstance();
+        if (cache == null) return Collections.emptyMap();
+        try {
+            URI u = new URI(localUrl.trim());
+            String path = u.getPath();
+            if (path == null || !path.startsWith("/kcache/")) return Collections.emptyMap();
+            String sid = path.substring("/kcache/".length());
+            int slash = sid.indexOf('/');
+            if (slash >= 0) sid = sid.substring(0, slash);
+            if (sid.isEmpty()) return Collections.emptyMap();
+            Session session = cache.getSession(sid);
+            return session == null || session.headers == null
+                    ? Collections.emptyMap()
+                    : session.headers;
+        } catch (Throwable ignored) {
+            return Collections.emptyMap();
+        }
+    }
+
     static boolean handleRoute(
             String path, String method, Map<String, String> requestHeaders, OutputStream out)
             throws IOException {
@@ -310,9 +332,10 @@ public final class MediaDiskCache {
                             ? detectedMeta.finalUrl
                             : session.url,
                     effectiveHeaders(session, detectedMeta),
-                    false,
+                    hlsAdStripEnabled,
                     method,
-                    out);
+                    out,
+                    session.id);
         }
         if (detectedMeta != null
                 && detectedMeta.isDashManifest
@@ -528,25 +551,61 @@ public final class MediaDiskCache {
                         ? ("bytes=" + missStart + "-")
                         : ("bytes=" + missStart + "-" + alignEnd);
 
-        try (UpstreamCall up =
-                openUpstreamCall(
-                        effectiveUrl(session, meta), effectiveHeaders(session, meta), rangeSpec)) {
+        String targetUrl = effectiveUrl(session, meta);
+        Map<String, String> targetHeaders = effectiveHeaders(session, meta);
+        UpstreamCall up = null;
+        try {
+            up = openUpstreamCall(targetUrl, targetHeaders, rangeSpec);
             int code = up.response.code();
-            if (code == 416) {
+            boolean staleRedirectedUrl =
+                    meta != null
+                            && meta.finalUrl != null
+                            && !meta.finalUrl.isEmpty()
+                            && !meta.finalUrl.equals(session.url)
+                            && (code == 403 || code == 410 || code == 412 || code >= 500);
+            if (staleRedirectedUrl) {
                 up.close();
+                up = null;
+                meta.finalUrl = "";
+                meta.effectiveHeaders = session.headers;
+                up = openUpstreamCall(session.url, session.headers, rangeSpec);
+            }
+        } catch (IOException openErr) {
+            if (up != null) {
+                try {
+                    up.close();
+                } catch (Throwable ignored) {
+                }
+                up = null;
+            }
+            if (meta != null
+                    && meta.finalUrl != null
+                    && !meta.finalUrl.isEmpty()
+                    && !meta.finalUrl.equals(session.url)) {
+                meta.finalUrl = "";
+                meta.effectiveHeaders = session.headers;
+                up = openUpstreamCall(session.url, session.headers, rangeSpec);
+            } else {
+                throw openErr;
+            }
+        }
+        try (UpstreamCall activeUp = up) {
+            int code = activeUp.response.code();
+            if (code == 416) {
+                activeUp.close();
                 return streamMissWithoutRange(
                         session, entryDir, meta, startPos, endPos, missStart, alignEnd, out);
             }
             if (code != 206 && code != 200) {
                 throw new IOException("Upstream block HTTP " + code);
             }
-            ResponseBody body = up.response.body();
+            ResponseBody body = activeUp.response.body();
             if (body == null) {
                 throw new IOException("Upstream empty body");
             }
             long streamPos;
             if (code == 206) {
-                long[] cr = LocalProxy.parseContentRange(up.response.header("Content-Range"));
+                long[] cr = LocalProxy.parseContentRange(activeUp.response.header("Content-Range"));
                 if (cr != null && cr[0] != missStart) {
                     throw new IOException(
                             "Upstream Content-Range mismatch: expected "
@@ -733,12 +792,42 @@ public final class MediaDiskCache {
             return cached;
         }
 
-        try (UpstreamCall up =
-                openUpstreamCall(
-                        effectiveUrl(session, meta),
-                        effectiveHeaders(session, meta),
-                        "bytes=" + blockStart + "-" + blockEnd)) {
+        UpstreamCall up;
+        try {
+            up =
+                    openUpstreamCall(
+                            effectiveUrl(session, meta),
+                            effectiveHeaders(session, meta),
+                            "bytes=" + blockStart + "-" + blockEnd);
+        } catch (IOException firstErr) {
+            if (meta.finalUrl != null
+                    && !meta.finalUrl.isEmpty()
+                    && !meta.finalUrl.equals(session.url)) {
+                meta.finalUrl = "";
+                up =
+                        openUpstreamCall(
+                                session.url,
+                                session.headers,
+                                "bytes=" + blockStart + "-" + blockEnd);
+            } else {
+                throw firstErr;
+            }
+        }
+        try {
             int code = up.response.code();
+            if ((code == 403 || code == 410 || code == 412 || code >= 500)
+                    && meta.finalUrl != null
+                    && !meta.finalUrl.isEmpty()
+                    && !meta.finalUrl.equals(session.url)) {
+                up.close();
+                meta.finalUrl = "";
+                up =
+                        openUpstreamCall(
+                                session.url,
+                                session.headers,
+                                "bytes=" + blockStart + "-" + blockEnd);
+                code = up.response.code();
+            }
             if (code == 416) {
                 up.close();
                 return fetchBlockWithoutRange(session, meta, blockStart, blockEnd);
@@ -771,6 +860,8 @@ public final class MediaDiskCache {
                 enqueueBlockWrite(entryDir, blockIndex, data);
             }
             return data;
+        } finally {
+            up.close();
         }
     }
 
@@ -941,12 +1032,40 @@ public final class MediaDiskCache {
                             effectiveHeaders(session, meta),
                             rangeHeader);
         } catch (IOException e) {
-            AppLog.w("MediaDiskCache", "Upstream media connect failed", e);
-            LocalProxy.simple(out, 502, "Upstream media unavailable");
-            return false;
+            if (meta.finalUrl != null
+                    && !meta.finalUrl.isEmpty()
+                    && !meta.finalUrl.equals(session.url)) {
+                meta.finalUrl = "";
+                try {
+                    up = openUpstreamCall(session.url, session.headers, rangeHeader);
+                } catch (IOException e2) {
+                    AppLog.w("MediaDiskCache", "Upstream media connect failed", e2);
+                    LocalProxy.simple(out, 502, "Upstream media unavailable");
+                    return false;
+                }
+            } else {
+                AppLog.w("MediaDiskCache", "Upstream media connect failed", e);
+                LocalProxy.simple(out, 502, "Upstream media unavailable");
+                return false;
+            }
         }
         try {
             int code = up.response.code();
+            if ((code == 403 || code == 410 || code == 412 || code >= 500)
+                    && meta.finalUrl != null
+                    && !meta.finalUrl.isEmpty()
+                    && !meta.finalUrl.equals(session.url)) {
+                up.close();
+                meta.finalUrl = "";
+                try {
+                    up = openUpstreamCall(session.url, session.headers, rangeHeader);
+                } catch (IOException e2) {
+                    AppLog.w("MediaDiskCache", "Upstream media origin retry failed", e2);
+                    LocalProxy.simple(out, 502, "Upstream media unavailable");
+                    return false;
+                }
+                code = up.response.code();
+            }
             if (code == 416 && rangeHeader != null) {
                 up.close();
                 try {

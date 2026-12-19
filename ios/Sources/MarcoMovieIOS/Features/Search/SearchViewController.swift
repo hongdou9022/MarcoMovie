@@ -601,85 +601,6 @@ private final class AggregatedWorkCardCell: UICollectionViewCell, UIPointerInter
     }
 }
 
-// MARK: - Searchable Sites Filter Sheet
-
-private final class SearchFilterSheetViewController: UITableViewController {
-    private let sites: [CmsSite]
-    private var selectedKeys: Set<String>
-    private let onApply: (Set<String>) -> Void
-
-    init(sites: [CmsSite], selectedKeys: Set<String>, onApply: @escaping (Set<String>) -> Void) {
-        self.sites = sites
-        self.selectedKeys = selectedKeys
-        self.onApply = onApply
-        super.init(style: .insetGrouped)
-    }
-
-    @available(*, unavailable)
-    required init?(coder: NSCoder) {
-        fatalError("init(coder:) has not been implemented")
-    }
-
-    override func viewDidLoad() {
-        super.viewDidLoad()
-        navigationItem.title = "搜索片源筛选"
-        tableView.backgroundColor = MarcoColors.canvasBackground
-        navigationItem.leftBarButtonItem = UIBarButtonItem(
-            title: selectedKeys.count == sites.count ? "全不选" : "全选",
-            style: .plain,
-            target: self,
-            action: #selector(toggleAllSites)
-        )
-        navigationItem.rightBarButtonItem = UIBarButtonItem(
-            title: "完成",
-            style: .done,
-            target: self,
-            action: #selector(applyAndClose)
-        )
-    }
-
-    @objc private func toggleAllSites() {
-        if selectedKeys.count == sites.count {
-            selectedKeys.removeAll()
-        } else {
-            selectedKeys = Set(sites.map(\.key))
-        }
-        navigationItem.leftBarButtonItem?.title = selectedKeys.count == sites.count ? "全不选" : "全选"
-        tableView.reloadData()
-    }
-
-    @objc private func applyAndClose() {
-        let finalKeys = selectedKeys.isEmpty ? Set(sites.map(\.key)) : selectedKeys
-        onApply(finalKeys)
-        dismiss(animated: true)
-    }
-
-    override func tableView(_ tableView: UITableView, titleForFooterInSection section: Int) -> String? {
-        selectedKeys.isEmpty ? "未勾选任何片源时将自动搜索全部可用片源。" : "已选 \(selectedKeys.count) / \(sites.count) 个片源"
-    }
-
-    override func tableView(_ tableView: UITableView, numberOfRowsInSection section: Int) -> Int { sites.count }
-
-    override func tableView(_ tableView: UITableView, cellForRowAt indexPath: IndexPath) -> UITableViewCell {
-        let cell = tableView.dequeueReusableCell(withIdentifier: "site")
-            ?? UITableViewCell(style: .subtitle, reuseIdentifier: "site")
-        let site = sites[indexPath.row]
-        cell.textLabel?.text = site.name
-        cell.detailTextLabel?.text = site.group
-        cell.detailTextLabel?.textColor = MarcoColors.secondaryText
-        cell.accessoryType = selectedKeys.contains(site.key) ? .checkmark : .none
-        return cell
-    }
-
-    override func tableView(_ tableView: UITableView, didSelectRowAt indexPath: IndexPath) {
-        tableView.deselectRow(at: indexPath, animated: true)
-        let key = sites[indexPath.row].key
-        if selectedKeys.contains(key) { selectedKeys.remove(key) } else { selectedKeys.insert(key) }
-        navigationItem.leftBarButtonItem?.title = selectedKeys.count == sites.count ? "全不选" : "全选"
-        tableView.reloadData()
-    }
-}
-
 // MARK: - Search View Controller
 
 /// Streaming incremental cross-site search view controller featuring:
@@ -731,6 +652,8 @@ public final class SearchViewController: UIViewController,
 
     private let store: AppStateStore
     private let initialQuery: String?
+    private var initialPrefillQuery: String?
+    private var hasExplicitInitialScope: Bool
 
     private var displayMode: DisplayMode = .aggregated
     private var currentQuery: String = ""
@@ -744,8 +667,7 @@ public final class SearchViewController: UIViewController,
     private var aggregatedGroups: [AggregatedWorkGroup] = []
     private var expandedGroupIds = Set<String>()
     private var activeSiteFilterKey: String? // nil == "全部"
-    private var selectedSiteKeys = Set<String>()
-    private var knownSearchableSiteKeys = Set<String>()
+    private var sourceSelectionMode: SearchSourceSelectionMode
     private var pendingVerifications: [String: VerificationNotice] = [:]
     private var aiSuggestions: [AiSearchSuggestion] = []
     private var historyRevision: Int = 0
@@ -782,6 +704,8 @@ public final class SearchViewController: UIViewController,
     private let topControlsStack = UIStackView()
     private let searchBarHost = SafeAreaNeutralHostView()
     private let searchBar = UISearchBar()
+    private let sourceScopeScroll = UIScrollView()
+    private let sourceScopeStack = UIStackView()
     private let modeAndAiRow = UIStackView()
     private let modeSegment = UISegmentedControl(items: ["智能聚合", "全部海报"])
     private let aiGlassPill = MarcoGlassSurfaceView(style: .capsule, cornerRadius: 17, isInteractive: true)
@@ -830,9 +754,25 @@ public final class SearchViewController: UIViewController,
 
     // MARK: - Locked Public API
 
-    public init(store: AppStateStore = .shared, initialQuery: String? = nil) {
+    public var activeSourceScopeForTesting: SearchSourceSelectionMode { sourceSelectionMode }
+
+    public init(
+        store: AppStateStore = .shared,
+        initialQuery: String? = nil,
+        prefillQuery: String? = nil,
+        initialScope: SearchSourceSelectionMode? = nil
+    ) {
         self.store = store
         self.initialQuery = initialQuery
+        self.initialPrefillQuery = prefillQuery
+        self.hasExplicitInitialScope = (initialScope != nil)
+        if let explicit = initialScope {
+            self.sourceSelectionMode = explicit
+        } else if let savedActive = store.storage.activeSearchSourceGroupId(isPrivateSpace: store.isPrivacySpaceUnlocked) {
+            self.sourceSelectionMode = .fixedGroup(groupId: savedActive)
+        } else {
+            self.sourceSelectionMode = .all
+        }
         super.init(nibName: nil, bundle: nil)
     }
 
@@ -873,6 +813,41 @@ public final class SearchViewController: UIViewController,
         }
     }
 
+    /// Prefills the search input box without automatically firing a search.
+    public func prefillSearchText(_ text: String) {
+        let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        initialPrefillQuery = trimmed
+        if isViewLoaded {
+            searchBar.text = trimmed
+            if trimmed.isEmpty && hasPerformedSearch {
+                clearSearchToZeroState()
+            }
+        }
+    }
+
+    /// Updates the active source scope (`.all`, `.fixedGroup`, or one-time `.adHoc`) and optionally re-runs an active query.
+    public func applySearchScope(_ mode: SearchSourceSelectionMode, triggerSearchIfQueryPresent: Bool = true) {
+        let prev = sourceSelectionMode
+        sourceSelectionMode = mode
+        hasExplicitInitialScope = true
+        let isPriv = store.isPrivacySpaceUnlocked
+        switch mode {
+        case .all:
+            store.storage.setActiveSearchSourceGroupId(nil, isPrivateSpace: isPriv)
+        case .fixedGroup(let groupId):
+            store.storage.setActiveSearchSourceGroupId(groupId, isPrivateSpace: isPriv)
+        case .adHoc:
+            // One-time selection intentionally leaves the saved default fixed group untouched.
+            break
+        }
+        if isViewLoaded {
+            rebuildSourceScopeStrip()
+            if triggerSearchIfQueryPresent && prev != mode && !currentQuery.isEmpty {
+                startStreamingSearch(query: currentQuery, preserveAiSuggestions: !aiSuggestions.isEmpty)
+            }
+        }
+    }
+
     /// Backward-compatible alias for `RootNavigationCoordinator`.
     public func executeExternalQuery(_ query: String) {
         applySearchQuery(query)
@@ -885,13 +860,14 @@ public final class SearchViewController: UIViewController,
         navigationItem.title = "搜索"
         view.backgroundColor = MarcoColors.canvasBackground
 
-        syncSearchableSiteSelection(resetAll: true)
+        syncSearchableSiteSelection(resetAll: !hasExplicitInitialScope)
         setupNavigationItems()
         setupInlineDuoHeader()
         setupTopControls()
         setupCollectionView()
         setupEmptyStateOverlay()
         configureDataSource()
+        rebuildSourceScopeStrip()
         applyAdaptiveLayout(for: traitCollection)
         updateBottomInsets()
 
@@ -939,6 +915,11 @@ public final class SearchViewController: UIViewController,
         if !pendingQuery.isEmpty {
             applySearchQuery(pendingQuery)
         } else {
+            if let prefill = initialPrefillQuery?.trimmingCharacters(in: .whitespacesAndNewlines),
+               !prefill.isEmpty
+            {
+                searchBar.text = prefill
+            }
             applySnapshot()
         }
     }
@@ -951,6 +932,7 @@ public final class SearchViewController: UIViewController,
             needsStateRefreshWhenVisible = false
             lastKnownPrivacyUnlocked = store.isPrivacySpaceUnlocked
             syncSearchableSiteSelection(resetAll: false)
+            rebuildSourceScopeStrip()
             historyRevision &+= 1
             if hasPerformedSearch {
                 recomputeAggregatedGroups()
@@ -958,6 +940,8 @@ public final class SearchViewController: UIViewController,
                 updateProgressPill()
             }
             applySnapshot()
+        } else {
+            rebuildSourceScopeStrip()
         }
         reloadVisibleArtworkIfNeeded()
     }
@@ -1248,6 +1232,25 @@ public final class SearchViewController: UIViewController,
             fullSearchWidth,
         ])
         topControlsStack.addArrangedSubview(searchBarHost)
+
+        // 1b. Persistent Fixed Source Groups & One-Time Single/Multi Source Strip
+        sourceScopeScroll.showsHorizontalScrollIndicator = false
+        sourceScopeScroll.contentInsetAdjustmentBehavior = .never
+        sourceScopeScroll.accessibilityIdentifier = "marco.search.source_scope_strip"
+        sourceScopeScroll.heightAnchor.constraint(equalToConstant: 32).isActive = true
+        sourceScopeStack.translatesAutoresizingMaskIntoConstraints = false
+        sourceScopeStack.axis = .horizontal
+        sourceScopeStack.spacing = 7
+        sourceScopeStack.alignment = .center
+        sourceScopeScroll.addSubview(sourceScopeStack)
+        NSLayoutConstraint.activate([
+            sourceScopeStack.topAnchor.constraint(equalTo: sourceScopeScroll.topAnchor),
+            sourceScopeStack.bottomAnchor.constraint(equalTo: sourceScopeScroll.bottomAnchor),
+            sourceScopeStack.leadingAnchor.constraint(equalTo: sourceScopeScroll.leadingAnchor, constant: 16),
+            sourceScopeStack.trailingAnchor.constraint(equalTo: sourceScopeScroll.trailingAnchor, constant: -16),
+            sourceScopeStack.heightAnchor.constraint(equalTo: sourceScopeScroll.heightAnchor),
+        ])
+        topControlsStack.addArrangedSubview(sourceScopeScroll)
 
         // 2. Mode Segmented Control (`智能聚合 | 全部海报`) + Trailing `AI 找片` Glass Pill
         modeSegment.selectedSegmentIndex = 0
@@ -1781,7 +1784,12 @@ public final class SearchViewController: UIViewController,
 
     // MARK: - Searchable Sites & Streaming Incremental Execution
 
-    private func eligibleSearchableSites() -> [CmsSite] {
+    public static func eligibleSearchableSites(store: AppStateStore) -> [CmsSite] {
+        #if DEBUG || targetEnvironment(simulator)
+        if store.isSimulatorDemoMode {
+            return [SimulatorDemoFixtures.demoSite, SimulatorDemoFixtures.demoSiteAlt]
+        }
+        #endif
         let filtered = store.visibleAvailableSites().filter { site in
             site.supported
                 && site.searchable
@@ -1794,18 +1802,28 @@ public final class SearchViewController: UIViewController,
         return SiteLatencyTracker.shared.sortBySpeed(filtered, pinnedKeys: pinnedKeys)
     }
 
+    private func eligibleSearchableSites() -> [CmsSite] {
+        Self.eligibleSearchableSites(store: store)
+    }
+
     private func syncSearchableSiteSelection(resetAll: Bool) {
-        let latestKeys = Set(eligibleSearchableSites().map(\.key))
-        if resetAll || selectedSiteKeys.isEmpty {
-            selectedSiteKeys = latestKeys
-        } else {
-            let newlyAdded = latestKeys.subtracting(knownSearchableSiteKeys)
-            selectedSiteKeys = selectedSiteKeys.intersection(latestKeys).union(newlyAdded)
-            if selectedSiteKeys.isEmpty {
-                selectedSiteKeys = latestKeys
+        let isPriv = store.isPrivacySpaceUnlocked
+        let groups = store.storage.searchSourceGroups(isPrivateSpace: isPriv)
+        if resetAll {
+            if let savedActive = store.storage.activeSearchSourceGroupId(isPrivateSpace: isPriv),
+               groups.contains(where: { $0.id == savedActive })
+            {
+                sourceSelectionMode = .fixedGroup(groupId: savedActive)
+            } else {
+                sourceSelectionMode = .all
             }
+            return
         }
-        knownSearchableSiteKeys = latestKeys
+        if case .fixedGroup(let gid) = sourceSelectionMode,
+           !groups.contains(where: { $0.id == gid })
+        {
+            sourceSelectionMode = .all
+        }
     }
 
     private func cancelPendingSearchRefresh() {
@@ -1981,6 +1999,15 @@ public final class SearchViewController: UIViewController,
             historyRevision &+= 1
         }
 
+        let isPriv = store.isPrivacySpaceUnlocked
+        let savedGroups = store.storage.searchSourceGroups(isPrivateSpace: isPriv)
+        let allEligible = eligibleSearchableSites()
+        let targetSites = SearchSourceScopeResolver.resolveTargetSites(
+            mode: sourceSelectionMode,
+            groups: savedGroups,
+            eligibleSites: allEligible
+        )
+
         #if DEBUG || targetEnvironment(simulator)
         if store.isSimulatorDemoMode {
             let lower = trimmed.lowercased()
@@ -1991,14 +2018,16 @@ public final class SearchViewController: UIViewController,
                     || $0.actor.lowercased().contains(lower)
             }
             let pool = matched.isEmpty ? SimulatorDemoFixtures.videos : matched
+            let demoSites = targetSites.isEmpty ? [SimulatorDemoFixtures.demoSite, SimulatorDemoFixtures.demoSiteAlt] : targetSites
             var demoHits: [(site: CmsSite, video: CmsVideo)] = []
             for v in pool {
-                demoHits.append((SimulatorDemoFixtures.demoSite, v))
-                demoHits.append((SimulatorDemoFixtures.demoSiteAlt, v))
+                for site in demoSites {
+                    demoHits.append((site, v))
+                }
             }
             rawHits = demoHits
-            totalSitesToSearch = 2
-            completedSitesCount = 2
+            totalSitesToSearch = demoSites.count
+            completedSitesCount = demoSites.count
             isSearching = false
             recomputeAggregatedGroups()
             updateProgressPill()
@@ -2008,10 +2037,6 @@ public final class SearchViewController: UIViewController,
             return
         }
         #endif
-
-        let allEligible = eligibleSearchableSites()
-        let activeKeySet = selectedSiteKeys.intersection(Set(allEligible.map(\.key)))
-        let targetSites = allEligible.filter { activeKeySet.isEmpty || activeKeySet.contains($0.key) }
 
         guard !targetSites.isEmpty else {
             isSearching = false
@@ -2178,7 +2203,116 @@ public final class SearchViewController: UIViewController,
         )
     }
 
-    // MARK: - Dynamic Bars (Progress, Site Filter Strip, Verification Banner, AI Strip)
+    // MARK: - Dynamic Bars (Source Scope, Progress, Site Filter Strip, Verification Banner, AI Strip)
+
+    private func rebuildSourceScopeStrip() {
+        for sub in sourceScopeStack.arrangedSubviews {
+            sourceScopeStack.removeArrangedSubview(sub)
+            sub.removeFromSuperview()
+        }
+
+        let isPriv = store.isPrivacySpaceUnlocked
+        let sites = eligibleSearchableSites()
+        let groups = store.storage.searchSourceGroups(isPrivateSpace: isPriv)
+
+        if case .fixedGroup(let gid) = sourceSelectionMode,
+           !groups.contains(where: { $0.id == gid })
+        {
+            sourceSelectionMode = .all
+        }
+
+        // Update top-right filter button icon to reflect whether a filtered scope is active
+        let summary = SearchSourceScopeResolver.scopeSummary(
+            mode: sourceSelectionMode,
+            groups: groups,
+            eligibleSites: sites
+        )
+        let filterIconName = summary.isFiltered
+            ? "line.horizontal.3.decrease.circle.fill"
+            : "line.horizontal.3.decrease.circle"
+        navigationItem.rightBarButtonItem?.image = MarcoSymbols.image(filterIconName, pointSize: 17, weight: .medium)
+        navigationItem.rightBarButtonItem?.tintColor = summary.isFiltered ? MarcoColors.accentTint : nil
+
+        // 1. All sources pill
+        let allChip = makeSourceScopePill(
+            title: "全部片源",
+            symbol: nil,
+            isSelected: sourceSelectionMode == .all
+        ) { [weak self] in
+            MarcoHaptics.selection()
+            self?.applySearchScope(.all, triggerSearchIfQueryPresent: true)
+        }
+        sourceScopeStack.addArrangedSubview(allChip)
+
+        // 2. Saved fixed source groups
+        let eligibleKeySet = Set(sites.map(\.key))
+        for group in groups {
+            let matchedCount = SearchSourceScopeResolver.normalizeSiteKeys(group.siteKeys)
+                .filter { eligibleKeySet.contains($0) }
+                .count
+            let isSelected = (sourceSelectionMode == .fixedGroup(groupId: group.id))
+            let chip = makeSourceScopePill(
+                title: "\(group.name) (\(matchedCount))",
+                symbol: "folder.fill",
+                isSelected: isSelected
+            ) { [weak self] in
+                MarcoHaptics.selection()
+                self?.applySearchScope(.fixedGroup(groupId: group.id), triggerSearchIfQueryPresent: true)
+            }
+            sourceScopeStack.addArrangedSubview(chip)
+        }
+
+        // 3. One-time single / multi source selector pill
+        let isAdHoc = sourceSelectionMode.isOneTimeAdHoc
+        let adHocTitle = isAdHoc ? summary.badgeTitle : "单次选源"
+        let adHocChip = makeSourceScopePill(
+            title: adHocTitle,
+            symbol: "checklist",
+            isSelected: isAdHoc
+        ) { [weak self] in
+            guard let self = self else { return }
+            MarcoHaptics.selection()
+            self.presentFilterSheet(barButtonItem: nil, sourceView: self.sourceScopeScroll, initialTab: .oneTimeSelection)
+        }
+        sourceScopeStack.addArrangedSubview(adHocChip)
+
+        // 4. Manage / create fixed groups pill
+        let manageChip = makeSourceScopePill(
+            title: groups.isEmpty ? "+ 固定分组" : "管理分组",
+            symbol: "plus.circle",
+            isSelected: false
+        ) { [weak self] in
+            guard let self = self else { return }
+            MarcoHaptics.selection()
+            self.presentFilterSheet(barButtonItem: nil, sourceView: self.sourceScopeScroll, initialTab: .fixedGroups)
+        }
+        sourceScopeStack.addArrangedSubview(manageChip)
+    }
+
+    private func makeSourceScopePill(
+        title: String,
+        symbol: String?,
+        isSelected: Bool,
+        action: @escaping () -> Void
+    ) -> UIButton {
+        let btn = UIButton(type: .system)
+        btn.setTitle(title, for: .normal)
+        btn.titleLabel?.font = UIFont.systemFont(ofSize: 12, weight: isSelected ? .bold : .semibold)
+        btn.setTitleColor(isSelected ? .white : MarcoColors.primaryText, for: .normal)
+        btn.backgroundColor = isSelected ? MarcoColors.accentTint : MarcoColors.cardSurface
+        btn.applyContinuousCorners(14)
+        if !isSelected {
+            btn.applyHairlineBorder()
+        }
+        if let symbol {
+            btn.setImage(MarcoSymbols.image(symbol, pointSize: 11, weight: .semibold), for: .normal)
+            btn.tintColor = isSelected ? .white : MarcoColors.accentTint
+            btn.imageEdgeInsets = UIEdgeInsets(top: 0, left: -2, bottom: 0, right: 3)
+        }
+        btn.contentEdgeInsets = UIEdgeInsets(top: 5, left: 10, bottom: 5, right: 10)
+        btn.addAction(UIAction { _ in action() }, for: .touchUpInside)
+        return btn
+    }
 
     private func updateProgressPill() {
         guard hasPerformedSearch else {
@@ -2187,12 +2321,18 @@ public final class SearchViewController: UIViewController,
             return
         }
         progressBarView.isHidden = false
+        let summary = SearchSourceScopeResolver.scopeSummary(
+            mode: sourceSelectionMode,
+            groups: store.storage.searchSourceGroups(isPrivateSpace: store.isPrivacySpaceUnlocked),
+            eligibleSites: eligibleSearchableSites()
+        )
+        let scopeSuffix = summary.isFiltered ? "（\(summary.badgeTitle)）" : ""
         if isSearching {
             progressSpinner.startAnimating()
-            progressLabel.text = "已搜索 \(completedSitesCount)/\(totalSitesToSearch) 个片源 · 找到 \(aggregatedGroups.count) 部"
+            progressLabel.text = "已搜索 \(completedSitesCount)/\(totalSitesToSearch) 个片源\(scopeSuffix) · 找到 \(aggregatedGroups.count) 部"
         } else {
             progressSpinner.stopAnimating()
-            progressLabel.text = "搜索完成 · 共 \(aggregatedGroups.count) 部作品（\(rawHits.count) 条片源）"
+            progressLabel.text = "搜索完成\(scopeSuffix) · 共 \(aggregatedGroups.count) 部作品（\(rawHits.count) 条片源）"
         }
     }
 
@@ -2474,6 +2614,9 @@ public final class SearchViewController: UIViewController,
         let hadCrossSpacePending = pendingVerifications.values.contains { $0.site.isEffectivelyPrivate != isPrivacyUnlocked }
         if privacyToggled || hadCrossSpaceHits || hadCrossSpacePending {
             syncSearchableSiteSelection(resetAll: privacyToggled)
+            if isViewLoaded {
+                rebuildSourceScopeStrip()
+            }
             historyRevision &+= 1
             for (siteKey, task) in retryTasks {
                 let isPrivKey = store.config.isPrivateSiteKey(siteKey)
@@ -2517,6 +2660,7 @@ public final class SearchViewController: UIViewController,
 
         needsStateRefreshWhenVisible = false
         syncSearchableSiteSelection(resetAll: false)
+        rebuildSourceScopeStrip()
         historyRevision &+= 1
         if !hasPerformedSearch {
             applySnapshot()
@@ -2597,23 +2741,28 @@ public final class SearchViewController: UIViewController,
         presentFilterSheet(barButtonItem: sender, sourceView: nil)
     }
 
-    private func presentFilterSheet(barButtonItem: UIBarButtonItem?, sourceView: UIView?) {
+    private func presentFilterSheet(
+        barButtonItem: UIBarButtonItem?,
+        sourceView: UIView?,
+        initialTab: SearchSourcePickerSheetViewController.InitialTab = .oneTimeSelection
+    ) {
         syncSearchableSiteSelection(resetAll: false)
         let sites = eligibleSearchableSites()
-        let prev = selectedSiteKeys
-        let vc = SearchFilterSheetViewController(
+        let vc = SearchSourcePickerSheetViewController(
+            store: store,
             sites: sites,
-            selectedKeys: selectedSiteKeys.isEmpty ? Set(sites.map(\.key)) : selectedSiteKeys
-        ) { [weak self] next in
-            guard let self = self else { return }
-            self.selectedSiteKeys = next.isEmpty ? Set(sites.map(\.key)) : next
-            if self.selectedSiteKeys != prev && !self.currentQuery.isEmpty {
-                self.startStreamingSearch(query: self.currentQuery, preserveAiSuggestions: !self.aiSuggestions.isEmpty)
+            currentMode: sourceSelectionMode,
+            initialTab: initialTab,
+            onApplyScope: { [weak self] nextScope in
+                self?.applySearchScope(nextScope, triggerSearchIfQueryPresent: true)
+            },
+            onGroupsChanged: { [weak self] in
+                self?.rebuildSourceScopeStrip()
             }
-        }
+        )
         let options = MarcoModalOptions(
             detents: [.medium, .large],
-            preferredFormSheetSize: CGSize(width: 420, height: 520),
+            preferredFormSheetSize: CGSize(width: 440, height: 540),
             sourceView: sourceView,
             barButtonItem: barButtonItem,
             wrapInNavigationController: true

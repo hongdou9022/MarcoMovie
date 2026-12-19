@@ -1145,9 +1145,59 @@ public final class QuarkDriveClient: @unchecked Sendable {
         return toDelete.count
     }
 
-    internal static func parseTranscodeVariants(
+    internal static func isHlsTranscodeCandidate(
+        choice: [String: Any] = [:],
+        videoInfo: [String: Any] = [:],
+        url: URL
+    ) -> Bool {
+        let lowerUrl = url.absoluteString.lowercased()
+        let lowerPath = url.path.lowercased()
+        let lowerQuery = (url.query ?? "").lowercased()
+        if url.pathExtension.lowercased() == "m3u8"
+            || lowerUrl.contains(".m3u8")
+            || lowerPath.contains("/m3u8")
+            || lowerPath.contains("/hls")
+            || lowerQuery.contains("type=m3u8")
+            || lowerQuery.contains("format=m3u8")
+            || lowerQuery.contains("type=hls")
+            || lowerQuery.contains("format=hls")
+        {
+            return true
+        }
+        let formatHints = [
+            Self.str(choice["format"]),
+            Self.str(choice["mime_type"]),
+            Self.str(choice["media_type"]),
+            Self.str(videoInfo["format"]),
+            Self.str(videoInfo["mime_type"]),
+            Self.str(videoInfo["media_type"]),
+        ]
+        for hint in formatHints {
+            let lower = hint.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+            if lower.isEmpty { continue }
+            if lower == "m3u8" || lower == "hls" || lower.contains("mpegurl") || lower.contains("m3u8") {
+                return true
+            }
+        }
+        return false
+    }
+
+    internal static func isUnusableProbeResult(status: Int, contentType: String) -> Bool {
+        if status == 412 || status == 403 || status == 404 || status == 400 || status == 410 || status == 416 || status == 429 {
+            return true
+        }
+        if (500...599).contains(status) {
+            return true
+        }
+        if (200...299).contains(status) && NetdiskRangeProxyServer.isNonMediaErrorContentType(contentType) {
+            return true
+        }
+        return false
+    }
+
+    internal static func parseTranscodeVariantsDetailed(
         from payload: [String: Any]
-    ) -> [(rank: Int, tier: String, badge: String, url: URL)] {
+    ) -> [(rank: Int, tier: String, badge: String, url: URL, isHls: Bool)] {
         guard let dataObj = payload["data"] as? [String: Any],
               let list = dataObj["video_list"] as? [[String: Any]]
         else {
@@ -1155,7 +1205,7 @@ public final class QuarkDriveClient: @unchecked Sendable {
         }
         let rankMap: [String: Int] = ["4k": 6, "2k": 5, "super": 4, "high": 3, "low": 2, "normal": 1]
         let badgeMap: [String: String] = ["4k": "4K HDR", "2k": "2K", "super": "1080P", "high": "720P", "low": "标清", "normal": "流畅"]
-        var scored: [(score: Int, rank: Int, tier: String, badge: String, url: URL)] = []
+        var scored: [(score: Int, rank: Int, tier: String, badge: String, url: URL, isHls: Bool)] = []
         for choice in list {
             if (choice["available"] as? Bool) == false { continue }
             guard let vInfo = choice["video_info"] as? [String: Any] else { continue }
@@ -1165,16 +1215,20 @@ public final class QuarkDriveClient: @unchecked Sendable {
             let height = Self.intVal(vInfo["height"])
             let rank = rankMap[res] ?? (height / 360)
             let badge = badgeMap[res] ?? (height > 0 ? "\(height)P" : "转码")
-            let lowerUrl = url.absoluteString.lowercased()
-            let isM3u8 = url.pathExtension.lowercased() == "m3u8"
-                || lowerUrl.contains(".m3u8")
-                || lowerUrl.contains("type=m3u8")
-                || lowerUrl.contains("format=m3u8")
+            let isM3u8 = Self.isHlsTranscodeCandidate(choice: choice, videoInfo: vInfo, url: url)
             let score = rank * 2 + (isM3u8 ? 0 : 1)
-            scored.append((score, rank, res, badge, url))
+            scored.append((score, rank, res, badge, url, isM3u8))
         }
         scored.sort { $0.score > $1.score }
-        return scored.map { (rank: $0.rank, tier: $0.tier, badge: $0.badge, url: $0.url) }
+        return scored.map { (rank: $0.rank, tier: $0.tier, badge: $0.badge, url: $0.url, isHls: $0.isHls) }
+    }
+
+    internal static func parseTranscodeVariants(
+        from payload: [String: Any]
+    ) -> [(rank: Int, tier: String, badge: String, url: URL)] {
+        parseTranscodeVariantsDetailed(from: payload).map {
+            (rank: $0.rank, tier: $0.tier, badge: $0.badge, url: $0.url)
+        }
     }
 
     private final class CallerCookieTracker: @unchecked Sendable {
@@ -1774,9 +1828,10 @@ public final class QuarkDriveClient: @unchecked Sendable {
         // Step 5: Fetch original download URL AND transcode variants (`available != false`)
         var activeOwnedFid = ownedFid
         var originalUrl: URL?
-        var transcodeVariants: [(rank: Int, tier: String, badge: String, url: URL)] = []
+        var transcodeVariants: [(rank: Int, tier: String, badge: String, url: URL, isHls: Bool)] = []
         var downloadError: Error?
         var transcodeError: Error?
+        var originalProbeIsHls = false
 
         func extractDownloadFromPayload(_ dlPayload: [String: Any], targetFid: String) -> (url: URL, fileName: String)? {
             guard let files = dlPayload["data"] as? [[String: Any]] else { return nil }
@@ -1868,7 +1923,7 @@ public final class QuarkDriveClient: @unchecked Sendable {
                         cookieBox: cookieBox,
                         onCookieRotated: onCookieRotated
                     )
-                    transcodeVariants = Self.parseTranscodeVariants(from: playPayload)
+                    transcodeVariants = Self.parseTranscodeVariantsDetailed(from: playPayload)
                 } catch {
                     if Self.isFatalAuthOrCancellation(error) { throw error }
                     transcodeError = error
@@ -1878,16 +1933,17 @@ public final class QuarkDriveClient: @unchecked Sendable {
 
         let prefLower = preferredQuality.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
 
-        // Step 5b: Lightweight zero-body Range probe on real Quark CDN URLs to catch HTTP 412 / 403
-        // before handing a dead original stream to the player; refresh __puus + v3 UA and retry, or
-        // degrade automatically to transcoded fMP4 / HLS when original CDN remains blocked.
+        // Step 5b: Lightweight zero-body Range probe on real Quark CDN URLs to catch HTTP 412 / 403 / 404 / 5xx
+        // or HTML/JSON/XML error payloads before handing a dead original stream to the player; refresh __puus + v3 UA
+        // and retry on 412, or degrade automatically to transcoded fMP4 / HLS when original CDN remains unusable.
         if prefLower != "1080p",
+           prefLower != "transcode",
            var candidateOrig = originalUrl,
            Self.shouldProbeQuarkDownloadUrl(candidateOrig)
         {
-            var probeStatus = await probeDownloadRangeStatus(url: candidateOrig, cookieBox: cookieBox)
+            var probeInfo = await probeDownloadRangeInfo(url: candidateOrig, cookieBox: cookieBox)
             try Task.checkCancellation()
-            if probeStatus == 412 {
+            if probeInfo.status == 412 {
                 _ = try await refreshPuusSession(cookieBox: cookieBox, onCookieRotated: onCookieRotated)
                 if let savedFid = activeOwnedFid {
                     do {
@@ -1900,7 +1956,7 @@ public final class QuarkDriveClient: @unchecked Sendable {
                         if let extracted = extractDownloadFromPayload(retryDlPayload, targetFid: savedFid) {
                             originalUrl = extracted.url
                             candidateOrig = extracted.url
-                            probeStatus = await probeDownloadRangeStatus(url: candidateOrig, cookieBox: cookieBox)
+                            probeInfo = await probeDownloadRangeInfo(url: candidateOrig, cookieBox: cookieBox)
                             try Task.checkCancellation()
                         }
                     } catch {
@@ -1909,9 +1965,13 @@ public final class QuarkDriveClient: @unchecked Sendable {
                     }
                 }
             }
-            if probeStatus == 412 || probeStatus == 403 {
+            if Self.isUnusableProbeResult(status: probeInfo.status, contentType: probeInfo.contentType) {
                 originalUrl = nil
-                downloadError = MarcoError.networkFailure("夸克原画下载被拒（HTTP \(probeStatus)）")
+                if (200...299).contains(probeInfo.status) {
+                    downloadError = MarcoError.networkFailure("夸克原画返回非媒体内容（\(probeInfo.contentType)）")
+                } else {
+                    downloadError = MarcoError.networkFailure("夸克原画下载不可用（HTTP \(probeInfo.status)）")
+                }
                 if transcodeVariants.isEmpty, let savedFid = activeOwnedFid {
                     do {
                         let retryPlayPayload = try await authedRequest(
@@ -1924,17 +1984,21 @@ public final class QuarkDriveClient: @unchecked Sendable {
                             cookieBox: cookieBox,
                             onCookieRotated: onCookieRotated
                         )
-                        transcodeVariants = Self.parseTranscodeVariants(from: retryPlayPayload)
+                        transcodeVariants = Self.parseTranscodeVariantsDetailed(from: retryPlayPayload)
                     } catch {
                         if Self.isFatalAuthOrCancellation(error) { throw error }
                         if transcodeError == nil { transcodeError = error }
                     }
                 }
+            } else if (200...299).contains(probeInfo.status),
+                      probeInfo.contentType.lowercased().contains("mpegurl")
+            {
+                originalProbeIsHls = true
             }
         }
 
         // Share transcode fallback when quota-full/save failure prevented saving or owned download/play returned no stream
-        if originalUrl == nil && transcodeVariants.isEmpty {
+        if (originalUrl == nil || prefLower == "transcode") && transcodeVariants.isEmpty {
             do {
                 let sharePlayPayload = try await authedRequest(
                     path: "/1/clouddrive/file/v2/play",
@@ -1949,43 +2013,83 @@ public final class QuarkDriveClient: @unchecked Sendable {
                     cookieBox: cookieBox,
                     onCookieRotated: onCookieRotated
                 )
-                transcodeVariants = Self.parseTranscodeVariants(from: sharePlayPayload)
+                transcodeVariants = Self.parseTranscodeVariantsDetailed(from: sharePlayPayload)
             } catch {
                 if Self.isFatalAuthOrCancellation(error) { throw error }
                 if transcodeError == nil { transcodeError = error }
             }
         }
 
+        func pickWorkingTranscode(
+            preferredTierOrder: [String]?
+        ) async throws -> (variant: (rank: Int, tier: String, badge: String, url: URL, isHls: Bool), isHls: Bool)? {
+            guard !transcodeVariants.isEmpty else { return nil }
+            var ordered: [(rank: Int, tier: String, badge: String, url: URL, isHls: Bool)] = []
+            if let preferredTierOrder = preferredTierOrder {
+                var seenUrls = Set<String>()
+                for tier in preferredTierOrder {
+                    for v in transcodeVariants where v.tier == tier && seenUrls.insert(v.url.absoluteString).inserted {
+                        ordered.append(v)
+                    }
+                }
+                for v in transcodeVariants where seenUrls.insert(v.url.absoluteString).inserted {
+                    ordered.append(v)
+                }
+            } else {
+                ordered = transcodeVariants
+            }
+            for candidate in ordered {
+                try Task.checkCancellation()
+                if Self.shouldProbeQuarkDownloadUrl(candidate.url) {
+                    let info = await probeDownloadRangeInfo(url: candidate.url, cookieBox: cookieBox)
+                    try Task.checkCancellation()
+                    if Self.isUnusableProbeResult(status: info.status, contentType: info.contentType) {
+                        continue
+                    }
+                    let detectedHls = candidate.isHls
+                        || ((200...299).contains(info.status) && info.contentType.lowercased().contains("mpegurl"))
+                    return (candidate, detectedHls)
+                }
+                return (candidate, candidate.isHls)
+            }
+            return nil
+        }
+
         let chosenUrl: URL
         let chosenBadge: String
         let usedTranscode: Bool
+        let chosenIsHls: Bool
 
         if prefLower == "1080p",
-           let match1080 = transcodeVariants.first(where: { $0.tier == "super" })
-               ?? transcodeVariants.first(where: { $0.tier == "high" })
-               ?? transcodeVariants.first(where: { $0.tier == "2k" })
+           let picked = try await pickWorkingTranscode(preferredTierOrder: ["super", "high", "2k"])
         {
-            chosenUrl = match1080.url
-            chosenBadge = match1080.badge
+            chosenUrl = picked.variant.url
+            chosenBadge = picked.variant.badge
             usedTranscode = true
+            chosenIsHls = picked.isHls
+        } else if prefLower == "transcode",
+                  let picked = try await pickWorkingTranscode(preferredTierOrder: nil)
+        {
+            chosenUrl = picked.variant.url
+            chosenBadge = picked.variant.badge
+            usedTranscode = true
+            chosenIsHls = picked.isHls
         } else if let orig = originalUrl {
             chosenUrl = orig
             let inferred = NetdiskShareResolver.inferResolutionBadge(from: selected.fileName, fallbackQuality: "4k_hdr")
             chosenBadge = inferred.isEmpty ? "原画" : inferred
             usedTranscode = false
-        } else if let bestTranscode = transcodeVariants.first {
-            chosenUrl = bestTranscode.url
-            chosenBadge = bestTranscode.badge
+            chosenIsHls = originalProbeIsHls
+        } else if let picked = try await pickWorkingTranscode(preferredTierOrder: nil) {
+            chosenUrl = picked.variant.url
+            chosenBadge = picked.variant.badge
             usedTranscode = true
+            chosenIsHls = picked.isHls
         } else {
             throw saveError ?? downloadError ?? transcodeError ?? MarcoError.networkFailure("夸克未返回可用的原画或转码地址")
         }
 
-        let chosenAbsLower = chosenUrl.absoluteString.lowercased()
-        let isHlsUrl = chosenUrl.pathExtension.lowercased() == "m3u8"
-            || chosenAbsLower.contains(".m3u8")
-            || chosenAbsLower.contains("type=m3u8")
-            || chosenAbsLower.contains("format=m3u8")
+        let isHlsUrl = chosenIsHls || Self.isHlsTranscodeCandidate(url: chosenUrl)
         let inferredContainer: String = {
             if isHlsUrl { return "m3u8" }
             if usedTranscode { return "mp4" }
@@ -2553,7 +2657,14 @@ public final class QuarkDriveClient: @unchecked Sendable {
         url: URL,
         cookieBox: CookieBox
     ) async -> Int {
-        guard let originUrl = URL(string: Self.origin) else { return -1 }
+        await probeDownloadRangeInfo(url: url, cookieBox: cookieBox).status
+    }
+
+    private func probeDownloadRangeInfo(
+        url: URL,
+        cookieBox: CookieBox
+    ) async -> (status: Int, contentType: String) {
+        guard let originUrl = URL(string: Self.origin) else { return (-1, "") }
         let policy = NetdiskHeaderPolicy(
             originUrl: originUrl,
             baseHeaders: [
@@ -2567,7 +2678,7 @@ public final class QuarkDriveClient: @unchecked Sendable {
         )
         var currentUrl = url
         for _ in 0..<6 {
-            if Task.isCancelled { return -1 }
+            if Task.isCancelled { return (-1, "") }
             var req = URLRequest(url: currentUrl, cachePolicy: .reloadIgnoringLocalCacheData, timeoutInterval: 8)
             req.httpMethod = "GET"
             req.httpShouldHandleCookies = false
@@ -2575,7 +2686,7 @@ public final class QuarkDriveClient: @unchecked Sendable {
                 req.setValue(v, forHTTPHeaderField: k)
             }
             guard let http = try? await httpClient.probeResponseHeaders(req) else {
-                return -1
+                return (-1, "")
             }
             if [301, 302, 303, 307, 308].contains(http.statusCode),
                let loc = http.value(forHTTPHeaderField: "Location")?.trimmingCharacters(in: .whitespacesAndNewlines),
@@ -2587,9 +2698,9 @@ public final class QuarkDriveClient: @unchecked Sendable {
                 currentUrl = nextUrl
                 continue
             }
-            return http.statusCode
+            return (http.statusCode, http.value(forHTTPHeaderField: "Content-Type") ?? "")
         }
-        return -1
+        return (-1, "")
     }
 
     private static func extractSavedFid(_ data: Any?) -> String {

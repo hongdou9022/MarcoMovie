@@ -1068,6 +1068,115 @@ final class PadAdaptationLineSelectionAndUpdateTests: XCTestCase {
         XCTAssertTrue(urlsVisited.value.contains(where: { $0 == AppUpdateService.defaultManifestUrl }))
         XCTAssertTrue(urlsVisited.value.contains(where: { $0.contains("api.github.com") }))
     }
+
+    func testAppUpdateServiceUsesDedicatedOtaChannelAndTrustsOtaProxyPath() async throws {
+        XCTAssertEqual(
+            AppUpdateService.mirrorManifestUrl,
+            "https://marcotv.wlj9919.top/movie/updates/ios-ota.json"
+        )
+        XCTAssertEqual(
+            AppUpdateService.defaultManifestUrl,
+            "https://marcotv.wlj9919.top/movie/updates/ios-ota.json"
+        )
+        XCTAssertEqual(
+            AppUpdateService.officialDownloadPageUrl,
+            "https://marcotv.wlj9919.top/movie/"
+        )
+
+        let mainOtaUrl = URL(string: "https://marcotv.wlj9919.top/movie/ota/MarcoMovie-0.8.19-ios-iphone-ipad-unsigned.ipa")!
+        let ios14OtaUrl = URL(string: "https://marcotv.wlj9919.top/movie/ota/MarcoMovie-0.8.19-ios14-unsigned.ipa")!
+        XCTAssertTrue(AppUpdateService.isTrustedAssetUrl(mainOtaUrl))
+        XCTAssertTrue(AppUpdateService.isTrustedAssetUrl(ios14OtaUrl))
+        XCTAssertNoThrow(try AppUpdateService.trollStoreInstallUrl(for: mainOtaUrl))
+
+        let mainSha = String(repeating: "a", count: 64)
+        let ios14Sha = String(repeating: "b", count: 64)
+        let otaFeedJson = """
+        {
+          "schema": 1,
+          "platform": "ios",
+          "versionName": "0.8.19",
+          "prerelease": false,
+          "staged": true,
+          "notes": "- 修复播放器与网盘同步体验",
+          "packages": {
+            "MarcoMovie-0.8.19-ios-iphone-ipad-unsigned.ipa": {
+              "size": 65580008,
+              "sha256": "\(mainSha)",
+              "url": "\(mainOtaUrl.absoluteString)",
+              "github_asset_id": 123456789
+            },
+            "MarcoMovie-0.8.19-ios14-unsigned.ipa": {
+              "size": 68121727,
+              "sha256": "\(ios14Sha)",
+              "url": "\(ios14OtaUrl.absoluteString)",
+              "github_asset_id": 987654321
+            }
+          },
+          "ios14": {
+            "size": 68121727,
+            "sha256": "\(ios14Sha)",
+            "url": "\(ios14OtaUrl.absoluteString)",
+            "github_asset_id": 987654321
+          }
+        }
+        """
+        let rel15 = try AppUpdateService.parseReleaseJson(Data(otaFeedJson.utf8), preferIos14: false)
+        XCTAssertEqual(rel15.version, "0.8.19")
+        XCTAssertEqual(rel15.downloadUrl, mainOtaUrl.absoluteString)
+        XCTAssertEqual(rel15.sha256, mainSha)
+
+        let rel14 = try AppUpdateService.parseReleaseJson(Data(otaFeedJson.utf8), preferIos14: true)
+        XCTAssertEqual(rel14.version, "0.8.19")
+        XCTAssertEqual(rel14.downloadUrl, ios14OtaUrl.absoluteString)
+        XCTAssertEqual(rel14.sha256, ios14Sha)
+
+        // Day-0 OTA feed hits updateAvailable immediately without probing GitHub Releases
+        let urlsVisited = UpdateTestLockedBox<[String]>([])
+        UpdateResumeMockURLProtocol.setHandler { req in
+            let urlStr = req.url?.absoluteString ?? ""
+            urlsVisited.mutate { $0.append(urlStr) }
+            return UpdateMockSegmentResponse(
+                statusCode: 200,
+                headers: ["Content-Type": "application/json"],
+                body: Data(otaFeedJson.utf8)
+            )
+        }
+        let service = AppUpdateService(
+            manifestUrl: AppUpdateService.defaultManifestUrl,
+            fallbackReleasesUrl: AppUpdateService.githubReleasesUrl,
+            session: makeUpdateMockSession()
+        )
+        let (relation, release) = try await service.checkForUpdate(
+            currentVersion: "0.8.18",
+            currentBuild: 125,
+            preferIos14: false
+        )
+        XCTAssertEqual(relation, .updateAvailable)
+        XCTAssertEqual(release.version, "0.8.19")
+        XCTAssertEqual(release.downloadUrl, mainOtaUrl.absoluteString)
+        XCTAssertEqual(urlsVisited.value, ["https://marcotv.wlj9919.top/movie/updates/ios-ota.json"])
+
+        // Manual-download-only feed (packages: {}) also parses cleanly and returns without GitHub fallback
+        let manualOnlyJson = """
+        {
+          "schema": 1,
+          "platform": "ios",
+          "versionName": "0.8.18",
+          "prerelease": false,
+          "notes": "- 本次升级切换新更新通道，需手动覆盖安装（保留全部数据）\\n- 请点下方「打开官方下载站」从夸克或百度网盘获取新版",
+          "packages": {}
+        }
+        """
+        let manualParsed = try AppUpdateService.parseReleaseJson(Data(manualOnlyJson.utf8), preferIos14: false)
+        XCTAssertEqual(manualParsed.version, "0.8.18")
+        XCTAssertEqual(manualParsed.downloadUrl, "")
+        XCTAssertEqual(manualParsed.sha256, "")
+        let manualSummary = AppUpdateService.summarizeReleaseNotes(manualParsed.releaseNotes, maxItems: 4, maxLineLength: 44)
+        XCTAssertTrue(manualSummary.contains("本次升级切换新更新通道"))
+        XCTAssertTrue(manualSummary.contains("打开官方下载站"))
+    }
 }
+
 
 

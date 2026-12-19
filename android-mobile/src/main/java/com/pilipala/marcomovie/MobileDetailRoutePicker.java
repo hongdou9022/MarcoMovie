@@ -1083,7 +1083,7 @@ final class MobileDetailRoutePicker {
             return !cancelled
                     && !a.isTerminating()
                     && ticket == a.generation
-                    && context.matches(a.config, a.privateMode, a.engineEpoch);
+                    && context.matchesSession(a.config, a.privateMode);
         }
 
         String activeDepotId() {
@@ -1702,6 +1702,7 @@ final class MobileDetailRoutePicker {
         if (a == null || cfg == null || cfg.sites == null) return Collections.emptyList();
         List<Cms.Site> avail = new ArrayList<>();
         Set<String> warmKeys = new LinkedHashSet<>();
+        MainActivity.pruneExpiredQuarantinedFinishSites();
         for (Cms.Site s : cfg.sites) {
             if (s == null
                     || !a.available(s)

@@ -296,6 +296,7 @@ final class PrivacySpace {
         a.ui.removeCallbacks(a.learnPendingTitles);
         a.pendingTitles.clear();
         a.phonetic = null;
+        TvOnlineSuggest.clearCache();
         active = privateMode;
         if (!privateMode) {
             VideoSkipStore.clearPrivateRecords();

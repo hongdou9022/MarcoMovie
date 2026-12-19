@@ -326,13 +326,15 @@ public final class AppStateStore {
                 async let smbReboundTask = SmbMediaStreamProxy.shared.recoverAfterForegroundResume()
                 async let catpawReboundTask = CatpawSourceHost.shared.onAppResumed()
                 async let pythonReboundTask = PythonSourceHost.shared.onAppResumed()
+                async let jsProxyReboundTask = cmsClientRef.recoverLocalProxiesAfterForegroundResume()
 
                 let headerRebound = await headerReboundTask
                 let rangeRebound = await rangeReboundTask
                 let smbRebound = await smbReboundTask
                 let catpawRebound = await catpawReboundTask
                 let pythonRebound = await pythonReboundTask
-                let anyProxyRebound = headerRebound || rangeRebound || smbRebound || catpawRebound || pythonRebound
+                let jsProxyRebound = await jsProxyReboundTask
+                let anyProxyRebound = headerRebound || rangeRebound || smbRebound || catpawRebound || pythonRebound || jsProxyRebound
 
                 if bgDuration >= 8.0 || anyProxyRebound {
                     cmsClientRef.resetNetworkConnectionsAndPools(drainScriptHosts: false)
@@ -353,6 +355,7 @@ public final class AppStateStore {
                             "smbProxyRebound": smbRebound,
                             "catpawRebound": catpawRebound,
                             "pythonRebound": pythonRebound,
+                            "jsProxyRebound": jsProxyRebound,
                             "anyProxyRebound": anyProxyRebound,
                         ]
                     )
@@ -381,15 +384,17 @@ public final class AppStateStore {
         async let smbReboundTask = SmbMediaStreamProxy.shared.recoverAfterForegroundResume()
         async let catpawReboundTask = CatpawSourceHost.shared.onAppResumed()
         async let pythonReboundTask = PythonSourceHost.shared.onAppResumed()
+        async let jsProxyReboundTask = cmsClientRef.recoverLocalProxiesAfterForegroundResume()
 
-        let (headerRebound, rangeRebound, smbRebound, catpawRebound, pythonRebound) = await (
+        let (headerRebound, rangeRebound, smbRebound, catpawRebound, pythonRebound, jsProxyRebound) = await (
             headerReboundTask,
             rangeReboundTask,
             smbReboundTask,
             catpawReboundTask,
-            pythonReboundTask
+            pythonReboundTask,
+            jsProxyReboundTask
         )
-        let anyRebound = headerRebound || rangeRebound || smbRebound || catpawRebound || pythonRebound
+        let anyRebound = headerRebound || rangeRebound || smbRebound || catpawRebound || pythonRebound || jsProxyRebound
         if rotatePools || anyRebound {
             cmsClientRef.resetNetworkConnectionsAndPools(drainScriptHosts: false)
             PlaybackStreamPrewarmer.shared.invalidateAll()

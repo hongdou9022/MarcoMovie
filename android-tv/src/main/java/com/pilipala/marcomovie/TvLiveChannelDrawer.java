@@ -86,8 +86,11 @@ final class TvLiveChannelDrawer {
         final long builtAt;
         final List<ChannelVm> rows;
 
-        PreparedRows(List<LiveCatalog.Channel> group, List<LiveCatalog.Channel> order,
-                Set<String> favorites, LiveEpgService.Guide guide) {
+        PreparedRows(
+                List<LiveCatalog.Channel> group,
+                List<LiveCatalog.Channel> order,
+                Set<String> favorites,
+                LiveEpgService.Guide guide) {
             this.group = group;
             this.order = order;
             this.favorites = favorites;
@@ -96,10 +99,12 @@ final class TvLiveChannelDrawer {
             rows = ChannelVm.build(group, order, favorites, guide, System.currentTimeMillis());
         }
 
-        boolean matches(List<LiveCatalog.Channel> group, LiveSession session, Set<String> favorites) {
+        boolean matches(
+                List<LiveCatalog.Channel> group, LiveSession session, Set<String> favorites) {
             return guide == session.epgGuide
                     && (guide == null || SystemClock.elapsedRealtime() - builtAt < 5000L)
-                    && this.favorites.equals(favorites) && this.group.equals(group)
+                    && this.favorites.equals(favorites)
+                    && this.group.equals(group)
                     && order.equals(session.channels);
         }
     }
@@ -117,7 +122,8 @@ final class TvLiveChannelDrawer {
 
     static void clearNumber(MainActivity a) {
         TvLiveChannelDrawer active = activeDrawerRef == null ? null : activeDrawerRef.get();
-        if (active != null && active.a == a && active.numberInput != null) active.numberInput.clear();
+        if (active != null && active.a == a && active.numberInput != null)
+            active.numberInput.clear();
     }
 
     static void dismissIfShowing() {
@@ -147,7 +153,11 @@ final class TvLiveChannelDrawer {
     }
 
     static void prepareRows(MainActivity a) {
-        if (a.isFinishing() || a.isDestroyed() || a.liveSession == null || !a.isTvDevice() || isShowing()) return;
+        if (a.isFinishing()
+                || a.isDestroyed()
+                || a.liveSession == null
+                || !a.isTvDevice()
+                || isShowing()) return;
         if (a.preparedLiveDrawer != null && a.preparedLiveDrawer.session == a.liveSession) return;
         TvLiveChannelDrawer drawer = new TvLiveChannelDrawer(a);
         a.preparedLiveDrawer = drawer;
@@ -157,17 +167,25 @@ final class TvLiveChannelDrawer {
         List<LiveCatalog.Channel> order = new ArrayList<>(drawer.session.channels);
         Set<String> favorites = new HashSet<>(LivePreferences.loadFavorites(a));
         LiveEpgService.Guide guide = drawer.session.epgGuide;
-        a.pageWorker.submit(() -> {
-            PreparedRows rows = new PreparedRows(channels, order, favorites, guide);
-            a.ui.post(() -> {
-                if (a.preparedLiveDrawer == drawer) drawer.preparedRows = rows;
-            });
-        });
+        a.pageWorker.submit(
+                () -> {
+                    PreparedRows rows = new PreparedRows(channels, order, favorites, guide);
+                    a.ui.post(
+                            () -> {
+                                if (a.preparedLiveDrawer == drawer) drawer.preparedRows = rows;
+                            });
+                });
     }
 
     static void prepare(MainActivity a) {
-        if (a.isFinishing() || a.isDestroyed() || a.liveSession == null || a.current == null
-                || !a.current.player || !LiveController.isLive(a) || !a.isTvDevice() || isShowing()) return;
+        if (a.isFinishing()
+                || a.isDestroyed()
+                || a.liveSession == null
+                || a.current == null
+                || !a.current.player
+                || !LiveController.isLive(a)
+                || !a.isTvDevice()
+                || isShowing()) return;
         prepareRows(a);
         TvLiveChannelDrawer drawer = a.preparedLiveDrawer;
         if (drawer == null || drawer.dialog != null) return;
@@ -176,29 +194,34 @@ final class TvLiveChannelDrawer {
     }
 
     private void buildWindow() {
-        drawerWidth = Math.min(a.windowWidth(), Math.max(a.dp(600),
-                Math.min(a.dp(704), Math.round(a.windowWidth() * .72f))));
-        dialog = new Dialog(a) {
-            @Override
-            public boolean dispatchKeyEvent(KeyEvent event) {
-                if (closing) return true;
-                if (numberInput.handle(session, event)) return true;
-                if (event.getKeyCode() == KeyEvent.KEYCODE_BACK) {
-                    if (event.getAction() == KeyEvent.ACTION_UP && !event.isCanceled()) {
-                        if (reorderMode) finishReorder();
-                        else close(null);
+        drawerWidth =
+                Math.min(
+                        a.windowWidth(),
+                        Math.max(
+                                a.dp(600),
+                                Math.min(a.dp(704), Math.round(a.windowWidth() * .72f))));
+        dialog =
+                new Dialog(a) {
+                    @Override
+                    public boolean dispatchKeyEvent(KeyEvent event) {
+                        if (closing) return true;
+                        if (!reorderMode && numberInput.handle(session, event)) return true;
+                        if (event.getKeyCode() == KeyEvent.KEYCODE_BACK) {
+                            if (event.getAction() == KeyEvent.ACTION_UP && !event.isCanceled()) {
+                                if (reorderMode) finishReorder();
+                                else close(null);
+                            }
+                            return true;
+                        }
+                        return super.dispatchKeyEvent(event);
                     }
-                    return true;
-                }
-                return super.dispatchKeyEvent(event);
-            }
 
-            @Override
-            public void onWindowFocusChanged(boolean focused) {
-                super.onWindowFocusChanged(focused);
-                if (!focused) menuRelease.reset();
-            }
-        };
+                    @Override
+                    public void onWindowFocusChanged(boolean focused) {
+                        super.onWindowFocusChanged(focused);
+                        if (!focused) menuRelease.reset();
+                    }
+                };
         dialog.requestWindowFeature(Window.FEATURE_NO_TITLE);
         dialog.setCanceledOnTouchOutside(false);
 
@@ -232,8 +255,9 @@ final class TvLiveChannelDrawer {
             WindowManager.LayoutParams lp = w.getAttributes();
             lp.width = drawerWidth;
             lp.height = WindowManager.LayoutParams.MATCH_PARENT;
-            lp.flags |= WindowManager.LayoutParams.FLAG_FULLSCREEN
-                    | WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN;
+            lp.flags |=
+                    WindowManager.LayoutParams.FLAG_FULLSCREEN
+                            | WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN;
             w.setAttributes(lp);
         }
     }
@@ -256,29 +280,38 @@ final class TvLiveChannelDrawer {
         windowReadyAt = SystemClock.elapsedRealtime();
         TvDialogFocusCoordinator.Token focusToken =
                 TvDialogFocusCoordinator.captureAndRegister(a, dialog, null, null);
-        dialog.setOnDismissListener(d -> {
-            a.ui.removeCallbacks(settleGroup);
-            a.ui.removeCallbacks(bindInspector);
-            adapter.flushOrder();
-            adapter.cancelPending();
-            epg.releaseLogo();
-            numberInput.clear();
-            if (activeDrawerRef != null && activeDrawerRef.get() == this) {
-                activeDrawerRef = null;
-                if (a.playbackControls != null) {
-                    Dialog child = a.playbackControls.activeDialog;
-                    a.playbackControls.dialogOpen = child != null && child.isShowing();
-                }
-            }
-            Runnable continuation = afterClose;
-            afterClose = null;
-            TvDialogFocusCoordinator.onDismiss(a, dialog, focusToken, continuation != null);
-            if (continuation != null && a.liveSession == session && !a.isFinishing()
-                    && !a.isDestroyed() && LiveController.isTvLivePlayback(a) && !isShowing()) {
-                continuation.run();
-            }
-            a.ui.post(prepareNext);
-        });
+        dialog.setOnDismissListener(
+                d -> {
+                    a.ui.removeCallbacks(settleGroup);
+                    a.ui.removeCallbacks(bindInspector);
+                    boolean flushedOrder = adapter.flushOrder();
+                    adapter.cancelPending();
+                    if ((flushedOrder || changedOrder) && a.liveSession == session) {
+                        changedOrder = false;
+                        LivePreferences.refreshSession(a, session);
+                    }
+                    epg.releaseLogo();
+                    numberInput.clear();
+                    if (activeDrawerRef != null && activeDrawerRef.get() == this) {
+                        activeDrawerRef = null;
+                        if (a.playbackControls != null) {
+                            Dialog child = a.playbackControls.activeDialog;
+                            a.playbackControls.dialogOpen = child != null && child.isShowing();
+                        }
+                    }
+                    Runnable continuation = afterClose;
+                    afterClose = null;
+                    TvDialogFocusCoordinator.onDismiss(a, dialog, focusToken, continuation != null);
+                    if (continuation != null
+                            && a.liveSession == session
+                            && !a.isFinishing()
+                            && !a.isDestroyed()
+                            && LiveController.isTvLivePlayback(a)
+                            && !isShowing()) {
+                        continuation.run();
+                    }
+                    a.ui.post(prepareNext);
+                });
 
         boolean reduced = FocusMotion.isReducedMotion(a);
         if (!reduced) {
@@ -291,16 +324,23 @@ final class TvLiveChannelDrawer {
         dialog.show();
         shownAt = SystemClock.elapsedRealtime();
         if (!reduced) {
-            frame.animate().translationX(0f).alpha(1f)
-                    .setDuration(TvLiveStyle.DRAWER_ENTER_MS).setInterpolator(slideCurve).start();
+            frame.animate()
+                    .translationX(0f)
+                    .alpha(1f)
+                    .setDuration(TvLiveStyle.DRAWER_ENTER_MS)
+                    .setInterpolator(slideCurve)
+                    .start();
         }
         if (session.epgGuide == null) {
-            LiveController.ensureEpgGuideAsync(a, session, () -> {
-                if (!active() || activeGroup() != boundGroup) return;
-                ChannelVm focused = pendingInspector != null ? pendingInspector : inspected;
-                pendingFocusKey = focused == null ? "" : focused.channelOrderKey;
-                renderChannelList(false);
-            });
+            LiveController.ensureEpgGuideAsync(
+                    a,
+                    session,
+                    () -> {
+                        if (!active() || activeGroup() != boundGroup) return;
+                        ChannelVm focused = pendingInspector != null ? pendingInspector : inspected;
+                        pendingFocusKey = focused == null ? "" : focused.channelOrderKey;
+                        renderChannelList(false);
+                    });
         }
     }
 
@@ -313,17 +353,21 @@ final class TvLiveChannelDrawer {
             dialog.dismiss();
             return;
         }
-        frame.animate().translationX(-frame.getWidth()).alpha(0f)
+        frame.animate()
+                .translationX(-frame.getWidth())
+                .alpha(0f)
                 .setDuration(TvLiveStyle.DRAWER_EXIT_MS)
                 .setInterpolator(MotionTokens.createAccelerateInterpolator())
-                .withEndAction(dialog::dismiss).start();
+                .withEndAction(dialog::dismiss)
+                .start();
     }
 
     private void buildHeader() {
         LinearLayout row = a.row();
         row.setGravity(Gravity.CENTER_VERTICAL);
         String source = session.source == null ? "电视直播" : session.source.name;
-        if (session.source != null && LiveQualityPolicy.MERGED_SOURCE_URL.equals(session.source.url)) {
+        if (session.source != null
+                && LiveQualityPolicy.MERGED_SOURCE_URL.equals(session.source.url)) {
             source = "智能聚合";
         }
         TextView title = a.text("频道列表", TvLiveStyle.T_H1, TvLiveStyle.TEXT);
@@ -332,7 +376,8 @@ final class TvLiveChannelDrawer {
         title.setEllipsize(TextUtils.TruncateAt.END);
         TvLiveStyle.videoShadow(a, title);
         row.addView(title, new LinearLayout.LayoutParams(-2, -2));
-        TextView subtitle = a.text(TvLiveHudPolicy.display(source, ""), TvLiveStyle.T_SUB, TvLiveStyle.MUTED);
+        TextView subtitle =
+                a.text(TvLiveHudPolicy.display(source, ""), TvLiveStyle.T_SUB, TvLiveStyle.MUTED);
         subtitle.setSingleLine(true);
         subtitle.setEllipsize(TextUtils.TruncateAt.END);
         LinearLayout.LayoutParams subtitleParams = new LinearLayout.LayoutParams(0, -2, 1f);
@@ -357,92 +402,128 @@ final class TvLiveChannelDrawer {
         columns.setClipChildren(false);
         columns.setClipToPadding(false);
 
-        rail = new TvLiveGroupRail(a, false, 0L, new TvLiveGroupRail.Listener() {
-            @Override
-            public void onGroup(int index, boolean enter) {
-                if (enter) enterGroup(index);
-                else onGroupFocused(index);
-            }
+        rail =
+                new TvLiveGroupRail(
+                        a,
+                        false,
+                        0L,
+                        new TvLiveGroupRail.Listener() {
+                            @Override
+                            public void onGroup(int index, boolean enter) {
+                                if (enter) enterGroup(index);
+                                else onGroupFocused(index);
+                            }
 
-            @Override
-            public void onManage() {}
+                            @Override
+                            public void onManage() {}
 
-            @Override
-            public boolean onKey(View row, int index, int key, KeyEvent event) {
-                if (key == KeyEvent.KEYCODE_DPAD_LEFT) {
-                    if (event.getAction() == KeyEvent.ACTION_DOWN) FocusMotion.nudgeBoundary(a, row, key);
-                    return true;
-                }
-                if (key == KeyEvent.KEYCODE_DPAD_RIGHT && event.getAction() == KeyEvent.ACTION_DOWN) {
-                    enterGroup(index);
-                    return true;
-                }
-                return false;
-            }
-        });
+                            @Override
+                            public boolean onKey(View row, int index, int key, KeyEvent event) {
+                                if (key == KeyEvent.KEYCODE_DPAD_LEFT) {
+                                    if (event.getAction() == KeyEvent.ACTION_DOWN)
+                                        FocusMotion.nudgeBoundary(a, row, key);
+                                    return true;
+                                }
+                                if (key == KeyEvent.KEYCODE_DPAD_RIGHT
+                                        && event.getAction() == KeyEvent.ACTION_DOWN) {
+                                    enterGroup(index);
+                                    return true;
+                                }
+                                return false;
+                            }
+                        });
         rail.setTag("drawer-group-rail");
-        columns.addView(rail, new LinearLayout.LayoutParams(Math.min(a.dp(136), drawerWidth / 5), -1));
+        columns.addView(
+                rail, new LinearLayout.LayoutParams(Math.min(a.dp(136), drawerWidth / 5), -1));
         columns.addView(separator(), separatorParams());
 
-        adapter = new TvLiveChannelAdapter(a, true, new TvLiveChannelAdapter.Listener() {
-            @Override
-            public void onFocus(ChannelVm row, int position) {
-                if (boundGroup != activeGroup()) return;
-                menuRelease.reset();
-                if (restoreGuide && inspected != null && inspected.channel == row.channel) {
-                    restoreGuide = false;
-                    guide.post(() -> {
-                        if (active() && inspected != null && inspected.channel == row.channel
-                                && adapter.hasListFocus() && pendingInspector == row) guide.requestFocus();
-                    });
-                }
-                pendingInspector = row;
-                a.ui.removeCallbacks(bindInspector);
-                a.ui.postDelayed(bindInspector, TvLiveStyle.INSPECTOR_SETTLE_MS);
-                if (logFirstFocus) {
-                    logFirstFocus = false;
-                    Log.d(TAG, "opened channels=" + adapter.getItemCount() + " focusMs="
-                            + (SystemClock.elapsedRealtime() - startedAt)
-                            + " setupMs=" + (windowReadyAt - startedAt)
-                            + " showMs=" + (shownAt - rowsStartedAt)
-                            + " rowsMs=" + (rowsReadyAt - rowsStartedAt));
-                }
-            }
+        adapter =
+                new TvLiveChannelAdapter(
+                        a,
+                        true,
+                        new TvLiveChannelAdapter.Listener() {
+                            @Override
+                            public void onFocus(ChannelVm row, int position) {
+                                if (boundGroup != activeGroup()) return;
+                                menuRelease.reset();
+                                if (restoreGuide
+                                        && inspected != null
+                                        && inspected.channel == row.channel) {
+                                    restoreGuide = false;
+                                    guide.post(
+                                            () -> {
+                                                if (active()
+                                                        && inspected != null
+                                                        && inspected.channel == row.channel
+                                                        && adapter.hasListFocus()
+                                                        && pendingInspector == row)
+                                                    guide.requestFocus();
+                                            });
+                                }
+                                pendingInspector = row;
+                                a.ui.removeCallbacks(bindInspector);
+                                a.ui.postDelayed(bindInspector, TvLiveStyle.INSPECTOR_SETTLE_MS);
+                                if (logFirstFocus) {
+                                    logFirstFocus = false;
+                                    Log.d(
+                                            TAG,
+                                            "opened channels="
+                                                    + adapter.getItemCount()
+                                                    + " focusMs="
+                                                    + (SystemClock.elapsedRealtime() - startedAt)
+                                                    + " setupMs="
+                                                    + (windowReadyAt - startedAt)
+                                                    + " showMs="
+                                                    + (shownAt - rowsStartedAt)
+                                                    + " rowsMs="
+                                                    + (rowsReadyAt - rowsStartedAt));
+                                }
+                            }
 
-            @Override
-            public void onBlur() {
-                menuRelease.reset();
-            }
+                            @Override
+                            public void onBlur() {
+                                menuRelease.reset();
+                            }
 
-            @Override
-            public void onProgrammeChanged(ChannelVm row) {
-                if (pendingInspector != null && pendingInspector.channel == row.channel) pendingInspector = row;
-                if (inspected != null && inspected.channel == row.channel) bindInspector(row);
-            }
+                            @Override
+                            public void onProgrammeChanged(ChannelVm row) {
+                                if (pendingInspector != null
+                                        && pendingInspector.channel == row.channel)
+                                    pendingInspector = row;
+                                if (inspected != null && inspected.channel == row.channel)
+                                    bindInspector(row);
+                            }
 
-            @Override
-            public void onPlay(ChannelVm row, int position) {
-                if (boundGroup != activeGroup()) return;
-                if (reorderMode) finishReorder();
-                else tune(session.channels.indexOf(row.channel));
-            }
+                            @Override
+                            public void onPlay(ChannelVm row, int position) {
+                                if (boundGroup != activeGroup()) return;
+                                if (reorderMode) finishReorder();
+                                else tune(session.channels.indexOf(row.channel), activeGroupName);
+                            }
 
-            @Override
-            public boolean onKey(View view, ChannelVm row, int position, int key, KeyEvent event) {
-                return channelKey(view, row, position, key, event);
-            }
+                            @Override
+                            public boolean onKey(
+                                    View view,
+                                    ChannelVm row,
+                                    int position,
+                                    int key,
+                                    KeyEvent event) {
+                                return channelKey(view, row, position, key, event);
+                            }
 
-            @Override
-            public void onMenu(ChannelVm row, int position) {
-                if (boundGroup == activeGroup()) showMenu(row);
-            }
-        });
+                            @Override
+                            public void onMenu(ChannelVm row, int position) {
+                                if (boundGroup == activeGroup()) showMenu(row);
+                            }
+                        });
         RecyclerView list = adapter.createList();
         list.setTag("drawer-channel-list");
         columns.addView(list, new LinearLayout.LayoutParams(0, -1, 1f));
         columns.addView(separator(), separatorParams());
-        columns.addView(buildProgrammeColumn(),
-                new LinearLayout.LayoutParams(Math.min(a.dp(208), Math.max(a.dp(176), drawerWidth / 3)), -1));
+        columns.addView(
+                buildProgrammeColumn(),
+                new LinearLayout.LayoutParams(
+                        Math.min(a.dp(208), Math.max(a.dp(176), drawerWidth / 3)), -1));
 
         panel.addView(columns, new LinearLayout.LayoutParams(-1, 0, 1f));
     }
@@ -473,18 +554,37 @@ final class TvLiveChannelDrawer {
         epg = new TvLiveEpgCard(a, TvLiveEpgCard.Mode.DRAWER);
         epgScroll.addView(epg, new ScrollView.LayoutParams(-1, -2));
         programme.addView(epgScroll, new LinearLayout.LayoutParams(-1, 0, 1f));
-        guide = new TvLivePill(a, "节目单", TvLiveGlyphs.Icon.HISTORY, "drawer-action-guide",
-                this::openGuide);
-        LinearLayout.LayoutParams guideParams = new LinearLayout.LayoutParams(-1, a.dp(TvLiveStyle.PILL_HEIGHT));
+        guide =
+                new TvLivePill(
+                        a,
+                        "节目单",
+                        TvLiveGlyphs.Icon.HISTORY,
+                        "drawer-action-guide",
+                        this::openGuide);
+        LinearLayout.LayoutParams guideParams =
+                new LinearLayout.LayoutParams(-1, a.dp(TvLiveStyle.PILL_HEIGHT));
         guideParams.setMargins(0, a.dp(8), 0, a.dp(8));
         programme.addView(guide, guideParams);
         LinearLayout actions = a.row();
         actions.setGravity(Gravity.CENTER_VERTICAL);
-        programme.addView(actions, new LinearLayout.LayoutParams(-1, a.dp(TvLiveStyle.PILL_HEIGHT)));
-        favorite = new TvLivePill(a, "收藏", TvLiveGlyphs.Icon.STAR_OUTLINE, "drawer-action-fav",
-                () -> { if (inspected != null) toggleFavorite(inspected); });
-        lines = new TvLivePill(a, "线路", TvLiveGlyphs.Icon.SIGNAL, "drawer-action-stream",
-                this::chooseLines);
+        programme.addView(
+                actions, new LinearLayout.LayoutParams(-1, a.dp(TvLiveStyle.PILL_HEIGHT)));
+        favorite =
+                new TvLivePill(
+                        a,
+                        "收藏",
+                        TvLiveGlyphs.Icon.STAR_OUTLINE,
+                        "drawer-action-fav",
+                        () -> {
+                            if (inspected != null) toggleFavorite(inspected);
+                        });
+        lines =
+                new TvLivePill(
+                        a,
+                        "线路",
+                        TvLiveGlyphs.Icon.SIGNAL,
+                        "drawer-action-stream",
+                        this::chooseLines);
         favorite.setPadding(a.dp(8), 0, a.dp(8), 0);
         lines.setPadding(a.dp(8), 0, a.dp(8), 0);
         actions.addView(favorite, new LinearLayout.LayoutParams(0, -1, 1f));
@@ -500,12 +600,15 @@ final class TvLiveChannelDrawer {
         lines.setNextFocusDownId(lines.getId());
         lines.setNextFocusLeftId(favorite.getId());
         lines.setNextFocusRightId(lines.getId());
-        View.OnKeyListener returnToList = (view, key, event) -> {
-            if (key != KeyEvent.KEYCODE_DPAD_LEFT || event.getAction() != KeyEvent.ACTION_DOWN) return false;
-            int pos = inspected == null ? 0 : adapter.indexForKey(inspected.channelOrderKey);
-            adapter.focusChannel(Math.max(0, pos), false);
-            return true;
-        };
+        View.OnKeyListener returnToList =
+                (view, key, event) -> {
+                    if (key != KeyEvent.KEYCODE_DPAD_LEFT
+                            || event.getAction() != KeyEvent.ACTION_DOWN) return false;
+                    int pos =
+                            inspected == null ? 0 : adapter.indexForKey(inspected.channelOrderKey);
+                    adapter.focusChannel(Math.max(0, pos), false);
+                    return true;
+                };
         guide.setOnKeyListener(returnToList);
         favorite.setOnKeyListener(returnToList);
         bindInspector(null);
@@ -513,29 +616,28 @@ final class TvLiveChannelDrawer {
     }
 
     private boolean active() {
-        return !closing && dialog != null
+        return !closing
+                && dialog != null
                 && (dialog.isShowing()
                         || (opening && activeDrawerRef != null && activeDrawerRef.get() == this))
-                && !a.isFinishing() && a.liveSession == session;
+                && !a.isFinishing()
+                && a.liveSession == session;
     }
 
     private LiveCatalog.Channel currentPlayingChannel() {
         return session.index >= 0 && session.index < session.channels.size()
-                ? session.channels.get(session.index) : null;
+                ? session.channels.get(session.index)
+                : null;
     }
 
     private LiveCatalog.Group playingGroup(List<LiveCatalog.Group> candidates) {
-        LiveCatalog.Channel current = currentPlayingChannel();
-        if (current != null) {
-            for (LiveCatalog.Group group : candidates) {
-                if (group.channels.contains(current)) return group;
-            }
-        }
-        return candidates.isEmpty() ? null : candidates.get(0);
+        return session.preferredGroupFor(candidates, currentPlayingChannel());
     }
 
     private LiveCatalog.Group activeGroup() {
-        return activeGroupIdx >= 0 && activeGroupIdx < groups.size() ? groups.get(activeGroupIdx) : null;
+        return activeGroupIdx >= 0 && activeGroupIdx < groups.size()
+                ? groups.get(activeGroupIdx)
+                : null;
     }
 
     private void refreshSession() {
@@ -549,11 +651,14 @@ final class TvLiveChannelDrawer {
     }
 
     private void applyGroups(boolean moveFocus) {
-        activeGroupIdx = TvV17LiveScreen.resolveActiveGroupIndex(groups, activeGroupName, activeGroupIdx);
+        activeGroupIdx =
+                TvV17LiveScreen.resolveActiveGroupIndex(groups, activeGroupName, activeGroupIdx);
         LiveCatalog.Group group = activeGroup();
         activeGroupName = group == null ? "" : group.name;
-        if (reorderMode && (!TvLiveChannelActions.canReorder(group)
-                || !LivePreferences.assignGroupChannelKeys(group.channels).contains(reorderChannelKey))) {
+        if (reorderMode
+                && (!TvLiveChannelActions.canReorder(group)
+                        || !LivePreferences.assignGroupChannelKeys(group.channels)
+                                .contains(reorderChannelKey))) {
             reorderMode = false;
             reorderChannelKey = "";
         }
@@ -570,8 +675,8 @@ final class TvLiveChannelDrawer {
 
     private void syncReorderUi() {
         headerStatus.setText("共 " + session.channels.size() + " 台");
-        hints.setText(reorderMode ? "上下键 移动频道    OK 或返回 完成排台"
-                : "OK  播放     ←  分组     →  节目单     菜单  更多");
+        hints.setText(
+                reorderMode ? "上下键 移动频道    OK 或返回 完成排台" : "OK  播放     ←  分组     →  节目单     菜单  更多");
     }
 
     private void onGroupFocused(int index) {
@@ -607,8 +712,10 @@ final class TvLiveChannelDrawer {
         if (!active()) return;
         LiveCatalog.Group group = activeGroup();
         boolean sameGroup = group == boundGroup;
-        String key = !pendingFocusKey.isEmpty() ? pendingFocusKey
-                : sameGroup && inspected != null ? inspected.channelOrderKey : "";
+        String key =
+                !pendingFocusKey.isEmpty()
+                        ? pendingFocusKey
+                        : sameGroup && inspected != null ? inspected.channelOrderKey : "";
         pendingFocusKey = "";
         a.ui.removeCallbacks(bindInspector);
         pendingInspector = null;
@@ -617,30 +724,32 @@ final class TvLiveChannelDrawer {
         LiveCatalog.Channel playing = currentPlayingChannel();
         List<LiveCatalog.Channel> rows = group == null ? Collections.emptyList() : group.channels;
         adapter.setReorderKey(reorderChannelKey);
-        Runnable onBound = () -> {
-            if (!active() || activeGroup() != group) return;
-            rowsReadyAt = SystemClock.elapsedRealtime();
-            boundGroup = group;
-            boolean centerFirst = opening;
-            opening = false;
-            int target = adapter.indexForKey(key);
-            if (target < 0) target = adapter.indexForChannel(playing);
-            target = Math.max(0, target);
-            bindInspector(adapter.rowAt(target));
-            if (moveFocus) {
-                if (restoreGuide && adapter.indexForKey(key) < 0) restoreGuide = false;
-                if (adapter.getItemCount() > 0) adapter.focusChannel(target, centerFirst);
-                else {
-                    rail.focusActive();
-                }
-            }
-        };
+        Runnable onBound =
+                () -> {
+                    if (!active() || activeGroup() != group) return;
+                    rowsReadyAt = SystemClock.elapsedRealtime();
+                    boundGroup = group;
+                    boolean centerFirst = opening;
+                    opening = false;
+                    int target = adapter.indexForKey(key);
+                    if (target < 0) target = adapter.indexForChannel(playing);
+                    target = Math.max(0, target);
+                    bindInspector(adapter.rowAt(target));
+                    if (moveFocus) {
+                        if (restoreGuide && adapter.indexForKey(key) < 0) restoreGuide = false;
+                        if (adapter.getItemCount() > 0) adapter.focusChannel(target, centerFirst);
+                        else {
+                            rail.focusActive();
+                        }
+                    }
+                };
         PreparedRows ready = preparedRows;
         preparedRows = null;
         if (opening && ready != null && ready.matches(rows, session, favorites)) {
-            adapter.submitPrepared(ready.rows, playing, session.epgGuide, onBound);
+            adapter.submitPrepared(ready.rows, favorites, playing, session.epgGuide, onBound);
         } else {
-            adapter.submit(rows, session.channels, favorites, session.epgGuide, playing, false, onBound);
+            adapter.submit(
+                    rows, session.channels, favorites, session.epgGuide, playing, false, onBound);
         }
     }
 
@@ -657,8 +766,10 @@ final class TvLiveChannelDrawer {
         favorite.label.setText(isFavorite ? "已收藏" : "收藏");
         favorite.setIcon(isFavorite ? TvLiveGlyphs.Icon.STAR : TvLiveGlyphs.Icon.STAR_OUTLINE);
         favorite.setContentDescription(isFavorite ? "取消收藏" : "收藏频道");
-        boolean canChange = row != null && row.channel == currentPlayingChannel()
-                && LiveController.liveQualityChoices(a.playbackControls).length() > 1;
+        boolean canChange =
+                row != null
+                        && row.channel == currentPlayingChannel()
+                        && LiveController.liveQualityChoices(a.playbackControls).length() > 1;
         if (!canChange && lines.hasFocus() && row != null) favorite.requestFocus();
         lines.setAvailable(canChange);
         lines.setVisibility(canChange ? View.VISIBLE : View.GONE);
@@ -682,13 +793,17 @@ final class TvLiveChannelDrawer {
     private boolean channelKey(View view, ChannelVm row, int position, int key, KeyEvent event) {
         if (boundGroup != activeGroup()) return true;
         if (key == KeyEvent.KEYCODE_MENU) {
-            if (menuRelease.key(event.getAction(), event.getRepeatCount(), event.getDownTime(),
+            if (menuRelease.key(
+                    event.getAction(),
+                    event.getRepeatCount(),
+                    event.getDownTime(),
                     event.isCanceled())) showMenu(row);
             return true;
         }
         menuRelease.reset();
         if (event.getAction() != KeyEvent.ACTION_DOWN) return false;
-        if (key == KeyEvent.KEYCODE_BOOKMARK || key == KeyEvent.KEYCODE_PROG_YELLOW
+        if (key == KeyEvent.KEYCODE_BOOKMARK
+                || key == KeyEvent.KEYCODE_PROG_YELLOW
                 || key == KeyEvent.KEYCODE_STAR) {
             if (event.getRepeatCount() == 0) toggleFavorite(row);
             return true;
@@ -698,7 +813,8 @@ final class TvLiveChannelDrawer {
                 moveOrderedChannel(view, position, key);
                 return true;
             }
-            if (key == KeyEvent.KEYCODE_DPAD_LEFT || key == KeyEvent.KEYCODE_DPAD_RIGHT) return true;
+            if (key == KeyEvent.KEYCODE_DPAD_LEFT || key == KeyEvent.KEYCODE_DPAD_RIGHT)
+                return true;
         }
         if (key == KeyEvent.KEYCODE_DPAD_LEFT) {
             rail.focusActive();
@@ -758,11 +874,22 @@ final class TvLiveChannelDrawer {
         LiveCatalog.Group group = activeGroup();
         if (group == null) return;
         Runnable refresh = () -> refreshKeeping(row.channelOrderKey);
-        TvLiveChannelActions.showMenu(a, session.catalog, group, row, group.channels.indexOf(row.channel),
-                reorderMode, true, refresh, () -> toggleReorder(row), () -> {
+        TvLiveChannelActions.showMenu(
+                a,
+                session.catalog,
+                group,
+                row,
+                group.channels.indexOf(row.channel),
+                reorderMode,
+                true,
+                refresh,
+                () -> toggleReorder(row),
+                () -> {
                     finishReorder();
                     refresh.run();
-                }, row.channel == currentPlayingChannel() ? this::chooseLines : null, null);
+                },
+                row.channel == currentPlayingChannel() ? this::chooseLines : null,
+                null);
     }
 
     private void toggleFavorite(ChannelVm row) {
@@ -775,39 +902,63 @@ final class TvLiveChannelDrawer {
         LiveCatalog.Channel channel = inspected.channel;
         String key = inspected.channelOrderKey;
         String group = activeGroupName;
-        close(() -> {
-            if (!session.channels.contains(channel)) return;
-            TvLiveEpgDialog.show(a, session, channel, true, () -> {
-                if (a.liveSession == session && LiveController.isTvLivePlayback(a)
-                        && !isShowing() && !a.playbackControls.dialogOpen) show(a, group, key);
-            });
-        });
+        close(
+                () -> {
+                    if (!session.channels.contains(channel)) return;
+                    TvLiveEpgDialog.show(
+                            a,
+                            session,
+                            channel,
+                            true,
+                            () -> {
+                                if (a.liveSession == session
+                                        && LiveController.isTvLivePlayback(a)
+                                        && !isShowing()
+                                        && !a.playbackControls.dialogOpen) show(a, group, key);
+                            });
+                });
     }
 
     private void chooseLines() {
-        if (inspected != null && inspected.channel == currentPlayingChannel()
+        if (inspected != null
+                && inspected.channel == currentPlayingChannel()
                 && LiveController.liveQualityChoices(a.playbackControls).length() > 1) {
             LiveCatalog.Channel selected = inspected.channel;
-            close(() -> {
-                if (currentPlayingChannel() == selected) TvLiveQuickPanel.show(a);
-            });
+            close(
+                    () -> {
+                        if (currentPlayingChannel() == selected) TvLiveQuickPanel.show(a);
+                    });
         }
     }
 
     private void tuneNumber(LiveSession owner, int index) {
-        if (owner == session && active() && dialog.getWindow().getDecorView().hasWindowFocus()
-                && TvDialogFocusCoordinator.peekTopShowingDialog(a, dialog) == null) tune(index);
+        if (owner == session
+                && active()
+                && dialog.getWindow().getDecorView().hasWindowFocus()
+                && TvDialogFocusCoordinator.peekTopShowingDialog(a, dialog) == null) {
+            tune(index, "");
+        }
     }
 
-    private void tune(int index) {
+    private void tune(int index, String chosenGroup) {
         if (!active() || index < 0 || index >= session.channels.size()) return;
         LiveCatalog.Channel channel = session.channels.get(index);
-        close(() -> {
-            int target = session.channels.indexOf(channel);
-            if (target < 0) return;
-            if (session.index != target) LiveController.tuneLive(a, target, LiveController.AUTO_QUALITY);
-            else if (a.liveOsd.terminalShowing()) LiveController.retryLiveChannel(a);
-        });
+        close(
+                () -> {
+                    int target = session.channels.indexOf(channel);
+                    if (target < 0) return;
+                    if (session.index != target) {
+                        LiveController.tuneLive(
+                                a, target, LiveController.AUTO_QUALITY, chosenGroup);
+                    } else {
+                        session.setActiveGroup(chosenGroup);
+                        TvV17LiveScreen.rememberLiveChannel(session.source, session, channel);
+                        if (a.liveOsd != null) a.liveOsd.refreshActiveGroup();
+                        if (a.liveOsd != null && a.liveOsd.terminalShowing()) {
+                            LiveController.retryLiveChannel(a);
+                        }
+                    }
+                });
     }
 
     static int channelMonogramBgColor(String channelName) {
@@ -916,17 +1067,27 @@ final class TvLiveChannelDrawer {
     }
 
     static void showOrderQrDialog(
-            MainActivity a, String groupName, List<LiveCatalog.Channel> channels,
+            MainActivity a,
+            String groupName,
+            List<LiveCatalog.Channel> channels,
             Runnable onChanged) {
-        showOrderQrDialog(a, groupName, channels,
-                defaultGroupChannels(a, a != null && a.liveSession != null ? a.liveSession.catalog : null,
+        showOrderQrDialog(
+                a,
+                groupName,
+                channels,
+                defaultGroupChannels(
+                        a,
+                        a != null && a.liveSession != null ? a.liveSession.catalog : null,
                         groupName),
                 onChanged);
     }
 
     static void showOrderQrDialog(
-            MainActivity a, String groupName, List<LiveCatalog.Channel> channels,
-            List<LiveCatalog.Channel> defaultChannels, Runnable onChanged) {
+            MainActivity a,
+            String groupName,
+            List<LiveCatalog.Channel> channels,
+            List<LiveCatalog.Channel> defaultChannels,
+            Runnable onChanged) {
         TvLiveOrderDialog.show(a, groupName, channels, defaultChannels, onChanged);
     }
 
@@ -936,13 +1097,22 @@ final class TvLiveChannelDrawer {
 
         interface Listener extends com.pilipala.marcomovie.LiveOrderServer.Listener {}
 
-        LiveOrderServer(String lanHost, String groupName, List<LiveCatalog.Channel> channels,
-                Listener listener) throws IOException {
+        LiveOrderServer(
+                String lanHost,
+                String groupName,
+                List<LiveCatalog.Channel> channels,
+                Listener listener)
+                throws IOException {
             super(lanHost, groupName, channels, listener);
         }
 
-        LiveOrderServer(String lanHost, String groupName, List<LiveCatalog.Channel> channels,
-                List<LiveCatalog.Channel> defaults, Listener listener) throws IOException {
+        LiveOrderServer(
+                String lanHost,
+                String groupName,
+                List<LiveCatalog.Channel> channels,
+                List<LiveCatalog.Channel> defaults,
+                Listener listener)
+                throws IOException {
             super(lanHost, groupName, channels, defaults, listener);
         }
     }

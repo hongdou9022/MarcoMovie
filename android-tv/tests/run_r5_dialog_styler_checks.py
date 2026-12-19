@@ -698,6 +698,7 @@ public class Dialog implements DialogInterface {
     public View getCurrentFocus() { return window != null ? window.getDecorView().findFocus() : null; }
     public boolean isShowing() { return showing; }
     public void show() { showing = true; }
+    public void setCancelable(boolean cancelable) {}
     public void setCanceledOnTouchOutside(boolean cancel) {}
     public boolean dispatchKeyEvent(KeyEvent e) { return false; }
     @Override public void dismiss() {
@@ -1035,6 +1036,9 @@ public class View {
             outLocation[0] = left;
             outLocation[1] = top;
         }
+    }
+    public void getLocationOnScreen(int[] outLocation) {
+        getLocationInWindow(outLocation);
     }
     public boolean dispatchKeyEvent(KeyEvent event) {
         return keyListener != null && event != null && keyListener.onKey(this, event.getKeyCode(), event);

@@ -38,14 +38,14 @@ public struct UpdateDownloadProgress: Equatable, Sendable {
     }
 }
 
-/// Checks Marco Movie iOS update feeds (mirror-first `marcotv.wlj9919.top/movie/updates/ios.json`
+/// Checks Marco Movie iOS update feeds (mirror-first `marcotv.wlj9919.top/movie/updates/ios-ota.json`
 /// with automatic GitHub Releases fallback), routes iOS 14 (`-ios14-unsigned.ipa`) vs iOS 15+
 /// (`-ios-unsigned.ipa`), verifies optional Ed25519 manifest signatures and mandatory SHA-256 IPA
 /// digests against trusted release hosts, supports resumable HTTP Range downloads with stall
 /// recovery, summarizes verbose release notes for the update card, and constructs
 /// `apple-magnifier://install?url=...` TrollStore URLs.
 public final class AppUpdateService: @unchecked Sendable {
-    public static let mirrorManifestUrl = "https://marcotv.wlj9919.top/movie/updates/ios.json"
+    public static let mirrorManifestUrl = "https://marcotv.wlj9919.top/movie/updates/ios-ota.json"
     public static let githubReleasesUrl = "https://api.github.com/repos/Pilipala9919/MarcoMovie/releases?per_page=30"
     public static let githubReleasesFullUrl = "https://api.github.com/repos/Pilipala9919/MarcoMovie/releases?per_page=100"
     public static let officialDownloadPageUrl = "https://marcotv.wlj9919.top/movie/"

@@ -216,6 +216,7 @@ class DiskBlockCache {
   static DiskBlockCache get instance => shared;
 
   final Directory? _explicitDirectory;
+  Directory? _customBaseDir;
   final int _maxFullResponseCacheBytes;
   // ignore: unused_field
   final DateTime Function()? _clock;
@@ -248,6 +249,25 @@ class DiskBlockCache {
 
   static String cacheKeyForUri(Uri uri) => cacheKeyForString(uri.toString());
 
+  Future<Directory> setBaseCacheDirectory(Directory? baseDir) async {
+    _customBaseDir = baseDir;
+    _generation++;
+    _resolvedDir = null;
+    _initialized = false;
+    _initFuture = null;
+    _entries.clear();
+    _metaByKey.clear();
+    _nonCacheablePassthroughKeys.clear();
+    _currentBytes = 0;
+    await ensureInitialized();
+    return _resolveDirectory();
+  }
+
+  Future<String> currentCacheDirectoryPath() async {
+    final dir = await _resolveDirectory();
+    return dir.path;
+  }
+
   Future<Directory> _resolveDirectory() async {
     if (_resolvedDir != null) return _resolvedDir!;
     if (_explicitDirectory != null) {
@@ -256,6 +276,30 @@ class DiskBlockCache {
       } catch (_) {}
       _resolvedDir = _explicitDirectory;
       return _resolvedDir!;
+    }
+    if (_customBaseDir != null) {
+      var basePath = _customBaseDir!.path.trim();
+      while (basePath.length > 1 &&
+          (basePath.endsWith('/') || basePath.endsWith('\\'))) {
+        if (Platform.isWindows && basePath.length == 3 && basePath[1] == ':') {
+          break;
+        }
+        basePath = basePath.substring(0, basePath.length - 1);
+      }
+      final customPath = (basePath.endsWith('/') || basePath.endsWith('\\'))
+          ? '${basePath}media-cache'
+          : '$basePath${Platform.pathSeparator}media-cache';
+      final customDir = Directory(customPath);
+      try {
+        customDir.createSync(recursive: true);
+        if (customDir.existsSync()) {
+          _resolvedDir = customDir;
+          return customDir;
+        }
+      } catch (_) {
+        // Custom drive/path unavailable (e.g. unplugged removable drive):
+        // fall through to the default OS cache directory instead of failing.
+      }
     }
     if (Platform.isWindows) {
       final localAppData = (Platform.environment['LOCALAPPDATA'] ?? '').trim();

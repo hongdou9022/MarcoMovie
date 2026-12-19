@@ -167,6 +167,8 @@ class NetdiskSession {
       }
     }
     switch (provider) {
+      case 'quark':
+        return _value(pairs['__pus'] ?? '');
       case 'uc':
         return _value(pairs['__pus'] ?? '') || _value(pairs['__puus'] ?? '');
       // Older releases stored the QR exchange ticket as lowercase bduss.

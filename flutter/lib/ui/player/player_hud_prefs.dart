@@ -17,6 +17,9 @@ class PlayerHudPrefsData {
   final bool slimProgress;
   final bool skipCountdown;
   final int desktopHudAutoHideMs;
+  final String artisticTitleMode;
+  final String artisticTitlePosition;
+  final int artisticTitleScale;
 
   const PlayerHudPrefsData({
     required this.doubleTapCenter,
@@ -26,6 +29,9 @@ class PlayerHudPrefsData {
     required this.slimProgress,
     required this.skipCountdown,
     this.desktopHudAutoHideMs = PlayerHudPrefs.defaultDesktopHudAutoHideMs,
+    this.artisticTitleMode = PlayerHudPrefs.defaultArtisticTitleMode,
+    this.artisticTitlePosition = PlayerHudPrefs.defaultArtisticTitlePosition,
+    this.artisticTitleScale = PlayerHudPrefs.defaultArtisticTitleScale,
   });
 
   factory PlayerHudPrefsData.defaultsFor({required bool isDesktop}) {
@@ -37,6 +43,9 @@ class PlayerHudPrefsData {
       slimProgress: true,
       skipCountdown: true,
       desktopHudAutoHideMs: PlayerHudPrefs.defaultDesktopHudAutoHideMs,
+      artisticTitleMode: PlayerHudPrefs.defaultArtisticTitleMode,
+      artisticTitlePosition: PlayerHudPrefs.defaultArtisticTitlePosition,
+      artisticTitleScale: PlayerHudPrefs.defaultArtisticTitleScale,
     );
   }
 
@@ -57,6 +66,9 @@ class PlayerHudPrefsData {
     bool? slimProgress,
     bool? skipCountdown,
     int? desktopHudAutoHideMs,
+    String? artisticTitleMode,
+    String? artisticTitlePosition,
+    int? artisticTitleScale,
   }) {
     return PlayerHudPrefsData(
       doubleTapCenter: doubleTapCenter ?? this.doubleTapCenter,
@@ -66,6 +78,10 @@ class PlayerHudPrefsData {
       slimProgress: slimProgress ?? this.slimProgress,
       skipCountdown: skipCountdown ?? this.skipCountdown,
       desktopHudAutoHideMs: desktopHudAutoHideMs ?? this.desktopHudAutoHideMs,
+      artisticTitleMode: artisticTitleMode ?? this.artisticTitleMode,
+      artisticTitlePosition:
+          artisticTitlePosition ?? this.artisticTitlePosition,
+      artisticTitleScale: artisticTitleScale ?? this.artisticTitleScale,
     );
   }
 
@@ -78,7 +94,10 @@ class PlayerHudPrefsData {
       other.startSpecHud == startSpecHud &&
       other.slimProgress == slimProgress &&
       other.skipCountdown == skipCountdown &&
-      other.desktopHudAutoHideMs == desktopHudAutoHideMs;
+      other.desktopHudAutoHideMs == desktopHudAutoHideMs &&
+      other.artisticTitleMode == artisticTitleMode &&
+      other.artisticTitlePosition == artisticTitlePosition &&
+      other.artisticTitleScale == artisticTitleScale;
 
   @override
   int get hashCode => Object.hash(
@@ -89,6 +108,9 @@ class PlayerHudPrefsData {
         slimProgress,
         skipCountdown,
         desktopHudAutoHideMs,
+        artisticTitleMode,
+        artisticTitlePosition,
+        artisticTitleScale,
       );
 }
 
@@ -103,8 +125,88 @@ class PlayerHudPrefs extends ChangeNotifier {
   static const String keySkipCountdown = 'player_skip_countdown';
   static const String keyDesktopHudAutoHideMs =
       'player_desktop_hud_auto_hide_ms';
+  static const String keyArtisticTitleMode = 'player_artistic_title_mode';
+  static const String keyArtisticTitlePosition =
+      'player_artistic_title_position';
+  static const String keyArtisticTitleScale = 'player_artistic_title_scale';
 
   static const int defaultDesktopHudAutoHideMs = 2200;
+
+  static const String artisticModeAlways = 'always';
+  static const String artisticModeFade = 'fade';
+  static const String artisticModeOff = 'off';
+  static const String defaultArtisticTitleMode = artisticModeAlways;
+
+  static const String artisticPosTopLeft = 'top_left';
+  static const String artisticPosTopRight = 'top_right';
+  static const String artisticPosBottomLeft = 'bottom_left';
+  static const String artisticPosBottomRight = 'bottom_right';
+  static const String defaultArtisticTitlePosition = artisticPosTopLeft;
+
+  static const int minArtisticTitleScale = 50;
+  static const int maxArtisticTitleScale = 180;
+  static const int defaultArtisticTitleScale = 100;
+
+  static const List<String> artisticTitleModes = <String>[
+    artisticModeAlways,
+    artisticModeFade,
+    artisticModeOff,
+  ];
+
+  static const List<String> artisticTitlePositions = <String>[
+    artisticPosTopLeft,
+    artisticPosTopRight,
+    artisticPosBottomLeft,
+    artisticPosBottomRight,
+  ];
+
+  /// Cross-instance change revision so Settings changes apply live to active
+  /// players and vice versa.
+  static final ValueNotifier<int> sharedRevision = ValueNotifier<int>(0);
+
+  static String clampArtisticTitleMode(String? raw) {
+    final v = (raw ?? '').trim().toLowerCase();
+    return artisticTitleModes.contains(v) ? v : defaultArtisticTitleMode;
+  }
+
+  static String clampArtisticTitlePosition(String? raw) {
+    final v = (raw ?? '').trim().toLowerCase();
+    return artisticTitlePositions.contains(v) ? v : defaultArtisticTitlePosition;
+  }
+
+  static int clampArtisticTitleScale(int? raw) {
+    if (raw == null) return defaultArtisticTitleScale;
+    return raw.clamp(minArtisticTitleScale, maxArtisticTitleScale);
+  }
+
+  static String artisticTitleModeLabel(String mode) {
+    return switch (clampArtisticTitleMode(mode)) {
+      artisticModeAlways => '常显',
+      artisticModeFade => '渐隐',
+      artisticModeOff => '隐藏',
+      _ => '常显',
+    };
+  }
+
+  static String artisticTitlePositionLabel(String pos) {
+    return switch (clampArtisticTitlePosition(pos)) {
+      artisticPosTopLeft => '左上角',
+      artisticPosTopRight => '右上角',
+      artisticPosBottomLeft => '左下角',
+      artisticPosBottomRight => '右下角',
+      _ => '左上角',
+    };
+  }
+
+  static String describeArtisticTitleSummary({
+    required String mode,
+    required String position,
+    required int scale,
+  }) {
+    final m = clampArtisticTitleMode(mode);
+    if (m == artisticModeOff) return '已隐藏';
+    return '${artisticTitleModeLabel(m)} · ${artisticTitlePositionLabel(position)} · ${clampArtisticTitleScale(scale)}%';
+  }
 
   static const List<int> desktopHudAutoHidePresetsMs = <int>[
     1500,
@@ -196,6 +298,9 @@ class PlayerHudPrefs extends ChangeNotifier {
       final rawSides = prefs.getString(keyDoubleTapSides);
       final rawRestore = prefs.getString(keyLongPressRestoreMode);
       final rawAutoHideMs = prefs.getInt(keyDesktopHudAutoHideMs);
+      final rawArtMode = prefs.getString(keyArtisticTitleMode);
+      final rawArtPos = prefs.getString(keyArtisticTitlePosition);
+      final rawArtScale = prefs.getInt(keyArtisticTitleScale);
       final next = PlayerHudPrefsData(
         doubleTapCenter:
             rawCenter != null && validCenterActions.contains(rawCenter)
@@ -216,6 +321,9 @@ class PlayerHudPrefs extends ChangeNotifier {
                 validDesktopHudAutoHideMs.contains(rawAutoHideMs)
             ? rawAutoHideMs
             : defaults.desktopHudAutoHideMs,
+        artisticTitleMode: clampArtisticTitleMode(rawArtMode),
+        artisticTitlePosition: clampArtisticTitlePosition(rawArtPos),
+        artisticTitleScale: clampArtisticTitleScale(rawArtScale),
       );
       if (next != _data && !_disposed) {
         _data = next;
@@ -266,6 +374,51 @@ class PlayerHudPrefs extends ChangeNotifier {
     if (!validDesktopHudAutoHideMs.contains(ms) || _disposed) return;
     _update(_data.copyWith(desktopHudAutoHideMs: ms));
     await _writeInt(keyDesktopHudAutoHideMs, ms);
+    sharedRevision.value += 1;
+  }
+
+  Future<void> setArtisticTitleMode(String mode) async {
+    if (_disposed) return;
+    final clamped = clampArtisticTitleMode(mode);
+    _update(_data.copyWith(artisticTitleMode: clamped));
+    await _writeString(keyArtisticTitleMode, clamped);
+    sharedRevision.value += 1;
+  }
+
+  Future<void> setArtisticTitlePosition(String position) async {
+    if (_disposed) return;
+    final clamped = clampArtisticTitlePosition(position);
+    final nextMode = _data.artisticTitleMode == artisticModeOff
+        ? artisticModeAlways
+        : _data.artisticTitleMode;
+    _update(_data.copyWith(
+      artisticTitleMode: nextMode,
+      artisticTitlePosition: clamped,
+    ));
+    await _writeString(keyArtisticTitleMode, nextMode);
+    await _writeString(keyArtisticTitlePosition, clamped);
+    sharedRevision.value += 1;
+  }
+
+  Future<void> setArtisticTitleScale(int scale) async {
+    if (_disposed) return;
+    final clamped = clampArtisticTitleScale(scale);
+    _update(_data.copyWith(artisticTitleScale: clamped));
+    await _writeInt(keyArtisticTitleScale, clamped);
+    sharedRevision.value += 1;
+  }
+
+  Future<void> resetArtisticTitleDefaults() async {
+    if (_disposed) return;
+    _update(_data.copyWith(
+      artisticTitleMode: defaultArtisticTitleMode,
+      artisticTitlePosition: defaultArtisticTitlePosition,
+      artisticTitleScale: defaultArtisticTitleScale,
+    ));
+    await _writeString(keyArtisticTitleMode, defaultArtisticTitleMode);
+    await _writeString(keyArtisticTitlePosition, defaultArtisticTitlePosition);
+    await _writeInt(keyArtisticTitleScale, defaultArtisticTitleScale);
+    sharedRevision.value += 1;
   }
 
   void _update(PlayerHudPrefsData next) {

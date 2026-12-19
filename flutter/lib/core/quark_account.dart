@@ -99,6 +99,46 @@ class QuarkAccountSession {
       return null;
     }
   }
+
+  /// Parses either a stored JSON validation record or a raw Quark `Cookie`
+  /// string containing a valid `__pus` identity cookie (e.g. imported from a
+  /// third-party TVBox/WEX/PG config file or pasted manually).
+  ///
+  /// Wrapped raw cookies carry an epoch-0 `validatedAt` timestamp so
+  /// [QuarkAccountProvider.requireSession] will still verify them online and
+  /// acquire `driveSt` on first playback, while allowing immediate cross-source
+  /// cookie sync and logged-in status detection.
+  static QuarkAccountSession? tryParseOrWrapRawCookie(String value) {
+    final trimmed = value.trim();
+    if (trimmed.isEmpty || trimmed.length > 40 * 1024) return null;
+    final parsed = tryParseCredential(trimmed);
+    if (parsed != null) return parsed;
+    if (trimmed.startsWith('{') ||
+        trimmed.startsWith('[') ||
+        trimmed.startsWith('http://') ||
+        trimmed.startsWith('https://') ||
+        RegExp(r'[\r\n]').hasMatch(trimmed) ||
+        RegExp(r'(?:qr_auth_|fallback_|uc_4k_|baidu_qr_auth_|dudu_4k_|ali_refresh_token_)')
+            .hasMatch(trimmed)) {
+      return null;
+    }
+    var cleaned = trimmed.replaceFirst(
+      RegExp(r'^cookie\s*:\s*', caseSensitive: false),
+      '',
+    );
+    if (cleaned.isEmpty || cleaned.length > 16 * 1024) return null;
+    try {
+      final jar = _AccountCookies.fromRelaxedHeader(cleaned);
+      return QuarkAccountSession(
+        cookie: jar.header,
+        driveSt: '',
+        accountId: jar.accountId,
+        validatedAt: DateTime.fromMillisecondsSinceEpoch(0, isUtc: true),
+      );
+    } catch (_) {
+      return null;
+    }
+  }
 }
 
 bool _validTicket(String value) =>
@@ -143,6 +183,31 @@ class _AccountCookies {
           _attributes.contains(name.toLowerCase()) ||
           _invalidValue.hasMatch(value) ||
           _values.containsKey(name)) _badCookie();
+      _values[name] = value;
+    }
+    requireIdentity();
+  }
+
+  /// Lenient parser for raw browser / external config cookies: skips duplicate
+  /// keys and attribute tokens while still strictly enforcing a valid `__pus`.
+  _AccountCookies.fromRelaxedHeader(String raw) {
+    if (raw.isEmpty ||
+        raw.length > 16 * 1024 ||
+        RegExp(r'[\r\n]').hasMatch(raw)) {
+      throw const QuarkAccountException('quark_auth_required', '请验证真实夸克登录凭据');
+    }
+    for (final part in raw.split(';')) {
+      final item = part.trim();
+      if (item.isEmpty) continue;
+      final equal = item.indexOf('=');
+      if (equal <= 0) continue;
+      final name = item.substring(0, equal).trim();
+      final value = item.substring(equal + 1).trim();
+      if (!_name.hasMatch(name) ||
+          _attributes.contains(name.toLowerCase()) ||
+          _invalidValue.hasMatch(value)) {
+        continue;
+      }
       _values[name] = value;
     }
     requireIdentity();

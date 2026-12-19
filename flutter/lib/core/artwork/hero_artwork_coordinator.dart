@@ -9,8 +9,9 @@ import 'dart:math' as math;
 import 'package:crypto/crypto.dart';
 import 'package:flutter/foundation.dart';
 import 'package:http/http.dart' as http;
-import 'package:http/io_client.dart';
 
+import '../resilient_http_client.dart';
+import '../windows_system_proxy.dart';
 import 'canonical_artwork_matcher.dart';
 
 /// User-configured TMDB API & image reverse-proxy settings persisted by
@@ -381,10 +382,10 @@ class HeroArtworkCoordinator {
   static const int _maxLogoBytes = 4 * 1024 * 1024;
   static const Duration positiveCacheTtl = Duration(days: 7);
   static const Duration negativeCacheTtl = Duration(minutes: 10);
-  static const Duration directTmdbTimeout = Duration(milliseconds: 3000);
+  static const Duration directTmdbTimeout = Duration(milliseconds: 6500);
   static const Duration domesticTimeout = Duration(milliseconds: 2800);
-  static const Duration imageDownloadTimeout = Duration(milliseconds: 4500);
-  static const Duration logoDownloadTimeout = Duration(seconds: 8);
+  static const Duration imageDownloadTimeout = Duration(milliseconds: 6500);
+  static const Duration logoDownloadTimeout = Duration(seconds: 10);
   static const Duration circuitCooldown = Duration(minutes: 10);
 
   static const String _desktopUa =
@@ -424,20 +425,54 @@ class HeroArtworkCoordinator {
 
   http.Client get _client {
     if (_injectedClient != null) return _injectedClient;
-    return _ownedClient ??= IOClient(
-      HttpClient()
-        ..connectionTimeout = const Duration(seconds: 4)
-        ..idleTimeout = const Duration(seconds: 15)
-        ..autoUncompress = true,
+    return _ownedClient ??= ResilientHttpClient(
+      connectionTimeout: const Duration(seconds: 8),
+      idleTimeout: const Duration(seconds: 20),
+      maxConnectionsPerHost: 8,
     );
+  }
+
+  static String _joinChildPath(String basePath, String child) {
+    var trimmed = basePath.trim();
+    while (trimmed.length > 1 &&
+        (trimmed.endsWith('/') || trimmed.endsWith('\\'))) {
+      if (Platform.isWindows && trimmed.length == 3 && trimmed[1] == ':') {
+        break;
+      }
+      trimmed = trimmed.substring(0, trimmed.length - 1);
+    }
+    if (trimmed.endsWith('/') || trimmed.endsWith('\\')) {
+      return '$trimmed$child';
+    }
+    return '$trimmed${Platform.pathSeparator}$child';
   }
 
   /// Configures the on-disk cache root (`<root>/artwork_v2/`) and purges any
   /// legacy poisoned `clearlogo_v1/` directory left over from 0.7.7.
-  Future<void> configureStorage(Directory cacheRoot) async {
-    _cacheDir = Directory('${cacheRoot.path}${Platform.pathSeparator}$_diskDirName');
+  ///
+  /// When [fallbackRoot] is provided and [cacheRoot] cannot be created (e.g.
+  /// an unplugged removable drive), falls back to [fallbackRoot] cleanly.
+  Future<void> configureStorage(
+    Directory cacheRoot, {
+    Directory? fallbackRoot,
+  }) async {
+    var effectiveRoot = cacheRoot;
+    try {
+      final candidate = Directory(_joinChildPath(cacheRoot.path, _diskDirName));
+      if (!await candidate.exists()) {
+        await candidate.create(recursive: true);
+      }
+      _cacheDir = candidate;
+    } catch (_) {
+      if (fallbackRoot != null) {
+        effectiveRoot = fallbackRoot;
+        _cacheDir = Directory(_joinChildPath(fallbackRoot.path, _diskDirName));
+      } else {
+        _cacheDir = Directory(_joinChildPath(cacheRoot.path, _diskDirName));
+      }
+    }
     final legacy = Directory(
-      '${cacheRoot.path}${Platform.pathSeparator}$_legacyPoisonedDirName',
+      _joinChildPath(effectiveRoot.path, _legacyPoisonedDirName),
     );
     try {
       if (await legacy.exists()) {
@@ -644,6 +679,66 @@ class HeroArtworkCoordinator {
     }
   }
 
+  /// Sanitizes exception messages so TMDB `api_key`, Bearer tokens, or full
+  /// query strings are never exposed in user-facing diagnostics.
+  @visibleForTesting
+  static String sanitizeConnectionErrorForUser(
+    Object error, {
+    String? secretToRedact,
+  }) {
+    final raw = error.toString();
+    final lower = raw.toLowerCase();
+    if (error is TimeoutException ||
+        lower.contains('timed out') ||
+        lower.contains('timeout') ||
+        lower.contains('no reachable address')) {
+      return '连接 TMDB 超时（已自动尝试系统代理与 DoH 解析），请确认代理工具已开启，或在上方填写自定义 API 代理地址';
+    }
+    if (error is HandshakeException ||
+        lower.contains('handshake') ||
+        lower.contains('certificate') ||
+        lower.contains('tls')) {
+      return '连接 TMDB 时 TLS 握手失败，建议开启系统代理或配置自定义 API 代理地址';
+    }
+    if (error is SocketException ||
+        lower.contains('socketexception') ||
+        lower.contains('failed host lookup') ||
+        lower.contains('connection refused') ||
+        lower.contains('connection reset')) {
+      return '无法直连 TMDB 服务器，建议开启系统代理或填写自定义 API 代理地址';
+    }
+    var redacted = raw;
+    final secret = (secretToRedact ?? '').trim();
+    if (secret.length >= 6) {
+      redacted = redacted.replaceAll(secret, '***');
+    }
+    redacted = redacted
+        .replaceAll(
+          RegExp(r'([?&](?:api_key|token|access_token|key)=)[^&\s,)]+', caseSensitive: false),
+          r'$1***',
+        )
+        .replaceAll(
+          RegExp(r'(Bearer\s+)[A-Za-z0-9._-]+', caseSensitive: false),
+          r'$1***',
+        )
+        .replaceAll(
+          RegExp(r'eyJ[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}'),
+          '***',
+        )
+        .replaceAll(
+          RegExp(r'uri=https?://[^\s,)]+', caseSensitive: false),
+          'uri=<redacted>',
+        )
+        .replaceAll(
+          RegExp(r'(https?://[^\s,?)]+)\?[^\s,)]+', caseSensitive: false),
+          r'$1?<redacted>',
+        );
+    final compact = redacted.length > 140
+        ? '${redacted.substring(0, 140)}…'
+        : redacted;
+    return '无法连接 TMDB：$compact';
+  }
+
   /// Tests user-supplied TMDB credentials against `/3/configuration` so the
   /// Settings page can display clear live feedback.
   Future<({bool ok, String message})> testTmdbConnection(
@@ -653,6 +748,15 @@ class HeroArtworkCoordinator {
       return (ok: false, message: '请先填写 TMDB API Key 或 v4 Bearer Token');
     }
     final base = config.normalizedApiBaseUrl;
+    final host = Uri.tryParse(base)?.host.toLowerCase() ?? '';
+    if (host.isNotEmpty) {
+      _hostCircuitUntil.remove(host);
+    }
+    WindowsSystemProxy.invalidateCache();
+    final owned = _ownedClient;
+    if (owned is ResilientHttpClient) {
+      owned.resetProxyState();
+    }
     final uri = config.isBearerToken
         ? Uri.parse('$base/3/configuration')
         : Uri.parse('$base/3/configuration').replace(
@@ -667,18 +771,29 @@ class HeroArtworkCoordinator {
       };
       final resp = await _client
           .get(uri, headers: headers)
-          .timeout(const Duration(seconds: 6));
+          .timeout(const Duration(seconds: 10));
       if (resp.statusCode >= 200 && resp.statusCode < 300) {
-        return (ok: true, message: '连接成功，TMDB 官方高清横图与艺术字已就绪');
+        final viaProxy = _injectedClient == null &&
+            WindowsSystemProxy.hasActiveProxyFor(uri);
+        return (
+          ok: true,
+          message: viaProxy
+              ? '连接成功（已自动通过系统代理），TMDB 官方高清横图与艺术字已就绪'
+              : '连接成功，TMDB 官方高清横图与艺术字已就绪',
+        );
       }
       if (resp.statusCode == 401 || resp.statusCode == 403) {
-        return (ok: false, message: '鉴权失败（HTTP ${resp.statusCode}），请检查 Key');
+        return (ok: false, message: '鉴权失败（HTTP ${resp.statusCode}），请检查 API Key / Token');
       }
       return (ok: false, message: '服务返回 HTTP ${resp.statusCode}');
-    } on TimeoutException {
-      return (ok: false, message: '连接超时，国内网络建议配置反向代理地址');
     } catch (e) {
-      return (ok: false, message: '无法连接 TMDB：$e');
+      return (
+        ok: false,
+        message: sanitizeConnectionErrorForUser(
+          e,
+          secretToRedact: config.bearerToken,
+        ),
+      );
     }
   }
 
@@ -2976,6 +3091,27 @@ class HeroArtworkCoordinator {
       return parsed;
     } catch (_) {
       return null;
+    }
+  }
+
+  String get cacheDirectoryPath => _cacheDir?.path ?? '';
+
+  Future<int> diskCacheBytes() async {
+    final dir = _cacheDir;
+    if (dir == null) return 0;
+    try {
+      if (!await dir.exists()) return 0;
+      var total = 0;
+      await for (final entity in dir.list(recursive: true, followLinks: false)) {
+        if (entity is File) {
+          try {
+            total += await entity.length();
+          } catch (_) {}
+        }
+      }
+      return total;
+    } catch (_) {
+      return 0;
     }
   }
 

@@ -68,7 +68,7 @@ final class TvWatchedEpisodeStill {
                 && !a.privateMode
                 && !a.switchingPrivacy
                 && !a.isFinishing()
-                && a.prefs.getBoolean(Prefs.TV_EPISODE_CARDS, true)
+                && TvHardwareCapability.isEffectiveEnabled(a, a.prefs, Prefs.TV_EPISODE_CARDS, true)
                 && (a.getWindow().getAttributes().flags & WindowManager.LayoutParams.FLAG_SECURE)
                         == 0;
     }
@@ -176,7 +176,8 @@ final class TvWatchedEpisodeStill {
                                             if (scope.get() == owner) {
                                                 images.put(key, image);
                                                 if (images.size() > 12)
-                                                    images.remove(images.keySet().iterator().next());
+                                                    images.remove(
+                                                            images.keySet().iterator().next());
                                                 debug("stored=watched");
                                                 return;
                                             }

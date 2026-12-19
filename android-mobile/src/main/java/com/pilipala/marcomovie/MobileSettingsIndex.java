@@ -172,7 +172,7 @@ final class MobileSettingsIndex {
                 "画面渲染输出模式",
                 "输出 保真 兼容 调色 surface texture 高级 调试");
         add(SUB_PLAYBACK, "ms-hls-proxy", "播放与触控手势", "防盗链视频流修复", "hls m3u8 代理 伪装头 防盗链 高级 调试");
-        add(SUB_PLAYBACK, "ms-hls-ad", "播放与触控手势", "HLS 切片插播去广告", "去广告 广告 过滤 hls m3u8 高级 调试");
+        add(SUB_PLAYBACK, "ms-hls-ad", "播放与触控手势", "自动跳过广告", "自动跳过广告 跳过广告 去广告 广告 过滤 hls m3u8 切片");
 
         // Cluster 2: 内容与观影 — 字幕与弹幕 (subPage = 4)
         add(
@@ -194,7 +194,7 @@ final class MobileSettingsIndex {
                 "ms-danmu-panel",
                 "字幕与弹幕",
                 "弹幕样式与屏蔽设置",
-                "弹幕 屏蔽词 样式 行数 字体 区域 透明度 不透明度 滚动 速度 高级");
+                "弹幕 屏蔽词 样式 行数 字体 字体样式 粗细 字重 颜色 配色 渐变 区域 透明度 不透明度 滚动 速度 高级");
         add(SUB_SUBTITLE, "ms-danmaku-src", "字幕与弹幕", "弹幕源管理与测速", "弹弹play dandan logvar 测速 弹幕源");
 
         // Cluster 2: 外观与扩展 — 媒体库、刮削与 AI (subPage = 5)
@@ -287,8 +287,18 @@ final class MobileSettingsIndex {
         add(SUB_SYNC, "ms-spider-gw", "云同步与隐私互联", "局域网爬虫网关 (Spider)", "spider 网关 局域网 共享 扩展 高级 调试");
 
         // Cluster 3: 互联与系统 — 存储、备份与关于 (subPage = 7)
-        add(SUB_STORAGE, "ms-backup-export", "存储、备份与关于", "导出配置备份", "备份 导出 json");
-        add(SUB_STORAGE, "ms-backup-restore", "存储、备份与关于", "从备份恢复配置", "备份 恢复 还原 导入");
+        add(
+                SUB_STORAGE,
+                "ms-backup-export",
+                "存储、备份与关于",
+                "导出配置备份",
+                "备份 导出 json 网盘 云盘 webdav alist 夸克 百度 阿里 uc");
+        add(
+                SUB_STORAGE,
+                "ms-backup-restore",
+                "存储、备份与关于",
+                "从备份恢复配置",
+                "备份 恢复 还原 导入 网盘 云盘 webdav alist 夸克 百度 阿里 uc");
         add(SUB_STORAGE, "ms-reset-mobile", "存储、备份与关于", "恢复默认设置", "重置 恢复默认 偏好");
         add(SUB_STORAGE, "ms-disk-cache", "存储、备份与关于", "视频缓存上限", "缓存 空间 磁盘 视频 mb");
         add(

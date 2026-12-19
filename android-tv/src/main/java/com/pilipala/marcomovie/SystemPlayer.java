@@ -45,6 +45,7 @@ public final class SystemPlayer extends MoviePlayer {
     private volatile boolean firstFrameRenderedOnCurrentSurface;
     private volatile Boolean hasVideoTrack;
     private int width, height, captionVersion;
+    private volatile int bufferedPercent = -1;
     private float speed = 1;
     private volatile String lastError = "";
     private Uri mediaUri;
@@ -162,6 +163,12 @@ public final class SystemPlayer extends MoviePlayer {
                                     notifyBufferingChanged(false, 100);
                                 }
                                 return false;
+                            });
+                    nativePlayer.setOnBufferingUpdateListener(
+                            (player, percent) -> {
+                                if (!released && percent >= 0 && percent <= 100) {
+                                    bufferedPercent = percent;
+                                }
                             });
                     nativePlayer.setOnErrorListener(
                             (player, what, extra) -> {
@@ -682,6 +689,174 @@ public final class SystemPlayer extends MoviePlayer {
         return "NONE";
     }
 
+    private static float readMediaFormatFloat(MediaFormat format, String key) {
+        if (format == null || !format.containsKey(key)) return -1f;
+        try {
+            return format.getFloat(key);
+        } catch (Throwable ignored) {
+        }
+        try {
+            return format.getInteger(key);
+        } catch (Throwable ignored) {
+        }
+        return -1f;
+    }
+
+    private static int readMediaFormatInt(MediaFormat format, String key) {
+        if (format == null || !format.containsKey(key)) return -1;
+        try {
+            return format.getInteger(key);
+        } catch (Throwable ignored) {
+        }
+        try {
+            return Math.round(format.getFloat(key));
+        } catch (Throwable ignored) {
+        }
+        return -1;
+    }
+
+    @Override
+    public JSONObject playbackTelemetry() {
+        return onMain(
+                () -> {
+                    JSONObject info = new JSONObject();
+                    try {
+                        info.put("engine", "system");
+                        info.put("engine_label", "Android 系统播放器");
+                        info.put("width", width > 0 ? width : getVideoWidth());
+                        info.put("height", height > 0 ? height : getVideoHeight());
+                        info.put("first_frame_ms", firstFrameMs);
+                        info.put("output_state", videoOutputStateName());
+                        info.put("speed", speed);
+                        info.put("media_url", mediaUri != null ? mediaUri.toString() : "");
+                        info.put("last_error", lastError != null ? lastError : "");
+                        if (bufferedPercent >= 0) {
+                            info.put("buffered_percent", bufferedPercent);
+                        }
+                        if (mediaUri != null && "file".equalsIgnoreCase(mediaUri.getScheme())) {
+                            String path = mediaUri.getPath();
+                            if (path != null && !path.isEmpty()) {
+                                File f = new File(path);
+                                if (f.isFile() && f.length() > 0L) {
+                                    info.put("content_length_bytes", f.length());
+                                }
+                            }
+                        }
+                        if (!released && nativePlayer != null && prepared) {
+                            try {
+                                info.put("playing", nativePlayer.isPlaying());
+                            } catch (Throwable ignored) {
+                            }
+                            int pos = 0;
+                            int dur = 0;
+                            try {
+                                pos = Math.max(0, nativePlayer.getCurrentPosition());
+                                dur = Math.max(0, nativePlayer.getDuration());
+                                info.put("position_ms", pos);
+                                info.put("duration_ms", dur);
+                                if (bufferedPercent >= 0 && dur > 0) {
+                                    long bufPosMs = (long) dur * bufferedPercent / 100L;
+                                    info.put("buffered_duration_ms", Math.max(0L, bufPosMs - pos));
+                                }
+                            } catch (Throwable ignored) {
+                            }
+                            try {
+                                MediaPlayer.TrackInfo[] tracks = nativePlayer.getTrackInfo();
+                                int selVideo = -1;
+                                int selAudio = -1;
+                                try {
+                                    selVideo =
+                                            nativePlayer.getSelectedTrack(
+                                                    MediaPlayer.TrackInfo.MEDIA_TRACK_TYPE_VIDEO);
+                                } catch (Throwable ignored) {
+                                }
+                                try {
+                                    selAudio =
+                                            nativePlayer.getSelectedTrack(
+                                                    MediaPlayer.TrackInfo.MEDIA_TRACK_TYPE_AUDIO);
+                                } catch (Throwable ignored) {
+                                }
+                                MediaFormat videoFmt = null;
+                                MediaFormat audioFmt = null;
+                                if (tracks != null) {
+                                    if (selVideo >= 0
+                                            && selVideo < tracks.length
+                                            && tracks[selVideo] != null) {
+                                        videoFmt = tracks[selVideo].getFormat();
+                                    }
+                                    if (selAudio >= 0
+                                            && selAudio < tracks.length
+                                            && tracks[selAudio] != null) {
+                                        audioFmt = tracks[selAudio].getFormat();
+                                    }
+                                    for (MediaPlayer.TrackInfo tr : tracks) {
+                                        if (tr == null) continue;
+                                        if (videoFmt == null
+                                                && tr.getTrackType()
+                                                        == MediaPlayer.TrackInfo
+                                                                .MEDIA_TRACK_TYPE_VIDEO) {
+                                            videoFmt = tr.getFormat();
+                                        } else if (audioFmt == null
+                                                && tr.getTrackType()
+                                                        == MediaPlayer.TrackInfo
+                                                                .MEDIA_TRACK_TYPE_AUDIO) {
+                                            audioFmt = tr.getFormat();
+                                        }
+                                    }
+                                }
+                                if (videoFmt != null) {
+                                    String vMime = videoFmt.getString(MediaFormat.KEY_MIME);
+                                    if (vMime != null && !vMime.isEmpty()) {
+                                        info.put("video_mime", vMime);
+                                    }
+                                    float fps =
+                                            readMediaFormatFloat(
+                                                    videoFmt, MediaFormat.KEY_FRAME_RATE);
+                                    if (fps > 0f) info.put("frame_rate", fps);
+                                    int vBps =
+                                            readMediaFormatInt(videoFmt, MediaFormat.KEY_BIT_RATE);
+                                    if (vBps > 0) info.put("video_bitrate", vBps);
+                                    if (Build.VERSION.SDK_INT >= 24) {
+                                        int cs =
+                                                readMediaFormatInt(
+                                                        videoFmt, MediaFormat.KEY_COLOR_STANDARD);
+                                        int ct =
+                                                readMediaFormatInt(
+                                                        videoFmt, MediaFormat.KEY_COLOR_TRANSFER);
+                                        int cr =
+                                                readMediaFormatInt(
+                                                        videoFmt, MediaFormat.KEY_COLOR_RANGE);
+                                        if (cs > 0) info.put("color_space", cs);
+                                        if (ct > 0) info.put("color_transfer", ct);
+                                        if (cr > 0) info.put("color_range", cr);
+                                    }
+                                }
+                                if (audioFmt != null) {
+                                    String aMime = audioFmt.getString(MediaFormat.KEY_MIME);
+                                    if (aMime != null && !aMime.isEmpty()) {
+                                        info.put("audio_mime", aMime);
+                                    }
+                                    int ch =
+                                            readMediaFormatInt(
+                                                    audioFmt, MediaFormat.KEY_CHANNEL_COUNT);
+                                    if (ch > 0) info.put("audio_channels", ch);
+                                    int sr =
+                                            readMediaFormatInt(
+                                                    audioFmt, MediaFormat.KEY_SAMPLE_RATE);
+                                    if (sr > 0) info.put("audio_sample_rate", sr);
+                                    int aBps =
+                                            readMediaFormatInt(audioFmt, MediaFormat.KEY_BIT_RATE);
+                                    if (aBps > 0) info.put("audio_bitrate", aBps);
+                                }
+                            } catch (Throwable ignored) {
+                            }
+                        }
+                    } catch (Exception ignored) {
+                    }
+                    return info;
+                });
+    }
+
     @Override
     public JSONObject decoderDiagnostics() {
         JSONObject info = new JSONObject();
@@ -1077,13 +1252,17 @@ public final class SystemPlayer extends MoviePlayer {
                     // Detach ownership on the event looper before another player can be installed.
                     final MediaPlayer retiring = nativePlayer;
                     nativePlayer = null;
-                    RELEASE_WORKER.execute(() -> {
-                        try {
-                            retiring.release();
-                        } catch (RuntimeException failure) {
-                            AppLog.w("SystemPlayer", "Native player release failed", failure);
-                        }
-                    });
+                    RELEASE_WORKER.execute(
+                            () -> {
+                                try {
+                                    retiring.release();
+                                } catch (RuntimeException failure) {
+                                    AppLog.w(
+                                            "SystemPlayer",
+                                            "Native player release failed",
+                                            failure);
+                                }
+                            });
                     if (audio != null && focusHeld) audio.abandonAudioFocus(focusChange);
                     focusHeld = false;
                     main.removeCallbacksAndMessages(null);

@@ -1988,12 +1988,17 @@ class DeploymentChecks(unittest.TestCase):
         with self.assertRaises(ValueError):
             validate_app(self.app, max_min_ios='14.0', expected_version='0.7.13', expected_build='105')
 
-        # Both standard iOS and compat iOS14 workflow jobs must pass
-        # --expected-version and --expected-build to patch_ios_ipa.py.
+        # Both standard iOS (via ios/build_duo_ipa.py in reusable build-ios-ipa.yml) and
+        # compat iOS14 workflow jobs must pass --expected-version and --expected-build to patch_ios_ipa.
         wf = (repo_root / '.github' / 'workflows' / 'build-multiplatform.yml').read_text(encoding='utf-8')
-        self.assertGreaterEqual(wf.count('patch_ios_ipa.py'), 2)
-        self.assertGreaterEqual(wf.count('--expected-version'), 2)
-        self.assertGreaterEqual(wf.count('--expected-build'), 2)
+        duo_wf = (repo_root / '.github' / 'workflows' / 'build-ios-ipa.yml').read_text(encoding='utf-8')
+        duo_builder = (repo_root / 'ios' / 'build_duo_ipa.py').read_text(encoding='utf-8')
+        self.assertIn('build_duo_ipa.py', duo_wf)
+        self.assertIn('patch_ios_ipa.py', wf)
+        self.assertIn('patch_ios_ipa.main(', duo_builder)
+        combined = wf + '\n' + duo_builder
+        self.assertGreaterEqual(combined.count('--expected-version'), 2)
+        self.assertGreaterEqual(combined.count('--expected-build'), 2)
 
         # Native AVPlayer legible subtitle delegate + Liquid Glass safe-area popover checks.
         av_swift = (flutter_dir / 'ios_native' / 'MarcoAvPlayerEngine.swift').read_text(encoding='utf-8')

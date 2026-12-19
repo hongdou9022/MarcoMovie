@@ -61,7 +61,8 @@ final class TvSeekFramePreview {
     private ImageView image;
     private TextView loadingHint;
     private TextView caption;
-    private boolean closed, busy, extractionFailedNoFrame;
+    private volatile boolean closed;
+    private boolean busy, extractionFailedNoFrame;
     private int wanted = -1, shown = -1, lastReady = -1, target, duration;
     private long nextRead, retryAfter, readMs;
     private SeekGesture remoteGesture;
@@ -69,8 +70,10 @@ final class TvSeekFramePreview {
     private volatile int latestTargetMs;
     private TvPreviewRangeFile.Budget budget;
     private TvPreviewRangeFile.Pages sessionPages;
-    // Persistent warm MediaMetadataRetriever kept across seeks for the active episode (worker thread only).
+    // Persistent warm MediaMetadataRetriever kept across seeks for the active episode (worker
+    // thread only).
     private volatile TvPreviewRangeFile.Budget warmBudget;
+    private volatile boolean preferSoftwareDecoder;
     private MediaMetadataRetriever warmRetriever;
     private MediaDataSource warmSource;
     private TvPreviewRangeFile warmFile;
@@ -90,12 +93,21 @@ final class TvSeekFramePreview {
     private static int qualityWeight(String label) {
         if (label == null) return 50;
         String lower = label.toLowerCase(java.util.Locale.ROOT);
-        if (lower.contains("流畅") || lower.contains("360") || lower.contains("480") || lower.contains("标清") || lower.contains("普清")) {
+        if (lower.contains("流畅")
+                || lower.contains("360")
+                || lower.contains("480")
+                || lower.contains("标清")
+                || lower.contains("普清")) {
             return 10;
         }
         if (lower.contains("高清") || lower.contains("720")) return 20;
         if (lower.contains("超清") || lower.contains("1080") || lower.contains("蓝光")) return 35;
-        if (lower.contains("4k") || lower.contains("2160") || lower.contains("原画") || lower.contains("臻彩") || lower.contains("hdr") || lower.contains("remux")) {
+        if (lower.contains("4k")
+                || lower.contains("2160")
+                || lower.contains("原画")
+                || lower.contains("臻彩")
+                || lower.contains("hdr")
+                || lower.contains("remux")) {
             return 90;
         }
         return 50;
@@ -111,7 +123,10 @@ final class TvSeekFramePreview {
             Map<String, String> activeHeaders,
             org.json.JSONArray qualities,
             int activeQualityIdx) {
-        if (qualities == null || qualities.length() <= 1 || activeAddress == null || activeAddress.isEmpty()) {
+        if (qualities == null
+                || qualities.length() <= 1
+                || activeAddress == null
+                || activeAddress.isEmpty()) {
             return new PreviewVariant(activeAddress, activeHeaders, false);
         }
         String activeName = "";
@@ -178,9 +193,19 @@ final class TvSeekFramePreview {
             TvSeekPerf.rejected("live_or_protected");
             return null;
         }
+        if (!TvHardwareCapability.isSeekPreviewUnlocked(host, host.prefs)) {
+            TvSeekPerf.rejected("hardware_insufficient");
+            return null;
+        }
         String address = episode.url;
         if (address == null || address.isEmpty()) {
             TvSeekPerf.rejected("no_media");
+            return null;
+        }
+        if (!episode.media.optString("_blurayLeaseId", "").isEmpty()
+                || BlurayIsoProxy.isIsoTarget(address, episode)
+                || BlurayIsoProxy.isBlurayProxyUrl(address)) {
+            TvSeekPerf.rejected("iso_disc");
             return null;
         }
         Uri uri = Uri.parse(address);
@@ -344,6 +369,7 @@ final class TvSeekFramePreview {
         latestTargetMs = target;
         wanted = keyAt(target);
         if (budget == null) {
+            extractionFailedNoFrame = false;
             budget =
                     TvPreviewRangeFile.Budget.forPlayback(
                             hls == null ? null : hls.userAgent,
@@ -509,13 +535,17 @@ final class TvSeekFramePreview {
                         // If warm container header init took time and the user scrubbed further,
                         // immediately decode the freshest target using the now-warm retriever.
                         int freshTarget = latestTargetMs;
-                        int freshKey = keyAt(Math.min(Math.max(0, freshTarget), Math.max(0, duration - 1)));
+                        int freshKey =
+                                keyAt(
+                                        Math.min(
+                                                Math.max(0, freshTarget),
+                                                Math.max(0, duration - 1)));
                         if (frame != null
                                 && !closed
                                 && token == gesture
                                 && storyboard == null
                                 && hls == null
-                                && warmRetriever != null
+                                && (warmRetriever != null || preferSoftwareDecoder)
                                 && freshKey >= 0
                                 && freshKey != decodedKey) {
                             Bitmap newer = extract(freshKey, currentBudget);
@@ -558,13 +588,15 @@ final class TvSeekFramePreview {
                                                         3000L,
                                                         SystemClock.uptimeMillis() - started);
                                     } else if (network) {
-                                        if (shown < 0 && lastReady < 0) {
+                                        if (!transientFailure && shown < 0 && lastReady < 0) {
                                             extractionFailedNoFrame = true;
                                         }
                                         // One failure must not trigger a request storm on a server
                                         // without Range.
                                         retryAfter =
-                                                transientFailure && commit.active() && finalKey != wanted
+                                                transientFailure
+                                                                && commit.active()
+                                                                && finalKey != wanted
                                                         ? 0
                                                         : SystemClock.uptimeMillis() + 2500;
                                     } else {
@@ -637,70 +669,75 @@ final class TvSeekFramePreview {
         try {
             if (hls != null) return hls.frame(position, currentBudget, perf);
             if (closed) return null;
-            // Reuse a single warm MediaMetadataRetriever across seeks so MKV Cues / MP4 moov
-            // parsing happens once per episode and is never aborted mid-_setDataSource on D-pad taps.
-            if (warmRetriever == null) {
-                MediaMetadataRetriever retriever = new MediaMetadataRetriever();
-                if (network) {
-                    TvPreviewRangeFile.Budget persistentBudget =
-                            TvPreviewRangeFile.Budget.forPlayback(
-                                    null, false, playbackHeaders, sessionPages);
-                    warmBudget = persistentBudget;
-                    TvPreviewRangeFile file =
-                            new TvPreviewRangeFile(
-                                    new URL(address), persistentBudget, playbackHeaders);
-                    MediaDataSource remote =
-                            new MediaDataSource() {
-                                @Override
-                                public synchronized int readAt(long p, byte[] b, int off, int n)
-                                        throws IOException {
-                                    return file.read(p, b, off, n);
-                                }
-
-                                @Override
-                                public synchronized long getSize() throws IOException {
-                                    return file.size();
-                                }
-
-                                @Override
-                                public synchronized void close() {
-                                    file.close();
-                                }
-                            };
-                    retriever.setDataSource(remote);
-                    if (closed) {
-                        try {
-                            retriever.release();
-                        } catch (Exception ignored) {
-                        }
-                        remote.close();
-                        return null;
-                    }
-                    warmFile = file;
-                    warmSource = remote;
-                    warmRetriever = retriever;
-                } else {
-                    Uri uri = Uri.parse(address);
-                    if (uri.getScheme() == null) retriever.setDataSource(address);
-                    else if ("file".equalsIgnoreCase(uri.getScheme()))
-                        retriever.setDataSource(uri.getPath());
-                    else retriever.setDataSource(app, uri);
-                    if (closed) {
-                        try {
-                            retriever.release();
-                        } catch (Exception ignored) {
-                        }
-                        return null;
-                    }
-                    warmRetriever = retriever;
+            if (preferSoftwareDecoder) {
+                Bitmap swDirect = extractWithSoftwareFallback(position, currentBudget);
+                if (swDirect != null) return swDirect;
+                if (!closed && !currentBudget.cancelled()) {
+                    perf.report(
+                            TvSeekPerf.Event.FAILURE, "decoder_frame", position, 0, started, 0, 0);
                 }
-            } else if (warmFile != null) {
-                warmFile.resetFrameBudget();
+                return null;
             }
-            if (closed) return null;
-            Bitmap result = decodeStill(warmRetriever, position * 1000L);
-            if (result == null)
+            // Reuse a single warm MediaMetadataRetriever across seeks so MKV Cues / MP4 moov
+            // parsing happens once per episode and is never aborted mid-_setDataSource on D-pad
+            // taps.
+            Bitmap result = null;
+            try {
+                if (warmRetriever == null) {
+                    MediaMetadataRetriever retriever = new MediaMetadataRetriever();
+                    try {
+                        if (network) {
+                            ensureWarmNetworkSource();
+                            retriever.setDataSource(warmSource);
+                        } else {
+                            Uri uri = Uri.parse(address);
+                            if (uri.getScheme() == null) retriever.setDataSource(address);
+                            else if ("file".equalsIgnoreCase(uri.getScheme()))
+                                retriever.setDataSource(uri.getPath());
+                            else retriever.setDataSource(app, uri);
+                        }
+                        if (closed) {
+                            try {
+                                retriever.release();
+                            } catch (Exception ignored) {
+                            }
+                            return null;
+                        }
+                        warmRetriever = retriever;
+                    } catch (Throwable initErr) {
+                        try {
+                            retriever.release();
+                        } catch (Exception ignored) {
+                        }
+                        throw initErr;
+                    }
+                } else if (warmFile != null) {
+                    warmFile.resetFrameBudget();
+                }
+                if (closed) return null;
+                result = decodeStill(warmRetriever, position * 1000L);
+            } catch (Exception | OutOfMemoryError retrieverErr) {
+                if (warmRetriever != null) {
+                    try {
+                        warmRetriever.release();
+                    } catch (Exception ignored) {
+                    }
+                    warmRetriever = null;
+                }
+                if (closed || currentBudget.cancelled()) throw retrieverErr;
+            }
+            if (result == null && !closed && !currentBudget.cancelled()) {
+                // Hardware VPU decoder slot may be occupied by the active main player (common on
+                // single-VPU Android TV SoCs) or blocked on API < 27 >1080p streams. Fall back to
+                // pure software single-I-frame decoding.
+                Bitmap swFrame = extractWithSoftwareFallback(position, currentBudget);
+                if (swFrame != null) {
+                    preferSoftwareDecoder = true;
+                    releaseWarmRetrieverOnWorker();
+                    return swFrame;
+                }
                 perf.report(TvSeekPerf.Event.FAILURE, "decoder_frame", position, 0, started, 0, 0);
+            }
             return result;
         } catch (Exception | OutOfMemoryError unreadable) {
             releaseWarmRetrieverOnWorker();
@@ -719,19 +756,81 @@ final class TvSeekFramePreview {
         }
     }
 
+    private void ensureWarmNetworkSource() throws IOException {
+        if (warmSource != null
+                && warmFile != null
+                && warmBudget != null
+                && !warmBudget.cancelled()) {
+            warmFile.resetFrameBudget();
+            return;
+        }
+        TvPreviewRangeFile.Budget persistentBudget =
+                TvPreviewRangeFile.Budget.forPlayback(null, false, playbackHeaders, sessionPages);
+        warmBudget = persistentBudget;
+        TvPreviewRangeFile file =
+                new TvPreviewRangeFile(new URL(address), persistentBudget, playbackHeaders);
+        MediaDataSource remote =
+                new MediaDataSource() {
+                    @Override
+                    public synchronized int readAt(long p, byte[] b, int off, int n)
+                            throws IOException {
+                        return file.read(p, b, off, n);
+                    }
+
+                    @Override
+                    public synchronized long getSize() throws IOException {
+                        return file.size();
+                    }
+
+                    @Override
+                    public synchronized void close() {
+                        file.close();
+                    }
+                };
+        warmFile = file;
+        warmSource = remote;
+    }
+
+    private Bitmap extractWithSoftwareFallback(
+            int position, TvPreviewRangeFile.Budget currentBudget) {
+        try {
+            if (closed || currentBudget.cancelled()) return null;
+            if (network) {
+                ensureWarmNetworkSource();
+                return TvSoftwareFrameExtractor.decodeFromDataSource(
+                        warmSource,
+                        position * 1000L,
+                        256,
+                        144,
+                        () -> closed || currentBudget.cancelled());
+            }
+            return TvSoftwareFrameExtractor.decodeFromLocalFile(
+                    app,
+                    address,
+                    position * 1000L,
+                    256,
+                    144,
+                    () -> closed || currentBudget.cancelled());
+        } catch (Exception | OutOfMemoryError ignored) {
+            return null;
+        }
+    }
+
     static Bitmap decodeStill(MediaMetadataRetriever retriever, long micros) {
         if (Build.VERSION.SDK_INT >= 27) {
             return retriever.getScaledFrameAtTime(
                     micros, MediaMetadataRetriever.OPTION_CLOSEST_SYNC, 256, 144);
         }
-        int w =
-                Integer.parseInt(
-                        retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_VIDEO_WIDTH));
-        int h =
-                Integer.parseInt(
-                        retriever.extractMetadata(
-                                MediaMetadataRetriever.METADATA_KEY_VIDEO_HEIGHT));
-        if (w <= 0 || h <= 0 || (long) w * h > 1920L * 1080) return null;
+        String wStr = retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_VIDEO_WIDTH);
+        String hStr = retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_VIDEO_HEIGHT);
+        if (wStr != null && hStr != null) {
+            try {
+                int w = Integer.parseInt(wStr.trim());
+                int h = Integer.parseInt(hStr.trim());
+                if (w <= 0 || h <= 0 || (long) w * h > 1920L * 1080) return null;
+            } catch (NumberFormatException ignored) {
+            }
+        }
         Bitmap full = retriever.getFrameAtTime(micros, MediaMetadataRetriever.OPTION_CLOSEST_SYNC);
         if (full == null) return null;
         float scale = Math.min(1f, Math.min(256f / full.getWidth(), 144f / full.getHeight()));

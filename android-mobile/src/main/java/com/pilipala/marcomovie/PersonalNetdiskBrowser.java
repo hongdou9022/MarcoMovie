@@ -72,7 +72,11 @@ final class PersonalNetdiskBrowser {
     static synchronized void stagePendingLease(CloudMediaProxy.Lease lease) {
         CloudMediaProxy.Lease oldPending = pendingCloudLease;
         pendingCloudLease = lease;
-        if (oldPending != null && oldPending != lease && oldPending != activeCloudLease) {
+        String castKeep = LanCastMediaRelay.activeCloudLeaseId();
+        if (oldPending != null
+                && oldPending != lease
+                && oldPending != activeCloudLease
+                && !castKeep.equals(oldPending.id)) {
             revokeQuietly(oldPending);
         }
     }
@@ -83,13 +87,14 @@ final class PersonalNetdiskBrowser {
 
     static synchronized void releaseActiveLeaseExcept(String keepLeaseId) {
         String keep = keepLeaseId == null ? "" : keepLeaseId;
+        String castKeep = LanCastMediaRelay.activeCloudLeaseId();
         CloudMediaProxy.Lease cur = activeCloudLease;
-        if (cur != null && !keep.equals(cur.id)) {
+        if (cur != null && !keep.equals(cur.id) && !castKeep.equals(cur.id)) {
             activeCloudLease = null;
             revokeQuietly(cur);
         }
         CloudMediaProxy.Lease pend = pendingCloudLease;
-        if (pend != null && !keep.equals(pend.id)) {
+        if (pend != null && !keep.equals(pend.id) && !castKeep.equals(pend.id)) {
             pendingCloudLease = null;
             revokeQuietly(pend);
         }
@@ -97,15 +102,23 @@ final class PersonalNetdiskBrowser {
 
     static synchronized void releaseLeaseById(String leaseId) {
         if (leaseId == null || leaseId.isEmpty()) return;
+        String castKeep = LanCastMediaRelay.activeCloudLeaseId();
+        if (leaseId.equals(castKeep)) return;
+        boolean matched = false;
         CloudMediaProxy.Lease cur = activeCloudLease;
         if (cur != null && leaseId.equals(cur.id)) {
             activeCloudLease = null;
             revokeQuietly(cur);
+            matched = true;
         }
         CloudMediaProxy.Lease pend = pendingCloudLease;
         if (pend != null && leaseId.equals(pend.id)) {
             pendingCloudLease = null;
             revokeQuietly(pend);
+            matched = true;
+        }
+        if (!matched) {
+            CloudMediaProxy.releaseLeaseByIdIfRunning(leaseId);
         }
     }
 
@@ -116,7 +129,8 @@ final class PersonalNetdiskBrowser {
             pendingCloudLease = null;
             CloudMediaProxy.Lease old = activeCloudLease;
             activeCloudLease = pend;
-            if (old != null && old != pend) revokeQuietly(old);
+            String castKeep = LanCastMediaRelay.activeCloudLeaseId();
+            if (old != null && old != pend && !castKeep.equals(old.id)) revokeQuietly(old);
             return true;
         }
         return activeCloudLease != null && leaseId.equals(activeCloudLease.id);

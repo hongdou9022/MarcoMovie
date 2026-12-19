@@ -367,6 +367,42 @@ final class WatchHistory {
                 && !entry.id.trim().isEmpty();
     }
 
+    static String formatTmdbKey(int tmdbId, boolean isTv) {
+        if (tmdbId <= 0) return "";
+        return (isTv ? "tv:" : "movie:") + tmdbId;
+    }
+
+    /** Validates a canonical TMDB media key ({@code movie:<id>} or {@code tv:<id>}). */
+    static String sanitizeTmdbKey(String raw) {
+        if (raw == null) return "";
+        String t = raw.trim().toLowerCase(Locale.ROOT);
+        if (t.startsWith("tmdb:")) t = t.substring(5).trim();
+        if (t.matches("^(?:movie|tv):[1-9][0-9]{0,9}$")) {
+            return t;
+        }
+        return "";
+    }
+
+    /** Validates a canonical Douban subject ID (5..13 digits). */
+    static String sanitizeDoubanId(String raw) {
+        if (raw == null) return "";
+        String t = raw.trim().toLowerCase(Locale.ROOT);
+        if (t.startsWith("douban:")) t = t.substring(7).trim();
+        if (t.matches("^[1-9][0-9]{4,12}$")) {
+            return t;
+        }
+        return "";
+    }
+
+    /** Validates a 4-digit release year ({@code 1900..2099}). */
+    static String sanitizeMediaYear(String raw) {
+        if (raw == null) return "";
+        java.util.regex.Matcher m =
+                java.util.regex.Pattern.compile("(?:^|\\D)((?:19|20)[0-9]{2})(?:\\D|$)")
+                        .matcher(raw.trim());
+        return m.find() ? m.group(1) : "";
+    }
+
     static Entry cloneEntry(Entry src) {
         if (src == null) return null;
         Entry e = new Entry();
@@ -377,6 +413,9 @@ final class WatchHistory {
         e.line = src.line;
         e.episode = src.episode;
         e.shareUrl = src.shareUrl;
+        e.tmdbKey = sanitizeTmdbKey(src.tmdbKey);
+        e.doubanId = sanitizeDoubanId(src.doubanId);
+        e.mediaYear = sanitizeMediaYear(src.mediaYear);
         e.index = src.index;
         e.position = src.position;
         e.duration = src.duration;
@@ -488,7 +527,9 @@ final class WatchHistory {
             final Persistence persistence, final String key, final Runnable onComplete) {
         return enqueueRemoveAll(
                 persistence,
-                key == null || key.isEmpty() ? Collections.<String>emptyList() : Collections.singleton(key),
+                key == null || key.isEmpty()
+                        ? Collections.<String>emptyList()
+                        : Collections.singleton(key),
                 onComplete);
     }
 
@@ -676,6 +717,9 @@ final class WatchHistory {
     static final class Entry {
         String site, id, title, poster, line, episode;
         String shareUrl = "";
+        String tmdbKey = "";
+        String doubanId = "";
+        String mediaYear = "";
         int index, position, duration;
         long updated;
 
@@ -707,6 +751,18 @@ final class WatchHistory {
             if (shareUrl != null && !shareUrl.isEmpty()) {
                 obj.put("shareUrl", shareUrl);
             }
+            String cleanTmdb = sanitizeTmdbKey(tmdbKey);
+            if (!cleanTmdb.isEmpty()) {
+                obj.put("tmdbKey", cleanTmdb);
+            }
+            String cleanDouban = sanitizeDoubanId(doubanId);
+            if (!cleanDouban.isEmpty()) {
+                obj.put("doubanId", cleanDouban);
+            }
+            String cleanYear = sanitizeMediaYear(mediaYear);
+            if (!cleanYear.isEmpty()) {
+                obj.put("mediaYear", cleanYear);
+            }
             return obj;
         }
     }
@@ -734,6 +790,9 @@ final class WatchHistory {
                 e.line = Cms.optSafeString(o, "line");
                 e.episode = Cms.optSafeString(o, "episode");
                 e.shareUrl = Cms.optSafeString(o, "shareUrl");
+                e.tmdbKey = sanitizeTmdbKey(Cms.optSafeString(o, "tmdbKey"));
+                e.doubanId = sanitizeDoubanId(Cms.optSafeString(o, "doubanId"));
+                e.mediaYear = sanitizeMediaYear(Cms.optSafeString(o, "mediaYear"));
                 e.index = Math.max(0, o.optInt("index", o.optInt("episodeIndex", 0)));
                 e.position =
                         Math.max(
@@ -771,11 +830,31 @@ final class WatchHistory {
             AppLog.w("WatchHistory", "Skipping upsert because watch history is corrupted", null);
             return text;
         }
-        List<Entry> entries = read(text);
-        for (Iterator<Entry> it = entries.iterator(); it.hasNext(); ) {
-            if (it.next().key().equals(entry.key())) it.remove();
+        if (!isValidEntry(entry)) {
+            return text;
         }
-        entries.add(0, entry);
+        List<Entry> entries = read(text);
+        Entry prev = null;
+        for (Iterator<Entry> it = entries.iterator(); it.hasNext(); ) {
+            Entry existing = it.next();
+            if (existing.key().equals(entry.key())) {
+                prev = existing;
+                it.remove();
+            }
+        }
+        Entry toStore = cloneEntry(entry);
+        if (toStore != null) {
+            if (toStore.tmdbKey.isEmpty() && prev != null) {
+                toStore.tmdbKey = sanitizeTmdbKey(prev.tmdbKey);
+            }
+            if (toStore.doubanId.isEmpty() && prev != null) {
+                toStore.doubanId = sanitizeDoubanId(prev.doubanId);
+            }
+            if (toStore.mediaYear.isEmpty() && prev != null) {
+                toStore.mediaYear = sanitizeMediaYear(prev.mediaYear);
+            }
+            entries.add(0, toStore);
+        }
         JSONArray a = new JSONArray();
         for (int i = 0; i < Math.min(LIMIT, entries.size()); i++)
             try {
@@ -797,22 +876,42 @@ final class WatchHistory {
         if (!isValidEntry(newEntry)) {
             return text;
         }
-        JSONObject newJson;
-        try {
-            newJson = newEntry.json();
-        } catch (Exception e) {
-            return text;
-        }
+        newEntry = cloneEntry(newEntry);
         String newKey = newEntry.key();
         String removeKey = oldKey == null ? "" : oldKey;
         List<Entry> entries = read(text);
+        Entry prev = null;
         for (Iterator<Entry> it = entries.iterator(); it.hasNext(); ) {
             Entry existing = it.next();
             String existingKey = existing.key();
             if (newKey.equals(existingKey)
                     || (!removeKey.isEmpty() && removeKey.equals(existingKey))) {
+                if (prev == null) prev = existing;
+                else {
+                    if (sanitizeTmdbKey(prev.tmdbKey).isEmpty()) prev.tmdbKey = existing.tmdbKey;
+                    if (sanitizeDoubanId(prev.doubanId).isEmpty())
+                        prev.doubanId = existing.doubanId;
+                    if (sanitizeMediaYear(prev.mediaYear).isEmpty()) {
+                        prev.mediaYear = existing.mediaYear;
+                    }
+                }
                 it.remove();
             }
+        }
+        if (newEntry.tmdbKey.isEmpty() && prev != null) {
+            newEntry.tmdbKey = sanitizeTmdbKey(prev.tmdbKey);
+        }
+        if (newEntry.doubanId.isEmpty() && prev != null) {
+            newEntry.doubanId = sanitizeDoubanId(prev.doubanId);
+        }
+        if (newEntry.mediaYear.isEmpty() && prev != null) {
+            newEntry.mediaYear = sanitizeMediaYear(prev.mediaYear);
+        }
+        JSONObject newJson;
+        try {
+            newJson = newEntry.json();
+        } catch (Exception e) {
+            return text;
         }
         entries.add(0, newEntry);
         JSONArray a = new JSONArray();
@@ -1012,8 +1111,7 @@ final class WatchHistory {
     static String crossDeviceDisplayGroupKey(Entry entry, List<Cms.Site> availableSites) {
         return crossDeviceDisplayGroupKey(
                 entry,
-                resolveCanonicalSiteForDisplay(
-                        availableSites, entry == null ? null : entry.site));
+                resolveCanonicalSiteForDisplay(availableSites, entry == null ? null : entry.site));
     }
 
     private static String crossDeviceDisplayGroupKey(Entry entry, SiteDisplayIndex siteIndex) {
@@ -1085,6 +1183,15 @@ final class WatchHistory {
                         && !cur.title.trim().isEmpty()) {
                     winner.title = cur.title;
                 }
+                if (sanitizeTmdbKey(winner.tmdbKey).isEmpty()) {
+                    winner.tmdbKey = sanitizeTmdbKey(cur.tmdbKey);
+                }
+                if (sanitizeDoubanId(winner.doubanId).isEmpty()) {
+                    winner.doubanId = sanitizeDoubanId(cur.doubanId);
+                }
+                if (sanitizeMediaYear(winner.mediaYear).isEmpty()) {
+                    winner.mediaYear = sanitizeMediaYear(cur.mediaYear);
+                }
                 grouped.put(groupKey, winner);
             } else {
                 if ((cur.poster == null || cur.poster.trim().isEmpty())
@@ -1096,6 +1203,15 @@ final class WatchHistory {
                         && raw.title != null
                         && !raw.title.trim().isEmpty()) {
                     cur.title = raw.title;
+                }
+                if (sanitizeTmdbKey(cur.tmdbKey).isEmpty()) {
+                    cur.tmdbKey = sanitizeTmdbKey(raw.tmdbKey);
+                }
+                if (sanitizeDoubanId(cur.doubanId).isEmpty()) {
+                    cur.doubanId = sanitizeDoubanId(raw.doubanId);
+                }
+                if (sanitizeMediaYear(cur.mediaYear).isEmpty()) {
+                    cur.mediaYear = sanitizeMediaYear(raw.mediaYear);
                 }
             }
         }

@@ -4413,10 +4413,61 @@ final class MobileDetailScreen {
         triggerMdblistRef[0] = triggerMdblistLookup;
 
         final Runnable[] onCanonicalIdentityResolvedRef = {null};
+        final String[] autoEpisodeScrapeKey = {""};
         final Runnable enrichVerified =
                 () -> {
                     final Cms.Video target = activeVideoRef[0];
                     final org.json.JSONObject activeBindingSnapshot = binding[0];
+                    final Runnable triggerKeylessAutoEpisodes =
+                            () -> {
+                                if (a.isFinishing()
+                                        || a.isDestroyed()
+                                        || a.privateMode
+                                        || isOfflineQaFixture
+                                        || ticket != a.generation
+                                        || a.current != screen
+                                        || target != activeVideoRef[0]
+                                        || target == null) {
+                                    return;
+                                }
+                                if (binding[0] != null || !activeTmdbEpisodes.isEmpty()) return;
+                                String scrapeKey =
+                                        (target.id == null ? "" : target.id)
+                                                + "|"
+                                                + (target.title == null ? "" : target.title);
+                                if (scrapeKey.equals(autoEpisodeScrapeKey[0])) return;
+                                autoEpisodeScrapeKey[0] = scrapeKey;
+                                MobileScrapeDialog.autoScrapeEpisodesKeylessAsync(
+                                        a,
+                                        target,
+                                        eps -> {
+                                            if (a.isFinishing()
+                                                    || a.isDestroyed()
+                                                    || a.privateMode
+                                                    || ticket != a.generation
+                                                    || a.current != screen
+                                                    || binding[0] != activeBindingSnapshot
+                                                    || target != activeVideoRef[0]
+                                                    || eps == null
+                                                    || eps.isEmpty()) {
+                                                return;
+                                            }
+                                            for (java.util.Map.Entry<
+                                                            Integer, TmdbService.EpisodeStill>
+                                                    e : eps.entrySet()) {
+                                                if (!activeTmdbEpisodes.containsKey(e.getKey())) {
+                                                    activeTmdbEpisodes.put(
+                                                            e.getKey(), e.getValue());
+                                                }
+                                            }
+                                            refreshEpisodeTmdbStills(
+                                                    a,
+                                                    a.root,
+                                                    target.title,
+                                                    activeTmdbEpisodes,
+                                                    binding[0]);
+                                        });
+                            };
                     if (TmdbService.isConfigured(a)) {
                         if (!isOfflineQaFixture) {
                             a.ui.postDelayed(
@@ -4442,6 +4493,7 @@ final class MobileDetailScreen {
                                                         ratingState.tmdbSettled = true;
                                                         rerenderRatingsRef[0].run();
                                                         triggerMdblistLookup.run();
+                                                        triggerKeylessAutoEpisodes.run();
                                                         return;
                                                     }
                                                     activeTmdbId = meta.tmdbId;
@@ -4481,6 +4533,9 @@ final class MobileDetailScreen {
                                                             target.title,
                                                             activeTmdbEpisodes,
                                                             binding[0]);
+                                                    if (meta.episodes.isEmpty()) {
+                                                        triggerKeylessAutoEpisodes.run();
+                                                    }
                                                     if (refreshSynopsisFromTmdb[0] != null) {
                                                         refreshSynopsisFromTmdb[0].run();
                                                     }
@@ -4508,7 +4563,12 @@ final class MobileDetailScreen {
                                     240L);
                         }
                     } else if (!isOfflineQaFixture) {
-                        a.ui.postDelayed(triggerMdblistLookup, 280L);
+                        a.ui.postDelayed(
+                                () -> {
+                                    triggerMdblistLookup.run();
+                                    triggerKeylessAutoEpisodes.run();
+                                },
+                                260L);
                     }
                 };
         enrichVerifiedRef[0] = enrichVerified;
@@ -5016,6 +5076,7 @@ final class MobileDetailScreen {
                                             binding[0].optString("year", v.year));
                                 }
                                 activeTmdbEpisodes.clear();
+                                autoEpisodeScrapeKey[0] = "";
                                 activeTmdbOriginalTitle = "";
                                 activeTmdbOriginalLang = "";
                                 activeTmdbOriginCountries = "";
@@ -5129,8 +5190,12 @@ final class MobileDetailScreen {
                                                             || ticket != a.generation) return;
                                                     if (a.inlinePlayer != null
                                                             && !a.inlinePlayer.isClosed()) {
+                                                        autoEpisodeScrapeKey[0] = "";
                                                         refreshBinding.run();
-                                                        a.toast("播放不中断，简介和分集列表将在重新打开详情时更新");
+                                                        if (refreshSynopsisFromTmdb[0] != null) {
+                                                            refreshSynopsisFromTmdb[0].run();
+                                                        }
+                                                        a.toast("已实时刷新分集标题与简介（播放不中断）");
                                                     } else {
                                                         MobileDetailScreen.show(a, curSite, v, v);
                                                     }
@@ -6463,6 +6528,7 @@ final class MobileDetailScreen {
             final MainActivity.Done<Cms.Video> present,
             final String excludeSiteKey) {
         final MobileTheme.Palette p = MobileTheme.of(a);
+        MainActivity.pruneExpiredQuarantinedFinishSites();
         // Instant 0ms fast-path: return cached or background-prefetched curated match immediately.
         CuratedSourceRace.Match cachedHit =
                 CuratedSourceRace.getCached(a.engineEpoch, targetVideo.title, a.config);
@@ -6668,7 +6734,7 @@ final class MobileDetailScreen {
             CURATED_PREFETCH_EXEC.execute(
                     () -> {
                         if (a.isFinishing()
-                                || !context.matches(a.config, a.privateMode, a.engineEpoch)) {
+                                || !context.matchesSession(a.config, a.privateMode)) {
                             return;
                         }
                         if (CuratedSourceRace.getCached(context.engineEpoch, item.title, a.config)
@@ -6684,7 +6750,7 @@ final class MobileDetailScreen {
                                             cand -> matchPlayable(a, context, cand, queries, item),
                                             4500);
                             if (hit != null
-                                    && context.matches(a.config, a.privateMode, a.engineEpoch)) {
+                                    && context.matchesSession(a.config, a.privateMode)) {
                                 CuratedSourceRace.putCached(context.engineEpoch, item.title, hit);
                             }
                         } catch (Throwable ignored) {
@@ -6771,7 +6837,7 @@ final class MobileDetailScreen {
                 if (result.isEmpty()) return null;
                 detailed = result.get(0);
                 RequestScope.checkCurrent();
-                if (!context.matches(a.config, a.privateMode, a.engineEpoch)) return null;
+                if (!context.matchesSession(a.config, a.privateMode)) return null;
                 if (hasPlayableLines(detailed)) {
                     a.detailCache.put(key, raw);
                 }
@@ -6780,7 +6846,7 @@ final class MobileDetailScreen {
                 if (it.next().episodes.isEmpty()) it.remove();
             if (detailed.lines.isEmpty()) return null;
             RequestScope.checkCurrent();
-            if (!context.matches(a.config, a.privateMode, a.engineEpoch)) return null;
+            if (!context.matchesSession(a.config, a.privateMode)) return null;
             if (!MobileDetailRoutePicker.isDetailConsistentWithTarget(
                     targetVideo.title, best, detailed, siteName)) {
                 return null;

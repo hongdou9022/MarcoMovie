@@ -103,6 +103,7 @@ final class HomeScreen {
     private View crossShelfTarget;
     private int shelfKeySequence;
     static final long POSTER_BACKFILL_FRAME_BUDGET_NS = 2_000_000L;
+
     private static final class RegisteredShelf {
         final CuratedShelfViewport viewport;
         final LinearLayout strip;
@@ -128,7 +129,8 @@ final class HomeScreen {
     private final List<RegisteredShelf> registeredShelves = new ArrayList<>();
     private final java.util.ArrayDeque<ImageView> backfillQueue = new java.util.ArrayDeque<>();
     private final java.util.Set<ImageView> backfillQueuedSet =
-            java.util.Collections.newSetFromMap(new java.util.IdentityHashMap<ImageView, Boolean>());
+            java.util.Collections.newSetFromMap(
+                    new java.util.IdentityHashMap<ImageView, Boolean>());
     private int backfillSerial;
     private Runnable pendingBackfill;
     private Runnable postBackfillDeferredWork;
@@ -153,6 +155,7 @@ final class HomeScreen {
     int ticket, request, posterWidth, gridEpoch;
     Runnable pendingGrid;
     Runnable pendingTabSwitch;
+    private Runnable pendingAutoOpenLibrary;
     private java.util.concurrent.ScheduledFuture<?> activeLoadWatchdog;
 
     private void replaceLoadWatchdog(java.util.concurrent.ScheduledFuture<?> next) {
@@ -639,7 +642,8 @@ final class HomeScreen {
                     navigationBusy = false;
                     final Runnable work = deferredFocusWork;
                     deferredFocusWork = null;
-                    final boolean scan = backfillState.consumeForSettle() || viewportPostersDeferred;
+                    final boolean scan =
+                            backfillState.consumeForSettle() || viewportPostersDeferred;
                     viewportPostersDeferred = false;
                     if (!active() || a.current == null || a.current.retainedHome != HomeScreen.this)
                         return;
@@ -866,8 +870,7 @@ final class HomeScreen {
         return sdkInt <= 28 ? 32L : 0L;
     }
 
-    static boolean shouldReleaseHeroBackdropLayer(
-            int sdkInt, boolean navigating, boolean visible) {
+    static boolean shouldReleaseHeroBackdropLayer(int sdkInt, boolean navigating, boolean visible) {
         if (visible) return false;
         return sdkInt > 28 || !navigating;
     }
@@ -895,8 +898,7 @@ final class HomeScreen {
         if (!heroTextAnimating) return;
         heroTextAnimating = false;
         heroTextAnimSeq++;
-        View[] textViews =
-                new View[] {heroEyebrowView, heroArtisticTitle, heroMetaRow, heroDescTv};
+        View[] textViews = new View[] {heroEyebrowView, heroArtisticTitle, heroMetaRow, heroDescTv};
         for (View tv : textViews) {
             if (tv == null) continue;
             tv.animate().cancel();
@@ -972,7 +974,8 @@ final class HomeScreen {
         // after startup never produces t_ms=-1.
         a.perfHomeShowNs = System.nanoTime();
         if (MainActivity.isHomePerfLogEnabled()) {
-            android.util.Log.d("MarcoHomePerf", "home_show t_ms=0 site=" + (site == null ? "" : site.key));
+            android.util.Log.d(
+                    "MarcoHomePerf", "home_show t_ms=0 site=" + (site == null ? "" : site.key));
             ensureFrameMetricsHook();
         }
         autoLoadMoreThresholdPx = a.dp(260);
@@ -1341,6 +1344,9 @@ final class HomeScreen {
                         viewportPostersDeferred = true;
                     }
                     if (sy <= 0) return;
+                    if (pendingAutoOpenLibrary != null) {
+                        triggerAutoOpenSourceLibraryNow();
+                    }
                     View child = a.scroll.getChildAt(0);
                     if (child == null) return;
                     int diff = child.getBottom() - (a.scroll.getHeight() + sy);
@@ -1391,6 +1397,10 @@ final class HomeScreen {
                         if (pendingSilentRefresh != null) {
                             a.ui.removeCallbacks(pendingSilentRefresh);
                             pendingSilentRefresh = null;
+                        }
+                        if (pendingAutoOpenLibrary != null) {
+                            a.ui.removeCallbacks(pendingAutoOpenLibrary);
+                            pendingAutoOpenLibrary = null;
                         }
                         if (v instanceof TvScrollView) {
                             ((TvScrollView) v).onMotionSettled = null;
@@ -1458,15 +1468,26 @@ final class HomeScreen {
         boolean explicitSelection =
                 a.current != null && site.key.equals(a.current.explicitlySelectedHomeSite);
         if (a.current != null) a.current.explicitlySelectedHomeSite = null;
-        boolean deferred =
-                !showSourceLibrary
-                        || deferPluginLibrary(curatedHost != null, explicitSelection, site);
+        if (explicitSelection && site.key.equals(a.crashRecoveredDeferredSite)) {
+            a.crashRecoveredDeferredSite = "";
+        }
+        boolean pluginDeferred = deferPluginLibrary(curatedHost != null, explicitSelection, site);
+        boolean deferred = !showSourceLibrary || pluginDeferred;
+        boolean autoExpand =
+                pluginDeferred
+                        && shouldAutoExpandDeferredLibrary(
+                                showSourceLibrary, site.key, a.crashRecoveredDeferredSite);
         Snapshot saved = state.snapshot != null ? state.snapshot : a.homeData.get(site.key);
         if (saved != null
                 && (state.snapshot != null || System.currentTimeMillis() - saved.time < 300000)) {
             snapshot = saved;
             renderSnapshot(!deferred);
-            if (deferred && needsLibraryRefresh(saved, true)) offerSourceLibrary();
+            if (showSourceLibrary
+                    && pendingAutoOpenLibrary == null
+                    && needsLibraryRefresh(saved, true)) {
+                if (autoExpand) scheduleSilentHomeRefresh();
+                else if (deferred) offerSourceLibrary();
+            }
             return;
         }
         if ((!a.reduced || deferred) && (site.api == null || !site.api.contains("fixture.test"))) {
@@ -1478,16 +1499,28 @@ final class HomeScreen {
                 snapshot = disk;
                 a.homeData.put(site.key, disk);
                 renderSnapshot(!deferred);
-                if (needsLibraryRefresh(disk, a.isTvDevice())) {
-                    if (deferred) offerSourceLibrary();
+                if (showSourceLibrary
+                        && pendingAutoOpenLibrary == null
+                        && needsLibraryRefresh(disk, a.isTvDevice())) {
+                    if (autoExpand) scheduleSilentHomeRefresh();
+                    else if (deferred) offerSourceLibrary();
                     else if (a.isTvDevice()) scheduleSilentHomeRefresh();
                     else refreshHomeSilently();
                 }
                 return;
             }
         }
-        if (deferred) offerSourceLibrary();
-        else loadHome();
+        if (!showSourceLibrary) {
+            status.setVisibility(View.GONE);
+            if (filterToggle != null) filterToggle.setVisibility(View.GONE);
+            if (libraryAction != null) libraryAction.setVisibility(View.GONE);
+        } else if (autoExpand) {
+            scheduleAutoOpenSourceLibrary();
+        } else if (deferred) {
+            offerSourceLibrary();
+        } else {
+            loadHome();
+        }
     }
 
     // The public TV shelves are independent of heavy native/JS/Node/Python spider runtimes;
@@ -1500,6 +1533,125 @@ final class HomeScreen {
                 || DrpyEngine.eligible(site)
                 || NativePythonEngine.eligible(site)
                 || CatPawEngine.eligible(site);
+    }
+
+    /**
+     * Whether a deferred TV home source library should automatically expand after first-frame
+     * paint instead of waiting behind a manual "打开片库" button.
+     */
+    static boolean shouldAutoExpandDeferredLibrary(
+            boolean showSourceLibrary, String siteKey, String crashRecoveredSiteKey) {
+        if (!showSourceLibrary) return false;
+        if (siteKey != null && !siteKey.isEmpty() && siteKey.equals(crashRecoveredSiteKey)) {
+            return false;
+        }
+        return true;
+    }
+
+    private boolean isSourceLibrarySectionVisible() {
+        return sourceLibraryHost == null || sourceLibraryHost.getVisibility() == View.VISIBLE;
+    }
+
+    private static boolean isViewInside(View child, View ancestor) {
+        if (child == null || ancestor == null) return false;
+        android.view.ViewParent p = child.getParent();
+        if (child == ancestor) return true;
+        while (p instanceof View) {
+            if (p == ancestor) return true;
+            p = p.getParent();
+        }
+        return false;
+    }
+
+    private boolean shouldAutoExpandCurrentLibrary() {
+        return site != null
+                && shouldAutoExpandDeferredLibrary(
+                        isSourceLibrarySectionVisible(), site.key, a.crashRecoveredDeferredSite);
+    }
+
+    private void cancelPendingAutoOpenSourceLibrary() {
+        if (pendingAutoOpenLibrary != null) {
+            a.ui.removeCallbacks(pendingAutoOpenLibrary);
+            pendingAutoOpenLibrary = null;
+        }
+    }
+
+    private void scheduleAutoOpenSourceLibrary() {
+        cancelPendingAutoOpenSourceLibrary();
+        if (!active() || !isSourceLibrarySectionVisible() || site == null) return;
+        if (libraryAction != null) libraryAction.setVisibility(View.GONE);
+        if (snapshot == null) {
+            status.setText("正在加载片单…");
+            status.setVisibility(View.VISIBLE);
+            if (a.current != null && a.current.focus == null) {
+                View initial = firstVisibleCuratedFocusTarget();
+                if (initial != null && initial.getTag() != null) {
+                    a.current.focus = String.valueOf(initial.getTag());
+                    restoreFocus();
+                }
+            }
+        }
+        wireNavigation();
+        final int scheduledTicket = ticket;
+        final int scheduledRequest = request;
+        final Cms.Site scheduledSite = site;
+        final Runnable task =
+                new Runnable() {
+                    private int deferCount;
+
+                    @Override
+                    public void run() {
+                        if (!active()
+                                || scheduledTicket != ticket
+                                || scheduledRequest != request
+                                || scheduledSite != site) {
+                            if (pendingAutoOpenLibrary == this) pendingAutoOpenLibrary = null;
+                            return;
+                        }
+                        if (busy || (snapshot != null && state.ready)) {
+                            if (pendingAutoOpenLibrary == this) pendingAutoOpenLibrary = null;
+                            return;
+                        }
+                        if (hasModalDialogOpen()) {
+                            deferCount++;
+                            a.ui.postDelayed(this, 600L);
+                            return;
+                        }
+                        if (navigationBusy && deferCount < 4) {
+                            deferCount++;
+                            a.ui.postDelayed(this, 350L);
+                            return;
+                        }
+                        if (pendingAutoOpenLibrary == this) pendingAutoOpenLibrary = null;
+                        performOpenSourceLibrary();
+                    }
+                };
+        pendingAutoOpenLibrary = task;
+        a.ui.postDelayed(task, 450L);
+    }
+
+    private void triggerAutoOpenSourceLibraryNow() {
+        if (pendingAutoOpenLibrary == null) return;
+        cancelPendingAutoOpenSourceLibrary();
+        if (!active() || busy || !isSourceLibrarySectionVisible()) return;
+        if (snapshot != null && state.ready) return;
+        performOpenSourceLibrary();
+    }
+
+    private void performOpenSourceLibrary() {
+        if (!active() || busy) return;
+        if (libraryAction != null) {
+            if (libraryAction.hasFocus()) source.requestFocus();
+            libraryAction.setVisibility(View.GONE);
+        }
+        if (filterToggle != null) {
+            filterToggle.setVisibility(
+                    SourceController.isConfigOrNetdiskSite(site) ? View.GONE : View.VISIBLE);
+        }
+        wireNavigation();
+        if (snapshot == null || snapshot.recommendationsPending) loadHome();
+        else if (!state.ready && !state.category.isEmpty()) loadCategory(true);
+        else refreshHomeSilently();
     }
 
     static boolean canRestoreDeferredLibrary(
@@ -1539,15 +1691,15 @@ final class HomeScreen {
     }
 
     private void openSourceLibrary() {
-        if (!active() || busy || libraryAction.getVisibility() != View.VISIBLE) return;
-        if (libraryAction.hasFocus()) source.requestFocus();
-        libraryAction.setVisibility(View.GONE);
-        filterToggle.setVisibility(
-                SourceController.isConfigOrNetdiskSite(site) ? View.GONE : View.VISIBLE);
-        wireNavigation();
-        if (snapshot == null || snapshot.recommendationsPending) loadHome();
-        else if (!state.ready && !state.category.isEmpty()) loadCategory(true);
-        else refreshHomeSilently();
+        if (!active()
+                || busy
+                || libraryAction == null
+                || libraryAction.getVisibility() != View.VISIBLE) return;
+        cancelPendingAutoOpenSourceLibrary();
+        if (site != null && site.key.equals(a.crashRecoveredDeferredSite)) {
+            a.crashRecoveredDeferredSite = "";
+        }
+        performOpenSourceLibrary();
     }
 
     private boolean hasModalDialogOpen() {
@@ -1712,6 +1864,10 @@ final class HomeScreen {
      */
     void switchSiteInPlace(Cms.Site nextSite, int anchorRelTopPx, int fallbackScrollY) {
         if (!active() || nextSite == null) return;
+        cancelPendingAutoOpenSourceLibrary();
+        if (nextSite.key.equals(a.crashRecoveredDeferredSite)) {
+            a.crashRecoveredDeferredSite = "";
+        }
         cancelPosterBackfill();
         if (libraryAction != null) libraryAction.setVisibility(View.GONE);
         detachPendingAnchorLayoutListener();
@@ -2246,6 +2402,12 @@ final class HomeScreen {
                 || !a.isTvDevice()) {
             wireNavigation();
         }
+        if (shouldAutoExpandCurrentLibrary()
+                && !busy
+                && (snapshot == null
+                        || (!state.ready && !canRenderCachedCategory(state, snapshot)))) {
+            scheduleAutoOpenSourceLibrary();
+        }
         if (a.scroll != null) {
             int sy = a.scroll.getScrollY();
             if (a.homeDock != null) {
@@ -2413,7 +2575,10 @@ final class HomeScreen {
                                     () -> {
                                         if (a.loadingGuard.releaseIfOwner(
                                                 reqSite.key, reqGeneration, token)) {
-                                            a.prefs.edit().putString(Prefs.LOADING_SITE, "").apply();
+                                            a.prefs
+                                                    .edit()
+                                                    .putString(Prefs.LOADING_SITE, "")
+                                                    .apply();
                                         }
                                         if (!active() || token != request || reqSite != site)
                                             return;
@@ -2483,8 +2648,7 @@ final class HomeScreen {
                                         RequestScope.configureSearchBudget(
                                                 Math.min(
                                                         LIBRARY_HOME_VIDEOS_PROBE_MS,
-                                                        Math.max(
-                                                                1_500L, outerDeadlineMs - 4_500L)),
+                                                        Math.max(1_500L, outerDeadlineMs - 4_500L)),
                                                 true);
                                     }
                                     try {
@@ -2528,7 +2692,8 @@ final class HomeScreen {
                                                         reqSite))
                                         && (reqSite.api == null
                                                 || !reqSite.api.contains("fixture.test"))) {
-                                    a.worker.execute(() -> writeDiskSnapshot(a, reqSite.key, result));
+                                    a.worker.execute(
+                                            () -> writeDiskSnapshot(a, reqSite.key, result));
                                 }
                                 watchdog.cancel(false);
                                 if (!settled.compareAndSet(false, true)) return;
@@ -2536,7 +2701,8 @@ final class HomeScreen {
                                         () -> {
                                             if (a.loadingGuard.releaseIfOwner(
                                                     reqSite.key, reqGeneration, token)) {
-                                                a.prefs.edit()
+                                                a.prefs
+                                                        .edit()
                                                         .putString(Prefs.LOADING_SITE, "")
                                                         .apply();
                                             }
@@ -2555,7 +2721,8 @@ final class HomeScreen {
                                         () -> {
                                             if (a.loadingGuard.releaseIfOwner(
                                                     reqSite.key, reqGeneration, token)) {
-                                                a.prefs.edit()
+                                                a.prefs
+                                                        .edit()
                                                         .putString(Prefs.LOADING_SITE, "")
                                                         .apply();
                                             }
@@ -2576,8 +2743,19 @@ final class HomeScreen {
                                             } else if (source != null
                                                     && source.isShown()
                                                     && (pendingSwitchAnchor == null
-                                                            || !pendingSwitchAnchor.userMovedFocus)) {
-                                                source.requestFocus();
+                                                            || !pendingSwitchAnchor
+                                                                    .userMovedFocus)) {
+                                                View curFocus = a.getCurrentFocus();
+                                                boolean focusInLibrary =
+                                                        curFocus == null
+                                                                || curFocus == a.root
+                                                                || sourceLibraryHost == null
+                                                                || isViewInside(
+                                                                        curFocus,
+                                                                        sourceLibraryHost);
+                                                if (focusInLibrary) {
+                                                    source.requestFocus();
+                                                }
                                             }
                                         });
                             } finally {
@@ -3145,7 +3323,8 @@ final class HomeScreen {
                     }
                     break;
             }
-            if (category != TvHomeRecommendationPolicy.ALL && result.size() < MIN_CURATED_HOME_COUNT) {
+            if (category != TvHomeRecommendationPolicy.ALL
+                    && result.size() < MIN_CURATED_HOME_COUNT) {
                 appendUniqueRecommendations(
                         result, seen, catalog.hero, greenMode, category, TARGET_CURATED_HERO_COUNT);
             }
@@ -3171,12 +3350,7 @@ final class HomeScreen {
         Set<String> seen = new java.util.LinkedHashSet<>();
         if (catalog != null) {
             appendUniqueRecommendations(
-                    result,
-                    seen,
-                    catalog.hotDramas,
-                    greenMode,
-                    TvHomeRecommendationPolicy.ALL,
-                    24);
+                    result, seen, catalog.hotDramas, greenMode, TvHomeRecommendationPolicy.ALL, 24);
             if (result.size() < MIN_CURATED_HOME_COUNT) {
                 appendUniqueRecommendations(
                         result,
@@ -4447,7 +4621,8 @@ final class HomeScreen {
                                     if (curBmp != null && !curBmp.isRecycled()) {
                                         // Update visible placeholder immediately, but defer
                                         // HomeAmbient until bottom-edge sampling completes so one
-                                        // hero switch never triggers two overlapping ambient morphs.
+                                        // hero switch never triggers two overlapping ambient
+                                        // morphs.
                                         if (needPlaceholder) {
                                             targetPlaceholder.setColors(c0, c1);
                                         }
@@ -4495,8 +4670,7 @@ final class HomeScreen {
                                                 });
                                         return;
                                     }
-                                    applyResolvedHeroColors(
-                                            targetPlaceholder, heroTargetH, c0, c1);
+                                    applyResolvedHeroColors(targetPlaceholder, heroTargetH, c0, c1);
                                 }
 
                                 @Override
@@ -4514,7 +4688,8 @@ final class HomeScreen {
                                         return;
                                     }
                                     long staggerMs =
-                                            heroLogoStaggerDelayMs(android.os.Build.VERSION.SDK_INT);
+                                            heroLogoStaggerDelayMs(
+                                                    android.os.Build.VERSION.SDK_INT);
                                     if (staggerMs > 0L) {
                                         if (pendingHeroLogoApply != null) {
                                             a.ui.removeCallbacks(pendingHeroLogoApply);
@@ -4796,9 +4971,7 @@ final class HomeScreen {
                         playBtn.setNextFocusLeftId(View.NO_ID);
                     }
                     String nextHint =
-                            tvLeftDock && curatedHeroIndex <= 0
-                                    ? "◀ 导航  ·  ▶ 切换热门"
-                                    : "◀ ▶ 切换热门";
+                            tvLeftDock && curatedHeroIndex <= 0 ? "◀ 导航  ·  ▶ 切换热门" : "◀ ▶ 切换热门";
                     if (!TextUtils.equals(swipeHint.getText(), nextHint)) {
                         swipeHint.setText(nextHint);
                         swipeHint.flushLocalRelayout();
@@ -5571,8 +5744,14 @@ final class HomeScreen {
                 restoreFocus();
             }
         } else if (!allowSourceRequest && !canRenderCachedCategory(state, snapshot)) {
-            status.setVisibility(View.GONE);
-            offerSourceLibrary();
+            if (shouldAutoExpandCurrentLibrary()) {
+                scheduleAutoOpenSourceLibrary();
+            } else if (isSourceLibrarySectionVisible()) {
+                status.setVisibility(View.GONE);
+                offerSourceLibrary();
+            } else {
+                status.setVisibility(View.GONE);
+            }
         } else {
             choose(state.category, false);
             if (switchAnchorActive) {
@@ -6218,267 +6397,293 @@ final class HomeScreen {
                             RequestScope.configureSearchBudget(LIBRARY_CATEGORY_BUDGET_MS, true);
                             try {
                                 timing.dispatched = android.os.SystemClock.elapsedRealtime();
-                        SourceEngine engine = a.engine(reqSite);
-                        timing.engineReady = android.os.SystemClock.elapsedRealtime();
-                        long[] phases = new long[2];
-                        String raw =
-                                SourceGate.measured(
-                                        phases,
-                                        () ->
-                                                engine.category(
-                                                        effectiveCategory, page, remoteFilters));
-                        timing.returned = android.os.SystemClock.elapsedRealtime();
-                        timing.gateWaitNanos = phases[0];
-                        timing.delegateNanos = phases[1];
-                        RequestScope.checkCurrent();
-                        Cms.Listing list = Cms.listing(raw);
-                        clean(list.videos);
-                        int received = list.videos.size();
-                        boolean remoteIgnored =
-                                !selections.isEmpty()
-                                        && !remoteFilters.isEmpty()
-                                        && ((first
-                                                        && subMatch == null
-                                                        && unfilteredBaseline != null
-                                                        && VideoFilters.isIdenticalListing(
-                                                                unfilteredBaseline.videos,
-                                                                list.videos))
-                                                || !VideoFilters.looksSourceHonored(
-                                                        list.videos, definitions, selections));
-                        List<Cms.Video> matching =
-                                new ArrayList<>(
-                                        remoteIgnored
-                                                ? VideoFilters.applyAll(
-                                                        list.videos,
-                                                        definitions,
-                                                        selections,
-                                                        satisfiedDim)
-                                                : VideoFilters.applyExcluding(
-                                                        list.videos,
-                                                        definitions,
-                                                        selections,
-                                                        satisfiedDim));
-                        int resolvedPage = page;
-                        int resolvedPageCount =
-                                received == 0 ? page : Math.max(page, list.pageCount);
-                        boolean localScan =
-                                !selections.isEmpty()
-                                        && (remoteIgnored
-                                                || VideoFilters.hasLocalExcluding(
-                                                        definitions, selections, satisfiedDim));
-                        boolean sawMetadata = VideoFilters.hasAnyFilterableMetadata(list.videos);
-                        int scanned = 1;
-                        int targetMin = Math.max(COLUMNS, Math.min(12, COLUMNS * 2));
-                        while (localScan
-                                && matching.size() < targetMin
-                                && received > 0
-                                && resolvedPage < resolvedPageCount
-                                && scanned < 6) {
-                            int nextPage = resolvedPage + 1;
-                            String extraRaw =
-                                    engine.category(effectiveCategory, nextPage, remoteFilters);
-                            RequestScope.checkCurrent();
-                            Cms.Listing extra = Cms.listing(extraRaw);
-                            clean(extra.videos);
-                            if (extra.videos.isEmpty()) {
-                                resolvedPageCount = resolvedPage;
-                                break;
+                                SourceEngine engine = a.engine(reqSite);
+                                timing.engineReady = android.os.SystemClock.elapsedRealtime();
+                                long[] phases = new long[2];
+                                String raw =
+                                        SourceGate.measured(
+                                                phases,
+                                                () ->
+                                                        engine.category(
+                                                                effectiveCategory,
+                                                                page,
+                                                                remoteFilters));
+                                timing.returned = android.os.SystemClock.elapsedRealtime();
+                                timing.gateWaitNanos = phases[0];
+                                timing.delegateNanos = phases[1];
+                                RequestScope.checkCurrent();
+                                Cms.Listing list = Cms.listing(raw);
+                                clean(list.videos);
+                                int received = list.videos.size();
+                                boolean remoteIgnored =
+                                        !selections.isEmpty()
+                                                && !remoteFilters.isEmpty()
+                                                && ((first
+                                                                && subMatch == null
+                                                                && unfilteredBaseline != null
+                                                                && VideoFilters.isIdenticalListing(
+                                                                        unfilteredBaseline.videos,
+                                                                        list.videos))
+                                                        || !VideoFilters.looksSourceHonored(
+                                                                list.videos,
+                                                                definitions,
+                                                                selections));
+                                List<Cms.Video> matching =
+                                        new ArrayList<>(
+                                                remoteIgnored
+                                                        ? VideoFilters.applyAll(
+                                                                list.videos,
+                                                                definitions,
+                                                                selections,
+                                                                satisfiedDim)
+                                                        : VideoFilters.applyExcluding(
+                                                                list.videos,
+                                                                definitions,
+                                                                selections,
+                                                                satisfiedDim));
+                                int resolvedPage = page;
+                                int resolvedPageCount =
+                                        received == 0 ? page : Math.max(page, list.pageCount);
+                                boolean localScan =
+                                        !selections.isEmpty()
+                                                && (remoteIgnored
+                                                        || VideoFilters.hasLocalExcluding(
+                                                                definitions,
+                                                                selections,
+                                                                satisfiedDim));
+                                boolean sawMetadata =
+                                        VideoFilters.hasAnyFilterableMetadata(list.videos);
+                                int scanned = 1;
+                                int targetMin = Math.max(COLUMNS, Math.min(12, COLUMNS * 2));
+                                while (localScan
+                                        && matching.size() < targetMin
+                                        && received > 0
+                                        && resolvedPage < resolvedPageCount
+                                        && scanned < 6) {
+                                    int nextPage = resolvedPage + 1;
+                                    String extraRaw =
+                                            engine.category(
+                                                    effectiveCategory, nextPage, remoteFilters);
+                                    RequestScope.checkCurrent();
+                                    Cms.Listing extra = Cms.listing(extraRaw);
+                                    clean(extra.videos);
+                                    if (extra.videos.isEmpty()) {
+                                        resolvedPageCount = resolvedPage;
+                                        break;
+                                    }
+                                    if (!sawMetadata) {
+                                        sawMetadata =
+                                                VideoFilters.hasAnyFilterableMetadata(extra.videos);
+                                    }
+                                    resolvedPage = nextPage;
+                                    resolvedPageCount = Math.max(resolvedPage, extra.pageCount);
+                                    matching.addAll(
+                                            remoteIgnored
+                                                    ? VideoFilters.applyAll(
+                                                            extra.videos,
+                                                            definitions,
+                                                            selections,
+                                                            satisfiedDim)
+                                                    : VideoFilters.applyExcluding(
+                                                            extra.videos,
+                                                            definitions,
+                                                            selections,
+                                                            satisfiedDim));
+                                    scanned++;
+                                }
+                                final int finalPage = resolvedPage;
+                                final int finalPageCount = resolvedPageCount;
+                                final boolean finalLocalFallback = localScan;
+                                final String filterNote;
+                                if (selections.isEmpty()) {
+                                    filterNote = "";
+                                } else if (subMatch != null && !localScan) {
+                                    filterNote = "已切换至「" + subMatch.categoryName + "」子分类筛选";
+                                } else if (remoteIgnored && !sawMetadata && matching.isEmpty()) {
+                                    filterNote = "当前片源未响应筛选且列表缺少年代/地区信息，建议切换分类或全局搜索";
+                                } else if (remoteIgnored) {
+                                    filterNote = "片源未响应服务端筛选，已按影片资料本地筛选（已扫描至第 " + finalPage + " 页）";
+                                } else if (localScan && !sawMetadata && matching.isEmpty()) {
+                                    filterNote = "当前片源列表未返回类型/地区/年份字段，建议切换分类或使用全局搜索";
+                                } else if (localScan) {
+                                    filterNote =
+                                            (subMatch != null
+                                                            ? "已按「"
+                                                                    + subMatch.categoryName
+                                                                    + "」与影片资料筛选"
+                                                            : "已按影片资料本地筛选")
+                                                    + "（已扫描至第 "
+                                                    + finalPage
+                                                    + " 页）";
+                                } else {
+                                    filterNote = "已按片源筛选条件加载";
+                                }
+                                timing.parsed = android.os.SystemClock.elapsedRealtime();
+                                catWatchdog.cancel(false);
+                                if (!catSettled.compareAndSet(false, true)) return;
+                                a.ui.post(
+                                        () -> {
+                                            final Runnable applyLoadedPage =
+                                                    () -> {
+                                                        if (!active()
+                                                                || token != request
+                                                                || reqSite != site) {
+                                                            if (traceLoadMore) {
+                                                                a.logHomePerfBg(
+                                                                        "load_more",
+                                                                        "end",
+                                                                        Math.max(
+                                                                                0L,
+                                                                                (System.nanoTime()
+                                                                                                - loadMoreStartNs)
+                                                                                        / 1_000_000L),
+                                                                        0L);
+                                                            }
+                                                            return;
+                                                        }
+                                                        final long applyUiStartNs =
+                                                                traceLoadMore
+                                                                        ? System.nanoTime()
+                                                                        : 0L;
+                                                        busy = false;
+                                                        int previous = state.videos.size();
+                                                        boolean focusMore = more.hasFocus();
+                                                        Set<String> ids = new HashSet<>();
+                                                        for (Cms.Video v : state.videos)
+                                                            ids.add(v.id);
+                                                        int added = 0;
+                                                        for (Cms.Video v : matching)
+                                                            if (ids.add(v.id)) {
+                                                                state.videos.add(v);
+                                                                added++;
+                                                            }
+                                                        int oldWindow = state.windowStart;
+                                                        int focusIndex = previous;
+                                                        if (added > 0 && previous >= windowEnd()) {
+                                                            state.windowStart =
+                                                                    (previous / windowSize())
+                                                                            * windowSize();
+                                                        }
+                                                        boolean changedWindow =
+                                                                oldWindow != state.windowStart;
+                                                        int changedPageCount =
+                                                                (!first
+                                                                                && added == 0
+                                                                                && selections
+                                                                                        .isEmpty())
+                                                                        ? finalPage
+                                                                        : finalPageCount;
+                                                        state.page = finalPage;
+                                                        state.pages = changedPageCount;
+                                                        state.activeFilterNote = filterNote;
+                                                        state.activeFilterLocalFallback =
+                                                                finalLocalFallback;
+                                                        state.ready = true;
+                                                        if (first
+                                                                && selections.isEmpty()
+                                                                && !state.videos.isEmpty()) {
+                                                            Cms.Listing cached = new Cms.Listing();
+                                                            cached.videos.addAll(state.videos);
+                                                            cached.pageCount = state.pages;
+                                                            state.categoryCache.put(
+                                                                    category, cached);
+                                                        }
+                                                        // Keep focus on the button until the first
+                                                        // new card
+                                                        // exists, so focus never falls back to tabs
+                                                        // at top.
+                                                        pendingFocus =
+                                                                !first && focusMore
+                                                                        ? "home-video:" + focusIndex
+                                                                        : null;
+                                                        drawGrid(!first && !changedWindow);
+                                                        content.postOnAnimation(timing::ready);
+                                                        if (pendingSwitchAnchor != null
+                                                                && pendingSwitchAnchor
+                                                                        .canApplyFocus(
+                                                                                ticket,
+                                                                                sourceSwitchSerial,
+                                                                                site == null
+                                                                                        ? ""
+                                                                                        : site.key,
+                                                                                hasModalDialogOpen())) {
+                                                            alignSwitchAnchorIfActive(true);
+                                                        } else if (first
+                                                                && a.current != null
+                                                                && a.current.focus != null
+                                                                && a.current.focus.startsWith(
+                                                                        "home-video:")) {
+                                                            restoreFocus();
+                                                        }
+                                                        if (traceLoadMore) {
+                                                            long uiUs =
+                                                                    Math.max(
+                                                                            0L,
+                                                                            (System.nanoTime()
+                                                                                            - applyUiStartNs)
+                                                                                    / 1000L);
+                                                            long wallMs =
+                                                                    Math.max(
+                                                                            0L,
+                                                                            (System.nanoTime()
+                                                                                            - loadMoreStartNs)
+                                                                                    / 1_000_000L);
+                                                            a.logHomePerfBg(
+                                                                    "load_more",
+                                                                    "end",
+                                                                    wallMs,
+                                                                    uiUs);
+                                                        }
+                                                    };
+                                            if (!first
+                                                    && a.isTvDevice()
+                                                    && navigationBusy
+                                                    && (more == null || !more.hasFocus())) {
+                                                enqueuePostNavigationUi(applyLoadedPage);
+                                            } else {
+                                                applyLoadedPage.run();
+                                            }
+                                        });
+                            } catch (Throwable e) {
+                                catWatchdog.cancel(false);
+                                if (!catSettled.compareAndSet(false, true)) return;
+                                AppLog.w("HomeScreen", "loadCategory failed for " + reqSite.key, e);
+                                a.ui.post(
+                                        () -> {
+                                            if (traceLoadMore) {
+                                                a.logHomePerfBg(
+                                                        "load_more",
+                                                        "end",
+                                                        Math.max(
+                                                                0L,
+                                                                (System.nanoTime()
+                                                                                - loadMoreStartNs)
+                                                                        / 1_000_000L),
+                                                        0L);
+                                            }
+                                            if (!active() || token != request || reqSite != site)
+                                                return;
+                                            busy = false;
+                                            state.categoryFailed = true;
+                                            status.setVisibility(View.VISIBLE);
+                                            status.setText(a.message(e));
+                                            more.setText("重新加载");
+                                            more.setVisibility(View.VISIBLE);
+                                            wireNavigation();
+                                            if (pendingSwitchAnchor != null
+                                                    && pendingSwitchAnchor.canApplyFocus(
+                                                            ticket,
+                                                            sourceSwitchSerial,
+                                                            site == null ? "" : site.key,
+                                                            hasModalDialogOpen())) {
+                                                alignSwitchAnchorIfActive(true);
+                                            }
+                                        });
+                            } finally {
+                                catWatchdog.cancel(false);
+                                catWorker.set(null);
                             }
-                            if (!sawMetadata) {
-                                sawMetadata = VideoFilters.hasAnyFilterableMetadata(extra.videos);
-                            }
-                            resolvedPage = nextPage;
-                            resolvedPageCount = Math.max(resolvedPage, extra.pageCount);
-                            matching.addAll(
-                                    remoteIgnored
-                                            ? VideoFilters.applyAll(
-                                                    extra.videos,
-                                                    definitions,
-                                                    selections,
-                                                    satisfiedDim)
-                                            : VideoFilters.applyExcluding(
-                                                    extra.videos,
-                                                    definitions,
-                                                    selections,
-                                                    satisfiedDim));
-                            scanned++;
-                        }
-                        final int finalPage = resolvedPage;
-                        final int finalPageCount = resolvedPageCount;
-                        final boolean finalLocalFallback = localScan;
-                        final String filterNote;
-                        if (selections.isEmpty()) {
-                            filterNote = "";
-                        } else if (subMatch != null && !localScan) {
-                            filterNote = "已切换至「" + subMatch.categoryName + "」子分类筛选";
-                        } else if (remoteIgnored && !sawMetadata && matching.isEmpty()) {
-                            filterNote = "当前片源未响应筛选且列表缺少年代/地区信息，建议切换分类或全局搜索";
-                        } else if (remoteIgnored) {
-                            filterNote = "片源未响应服务端筛选，已按影片资料本地筛选（已扫描至第 " + finalPage + " 页）";
-                        } else if (localScan && !sawMetadata && matching.isEmpty()) {
-                            filterNote = "当前片源列表未返回类型/地区/年份字段，建议切换分类或使用全局搜索";
-                        } else if (localScan) {
-                            filterNote =
-                                    (subMatch != null
-                                                    ? "已按「" + subMatch.categoryName + "」与影片资料筛选"
-                                                    : "已按影片资料本地筛选")
-                                            + "（已扫描至第 "
-                                            + finalPage
-                                            + " 页）";
-                        } else {
-                            filterNote = "已按片源筛选条件加载";
-                        }
-                        timing.parsed = android.os.SystemClock.elapsedRealtime();
-                        catWatchdog.cancel(false);
-                        if (!catSettled.compareAndSet(false, true)) return;
-                        a.ui.post(
-                                () -> {
-                                    final Runnable applyLoadedPage =
-                                            () -> {
-                                                if (!active()
-                                                        || token != request
-                                                        || reqSite != site) {
-                                                    if (traceLoadMore) {
-                                                        a.logHomePerfBg(
-                                                                "load_more",
-                                                                "end",
-                                                                Math.max(
-                                                                        0L,
-                                                                        (System.nanoTime()
-                                                                                        - loadMoreStartNs)
-                                                                                / 1_000_000L),
-                                                                0L);
-                                                    }
-                                                    return;
-                                                }
-                                                final long applyUiStartNs =
-                                                        traceLoadMore ? System.nanoTime() : 0L;
-                                                busy = false;
-                                                int previous = state.videos.size();
-                                                boolean focusMore = more.hasFocus();
-                                                Set<String> ids = new HashSet<>();
-                                                for (Cms.Video v : state.videos) ids.add(v.id);
-                                                int added = 0;
-                                                for (Cms.Video v : matching)
-                                                    if (ids.add(v.id)) {
-                                                        state.videos.add(v);
-                                                        added++;
-                                                    }
-                                                int oldWindow = state.windowStart;
-                                                int focusIndex = previous;
-                                                if (added > 0 && previous >= windowEnd()) {
-                                                    state.windowStart =
-                                                            (previous / windowSize())
-                                                                    * windowSize();
-                                                }
-                                                boolean changedWindow =
-                                                        oldWindow != state.windowStart;
-                                                int changedPageCount =
-                                                        (!first
-                                                                        && added == 0
-                                                                        && selections.isEmpty())
-                                                                ? finalPage
-                                                                : finalPageCount;
-                                                state.page = finalPage;
-                                                state.pages = changedPageCount;
-                                                state.activeFilterNote = filterNote;
-                                                state.activeFilterLocalFallback =
-                                                        finalLocalFallback;
-                                                state.ready = true;
-                                                if (first
-                                                        && selections.isEmpty()
-                                                        && !state.videos.isEmpty()) {
-                                                    Cms.Listing cached = new Cms.Listing();
-                                                    cached.videos.addAll(state.videos);
-                                                    cached.pageCount = state.pages;
-                                                    state.categoryCache.put(category, cached);
-                                                }
-                                                // Keep focus on the button until the first new card
-                                                // exists, so focus never falls back to tabs at top.
-                                                pendingFocus =
-                                                        !first && focusMore
-                                                                ? "home-video:" + focusIndex
-                                                                : null;
-                                                drawGrid(!first && !changedWindow);
-                                                content.postOnAnimation(timing::ready);
-                                                if (pendingSwitchAnchor != null
-                                                        && pendingSwitchAnchor.canApplyFocus(
-                                                                ticket,
-                                                                sourceSwitchSerial,
-                                                                site == null ? "" : site.key,
-                                                                hasModalDialogOpen())) {
-                                                    alignSwitchAnchorIfActive(true);
-                                                } else if (first
-                                                        && a.current != null
-                                                        && a.current.focus != null
-                                                        && a.current.focus.startsWith(
-                                                                "home-video:")) {
-                                                    restoreFocus();
-                                                }
-                                                if (traceLoadMore) {
-                                                    long uiUs =
-                                                            Math.max(
-                                                                    0L,
-                                                                    (System.nanoTime()
-                                                                                    - applyUiStartNs)
-                                                                            / 1000L);
-                                                    long wallMs =
-                                                            Math.max(
-                                                                    0L,
-                                                                    (System.nanoTime()
-                                                                                    - loadMoreStartNs)
-                                                                            / 1_000_000L);
-                                                    a.logHomePerfBg(
-                                                            "load_more", "end", wallMs, uiUs);
-                                                }
-                                            };
-                                    if (!first
-                                            && a.isTvDevice()
-                                            && navigationBusy
-                                            && (more == null || !more.hasFocus())) {
-                                        enqueuePostNavigationUi(applyLoadedPage);
-                                    } else {
-                                        applyLoadedPage.run();
-                                    }
-                                });
-                    } catch (Throwable e) {
-                        catWatchdog.cancel(false);
-                        if (!catSettled.compareAndSet(false, true)) return;
-                        AppLog.w("HomeScreen", "loadCategory failed for " + reqSite.key, e);
-                        a.ui.post(
-                                () -> {
-                                    if (traceLoadMore) {
-                                        a.logHomePerfBg(
-                                                "load_more",
-                                                "end",
-                                                Math.max(
-                                                        0L,
-                                                        (System.nanoTime() - loadMoreStartNs)
-                                                                / 1_000_000L),
-                                                0L);
-                                    }
-                                    if (!active() || token != request || reqSite != site) return;
-                                    busy = false;
-                                    state.categoryFailed = true;
-                                    status.setVisibility(View.VISIBLE);
-                                    status.setText(a.message(e));
-                                    more.setText("重新加载");
-                                    more.setVisibility(View.VISIBLE);
-                                    wireNavigation();
-                                    if (pendingSwitchAnchor != null
-                                            && pendingSwitchAnchor.canApplyFocus(
-                                                    ticket,
-                                                    sourceSwitchSerial,
-                                                    site == null ? "" : site.key,
-                                                    hasModalDialogOpen())) {
-                                        alignSwitchAnchorIfActive(true);
-                                    }
-                                });
-                    } finally {
-                        catWatchdog.cancel(false);
-                        catWorker.set(null);
-                    }
-                });
+                        });
         catFutureRef.set(catFuture);
     }
 
@@ -6730,9 +6935,7 @@ final class HomeScreen {
                         ? Math.max(COLUMNS, COLUMNS - (start % COLUMNS))
                         : (tvOffscreenInitial
                                 ? Math.min(COLUMNS, 3)
-                                : (start == 0
-                                        ? Math.max(COLUMNS * 2, 10)
-                                        : Math.max(COLUMNS, 5)));
+                                : (start == 0 ? Math.max(COLUMNS * 2, 10) : Math.max(COLUMNS, 5)));
         long budgetNs =
                 forceGridRowAppend
                         ? Long.MAX_VALUE
@@ -6896,7 +7099,8 @@ final class HomeScreen {
                                     ImmersivePoster.primePendingDetailArtwork(a, video);
                                     a.openListing(site, video);
                                 }));
-        final int cardLocalRowStatic = Math.max(0, (index - state.windowStart) / Math.max(1, COLUMNS));
+        final int cardLocalRowStatic =
+                Math.max(0, (index - state.windowStart) / Math.max(1, COLUMNS));
         card.setOnFocusChangeListener(
                 (v, f) -> {
                     if (a.isTvDevice()) TvV17PosterCard.focus(a, card, title, f);
@@ -7614,9 +7818,7 @@ final class HomeScreen {
         final boolean tracePerf = MainActivity.isHomePerfLogEnabled();
         final long beforeFocusNs = tracePerf ? System.nanoTime() : 0L;
         final long entryNs =
-                tracePerf
-                        ? (a.perfKeyEntryNs > 0L ? a.perfKeyEntryNs : beforeFocusNs)
-                        : 0L;
+                tracePerf ? (a.perfKeyEntryNs > 0L ? a.perfKeyEntryNs : beforeFocusNs) : 0L;
         final String fromTag = tracePerf ? String.valueOf(focus.getTag()) : null;
         try {
             if (target.requestFocus() && !(a.scroll instanceof TvScrollView)) {
@@ -7683,9 +7885,7 @@ final class HomeScreen {
         long nowNs = System.nanoTime();
         long relMs = a.perfHomeElapsedMs(nowNs);
         long settleUs =
-                lastPerfKeyEntryNs > 0L
-                        ? Math.max(0L, (nowNs - lastPerfKeyEntryNs) / 1000L)
-                        : -1L;
+                lastPerfKeyEntryNs > 0L ? Math.max(0L, (nowNs - lastPerfKeyEntryNs) / 1000L) : -1L;
         int syNow = a.scroll != null ? a.scroll.getScrollY() : 0;
         int goalY = a.scroll instanceof TvScrollView ? ((TvScrollView) a.scroll).goal : syNow;
         View focused = a.getCurrentFocus();
@@ -7760,8 +7960,7 @@ final class HomeScreen {
                                                 android.view.FrameMetrics.INPUT_HANDLING_DURATION)
                                         / 1_000_000.0;
                         double animMs =
-                                frameMetrics.getMetric(
-                                                android.view.FrameMetrics.ANIMATION_DURATION)
+                                frameMetrics.getMetric(android.view.FrameMetrics.ANIMATION_DURATION)
                                         / 1_000_000.0;
                         double layoutMs =
                                 frameMetrics.getMetric(
@@ -7853,7 +8052,8 @@ final class HomeScreen {
         static void detach(MainActivity a, Object listenerObj) {
             if (a == null
                     || a.getWindow() == null
-                    || !(listenerObj instanceof android.view.Window.OnFrameMetricsAvailableListener)) {
+                    || !(listenerObj
+                            instanceof android.view.Window.OnFrameMetricsAvailableListener)) {
                 return;
             }
             a.getWindow()
@@ -7887,8 +8087,7 @@ final class HomeScreen {
         final int[] loc = new int[2];
         movedTarget.getLocationOnScreen(loc);
         final int syNow = a.scroll != null ? a.scroll.getScrollY() : 0;
-        final int goalY =
-                a.scroll instanceof TvScrollView ? ((TvScrollView) a.scroll).goal : syNow;
+        final int goalY = a.scroll instanceof TvScrollView ? ((TvScrollView) a.scroll).goal : syNow;
         final long relMs = a.perfHomeElapsedMs(entryNs);
         final long preUs = Math.max(0L, (beforeFocusNs - entryNs) / 1000L);
         final long focusUs = Math.max(0L, (afterFocusNs - beforeFocusNs) / 1000L);
@@ -8052,9 +8251,7 @@ final class HomeScreen {
         final boolean tracePerf = MainActivity.isHomePerfLogEnabled();
         final long beforeFocusNs = tracePerf ? System.nanoTime() : 0L;
         final long entryNs =
-                tracePerf
-                        ? (a.perfKeyEntryNs > 0L ? a.perfKeyEntryNs : beforeFocusNs)
-                        : 0L;
+                tracePerf ? (a.perfKeyEntryNs > 0L ? a.perfKeyEntryNs : beforeFocusNs) : 0L;
         final String fromTag = tracePerf ? String.valueOf(focus.getTag()) : null;
         target.requestFocus();
         final long afterFocusNs = tracePerf ? System.nanoTime() : 0L;

@@ -323,6 +323,8 @@ class StorageService {
   static const String keyCachedAdHosts = 'cached_ad_hosts_v1';
   static const String keyHlsAdStripEnabled = 'hls_ad_strip_enabled';
   static const String keyDiskCacheMaxMb = 'disk_cache_max_mb';
+  static const String keyCustomDownloadDir = 'custom_download_dir';
+  static const String keyCustomCacheDir = 'custom_cache_dir';
   static const String keyEpisodeScrapeOverrides = 'episode_scrape_overrides_v1';
   static const int maxEpisodeScrapeRecords = 300;
   static const List<int> allowedDiskCacheMbOptions = <int>[0, 256, 512, 1024, 2048];
@@ -461,7 +463,14 @@ class StorageService {
   QuarkAccountProvider get quarkAccounts => _quarkProviders[_prefs.raw] ??=
       QuarkAccountProvider(
         readCredential: () => getNetdiskCred('quark'),
-        writeCredential: (value) => _writeSecret(keyQuarkCookie, value),
+        writeCredential: (value) async {
+          await _writeSecret(keyQuarkCookie, value);
+          unawaited(
+            CatPawHost.instance
+                .syncNetdiskConfigWithStorage(this)
+                .catchError((_) => 0),
+          );
+        },
       );
   final SecureCredentialStore _secureStore;
   final Pbkdf2ComputeRunner _pbkdf2Runner;
@@ -667,6 +676,7 @@ class StorageService {
     if (_historyCorrupted) {
       historyCorruptionNotifier.value = true;
     }
+    CatPawHost.instance.bindStorage(this);
     DanmuPrefs.registerSourcesChangedHook(_prefs, () {
       danmuSourcesRevision.value++;
       if (webdavAuto &&
@@ -1265,6 +1275,26 @@ class StorageService {
         : (mb <= 0 ? 0 : defaultDiskCacheMaxMb);
     await _prefs.setInt(keyDiskCacheMaxMb, normalized);
     await DiskBlockCache.instance.setMaxMegabytes(normalized);
+  }
+  String get customDownloadDir =>
+      (_prefs.getString(keyCustomDownloadDir) ?? '').trim();
+  Future<void> setCustomDownloadDir(String path) async {
+    final normalized = path.trim();
+    if (normalized.isEmpty) {
+      await _prefs.remove(keyCustomDownloadDir);
+    } else {
+      await _prefs.setString(keyCustomDownloadDir, normalized);
+    }
+  }
+  String get customCacheDir =>
+      (_prefs.getString(keyCustomCacheDir) ?? '').trim();
+  Future<void> setCustomCacheDir(String path) async {
+    final normalized = path.trim();
+    if (normalized.isEmpty) {
+      await _prefs.remove(keyCustomCacheDir);
+    } else {
+      await _prefs.setString(keyCustomCacheDir, normalized);
+    }
   }
   List<CmsSniffRule> get cachedSniffRules {
     final loaded = loadSavedConfig();
@@ -3635,7 +3665,8 @@ class StorageService {
   bool isNetdiskLoggedIn(String driveKey) {
     final credential = getNetdiskCred(driveKey).trim();
     if (driveKey == 'quark') {
-      return QuarkAccountSession.tryParseCredential(credential) != null;
+      return QuarkAccountSession.tryParseCredential(credential) != null ||
+          QuarkAccountSession.tryParseOrWrapRawCookie(credential) != null;
     }
     return NetdiskSession.isUsable(driveKey, credential);
   }
@@ -3650,7 +3681,15 @@ class StorageService {
     switch (driveKey) {
       case 'quark':
         quarkAccounts.invalidate();
-        await _writeSecret(keyQuarkCookie, trimmed);
+        var toStore = trimmed;
+        if (trimmed.isNotEmpty &&
+            QuarkAccountSession.tryParseCredential(trimmed) == null) {
+          final wrapped = QuarkAccountSession.tryParseOrWrapRawCookie(trimmed);
+          if (wrapped != null) {
+            toStore = wrapped.toCredential();
+          }
+        }
+        await _writeSecret(keyQuarkCookie, toStore);
         break;
       case 'uc':
         await _writeSecret(keyUcCookie, trimmed);
@@ -3662,7 +3701,11 @@ class StorageService {
         await _writeSecret(keyAliToken, trimmed);
         break;
     }
-    unawaited(CatPawHost.instance.syncNetdiskConfig());
+    unawaited(
+      CatPawHost.instance
+          .syncNetdiskConfigWithStorage(this)
+          .catchError((_) => 0),
+    );
   }
   /// Scores a multi-quality playback variant by resolution/codec quality tier.
   static int rankQualityVariantScore(CmsEpisode v) {
@@ -3804,11 +3847,21 @@ class StorageService {
     } else if (!_prefs.containsKey(keyDriveOrderCustomized)) {
       await _prefs.setBool(keyDriveOrderCustomized, false);
     }
+    unawaited(
+      CatPawHost.instance
+          .syncNetdiskConfigWithStorage(this)
+          .catchError((_) => 0),
+    );
   }
 
   Future<void> resetDriveOrder() async {
     await _prefs.setStringList(keyDriveOrder, defaultDriveOrder);
     await _prefs.setBool(keyDriveOrderCustomized, false);
+    unawaited(
+      CatPawHost.instance
+          .syncNetdiskConfigWithStorage(this)
+          .catchError((_) => 0),
+    );
   }
 
   Future<void> setPrioritizeLoggedInDrives(bool enabled) async {

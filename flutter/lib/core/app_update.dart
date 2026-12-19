@@ -1002,7 +1002,7 @@ class AppUpdate {
     final transport = effectiveClient ?? http.Client();
     try {
       for (final url in [
-        'https://marcotv.wlj9919.top/movie/updates/$platform.json',
+        'https://marcotv.wlj9919.top/movie/updates/$platform-ota.json',
         'https://api.github.com/repos/Pilipala9919/MarcoMovie/releases?per_page=100',
       ]) {
         final abort = Completer<void>();

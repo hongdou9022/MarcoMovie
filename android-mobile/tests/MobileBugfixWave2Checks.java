@@ -1620,9 +1620,10 @@ public final class MobileBugfixWave2Checks {
         // 11c. Static wiring checks for remaining Round 3 fixes
         String diskCacheSrc = readUtf8(new File(srcRoot, "MediaDiskCache.java"));
         String cspSrc = readUtf8(new File(srcRoot, "CspEngine.java"));
+        String normalizedInlineSrc = inlineSrc.replaceAll("\\s+", " ");
         check(
                 inlineSrc.contains("final int syncSerial = loadSerial;")
-                        && inlineSrc.contains("if (closed || syncSerial != loadSerial)")
+                        && normalizedInlineSrc.contains("if (closed || syncSerial != loadSerial")
                         && playCtrlSrc.contains("oldSurface.listen(null);")
                         && playCtrlSrc.contains("oldSurface.release();")
                         && diskCacheSrc.contains("synchronized (activeServingKeys)")

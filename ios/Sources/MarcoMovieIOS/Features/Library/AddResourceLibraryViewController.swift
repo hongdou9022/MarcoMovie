@@ -1417,7 +1417,7 @@ final class MediaServerConnectionFormViewController: UITableViewController {
 
 // MARK: - Inline Subscription Quick Import Form
 
-private final class QuickSubscriptionImportViewController: UITableViewController {
+private final class QuickSubscriptionImportViewController: UITableViewController, UIDocumentPickerDelegate {
     private let store: AppStateStore
     private let onImported: () -> Void
 
@@ -1489,7 +1489,7 @@ private final class QuickSubscriptionImportViewController: UITableViewController
 
     override func tableView(_ tableView: UITableView, titleForHeaderInSection section: Int) -> String? {
         switch section {
-        case 0: return "订阅地址或 JSON 文本（支持单仓 / 多仓 / Base64）"
+        case 0: return "订阅地址、JSON 文本或本地配置文件（支持单仓 / 多仓 / Base64）"
         case 1: return store.isPrivacySpaceUnlocked ? "隐私空间强制隔离" : nil
         default: return nil
         }
@@ -1497,14 +1497,14 @@ private final class QuickSubscriptionImportViewController: UITableViewController
 
     override func tableView(_ tableView: UITableView, titleForFooterInSection section: Int) -> String? {
         if section == 0 {
-            return feedbackText.isEmpty ? "支持填写 https:// 订阅地址（如 https://source.example/config.json）或直接粘贴配置文本。" : feedbackText
+            return feedbackText.isEmpty ? "支持填写 https:// 订阅地址、直接粘贴配置文本，或点击「从本地文件选择导入」上传 .json / .txt / .m3u 文件。" : feedbackText
         }
         return nil
     }
 
     override func tableView(_ tableView: UITableView, numberOfRowsInSection section: Int) -> Int {
         switch section {
-        case 0: return 2
+        case 0: return 3
         case 1: return 1
         default: return 1
         }
@@ -1512,6 +1512,20 @@ private final class QuickSubscriptionImportViewController: UITableViewController
 
     override func tableView(_ tableView: UITableView, cellForRowAt indexPath: IndexPath) -> UITableViewCell {
         if indexPath.section == 0 {
+            if indexPath.row == 2 {
+                let cell = UITableViewCell(style: .subtitle, reuseIdentifier: nil)
+                cell.backgroundColor = MarcoColors.cardSurface
+                cell.accessoryType = .disclosureIndicator
+                cell.imageView?.image = MarcoSymbols.image("doc.badge.plus", pointSize: 17, weight: .semibold)
+                cell.imageView?.tintColor = MarcoColors.accentTint
+                cell.textLabel?.text = "从本地文件选择导入"
+                cell.textLabel?.font = MarcoTypography.bodySemibold
+                cell.textLabel?.textColor = MarcoColors.accentTint
+                cell.detailTextLabel?.text = "支持本地 .json / .txt 订阅配置、.m3u 直播列表与备份文件"
+                cell.detailTextLabel?.font = MarcoTypography.caption
+                cell.detailTextLabel?.textColor = MarcoColors.secondaryText
+                return cell
+            }
             let cell = UITableViewCell(style: .default, reuseIdentifier: nil)
             cell.backgroundColor = MarcoColors.cardSurface
             cell.selectionStyle = .none
@@ -1564,18 +1578,120 @@ private final class QuickSubscriptionImportViewController: UITableViewController
 
     override func tableView(_ tableView: UITableView, didSelectRowAt indexPath: IndexPath) {
         tableView.deselectRow(at: indexPath, animated: true)
+        if indexPath.section == 0 && indexPath.row == 2 {
+            presentLocalConfigFilePicker()
+            return
+        }
         let actionSection = store.isPrivacySpaceUnlocked ? 2 : 1
         if indexPath.section == actionSection {
             importTapped()
         }
     }
 
-    @objc private func importTapped() {
+    private func presentLocalConfigFilePicker() {
         view.endEditing(true)
         guard !isImporting else { return }
-        let raw = (urlOrRawTextView.text ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+        var types: [UTType] = [.json, .plainText, .data, .item]
+        for ext in ["m3u", "m3u8"] {
+            if let t = UTType(filenameExtension: ext), !types.contains(t) {
+                types.append(t)
+            }
+        }
+        let picker = UIDocumentPickerViewController(forOpeningContentTypes: types, asCopy: true)
+        picker.delegate = self
+        picker.allowsMultipleSelection = false
+        present(picker, animated: true)
+    }
+
+    func documentPicker(_ controller: UIDocumentPickerViewController, didPickDocumentsAt urls: [URL]) {
+        guard let url = urls.first else { return }
+        feedbackText = "正在读取本地文件「\(url.lastPathComponent)」…"
+        tableView.reloadSections(IndexSet(integer: 0), with: .none)
+
+        Task { [weak self] in
+            let readOutcome: Result<Data, Error> = await Task.detached(priority: .userInitiated) {
+                Result {
+                    try AddResourceLibraryViewController.readSecurityScopedData(
+                        from: url,
+                        maxBytes: 32 * 1024 * 1024
+                    )
+                }
+            }.value
+
+            guard let self = self else { return }
+            do {
+                let data = try readOutcome.get()
+                let text = ConfigDecoder.decodeText(data).trimmingCharacters(in: .whitespacesAndNewlines)
+                guard !text.isEmpty else {
+                    self.feedbackText = "所选本地文件内容为空，请检查后重新选择。"
+                    self.tableView.reloadSections(IndexSet(integer: 0), with: .none)
+                    return
+                }
+                let stem = url.deletingPathExtension().lastPathComponent.trimmingCharacters(in: .whitespacesAndNewlines)
+                let ext = url.pathExtension.lowercased()
+                let currentName = (self.nameField.text ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+                let resolvedName = currentName.isEmpty ? stem : currentName
+
+                if ext == "m3u" || ext == "m3u8" || text.hasPrefix("#EXTM3U") || text.contains(",#genre#") {
+                    let entry = StandaloneLiveSource(
+                        id: UUID().uuidString,
+                        name: resolvedName.isEmpty ? "本地直播列表" : resolvedName,
+                        url: "",
+                        inlineContent: text,
+                        enabled: true,
+                        updatedAt: Int64(Date().timeIntervalSince1970 * 1000),
+                        isPrivate: self.store.isPrivacySpaceUnlocked
+                    )
+                    self.store.storage.upsertStandaloneLiveSource(entry)
+                    self.store.reloadConfig()
+                    MarcoHaptics.success()
+                    self.onImported()
+                    return
+                }
+
+                if BackupCodec.isBackupPayload(text) {
+                    guard !self.store.isPrivacySpaceUnlocked else {
+                        self.feedbackText = "当前处于隐私空间，公开备份文件仅能在外部正常空间恢复。"
+                        self.tableView.reloadSections(IndexSet(integer: 0), with: .none)
+                        return
+                    }
+                    _ = try self.store.storage.importBackupJson(text)
+                    self.store.reloadConfig()
+                    MarcoHaptics.success()
+                    self.onImported()
+                    return
+                }
+
+                if currentName.isEmpty && !stem.isEmpty {
+                    self.nameField.text = stem
+                }
+                // Cap UITextView preview to 16 KB so multi-megabyte JSON files never block TextKit layout on MainActor.
+                if text.count <= 16_384 {
+                    self.urlOrRawTextView.text = text
+                } else {
+                    self.urlOrRawTextView.text = String(text.prefix(4_096)) + "\n…"
+                }
+                self.feedbackText = "已读取本地文件「\(url.lastPathComponent)」，正在解析导入…"
+                self.tableView.reloadSections(IndexSet(integer: 0), with: .none)
+                self.executeImport(rawTextOverride: text)
+            } catch {
+                MarcoHaptics.error()
+                self.feedbackText = "读取本地文件失败：\(error.localizedDescription)"
+                self.tableView.reloadSections(IndexSet(integer: 0), with: .none)
+            }
+        }
+    }
+
+    @objc private func importTapped() {
+        executeImport(rawTextOverride: nil)
+    }
+
+    private func executeImport(rawTextOverride: String?) {
+        view.endEditing(true)
+        guard !isImporting else { return }
+        let raw = (rawTextOverride ?? urlOrRawTextView.text ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
         guard !raw.isEmpty else {
-            feedbackText = "请先粘贴订阅 URL 或配置文本。"
+            feedbackText = "请先粘贴订阅 URL、配置文本，或从本地文件选择导入。"
             tableView.reloadSections(IndexSet(integer: 0), with: .none)
             return
         }
@@ -2087,7 +2203,7 @@ public final class AddResourceLibraryViewController: UIViewController,
     }
 
     private func presentLocalDocumentPicker() {
-        let contentTypes: [UTType] = [
+        var contentTypes: [UTType] = [
             .folder,
             .movie,
             .video,
@@ -2096,12 +2212,140 @@ public final class AddResourceLibraryViewController: UIViewController,
             .avi,
             .json,
             .plainText,
+            .data,
             .item,
         ]
+        for ext in ["m3u", "m3u8", "py", "js", "cjs", "mjs", "md", "zip"] {
+            if let t = UTType(filenameExtension: ext), !contentTypes.contains(t) {
+                contentTypes.append(t)
+            }
+        }
         let picker = UIDocumentPickerViewController(forOpeningContentTypes: contentTypes, asCopy: false)
         picker.delegate = self
         picker.allowsMultipleSelection = true
         present(picker, animated: true)
+    }
+
+    nonisolated static func readSecurityScopedData(from url: URL, maxBytes: Int) throws -> Data {
+        let secured = url.startAccessingSecurityScopedResource()
+        defer {
+            if secured {
+                url.stopAccessingSecurityScopedResource()
+            }
+        }
+
+        if let values = try? url.resourceValues(forKeys: [.fileSizeKey]),
+           let fileSize = values.fileSize,
+           fileSize > maxBytes
+        {
+            throw MarcoError.unsupported("所选文件超过 \(maxBytes / (1024 * 1024)) MB 上限，无法作为配置文件读取")
+        }
+        if let attrs = try? FileManager.default.attributesOfItem(atPath: url.path),
+           let fileSize = (attrs[.size] as? NSNumber)?.intValue,
+           fileSize > maxBytes
+        {
+            throw MarcoError.unsupported("所选文件超过 \(maxBytes / (1024 * 1024)) MB 上限，无法作为配置文件读取")
+        }
+
+        var coordError: NSError?
+        var readResult: Result<Data, Error>?
+        let coordinator = NSFileCoordinator(filePresenter: nil)
+        coordinator.coordinate(readingItemAt: url, options: .withoutChanges, error: &coordError) { coordinatedUrl in
+            do {
+                if let values = try? coordinatedUrl.resourceValues(forKeys: [.fileSizeKey]),
+                   let fileSize = values.fileSize,
+                   fileSize > maxBytes
+                {
+                    readResult = .failure(
+                        MarcoError.unsupported("所选文件超过 \(maxBytes / (1024 * 1024)) MB 上限，无法作为配置文件读取")
+                    )
+                    return
+                }
+                let d = try Data(contentsOf: coordinatedUrl, options: [.mappedIfSafe])
+                if d.count > maxBytes {
+                    readResult = .failure(
+                        MarcoError.unsupported("所选文件超过 \(maxBytes / (1024 * 1024)) MB 上限，无法作为配置文件读取")
+                    )
+                    return
+                }
+                readResult = .success(d)
+            } catch {
+                readResult = .failure(error)
+            }
+        }
+
+        if let res = readResult {
+            switch res {
+            case .success(let d):
+                return d
+            case .failure(let err):
+                if let fallback = try? Data(contentsOf: url, options: [.mappedIfSafe]) {
+                    guard fallback.count <= maxBytes else {
+                        throw MarcoError.unsupported("所选文件超过 \(maxBytes / (1024 * 1024)) MB 上限，无法作为配置文件读取")
+                    }
+                    return fallback
+                }
+                throw err
+            }
+        }
+        if let fallback = try? Data(contentsOf: url, options: [.mappedIfSafe]) {
+            guard fallback.count <= maxBytes else {
+                throw MarcoError.unsupported("所选文件超过 \(maxBytes / (1024 * 1024)) MB 上限，无法作为配置文件读取")
+            }
+            return fallback
+        }
+        throw coordError ?? MarcoError.unsupported("无法访问所选本地文件，请确认文件权限后重试")
+    }
+
+    private func synthesizeLocalScriptSiteObject(
+        scriptText: String,
+        fileStem: String,
+        fileExtension: String
+    ) throws -> [String: Any] {
+        let scriptsDir = store.storage.storageDirectory
+            .appendingPathComponent("local_scripts", isDirectory: true)
+        try FileManager.default.createDirectory(at: scriptsDir, withIntermediateDirectories: true)
+
+        let sanitizedStem: String = {
+            let allowed = CharacterSet.alphanumerics.union(CharacterSet(charactersIn: "_-"))
+            let scalars = fileStem.unicodeScalars.map { allowed.contains($0) ? Character($0) : "_" }
+            let joined = String(scalars).trimmingCharacters(in: CharacterSet(charactersIn: "_"))
+            return joined.isEmpty ? "local_spider" : String(joined.prefix(40))
+        }()
+        let shortId = String(UUID().uuidString.replacingOccurrences(of: "-", with: "").prefix(8).lowercased())
+        let normalizedExt: String = {
+            if fileExtension == "py" { return "py" }
+            if fileExtension == "cjs" { return "cjs" }
+            return "js"
+        }()
+        let scriptFileUrl = scriptsDir.appendingPathComponent("\(sanitizedStem)_\(shortId).\(normalizedExt)")
+        try Data(scriptText.utf8).write(to: scriptFileUrl, options: [.atomic])
+
+        let apiName: String
+        let keyPrefix: String
+        if normalizedExt == "py" {
+            apiName = "csp_LocalScript.py"
+            keyPrefix = "local_py"
+        } else {
+            let isDrpy = JsSourceSyntax.inspect(scriptText).hasDrpyRule
+            apiName = isDrpy ? "csp_LocalRule.js" : "csp_LocalScript.js"
+            keyPrefix = isDrpy ? "local_drpy" : "local_js"
+        }
+        let displayName = fileStem.isEmpty ? "\(sanitizedStem)" : fileStem
+        return [
+            "key": "\(keyPrefix)_\(sanitizedStem)_\(shortId)",
+            "name": displayName,
+            "type": 3,
+            "api": apiName,
+            "searchable": 1,
+            "quickSearch": 1,
+            "filterable": 1,
+            "ext": [
+                "script": scriptText,
+                "origin": scriptFileUrl.absoluteString,
+                "sandboxPath": scriptFileUrl.path,
+            ],
+        ]
     }
 
     public func documentPicker(_ controller: UIDocumentPickerViewController, didPickDocumentsAt urls: [URL]) {
@@ -2118,7 +2362,8 @@ public final class AddResourceLibraryViewController: UIViewController,
             defer { if secured { url.stopAccessingSecurityScopedResource() } }
             var isDir: ObjCBool = false
             let exists = FileManager.default.fileExists(atPath: url.path, isDirectory: &isDir)
-            if (exists && isDir.boolValue) || url.hasDirectoryPath {
+            let resourceIsDir = (try? url.resourceValues(forKeys: [.isDirectoryKey]))?.isDirectory == true
+            if (exists && isDir.boolValue) || resourceIsDir || url.hasDirectoryPath {
                 folderUrls.append(url)
             } else if ExternalMediaLibraryDispatcher.isVideoFileName(url.lastPathComponent) {
                 videoUrls.append(url)
@@ -2184,92 +2429,241 @@ public final class AddResourceLibraryViewController: UIViewController,
                 alert.addAction(UIAlertAction(title: "完成", style: .cancel) { [weak self] _ in
                     self?.dismiss(animated: true)
                 })
-                present(alert, animated: true)
+                presentAlertSafely(alert)
             } else {
                 dismiss(animated: true)
             }
             return
         }
 
-        // 3. Fall back to config / M3U / backup file import for small text/JSON files only.
-        guard let url = otherFileUrls.first else { return }
-        let secured = url.startAccessingSecurityScopedResource()
-        defer { if secured { url.stopAccessingSecurityScopedResource() } }
+        // 3. Import config / M3U / backup / local spider script (.py / .js / .cjs / .mjs) files off MainActor.
+        guard !otherFileUrls.isEmpty else { return }
+        let filesToRead = otherFileUrls
 
-        // Guard against accidentally reading huge unknown binary files into RAM as JSON.
-        if let attrs = try? FileManager.default.attributesOfItem(atPath: url.path),
-           let fileSize = (attrs[.size] as? NSNumber)?.int64Value,
-           fileSize > 32 * 1024 * 1024
-        {
-            showAlert(title: "文件过大", message: "所选文件超过 32 MB 且非可识别的视频格式，无法作为订阅配置文件解析。")
-            return
+        struct PendingConfigImport: Sendable {
+            let fileName: String
+            let ext: String
+            let text: String
+        }
+        struct RawLoadedDocument: Sendable {
+            let url: URL
+            let fileName: String
+            let ext: String
+            let data: Data
         }
 
-        do {
-            let data = try Data(contentsOf: url)
-            let text = ConfigDecoder.decodeText(data)
-            let fileName = url.deletingPathExtension().lastPathComponent
-            let ext = url.pathExtension.lowercased()
+        Task { [weak self] in
+            let readBatch: (docs: [RawLoadedDocument], lastError: Error?) = await Task.detached(priority: .userInitiated) {
+                var docs: [RawLoadedDocument] = []
+                var err: Error?
+                for url in filesToRead {
+                    let ext = url.pathExtension.lowercased()
+                    if ext == "zip" {
+                        err = MarcoError.unsupported("压缩包 .zip 批量拆包造源请前往「设置 → AI 多格式智能造源工坊」处理，或先解压后选择其中的 .json / .m3u / .py / .js 文件。")
+                        continue
+                    }
+                    do {
+                        let data = try AddResourceLibraryViewController.readSecurityScopedData(
+                            from: url,
+                            maxBytes: 32 * 1024 * 1024
+                        )
+                        let fileName = url.deletingPathExtension().lastPathComponent.trimmingCharacters(in: .whitespacesAndNewlines)
+                        docs.append(RawLoadedDocument(url: url, fileName: fileName, ext: ext, data: data))
+                    } catch {
+                        err = error
+                    }
+                }
+                return (docs, err)
+            }.value
 
-            if ext == "m3u" || ext == "m3u8" || text.hasPrefix("#EXTM3U") || text.contains(",#genre#") {
-                let entry = StandaloneLiveSource(
-                    id: UUID().uuidString,
-                    name: fileName.isEmpty ? "本地直播列表" : fileName,
-                    url: "",
-                    inlineContent: text,
-                    enabled: true,
-                    updatedAt: nowMs,
-                    isPrivate: isPriv
-                )
-                store.storage.upsertStandaloneLiveSource(entry)
-                store.reloadConfig()
-                onLibraryAdded?()
+            guard let self = self else { return }
+            var pendingConfigs: [PendingConfigImport] = []
+            var synthesizedScriptSites: [[String: Any]] = []
+            var scriptNames: [String] = []
+            var importedLiveNames: [String] = []
+            var lastReadError: Error? = readBatch.lastError
+
+            for doc in readBatch.docs {
+                do {
+                    let text = ConfigDecoder.decodeText(doc.data).trimmingCharacters(in: .whitespacesAndNewlines)
+                    guard !text.isEmpty else {
+                        lastReadError = MarcoError.unsupported("文件「\(doc.url.lastPathComponent)」内容为空")
+                        continue
+                    }
+
+                    if doc.ext == "m3u" || doc.ext == "m3u8" || text.hasPrefix("#EXTM3U") || text.contains(",#genre#") {
+                        let liveName = doc.fileName.isEmpty ? "本地直播列表" : doc.fileName
+                        let entry = StandaloneLiveSource(
+                            id: UUID().uuidString,
+                            name: liveName,
+                            url: "",
+                            inlineContent: text,
+                            enabled: true,
+                            updatedAt: nowMs,
+                            isPrivate: isPriv
+                        )
+                        self.store.storage.upsertStandaloneLiveSource(entry)
+                        importedLiveNames.append(liveName)
+                        continue
+                    }
+
+                    if ["py", "js", "cjs", "mjs"].contains(doc.ext) {
+                        let siteObj = try self.synthesizeLocalScriptSiteObject(
+                            scriptText: text,
+                            fileStem: doc.fileName,
+                            fileExtension: doc.ext
+                        )
+                        synthesizedScriptSites.append(siteObj)
+                        scriptNames.append(doc.fileName.isEmpty ? doc.url.lastPathComponent : doc.fileName)
+                        continue
+                    }
+
+                    pendingConfigs.append(
+                        PendingConfigImport(
+                            fileName: doc.fileName.isEmpty ? "本地配置" : doc.fileName,
+                            ext: doc.ext,
+                            text: text
+                        )
+                    )
+                } catch {
+                    lastReadError = error
+                }
+            }
+
+            if !synthesizedScriptSites.isEmpty {
+                if let jsonData = try? JSONSerialization.data(withJSONObject: ["sites": synthesizedScriptSites]),
+                   let jsonText = String(data: jsonData, encoding: .utf8)
+                {
+                    let subName = scriptNames.count == 1
+                        ? "本地脚本 · \(scriptNames[0])"
+                        : "本地脚本合集 (\(scriptNames.count))"
+                    pendingConfigs.append(
+                        PendingConfigImport(
+                            fileName: subName,
+                            ext: "json",
+                            text: jsonText
+                        )
+                    )
+                }
+            }
+
+            if pendingConfigs.isEmpty && !importedLiveNames.isEmpty {
+                self.store.reloadConfig()
+                NotificationCenter.default.post(name: .marcoStateDidChange, object: self.store)
+                self.onLibraryAdded?()
+                MarcoHaptics.success()
+                let joined = importedLiveNames.joined(separator: "、")
                 let msg = isPriv
-                    ? "已将「\(fileName)」导入隐私空间独立直播列表（退出后自动隐藏）。"
-                    : "已导入「\(fileName)」，可在电视直播页查看。"
-                showAlert(title: "本地直播列表已导入", message: msg)
+                    ? "已将「\(joined)」导入隐私空间独立直播列表（退出后自动隐藏）。"
+                    : "已导入「\(joined)」，可在电视直播页查看。"
+                self.showAlert(title: "本地直播列表已导入", message: msg)
                 return
             }
 
-            Task { [weak self] in
-                guard let self = self else { return }
+            guard !pendingConfigs.isEmpty else {
+                MarcoHaptics.error()
+                self.showAlert(
+                    title: "无法读取文件",
+                    message: lastReadError?.localizedDescription ?? "所选文件为空或格式不受支持，请选择 .json / .txt / .m3u / .py / .js 文件。"
+                )
+                return
+            }
+
+            var restoredBackup = false
+            var importedSubNames: [String] = []
+            var firstImportError: Error?
+
+            for item in pendingConfigs {
                 do {
-                    if BackupCodec.isBackupPayload(text) {
+                    if BackupCodec.isBackupPayload(item.text) {
                         if self.store.isPrivacySpaceUnlocked {
-                            self.showAlert(
-                                title: "公开备份仅适用于外部正常空间",
-                                message: "当前处于隐私空间，公开备份文件仅能恢复至外部正常空间。如需将外部设置同步到隐私空间，请使用「一键读取外部空间设置」。"
+                            firstImportError = MarcoError.unsupported(
+                                "当前处于隐私空间，公开备份文件仅能恢复至外部正常空间。如需将外部设置同步到隐私空间，请使用「一键读取外部空间设置」。"
                             )
-                            return
+                            continue
                         }
-                        _ = try self.store.storage.importBackupJson(text)
-                        self.store.reloadConfig()
-                        self.onLibraryAdded?()
-                        self.showAlert(title: "备份已恢复", message: "已从本地文件恢复订阅、收藏与观看历史。")
+                        _ = try self.store.storage.importBackupJson(item.text)
+                        restoredBackup = true
                     } else {
                         _ = try await self.store.addSubscriptionFromRawInput(
-                            text,
-                            name: fileName.isEmpty ? "本地配置" : fileName,
+                            item.text,
+                            name: item.fileName,
                             isPrivate: self.store.isPrivacySpaceUnlocked
                         )
-                        self.onLibraryAdded?()
-                        let msg = self.store.isPrivacySpaceUnlocked
-                            ? "已解析并添加「\(fileName)」至隐私空间。"
-                            : "已解析并添加「\(fileName)」。"
-                        self.showAlert(title: "本地配置导入成功", message: msg)
+                        importedSubNames.append(item.fileName)
                     }
                 } catch {
-                    self.showAlert(title: "文件导入失败", message: error.localizedDescription)
+                    if firstImportError == nil {
+                        firstImportError = error
+                    }
                 }
             }
-        } catch {
-            showAlert(title: "无法读取文件", message: error.localizedDescription)
+
+            if restoredBackup || !importedSubNames.isEmpty || !importedLiveNames.isEmpty {
+                self.store.reloadConfig()
+                NotificationCenter.default.post(name: .marcoStateDidChange, object: self.store)
+                self.onLibraryAdded?()
+                MarcoHaptics.success()
+
+                var summaryParts: [String] = []
+                if restoredBackup {
+                    summaryParts.append("已从本地备份恢复订阅、收藏与观看历史")
+                }
+                if !importedSubNames.isEmpty {
+                    let names = importedSubNames.joined(separator: "、")
+                    summaryParts.append(
+                        self.store.isPrivacySpaceUnlocked
+                            ? "已解析并添加「\(names)」至隐私空间"
+                            : "已解析并添加「\(names)」"
+                    )
+                }
+                if !importedLiveNames.isEmpty {
+                    summaryParts.append("已导入直播列表「\(importedLiveNames.joined(separator: "、"))」")
+                }
+                if let err = firstImportError {
+                    summaryParts.append("部分文件未能导入：\(err.localizedDescription)")
+                }
+                let alertTitle = restoredBackup && importedSubNames.isEmpty ? "备份已恢复" : "本地配置导入成功"
+                self.showAlert(title: alertTitle, message: summaryParts.joined(separator: "。\n"))
+            } else {
+                MarcoHaptics.error()
+                self.showAlert(
+                    title: "文件导入失败",
+                    message: (firstImportError ?? lastReadError)?.localizedDescription ?? "未识别到有效的 TVBox 订阅或备份结构。"
+                )
+            }
         }
+    }
+
+    private func presentAlertSafely(_ alert: UIAlertController, retriesRemaining: Int = 30) {
+        guard isViewLoaded, view.window != nil else {
+            if retriesRemaining > 0 {
+                DispatchQueue.main.asyncAfter(deadline: .now() + 0.08) { [weak self] in
+                    self?.presentAlertSafely(alert, retriesRemaining: retriesRemaining - 1)
+                }
+            }
+            return
+        }
+        if let existing = presentedViewController {
+            if existing is UIDocumentPickerViewController || existing.isBeingDismissed || existing.isBeingPresented {
+                if retriesRemaining > 0 {
+                    DispatchQueue.main.asyncAfter(deadline: .now() + 0.08) { [weak self] in
+                        self?.presentAlertSafely(alert, retriesRemaining: retriesRemaining - 1)
+                    }
+                    return
+                }
+            }
+            if !existing.isBeingDismissed {
+                existing.present(alert, animated: true)
+                return
+            }
+        }
+        present(alert, animated: true)
     }
 
     private func showAlert(title: String, message: String) {
         let alert = UIAlertController(title: title, message: message, preferredStyle: .alert)
         alert.addAction(UIAlertAction(title: "好的", style: .default))
-        present(alert, animated: true)
+        presentAlertSafely(alert)
     }
 }

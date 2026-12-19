@@ -971,6 +971,9 @@ private actor ResourceStreamCoordinator {
         guard !isRevoked else { throw CancellationError() }
         if probe.statusCode == 206 {
             let ct = resolvedContentType(from: probe.headers, finalUrl: probe.finalUrl)
+            if NetdiskRangeProxyServer.isNonMediaErrorContentType(ct) {
+                throw MarcoError.networkFailure("上游返回非媒体内容 (\(ct))")
+            }
             if let contentRange = headerValue(probe.headers, name: "content-range"),
                let parsedCR = Self.parseByteContentRange(contentRange),
                parsedCR.start == 0,
@@ -989,6 +992,9 @@ private actor ResourceStreamCoordinator {
         if probe.statusCode == 200 {
             let lenHeader = headerValue(probe.headers, name: "content-length").flatMap { Int64($0) }
             let ct = resolvedContentType(from: probe.headers, finalUrl: probe.finalUrl)
+            if NetdiskRangeProxyServer.isNonMediaErrorContentType(ct) {
+                throw MarcoError.networkFailure("上游返回非媒体内容 (\(ct))")
+            }
             let meta = UpstreamMediaMetadata(totalSize: lenHeader ?? -1, contentType: ct, supportsRange: false)
             cachedMetadata = meta
             return meta
@@ -1009,6 +1015,9 @@ private actor ResourceStreamCoordinator {
             if (200...299).contains(sequentialProbe.statusCode) {
                 let lenHeader = headerValue(sequentialProbe.headers, name: "content-length").flatMap { Int64($0) }
                 let ct = resolvedContentType(from: sequentialProbe.headers, finalUrl: sequentialProbe.finalUrl)
+                if NetdiskRangeProxyServer.isNonMediaErrorContentType(ct) {
+                    throw MarcoError.networkFailure("上游返回非媒体内容 (\(ct))")
+                }
                 let meta = UpstreamMediaMetadata(totalSize: lenHeader ?? -1, contentType: ct, supportsRange: false)
                 cachedMetadata = meta
                 return meta
@@ -1024,6 +1033,9 @@ private actor ResourceStreamCoordinator {
         let total = headerValue(headResp.headers, name: "content-length").flatMap { Int64($0) } ?? -1
         let acceptRanges = headerValue(headResp.headers, name: "accept-ranges")?.lowercased() ?? ""
         let ct = resolvedContentType(from: headResp.headers, finalUrl: headResp.finalUrl)
+        if NetdiskRangeProxyServer.isNonMediaErrorContentType(ct) {
+            throw MarcoError.networkFailure("上游返回非媒体内容 (\(ct))")
+        }
         let meta = UpstreamMediaMetadata(
             totalSize: total,
             contentType: ct,
@@ -1765,6 +1777,65 @@ public final class NetdiskRangeProxyServer: @unchecked Sendable {
         "application/unknown",
     ]
 
+    public enum SniffedPayloadKind: Equatable, Sendable {
+        case hlsPlaylist
+        case nonMediaError(String)
+        case unknown
+    }
+
+    public static func isNonMediaErrorContentType(_ raw: String?) -> Bool {
+        guard let raw = raw else { return false }
+        let base = raw
+            .split(separator: ";", maxSplits: 1, omittingEmptySubsequences: false)
+            .first
+            .map { String($0).trimmingCharacters(in: .whitespacesAndNewlines).lowercased() } ?? ""
+        switch base {
+        case "text/html",
+             "application/xhtml+xml",
+             "application/json",
+             "text/json",
+             "application/xml",
+             "text/xml",
+             "application/javascript",
+             "text/javascript":
+            return true
+        default:
+            return false
+        }
+    }
+
+    public static func sniffPayloadFormat(_ data: Data) -> SniffedPayloadKind {
+        guard !data.isEmpty else { return .unknown }
+        var prefix = String(decoding: data.prefix(512), as: UTF8.self)
+        while prefix.hasPrefix("\u{FEFF}") {
+            prefix.removeFirst()
+        }
+        let trimmed = prefix.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { return .unknown }
+        let upper = trimmed.uppercased()
+        if upper.hasPrefix("#EXTM3U") {
+            return .hlsPlaylist
+        }
+        let lower = trimmed.lowercased()
+        if lower.hasPrefix("<!doctype html") || lower.hasPrefix("<html") {
+            return .nonMediaError("text/html")
+        }
+        if (lower.hasPrefix("<?xml") && !lower.contains("<mpd")) || lower.hasPrefix("<error") {
+            return .nonMediaError("application/xml")
+        }
+        if lower.hasPrefix("{") {
+            if lower.contains("\"code\":")
+                || lower.contains("\"status\":")
+                || lower.contains("\"error\":")
+                || lower.contains("\"message\":")
+                || lower.contains("\"msg\":")
+            {
+                return .nonMediaError("application/json")
+            }
+        }
+        return .unknown
+    }
+
     public static func inferMediaContentTypeAndExtension(
         contentTypeHint: String?,
         upstreamContentType: String?,
@@ -1772,6 +1843,20 @@ public final class NetdiskRangeProxyServer: @unchecked Sendable {
         url: URL,
         originalFileName: String? = nil
     ) -> (mimeType: String, fileExtension: String?) {
+        // 0. Never mask explicit upstream non-media error responses or HLS playlists behind hints/filenames.
+        if let upstream = upstreamContentType?.trimmingCharacters(in: .whitespacesAndNewlines), !upstream.isEmpty {
+            let upstreamBase = upstream
+                .split(separator: ";", maxSplits: 1, omittingEmptySubsequences: false)
+                .first
+                .map { String($0).trimmingCharacters(in: .whitespacesAndNewlines).lowercased() } ?? ""
+            if isNonMediaErrorContentType(upstreamBase) {
+                return (upstreamBase, nil)
+            }
+            if upstreamBase.contains("mpegurl") {
+                return ("application/vnd.apple.mpegurl", "m3u8")
+            }
+        }
+
         // 1. Real non-generic contentTypeHint (MIME or file extension)
         if let hint = contentTypeHint?.trimmingCharacters(in: .whitespacesAndNewlines), !hint.isEmpty {
             if let fromHint = mediaTupleFromHintOrMime(hint, ignoreTextPlain: true) {
@@ -2477,8 +2562,22 @@ public final class NetdiskRangeProxyServer: @unchecked Sendable {
                     throw MarcoError.networkFailure("分片数据长度与请求范围不匹配")
                 }
                 if !headersSent {
+                    var responseHeaders = headers
+                    if cIdx == 0 && sliceStart == 0 {
+                        let firstSlice = sliceEnd == chunkData.count
+                            ? chunkData
+                            : chunkData.subdata(in: 0..<sliceEnd)
+                        switch Self.sniffPayloadFormat(firstSlice) {
+                        case .nonMediaError(let errMime):
+                            throw MarcoError.networkFailure("上游返回非媒体错误响应 (\(errMime))")
+                        case .hlsPlaylist:
+                            responseHeaders["Content-Type"] = "application/vnd.apple.mpegurl; charset=utf-8"
+                        case .unknown:
+                            break
+                        }
+                    }
                     headersSent = true
-                    let headerPacket = Data(Self.formatHttpHeaderBlock(status: status, headers: headers).utf8)
+                    let headerPacket = Data(Self.formatHttpHeaderBlock(status: status, headers: responseHeaders).utf8)
                     try await Self.sendPacket(connection: connection, data: headerPacket)
                 }
                 let slice = (sliceStart == 0 && sliceEnd == chunkData.count)
@@ -2575,6 +2674,17 @@ public final class NetdiskRangeProxyServer: @unchecked Sendable {
                 let contentType = (resolvedFromOpened == "application/octet-stream" && meta.contentType != "application/octet-stream")
                     ? meta.contentType
                     : resolvedFromOpened
+                if Self.isNonMediaErrorContentType(contentType) {
+                    self.sendSimpleResponse(
+                        connection: connection,
+                        status: 502,
+                        headers: ["Content-Type": "text/plain; charset=utf-8"],
+                        body: Data("Upstream Returned Non-Media Response".utf8)
+                    )
+                    await self.memoryBudget.release(bytes: bufferReservation)
+                    await coordinator.clearNonRangeSession(sessionId: sessionId)
+                    return
+                }
 
                 if case .valid(let reqStart, let reqEnd) = parsedRange,
                    upstreamTotal > 0,
@@ -2582,15 +2692,13 @@ public final class NetdiskRangeProxyServer: @unchecked Sendable {
                 {
                     let clampedEnd = min(reqEnd, upstreamTotal - 1)
                     let contentLen = clampedEnd - reqStart + 1
-                    let respHeaders: [String: String] = [
+                    var respHeaders: [String: String] = [
                         "Accept-Ranges": "none",
                         "Content-Type": contentType,
                         "Content-Range": "bytes \(reqStart)-\(clampedEnd)/\(upstreamTotal)",
                         "Content-Length": "\(contentLen)",
                         "Cache-Control": "no-store",
                     ]
-                    headersSent = true
-                    try await Self.sendPacket(connection: connection, data: Data(Self.formatHttpHeaderBlock(status: 206, headers: respHeaders).utf8))
 
                     var cursor: Int64 = 0
                     var bytesSent: Int64 = 0
@@ -2609,6 +2717,28 @@ public final class NetdiskRangeProxyServer: @unchecked Sendable {
                             let outSlice = (localStart == 0 && localEnd == chunk.count)
                                 ? chunk
                                 : chunk.subdata(in: localStart..<localEnd)
+                            if !headersSent {
+                                if reqStart == 0 {
+                                    switch Self.sniffPayloadFormat(outSlice) {
+                                    case .nonMediaError:
+                                        self.sendSimpleResponse(
+                                            connection: connection,
+                                            status: 502,
+                                            headers: ["Content-Type": "text/plain; charset=utf-8"],
+                                            body: Data("Upstream Returned Non-Media Response".utf8)
+                                        )
+                                        await self.memoryBudget.release(bytes: bufferReservation)
+                                        await coordinator.clearNonRangeSession(sessionId: sessionId)
+                                        return
+                                    case .hlsPlaylist:
+                                        respHeaders["Content-Type"] = "application/vnd.apple.mpegurl; charset=utf-8"
+                                    case .unknown:
+                                        break
+                                    }
+                                }
+                                headersSent = true
+                                try await Self.sendPacket(connection: connection, data: Data(Self.formatHttpHeaderBlock(status: 206, headers: respHeaders).utf8))
+                            }
                             try await Self.sendPacket(connection: connection, data: outSlice)
                             bytesSent += Int64(outSlice.count)
                         }
@@ -2616,6 +2746,10 @@ public final class NetdiskRangeProxyServer: @unchecked Sendable {
                             bodyStream.cancel()
                             break
                         }
+                    }
+                    if !headersSent {
+                        headersSent = true
+                        try await Self.sendPacket(connection: connection, data: Data(Self.formatHttpHeaderBlock(status: 206, headers: respHeaders).utf8))
                     }
                     if bytesSent < contentLen {
                         connection.cancel()
@@ -2630,10 +2764,40 @@ public final class NetdiskRangeProxyServer: @unchecked Sendable {
                         "Cache-Control": "no-store",
                     ]
                     if upstreamTotal >= 0 { respHeaders["Content-Length"] = "\(upstreamTotal)" }
+
+                    var firstChunk: Data?
+                    while let candidate = try await bodyStream.nextChunk() {
+                        try Task.checkCancellation()
+                        guard !candidate.isEmpty else { continue }
+                        firstChunk = candidate
+                        break
+                    }
+                    if let first = firstChunk {
+                        switch Self.sniffPayloadFormat(first) {
+                        case .nonMediaError:
+                            self.sendSimpleResponse(
+                                connection: connection,
+                                status: 502,
+                                headers: ["Content-Type": "text/plain; charset=utf-8"],
+                                body: Data("Upstream Returned Non-Media Response".utf8)
+                            )
+                            await self.memoryBudget.release(bytes: bufferReservation)
+                            await coordinator.clearNonRangeSession(sessionId: sessionId)
+                            return
+                        case .hlsPlaylist:
+                            respHeaders["Content-Type"] = "application/vnd.apple.mpegurl; charset=utf-8"
+                        case .unknown:
+                            break
+                        }
+                    }
                     headersSent = true
                     try await Self.sendPacket(connection: connection, data: Data(Self.formatHttpHeaderBlock(status: 200, headers: respHeaders).utf8))
 
                     var bytesSent: Int64 = 0
+                    if let first = firstChunk {
+                        try await Self.sendPacket(connection: connection, data: first)
+                        bytesSent += Int64(first.count)
+                    }
                     while let chunk = try await bodyStream.nextChunk() {
                         try Task.checkCancellation()
                         guard !chunk.isEmpty else { continue }

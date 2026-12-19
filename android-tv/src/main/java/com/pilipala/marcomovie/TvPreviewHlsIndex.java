@@ -18,6 +18,8 @@ final class TvPreviewHlsIndex {
     private static final Pattern KEY_METHOD = Pattern.compile("(?:^|,)METHOD=([^,\\s]+)");
     private static final Pattern KEY_URI = Pattern.compile("(?:^|,)URI=\"([^\"]+)\"");
     private static final Pattern KEY_IV = Pattern.compile("(?:^|,)IV=0[xX]([0-9a-fA-F]+)");
+    private static final Pattern MAP_BYTERANGE =
+            Pattern.compile("(?:^|,)BYTERANGE=\"([0-9]+)(?:@([0-9]+))?\"");
 
     static final class Segment {
         final int start, end;
@@ -25,18 +27,43 @@ final class TvPreviewHlsIndex {
         final URI keyUri;
         final byte[] iv;
         final long sequence;
+        final URI mapUri;
+        final long mapByteRangeOffset;
+        final long mapByteRangeLength;
+        final long byteRangeOffset;
+        final long byteRangeLength;
 
         Segment(int start, int end, URI uri) {
-            this(start, end, uri, null, null, 0L);
+            this(start, end, uri, null, null, 0L, null, -1L, -1L, -1L, -1L);
         }
 
         Segment(int start, int end, URI uri, URI keyUri, byte[] iv, long sequence) {
+            this(start, end, uri, keyUri, iv, sequence, null, -1L, -1L, -1L, -1L);
+        }
+
+        Segment(
+                int start,
+                int end,
+                URI uri,
+                URI keyUri,
+                byte[] iv,
+                long sequence,
+                URI mapUri,
+                long mapByteRangeOffset,
+                long mapByteRangeLength,
+                long byteRangeOffset,
+                long byteRangeLength) {
             this.start = start;
             this.end = end;
             this.uri = uri;
             this.keyUri = keyUri;
             this.iv = iv;
             this.sequence = sequence;
+            this.mapUri = mapUri;
+            this.mapByteRangeOffset = mapByteRangeOffset;
+            this.mapByteRangeLength = mapByteRangeLength;
+            this.byteRangeOffset = byteRangeOffset;
+            this.byteRangeLength = byteRangeLength;
         }
     }
 
@@ -169,6 +196,13 @@ final class TvPreviewHlsIndex {
         String attrs = null;
         URI activeKeyUri = null;
         byte[] activeKeyIv = null;
+        URI activeMapUri = null;
+        long activeMapOffset = -1L;
+        long activeMapLength = -1L;
+        long pendingRangeLength = -1L;
+        long pendingRangeOffset = -1L;
+        long lastRangeEnd = 0L;
+        URI lastRangeUri = null;
         for (int i = 1; i < lines.length; i++) {
             String s = lines[i].trim();
             if (s.isEmpty()) continue;
@@ -201,6 +235,45 @@ final class TvPreviewHlsIndex {
                 activeKeyUri = kUri;
                 Matcher ivm = KEY_IV.matcher(keyAttrs);
                 activeKeyIv = ivm.find() ? parseHexIv(ivm.group(1)) : null;
+                continue;
+            }
+            if (s.startsWith("#EXT-X-MAP:")) {
+                if (!playbackMode) throw new IOException("Unsupported HLS timeline");
+                String mapAttrs = s.substring(11);
+                Matcher um = KEY_URI.matcher(mapAttrs);
+                URI mUri = um.find() ? resolvePlaybackUri(base, um.group(1)) : null;
+                if (mUri == null) throw new IOException("Invalid HLS map URI");
+                activeMapUri = mUri;
+                Matcher bm = MAP_BYTERANGE.matcher(mapAttrs);
+                if (bm.find()) {
+                    try {
+                        activeMapLength = Long.parseLong(bm.group(1));
+                        activeMapOffset = bm.group(2) != null ? Long.parseLong(bm.group(2)) : 0L;
+                    } catch (NumberFormatException ignored) {
+                        activeMapOffset = -1L;
+                        activeMapLength = -1L;
+                    }
+                } else {
+                    activeMapOffset = -1L;
+                    activeMapLength = -1L;
+                }
+                continue;
+            }
+            if (s.startsWith("#EXT-X-BYTERANGE:")) {
+                if (!playbackMode) throw new IOException("Unsupported HLS timeline");
+                String br = s.substring(17).trim();
+                int at = br.indexOf('@');
+                try {
+                    if (at >= 0) {
+                        pendingRangeLength = Long.parseLong(br.substring(0, at).trim());
+                        pendingRangeOffset = Long.parseLong(br.substring(at + 1).trim());
+                    } else {
+                        pendingRangeLength = Long.parseLong(br);
+                        pendingRangeOffset = -1L;
+                    }
+                } catch (NumberFormatException invalid) {
+                    throw new IOException("Invalid HLS byte range");
+                }
                 continue;
             }
             if (s.startsWith("#EXT-X-SESSION-KEY")
@@ -242,7 +315,10 @@ final class TvPreviewHlsIndex {
             if (s.startsWith("#")) continue;
             URI uri;
             try {
-                uri = playbackMode ? resolvePlaybackUri(base, s) : TvSeekStoryboard.resolve(base, s);
+                uri =
+                        playbackMode
+                                ? resolvePlaybackUri(base, s)
+                                : TvSeekStoryboard.resolve(base, s);
             } catch (IllegalArgumentException invalid) {
                 uri = null;
             }
@@ -259,6 +335,22 @@ final class TvPreviewHlsIndex {
             if (timeUs > (long) Integer.MAX_VALUE * 1000)
                 throw new IOException("Long HLS playlist");
             long segSeq = mediaSeq + list.segments.size();
+            long segRangeOffset = -1L;
+            long segRangeLength = -1L;
+            if (pendingRangeLength > 0L) {
+                segRangeLength = pendingRangeLength;
+                if (pendingRangeOffset >= 0L) {
+                    segRangeOffset = pendingRangeOffset;
+                } else if (uri != null && uri.equals(lastRangeUri)) {
+                    segRangeOffset = lastRangeEnd;
+                } else {
+                    segRangeOffset = 0L;
+                }
+                lastRangeUri = uri;
+                lastRangeEnd = segRangeOffset + segRangeLength;
+                pendingRangeLength = -1L;
+                pendingRangeOffset = -1L;
+            }
             // Keep gaps in the time map. Unsafe or excessively long segments never become a
             // preview.
             list.segments.add(
@@ -268,7 +360,12 @@ final class TvPreviewHlsIndex {
                             gap || (!playbackMode && durationUs > 30_000_000) ? null : uri,
                             activeKeyUri,
                             activeKeyIv,
-                            segSeq));
+                            segSeq,
+                            activeMapUri,
+                            activeMapOffset,
+                            activeMapLength,
+                            segRangeOffset,
+                            segRangeLength));
             durationUs = -1;
             gap = false;
         }

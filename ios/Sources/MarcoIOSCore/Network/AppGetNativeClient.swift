@@ -759,11 +759,38 @@ public final class AppGetNativeClient: @unchecked Sendable {
         return Self.parseVideos(from: payload)
     }
 
+    public struct ResolvedAppGetPlay: Equatable, Sendable {
+        public let url: String
+        public let headers: [String: String]
+        public let danmakuUrls: [String]
+
+        public init(url: String, headers: [String: String] = [:], danmakuUrls: [String] = []) {
+            self.url = url
+            self.headers = headers
+            self.danmakuUrls = danmakuUrls
+        }
+    }
+
     public func resolvePlayUrl(
         site: CmsSite,
         episodeUrl: String,
         overrideConfig: AppGetConfig? = nil
     ) async throws -> (url: String, headers: [String: String])? {
+        guard let resolved = try await resolvePlayStream(
+            site: site,
+            episodeUrl: episodeUrl,
+            overrideConfig: overrideConfig
+        ) else {
+            return nil
+        }
+        return (resolved.url, resolved.headers)
+    }
+
+    public func resolvePlayStream(
+        site: CmsSite,
+        episodeUrl: String,
+        overrideConfig: AppGetConfig? = nil
+    ) async throws -> ResolvedAppGetPlay? {
         let trimmed = episodeUrl.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty else { return nil }
 
@@ -798,13 +825,13 @@ public final class AppGetNativeClient: @unchecked Sendable {
         let configs = await resolveConfigs(for: site, overrideConfig: overrideConfig)
         guard let config = configs.first else {
             if Self.isDirectStreamUrl(rawTargetUrl) {
-                return (rawTargetUrl, site.headers)
+                return ResolvedAppGetPlay(url: rawTargetUrl, headers: site.headers)
             }
             return nil
         }
 
         if Self.isDirectStreamUrl(rawTargetUrl) && parseApi.isEmpty && token.isEmpty {
-            return (rawTargetUrl, Self.playHeaders(site: site, config: config))
+            return ResolvedAppGetPlay(url: rawTargetUrl, headers: Self.playHeaders(site: site, config: config))
         }
 
         if config.flavor == .app3q {
@@ -823,7 +850,11 @@ public final class AppGetNativeClient: @unchecked Sendable {
                    headers: Self.buildHeaders(site: site, config: config, encryptedTimestamp: false)
                ),
                let obj = Self.decodeResponseEnvelope(raw, key: config.dataKey, iv: config.dataIv),
-               let extracted = Self.extractStreamFromPlayObject(obj, baseHeaders: Self.playHeaders(site: site, config: config))
+               let extracted = Self.extractStreamFromPlayObject(
+                   obj,
+                   baseHeaders: Self.playHeaders(site: site, config: config),
+                   baseOrigin: config.origin
+               )
             {
                 return extracted
             }
@@ -840,7 +871,11 @@ public final class AppGetNativeClient: @unchecked Sendable {
             ]
             let endpoint = "\(config.origin)\(Self.apiPrefix(for: config.flavor))vodParse"
             if let obj = try? await postAppGetJson(url: endpoint, form: form, site: site, config: config),
-               let extracted = Self.extractStreamFromPlayObject(obj, baseHeaders: Self.playHeaders(site: site, config: config))
+               let extracted = Self.extractStreamFromPlayObject(
+                   obj,
+                   baseHeaders: Self.playHeaders(site: site, config: config),
+                   baseOrigin: config.origin
+               )
             {
                 return extracted
             }
@@ -852,7 +887,11 @@ public final class AppGetNativeClient: @unchecked Sendable {
                     "token": effectiveToken,
                 ]
                 if let obj = try? await postAppGetJson(url: endpoint, form: plainForm, site: site, config: config),
-                   let extracted = Self.extractStreamFromPlayObject(obj, baseHeaders: Self.playHeaders(site: site, config: config))
+                   let extracted = Self.extractStreamFromPlayObject(
+                       obj,
+                       baseHeaders: Self.playHeaders(site: site, config: config),
+                       baseOrigin: config.origin
+                   )
                 {
                     return extracted
                 }
@@ -867,7 +906,11 @@ public final class AppGetNativeClient: @unchecked Sendable {
                     headers: Self.playHeaders(site: site, config: config)
                 ),
                    let obj = Self.decodeResponseEnvelope(raw, key: config.dataKey, iv: config.dataIv),
-                   let extracted = Self.extractStreamFromPlayObject(obj, baseHeaders: Self.playHeaders(site: site, config: config))
+                   let extracted = Self.extractStreamFromPlayObject(
+                       obj,
+                       baseHeaders: Self.playHeaders(site: site, config: config),
+                       baseOrigin: parseUrl
+                   )
                 {
                     return extracted
                 }
@@ -875,7 +918,7 @@ public final class AppGetNativeClient: @unchecked Sendable {
         }
 
         if rawTargetUrl.lowercased().hasPrefix("http://") || rawTargetUrl.lowercased().hasPrefix("https://") {
-            return (rawTargetUrl, Self.playHeaders(site: site, config: config))
+            return ResolvedAppGetPlay(url: rawTargetUrl, headers: Self.playHeaders(site: site, config: config))
         }
         return nil
     }
@@ -1054,12 +1097,21 @@ public final class AppGetNativeClient: @unchecked Sendable {
                 return ["list": arr]
             }
             guard let dict = obj as? [String: Any] else { return nil }
+            func mergeOuterDanmaku(into inner: [String: Any]) -> [String: Any] {
+                var merged = inner
+                for key in ["danmaku", "danmu", "danmaku_url", "danmu_url", "danmakuUrl", "danmuUrl", "barrage"] {
+                    if merged[key] == nil, let val = dict[key], !(val is NSNull) {
+                        merged[key] = val
+                    }
+                }
+                return merged
+            }
             if let dataField = dict["data"] {
                 if let innerDict = dataField as? [String: Any] {
-                    return innerDict
+                    return mergeOuterDanmaku(into: innerDict)
                 }
                 if let innerArr = dataField as? [Any] {
-                    return ["list": innerArr]
+                    return mergeOuterDanmaku(into: ["list": innerArr])
                 }
                 if let dataStr = dataField as? String {
                     let innerTrim = dataStr.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -1067,16 +1119,16 @@ public final class AppGetNativeClient: @unchecked Sendable {
                         if let d = innerTrim.data(using: .utf8),
                            let parsed = try? JSONSerialization.jsonObject(with: d)
                         {
-                            if let parsedDict = parsed as? [String: Any] { return parsedDict }
-                            if let parsedArr = parsed as? [Any] { return ["list": parsedArr] }
+                            if let parsedDict = parsed as? [String: Any] { return mergeOuterDanmaku(into: parsedDict) }
+                            if let parsedArr = parsed as? [Any] { return mergeOuterDanmaku(into: ["list": parsedArr]) }
                         }
                     } else if !key.isEmpty,
                               let decrypted = aesCbcDecryptBase64(innerTrim, key: key, iv: iv),
                               let decData = decrypted.trimmingCharacters(in: .whitespacesAndNewlines).data(using: .utf8),
                               let parsed = try? JSONSerialization.jsonObject(with: decData)
                     {
-                        if let parsedDict = parsed as? [String: Any] { return parsedDict }
-                        if let parsedArr = parsed as? [Any] { return ["list": parsedArr] }
+                        if let parsedDict = parsed as? [String: Any] { return mergeOuterDanmaku(into: parsedDict) }
+                        if let parsedArr = parsed as? [Any] { return mergeOuterDanmaku(into: ["list": parsedArr]) }
                     }
                 }
             }
@@ -1369,8 +1421,9 @@ public final class AppGetNativeClient: @unchecked Sendable {
 
     private static func extractStreamFromPlayObject(
         _ obj: [String: Any],
-        baseHeaders: [String: String]
-    ) -> (url: String, headers: [String: String])? {
+        baseHeaders: [String: String],
+        baseOrigin: String = ""
+    ) -> ResolvedAppGetPlay? {
         var mergedHeaders = baseHeaders
         func absorbHeaders(_ raw: Any?) {
             if let dict = raw as? [String: Any] {
@@ -1387,6 +1440,19 @@ public final class AppGetNativeClient: @unchecked Sendable {
         }
 
         absorbHeaders(obj["header"] ?? obj["headers"])
+        let outerDanmaku = DanmuService.extractSourceDanmakuCandidates(from: obj, baseOrigin: baseOrigin)
+
+        func mergeDanmaku(_ primary: [String], _ secondary: [String]) -> [String] {
+            var seen = Set<String>()
+            var merged: [String] = []
+            for item in primary + secondary {
+                let trimmed = item.trimmingCharacters(in: .whitespacesAndNewlines)
+                if !trimmed.isEmpty, seen.insert(trimmed).inserted {
+                    merged.append(trimmed)
+                }
+            }
+            return merged
+        }
 
         // `json` field may hold a nested JSON string from upstream parser
         if let nestedStr = obj["json"] as? String {
@@ -1395,13 +1461,21 @@ public final class AppGetNativeClient: @unchecked Sendable {
                let d = trim.data(using: .utf8),
                let nestedObj = (try? JSONSerialization.jsonObject(with: d)) as? [String: Any]
             {
-                if let nested = extractStreamFromPlayObject(nestedObj, baseHeaders: mergedHeaders) {
-                    return nested
+                if let nested = extractStreamFromPlayObject(nestedObj, baseHeaders: mergedHeaders, baseOrigin: baseOrigin) {
+                    return ResolvedAppGetPlay(
+                        url: nested.url,
+                        headers: nested.headers,
+                        danmakuUrls: mergeDanmaku(nested.danmakuUrls, outerDanmaku)
+                    )
                 }
             }
         } else if let nestedObj = obj["json"] as? [String: Any] {
-            if let nested = extractStreamFromPlayObject(nestedObj, baseHeaders: mergedHeaders) {
-                return nested
+            if let nested = extractStreamFromPlayObject(nestedObj, baseHeaders: mergedHeaders, baseOrigin: baseOrigin) {
+                return ResolvedAppGetPlay(
+                    url: nested.url,
+                    headers: nested.headers,
+                    danmakuUrls: mergeDanmaku(nested.danmakuUrls, outerDanmaku)
+                )
             }
         }
 
@@ -1409,7 +1483,11 @@ public final class AppGetNativeClient: @unchecked Sendable {
             let candidate = str(obj[k])
             let lower = candidate.lowercased()
             if lower.hasPrefix("http://") || lower.hasPrefix("https://") {
-                return (candidate, mergedHeaders)
+                return ResolvedAppGetPlay(
+                    url: candidate,
+                    headers: mergedHeaders,
+                    danmakuUrls: outerDanmaku
+                )
             }
         }
         return nil

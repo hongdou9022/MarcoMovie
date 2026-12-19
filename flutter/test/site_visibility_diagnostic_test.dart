@@ -26,7 +26,7 @@ void main() {
 
       const needsJarSite = CmsSite(key: 's2', name: 'Jar源', type: 3, api: 'https://jar.example/spider.jar');
       expect(needsJarSite.capabilityStatus, CmsSite.statusNeedsJar);
-      expect(needsJarSite.unsupportedReason, '此来源需要 Spider / JS / JAR 运行环境，基础版尚未支持');
+      expect(needsJarSite.unsupportedReason, '请提供含 csp_ 入口类与 jar/spider 声明的订阅，并配对运行该插件的 Android 网关');
       expect(needsJarSite.supported, isFalse);
 
       const unsuppTypeSite = CmsSite(key: 's3', name: '未知源', type: 99, api: 'https://type.example/api');
@@ -36,7 +36,7 @@ void main() {
 
       const netdiskMissingSite = CmsSite(key: 'pan_site', name: '网盘源', type: 3, api: 'csp_Pansou');
       expect(netdiskMissingSite.capabilityStatus, CmsSite.statusAdapterMissing);
-      expect(netdiskMissingSite.unsupportedReason, '此网盘源的原始插件尚未适配当前设备，无法读取原始网盘线路');
+      expect(netdiskMissingSite.unsupportedReason, '此网盘源的原始插件尚未内置适配，可在「设置 → 蜘蛛扩展与网关」导入脚本扩展包或配对局域网 Android 网关');
       expect(netdiskMissingSite.supported, isFalse);
 
       const extTooLargeSite = CmsSite(key: 's5', name: '大扩展源', type: 1, api: 'https://ext.example/api', extTooLarge: true);
@@ -201,7 +201,7 @@ void main() {
       // Dialog shows site name and exact verbatim unsupported reason
       expect(find.byType(CupertinoAlertDialog), findsOneWidget);
       expect(find.text('未适配源乙'), findsOneWidget);
-      expect(find.text('此来源需要 Spider / JS / JAR 运行环境，基础版尚未支持'), findsOneWidget);
+      expect(find.text('请提供含 csp_ 入口类与 jar/spider 声明的订阅，并配对运行该插件的 Android 网关'), findsOneWidget);
       expect(find.text('我知道了'), findsOneWidget);
 
       await tester.tap(find.text('我知道了'));

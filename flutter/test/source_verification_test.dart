@@ -493,7 +493,8 @@ void main() {
         final client = ShellClient();
         await shell(tester, client, windows: windows);
         if (windows) {
-          await tester.tap(find.text('发现'));
+          final discoverNav = find.byKey(const ValueKey<String>('win-nav-discover'));
+          await tester.tap(discoverNav.evaluate().isNotEmpty ? discoverNav : find.text('发现'));
           await tester.pumpAndSettle();
         }
         await tester.tap(find.text('电影').first);

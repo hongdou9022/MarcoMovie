@@ -217,11 +217,37 @@ final class DynamicPillDeckMathTests: XCTestCase {
             dirX: 42,
             dirY: -8,
             cardWidth: 236,
-            cardHeight: 54
+            cardHeight: 54,
+            velocityX: 720,
+            velocityY: -90,
+            startTiltRadians: 0.08,
+            startPitchRadians: 0.05,
+            startYawRadians: 0.10,
+            startScale: 1.02
         )
         XCTAssertFalse(start.behindDeck, "Peel phase starts in front of deck")
         XCTAssertEqual(start.alpha, 1.0, accuracy: 0.01)
+        // Frame-0 exact pose continuity (zero 1-frame snap on finger release)
+        XCTAssertEqual(start.translationX, 28.0, accuracy: 0.01)
+        XCTAssertEqual(start.translationY, -6.0, accuracy: 0.01)
+        XCTAssertEqual(start.tiltRadians, 0.08, accuracy: 0.005)
+        XCTAssertEqual(start.pitchRadians, 0.05, accuracy: 0.005)
+        XCTAssertEqual(start.yawRadians, 0.10, accuracy: 0.005)
+        XCTAssertEqual(start.scale, 1.02, accuracy: 0.005)
 
+        // Zero-hitch apex check: finite-difference speed across the behind-deck crossing (0.38 -> 0.46)
+        // must stay brisk and strictly non-zero (no dead stop pause at apex)
+        let preApex = DynamicPillDeckMath.cardTuckSample360(
+            progress: 0.38,
+            startOffsetX: 28,
+            startOffsetY: -6,
+            dirX: 42,
+            dirY: -8,
+            cardWidth: 236,
+            cardHeight: 54,
+            velocityX: 720,
+            velocityY: -90
+        )
         let mid = DynamicPillDeckMath.cardTuckSample360(
             progress: 0.46,
             startOffsetX: 28,
@@ -229,8 +255,12 @@ final class DynamicPillDeckMathTests: XCTestCase {
             dirX: 42,
             dirY: -8,
             cardWidth: 236,
-            cardHeight: 54
+            cardHeight: 54,
+            velocityX: 720,
+            velocityY: -90
         )
+        let apexStepDist = hypot(mid.translationX - preApex.translationX, mid.translationY - preApex.translationY)
+        XCTAssertGreaterThan(apexStepDist, 8.0, "Orbital tuck must flow continuously across apex without pausing")
         XCTAssertTrue(mid.behindDeck, "Card must cross behind deck immediately past tuck handoff")
         XCTAssertGreaterThan(abs(mid.translationX), 40.0, "Card must clear deck edge before tucking underneath")
         XCTAssertGreaterThanOrEqual(mid.alpha, 0.72, "Card must stay visible while turning around behind stack")
@@ -242,13 +272,24 @@ final class DynamicPillDeckMathTests: XCTestCase {
             dirX: 42,
             dirY: -8,
             cardWidth: 236,
-            cardHeight: 54
+            cardHeight: 54,
+            velocityX: 720,
+            velocityY: -90
         )
         XCTAssertTrue(end.behindDeck, "Tucked card must finish behind stack")
         XCTAssertEqual(end.translationX, 0.0, accuracy: 0.01)
         XCTAssertEqual(end.translationY, 10.2, accuracy: 0.05, "Tucked card must settle cleanly at bottom-of-stack slot")
         XCTAssertEqual(end.scale, 0.85, accuracy: 0.01)
+        XCTAssertEqual(end.pitchRadians, 0.0, accuracy: 0.01)
+        XCTAssertEqual(end.yawRadians, 0.0, accuracy: 0.01)
+        XCTAssertLessThan(end.depthZ, 0.0, "Settled tucked card must sit behind front card in 3D Z-depth")
         XCTAssertGreaterThanOrEqual(end.alpha, 0.70, "Tucked card must remain solidly visible at bottom of stack instead of vanishing")
+
+        // Velocity-adaptive duration tightens crisply on fast flicks
+        let slowDur = DynamicPillDeckMath.tuckDuration(velocityX: 100, velocityY: 0)
+        let fastDur = DynamicPillDeckMath.tuckDuration(velocityX: 1200, velocityY: -200)
+        XCTAssertLessThan(fastDur, slowDur)
+        XCTAssertGreaterThanOrEqual(fastDur, 0.23)
     }
 
     func testUpwardCardFanLayoutsAndCorridorHitTesting() {
@@ -264,24 +305,33 @@ final class DynamicPillDeckMathTests: XCTestCase {
         )
         XCTAssertEqual(layouts.count, 6)
 
-        // Cards fan upward monotonically (higher index sits higher on screen, all within safe bounds)
+        // Cards fan upward monotonically with refined tighter vertical spacing & all within safe bounds
         for i in 0..<layouts.count {
             XCTAssertGreaterThanOrEqual(layouts[i].centerY - 25.0, 70.0)
             XCTAssertLessThan(layouts[i].centerY, 770.0)
             XCTAssertGreaterThanOrEqual(layouts[i].centerX - 118.0, 11.5)
             XCTAssertLessThanOrEqual(layouts[i].centerX + 118.0, 390.0 - 11.5)
             if i > 0 {
-                XCTAssertLessThan(layouts[i].centerY, layouts[i - 1].centerY)
+                let verticalStep = layouts[i - 1].centerY - layouts[i].centerY
                 XCTAssertGreaterThanOrEqual(
-                    layouts[i - 1].centerY - layouts[i].centerY,
+                    verticalStep,
+                    54.0,
+                    "Upward fanned cards must remain non-overlapping and legible"
+                )
+                XCTAssertLessThanOrEqual(
+                    verticalStep,
                     70.0,
-                    "Upward fanned cards on standard portrait screens must keep generous airy breathing spacing"
+                    "Upward fanned card spacing should stay compact and cohesive"
                 )
             }
         }
 
-        // Curved fan has progressive tilt spread
-        XCTAssertLessThan(layouts.first?.rotationRadians ?? 0, layouts.last?.rotationRadians ?? 0)
+        // Larger expressive curved arc sweep (>= 13 deg total spread from bottom card to top card)
+        let firstRot = layouts.first?.rotationRadians ?? 0
+        let lastRot = layouts.last?.rotationRadians ?? 0
+        XCTAssertLessThan(firstRot, lastRot)
+        let sweepDeg = abs(lastRot - firstRot) * 180.0 / .pi
+        XCTAssertGreaterThanOrEqual(sweepDeg, 13.0, "Expanded fan arc angle should sweep >= 13 deg across cards")
 
         // Direct thumb scrub hit testing along card corridor
         let hit = DynamicPillDeckMath.nearestUpwardCardFanIndex(

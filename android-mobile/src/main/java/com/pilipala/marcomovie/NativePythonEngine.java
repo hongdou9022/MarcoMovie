@@ -94,6 +94,11 @@ public final class NativePythonEngine implements SourceEngine {
             String clean = s.api.split("[?#]", 2)[0].toLowerCase(Locale.ROOT);
             if (clean.endsWith(".py")) return true;
         }
+        if (s.api != null && s.api.startsWith("py_") && s.ext instanceof String) {
+            String extClean =
+                    ((String) s.ext).trim().split("[?#]", 2)[0].toLowerCase(Locale.ROOT);
+            if (extClean.endsWith(".py")) return true;
+        }
         return false;
     }
 
@@ -291,21 +296,42 @@ public final class NativePythonEngine implements SourceEngine {
         }
     }
 
+    private static File localScriptFile(String spec) {
+        if (spec == null) return null;
+        String trimmed = spec.trim();
+        if (trimmed.isEmpty()) return null;
+        if (trimmed.startsWith("file://")) {
+            try {
+                File f = new File(new java.net.URI(trimmed));
+                if (f.isFile()) return f;
+            } catch (Exception ignored) {
+            }
+            trimmed = trimmed.substring("file://".length());
+        }
+        File f = new File(trimmed);
+        return f.isFile() ? f : null;
+    }
+
     private static String materializeScript(Application app, Cms.Site s) throws Exception {
         if ("csp_LocalPython".equals(s.api) && s.ext instanceof String) {
             String extPath = ((String) s.ext).trim();
-            if (extPath.startsWith("file://")) {
-                extPath = extPath.substring("file://".length());
+            File local = localScriptFile(extPath);
+            if (local != null) return local.getAbsolutePath();
+            if (Cms.isHttp(extPath)) {
+                return downloadScript(app, s.key, extPath, s.headers);
             }
-            File local = new File(extPath);
-            if (local.isFile()) return local.getAbsolutePath();
+        }
+        if (s.api != null && s.api.startsWith("py_") && s.ext instanceof String) {
+            String extPath = ((String) s.ext).trim();
+            File local = localScriptFile(extPath);
+            if (local != null) return local.getAbsolutePath();
             if (Cms.isHttp(extPath)) {
                 return downloadScript(app, s.key, extPath, s.headers);
             }
         }
         if (s.api != null && s.api.startsWith("file://")) {
-            File local = new File(s.api.substring("file://".length()));
-            if (local.isFile()) return local.getAbsolutePath();
+            File local = localScriptFile(s.api);
+            if (local != null) return local.getAbsolutePath();
         }
         if (Cms.isHttp(s.api)) {
             return downloadScript(app, s.key, s.api, s.headers);
@@ -320,6 +346,9 @@ public final class NativePythonEngine implements SourceEngine {
         }
         if (Cms.isHtml(code)) {
             throw new IOException("Python 爬虫脚本地址返回了网页而不是脚本（可能被拦截或需要登录）");
+        }
+        if (JsEngine.looksLikeJavaScriptSource(code)) {
+            throw new IOException("脚本内容为 JavaScript，转交 JS 引擎执行");
         }
         return code;
     }

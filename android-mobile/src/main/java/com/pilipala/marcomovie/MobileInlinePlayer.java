@@ -113,6 +113,10 @@ final class MobileInlinePlayer {
     private final TextView retryLbl;
     private String ucSharePage = "";
     private boolean renewedDriveStream;
+    private long lastDriveRenewAtMs;
+    private int driveRenewCount;
+    private static final int MAX_DRIVE_RENEWS_PER_EPISODE = 4;
+    private static final long DRIVE_RENEW_COOLDOWN_MS = 25_000L;
     private boolean startPaused;
     private boolean userPaused;
     private boolean completed;
@@ -180,6 +184,13 @@ final class MobileInlinePlayer {
                         int dur = player.getDuration();
                         if (pos > 0) lastKnownPosMs = pos;
                         if (dur > 0) lastKnownDurMs = dur;
+                        if (renewedDriveStream
+                                && driveRenewCount < MAX_DRIVE_RENEWS_PER_EPISODE
+                                && lastDriveRenewAtMs > 0L
+                                && (android.os.SystemClock.elapsedRealtime() - lastDriveRenewAtMs)
+                                        >= DRIVE_RENEW_COOLDOWN_MS) {
+                            renewedDriveStream = false;
+                        }
                         if (!userSeeking && dur > 0) {
                             seekBar.setMax(dur);
                             seekBar.setProgress(pos);
@@ -901,6 +912,11 @@ final class MobileInlinePlayer {
                         });
             }
         }
+        if (subtitleView != null) {
+            int vpLeft = (stageW - plan.viewWidth) / 2;
+            int vpTop = (stageH - plan.viewHeight) / 2;
+            subtitleView.setVideoViewport(vpLeft, vpTop, plan.viewWidth, plan.viewHeight);
+        }
     }
 
     private static FrameLayout buildInlineIconButton(
@@ -1091,10 +1107,21 @@ final class MobileInlinePlayer {
                 : "";
     }
 
+    String activeCloudLeaseId() {
+        return resolvedEpisode != null && resolvedEpisode.media != null
+                ? resolvedEpisode.media.optString("_cloudLeaseId", "").trim()
+                : "";
+    }
+
     private String streamDrive() {
-        return activeLine == null
-                ? ""
-                : NetdiskStore.detectDriveKeyFromLineName(activeLine.rawName());
+        String dk =
+                activeLine == null ? "" : NetdiskStore.detectLineDriveKey(activeLine);
+        if (!dk.isEmpty()) return dk;
+        String rawUrl =
+                resolvedEpisode != null && resolvedEpisode.url != null
+                        ? resolvedEpisode.url
+                        : (rawEpisode != null && rawEpisode.url != null ? rawEpisode.url : "");
+        return NetdiskStore.detectDriveKeyFromLineName(rawUrl);
     }
 
     void offerUcSharePage(String page) {
@@ -1342,6 +1369,10 @@ final class MobileInlinePlayer {
         return closed;
     }
 
+    String activeSiteKey() {
+        return site != null && site.key != null ? site.key : "";
+    }
+
     /**
      * Reparents and resizes this live inline player container into a posture-updated host slot
      * without destroying the active {@link MoviePlayer} engine or incrementing creation counters.
@@ -1394,38 +1425,48 @@ final class MobileInlinePlayer {
             a.toast("隐私空间已隔离局域网投屏");
             return;
         }
+        String mountedBlurayUrl = BlurayIsoProxy.activeLeaseUrlById(activeBlurayLeaseId());
         String resUrl =
-                resolvedEpisode != null && resolvedEpisode.url != null
-                        ? resolvedEpisode.url.trim()
-                        : "";
+                !mountedBlurayUrl.isEmpty()
+                        ? mountedBlurayUrl
+                        : (resolvedEpisode != null && resolvedEpisode.url != null
+                                ? resolvedEpisode.url.trim()
+                                : "");
         String rawUrl = rawEpisode != null && rawEpisode.url != null ? rawEpisode.url.trim() : "";
-        if (resUrl.isEmpty() && !Cms.isHttp(rawUrl) && !LanCastMediaRelay.isLocalFileUrl(rawUrl)) {
+        if (mountedBlurayUrl.isEmpty()
+                && BlurayIsoProxy.isIsoTarget(
+                        resUrl.isEmpty() ? rawUrl : resUrl,
+                        resolvedEpisode != null ? resolvedEpisode : rawEpisode)) {
+            a.toast("正在挂载蓝光原盘，请稍候再投屏");
+            return;
+        }
+        if (resUrl.isEmpty()
+                && (resolvedEpisode == null || !Cms.isHttp(rawUrl))
+                && !Cms.isMedia(rawUrl)
+                && !LanCastMediaRelay.isLocalFileUrl(rawUrl)) {
             a.toast("正在解析播放地址，请稍候再投屏");
             return;
         }
-        Map<String, String> mediaHeaders =
-                Cms.inheritedHeaders(
-                        site != null ? site.api : "",
-                        resUrl.isEmpty() ? rawUrl : resUrl,
-                        site != null ? site.headers : null);
-        if (resolvedEpisode != null) {
-            Cms.mergeHeaders(mediaHeaders, resolvedEpisode.headers);
-        }
-        String declaredMime =
-                resolvedEpisode != null && resolvedEpisode.media != null
-                        ? MediaOptions.mime(resolvedEpisode.media)
-                        : "";
-        DlnaCastClient.CastTarget target =
-                DlnaCastClient.prepareCastTarget(
-                        resUrl,
-                        rawUrl,
-                        mediaHeaders,
-                        declaredMime,
-                        DlnaCastClient.findLocalLanIpv4(),
-                        null);
-        if (target.url.isEmpty()) {
-            a.toast(target.errorMessage);
-            return;
+        Map<String, String> mediaHeaders;
+        String declaredMime;
+        if (!mountedBlurayUrl.isEmpty()) {
+            mediaHeaders = Collections.emptyMap();
+            declaredMime = "";
+        } else {
+            mediaHeaders =
+                    Cms.inheritedHeaders(
+                            site != null ? site.api : "",
+                            resUrl.isEmpty() ? rawUrl : resUrl,
+                            site != null && site.headers != null
+                                    ? site.headers
+                                    : Collections.emptyMap());
+            if (resolvedEpisode != null && resolvedEpisode.headers != null) {
+                Cms.mergeHeaders(mediaHeaders, resolvedEpisode.headers);
+            }
+            declaredMime =
+                    resolvedEpisode != null && resolvedEpisode.media != null
+                            ? MediaOptions.mime(resolvedEpisode.media)
+                            : "";
         }
         String displayTitle =
                 video != null && video.title != null && !video.title.trim().isEmpty()
@@ -1438,7 +1479,10 @@ final class MobileInlinePlayer {
                 displayTitle = displayTitle + " · " + cleaned.shortLabel;
             }
         }
-        DlnaCastClient.showCastDevicePicker(a, target.url, displayTitle, this::pause);
+        DlnaCastClient.CastSourceSpec spec =
+                new DlnaCastClient.CastSourceSpec(
+                        resUrl, rawUrl, mediaHeaders, declaredMime, displayTitle);
+        DlnaCastClient.showCastDevicePicker(a, spec, this::pause);
     }
 
     void startEpisode(
@@ -1484,6 +1528,8 @@ final class MobileInlinePlayer {
         this.rawEpisode = ep;
         this.resolvedEpisode = null;
         renewedDriveStream = false;
+        lastDriveRenewAtMs = 0L;
+        driveRenewCount = 0;
         startPaused = paused;
         userPaused = paused;
         completed = false;
@@ -1649,6 +1695,8 @@ final class MobileInlinePlayer {
         this.playbackErrored = false;
         this.completed = false;
         this.renewedDriveStream = false;
+        this.lastDriveRenewAtMs = 0L;
+        this.driveRenewCount = 0;
         this.startPaused = false;
         this.userPaused = paused;
         this.completed = false;
@@ -2097,7 +2145,18 @@ final class MobileInlinePlayer {
                                                     updateInlineHdr(p, p.isHdrVideo());
                                                     hideInlineStatus();
                                                     applyInlineAspect();
+                                                    applyInlineSubtitleStyle();
                                                     applyInlineRememberedSubtitleIfNeeded(mp, ep);
+                                                    try {
+                                                        String adNotice =
+                                                                HlsStreamProxy
+                                                                        .consumeAdStripNoticeForLocalUrl(
+                                                                                effective);
+                                                        if (!adNotice.isEmpty()) {
+                                                            a.toast(adNotice);
+                                                        }
+                                                    } catch (Throwable ignored) {
+                                                    }
                                                     float spd =
                                                             a.prefs.getFloat(Prefs.PLAY_SPEED, 1f);
                                                     if (Math.abs(spd - 1f) > 0.02f) p.setSpeed(spd);
@@ -2209,6 +2268,9 @@ final class MobileInlinePlayer {
         subtitleView.applyStylePreset(stylePreset, weight);
         subtitleView.setSubtitleSizeValue(inlineSize);
         subtitleView.setSubtitleBottomDp(4);
+        if (player != null) {
+            player.applySubtitleStyle(inlineSize, 4, stylePreset, weight, 0);
+        }
     }
 
     private void applyInlineRememberedSubtitleIfNeeded(MoviePlayer mp, Cms.Episode ep) {
@@ -2372,6 +2434,9 @@ final class MobileInlinePlayer {
                                                     renewedDriveStream);
                                     if (recovery == NETDISK_RECOVERY_RENEW) {
                                         renewedDriveStream = true;
+                                        lastDriveRenewAtMs =
+                                                android.os.SystemClock.elapsedRealtime();
+                                        driveRenewCount++;
                                         String dk = streamDrive();
                                         Cms.Config siteCfg =
                                                 PlaybackController.playbackConfig(a, site);
@@ -2392,9 +2457,14 @@ final class MobileInlinePlayer {
                                             NetdiskCookieSync.syncAllSourcesAsync(
                                                     a,
                                                     siteCfg,
+                                                    false,
                                                     true,
                                                     rep -> {
-                                                        if (closed || syncSerial != loadSerial) {
+                                                        if (closed
+                                                                || syncSerial != loadSerial
+                                                                || a.isFinishing()
+                                                                || a.isDestroyed()
+                                                                || a.inlinePlayer != this) {
                                                             return;
                                                         }
                                                         a.resolvePlayer(
@@ -2417,6 +2487,26 @@ final class MobileInlinePlayer {
                                 JSONObject media = ep != null ? ep.media : null;
                                 if (!autoSwitch
                                         && actualPlan.engine == PlaybackController.ENGINE_MPV
+                                        && what == MpvPlayer.ERROR_WHAT_FD_LEAK
+                                        && media != null
+                                        && !media.optBoolean(
+                                                PlaybackController.MEDIA_KEY_MPV_FD_RETRY)) {
+                                    try {
+                                        media.put(
+                                                PlaybackController.MEDIA_KEY_MPV_FD_RETRY,
+                                                true);
+                                    } catch (Exception ignored) {
+                                    }
+                                    int resumePos = captureResumePosition();
+                                    if (resumePos > 0) {
+                                        a.resumeAt = resumePos;
+                                    }
+                                    startResolvedStream();
+                                    showInlineLoading("检测到播放器渲染句柄异常，正在自动恢复 MPV…");
+                                    return;
+                                }
+                                if (!autoSwitch
+                                        && actualPlan.engine == PlaybackController.ENGINE_MPV
                                         && what == -2
                                         && media != null
                                         && !media.optBoolean(
@@ -2437,10 +2527,15 @@ final class MobileInlinePlayer {
                                     if (resumePos > 0) {
                                         a.resumeAt = resumePos;
                                     }
-                                    showInlineLoading("检测到画面卡住，正在恢复 MPV 解码管线…");
                                     startResolvedStream();
+                                    showInlineLoading("检测到画面卡住，正在恢复 MPV 解码管线…");
                                     return;
                                 }
+                                boolean proxyFailureCandidate =
+                                        what != MpvPlayer.ERROR_WHAT_VIDEO_FREEZE
+                                                && what != MpvPlayer.ERROR_WHAT_FD_LEAK
+                                                && PlaybackController.wasLoopbackCacheOrHlsUrl(
+                                                        effective);
                                 String reason =
                                         PlaybackController.advanceFallbackPlan(
                                                 media,
@@ -2448,8 +2543,7 @@ final class MobileInlinePlayer {
                                                 actualPlan.softwareFallback,
                                                 autoSwitch,
                                                 MpvPlayer.isAvailable(),
-                                                PlaybackController.wasLoopbackCacheOrHlsUrl(
-                                                        effective),
+                                                proxyFailureCandidate,
                                                 p.isUnsupportedDolbyVisionProfile5());
                                 if (reason != null) {
                                     int resumePos = captureResumePosition();
@@ -3038,6 +3132,22 @@ final class MobileInlinePlayer {
                 }
                 return NETDISK_RECOVERY_RETRY_STREAM;
             }
+        }
+        // When MPV was the initial kernel (not already a fallback from Media3/IJK), allow one
+        // fallback to Media3 before failing with "网盘读取中断".
+        if (autoSwitchKernel
+                && media != null
+                && activeEngine == PlaybackController.ENGINE_MPV
+                && !unsupportedDv5
+                && !media.optBoolean(PlaybackController.MEDIA_KEY_TRY_MPV_FALLBACK)
+                && !media.optBoolean("_mpvFallback")
+                && !media.optBoolean("_mpvToMedia3Fallback")) {
+            try {
+                media.put("_mpvFallback", true);
+                media.put("_mpvToMedia3Fallback", true);
+            } catch (Exception ignored) {
+            }
+            return NETDISK_RECOVERY_RETRY_STREAM;
         }
         return NETDISK_RECOVERY_FAIL;
     }

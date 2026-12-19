@@ -6,15 +6,21 @@ import java.util.List;
 
 final class TvLiveReturnFocus {
     private static volatile ReturnFocusState lastReturnFocus;
+
     private TvLiveReturnFocus() {}
+
+    private static String normalizedName(LiveCatalog.Group g) {
+        return g == null || g.name == null ? "" : g.name.trim();
+    }
 
     static int resolveActiveGroupIndex(
             List<LiveCatalog.Group> groups, String preferredGroupName, int fallbackIdx) {
         if (groups == null || groups.isEmpty()) return 0;
-        if (preferredGroupName != null && !preferredGroupName.isEmpty()) {
+        String wanted = preferredGroupName == null ? "" : preferredGroupName.trim();
+        if (!wanted.isEmpty()) {
             for (int i = 0; i < groups.size(); i++) {
                 LiveCatalog.Group g = groups.get(i);
-                if (g != null && preferredGroupName.equals(g.name)) return i;
+                if (g != null && wanted.equals(normalizedName(g))) return i;
             }
         }
         return Math.max(0, Math.min(fallbackIdx, groups.size() - 1));
@@ -50,18 +56,24 @@ final class TvLiveReturnFocus {
                         ? source.selectionKey().trim()
                         : (source != null && source.url != null ? source.url.trim() : "");
         ReturnFocusState prev = lastReturnFocus;
-        String preferredGroup =
+        String sessionGroup = session != null ? session.activeGroupName() : "";
+        String prevGroup =
                 prev != null && (srcUrl.isEmpty() || srcUrl.equals(prev.sourceUrl))
                         ? prev.groupName
                         : "";
+        if (session != null
+                && sessionGroup.isEmpty()
+                && LivePreferences.FAVORITES_GROUP_NAME.equals(prevGroup)) {
+            prevGroup = "";
+        }
+        String preferredGroup = !sessionGroup.isEmpty() ? sessionGroup : prevGroup;
         String matchedGroup = "";
         String matchedOrderKey = "";
         if (session != null && session.groups != null) {
-            // Preserve the user's entry group if the active channel still belongs to
-            // it.
+            // Preserve the user's entry group if the active channel still belongs to it.
             if (!preferredGroup.isEmpty()) {
                 for (LiveCatalog.Group g : session.groups) {
-                    if (g != null && preferredGroup.equals(g.name)) {
+                    if (g != null && preferredGroup.equals(normalizedName(g))) {
                         int idx = g.channels.indexOf(channel);
                         if (idx >= 0) {
                             matchedGroup = g.name;
@@ -73,7 +85,24 @@ final class TvLiveReturnFocus {
             }
             if (matchedGroup.isEmpty()) {
                 for (LiveCatalog.Group g : session.groups) {
-                    if (g == null || LivePreferences.SEARCH_GROUP_NAME.equals(g.name)) continue;
+                    String gName = normalizedName(g);
+                    if (g == null
+                            || LivePreferences.SEARCH_GROUP_NAME.equals(gName)
+                            || LivePreferences.FAVORITES_GROUP_NAME.equals(gName)) {
+                        continue;
+                    }
+                    int idx = g.channels.indexOf(channel);
+                    if (idx >= 0) {
+                        matchedGroup = g.name;
+                        matchedOrderKey = LivePreferences.channelOrderKeyAt(g.channels, idx);
+                        break;
+                    }
+                }
+            }
+            if (matchedGroup.isEmpty()) {
+                for (LiveCatalog.Group g : session.groups) {
+                    if (g == null || LivePreferences.SEARCH_GROUP_NAME.equals(normalizedName(g)))
+                        continue;
                     int idx = g.channels.indexOf(channel);
                     if (idx >= 0) {
                         matchedGroup = g.name;
@@ -93,7 +122,7 @@ final class TvLiveReturnFocus {
         if (!state.groupName.isEmpty()) {
             for (int gIdx = 0; gIdx < displayGroups.size(); gIdx++) {
                 LiveCatalog.Group g = displayGroups.get(gIdx);
-                if (g == null || !state.groupName.equals(g.name)) continue;
+                if (g == null || !state.groupName.equals(normalizedName(g))) continue;
                 ReturnFocusMatch hit = matchChannelInGroup(gIdx, g, state, true);
                 if (hit != null) return hit;
                 break;
@@ -101,8 +130,21 @@ final class TvLiveReturnFocus {
         }
         for (int gIdx = 0; gIdx < displayGroups.size(); gIdx++) {
             LiveCatalog.Group g = displayGroups.get(gIdx);
-            if (g == null || LivePreferences.SEARCH_GROUP_NAME.equals(g.name)) continue;
-            if (!state.groupName.isEmpty() && state.groupName.equals(g.name)) continue;
+            String gName = normalizedName(g);
+            if (g == null
+                    || LivePreferences.SEARCH_GROUP_NAME.equals(gName)
+                    || LivePreferences.FAVORITES_GROUP_NAME.equals(gName)) {
+                continue;
+            }
+            if (!state.groupName.isEmpty() && state.groupName.equals(gName)) continue;
+            ReturnFocusMatch hit = matchChannelInGroup(gIdx, g, state, false);
+            if (hit != null) return hit;
+        }
+        for (int gIdx = 0; gIdx < displayGroups.size(); gIdx++) {
+            LiveCatalog.Group g = displayGroups.get(gIdx);
+            String gName = normalizedName(g);
+            if (g == null || !LivePreferences.FAVORITES_GROUP_NAME.equals(gName)) continue;
+            if (!state.groupName.isEmpty() && state.groupName.equals(gName)) continue;
             ReturnFocusMatch hit = matchChannelInGroup(gIdx, g, state, false);
             if (hit != null) return hit;
         }

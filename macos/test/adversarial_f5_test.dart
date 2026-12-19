@@ -235,7 +235,7 @@ void main() {
       var calls = 0;
       final mockClient = MockClient((request) async {
         calls++;
-        if (request.url.path.contains('updates/windows.json')) {
+        if (request.url.path.contains('updates/windows-ota.json')) {
           return http.Response(
             jsonEncode({
               'versionName': '0.5.99',

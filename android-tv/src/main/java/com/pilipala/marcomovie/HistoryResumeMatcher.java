@@ -26,6 +26,21 @@ final class HistoryResumeMatcher {
             Pattern.compile("(?:^|[^0-9])0*(\\d{1,4})(?:$|[^0-9])");
     private static final Pattern TITLE_CLEAN_PATTERN =
             Pattern.compile("[\\s\\p{Punct}·•—–：:，,。！？!？【】\\[\\]()（）《》<>「」『』]+");
+    private static final Pattern PART_NUMBER_PATTERN =
+            Pattern.compile(
+                    "(?i)(?:^|[^a-z0-9])(?:part|pt|cd|disc)\\s*[._\\-]?\\s*0*(\\d{1,2})(?:$|[^a-z0-9])");
+    private static final Pattern PART_UPPER_PATTERN =
+            Pattern.compile(
+                    "(?:上部|上集|上篇|上卷|前篇|前集|前半|^[上前]$|[\\s_\\-\\(\\[（【正片影剧清蓝原画全集]+上[\\s_\\-\\)\\]）】]*$)");
+    private static final Pattern PART_MIDDLE_PATTERN =
+            Pattern.compile(
+                    "(?:中部|中集|中篇|中卷|^[中]$|[\\s_\\-\\(\\[（【正片影剧清蓝原画全集]+中[\\s_\\-\\)\\]）】]*$)");
+    private static final Pattern PART_LOWER_PATTERN =
+            Pattern.compile(
+                    "(?:下部|下集|下篇|下卷|后篇|后集|后半|^[下后]$|[\\s_\\-\\(\\[（【正片影剧清蓝原画全集]+下[\\s_\\-\\)\\]）】]*$)");
+    private static final Pattern TRAILER_EXTRA_PATTERN =
+            Pattern.compile(
+                    "(?i)(?:预告|預告|花絮|先导|先導|彩蛋|特辑|特輯|番外|宣传片|宣傳片|片花|定档|定檔|(?:^|[^a-z0-9])(?:pv|cm|sp|ova|oad|ncop|nced|trailer|teaser)(?:$|[^a-z0-9]))");
 
     static final class EpisodeMatch {
         final Cms.Line line;
@@ -47,6 +62,93 @@ final class HistoryResumeMatcher {
 
     static int extractEpisodeNumber(String name) {
         return TvSeriesScraper.extractEpisodeNumber(name);
+    }
+
+    static int extractExplicitLineSeasonNumber(String lineName) {
+        if (lineName == null || lineName.trim().isEmpty()) return 0;
+        java.util.regex.Matcher m = SEASON_ONLY_PATTERN.matcher(lineName.trim());
+        if (!m.find()) return 0;
+        for (int g = 1; g <= m.groupCount(); g++) {
+            String raw = m.group(g);
+            if (raw == null || raw.isEmpty()) continue;
+            int val = g == 2 ? parseChineseNumeral(raw) : parsePositiveInt(raw);
+            if (val > 0 && val <= 50) return val;
+        }
+        return 0;
+    }
+
+    static int extractPartMarker(String name) {
+        if (name == null || name.trim().isEmpty()) return 0;
+        String trimmed = name.trim();
+        java.util.regex.Matcher pm = PART_NUMBER_PATTERN.matcher(trimmed);
+        if (pm.find()) {
+            int n = parsePositiveInt(pm.group(1));
+            if (n > 0) return 100 + n;
+        }
+        if (PART_UPPER_PATTERN.matcher(trimmed).find()) return 1;
+        if (PART_MIDDLE_PATTERN.matcher(trimmed).find()) return 2;
+        if (PART_LOWER_PATTERN.matcher(trimmed).find()) return 3;
+        return 0;
+    }
+
+    static boolean isTrailerOrExtraName(String name) {
+        if (name == null || name.trim().isEmpty()) return false;
+        return TRAILER_EXTRA_PATTERN.matcher(name.trim()).find();
+    }
+
+    /**
+     * Resolves resume position for an explicitly selected or matched episode on a DIFFERENT source
+     * or line for the same canonical work (cross-source history sync). Strictly enforces season,
+     * episode-number, trailer/extra, and split-part identity safeguards before transferring a
+     * breakpoint.
+     */
+    static int resolveCrossSourceEpisodeResumeMs(
+            Cms.Video video,
+            Cms.Line line,
+            Cms.Episode ep,
+            int epIdx,
+            WatchHistory.Entry bookmark) {
+        if (line == null || ep == null || bookmark == null) return 0;
+        int resume = bookmark.resume();
+        if (resume <= 0) return 0;
+        String bmEp = bookmark.episode == null ? "" : bookmark.episode.trim();
+        String candName = ep.name == null ? "" : ep.name.trim();
+        int lineSize = line.episodes != null ? line.episodes.size() : 0;
+
+        boolean bmTrailer = isTrailerOrExtraName(bmEp);
+        boolean candTrailer = isTrailerOrExtraName(candName);
+        if (bmTrailer != candTrailer) return 0;
+
+        int bmPart = extractPartMarker(bmEp);
+        int candPart = extractPartMarker(candName);
+        if (bmPart != candPart) return 0;
+
+        int bmSeason = extractSeasonNumber(bmEp);
+        if (bmSeason <= 0) bmSeason = extractExplicitLineSeasonNumber(bookmark.line);
+        if (bmSeason <= 0) bmSeason = extractSeasonNumber(bookmark.title);
+
+        int candSeason = extractSeasonNumber(candName);
+        if (candSeason <= 0) candSeason = extractExplicitLineSeasonNumber(line.name);
+        if (candSeason <= 0 && video != null) candSeason = extractSeasonNumber(video.title);
+
+        if (bmSeason > 0 && candSeason > 0 && bmSeason != candSeason) return 0;
+        if ((bmSeason > 1 && candSeason <= 0) || (candSeason > 1 && bmSeason <= 0)) return 0;
+
+        int bmEpNum = extractEpisodeNumber(bmEp);
+        int candEpNum = extractEpisodeNumber(candName);
+        if (bmEpNum > 0 && candEpNum > 0) {
+            return bmEpNum == candEpNum ? resume : 0;
+        }
+        if (bmEpNum > 0 || candEpNum > 0) {
+            return 0;
+        }
+        if (!bmEp.isEmpty() && bmEp.equalsIgnoreCase(candName)) {
+            return resume;
+        }
+        if (lineSize == 1 && looksLikeMovieEpisode(bmEp) && looksLikeMovieEpisode(candName)) {
+            return resume;
+        }
+        return 0;
     }
 
     static boolean looksLikeMovieEpisode(String name) {
@@ -93,7 +195,8 @@ final class HistoryResumeMatcher {
         if (alternative && bmSeason == 0 && bookmark != null) {
             bmSeason = extractSeasonNumber(bookmark.title);
         }
-        boolean bmMovieLike = looksLikeMovieEpisode(bmEp) && bmIndex == 0 && (!alternative || bmEpNum == 0);
+        boolean bmMovieLike =
+                looksLikeMovieEpisode(bmEp) && bmIndex == 0 && (!alternative || bmEpNum == 0);
 
         EpisodeMatch best = null;
         for (Cms.Line line : video.lines) {
@@ -114,9 +217,10 @@ final class HistoryResumeMatcher {
                 String candName = ep.name == null ? "" : ep.name.trim();
                 int candNum = extractEpisodeNumber(candName);
                 int candSeason = extractSeasonNumber(candName);
-                if (alternative && (!Cms.hasEpisodeTarget(ep.url)
-                        || (bmSeason > 0 && candSeason > 0 && bmSeason != candSeason)
-                        || (bmEpNum > 0 && candNum != bmEpNum))) continue;
+                if (alternative
+                        && (!Cms.hasEpisodeTarget(ep.url)
+                                || (bmSeason > 0 && candSeason > 0 && bmSeason != candSeason)
+                                || (bmEpNum > 0 && candNum != bmEpNum))) continue;
                 int score = -1;
 
                 // 1. Exact episode name match
@@ -130,10 +234,13 @@ final class HistoryResumeMatcher {
                             score += (bmSeason == candSeason) ? 10 : -45;
                         }
                     } else if (lineCount == 1
-                            && (bmMovieLike || (bmEp.isEmpty() && (!alternative || bmIndex == 0)))) {
+                            && (bmMovieLike
+                                    || (bmEp.isEmpty() && (!alternative || bmIndex == 0)))) {
                         // 3. Single-stream movie match across sources
                         score = 82 + lineBonus;
-                    } else if (!alternative && bmIndex >= 0 && bmIndex == i
+                    } else if (!alternative
+                            && bmIndex >= 0
+                            && bmIndex == i
                             && (lineCount > 1 || bmIndex == 0)) {
                         // 4. Positional index fallback
                         score = (sameLine ? 72 : 50) + lineBonus;

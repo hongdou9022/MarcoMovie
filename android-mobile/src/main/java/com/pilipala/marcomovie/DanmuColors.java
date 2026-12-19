@@ -43,6 +43,9 @@ final class DanmuColors {
     }
 
     DanmuColors withMode(int next) {
+        if (next == SOLID && stops.length > 1) {
+            return new DanmuColors(next, new int[] {stops[0]});
+        }
         if (next >= ROTATE && stops.length < 2)
             return new DanmuColors(
                     next, new int[] {stops[0], stops[0] == 0xff77ead3 ? 0xffff98d4 : 0xff77ead3});

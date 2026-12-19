@@ -376,9 +376,15 @@ void main() {
       expect(find.byKey(const ValueKey('windows-settings-audio-loudness')), findsOneWidget);
       expect(find.byKey(const ValueKey('windows-settings-hls-ad-strip')), findsOneWidget);
 
-      await tester.tap(find.byKey(const ValueKey('win-setting-quality-cinemaUltra')));
+      final qualityBtn = find.byKey(const ValueKey('win-setting-quality-cinemaUltra'));
+      await tester.ensureVisible(qualityBtn);
       await tester.pumpAndSettle();
-      await tester.tap(find.byKey(const ValueKey('win-setting-loudness-standard')));
+      await tester.tap(qualityBtn);
+      await tester.pumpAndSettle();
+      final loudnessBtn = find.byKey(const ValueKey('win-setting-loudness-standard'));
+      await tester.ensureVisible(loudnessBtn);
+      await tester.pumpAndSettle();
+      await tester.tap(loudnessBtn);
       await tester.pumpAndSettle();
       expect(
         await WindowsVideoQualityController.readSavedQualityPreset(),
@@ -390,12 +396,13 @@ void main() {
       );
 
       // Toggle HLS ad strip switch
-      await tester.tap(
-        find.descendant(
-          of: find.byKey(const ValueKey('windows-settings-hls-ad-strip')),
-          matching: find.byType(CupertinoSwitch),
-        ),
+      final hlsSwitch = find.descendant(
+        of: find.byKey(const ValueKey('windows-settings-hls-ad-strip')),
+        matching: find.byType(CupertinoSwitch),
       );
+      await tester.ensureVisible(hlsSwitch);
+      await tester.pumpAndSettle();
+      await tester.tap(hlsSwitch);
       await tester.pumpAndSettle();
       expect(storage.hlsAdStripEnabled, isFalse);
       expect(LocalMediaLease.defaultHlsAdStripEnabled, isFalse);

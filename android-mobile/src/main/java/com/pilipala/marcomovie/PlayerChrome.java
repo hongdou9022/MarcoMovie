@@ -707,6 +707,13 @@ final class PlayerChrome {
             mobileSpecBadgeRow = a.row();
             mobileSpecBadgeRow.setTag("player-inline-spec-badges");
             mobileSpecBadgeRow.setGravity(Gravity.CENTER_VERTICAL);
+            mobileSpecBadgeRow.setClickable(true);
+            mobileSpecBadgeRow.setOnClickListener(
+                    v -> {
+                        if (a.playbackControls != null) {
+                            a.playbackControls.openPlaybackDetailsSheet();
+                        }
+                    });
             LinearLayout.LayoutParams specLp = new LinearLayout.LayoutParams(-2, -2);
             specLp.rightMargin = a.dp(6);
             metaSubRow.addView(mobileSpecBadgeRow, specLp);
@@ -3491,6 +3498,23 @@ final class PlayerChrome {
             if (modernTv) {
                 java.util.List<String> badges = a.player.mediaBadges();
                 if (badges != null && !badges.isEmpty()) renderBadgePills(badges);
+            } else if (!a.isTvDevice()) {
+                int vw = a.player.getVideoWidth();
+                int vh = a.player.getVideoHeight();
+                if (vw > 0 && vh > 0) {
+                    String lineName =
+                            a.activeLine != null && a.activeLine.name != null
+                                    ? a.activeLine.name
+                                    : "";
+                    String epName =
+                            a.activeEpisode != null && a.activeEpisode.name != null
+                                    ? a.activeEpisode.name
+                                    : "";
+                    java.util.List<StartSpecBanner.Badge> liveFused =
+                            StartSpecBanner.fuseSpecBadges(
+                                    a.player.mediaBadges(), vw, vh, lineName, epName);
+                    renderMobileInlineSpecBadges(liveFused);
+                }
             }
         }
         if (!a.isTvDevice()) {

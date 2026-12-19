@@ -2543,6 +2543,7 @@ public final class MainActivity extends Activity {
     }
 
     volatile int engineEpoch;
+    volatile int cookieSyncGen;
 
     SourceEngine engine(Cms.Site s) throws Exception {
         return SourceController.engine(this, s);
@@ -3076,6 +3077,9 @@ public final class MainActivity extends Activity {
 
     @Override
     public void onBackPressed() {
+        if (RemoteNoticeManager.get(this).handleBackPressed(this)) {
+            return;
+        }
         if (activeOnboarding != null) {
             activeOnboarding.handleBackPressed();
             return;
@@ -3206,8 +3210,55 @@ public final class MainActivity extends Activity {
             new java.util.concurrent.atomic.AtomicInteger(0);
     volatile long lastBackgroundRaceEndedAtMs;
     static final ThreadLocal<String> ACTIVE_EXTENSION_SITE_KEY = new ThreadLocal<>();
+    static final long QUARANTINED_FINISH_TTL_MS = 30_000L;
     static final java.util.Set<String> QUARANTINED_FINISH_SITES =
             java.util.Collections.newSetFromMap(new java.util.concurrent.ConcurrentHashMap<>());
+    private static final java.util.concurrent.ConcurrentHashMap<String, Long>
+            QUARANTINED_FINISH_TIMESTAMPS = new java.util.concurrent.ConcurrentHashMap<>();
+
+    private static final Object QUARANTINE_LOCK = new Object();
+
+    static void markSiteFinishQuarantined(String siteKey) {
+        markSiteFinishQuarantined(siteKey, System.currentTimeMillis());
+    }
+
+    static void markSiteFinishQuarantined(String siteKey, long nowMs) {
+        if (siteKey == null || siteKey.isEmpty()) return;
+        synchronized (QUARANTINE_LOCK) {
+            QUARANTINED_FINISH_SITES.add(siteKey);
+            QUARANTINED_FINISH_TIMESTAMPS.put(siteKey, nowMs);
+        }
+    }
+
+    static void pruneExpiredQuarantinedFinishSites() {
+        pruneExpiredQuarantinedFinishSites(System.currentTimeMillis());
+    }
+
+    static void pruneExpiredQuarantinedFinishSites(long nowMs) {
+        synchronized (QUARANTINE_LOCK) {
+            for (java.util.Iterator<java.util.Map.Entry<String, Long>> it =
+                            QUARANTINED_FINISH_TIMESTAMPS.entrySet().iterator();
+                    it.hasNext(); ) {
+                java.util.Map.Entry<String, Long> e = it.next();
+                if (e.getValue() == null || nowMs - e.getValue() >= QUARANTINED_FINISH_TTL_MS) {
+                    it.remove();
+                    QUARANTINED_FINISH_SITES.remove(e.getKey());
+                }
+            }
+        }
+    }
+
+    static void clearSiteFinishQuarantine(String siteKey) {
+        synchronized (QUARANTINE_LOCK) {
+            if (siteKey == null || siteKey.isEmpty()) {
+                QUARANTINED_FINISH_SITES.clear();
+                QUARANTINED_FINISH_TIMESTAMPS.clear();
+                return;
+            }
+            QUARANTINED_FINISH_SITES.remove(siteKey);
+            QUARANTINED_FINISH_TIMESTAMPS.remove(siteKey);
+        }
+    }
 
     void beginBackgroundRace() {
         backgroundRaceDepth.incrementAndGet();
@@ -3254,7 +3305,7 @@ public final class MainActivity extends Activity {
     private void interceptPluginFinish() {
         String offendingSite = ACTIVE_EXTENSION_SITE_KEY.get();
         if (offendingSite != null && !offendingSite.isEmpty()) {
-            QUARANTINED_FINISH_SITES.add(offendingSite);
+            markSiteFinishQuarantined(offendingSite);
             CuratedSourceRace.recordOutcome(offendingSite, false, 15000L);
         }
         AppLog.w(
@@ -4585,7 +4636,9 @@ public final class MainActivity extends Activity {
             if (markerHost != null) markerHost.abort();
             if (playerChrome != null) playerChrome.cancelEpisodeHoldSwitch();
             finishSeek(false);
-            PluginDialogStyler.watch(this);
+            if (!RemoteNoticeManager.isAnyDialogShowing()) {
+                PluginDialogStyler.watch(this);
+            }
         }
         SourceController.onActivityFocusChanged(this, focus);
     }
@@ -4664,6 +4717,7 @@ public final class MainActivity extends Activity {
         activeActivity = this;
         foreground = true;
         resumed = true;
+        RemoteNoticeManager.get(this).onActivityForeground(this);
         if (pendingResumeAfterSubtitlePickTicket >= 0) {
             int subResumeTicket = pendingResumeAfterSubtitlePickTicket;
             long subResumeDeadline = pendingResumeAfterSubtitlePickUntilMs;
@@ -4709,7 +4763,8 @@ public final class MainActivity extends Activity {
         if (!isTvDevice()
                 && current != null
                 && current.home
-                && MobileRootShell.activeTab == MobileRootShell.TAB_LIVE) {
+                && MobileRootShell.activeTab == MobileRootShell.TAB_LIVE
+                && !RemoteNoticeManager.get(this).isBlockingActive()) {
             MobileLivePage.onPageEnter();
         }
         if (foldableTabletop != null) foldableTabletop.onResume();
@@ -5108,6 +5163,7 @@ public final class MainActivity extends Activity {
     @Override
     protected void onDestroy() {
         destroying = true;
+        RemoteNoticeManager.get(this).onActivityDestroyed(this);
         resumePlayerAfterSubtitlePick = false;
         pendingResumeAfterSubtitlePickTicket = -1;
         pendingResumeAfterSubtitlePickUntilMs = 0L;
@@ -5177,6 +5233,7 @@ public final class MainActivity extends Activity {
         stopWeb();
         stopMagnet();
         generation++;
+        LanCastMediaRelay.revokeActive();
         releasePlayer();
         if (!privateMode && !switchingPrivacy && (isFinishing() || activeActivity == null)) {
             CloudSyncDialog.pushOnExit(this);

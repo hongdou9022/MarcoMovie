@@ -215,6 +215,10 @@ final class ConfigCenterBridge {
             java.util.Set<String> filter = new java.util.LinkedHashSet<>();
             if (drives != null) {
                 for (String d : drives) {
+                    if (NetdiskStore.DRIVE_UC_TV.equalsIgnoreCase(d == null ? "" : d.trim())) {
+                        filter.add(NetdiskStore.DRIVE_UC_TV);
+                        continue;
+                    }
                     String norm = NetdiskStore.normalizeDriveKey(d);
                     if (!norm.isEmpty()) filter.add(norm);
                 }
@@ -420,8 +424,11 @@ final class ConfigCenterBridge {
                     String existing = readSmallText(jsonFile);
                     // Preserve corrupted/non-JSON custom files rather than destroying them silently
                     if (!existing.isEmpty() && !existing.trim().startsWith("{")) continue;
+                    java.util.Set<String> mergeDrives = new java.util.LinkedHashSet<>(effective);
+                    if (pushUcTv) mergeDrives.add(NetdiskStore.DRIVE_UC_TV);
                     String merged =
-                            mergeIntoExistingPanConfigJson(existing, store, effective, updateOrder);
+                            mergeIntoExistingPanConfigJson(
+                                    existing, store, mergeDrives, updateOrder);
                     lastMerged = merged;
                     if (existing.isEmpty() || !existing.equals(merged)) {
                         writeAtomic(jsonFile, merged, report);
@@ -511,6 +518,8 @@ final class ConfigCenterBridge {
             File files = app.getFilesDir();
             if (files != null) {
                 out.add(new File(files, "TV"));
+                out.add(new File(files, "TVBox"));
+                out.add(new File(files, "TVData/cookie"));
                 out.add(new File(files, "catpaw"));
                 out.add(new File(new File(files, "catpaw"), "state"));
                 File aiWex = new File(files, "AiWex");
@@ -520,6 +529,7 @@ final class ConfigCenterBridge {
             File extFiles = app.getExternalFilesDir(null);
             if (extFiles != null) {
                 out.add(new File(extFiles, "TV"));
+                out.add(new File(extFiles, "TVBox"));
                 if (!forWrite) out.add(extFiles);
             }
             File dbTv = app.getDatabasePath("tv");

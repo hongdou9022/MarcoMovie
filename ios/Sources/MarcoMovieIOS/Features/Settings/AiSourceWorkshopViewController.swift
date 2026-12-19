@@ -331,14 +331,11 @@ public final class AiSourceWorkshopViewController: MarcoBaseSettingsTableControl
 
         var loadedFiles: [AiSourceWorkshopInputFile] = []
         loadedFiles.reserveCapacity(urls.count)
+        var lastReadError: Error?
         for url in urls {
-            let secured = url.startAccessingSecurityScopedResource()
-            defer {
-                if secured {
-                    url.stopAccessingSecurityScopedResource()
-                }
-            }
-            if let data = try? Data(contentsOf: url), !data.isEmpty {
+            do {
+                let data = try Self.readSecurityScopedData(from: url, maxBytes: 32 * 1024 * 1024)
+                guard !data.isEmpty else { continue }
                 let name = url.lastPathComponent.trimmingCharacters(in: .whitespacesAndNewlines)
                 loadedFiles.append(
                     AiSourceWorkshopInputFile(
@@ -346,11 +343,14 @@ public final class AiSourceWorkshopViewController: MarcoBaseSettingsTableControl
                         data: data
                     )
                 )
+            } catch {
+                lastReadError = error
             }
         }
 
         guard !loadedFiles.isEmpty else {
-            showMessage(title: "未读取到有效文件", message: "所选文件为空或无读取权限，请重新选择。")
+            let detail = lastReadError?.localizedDescription ?? "所选文件为空或无读取权限，请重新选择。"
+            showMessage(title: "未读取到有效文件", message: detail)
             return
         }
         runWorkshopPipeline(files: loadedFiles, pastedText: "")

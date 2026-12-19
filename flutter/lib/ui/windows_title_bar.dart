@@ -69,6 +69,13 @@ class WindowsImmersiveFrame extends StatefulWidget {
     false,
   );
 
+  /// True while a root modal overlay (such as [RemoteNoticeGate]) covers the
+  /// underlying app chrome, locking native Win32 `HTMAXBUTTON` Snap Layouts
+  /// without mutating [interactionLocked].
+  static final ValueNotifier<bool> modalOverlayActive = ValueNotifier<bool>(
+    false,
+  );
+
   /// Reference count of mounted dark immersive pages (e.g. Player) so caption
   /// icons stay high-contrast light even when a light desktop theme is active.
   static final ValueNotifier<int> darkSurfaceDepth = ValueNotifier<int>(0);
@@ -290,10 +297,10 @@ class _WindowsImmersiveFrameState extends State<WindowsImmersiveFrame>
     final appearance = _appearance;
     final dark = WindowsImmersiveFrame.darkSurfaceDepth.value > 0 ||
         (appearance?.dark ?? true);
-    final opaque = GlassworkBackdrop.reduceTransparency.value ||
-        (appearance?.hasImage ?? false);
-    // Use solid DWM frame (1) or native Win11 Mica (2) when appearance allows.
-    final backdrop = opaque ? 1 : 2;
+    // Keep DWM system backdrop solid (`1` = DWMSBT_NONE) because Flutter paints
+    // the full opaque canvas backdrop itself; enabling Mica (`2`) without full
+    // glass DWM margins can trigger dark border artifacts on some Win11 GPUs.
+    const backdrop = 1;
     unawaited(
       WindowsChromeBridge.syncAppearance(
         dark: dark,
@@ -448,16 +455,23 @@ class _WindowsImmersiveFrameState extends State<WindowsImmersiveFrame>
             left: 0,
             right: 0,
             height: WindowsImmersiveFrame.titleBarHeight,
-            child: ValueListenableBuilder<bool>(
-              valueListenable: WindowsImmersiveFrame.interactionLocked,
-              builder: (context, locked, titleBar) => IgnorePointer(
-                ignoring: locked,
-                child: AnimatedOpacity(
-                  opacity: locked ? 0.0 : 1.0,
-                  duration: const Duration(milliseconds: 140),
-                  child: titleBar,
-                ),
-              ),
+            child: ListenableBuilder(
+              listenable: Listenable.merge([
+                WindowsImmersiveFrame.interactionLocked,
+                WindowsImmersiveFrame.modalOverlayActive,
+              ]),
+              builder: (context, titleBar) {
+                final hidden = WindowsImmersiveFrame.interactionLocked.value ||
+                    WindowsImmersiveFrame.modalOverlayActive.value;
+                return IgnorePointer(
+                  ignoring: hidden,
+                  child: AnimatedOpacity(
+                    opacity: hidden ? 0.0 : 1.0,
+                    duration: const Duration(milliseconds: 140),
+                    child: titleBar,
+                  ),
+                );
+              },
               child: ValueListenableBuilder<WindowsTitleBarConfig>(
                 valueListenable: WindowsImmersiveFrame.titleBarConfig,
                 builder: (context, cfg, _) => WindowsTitleBar(
@@ -517,21 +531,45 @@ class _WindowsTitleBarState extends State<WindowsTitleBar> {
   final GlobalKey _maximizeKey = GlobalKey();
   bool _hitZoneScheduled = false;
 
+  @override
+  void initState() {
+    super.initState();
+    WindowsImmersiveFrame.interactionLocked.addListener(_scheduleHitZoneSync);
+    WindowsImmersiveFrame.modalOverlayActive.addListener(_scheduleHitZoneSync);
+  }
+
+  @override
+  void dispose() {
+    WindowsImmersiveFrame.interactionLocked.removeListener(_scheduleHitZoneSync);
+    WindowsImmersiveFrame.modalOverlayActive.removeListener(_scheduleHitZoneSync);
+    super.dispose();
+  }
+
   void _scheduleHitZoneSync() {
     if (_hitZoneScheduled) return;
     _hitZoneScheduled = true;
     WidgetsBinding.instance.addPostFrameCallback((_) {
       _hitZoneScheduled = false;
       if (!mounted) return;
+      final locked = WindowsImmersiveFrame.interactionLocked.value ||
+          WindowsImmersiveFrame.modalOverlayActive.value;
       final ro = _maximizeKey.currentContext?.findRenderObject();
       if (ro is RenderBox && ro.hasSize && ro.attached) {
         final topLeft = ro.localToGlobal(Offset.zero);
-        final rect = topLeft & ro.size;
+        final rect = locked ? Rect.zero : (topLeft & ro.size);
         unawaited(
           WindowsChromeBridge.setTitleBarHitZones(
             titleBarHeight: WindowsImmersiveFrame.titleBarHeight,
             maximizeButtonRect: rect,
-            locked: WindowsImmersiveFrame.interactionLocked.value,
+            locked: locked,
+          ),
+        );
+      } else if (locked) {
+        unawaited(
+          WindowsChromeBridge.setTitleBarHitZones(
+            titleBarHeight: WindowsImmersiveFrame.titleBarHeight,
+            maximizeButtonRect: Rect.zero,
+            locked: true,
           ),
         );
       }

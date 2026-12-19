@@ -1350,6 +1350,18 @@ final class MobileSettingsScreen {
                         "手势、集名整理与后台",
                         nonDefaultExtra ? "已自定义" : "双指换集",
                         () -> showPlaybackExtraSheet(shell, sv, null)));
+        tuneRows.add(
+                coreToggleRow(
+                        a,
+                        "ms-hls-ad",
+                        MobileIcons.IC_FILTER,
+                        TINT_CORAL,
+                        "自动跳过广告",
+                        Prefs.HLS_AD_STRIP,
+                        false,
+                        () ->
+                                MediaDiskCache.hlsAdStripEnabled =
+                                        a.prefs.getBoolean(Prefs.HLS_AD_STRIP, false)));
         addSection(a, body, "进阶观影调校", null, tuneRows);
 
         // Collapsible Section ⑤: 高级内核调试 (progressive disclosure)
@@ -1358,9 +1370,7 @@ final class MobileSettingsScreen {
         boolean preferAac = a.prefs.getBoolean(Prefs.PREFER_AAC, false);
         int videoOut = a.prefs.getInt(Prefs.VIDEO_OUTPUT, 0);
         boolean hlsProxy = a.prefs.getBoolean(Prefs.HLS_PROXY_ENABLED, true);
-        boolean hlsAd = a.prefs.getBoolean(Prefs.HLS_AD_STRIP, false);
-        boolean nonDefault =
-                tunneled || swAudio || preferAac || videoOut != 0 || !hlsProxy || hlsAd;
+        boolean nonDefault = tunneled || swAudio || preferAac || videoOut != 0 || !hlsProxy;
         boolean expandAdv =
                 shouldAutoExpandAdvanced(
                         EXPANDED_ADVANCED.contains(MobileSettingsIndex.SUB_PLAYBACK),
@@ -1370,8 +1380,7 @@ final class MobileSettingsScreen {
                         "ms-sw-audio",
                         "ms-prefer-aac",
                         "ms-video-output",
-                        "ms-hls-proxy",
-                        "ms-hls-ad");
+                        "ms-hls-proxy");
 
         List<View> advRows = new ArrayList<>();
         advRows.add(
@@ -1427,16 +1436,6 @@ final class MobileSettingsScreen {
                         "防盗链视频流修复",
                         Prefs.HLS_PROXY_ENABLED,
                         true,
-                        null));
-        advRows.add(
-                coreToggleRow(
-                        a,
-                        "ms-hls-ad",
-                        MobileIcons.IC_FILTER,
-                        TINT_CORAL,
-                        "HLS 切片插播去广告",
-                        Prefs.HLS_AD_STRIP,
-                        false,
                         null));
         addCollapsibleAdvancedSection(
                 a,
@@ -2398,10 +2397,8 @@ final class MobileSettingsScreen {
                                         MobileIcons.IC_DOWNLOAD,
                                         TINT_BLUE,
                                         "导出配置备份",
-                                        "JSON",
-                                        () ->
-                                                BackupManager.pickDocument(
-                                                        a, 45, "application/json", true)),
+                                        "本地 / 网盘 / WebDAV",
+                                        () -> BackupManager.showBackupDestinationSheet(a)),
                                 "ms-backup-export"),
                         tagged(
                                 MobileSectionGroup.navRow(
@@ -2409,10 +2406,8 @@ final class MobileSettingsScreen {
                                         MobileIcons.IC_REFRESH,
                                         TINT_GREEN,
                                         "从备份恢复配置",
-                                        "导入还原",
-                                        () ->
-                                                BackupManager.pickDocument(
-                                                        a, 46, "application/json", false)),
+                                        "本地 / 网盘 / WebDAV",
+                                        () -> BackupManager.showRestoreSourceSheet(a)),
                                 "ms-backup-restore"),
                         tagged(
                                 MobileSectionGroup.actionRow(

@@ -52,7 +52,7 @@ final class UpdatePolicy {
 
     static String[] feeds(String channel, boolean mobile, boolean preferGithub) {
         String[] legacy = feeds(channel);
-        String name = platform(mobile) + ("preview".equals(channel) ? "-preview" : "");
+        String name = platform(mobile) + "-ota" + ("preview".equals(channel) ? "-preview" : "");
         if (preferGithub) {
             return new String[] {
                 FEED + name + ".json", MIRROR + "updates/" + name + ".json", legacy[1], legacy[0]
@@ -83,7 +83,7 @@ final class UpdatePolicy {
         String legacy = "MarcoMovie-" + version + (mobile ? "-mobile.apk" : "-preview.apk");
         String named = "MarcoMovie-" + version + "-" + platform + ".apk";
         for (String file : new String[] {named, legacy}) {
-            if (url.equals(MIRROR + file)) return true;
+            if (url.equals(MIRROR + "ota/" + file) || url.equals(MIRROR + file)) return true;
             for (String tag :
                     new String[] {
                         "v" + version + "-preview",
@@ -106,9 +106,10 @@ final class UpdatePolicy {
         if (!editionUrl(primary, version, mobile))
             throw new IllegalArgumentException("APK edition");
         String file = primary.substring(primary.lastIndexOf('/') + 1);
+        String named = "MarcoMovie-" + version + "-" + platform(mobile) + ".apk";
         if (github == null || github.isEmpty()) {
             if (primary.startsWith("https://github.com/")) github = primary;
-            else if (file.equals("MarcoMovie-" + version + "-" + platform(mobile) + ".apk"))
+            else if (file.equals(named))
                 throw new IllegalArgumentException("Missing release download URL");
             else github = downloads(version, mobile)[1];
         }
@@ -117,7 +118,10 @@ final class UpdatePolicy {
                 || !github.endsWith("/" + file)
                 || (primary.startsWith("https://github.com/") && !primary.equals(github)))
             throw new IllegalArgumentException("Invalid release download URL");
-        String mirror = MIRROR + file;
+        String mirror =
+                (primary.startsWith(MIRROR + "ota/") || file.equals(named))
+                        ? (MIRROR + "ota/" + file)
+                        : (MIRROR + file);
         return new String[] {mirror, github};
     }
 
@@ -155,7 +159,7 @@ final class UpdatePolicy {
                             || ("marcotv.wlj9919.top".equals(u.getHost())
                                     && u.getPath()
                                             .matches(
-                                                    "/movie/MarcoMovie-[0-9]+\\.[0-9]+\\.[0-9]+(?:-[a-zA-Z0-9.]+)*\\.apk")))
+                                                    "/movie/(?:ota/)?MarcoMovie-[0-9]+\\.[0-9]+\\.[0-9]+(?:-[a-zA-Z0-9.]+)*\\.apk")))
                     && !u.getPath().contains("..")
                     && u.getRawPath().equals(u.getPath());
         } catch (Exception e) {

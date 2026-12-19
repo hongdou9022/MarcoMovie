@@ -888,9 +888,15 @@ final class TmdbService {
                 || tag.contains("连续剧")
                 || tag.contains("短剧")
                 || tag.contains("动漫")
+                || tag.contains("日漫")
+                || tag.contains("国漫")
+                || tag.contains("美漫")
+                || tag.contains("动画")
+                || tag.contains("纪录片")
                 || tag.contains("番剧")
                 || tag.contains("综艺")
-                || tag.endsWith("剧")) {
+                || tag.endsWith("剧")
+                || tag.endsWith("番")) {
             return "tv";
         }
         if (tag.contains("电影") || (tag.endsWith("片") && tag.length() >= 2 && !tag.contains("纪录"))) {
@@ -959,46 +965,142 @@ final class TmdbService {
                 season == null ? 1 : Math.max(1, season.seasonNumber));
     }
 
+    private static final Pattern EPISODE_SEASON_HINT =
+            Pattern.compile("(?i)(?:^|[^A-Za-z0-9])S0*(\\d{1,2})\\s*E0*\\d{1,4}(?:[^0-9]|$)");
+    private static final Pattern TRAILING_MEDIA_NOISE =
+            Pattern.compile(
+                    "(?i)(?:[\\s·._-]*(?:蓝光原盘|蓝光版?|原盘|高码版?|杜比视界|杜比全景声|臻彩|原画|"
+                            + "未删减版?|加长版|导演剪辑版|国语中字|国粤双语|双语字幕|中文字幕|内封字幕|"
+                            + "全\\d*集|更新至?\\d+集?))+$");
+    private static final Pattern FINAL_SEASON_SUFFIX =
+            Pattern.compile(
+                    "(?i)(?:[\\s·:：\\-—]*(?:[（(\\[【]\\s*)?(?:最终季|完结篇|Final\\s+Season)(?:\\s*[)）\\]】])?)+$");
+    private static final Pattern DELIMITED_YEAR_PATTERN =
+            Pattern.compile("(?:[（(\\[【]\\s*((?:19|20)\\d{2})\\s*[)）\\]】]|\\s+((?:19|20)\\d{2})\\s*$)");
+
+    static String extractDelimitedReleaseYear(String title) {
+        if (title == null || title.trim().isEmpty()) return "";
+        int maxPlausibleYear =
+                java.util.Calendar.getInstance().get(java.util.Calendar.YEAR) + 2;
+        Matcher m = DELIMITED_YEAR_PATTERN.matcher(title.trim());
+        String found = "";
+        while (m.find()) {
+            String y = m.group(1) != null ? m.group(1) : m.group(2);
+            if (y == null) continue;
+            try {
+                int yi = Integer.parseInt(y);
+                if (yi >= 1900 && yi <= maxPlausibleYear) {
+                    found = y;
+                }
+            } catch (NumberFormatException ignored) {
+            }
+        }
+        return found;
+    }
+
     static SmartDetailQuery buildSmartDetailQuery(Cms.Video video) {
         if (video == null || video.title == null || video.title.trim().isEmpty()) return null;
         String cleaned = EpisodeNameCleaner.cleanSearchTitle(video.title);
         if (cleaned.isEmpty()) cleaned = video.title.trim();
+        for (int pass = 0; pass < 3; pass++) {
+            String before = cleaned;
+            String strippedNoise = TRAILING_MEDIA_NOISE.matcher(cleaned).replaceAll("").trim();
+            if (!strippedNoise.isEmpty()) cleaned = strippedNoise;
+            String strippedEd = SeasonParser.stripEditionTagsOnly(cleaned);
+            if (!strippedEd.isEmpty()) cleaned = strippedEd;
+            if (cleaned.equals(before)) break;
+        }
         String year = video.year == null ? "" : video.year.trim();
         if (!year.matches("(?:19|20)[0-9]{2}")) {
-            year = MobileClearLogoAudit.extractFourDigitYear(video.title);
+            year = extractDelimitedReleaseYear(video.title);
         }
         Matcher yearSuffix = TITLE_YEAR.matcher(cleaned);
         if (yearSuffix.matches()) {
-            if (year.isEmpty()) year = yearSuffix.group(2);
+            String candidateYear = yearSuffix.group(2);
+            int maxPlausibleYear =
+                    java.util.Calendar.getInstance().get(java.util.Calendar.YEAR) + 2;
+            try {
+                int cy = Integer.parseInt(candidateYear);
+                if (year.isEmpty() && cy >= 1900 && cy <= maxPlausibleYear) {
+                    year = candidateYear;
+                }
+            } catch (NumberFormatException ignored) {
+            }
             cleaned = yearSuffix.group(1).trim();
         }
-        SeasonParser.SeasonMeta sMeta = SeasonParser.parseSeasonMeta(cleaned);
-        String baseTitle =
-                sMeta.explicit && !sMeta.baseTitle.trim().isEmpty()
-                        ? sMeta.baseTitle.trim()
-                        : cleaned;
-        int season = sMeta.explicit ? Math.max(1, sMeta.seasonNumber) : 1;
+        boolean finalSeasonHint = false;
+        Matcher finalMatcher = FINAL_SEASON_SUFFIX.matcher(cleaned);
+        if (finalMatcher.find()) {
+            String strippedFinal = finalMatcher.replaceAll("").trim();
+            if (!strippedFinal.isEmpty()) {
+                cleaned = strippedFinal;
+                finalSeasonHint = true;
+            }
+        }
         String tagKind = classifyCmsTagKind(video.tag);
+        boolean bareSequelDigit = SeasonParser.isBareSequelDigitMatch(cleaned);
+        SeasonParser.SeasonMeta sMeta = SeasonParser.parseSeasonMeta(cleaned);
+        boolean validExplicitSeason =
+                sMeta.explicit && sMeta.seasonNumber >= 1 && sMeta.seasonNumber <= 99;
+        if (sMeta.explicit && sMeta.seasonNumber >= 1900 && sMeta.seasonNumber <= 2100) {
+            int maxPlausibleYear =
+                    java.util.Calendar.getInstance().get(java.util.Calendar.YEAR) + 2;
+            if (sMeta.seasonNumber <= maxPlausibleYear) {
+                if (year.isEmpty()) year = String.valueOf(sMeta.seasonNumber);
+                if (!sMeta.baseTitle.trim().isEmpty()) cleaned = sMeta.baseTitle.trim();
+            }
+        }
         Set<Integer> episodeNumbers = new LinkedHashSet<>();
         int maxLineEps = 0;
+        int epSeasonDetected = 0;
         for (Cms.Line line : video.lines) {
             if (line == null || line.episodes == null) continue;
             if (line.episodes.size() > maxLineEps) maxLineEps = line.episodes.size();
             for (Cms.Episode ep : line.episodes) {
                 if (ep != null && ep.name != null) {
                     int n = parseStrictEpisodeNumber(ep.name);
+                    if (n <= 0) {
+                        n = EpisodeNameCleaner.extractTrailingEpisodeNumber(ep.name, video.title);
+                    }
                     if (n > 0) episodeNumbers.add(n);
+                    if ((!validExplicitSeason || bareSequelDigit) && epSeasonDetected == 0) {
+                        Matcher sm = EPISODE_SEASON_HINT.matcher(ep.name);
+                        if (sm.find()) {
+                            try {
+                                int sn = Integer.parseInt(sm.group(1));
+                                if (sn >= 1 && sn <= 99) epSeasonDetected = sn;
+                            } catch (NumberFormatException ignored) {
+                            }
+                        }
+                    }
                 }
             }
         }
         boolean remarksSeries =
                 video.remarks != null && REMARKS_SERIES_HINT.matcher(video.remarks).find();
-        boolean likelyTv =
+        boolean nonSeasonTvEvidence =
                 "tv".equals(tagKind)
-                        || sMeta.explicit
+                        || finalSeasonHint
+                        || epSeasonDetected > 0
                         || episodeNumbers.size() >= 2
                         || remarksSeries
                         || maxLineEps >= 4;
+        if (bareSequelDigit && ("movie".equals(tagKind) || !nonSeasonTvEvidence)) {
+            // Preserve movie sequel numbers (e.g. "流浪地球2", "战狼2", "哪吒2") instead of
+            // misclassifying them as TV Season 2.
+            validExplicitSeason = false;
+        }
+        String baseTitle =
+                validExplicitSeason && !sMeta.baseTitle.trim().isEmpty()
+                        ? sMeta.baseTitle.trim()
+                        : cleaned;
+        String strippedInnerEdition = SeasonParser.stripEditionTagsOnly(baseTitle);
+        if (!strippedInnerEdition.isEmpty()) baseTitle = strippedInnerEdition;
+        int season = validExplicitSeason ? sMeta.seasonNumber : 1;
+        if (!validExplicitSeason && epSeasonDetected > 1) {
+            season = epSeasonDetected;
+        }
+        boolean likelyTv = nonSeasonTvEvidence || validExplicitSeason;
         String preferredType = likelyTv ? "tv" : ("movie".equals(tagKind) ? "movie" : "");
         String fallbackTitle = "";
         int colonIdx = Math.max(baseTitle.indexOf('：'), baseTitle.indexOf(':'));
@@ -1253,12 +1355,12 @@ final class TmdbService {
                         : binding.optInt("tmdbId", 0);
         if (explicitTmdbId > 0) {
             final String lang = a.mobilePrefs().getString(Prefs.TMDB_LANGUAGE, "zh-CN");
-            a.worker.execute(
+            a.submitPage(
                     () -> {
                         try {
                             if (a.isFinishing()
                                     || ticket != a.generation
-                                    || !scope.matches(a.config, a.privateMode, a.engineEpoch)) {
+                                    || !scope.matchesSession(a.config, a.privateMode)) {
                                 return;
                             }
                             EnrichedMeta meta =
@@ -1407,18 +1509,6 @@ final class TmdbService {
                                     + URLEncoder.encode(safeLang, "UTF-8"),
                             86400_000L);
             JSONArray eps = seasonJson == null ? null : seasonJson.optJSONArray("episodes");
-            if ((eps == null || eps.length() == 0) && usedSeason > 1) {
-                usedSeason = 1;
-                seasonJson =
-                        getJson(
-                                a,
-                                "/tv/"
-                                        + tmdbId
-                                        + "/season/1?language="
-                                        + URLEncoder.encode(safeLang, "UTF-8"),
-                                86400_000L);
-                eps = seasonJson == null ? null : seasonJson.optJSONArray("episodes");
-            }
             if (eps == null || eps.length() == 0) return out;
 
             for (int i = 0; i < eps.length(); i++) {
@@ -1680,12 +1770,16 @@ final class TmdbService {
                                 ? smart.title
                                 : EpisodeNameCleaner.cleanSearchTitle(sMeta.baseTitle));
         if (query.isEmpty()) return;
-        final int targetSeason = Math.max(1, seasonNumber > 0 ? seasonNumber : sMeta.seasonNumber);
+        int parsedSafeSeason =
+                (sMeta.explicit && sMeta.seasonNumber >= 1 && sMeta.seasonNumber <= 99)
+                        ? sMeta.seasonNumber
+                        : 1;
+        final int targetSeason = Math.max(1, seasonNumber > 0 ? seasonNumber : parsedSafeSeason);
         final String lang = a.mobilePrefs().getString(Prefs.TMDB_LANGUAGE, "zh-CN");
-        final String wantYear = MobileClearLogoAudit.extractFourDigitYear(rawTitle);
-        final String wantType = (seasonNumber > 1 || sMeta.seasonNumber > 1) ? "tv" : "";
+        final String wantYear = extractDelimitedReleaseYear(rawTitle);
+        final String wantType = (seasonNumber > 1 || parsedSafeSeason > 1) ? "tv" : "";
 
-        a.worker.execute(
+        a.submitPage(
                 () -> {
                     try {
                         String searchPath =
@@ -1703,10 +1797,9 @@ final class TmdbService {
                                                         if (a.isFinishing()
                                                                 || ticket != a.generation
                                                                 || (scope != null
-                                                                        && !scope.matches(
+                                                                        && !scope.matchesSession(
                                                                                 a.config,
-                                                                                a.privateMode,
-                                                                                a.engineEpoch)))
+                                                                                a.privateMode)))
                                                             return null;
                                                         return getJson(
                                                                 a,
@@ -1718,8 +1811,8 @@ final class TmdbService {
                             if (a.isFinishing()
                                     || ticket != a.generation
                                     || (scope != null
-                                            && !scope.matches(
-                                                    a.config, a.privateMode, a.engineEpoch))) {
+                                            && !scope.matchesSession(
+                                                    a.config, a.privateMode))) {
                                 return;
                             }
                             hit = searchSmartHitSync(a, smart, lang);
@@ -1761,7 +1854,7 @@ final class TmdbService {
                             }
                             return;
                         }
-                        if (scope != null && !scope.matches(a.config, a.privateMode, a.engineEpoch))
+                        if (scope != null && !scope.matchesSession(a.config, a.privateMode))
                             return;
 
                         boolean isTv = "tv".equals(hit.optString("media_type", "tv"));

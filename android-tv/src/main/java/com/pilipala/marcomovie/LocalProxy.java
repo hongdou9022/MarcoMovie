@@ -528,6 +528,14 @@ public final class LocalProxy implements Closeable {
             rel = rel.substring(14);
             lower = rel.toLowerCase(Locale.ROOT);
             preferredRootName = "cookie";
+        } else if (lower.startsWith("fatcat/")) {
+            rel = rel.substring(7);
+            lower = rel.toLowerCase(Locale.ROOT);
+            preferredRootName = "fatcat";
+        } else if (lower.startsWith("tvfan/")) {
+            rel = rel.substring(6);
+            lower = rel.toLowerCase(Locale.ROOT);
+            preferredRootName = "tvfan";
         }
         if (rel.isEmpty()) return null;
         String baseFile = rel;
@@ -552,7 +560,16 @@ public final class LocalProxy implements Closeable {
                         || "xunlei_cookie".equals(lowerBase)
                         || "cookie".equals(lowerBase)
                         || "token".equals(lowerBase)
-                        || "tokenm".equals(lowerBase);
+                        || "tokenm".equals(lowerBase)
+                        || "quark_user".equals(lowerBase)
+                        || "uc_user".equals(lowerBase)
+                        || "baidu_user".equals(lowerBase)
+                        || "115_user".equals(lowerBase)
+                        || "guangya_user".equals(lowerBase)
+                        || "p123_user".equals(lowerBase)
+                        || "xunlei_user".equals(lowerBase)
+                        || "aliyundrive_oauth".equals(lowerBase)
+                        || "aliyundrive_user".equals(lowerBase);
         if (!(allowedExtensionless
                 || lower.endsWith(".txt")
                 || lower.endsWith(".json")
@@ -576,8 +593,15 @@ public final class LocalProxy implements Closeable {
                 || lower.endsWith(".thunder")
                 || lower.endsWith(".xunlei")
                 || lower.endsWith(".pikpak")
+                || lower.endsWith(".guangya")
                 || lower.endsWith(".bili")
-                || lower.endsWith(".bilibili"))) {
+                || lower.endsWith(".bilibili")
+                || lower.endsWith(".bilibili_cookie")
+                || lower.endsWith(".quark_user")
+                || lower.endsWith(".uc_user")
+                || lower.endsWith(".baidu_user")
+                || lower.endsWith(".xunlei_user")
+                || lower.endsWith(".pikpak_user"))) {
             return null;
         }
         int singleSlash = rel.indexOf('/');
@@ -593,6 +617,13 @@ public final class LocalProxy implements Closeable {
         boolean fallbackNonEmpty = false;
         for (File root : allowedTvRoots) {
             if (root == null || !root.isDirectory()) continue;
+            boolean isDuoDuoRoot = "duoduo".equalsIgnoreCase(root.getName());
+            if ("duoduo".equals(preferredRootName) && !isDuoDuoRoot) {
+                continue;
+            }
+            if (preferredRootName != null && !"duoduo".equals(preferredRootName) && isDuoDuoRoot) {
+                continue;
+            }
             try {
                 String rootCanon = root.getCanonicalPath();
                 File candidate = new File(root, rel);
@@ -666,6 +697,7 @@ public final class LocalProxy implements Closeable {
             File extFiles = app.getExternalFilesDir(null);
             if (extFiles != null) {
                 for (String sub : tvSubDirs) roots.add(new File(extFiles, sub));
+                roots.add(new File(new File(extFiles, "TVData"), "cookie"));
             }
             if (app.getCacheDir() != null) roots.add(new File(app.getCacheDir(), "TV"));
         }
@@ -673,6 +705,7 @@ public final class LocalProxy implements Closeable {
             File extRoot = android.os.Environment.getExternalStorageDirectory();
             if (extRoot != null) {
                 for (String sub : tvSubDirs) roots.add(new File(extRoot, sub));
+                roots.add(new File(new File(extRoot, "TVData"), "cookie"));
             }
         } catch (Throwable ignored) {
         }

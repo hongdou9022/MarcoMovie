@@ -634,6 +634,7 @@ public final class CompatChecks {
                                         + "    static boolean recordObservedPluginPref(String name) { return false; }\n"
                                         + "    static boolean recordObservedPluginPrefKey(String name, String key) { return false; }\n"
                                         + "    static boolean isExcludedAppPrefName(String name) { return true; }\n"
+                                        + "    static long credentialMutationEpoch() { return 0L; }\n"
                                         + "}\n")
                                 .getBytes(StandardCharsets.UTF_8));
                 List<Path> cpEntries = new ArrayList<>();

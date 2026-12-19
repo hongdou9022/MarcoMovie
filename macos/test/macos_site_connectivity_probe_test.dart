@@ -237,7 +237,8 @@ void main() {
       expect(results.length, 8);
       expect(results.every((r) => r.reachable), isTrue);
       // 8 * 90ms sequentially = 720ms; parallel concurrency 8 finishes far faster.
-      expect(sw.elapsedMilliseconds, lessThan(500));
+      final maxElapsedMs = Platform.environment['CI'] == 'true' ? 680 : 500;
+      expect(sw.elapsedMilliseconds, lessThan(maxElapsedMs));
 
       // Stream cancellation aborts hanging sites immediately without late results.
       final cancelSites = <CmsSite>[

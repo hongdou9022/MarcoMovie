@@ -414,7 +414,10 @@ final class TvRemoteConfigDialog {
             s.put("subscription_auto_update", safeBool(all, Prefs.SUBSCRIPTION_AUTO_UPDATE, true));
             s.put("search_threads", safeInt(all, Prefs.SEARCH_THREADS, 6));
             s.put("search_timeout", safeInt(all, Prefs.SEARCH_TIMEOUT, 20));
-            s.put("native_python_enabled", safeBool(all, Prefs.NATIVE_PYTHON_ENABLED, true));
+            s.put(
+                    "native_python_enabled",
+                    TvHardwareCapability.isEffectiveEnabled(
+                            a, a.prefs, Prefs.NATIVE_PYTHON_ENABLED, true));
             s.put("webview_js_fallback", safeBool(all, Prefs.WEBVIEW_JS_FALLBACK, true));
             s.put("experimental_csp", safeBool(all, Prefs.EXPERIMENTAL_CSP, true));
             s.put("only_allow_https_plugins", safeBool(all, Prefs.ONLY_ALLOW_HTTPS_PLUGINS, false));
@@ -437,9 +440,18 @@ final class TvRemoteConfigDialog {
             s.put("player_engine", safeInt(all, Prefs.PLAYER_ENGINE, 0));
             s.put("decoder_mode", safeInt(all, Prefs.DECODER_MODE, 0));
             s.put("video_output", safeInt(all, Prefs.VIDEO_OUTPUT, 0));
-            s.put("tunneled_playback", safeBool(all, Prefs.TUNNELED_PLAYBACK, false));
-            s.put("hdr_tone_mapping", safeBool(all, Prefs.HDR_TONE_MAPPING, true));
-            s.put("anime4k_enabled", safeBool(all, Prefs.ANIME4K_ENABLED, false));
+            s.put(
+                    "tunneled_playback",
+                    TvHardwareCapability.isEffectiveEnabled(
+                            a, a.prefs, Prefs.TUNNELED_PLAYBACK, false));
+            s.put(
+                    "hdr_tone_mapping",
+                    TvHardwareCapability.isEffectiveEnabled(
+                            a, a.prefs, Prefs.HDR_TONE_MAPPING, true));
+            s.put(
+                    "anime4k_enabled",
+                    TvHardwareCapability.isEffectiveEnabled(
+                            a, a.prefs, Prefs.ANIME4K_ENABLED, false));
             s.put("hls_proxy_enabled", safeBool(all, Prefs.HLS_PROXY_ENABLED, true));
             s.put("hls_ad_strip", safeBool(all, Prefs.HLS_AD_STRIP, false));
             s.put("media_cache_mb", safeInt(all, Prefs.MEDIA_CACHE_MB, 256));
@@ -858,9 +870,15 @@ final class TvRemoteConfigDialog {
                                 "subscription_auto_update",
                                 Prefs.SUBSCRIPTION_AUTO_UPDATE);
                         if (body.has("native_python_enabled")) {
-                            ed.putBoolean(
-                                    Prefs.NATIVE_PYTHON_ENABLED,
-                                    body.optBoolean("native_python_enabled", true));
+                            boolean reqVal = body.optBoolean("native_python_enabled", true);
+                            TvHardwareCapability.Gate g =
+                                    TvHardwareCapability.gateFor(a, Prefs.NATIVE_PYTHON_ENABLED);
+                            boolean eff =
+                                    reqVal
+                                            && (g == null
+                                                    || TvHardwareCapability.isGateUnlocked(
+                                                            g, a.prefs));
+                            ed.putBoolean(Prefs.NATIVE_PYTHON_ENABLED, eff);
                             closeEnginesNeeded.set(true);
                         }
                         if (body.has("webview_js_fallback")) {
@@ -884,9 +902,36 @@ final class TvRemoteConfigDialog {
                         putBoolIfHas(body, ed, "live_high_quality", Prefs.LIVE_HIGH_QUALITY);
                         putBoolIfHas(body, ed, "live_merge_sources", Prefs.LIVE_MERGE_SOURCES);
                         putBoolIfHas(body, ed, "auto_next", Prefs.AUTO_NEXT);
-                        putBoolIfHas(body, ed, "tunneled_playback", Prefs.TUNNELED_PLAYBACK);
-                        putBoolIfHas(body, ed, "hdr_tone_mapping", Prefs.HDR_TONE_MAPPING);
-                        putBoolIfHas(body, ed, "anime4k_enabled", Prefs.ANIME4K_ENABLED);
+                        if (body.has("tunneled_playback")) {
+                            TvHardwareCapability.Gate g =
+                                    TvHardwareCapability.gateFor(a, Prefs.TUNNELED_PLAYBACK);
+                            ed.putBoolean(
+                                    Prefs.TUNNELED_PLAYBACK,
+                                    body.optBoolean("tunneled_playback", false)
+                                            && (g == null
+                                                    || TvHardwareCapability.isGateUnlocked(
+                                                            g, a.prefs)));
+                        }
+                        if (body.has("hdr_tone_mapping")) {
+                            TvHardwareCapability.Gate g =
+                                    TvHardwareCapability.gateFor(a, Prefs.HDR_TONE_MAPPING);
+                            ed.putBoolean(
+                                    Prefs.HDR_TONE_MAPPING,
+                                    body.optBoolean("hdr_tone_mapping", true)
+                                            && (g == null
+                                                    || TvHardwareCapability.isGateUnlocked(
+                                                            g, a.prefs)));
+                        }
+                        if (body.has("anime4k_enabled")) {
+                            TvHardwareCapability.Gate g =
+                                    TvHardwareCapability.gateFor(a, Prefs.ANIME4K_ENABLED);
+                            ed.putBoolean(
+                                    Prefs.ANIME4K_ENABLED,
+                                    body.optBoolean("anime4k_enabled", false)
+                                            && (g == null
+                                                    || TvHardwareCapability.isGateUnlocked(
+                                                            g, a.prefs)));
+                        }
                         putBoolIfHas(body, ed, "hls_proxy_enabled", Prefs.HLS_PROXY_ENABLED);
                         putBoolIfHas(body, ed, "hls_ad_strip", Prefs.HLS_AD_STRIP);
                         putBoolIfHas(body, ed, "software_audio", Prefs.SOFTWARE_AUDIO);

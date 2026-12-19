@@ -1973,11 +1973,12 @@ final class CloudSync {
             String p = u.getRawPath();
             if (p == null) return null;
             int idx = p.lastIndexOf('/');
-            if (idx <= 0) return null;
+            if (idx < 0) return null;
+            String prefix = idx == 0 ? "/" : p.substring(0, idx + 1);
             return (u.getScheme() == null ? "https" : u.getScheme())
                     + "://"
                     + u.getRawAuthority()
-                    + p.substring(0, idx + 1);
+                    + prefix;
         } catch (Exception ignored) {
             return null;
         }
@@ -2500,5 +2501,256 @@ final class CloudSync {
             }
             return new String(bos.toByteArray(), StandardCharsets.UTF_8);
         }
+    }
+
+    // ---- Full Config Snapshot Backup & Restore over WebDAV ----
+
+    static final class RemoteBackupFile {
+        final String name;
+        final String url;
+        final long size;
+        final String modified;
+
+        RemoteBackupFile(String name, String url, long size, String modified) {
+            this.name = name == null ? "" : name;
+            this.url = url == null ? "" : url;
+            this.size = size;
+            this.modified = modified == null ? "" : modified;
+        }
+    }
+
+    static String resolveWebdavBackupDirUrl(String rawUrl) {
+        String syncFile = resolveWebdavFileUrl(rawUrl);
+        if (syncFile == null || syncFile.isEmpty()) return "";
+        String parent = parentCollectionUrl(syncFile);
+        if (parent == null || parent.isEmpty()) return "";
+        if (!parent.endsWith("/")) parent += "/";
+        return parent + "backups/";
+    }
+
+    static String uploadWebdavBackup(
+            String rawUrl, String user, String pass, String fileName, byte[] jsonBytes)
+            throws IOException {
+        if (jsonBytes == null || jsonBytes.length == 0) {
+            throw new IOException("备份内容为空");
+        }
+        String backupDir = resolveWebdavBackupDirUrl(rawUrl);
+        if (backupDir.isEmpty()) throw new IOException("WebDAV 地址格式无效");
+        String safeName =
+                (fileName == null || fileName.trim().isEmpty())
+                        ? "MarcoMovie-mobile-backup.json"
+                        : fileName.trim().replace('/', '_').replace('\\', '_');
+        if (!safeName.toLowerCase(Locale.ROOT).endsWith(".json")) safeName += ".json";
+        String encodedName =
+                java.net.URLEncoder.encode(safeName, "UTF-8").replace("+", "%20");
+        String targetUrl = backupDir + encodedName;
+        String auth = basicAuthHeader(user, pass);
+
+        ensureParentCollections(rawUrl, targetUrl, auth);
+        int code = putBytes(targetUrl, auth, jsonBytes);
+        if (code == 401) throw new IOException("WebDAV 认证失败（401），请检查账号或应用密码");
+        if (code == 403 || code == 404 || code == 405 || code == 409) {
+            // Jianguoyun / sandboxed root fallback (e.g. /dav/我的坚果云/MarcoMovie/backups/...)
+            String discovered = discoverJianguoyunWritableFileUrl(targetUrl, auth);
+            if (discovered != null && !discovered.isEmpty() && !discovered.equals(targetUrl)) {
+                ensureParentCollections(rawUrl, discovered, auth);
+                code = putBytes(discovered, auth, jsonBytes);
+                if (code >= 200 && code < 300) return discovered;
+            }
+        }
+        if (code < 200 || code >= 300) {
+            throw new IOException("WebDAV 备份上传失败（HTTP " + code + "）");
+        }
+        return targetUrl;
+    }
+
+    static List<RemoteBackupFile> listWebdavBackups(String rawUrl, String user, String pass)
+            throws IOException {
+        String backupDir = resolveWebdavBackupDirUrl(rawUrl);
+        if (backupDir.isEmpty()) throw new IOException("WebDAV 地址格式无效");
+        String auth = basicAuthHeader(user, pass);
+        List<RemoteBackupFile> out = queryWebdavBackupDir(backupDir, auth);
+        if (out.isEmpty()) {
+            // Also probe Jianguoyun discovered sandbox dir if root returned empty/404.
+            String discovered =
+                    discoverJianguoyunWritableFileUrl(
+                            backupDir + "MarcoMovie-mobile-backup.json", auth);
+            if (discovered != null && !discovered.isEmpty()) {
+                String discDir = parentCollectionUrl(discovered);
+                if (discDir != null && !discDir.isEmpty() && !discDir.equals(backupDir)) {
+                    out = queryWebdavBackupDir(discDir, auth);
+                }
+            }
+        }
+        if (out.isEmpty()) {
+            // Also check parent directory for manually placed backup .json files.
+            String trimmed =
+                    backupDir.endsWith("/")
+                            ? backupDir.substring(0, backupDir.length() - 1)
+                            : backupDir;
+            String parentDir = parentCollectionUrl(trimmed);
+            if (parentDir != null && !parentDir.isEmpty()) {
+                out = queryWebdavBackupDir(parentDir, auth);
+            }
+        }
+        return out;
+    }
+
+    private static List<RemoteBackupFile> queryWebdavBackupDir(String dirUrl, String auth)
+            throws IOException {
+        String normalized = dirUrl.endsWith("/") ? dirUrl : (dirUrl + "/");
+        Map<String, String> headers = new LinkedHashMap<>();
+        headers.put("Depth", "1");
+        byte[] propBody =
+                ("<?xml version=\"1.0\" encoding=\"utf-8\"?>"
+                                + "<d:propfind xmlns:d=\"DAV:\"><d:prop>"
+                                + "<d:resourcetype/><d:getcontentlength/><d:getlastmodified/>"
+                                + "</d:prop></d:propfind>")
+                        .getBytes(StandardCharsets.UTF_8);
+        WebdavHttpResult res =
+                executeWebdavRequest(
+                        "PROPFIND",
+                        normalized,
+                        auth,
+                        "application/xml; charset=utf-8",
+                        propBody,
+                        headers,
+                        true);
+        if (res.code == 401) throw new IOException("WebDAV 认证失败（401），请检查账号或应用密码");
+        if (res.code == 404 || res.code == 403 || res.code == 405) {
+            return Collections.emptyList();
+        }
+        if (res.code < 200 || res.code >= 300) {
+            throw new IOException("读取 WebDAV 备份列表失败（HTTP " + res.code + "）");
+        }
+        return parseWebdavPropfindBackups(normalized, res.body);
+    }
+
+    static List<RemoteBackupFile> parseWebdavPropfindBackups(String baseDirUrl, String xmlBody) {
+        List<RemoteBackupFile> out = new ArrayList<>();
+        if (xmlBody == null || xmlBody.trim().isEmpty()) return out;
+        URI baseUri;
+        try {
+            baseUri = URI.create(toAsciiRequestUrl(baseDirUrl));
+        } catch (Exception e) {
+            return out;
+        }
+        java.util.regex.Matcher respM =
+                java.util.regex.Pattern.compile(
+                                "(?is)<(?:[a-z0-9_-]+:)?response\\b[^>]*>(.*?)</(?:[a-z0-9_-]+:)?response>")
+                        .matcher(xmlBody);
+        java.util.regex.Pattern hrefPat =
+                java.util.regex.Pattern.compile(
+                        "(?is)<(?:[a-z0-9_-]+:)?href\\b[^>]*>(.*?)</(?:[a-z0-9_-]+:)?href>");
+        java.util.regex.Pattern sizePat =
+                java.util.regex.Pattern.compile(
+                        "(?is)<(?:[a-z0-9_-]+:)?getcontentlength\\b[^>]*>(\\d+)</(?:[a-z0-9_-]+:)?getcontentlength>");
+        java.util.regex.Pattern modPat =
+                java.util.regex.Pattern.compile(
+                        "(?is)<(?:[a-z0-9_-]+:)?getlastmodified\\b[^>]*>(.*?)</(?:[a-z0-9_-]+:)?getlastmodified>");
+        java.util.regex.Pattern resTypeCollectionPat =
+                java.util.regex.Pattern.compile(
+                        "(?is)<(?:[a-z0-9_-]+:)?resourcetype\\b[^>]*>.*?<(?:[a-z0-9_-]+:)?collection\\b");
+        java.util.Set<String> seen = new java.util.LinkedHashSet<>();
+        while (respM.find()) {
+            String block = respM.group(1);
+            if (resTypeCollectionPat.matcher(block).find()) continue;
+            java.util.regex.Matcher hm = hrefPat.matcher(block);
+            if (!hm.find()) continue;
+            String rawHref =
+                    hm.group(1)
+                            .trim()
+                            .replace("&amp;", "&")
+                            .replace("&lt;", "<")
+                            .replace("&gt;", ">")
+                            .replace("&quot;", "\"")
+                            .replace("&apos;", "'");
+            if (rawHref.isEmpty() || rawHref.endsWith("/")) continue;
+            URI resolvedUri;
+            try {
+                String asciiHref =
+                        rawHref.startsWith("http://") || rawHref.startsWith("https://")
+                                ? toAsciiRequestUrl(rawHref)
+                                : encodeRelativeHrefForUri(rawHref);
+                resolvedUri = baseUri.resolve(asciiHref);
+            } catch (Exception ignored) {
+                continue;
+            }
+            // Prevent Basic Auth exfiltration or SSRF via cross-origin <href> in PROPFIND XML.
+            if (!isSameOriginUri(baseUri, resolvedUri)) continue;
+            String resolved = resolvedUri.toString();
+            String fileName = rawHref;
+            int qPos = fileName.indexOf('?');
+            if (qPos >= 0) fileName = fileName.substring(0, qPos);
+            int slash = fileName.lastIndexOf('/');
+            if (slash >= 0) fileName = fileName.substring(slash + 1);
+            fileName = urlDecodeUtf8(fileName);
+            String lower = fileName.toLowerCase(Locale.ROOT);
+            if (!lower.endsWith(".json") || "marco-movie-sync.json".equals(lower)) continue;
+            if (!seen.add(resolved)) continue;
+            long size = -1L;
+            java.util.regex.Matcher sm = sizePat.matcher(block);
+            if (sm.find()) {
+                try {
+                    size = Long.parseLong(sm.group(1));
+                } catch (NumberFormatException ignored) {
+                }
+            }
+            String mod = "";
+            java.util.regex.Matcher mm = modPat.matcher(block);
+            if (mm.find()) mod = mm.group(1).trim();
+            out.add(new RemoteBackupFile(fileName, resolved, size, mod));
+        }
+        Collections.sort(out, (a, b) -> b.name.compareToIgnoreCase(a.name));
+        return out;
+    }
+
+    private static String encodeRelativeHrefForUri(String raw) {
+        StringBuilder sb = new StringBuilder(raw.length() + 16);
+        for (int i = 0; i < raw.length(); i++) {
+            char c = raw.charAt(i);
+            if (c <= 0x20 || c >= 0x7f || c == '"' || c == '<' || c == '>' || c == '^'
+                    || c == '`' || c == '{' || c == '|' || c == '}' || c == '\\') {
+                byte[] utf8 = String.valueOf(c).getBytes(StandardCharsets.UTF_8);
+                for (byte b : utf8) {
+                    sb.append('%')
+                            .append(Character.toUpperCase(Character.forDigit((b >>> 4) & 0xF, 16)))
+                            .append(Character.toUpperCase(Character.forDigit(b & 0xF, 16)));
+                }
+            } else {
+                sb.append(c);
+            }
+        }
+        return sb.toString();
+    }
+
+    private static boolean isSameOriginUri(URI a, URI b) {
+        if (a == null || b == null) return false;
+        if (a.getScheme() == null || b.getScheme() == null) return false;
+        if (a.getHost() == null || b.getHost() == null) return false;
+        int pa =
+                a.getPort() > 0
+                        ? a.getPort()
+                        : ("https".equalsIgnoreCase(a.getScheme()) ? 443 : 80);
+        int pb =
+                b.getPort() > 0
+                        ? b.getPort()
+                        : ("https".equalsIgnoreCase(b.getScheme()) ? 443 : 80);
+        return a.getScheme().equalsIgnoreCase(b.getScheme())
+                && a.getHost().equalsIgnoreCase(b.getHost())
+                && pa == pb;
+    }
+
+    static String downloadWebdavBackup(String fileUrl, String user, String pass)
+            throws IOException {
+        if (fileUrl == null || fileUrl.trim().isEmpty()) throw new IOException("备份地址为空");
+        String auth = basicAuthHeader(user, pass);
+        WebdavHttpResult res =
+                executeWebdavRequest("GET", fileUrl, auth, null, null, null, true);
+        if (res.code == 401) throw new IOException("WebDAV 认证失败（401），请检查账号或应用密码");
+        if (res.code < 200 || res.code >= 300) {
+            throw new IOException("下载 WebDAV 备份失败（HTTP " + res.code + "）");
+        }
+        return res.body;
     }
 }

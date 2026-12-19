@@ -90,7 +90,49 @@ public class MarcoBaseSettingsTableController: UITableViewController {
     func showMessage(title: String, message: String) {
         let alert = UIAlertController(title: title, message: message, preferredStyle: .alert)
         alert.addAction(UIAlertAction(title: "好的", style: .default))
-        present(alert, animated: true)
+        presentAlertSafely(alert)
+    }
+
+    /// Coordinated security-scoped reader for `UIDocumentPickerViewController` URLs (handles unmaterialized
+    /// iCloud Drive / WeChat / Quark / Baidu FileProvider items cleanly with a hard byte cap).
+    static func readSecurityScopedData(from url: URL, maxBytes: Int64 = 32 * 1024 * 1024) throws -> Data {
+        let secured = url.startAccessingSecurityScopedResource()
+        defer {
+            if secured {
+                url.stopAccessingSecurityScopedResource()
+            }
+        }
+        if let vals = try? url.resourceValues(forKeys: [.fileSizeKey]),
+           let size = vals.fileSize,
+           Int64(size) > maxBytes
+        {
+            throw MarcoError.invalidFormat("所选文件超过 \(maxBytes / (1024 * 1024)) MB 上限")
+        }
+        var coordError: NSError?
+        var readResult: Result<Data, Error>?
+        let coordinator = NSFileCoordinator()
+        coordinator.coordinate(readingItemAt: url, options: [], error: &coordError) { coordinatedUrl in
+            do {
+                let d = try Data(contentsOf: coordinatedUrl)
+                if Int64(d.count) > maxBytes {
+                    readResult = .failure(MarcoError.invalidFormat("所选文件超过 \(maxBytes / (1024 * 1024)) MB 上限"))
+                } else {
+                    readResult = .success(d)
+                }
+            } catch {
+                readResult = .failure(error)
+            }
+        }
+        if let res = readResult {
+            return try res.get()
+        }
+        if let direct = try? Data(contentsOf: url) {
+            guard Int64(direct.count) <= maxBytes else {
+                throw MarcoError.invalidFormat("所选文件超过 \(maxBytes / (1024 * 1024)) MB 上限")
+            }
+            return direct
+        }
+        throw coordError ?? MarcoError.invalidFormat("无法读取所选本地文件")
     }
 
     /// Anchors an `.actionSheet` alert cleanly to the tapped cell on iPadOS instead of screen center.
@@ -131,27 +173,36 @@ public class MarcoBaseSettingsTableController: UITableViewController {
         }
     }
 
-    func presentAlertSafely(_ alert: UIAlertController, retriesRemaining: Int = 20) {
-        if let dismissing = presentedViewController, dismissing.isBeingDismissed {
-            if let coordinator = dismissing.transitionCoordinator {
-                coordinator.animate(alongsideTransition: nil) { [weak self] _ in
-                    DispatchQueue.main.async {
-                        self?.presentAlertSafely(alert, retriesRemaining: max(0, retriesRemaining - 1))
+    func presentAlertSafely(_ alert: UIAlertController, retriesRemaining: Int = 30) {
+        if let existing = presentedViewController {
+            let clsName = String(describing: type(of: existing))
+            let isTransientPicker = existing is UIDocumentPickerViewController
+                || clsName.contains("DocumentPicker")
+                || clsName.contains("PHPicker")
+            if isTransientPicker || existing.isBeingDismissed || existing.isBeingPresented {
+                if let coordinator = existing.transitionCoordinator {
+                    coordinator.animate(alongsideTransition: nil) { [weak self] _ in
+                        DispatchQueue.main.async {
+                            self?.presentAlertSafely(alert, retriesRemaining: max(0, retriesRemaining - 1))
+                        }
                     }
+                    return
                 }
-                return
-            }
-            if retriesRemaining > 0 {
-                DispatchQueue.main.asyncAfter(deadline: .now() + 0.03) { [weak self] in
-                    self?.presentAlertSafely(alert, retriesRemaining: retriesRemaining - 1)
+                if retriesRemaining > 0 {
+                    DispatchQueue.main.asyncAfter(deadline: .now() + 0.04) { [weak self] in
+                        self?.presentAlertSafely(alert, retriesRemaining: retriesRemaining - 1)
+                    }
+                    return
                 }
-                return
             }
         }
         guard alert.presentingViewController == nil else { return }
         if presentedViewController == nil {
             present(alert, animated: true)
-        } else if let top = presentedViewController, !top.isBeingDismissed {
+        } else if let top = presentedViewController,
+                  !(top is UIDocumentPickerViewController),
+                  !top.isBeingDismissed
+        {
             top.present(alert, animated: true)
         }
     }
@@ -2142,7 +2193,7 @@ public final class DanmuSettingsViewController: MarcoBaseSettingsTableController
         NotificationCenter.default.post(name: .marcoStateDidChange, object: nil)
     }
 
-    public override func numberOfSections(in tableView: UITableView) -> Int { 5 }
+    public override func numberOfSections(in tableView: UITableView) -> Int { 6 }
 
     public override func tableView(_ tableView: UITableView, titleForHeaderInSection section: Int) -> String? {
         switch section {
@@ -2150,7 +2201,8 @@ public final class DanmuSettingsViewController: MarcoBaseSettingsTableController
         case 1: return "三轨道过滤开关"
         case 2: return "屏蔽词与正则规则（\(store.storage.danmuSettings().blockRules.count) 条）"
         case 3: return "弹幕显示与排版参数"
-        case 4: return "AI 字幕精译与残缺覆盖"
+        case 4: return "在线字幕搜索与 API 配置"
+        case 5: return "AI 字幕精译与残缺覆盖"
         default: return nil
         }
     }
@@ -2160,6 +2212,9 @@ public final class DanmuSettingsViewController: MarcoBaseSettingsTableController
             return "不内置任何默认地址，请自行添加兼容 DandanPlay 协议的自有服务器。"
         }
         if section == 4 {
+            return "配置射手网 (ASSRT) Token、OpenSubtitles API Key 或自定义字幕搜索接口后，可在播放器「字幕/弹幕 → 在线搜索字幕…」中直接检索并挂载外挂字幕。"
+        }
+        if section == 5 {
             return "播放已有匹配字幕时可一键替换为 AI 精译版本；检测到未译、乱码或截断类残缺字幕时支持直接覆盖修正。"
         }
         return nil
@@ -2171,7 +2226,8 @@ public final class DanmuSettingsViewController: MarcoBaseSettingsTableController
         case 1: return 3
         case 2: return 1
         case 3: return 6
-        case 4: return 4
+        case 4: return 1
+        case 5: return 4
         default: return 0
         }
     }
@@ -2252,6 +2308,26 @@ public final class DanmuSettingsViewController: MarcoBaseSettingsTableController
                 cell.accessoryView = stepper
                 return cell
             }
+
+        case 4:
+            let creds = OnlineSubtitleCredentials.load(
+                from: store.storage,
+                isPrivateSpace: store.isPrivacySpaceUnlocked
+            )
+            let summary: String = {
+                if creds.configuredProviders.isEmpty {
+                    return "未配置 · 点击配置射手网 / OpenSubtitles / 自定义 API"
+                }
+                let names = creds.configuredProviders.map(\.shortLabel).joined(separator: " · ")
+                return "已配置：\(names)"
+            }()
+            let cell = makeSubtitleCell(
+                title: "在线字幕站 API 配置",
+                subtitle: summary,
+                accessory: .disclosureIndicator
+            )
+            cell.accessibilityIdentifier = "marco.settings.danmu.online_subtitle_api"
+            return cell
 
         default:
             let aiCfg = store.storage.aiConfig()
@@ -2344,27 +2420,36 @@ public final class DanmuSettingsViewController: MarcoBaseSettingsTableController
         } else if indexPath.section == 2 {
             let rulesVC = DanmuBlockRulesViewController(store: store)
             navigationController?.pushViewController(rulesVC, animated: true)
-        } else if indexPath.section == 4 && indexPath.row == 1 {
+        } else if indexPath.section == 4 {
+            let apiConfigVC = OnlineSubtitleApiConfigViewController(
+                store: store,
+                isPrivateSpace: store.isPrivacySpaceUnlocked
+            )
+            apiConfigVC.onCredentialsChanged = { [weak self] in
+                self?.tableView.reloadSections(IndexSet(integer: 4), with: .none)
+            }
+            navigationController?.pushViewController(apiConfigVC, animated: true)
+        } else if indexPath.section == 5 && indexPath.row == 1 {
             let current = store.storage.aiConfig().subtitleRefinementMode
             let sheet = UIAlertController(title: "AI 字幕精译策略", message: "选择匹配字幕与残缺字幕的精译覆盖方式", preferredStyle: .actionSheet)
             for mode in AiSubtitleRefinementMode.allCases {
                 let mark = mode == current ? " ✓" : ""
                 sheet.addAction(UIAlertAction(title: "\(mode.title)\(mark)", style: .default) { [weak self] _ in
                     self?.updateAiSubtitleConfig { $0.subtitleRefinementMode = mode }
-                    self?.tableView.reloadSections(IndexSet(integer: 4), with: .none)
+                    self?.tableView.reloadSections(IndexSet(integer: 5), with: .none)
                 })
             }
             sheet.addAction(UIAlertAction(title: "取消", style: .cancel))
             anchorActionSheet(sheet, to: tableView.cellForRow(at: indexPath))
             present(sheet, animated: true)
-        } else if indexPath.section == 4 && indexPath.row == 3 {
+        } else if indexPath.section == 5 && indexPath.row == 3 {
             let current = store.storage.aiConfig().subtitleDisplayStyle
             let sheet = UIAlertController(title: "精译字幕显示样式", message: nil, preferredStyle: .actionSheet)
             for style in AiSubtitleDisplayStyle.allCases {
                 let mark = style == current ? " ✓" : ""
                 sheet.addAction(UIAlertAction(title: "\(style.title)\(mark)", style: .default) { [weak self] _ in
                     self?.updateAiSubtitleConfig { $0.subtitleDisplayStyle = style }
-                    self?.tableView.reloadSections(IndexSet(integer: 4), with: .none)
+                    self?.tableView.reloadSections(IndexSet(integer: 5), with: .none)
                 })
             }
             sheet.addAction(UIAlertAction(title: "取消", style: .cancel))
@@ -2797,21 +2882,43 @@ public final class CloudSyncAndLanSettingsViewController: MarcoBaseSettingsTable
 extension CloudSyncAndLanSettingsViewController: UIDocumentPickerDelegate {
     public func documentPicker(_ controller: UIDocumentPickerViewController, didPickDocumentsAt urls: [URL]) {
         guard let url = urls.first else { return }
-        let accessed = url.startAccessingSecurityScopedResource()
-        defer {
-            if accessed {
-                url.stopAccessingSecurityScopedResource()
-            }
-        }
         do {
-            let data = try Data(contentsOf: url)
-            guard let raw = String(data: data, encoding: .utf8), !raw.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
-                showMessage(title: "恢复失败", message: "所选备份文件为空或编码格式无效。")
+            let data = try Self.readSecurityScopedData(from: url, maxBytes: 32 * 1024 * 1024)
+            let raw = ConfigDecoder.decodeText(data).trimmingCharacters(in: .whitespacesAndNewlines)
+            guard !raw.isEmpty else {
+                showMessage(title: "恢复失败", message: "所选文件为空或编码格式无效。")
                 return
             }
-            _ = try store.storage.importBackupJson(raw)
-            store.reloadConfig()
-            showMessage(title: "恢复成功", message: "已从备份文件「\(url.lastPathComponent)」恢复订阅、收藏、观看记录与偏好设置。")
+            if BackupCodec.isBackupPayload(raw) {
+                _ = try store.storage.importBackupJson(raw)
+                store.reloadConfig()
+                showMessage(title: "恢复成功", message: "已从备份文件「\(url.lastPathComponent)」恢复订阅、收藏、观看记录与偏好设置。")
+                return
+            }
+            let fileStem = url.deletingPathExtension().lastPathComponent
+            let alert = UIAlertController(
+                title: "识别为片源订阅配置",
+                message: "「\(url.lastPathComponent)」不是备份归档，是否直接作为片源订阅配置导入？",
+                preferredStyle: .alert
+            )
+            alert.addAction(UIAlertAction(title: "取消", style: .cancel))
+            alert.addAction(UIAlertAction(title: "作为订阅源导入", style: .default) { [weak self] _ in
+                guard let self = self else { return }
+                Task { [weak self] in
+                    guard let self = self else { return }
+                    do {
+                        _ = try await self.store.addSubscriptionFromRawInput(
+                            raw,
+                            name: fileStem.isEmpty ? "本地配置" : fileStem,
+                            isPrivate: self.store.isPrivacySpaceUnlocked
+                        )
+                        self.showMessage(title: "订阅导入成功", message: "已从本地文件导入「\(url.lastPathComponent)」。")
+                    } catch {
+                        self.showMessage(title: "导入失败", message: error.localizedDescription)
+                    }
+                }
+            })
+            presentAlertSafely(alert)
         } catch {
             showMessage(title: "恢复失败", message: error.localizedDescription)
         }
@@ -5641,6 +5748,8 @@ public final class AiFeaturesSubpageViewController: MarcoBaseSettingsTableContro
         )
         let cfg = store.storage.aiConfig()
         let isPriv = store.isPrivacySpaceUnlocked
+        let assrtToken = store.storage.assrtApiToken(isPrivateSpace: isPriv)
+        let openSubtitlesApiKey = store.storage.openSubtitlesApiKey(isPrivateSpace: isPriv)
         subtitleHuntTask = Task { [weak self] in
             guard let self = self else { return }
             defer {
@@ -5656,6 +5765,8 @@ public final class AiFeaturesSubpageViewController: MarcoBaseSettingsTableContro
                     enableBilingualRefinement: true,
                     displayStyle: cfg.subtitleDisplayStyle,
                     refinementMode: cfg.subtitleRefinementMode == .off ? .overwriteIncomplete : cfg.subtitleRefinementMode,
+                    assrtToken: assrtToken,
+                    openSubtitlesApiKey: openSubtitlesApiKey,
                     isPrivateSpace: isPriv
                 )
                 guard !Task.isCancelled else { return }
@@ -7340,14 +7451,14 @@ public final class AboutAndUpdateSettingsViewController: MarcoBaseSettingsTableC
     }
 
     private var currentVersionString: String {
-        (Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String) ?? "0.8.17"
+        (Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String) ?? "0.8.19"
     }
 
     private var currentBuildNumber: Int {
         if let raw = Bundle.main.infoDictionary?["CFBundleVersion"] as? String, let n = Int(raw) {
             return n
         }
-        return 124
+        return 126
     }
 
     private var isBusy: Bool {
@@ -7355,7 +7466,7 @@ public final class AboutAndUpdateSettingsViewController: MarcoBaseSettingsTableC
     }
 
     private var hasDownloadableRelease: Bool {
-        guard let release = fetchedRelease else { return false }
+        guard let release = fetchedRelease, fetchedRelation != .aheadOfChannel else { return false }
         return !release.downloadUrl.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
     }
 
@@ -7693,12 +7804,25 @@ public final class AboutAndUpdateSettingsViewController: MarcoBaseSettingsTableC
                 self.fetchedRelation = outcome.relation
                 self.isChecking = false
                 self.statusTone = .normal
+                let hasUrl = !outcome.release.downloadUrl
+                    .trimmingCharacters(in: .whitespacesAndNewlines)
+                    .isEmpty
                 switch outcome.relation {
                 case .updateAvailable:
                     let versionLabel = self.formattedRemoteVersion(outcome.release)
-                    self.statusText = "发现新版本 \(versionLabel)，可直接下载并导入巨魔或轻松签。"
-                case .upToDate, .aheadOfChannel:
-                    self.statusText = "您的 Marco Movie 已是最新版本，也可随时重新下载安装包备份或覆盖安装。"
+                    if hasUrl {
+                        self.statusText = "发现新版本 \(versionLabel)，可直接下载并导入巨魔或轻松签。"
+                    } else {
+                        self.statusText = "发现新版本 \(versionLabel)，请前往官方下载站手动下载并覆盖安装（本地配置与收藏完整保留）。"
+                    }
+                case .upToDate:
+                    if hasUrl {
+                        self.statusText = "您的 Marco Movie 已是最新版本，也可随时重新下载安装包备份或覆盖安装。"
+                    } else {
+                        self.statusText = "您的 Marco Movie 已是最新版本。"
+                    }
+                case .aheadOfChannel:
+                    self.statusText = "您的 Marco Movie 已是最新版本（高于当前在线通道版本）。"
                 }
                 self.tableView.reloadSections(IndexSet(integer: 0), with: .automatic)
             } catch is CancellationError {

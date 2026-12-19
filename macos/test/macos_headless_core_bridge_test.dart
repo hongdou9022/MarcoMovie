@@ -1453,7 +1453,8 @@ http://127.0.0.1:18080/dead.m3u8
       final payloadBytes = utf8.encode('fake-macos-zip-payload-v0.7.2');
       final checksum = sha256.convert(payloadBytes).toString();
       final mockUpdateClient = MockClient((http.Request req) async {
-        if (req.url.path.endsWith('/macos.json')) {
+        if (req.url.path.endsWith('/macos-ota.json') ||
+            req.url.path.endsWith('/macos.json')) {
           return http.Response(
             jsonEncode({
               'platform': 'macos',
@@ -2366,7 +2367,8 @@ http://127.0.0.1:18080/dead.m3u8
       final payloadBytes = utf8.encode('fake-update-zip');
       final checksum = sha256.convert(payloadBytes).toString();
       final mockUpdateClient = MockClient((req) async {
-        if (req.url.path.endsWith('/macos.json')) {
+        if (req.url.path.endsWith('/macos-ota.json') ||
+            req.url.path.endsWith('/macos.json')) {
           return http.Response(
             jsonEncode({
               'platform': 'macos',

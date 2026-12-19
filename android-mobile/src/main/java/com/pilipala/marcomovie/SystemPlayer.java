@@ -518,17 +518,6 @@ public final class SystemPlayer extends MoviePlayer {
             }
         } catch (Throwable ignored) {
         }
-        String meta = combinedMetadataLower();
-        if (meta.contains("dolby vision")
-                || meta.contains("dolby.vision")
-                || meta.contains("dovi")
-                || meta.contains("杜比视界")
-                || meta.contains("dv.")) {
-            return "DOLBY VISION";
-        }
-        if (meta.contains("hdr10+") || meta.contains("hdr10plus")) return "HDR10+";
-        if (meta.contains("hdr")) return "HDR10";
-        if (meta.contains("hlg")) return "HLG HDR";
         return codecLabel;
     }
 
@@ -617,7 +606,138 @@ public final class SystemPlayer extends MoviePlayer {
 
     @Override
     public JSONObject decoderDiagnostics() {
-        return new JSONObject();
+        return onMain(
+                () -> {
+                    JSONObject info = new JSONObject();
+                    try {
+                        info.put("engine", "system");
+                        info.put("playing", prepared && !released && nativePlayer != null && nativePlayer.isPlaying());
+                        info.put("playback_speed", speed);
+                        info.put("width", width);
+                        info.put("height", height);
+                        info.put("display_width", width);
+                        info.put("display_height", height);
+                        info.put("buffered_pct", bufferedPercent);
+                        info.put("media_uri", mediaUri != null ? mediaUri.toString() : "");
+                        if (prepared && !released && nativePlayer != null) {
+                            int pos = Math.max(0, nativePlayer.getCurrentPosition());
+                            int dur = Math.max(0, nativePlayer.getDuration());
+                            info.put("position_ms", pos).put("duration_ms", dur);
+                            if (dur > 0 && bufferedPercent >= 0) {
+                                long bufEnd = (long) (dur * (bufferedPercent / 100.0));
+                                info.put("buffered_ms", Math.max(0L, bufEnd - pos));
+                            }
+                            if (mediaUri != null && "file".equalsIgnoreCase(mediaUri.getScheme())) {
+                                String path = mediaUri.getPath();
+                                if (path != null && !path.isEmpty()) {
+                                    java.io.File f = new java.io.File(path);
+                                    if (f.isFile()) info.put("file_size_bytes", f.length());
+                                }
+                            }
+                            MediaPlayer.TrackInfo[] tracks = nativePlayer.getTrackInfo();
+                            int vSel =
+                                    nativePlayer.getSelectedTrack(
+                                            MediaPlayer.TrackInfo.MEDIA_TRACK_TYPE_VIDEO);
+                            int aSel =
+                                    nativePlayer.getSelectedTrack(
+                                            MediaPlayer.TrackInfo.MEDIA_TRACK_TYPE_AUDIO);
+                            MediaPlayer.TrackInfo vTrack =
+                                    (tracks != null && vSel >= 0 && vSel < tracks.length)
+                                            ? tracks[vSel]
+                                            : null;
+                            MediaPlayer.TrackInfo aTrack =
+                                    (tracks != null && aSel >= 0 && aSel < tracks.length)
+                                            ? tracks[aSel]
+                                            : null;
+                            if (tracks != null) {
+                                for (MediaPlayer.TrackInfo t : tracks) {
+                                    if (t == null) continue;
+                                    if (vTrack == null
+                                            && t.getTrackType()
+                                                    == MediaPlayer.TrackInfo.MEDIA_TRACK_TYPE_VIDEO)
+                                        vTrack = t;
+                                    if (aTrack == null
+                                            && t.getTrackType()
+                                                    == MediaPlayer.TrackInfo.MEDIA_TRACK_TYPE_AUDIO)
+                                        aTrack = t;
+                                }
+                            }
+                            if (vTrack != null && vTrack.getFormat() != null) {
+                                MediaFormat vf = vTrack.getFormat();
+                                String vm = vf.getString(MediaFormat.KEY_MIME);
+                                if (vm != null) info.put("video_mime", vm);
+                                try {
+                                    if (vf.containsKey(MediaFormat.KEY_FRAME_RATE)) {
+                                        info.put(
+                                                "frame_rate",
+                                                vf.getInteger(MediaFormat.KEY_FRAME_RATE));
+                                    }
+                                } catch (Throwable ignored) {
+                                    try {
+                                        info.put(
+                                                "frame_rate",
+                                                vf.getFloat(MediaFormat.KEY_FRAME_RATE));
+                                    } catch (Throwable ignored2) {
+                                    }
+                                }
+                                try {
+                                    if (vf.containsKey(MediaFormat.KEY_BIT_RATE)) {
+                                        info.put(
+                                                "video_bitrate",
+                                                vf.getInteger(MediaFormat.KEY_BIT_RATE));
+                                    }
+                                } catch (Throwable ignored) {
+                                }
+                                if (android.os.Build.VERSION.SDK_INT >= 24) {
+                                    try {
+                                        if (vf.containsKey(MediaFormat.KEY_COLOR_STANDARD))
+                                            info.put(
+                                                    "color_space",
+                                                    vf.getInteger(MediaFormat.KEY_COLOR_STANDARD));
+                                        if (vf.containsKey(MediaFormat.KEY_COLOR_TRANSFER)) {
+                                            int tr = vf.getInteger(MediaFormat.KEY_COLOR_TRANSFER);
+                                            info.put("color_transfer", tr);
+                                            info.put(
+                                                    "hdr",
+                                                    tr == MediaFormat.COLOR_TRANSFER_ST2084
+                                                            || tr == MediaFormat.COLOR_TRANSFER_HLG);
+                                        }
+                                        if (vf.containsKey(MediaFormat.KEY_COLOR_RANGE))
+                                            info.put(
+                                                    "color_range",
+                                                    vf.getInteger(MediaFormat.KEY_COLOR_RANGE));
+                                    } catch (Throwable ignored) {
+                                    }
+                                }
+                            }
+                            if (aTrack != null && aTrack.getFormat() != null) {
+                                MediaFormat af = aTrack.getFormat();
+                                String am = af.getString(MediaFormat.KEY_MIME);
+                                if (am != null) info.put("audio_mime", am);
+                                try {
+                                    if (af.containsKey(MediaFormat.KEY_CHANNEL_COUNT))
+                                        info.put(
+                                                "channels",
+                                                af.getInteger(MediaFormat.KEY_CHANNEL_COUNT));
+                                    if (af.containsKey(MediaFormat.KEY_SAMPLE_RATE))
+                                        info.put(
+                                                "sample_rate",
+                                                af.getInteger(MediaFormat.KEY_SAMPLE_RATE));
+                                    if (af.containsKey(MediaFormat.KEY_BIT_RATE))
+                                        info.put(
+                                                "audio_bitrate",
+                                                af.getInteger(MediaFormat.KEY_BIT_RATE));
+                                } catch (Throwable ignored) {
+                                }
+                                if (aTrack.getLanguage() != null) {
+                                    info.put("audio_language", aTrack.getLanguage());
+                                }
+                            }
+                        }
+                    } catch (Throwable ignored) {
+                    }
+                    return info;
+                });
     }
 
     @Override

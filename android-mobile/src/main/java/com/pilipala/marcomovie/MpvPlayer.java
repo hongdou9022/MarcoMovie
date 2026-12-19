@@ -37,6 +37,8 @@ public final class MpvPlayer extends MoviePlayer {
     static final String ANIME4K_ASSET = "shaders/Anime4K_Upscale_CNN_x2_S.glsl";
     static final String DOVI_P5_SHADER_ASSET = "shaders/DolbyVision_P5_IPT.glsl";
     private static final String DOVI_P5_SHADER_CACHE_NAME = "DolbyVision_P5_IPT_v2.glsl";
+    static final int ERROR_WHAT_VIDEO_FREEZE = -2;
+    static final int ERROR_WHAT_FD_LEAK = -3;
 
     private static volatile Boolean available;
     private static MpvPlayer activeInstance;
@@ -566,6 +568,128 @@ public final class MpvPlayer extends MoviePlayer {
                         + "|tensor[a-z0-9_]*|kirin[a-z0-9_]*)\\b.*");
     }
 
+    private static volatile Boolean cachedAdrenoGlesLibraryPresent;
+    private static volatile boolean processObservedGpuNextFdLeak;
+
+    private static boolean hasSystemAdrenoGlesDriver() {
+        Boolean cached = cachedAdrenoGlesLibraryPresent;
+        if (cached != null) return cached;
+        boolean present = false;
+        try {
+            present =
+                    new File("/vendor/lib64/egl/libGLESv2_adreno.so").exists()
+                            || new File("/vendor/lib/egl/libGLESv2_adreno.so").exists()
+                            || new File("/system/vendor/lib64/egl/libGLESv2_adreno.so").exists();
+        } catch (Throwable ignored) {
+        }
+        cachedAdrenoGlesLibraryPresent = present;
+        return present;
+    }
+
+    /**
+     * Bundled {@code dev.jdtech.mpv:libmpv:0.4.1} embeds {@code libplacebo v7.349.0}, which predates
+     * upstream commit {@code c93aa134a} ("opengl/util: fix sync object leak", Feb 2026). On OpenGL
+     * ES ({@code gpu-context=android} + {@code opengl-es=yes}), {@code gl_poll_callbacks} omits
+     * {@code glDeleteSync(cb.sync)} after every async CPU-&gt;GPU upload ({@code hwdec=mediacodec-copy}
+     * or {@code hwdec=no}) on {@code vo=gpu-next}. On Qualcomm Adreno GPUs every leaked GL fence
+     * retains a kernel {@code anon_inode:sync_file} FD (~24-60 FDs/sec), deterministically hitting
+     * Android's 32,768 FD limit and crashing {@code MediaCodec_loop} after ~9-22.5 minutes; on
+     * other GLES GPUs it triggers {@code GL_OUT_OF_MEMORY} / purple-screen stalls after ~15-20 min.
+     */
+    static boolean isBundledLibplaceboSyncLeakVulnerable() {
+        return true;
+    }
+
+    /**
+     * Detects Qualcomm Adreno platforms where leaked OpenGL ES {@code GLsync} handles consume
+     * kernel {@code anon_inode:sync_file} file descriptors (e.g. OnePlus PLQ110 / Snapdragon 8
+     * Elite {@code board=sun, hw=qcom}, Xiaomi Pad 6, OnePlus 13).
+     */
+    static boolean isAdrenoOpenGlSyncFdLeakPlatform(
+            String hardware, String board, String socModel, boolean adrenoGlesLibraryPresent) {
+        if (adrenoGlesLibraryPresent) return true;
+        String merged =
+                ((hardware == null ? "" : hardware)
+                                + " "
+                                + (board == null ? "" : board)
+                                + " "
+                                + (socModel == null ? "" : socModel))
+                        .toLowerCase(Locale.ROOT)
+                        .trim();
+        if (merged.isEmpty()) return false;
+        if (merged.contains("qcom") || merged.contains("qualcomm") || merged.contains("adreno")) {
+            return true;
+        }
+        return merged.matches(
+                ".*\\b(?:msm\\d+|sdm\\d+|sm\\d{4}[a-z0-9_]*|sun|pineapple|kalama|taro"
+                        + "|lahaina|kona|waipio|crow|cliffs|pakala|canoe)\\b.*");
+    }
+
+    private static boolean isCurrentDeviceAdrenoOpenGl() {
+        String soc = android.os.Build.VERSION.SDK_INT >= 31 ? android.os.Build.SOC_MODEL : "";
+        return isAdrenoOpenGlSyncFdLeakPlatform(
+                android.os.Build.HARDWARE,
+                android.os.Build.BOARD,
+                soc,
+                hasSystemAdrenoGlesDriver());
+    }
+
+    /**
+     * Returns {@code true} only when {@code vo=gpu-next} ({@code libplacebo}) is strictly required
+     * for Dolby Vision IPT-PQ-C2 RPU reshaping. Profile 7/8 streams carrying a standard PQ/HLG
+     * HDR10 base layer (without IPT {@code colormatrix=dolbyvision}) and mislabeled SDR/HDR10
+     * streams whose real color metadata has arrived render cleanly on {@code vo=gpu} via BT.2390
+     * tone-mapping without incurring the {@code libplacebo v7.349.0} OpenGL ES {@code sync_file}
+     * FD leak.
+     */
+    static boolean requiresGpuNextForDolbyVision(
+            int dolbyVisionProfile,
+            String videoColorMatrix,
+            String videoGamma,
+            boolean forcedDoviSw,
+            boolean doviSwActive) {
+        if (dolbyVisionProfile == 5) return true;
+        if (isDolbyVisionColorMatrix(videoColorMatrix)) return true;
+        if (dolbyVisionProfile > 0) {
+            // Known non-Profile-5 Dolby Vision (Profile 7/8 with HDR10/HLG base layer): never
+            // force vo=gpu-next unless colormatrix=dolbyvision was explicitly reported above.
+            return false;
+        }
+        String cm = videoColorMatrix == null ? "" : videoColorMatrix.trim();
+        String gamma = videoGamma == null ? "" : videoGamma.trim();
+        boolean colorMetadataObserved = !cm.isEmpty() || !gamma.isEmpty();
+        if (colorMetadataObserved) {
+            // Real stream color metadata arrived without profile==5 or colormatrix=dolbyvision:
+            // stream is SDR or HDR10/HLG (not IPT-PQ-C2), so vo=gpu handles it without FD leak.
+            return false;
+        }
+        return forcedDoviSw || doviSwActive;
+    }
+
+    /**
+     * Resolves the effective MPV {@code vo} backend taking into account Mali Android 16+ crashes,
+     * runtime VO fallback, and the bundled {@code libplacebo v7.349.0} OpenGL ES {@code sync_file}
+     * FD leak. Keeping SDR, HDR10/HLG, Anime4K, and freeze-recovered {@code mediacodec-copy}
+     * streams on {@code vo=gpu} retains full BT.2390 HDR-&gt;SDR tone-mapping and GLSL shaders while
+     * eliminating both opaque-MediaCodec freezes and 32,768 FD crashes.
+     */
+    static String resolveEffectiveVoForPipeline(
+            boolean unsafeGpuNextMali,
+            boolean voFallbackForcedToGpu,
+            boolean bundledLibplaceboSyncLeak,
+            boolean requireDolbyVisionRpu,
+            boolean anime4k,
+            boolean hdrToneMapping,
+            boolean forceHdrOrDovi) {
+        if (unsafeGpuNextMali || voFallbackForcedToGpu) {
+            return "gpu";
+        }
+        if (bundledLibplaceboSyncLeak) {
+            return requireDolbyVisionRpu ? "gpu-next" : "gpu";
+        }
+        return selectSafeInitialVo(hdrToneMapping, anime4k, forceHdrOrDovi, false);
+    }
+
     private static boolean isCurrentDeviceUnsafeGpuNextMali() {
         String soc = android.os.Build.VERSION.SDK_INT >= 31 ? android.os.Build.SOC_MODEL : "";
         return isUnsafeGpuNextMaliPlatform(
@@ -583,6 +707,199 @@ public final class MpvPlayer extends MoviePlayer {
             boolean unsafeGpuNextMali) {
         if (unsafeGpuNextMali) return "gpu";
         return selectInitialVo(hdrToneMapping, anime4k, forceHdrOrDovi);
+    }
+
+    static int parseProcStatusFdSize(String statusText) {
+        if (statusText == null || statusText.isEmpty()) return -1;
+        String[] lines = statusText.split("\n");
+        for (String line : lines) {
+            if (line == null) continue;
+            String trimmed = line.trim();
+            if (!trimmed.startsWith("FDSize:")) continue;
+            String val = trimmed.substring("FDSize:".length()).trim();
+            int space = val.indexOf(' ');
+            if (space > 0) val = val.substring(0, space);
+            try {
+                int parsed = Integer.parseInt(val);
+                return parsed >= 0 ? parsed : -1;
+            } catch (NumberFormatException ignored) {
+                return -1;
+            }
+        }
+        return -1;
+    }
+
+    /**
+     * Counts live open file descriptors under {@code /proc/self/fd} without ever falling back to
+     * {@code /proc/self/status} {@code FDSize:} (Linux's {@code fdt->max_fds} high-water mark never
+     * shrinks after FDs are closed and would falsify recycle verification and poison subsequent
+     * sessions). Uses streaming {@link java.nio.file.Files#newDirectoryStream} on API 26+ to avoid
+     * allocating large {@code String[]} arrays under FD/memory pressure.
+     */
+    static int sampleCurrentProcessOpenFdCount() {
+        if (android.os.Build.VERSION.SDK_INT >= 26) {
+            try (java.nio.file.DirectoryStream<java.nio.file.Path> stream =
+                    java.nio.file.Files.newDirectoryStream(
+                            java.nio.file.Paths.get("/proc/self/fd"))) {
+                int count = 0;
+                for (java.nio.file.Path ignored : stream) {
+                    count++;
+                }
+                return count > 0 ? count : -1;
+            } catch (Throwable ignored) {
+            }
+        }
+        try {
+            File fdDir = new File("/proc/self/fd");
+            String[] entries = fdDir.list();
+            if (entries != null && entries.length > 0) {
+                return entries.length;
+            }
+        } catch (Throwable ignored) {
+        }
+        return -1;
+    }
+
+    /**
+     * Pure-JVM state machine monitoring live process open file descriptors during active MPV
+     * playback. Catches {@code anon_inode:sync_file} (or driver/MediaCodec) FD leaks long before
+     * Android's hard 32,768 {@code RLIMIT_NOFILE} cliff crashes {@code MediaCodec_loop} with {@code
+     * SIGSEGV}.
+     */
+    static final class FdLeakWatchdog {
+        static final int ACTION_NONE = 0;
+        static final int ACTION_DOWNGRADE_VO_GPU = 1;
+        static final int ACTION_RECYCLE_VO_GPU_NEXT = 2;
+        static final int ACTION_ESCALATE_ENGINE = 3;
+
+        static final int MIN_ACTIVE_LEAK_DELTA = 500;
+        static final int LEAK_DELTA_TRIGGER = 2_400;
+        static final int SOFT_TOTAL_TRIGGER = 4_096;
+        static final int DV5_RECYCLE_DELTA_TRIGGER = 4_800;
+        static final int DV5_RECYCLE_TOTAL_TRIGGER = 6_144;
+        static final int HARD_ESCALATE_TOTAL = 12_288;
+        static final int HARD_ESCALATE_DELTA = 10_000;
+        static final long RECOVERY_COOLDOWN_MS = 6_000L;
+
+        private int baselineFds = -1;
+        private int lastSampleFds = -1;
+        private long lastRecoveryMs = -1L;
+        private int fdsBeforeRecycle = -1;
+        private int baselineBeforeRecycle = -1;
+        private boolean awaitingRecycleVerification;
+        private int ineffectiveRecycleCount;
+        private boolean downgradedToGpu;
+
+        void reset() {
+            baselineFds = -1;
+            lastSampleFds = -1;
+            lastRecoveryMs = -1L;
+            fdsBeforeRecycle = -1;
+            baselineBeforeRecycle = -1;
+            awaitingRecycleVerification = false;
+            ineffectiveRecycleCount = 0;
+            downgradedToGpu = false;
+        }
+
+        void cancelPendingRecycleVerification() {
+            awaitingRecycleVerification = false;
+            fdsBeforeRecycle = -1;
+            baselineBeforeRecycle = -1;
+        }
+
+        int lastSampleFds() {
+            return lastSampleFds;
+        }
+
+        int baselineFds() {
+            return baselineFds;
+        }
+
+        boolean hasDowngradedToGpu() {
+            return downgradedToGpu;
+        }
+
+        int evaluate(
+                long nowMs,
+                boolean playing,
+                int openFds,
+                boolean usingGpuNext,
+                boolean requiresGpuNextDv5) {
+            if (openFds < 0) {
+                return ACTION_NONE;
+            }
+            lastSampleFds = openFds;
+            if (!playing) {
+                return ACTION_NONE;
+            }
+            if (baselineFds < 0) {
+                baselineFds = openFds;
+                return ACTION_NONE;
+            }
+            if (openFds < baselineFds) {
+                baselineFds = openFds;
+            }
+            if (lastRecoveryMs >= 0L && (nowMs - lastRecoveryMs) < RECOVERY_COOLDOWN_MS) {
+                return ACTION_NONE;
+            }
+            if (awaitingRecycleVerification) {
+                awaitingRecycleVerification = false;
+                int leakedBefore = Math.max(0, fdsBeforeRecycle - Math.max(0, baselineBeforeRecycle));
+                int requiredDrop = Math.max(500, (leakedBefore * 3) / 10);
+                if (openFds <= fdsBeforeRecycle - requiredDrop) {
+                    // EGL context teardown reclaimed leaked sync_file FDs; rebase and continue.
+                    baselineFds = openFds;
+                    ineffectiveRecycleCount = 0;
+                    return ACTION_NONE;
+                }
+                ineffectiveRecycleCount++;
+            }
+            int delta = Math.max(0, openFds - baselineFds);
+            boolean activeGrowth = delta >= MIN_ACTIVE_LEAK_DELTA;
+
+            // Always evaluate hard emergency escalation FIRST so a stuck vo=gpu-next (e.g. failed
+            // VO rebind) or runaway leak can NEVER loop forever into the 32,768 FD SIGSEGV cliff.
+            if (openFds >= HARD_ESCALATE_TOTAL
+                    || delta >= HARD_ESCALATE_DELTA
+                    || (downgradedToGpu
+                            && (delta >= LEAK_DELTA_TRIGGER
+                                    || (activeGrowth && openFds >= SOFT_TOTAL_TRIGGER)))) {
+                lastRecoveryMs = nowMs;
+                return ACTION_ESCALATE_ENGINE;
+            }
+
+            if (usingGpuNext) {
+                if (!requiresGpuNextDv5) {
+                    if (delta >= LEAK_DELTA_TRIGGER
+                            || (activeGrowth && openFds >= SOFT_TOTAL_TRIGGER)) {
+                        lastRecoveryMs = nowMs;
+                        downgradedToGpu = true;
+                        baselineFds = openFds;
+                        return ACTION_DOWNGRADE_VO_GPU;
+                    }
+                    return ACTION_NONE;
+                }
+                if (ineffectiveRecycleCount > 0
+                        && (delta >= LEAK_DELTA_TRIGGER
+                                || (activeGrowth && openFds >= SOFT_TOTAL_TRIGGER))) {
+                    // For confirmed DV5, downgrading to legacy vo=gpu without IPT reshaping would
+                    // produce a solid purple/green screen and poison future DV5 playback; cleanly
+                    // escalate to tear down and recreate/fallback the native player instead.
+                    lastRecoveryMs = nowMs;
+                    return ACTION_ESCALATE_ENGINE;
+                }
+                if (delta >= DV5_RECYCLE_DELTA_TRIGGER
+                        || (activeGrowth && openFds >= DV5_RECYCLE_TOTAL_TRIGGER)) {
+                    lastRecoveryMs = nowMs;
+                    fdsBeforeRecycle = openFds;
+                    baselineBeforeRecycle = baselineFds;
+                    awaitingRecycleVerification = true;
+                    return ACTION_RECYCLE_VO_GPU_NEXT;
+                }
+                return ACTION_NONE;
+            }
+            return ACTION_NONE;
+        }
     }
 
     /**
@@ -943,7 +1260,8 @@ public final class MpvPlayer extends MoviePlayer {
             out.add("HLG HDR");
         } else if (g.contains("pq") || g.contains("smpte2084") || g.contains("st2084")) {
             out.add("HDR10");
-        } else if (vc.contains("hevc") || vc.contains("h.265") || vc.contains("h265")) {
+        }
+        if (vc.contains("hevc") || vc.contains("h.265") || vc.contains("h265")) {
             out.add("HEVC");
         } else if (vc.contains("h.264") || vc.contains("h264") || vc.contains("avc")) {
             out.add("H.264");
@@ -990,9 +1308,23 @@ public final class MpvPlayer extends MoviePlayer {
     private volatile long voDelayedFrames = 0;
     private volatile double estimatedVfFps = -1.0;
     private volatile boolean estimatedVfFpsKnown;
+    private static final java.util.concurrent.ExecutorService FD_PROBE_EXECUTOR =
+            java.util.concurrent.Executors.newSingleThreadExecutor(
+                    r -> {
+                        Thread t = new Thread(r, "mpv-fd-probe");
+                        t.setDaemon(true);
+                        return t;
+                    });
+    private static final long FD_PROBE_INTERVAL_MS = 10_000L;
     private boolean voFallbackForcedToGpu;
     private volatile boolean surfaceVisible = true;
     private final VideoFreezeWatchdog freezeWatchdog = new VideoFreezeWatchdog();
+    private final FdLeakWatchdog fdLeakWatchdog = new FdLeakWatchdog();
+    private final java.util.concurrent.atomic.AtomicBoolean fdProbeInFlight =
+            new java.util.concurrent.atomic.AtomicBoolean();
+    private long fdProbeGeneration;
+    private long lastFdProbeDispatchMs;
+    private volatile int lastSampledOpenFds = -1;
     private final Runnable freezeWatchdogTick =
             new Runnable() {
                 @Override
@@ -1000,6 +1332,7 @@ public final class MpvPlayer extends MoviePlayer {
                     if (released || !initialized || !prepared || paused) return;
                     boolean keepRunning = evaluateVideoFreezeWatchdog();
                     if (keepRunning && !released && initialized && prepared && !paused) {
+                        maybeDispatchFdLeakProbe();
                         main.postDelayed(this, 2000L);
                     }
                 }
@@ -1048,6 +1381,29 @@ public final class MpvPlayer extends MoviePlayer {
     private volatile String videoPrimaries = "";
     private volatile String videoColorLevels = "";
     private volatile String videoPixelFormat = "";
+    private volatile String videoHwPixelFormat = "";
+    private volatile double videoSigPeak = -1.0;
+    private volatile int sourceVideoWidth;
+    private volatile int sourceVideoHeight;
+    private volatile double videoBitrateBps = -1.0;
+    private volatile double audioBitrateBps = -1.0;
+    private volatile double containerFps = -1.0;
+    private volatile double avsyncSec = Double.NaN;
+    private volatile int audioSampleRate = -1;
+    private volatile int audioChannels = -1;
+    private volatile String audioHrChannels = "";
+    private volatile String currentAo = "";
+    private volatile String currentVo = "";
+    private volatile String audioOutFormat = "";
+    private volatile int audioOutSampleRate = -1;
+    private volatile int audioOutChannels = -1;
+    private volatile String audioOutHrChannels = "";
+    private volatile String audioFilters = "";
+    private volatile double demuxerCacheDurationSec = -1.0;
+    private volatile long demuxerCacheFwBytes = -1L;
+    private volatile long demuxerCacheTotalBytes = -1L;
+    private volatile long cacheSpeedBps = -1L;
+    private volatile long mpvFileSizeBytes = -1L;
     private volatile int dolbyVisionProfile = -1;
     private volatile String hwdecCurrent = "";
     private boolean doviSwSwitched;
@@ -1103,6 +1459,68 @@ public final class MpvPlayer extends MoviePlayer {
                         } else if ("hwdec-current".equals(property)) {
                             hwdecCurrent = "";
                             colorRefresh.request();
+                        } else if ("video-codec".equals(property)) {
+                            videoCodec = "";
+                        } else if ("audio-codec-name".equals(property)) {
+                            audioCodec = "";
+                        } else if ("file-format".equals(property)) {
+                            fileFormat = "";
+                        } else if ("video-params/gamma".equals(property)) {
+                            videoGamma = "";
+                        } else if ("video-params/colormatrix".equals(property)) {
+                            videoColorMatrix = "";
+                        } else if ("video-params/primaries".equals(property)) {
+                            videoPrimaries = "";
+                        } else if ("video-params/colorlevels".equals(property)) {
+                            videoColorLevels = "";
+                        } else if ("video-params/pixelformat".equals(property)) {
+                            videoPixelFormat = "";
+                        } else if ("video-params/hw-pixelformat".equals(property)) {
+                            videoHwPixelFormat = "";
+                        } else if ("video-params/sig-peak".equals(property)) {
+                            videoSigPeak = -1.0;
+                        } else if ("video-params/w".equals(property)) {
+                            sourceVideoWidth = 0;
+                        } else if ("video-params/h".equals(property)) {
+                            sourceVideoHeight = 0;
+                        } else if ("video-bitrate".equals(property)) {
+                            videoBitrateBps = -1.0;
+                        } else if ("audio-bitrate".equals(property)) {
+                            audioBitrateBps = -1.0;
+                        } else if ("container-fps".equals(property)) {
+                            containerFps = -1.0;
+                        } else if ("avsync".equals(property)) {
+                            avsyncSec = Double.NaN;
+                        } else if ("audio-params/samplerate".equals(property)) {
+                            audioSampleRate = -1;
+                        } else if ("audio-params/channel-count".equals(property)) {
+                            audioChannels = -1;
+                        } else if ("audio-params/hr-channels".equals(property)) {
+                            audioHrChannels = "";
+                        } else if ("current-ao".equals(property)) {
+                            currentAo = "";
+                        } else if ("current-vo".equals(property)) {
+                            currentVo = "";
+                        } else if ("audio-out-params/format".equals(property)) {
+                            audioOutFormat = "";
+                        } else if ("audio-out-params/samplerate".equals(property)) {
+                            audioOutSampleRate = -1;
+                        } else if ("audio-out-params/channel-count".equals(property)) {
+                            audioOutChannels = -1;
+                        } else if ("audio-out-params/hr-channels".equals(property)) {
+                            audioOutHrChannels = "";
+                        } else if ("af".equals(property)) {
+                            audioFilters = "";
+                        } else if ("demuxer-cache-duration".equals(property)) {
+                            demuxerCacheDurationSec = -1.0;
+                        } else if ("demuxer-cache-state/fw-bytes".equals(property)) {
+                            demuxerCacheFwBytes = -1L;
+                        } else if ("demuxer-cache-state/total-bytes".equals(property)) {
+                            demuxerCacheTotalBytes = -1L;
+                        } else if ("cache-speed".equals(property)) {
+                            cacheSpeedBps = -1L;
+                        } else if ("file-size".equals(property)) {
+                            mpvFileSizeBytes = -1L;
                         } else if ("current-tracks/video/dolby-vision-profile".equals(property)) {
                             boolean wasHdr = isHdrVideo();
                             dolbyVisionProfile = -1;
@@ -1134,6 +1552,26 @@ public final class MpvPlayer extends MoviePlayer {
                             decoderDrops = value;
                         } else if ("vo-delayed-frame-count".equals(property)) {
                             voDelayedFrames = Math.max(0L, value);
+                        } else if ("video-params/w".equals(property)) {
+                            sourceVideoWidth = (int) Math.max(0L, value);
+                        } else if ("video-params/h".equals(property)) {
+                            sourceVideoHeight = (int) Math.max(0L, value);
+                        } else if ("audio-params/samplerate".equals(property)) {
+                            audioSampleRate = (int) value;
+                        } else if ("audio-params/channel-count".equals(property)) {
+                            audioChannels = (int) value;
+                        } else if ("audio-out-params/samplerate".equals(property)) {
+                            audioOutSampleRate = (int) value;
+                        } else if ("audio-out-params/channel-count".equals(property)) {
+                            audioOutChannels = (int) value;
+                        } else if ("demuxer-cache-state/fw-bytes".equals(property)) {
+                            demuxerCacheFwBytes = value;
+                        } else if ("demuxer-cache-state/total-bytes".equals(property)) {
+                            demuxerCacheTotalBytes = value;
+                        } else if ("cache-speed".equals(property)) {
+                            cacheSpeedBps = value;
+                        } else if ("file-size".equals(property)) {
+                            mpvFileSizeBytes = value;
                         } else if ("current-tracks/video/dolby-vision-profile".equals(property)) {
                             int nextProfile = (int) value;
                             boolean wasHdr = isHdrVideo();
@@ -1164,6 +1602,18 @@ public final class MpvPlayer extends MoviePlayer {
                         } else if ("estimated-vf-fps".equals(property) && !Double.isNaN(value)) {
                             estimatedVfFps = Math.max(0.0, value);
                             estimatedVfFpsKnown = true;
+                        } else if ("container-fps".equals(property) && !Double.isNaN(value)) {
+                            containerFps = value;
+                        } else if ("video-bitrate".equals(property) && !Double.isNaN(value)) {
+                            videoBitrateBps = value;
+                        } else if ("audio-bitrate".equals(property) && !Double.isNaN(value)) {
+                            audioBitrateBps = value;
+                        } else if ("video-params/sig-peak".equals(property) && !Double.isNaN(value)) {
+                            videoSigPeak = value;
+                        } else if ("avsync".equals(property) && !Double.isNaN(value)) {
+                            avsyncSec = value;
+                        } else if ("demuxer-cache-duration".equals(property) && !Double.isNaN(value)) {
+                            demuxerCacheDurationSec = value;
                         } else if ("demuxer-cache-time".equals(property)) {
                             cacheEndMs = HudBuffer.cacheEnd(value);
                         } else if ("duration".equals(property) && value > 0) {
@@ -1239,6 +1689,20 @@ public final class MpvPlayer extends MoviePlayer {
                         } else if ("video-params/pixelformat".equals(property)) {
                             videoPixelFormat = text;
                             outputRefresh.request();
+                        } else if ("video-params/hw-pixelformat".equals(property)) {
+                            videoHwPixelFormat = text;
+                        } else if ("audio-params/hr-channels".equals(property)) {
+                            audioHrChannels = text;
+                        } else if ("current-ao".equals(property)) {
+                            currentAo = text;
+                        } else if ("current-vo".equals(property)) {
+                            currentVo = text;
+                        } else if ("audio-out-params/format".equals(property)) {
+                            audioOutFormat = text;
+                        } else if ("audio-out-params/hr-channels".equals(property)) {
+                            audioOutHrChannels = text;
+                        } else if ("af".equals(property)) {
+                            audioFilters = text;
                         } else if ("hwdec-current".equals(property)) {
                             hwdecCurrent = text;
                             colorRefresh.request();
@@ -1293,6 +1757,120 @@ public final class MpvPlayer extends MoviePlayer {
     private int remoteBufferSeconds = 30;
     private int remoteMaxBufferBytes = 64 * 1024 * 1024;
     private int remoteBackBufferBytes = 16 * 1024 * 1024;
+    private volatile int subSize = 45;
+    private volatile int subBottomDp = 24;
+    private volatile int subStylePreset = 0;
+    private volatile int subWeight = 50;
+    private volatile int subOffsetX = 0;
+    private volatile int lastAppliedSubSize = Integer.MIN_VALUE;
+    private volatile int lastAppliedSubBottom = Integer.MIN_VALUE;
+    private volatile int lastAppliedSubPreset = Integer.MIN_VALUE;
+    private volatile int lastAppliedSubWeight = Integer.MIN_VALUE;
+    private volatile int lastAppliedSubOffsetX = Integer.MIN_VALUE;
+
+    static Map<String, String> buildMpvSubtitleOptions(
+            int size, int bottomDp, int stylePreset, int weight, int offsetX) {
+        int clampedSize = Prefs.clampSubtitleSize(size);
+        int clampedBottom = Prefs.clampSubtitleBottom(bottomDp);
+        int clampedPreset = Prefs.clampSubtitleStyle(stylePreset);
+        int clampedWeight = Prefs.clampSubtitleWeight(weight);
+        int clampedOffsetX = Prefs.clampSubtitleOffsetX(offsetX);
+
+        double subScale = Math.max(0.55, Math.min(1.60, clampedSize / 45.0));
+        // Cap sub-pos <= 100 so bottom subtitle lines are never clipped off 16:9 screens.
+        // Monotonic across 0..180dp: 0dp -> 100, 24dp -> 91, 110dp -> 60, 180dp -> 35.
+        int subPos = Math.max(35, Math.min(100, Math.round(100f - clampedBottom * 0.36f)));
+        int fgArgb = SubtitleOverlayView.STYLE_COLORS[clampedPreset];
+        String subColor = String.format(Locale.US, "#FF%06X", fgArgb & 0xFFFFFF);
+        boolean boxBg = clampedPreset == 5 || clampedPreset == 6;
+        boolean shadowOnly = clampedPreset == 7;
+        // Note: in libmpv 0.39, sub-shadow-color is an alias of sub-back-color.
+        // Set sub-border-style + sub-back-color once without emitting sub-shadow-color.
+        String subBorderStyle = boxBg ? "background-box" : "outline-and-shadow";
+        String subBackColor =
+                boxBg ? "#88000000" : (shadowOnly ? "#DD000000" : "#00000000");
+        String subBorderColor =
+                shadowOnly ? "#00000000" : (clampedWeight < 30 ? "#CC000000" : "#F2000000");
+        double borderSize = shadowOnly ? 0.0 : (1.2 + (clampedWeight / 100.0) * 3.0);
+        String subShadowOffset = shadowOnly ? "3.0" : "0.0";
+        String subBold = clampedWeight >= 55 ? "yes" : "no";
+
+        // Always keep sub-ass-override=scale so ASS typesetting/positioning stays intact,
+        // and apply explicit style overrides via sub-ass-style-overrides when customized.
+        StringBuilder assStyleOv = new StringBuilder();
+        if (clampedPreset != 0 || clampedWeight != 50) {
+            int r = (fgArgb >> 16) & 0xFF;
+            int g = (fgArgb >> 8) & 0xFF;
+            int b = fgArgb & 0xFF;
+            assStyleOv.append(String.format(Locale.US, "PrimaryColour=&H00%02X%02X%02X", b, g, r));
+            assStyleOv.append(",Bold=").append(clampedWeight >= 55 ? "1" : "0");
+            if (boxBg) {
+                assStyleOv.append(",BorderStyle=3,BackColour=&H77000000");
+            } else if (shadowOnly) {
+                assStyleOv.append(",BorderStyle=1,Outline=0,Shadow=3,BackColour=&H22000000");
+            } else {
+                assStyleOv.append(",BorderStyle=1");
+            }
+        }
+
+        String alignX;
+        int marginX;
+        if (clampedOffsetX < -30) {
+            alignX = "left";
+            // Monotonic leftward travel: -31 -> 97px, -100 -> 0px from left edge.
+            marginX = Math.max(0, Math.round((100 + clampedOffsetX) * 1.4f));
+        } else if (clampedOffsetX > 30) {
+            alignX = "right";
+            // Monotonic rightward travel: +31 -> 97px, +100 -> 0px from right edge.
+            marginX = Math.max(0, Math.round((100 - clampedOffsetX) * 1.4f));
+        } else {
+            alignX = "center";
+            marginX = 25;
+        }
+
+        Map<String, String> out = new LinkedHashMap<>();
+        out.put("sub-scale", String.format(Locale.US, "%.2f", subScale));
+        out.put("sub-scale-by-window", "yes");
+        out.put("sub-use-margins", "yes");
+        out.put("sub-pos", String.valueOf(subPos));
+        out.put("sub-color", subColor);
+        out.put("sub-border-style", subBorderStyle);
+        out.put("sub-back-color", subBackColor);
+        out.put("sub-border-color", subBorderColor);
+        out.put("sub-border-size", String.format(Locale.US, "%.1f", borderSize));
+        out.put("sub-shadow-offset", subShadowOffset);
+        out.put("sub-bold", subBold);
+        out.put("sub-ass-override", "scale");
+        out.put("sub-ass-style-overrides", assStyleOv.toString());
+        out.put("sub-align-x", alignX);
+        out.put("sub-margin-x", String.valueOf(marginX));
+        return out;
+    }
+
+    private void applyMpvSubtitlePropsLocked() {
+        if (released || !initialized) return;
+        if (lastAppliedSubSize == subSize
+                && lastAppliedSubBottom == subBottomDp
+                && lastAppliedSubPreset == subStylePreset
+                && lastAppliedSubWeight == subWeight
+                && lastAppliedSubOffsetX == subOffsetX) {
+            return;
+        }
+        Map<String, String> opts =
+                buildMpvSubtitleOptions(
+                        subSize, subBottomDp, subStylePreset, subWeight, subOffsetX);
+        for (Map.Entry<String, String> entry : opts.entrySet()) {
+            try {
+                MPVLib.setPropertyString(entry.getKey(), entry.getValue());
+            } catch (Throwable ignored) {
+            }
+        }
+        lastAppliedSubSize = subSize;
+        lastAppliedSubBottom = subBottomDp;
+        lastAppliedSubPreset = subStylePreset;
+        lastAppliedSubWeight = subWeight;
+        lastAppliedSubOffsetX = subOffsetX;
+    }
 
     private void initNativeMpv() {
         int decoderMode = prefs.getInt(Prefs.DECODER_MODE, 0);
@@ -1301,15 +1879,25 @@ public final class MpvPlayer extends MoviePlayer {
         boolean eglHdrPassthrough = supportsAndroidEglHdrPassthrough();
         boolean is64Bit = is64BitProcess();
         String unsafeCsv = prefs.getString(Prefs.MPV_UNSAFE_DIRECT_CODECS, "");
-        voFallbackForcedToGpu = isCurrentDeviceUnsafeGpuNextMali();
+        voFallbackForcedToGpu = isCurrentDeviceUnsafeGpuNextMali() || processObservedGpuNextFdLeak;
         configuredVo =
-                selectSafeInitialVo(
-                        hdrToneMappingActive, anime4kActive, false, voFallbackForcedToGpu);
+                resolveEffectiveVoForPipeline(
+                        isCurrentDeviceUnsafeGpuNextMali(),
+                        voFallbackForcedToGpu,
+                        isBundledLibplaceboSyncLeakVulnerable(),
+                        false,
+                        anime4kActive,
+                        hdrToneMappingActive,
+                        false);
         if (voFallbackForcedToGpu) {
             AppLog.i(
                     "MpvPlayer",
-                    "Mali/Android 16+ GLES driver guard active; forcing vo=gpu to prevent"
-                            + " libGLES_mali glGetQueryObjectuiv SIGSEGV");
+                    "GPU-next guard active; forcing vo=gpu to prevent native GLES driver crash / FD leak");
+        } else if (isBundledLibplaceboSyncLeakVulnerable() && isCurrentDeviceAdrenoOpenGl()) {
+            AppLog.i(
+                    "MpvPlayer",
+                    "Adreno OpenGL ES sync_file guard active; keeping non-DV5 pipelines on vo=gpu"
+                            + " (BT.2390 HDR & Anime4K intact)");
         }
         configuredHwdec =
                 selectInitialHwdecMode(
@@ -1355,10 +1943,28 @@ public final class MpvPlayer extends MoviePlayer {
             MPVLib.setOptionString("hr-seek-framedrop", "yes");
             MPVLib.setOptionString("sub-auto", "no");
             MPVLib.setOptionString("sub-ass", "yes");
-            MPVLib.setOptionString("sub-ass-override", "scale");
             MPVLib.setOptionString("sub-codepage", "utf8:gb18030");
             MPVLib.setOptionString("embeddedfonts", "yes");
             MPVLib.setOptionString("sub-font-size", "44");
+            subSize = Prefs.clampSubtitleSize(prefs.getInt(Prefs.SUBTITLE_SIZE, 45));
+            subBottomDp = Prefs.clampSubtitleBottom(prefs.getInt(Prefs.SUBTITLE_BOTTOM, 24));
+            subStylePreset = Prefs.clampSubtitleStyle(prefs.getInt(Prefs.SUBTITLE_STYLE, 0));
+            subWeight = Prefs.clampSubtitleWeight(prefs.getInt(Prefs.SUBTITLE_WEIGHT, 50));
+            subOffsetX = Prefs.clampSubtitleOffsetX(prefs.getInt(Prefs.SUBTITLE_OFFSET_X, 0));
+            for (Map.Entry<String, String> subOpt :
+                    buildMpvSubtitleOptions(
+                                    subSize, subBottomDp, subStylePreset, subWeight, subOffsetX)
+                            .entrySet()) {
+                try {
+                    MPVLib.setOptionString(subOpt.getKey(), subOpt.getValue());
+                } catch (Throwable ignored) {
+                }
+            }
+            lastAppliedSubSize = subSize;
+            lastAppliedSubBottom = subBottomDp;
+            lastAppliedSubPreset = subStylePreset;
+            lastAppliedSubWeight = subWeight;
+            lastAppliedSubOffsetX = subOffsetX;
             File mpvFontCfgDir = prepareMpvFontConfigDir(context);
             if (mpvFontCfgDir != null) {
                 // libmpv defaults config=no, causing mp_init_paths() to wipe config-dir to "" so
@@ -1400,7 +2006,7 @@ public final class MpvPlayer extends MoviePlayer {
                 MPVLib.setOptionString("target-trc", "srgb");
                 MPVLib.setOptionString("target-peak", "203");
                 MPVLib.setOptionString("tone-mapping", "bt.2390");
-                MPVLib.setOptionString("gamut-mapping-mode", "perceptual");
+                MPVLib.setOptionString("gamut-mapping-mode", "auto");
             }
             brightToneMappingApplied = hdrToneMappingActive;
             if (anime4kActive && !anime4kShaderPath.isEmpty()) {
@@ -1433,6 +2039,29 @@ public final class MpvPlayer extends MoviePlayer {
             MPVLib.observeProperty("video-params/primaries", MPVLib.MPV_FORMAT_STRING);
             MPVLib.observeProperty("video-params/colorlevels", MPVLib.MPV_FORMAT_STRING);
             MPVLib.observeProperty("video-params/pixelformat", MPVLib.MPV_FORMAT_STRING);
+            MPVLib.observeProperty("video-params/hw-pixelformat", MPVLib.MPV_FORMAT_STRING);
+            MPVLib.observeProperty("video-params/sig-peak", MPVLib.MPV_FORMAT_DOUBLE);
+            MPVLib.observeProperty("video-params/w", MPVLib.MPV_FORMAT_INT64);
+            MPVLib.observeProperty("video-params/h", MPVLib.MPV_FORMAT_INT64);
+            MPVLib.observeProperty("video-bitrate", MPVLib.MPV_FORMAT_DOUBLE);
+            MPVLib.observeProperty("audio-bitrate", MPVLib.MPV_FORMAT_DOUBLE);
+            MPVLib.observeProperty("container-fps", MPVLib.MPV_FORMAT_DOUBLE);
+            MPVLib.observeProperty("avsync", MPVLib.MPV_FORMAT_DOUBLE);
+            MPVLib.observeProperty("audio-params/samplerate", MPVLib.MPV_FORMAT_INT64);
+            MPVLib.observeProperty("audio-params/channel-count", MPVLib.MPV_FORMAT_INT64);
+            MPVLib.observeProperty("audio-params/hr-channels", MPVLib.MPV_FORMAT_STRING);
+            MPVLib.observeProperty("current-ao", MPVLib.MPV_FORMAT_STRING);
+            MPVLib.observeProperty("current-vo", MPVLib.MPV_FORMAT_STRING);
+            MPVLib.observeProperty("audio-out-params/format", MPVLib.MPV_FORMAT_STRING);
+            MPVLib.observeProperty("audio-out-params/samplerate", MPVLib.MPV_FORMAT_INT64);
+            MPVLib.observeProperty("audio-out-params/channel-count", MPVLib.MPV_FORMAT_INT64);
+            MPVLib.observeProperty("audio-out-params/hr-channels", MPVLib.MPV_FORMAT_STRING);
+            MPVLib.observeProperty("af", MPVLib.MPV_FORMAT_STRING);
+            MPVLib.observeProperty("demuxer-cache-duration", MPVLib.MPV_FORMAT_DOUBLE);
+            MPVLib.observeProperty("demuxer-cache-state/fw-bytes", MPVLib.MPV_FORMAT_INT64);
+            MPVLib.observeProperty("demuxer-cache-state/total-bytes", MPVLib.MPV_FORMAT_INT64);
+            MPVLib.observeProperty("cache-speed", MPVLib.MPV_FORMAT_INT64);
+            MPVLib.observeProperty("file-size", MPVLib.MPV_FORMAT_INT64);
             MPVLib.observeProperty(
                     "current-tracks/video/dolby-vision-profile", MPVLib.MPV_FORMAT_INT64);
             MPVLib.observeProperty("hwdec-current", MPVLib.MPV_FORMAT_STRING);
@@ -1823,6 +2452,7 @@ public final class MpvPlayer extends MoviePlayer {
                     }
                 }
             }
+            applyMpvSubtitlePropsLocked();
             if (wantPlay) {
                 MPVLib.setPropertyBoolean("pause", Boolean.FALSE);
                 scheduleFreezeWatchdog();
@@ -1935,6 +2565,19 @@ public final class MpvPlayer extends MoviePlayer {
             return true;
         } catch (Throwable error) {
             AppLog.w("MpvPlayer", "rebindAttachedSurfaceVo failed vo=" + targetVo, error);
+            if (!"gpu".equalsIgnoreCase(targetVo)
+                    && !released
+                    && initialized
+                    && hasValidAttachedSurface()) {
+                try {
+                    configuredVo = "gpu";
+                    syncDolbyVisionFallbackShader();
+                    MPVLib.setPropertyString("vo", "gpu");
+                    applyMpvAspectLocked(aspectMode);
+                    return true;
+                } catch (Throwable ignored) {
+                }
+            }
             return false;
         }
     }
@@ -2210,9 +2853,11 @@ public final class MpvPlayer extends MoviePlayer {
         String merged =
                 (t.optString("title", "") + " " + t.optString("codec", ""))
                         .toLowerCase(Locale.ROOT);
-        return merged.contains("dovi")
-                || merged.contains("dolby")
-                || merged.contains("杜比")
+        if (merged.contains("dovi")
+                || merged.contains("dolby vision")
+                || merged.contains("dolby-vision")
+                || merged.contains("dolby_vision")
+                || merged.contains("杜比视界")
                 || merged.contains("dvhe")
                 || merged.contains("dvh1")
                 || merged.contains("dav1.")
@@ -2225,7 +2870,10 @@ public final class MpvPlayer extends MoviePlayer {
                 || merged.contains("hev1.8.")
                 || merged.contains("hvc1.8.")
                 || merged.contains("hev1.08.")
-                || merged.contains("hvc1.08.");
+                || merged.contains("hvc1.08.")) {
+            return true;
+        }
+        return false;
     }
 
     static boolean is10BitCodecProfileTrack(JSONObject t) {
@@ -2373,7 +3021,7 @@ public final class MpvPlayer extends MoviePlayer {
             MPVLib.setPropertyString("target-trc", "srgb");
             MPVLib.setPropertyString("target-peak", "203");
             MPVLib.setPropertyString("tone-mapping", "bt.2390");
-            MPVLib.setPropertyString("gamut-mapping-mode", "perceptual");
+            MPVLib.setPropertyString("gamut-mapping-mode", "auto");
         } catch (Throwable ignored) {
         }
     }
@@ -2437,17 +3085,25 @@ public final class MpvPlayer extends MoviePlayer {
             configuredHwdec = sdrHwdec;
             MPVLib.setPropertyString("hwdec", configuredHwdec);
         }
+        String baseSdrVo = selectInitialVo(hdrToneMappingActive, anime4kActive, false);
         String sdrVo =
-                voFallbackForcedToGpu
-                        ? "gpu"
-                        : selectInitialVo(hdrToneMappingActive, anime4kActive, false);
+                resolveEffectiveVoForPipeline(
+                        isCurrentDeviceUnsafeGpuNextMali(),
+                        voFallbackForcedToGpu,
+                        isBundledLibplaceboSyncLeakVulnerable(),
+                        false,
+                        "gpu-next".equals(baseSdrVo),
+                        hdrToneMappingActive,
+                        false);
         if (!sdrVo.equalsIgnoreCase(configuredVo)) {
             configuredVo = sdrVo;
+            syncDolbyVisionFallbackShader();
             if (hasValidAttachedSurface()) {
                 rebindAttachedSurfaceVo(configuredVo, lastSurfaceWidth, lastSurfaceHeight);
             }
+        } else {
+            syncDolbyVisionFallbackShader();
         }
-        syncDolbyVisionFallbackShader();
     }
 
     private boolean maybePreferSdrSiblingVideoTrackOnLoad() {
@@ -2532,58 +3188,97 @@ public final class MpvPlayer extends MoviePlayer {
                 activeHw,
                 forcedDoviSw)) {
             ensureDolbyVisionPipeline();
-        } else if (hdrToneMappingActive && isHdrVideo()) {
-            applyBrightSdrToneMappingProperties();
-            boolean needHwdecCopy =
-                    !"no".equalsIgnoreCase(configuredHwdec)
-                            && !"mediacodec-copy".equalsIgnoreCase(configuredHwdec);
-            boolean needGpuNext =
-                    !voFallbackForcedToGpu && !"gpu-next".equalsIgnoreCase(configuredVo);
-            if (needHwdecCopy || needGpuNext) {
-                // Always promote HDR10/HLG streams off opaque zero-copy hwdec=mediacodec onto
-                // hwdec=mediacodec-copy (+ vo=gpu-next where safe) so mpv performs single-pass
-                // BT.2390 tone-mapping on raw YUV planes instead of letting Adreno/Mali
-                // samplerExternalOES double-map PQ/BT.2020 textures into crushed dark output.
-                boolean mayBeOpaqueMediaCodec =
-                        "mediacodec".equalsIgnoreCase(hwdecCurrent)
-                                || (hwdecCurrent.isEmpty() && (prepared || loadfileDispatched));
-                boolean hwdecChanged = false;
-                if (needHwdecCopy) {
-                    configuredHwdec = "mediacodec-copy";
-                    hwdecChanged = true;
-                    try {
-                        MPVLib.setPropertyString("hwdec", "mediacodec-copy");
-                    } catch (Throwable ignored) {
-                    }
+        } else {
+            boolean colorMetaReady =
+                    (videoColorMatrix != null && !videoColorMatrix.trim().isEmpty())
+                            || (videoGamma != null && !videoGamma.trim().isEmpty());
+            if (doviSwSwitched
+                    && colorMetaReady
+                    && dolbyVisionProfile <= 0
+                    && !isDolbyVisionColorMatrix(videoColorMatrix)) {
+                doviSwSwitched = false;
+            }
+            boolean stillNeedsGpuNext =
+                    !voFallbackForcedToGpu
+                            && requiresGpuNextForDolbyVision(
+                                    dolbyVisionProfile,
+                                    videoColorMatrix,
+                                    videoGamma,
+                                    forcedDoviSw,
+                                    doviSwSwitched);
+            if ("gpu-next".equalsIgnoreCase(configuredVo)
+                    && isBundledLibplaceboSyncLeakVulnerable()
+                    && !stillNeedsGpuNext) {
+                configuredVo = "gpu";
+                syncDolbyVisionFallbackShader();
+                if (hasValidAttachedSurface()) {
+                    rebindAttachedSurfaceVo("gpu", lastSurfaceWidth, lastSurfaceHeight);
                 }
-                if (needGpuNext) {
-                    configuredVo = "gpu-next";
-                    if (hasValidAttachedSurface()) {
-                        rebindAttachedSurfaceVo("gpu-next", lastSurfaceWidth, lastSurfaceHeight);
-                    }
-                }
-                if (hwdecChanged && mayBeOpaqueMediaCodec) {
-                    if (prepared) {
-                        pendingDoviKeyframeResync = false;
-                        PendingSeek ps = pendingSeek.get();
-                        long nowMs = SystemClock.elapsedRealtime();
-                        double pTarget = ps != null ? ps.targetSec : -1.0;
-                        long pIssued = ps != null ? ps.issuedAtMs : 0L;
-                        boolean usePending = isFreshPendingSeek(pTarget, pIssued, nowMs);
-                        double resyncSec =
-                                resolveResyncTargetSec(positionSec, pTarget, pIssued, nowMs);
-                        String seekMode = usePending ? "absolute" : "absolute+keyframes";
+            }
+            if (hdrToneMappingActive && isHdrVideo()) {
+                applyBrightSdrToneMappingProperties();
+                boolean needHwdecCopy =
+                        !"no".equalsIgnoreCase(configuredHwdec)
+                                && !"mediacodec-copy".equalsIgnoreCase(configuredHwdec);
+                String desiredHdrVo =
+                        resolveEffectiveVoForPipeline(
+                                isCurrentDeviceUnsafeGpuNextMali(),
+                                voFallbackForcedToGpu,
+                                isBundledLibplaceboSyncLeakVulnerable(),
+                                false,
+                                anime4kActive,
+                                hdrToneMappingActive,
+                                true);
+                boolean needGpuNext =
+                        "gpu-next".equalsIgnoreCase(desiredHdrVo)
+                                && !"gpu-next".equalsIgnoreCase(configuredVo);
+                if (needHwdecCopy || needGpuNext) {
+                    // Always promote HDR10/HLG streams off opaque zero-copy hwdec=mediacodec onto
+                    // hwdec=mediacodec-copy so mpv performs single-pass BT.2390 tone-mapping on raw
+                    // YUV planes instead of letting Adreno/Mali samplerExternalOES double-map
+                    // PQ/BT.2020 textures into crushed dark output, while keeping vo=gpu on
+                    // libplacebo v7.349.0 to prevent per-frame OpenGL ES sync_file FD leaks.
+                    boolean mayBeOpaqueMediaCodec =
+                            "mediacodec".equalsIgnoreCase(hwdecCurrent)
+                                    || (hwdecCurrent.isEmpty() && (prepared || loadfileDispatched));
+                    boolean hwdecChanged = false;
+                    if (needHwdecCopy) {
+                        configuredHwdec = "mediacodec-copy";
+                        hwdecChanged = true;
                         try {
-                            MPVLib.command(
-                                    new String[] {
-                                        "seek",
-                                        String.format(Locale.ROOT, "%.3f", resyncSec),
-                                        seekMode
-                                    });
+                            MPVLib.setPropertyString("hwdec", "mediacodec-copy");
                         } catch (Throwable ignored) {
                         }
-                    } else if (loadfileDispatched) {
-                        pendingDoviKeyframeResync = true;
+                    }
+                    if (needGpuNext) {
+                        configuredVo = "gpu-next";
+                        if (hasValidAttachedSurface()) {
+                            rebindAttachedSurfaceVo("gpu-next", lastSurfaceWidth, lastSurfaceHeight);
+                        }
+                    }
+                    if (hwdecChanged && mayBeOpaqueMediaCodec) {
+                        if (prepared) {
+                            pendingDoviKeyframeResync = false;
+                            PendingSeek ps = pendingSeek.get();
+                            long nowMs = SystemClock.elapsedRealtime();
+                            double pTarget = ps != null ? ps.targetSec : -1.0;
+                            long pIssued = ps != null ? ps.issuedAtMs : 0L;
+                            boolean usePending = isFreshPendingSeek(pTarget, pIssued, nowMs);
+                            double resyncSec =
+                                    resolveResyncTargetSec(positionSec, pTarget, pIssued, nowMs);
+                            String seekMode = usePending ? "absolute" : "absolute+keyframes";
+                            try {
+                                MPVLib.command(
+                                        new String[] {
+                                            "seek",
+                                            String.format(Locale.ROOT, "%.3f", resyncSec),
+                                            seekMode
+                                        });
+                            } catch (Throwable ignored) {
+                            }
+                        } else if (loadfileDispatched) {
+                            pendingDoviKeyframeResync = true;
+                        }
                     }
                 }
             }
@@ -2707,6 +3402,7 @@ public final class MpvPlayer extends MoviePlayer {
                             + "); falling back to vo=gpu + keyframe resync");
             voFallbackForcedToGpu = true;
             configuredVo = "gpu";
+            syncDolbyVisionFallbackShader();
             if (rebindAttachedSurfaceVo("gpu", lastSurfaceWidth, lastSurfaceHeight)) {
                 resyncVideoPipelineAfterVoRecovery();
             }
@@ -2743,6 +3439,119 @@ public final class MpvPlayer extends MoviePlayer {
             return false;
         }
         return true;
+    }
+
+    private void maybeDispatchFdLeakProbe() {
+        if (released || !initialized || !prepared || paused) return;
+        long nowMs = SystemClock.elapsedRealtime();
+        if (lastFdProbeDispatchMs > 0L && (nowMs - lastFdProbeDispatchMs) < FD_PROBE_INTERVAL_MS) {
+            return;
+        }
+        if (!fdProbeInFlight.compareAndSet(false, true)) return;
+        lastFdProbeDispatchMs = nowMs;
+        final long sessionGen = fdProbeGeneration;
+        try {
+            FD_PROBE_EXECUTOR.execute(
+                    () -> {
+                        int openFds = -1;
+                        try {
+                            openFds = sampleCurrentProcessOpenFdCount();
+                        } catch (Throwable ignored) {
+                        } finally {
+                            fdProbeInFlight.set(false);
+                        }
+                        if (openFds < 0 || released) return;
+                        final int sampled = openFds;
+                        main.post(() -> handleFdLeakSampleOnMain(sessionGen, sampled));
+                    });
+        } catch (Throwable ignored) {
+            fdProbeInFlight.set(false);
+        }
+    }
+
+    private void handleFdLeakSampleOnMain(long sessionGen, int openFds) {
+        if (released || !initialized || !prepared || paused || sessionGen != fdProbeGeneration) {
+            return;
+        }
+        lastSampledOpenFds = openFds;
+        boolean usingGpuNext =
+                "gpu-next".equalsIgnoreCase(configuredVo)
+                        || "gpu-next".equalsIgnoreCase(currentVo);
+        boolean requiresDv5GpuNext =
+                requiresGpuNextForDolbyVision(
+                        dolbyVisionProfile,
+                        videoColorMatrix,
+                        videoGamma,
+                        isEffectiveForcedDoviSw(),
+                        doviSwSwitched);
+        int action =
+                fdLeakWatchdog.evaluate(
+                        SystemClock.elapsedRealtime(),
+                        !paused,
+                        openFds,
+                        usingGpuNext,
+                        requiresDv5GpuNext);
+        if (action == FdLeakWatchdog.ACTION_NONE) return;
+        if (action == FdLeakWatchdog.ACTION_RECYCLE_VO_GPU_NEXT) {
+            if (!hasValidAttachedSurface()) {
+                fdLeakWatchdog.cancelPendingRecycleVerification();
+                return;
+            }
+            AppLog.w(
+                    "MpvPlayer",
+                    "Detected open FD growth on DV5 vo=gpu-next (openFds="
+                            + openFds
+                            + ", baseline="
+                            + fdLeakWatchdog.baselineFds()
+                            + "); recycling EGL VO context to reclaim sync_file FDs");
+            freezeWatchdog.resetStallWindow();
+            if (!rebindAttachedSurfaceVo("gpu-next", lastSurfaceWidth, lastSurfaceHeight)) {
+                fdLeakWatchdog.cancelPendingRecycleVerification();
+            }
+            return;
+        }
+        if (action == FdLeakWatchdog.ACTION_DOWNGRADE_VO_GPU) {
+            AppLog.w(
+                    "MpvPlayer",
+                    "Detected sustained open FD leak on vo=gpu-next (openFds="
+                            + openFds
+                            + ", baseline="
+                            + fdLeakWatchdog.baselineFds()
+                            + "); forcing vo=gpu to prevent 32768 FD SIGSEGV");
+            voFallbackForcedToGpu = true;
+            if (!requiresDv5GpuNext) {
+                processObservedGpuNextFdLeak = true;
+            }
+            configuredVo = "gpu";
+            syncDolbyVisionFallbackShader();
+            freezeWatchdog.resetStallWindow();
+            if (hasValidAttachedSurface()) {
+                if (rebindAttachedSurfaceVo("gpu", lastSurfaceWidth, lastSurfaceHeight)) {
+                    resyncVideoPipelineAfterVoRecovery();
+                }
+            }
+            return;
+        }
+        if (action == FdLeakWatchdog.ACTION_ESCALATE_ENGINE) {
+            AppLog.w(
+                    "MpvPlayer",
+                    "Open FDs remained critically high on MPV (openFds="
+                            + openFds
+                            + ", vo="
+                            + configuredVo
+                            + ", dv5="
+                            + requiresDv5GpuNext
+                            + "); escalating before 32768 FD exhaustion crash");
+            if (!requiresDv5GpuNext && (usingGpuNext || fdLeakWatchdog.hasDowngradedToGpu())) {
+                voFallbackForcedToGpu = true;
+                processObservedGpuNextFdLeak = true;
+            }
+            main.removeCallbacks(freezeWatchdogTick);
+            lastError = "MPV_FD_LEAK_DETECTED";
+            if (errorListener != null) {
+                errorListener.onError(MpvPlayer.this, ERROR_WHAT_FD_LEAK, 0);
+            }
+        }
     }
 
     private void syncDolbyVisionFallbackShader() {
@@ -2789,12 +3598,28 @@ public final class MpvPlayer extends MoviePlayer {
         try {
             boolean wasMediaCodecActive = isMediaCodecHwdec(hwdecCurrent);
             boolean switchedNow = false;
+            boolean wantGpuNext =
+                    !voFallbackForcedToGpu
+                            && requiresGpuNextForDolbyVision(
+                                    dolbyVisionProfile,
+                                    videoColorMatrix,
+                                    videoGamma,
+                                    isEffectiveForcedDoviSw(),
+                                    doviSwSwitched);
             if (!doviSwSwitched || !"no".equalsIgnoreCase(configuredHwdec)) {
                 doviSwSwitched = true;
                 switchedNow = true;
                 configuredHwdec = "no";
                 MPVLib.setPropertyString("hwdec", "no");
                 applyBrightSdrToneMappingProperties();
+                wantGpuNext =
+                        !voFallbackForcedToGpu
+                                && requiresGpuNextForDolbyVision(
+                                        dolbyVisionProfile,
+                                        videoColorMatrix,
+                                        videoGamma,
+                                        isEffectiveForcedDoviSw(),
+                                        doviSwSwitched);
                 AppLog.i(
                         "MpvPlayer",
                         "Dolby Vision detected (profile="
@@ -2805,12 +3630,19 @@ public final class MpvPlayer extends MoviePlayer {
                                 + videoPrimaries
                                 + ", levels="
                                 + videoColorLevels
-                                + "); using hwdec=no + vo=gpu-next for libplacebo RPU reshaping");
+                                + "); using hwdec=no + vo="
+                                + (wantGpuNext ? "gpu-next" : "gpu"));
             }
-            if (!"gpu-next".equalsIgnoreCase(configuredVo) && !voFallbackForcedToGpu) {
+            if (wantGpuNext && !"gpu-next".equalsIgnoreCase(configuredVo)) {
                 configuredVo = "gpu-next";
                 if (hasValidAttachedSurface()) {
                     rebindAttachedSurfaceVo("gpu-next", lastSurfaceWidth, lastSurfaceHeight);
+                }
+            } else if (!wantGpuNext && "gpu-next".equalsIgnoreCase(configuredVo)) {
+                configuredVo = "gpu";
+                syncDolbyVisionFallbackShader();
+                if (hasValidAttachedSurface()) {
+                    rebindAttachedSurfaceVo("gpu", lastSurfaceWidth, lastSurfaceHeight);
                 }
             }
             // If we switched away from MediaCodec mid-stream, flush to the nearest IDR keyframe so
@@ -2916,8 +3748,13 @@ public final class MpvPlayer extends MoviePlayer {
                     voDelayedFrames = 0;
                     estimatedVfFps = -1.0;
                     estimatedVfFpsKnown = false;
-                    voFallbackForcedToGpu = isCurrentDeviceUnsafeGpuNextMali();
+                    voFallbackForcedToGpu =
+                            isCurrentDeviceUnsafeGpuNextMali() || processObservedGpuNextFdLeak;
                     freezeWatchdog.reset();
+                    fdLeakWatchdog.reset();
+                    fdProbeGeneration++;
+                    lastFdProbeDispatchMs = 0L;
+                    lastSampledOpenFds = -1;
                     main.removeCallbacks(freezeWatchdogTick);
                     deliveredWidth = deliveredHeight = 0;
                     videoCodec = "";
@@ -2930,6 +3767,29 @@ public final class MpvPlayer extends MoviePlayer {
                     videoPrimaries = "";
                     videoColorLevels = "";
                     videoPixelFormat = "";
+                    videoHwPixelFormat = "";
+                    videoSigPeak = -1.0;
+                    sourceVideoWidth = 0;
+                    sourceVideoHeight = 0;
+                    videoBitrateBps = -1.0;
+                    audioBitrateBps = -1.0;
+                    containerFps = -1.0;
+                    avsyncSec = Double.NaN;
+                    audioSampleRate = -1;
+                    audioChannels = -1;
+                    audioHrChannels = "";
+                    currentAo = "";
+                    currentVo = "";
+                    audioOutFormat = "";
+                    audioOutSampleRate = -1;
+                    audioOutChannels = -1;
+                    audioOutHrChannels = "";
+                    audioFilters = "";
+                    demuxerCacheDurationSec = -1.0;
+                    demuxerCacheFwBytes = -1L;
+                    demuxerCacheTotalBytes = -1L;
+                    cacheSpeedBps = -1L;
+                    mpvFileSizeBytes = -1L;
                     doviSwSwitched = false;
                     resetToneMappingPropertiesIfDisabled();
                     sdrTrackCheckedOnLoad = false;
@@ -2993,7 +3853,11 @@ public final class MpvPlayer extends MoviePlayer {
                                             ""),
                                     freezeRetry,
                                     freezeFromHwdec);
-                    if (freezeRetry) {
+                    boolean fdRetry =
+                            options != null
+                                    && options.optBoolean(
+                                            PlaybackController.MEDIA_KEY_MPV_FD_RETRY);
+                    if (freezeRetry || fdRetry) {
                         voFallbackForcedToGpu = true;
                     }
                     if (!desiredInitialHwdec.equalsIgnoreCase(configuredHwdec)) {
@@ -3003,24 +3867,27 @@ public final class MpvPlayer extends MoviePlayer {
                         } catch (Throwable ignored) {
                         }
                     }
+                    String baselineShaders =
+                            buildGlslShaderList("", anime4kActive ? anime4kShaderPath : "");
+                    if (!baselineShaders.equals(appliedGlslShaders)) {
+                        MPVLib.setPropertyString("glsl-shaders", baselineShaders);
+                        appliedGlslShaders = baselineShaders;
+                    }
                     String desiredInitialVo =
-                            selectSafeInitialVo(
-                                    hdrToneMappingActive,
+                            resolveEffectiveVoForPipeline(
+                                    isCurrentDeviceUnsafeGpuNextMali(),
+                                    voFallbackForcedToGpu,
+                                    isBundledLibplaceboSyncLeakVulnerable(),
+                                    forceDovi,
                                     anime4kActive,
-                                    forceHdrOrDovi,
-                                    voFallbackForcedToGpu);
+                                    hdrToneMappingActive,
+                                    forceHdrOrDovi);
                     if (!desiredInitialVo.equalsIgnoreCase(configuredVo)) {
                         configuredVo = desiredInitialVo;
                         if (hasValidAttachedSurface()) {
                             rebindAttachedSurfaceVo(
                                     configuredVo, lastSurfaceWidth, lastSurfaceHeight);
                         }
-                    }
-                    String baselineShaders =
-                            buildGlslShaderList("", anime4kActive ? anime4kShaderPath : "");
-                    if (!baselineShaders.equals(appliedGlslShaders)) {
-                        MPVLib.setPropertyString("glsl-shaders", baselineShaders);
-                        appliedGlslShaders = baselineShaders;
                     }
                     prepareStarted = SystemClock.elapsedRealtime();
                     if (forceDovi) {
@@ -3274,28 +4141,68 @@ public final class MpvPlayer extends MoviePlayer {
         JSONObject info = new JSONObject();
         try {
             info.put("engine", "mpv");
-            info.put("vo", configuredVo);
+            info.put("playing", prepared && !paused && !released);
+            info.put("playback_speed", speed);
+            info.put("position_ms", (long) Math.max(0.0, positionSec * 1000.0));
+            info.put("duration_ms", (long) Math.max(0.0, durationSec * 1000.0));
+            info.put("vo", currentVo.isEmpty() ? configuredVo : currentVo);
             info.put("hwdec", hwdecCurrent.isEmpty() ? configuredHwdec : hwdecCurrent);
             info.put("video_decoder", hwdecCurrent.isEmpty() ? configuredHwdec : hwdecCurrent);
             info.put("audio_decoder", audioCodec);
             info.put("video_mime", videoCodec);
+            info.put("file_format", fileFormat);
+            info.put("media_uri", mediaUri != null ? mediaUri.toString() : "");
             info.put("video_colormatrix", videoColorMatrix);
             info.put("color_space", videoPrimaries);
             info.put("color_transfer", videoGamma);
             info.put("color_range", videoColorLevels);
+            info.put("pixel_format", videoPixelFormat);
+            info.put("hw_pixel_format", videoHwPixelFormat);
+            if (videoSigPeak > 0.0) info.put("sig_peak", videoSigPeak);
             if (displayDrops >= 0) info.put("vo_dropped_frames", displayDrops);
             if (decoderDrops >= 0) info.put("decoder_dropped_frames", decoderDrops);
+            if (voDelayedFrames > 0) info.put("vo_delayed_frames", voDelayedFrames);
+            if (estimatedVfFpsKnown && estimatedVfFps > 0.0) info.put("live_fps", estimatedVfFps);
+            if (containerFps > 0.0) info.put("frame_rate", containerFps);
+            if (videoBitrateBps > 0.0) info.put("video_bitrate", (long) videoBitrateBps);
+            if (audioBitrateBps > 0.0) info.put("audio_bitrate", (long) audioBitrateBps);
+            if (!Double.isNaN(avsyncSec)) info.put("avsync_ms", avsyncSec * 1000.0);
             info.put("dolby_vision_profile", dolbyVisionProfile);
             info.put("dovi_p5_fallback_shader", doviP5ShaderActive);
             info.put(
                     "target_colorspace_hint",
                     resolveTargetColorspaceHint(supportsAndroidEglHdrPassthrough()));
             info.put("audio_mime", audioCodec);
-            info.put("width", width);
-            info.put("height", height);
+            if (audioSampleRate > 0) info.put("sample_rate", audioSampleRate);
+            if (audioChannels > 0) info.put("channels", audioChannels);
+            if (!audioHrChannels.isEmpty()) info.put("audio_hr_channels", audioHrChannels);
+            if (!currentAo.isEmpty()) info.put("audio_ao", currentAo);
+            if (!audioOutFormat.isEmpty()) info.put("audio_out_format", audioOutFormat);
+            if (audioOutSampleRate > 0) info.put("audio_out_sample_rate", audioOutSampleRate);
+            if (audioOutChannels > 0) info.put("audio_out_channels", audioOutChannels);
+            if (!audioOutHrChannels.isEmpty()) info.put("audio_out_hr_channels", audioOutHrChannels);
+            if (!audioFilters.isEmpty()) info.put("audio_filters", audioFilters);
+            if (demuxerCacheDurationSec >= 0.0) {
+                info.put("buffered_ms", (long) (demuxerCacheDurationSec * 1000.0));
+            } else if (cacheEndMs > 0) {
+                long remain = cacheEndMs - (long) Math.max(0.0, positionSec * 1000.0);
+                if (remain >= 0L) info.put("buffered_ms", remain);
+            }
+            if (demuxerCacheFwBytes >= 0L) info.put("buffer_allocated_bytes", demuxerCacheFwBytes);
+            if (demuxerCacheTotalBytes >= 0L) info.put("buffer_total_bytes", demuxerCacheTotalBytes);
+            if (cacheSpeedBps >= 0L) info.put("cache_speed_bps", cacheSpeedBps);
+            if (mpvFileSizeBytes > 0L) info.put("file_size_bytes", mpvFileSizeBytes);
+            info.put("width", sourceVideoWidth > 0 ? sourceVideoWidth : width);
+            info.put("height", sourceVideoHeight > 0 ? sourceVideoHeight : height);
+            info.put("display_width", width);
+            info.put("display_height", height);
             info.put("anime4k", anime4kActive);
             info.put("hdr_tone_mapping", hdrToneMappingActive);
             info.put("first_frame_ms", firstFrameMs);
+            info.put("libplacebo_sync_guard", isBundledLibplaceboSyncLeakVulnerable());
+            if (lastSampledOpenFds >= 0) {
+                info.put("open_fds", lastSampledOpenFds);
+            }
         } catch (Exception ignored) {
         }
         return info;
@@ -3314,7 +4221,12 @@ public final class MpvPlayer extends MoviePlayer {
                 .append(width)
                 .append(" × ")
                 .append(height);
-        if (hdrToneMappingActive) sb.append("\nHDR 映射：libplacebo BT.2390 色调映射");
+        if (hdrToneMappingActive) {
+            sb.append(
+                    "gpu-next".equalsIgnoreCase(configuredVo)
+                            ? "\nHDR 映射：libplacebo BT.2390 色调映射"
+                            : "\nHDR 映射：GPU BT.2390 色调映射");
+        }
         if (anime4kActive) sb.append("\n超分滤镜：Anime4K CNN x2");
         if (!lastError.isEmpty()) sb.append("\n").append(lastError);
         return sb.toString();
@@ -3582,6 +4494,55 @@ public final class MpvPlayer extends MoviePlayer {
     }
 
     @Override
+    public void applySubtitleStyle(
+            int size, int bottomDp, int stylePreset, int weight, int offsetX) {
+        int nextSize = Prefs.clampSubtitleSize(size);
+        int nextBottom = Prefs.clampSubtitleBottom(bottomDp);
+        int nextPreset = Prefs.clampSubtitleStyle(stylePreset);
+        int nextWeight = Prefs.clampSubtitleWeight(weight);
+        int nextOffsetX = Prefs.clampSubtitleOffsetX(offsetX);
+        if (nextSize == lastAppliedSubSize
+                && nextBottom == lastAppliedSubBottom
+                && nextPreset == lastAppliedSubPreset
+                && nextWeight == lastAppliedSubWeight
+                && nextOffsetX == lastAppliedSubOffsetX) {
+            return;
+        }
+        this.subSize = nextSize;
+        this.subBottomDp = nextBottom;
+        this.subStylePreset = nextPreset;
+        this.subWeight = nextWeight;
+        this.subOffsetX = nextOffsetX;
+        onMain(
+                () -> {
+                    applyMpvSubtitlePropsLocked();
+                    return null;
+                });
+    }
+
+    @Override
+    public boolean isCurrentSubtitleImageBased() {
+        return onMain(
+                () -> {
+                    if (released || !initialized) return false;
+                    for (JSONObject t : mpvTracks(C.TRACK_TYPE_TEXT)) {
+                        if (!t.optBoolean("selected", false)) continue;
+                        if (t.optBoolean("image", false)) return true;
+                        String codec = t.optString("codec", "").toLowerCase(Locale.ROOT);
+                        if (codec.contains("pgs")
+                                || codec.contains("hdmv")
+                                || codec.contains("dvd_subtitle")
+                                || codec.contains("vobsub")
+                                || codec.contains("dvb_subtitle")
+                                || codec.contains("xsub")) {
+                            return true;
+                        }
+                    }
+                    return false;
+                });
+    }
+
+    @Override
     public List<VideoTrackOption> listVideoTracks() {
         return onMain(
                 () -> {
@@ -3680,12 +4641,18 @@ public final class MpvPlayer extends MoviePlayer {
                         if (type == C.TRACK_TYPE_VIDEO) {
                             manualVideoTrackIndex = -1;
                             autoSwitchedToSdrSibling = false;
+                            if (doviSwSwitched || "gpu-next".equalsIgnoreCase(configuredVo)) {
+                                restoreDefaultPipelineAfterDoviExit();
+                            }
                         }
                         MPVLib.setPropertyString(prop, "no");
                     } else if (index < 0) {
                         if (type == C.TRACK_TYPE_VIDEO) {
                             manualVideoTrackIndex = -1;
                             autoSwitchedToSdrSibling = false;
+                            if (doviSwSwitched || "gpu-next".equalsIgnoreCase(configuredVo)) {
+                                restoreDefaultPipelineAfterDoviExit();
+                            }
                         }
                         MPVLib.setPropertyString(prop, "auto");
                         if (type == C.TRACK_TYPE_VIDEO) {
@@ -3734,17 +4701,43 @@ public final class MpvPlayer extends MoviePlayer {
                                     configuredHwdec = "no";
                                     MPVLib.setPropertyString("hwdec", "no");
                                     applyBrightSdrToneMappingProperties();
-                                    if (!"gpu-next".equalsIgnoreCase(configuredVo)
-                                            && !voFallbackForcedToGpu) {
-                                        configuredVo = "gpu-next";
+                                    int chosenDvProfile =
+                                            chosen.optInt("dolby-vision-profile", -1);
+                                    String chosenCodecLower =
+                                            chosen.optString("codec", "")
+                                                    .toLowerCase(Locale.ROOT);
+                                    boolean chosenIsProfile7Or8 =
+                                            chosenDvProfile == 7
+                                                    || chosenDvProfile == 8
+                                                    || chosenCodecLower.contains(".7.")
+                                                    || chosenCodecLower.contains(".07.")
+                                                    || chosenCodecLower.contains(".8.")
+                                                    || chosenCodecLower.contains(".08.");
+                                    boolean needDoviGpuNext =
+                                            !chosenIsProfile7Or8
+                                                    && (chosenDvProfile == 5
+                                                            || chosenDvProfile <= 0);
+                                    String doviTrackVo =
+                                            resolveEffectiveVoForPipeline(
+                                                    isCurrentDeviceUnsafeGpuNextMali(),
+                                                    voFallbackForcedToGpu,
+                                                    isBundledLibplaceboSyncLeakVulnerable(),
+                                                    needDoviGpuNext,
+                                                    anime4kActive,
+                                                    hdrToneMappingActive,
+                                                    true);
+                                    if (!doviTrackVo.equalsIgnoreCase(configuredVo)) {
+                                        configuredVo = doviTrackVo;
+                                        syncDolbyVisionFallbackShader();
                                         if (hasValidAttachedSurface()) {
                                             rebindAttachedSurfaceVo(
-                                                    "gpu-next",
+                                                    configuredVo,
                                                     lastSurfaceWidth,
                                                     lastSurfaceHeight);
                                         }
+                                    } else {
+                                        syncDolbyVisionFallbackShader();
                                     }
-                                    syncDolbyVisionFallbackShader();
                                 } else if (chosenIsHdr && hdrToneMappingActive) {
                                     doviSwSwitched = false;
                                     int decoderMode = prefs.getInt(Prefs.DECODER_MODE, 0);
@@ -3754,17 +4747,27 @@ public final class MpvPlayer extends MoviePlayer {
                                         MPVLib.setPropertyString("hwdec", configuredHwdec);
                                     }
                                     applyBrightSdrToneMappingProperties();
-                                    if (!"gpu-next".equalsIgnoreCase(configuredVo)
-                                            && !voFallbackForcedToGpu) {
-                                        configuredVo = "gpu-next";
+                                    String hdrTrackVo =
+                                            resolveEffectiveVoForPipeline(
+                                                    isCurrentDeviceUnsafeGpuNextMali(),
+                                                    voFallbackForcedToGpu,
+                                                    isBundledLibplaceboSyncLeakVulnerable(),
+                                                    false,
+                                                    anime4kActive,
+                                                    hdrToneMappingActive,
+                                                    true);
+                                    if (!hdrTrackVo.equalsIgnoreCase(configuredVo)) {
+                                        configuredVo = hdrTrackVo;
+                                        syncDolbyVisionFallbackShader();
                                         if (hasValidAttachedSurface()) {
                                             rebindAttachedSurfaceVo(
-                                                    "gpu-next",
+                                                    configuredVo,
                                                     lastSurfaceWidth,
                                                     lastSurfaceHeight);
                                         }
+                                    } else {
+                                        syncDolbyVisionFallbackShader();
                                     }
-                                    syncDolbyVisionFallbackShader();
                                 } else if (nonDoviSibling) {
                                     restoreDefaultPipelineAfterDoviExit();
                                 }
@@ -3801,6 +4804,8 @@ public final class MpvPlayer extends MoviePlayer {
         if (released) return;
         released = true;
         prepared = false;
+        fdProbeGeneration++;
+        fdLeakWatchdog.reset();
         main.removeCallbacks(freezeWatchdogTick);
         if (audio != null && focusHeld) {
             audio.abandonAudioFocus(focusChange);

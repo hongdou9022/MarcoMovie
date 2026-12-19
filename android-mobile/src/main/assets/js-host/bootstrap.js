@@ -1,6 +1,7 @@
 globalThis.global=globalThis;
 globalThis.window=globalThis;
 globalThis.self=globalThis;
+globalThis.__JS_SPIDER__=null;
 globalThis.req=function(url, options){return JSON.parse(__hostRequest(String(url),JSON.stringify(options||{})));};
 globalThis.local={
   get:function(space,key){return __hostStorage('get',String(space),String(key),'');},

@@ -114,7 +114,7 @@ void main() {
       addTearDown(() => AppUpdate.debugPublicKeyHexOverride = null);
 
       final unsignedClient = MockClient((request) async {
-        if (request.url.path.contains('updates/windows.json')) {
+        if (request.url.path.contains('updates/windows-ota.json')) {
           return http.Response(
             jsonEncode({
               'versionName': '0.5.30',
@@ -137,7 +137,7 @@ void main() {
       var calls = 0;
       final badSigClient = MockClient((request) async {
         calls++;
-        if (request.url.path.contains('updates/windows.json')) {
+        if (request.url.path.contains('updates/windows-ota.json')) {
           return http.Response(
             jsonEncode({
               'versionName': '0.5.30',

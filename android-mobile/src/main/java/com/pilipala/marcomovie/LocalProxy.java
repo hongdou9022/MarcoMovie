@@ -424,6 +424,10 @@ public final class LocalProxy implements Closeable {
         }
         if (rel.regionMatches(true, 0, "TV/", 0, 3)) {
             rel = rel.substring(3);
+        } else if (rel.regionMatches(true, 0, "TVBox/", 0, 6)) {
+            rel = rel.substring(6);
+        } else if (rel.regionMatches(true, 0, "TVData/cookie/", 0, 14)) {
+            rel = rel.substring(14);
         }
         if (rel.isEmpty() || rel.startsWith("/")) return null;
         String lower = rel.toLowerCase(Locale.ROOT);
@@ -431,23 +435,47 @@ public final class LocalProxy implements Closeable {
         File best = null;
         long bestMtime = Long.MIN_VALUE;
         boolean bestNonEmpty = false;
+        boolean bestIsExternalShared = true;
         for (File root : allowedTvRoots) {
             if (root == null || !root.isDirectory()) continue;
             try {
                 String rootCanon = root.getCanonicalPath();
+                boolean isExternalShared =
+                        rootCanon.startsWith("/storage/emulated/")
+                                && !rootCanon.contains("/Android/data/");
                 File candidate = new File(root, rel);
+                if (!candidate.isFile() && rel.indexOf('/') < 0) {
+                    // Case-insensitive match inside sandboxed root (e.g. Altoken.txt vs altoken.txt)
+                    File[] kids = root.listFiles();
+                    if (kids != null) {
+                        for (File kid : kids) {
+                            if (kid != null
+                                    && kid.isFile()
+                                    && kid.getName().equalsIgnoreCase(rel)) {
+                                candidate = kid;
+                                break;
+                            }
+                        }
+                    }
+                }
                 String candCanon = candidate.getCanonicalPath();
                 if (candCanon.startsWith(rootCanon + File.separator)
                         && candidate.isFile()
                         && candidate.length() <= 512L * 1024L) {
                     boolean nonEmpty = candidate.length() > 0L;
                     long mtime = candidate.lastModified();
+                    // App-private synced files always win over untrusted external /sdcard roots.
+                    boolean betterTier = !isExternalShared && bestIsExternalShared;
+                    boolean sameTier = isExternalShared == bestIsExternalShared;
                     if (best == null
-                            || (nonEmpty && !bestNonEmpty)
-                            || (nonEmpty == bestNonEmpty && mtime > bestMtime)) {
+                            || betterTier
+                            || (sameTier
+                                    && ((nonEmpty && !bestNonEmpty)
+                                            || (nonEmpty == bestNonEmpty && mtime > bestMtime)))) {
                         best = candidate;
                         bestMtime = mtime;
                         bestNonEmpty = nonEmpty;
+                        bestIsExternalShared = isExternalShared;
                     }
                 }
             } catch (Throwable ignored) {
@@ -493,16 +521,29 @@ public final class LocalProxy implements Closeable {
         if (app != null) {
             if (app.getFilesDir() != null) {
                 roots.add(new File(app.getFilesDir(), "TV"));
+                roots.add(new File(app.getFilesDir(), "TVBox"));
+                File tvDataCookie = new File(app.getFilesDir(), "TVData/cookie");
+                if (tvDataCookie.isDirectory()) roots.add(tvDataCookie);
                 File aiWex = new File(app.getFilesDir(), "AiWex");
                 if (aiWex.isDirectory()) roots.add(aiWex);
             }
             File extFiles = app.getExternalFilesDir(null);
-            if (extFiles != null) roots.add(new File(extFiles, "TV"));
-            if (app.getCacheDir() != null) roots.add(new File(app.getCacheDir(), "TV"));
+            if (extFiles != null) {
+                roots.add(new File(extFiles, "TV"));
+                roots.add(new File(extFiles, "TVBox"));
+            }
+            if (app.getCacheDir() != null) {
+                roots.add(new File(app.getCacheDir(), "TV"));
+                roots.add(new File(app.getCacheDir(), "TVBox"));
+            }
             try {
-                File extTv =
-                        new File(android.os.Environment.getExternalStorageDirectory(), "TV");
-                if (extTv.isDirectory() && extTv.canRead()) roots.add(extTv);
+                File extRoot = android.os.Environment.getExternalStorageDirectory();
+                if (extRoot != null) {
+                    for (String sub : new String[] {"TV", "TVBox"}) {
+                        File extTv = new File(extRoot, sub);
+                        if (extTv.isDirectory() && extTv.canRead()) roots.add(extTv);
+                    }
+                }
             } catch (Throwable ignored) {
             }
         }
@@ -1186,19 +1227,39 @@ public final class LocalProxy implements Closeable {
                                 firstChunkCap >= 0L
                                         ? Math.min(remaining, firstChunkCap)
                                         : remaining;
-                        while (initialSkip == 0L
-                                && firstRemaining > 0L
-                                && (n =
-                                                payload.read(
-                                                        buffer,
-                                                        0,
-                                                        (int)
-                                                                Math.min(
-                                                                        buffer.length,
-                                                                        firstRemaining)))
-                                        != -1) {
+                        boolean clientDisconnected = false;
+                        while (initialSkip == 0L && firstRemaining > 0L) {
+                            try {
+                                n =
+                                        payload.read(
+                                                buffer,
+                                                0,
+                                                (int)
+                                                        Math.min(
+                                                                buffer.length,
+                                                                firstRemaining));
+                            } catch (IOException firstReadErr) {
+                                // Upstream read interrupted mid-chunk: recover via continuation
+                                // range if this is a ranged 206 stream.
+                                if (cr != null && !isJs) {
+                                    chainChunks = true;
+                                }
+                                break;
+                            }
+                            if (n == -1) {
+                                if (remaining > 0L && cr != null && !isJs) {
+                                    chainChunks = true;
+                                }
+                                break;
+                            }
                             if (n == 0) continue;
-                            out.write(buffer, 0, n);
+                            try {
+                                out.write(buffer, 0, n);
+                            } catch (IOException clientWriteErr) {
+                                clientDisconnected = true;
+                                keepAlive = false;
+                                break;
+                            }
                             remaining -= n;
                             firstRemaining -= n;
                             currentOffset += n;
@@ -1206,7 +1267,8 @@ public final class LocalProxy implements Closeable {
                         if (chainChunks && remaining > 0L) {
                             closeQuietly(payload);
                         }
-                        while (chainChunks && remaining > 0L && !closed) {
+                        int consecutiveChunkFailures = 0;
+                        while (!clientDisconnected && chainChunks && remaining > 0L && !closed) {
                             String nextRange =
                                     "bytes="
                                             + currentOffset
@@ -1216,15 +1278,34 @@ public final class LocalProxy implements Closeable {
                             headers.put("Range", nextRange);
                             params.put("Range", nextRange);
                             params.put("request-headers", new JSONObject(headers).toString());
-                            Object[] nextResp =
-                                    isJs
-                                            ? scripts.resolve(params)
-                                            : sources.resolve(app, config, params);
+                            Object[] nextResp = null;
+                            try {
+                                if (!isJs && FtyBaiduStream.ACTION.equals(params.get("do"))) {
+                                    nextResp = FtyBaiduStream.resolve(params.get("stream"), headers);
+                                } else {
+                                    nextResp =
+                                            isJs
+                                                    ? scripts.resolve(params)
+                                                    : sources.resolve(app, config, params);
+                                }
+                            } catch (Throwable chunkErr) {
+                                nextResp = null;
+                            }
                             if (nextResp == null
                                     || nextResp.length < 3
                                     || !(nextResp[0] instanceof Number)) {
                                 if (nextResp != null && nextResp.length > 2) {
                                     closeQuietly(nextResp[2]);
+                                }
+                                if (++consecutiveChunkFailures <= 2 && !closed) {
+                                    try {
+                                        Thread.sleep(consecutiveChunkFailures == 1 ? 200L : 500L);
+                                    } catch (InterruptedException ie) {
+                                        Thread.currentThread().interrupt();
+                                        keepAlive = false;
+                                        break;
+                                    }
+                                    continue;
                                 }
                                 keepAlive = false;
                                 break;
@@ -1234,6 +1315,22 @@ public final class LocalProxy implements Closeable {
                             // ranges so byte 0 can NEVER be silently concatenated at currentOffset.
                             if (nextCode != 206) {
                                 closeQuietly(nextResp[2]);
+                                boolean retryableStatus =
+                                        nextCode == 429
+                                                || nextCode == 500
+                                                || nextCode == 502
+                                                || nextCode == 503
+                                                || nextCode == 504;
+                                if (retryableStatus && ++consecutiveChunkFailures <= 2 && !closed) {
+                                    try {
+                                        Thread.sleep(consecutiveChunkFailures == 1 ? 250L : 600L);
+                                    } catch (InterruptedException ie) {
+                                        Thread.currentThread().interrupt();
+                                        keepAlive = false;
+                                        break;
+                                    }
+                                    continue;
+                                }
                                 keepAlive = false;
                                 break;
                             }
@@ -1259,6 +1356,7 @@ public final class LocalProxy implements Closeable {
                                     Math.min(remaining, (nextCr[1] - currentOffset) + 1L);
                             BodyPayload nextPayload = extractBody(nextResp[2]);
                             long chunkRead = 0L;
+                            boolean chunkIoError = false;
                             try (InputStream nextStream = nextPayload.stream) {
                                 while (skipBytes > 0L) {
                                     int skipped =
@@ -1273,31 +1371,62 @@ public final class LocalProxy implements Closeable {
                                     skipBytes -= skipped;
                                 }
                                 if (skipBytes > 0L) {
-                                    keepAlive = false;
-                                    break;
+                                    chunkIoError = true;
+                                } else {
+                                    while (maxChunkRead > 0L) {
+                                        try {
+                                            n =
+                                                    nextStream.read(
+                                                            buffer,
+                                                            0,
+                                                            (int)
+                                                                    Math.min(
+                                                                            buffer.length,
+                                                                            maxChunkRead));
+                                        } catch (IOException readErr) {
+                                            chunkIoError = true;
+                                            break;
+                                        }
+                                        if (n == -1) break;
+                                        if (n == 0) continue;
+                                        try {
+                                            out.write(buffer, 0, n);
+                                        } catch (IOException writeErr) {
+                                            clientDisconnected = true;
+                                            keepAlive = false;
+                                            break;
+                                        }
+                                        remaining -= n;
+                                        maxChunkRead -= n;
+                                        currentOffset += n;
+                                        chunkRead += n;
+                                    }
                                 }
-                                while (maxChunkRead > 0L
-                                        && (n =
-                                                        nextStream.read(
-                                                                buffer,
-                                                                0,
-                                                                (int)
-                                                                        Math.min(
-                                                                                buffer.length,
-                                                                                maxChunkRead)))
-                                                != -1) {
-                                    if (n == 0) continue;
-                                    out.write(buffer, 0, n);
-                                    remaining -= n;
-                                    maxChunkRead -= n;
-                                    currentOffset += n;
-                                    chunkRead += n;
-                                }
+                            } catch (IOException skipErr) {
+                                chunkIoError = true;
                             }
-                            if (chunkRead <= 0L) {
+                            if (clientDisconnected) {
                                 keepAlive = false;
                                 break;
                             }
+                            if (chunkRead > 0L) {
+                                consecutiveChunkFailures = 0;
+                                continue;
+                            }
+                            if ((chunkIoError || chunkRead <= 0L)
+                                    && ++consecutiveChunkFailures <= 2
+                                    && !closed) {
+                                try {
+                                    Thread.sleep(consecutiveChunkFailures == 1 ? 200L : 500L);
+                                } catch (InterruptedException ie) {
+                                    Thread.currentThread().interrupt();
+                                    keepAlive = false;
+                                    break;
+                                }
+                                continue;
+                            }
+                            keepAlive = false;
+                            break;
                         }
                         if (remaining > 0L) {
                             keepAlive = false;

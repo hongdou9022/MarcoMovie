@@ -598,7 +598,7 @@ void main() {
       // Diagnostic dialog pops up with exact unsupportedReason; DetailScreen is NOT pushed:
       expect(find.byType(CupertinoAlertDialog), findsOneWidget);
       expect(find.text('失效插件源'), findsOneWidget);
-      expect(find.text('此来源需要 Spider / JS / JAR 运行环境，基础版尚未支持'), findsOneWidget);
+      expect(find.text('请提供含 csp_ 入口类与 jar/spider 声明的订阅，并配对运行该插件的 Android 网关'), findsOneWidget);
       expect(find.byType(DetailScreen), findsNothing);
       expect(detailRequests, isEmpty);
 
@@ -612,7 +612,7 @@ void main() {
       await tester.tap(find.byKey(const ValueKey('sheet_hist_bad_hist_site_vid_999')));
       await tester.pumpAndSettle();
       expect(find.byType(CupertinoAlertDialog), findsOneWidget);
-      expect(find.text('此来源需要 Spider / JS / JAR 运行环境，基础版尚未支持'), findsOneWidget);
+      expect(find.text('请提供含 csp_ 入口类与 jar/spider 声明的订阅，并配对运行该插件的 Android 网关'), findsOneWidget);
       expect(find.byType(DetailScreen), findsNothing);
       expect(detailRequests, isEmpty);
 
@@ -626,7 +626,7 @@ void main() {
       await tester.tap(find.text('旧插件源收藏影片'));
       await tester.pumpAndSettle();
       expect(find.byType(CupertinoAlertDialog), findsOneWidget);
-      expect(find.text('此来源需要 Spider / JS / JAR 运行环境，基础版尚未支持'), findsOneWidget);
+      expect(find.text('请提供含 csp_ 入口类与 jar/spider 声明的订阅，并配对运行该插件的 Android 网关'), findsOneWidget);
       expect(find.byType(DetailScreen), findsNothing);
       expect(detailRequests, isEmpty);
 

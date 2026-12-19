@@ -4219,6 +4219,54 @@ def _upgrade_macos_media_kit_mpv_v073() -> None:
         return
 
 
+def _patch_flutter_catpaw_host(host_cjs: Path) -> None:
+    """Apply Flutter/Windows multi-repo credential & ali_token patches to staged CatPaw host.cjs.
+
+    Keep shared/catpaw/host.cjs untouched so ios/prepare_ios.py patch anchors remain intact.
+    """
+    src = host_cjs.read_text(encoding="utf-8")
+    sync_old = "      fs.writeFileSync(dstFile, JSON.stringify(existing, null, 2) + '\\n', 'utf8');\n"
+    sync_new = (
+        "      if (Array.isArray(incoming?.order)) existing.order = incoming.order;\n"
+        "      if (typeof incoming?.panOrder === 'string') existing.panOrder = incoming.panOrder;\n"
+        "      const serialized = JSON.stringify(existing, null, 2) + '\\n';\n"
+        "      fs.writeFileSync(dstFile, serialized, 'utf8');\n"
+        "      try { fs.writeFileSync(path.join(stateDir, 'config_center.json'), serialized, 'utf8'); } catch (_) {}\n"
+        "      for (const extra of ['tokenm.json', 'peizhi.json']) {\n"
+        "        const extraSrc = path.join(root, extra);\n"
+        "        if (fs.existsSync(extraSrc)) {\n"
+        "          try { fs.copyFileSync(extraSrc, path.join(stateDir, extra)); } catch (_) {}\n"
+        "        }\n"
+        "      }\n"
+    )
+    if sync_new not in src:
+        if src.count(sync_old) != 1:
+            raise RuntimeError(
+                f"Flutter CatPaw host.cjs sync anchor matched {src.count(sync_old)} time(s); expected 1"
+            )
+        src = src.replace(sync_old, sync_new, 1)
+
+    ali_old = (
+        "                const ck = String(pan[p]?.cookie || '');\n"
+        "                await requestBackend(backend, 'PUT', `/website/api/credential/${p}/cookie`, { value: ck }).catch(() => {});\n"
+        "              }\n"
+    )
+    ali_new = (
+        ali_old
+        + "              const aliRaw = String(pan.ali?.token || pan.ali?.cookie || '').replace(/^ali_token=/i, '').trim();\n"
+        + "              await requestBackend(backend, 'PUT', '/website/api/credential/ali/token', { value: aliRaw }).catch(() => {});\n"
+        + "              await requestBackend(backend, 'PUT', '/website/api/credential/ali/cookie', { value: aliRaw }).catch(() => {});\n"
+    )
+    if ali_new not in src:
+        if src.count(ali_old) != 1:
+            raise RuntimeError(
+                f"Flutter CatPaw host.cjs ali credential anchor matched {src.count(ali_old)} time(s); expected 1"
+            )
+        src = src.replace(ali_old, ali_new, 1)
+
+    host_cjs.write_text(src, encoding="utf-8")
+
+
 def main() -> None:
     subprocess.run([sys.executable, str(REPO_ROOT / 'scripts/prepare_python_html.py'), '--check'], check=True)
     subprocess.run([sys.executable, str(REPO_ROOT / 'scripts/prepare_python_modules.py'), '--check'], check=True)
@@ -4232,6 +4280,7 @@ def main() -> None:
     assets_dir = ROOT / "assets"
     assets_dir.mkdir(parents=True, exist_ok=True)
     shutil.copytree(REPO_ROOT / 'shared/catpaw', assets_dir / 'catpaw', dirs_exist_ok=True)
+    _patch_flutter_catpaw_host(assets_dir / 'catpaw' / 'host.cjs')
     python_host = REPO_ROOT / "shared/script-host/python-host"
     shutil.copytree(python_host, assets_dir / "python-host", dirs_exist_ok=True)
     (assets_dir / 'js-host').mkdir(parents=True, exist_ok=True)
@@ -5079,12 +5128,23 @@ def main() -> None:
                 "  bool max_btn_nc_hovered_ = false;\n"
                 "  bool max_btn_nc_pressed_ = false;\n"
                 "  void ApplyDwmWindowAppearance(HWND hwnd, bool dark, bool fullscreen, int backdrop_mode);\n"
+                "  bool IsWindows11OrGreaterNative() const;\n"
+                "  bool HandleCustomNcCalcSize(HWND hwnd, WPARAM wparam, LPARAM lparam) const;\n"
                 "  LRESULT ResolveNonClientHitTest(HWND hwnd, POINT screen_pt) const;\n"
                 "  void InstallChildHitTestSubclass(HWND child_hwnd);\n"
                 "  void RemoveChildHitTestSubclass();\n"
                 "  static LRESULT CALLBACK ChildHitTestSubclassProc(\n"
                 "      HWND hwnd, UINT msg, WPARAM wparam, LPARAM lparam,\n"
                 "      UINT_PTR subclass_id, DWORD_PTR ref_data);",
+                1,
+            )
+            h_changed = True
+        if "HandleCustomNcCalcSize(" not in h_text and "ResolveNonClientHitTest(" in h_text:
+            h_text = h_text.replace(
+                "  LRESULT ResolveNonClientHitTest(HWND hwnd, POINT screen_pt) const;",
+                "  bool IsWindows11OrGreaterNative() const;\n"
+                "  bool HandleCustomNcCalcSize(HWND hwnd, WPARAM wparam, LPARAM lparam) const;\n"
+                "  LRESULT ResolveNonClientHitTest(HWND hwnd, POINT screen_pt) const;",
                 1,
             )
             h_changed = True
@@ -5948,6 +6008,18 @@ def main() -> None:
         if "case WM_NCHITTEST:" not in text and "if (!is_shutting_down_ && flutter_controller_) {" in text:
             nchittest_hook = (
                 "  switch (message) {\n"
+                "    case WM_NCCALCSIZE: {\n"
+                "      if (HandleCustomNcCalcSize(hwnd, wparam, lparam)) {\n"
+                "        return 0;\n"
+                "      }\n"
+                "      break;\n"
+                "    }\n"
+                "    case WM_ERASEBKGND: {\n"
+                "      if (flutter_controller_) {\n"
+                "        return 1;\n"
+                "      }\n"
+                "      break;\n"
+                "    }\n"
                 "    case WM_NCHITTEST: {\n"
                 "      const POINT screen_pt{GET_X_LPARAM(lparam), GET_Y_LPARAM(lparam)};\n"
                 "      const LRESULT custom_hit = ResolveNonClientHitTest(hwnd, screen_pt);\n"
@@ -6013,10 +6085,94 @@ def main() -> None:
                 1,
             )
             changed = True
+        if "case WM_NCCALCSIZE:" not in text and "    case WM_NCHITTEST: {" in text:
+            text = text.replace(
+                "    case WM_NCHITTEST: {",
+                "    case WM_NCCALCSIZE: {\n"
+                "      if (HandleCustomNcCalcSize(hwnd, wparam, lparam)) {\n"
+                "        return 0;\n"
+                "      }\n"
+                "      break;\n"
+                "    }\n"
+                "    case WM_ERASEBKGND: {\n"
+                "      if (flutter_controller_) {\n"
+                "        return 1;\n"
+                "      }\n"
+                "      break;\n"
+                "    }\n"
+                "    case WM_NCHITTEST: {",
+                1,
+            )
+            changed = True
         if "void FlutterWindow::ApplyDwmWindowAppearance(" not in text:
             text = (
                 text.rstrip()
                 + "\n\n"
+                + "bool FlutterWindow::IsWindows11OrGreaterNative() const {\n"
+                + "  HMODULE ntdll = ::GetModuleHandleW(L\"ntdll.dll\");\n"
+                + "  if (!ntdll) return false;\n"
+                + "  using RtlGetVersionFn = LONG(WINAPI*)(OSVERSIONINFOW*);\n"
+                + "  auto fn = reinterpret_cast<RtlGetVersionFn>(\n"
+                + "      ::GetProcAddress(ntdll, \"RtlGetVersion\"));\n"
+                + "  if (!fn) return false;\n"
+                + "  OSVERSIONINFOW osvi{};\n"
+                + "  osvi.dwOSVersionInfoSize = sizeof(osvi);\n"
+                + "  if (fn(&osvi) != 0) return false;\n"
+                + "  return osvi.dwMajorVersion > 10 ||\n"
+                + "         (osvi.dwMajorVersion == 10 && osvi.dwBuildNumber >= 22000);\n"
+                + "}\n\n"
+                + "bool FlutterWindow::HandleCustomNcCalcSize(\n"
+                + "    HWND hwnd, WPARAM wparam, LPARAM lparam) const {\n"
+                + "  if (!wparam || !hwnd || !lparam) return false;\n"
+                + "  auto* sz = reinterpret_cast<NCCALCSIZE_PARAMS*>(lparam);\n"
+                + "  if (IsWindowInFullscreenStyle(hwnd) || ::IsIconic(hwnd)) {\n"
+                + "    return true;\n"
+                + "  }\n"
+                + "  if (::IsZoomed(hwnd)) {\n"
+                + "    HMONITOR mon = ::MonitorFromRect(&sz->rgrc[0], MONITOR_DEFAULTTONEAREST);\n"
+                + "    MONITORINFO mi{};\n"
+                + "    mi.cbSize = sizeof(MONITORINFO);\n"
+                + "    if (mon && ::GetMonitorInfoW(mon, &mi)) {\n"
+                + "      sz->rgrc[0] = mi.rcWork;\n"
+                + "      if (mi.rcWork.left == mi.rcMonitor.left &&\n"
+                + "          mi.rcWork.top == mi.rcMonitor.top &&\n"
+                + "          mi.rcWork.right == mi.rcMonitor.right &&\n"
+                + "          mi.rcWork.bottom == mi.rcMonitor.bottom) {\n"
+                + "        sz->rgrc[0].bottom -= 1;\n"
+                + "      }\n"
+                + "      return true;\n"
+                + "    }\n"
+                + "  }\n"
+                + "  const UINT dpi = FlutterDesktopGetDpiForHWND(hwnd);\n"
+                + "  int frame_x = 0;\n"
+                + "  int frame_y = 0;\n"
+                + "  int padded = 0;\n"
+                + "  HMODULE user32 = ::GetModuleHandleW(L\"user32.dll\");\n"
+                + "  using GetSysMetricsForDpiFn = int(WINAPI*)(int, UINT);\n"
+                + "  auto metrics_for_dpi = user32\n"
+                + "      ? reinterpret_cast<GetSysMetricsForDpiFn>(\n"
+                + "            ::GetProcAddress(user32, \"GetSystemMetricsForDpi\"))\n"
+                + "      : nullptr;\n"
+                + "  if (metrics_for_dpi && dpi > 0) {\n"
+                + "    frame_x = metrics_for_dpi(SM_CXSIZEFRAME, dpi);\n"
+                + "    frame_y = metrics_for_dpi(SM_CYSIZEFRAME, dpi);\n"
+                + "    padded = metrics_for_dpi(SM_CXPADDEDBORDER, dpi);\n"
+                + "  } else {\n"
+                + "    frame_x = ::GetSystemMetrics(SM_CXSIZEFRAME);\n"
+                + "    frame_y = ::GetSystemMetrics(SM_CYSIZEFRAME);\n"
+                + "    padded = ::GetSystemMetrics(SM_CXPADDEDBORDER);\n"
+                + "  }\n"
+                + "  const LONG inset_x = static_cast<LONG>(frame_x + padded);\n"
+                + "  const LONG inset_y = static_cast<LONG>(frame_y + padded);\n"
+                + "  if (inset_x > 0 && inset_y > 0 &&\n"
+                + "      (sz->rgrc[0].right - sz->rgrc[0].left) > inset_x * 2 &&\n"
+                + "      (sz->rgrc[0].bottom - sz->rgrc[0].top) > inset_y) {\n"
+                + "    sz->rgrc[0].left += inset_x;\n"
+                + "    sz->rgrc[0].right -= inset_x;\n"
+                + "    sz->rgrc[0].bottom -= inset_y;\n"
+                + "  }\n"
+                + "  return true;\n"
+                + "}\n\n"
                 + "void FlutterWindow::ApplyDwmWindowAppearance(\n"
                 + "    HWND hwnd, bool dark, bool fullscreen, int backdrop_mode) {\n"
                 + "  if (!hwnd || !::IsWindow(hwnd)) return;\n"
@@ -6025,6 +6181,19 @@ def main() -> None:
                 + "  constexpr DWORD kDwmWindowCornerPreference = 33;\n"
                 + "  constexpr DWORD kDwmBorderColor = 34;\n"
                 + "  constexpr DWORD kDwmSystemBackdropType = 38;\n"
+                + "  // Ensure legacy ACCENT_ENABLE_GRADIENT is disabled so the invisible\n"
+                + "  // DWM resize border on left/right/bottom is never painted solid black.\n"
+                + "  if (HMODULE user32 = ::GetModuleHandleW(L\"user32.dll\")) {\n"
+                + "    struct AccentPolicy { int state; int flags; int color; int anim; };\n"
+                + "    struct WinCompAttrData { int attr; PVOID data; ULONG size; };\n"
+                + "    using SetWcaFn = BOOL(WINAPI*)(HWND, WinCompAttrData*);\n"
+                + "    if (auto set_wca = reinterpret_cast<SetWcaFn>(\n"
+                + "            ::GetProcAddress(user32, \"SetWindowCompositionAttribute\"))) {\n"
+                + "      AccentPolicy policy{0, 0, 0, 0};\n"
+                + "      WinCompAttrData data{19, &policy, sizeof(policy)};\n"
+                + "      set_wca(hwnd, &data);\n"
+                + "    }\n"
+                + "  }\n"
                 + "  BOOL dark_val = dark ? TRUE : FALSE;\n"
                 + "  if (FAILED(::DwmSetWindowAttribute(hwnd, kDwmUseImmersiveDarkMode,\n"
                 + "                                     &dark_val, sizeof(dark_val)))) {\n"
@@ -6041,6 +6210,10 @@ def main() -> None:
                 + "  DWORD backdrop = fullscreen ? 1u : static_cast<DWORD>(backdrop_mode);\n"
                 + "  ::DwmSetWindowAttribute(hwnd, kDwmSystemBackdropType,\n"
                 + "                          &backdrop, sizeof(backdrop));\n"
+                + "  const MARGINS margins = (!fullscreen && !IsWindows11OrGreaterNative())\n"
+                + "      ? MARGINS{0, 0, 1, 0}\n"
+                + "      : MARGINS{0, 0, 0, 0};\n"
+                + "  ::DwmExtendFrameIntoClientArea(hwnd, &margins);\n"
                 + "}\n\n"
                 + "LRESULT FlutterWindow::ResolveNonClientHitTest(\n"
                 + "    HWND hwnd, POINT screen_pt) const {\n"
@@ -6113,6 +6286,124 @@ def main() -> None:
                 + "}\n"
             )
             changed = True
+        elif "bool FlutterWindow::HandleCustomNcCalcSize(" not in text and "void FlutterWindow::ApplyDwmWindowAppearance(" in text:
+            upgraded_dwm_block = (
+                "bool FlutterWindow::IsWindows11OrGreaterNative() const {\n"
+                "  HMODULE ntdll = ::GetModuleHandleW(L\"ntdll.dll\");\n"
+                "  if (!ntdll) return false;\n"
+                "  using RtlGetVersionFn = LONG(WINAPI*)(OSVERSIONINFOW*);\n"
+                "  auto fn = reinterpret_cast<RtlGetVersionFn>(\n"
+                "      ::GetProcAddress(ntdll, \"RtlGetVersion\"));\n"
+                "  if (!fn) return false;\n"
+                "  OSVERSIONINFOW osvi{};\n"
+                "  osvi.dwOSVersionInfoSize = sizeof(osvi);\n"
+                "  if (fn(&osvi) != 0) return false;\n"
+                "  return osvi.dwMajorVersion > 10 ||\n"
+                "         (osvi.dwMajorVersion == 10 && osvi.dwBuildNumber >= 22000);\n"
+                "}\n\n"
+                "bool FlutterWindow::HandleCustomNcCalcSize(\n"
+                "    HWND hwnd, WPARAM wparam, LPARAM lparam) const {\n"
+                "  if (!wparam || !hwnd || !lparam) return false;\n"
+                "  auto* sz = reinterpret_cast<NCCALCSIZE_PARAMS*>(lparam);\n"
+                "  if (IsWindowInFullscreenStyle(hwnd) || ::IsIconic(hwnd)) {\n"
+                "    return true;\n"
+                "  }\n"
+                "  if (::IsZoomed(hwnd)) {\n"
+                "    HMONITOR mon = ::MonitorFromRect(&sz->rgrc[0], MONITOR_DEFAULTTONEAREST);\n"
+                "    MONITORINFO mi{};\n"
+                "    mi.cbSize = sizeof(MONITORINFO);\n"
+                "    if (mon && ::GetMonitorInfoW(mon, &mi)) {\n"
+                "      sz->rgrc[0] = mi.rcWork;\n"
+                "      if (mi.rcWork.left == mi.rcMonitor.left &&\n"
+                "          mi.rcWork.top == mi.rcMonitor.top &&\n"
+                "          mi.rcWork.right == mi.rcMonitor.right &&\n"
+                "          mi.rcWork.bottom == mi.rcMonitor.bottom) {\n"
+                "        sz->rgrc[0].bottom -= 1;\n"
+                "      }\n"
+                "      return true;\n"
+                "    }\n"
+                "  }\n"
+                "  const UINT dpi = FlutterDesktopGetDpiForHWND(hwnd);\n"
+                "  int frame_x = 0;\n"
+                "  int frame_y = 0;\n"
+                "  int padded = 0;\n"
+                "  HMODULE user32 = ::GetModuleHandleW(L\"user32.dll\");\n"
+                "  using GetSysMetricsForDpiFn = int(WINAPI*)(int, UINT);\n"
+                "  auto metrics_for_dpi = user32\n"
+                "      ? reinterpret_cast<GetSysMetricsForDpiFn>(\n"
+                "            ::GetProcAddress(user32, \"GetSystemMetricsForDpi\"))\n"
+                "      : nullptr;\n"
+                "  if (metrics_for_dpi && dpi > 0) {\n"
+                "    frame_x = metrics_for_dpi(SM_CXSIZEFRAME, dpi);\n"
+                "    frame_y = metrics_for_dpi(SM_CYSIZEFRAME, dpi);\n"
+                "    padded = metrics_for_dpi(SM_CXPADDEDBORDER, dpi);\n"
+                "  } else {\n"
+                "    frame_x = ::GetSystemMetrics(SM_CXSIZEFRAME);\n"
+                "    frame_y = ::GetSystemMetrics(SM_CYSIZEFRAME);\n"
+                "    padded = ::GetSystemMetrics(SM_CXPADDEDBORDER);\n"
+                "  }\n"
+                "  const LONG inset_x = static_cast<LONG>(frame_x + padded);\n"
+                "  const LONG inset_y = static_cast<LONG>(frame_y + padded);\n"
+                "  if (inset_x > 0 && inset_y > 0 &&\n"
+                "      (sz->rgrc[0].right - sz->rgrc[0].left) > inset_x * 2 &&\n"
+                "      (sz->rgrc[0].bottom - sz->rgrc[0].top) > inset_y) {\n"
+                "    sz->rgrc[0].left += inset_x;\n"
+                "    sz->rgrc[0].right -= inset_x;\n"
+                "    sz->rgrc[0].bottom -= inset_y;\n"
+                "  }\n"
+                "  return true;\n"
+                "}\n\n"
+                "void FlutterWindow::ApplyDwmWindowAppearance(\n"
+                "    HWND hwnd, bool dark, bool fullscreen, int backdrop_mode) {\n"
+                "  if (!hwnd || !::IsWindow(hwnd)) return;\n"
+                "  constexpr DWORD kDwmUseImmersiveDarkMode = 20;\n"
+                "  constexpr DWORD kDwmUseImmersiveDarkModeLegacy = 19;\n"
+                "  constexpr DWORD kDwmWindowCornerPreference = 33;\n"
+                "  constexpr DWORD kDwmBorderColor = 34;\n"
+                "  constexpr DWORD kDwmSystemBackdropType = 38;\n"
+                "  if (HMODULE user32 = ::GetModuleHandleW(L\"user32.dll\")) {\n"
+                "    struct AccentPolicy { int state; int flags; int color; int anim; };\n"
+                "    struct WinCompAttrData { int attr; PVOID data; ULONG size; };\n"
+                "    using SetWcaFn = BOOL(WINAPI*)(HWND, WinCompAttrData*);\n"
+                "    if (auto set_wca = reinterpret_cast<SetWcaFn>(\n"
+                "            ::GetProcAddress(user32, \"SetWindowCompositionAttribute\"))) {\n"
+                "      AccentPolicy policy{0, 0, 0, 0};\n"
+                "      WinCompAttrData data{19, &policy, sizeof(policy)};\n"
+                "      set_wca(hwnd, &data);\n"
+                "    }\n"
+                "  }\n"
+                "  BOOL dark_val = dark ? TRUE : FALSE;\n"
+                "  if (FAILED(::DwmSetWindowAttribute(hwnd, kDwmUseImmersiveDarkMode,\n"
+                "                                     &dark_val, sizeof(dark_val)))) {\n"
+                "    ::DwmSetWindowAttribute(hwnd, kDwmUseImmersiveDarkModeLegacy,\n"
+                "                            &dark_val, sizeof(dark_val));\n"
+                "  }\n"
+                "  DWORD corner_pref = fullscreen ? 1u : 2u;\n"
+                "  ::DwmSetWindowAttribute(hwnd, kDwmWindowCornerPreference,\n"
+                "                          &corner_pref, sizeof(corner_pref));\n"
+                "  COLORREF border_color =\n"
+                "      fullscreen ? 0xFFFFFFFEu : (dark ? 0x002B303Au : 0x00D8DDE6u);\n"
+                "  ::DwmSetWindowAttribute(hwnd, kDwmBorderColor,\n"
+                "                          &border_color, sizeof(border_color));\n"
+                "  DWORD backdrop = fullscreen ? 1u : static_cast<DWORD>(backdrop_mode);\n"
+                "  ::DwmSetWindowAttribute(hwnd, kDwmSystemBackdropType,\n"
+                "                          &backdrop, sizeof(backdrop));\n"
+                "  const MARGINS margins = (!fullscreen && !IsWindows11OrGreaterNative())\n"
+                "      ? MARGINS{0, 0, 1, 0}\n"
+                "      : MARGINS{0, 0, 0, 0};\n"
+                "  ::DwmExtendFrameIntoClientArea(hwnd, &margins);\n"
+                "}"
+            )
+            upgraded_text, n_sub = re.subn(
+                r"void FlutterWindow::ApplyDwmWindowAppearance\(.*?\n\}\n",
+                lambda _m: upgraded_dwm_block + "\n",
+                text,
+                count=1,
+                flags=re.DOTALL,
+            )
+            if n_sub == 1:
+                text = upgraded_text
+                changed = True
         if changed:
             win_fw.write_text(text, encoding="utf-8")
     win_runner_cmake = win_runner / "CMakeLists.txt"

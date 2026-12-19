@@ -2180,11 +2180,11 @@ final class V25ClearLogoAntiStillLandscapeLeftAndBottomCameraTests: XCTestCase {
             .trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
         let version = ExternalMediaLibraryDispatcher.clientAppVersion
         if bundled.isEmpty {
-            XCTAssertEqual(version, "0.8.17", "CLI/SwiftPM fallback clientAppVersion must be 0.8.17")
+            XCTAssertEqual(version, "0.8.19", "CLI/SwiftPM fallback clientAppVersion must be 0.8.19")
         } else {
             XCTAssertEqual(version, bundled, "clientAppVersion must match host Bundle.main CFBundleShortVersionString")
             if Bundle.main.bundleIdentifier == "com.pilipala.marcoMovie" {
-                XCTAssertEqual(version, "0.8.17", "Hosted MarcoMovieIOS Info.plist version must be 0.8.17")
+                XCTAssertEqual(version, "0.8.19", "Hosted MarcoMovieIOS Info.plist version must be 0.8.19")
             }
         }
 
@@ -2194,13 +2194,13 @@ final class V25ClearLogoAntiStillLandscapeLeftAndBottomCameraTests: XCTestCase {
         )
         XCTAssertTrue(authHeader.contains("Version=\"\(version)\""))
         if bundled.isEmpty || Bundle.main.bundleIdentifier == "com.pilipala.marcoMovie" {
-            XCTAssertTrue(authHeader.contains("Version=\"0.8.17\""))
+            XCTAssertTrue(authHeader.contains("Version=\"0.8.19\""))
             XCTAssertFalse(authHeader.contains("Version=\"0.8.9\""))
         }
 
         let copilot = AiOAuthCoordinator.copilotHeaders()
-        XCTAssertEqual(copilot["Editor-Version"], "MarcoMovie/0.8.17")
-        XCTAssertEqual(copilot["Editor-Plugin-Version"], "MarcoMovie/0.8.17")
+        XCTAssertEqual(copilot["Editor-Version"], "MarcoMovie/0.8.19")
+        XCTAssertEqual(copilot["Editor-Plugin-Version"], "MarcoMovie/0.8.19")
         XCTAssertEqual(copilot["Copilot-Integration-Id"], "vscode-chat")
     }
 }

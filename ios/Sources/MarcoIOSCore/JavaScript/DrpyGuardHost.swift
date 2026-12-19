@@ -574,6 +574,8 @@ public final class DrpySourceHost: @unchecked Sendable {
     private var initialized = false
     private var closed = false
     private var lastHomeProbedFirstCategory = false
+    private var proxyBaseUrl: String?
+    private var proxyCleanup: (@Sendable () -> Void)?
 
     public var isClosed: Bool {
         stateLock.lock()
@@ -635,6 +637,41 @@ public final class DrpySourceHost: @unchecked Sendable {
         close()
     }
 
+    public func configureProxyBaseURL(
+        _ proxyBaseUrl: String,
+        onClose: (@Sendable () -> Void)? = nil
+    ) {
+        var shouldRunCleanupImmediately = false
+        var previousCleanup: (@Sendable () -> Void)?
+        stateLock.lock()
+        if closed {
+            shouldRunCleanupImmediately = true
+        } else {
+            previousCleanup = proxyCleanup
+            proxyCleanup = onClose
+            self.proxyBaseUrl = proxyBaseUrl
+        }
+        stateLock.unlock()
+        previousCleanup?()
+        if shouldRunCleanupImmediately {
+            onClose?()
+            return
+        }
+        let encoded = (try? JSONSerialization.data(withJSONObject: [proxyBaseUrl]))
+            .flatMap { String(data: $0, encoding: .utf8) }
+            .map { raw -> String in
+                var s = raw
+                if s.hasPrefix("[") { s.removeFirst() }
+                if s.hasSuffix("]") { s.removeLast() }
+                return s
+            } ?? "\"http://127.0.0.1:0/proxy\""
+        _ = try? bridge.evaluate(
+            "globalThis.__proxyAddress = \(encoded); globalThis.__drpyProxy = \(encoded);",
+            filename: "drpy-proxy-config.js",
+            timeoutSeconds: 2.0
+        )
+    }
+
     public func signalImmediateAbort() {
         bridge.signalImmediateAbort()
     }
@@ -655,7 +692,11 @@ public final class DrpySourceHost: @unchecked Sendable {
         stateLock.lock()
         let alreadyClosed = closed
         closed = true
+        proxyBaseUrl = nil
+        let cleanup = proxyCleanup
+        proxyCleanup = nil
         stateLock.unlock()
+        cleanup?()
         bridge.signalImmediateAbort()
         guard !alreadyClosed else { return }
         let bridgeRef = self.bridge
@@ -763,6 +804,22 @@ public final class DrpySourceHost: @unchecked Sendable {
             var out = fn.apply(__drpy, Array.isArray(argsArray) ? argsArray : []);
             if (globalThis.__drpyUnsupported) throw new Error(globalThis.__drpyUnsupported);
             if (out && typeof out.then === "function") throw new Error("drpy_async_result");
+            if (methodName === "proxy") {
+                var normBody = function(v) {
+                    if (v instanceof Uint8Array) return Array.from(v);
+                    if (v instanceof ArrayBuffer) return Array.from(new Uint8Array(v));
+                    if (ArrayBuffer.isView(v)) return Array.from(new Uint8Array(v.buffer, v.byteOffset, v.byteLength));
+                    return v;
+                };
+                if (Array.isArray(out) && out.length >= 3) {
+                    out = [out[0], out[1], normBody(out[2])].concat(out.slice(3));
+                } else if (out && typeof out === "object" && !Array.isArray(out) && ("code" in out || "content" in out || "body" in out)) {
+                    var hdrs = (out.headers && typeof out.headers === "object") ? out.headers : {};
+                    var ct = out.contentType || out.mime || hdrs["Content-Type"] || hdrs["content-type"] || "application/octet-stream";
+                    var bodyVal = ("content" in out) ? out.content : out.body;
+                    out = [out.code || out.status || 200, ct, normBody(bodyVal == null ? "" : bodyVal), hdrs];
+                }
+            }
             return typeof out === "string" ? out : JSON.stringify(out || {});
         };
         """#
@@ -978,7 +1035,48 @@ public final class DrpySourceHost: @unchecked Sendable {
                 hdrs[k] = String(describing: v)
             }
         }
-        return JsResolvedPlayStream(url: url, headers: hdrs, parse: parseFlag)
+        let rawDanmakuUrls = DanmuService.extractSourceDanmakuCandidates(from: obj)
+        let danmakuUrls: [String] = {
+            guard !rawDanmakuUrls.isEmpty else { return [] }
+            stateLock.lock()
+            let activeProxyBase = proxyBaseUrl
+            stateLock.unlock()
+            return DanmuService.expandProxySchemeDanmakuCandidates(
+                rawDanmakuUrls,
+                proxyBaseURL: activeProxyBase
+            )
+        }()
+        let danmaku = danmakuUrls.first ?? ""
+        let format = ((obj["format"] ?? obj["mime"] ?? obj["type"]) as? String)?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        let playUrl = (obj["playUrl"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        var subs: [[String: String]] = []
+        if let rawSubs = obj["subs"] as? [[String: Any]] {
+            for sub in rawSubs {
+                var entry: [String: String] = [:]
+                for (k, v) in sub where !(v is NSNull) {
+                    let s = String(describing: v).trimmingCharacters(in: .whitespacesAndNewlines)
+                    if !s.isEmpty { entry[k] = s }
+                }
+                if entry["url"] != nil {
+                    subs.append(entry)
+                }
+            }
+        }
+        return JsResolvedPlayStream(
+            url: url,
+            headers: hdrs,
+            parse: parseFlag,
+            jx: rawJx,
+            danmaku: danmaku,
+            danmakuUrls: danmakuUrls,
+            subs: subs,
+            format: format,
+            playUrl: playUrl
+        )
+    }
+
+    public func proxyContent(params: [String: String]) async throws -> String {
+        try await invoke("proxy", arguments: [params], timeoutSeconds: 15.0)
     }
 
     private func translateDrpyError(_ error: Error) -> Error {

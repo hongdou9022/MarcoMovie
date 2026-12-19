@@ -1419,6 +1419,7 @@ final class PlaybackController {
                             NetdiskCookieSync.syncAllSourcesAsync(
                                     a,
                                     playbackConfig(a, s),
+                                    false,
                                     true,
                                     report -> {
                                         if (a.generation != generation) return;
@@ -3987,13 +3988,12 @@ final class PlaybackController {
                                 }
                                 if (!"live".equals(s.key)
                                         && !MobileDownloads.DOWNLOAD_SITE_KEY.equals(s.key)
-                                        && what >= 2000
-                                        && what < 3000
+                                        && ((what >= 2000 && what < 3000)
+                                                || (ready instanceof MpvPlayer && what == -1))
                                         && (currentPos > 0
                                                 || (a.activeLine != null
                                                         && !NetdiskStore
-                                                                .detectDriveKeyFromLineName(
-                                                                        a.activeLine.rawName())
+                                                                .detectLineDriveKey(a.activeLine)
                                                                 .isEmpty()))
                                         && a.activeLine != null
                                         && a.activeEpisode != null) {
@@ -4032,6 +4032,8 @@ final class PlaybackController {
                                 }
                                 boolean autoSwitchKernel = shouldAutoSwitchKernel(a);
                                 if (autoSwitchKernel
+                                        && what != MpvPlayer.ERROR_WHAT_VIDEO_FREEZE
+                                        && what != MpvPlayer.ERROR_WHAT_FD_LEAK
                                         && !"live".equals(s.key)
                                         && wasLoopbackCacheOrHlsUrl(playUrl)
                                         && ep.media != null
@@ -4976,6 +4978,7 @@ final class PlaybackController {
     static final String MEDIA_KEY_ISO_PROBE_ATTEMPTED = "_isoProbeAttempted";
     static final String MEDIA_KEY_MPV_FREEZE_RETRY = "_mpvFreezeRetry";
     static final String MEDIA_KEY_MPV_FREEZE_FROM_HWDEC = "_mpvFreezeFromHwdec";
+    static final String MEDIA_KEY_MPV_FD_RETRY = "_mpvFdRetry";
     private static final java.util.regex.Pattern DOLBY_VISION_TOKEN_PATTERN =
             java.util.regex.Pattern.compile(
                     "(?:杜比视界|Dolby[\\s._\\-]*Vision|\\bDoVi\\b|\\bdvhe\\b|\\bdvh1\\b|"
@@ -5091,6 +5094,9 @@ final class PlaybackController {
                     media.put(MEDIA_KEY_PROACTIVE_DOVI_MPV, true);
                     media.put(MEDIA_KEY_FORCE_MPV_SOFTWARE_DOVI, true);
                 } else {
+                    if (media.optBoolean(MEDIA_KEY_PROACTIVE_DOVI_MPV)) {
+                        media.remove(MEDIA_KEY_FORCE_MPV_SOFTWARE_DOVI);
+                    }
                     media.remove(MEDIA_KEY_PROACTIVE_DOVI_MPV);
                 }
             } catch (Exception ignored) {
@@ -5777,6 +5783,18 @@ final class PlaybackController {
                 resolveFallbackResumePosition(currentPosMs, bookmarkPosMs, existingResumeAtMs);
         if (isMpv && !media.optBoolean("_mpvFallback")) {
             if (!autoSwitchKernel) {
+                if (errorWhat == MpvPlayer.ERROR_WHAT_FD_LEAK
+                        && !media.optBoolean(MEDIA_KEY_MPV_FD_RETRY)) {
+                    try {
+                        media.put(MEDIA_KEY_MPV_FD_RETRY, true);
+                    } catch (Exception ignored) {
+                    }
+                    return new FullscreenFallbackAction(
+                            FullscreenFallbackAction.ACTION_HW_RETRY,
+                            resumePos,
+                            0L,
+                            "检测到播放器渲染句柄异常，正在自动恢复 MPV…");
+                }
                 if (errorWhat == -2 && !media.optBoolean(MEDIA_KEY_MPV_FREEZE_RETRY)) {
                     try {
                         media.put(MEDIA_KEY_MPV_FREEZE_RETRY, true);
@@ -5798,9 +5816,11 @@ final class PlaybackController {
                     FullscreenFallbackAction.ACTION_MPV_TO_MEDIA3,
                     resumePos,
                     0L,
-                    errorWhat == -2
-                            ? "MPV 画面卡住，已自动切换 Media3 续播…"
-                            : "MPV 播放异常，正在切换 Media3 内核…");
+                    errorWhat == MpvPlayer.ERROR_WHAT_FD_LEAK
+                            ? "MPV 渲染句柄异常，已自动切换 Media3 续播…"
+                            : (errorWhat == -2
+                                    ? "MPV 画面卡住，已自动切换 Media3 续播…"
+                                    : "MPV 播放异常，正在切换 Media3 内核…"));
         }
         if (PlaybackFailure.decoderFallback(errorWhat) && decoderMode == 0) {
             if (!autoSwitchKernel) {
@@ -5990,8 +6010,10 @@ final class PlaybackController {
         media.remove("_systemFallback");
         media.remove("_tryMpvFallback");
         media.remove("_mpvFallback");
+        media.remove("_mpvToMedia3Fallback");
         media.remove(MEDIA_KEY_MPV_FREEZE_RETRY);
         media.remove(MEDIA_KEY_MPV_FREEZE_FROM_HWDEC);
+        media.remove(MEDIA_KEY_MPV_FD_RETRY);
     }
 
     static void clearAllManualSwitchFlags(JSONObject media) {
@@ -6070,7 +6092,7 @@ final class PlaybackController {
                     if (ep.media != null) {
                         String prevLeaseId = ep.media.optString("_blurayLeaseId", "").trim();
                         if (!prevLeaseId.isEmpty() && !prevLeaseId.equals(isoLease.id)) {
-                            isoProxy.releaseLease(prevLeaseId);
+                            BlurayIsoProxy.releaseLeaseIfActive(prevLeaseId);
                         }
                         try {
                             ep.media.put("_blurayLeaseId", isoLease.id);
@@ -6103,8 +6125,10 @@ final class PlaybackController {
         }
         String playUrl = rawPlayUrl;
         String declaredMime = MediaOptions.mime(ep.media);
+        boolean hlsAdStripEnabled = a.prefs.getBoolean(Prefs.HLS_AD_STRIP, false);
+        MediaDiskCache.hlsAdStripEnabled = hlsAdStripEnabled;
         if (!isLiveStream
-                && a.prefs.getBoolean(Prefs.HLS_PROXY_ENABLED, true)
+                && (a.prefs.getBoolean(Prefs.HLS_PROXY_ENABLED, true) || hlsAdStripEnabled)
                 && HlsStreamProxy.looksLikeHls(rawPlayUrl, declaredMime)) {
             try {
                 SourceController.ensureProxy(a, a.config != null ? a.config : new Cms.Config());
@@ -6112,7 +6136,7 @@ final class PlaybackController {
                         HlsStreamProxy.register(
                                 rawPlayUrl,
                                 mediaHeaders,
-                                a.prefs.getBoolean(Prefs.HLS_AD_STRIP, false));
+                                hlsAdStripEnabled);
             } catch (Exception proxyErr) {
                 AppLog.w("PlaybackController", "HLS proxy fallback to direct URL", proxyErr);
             }

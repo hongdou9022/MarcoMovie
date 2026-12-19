@@ -1,6 +1,7 @@
 import 'dart:convert';
 
 import 'catpaw_host.dart';
+import 'cms_parser.dart';
 import 'csp_bridge.dart';
 import 'models.dart';
 import 'netdisk_session.dart';
@@ -154,9 +155,11 @@ class ConfigCenterBridge {
       return ConfigCenterKind.ftyMyDrive;
     }
     if (lowerApi.contains('panconfig') ||
-        lowerApi.contains('panwebshare') ||
+        lowerApi == 'csp_config' ||
         lowerName.contains('网盘配置') ||
-        lowerName.contains('云盘配置')) {
+        lowerName.contains('云盘配置') ||
+        lowerName.contains('网盘及彈幕配置') ||
+        lowerName.contains('网盘及弹幕配置')) {
       return ConfigCenterKind.panConfig;
     }
     return ConfigCenterKind.generic;
@@ -209,11 +212,24 @@ class ConfigCenterBridge {
     } else if (raw is String) {
       final trimmed = raw.trim();
       if (trimmed.isEmpty) return const ExtractedConfigCenterData();
-      if (trimmed.startsWith('{') && trimmed.endsWith('}')) {
+      final cleaned = CmsParser.stripJsonComments(trimmed);
+      if (cleaned.startsWith('{') && cleaned.endsWith('}')) {
         try {
-          final decoded = jsonDecode(trimmed);
+          final decoded = jsonDecode(cleaned);
           if (decoded is Map) map = decoded;
         } catch (_) {}
+      } else if (trimmed.contains('=') && !trimmed.startsWith('http')) {
+        final kv = <String, String>{};
+        for (final line in const LineSplitter().convert(trimmed)) {
+          final l = line.trim();
+          if (l.isEmpty || l.startsWith('#') || l.startsWith('//')) continue;
+          final eq = l.indexOf('=');
+          if (eq <= 0) continue;
+          final k = l.substring(0, eq).trim();
+          final v = l.substring(eq + 1).trim();
+          if (k.isNotEmpty && v.isNotEmpty) kv[k] = v;
+        }
+        if (kv.isNotEmpty) map = kv;
       }
     }
 
@@ -295,6 +311,8 @@ class ConfigCenterBridge {
             key == 'aliyuntoken' ||
             key == 'aliyun_token' ||
             key == 'token' ||
+            key == 'open_token' ||
+            key == 'opentoken' ||
             key == 'refresh_token') {
           putDrive('ali', value);
         } else if (key == 'order' ||
@@ -318,7 +336,7 @@ class ConfigCenterBridge {
     if (trimmed.isEmpty) return false;
     if (driveKey == 'quark') {
       return QuarkAccountSession.tryParseCredential(trimmed) != null ||
-          NetdiskSession.isUsable('quark', trimmed);
+          QuarkAccountSession.tryParseOrWrapRawCookie(trimmed) != null;
     }
     return NetdiskSession.isUsable(driveKey, trimmed);
   }
@@ -330,7 +348,9 @@ class ConfigCenterBridge {
         tokens.add(item.toString());
       }
     } else if (raw is String && raw.trim().isNotEmpty) {
-      tokens.addAll(raw.split(RegExp(r'[,|/>;\s]+')));
+      // Strip optional quality suffix like `uc|p123|quark|ali##原畫` in PG/Zhenxin peizhi.json.
+      final clean = raw.split('##').first.trim();
+      tokens.addAll(clean.split(RegExp(r'[,|/>;\s]+')));
     } else {
       return null;
     }

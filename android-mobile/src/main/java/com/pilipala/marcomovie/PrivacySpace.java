@@ -358,6 +358,7 @@ final class PrivacySpace {
     }
 
     static void switchSpace(MainActivity a, boolean privateMode) {
+        LanCastMediaRelay.revokeActive();
         if (a.markerHost != null) a.markerHost.abort();
         if (!a.privateMode) {
             a.savePlaybackHistory(true);

@@ -5,9 +5,11 @@ import 'package:http/http.dart' as http;
 import 'package:http/io_client.dart';
 
 import 'doh_resolver.dart';
+import 'windows_system_proxy.dart';
 
-/// HTTP client wrapper that falls back to a direct socket (`DIRECT`) when the
-/// operating system's configured local proxy port is closed (`Connection refused`).
+/// HTTP client wrapper that honors environment and Windows System Proxy
+/// settings and falls back to a direct socket (`DIRECT`) when the configured
+/// local proxy port is closed (`Connection refused`).
 class ResilientHttpClient extends http.BaseClient {
   ResilientHttpClient({
     this.autoUncompress = true,
@@ -26,8 +28,14 @@ class ResilientHttpClient extends http.BaseClient {
 
   late final http.Client _primary;
   http.Client? _direct;
-  bool _preferDirect = false;
+  DateTime? _preferDirectUntil;
   bool _closed = false;
+
+  /// Clears any latched direct-mode backoff (e.g. after user toggles proxy).
+  void resetProxyState() {
+    _preferDirectUntil = null;
+    WindowsSystemProxy.invalidateCache();
+  }
 
   http.Client _buildIoClient({required bool direct}) {
     final io = HttpClient()
@@ -37,6 +45,8 @@ class ResilientHttpClient extends http.BaseClient {
       ..idleTimeout = idleTimeout;
     if (direct) {
       io.findProxy = (_) => 'DIRECT';
+    } else {
+      io.findProxy = WindowsSystemProxy.findProxy;
     }
     if (HttpOverrides.current == null) {
       io.connectionFactory = CmsDohResolver.shared.connect;
@@ -104,7 +114,9 @@ class ResilientHttpClient extends http.BaseClient {
     if (_useOverrides || isLoopbackHost(request.url.host)) {
       return _primary.send(request);
     }
-    if (_preferDirect) {
+    final preferDirectNow = _preferDirectUntil != null &&
+        DateTime.now().isBefore(_preferDirectUntil!);
+    if (preferDirectNow) {
       final direct = _direct ??= _buildIoClient(direct: true);
       return direct.send(request);
     }
@@ -115,7 +127,7 @@ class ResilientHttpClient extends http.BaseClient {
       if (!_closed &&
           backup != null &&
           isDeadLocalSystemProxyError(request.url, error)) {
-        _preferDirect = true;
+        _preferDirectUntil = DateTime.now().add(const Duration(seconds: 15));
         final direct = _direct ??= _buildIoClient(direct: true);
         return direct.send(backup);
       }

@@ -105,9 +105,16 @@ class CmsParser {
 
   static String _encodeUriRestPreservingEscapes(String rest) {
     if (rest.isEmpty) return '';
+    bool shouldEncode(int rune) =>
+        rune >= 0x80 ||
+        rune <= 0x20 ||
+        rune == 0x7F ||
+        rune == 0x7C || // |
+        rune == 0x5B || // [
+        rune == 0x5D; // ]
     var needsEncode = false;
     for (final rune in rest.runes) {
-      if (rune >= 0x80 || rune <= 0x20 || rune == 0x7F) {
+      if (shouldEncode(rune)) {
         needsEncode = true;
         break;
       }
@@ -115,7 +122,7 @@ class CmsParser {
     if (!needsEncode) return rest;
     final sb = StringBuffer();
     for (final rune in rest.runes) {
-      if (rune >= 0x80 || rune <= 0x20 || rune == 0x7F) {
+      if (shouldEncode(rune)) {
         final bytes = utf8.encode(String.fromCharCode(rune));
         for (final b in bytes) {
           sb.write('%');
@@ -407,6 +414,13 @@ class CmsParser {
   static Uint8List aesExpandKey(Uint8List key) => _aesKeyExpansion(key);
   /// AES inverse S-box, shared with the HLS offline downloader.
   static List<int> get aesInvSBox => _invSBox;
+  /// Pure-Dart AES-128-CBC PKCS7 decryption, shared with `AppGet` / `Getapp` spiders.
+  static Uint8List? aes128CbcDecrypt(
+    Uint8List cipher,
+    Uint8List key,
+    Uint8List iv,
+  ) =>
+      _aes128CbcDecrypt(cipher, key, iv);
   static Uint8List? _aes128CbcDecrypt(
     Uint8List cipher,
     Uint8List key,
@@ -679,13 +693,25 @@ class CmsParser {
     for (int i = 0; i < trimmedInput.length; i++) {
       final c = trimmedInput[i];
       if (inString) {
-        out.write(c);
         if (escaped) {
+          out.write(c);
           escaped = false;
         } else if (c == r'\') {
+          out.write(c);
           escaped = true;
         } else if (c == '"') {
+          out.write(c);
           inString = false;
+        } else if (c == '\n') {
+          out.write(r'\n');
+        } else if (c == '\r') {
+          out.write(r'\r');
+        } else if (c == '\t') {
+          out.write(r'\t');
+        } else if (c.codeUnitAt(0) < 0x20) {
+          out.write('\\u${c.codeUnitAt(0).toRadixString(16).padLeft(4, '0')}');
+        } else {
+          out.write(c);
         }
         continue;
       }
@@ -725,13 +751,25 @@ class CmsParser {
     for (int i = 0; i < input.length; i++) {
       final c = input[i];
       if (inString) {
-        out.write(c);
         if (escaped) {
+          out.write(c);
           escaped = false;
         } else if (c == r'\') {
+          out.write(c);
           escaped = true;
         } else if (c == '"') {
+          out.write(c);
           inString = false;
+        } else if (c == '\n') {
+          out.write(r'\n');
+        } else if (c == '\r') {
+          out.write(r'\r');
+        } else if (c == '\t') {
+          out.write(r'\t');
+        } else if (c.codeUnitAt(0) < 0x20) {
+          out.write('\\u${c.codeUnitAt(0).toRadixString(16).padLeft(4, '0')}');
+        } else {
+          out.write(c);
         }
         continue;
       }
@@ -1285,6 +1323,11 @@ class CmsParser {
       }
     }
     final rawSites = decoded['sites'];
+    final effectiveOrigin = _inferEffectiveRelativeBase(
+      origin,
+      spider,
+      rawSites is List ? rawSites : const [],
+    );
     if (rawSites is List) {
       for (int i = 0; i < rawSites.length; i++) {
         final item = rawSites[i];
@@ -1292,7 +1335,7 @@ class CmsParser {
         var key = (item['key'] ?? item['name'] ?? 'site-$i').toString().trim();
         final name = (item['name'] ?? key).toString().trim();
         var type = _asInt(item['type'], -1);
-        final api = resolveUrl(origin, (item['api'] ?? '').toString());
+        final api = resolveUrl(effectiveOrigin, (item['api'] ?? '').toString());
         if (key.isEmpty || api.isEmpty) continue;
         if (type == -1 && (api.startsWith('http://') || api.startsWith('https://'))) {
           final path = (Uri.tryParse(api)?.path ?? '').toLowerCase();
@@ -1303,14 +1346,22 @@ class CmsParser {
           seenKeys.add(key);
         }
         var rawItemExt = item['ext'];
-        if (rawItemExt is Map && origin.trim().isNotEmpty) {
+        if (rawItemExt is Map && effectiveOrigin.trim().isNotEmpty) {
           final normalizedExtMap = Map<dynamic, dynamic>.from(rawItemExt);
-          for (final field in const ['json', 'url', 'rule']) {
+          for (final field in const [
+            'json',
+            'url',
+            'rule',
+            'config',
+            'commonConfig',
+            'token',
+            'ext',
+          ]) {
             final val = normalizedExtMap[field];
             if (val is String) {
               final trimmedVal = val.trim();
               if (trimmedVal.startsWith('./') || trimmedVal.startsWith('../')) {
-                normalizedExtMap[field] = resolveUrl(origin, trimmedVal);
+                normalizedExtMap[field] = resolveUrl(effectiveOrigin, trimmedVal);
               }
             }
           }
@@ -1319,9 +1370,12 @@ class CmsParser {
         var extStr = _stringifyExt(rawItemExt);
         if (api.toLowerCase() == 'csp_drpy' && item['ext'] is String &&
             !looksLikeScript(extStr) && !extStr.trimLeft().startsWith('{')) {
-          extStr = resolveUrl(origin, extStr);
-        } else if ((extStr.startsWith('./') || extStr.startsWith('../')) && origin.trim().isNotEmpty) {
-          extStr = resolveUrl(origin, extStr);
+          extStr = resolveUrl(effectiveOrigin, extStr);
+        } else if (extStr.contains(r'$$$')) {
+          extStr = _resolveDelimitedExt(effectiveOrigin, extStr);
+        } else if ((extStr.startsWith('./') || extStr.startsWith('../')) &&
+            effectiveOrigin.trim().isNotEmpty) {
+          extStr = resolveUrl(effectiveOrigin, extStr);
         }
         final itemGroup = (item['group'] ?? '').toString().trim();
         final itemPrivate = _asBool(
@@ -1486,6 +1540,144 @@ class CmsParser {
       ads: List<String>.unmodifiable(ads),
       spider: spider,
     );
+  }
+
+  /// Extracts a repository root directory from a resource URL such as
+  /// `https://upstream.example/p/lib/tokenm.json` -> `https://upstream.example/p/`.
+  static String? _extractRepoRootFromResourceUrl(String rawUrl) {
+    final trimmed = rawUrl.trim();
+    if (!trimmed.startsWith('http://') && !trimmed.startsWith('https://')) {
+      return null;
+    }
+    final clean = trimmed.split(';md5;').first.split('?').first;
+    final subDirMatch = RegExp(
+      r'^(https?://.+?)/(?:lib|json|js|py|jar|txt|config|xpath|xbpq)/[^/]+$',
+      caseSensitive: false,
+    ).firstMatch(clean);
+    if (subDirMatch != null) {
+      return '${subDirMatch.group(1)!}/';
+    }
+    final lastSlash = clean.lastIndexOf('/');
+    final schemeEnd = clean.indexOf('://');
+    if (lastSlash > schemeEnd + 3) {
+      return clean.substring(0, lastSlash + 1);
+    }
+    return null;
+  }
+
+  /// Detects when a TVBox config is served via an aggregator mirror (e.g.
+  /// `https://mirror.example/tv/pg`) while its resources live at an upstream
+  /// repo root (`https://upstream.example/p/`). Only activates when a clear
+  /// majority (>= 3 sites, 0 origin-hosted resources) share one foreign base.
+  static String _inferEffectiveRelativeBase(
+    String origin,
+    String spider,
+    List<dynamic> rawSites,
+  ) {
+    final trimmedOrigin = origin.trim();
+    if (trimmedOrigin.isEmpty) return trimmedOrigin;
+    final originUri = Uri.tryParse(normalizeUrl(trimmedOrigin));
+    if (originUri == null || originUri.host.isEmpty) return trimmedOrigin;
+    final originHost = originUri.host.toLowerCase();
+
+    final counts = <String, int>{};
+    final seenUrls = <String>{};
+    var originHits = 0;
+    String? spiderRoot;
+
+    void observeUrl(String raw, {bool isSpider = false}) {
+      final t = raw.trim();
+      if (!t.startsWith('http://') && !t.startsWith('https://')) return;
+      final clean = normalizeUrl(t.split(';md5;').first);
+      final u = Uri.tryParse(clean);
+      if (u == null || u.host.isEmpty) return;
+      if (u.host.toLowerCase() == originHost) {
+        originHits++;
+        return;
+      }
+      final lowerPath = u.path.toLowerCase();
+      if (!RegExp(r'\.(?:json|txt|js|py|jar)$').hasMatch(lowerPath)) return;
+      // Ignore commonly hotlinked shared JS runtime bundles so a normal config
+      // referencing a CDN `drpy2.min.js` is never misclassified as a mirror.
+      final fileName = u.pathSegments.isNotEmpty
+          ? u.pathSegments.last.toLowerCase()
+          : '';
+      if (fileName == 'drpy2.min.js' ||
+          fileName == 'drpy2.js' ||
+          fileName == 'drpy.min.js') {
+        return;
+      }
+      if (!seenUrls.add(clean)) return;
+      final repoRoot = _extractRepoRootFromResourceUrl(t);
+      if (repoRoot != null) {
+        if (isSpider) spiderRoot = repoRoot;
+        counts[repoRoot] = (counts[repoRoot] ?? 0) + 1;
+      }
+    }
+
+    if (spider.trim().isNotEmpty) {
+      observeUrl(spider, isSpider: true);
+    }
+    for (final item in rawSites) {
+      if (item is! Map) continue;
+      observeUrl((item['api'] ?? '').toString());
+      final ext = item['ext'];
+      if (ext is String) {
+        for (final part in ext.split(r'$$$')) {
+          observeUrl(part);
+        }
+      } else if (ext is Map) {
+        for (final k in const ['json', 'url', 'rule', 'config', 'commonConfig', 'token']) {
+          final v = ext[k];
+          if (v is String) observeUrl(v);
+        }
+      }
+    }
+
+    if (originHits > 0 || counts.isEmpty) return trimmedOrigin;
+    String? bestRoot;
+    var bestCount = 0;
+    var totalForeign = 0;
+    counts.forEach((root, c) {
+      totalForeign += c;
+      if (c > bestCount) {
+        bestCount = c;
+        bestRoot = root;
+      }
+    });
+    final minDistinct = (bestRoot != null && bestRoot == spiderRoot) ? 2 : 3;
+    if (bestRoot != null &&
+        bestCount >= minDistinct &&
+        bestCount * 2 >= totalForeign) {
+      return bestRoot!;
+    }
+    return trimmedOrigin;
+  }
+
+  static String _resolveDelimitedExt(String fallbackBase, String rawExt) {
+    final parts = rawExt.split(r'$$$');
+    if (parts.length < 2) return rawExt;
+    var segmentBase = fallbackBase;
+    for (final part in parts) {
+      final candidate = _extractRepoRootFromResourceUrl(part);
+      if (candidate != null) {
+        segmentBase = candidate;
+        break;
+      }
+    }
+    if (segmentBase.trim().isEmpty) return rawExt;
+    var changed = false;
+    final resolved = <String>[];
+    for (final part in parts) {
+      final t = part.trim();
+      if (t.startsWith('./') || t.startsWith('../')) {
+        resolved.add(resolveUrl(segmentBase, t));
+        changed = true;
+      } else {
+        resolved.add(part);
+      }
+    }
+    return changed ? resolved.join(r'$$$') : rawExt;
   }
 
   static CmsConfig? _tryParseM3uOrTxtConfig(

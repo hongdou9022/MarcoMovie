@@ -87,18 +87,15 @@ Pinned artifact inventory:
 - org.jetbrains:annotations:13.0
   Artifact: https://repo.maven.apache.org/maven2/org/jetbrains/annotations/13.0/annotations-13.0.jar
   SHA-256: ace2a10dc8e2d5fd34925ecac03e4988b2c0f851650c94b8cef49ba1bd111478
-- org.jetbrains.kotlin:kotlin-stdlib:1.8.0
-  Artifact: https://repo.maven.apache.org/maven2/org/jetbrains/kotlin/kotlin-stdlib/1.8.0/kotlin-stdlib-1.8.0.jar
-  SHA-256: c77bef8774640b9fb9d6e217459ff220dae59878beb7d2e4b430506feffc654e
-- org.jetbrains.kotlin:kotlin-stdlib-common:1.8.0
-  Artifact: https://repo.maven.apache.org/maven2/org/jetbrains/kotlin/kotlin-stdlib-common/1.8.0/kotlin-stdlib-common-1.8.0.jar
-  SHA-256: 78ef93b59e603cc0fe51def9bd4c037b07cbace3b3b7806d1a490a42bc1f4cb2
+- org.jetbrains.kotlin:kotlin-stdlib:2.0.20
+  Artifact: https://repo.maven.apache.org/maven2/org/jetbrains/kotlin/kotlin-stdlib/2.0.20/kotlin-stdlib-2.0.20.jar
+  SHA-256: fb169596659a518357c4b2c16f43dc75ab1c4980565ed4b4a317a050e5e39006
 
 Publisher license sources (retrieved 2026-10-26):
 https://raw.githubusercontent.com/androidx/media/1.5.1/LICENSE
 https://raw.githubusercontent.com/google/guava/v33.3.1/LICENSE
-https://raw.githubusercontent.com/JetBrains/kotlin/v1.8.0/license/LICENSE.txt
-https://raw.githubusercontent.com/JetBrains/kotlin/v1.8.0/license/NOTICE.txt
+https://raw.githubusercontent.com/JetBrains/kotlin/v2.0.20/license/LICENSE.txt
+https://raw.githubusercontent.com/JetBrains/kotlin/v2.0.20/license/NOTICE.txt
 
 KOTLIN NOTICE (verbatim from the pinned publisher release)
    =========================================================================
@@ -108,7 +105,7 @@ KOTLIN NOTICE (verbatim from the pinned publisher release)
    =========================================================================
 
    Kotlin Compiler
-   Copyright 2010-2020 JetBrains s.r.o and respective authors and developers
+   Copyright 2010-2024 JetBrains s.r.o and respective authors and developers
 
 
 APACHE LICENSE 2.0 (verbatim from the pinned publisher release)

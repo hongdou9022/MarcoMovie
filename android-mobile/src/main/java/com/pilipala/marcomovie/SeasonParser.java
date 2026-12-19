@@ -26,10 +26,13 @@ final class SeasonParser {
             Pattern.compile("^([\\u4e00-\\u9fa5]{2,16})\\s*([1-9])\\s*$");
     private static final Pattern EDITION_BRACKET_PATTERN =
             Pattern.compile(
-                    "(?:\\s*[（(【\\[]\\s*(?:沪语版|粤语版|国语版|原声版|台配版|日配版|剧版|电视剧版|动画版|真人版|未删减版|加长版|导演剪辑版|精编版|纯享版|贺岁版|典藏版|先导版|高能版)\\s*[）)】\\]])");
+                    "(?:\\s*[（(【\\[]\\s*(?:沪语版|粤语版|国语版|原声版|台配版|日配版|剧版|电视剧版|动画版|真人版|未删减版|加长版|导演剪辑版|精编版|纯享版|贺岁版|典藏版|先导版|高能版|周年纪念版|重映版|修复版|年番)\\s*[）)】\\]])");
+    private static final Pattern EDITION_ONLY_SUFFIX_PATTERN =
+            Pattern.compile(
+                    "(?i)(?:\\s*(?:沪语版|粤语版|国语版|原声版|台配版|日配版|剧版|电视剧版|动画版|真人版|未删减版|加长版|导演剪辑版|精编版|纯享版|贺岁版|典藏版|先导版|高能版|周年纪念版|重映版|修复版|年番|全\\d+集|更新至?\\d+集?|Part\\s*\\d+))+$");
     private static final Pattern EDITION_SUFFIX_PATTERN =
             Pattern.compile(
-                    "(?:\\s*(?:沪语版|粤语版|国语版|原声版|台配版|日配版|剧版|电视剧版|动画版|未删减版|加长版|导演剪辑版|精编版|全\\d+集|更新至\\d+集?)|\\s*第\\s*[一二三四五六七八九十0-9]+\\s*[季部]|\\s*(?i)Season\\s*\\d+|\\s*(?i)Part\\s*\\d+)$");
+                    "(?:\\s*(?:沪语版|粤语版|国语版|原声版|台配版|日配版|剧版|电视剧版|动画版|真人版|未删减版|加长版|导演剪辑版|精编版|纯享版|贺岁版|典藏版|先导版|高能版|周年纪念版|重映版|修复版|年番|全\\d+集|更新至\\d+集?)|\\s*第\\s*[一二三四五六七八九十0-9]+\\s*[季部]|\\s*(?i)Season\\s*\\d+|\\s*(?i)Part\\s*\\d+)$");
     private static final Pattern BASE_KEY_STRIP_PATTERN =
             Pattern.compile("[\\s·:：\\-—_（）()【】\\[\\]《》〈〉\"“”'’!！?？,，.。]");
 
@@ -149,6 +152,30 @@ final class SeasonParser {
         }
 
         return new SeasonMeta(t, 1, "第 1 季", false);
+    }
+
+    /**
+     * Strips ONLY bracketed/trailing edition and release-variant tags (e.g. {@code 国语版}, {@code
+     * 粤语版}, {@code 周年纪念版}, {@code 年番}, {@code Part 2}) while preserving explicit season
+     * markers ({@code 第二季}, {@code S02}) and movie sequel digits ({@code 流浪地球2}).
+     */
+    static String stripEditionTagsOnly(String rawTitle) {
+        if (rawTitle == null || rawTitle.isEmpty()) return "";
+        String cleaned = EDITION_BRACKET_PATTERN.matcher(rawTitle).replaceAll("").trim();
+        cleaned = EDITION_ONLY_SUFFIX_PATTERN.matcher(cleaned).replaceAll("").trim();
+        return cleaned.isEmpty() ? rawTitle.trim() : cleaned;
+    }
+
+    static boolean isBareSequelDigitMatch(String rawTitle) {
+        if (rawTitle == null) return false;
+        String t = QUALITY_TAIL_PATTERN.matcher(rawTitle.trim()).replaceAll("").trim();
+        if (t.isEmpty()) t = rawTitle.trim();
+        if (SEASON_CN_PATTERN.matcher(t).matches()
+                || SEASON_EN_PATTERN.matcher(t).matches()
+                || SEASON_YEAR_PATTERN.matcher(t).matches()) {
+            return false;
+        }
+        return SEASON_DIGIT_PATTERN.matcher(t).matches();
     }
 
     /**

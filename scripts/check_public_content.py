@@ -101,6 +101,8 @@ TEST_AUTHORITIES = {
     'android-tv/tests/LaneEChecks.java': {'user:secret@127.0.0.1:'},
     'android-tv/tests/LiveNetworkChecks.java': {'127.0.0.2', '127.0.0.2:'},
     'android-tv/tests/TvPlaybackMultiSourceChecks.java': {'api.example.com', 'cdn.example.com', 'valid-', 'big-', '...'},
+    'android-tv/tests/TvBlurayIsoChecks.java': {'cdn.example.com'},
+    'android-tv/tests/TvPlaybackDetailsChecks.java': {'cdn.example.com'},
     'android-mobile/tests/LaneEChecks.java': {'user:secret@127.0.0.1:'},
     'android-mobile/tests/LiveNetworkChecks.java': {'127.0.0.2', '127.0.0.2:'},
     'flutter/test/security_hardening_test.dart': {'192.168.1.10:5005'},
@@ -124,6 +126,15 @@ TEST_AUTHORITIES = {
         'pic0.iqiyipic.com',
         'img9.doubanio.com',
         'img-proxy.example.com',
+    },
+    'flutter/test/windows_optimization_20261219_test.dart': {
+        '10.0.0.1',
+        '169.254.169.254',
+        '192.168.1.1',
+        '192.168.1.20',
+        'myserver',
+        'user:pass@public.example',
+        'user:pass@evil.invalid:8080',
     },
 }
 
@@ -156,6 +167,7 @@ LAN_IP_TEST_FILES = {
     'web/tests/feed-url.test.mjs',
     'flutter/test/adversarial_f8_test.dart',
     'flutter/test/security_hardening_test.dart',
+    'flutter/test/windows_optimization_20261219_test.dart',
     'macos/test/adversarial_f8_test.dart',
     'macos/test/security_hardening_test.dart',
     'lite/tests/AdversarialConfigServerTest.java',
@@ -190,6 +202,8 @@ EXPERIMENT_HOSTS = {
 CLOUD_SHARE_HOSTS = {
     # Android TV's optional public episode metadata, official image host and attribution.
     'android-tv/src/main/java/com/pilipala/marcomovie/TvEpisodeMaze.java': {'api.tvmaze.com', 'static.tvmaze.com'},
+    'android-mobile/src/main/java/com/pilipala/marcomovie/MobileScrapeDialog.java': {'api.tvmaze.com'},
+    'android-tv/src/main/java/com/pilipala/marcomovie/TvOnlineSuggest.java': {'suggest.video.iqiyi.com'},
     'android-tv/src/main/java/com/pilipala/marcomovie/SettingsScreen.java': {'www.tvmaze.com'},
     'android-tv/tests/TvEpisodeMetadataChecks.java': {'api.tvmaze.com', 'static.tvmaze.com'},
     # Public Bilibili login, watch and short links selected in the mobile player.
@@ -203,7 +217,7 @@ CLOUD_SHARE_HOSTS = {
     'android-mobile/src/main/java/com/pilipala/marcomovie/ExtendedQrLogin.java': {'www.123pan.com'},
     'android-tv/src/main/java/com/pilipala/marcomovie/TvCloudShareResolver.java': {'pc-api.uc.cn'},
     'android-tv/src/main/java/com/pilipala/marcomovie/TvUcTvOpenApi.java': {'open-api-drive.uc.cn', 'api.extscreen.com'},
-    'android-mobile/src/main/java/com/pilipala/marcomovie/PersonalNetdiskLibrary.java': {'pc-api.uc.cn', 'open-api-drive.uc.cn', 'api.extscreen.com', 'd.pcs.baidu.com', 'api.aliyundrive.com', 'auth.aliyundrive.com', 'bj29.api.aliyunpds.com'},
+    'android-mobile/src/main/java/com/pilipala/marcomovie/PersonalNetdiskLibrary.java': {'pc-api.uc.cn', 'open-api-drive.uc.cn', 'api.extscreen.com', 'd.pcs.baidu.com', 'c.pcs.baidu.com', 'api.aliyundrive.com', 'auth.aliyundrive.com', 'bj29.api.aliyunpds.com'},
     'flutter/lib/core/ali_share.dart': {'api.aliyundrive.com', 'auth.aliyundrive.com', 'bj29.api.aliyunpds.com'},
     'flutter/lib/core/ai_service.dart': {
         'auth.openai.com',

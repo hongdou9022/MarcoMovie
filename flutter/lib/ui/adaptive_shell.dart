@@ -45,6 +45,7 @@ import '../core/search_source_notice.dart';
 import '../core/windows_tray_service.dart';
 import '../core/windows_video_quality.dart';
 import '../core/windows_window_bounds.dart';
+import 'player/player_artistic_title_overlay.dart';
 import 'player/player_hud_prefs.dart';
 import 'windows/windows_fluent_tokens.dart';
 import 'windows/windows_hero_stage.dart';
@@ -3104,15 +3105,20 @@ class _AdaptiveShellState extends State<AdaptiveShell>
     _windowsLiveChannel = null;
     final saved = widget.storage.loadSavedConfig();
     _config = saved;
-    if (saved != null && saved.publicSupportedSites.isNotEmpty) {
-      unawaited(
-        ConfigCenterBridge.syncAll(
-          storage: widget.storage,
-          sites: saved.publicSupportedSites,
-          pullFromExternal: true,
-          pushToExternal: true,
-        ),
-      );
+    if (saved != null && saved.sites.isNotEmpty) {
+      final visibleSites = saved.sites
+          .where((s) => _privateSessionUnlocked || !s.isEffectivelyPrivate)
+          .toList(growable: false);
+      if (visibleSites.isNotEmpty) {
+        unawaited(
+          ConfigCenterBridge.syncAll(
+            storage: widget.storage,
+            sites: visibleSites,
+            pullFromExternal: true,
+            pushToExternal: true,
+          ),
+        );
+      }
     }
     _cachedWatchHistory = widget.storage.getWatchHistory();
     _liveHideUnreachable = widget.storage.liveHideUnreachable;

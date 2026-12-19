@@ -1,0 +1,297 @@
+name: Publish Independent Platform Release (Windows / Apple TV / HarmonyOS)
+
+on:
+  workflow_dispatch:
+    inputs:
+      platform:
+        description: Target platform to release (windows, appletv, or harmonyos)
+        required: true
+        type: choice
+        options:
+          - windows
+          - appletv
+          - harmonyos
+      run_id:
+        description: Verified CI run ID containing the platform build artifact
+        required: true
+        type: string
+      version:
+        description: Release versionName matching flutter/edition-versions.json
+        required: true
+        type: string
+      target_commit:
+        description: Full 40-char SHA on main for release tag & source archive
+        required: true
+        type: string
+      draft:
+        description: Create GitHub Release as draft (72h official-site-first staging)
+        required: false
+        default: true
+        type: boolean
+      delay_hours:
+        description: Hours until publish-delayed-releases.yml publishes the draft (0 to omit marker)
+        required: false
+        default: "72"
+        type: string
+      manual_only_ota:
+        description: Embed <!-- manual-only-ota --> marker so *-ota.json waits until GitHub publication
+        required: false
+        default: false
+        type: boolean
+
+permissions:
+  contents: write
+  actions: read
+
+concurrency:
+  group: publish-platform-release-${{ inputs.platform }}-${{ inputs.version }}
+  cancel-in-progress: false
+
+jobs:
+  publish-platform-release:
+    name: Verify CI Artifacts & Publish ${{ inputs.platform }} v${{ inputs.version }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - name: Checkout repository with full history
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ inputs.target_commit }}
+          fetch-depth: 0
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Validate inputs, commit ancestry, edition manifest & guardrails
+        env:
+          PLATFORM: ${{ inputs.platform }}
+          RUN_ID: ${{ inputs.run_id }}
+          VERSION: ${{ inputs.version }}
+          TARGET_COMMIT: ${{ inputs.target_commit }}
+          DELAY_HOURS: ${{ inputs.delay_hours }}
+        run: |
+          set -euo pipefail
+          python3 - <<'PY'
+          import json, os, re, subprocess
+          from pathlib import Path
+
+          platform = os.environ["PLATFORM"]
+          run_id = os.environ["RUN_ID"]
+          version = os.environ["VERSION"]
+          target_commit = os.environ["TARGET_COMMIT"]
+          delay_hours = os.environ["DELAY_HOURS"]
+
+          assert platform in {"windows", "appletv", "harmonyos"}, f"Unsupported platform: {platform}"
+          assert re.fullmatch(r"\d+", run_id), f"Invalid run_id: {run_id}"
+          assert re.fullmatch(r"\d+\.\d+\.\d+", version), f"Invalid version: {version}"
+          assert re.fullmatch(r"[0-9a-f]{40}", target_commit), f"Invalid target_commit: {target_commit}"
+          assert re.fullmatch(r"\d+", delay_hours), f"Invalid delay_hours: {delay_hours}"
+
+          subprocess.run(["git", "fetch", "origin", "main", "--quiet"], check=True)
+          subprocess.run(["git", "merge-base", "--is-ancestor", target_commit, "origin/main"], check=True)
+
+          ver_meta = json.loads(Path("flutter/edition-versions.json").read_text(encoding="utf-8"))[platform]
+          assert str(ver_meta["versionName"]) == version, f"edition-versions version mismatch: {ver_meta}"
+
+          notes_path = Path(f"docs/releases/{platform}-v{version}.md")
+          assert notes_path.is_file(), f"Missing release notes file: {notes_path}"
+          print(f"OK inputs: {platform}-v{version} | target={target_commit[:8]} | run={run_id}")
+          PY
+          python3 scripts/check_public_content.py
+          python3 scripts/sync_readme_versions.py --check
+          python3 scripts/test_readme_sync.py
+
+      - name: Download CI-verified platform artifacts
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          PLATFORM: ${{ inputs.platform }}
+          RUN_ID: ${{ inputs.run_id }}
+        run: |
+          set -euo pipefail
+          rm -rf staging
+          mkdir -p staging/raw staging/assets
+          case "$PLATFORM" in
+            windows) ARTIFACT="MarcoMovie-Windows-x64" ;;
+            appletv) ARTIFACT="MarcoMovie-AppleTV-IPA" ;;
+            harmonyos) ARTIFACT="MarcoMovie-HarmonyOS-HAP" ;;
+            *) echo "Unknown platform: $PLATFORM" >&2; exit 1 ;;
+          esac
+          gh run download "$RUN_ID" \
+            -R "${{ github.repository }}" \
+            -n "$ARTIFACT" \
+            -D staging/raw
+          ls -la staging/raw
+
+      - name: Verify binaries, alias parity, source.zip, SHA-256 & release-notes.md
+        env:
+          PLATFORM: ${{ inputs.platform }}
+          RUN_ID: ${{ inputs.run_id }}
+          VERSION: ${{ inputs.version }}
+          TARGET_COMMIT: ${{ inputs.target_commit }}
+          DRAFT: ${{ inputs.draft }}
+          DELAY_HOURS: ${{ inputs.delay_hours }}
+          MANUAL_ONLY_OTA: ${{ inputs.manual_only_ota }}
+        run: |
+          set -euo pipefail
+          TAG="${PLATFORM}-v${VERSION}"
+          SRC_ZIP="staging/assets/MarcoMovie-${TAG}-source.zip"
+          git archive --format=zip --prefix="MarcoMovie-${TAG}/" "$TARGET_COMMIT" -o "$SRC_ZIP"
+          python3 - <<'PY'
+          import hashlib, os, shutil
+          from datetime import datetime, timedelta, timezone
+          from pathlib import Path
+
+          platform = os.environ["PLATFORM"]
+          run_id = os.environ["RUN_ID"]
+          version = os.environ["VERSION"]
+          target_commit = os.environ["TARGET_COMMIT"]
+          is_draft = os.environ["DRAFT"].lower() == "true"
+          delay_hours = int(os.environ["DELAY_HOURS"])
+          manual_only_ota = os.environ["MANUAL_ONLY_OTA"].lower() == "true"
+          tag = f"{platform}-v{version}"
+
+          spec = {
+              "windows": {
+                  "title": f"Marco Movie Windows x64 {version}",
+                  "pairs": [
+                      (f"MarcoMovie-{version}-windows-setup.exe", f"MarcoMovie-{version}-windows-x64-setup.exe"),
+                      (f"MarcoMovie-{version}-windows-x64.zip", f"MarcoMovie-{version}-windows-x64-portable.zip"),
+                  ],
+              },
+              "appletv": {
+                  "title": f"Marco Movie Apple TV {version}",
+                  "pairs": [
+                      (f"MarcoMovie-{version}-appletv-unsigned.ipa", f"MarcoMovie-{version}-tvos-appletv-unsigned.ipa"),
+                  ],
+              },
+              "harmonyos": {
+                  "title": f"Marco Movie HarmonyOS NEXT {version}",
+                  "pairs": [
+                      (f"MarcoMovie-{version}-harmonyos.hap", f"MarcoMovie-{version}-harmonyos-universal.hap"),
+                  ],
+              },
+          }[platform]
+
+          raw = Path("staging/raw")
+          assets = Path("staging/assets")
+
+          def find_raw(fname: str) -> Path:
+              direct = raw / fname
+              if direct.is_file():
+                  return direct
+              matches = list(raw.rglob(fname))
+              assert len(matches) == 1, f"Expected 1 file named {fname} under {raw}, found {matches}"
+              return matches[0]
+
+          binaries = []
+          digests = {}
+          sizes = {}
+          for primary, alias in spec["pairs"]:
+              for fname in (primary, f"{primary}.sha256", alias, f"{alias}.sha256"):
+                  shutil.copy2(find_raw(fname), assets / fname)
+              p_path = assets / primary
+              a_path = assets / alias
+              assert p_path.read_bytes() == a_path.read_bytes(), f"Alias mismatch: {primary} != {alias}"
+              for b_name in (primary, alias):
+                  b_path = assets / b_name
+                  sha_path = assets / f"{b_name}.sha256"
+                  expected_hash, listed_name = sha_path.read_text(encoding="utf-8").strip().split(None, 1)
+                  assert listed_name.lstrip("*") == b_name, f"Listed name mismatch in {sha_path.name}: {listed_name}"
+                  actual_hash = hashlib.sha256(b_path.read_bytes()).hexdigest()
+                  assert actual_hash == expected_hash, f"SHA mismatch for {b_name}: {actual_hash} != {expected_hash}"
+                  binaries.append(b_name)
+                  digests[b_name] = actual_hash
+                  sizes[b_name] = b_path.stat().st_size
+
+          src_name = f"MarcoMovie-{tag}-source.zip"
+          src_path = assets / src_name
+          src_sha = hashlib.sha256(src_path.read_bytes()).hexdigest()
+          (assets / f"{src_name}.sha256").write_text(f"{src_sha}  {src_name}\n", encoding="utf-8")
+          digests[src_name] = src_sha
+          sizes[src_name] = src_path.stat().st_size
+
+          banner = "> 官网首发下载（夸克 / 百度网盘）：https://marco.pilipala9919.com/movie/ —— GitHub 只放源码与校验，国内下载认准官网，完全免费。"
+          markers = []
+          if is_draft and delay_hours > 0:
+              publish_after = (datetime.now(timezone.utc) + timedelta(hours=delay_hours)).strftime("%Y-%m-%dT%H:%M:%SZ")
+              markers.append(f"<!-- publish-after: {publish_after} -->")
+          if manual_only_ota:
+              markers.append("<!-- manual-only-ota -->")
+
+          notes_src = Path(f"docs/releases/{tag}.md").read_text(encoding="utf-8").strip()
+          rows = "\n".join(
+              f"| `{name}` | {sizes[name]} | `{digests[name]}` |"
+              for name in [*binaries, src_name]
+          )
+          header_parts = [banner]
+          if markers:
+              header_parts.append("\n".join(markers))
+          header_parts.append(notes_src)
+          notes_final = (
+              "\n\n".join(header_parts)
+              + "\n\n## 验证记录与安装包 SHA-256\n\n"
+              + f"- CI 构建提交：[`{target_commit[:8]}`](https://github.com/Pilipala9919/MarcoMovie/commit/{target_commit})\n"
+              + f"- CI 全量验证记录：[Run #{run_id}](https://github.com/Pilipala9919/MarcoMovie/actions/runs/{run_id})\n\n"
+              + "| 文件 | 大小（字节） | SHA-256 |\n"
+              + "|---|---|---|\n"
+              + f"{rows}\n"
+          )
+          (assets / "release-notes.md").write_text(notes_final, encoding="utf-8")
+
+          expected_files = sorted(
+              [name for name in [*binaries, src_name]]
+              + [f"{name}.sha256" for name in [*binaries, src_name]]
+              + ["release-notes.md"]
+          )
+          actual_files = sorted(p.name for p in assets.iterdir())
+          assert actual_files == expected_files, f"Asset set mismatch: {actual_files} != {expected_files}"
+          for fname in expected_files:
+              if fname.endswith(".sha256"):
+                  h, target = (assets / fname).read_text(encoding="utf-8").strip().split(None, 1)
+                  target = target.lstrip("*")
+                  assert hashlib.sha256((assets / target).read_bytes()).hexdigest() == h
+                  print(f"VERIFIED: {target} ({(assets / target).stat().st_size} B) sha256={h}")
+          print(f"ALL {len(expected_files)} RELEASE ASSETS VERIFIED FOR {tag}")
+          PY
+
+      - name: Publish independent GitHub Release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          PLATFORM: ${{ inputs.platform }}
+          VERSION: ${{ inputs.version }}
+          TARGET_COMMIT: ${{ inputs.target_commit }}
+          DRAFT: ${{ inputs.draft }}
+        run: |
+          set -euo pipefail
+          TAG="${PLATFORM}-v${VERSION}"
+          if gh release view "$TAG" -R "${{ github.repository }}" >/dev/null 2>&1; then
+            echo "ERROR: Release $TAG already exists; refusing to overwrite." >&2
+            exit 1
+          fi
+          case "$PLATFORM" in
+            windows) TITLE="Marco Movie Windows x64 ${VERSION}"; EXPECTED_COUNT=11 ;;
+            appletv) TITLE="Marco Movie Apple TV ${VERSION}"; EXPECTED_COUNT=7 ;;
+            harmonyos) TITLE="Marco Movie HarmonyOS NEXT ${VERSION}"; EXPECTED_COUNT=7 ;;
+          esac
+          EXTRA_FLAGS=()
+          if [ "$DRAFT" = "true" ]; then
+            EXTRA_FLAGS+=(--draft)
+          fi
+          shopt -s nullglob
+          FILES=(staging/assets/*)
+          test "${#FILES[@]}" -eq "$EXPECTED_COUNT"
+          gh release create "$TAG" \
+            -R "${{ github.repository }}" \
+            --target "$TARGET_COMMIT" \
+            --title "$TITLE" \
+            --notes-file staging/assets/release-notes.md \
+            --latest=false \
+            "${EXTRA_FLAGS[@]}" \
+            "${FILES[@]}"
+          gh release view "$TAG" -R "${{ github.repository }}" \
+            --json tagName,name,isDraft,isPrerelease,url,assets \
+            --jq '{tagName, name, isDraft, isPrerelease, url, asset_count: (.assets | length), assets: [.assets[] | {name, size}]}'
+          COUNT=$(gh release view "$TAG" -R "${{ github.repository }}" --json assets --jq '.assets | length')
+          test "$COUNT" -eq "$EXPECTED_COUNT"
+          echo "PUBLISHED OK: $TAG with $COUNT verified assets (draft=$DRAFT)"

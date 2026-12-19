@@ -29,7 +29,26 @@ final class TvCompactEpisodeGrid {
             int start,
             int end,
             boolean scrapedOrder) {
-        if (host.prefs.getBoolean(Prefs.TV_EPISODE_CARDS, true)) return null;
+        if (TvHardwareCapability.isEffectiveEnabled(host, host.prefs, Prefs.TV_EPISODE_CARDS, true))
+            return null;
+        return build(line, order, start, end, scrapedOrder);
+    }
+
+    static TvCompactEpisodeGrid forPageForced(
+            TvSeriesScraper.ScrapedLine line,
+            List<Integer> order,
+            int start,
+            int end,
+            boolean scrapedOrder) {
+        return build(line, order, start, end, scrapedOrder);
+    }
+
+    private static TvCompactEpisodeGrid build(
+            TvSeriesScraper.ScrapedLine line,
+            List<Integer> order,
+            int start,
+            int end,
+            boolean scrapedOrder) {
         int longest = 0;
         boolean hasSpecs = false, longTitle = false;
         for (int i = start; i < end; i++) {

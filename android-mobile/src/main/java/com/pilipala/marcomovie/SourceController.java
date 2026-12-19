@@ -152,7 +152,9 @@ final class SourceController {
                         && ((CspEngine.eligible(s)
                                         && ((s.jar != null && !s.jar.isEmpty())
                                                 || (effCfg != null && !effCfg.spider.isEmpty())))
-                                || ((JsEngine.eligible(s) || DrpyEngine.eligible(s))
+                                || ((JsEngine.eligible(s)
+                                                || DrpyEngine.eligible(s)
+                                                || NativePythonEngine.eligible(s))
                                         && effCfg != null)));
     }
 
@@ -217,9 +219,10 @@ final class SourceController {
         if (Thread.currentThread().isInterrupted()) throw new InterruptedException();
         final Cms.Config snapshot;
         final int epoch;
+        final int syncGen;
         SourceEngine wedgedToClose = null;
         synchronized (a.engines) {
-            if (context != null && !context.matches(a.config, a.privateMode, a.engineEpoch))
+            if (context != null && !context.matchesSession(a.config, a.privateMode))
                 throw new IOException("搜索上下文已失效");
             SourceEngine existing = a.engines.get(requestedSite.key);
             if (existing instanceof QueuedSourceEngine
@@ -231,21 +234,26 @@ final class SourceController {
             if (existing != null) return existing;
             snapshot = a.config;
             epoch = a.engineEpoch;
+            syncGen = a.cookieSyncGen;
         }
         if (wedgedToClose != null) {
             closeEnginesAsync(java.util.Collections.singletonList(wedgedToClose));
         }
         return a.engineInitializations.get(
-                epoch + ":" + requestedSite.key,
+                epoch + ":" + syncGen + ":" + requestedSite.key,
                 () -> {
                     synchronized (a.engines) {
-                        if (epoch != a.engineEpoch) throw new IOException("配置已更改，请重新选择来源");
+                        if (epoch != a.engineEpoch || syncGen != a.cookieSyncGen)
+                            throw new IOException("配置已更改，请重新选择来源");
                         if (context != null
-                                && !context.matches(a.config, a.privateMode, a.engineEpoch))
+                                && !context.matchesSession(a.config, a.privateMode))
                             throw new IOException("搜索上下文已失效");
                         SourceEngine existing = a.engines.get(requestedSite.key);
                         if (existing != null) return existing;
                     }
+                    final String prevActiveSiteKey = MainActivity.ACTIVE_EXTENSION_SITE_KEY.get();
+                    MainActivity.ACTIVE_EXTENSION_SITE_KEY.set(requestedSite.key);
+                    try {
                     if (!isSafeCrossDepotSite(snapshot, requestedSite)) {
                         throw new IOException("跨仓库外置 JAR 插件已隔离，请切换至对应仓库后使用");
                     }
@@ -334,9 +342,9 @@ final class SourceController {
                     boolean published = false;
                     synchronized (a.engines) {
                         if (epoch == a.engineEpoch
+                                && syncGen == a.cookieSyncGen
                                 && (context == null
-                                        || context.matches(
-                                                a.config, a.privateMode, a.engineEpoch))) {
+                                        || context.matchesSession(a.config, a.privateMode))) {
                             if (raw instanceof JsEngine) ((JsEngine) raw).activate();
                             a.engines.put(s.key, created);
                             int maxRetained = isConstrainedHeap(a) ? 12 : 16;
@@ -352,6 +360,13 @@ final class SourceController {
                     }
                     created.close();
                     throw new IOException("配置已更改，请重新选择来源");
+                    } finally {
+                        if (prevActiveSiteKey == null) {
+                            MainActivity.ACTIVE_EXTENSION_SITE_KEY.remove();
+                        } else {
+                            MainActivity.ACTIVE_EXTENSION_SITE_KEY.set(prevActiveSiteKey);
+                        }
+                    }
                 });
     }
 
@@ -482,40 +497,81 @@ final class SourceController {
     }
 
     static int evictIdleVodEnginesForCookieSync(MainActivity a) {
+        return evictIdleVodEnginesForCookieSyncInternal(a, true);
+    }
+
+    /**
+     * Soft cookie-sync eviction used during playback error recovery: preserves the active
+     * fullscreen or inline playing site, keeps {@code engineEpoch}, {@code detailCache},
+     * {@code homeData}, and active local proxy loaders intact so open detail/route-picker screens
+     * and site resources never vanish after a mid-playback netdisk hiccup.
+     */
+    static int evictIdleVodEnginesSoftForCookieSync(MainActivity a) {
+        return evictIdleVodEnginesForCookieSyncInternal(a, false);
+    }
+
+    private static int evictIdleVodEnginesForCookieSyncInternal(
+            MainActivity a, boolean hardResetSessionCaches) {
         if (a == null) return 0;
-        String playingKey = "";
+        java.util.Set<String> protectedKeys = new java.util.LinkedHashSet<>();
+        boolean hasActivePlayback = false;
         try {
-            if (a.player != null
-                    && a.activeLine != null
-                    && a.config != null
-                    && a.config.sites != null) {
-                String sel = a.prefs != null ? a.prefs.getString(Prefs.SELECTED_SITE, "") : "";
-                if (sel != null) playingKey = sel;
+            if (a.player != null) {
+                hasActivePlayback = true;
+                if (a.playbackControls != null
+                        && a.playbackControls.site != null
+                        && a.playbackControls.site.key != null
+                        && !a.playbackControls.site.key.isEmpty()) {
+                    protectedKeys.add(a.playbackControls.site.key);
+                } else if (a.prefs != null) {
+                    String sel = a.prefs.getString(Prefs.SELECTED_SITE, "");
+                    if (sel != null && !sel.isEmpty()) protectedKeys.add(sel);
+                }
+            }
+            if (a.inlinePlayer != null && !a.inlinePlayer.isClosed()) {
+                hasActivePlayback = true;
+                String inlineKey = a.inlinePlayer.activeSiteKey();
+                if (inlineKey != null && !inlineKey.isEmpty()) {
+                    protectedKeys.add(inlineKey);
+                }
             }
         } catch (Throwable ignored) {
         }
+        String firstProtectedKey =
+                protectedKeys.isEmpty() ? "" : protectedKeys.iterator().next();
         final List<SourceEngine> evicted = new ArrayList<>();
         synchronized (a.engines) {
-            // An initialization started with the old account must not repopulate the cache.
-            a.engineEpoch++;
-            a.engineAwaitingAccountRefresh = a.engines.get(playingKey);
+            // Bump cookieSyncGen so any in-flight engine init started with old cookies cannot
+            // republish, while keeping engineEpoch stable for live detail/route sessions.
+            a.cookieSyncGen++;
+            if (hardResetSessionCaches) {
+                a.engineEpoch++;
+            }
+            a.engineAwaitingAccountRefresh =
+                    !firstProtectedKey.isEmpty() ? a.engines.get(firstProtectedKey) : null;
             java.util.Iterator<java.util.Map.Entry<String, SourceEngine>> it =
                     a.engines.entrySet().iterator();
             while (it.hasNext()) {
                 java.util.Map.Entry<String, SourceEngine> entry = it.next();
                 String key = entry.getKey();
-                if (!playingKey.isEmpty() && playingKey.equals(key)) continue;
+                if (protectedKeys.contains(key)) continue;
                 it.remove();
                 if (entry.getValue() != null) evicted.add(entry.getValue());
             }
         }
-        try {
-            if (a.detailCache != null) a.detailCache.clear();
-            if (a.homeData != null) a.homeData.clear();
-        } catch (Throwable ignored) {
+        if (hardResetSessionCaches) {
+            try {
+                if (a.detailCache != null) a.detailCache.clear();
+                if (a.homeData != null) a.homeData.clear();
+            } catch (Throwable ignored) {
+            }
         }
-        CspEngine.evictPureDexLoadersForCookieSync();
-        if (a.spiderGateway != null) {
+        if (hasActivePlayback || !hardResetSessionCaches) {
+            CspEngine.evictPureDexLoadersForCookieSync(true);
+        } else {
+            CspEngine.evictPureDexLoadersForCookieSync();
+        }
+        if (a.spiderGateway != null && hardResetSessionCaches) {
             a.spiderGateway.clearCachedEngines();
         }
         if (!evicted.isEmpty()) {
@@ -2367,7 +2423,7 @@ final class SourceController {
         }
         if (request >= 44 && request <= 46) {
             if (result == Activity.RESULT_OK && data != null && data.getData() != null)
-                SettingsScreen.result(a, request, data.getData());
+                BackupManager.handleActivityResult(a, request, data.getData());
             return;
         }
         if (request == 43

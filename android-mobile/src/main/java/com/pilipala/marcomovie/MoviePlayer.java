@@ -280,6 +280,18 @@ public class MoviePlayer {
     private long prepareStarted, firstFrameMs = -1;
     private String lastError = "";
     private String videoDecoder = "", audioDecoder = "";
+    private androidx.media3.exoplayer.upstream.DefaultAllocator loadAllocator;
+    private int targetBufferBytes;
+    private volatile androidx.media3.common.Format selectedSourceVideoFormat;
+    private volatile long liveBandwidthEstimateBps = -1L;
+    private volatile long lastVideoOffsetUs = Long.MIN_VALUE;
+    private volatile int lastVideoOffsetFrames;
+    private volatile int audioOutEncoding = -1;
+    private volatile int audioOutSampleRate = -1;
+    private volatile int audioOutChannels = -1;
+    private volatile boolean audioOutOffload;
+    private volatile boolean audioOutTunneling;
+    private volatile int audioOutBufferSize = -1;
     private int lastHttpStatus, lastErrorTrack;
     private org.json.JSONObject options = new org.json.JSONObject();
     private DefaultMediaSourceFactory mediaSourceFactory;
@@ -517,6 +529,10 @@ public class MoviePlayer {
                     LoadControlProfile loadProfile =
                             resolveLoadControlProfile(
                                     memoryClassMb, lowRamDevice, userBufferSec, this.ijkMode);
+                    loadAllocator =
+                            new androidx.media3.exoplayer.upstream.DefaultAllocator(
+                                    true, C.DEFAULT_BUFFER_SEGMENT_SIZE);
+                    targetBufferBytes = loadProfile.targetBufferBytes;
                     exo =
                             new ExoPlayer.Builder(this.context, renderers)
                                     .setVideoChangeFrameRateStrategy(
@@ -524,6 +540,7 @@ public class MoviePlayer {
                                     .setLoadControl(
                                             new androidx.media3.exoplayer.DefaultLoadControl
                                                             .Builder()
+                                                    .setAllocator(loadAllocator)
                                                     .setBufferDurationsMs(
                                                             loadProfile.minBufferMs,
                                                             loadProfile.maxBufferMs,
@@ -572,12 +589,87 @@ public class MoviePlayer {
                                 }
 
                                 @Override
+                                public void onVideoDecoderReleased(EventTime time, String name) {
+                                    if (name != null && name.equals(videoDecoder)) {
+                                        videoDecoder = "";
+                                    }
+                                }
+
+                                @Override
                                 public void onAudioDecoderInitialized(
                                         EventTime time,
                                         String name,
                                         long completed,
                                         long duration) {
                                     audioDecoder = name;
+                                }
+
+                                @Override
+                                public void onAudioDecoderReleased(EventTime time, String name) {
+                                    if (name != null && name.equals(audioDecoder)) {
+                                        audioDecoder = "";
+                                    }
+                                }
+
+                                @Override
+                                public void onVideoInputFormatChanged(
+                                        EventTime time,
+                                        androidx.media3.common.Format format,
+                                        androidx.media3.exoplayer.DecoderReuseEvaluation eval) {
+                                    if (format != null) {
+                                        selectedSourceVideoFormat = format;
+                                    }
+                                }
+
+                                @Override
+                                public void onAudioTrackInitialized(
+                                        EventTime time,
+                                        androidx.media3.exoplayer.audio.AudioSink.AudioTrackConfig
+                                                config) {
+                                    if (config != null) {
+                                        audioOutEncoding = config.encoding;
+                                        audioOutSampleRate = config.sampleRate;
+                                        audioOutChannels =
+                                                Integer.bitCount(config.channelConfig & ~0x03);
+                                        audioOutOffload = config.offload;
+                                        audioOutTunneling = config.tunneling;
+                                        audioOutBufferSize = config.bufferSize;
+                                    }
+                                }
+
+                                @Override
+                                public void onAudioTrackReleased(
+                                        EventTime time,
+                                        androidx.media3.exoplayer.audio.AudioSink.AudioTrackConfig
+                                                config) {
+                                    audioOutEncoding = -1;
+                                    audioOutSampleRate = -1;
+                                    audioOutChannels = -1;
+                                    audioOutOffload = false;
+                                    audioOutTunneling = false;
+                                    audioOutBufferSize = -1;
+                                }
+
+                                @Override
+                                public void onVideoFrameProcessingOffset(
+                                        EventTime time,
+                                        long totalProcessingOffsetUs,
+                                        int frameCount) {
+                                    if (frameCount > 0) {
+                                        lastVideoOffsetUs = totalProcessingOffsetUs;
+                                        lastVideoOffsetFrames = frameCount;
+                                    }
+                                }
+
+                                @Override
+                                public void onBandwidthEstimate(
+                                        EventTime time,
+                                        int totalLoadTimeMs,
+                                        long totalBytesLoaded,
+                                        long bitrateEstimate) {
+                                    if (bitrateEstimate > 0L) {
+                                        liveBandwidthEstimateBps = bitrateEstimate;
+                                    }
                                 }
 
                                 @Override
@@ -1829,7 +1921,8 @@ public class MoviePlayer {
                                 vf.colorInfo.colorTransfer == C.COLOR_TRANSFER_HLG
                                         ? "HLG HDR"
                                         : "HDR10");
-                    } else if (vf != null) {
+                    }
+                    if (vf != null) {
                         String vc = shortVideoCodec(vf.sampleMimeType);
                         if (!vc.isEmpty() && !"杜比视界".equals(vc)) out.add(vc);
                     }
@@ -1896,40 +1989,176 @@ public class MoviePlayer {
         return onMain(() -> PlaybackFailure.message(code, lastHttpStatus));
     }
 
+    /** Hook overridden by engines that render subtitles natively (e.g. {@link MpvPlayer}). */
+    public void applySubtitleStyle(
+            int size, int bottomDp, int stylePreset, int weight, int offsetX) {}
+
+    /**
+     * Pure-JVM detection of image/bitmap subtitle formats (Blu-ray PGS, DVB, VobSub), including
+     * Media3 1.5+'s {@code application/x-media3-cues} wrapper where the original MIME is stored in
+     * {@code format.codecs}.
+     */
+    static boolean isImageSubtitleMimeOrCodec(String sampleMimeType, String codecs) {
+        String m = sampleMimeType == null ? "" : sampleMimeType.trim().toLowerCase(Locale.ROOT);
+        String c = codecs == null ? "" : codecs.trim().toLowerCase(Locale.ROOT);
+        if (MimeTypes.APPLICATION_PGS.equals(m)
+                || MimeTypes.APPLICATION_DVBSUBS.equals(m)
+                || MimeTypes.APPLICATION_VOBSUB.equals(m)) {
+            return true;
+        }
+        if (MimeTypes.APPLICATION_MEDIA3_CUES.equals(m)) {
+            return c.contains("pgs")
+                    || c.contains("dvbsubs")
+                    || c.contains("vobsub")
+                    || c.contains("hdmv");
+        }
+        return false;
+    }
+
+    /** True when the currently selected subtitle track is image/bitmap based (e.g. Blu-ray PGS). */
+    public boolean isCurrentSubtitleImageBased() {
+        return onMain(
+                () -> {
+                    if (released || exo == null) return false;
+                    try {
+                        androidx.media3.common.Tracks tracks = exo.getCurrentTracks();
+                        if (tracks == null) return false;
+                        for (androidx.media3.common.Tracks.Group group : tracks.getGroups()) {
+                            if (group.getType() != C.TRACK_TYPE_TEXT) continue;
+                            for (int i = 0; i < group.length; i++) {
+                                if (!group.isTrackSelected(i)) continue;
+                                androidx.media3.common.Format fmt = group.getTrackFormat(i);
+                                if (fmt != null
+                                        && isImageSubtitleMimeOrCodec(
+                                                fmt.sampleMimeType, fmt.codecs)) {
+                                    return true;
+                                }
+                            }
+                        }
+                    } catch (Throwable ignored) {
+                    }
+                    return false;
+                });
+    }
+
     public org.json.JSONObject decoderDiagnostics() {
         return onMain(
                 () -> {
                     org.json.JSONObject info =
                             new org.json.JSONObject()
+                                    .put("engine", ijkMode ? "ijk" : "media3")
                                     .put("video_decoder", videoDecoder)
                                     .put("audio_decoder", audioDecoder);
                     if (released || exo == null) return info;
-                    androidx.media3.common.Format vf = exo.getVideoFormat(),
-                            af = exo.getAudioFormat();
+                    info.put("playing", exo.isPlaying())
+                            .put("playback_speed", exo.getPlaybackParameters().speed)
+                            .put("position_ms", Math.max(0L, exo.getCurrentPosition()))
+                            .put("duration_ms", Math.max(0L, exo.getDuration()))
+                            .put("buffered_ms", Math.max(0L, exo.getTotalBufferedDuration()))
+                            .put("buffered_pct", exo.getBufferedPercentage())
+                            .put("bandwidth_estimate_bps", liveBandwidthEstimateBps)
+                            .put("media_uri", uri != null ? uri.toString() : "");
+                    if (loadAllocator != null) {
+                        info.put("buffer_allocated_bytes", loadAllocator.getTotalBytesAllocated())
+                                .put("buffer_target_bytes", targetBufferBytes);
+                    }
+                    if (options != null) {
+                        info.put(
+                                "single_fallback_from_mpv",
+                                !ijkMode
+                                        && options.optBoolean(
+                                                PlaybackController
+                                                        .MEDIA_KEY_SINGLE_PLAY_FALLBACK_FROM_MPV));
+                    }
+                    androidx.media3.common.Format vf = exo.getVideoFormat();
+                    androidx.media3.common.Format srcVf =
+                            selectedSourceVideoFormat != null ? selectedSourceVideoFormat : vf;
+                    androidx.media3.common.Format af = exo.getAudioFormat();
+                    VideoSize vs = exo.getVideoSize();
+                    if (vs != null && vs.width > 0 && vs.height > 0) {
+                        int[] disp =
+                                VideoAspectPolicy.effectiveDisplaySize(
+                                        vs.width,
+                                        vs.height,
+                                        vs.pixelWidthHeightRatio,
+                                        vs.unappliedRotationDegrees);
+                        info.put("display_width", disp[0])
+                                .put("display_height", disp[1])
+                                .put("pixel_aspect", vs.pixelWidthHeightRatio)
+                                .put("rotation_degrees", vs.unappliedRotationDegrees);
+                    }
                     if (vf != null) {
                         info.put("video_mime", vf.sampleMimeType)
+                                .put("video_codecs", vf.codecs != null ? vf.codecs : "")
+                                .put(
+                                        "container_mime",
+                                        vf.containerMimeType != null ? vf.containerMimeType : "")
                                 .put("width", vf.width)
                                 .put("height", vf.height)
-                                .put("frame_rate", vf.frameRate);
-                        if (vf.colorInfo != null)
+                                .put("frame_rate", vf.frameRate)
+                                .put("video_bitrate", vf.bitrate)
+                                .put("video_average_bitrate", vf.averageBitrate)
+                                .put("video_peak_bitrate", vf.peakBitrate);
+                        int dvProf = DecoderRenderersFactory.extractDolbyVisionProfile(srcVf);
+                        int dvCompat =
+                                DecoderRenderersFactory.extractDolbyVisionCompatibilityId(srcVf);
+                        if (dvProf > 0) {
+                            info.put("dolby_vision_profile", dvProf);
+                            if (dvCompat >= 0) info.put("dolby_vision_compat_id", dvCompat);
+                        }
+                        if (vf.colorInfo != null) {
                             info.put("color_space", vf.colorInfo.colorSpace)
                                     .put("color_transfer", vf.colorInfo.colorTransfer)
                                     .put("color_range", vf.colorInfo.colorRange)
                                     .put("luma_bitdepth", vf.colorInfo.lumaBitdepth)
+                                    .put("chroma_bitdepth", vf.colorInfo.chromaBitdepth)
                                     .put(
                                             "hdr",
                                             androidx.media3.common.ColorInfo.isTransferHdr(
                                                     vf.colorInfo));
+                        }
                     }
                     info.put("first_frame_ms", firstFrameMs);
-                    if (af != null)
-                        info.put("audio_mime", af.sampleMimeType).put("channels", af.channelCount);
+                    if (af != null) {
+                        info.put("audio_mime", af.sampleMimeType)
+                                .put("audio_codecs", af.codecs != null ? af.codecs : "")
+                                .put("channels", af.channelCount)
+                                .put("sample_rate", af.sampleRate)
+                                .put("audio_bitrate", af.bitrate)
+                                .put("audio_average_bitrate", af.averageBitrate)
+                                .put("audio_language", af.language != null ? af.language : "")
+                                .put("audio_label", af.label != null ? af.label : "")
+                                .put("audio_pcm_encoding", af.pcmEncoding);
+                    }
+                    if (audioOutEncoding >= 0) {
+                        info.put("audio_out_encoding", audioOutEncoding)
+                                .put("audio_out_sample_rate", audioOutSampleRate)
+                                .put("audio_out_channels", audioOutChannels)
+                                .put("audio_out_offload", audioOutOffload)
+                                .put("audio_out_tunneling", audioOutTunneling)
+                                .put("audio_out_buffer_size", audioOutBufferSize);
+                    }
                     androidx.media3.exoplayer.DecoderCounters vc = exo.getVideoDecoderCounters(),
                             ac = exo.getAudioDecoderCounters();
                     if (vc != null) {
                         vc.ensureUpdated();
                         info.put("video_rendered", vc.renderedOutputBufferCount)
-                                .put("video_dropped", vc.droppedBufferCount);
+                                .put("video_dropped", vc.droppedBufferCount)
+                                .put("video_dropped_to_keyframe", vc.droppedToKeyframeCount)
+                                .put(
+                                        "video_max_consecutive_dropped",
+                                        vc.maxConsecutiveDroppedBufferCount);
+                        if (vc.videoFrameProcessingOffsetCount > 0) {
+                            double avgMs =
+                                    (vc.totalVideoFrameProcessingOffsetUs / 1000.0)
+                                            / vc.videoFrameProcessingOffsetCount;
+                            info.put("video_offset_ms", avgMs);
+                        } else if (lastVideoOffsetFrames > 0
+                                && lastVideoOffsetUs != Long.MIN_VALUE) {
+                            info.put(
+                                    "video_offset_ms",
+                                    (lastVideoOffsetUs / 1000.0) / lastVideoOffsetFrames);
+                        }
                     }
                     if (ac != null) {
                         ac.ensureUpdated();

@@ -409,7 +409,7 @@ public final class Tv0721FixesChecks {
         String cspSrc = readTvSource("CspEngine.java");
 
         check(
-                movieSrc.contains("if (ijkMode || liveStream)")
+                movieSrc.contains("if (ijkMode || liveStream")
                         && movieSrc.contains("setTunnelingEnabled(false)")
                         && mpvSrc.contains("\"mediacodec-copy\""),
                 "#295: IPTV 1080i enables resilient TS flags, disables live tunneling, and uses mediacodec-copy in MPV");

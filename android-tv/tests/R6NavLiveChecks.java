@@ -293,7 +293,7 @@ public final class R6NavLiveChecks {
                 "Duplicate channel entries reorder cleanly without collapsing or swapping wrong item");
     }
 
-    private static void testLiveSessionAndActiveGroupStability() {
+    private static void testLiveSessionAndActiveGroupStability() throws Exception {
         LiveCatalog.Source src = new LiveCatalog.Source();
         src.name = "默认源";
         src.url = "http://example.invalid/live.m3u";
@@ -309,13 +309,23 @@ public final class R6NavLiveChecks {
         Set<String> blocked = new LinkedHashSet<>(Collections.singletonList("测试隐藏"));
 
         LiveSession session = new LiveSession(src, raw, favs, blocked, Collections.emptyMap());
+        LiveCatalog.Channel c5 = raw.groups.get(0).channels.get(2);
+        LiveCatalog.Channel zj = raw.groups.get(1).channels.get(1);
         check(
-                session.channels.size() == 5
+                session.groups.size() == 3
+                        && LiveSession.FAVORITES_GROUP_NAME.equals(session.groups.get(0).name)
+                        && session.groups.get(0).channels.get(0) == hn
+                        && session.groups.get(0).channels.get(1) == c1
+                        && session.channels.size() == 5
                         && !session.channels.contains(hidden)
-                        && session.channels.get(0) == hn
-                        && session.channels.get(1) == c1
-                        && session.channels.get(2) == c2,
-                "LiveSession places ★ 收藏频道 first in user order, excludes blocked groups, and deduplicates");
+                        && session.channels.get(0) == c1
+                        && session.channels.get(1) == c2
+                        && session.channels.get(2) == c5
+                        && session.channels.get(3) == hn
+                        && session.channels.get(4) == zj,
+                "LiveSession places ★ 收藏频道 first in groups while keeping natural real-group order in channels");
+
+        testFavoriteChannelSteppingNoSkip();
 
         session.index = session.channels.indexOf(c2);
         LiveEpgService.Guide fakeGuide = new LiveEpgService.Guide();
@@ -393,6 +403,243 @@ public final class R6NavLiveChecks {
                         && LiveSession.FAVORITES_GROUP_NAME.equals(shadowSession.groups.get(0).name)
                         && shadowSession.groups.get(0).channels.get(0) == playableCctv1,
                 "LiveSession retains ★ 收藏频道 with playable channel when shadowed by empty-streams entry");
+    }
+
+    private static void testFavoriteChannelSteppingNoSkip() throws Exception {
+        LiveCatalog.Source src = new LiveCatalog.Source();
+        src.name = "央视卫视";
+        src.url = "http://example.invalid/cctv.m3u";
+        LiveCatalog.Catalog cat = new LiveCatalog.Catalog();
+        LiveCatalog.Group cctv = new LiveCatalog.Group();
+        cctv.name = "央视频道";
+        LiveCatalog.Channel c4 = makeChannel("c4", "CCTV5", "http://example.invalid/cctv5.m3u8");
+        LiveCatalog.Channel c5 = makeChannel("c5", "CCTV6", "http://example.invalid/cctv6.m3u8");
+        LiveCatalog.Channel c6 = makeChannel("c6", "CCTV7", "http://example.invalid/cctv7.m3u8");
+        cctv.channels.add(c4);
+        cctv.channels.add(c5);
+        cctv.channels.add(c6);
+        LiveCatalog.Group ws = new LiveCatalog.Group();
+        ws.name = "卫视频道";
+        LiveCatalog.Channel hn = makeChannel("hn", "湖南卫视", "http://example.invalid/hn.m3u8");
+        LiveCatalog.Channel zj = makeChannel("zj", "浙江卫视", "http://example.invalid/zj.m3u8");
+        ws.channels.add(hn);
+        ws.channels.add(zj);
+        cat.groups.add(cctv);
+        cat.groups.add(ws);
+
+        // 1. Single favorite CCTV6 between CCTV5 and CCTV7 must NOT be skipped when stepping
+        // UP/DOWN
+        Set<String> singleFav = LivePreferences.toggleFavorite(Collections.emptySet(), "CCTV6");
+        LiveSession session =
+                new LiveSession(
+                        src, cat, singleFav, Collections.emptySet(), Collections.emptyMap());
+        check(
+                session.channels.size() == 5
+                        && session.channels.get(0) == c4
+                        && session.channels.get(1) == c5
+                        && session.channels.get(2) == c6,
+                "Favoriting CCTV6 keeps CCTV5 -> CCTV6 -> CCTV7 strictly adjacent with stable channel numbers");
+        session.setActiveGroup("央视频道");
+        session.index = session.channels.indexOf(c4);
+        check(
+                session.step(1) == 1 && session.channels.get(session.step(1)) == c5,
+                "Stepping down from CCTV5 lands on favorited CCTV6 (never skips to CCTV7)");
+        session.index = 1;
+        check(
+                session.step(1) == 2
+                        && session.channels.get(session.step(1)) == c6
+                        && session.step(-1) == 0
+                        && session.channels.get(session.step(-1)) == c4,
+                "Stepping down/up from favorited CCTV6 in 央视频道 goes to CCTV7 / CCTV5");
+        session.index = 2;
+        check(
+                session.step(-1) == 1 && session.channels.get(session.step(-1)) == c5,
+                "Stepping up from CCTV7 lands on favorited CCTV6 (never skips to CCTV5)");
+
+        // Queued burst stepping from CCTV5 (+1 -> CCTV6, +1 -> CCTV7, -1 -> CCTV6)
+        session.index = 0;
+        check(
+                session.queueStep(1)
+                        && session.peekQueuedTarget() == 1
+                        && session.queueStep(1)
+                        && session.peekQueuedTarget() == 2
+                        && session.queueStep(-1)
+                        && session.takeQueuedStep() == 1,
+                "Queued burst stepping visits favorited CCTV6 in both forward and reverse directions");
+
+        // preferredGroupFor respects 央视频道 instead of hijacking to ★ 收藏频道
+        LiveCatalog.Group prefReal = session.preferredGroupFor(session.groups, c5);
+        check(
+                prefReal != null && "央视频道".equals(prefReal.name),
+                "Drawer preferredGroupFor stays in 央视频道 when watching favorited CCTV6 from 央视频道");
+
+        // 1-channel favorites group fallback: entering ★ 收藏频道 with only 1 favorite must not trap
+        // stepping
+        session.setActiveGroup(LiveSession.FAVORITES_GROUP_NAME);
+        session.index = 1;
+        check(
+                session.step(1) == 2 && session.step(-1) == 0,
+                "Single-channel ★ 收藏频道 falls back to natural channel stepping instead of trapping on 1 channel");
+        session.syncActiveGroupForChannel(c6);
+        check(
+                session.activeGroupName().isEmpty(),
+                "syncActiveGroupForChannel exits ★ 收藏频道 once stepped onto a non-favorite channel");
+
+        // 2. Multi-favorite group: explicitly entering ★ 收藏频道 cycles favorites in user order
+        Set<String> twoFavs = new LinkedHashSet<>();
+        twoFavs = LivePreferences.toggleFavorite(twoFavs, "湖南卫视");
+        twoFavs = LivePreferences.toggleFavorite(twoFavs, "CCTV6");
+        session.refresh(twoFavs, Collections.emptySet(), Collections.emptyMap());
+        session.setActiveGroup(LiveSession.FAVORITES_GROUP_NAME);
+        session.index = session.channels.indexOf(hn);
+        check(
+                session.step(1) == session.channels.indexOf(c5)
+                        && session.step(-1) == session.channels.indexOf(c5),
+                "Explicitly watching from ★ 收藏频道 (>=2 items) steps through favorite channels");
+        check(
+                session.queueStep(1)
+                        && session.peekQueuedTarget() == session.channels.indexOf(c5)
+                        && session.queueStep(1)
+                        && session.takeQueuedStep() == session.channels.indexOf(hn),
+                "Queued burst stepping in ★ 收藏频道 wraps cleanly across favorite order");
+        LiveCatalog.Group prefFav = session.preferredGroupFor(session.groups, c5);
+        check(
+                prefFav != null && LiveSession.FAVORITES_GROUP_NAME.equals(prefFav.name),
+                "preferredGroupFor preserves ★ 收藏频道 when explicitly browsing favorites");
+
+        // Unfavoriting current channel while in ★ 收藏频道 exits favorites context cleanly
+        session.index = session.channels.indexOf(c5);
+        session.refresh(
+                LivePreferences.toggleFavorite(twoFavs, "CCTV6"),
+                Collections.emptySet(),
+                Collections.emptyMap());
+        check(
+                session.activeGroupName().isEmpty()
+                        && session.channels.get(session.index) == c5
+                        && session.step(1) == session.channels.indexOf(c6),
+                "Unfavoriting current channel in ★ 收藏频道 cleanly falls back to natural adjacent stepping");
+
+        // fixedNumbersForGroup: ★ 收藏频道 freezes global numbers while 央视频道 allows swapping across
+        // favorites
+        session.refresh(twoFavs, Collections.emptySet(), Collections.emptyMap());
+        check(
+                session.fixedNumbersForGroup(LiveSession.FAVORITES_GROUP_NAME).contains(c5)
+                        && session.fixedNumbersForGroup("央视频道").isEmpty(),
+                "fixedNumbersForGroup preserves global numbers inside ★ 收藏频道 and unlocks consecutive swap in 央视频道");
+
+        // TvLiveReturnFocus crossing group boundary onto a favorited channel stays on real group
+        // 卫视频道
+        session.setActiveGroup("央视频道");
+        TvLiveReturnFocus.clearReturnFocus();
+        TvLiveReturnFocus.rememberReturnFocus(src.selectionKey(), "央视频道", "", c6);
+        session.syncActiveGroupForChannel(hn);
+        TvLiveReturnFocus.rememberLiveChannel(src, session, hn);
+        TvV17LiveScreen.ReturnFocusState ret = TvLiveReturnFocus.peekReturnFocus();
+        check(
+                ret != null && "卫视频道".equals(ret.groupName),
+                "TvLiveReturnFocus selects real group 卫视频道 instead of ★ 收藏频道 when crossing group boundary");
+
+        // Red-team P1-3: rememberLiveChannel must NOT resurrect stale prev ★ 收藏频道 when sessionGroup
+        // is empty
+        session.setActiveGroup("");
+        TvLiveReturnFocus.rememberReturnFocus(
+                src.selectionKey(), LiveSession.FAVORITES_GROUP_NAME, "", hn);
+        TvLiveReturnFocus.rememberLiveChannel(src, session, c5);
+        TvV17LiveScreen.ReturnFocusState afterExitFav = TvLiveReturnFocus.peekReturnFocus();
+        check(
+                afterExitFav != null && "央视频道".equals(afterExitFav.groupName),
+                "TvLiveReturnFocus.rememberLiveChannel never resurrects stale ★ 收藏频道 when session activeGroup is empty");
+
+        // Red-team P1-3: resolveReturnFocus two-pass fallback prefers real group over ★ 收藏频道
+        TvV17LiveScreen.ReturnFocusState missingGroupState =
+                new TvV17LiveScreen.ReturnFocusState(
+                        src.selectionKey(),
+                        "已删除分组",
+                        "",
+                        c5.name,
+                        c5.id,
+                        "http://example.invalid/cctv6.m3u8");
+        TvV17LiveScreen.ReturnFocusMatch resolvedFallback =
+                TvLiveReturnFocus.resolveReturnFocus(session.groups, missingGroupState);
+        check(
+                resolvedFallback != null
+                        && resolvedFallback.groupIndex == 1
+                        && "央视频道".equals(resolvedFallback.groupName),
+                "TvLiveReturnFocus.resolveReturnFocus prefers real group 央视频道 over ★ 收藏频道 on fallback");
+
+        // Red-team P2-4: sanitizePendingStep drops unfavorited queued target in ★ 收藏频道
+        Set<String> threeFavs = new LinkedHashSet<>();
+        threeFavs = LivePreferences.toggleFavorite(threeFavs, "湖南卫视");
+        threeFavs = LivePreferences.toggleFavorite(threeFavs, "CCTV6");
+        threeFavs = LivePreferences.toggleFavorite(threeFavs, "CCTV7");
+        session.refresh(threeFavs, Collections.emptySet(), Collections.emptyMap());
+        session.setActiveGroup(LiveSession.FAVORITES_GROUP_NAME);
+        session.index = session.channels.indexOf(hn);
+        check(
+                session.queueStep(1) && session.peekQueuedTarget() == session.channels.indexOf(c5),
+                "Queued step in 3-item ★ 收藏频道 targets CCTV6");
+        session.refresh(
+                LivePreferences.toggleFavorite(threeFavs, "CCTV6"),
+                Collections.emptySet(),
+                Collections.emptyMap());
+        check(
+                session.peekQueuedTarget() == -1
+                        && LiveSession.FAVORITES_GROUP_NAME.equals(session.activeGroupName()),
+                "Unfavoriting a queued target clears stale pendingStep in ★ 收藏频道");
+
+        // Red-team P2-5: untrimmed group-title whitespace matches cleanly in LiveSession &
+        // TvLiveReturnFocus
+        LiveCatalog.Catalog paddedCat = new LiveCatalog.Catalog();
+        LiveCatalog.Group paddedGrp = new LiveCatalog.Group();
+        paddedGrp.name = " 央视频道 ";
+        LiveCatalog.Channel p1 = makeChannel("p1", "CCTV-1", "http://example.invalid/p1.m3u8");
+        paddedGrp.channels.add(p1);
+        paddedCat.groups.add(paddedGrp);
+        LiveSession paddedSession =
+                new LiveSession(
+                        src,
+                        paddedCat,
+                        Collections.emptySet(),
+                        Collections.emptySet(),
+                        Collections.emptyMap());
+        paddedSession.setActiveGroup("央视频道");
+        LiveCatalog.Group matchedPadded = paddedSession.preferredGroupFor(paddedSession.groups, p1);
+        check(
+                matchedPadded == paddedSession.groups.get(0)
+                        && "央视频道".equals(paddedSession.activeGroupName()),
+                "LiveSession normalizes untrimmed group-title whitespace consistently");
+        TvLiveReturnFocus.clearReturnFocus();
+
+        // Red-team P1-1 / P1-2 / P1-4 / P2-1 / P2-2 / P2-3 source wiring invariants
+        String osdSrc = readSrc("TvLiveOsd.java");
+        String quickSrc = readSrc("TvLiveQuickPanel.java");
+        String ctrlSrc = readSrc("LiveController.java");
+        String drawerSrc = readSrc("TvLiveChannelDrawer.java");
+        String adapterSrc = readSrc("TvLiveChannelAdapter.java");
+        String liveScreenSrc = readSrc("TvV17LiveScreen.java");
+        String osdCompact = osdSrc.replaceAll("\\s+", "");
+        check(
+                osdCompact.contains(
+                                "LiveController.tuneLive(a,index,LiveController.AUTO_QUALITY,\"\")")
+                        && osdSrc.contains("void refreshActiveGroup()")
+                        && osdSrc.contains("preferredGroupFor("),
+                "TvLiveOsd clears favorites context on numeric tune and refreshes banner group");
+        check(
+                quickSrc.contains("LivePreferences.refreshSession(a, session)")
+                        && quickSrc.contains("a.liveOsd.refreshActiveGroup()"),
+                "TvLiveQuickPanel refreshes LiveSession and OSD when toggling favorite");
+        check(
+                ctrlSrc.contains("String explicitGroupName")
+                        && ctrlSrc.contains("LivePreferences.refreshSession(a, a.liveSession)")
+                        && ctrlSrc.contains("a.liveOsd.refreshActiveGroup()"),
+                "LiveController commits explicitGroupName after validation and refreshes OSD on KEYCODE_BOOKMARK");
+        check(
+                drawerSrc.contains("if (!reorderMode && numberInput.handle(session, event))")
+                        && adapterSrc.contains("boolean flushOrder()")
+                        && adapterSrc.contains("old.favorite")
+                        && liveScreenSrc.contains(
+                                "if (!reordering && numberInput != null && numberInput.handle("),
+                "Drawer/LiveScreen guard digit input during reorder and adapter preserves favorite state on EPG refresh");
     }
 
     private static Object unsafeInstance() throws Exception {
@@ -795,9 +1042,10 @@ public final class R6NavLiveChecks {
                         && !drawerSrc.contains("auroraFocusRibbon(")
                         && !drawerSrc.contains("TvV17Surface.focusPill("),
                 "TvLiveChannelDrawer keeps the frameless fade scrim and uses shared white focus");
+        String drawerCompact = drawerSrc.replaceAll("\\s+", "");
         check(
                 drawerSrc.contains("private void renderChannelList(boolean moveFocus)")
-                        && drawerSrc.contains("new TvLiveChannelAdapter(a, true,")
+                        && drawerCompact.contains("newTvLiveChannelAdapter(a,true,")
                         && liveAdapterSrc.contains("new TvLiveChannelRowView(a, compact)")
                         && drawerSrc.contains("else onGroupFocused(index);")
                         && focusListenerBody.contains("if (opening) return;")

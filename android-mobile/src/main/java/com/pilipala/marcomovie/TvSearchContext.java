@@ -23,6 +23,16 @@ final class TvSearchContext {
                 && this.engineEpoch == engineEpoch;
     }
 
+    /**
+     * Checks session liveness without invalidating an open detail/route screen when a background
+     * cookie sync refreshes idle engines while config and privacy scope remain unchanged.
+     */
+    boolean matchesSession(Object config, boolean privateMode) {
+        return epoch == EPOCH.get()
+                && this.config == config
+                && this.privateMode == privateMode;
+    }
+
     static void revokeAll() {
         EPOCH.incrementAndGet();
     }

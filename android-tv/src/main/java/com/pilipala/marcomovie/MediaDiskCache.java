@@ -221,7 +221,10 @@ public final class MediaDiskCache {
         if (lower.contains("/proxy/play") || lower.contains("/proxy/")) {
             return false;
         }
-        if (lower.endsWith(".mpd") || lower.endsWith(".m3u8") || lower.endsWith(".m3u")) {
+        if (lower.endsWith(".mpd")
+                || lower.endsWith(".m3u8")
+                || lower.endsWith(".m3u")
+                || lower.endsWith(".iso")) {
             return false;
         }
         return true;
@@ -644,7 +647,8 @@ public final class MediaDiskCache {
             OutputStream out)
             throws IOException {
         final AtomicBoolean cancelled = new AtomicBoolean(false);
-        final java.util.Set<Call> activeCalls = Collections.synchronizedSet(new java.util.HashSet<>());
+        final java.util.Set<Call> activeCalls =
+                Collections.synchronizedSet(new java.util.HashSet<>());
         final Runnable cancelHook =
                 () -> {
                     cancelled.set(true);
@@ -699,7 +703,8 @@ public final class MediaDiskCache {
                     Thread.currentThread().interrupt();
                     throw new IOException("Cloud parallel range interrupted", ie);
                 } catch (ExecutionException ee) {
-                    // Fall back cleanly from curPos via single-connection path if origin rejected 206.
+                    // Fall back cleanly from curPos via single-connection path if origin rejected
+                    // 206.
                     return curPos;
                 }
                 if (sliceBytes == null || sliceBytes.length == 0) {
@@ -799,7 +804,8 @@ public final class MediaDiskCache {
                 if (got <= 0) throw new IOException("Cloud slice short read");
                 filled += got;
                 if (cr[1] < end) {
-                    // Origin caps ranges -> return exact received prefix so caller switches to capped mode.
+                    // Origin caps ranges -> return exact received prefix so caller switches to
+                    // capped mode.
                     byte[] partial = new byte[filled];
                     System.arraycopy(out, 0, partial, 0, filled);
                     return partial;

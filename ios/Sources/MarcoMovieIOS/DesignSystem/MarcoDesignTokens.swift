@@ -283,6 +283,7 @@ public enum MarcoSymbols {
         "rectangle.portrait.and.arrow.right": "arrow.right.square",
         "lock.badge.plus": "lock.shield.fill",
         "opticid": "eye.fill",
+        "checklist": "list.bullet",
     ]
 
     /// Creates an SF Symbol image with iOS 15+ hierarchical/palette rendering, iOS 14 fallback,

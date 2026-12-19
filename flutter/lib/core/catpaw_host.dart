@@ -102,7 +102,15 @@ class CatPawHost {
   Future<void>? _closing;
   bool _needsReset = false;
   Directory? _root;
+  StorageService? _boundStorage;
   String? _lastSyncedPanJson;
+
+  /// Binds the active hydrated [StorageService] so background spider startups
+  /// and `/file/...` virtual lookups read real credentials instead of an
+  /// un-hydrated `StorageService` shell.
+  void bindStorage(StorageService storage) {
+    _boundStorage = storage;
+  }
   final _verifiedDrpySizes = <String, int>{};
   final _activeDrpy = <String, int>{};
   final _releasingDrpy = <String, Future<void>>{};
@@ -575,37 +583,51 @@ class CatPawHost {
     await _writeAtomic(File('${root.path}/drpy-assets.json'), manifestBytes);
   }
 
-  Future<int> _syncNetdiskConfig(
-    Directory root, {
-    StorageService? storageOverride,
-  }) async {
-    var syncedFiles = 0;
-    try {
-      final storage =
-          storageOverride ?? StorageService(await SharedPreferences.getInstance());
-      final quarkCookie = QuarkAccountSession.tryParseCredential(
-              storage.getNetdiskCred('quark'))
-          ?.cookie ??
-          '';
-      final ucCookie = storage.isNetdiskLoggedIn('uc')
-          ? storage.getNetdiskCred('uc')
-          : '';
-      final baiduCookie = storage.isNetdiskLoggedIn('baidu')
-          ? storage.getNetdiskCred('baidu')
-          : '';
-      final aliToken = storage.isNetdiskLoggedIn('ali')
-          ? storage.getNetdiskCred('ali')
-          : '';
-      final order = storage.driveOrder;
-      final cfgFile = File('${root.path}/wexfnwconfig.json');
-      if (quarkCookie.isEmpty &&
-          ucCookie.isEmpty &&
-          baiduCookie.isEmpty &&
-          aliToken.isEmpty &&
-          !await cfgFile.exists()) {
-        return 0;
-      }
-      final payload = jsonEncode({
+  static String _stripAliTokenPrefix(String raw) {
+    final trimmed = raw.trim();
+    if (trimmed.toLowerCase().startsWith('ali_token=')) {
+      return trimmed.substring(10).trim();
+    }
+    return trimmed;
+  }
+
+  static ({
+    String quarkCookie,
+    String ucCookie,
+    String baiduCookie,
+    String aliToken,
+    List<String> order,
+  }) _extractPanSnapshot(StorageService storage) {
+    final quarkCookie = QuarkAccountSession.tryParseOrWrapRawCookie(
+          storage.getNetdiskCred('quark'),
+        )?.cookie ??
+        '';
+    final ucCookie = storage.isNetdiskLoggedIn('uc')
+        ? storage.getNetdiskCred('uc').trim()
+        : '';
+    final baiduCookie = storage.isNetdiskLoggedIn('baidu')
+        ? storage.getNetdiskCred('baidu').trim()
+        : '';
+    final aliToken = storage.isNetdiskLoggedIn('ali')
+        ? _stripAliTokenPrefix(storage.getNetdiskCred('ali'))
+        : '';
+    return (
+      quarkCookie: quarkCookie,
+      ucCookie: ucCookie,
+      baiduCookie: baiduCookie,
+      aliToken: aliToken,
+      order: storage.driveOrder,
+    );
+  }
+
+  static String _buildWexConfigJson({
+    required String quarkCookie,
+    required String ucCookie,
+    required String baiduCookie,
+    required String aliToken,
+    required List<String> order,
+  }) =>
+      jsonEncode({
         'pan': {
           'quark': {'cookie': quarkCookie},
           'uc': {'cookie': ucCookie},
@@ -615,6 +637,107 @@ class CatPawHost {
         'order': order,
         'panOrder': order.join(','),
       });
+
+  static String _buildTokenmJson({
+    required String quarkCookie,
+    required String ucCookie,
+    required String baiduCookie,
+    required String aliToken,
+    required List<String> order,
+  }) =>
+      jsonEncode({
+        'token': aliToken,
+        'open_token': aliToken,
+        'ali_token': aliToken,
+        'quark_cookie': quarkCookie,
+        'uc_cookie': ucCookie,
+        'baidu_cookie': baiduCookie,
+        'pan_order': order.join(','),
+        'panOrder': order.join('|'),
+      });
+
+  static String _buildPeizhiJson({
+    required String quarkCookie,
+    required String ucCookie,
+    required String baiduCookie,
+    required String aliToken,
+    required List<String> order,
+  }) =>
+      jsonEncode({
+        'panOrder': order.join('|'),
+        'aliToken': aliToken,
+        'quarkCookie': quarkCookie,
+        'ucCookie': ucCookie,
+        'baiduCookie': baiduCookie,
+      });
+
+  static String _buildTvfanCloudDriveText({
+    required String quarkCookie,
+    required String ucCookie,
+    required String baiduCookie,
+    required String aliToken,
+    required List<String> order,
+  }) =>
+      jsonEncode({
+        'quark_cookie': quarkCookie,
+        'uc_cookie': ucCookie,
+        'baidu_cookie': baiduCookie,
+        'ali_token': aliToken,
+        'token': aliToken,
+        'pan_order': order.join(','),
+      });
+
+  Future<int> _syncNetdiskConfig(
+    Directory root, {
+    StorageService? storageOverride,
+  }) async {
+    var syncedFiles = 0;
+    try {
+      final storage = storageOverride ??
+          _boundStorage ??
+          StorageService(await SharedPreferences.getInstance());
+      final snap = _extractPanSnapshot(storage);
+      final quarkCookie = snap.quarkCookie;
+      final ucCookie = snap.ucCookie;
+      final baiduCookie = snap.baiduCookie;
+      final aliToken = snap.aliToken;
+      final order = snap.order;
+      final cfgFile = File('${root.path}/wexfnwconfig.json');
+      if (quarkCookie.isEmpty &&
+          ucCookie.isEmpty &&
+          baiduCookie.isEmpty &&
+          aliToken.isEmpty &&
+          !await cfgFile.exists()) {
+        return 0;
+      }
+      final payload = _buildWexConfigJson(
+        quarkCookie: quarkCookie,
+        ucCookie: ucCookie,
+        baiduCookie: baiduCookie,
+        aliToken: aliToken,
+        order: order,
+      );
+      final tokenmPayload = _buildTokenmJson(
+        quarkCookie: quarkCookie,
+        ucCookie: ucCookie,
+        baiduCookie: baiduCookie,
+        aliToken: aliToken,
+        order: order,
+      );
+      final peizhiPayload = _buildPeizhiJson(
+        quarkCookie: quarkCookie,
+        ucCookie: ucCookie,
+        baiduCookie: baiduCookie,
+        aliToken: aliToken,
+        order: order,
+      );
+      final tvfanPayload = _buildTvfanCloudDriveText(
+        quarkCookie: quarkCookie,
+        ucCookie: ucCookie,
+        baiduCookie: baiduCookie,
+        aliToken: aliToken,
+        order: order,
+      );
       final samePayload =
           _lastSyncedPanJson == payload && await cfgFile.exists();
       if (!samePayload) {
@@ -624,6 +747,26 @@ class CatPawHost {
           File('${root.path}/config_center.json'),
           utf8.encode('$payload\n'),
         );
+        await _writeAtomic(
+          File('${root.path}/tokenm.json'),
+          utf8.encode('$tokenmPayload\n'),
+        );
+        await _writeAtomic(
+          File('${root.path}/token.json'),
+          utf8.encode('$tokenmPayload\n'),
+        );
+        await _writeAtomic(
+          File('${root.path}/peizhi.json'),
+          utf8.encode('$peizhiPayload\n'),
+        );
+        final tvfanDir = Directory('${root.path}/tvfan');
+        await tvfanDir.create(recursive: true);
+        await _writeAtomic(
+          File('${tvfanDir.path}/Cloud-drive.txt'),
+          utf8.encode('$tvfanPayload\n'),
+        );
+        final fatcatDir = Directory('${root.path}/fatcat');
+        await fatcatDir.create(recursive: true);
         await _writeCompatCredFiles(
           root,
           quarkCookie: quarkCookie,
@@ -646,6 +789,14 @@ class CatPawHost {
               File('${stateDir.path}/config_center.json'),
               utf8.encode('$payload\n'),
             );
+            await _writeAtomic(
+              File('${stateDir.path}/tokenm.json'),
+              utf8.encode('$tokenmPayload\n'),
+            );
+            await _writeAtomic(
+              File('${stateDir.path}/peizhi.json'),
+              utf8.encode('$peizhiPayload\n'),
+            );
             syncedFiles++;
           }
         }
@@ -662,13 +813,14 @@ class CatPawHost {
     required String aliToken,
     required List<String> order,
   }) async {
-    Future<void> writeOrClean(String name, String value) async {
-      final f = File('${dir.path}/$name');
+    Future<void> writeOrClean(String relPath, String value) async {
+      final f = File('${dir.path}/$relPath');
       if (value.isEmpty) {
         if (await f.exists()) {
           await f.delete();
         }
       } else {
+        await f.parent.create(recursive: true);
         await _writeAtomic(f, utf8.encode(value));
       }
     }
@@ -678,9 +830,145 @@ class CatPawHost {
     await writeOrClean('baidu_cookie.txt', baiduCookie);
     await writeOrClean('ali_token.txt', aliToken);
     await writeOrClean('pan_order.txt', order.join(','));
+    await writeOrClean('fatcat/kk.txt', quarkCookie);
+    await writeOrClean('fatcat/token.txt', aliToken);
+    await writeOrClean('fatcat/uc.txt', ucCookie);
+    await writeOrClean('fatcat/baidu.txt', baiduCookie);
   }
 
-  /// Reads any existing pan credentials stored by CatPaw / WEX / OK / FTY
+  /// Resolves local TVBox `/file/...` virtual netdisk credential paths
+  /// (e.g. `http://127.0.0.1:9978/file/fatcat/kk.txt`, `fatcat/token.txt`,
+  /// `tvfan/Cloud-drive.txt`, `tokenm.json`, `peizhi.json`, `wexfnwconfig.json`)
+  /// directly from live synced credentials so multi-repo spiders work on
+  /// Windows without needing an Android port-9978 local file server.
+  Future<String?> readSyncedVirtualFile(
+    String rawRelativePath, {
+    StorageService? storageOverride,
+  }) async {
+    var rel = rawRelativePath.replaceAll('\\', '/').trim();
+    while (rel.startsWith('/')) {
+      rel = rel.substring(1);
+    }
+    if (rel.isEmpty ||
+        rel.length > 260 ||
+        rel.contains(':') ||
+        rel.contains('%') ||
+        RegExp(r'[\x00-\x1f\x7f]').hasMatch(rel)) {
+      return null;
+    }
+    final segments = rel.split('/');
+    if (segments.any((s) =>
+        s.isEmpty || s == '.' || s == '..' || s.startsWith('.'))) {
+      return null;
+    }
+    final lower = rel.toLowerCase();
+    final baseName = segments.last.toLowerCase();
+    if (baseName == 'ready.json' ||
+        baseName == 'rebind.json' ||
+        baseName == 'drpy-assets.json' ||
+        baseName.endsWith('.cjs') ||
+        baseName.endsWith('.js')) {
+      return null;
+    }
+    StorageService? storage = storageOverride ?? _boundStorage;
+    if (storage == null) {
+      try {
+        storage = StorageService(await SharedPreferences.getInstance());
+      } catch (_) {}
+    }
+    if (storage != null) {
+      final snap = _extractPanSnapshot(storage);
+      if (lower == 'wexfnwconfig.json' ||
+          lower == 'config_center.json' ||
+          baseName == 'wexfnwconfig.json' ||
+          baseName == 'config_center.json') {
+        return _buildWexConfigJson(
+          quarkCookie: snap.quarkCookie,
+          ucCookie: snap.ucCookie,
+          baiduCookie: snap.baiduCookie,
+          aliToken: snap.aliToken,
+          order: snap.order,
+        );
+      }
+      if (baseName == 'tokenm.json' || baseName == 'token.json') {
+        return _buildTokenmJson(
+          quarkCookie: snap.quarkCookie,
+          ucCookie: snap.ucCookie,
+          baiduCookie: snap.baiduCookie,
+          aliToken: snap.aliToken,
+          order: snap.order,
+        );
+      }
+      if (baseName == 'peizhi.json') {
+        return _buildPeizhiJson(
+          quarkCookie: snap.quarkCookie,
+          ucCookie: snap.ucCookie,
+          baiduCookie: snap.baiduCookie,
+          aliToken: snap.aliToken,
+          order: snap.order,
+        );
+      }
+      if (lower == 'tvfan/cloud-drive.txt' || baseName == 'cloud-drive.txt') {
+        return _buildTvfanCloudDriveText(
+          quarkCookie: snap.quarkCookie,
+          ucCookie: snap.ucCookie,
+          baiduCookie: snap.baiduCookie,
+          aliToken: snap.aliToken,
+          order: snap.order,
+        );
+      }
+      if (lower == 'fatcat/kk.txt' ||
+          baseName == 'kk.txt' ||
+          baseName == 'quark_cookie.txt' ||
+          baseName == 'quark.txt') {
+        return snap.quarkCookie;
+      }
+      if (lower == 'fatcat/token.txt' ||
+          baseName == 'token.txt' ||
+          baseName == 'ali_token.txt' ||
+          baseName == 'alitoken.txt') {
+        return snap.aliToken;
+      }
+      if (lower == 'fatcat/uc.txt' ||
+          baseName == 'uc_cookie.txt' ||
+          baseName == 'uc.txt') {
+        return snap.ucCookie;
+      }
+      if (lower == 'fatcat/baidu.txt' ||
+          baseName == 'baidu_cookie.txt' ||
+          baseName == 'baidu.txt') {
+        return snap.baiduCookie;
+      }
+      if (baseName == 'pan_order.txt') {
+        return snap.order.join(',');
+      }
+    }
+    if (!baseName.endsWith('.txt') && !baseName.endsWith('.json')) {
+      return null;
+    }
+    try {
+      final root = _root;
+      if (root != null && await root.exists()) {
+        final canonicalRoot = root.resolveSymbolicLinksSync();
+        final f = File('${root.path}/$rel');
+        if (await f.exists()) {
+          final canonicalFile = f.resolveSymbolicLinksSync();
+          final rootPrefix = canonicalRoot.endsWith(Platform.pathSeparator)
+              ? canonicalRoot
+              : '$canonicalRoot${Platform.pathSeparator}';
+          final insideRoot = Platform.isWindows
+              ? canonicalFile.toLowerCase().startsWith(rootPrefix.toLowerCase())
+              : canonicalFile.startsWith(rootPrefix);
+          if (!insideRoot) return null;
+          if (await f.length() > 512 * 1024) return null;
+          return await f.readAsString();
+        }
+      }
+    } catch (_) {}
+    return null;
+  }
+
+  /// Reads any existing pan credentials stored by CatPaw / WEX / OK / FTY / PG / FatCat
   /// local config centers inside the shared runtime directory.
   Future<Map<String, dynamic>> readExternalPanCredentials() async {
     final merged = <String, dynamic>{};
@@ -689,40 +977,81 @@ class CatPawHost {
       final candidateFiles = <File>[
         File('${root.path}/wexfnwconfig.json'),
         File('${root.path}/config_center.json'),
+        File('${root.path}/tokenm.json'),
+        File('${root.path}/token.json'),
+        File('${root.path}/peizhi.json'),
+        File('${root.path}/tvfan/Cloud-drive.txt'),
       ];
       if (await root.exists()) {
         await for (final entity in root.list(followLinks: false)) {
           if (entity is Directory) {
             candidateFiles.add(File('${entity.path}/state/wexfnwconfig.json'));
             candidateFiles.add(File('${entity.path}/state/config_center.json'));
+            candidateFiles.add(File('${entity.path}/state/tokenm.json'));
+            candidateFiles.add(File('${entity.path}/state/peizhi.json'));
           }
         }
       }
       for (final file in candidateFiles) {
         if (!await file.exists()) continue;
         try {
-          final decoded = jsonDecode(await file.readAsString());
-          if (decoded is Map<String, dynamic>) {
-            final pan = decoded['pan'];
-            if (pan is Map) {
-              final targetPan = (merged['pan'] as Map<String, dynamic>?) ??
-                  <String, dynamic>{};
-              for (final e in pan.entries) {
-                final key = e.key.toString();
-                if (!targetPan.containsKey(key) && e.value != null) {
-                  targetPan[key] = e.value;
+          final rawText = (await file.readAsString()).trim();
+          if (rawText.isEmpty) continue;
+          if (rawText.startsWith('{')) {
+            final decoded = jsonDecode(rawText);
+            if (decoded is Map<String, dynamic>) {
+              final pan = decoded['pan'];
+              if (pan is Map) {
+                final targetPan = (merged['pan'] as Map<String, dynamic>?) ??
+                    <String, dynamic>{};
+                for (final e in pan.entries) {
+                  final key = e.key.toString();
+                  if (!targetPan.containsKey(key) && e.value != null) {
+                    targetPan[key] = e.value;
+                  }
+                }
+                merged['pan'] = targetPan;
+              }
+              for (final flatKey in const [
+                'quark_cookie',
+                'quarkCookie',
+                'uc_cookie',
+                'ucCookie',
+                'baidu_cookie',
+                'baiduCookie',
+                'ali_token',
+                'aliToken',
+                'token',
+                'open_token',
+                'order',
+                'panOrder',
+                'pan_order',
+              ]) {
+                final val = decoded[flatKey];
+                if (!merged.containsKey(flatKey) &&
+                    val != null &&
+                    '$val'.trim().isNotEmpty) {
+                  merged[flatKey] = val;
                 }
               }
-              merged['pan'] = targetPan;
             }
-            if (!merged.containsKey('order') && decoded['order'] != null) {
-              merged['order'] = decoded['order'];
+          } else {
+            for (final line in const LineSplitter().convert(rawText)) {
+              final eq = line.indexOf('=');
+              if (eq <= 0) continue;
+              final k = line.substring(0, eq).trim();
+              final v = line.substring(eq + 1).trim();
+              if (k.isNotEmpty && v.isNotEmpty && !merged.containsKey(k)) {
+                merged[k] = v;
+              }
             }
           }
         } catch (_) {}
       }
       Future<void> readCompatFile(String filename, String key) async {
-        if (merged.containsKey(key)) return;
+        if (merged.containsKey(key) && '${merged[key]}'.trim().isNotEmpty) {
+          return;
+        }
         final f = File('${root.path}/$filename');
         if (!await f.exists()) return;
         final text = (await f.readAsString()).trim();
@@ -730,9 +1059,13 @@ class CatPawHost {
       }
 
       await readCompatFile('quark_cookie.txt', 'quark_cookie');
+      await readCompatFile('fatcat/kk.txt', 'quark_cookie');
       await readCompatFile('uc_cookie.txt', 'uc_cookie');
+      await readCompatFile('fatcat/uc.txt', 'uc_cookie');
       await readCompatFile('baidu_cookie.txt', 'baidu_cookie');
+      await readCompatFile('fatcat/baidu.txt', 'baidu_cookie');
       await readCompatFile('ali_token.txt', 'ali_token');
+      await readCompatFile('fatcat/token.txt', 'ali_token');
       await readCompatFile('pan_order.txt', 'pan_order');
     } catch (_) {}
     return merged;
@@ -747,10 +1080,15 @@ class CatPawHost {
   }
 
   /// Ensures the shared runtime directory exists and broadcasts [storage]
-  /// credentials to all compatible CatPaw / WEX / OK / FTY config files.
+  /// credentials to all compatible CatPaw / WEX / OK / FTY / PG / FatCat config files.
   Future<int> syncNetdiskConfigWithStorage(StorageService storage) async {
-    final root = _root ?? await _storage();
-    return _syncNetdiskConfig(root, storageOverride: storage);
+    _boundStorage = storage;
+    try {
+      final root = _root ?? await _storage();
+      return _syncNetdiskConfig(root, storageOverride: storage);
+    } catch (_) {
+      return 0;
+    }
   }
 
   static Future<void> _writeAtomic(File file, List<int> bytes) async {

@@ -545,6 +545,7 @@ class DownloadService extends ChangeNotifier {
   int _tasksSortCount = 0;
   CmsClient? _client;
   Directory? _root;
+  String? _customRootOverride;
   File? _indexFile;
   bool _ready = false;
   bool _initialized = false;
@@ -587,9 +588,76 @@ class DownloadService extends ChangeNotifier {
   Future<void>? get verificationFuture => _verificationFuture;
   @visibleForTesting
   Future<void> flushSavesForTesting() => _saveChain;
-  String get rootPath => _root?.path ?? '';
+  String get rootPath => _root?.path ?? _customRootOverride ?? '';
+  String get customRootPath => _customRootOverride ?? '';
+  bool get hasCustomRoot => (_customRootOverride ?? '').isNotEmpty;
   bool get canOpenFolder =>
       !kIsWeb && (Platform.isWindows || Platform.isMacOS || Platform.isLinux);
+
+  /// Synchronously records a saved custom download directory before [init]
+  /// probes default OS locations.
+  void configureCustomRootPath(String? path) {
+    final trimmed = (path ?? '').trim();
+    _customRootOverride = trimmed.isEmpty ? null : trimmed;
+  }
+
+  static Future<void> _verifyWritableDirectory(Directory dir) async {
+    await dir.create(recursive: true);
+    final probe = File(
+      _join(
+        dir.path,
+        '.marco_write_probe_${pid}_${DateTime.now().microsecondsSinceEpoch}',
+      ),
+    );
+    try {
+      await probe.writeAsString('ok', flush: true);
+    } finally {
+      try {
+        if (await probe.exists()) await probe.delete();
+      } catch (_) {}
+    }
+  }
+
+  /// Validates and switches the offline download root directory at runtime.
+  /// Pass `null` or an empty string to restore the platform default folder.
+  /// Existing completed downloads keep their recorded absolute [filePath]s.
+  Future<Directory> setCustomRootDirectory(String? rawPath) async {
+    final trimmed = (rawPath ?? '').trim();
+    if (trimmed.isEmpty) {
+      _customRootOverride = null;
+      final resolved = await _resolveRoot();
+      _root = resolved;
+      _ready = true;
+      notifyListeners();
+      return resolved;
+    }
+    final candidate = Directory(trimmed);
+    try {
+      await _withWallClockTimeout(
+        _verifyWritableDirectory(candidate),
+        rootResolveTimeout,
+      );
+    } catch (_) {
+      throw const FormatException('所选下载目录无法创建或写入，请检查权限或更换目录');
+    }
+    _customRootOverride = candidate.path;
+    _root = candidate;
+    _ready = true;
+    notifyListeners();
+    return candidate;
+  }
+
+  /// Resolves the active download root path even before the first download runs.
+  Future<String> resolveCurrentRootPath() async {
+    if (_root != null) return _root!.path;
+    try {
+      final resolved = await _resolveRoot();
+      _root = resolved;
+      return resolved.path;
+    } catch (_) {
+      return rootPath;
+    }
+  }
 
   void _invalidateTasksCache() {
     _cachedSortedTasks = null;
@@ -822,6 +890,7 @@ class DownloadService extends ChangeNotifier {
     _tasksSortCount = 0;
     _client = null;
     _root = null;
+    _customRootOverride = null;
     _indexFile = null;
     _ready = false;
     _initialized = false;
@@ -1035,6 +1104,19 @@ class DownloadService extends ChangeNotifier {
   }
 
   Future<Directory> _resolveRoot() async {
+    final custom = (_customRootOverride ?? '').trim();
+    if (custom.isNotEmpty) {
+      try {
+        final dir = Directory(custom);
+        await _withWallClockTimeout(
+          _verifyWritableDirectory(dir),
+          rootResolveTimeout,
+        );
+        return dir;
+      } catch (_) {
+        // Fall back to default location if custom drive/folder is unavailable.
+      }
+    }
     Directory? base;
     final isDesktopTarget = defaultTargetPlatform == TargetPlatform.windows ||
         defaultTargetPlatform == TargetPlatform.macOS ||
@@ -1279,8 +1361,11 @@ class DownloadService extends ChangeNotifier {
   }
 
   Future<void> openFolder() async {
-    final path = rootPath;
+    final path = await resolveCurrentRootPath();
     if (path.isEmpty || !canOpenFolder) return;
+    try {
+      await Directory(path).create(recursive: true);
+    } catch (_) {}
     try {
       if (Platform.isWindows) {
         await Process.run('explorer', [path]);

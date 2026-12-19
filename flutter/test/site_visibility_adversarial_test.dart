@@ -15,9 +15,9 @@ void main() {
     test('Verbatim Chinese diagnostic text matches Cms.java constants exactly', () {
       final expectedMap = <String, String>{
         CmsSite.statusOk: '正常可用',
-        CmsSite.statusNeedsJar: '此来源需要 Spider / JS / JAR 运行环境，基础版尚未支持',
+        CmsSite.statusNeedsJar: '此来源依赖 Android 原生组件（.jar / .so），可在「设置 → 蜘蛛扩展与网关」配对网关或导入脚本扩展包',
         CmsSite.statusUnsupportedType: '暂不支持此类型来源，已保留在列表中',
-        CmsSite.statusAdapterMissing: '此网盘源的原始插件尚未适配当前设备，无法读取原始网盘线路',
+        CmsSite.statusAdapterMissing: '此网盘源的原始插件尚未内置适配，可在「设置 → 蜘蛛扩展与网关」导入脚本扩展包或配对局域网 Android 网关',
         CmsSite.statusExtTooLarge: '扩展参数超过大小上限，无法加载',
         CmsSite.statusCustomSiteUrl: '此来源不是可直接请求的 HTTP(S) CMS',
         CmsSite.statusParserRequired: '需要解析器，当前环境缺少可用解析配置',
@@ -97,7 +97,7 @@ void main() {
       final jarSite = config.sites.firstWhere((s) => s.key == 'site_needs_jar');
       expect(jarSite.capabilityStatus, CmsSite.statusNeedsJar);
       expect(jarSite.supported, isFalse);
-      expect(jarSite.unsupportedReason, '此来源需要 Spider / JS / JAR 运行环境，基础版尚未支持');
+      expect(jarSite.unsupportedReason, '请提供含 csp_ 入口类与 jar/spider 声明的订阅，并配对运行该插件的 Android 网关');
 
       final unsuppTypeSite = config.sites.firstWhere((s) => s.key == 'site_unsupported_type');
       expect(unsuppTypeSite.capabilityStatus, CmsSite.statusUnsupportedType);
@@ -107,7 +107,7 @@ void main() {
       final netdiskSite = config.sites.firstWhere((s) => s.key == 'site_adapter_missing');
       expect(netdiskSite.capabilityStatus, CmsSite.statusAdapterMissing);
       expect(netdiskSite.supported, isFalse);
-      expect(netdiskSite.unsupportedReason, '此网盘源的原始插件尚未适配当前设备，无法读取原始网盘线路');
+      expect(netdiskSite.unsupportedReason, '此网盘源的原始插件尚未内置适配，可在「设置 → 蜘蛛扩展与网关」导入脚本扩展包或配对局域网 Android 网关');
 
       final extSite = config.sites.firstWhere((s) => s.key == 'site_ext_too_large');
       expect(extSite.capabilityStatus, CmsSite.statusExtTooLarge);
@@ -405,7 +405,7 @@ void main() {
       final testCases = <Map<String, dynamic>>[
         {
           'site': const CmsSite(key: 't_jar', name: '测试Spider源', type: 3, api: 'https://jar.test/s.jar'),
-          'expectedReason': '此来源需要 Spider / JS / JAR 运行环境，基础版尚未支持',
+          'expectedReason': '请提供含 csp_ 入口类与 jar/spider 声明的订阅，并配对运行该插件的 Android 网关',
         },
         {
           'site': const CmsSite(key: 't_type', name: '测试未知类型源', type: 99, api: 'https://type.test/api'),
@@ -413,7 +413,7 @@ void main() {
         },
         {
           'site': const CmsSite(key: 't_pan', name: '测试网盘源', type: 3, api: 'csp_Pansou'),
-          'expectedReason': '此网盘源的原始插件尚未适配当前设备，无法读取原始网盘线路',
+          'expectedReason': '此网盘源的原始插件尚未内置适配，可在「设置 → 蜘蛛扩展与网关」导入脚本扩展包或配对局域网 Android 网关',
         },
         {
           'site': const CmsSite(key: 't_ext', name: '测试超大源', type: 1, api: 'https://ext.test/api', extTooLarge: true),

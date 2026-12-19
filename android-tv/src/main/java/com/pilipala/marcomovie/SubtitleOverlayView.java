@@ -7,6 +7,7 @@ import android.graphics.DashPathEffect;
 import android.graphics.Paint;
 import android.graphics.RectF;
 import android.graphics.Typeface;
+import android.os.Build;
 import android.text.Layout;
 import android.view.View;
 import android.widget.FrameLayout;
@@ -533,7 +534,12 @@ final class SubtitleOverlayView extends FrameLayout {
         fillPaint.setTextAlign(Paint.Align.CENTER);
         fillPaint.setColor(STYLE_COLORS[currentStylePreset]);
         if (currentStylePreset == 7) {
-            fillPaint.setShadowLayer(dp(5), 0, dp(2), 0xDD000000);
+            float shadowR = UiCompat.safeShadowRadius(Build.VERSION.SDK_INT, dp(5));
+            if (shadowR > 0f) {
+                fillPaint.setShadowLayer(shadowR, 0, dp(2), 0xDD000000);
+            } else {
+                fillPaint.clearShadowLayer();
+            }
         } else {
             fillPaint.clearShadowLayer();
         }

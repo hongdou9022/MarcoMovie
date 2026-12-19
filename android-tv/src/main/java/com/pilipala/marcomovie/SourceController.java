@@ -277,7 +277,8 @@ final class SourceController {
                         raw = new CspEngine(a.getApplication(), snapshot, s);
                     } else if (a.prefs.getBoolean(Prefs.EXPERIMENTAL_CSP, true)
                             && NativePythonEngine.eligible(s)
-                            && a.prefs.getBoolean(Prefs.NATIVE_PYTHON_ENABLED, true)
+                            && TvHardwareCapability.isEffectiveEnabled(
+                                    a, a.prefs, Prefs.NATIVE_PYTHON_ENABLED, true)
                             && NativePythonEngine.isAvailable()
                             && snapshot != null) {
                         ensureProxy(a, snapshot);
@@ -422,8 +423,9 @@ final class SourceController {
         String api = site.api == null ? "" : site.api.toLowerCase(java.util.Locale.ROOT);
         String key = site.key == null ? "" : site.key.toLowerCase(java.util.Locale.ROOT);
         String name = site.name == null ? "" : site.name;
+        boolean apiIsHttpScript = api.startsWith("http://") || api.startsWith("https://");
         return api.contains("mydrive")
-                || api.contains("config")
+                || (!apiIsHttpScript && api.contains("config"))
                 || api.contains("panconfig")
                 || api.contains("wexconfig")
                 || api.contains("wexokconfig")
@@ -758,7 +760,8 @@ final class SourceController {
                                             && prefetchContext.matches(
                                                     a.config, a.privateMode, a.engineEpoch)) {
                                         // Preserve real disk age & DISK provenance; never reset TTL
-                                        // or masquerade disk data as a fresh in-session network hit.
+                                        // or masquerade disk data as a fresh in-session network
+                                        // hit.
                                         a.detailCache.putFromDisk(key, disk, diskHit.ageMs);
                                         return;
                                     }
@@ -900,10 +903,12 @@ final class SourceController {
                                                                         ? null
                                                                         : usableDetailResponse(
                                                                                 requireFreshNetwork
-                                                                                        ? a.detailCache
+                                                                                        ? a
+                                                                                                .detailCache
                                                                                                 .getFreshNetwork(
                                                                                                         key)
-                                                                                        : a.detailCache
+                                                                                        : a
+                                                                                                .detailCache
                                                                                                 .get(
                                                                                                         key));
                                                         if (cached != null) return cached;
@@ -2509,8 +2514,7 @@ final class SourceController {
                                                     && a.current.home
                                                     && a.current.retainedHome != null
                                                     && a.current.retainedHome.site != null) {
-                                                String activeKey =
-                                                        a.current.retainedHome.site.key;
+                                                String activeKey = a.current.retainedHome.site.key;
                                                 Cms.Site match = null;
                                                 for (Cms.Site candidate : fresh.sites) {
                                                     if (activeKey.equals(candidate.key)) {

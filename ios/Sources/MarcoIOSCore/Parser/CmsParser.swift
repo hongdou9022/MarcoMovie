@@ -833,6 +833,13 @@ public enum CmsParser {
             }
         }
 
+        var configDanmakuUrls: [String] = []
+        var seenConfigDanmaku = Set<String>()
+        collectConfigDanmakuUrls(from: decoded, origin: effectiveOrigin, into: &configDanmakuUrls, seen: &seenConfigDanmaku)
+        if let videoSection = decoded["video"] as? [String: Any] {
+            collectConfigDanmakuUrls(from: videoSection, origin: effectiveOrigin, into: &configDanmakuUrls, seen: &seenConfigDanmaku)
+        }
+
         var sites: [CmsSite] = []
         var seenKeys = Set<String>()
         if let rawSites = decoded["sites"] as? [Any] {
@@ -880,6 +887,10 @@ public enum CmsParser {
                 let itemPrivate = parentPrivate || isPrivateChildConfigItem(item, defaultGroup: groupLabel)
                 let rawItemPlayUrl = nonNullString(item["playUrl"]).trimmingCharacters(in: .whitespacesAndNewlines)
                 let itemPlayUrl = rawItemPlayUrl.isEmpty ? "" : resolveUrl(base: siteOrigin, relative: rawItemPlayUrl)
+                var siteDanmakuUrls: [String] = []
+                var seenSiteDanmaku = Set<String>()
+                collectConfigDanmakuUrls(from: item, origin: siteOrigin, into: &siteDanmakuUrls, seen: &seenSiteDanmaku)
+                let itemDanmakuUrl = siteDanmakuUrls.joined(separator: "$$$")
                 let itemParse = asInt(item["parse"], fallback: 0)
                 let itemJx = asInt(item["jx"], fallback: 0)
                 let requiresParser = !itemPlayUrl.isEmpty || itemParse == 1 || itemJx == 1
@@ -909,6 +920,7 @@ public enum CmsParser {
                         type: type,
                         api: api,
                         playUrl: !itemPlayUrl.isEmpty ? itemPlayUrl : defaultJsonParseUrl,
+                        danmakuUrl: itemDanmakuUrl,
                         searchable: asBool(item["searchable"], fallback: true),
                         ext: extStr,
                         extTooLarge: extTooLarge,
@@ -1034,6 +1046,9 @@ public enum CmsParser {
             throw MarcoError.invalidFormat("配置中未找到可用的 sites（片源）、lives（直播）或 urls（多仓列表）")
         }
 
+        let subDanmakuMap: [String: [String]] = (!subscriptionId.isEmpty && !configDanmakuUrls.isEmpty)
+            ? [subscriptionId: configDanmakuUrls]
+            : [:]
         return CmsConfig(
             sites: sites,
             lives: lives,
@@ -1041,8 +1056,103 @@ public enum CmsParser {
             parses: parses,
             rules: sniffRules,
             ads: adHosts,
-            spider: spider
+            spider: spider,
+            danmakuUrls: configDanmakuUrls,
+            danmakuUrlsBySubscription: subDanmakuMap
         )
+    }
+
+    private static let configDanmakuKeys: [String] = [
+        "danmaku",
+        "danmu",
+        "danmakuApi",
+        "danmuApi",
+        "danmu_api",
+        "danmaku_api",
+        "danmakuUrl",
+        "danmuUrl",
+        "danmaku_url",
+        "danmu_url",
+        "barrage",
+    ]
+
+    private static func collectConfigDanmakuUrls(
+        from container: [String: Any],
+        origin: String,
+        into out: inout [String],
+        seen: inout Set<String>
+    ) {
+        for key in configDanmakuKeys {
+            guard let raw = container[key], !(raw is NSNull) else { continue }
+            appendConfigDanmakuCandidate(raw, origin: origin, into: &out, seen: &seen)
+        }
+    }
+
+    private static func appendConfigDanmakuCandidate(
+        _ raw: Any?,
+        origin: String,
+        into out: inout [String],
+        seen: inout Set<String>
+    ) {
+        guard let raw, !(raw is NSNull), out.count < 16 else { return }
+        if let str = raw as? String {
+            let trimmed = str.trimmingCharacters(in: .whitespacesAndNewlines)
+            guard !trimmed.isEmpty, trimmed.lowercased() != "null" else { return }
+            if trimmed.hasPrefix("[") || trimmed.hasPrefix("{"),
+               let data = trimmed.data(using: .utf8),
+               let parsed = try? JSONSerialization.jsonObject(with: data)
+            {
+                appendConfigDanmakuCandidate(parsed, origin: origin, into: &out, seen: &seen)
+                return
+            }
+            if trimmed.contains("$$$") {
+                for part in trimmed.components(separatedBy: "$$$") {
+                    appendConfigDanmakuCandidate(part, origin: origin, into: &out, seen: &seen)
+                }
+                return
+            }
+            let preResolved: String = trimmed.hasPrefix("//") ? ("https:" + trimmed) : trimmed
+            var resolved = resolveUrl(base: origin, relative: preResolved).trimmingCharacters(in: .whitespacesAndNewlines)
+            for (encoded, literal) in [
+                ("%7Burl%7D", "{url}"),
+                ("%7burl%7d", "{url}"),
+                ("%7BplayUrl%7D", "{playUrl}"),
+                ("%7bplayUrl%7d", "{playUrl}"),
+                ("%7Btitle%7D", "{title}"),
+                ("%7btitle%7d", "{title}"),
+                ("%7Bname%7D", "{name}"),
+                ("%7bname%7d", "{name}"),
+                ("%25s", "%s"),
+            ] {
+                if resolved.contains(encoded) {
+                    resolved = resolved.replacingOccurrences(of: encoded, with: literal)
+                }
+            }
+            let lower = resolved.lowercased()
+            if !resolved.isEmpty,
+               (lower.hasPrefix("http://")
+                    || lower.hasPrefix("https://")
+                    || lower.hasPrefix("proxy://")
+                    || lower.hasPrefix("catpaw://")),
+               seen.insert(resolved).inserted
+            {
+                out.append(resolved)
+            }
+            return
+        }
+        if let dict = raw as? [String: Any] {
+            for field in ["url", "api", "path", "src", "server", "uri"] {
+                if let value = dict[field], !(value is NSNull) {
+                    appendConfigDanmakuCandidate(value, origin: origin, into: &out, seen: &seen)
+                }
+            }
+            return
+        }
+        if let arr = raw as? [Any] {
+            for elem in arr {
+                appendConfigDanmakuCandidate(elem, origin: origin, into: &out, seen: &seen)
+            }
+        }
     }
 
     // MARK: - Categories, Filters & Listings (JSON + XML)

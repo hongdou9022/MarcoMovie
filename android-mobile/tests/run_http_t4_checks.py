@@ -9,7 +9,7 @@ OUT = ROOT / 'android-mobile/tests/t4-classes'
 OUT.mkdir(exist_ok=True)
 JSON = ROOT / 'android-mobile/tests/lib/json-20240303.jar'
 APP = ROOT / 'android-mobile/src/main/java/com/pilipala/marcomovie'
-FILES = [APP / name for name in ('Cms.java', 'RequestScope.java', 'SourceEngine.java', 'HttpT4Engine.java')]
+FILES = [APP / name for name in ('Cms.java', 'ProxyAddress.java', 'RequestScope.java', 'SourceEngine.java', 'HttpT4Engine.java')]
 FILES += [ROOT / 'shared/java/com/pilipala/source/Json.java', ROOT / 'shared/java/com/pilipala/source/Warehouse.java', ROOT / 'android-mobile/tests/device/HttpT4Checks.java']
 SUFFIX = '.exe' if os.name == 'nt' else ''
 subprocess.run([str(JDK / 'bin' / ('javac' + SUFFIX)), '-encoding', 'UTF-8', '-cp', str(JSON), '-d', str(OUT), *map(str, FILES)], check=True)

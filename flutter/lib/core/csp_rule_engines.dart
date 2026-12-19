@@ -1,4 +1,5 @@
 import 'dart:convert';
+import 'dart:typed_data';
 import 'package:html/dom.dart' as dom;
 import 'package:html/parser.dart' as html_parser;
 import 'cms_parser.dart';
@@ -51,12 +52,63 @@ class CspRuleEngines {
         api == 'csp_xpathmacfilter';
   }
 
+  static bool isAppGetSite(CmsSite site) {
+    final api = site.api.trim().toLowerCase();
+    if (api != 'csp_getapp' &&
+        api != 'csp_appget' &&
+        api != 'csp_getappguard' &&
+        api != 'csp_appgetguard') {
+      return false;
+    }
+    return site.ext.trim().isNotEmpty;
+  }
+
+  static bool isAppRjSite(CmsSite site) {
+    final api = site.api.trim().toLowerCase();
+    return (api == 'csp_apprj' || api == 'csp_apprjguard') &&
+        site.ext.trim().isNotEmpty;
+  }
+
+  static bool isJianpianSite(CmsSite site) {
+    final api = site.api.trim().toLowerCase();
+    if (api != 'csp_jianpian' && api != 'csp_jianpianguard') return false;
+    final ext = site.ext.trim();
+    return ext.startsWith('http://') ||
+        ext.startsWith('https://') ||
+        ext.startsWith('{');
+  }
+
+  static bool isSp360Site(CmsSite site) {
+    final api = site.api.trim().toLowerCase();
+    if (api != 'csp_sp360' && api != 'csp_sp360guard') return false;
+    final ext = site.ext.trim();
+    return ext.startsWith('http://') ||
+        ext.startsWith('https://') ||
+        ext.startsWith('{');
+  }
+
+  static bool isShareListSite(CmsSite site) {
+    final api = site.api.trim().toLowerCase();
+    if (api != 'csp_alishare' &&
+        api != 'csp_quarkshare' &&
+        api != 'csp_ucshare' &&
+        api != 'csp_baidushare') {
+      return false;
+    }
+    return _extractShareListUrl(site.ext) != null;
+  }
+
   static bool supports(CmsSite site) {
     if (site.ext.trim().isEmpty) return false;
     return isXbpqSite(site) ||
         isXyqSite(site) ||
         isXpathSite(site) ||
-        isAppYsV2Site(site);
+        isAppYsV2Site(site) ||
+        isAppGetSite(site) ||
+        isAppRjSite(site) ||
+        isJianpianSite(site) ||
+        isSp360Site(site) ||
+        isShareListSite(site);
   }
 
   static String _cacheKey(CmsSite site) => jsonEncode([
@@ -350,6 +402,11 @@ class CspRuleEngines {
     CspHttpTextFetcher fetchText,
   ) async {
     if (isAppYsV2Site(site)) return _appYsV2Home(site, fetchText);
+    if (isAppGetSite(site)) return _appGetHome(site, fetchText);
+    if (isAppRjSite(site)) return _appRjHome(site, fetchText);
+    if (isJianpianSite(site)) return _jianpianHome(site, fetchText);
+    if (isSp360Site(site)) return _sp360Home(site, fetchText);
+    if (isShareListSite(site)) return _shareListHome(site, fetchText);
     final rule = await _loadRule(site, fetchText);
     if (isXbpqSite(site)) return _xbpqHome(site, rule, fetchText);
     if (isXyqSite(site)) return _xyqHome(site, rule, fetchText);
@@ -366,6 +423,21 @@ class CspRuleEngines {
   }) async {
     if (isAppYsV2Site(site)) {
       return _appYsV2Category(site, categoryId, page, fetchText, filter: filter);
+    }
+    if (isAppGetSite(site)) {
+      return _appGetCategory(site, categoryId, page, fetchText, filter: filter);
+    }
+    if (isAppRjSite(site)) {
+      return _appRjCategory(site, categoryId, page, fetchText, filter: filter);
+    }
+    if (isJianpianSite(site)) {
+      return _jianpianCategory(site, categoryId, page, fetchText, filter: filter);
+    }
+    if (isSp360Site(site)) {
+      return _sp360Category(site, categoryId, page, fetchText, filter: filter);
+    }
+    if (isShareListSite(site)) {
+      return _shareListCategory(site, categoryId, page, fetchText);
     }
     final rule = await _loadRule(site, fetchText);
     if (isXbpqSite(site)) {
@@ -389,6 +461,11 @@ class CspRuleEngines {
     final kw = keyword.trim();
     if (kw.isEmpty) return const CmsListing();
     if (isAppYsV2Site(site)) return _appYsV2Search(site, kw, page, fetchText);
+    if (isAppGetSite(site)) return _appGetSearch(site, kw, page, fetchText);
+    if (isAppRjSite(site)) return _appRjSearch(site, kw, page, fetchText);
+    if (isJianpianSite(site)) return _jianpianSearch(site, kw, page, fetchText);
+    if (isSp360Site(site)) return _sp360Search(site, kw, page, fetchText);
+    if (isShareListSite(site)) return _shareListSearch(site, kw, page, fetchText);
     final rule = await _loadRule(site, fetchText);
     if (isXbpqSite(site)) return _xbpqSearch(site, rule, kw, page, fetchText);
     if (isXyqSite(site)) return _xyqSearch(site, rule, kw, page, fetchText);
@@ -402,6 +479,11 @@ class CspRuleEngines {
     CspHttpTextFetcher fetchText,
   ) async {
     if (isAppYsV2Site(site)) return _appYsV2Detail(site, fallback, fetchText);
+    if (isAppGetSite(site)) return _appGetDetail(site, fallback, fetchText);
+    if (isAppRjSite(site)) return _appRjDetail(site, fallback, fetchText);
+    if (isJianpianSite(site)) return _jianpianDetail(site, fallback, fetchText);
+    if (isSp360Site(site)) return _sp360Detail(site, fallback, fetchText);
+    if (isShareListSite(site)) return _shareListDetail(site, fallback);
     final rule = await _loadRule(site, fetchText);
     if (isXbpqSite(site)) return _xbpqDetail(site, rule, fallback, fetchText);
     if (isXyqSite(site)) return _xyqDetail(site, rule, fallback, fetchText);
@@ -423,7 +505,12 @@ class CspRuleEngines {
     if (!rawUrl.startsWith('http://') && !rawUrl.startsWith('https://')) {
       return episode;
     }
-    if (isAppYsV2Site(site)) {
+    if (isAppYsV2Site(site) ||
+        isAppGetSite(site) ||
+        isAppRjSite(site) ||
+        isJianpianSite(site) ||
+        isSp360Site(site) ||
+        isShareListSite(site)) {
       return episode;
     }
     try {
@@ -1882,5 +1969,1248 @@ class CspRuleEngines {
       ));
     }
     return out;
+  }
+
+  // ===========================================================================
+  // 5. AppGet / Getapp / QijiAppApi Engine (AES-128-CBC JSON API)
+  // ===========================================================================
+
+  static ({
+    String apiBase,
+    String key,
+    String iv,
+    String version,
+    Map<String, String> headers,
+  }) _parseAppGetConfig(CmsSite site) {
+    final ext = site.ext.trim();
+    var host = '';
+    var apiPath = '';
+    var key = '';
+    var iv = '';
+    var version = '119';
+    final headers = <String, String>{
+      'User-Agent': 'okhttp/3.12.11',
+      'Accept': 'application/json, text/plain, */*',
+      ...site.headers,
+    };
+    if (ext.startsWith('{')) {
+      final obj = parseLenientJsonObject(ext);
+      host = (obj['host'] ?? obj['site'] ?? obj['url'] ?? '').toString().trim();
+      apiPath = (obj['api'] ?? '').toString().trim();
+      key = (obj['datakey'] ?? obj['dataKey'] ?? obj['key'] ?? '')
+          .toString()
+          .trim();
+      iv = (obj['dataiv'] ?? obj['dataIv'] ?? obj['iv'] ?? '').toString().trim();
+      final ver = (obj['version'] ?? '').toString().trim();
+      if (ver.isNotEmpty) version = ver;
+      final ua = (obj['ua'] ?? obj['User-Agent'] ?? '').toString().trim();
+      if (ua.isNotEmpty) headers['User-Agent'] = ua;
+    } else if (ext.contains('|')) {
+      final parts = ext.split('|').map((e) => e.trim()).toList();
+      if (parts.isNotEmpty) host = parts[0];
+      if (parts.length >= 2) key = parts[1];
+      if (parts.length >= 3 && parts[2].isNotEmpty) iv = parts[2];
+      if (parts.length >= 4 && parts[3].isNotEmpty) apiPath = parts[3];
+    } else if (ext.startsWith('http://') || ext.startsWith('https://')) {
+      host = ext;
+    }
+    if (iv.isEmpty) iv = key;
+    if (host.endsWith('/')) host = host.substring(0, host.length - 1);
+    if (!host.startsWith('http://') && !host.startsWith('https://')) {
+      throw const FormatException('AppGet 缺少有效的站点地址');
+    }
+
+    // Aggregator mirrors sometimes rewrite relative `/api.php/qijiappapi`
+    // against the mirror origin (`https://mirror.example/api.php/qijiappapi`).
+    // Recover the `/api.php/...` path and re-attach it to `host`.
+    var resolvedBase = '$host/api.php/getappapi';
+    if (apiPath.isNotEmpty) {
+      if (apiPath.startsWith('http://') || apiPath.startsWith('https://')) {
+        final apiUri = Uri.tryParse(apiPath);
+        final hostUri = Uri.tryParse(host);
+        if (apiUri != null &&
+            hostUri != null &&
+            apiUri.host.toLowerCase() != hostUri.host.toLowerCase() &&
+            apiUri.path.contains('.php')) {
+          resolvedBase = '$host${apiUri.path}';
+        } else {
+          resolvedBase = apiPath;
+        }
+      } else if (apiPath.startsWith('/')) {
+        resolvedBase = '$host$apiPath';
+      } else {
+        resolvedBase = '$host/$apiPath';
+      }
+    }
+    if (resolvedBase.endsWith('/')) {
+      resolvedBase = resolvedBase.substring(0, resolvedBase.length - 1);
+    }
+    return (
+      apiBase: resolvedBase,
+      key: key,
+      iv: iv,
+      version: version,
+      headers: headers,
+    );
+  }
+
+  static dynamic _decodeAppGetPayload(String raw, String key, String iv) {
+    final trimmed = raw.trim();
+    if (trimmed.isEmpty) {
+      throw const FormatException('AppGet 响应为空');
+    }
+    final decoded = jsonDecode(trimmed);
+    if (decoded is! Map) return decoded;
+    final rawData = decoded['data'];
+    if (rawData is Map || rawData is List) return rawData;
+    if (rawData is String && rawData.trim().isNotEmpty) {
+      final candidate = rawData.trim();
+      if (candidate.startsWith('{') || candidate.startsWith('[')) {
+        return jsonDecode(candidate);
+      }
+      if (key.isNotEmpty) {
+        final kBytes = utf8.encode(key);
+        final ivBytes = utf8.encode(iv.isNotEmpty ? iv : key);
+        if (kBytes.length == 16 && ivBytes.length == 16) {
+          var b64 = candidate.replaceAll(RegExp(r'\s+'), '');
+          while (b64.length % 4 != 0) {
+            b64 += '=';
+          }
+          final cipher = base64Decode(b64);
+          final plain = CmsParser.aes128CbcDecrypt(
+            Uint8List.fromList(cipher),
+            Uint8List.fromList(kBytes),
+            Uint8List.fromList(ivBytes),
+          );
+          if (plain != null) {
+            final text = utf8.decode(plain, allowMalformed: true).trim();
+            final start = text.indexOf('{');
+            final listStart = text.indexOf('[');
+            final cut = (start >= 0 && (listStart < 0 || start < listStart))
+                ? start
+                : listStart;
+            return jsonDecode(cut >= 0 ? text.substring(cut) : text);
+          }
+        }
+      }
+    }
+    return decoded;
+  }
+
+  static Future<(List<CmsCategory>, CmsListing)> _appGetHome(
+    CmsSite site,
+    CspHttpTextFetcher fetchText,
+  ) async {
+    final cfg = _parseAppGetConfig(site);
+    final initPaths = <String>[
+      if (cfg.version == '120') '${cfg.apiBase}.index/initV120',
+      '${cfg.apiBase}.index/initV119',
+      if (cfg.version != '120') '${cfg.apiBase}.index/initV120',
+      '${cfg.apiBase}.index/init',
+    ];
+    dynamic data;
+    Object? lastError;
+    for (final url in initPaths) {
+      try {
+        final raw = await fetchText(url, headers: cfg.headers);
+        data = _decodeAppGetPayload(raw, cfg.key, cfg.iv);
+        if (data is Map) break;
+      } catch (e) {
+        lastError = e;
+      }
+    }
+    if (data is! Map) {
+      throw lastError ?? const FormatException('AppGet 首页接口返回无效数据');
+    }
+    final cats = <CmsCategory>[];
+    final typeList = data['type_list'] ?? data['class'];
+    if (typeList is List) {
+      for (final item in typeList.whereType<Map>()) {
+        final id = (item['type_id'] ?? item['id'] ?? '').toString().trim();
+        final name = (item['type_name'] ?? item['name'] ?? '').toString().trim();
+        if (id.isNotEmpty && name.isNotEmpty && name != '推荐') {
+          cats.add(CmsCategory(id: id, name: name));
+        }
+      }
+    }
+    final videos = _parseAppYsVideoList(
+      data['recommend_list'] ?? data['banner_list'] ?? data['list'],
+    );
+    return (cats, CmsListing(page: 1, pageCount: 1, videos: videos));
+  }
+
+  static Future<CmsListing> _appGetCategory(
+    CmsSite site,
+    String categoryId,
+    int page,
+    CspHttpTextFetcher fetchText, {
+    CmsFilter? filter,
+  }) async {
+    final cfg = _parseAppGetConfig(site);
+    final p = page < 1 ? 1 : page;
+    final uri = Uri.parse('${cfg.apiBase}.index/typeFilterVodList').replace(
+      queryParameters: {
+        'type_id': categoryId,
+        'page': '$p',
+        'area': (filter != null && filter.area != '全部') ? filter.area : '全部',
+        'class': (filter != null && filter.genreLabel != '全部')
+            ? filter.genreLabel
+            : '全部',
+        'year': (filter != null && filter.year != '全部') ? filter.year : '全部',
+        'sort': '最新',
+      },
+    );
+    final raw = await fetchText(uri.toString(), headers: cfg.headers);
+    final data = _decodeAppGetPayload(raw, cfg.key, cfg.iv);
+    final list = data is Map
+        ? (data['recommend_list'] ?? data['list'] ?? data['vod_list'])
+        : data;
+    final videos = _parseAppYsVideoList(list);
+    return CmsListing(
+      page: p,
+      pageCount: videos.isNotEmpty ? p + 1 : p,
+      videos: videos,
+    );
+  }
+
+  static Future<CmsListing> _appGetSearch(
+    CmsSite site,
+    String keyword,
+    int page,
+    CspHttpTextFetcher fetchText,
+  ) async {
+    final cfg = _parseAppGetConfig(site);
+    final p = page < 1 ? 1 : page;
+    final uri = Uri.parse('${cfg.apiBase}.index/searchList').replace(
+      queryParameters: {
+        'keywords': keyword,
+        'type_id': '0',
+        'page': '$p',
+      },
+    );
+    final raw = await fetchText(uri.toString(), headers: cfg.headers);
+    final data = _decodeAppGetPayload(raw, cfg.key, cfg.iv);
+    final list = data is Map
+        ? (data['search_list'] ?? data['list'] ?? data['recommend_list'])
+        : data;
+    final videos = _parseAppYsVideoList(list);
+    return CmsListing(page: p, pageCount: videos.isNotEmpty ? p + 1 : p, videos: videos);
+  }
+
+  static Future<CmsVideo> _appGetDetail(
+    CmsSite site,
+    CmsVideo fallback,
+    CspHttpTextFetcher fetchText,
+  ) async {
+    final cfg = _parseAppGetConfig(site);
+    final uri = Uri.parse('${cfg.apiBase}.index/vodDetail').replace(
+      queryParameters: {'vod_id': fallback.id},
+    );
+    final raw = await fetchText(uri.toString(), headers: cfg.headers);
+    final decoded = _decodeAppGetPayload(raw, cfg.key, cfg.iv);
+    if (decoded is! Map) return fallback;
+    final vod = decoded['vod'] is Map ? decoded['vod'] as Map : decoded;
+    final lines = <CmsLine>[];
+    final playList = decoded['vod_play_list'] ?? vod['vod_play_list'];
+    if (playList is List) {
+      for (var i = 0; i < playList.length; i++) {
+        final item = playList[i];
+        if (item is! Map) continue;
+        final playerInfo = item['player_info'];
+        final showName = playerInfo is Map
+            ? (playerInfo['show'] ?? playerInfo['from'] ?? '').toString().trim()
+            : '';
+        final lineName = showName.isNotEmpty
+            ? showName
+            : (item['name'] ?? item['from'] ?? '线路 ${i + 1}').toString().trim();
+        final episodes = <CmsEpisode>[];
+        final urls = item['urls'];
+        if (urls is List) {
+          for (var j = 0; j < urls.length; j++) {
+            final ep = urls[j];
+            if (ep is! Map) continue;
+            final epUrl = (ep['url'] ?? '').toString().trim();
+            if (epUrl.isEmpty) continue;
+            final epName = (ep['name'] ?? '第${j + 1}集').toString().trim();
+            episodes.add(CmsEpisode(
+              name: epName.isEmpty ? '第${j + 1}集' : epName,
+              url: epUrl,
+              headers: cfg.headers,
+            ));
+          }
+        }
+        if (episodes.isNotEmpty) {
+          lines.add(CmsLine(name: lineName, episodes: episodes));
+        }
+      }
+    }
+    if (lines.isEmpty) {
+      final fromStr = (vod['vod_play_from'] ?? '').toString();
+      final urlStr = (vod['vod_play_url'] ?? '').toString();
+      if (urlStr.trim().isNotEmpty) {
+        final fromParts = fromStr.split(r'$$$');
+        final urlParts = urlStr.split(r'$$$');
+        for (var i = 0; i < urlParts.length; i++) {
+          final eps = _parsePlayUrlEpisodes(urlParts[i], cfg.headers);
+          if (eps.isEmpty) continue;
+          final name = i < fromParts.length && fromParts[i].trim().isNotEmpty
+              ? fromParts[i].trim()
+              : '线路 ${i + 1}';
+          lines.add(CmsLine(name: name, episodes: eps));
+        }
+      }
+    }
+    final title = (vod['vod_name'] ?? '').toString().trim();
+    final pic = (vod['vod_pic'] ?? '').toString().trim();
+    final desc = _stripHtml((vod['vod_content'] ?? vod['vod_blurb'] ?? '').toString());
+    return CmsVideo(
+      id: fallback.id,
+      title: title.isNotEmpty ? title : fallback.title,
+      poster: pic.startsWith('http') ? pic : fallback.poster,
+      remarks: (vod['vod_remarks'] ?? '').toString().trim().isNotEmpty
+          ? (vod['vod_remarks'] ?? '').toString().trim()
+          : fallback.remarks,
+      year: (vod['vod_year'] ?? '').toString().trim().isNotEmpty
+          ? (vod['vod_year'] ?? '').toString().trim()
+          : fallback.year,
+      area: (vod['vod_area'] ?? '').toString().trim().isNotEmpty
+          ? (vod['vod_area'] ?? '').toString().trim()
+          : fallback.area,
+      actor: (vod['vod_actor'] ?? '').toString().trim().isNotEmpty
+          ? (vod['vod_actor'] ?? '').toString().trim()
+          : fallback.actor,
+      description: desc.isNotEmpty ? desc : fallback.description,
+      tag: fallback.tag,
+      lines: lines,
+    );
+  }
+
+  // ===========================================================================
+  // 6. AppRJ Engine (`/v3/type/top_type` + MacCMS JSON fallback)
+  // ===========================================================================
+
+  static String _parseAppRjHost(CmsSite site) {
+    final ext = site.ext.trim();
+    String candidate = '';
+    if (ext.startsWith('{')) {
+      try {
+        final obj = parseLenientJsonObject(ext);
+        final raw = obj['site'] ?? obj['host'] ?? obj['url'] ?? obj['api'];
+        if (raw is List && raw.isNotEmpty) {
+          candidate = raw.first.toString().trim();
+        } else if (raw is String) {
+          candidate = raw.trim();
+        }
+      } catch (_) {}
+    } else {
+      candidate = ext.split(RegExp(r'[\s,|]+')).first.trim();
+    }
+    if (candidate.endsWith('/')) {
+      candidate = candidate.substring(0, candidate.length - 1);
+    }
+    if (!candidate.startsWith('http://') && !candidate.startsWith('https://')) {
+      throw const FormatException('AppRJ 缺少有效的服务地址');
+    }
+    return candidate;
+  }
+
+  static Future<(List<CmsCategory>, CmsListing)> _appRjHome(
+    CmsSite site,
+    CspHttpTextFetcher fetchText,
+  ) async {
+    final host = _parseAppRjHost(site);
+    final headers = <String, String>{
+      'User-Agent': 'okhttp/3.12.11',
+      ...site.headers,
+    };
+    try {
+      final raw = await fetchText('$host/v3/type/top_type', headers: headers);
+      final decoded = jsonDecode(raw);
+      final list = decoded is Map ? (decoded['data']?['list'] ?? decoded['data']) : null;
+      if (list is List && list.isNotEmpty) {
+        final cats = <CmsCategory>[];
+        for (final item in list.whereType<Map>()) {
+          final id = (item['type_id'] ?? item['id'] ?? '').toString().trim();
+          final name = (item['type_name'] ?? item['name'] ?? '').toString().trim();
+          if (id.isNotEmpty && name.isNotEmpty) {
+            cats.add(CmsCategory(id: id, name: name));
+          }
+        }
+        if (cats.isNotEmpty) {
+          final listing = await _appRjCategory(site, cats.first.id, 1, fetchText);
+          return (cats, listing);
+        }
+      }
+    } catch (_) {}
+    // Fallback to standard MacCMS JSON API on same host
+    final raw = await fetchText(
+      '$host/api.php/provide/vod/?ac=detail&pg=1',
+      headers: headers,
+    );
+    return (CmsParser.parseCategories(raw), CmsParser.parseListing(raw));
+  }
+
+  static Future<CmsListing> _appRjCategory(
+    CmsSite site,
+    String categoryId,
+    int page,
+    CspHttpTextFetcher fetchText, {
+    CmsFilter? filter,
+  }) async {
+    final host = _parseAppRjHost(site);
+    final p = page < 1 ? 1 : page;
+    final headers = <String, String>{
+      'User-Agent': 'okhttp/3.12.11',
+      ...site.headers,
+    };
+    try {
+      final uri = Uri.parse('$host/v3/home/type_search').replace(
+        queryParameters: {
+          'type_id': categoryId,
+          'page': '$p',
+          'limit': '24',
+          if (filter != null && filter.area != '全部' && filter.area.isNotEmpty)
+            'area': filter.area,
+          if (filter != null && filter.year != '全部' && filter.year.isNotEmpty)
+            'year': filter.year,
+          if (filter != null &&
+              filter.genreLabel != '全部' &&
+              filter.genreLabel.isNotEmpty)
+            'class': filter.genreLabel,
+        },
+      );
+      final raw = await fetchText(uri.toString(), headers: headers);
+      final decoded = jsonDecode(raw);
+      final list = decoded is Map
+          ? (decoded['data'] is Map ? decoded['data']['list'] : decoded['data'])
+          : null;
+      final videos = _parseAppYsVideoList(list);
+      if (videos.isNotEmpty) {
+        return CmsListing(page: p, pageCount: p + 1, videos: videos);
+      }
+    } catch (_) {}
+    final raw = await fetchText(
+      '$host/api.php/provide/vod/?ac=detail&t=${Uri.encodeQueryComponent(categoryId)}&pg=$p',
+      headers: headers,
+    );
+    return CmsParser.parseListing(raw);
+  }
+
+  static Future<CmsListing> _appRjSearch(
+    CmsSite site,
+    String keyword,
+    int page,
+    CspHttpTextFetcher fetchText,
+  ) async {
+    final host = _parseAppRjHost(site);
+    final p = page < 1 ? 1 : page;
+    final headers = <String, String>{
+      'User-Agent': 'okhttp/3.12.11',
+      ...site.headers,
+    };
+    try {
+      final uri = Uri.parse('$host/v3/home/search').replace(
+        queryParameters: {'keyword': keyword, 'page': '$p', 'limit': '24'},
+      );
+      final raw = await fetchText(uri.toString(), headers: headers);
+      final decoded = jsonDecode(raw);
+      final list = decoded is Map
+          ? (decoded['data'] is Map ? decoded['data']['list'] : decoded['data'])
+          : null;
+      final videos = _parseAppYsVideoList(list);
+      if (videos.isNotEmpty) {
+        return CmsListing(page: p, pageCount: p + 1, videos: videos);
+      }
+    } catch (_) {}
+    final raw = await fetchText(
+      '$host/api.php/provide/vod/?ac=detail&wd=${Uri.encodeQueryComponent(keyword)}&pg=$p',
+      headers: headers,
+    );
+    return CmsParser.parseListing(raw);
+  }
+
+  static Future<CmsVideo> _appRjDetail(
+    CmsSite site,
+    CmsVideo fallback,
+    CspHttpTextFetcher fetchText,
+  ) async {
+    final host = _parseAppRjHost(site);
+    final headers = <String, String>{
+      'User-Agent': 'okhttp/3.12.11',
+      ...site.headers,
+    };
+    final raw = await fetchText(
+      '$host/api.php/provide/vod/?ac=detail&ids=${Uri.encodeQueryComponent(fallback.id)}',
+      headers: headers,
+    );
+    final listing = CmsParser.parseListing(raw);
+    return listing.videos.isNotEmpty ? listing.videos.first : fallback;
+  }
+
+  // ===========================================================================
+  // 7. Jianpian Engine (Configured JSON API from `site.ext`)
+  // ===========================================================================
+
+  static Future<({String host, String imgHost, Map<String, String> headers})>
+      _resolveJianpianConfig(
+    CmsSite site,
+    CspHttpTextFetcher fetchText,
+  ) async {
+    var host = '';
+    var imgHost = '';
+    final headers = <String, String>{
+      'User-Agent': _desktopUa,
+      'Accept': 'application/json, text/plain, */*',
+      ...site.headers,
+    };
+    final ext = site.ext.trim();
+    if (ext.startsWith('{')) {
+      try {
+        final obj = parseLenientJsonObject(ext);
+        final h = (obj['api'] ?? obj['host'] ?? obj['url'] ?? '').toString().trim();
+        if (h.startsWith('http://') || h.startsWith('https://')) host = h;
+        final img = (obj['imgDomain'] ?? obj['img'] ?? '').toString().trim();
+        if (img.startsWith('http://') || img.startsWith('https://')) imgHost = img;
+      } catch (_) {}
+    } else if (ext.startsWith('http://') || ext.startsWith('https://')) {
+      if (ext.toLowerCase().endsWith('.json')) {
+        try {
+          final raw = await fetchText(ext, headers: headers);
+          final obj = parseLenientJsonObject(raw);
+          final h = (obj['api'] ?? obj['host'] ?? obj['url'] ?? '').toString().trim();
+          if (h.startsWith('http://') || h.startsWith('https://')) host = h;
+          final img = (obj['imgDomain'] ?? obj['img'] ?? '').toString().trim();
+          if (img.startsWith('http://') || img.startsWith('https://')) imgHost = img;
+        } catch (_) {}
+      } else {
+        host = ext;
+      }
+    }
+    if (host.endsWith('/')) host = host.substring(0, host.length - 1);
+    if (!host.startsWith('http://') && !host.startsWith('https://')) {
+      throw const FormatException('Jianpian 缺少有效的 API 地址');
+    }
+    if (imgHost.isEmpty) {
+      final parsed = Uri.tryParse(host);
+      if (parsed != null && parsed.host.startsWith('api.')) {
+        imgHost = parsed
+            .replace(host: 'img.${parsed.host.substring(4)}', path: '')
+            .toString();
+      } else {
+        imgHost = host;
+      }
+    }
+    if (imgHost.endsWith('/')) imgHost = imgHost.substring(0, imgHost.length - 1);
+    return (host: host, imgHost: imgHost, headers: headers);
+  }
+
+  static String _resolveJianpianPoster(String imgHost, String raw) {
+    final t = raw.trim();
+    if (t.isEmpty) return '';
+    if (t.startsWith('http://') || t.startsWith('https://')) return t;
+    if (t.startsWith('//')) return 'https:$t';
+    return '$imgHost${t.startsWith('/') ? '' : '/'}$t';
+  }
+
+  static Future<(List<CmsCategory>, CmsListing)> _jianpianHome(
+    CmsSite site,
+    CspHttpTextFetcher fetchText,
+  ) async {
+    final cfg = await _resolveJianpianConfig(site, fetchText);
+    final raw = await fetchText(
+      '${cfg.host}/api/v2/settings/homeCategory',
+      headers: cfg.headers,
+    );
+    final decoded = jsonDecode(raw);
+    final cats = <CmsCategory>[];
+    final data = decoded is Map ? decoded['data'] : null;
+    if (data is List) {
+      for (final item in data.whereType<Map>()) {
+        final id = (item['id'] ?? '').toString().trim();
+        final name = (item['name'] ?? '').toString().trim();
+        if (id.isNotEmpty && name.isNotEmpty && id != '88' && name != '首页') {
+          cats.add(CmsCategory(id: id, name: name));
+        }
+      }
+    }
+    if (cats.isEmpty) {
+      cats.addAll(const [
+        CmsCategory(id: '1', name: '电影'),
+        CmsCategory(id: '2', name: '电视剧'),
+        CmsCategory(id: '3', name: '动漫'),
+        CmsCategory(id: '4', name: '综艺'),
+      ]);
+    }
+    final listing = await _jianpianCategory(site, cats.first.id, 1, fetchText);
+    return (cats, listing);
+  }
+
+  static Future<CmsListing> _jianpianCategory(
+    CmsSite site,
+    String categoryId,
+    int page,
+    CspHttpTextFetcher fetchText, {
+    CmsFilter? filter,
+  }) async {
+    final cfg = await _resolveJianpianConfig(site, fetchText);
+    final p = page < 1 ? 1 : page;
+    final uri = Uri.parse('${cfg.host}/api/crumb/list').replace(
+      queryParameters: {
+        'fcate_pid': categoryId.isEmpty ? '1' : categoryId,
+        'category_id': '',
+        'area': '0',
+        'year': '0',
+        'type': '0',
+        'sort': 'hot',
+        'page': '$p',
+      },
+    );
+    final raw = await fetchText(uri.toString(), headers: cfg.headers);
+    final decoded = jsonDecode(raw);
+    final list = decoded is Map ? decoded['data'] : null;
+    final videos = <CmsVideo>[];
+    if (list is List) {
+      for (final item in list.whereType<Map>()) {
+        final id = (item['id'] ?? '').toString().trim();
+        final title = (item['title'] ?? '').toString().trim();
+        if (id.isEmpty || title.isEmpty) continue;
+        final poster = _resolveJianpianPoster(
+          cfg.imgHost,
+          (item['path'] ?? item['tvimg'] ?? item['thumbnail'] ?? '').toString(),
+        );
+        final mask = (item['mask'] ?? '').toString().trim();
+        final score = (item['score'] ?? '').toString().trim();
+        final remarks = mask.isNotEmpty
+            ? mask
+            : (score.isNotEmpty && score != '0' ? '评分 $score' : '');
+        videos.add(CmsVideo(
+          id: id,
+          title: title,
+          poster: poster,
+          remarks: remarks,
+          doubanScore: double.tryParse(score),
+        ));
+      }
+    }
+    return CmsListing(
+      page: p,
+      pageCount: videos.length >= 10 ? p + 1 : p,
+      videos: videos,
+    );
+  }
+
+  static Future<CmsListing> _jianpianSearch(
+    CmsSite site,
+    String keyword,
+    int page,
+    CspHttpTextFetcher fetchText,
+  ) async {
+    final cfg = await _resolveJianpianConfig(site, fetchText);
+    final p = page < 1 ? 1 : page;
+    final uri = Uri.parse('${cfg.host}/api/v2/search/videoV2').replace(
+      queryParameters: {
+        'key': keyword,
+        'category_id': '88',
+        'page': '$p',
+        'pageSize': '20',
+      },
+    );
+    final raw = await fetchText(uri.toString(), headers: cfg.headers);
+    final decoded = jsonDecode(raw);
+    final list = decoded is Map ? decoded['data'] : null;
+    final videos = <CmsVideo>[];
+    if (list is List) {
+      for (final item in list.whereType<Map>()) {
+        final id = (item['id'] ?? '').toString().trim();
+        final title = (item['title'] ?? '').toString().trim();
+        if (id.isEmpty || title.isEmpty) continue;
+        final poster = _resolveJianpianPoster(
+          cfg.imgHost,
+          (item['thumbnail'] ?? item['path'] ?? item['tvimg'] ?? '').toString(),
+        );
+        final mask = (item['mask'] ?? '').toString().trim();
+        final score = (item['score'] ?? '').toString().trim();
+        final desc = _stripHtml((item['description'] ?? '').toString());
+        videos.add(CmsVideo(
+          id: id,
+          title: title,
+          poster: poster,
+          remarks: mask.isNotEmpty ? mask : score,
+          description: desc,
+          doubanScore: double.tryParse(score),
+        ));
+      }
+    }
+    return CmsListing(
+      page: p,
+      pageCount: videos.length >= 15 ? p + 1 : p,
+      videos: videos,
+    );
+  }
+
+  static Future<CmsVideo> _jianpianDetail(
+    CmsSite site,
+    CmsVideo fallback,
+    CspHttpTextFetcher fetchText,
+  ) async {
+    final cfg = await _resolveJianpianConfig(site, fetchText);
+    final uri = Uri.parse('${cfg.host}/api/video/detailv2').replace(
+      queryParameters: {'id': fallback.id},
+    );
+    final raw = await fetchText(uri.toString(), headers: cfg.headers);
+    final decoded = jsonDecode(raw);
+    final data = decoded is Map ? decoded['data'] : null;
+    if (data is! Map) return fallback;
+    final lines = <CmsLine>[];
+    final sources = data['source_list_source'];
+    if (sources is List) {
+      for (var i = 0; i < sources.length; i++) {
+        final s = sources[i];
+        if (s is! Map) continue;
+        final lineName = (s['name'] ?? '线路 ${i + 1}').toString().trim();
+        final eps = <CmsEpisode>[];
+        final list = s['source_list'];
+        if (list is List) {
+          for (var j = 0; j < list.length; j++) {
+            final ep = list[j];
+            if (ep is! Map) continue;
+            final epUrl = (ep['url'] ?? '').toString().trim();
+            if (epUrl.isEmpty ||
+                (!epUrl.startsWith('http://') && !epUrl.startsWith('https://'))) {
+              continue;
+            }
+            final epName = (ep['source_name'] ?? ep['weight'] ?? '第${j + 1}集')
+                .toString()
+                .trim();
+            eps.add(CmsEpisode(
+              name: epName.isEmpty ? '第${j + 1}集' : epName,
+              url: epUrl,
+              headers: cfg.headers,
+            ));
+          }
+        }
+        if (eps.isNotEmpty) {
+          lines.add(CmsLine(name: lineName, episodes: eps));
+        }
+      }
+    }
+    if (lines.isEmpty && data['m3u8_list'] is List) {
+      final eps = <CmsEpisode>[];
+      final m3u8s = data['m3u8_list'] as List;
+      for (var j = 0; j < m3u8s.length; j++) {
+        final ep = m3u8s[j];
+        if (ep is! Map) continue;
+        final epUrl = (ep['url'] ?? '').toString().trim();
+        if (epUrl.startsWith('http://') || epUrl.startsWith('https://')) {
+          eps.add(CmsEpisode(
+            name: (ep['title'] ?? ep['source_name'] ?? '第${j + 1}集')
+                .toString()
+                .trim(),
+            url: epUrl,
+            headers: cfg.headers,
+          ));
+        }
+      }
+      if (eps.isNotEmpty) {
+        lines.add(CmsLine(name: '默认线路', episodes: eps));
+      }
+    }
+    final title = (data['title'] ?? '').toString().trim();
+    final poster = _resolveJianpianPoster(
+      cfg.imgHost,
+      (data['thumbnail'] ?? data['tvimg'] ?? '').toString(),
+    );
+    final desc = _stripHtml((data['description'] ?? '').toString());
+    final year = (data['year'] ?? '').toString().trim();
+    final mask = (data['mask'] ?? '').toString().trim();
+    final score = (data['score'] ?? '').toString().trim();
+    return CmsVideo(
+      id: fallback.id,
+      title: title.isNotEmpty ? title : fallback.title,
+      poster: poster.isNotEmpty ? poster : fallback.poster,
+      remarks: mask.isNotEmpty ? mask : fallback.remarks,
+      year: year.isNotEmpty ? year : fallback.year,
+      area: fallback.area,
+      actor: fallback.actor,
+      description: desc.isNotEmpty ? desc : fallback.description,
+      tag: fallback.tag,
+      doubanScore: double.tryParse(score) ?? fallback.doubanScore,
+      lines: lines,
+    );
+  }
+
+  // ===========================================================================
+  // 8. SP360 Engine (Configured catalog JSON API from `site.ext`)
+  // ===========================================================================
+
+  static const List<CmsCategory> _sp360Categories = [
+    CmsCategory(id: '1', name: '电影'),
+    CmsCategory(id: '2', name: '电视剧'),
+    CmsCategory(id: '3', name: '综艺'),
+    CmsCategory(id: '4', name: '动漫'),
+  ];
+
+  static ({
+    Uri apiBase,
+    Uri searchBase,
+    Map<String, String> headers,
+  }) _parseSp360Config(CmsSite site) {
+    var apiStr = '';
+    var searchStr = '';
+    final ext = site.ext.trim();
+    if (ext.startsWith('{')) {
+      final obj = parseLenientJsonObject(ext);
+      apiStr = (obj['api'] ?? obj['host'] ?? obj['url'] ?? '').toString().trim();
+      searchStr = (obj['searchApi'] ?? obj['search'] ?? '').toString().trim();
+    } else if (ext.startsWith('http://') || ext.startsWith('https://')) {
+      apiStr = ext;
+    }
+    final apiUri = Uri.tryParse(apiStr);
+    if (apiUri == null || !const {'http', 'https'}.contains(apiUri.scheme)) {
+      throw const FormatException('SP360 缺少有效的配置地址');
+    }
+    final searchUri = Uri.tryParse(searchStr) ?? apiUri;
+    return (
+      apiBase: apiUri,
+      searchBase: searchUri,
+      headers: <String, String>{
+        'User-Agent': _desktopUa,
+        'Referer': '${apiUri.origin}/',
+        'Accept': 'application/json, text/plain, */*',
+        ...site.headers,
+      },
+    );
+  }
+
+  static String _normalizeSp360Poster(String raw) {
+    final t = raw.trim();
+    if (t.isEmpty) return '';
+    if (t.startsWith('//')) return 'https:$t';
+    return t;
+  }
+
+  static Future<(List<CmsCategory>, CmsListing)> _sp360Home(
+    CmsSite site,
+    CspHttpTextFetcher fetchText,
+  ) async {
+    final listing = await _sp360Category(site, '1', 1, fetchText);
+    return (_sp360Categories, listing);
+  }
+
+  static Future<CmsListing> _sp360Category(
+    CmsSite site,
+    String categoryId,
+    int page,
+    CspHttpTextFetcher fetchText, {
+    CmsFilter? filter,
+  }) async {
+    final cfg = _parseSp360Config(site);
+    final cat = categoryId.isEmpty ? '1' : categoryId;
+    final p = page < 1 ? 1 : page;
+    final uri = cfg.apiBase.resolve('/v1/filter/list').replace(
+      queryParameters: {
+        'catid': cat,
+        'size': '24',
+        'pageno': '$p',
+        if (filter != null && filter.area != '全部' && filter.area.isNotEmpty)
+          'area': filter.area,
+        if (filter != null && filter.year != '全部' && filter.year.isNotEmpty)
+          'year': filter.year,
+        if (filter != null &&
+            filter.genreLabel != '全部' &&
+            filter.genreLabel.isNotEmpty)
+          'cat': filter.genreLabel,
+      },
+    );
+    final raw = await fetchText(uri.toString(), headers: cfg.headers);
+    final decoded = jsonDecode(raw);
+    final movies = decoded is Map && decoded['data'] is Map
+        ? (decoded['data'] as Map)['movies']
+        : null;
+    final videos = <CmsVideo>[];
+    if (movies is List) {
+      for (final item in movies.whereType<Map>()) {
+        final id = (item['id'] ?? '').toString().trim();
+        final title = (item['title'] ?? '').toString().trim();
+        if (id.isEmpty || title.isEmpty) continue;
+        final poster = _normalizeSp360Poster(
+          (item['cdncover'] ?? item['cover'] ?? '').toString(),
+        );
+        final score = (item['doubanscore'] ?? '').toString().trim();
+        final upinfo = (item['upinfo'] ?? item['comment'] ?? '').toString().trim();
+        final area = item['area'] is List
+            ? (item['area'] as List).join('/')
+            : (item['area'] ?? '').toString();
+        final actor = item['actor'] is List
+            ? (item['actor'] as List).take(5).join(' / ')
+            : (item['actor'] ?? '').toString();
+        videos.add(CmsVideo(
+          id: '$cat\$$id',
+          title: title,
+          poster: poster,
+          remarks: upinfo.isNotEmpty
+              ? upinfo
+              : (score.isNotEmpty ? '豆瓣 $score' : ''),
+          year: (item['year'] ?? '').toString().trim(),
+          area: area,
+          actor: actor,
+          description: _stripHtml((item['description'] ?? '').toString()),
+          doubanScore: double.tryParse(score),
+        ));
+      }
+    }
+    return CmsListing(
+      page: p,
+      pageCount: videos.length >= 20 ? p + 1 : p,
+      videos: videos,
+    );
+  }
+
+  static Future<CmsListing> _sp360Search(
+    CmsSite site,
+    String keyword,
+    int page,
+    CspHttpTextFetcher fetchText,
+  ) async {
+    final cfg = _parseSp360Config(site);
+    final p = page < 1 ? 1 : page;
+    final uri = cfg.searchBase.resolve('/index').replace(
+      queryParameters: {
+        'force_v': '1',
+        'kw': keyword,
+        'pageno': '$p',
+      },
+    );
+    final raw = await fetchText(uri.toString(), headers: cfg.headers);
+    final decoded = jsonDecode(raw);
+    final rows = decoded is Map &&
+            decoded['data'] is Map &&
+            (decoded['data'] as Map)['longData'] is Map
+        ? ((decoded['data'] as Map)['longData'] as Map)['rows']
+        : null;
+    final videos = <CmsVideo>[];
+    if (rows is List) {
+      for (final item in rows.whereType<Map>()) {
+        final catId = (item['cat_id'] ?? '1').toString().trim();
+        final enId = (item['en_id'] ?? item['id'] ?? '').toString().trim();
+        final title = _stripHtml(
+          (item['titleTxt'] ?? item['title'] ?? '').toString(),
+        );
+        if (enId.isEmpty || title.isEmpty) continue;
+        final poster = _normalizeSp360Poster((item['cover'] ?? '').toString());
+        final coverInfo = item['coverInfo'];
+        final score = coverInfo is Map
+            ? (coverInfo['score'] ?? '').toString().trim()
+            : '';
+        final remarks = coverInfo is Map
+            ? (coverInfo['txt'] ?? coverInfo['quality'] ?? score)
+                .toString()
+                .trim()
+            : '';
+        videos.add(CmsVideo(
+          id: '$catId\$$enId',
+          title: title,
+          poster: poster,
+          remarks: remarks,
+          year: (item['year'] ?? '').toString().trim(),
+          description: _stripHtml((item['description'] ?? '').toString()),
+          doubanScore: double.tryParse(score),
+        ));
+      }
+    }
+    return CmsListing(page: p, pageCount: 1, videos: videos);
+  }
+
+  static Future<CmsVideo> _sp360Detail(
+    CmsSite site,
+    CmsVideo fallback,
+    CspHttpTextFetcher fetchText,
+  ) async {
+    final cfg = _parseSp360Config(site);
+    final parts = fallback.id.split(r'$');
+    final cat = parts.length >= 2 ? parts.first : '1';
+    final id = parts.length >= 2 ? parts.sublist(1).join(r'$') : fallback.id;
+    final uri = cfg.apiBase.resolve('/v1/detail').replace(
+      queryParameters: {
+        'cat': cat,
+        'id': id,
+      },
+    );
+    final raw = await fetchText(uri.toString(), headers: cfg.headers);
+    final decoded = jsonDecode(raw);
+    final data = decoded is Map ? decoded['data'] : null;
+    if (data is! Map) return fallback;
+    final lines = <CmsLine>[];
+    final epDetail = data['allepidetail'];
+    if (epDetail is Map && epDetail.isNotEmpty) {
+      for (final entry in epDetail.entries) {
+        final eps = <CmsEpisode>[];
+        if (entry.value is List) {
+          for (var j = 0; j < (entry.value as List).length; j++) {
+            final ep = (entry.value as List)[j];
+            if (ep is! Map) continue;
+            final epUrl = (ep['url'] ?? '').toString().trim();
+            if (epUrl.isEmpty) continue;
+            final epNum = (ep['playlink_num'] ?? '${j + 1}').toString().trim();
+            eps.add(CmsEpisode(name: '第$epNum集', url: epUrl));
+          }
+        }
+        if (eps.isNotEmpty) {
+          lines.add(CmsLine(name: entry.key.toString(), episodes: eps));
+        }
+      }
+    }
+    if (lines.isEmpty && data['playlinksdetail'] is Map) {
+      final playLinks = data['playlinksdetail'] as Map;
+      for (final entry in playLinks.entries) {
+        if (entry.value is! Map) continue;
+        final url = ((entry.value as Map)['default_url'] ?? '').toString().trim();
+        if (url.isEmpty) continue;
+        lines.add(CmsLine(
+          name: entry.key.toString(),
+          episodes: [CmsEpisode(name: '正片', url: url)],
+        ));
+      }
+    }
+    final title = (data['title'] ?? '').toString().trim();
+    final poster = _normalizeSp360Poster(
+      (data['cdncover'] ?? data['cover'] ?? '').toString(),
+    );
+    final desc = _stripHtml((data['description'] ?? '').toString());
+    return CmsVideo(
+      id: fallback.id,
+      title: title.isNotEmpty ? title : fallback.title,
+      poster: poster.isNotEmpty ? poster : fallback.poster,
+      remarks: fallback.remarks,
+      year: (data['pubdate'] ?? '').toString().trim().isNotEmpty
+          ? (data['pubdate'] ?? '').toString().trim()
+          : fallback.year,
+      area: fallback.area,
+      actor: fallback.actor,
+      description: desc.isNotEmpty ? desc : fallback.description,
+      tag: fallback.tag,
+      lines: lines,
+    );
+  }
+
+  // ===========================================================================
+  // 9. Cloud Share-List Engine (`csp_QuarkShare` / `csp_AliShare` / `csp_UCShare`)
+  // ===========================================================================
+
+  static final Map<String, List<({String category, String title, String shareUrl})>>
+      _shareListCache = {};
+
+  static String? _extractShareListUrl(String ext) {
+    final trimmed = ext.trim();
+    if (trimmed.isEmpty) return null;
+    for (final part in trimmed.split(r'$$$')) {
+      final p = part.trim();
+      if (!p.startsWith('http://') && !p.startsWith('https://')) continue;
+      final lower = p.toLowerCase().split('?').first;
+      if (RegExp(r'(?:^|/)(?:tokenm?|peizhi|wexfnwconfig|config_center)\.(?:json|txt)$')
+          .hasMatch(lower)) {
+        continue;
+      }
+      return p;
+    }
+    return null;
+  }
+
+  static String _shareUrlFromId(CmsSite site, String token) {
+    final t = token.trim();
+    if (t.startsWith('http://') || t.startsWith('https://')) return t;
+    final api = site.api.trim().toLowerCase();
+    if (api == 'csp_quarkshare') return 'https://pan.quark.cn/s/$t';
+    if (api == 'csp_ucshare') return 'https://drive.uc.cn/s/$t';
+    if (api == 'csp_baidushare') return 'https://pan.baidu.com/s/$t';
+    return 'https://www.alipan.com/s/$t';
+  }
+
+  static const int _maxShareListEntries = 5000;
+
+  static Future<List<({String category, String title, String shareUrl})>>
+      _loadShareList(CmsSite site, CspHttpTextFetcher fetchText) async {
+    final key = _cacheKey(site);
+    final cached = _shareListCache[key];
+    if (cached != null) return cached;
+    final url = _extractShareListUrl(site.ext);
+    if (url == null) throw const FormatException('缺少分享清单地址');
+    final raw = await fetchText(url, headers: site.headers);
+    final entries = <({String category, String title, String shareUrl})>[];
+    var currentCategory = '精选分享';
+    for (final rawLine in const LineSplitter().convert(raw)) {
+      if (entries.length >= _maxShareListEntries) break;
+      final line = rawLine.trim();
+      if (line.isEmpty || line.startsWith('#') || line.startsWith('//')) {
+        continue;
+      }
+      if (line.contains(',#genre#')) {
+        final cat = line.split(',#genre#').first.trim();
+        if (cat.isNotEmpty) currentCategory = cat;
+        continue;
+      }
+      // Generic `Title,<shareUrl>` or `Title$<shareUrl>` lines.
+      if (line.contains('http://') || line.contains('https://')) {
+        final commaIdx = line.indexOf(',http');
+        final dollarIdx = line.indexOf(r'$http');
+        if (commaIdx > 0) {
+          final title = line.substring(0, commaIdx).trim();
+          final share = line.substring(commaIdx + 1).trim();
+          if (title.isNotEmpty && share.isNotEmpty) {
+            entries.add((category: currentCategory, title: title, shareUrl: share));
+          }
+          continue;
+        }
+        if (dollarIdx > 0) {
+          final title = line.substring(0, dollarIdx).trim();
+          final share = line.substring(dollarIdx + 1).trim();
+          if (title.isNotEmpty && share.isNotEmpty) {
+            entries.add((category: currentCategory, title: title, shareUrl: share));
+          }
+          continue;
+        }
+      }
+      // PG / GaoTianLiuYun format: `<shareId> <category>|<title>`
+      final wsMatch = RegExp(r'^(\S+)\s+(.+)$').firstMatch(line);
+      if (wsMatch == null) continue;
+      final token = wsMatch.group(1)!.trim();
+      if (token.toLowerCase() == 'self') continue;
+      final rest = wsMatch.group(2)!.trim();
+      var category = currentCategory;
+      var title = rest;
+      final pipeIdx = rest.indexOf('|');
+      if (pipeIdx > 0) {
+        category = rest.substring(0, pipeIdx).trim();
+        title = rest.substring(pipeIdx + 1).trim().replaceAll('|', ' · ');
+      }
+      if (title.isEmpty) continue;
+      entries.add((
+        category: category.isEmpty ? currentCategory : category,
+        title: title,
+        shareUrl: _shareUrlFromId(site, token),
+      ));
+    }
+    if (_shareListCache.length >= 24) {
+      _shareListCache.remove(_shareListCache.keys.first);
+    }
+    _shareListCache[key] = entries;
+    return entries;
+  }
+
+  static CmsVideo _shareEntryToVideo(
+    ({String category, String title, String shareUrl}) entry,
+  ) {
+    return CmsVideo(
+      id: entry.shareUrl,
+      title: entry.title,
+      remarks: entry.category,
+      tag: entry.category,
+      lines: [
+        CmsLine(
+          name: '云盘分享',
+          episodes: [
+            CmsEpisode(
+              name: entry.title,
+              url: 'mmshare://${entry.shareUrl}',
+            ),
+          ],
+        ),
+      ],
+    );
+  }
+
+  static Future<(List<CmsCategory>, CmsListing)> _shareListHome(
+    CmsSite site,
+    CspHttpTextFetcher fetchText,
+  ) async {
+    final entries = await _loadShareList(site, fetchText);
+    final seenCats = <String>{};
+    final cats = <CmsCategory>[];
+    for (final e in entries) {
+      if (seenCats.add(e.category)) {
+        cats.add(CmsCategory(id: e.category, name: e.category));
+      }
+    }
+    if (cats.isEmpty) {
+      return (const <CmsCategory>[], const CmsListing());
+    }
+    final first = await _shareListCategory(site, cats.first.id, 1, fetchText);
+    return (cats, first);
+  }
+
+  static Future<CmsListing> _shareListCategory(
+    CmsSite site,
+    String categoryId,
+    int page,
+    CspHttpTextFetcher fetchText,
+  ) async {
+    final entries = await _loadShareList(site, fetchText);
+    final filtered = categoryId.isEmpty
+        ? entries
+        : entries.where((e) => e.category == categoryId).toList(growable: false);
+    const pageSize = 30;
+    final p = page < 1 ? 1 : page;
+    final totalPages = (filtered.length / pageSize).ceil().clamp(1, 999);
+    final start = (p - 1) * pageSize;
+    if (start >= filtered.length) {
+      return CmsListing(page: p, pageCount: totalPages, videos: const []);
+    }
+    final slice = filtered.sublist(
+      start,
+      (start + pageSize).clamp(0, filtered.length),
+    );
+    return CmsListing(
+      page: p,
+      pageCount: totalPages,
+      videos: slice.map(_shareEntryToVideo).toList(growable: false),
+    );
+  }
+
+  static Future<CmsListing> _shareListSearch(
+    CmsSite site,
+    String keyword,
+    int page,
+    CspHttpTextFetcher fetchText,
+  ) async {
+    final entries = await _loadShareList(site, fetchText);
+    final kw = keyword.toLowerCase();
+    final matched = entries
+        .where((e) =>
+            e.title.toLowerCase().contains(kw) ||
+            e.category.toLowerCase().contains(kw))
+        .take(40)
+        .map(_shareEntryToVideo)
+        .toList(growable: false);
+    return CmsListing(page: 1, pageCount: 1, videos: matched);
+  }
+
+  static Future<CmsVideo> _shareListDetail(
+    CmsSite site,
+    CmsVideo fallback,
+  ) async {
+    if (fallback.lines.isNotEmpty) return fallback;
+    final shareUrl = _shareUrlFromId(site, fallback.id);
+    return CmsVideo(
+      id: fallback.id,
+      title: fallback.title,
+      poster: fallback.poster,
+      remarks: fallback.remarks,
+      year: fallback.year,
+      area: fallback.area,
+      actor: fallback.actor,
+      description: fallback.description,
+      tag: fallback.tag,
+      lines: [
+        CmsLine(
+          name: '云盘分享',
+          episodes: [
+            CmsEpisode(
+              name: fallback.title.isEmpty ? '查看分享' : fallback.title,
+              url: 'mmshare://$shareUrl',
+            ),
+          ],
+        ),
+      ],
+    );
   }
 }

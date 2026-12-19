@@ -122,6 +122,18 @@ public final class HomeRefreshChecks {
                 !HomeScreen.canRestoreDeferredLibrary(true, sources, "cms", "cms"),
                 "Eager HTTP source retains ordinary recovery");
         check(
+                HomeScreen.shouldAutoExpandDeferredLibrary(true, "plugin", ""),
+                "Normal TV launch auto-expands deferred plugin source library without manual button");
+        check(
+                HomeScreen.shouldAutoExpandDeferredLibrary(true, "plugin", "other"),
+                "Unrelated crash recovery still auto-expands active plugin source library");
+        check(
+                !HomeScreen.shouldAutoExpandDeferredLibrary(true, "plugin", "plugin"),
+                "Crash-recovered plugin source stays manual on recovery boot to prevent crash loop");
+        check(
+                !HomeScreen.shouldAutoExpandDeferredLibrary(false, "plugin", ""),
+                "Hidden source library section does not auto-expand");
+        check(
                 HomeScreen.initialDramaCards(14, true, 1920, 300) == 8,
                 "Full HD first paint binds all seven potentially visible posters plus one buffer");
         check(
@@ -207,13 +219,9 @@ public final class HomeRefreshChecks {
         int[] cardLefts = {0, 200, 400, 600, 800, 1000, 1200};
         int[] cardRights = {180, 380, 580, 780, 980, 1180, 1380};
         int[] r0 = HomeScreen.computeVisibleIndexRange(cardLefts, cardRights, 0, 560);
-        check(
-                r0[0] == 0 && r0[1] == 2,
-                "Visible index range locates initial visible cards [0..2]");
+        check(r0[0] == 0 && r0[1] == 2, "Visible index range locates initial visible cards [0..2]");
         int[] r1 = HomeScreen.computeVisibleIndexRange(cardLefts, cardRights, 420, 960);
-        check(
-                r1[0] == 2 && r1[1] == 4,
-                "Visible index range locates scrolled window [2..4]");
+        check(r1[0] == 2 && r1[1] == 4, "Visible index range locates scrolled window [2..4]");
         int[] fwdDelta = HomeScreen.newlyVisibleIndices(r0[0], r0[1], r1[0], r1[1]);
         check(
                 Arrays.equals(fwdDelta, new int[] {3, 4}),

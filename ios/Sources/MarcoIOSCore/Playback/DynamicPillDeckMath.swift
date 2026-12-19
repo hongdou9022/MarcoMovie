@@ -65,24 +65,42 @@ public struct DynamicPillArcFanItemLayout: Equatable, Sendable {
     }
 }
 
-/// Real-time 360-degree drag kinematics sample for the floating card & rising next card.
+/// Real-time 360-degree 3D drag kinematics sample for the floating card & rising next card.
 public struct DynamicPillDragSample: Equatable, Sendable {
     public let offsetX: Double
     public let offsetY: Double
     public let tiltRadians: Double
     public let revealProgress: Double
+    public let pitchRadians: Double
+    public let yawRadians: Double
+    public let liftScale: Double
+    public let elevationZ: Double
 
-    public init(offsetX: Double, offsetY: Double, tiltRadians: Double, revealProgress: Double) {
+    public init(
+        offsetX: Double,
+        offsetY: Double,
+        tiltRadians: Double,
+        revealProgress: Double,
+        pitchRadians: Double = 0.0,
+        yawRadians: Double = 0.0,
+        liftScale: Double = 1.0,
+        elevationZ: Double = 0.0
+    ) {
         self.offsetX = offsetX
         self.offsetY = offsetY
         self.tiltRadians = tiltRadians
         self.revealProgress = revealProgress
+        self.pitchRadians = pitchRadians
+        self.yawRadians = yawRadians
+        self.liftScale = liftScale
+        self.elevationZ = elevationZ
     }
 }
 
-/// Two-stage 360-degree peel-and-tuck kinematics sample (`t ∈ [0, 1]`) guaranteeing the
-/// outgoing card visibly arcs behind the deck (`behindDeck == true`) and stacks onto the bottom
-/// of the pile (`alpha >= 0.68`) instead of vanishing.
+/// Continuous C2 velocity-preserving 360-degree 3D peel-and-tuck kinematics sample (`t ∈ [0, 1]`)
+/// guaranteeing the outgoing card flows out of the user's release momentum with zero mid-air pause,
+/// visibly orbits behind the deck (`behindDeck == true`), and stacks onto the bottom of the pile
+/// (`alpha >= 0.72`) instead of vanishing.
 public struct DynamicPillCardTuckSample: Equatable, Sendable {
     public let translationX: Double
     public let translationY: Double
@@ -90,6 +108,9 @@ public struct DynamicPillCardTuckSample: Equatable, Sendable {
     public let scale: Double
     public let alpha: Double
     public let behindDeck: Bool
+    public let pitchRadians: Double
+    public let yawRadians: Double
+    public let depthZ: Double
 
     public init(
         translationX: Double,
@@ -97,7 +118,10 @@ public struct DynamicPillCardTuckSample: Equatable, Sendable {
         tiltRadians: Double,
         scale: Double,
         alpha: Double,
-        behindDeck: Bool
+        behindDeck: Bool,
+        pitchRadians: Double = 0.0,
+        yawRadians: Double = 0.0,
+        depthZ: Double = 0.0
     ) {
         self.translationX = translationX
         self.translationY = translationY
@@ -105,6 +129,9 @@ public struct DynamicPillCardTuckSample: Equatable, Sendable {
         self.scale = scale
         self.alpha = alpha
         self.behindDeck = behindDeck
+        self.pitchRadians = pitchRadians
+        self.yawRadians = yawRadians
+        self.depthZ = depthZ
     }
 }
 
@@ -163,8 +190,9 @@ public enum DynamicPillDeckMath {
         return distance >= refSpan * 0.24
     }
 
-    /// Computes damped rubber-band translation, natural banking tilt (`<= 9.5 deg`), and
-    /// `0...1` next-card reveal progress for any 360-degree finger drag.
+    /// Computes responsive near-1:1 hyperbolic rubber-band translation, natural 2D banking tilt
+    /// (`<= 9.5 deg`), tactile 3D pitch/yaw perspective angles, subtle lift scale, and `0...1`
+    /// next-card reveal progress for any 360-degree finger drag.
     public static func dragFollowSample(
         dx: Double,
         dy: Double,
@@ -173,12 +201,24 @@ public enum DynamicPillDeckMath {
     ) -> DynamicPillDragSample {
         let distance = hypot(dx, dy)
         guard distance > 0.001 else {
-            return DynamicPillDragSample(offsetX: 0, offsetY: 0, tiltRadians: 0, revealProgress: 0)
+            return DynamicPillDragSample(
+                offsetX: 0,
+                offsetY: 0,
+                tiltRadians: 0,
+                revealProgress: 0,
+                pitchRadians: 0,
+                yawRadians: 0,
+                liftScale: 1.0,
+                elevationZ: 0
+            )
         }
+        // Hyperbolic rubber-band gives crisp near-1:1 thumb tracking on initial movement while
+        // smoothly capping extreme pulls within `maxFollowRadius` (<= 112pt).
         let maxFollowRadius = 112.0
-        let resistance = min(0.84, maxFollowRadius / max(1.0, distance))
-        let followX = dx * resistance
-        let followY = dy * resistance
+        let dampedDistance = (distance * maxFollowRadius) / (distance + maxFollowRadius * 0.86)
+        let ratio = dampedDistance / distance
+        let followX = dx * ratio
+        let followY = dy * ratio
         let maxTilt = 0.165 // ~9.45 deg
         let tilt = min(maxTilt, max(-maxTilt, dx / 720.0))
 
@@ -187,14 +227,34 @@ public enum DynamicPillDeckMath {
         let safeW = max(1.0, cardWidth)
         let safeH = max(1.0, cardHeight)
         let refSpan = max(1.0, hypot(ux * safeW * 0.44, uy * safeH * 0.90))
-        let reveal = min(1.0, max(0.0, distance / (refSpan * 0.48)))
+        let reveal = min(1.0, max(0.0, distance / (refSpan * 0.44)))
+
+        // Tactile 3D pitch (around X) & yaw (around Y) make the card physically lean into the thumb vector
+        let maxPitch = 0.22 // ~12.6 deg
+        let maxYaw = 0.24   // ~13.7 deg
+        let pitch = min(maxPitch, max(-maxPitch, -followY / 230.0))
+        let yaw = min(maxYaw, max(-maxYaw, followX / 290.0))
+        let liftScale = 1.0 + 0.028 * min(1.0, dampedDistance / 42.0)
+        let elevationZ = 18.0 * min(1.0, dampedDistance / 48.0)
 
         return DynamicPillDragSample(
             offsetX: followX,
             offsetY: followY,
             tiltRadians: tilt,
-            revealProgress: reveal
+            revealProgress: reveal,
+            pitchRadians: pitch,
+            yawRadians: yaw,
+            liftScale: liftScale,
+            elevationZ: elevationZ
         )
+    }
+
+    /// Computes velocity-adaptive tuck duration (`0.24s...0.34s`) so fast flicks feel crisp and
+    /// immediate while deliberate slow drags sweep gracefully around the stack.
+    public static func tuckDuration(velocityX: Double, velocityY: Double) -> Double {
+        let speed = hypot(velocityX, velocityY)
+        let norm = min(1.0, max(0.0, (speed - 180.0) / 1100.0))
+        return 0.34 - 0.10 * norm
     }
 
     /// Computes the Stage-1 peel apex vector along the swipe angle before the card drops behind the deck.
@@ -213,11 +273,11 @@ public enum DynamicPillDeckMath {
         return (x: apexX, y: apexY, tiltRadians: tilt)
     }
 
-    /// Two-stage 360-degree stacked-card peel-and-tuck trajectory (`progress ∈ [0, 1]`):
-    /// - `0.00...0.44`: card peels out along `(dirX, dirY)` above the deck (`behindDeck == false`)
-    /// - `0.44...1.00`: card drops behind the deck (`behindDeck == true`) and glides directly into
-    ///   the visible bottom rear slot (`rearBottomOffsetY`) with solid opacity (`>= 0.72`) so the
-    ///   card physically tucks underneath the stack rather than vanishing.
+    /// Single continuous C2 cubic-Bézier 360-degree 3D peel-and-tuck orbital trajectory (`progress ∈ [0, 1]`):
+    /// - Preserves exact finger release pose `(startOffsetX, startOffsetY, startTilt, startPitch, startYaw, startScale)`
+    ///   and carries real release velocity `(velocityX, velocityY)` smoothly into the arc with zero mid-air hitch.
+    /// - Crosses behind the deck at `progress >= 0.42` (`behindDeck == true`) while sweeping along a
+    ///   curved orbital flank into the visible bottom rear slot (`rearBottomOffsetY`) with solid opacity (`>= 0.72`).
     public static func cardTuckSample360(
         progress: Double,
         startOffsetX: Double,
@@ -226,32 +286,103 @@ public enum DynamicPillDeckMath {
         dirY: Double,
         cardWidth: Double,
         cardHeight: Double,
-        rearBottomOffsetY: Double = 10.2
+        rearBottomOffsetY: Double = 10.2,
+        velocityX: Double = 0.0,
+        velocityY: Double = 0.0,
+        startTiltRadians: Double? = nil,
+        startPitchRadians: Double = 0.0,
+        startYawRadians: Double = 0.0,
+        startScale: Double = 1.0,
+        startElevationZ: Double = 14.0
     ) -> DynamicPillCardTuckSample {
         let p = min(1.0, max(0.0, progress))
-        let apex = peelApexOffset(dx: dirX, dy: dirY, cardWidth: cardWidth, cardHeight: cardHeight)
-        let startTilt = min(0.165, max(-0.165, startOffsetX / max(1.0, cardWidth * 0.56) * 0.14))
-        let split = 0.44
+        let safeW = max(1.0, cardWidth)
+        let safeH = max(1.0, cardHeight)
 
-        if p <= split {
-            let u = easeOutCubic(p / split)
-            return DynamicPillCardTuckSample(
-                translationX: lerp(startOffsetX, apex.x, u),
-                translationY: lerp(startOffsetY, apex.y, u),
-                tiltRadians: lerp(startTilt, apex.tiltRadians, u),
-                scale: lerp(0.98, 0.91, u),
-                alpha: lerp(1.0, 0.96, u),
-                behindDeck: false
-            )
+        // Blend drag vector and finger release velocity so fast flicks follow momentum seamlessly
+        let rawThrowX = dirX + velocityX * 0.045
+        let rawThrowY = dirY + velocityY * 0.045
+        let throwDist = hypot(rawThrowX, rawThrowY)
+        let dirDist = hypot(dirX, dirY)
+        let ux: Double
+        let uy: Double
+        if throwDist > 0.001 {
+            ux = rawThrowX / throwDist
+            uy = rawThrowY / throwDist
+        } else if dirDist > 0.001 {
+            ux = dirX / dirDist
+            uy = dirY / dirDist
+        } else {
+            ux = 0.0
+            uy = -1.0
         }
-        let v = easeInOutCubic((p - split) / (1.0 - split))
+
+        let speedAlong = max(0.0, ux * velocityX + uy * velocityY)
+        let velExtra = min(44.0, speedAlong * 0.036)
+        let ellipseReach = hypot(ux * max(88.0, safeW * 0.60), uy * max(68.0, safeH * 1.32))
+        let alreadyAlong = max(0.0, startOffsetX * ux + startOffsetY * uy)
+        let forwardStep = max(56.0, ellipseReach - alreadyAlong * 0.45) + velExtra
+
+        // Perpendicular orbital swirl eliminates 180-degree hairpin stall at the apex
+        let swirlMag = max(22.0, min(40.0, safeH * 0.68))
+        let perpX: Double
+        let perpY: Double
+        if abs(ux) >= abs(uy) {
+            perpX = 0.0
+            perpY = 1.0
+        } else {
+            perpX = (dirX < -1.0 || velocityX < -60.0) ? -1.0 : 1.0
+            perpY = 0.0
+        }
+
+        // Cubic Bézier control points: P0 (exact release) -> P1 (momentum arc) -> P2 (return flank) -> P3 (bottom slot)
+        let p0X = startOffsetX
+        let p0Y = startOffsetY
+        let p1X = startOffsetX + ux * forwardStep
+        let p1Y = startOffsetY + uy * forwardStep
+        let p2X = (startOffsetX + ux * (forwardStep * 0.62)) * 0.66 + perpX * swirlMag
+        let p2Y = rearBottomOffsetY + (startOffsetY + uy * (forwardStep * 0.62)) * 0.44 + perpY * swirlMag
+        let p3X = 0.0
+        let p3Y = rearBottomOffsetY
+
+        // Strictly monotone time warp `s(p) = 1 - (1 - p)^1.35`: brisk momentum-matched launch,
+        // non-zero speed through the apex (zero hitch), and cushioned spring-like landing at p = 1.
+        let s = 1.0 - pow(1.0 - p, 1.35)
+        let inv = 1.0 - s
+        let b0 = inv * inv * inv
+        let b1 = 3.0 * inv * inv * s
+        let b2 = 3.0 * inv * s * s
+        let b3 = s * s * s
+
+        let tx = b0 * p0X + b1 * p1X + b2 * p2X + b3 * p3X
+        let ty = b0 * p0Y + b1 * p1Y + b2 * p2Y + b3 * p3Y
+
+        let resolvedStartTilt = startTiltRadians ?? min(0.165, max(-0.165, startOffsetX / max(1.0, safeW * 0.56) * 0.14))
+        let apexTilt = min(0.18, max(-0.18, ux * 0.16))
+        let arcBell = sin(p * .pi)
+        let tilt = lerp(resolvedStartTilt, 0.0, s) + (apexTilt - resolvedStartTilt * 0.5) * arcBell * 0.45
+
+        // Continuous 3D pitch, yaw & Z-depth orbit: starts at exact release `startElevationZ` (zero pop),
+        // smoothly crosses <= 0 before `behindDeck` flips at p = 0.42, and tucks cleanly behind the stack.
+        let pitch = lerp(startPitchRadians, 0.0, s) + (-uy * 0.22 - 0.09) * arcBell
+        let yaw = lerp(startYawRadians, 0.0, s) + (ux * 0.28) * arcBell
+        let zDrop = pow(min(1.0, p / 0.42), 1.4)
+        let depthZ = startElevationZ * (1.0 - zDrop) - 24.0 * pow(p, 1.35)
+
+        let scale = lerp(startScale, 0.85, smoothstep(p))
+        let alpha = lerp(1.0, 0.72, pow(p, 1.15))
+        let behindDeck = p >= 0.42
+
         return DynamicPillCardTuckSample(
-            translationX: lerp(apex.x, 0.0, v),
-            translationY: lerp(apex.y, rearBottomOffsetY, v),
-            tiltRadians: lerp(apex.tiltRadians, 0.0, v),
-            scale: lerp(0.91, 0.85, v),
-            alpha: lerp(0.94, 0.72, v),
-            behindDeck: true
+            translationX: tx,
+            translationY: ty,
+            tiltRadians: tilt,
+            scale: scale,
+            alpha: alpha,
+            behindDeck: behindDeck,
+            pitchRadians: pitch,
+            yawRadians: yaw,
+            depthZ: depthZ
         )
     }
 
@@ -260,8 +391,8 @@ public enum DynamicPillDeckMath {
     public static func arcFanItemLayouts(
         count: Int,
         preferredRadius: Double = 152.0,
-        startAngleDeg: Double = -65.0,
-        endAngleDeg: Double = 65.0,
+        startAngleDeg: Double = -68.0,
+        endAngleDeg: Double = 68.0,
         anchorX: Double,
         anchorY: Double,
         containerWidth: Double,
@@ -285,9 +416,9 @@ public enum DynamicPillDeckMath {
             let rad = angleDeg * .pi / 180.0
             let cx = clampedOriginX + sin(rad) * effectiveRadius
             let cy = anchorY - cos(rad) * effectiveRadius
-            // Subtle tangent tilt (30% of radial angle, ~±19.5° at extremes) for authentic macOS fan feel
-            let tilt = rad * 0.30
-            let stagger = Double(i) * 0.022
+            // Expressive tangent tilt (34% of radial angle) for authentic macOS curved fan silhouette
+            let tilt = rad * 0.34
+            let stagger = Double(i) * 0.020
             results.append(
                 DynamicPillArcFanItemLayout(
                     index: i,
@@ -302,8 +433,8 @@ public enum DynamicPillDeckMath {
     }
 
     /// Computes upward-fanned full tactile card layouts radiating out of the Dynamic Pill along a
-    /// sweeping curved fan arc (matching macOS Dock's Fan stack aesthetic while keeping every full
-    /// tactile card readable and effortlessly scrubbable with one thumb).
+    /// compact, pronounced curved fan arc (tighter vertical rhythm + larger overall arc sweep angle
+    /// matching macOS Dock's Fan stack while keeping every full card readable and inside safe bounds).
     public static func upwardCardFanLayouts(
         count: Int,
         anchorX: Double,
@@ -315,37 +446,40 @@ public enum DynamicPillDeckMath {
         cardHeight: Double = 50.0
     ) -> [DynamicPillArcFanItemLayout] {
         guard count > 0 else { return [] }
-        let safeHalfW = cardWidth * 0.5 + 16.0
+        // Account for rotated bounding-box horizontal projection at max fan angle (~17.2 deg)
+        let maxRotRad = 17.2 * .pi / 180.0
+        let rotatedHalfW = (cardWidth * cos(maxRotRad) + cardHeight * sin(maxRotRad)) * 0.5
+        let safeHalfW = max(cardWidth * 0.5, rotatedHalfW) + 12.0
         let minCenterX = safeHalfW
         let maxCenterX = max(minCenterX, containerWidth - safeHalfW)
 
-        let bottomClearance = min(34.0, max(18.0, containerHeight * 0.042))
+        let bottomClearance = min(24.0, max(14.0, containerHeight * 0.028))
         let lowestY = anchorY - (cardHeight * 0.5 + bottomClearance)
-        let highestAllowedY = max(topSafeInset + cardHeight * 0.5 + 26.0, 96.0)
-        let availableRise = max(Double(max(1, count - 1)) * 38.0, lowestY - highestAllowedY)
-        // Generous airy breathing room (~28pt open gap between consecutive cards on portrait phones)
-        let targetStepY = cardHeight + 28.0
-        let desiredStepY = min(targetStepY, max(44.0, availableRise / Double(max(1, count - 1))))
+        let highestAllowedY = max(topSafeInset + cardHeight * 0.5 + 24.0, 92.0)
+        let availableRise = max(Double(max(1, count - 1)) * 36.0, lowestY - highestAllowedY)
+        // Refined tighter spacing (~16pt open gap between consecutive cards) for a cohesive curved fan
+        let targetStepY = cardHeight + 16.0
+        let desiredStepY = min(targetStepY, max(38.0, availableRise / Double(max(1, count - 1))))
 
-        // Align directly above the held bottom Dynamic Pill card and fan smoothly upward & outward
+        // Fan upward and outward along an expressive sweeping arc toward the open side of the screen
         let screenMidX = containerWidth * 0.5
         let baseCenterX = min(maxCenterX, max(minCenterX, anchorX))
-        let maxArcBowX = min(40.0, max(14.0, (containerWidth - cardWidth) * 0.30))
-        // Fan diagonally toward the open side of the screen (sweeping cleanly right when deck is on left of pill)
+        let maxArcBowX = min(64.0, max(24.0, (containerWidth - cardWidth) * 0.48))
         let bowSign: Double = (anchorX <= screenMidX) ? 1.0 : -1.0
 
         var results: [DynamicPillArcFanItemLayout] = []
         results.reserveCapacity(count)
         for i in 0..<count {
             let t = count > 1 ? Double(i) / Double(count - 1) : 0.0
-            // Crisp diagonal fan sweeping upward directly out from underneath the bottom Dynamic Pill card
-            let cy = lowestY - Double(i) * desiredStepY
-            let curveX = bowSign * (pow(t, 1.30) * maxArcBowX - sin(t * .pi) * 2.0)
-            let cx = min(maxCenterX, max(minCenterX, baseCenterX + curveX))
-            // Refined diagonal angle (1.8° at bottom up to 9.0° at top) for smooth Retina typography & edges
-            let rotDeg = bowSign * (1.8 + pow(t, 1.12) * 7.2)
+            // Expressive curved fan angle (3.6° at bottom up to 17.2° at top)
+            let rotDeg = bowSign * (3.6 + pow(t, 1.15) * 13.6)
             let rotRad = rotDeg * .pi / 180.0
-            let stagger = Double(i) * 0.022
+            // Subtle circular foreshortening along Y complements the wider horizontal bow
+            let arcDropY = (1.0 - cos(rotRad)) * cardWidth * 0.16
+            let cy = max(highestAllowedY, lowestY - Double(i) * desiredStepY + arcDropY)
+            let curveX = bowSign * (pow(t, 1.42) * maxArcBowX)
+            let cx = min(maxCenterX, max(minCenterX, baseCenterX + curveX))
+            let stagger = Double(i) * 0.020
             results.append(
                 DynamicPillArcFanItemLayout(
                     index: i,
@@ -514,6 +648,11 @@ public enum DynamicPillDeckMath {
 
     private static func lerp(_ a: Double, _ b: Double, _ t: Double) -> Double {
         a + (b - a) * t
+    }
+
+    private static func smoothstep(_ t: Double) -> Double {
+        let x = min(1.0, max(0.0, t))
+        return x * x * (3.0 - 2.0 * x)
     }
 
     private static func easeOutCubic(_ t: Double) -> Double {

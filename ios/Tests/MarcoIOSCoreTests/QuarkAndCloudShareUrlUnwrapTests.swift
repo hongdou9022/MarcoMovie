@@ -1454,4 +1454,702 @@ final class QuarkAndCloudShareUrlUnwrapTests: XCTestCase {
         XCTAssertEqual(hlsResult.containerHint, "m3u8")
         XCTAssertEqual(isoMediaProbeCalls.value, 0, "Transcoded HLS stream must never trigger BlurayIsoLease probe")
     }
+
+    // MARK: 10. Quark Metadata HLS Detection, HTML/404 Probe Fallback & Explicit Transcode Mode
+
+    func testQuarkTranscodeMetadataHlsDetectionAndHtmlOr404ProbeFallback() async throws {
+        let playPayload: [String: Any] = [
+            "data": [
+                "video_list": [
+                    [
+                        "resolution": "4k",
+                        "format": "hls",
+                        "available": true,
+                        "video_info": [
+                            "available": true,
+                            "height": 2160,
+                            "url": "https://cdn.marco.test/play/extless_variant_a",
+                        ],
+                    ],
+                    [
+                        "resolution": "super",
+                        "available": true,
+                        "video_info": [
+                            "available": true,
+                            "height": 1080,
+                            "mime_type": "application/vnd.apple.mpegurl",
+                            "url": "https://cdn.marco.test/play/extless_variant_b",
+                        ],
+                    ],
+                    [
+                        "resolution": "high",
+                        "available": true,
+                        "video_info": [
+                            "available": true,
+                            "height": 720,
+                            "url": "https://cdn.marco.test/hls/extless_variant_c",
+                        ],
+                    ],
+                ]
+            ]
+        ]
+        let parsedVariants = QuarkDriveClient.parseTranscodeVariantsDetailed(from: playPayload)
+        XCTAssertEqual(parsedVariants.count, 3)
+        XCTAssertTrue(parsedVariants.allSatisfy { $0.isHls }, "Metadata format/mime_type and /hls path must mark variants as HLS")
+
+        XCTAssertTrue(QuarkDriveClient.isUnusableProbeResult(status: 404, contentType: "video/mp4"))
+        XCTAssertTrue(QuarkDriveClient.isUnusableProbeResult(status: 403, contentType: "video/mp4"))
+        XCTAssertTrue(QuarkDriveClient.isUnusableProbeResult(status: 412, contentType: "text/plain"))
+        XCTAssertTrue(QuarkDriveClient.isUnusableProbeResult(status: 429, contentType: "text/plain"))
+        XCTAssertTrue(QuarkDriveClient.isUnusableProbeResult(status: 502, contentType: "text/html"))
+        XCTAssertTrue(QuarkDriveClient.isUnusableProbeResult(status: 200, contentType: "text/html; charset=utf-8"))
+        XCTAssertTrue(QuarkDriveClient.isUnusableProbeResult(status: 200, contentType: "application/json"))
+        XCTAssertTrue(QuarkDriveClient.isUnusableProbeResult(status: 206, contentType: "application/xml"))
+        XCTAssertFalse(QuarkDriveClient.isUnusableProbeResult(status: 206, contentType: "video/mp4"))
+        XCTAssertFalse(QuarkDriveClient.isUnusableProbeResult(status: 200, contentType: "text/plain"))
+        XCTAssertFalse(QuarkDriveClient.isUnusableProbeResult(status: 200, contentType: "application/vnd.apple.mpegurl"))
+        XCTAssertFalse(QuarkDriveClient.isUnusableProbeResult(status: -1, contentType: ""))
+
+        V14QuarkApiMockProtocol.install { request, _ in
+            let url = request.url!
+            let path = url.path
+            if path == "/download/html_error_orig.mkv" {
+                return (200, ["Content-Type": "text/html; charset=utf-8"], Data("<!DOCTYPE html><html>blocked</html>".utf8))
+            }
+            if path == "/play/bad_4k_variant" {
+                return (404, ["Content-Type": "text/plain"], Data("Not Found".utf8))
+            }
+            if path == "/play/good_hls_extless" {
+                return (200, ["Content-Type": "application/vnd.apple.mpegurl; charset=utf-8"], Data("#EXTM3U\n".utf8))
+            }
+            if path == "/1/clouddrive/member" {
+                return Self.jsonReply([
+                    "status": 200,
+                    "code": 0,
+                    "data": ["member_type": "SVIP", "total_capacity": 6_000_000_000_000],
+                ])
+            }
+            if path == "/1/clouddrive/file/sort" {
+                return Self.jsonReply([
+                    "status": 200,
+                    "code": 0,
+                    "data": ["list": [["fid": "temp_dir_fmt", "file_name": "0000temp", "dir": true, "file_type": 0]]],
+                ])
+            }
+            if path == "/1/clouddrive/share/sharepage/save" {
+                return Self.jsonReply([
+                    "status": 200,
+                    "code": 0,
+                    "data": ["save_as": ["save_as_top_fids": ["owned_fid_fmt"]]],
+                ])
+            }
+            if path == "/1/clouddrive/file/download" {
+                return Self.jsonReply([
+                    "status": 200,
+                    "code": 0,
+                    "data": [["fid": "owned_fid_fmt", "download_url": "https://drive.quark.cn/download/html_error_orig.mkv"]],
+                ])
+            }
+            if path == "/1/clouddrive/file/v2/play" {
+                return Self.jsonReply([
+                    "status": 200,
+                    "code": 0,
+                    "data": [
+                        "video_list": [
+                            [
+                                "resolution": "4k",
+                                "available": true,
+                                "video_info": [
+                                    "available": true,
+                                    "height": 2160,
+                                    "url": "https://drive.quark.cn/play/bad_4k_variant",
+                                ],
+                            ],
+                            [
+                                "resolution": "super",
+                                "available": true,
+                                "video_info": [
+                                    "available": true,
+                                    "height": 1080,
+                                    "url": "https://drive.quark.cn/play/good_hls_extless",
+                                ],
+                            ],
+                        ]
+                    ],
+                ])
+            }
+            return Self.jsonReply(["status": 404, "code": 404], statusCode: 404)
+        }
+        defer { V14QuarkApiMockProtocol.reset() }
+
+        let session = makeMockSession()
+        defer { session.invalidateAndCancel() }
+        let client = QuarkDriveClient(session: session)
+        let fastUri = QuarkDriveClient.buildStablePlayUri(
+            pwdId: "qkfmt01",
+            fid: "sf_fmt_1",
+            pdirFid: "0",
+            passcode: "",
+            stoken: "stoken_fmt",
+            shareFidToken: "sft_fmt",
+            fileName: "Movie.4K.mkv"
+        )
+
+        let autoResult = try await client.resolvePlayback(
+            shareUrl: fastUri,
+            fid: "sf_fmt_1",
+            cookie: "__pus=valid_pus_fmt; __puus=valid_puus_fmt",
+            preferredQuality: "auto"
+        )
+        XCTAssertEqual(autoResult.playableUrl.absoluteString, "https://drive.quark.cn/play/good_hls_extless")
+        XCTAssertEqual(autoResult.kernelLabel, "夸克转码")
+        XCTAssertEqual(autoResult.containerHint, "m3u8", "Extensionless mpegurl transcode must report m3u8 containerHint")
+
+        let forcedTranscode = try await client.resolvePlayback(
+            shareUrl: fastUri,
+            fid: "sf_fmt_1",
+            cookie: "__pus=valid_pus_fmt; __puus=valid_puus_fmt",
+            preferredQuality: "transcode"
+        )
+        XCTAssertEqual(forcedTranscode.playableUrl.absoluteString, "https://drive.quark.cn/play/good_hls_extless")
+        XCTAssertEqual(forcedTranscode.containerHint, "m3u8")
+    }
+
+    // MARK: 11. Range Proxy Error/HLS Sniffing & LocalHeaderProxyServer UTF-8 BOM Stripping
+
+    func testRangeProxyRejectsNonMediaErrorsAndLocalHeaderProxyStripsM3u8Bom() {
+        let mp4Url = URL(string: "https://cdn.marco.test/stream/movie.mp4")!
+        let htmlResult = NetdiskRangeProxyServer.inferMediaContentTypeAndExtension(
+            contentTypeHint: "video/mp4",
+            upstreamContentType: "text/html; charset=utf-8",
+            contentDisposition: nil,
+            url: mp4Url,
+            originalFileName: "movie.mp4"
+        )
+        XCTAssertEqual(htmlResult.mimeType, "text/html")
+        XCTAssertNil(htmlResult.fileExtension)
+
+        let jsonResult = NetdiskRangeProxyServer.inferMediaContentTypeAndExtension(
+            contentTypeHint: "video/mp4",
+            upstreamContentType: "application/json",
+            contentDisposition: nil,
+            url: mp4Url,
+            originalFileName: "movie.mp4"
+        )
+        XCTAssertEqual(jsonResult.mimeType, "application/json")
+
+        let m3u8Result = NetdiskRangeProxyServer.inferMediaContentTypeAndExtension(
+            contentTypeHint: "video/mp4",
+            upstreamContentType: "application/vnd.apple.mpegurl; charset=utf-8",
+            contentDisposition: nil,
+            url: mp4Url,
+            originalFileName: "movie.mp4"
+        )
+        XCTAssertEqual(m3u8Result.mimeType, "application/vnd.apple.mpegurl")
+        XCTAssertEqual(m3u8Result.fileExtension, "m3u8")
+
+        XCTAssertEqual(
+            NetdiskRangeProxyServer.sniffPayloadFormat(Data("\u{FEFF}#EXTM3U\n#EXT-X-VERSION:3\n".utf8)),
+            .hlsPlaylist
+        )
+        XCTAssertEqual(
+            NetdiskRangeProxyServer.sniffPayloadFormat(Data("<!DOCTYPE html><html>err</html>".utf8)),
+            .nonMediaError("text/html")
+        )
+        XCTAssertEqual(
+            NetdiskRangeProxyServer.sniffPayloadFormat(Data("{\"code\":403,\"msg\":\"denied\"}".utf8)),
+            .nonMediaError("application/json")
+        )
+        XCTAssertEqual(
+            NetdiskRangeProxyServer.sniffPayloadFormat(Data("<?xml version=\"1.0\"?><Error>AccessDenied</Error>".utf8)),
+            .nonMediaError("application/xml")
+        )
+        XCTAssertEqual(
+            NetdiskRangeProxyServer.sniffPayloadFormat(Data("<?xml version=\"1.0\"?><MPD xmlns=\"urn:mpeg:dash:schema:mpd:2011\">".utf8)),
+            .unknown
+        )
+        XCTAssertEqual(
+            NetdiskRangeProxyServer.sniffPayloadFormat(Data([0x00, 0x00, 0x00, 0x20, 0x66, 0x74, 0x79, 0x70])),
+            .unknown
+        )
+
+        let bomPlaylist = "\u{FEFF}#EXTM3U\n#EXT-X-TARGETDURATION:6\n#EXTINF:6.0,\nseg001.ts\n"
+        let rewritten = LocalHeaderProxyServer.rewriteM3u8Playlist(
+            bomPlaylist,
+            baseUrl: URL(string: "https://cdn.marco.test/hls/index.m3u8")!,
+            proxyPort: 18080,
+            sessionId: "sid-bom"
+        )
+        let lines = rewritten.components(separatedBy: "\n")
+        XCTAssertEqual(lines.first, "#EXTM3U", "Leading UTF-8 BOM must not cause #EXTM3U to be rewritten as a segment URL")
+        XCTAssertTrue(lines.contains(where: { $0.contains("/proxy/sid-bom/seg.ts?u=") }))
+    }
+
+    // MARK: 12. 256 KiB Disguised-TS Scan, Extensionless Variant M3U8 Rewriting & Inline data: M3U8 Proxy
+
+    func testDisguised256KiBTsOffsetVariantPlaylistRewritingAndInlineDataUriManifest() async throws {
+        // 12A. 120 KiB fake PNG header followed by 3 valid 188-byte MPEG-TS packets -> offset == 122_880
+        let fakePngPrefixCount = 120 * 1024
+        var disguisedPngTs = Data(repeating: 0xAB, count: fakePngPrefixCount + 188 * 3)
+        let pngMagic: [UInt8] = [0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A]
+        for (i, b) in pngMagic.enumerated() {
+            disguisedPngTs[i] = b
+        }
+        disguisedPngTs[fakePngPrefixCount] = 0x47
+        disguisedPngTs[fakePngPrefixCount + 188] = 0x47
+        disguisedPngTs[fakePngPrefixCount + 376] = 0x47
+        XCTAssertEqual(
+            LocalHeaderProxyServer.findDisguisedTsOffset(disguisedPngTs),
+            fakePngPrefixCount,
+            "Disguised PNG+TS beyond 64 KiB (at 120 KiB) must be stripped within 256 KiB probe window"
+        )
+
+        // Incomplete TCP chunk tail inside PNG header MUST wait for 3rd packet (isCompletePayload=false -> 0)
+        var partialPngChunk = Data(repeating: 0x11, count: 4096 + 188 + 40)
+        for (i, b) in pngMagic.enumerated() {
+            partialPngChunk[i] = b
+        }
+        partialPngChunk[4096] = 0x47
+        partialPngChunk[4096 + 188] = 0x47
+        XCTAssertEqual(
+            LocalHeaderProxyServer.findDisguisedTsOffset(partialPngChunk, isCompletePayload: false),
+            0,
+            "Intermediate TCP chunk must wait for 3rd TS sync packet rather than locking onto 2 random 0x47 bytes in PNG IDAT"
+        )
+        XCTAssertEqual(
+            LocalHeaderProxyServer.findDisguisedTsOffset(partialPngChunk, isCompletePayload: true),
+            4096,
+            "Final EOF payload with 2 valid TS packets after PNG header must still strip cleanly"
+        )
+
+        // Extended garbage scan (custom obfuscated binary prefix without PNG/JPG magic on seg.ts -> requires 4 valid TS headers)
+        let garbagePrefixCount = 84 * 1024
+        var garbageTs = Data(repeating: 0x5A, count: garbagePrefixCount + 188 * 4)
+        garbageTs[garbagePrefixCount] = 0x47
+        garbageTs[garbagePrefixCount + 188] = 0x47
+        garbageTs[garbagePrefixCount + 376] = 0x47
+        garbageTs[garbagePrefixCount + 564] = 0x47
+        XCTAssertEqual(
+            LocalHeaderProxyServer.findDisguisedTsOffset(garbageTs, allowExtendedGarbageScan: false),
+            0,
+            "Default scan without image magic must stay conservative when allowExtendedGarbageScan is false"
+        )
+        XCTAssertEqual(
+            LocalHeaderProxyServer.findDisguisedTsOffset(garbageTs, allowExtendedGarbageScan: true),
+            garbagePrefixCount,
+            "seg.ts extended garbage scan must locate 4 aligned valid MPEG-TS headers after arbitrary obfuscated header"
+        )
+
+        // Real MP4 ftyp header must NEVER be misclassified as disguised TS even if 0x47 bytes appear later
+        var fakeMp4WithSync = Data(repeating: 0x00, count: 1024)
+        let ftypHeader: [UInt8] = [0x00, 0x00, 0x00, 0x18, 0x66, 0x74, 0x79, 0x70, 0x69, 0x73, 0x6F, 0x6D]
+        for (i, b) in ftypHeader.enumerated() {
+            fakeMp4WithSync[i] = b
+        }
+        fakeMp4WithSync[200] = 0x47
+        fakeMp4WithSync[388] = 0x47
+        fakeMp4WithSync[576] = 0x47
+        fakeMp4WithSync[764] = 0x47
+        XCTAssertEqual(
+            LocalHeaderProxyServer.findDisguisedTsOffset(fakeMp4WithSync, allowExtendedGarbageScan: true),
+            0,
+            "Genuine ISO-BMFF/MP4 ftyp stream must never be sliced as disguised MPEG-TS"
+        )
+
+        // 12B. Master playlist with extensionless #EXT-X-STREAM-INF variant URI must rewrite to sub.m3u8, NOT seg.ts
+        let masterManifest = """
+        #EXTM3U
+        #EXT-X-VERSION:3
+        #EXT-X-STREAM-INF:BANDWIDTH=3200000,RESOLUTION=1920x1080
+        v1080/variant_stream?token=fty1
+        """
+        let rewrittenMaster = LocalHeaderProxyServer.rewriteM3u8Playlist(
+            masterManifest,
+            baseUrl: URL(string: "https://cdn.marco.test/hls/master.m3u8")!,
+            proxyPort: 18080,
+            sessionId: "sid-master"
+        )
+        XCTAssertTrue(
+            rewrittenMaster.contains("/proxy/sid-master/sub.m3u8?u="),
+            "Extensionless URI after #EXT-X-STREAM-INF must rewrite to sub.m3u8: \(rewrittenMaster)"
+        )
+        XCTAssertFalse(
+            rewrittenMaster.contains("/proxy/sid-master/seg.ts?u="),
+            "Variant playlist URI after #EXT-X-STREAM-INF must never rewrite to seg.ts"
+        )
+
+        // 12B-ii. AES-128 encrypted HLS playlist must tag key URI with &raw=1 and encrypted segments with &enc=1
+        let aesManifest = """
+        #EXTM3U
+        #EXT-X-VERSION:3
+        #EXT-X-KEY:METHOD=AES-128,URI="enc.key"
+        #EXTINF:4.0,
+        enc_seg01.ts
+        #EXT-X-KEY:METHOD=NONE
+        #EXTINF:4.0,
+        clear_seg02.ts
+        """
+        let rewrittenAes = LocalHeaderProxyServer.rewriteM3u8Playlist(
+            aesManifest,
+            baseUrl: URL(string: "https://cdn.marco.test/hls/aes.m3u8")!,
+            proxyPort: 18080,
+            sessionId: "sid-aes"
+        )
+        let aesLines = rewrittenAes.components(separatedBy: "\n")
+        let keyLine = try XCTUnwrap(aesLines.first(where: { $0.hasPrefix("#EXT-X-KEY:METHOD=AES-128") }))
+        XCTAssertTrue(keyLine.contains("&raw=1"), "AES-128 key URI must carry &raw=1: \(keyLine)")
+        let segLines = aesLines.filter { $0.hasPrefix("http://127.0.0.1:18080/proxy/sid-aes/") }
+        XCTAssertEqual(segLines.count, 2)
+        XCTAssertTrue(segLines[0].contains("&enc=1"), "AES-128 encrypted segment must carry &enc=1: \(segLines[0])")
+        XCTAssertFalse(segLines[1].contains("&enc=1"), "Clear segment after METHOD=NONE must not carry &enc=1: \(segLines[1])")
+
+        // 12C. Unconditional VOD HLS routing & libmpv proxy retention policy
+        XCTAssertTrue(
+            CmsClient.shouldRouteThroughHeaderProxy(
+                url: URL(string: "https://cdn.marco.test/hls/index.m3u8")!,
+                headers: [:],
+                stripHlsAds: false,
+                isLive: false
+            ),
+            "VOD HLS must route through LocalHeaderProxyServer even when stripHlsAds is false and headers are empty"
+        )
+        XCTAssertTrue(
+            CmsClient.shouldRetainHeaderProxyForDirectOrMpv(
+                originalUrlString: "https://cdn.marco.test/hls/index.m3u8",
+                containerHint: ""
+            )
+        )
+        XCTAssertTrue(
+            CmsClient.shouldRetainHeaderProxyForDirectOrMpv(
+                originalUrlString: "https://cdn.marco.test/play/opaque_token_stream",
+                containerHint: ""
+            )
+        )
+        XCTAssertFalse(
+            CmsClient.shouldRetainHeaderProxyForDirectOrMpv(
+                originalUrlString: "https://cdn.marco.test/vod/clean.mp4",
+                containerHint: "mp4",
+                headers: ["Referer": "https://cdn.marco.test/"]
+            )
+        )
+
+        // 12D. Inline data: #EXTM3U decoding & live loopback serving
+        let rawInlineM3u8 = "#EXTM3U\n#EXT-X-TARGETDURATION:6\n#EXTINF:6.0,\nhttps://cdn.marco.test/hls/seg0.ts\n#EXT-X-ENDLIST\n"
+        let b64Uri = "data:application/vnd.apple.mpegurl;base64," + Data(rawInlineM3u8.utf8).base64EncodedString()
+        let decoded = try XCTUnwrap(CmsClient.decodeInlineM3u8DataUri(b64Uri))
+        XCTAssertTrue(decoded.hasPrefix("#EXTM3U"))
+
+        let proxy = LocalHeaderProxyServer()
+        defer { proxy.stop() }
+        let (_, inlineProxyUrl) = try await proxy.registerInlineM3u8WithId(
+            manifestText: decoded,
+            baseUrl: URL(string: "https://cdn.marco.test/hls/inline.m3u8")!,
+            headers: [:]
+        )
+        let (servedData, servedResp) = try await URLSession.shared.marcoData(from: inlineProxyUrl)
+        let httpResp = try XCTUnwrap(servedResp as? HTTPURLResponse)
+        XCTAssertEqual(httpResp.statusCode, 200)
+        let servedText = String(decoding: servedData, as: UTF8.self)
+        XCTAssertTrue(servedText.contains("#EXTM3U"))
+        XCTAssertTrue(servedText.contains("/seg.ts?u="))
+    }
+
+    // MARK: 13. WEX & Cross-Repo Guard Aliases, Diagnostics & QuickJS Secondary Play + getProxy() Loopback
+
+    func testWexAndCrossRepoGuardAliasesSecondaryPlayOnHttpEpisodeAndJsLocalProxy() async throws {
+        // 13A. Direct Guard aliases for WEX (王二小放牛娃) & major cross-repo spiders
+        let expectedAdapters: [(String, String)] = [
+            ("csp_Wexduoduo", "wexduoduo-v1"),
+            ("csp_Wexkanqiu", "wexkanqiu-v1"),
+            ("csp_Wexhanxiaoquan", "wexhanxiaoquan-v1"),
+            ("csp_Wexjianpian", "wexjianpian-v1"),
+            ("csp_Wencai", "wexwencai-v1"),
+            ("csp_Guazi", "wexguazi-v1"),
+            ("csp_Ikanbot", "wexikanbot-v1"),
+            ("csp_Duboku", "wexduboku-v1"),
+        ]
+        for (api, expectedAdapter) in expectedAdapters {
+            let site = CmsSite(key: api.lowercased(), name: api, type: 3, api: api)
+            XCTAssertEqual(
+                site.guardAdapterKey,
+                expectedAdapter,
+                "Expected \(api) to map to QuickJS Guard adapter \(expectedAdapter)"
+            )
+            XCTAssertFalse(site.isHeuristicJarFallbackOnly)
+        }
+
+        // 13B. WEX netdisk vs VOD classification in CspBridge.isNetdiskSite
+        XCTAssertTrue(CspBridge.isNetdiskSite(CmsSite(key: "wex_dd", name: "多多", type: 3, api: "csp_Wexduoduo")))
+        XCTAssertTrue(CspBridge.isNetdiskSite(CmsSite(key: "wex_lj", name: "雷鲸", type: 3, api: "csp_Wexleijing")))
+        XCTAssertFalse(CspBridge.isNetdiskSite(CmsSite(key: "wex_kq", name: "看球", type: 3, api: "csp_Wexkanqiu")))
+        XCTAssertFalse(CspBridge.isNetdiskSite(CmsSite(key: "wex_hxq", name: "韩小圈", type: 3, api: "csp_Wexhanxiaoquan")))
+
+        // 13C. Heuristic JAR badge & user-facing Chinese playback diagnostics
+        let unadaptedJarSite = CmsSite(
+            key: "unknown_jar",
+            name: "某未知加密源",
+            type: 3,
+            api: "csp_SomeProprietaryEncryptedSpider",
+            jar: "https://jar.marco.test/custom_spider.jar"
+        )
+        XCTAssertTrue(unadaptedJarSite.isHeuristicJarFallbackOnly)
+        let diagJar = MarcoError.friendlyPlaybackDiagnostic(
+            "libmpv error (-17): unrecognized file format",
+            site: unadaptedJarSite,
+            lineName: "蓝光1"
+        )
+        XCTAssertTrue(diagJar.contains("Android 加密 JAR"), "Expected JAR diagnostic hint, got: \(diagJar)")
+
+        let diagNetdisk = MarcoError.friendlyPlaybackDiagnostic(
+            "unrecognized file format",
+            site: nil,
+            lineName: "夸克4K原画"
+        )
+        XCTAssertTrue(diagNetdisk.contains("网盘线路返回了非视频响应"), "Expected netdisk diagnostic hint, got: \(diagNetdisk)")
+
+        let diagXg = MarcoError.friendlyPlaybackDiagnostic("tvbox-xg://play/12345")
+        XCTAssertTrue(diagXg.contains("tvbox-xg"), "Expected P2P protocol diagnostic, got: \(diagXg)")
+
+        // 13D. Secondary spider.play execution on an https:// episode URL + live JS getProxy() loopback callback
+        let jsSpiderScript = #"""
+        function init(cfg) {}
+        function home(filter) { return JSON.stringify({ class: [], list: [] }); }
+        function homeVod() { return JSON.stringify({ list: [] }); }
+        function category(tid, pg, filter, extend) { return JSON.stringify({ list: [] }); }
+        function detail(id) { return JSON.stringify({ list: [] }); }
+        function search(wd, quick, pg) { return JSON.stringify({ list: [] }); }
+        function play(flag, id, flags) {
+            var base = (typeof getProxy === 'function') ? getProxy() : globalThis.__proxyAddress;
+            return JSON.stringify({
+                parse: 0,
+                url: base + '&media_id=ep99&format=.m3u8'
+            });
+        }
+        function proxy(params) {
+            var mid = (params && params.media_id) ? params.media_id : 'missing';
+            var m3u8 = '#EXTM3U\n#EXT-X-VERSION:3\n#EXT-X-TARGETDURATION:6\n#EXTINF:6.0,\nhttps://cdn.marco.test/seg/' + mid + '.ts\n#EXT-X-ENDLIST\n';
+            return [200, 'application/vnd.apple.mpegurl', m3u8];
+        }
+        export default { init, home, homeVod, category, detail, search, play, proxy };
+        """#
+        let extData = try JSONSerialization.data(withJSONObject: ["script": jsSpiderScript])
+        let extJson = String(decoding: extData, as: UTF8.self)
+        let localJsSite = CmsSite(
+            key: "test_js_secondary_play_proxy",
+            name: "测试JS二次解析代理源",
+            type: 3,
+            api: "csp_LocalScript.js",
+            ext: extJson
+        )
+        // Episode URL starts with https:// (so episode.isDirectPlayable == true), yet requires spider.play()!
+        let httpWrappedEp = CmsEpisode(
+            name: "第1集",
+            url: "https://api.marco.test/vod/encrypted_ep?id=99"
+        )
+        XCTAssertTrue(httpWrappedEp.isDirectPlayable)
+
+        let cmsClient = CmsClient()
+        let resolvedPlay = try await cmsClient.resolvePlayableStream(
+            site: localJsSite,
+            lineName: "默认",
+            episode: httpWrappedEp
+        )
+        XCTAssertNotEqual(
+            resolvedPlay.playableUrl.absoluteString,
+            httpWrappedEp.url,
+            "CmsClient.resolvePlayableStream must execute QuickJS playerContent even when episode URL starts with https://"
+        )
+        XCTAssertTrue(
+            resolvedPlay.playableUrl.host == "127.0.0.1",
+            "Expected spider getProxy() loopback URL, got \(resolvedPlay.playableUrl)"
+        )
+
+        let (proxyBody, proxyResp) = try await URLSession.shared.marcoData(from: resolvedPlay.playableUrl)
+        let proxyHttp = try XCTUnwrap(proxyResp as? HTTPURLResponse)
+        XCTAssertEqual(proxyHttp.statusCode, 200)
+        let playlistText = String(decoding: proxyBody, as: UTF8.self)
+        XCTAssertTrue(playlistText.contains("#EXTM3U"))
+        XCTAssertTrue(playlistText.contains("ep99.ts"))
+
+        // 13E. DRPY2-style playParse returning {parse: 1, jx: 0, url: decodeURIComponent(id)} on an
+        // already-direct signed .m3u8 URL MUST preserve %2B/%26/%3D signatures and skip jx/sniffer stalls.
+        let drpyStyleScript = #"""
+        function init(cfg) {}
+        function play(flag, id, flags) {
+            return JSON.stringify({ parse: 1, jx: 0, url: decodeURIComponent(id) });
+        }
+        export default { init, play };
+        """#
+        let drpyStyleExt = String(decoding: try JSONSerialization.data(withJSONObject: ["script": drpyStyleScript]), as: UTF8.self)
+        let drpyStyleSite = CmsSite(
+            key: "test_drpy_direct_signed_m3u8",
+            name: "测试DRPY签名直链保护",
+            type: 3,
+            api: "csp_LocalScript.js",
+            ext: drpyStyleExt
+        )
+        let signedM3u8Url = "https://cdn.marco.test/hls/signed_master.m3u8?sig=a%2Bb%26c%3Dd"
+        let poisonParse = CmsParse(
+            name: "不应被调用的JSON解析",
+            url: "http://127.0.0.1:9/unreachable_jx?url=",
+            type: 1
+        )
+        let signedResolved = try await cmsClient.resolvePlayableStream(
+            site: drpyStyleSite,
+            lineName: "默认",
+            episode: CmsEpisode(name: "第1集", url: signedM3u8Url),
+            parses: [poisonParse]
+        )
+        XCTAssertEqual(
+            signedResolved.playableUrl.absoluteString,
+            signedM3u8Url,
+            "Direct signed .m3u8 URL must retain percent-encoded query signature and skip poison JSON jx parse"
+        )
+    }
+
+    // MARK: 14. LanConfigServer Multi-Format Local File Upload & Expect: 100-continue Support
+
+    func testLanConfigServerMultiFormatLocalFileUploadAndExpect100Continue() async throws {
+        let html = LanConfigServer.buildMobileWebConsoleHtml(fullUrl: "http://127.0.0.1:18888/configure/tok")
+        XCTAssertTrue(html.contains("id=\"uploadBtn\""))
+        XCTAssertTrue(html.contains("id=\"uploadStatusBox\""))
+        XCTAssertTrue(html.contains("fileContent:"))
+        XCTAssertTrue(html.contains(".m3u"))
+
+        let (storage, dir) = try makeTempStorage()
+        defer { try? FileManager.default.removeItem(at: dir) }
+
+        let server = LanConfigServer(storage: storage, cmsClient: CmsClient())
+        let port = try await server.start(loopbackOnly: true)
+        defer { server.stop() }
+
+        let pushUrl = URL(string: "\(server.configureUrl(forHost: "127.0.0.1"))/push")!
+
+        // 14A. Upload local TVBox Subscription JSON via fileContent + fileName
+        let subConfigText = #"{"sites":[{"key":"lan_s1","name":"局域网本地源","type":1,"api":"https://cms.marco.test/api.php/provide/vod/"}]}"#
+        var subReq = URLRequest(url: pushUrl)
+        subReq.httpMethod = "POST"
+        subReq.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        subReq.httpBody = try JSONSerialization.data(withJSONObject: [
+            "fileContent": subConfigText,
+            "fileName": "fantaiying_local.json",
+            "name": "",
+        ])
+        let (subRespData, subResp) = try await URLSession.shared.marcoData(for: subReq)
+        XCTAssertEqual((subResp as? HTTPURLResponse)?.statusCode, 200)
+        let subJson = try XCTUnwrap(JSONSerialization.jsonObject(with: subRespData) as? [String: Any])
+        XCTAssertEqual(subJson["ok"] as? Bool, true)
+        XCTAssertTrue(storage.subscriptions().contains(where: { $0.name.contains("fantaiying_local") }))
+
+        // 14B. Upload local M3U live playlist via fileContent + fileName
+        let m3uText = "#EXTM3U\n#EXTINF:-1 group-title=\"央视\",测试综合\nhttps://live.marco.test/ch1.m3u8\n"
+        var liveReq = URLRequest(url: pushUrl)
+        liveReq.httpMethod = "POST"
+        liveReq.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        liveReq.httpBody = try JSONSerialization.data(withJSONObject: [
+            "fileContent": m3uText,
+            "fileName": "living_room.m3u",
+        ])
+        let (liveRespData, liveResp) = try await URLSession.shared.marcoData(for: liveReq)
+        XCTAssertEqual((liveResp as? HTTPURLResponse)?.statusCode, 200)
+        let liveJson = try XCTUnwrap(JSONSerialization.jsonObject(with: liveRespData) as? [String: Any])
+        XCTAssertEqual(liveJson["ok"] as? Bool, true)
+        XCTAssertTrue(
+            storage.standaloneLiveSources(isPrivate: false).contains(where: { $0.name == "living_room" })
+        )
+
+        // 14C. Raw TCP POST with Expect: 100-continue header must receive 100 Continue + 200 OK
+        let expectBody = try JSONSerialization.data(withJSONObject: [
+            "fileContent": "#EXTM3U\n#EXTINF:-1,高清测试\nhttps://live.marco.test/ch2.m3u8\n",
+            "fileName": "expect100.m3u8",
+        ])
+        let rawResponse: String = try await Task.detached {
+            var readStream: InputStream?
+            var writeStream: OutputStream?
+            Stream.getStreamsToHost(
+                withName: "127.0.0.1",
+                port: Int(port),
+                inputStream: &readStream,
+                outputStream: &writeStream
+            )
+            guard let inStream = readStream, let outStream = writeStream else {
+                throw MarcoError.networkFailure("Failed to open loopback streams")
+            }
+            inStream.open()
+            outStream.open()
+            defer {
+                inStream.close()
+                outStream.close()
+            }
+
+            let headerOnly = [
+                "POST \(server.tokenPath)/push HTTP/1.1",
+                "Host: 127.0.0.1:\(port)",
+                "Content-Type: application/json",
+                "Expect: 100-continue",
+                "Content-Length: \(expectBody.count)",
+                "Connection: close",
+                "",
+                "",
+            ].joined(separator: "\r\n")
+            let headerBytes = [UInt8](headerOnly.utf8)
+            var sent = 0
+            while sent < headerBytes.count {
+                let n = headerBytes.withUnsafeBytes { ptr in
+                    outStream.write(ptr.bindMemory(to: UInt8.self).baseAddress! + sent, maxLength: headerBytes.count - sent)
+                }
+                if n <= 0 { break }
+                sent += n
+            }
+
+            // Wait briefly for 100 Continue before sending body (just like Safari / URLSession does!)
+            var collected = Data()
+            var buf = [UInt8](repeating: 0, count: 4096)
+            let deadline = Date().addingTimeInterval(3.0)
+            while Date() < deadline {
+                if inStream.hasBytesAvailable {
+                    let r = inStream.read(&buf, maxLength: buf.count)
+                    if r > 0 {
+                        collected.append(buf, count: r)
+                        if String(decoding: collected, as: UTF8.self).contains("100 Continue") {
+                            break
+                        }
+                    } else {
+                        break
+                    }
+                } else {
+                    Thread.sleep(forTimeInterval: 0.01)
+                }
+            }
+
+            let bodyBytes = [UInt8](expectBody)
+            var bodySent = 0
+            while bodySent < bodyBytes.count {
+                let n = bodyBytes.withUnsafeBytes { ptr in
+                    outStream.write(ptr.bindMemory(to: UInt8.self).baseAddress! + bodySent, maxLength: bodyBytes.count - bodySent)
+                }
+                if n <= 0 { break }
+                bodySent += n
+            }
+
+            let respDeadline = Date().addingTimeInterval(5.0)
+            while Date() < respDeadline {
+                let r = inStream.read(&buf, maxLength: buf.count)
+                if r > 0 {
+                    collected.append(buf, count: r)
+                } else if r == 0 {
+                    break
+                } else {
+                    break
+                }
+            }
+            return String(decoding: collected, as: UTF8.self)
+        }.value
+
+        XCTAssertTrue(rawResponse.contains("100 Continue"), "Expected HTTP/1.1 100 Continue, got: \(rawResponse)")
+        XCTAssertTrue(rawResponse.contains("200 OK"), "Expected final HTTP/1.1 200 OK, got: \(rawResponse)")
+        XCTAssertTrue(
+            storage.standaloneLiveSources(isPrivate: false).contains(where: { $0.name == "expect100" })
+        )
+    }
 }

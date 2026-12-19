@@ -51,6 +51,7 @@ final class LanCastMediaRelay implements Closeable {
     private static final int MAX_PLAYLIST_BYTES = 4 * 1024 * 1024;
     private static final int MAX_REDIRECTS = 5;
     private static final int COPY_BUFFER_BYTES = 64 * 1024;
+    private static final int MAX_SUB_URLS = 2048;
     private static final Pattern URI_ATTR = Pattern.compile("URI=\"([^\"]+)\"");
     private static final SecureRandom RNG = new SecureRandom();
 
@@ -63,8 +64,22 @@ final class LanCastMediaRelay implements Closeable {
         final String localRootDirCanonical;
         final String localRootFileCanonical;
         final boolean allowLoopbackUpstream;
-        final ConcurrentHashMap<Integer, String> idToTarget = new ConcurrentHashMap<>();
-        final ConcurrentHashMap<String, Integer> targetToId = new ConcurrentHashMap<>();
+        final int allowedLoopbackPort;
+        final String cloudLeaseId;
+        final String blurayLeaseId;
+        final Object subLock = new Object();
+        final LinkedHashMap<Integer, String> idToTarget =
+                new LinkedHashMap<Integer, String>(64, 0.75f, true) {
+                    @Override
+                    protected boolean removeEldestEntry(Map.Entry<Integer, String> eldest) {
+                        if (size() > MAX_SUB_URLS) {
+                            targetToId.remove(eldest.getValue());
+                            return true;
+                        }
+                        return false;
+                    }
+                };
+        final Map<String, Integer> targetToId = new LinkedHashMap<>();
         final AtomicInteger nextId = new AtomicInteger(0);
         volatile boolean revoked;
 
@@ -76,7 +91,8 @@ final class LanCastMediaRelay implements Closeable {
                 String lanBaseUrl,
                 String localRootDirCanonical,
                 String localRootFileCanonical,
-                boolean allowLoopbackUpstream) {
+                boolean allowLoopbackUpstream,
+                int allowedLoopbackPort) {
             this.token = token;
             this.rootTargetUrl = rootTargetUrl;
             this.headers =
@@ -88,30 +104,33 @@ final class LanCastMediaRelay implements Closeable {
             this.localRootDirCanonical = localRootDirCanonical;
             this.localRootFileCanonical = localRootFileCanonical;
             this.allowLoopbackUpstream = allowLoopbackUpstream;
+            this.allowedLoopbackPort = allowLoopbackUpstream ? allowedLoopbackPort : -1;
+            this.cloudLeaseId = extractCloudLeaseId(rootTargetUrl);
+            this.blurayLeaseId = extractBlurayLeaseId(rootTargetUrl);
         }
 
         String registerSubUrl(String targetUrl) {
             if (targetUrl == null || targetUrl.trim().isEmpty()) return "";
             String clean = targetUrl.trim();
-            Integer existing = targetToId.get(clean);
             int id;
-            if (existing != null) {
-                id = existing.intValue();
-            } else {
-                int assigned = nextId.getAndIncrement();
-                Integer raced = targetToId.putIfAbsent(clean, assigned);
-                if (raced != null) {
-                    id = raced.intValue();
+            synchronized (subLock) {
+                Integer existing = targetToId.get(clean);
+                if (existing != null) {
+                    id = existing.intValue();
+                    idToTarget.get(existing); // refresh LRU access order
                 } else {
-                    idToTarget.put(assigned, clean);
-                    id = assigned;
+                    id = nextId.getAndIncrement();
+                    targetToId.put(clean, id);
+                    idToTarget.put(id, clean);
                 }
             }
             return lanBaseUrl + "/sub/" + id + inferExtensionSuffix(clean, "");
         }
 
         String resolveSub(int id) {
-            return idToTarget.get(id);
+            synchronized (subLock) {
+                return idToTarget.get(id);
+            }
         }
     }
 
@@ -128,6 +147,52 @@ final class LanCastMediaRelay implements Closeable {
         LanCastMediaRelay inst = sharedInstance;
         if (inst != null) {
             inst.revoke();
+        }
+    }
+
+    static String activeCloudLeaseId() {
+        LanCastMediaRelay inst = sharedInstance;
+        if (inst == null || inst.closed) return "";
+        Session s = inst.activeSession;
+        return (s != null && !s.revoked && s.cloudLeaseId != null) ? s.cloudLeaseId : "";
+    }
+
+    static String activeBlurayLeaseId() {
+        LanCastMediaRelay inst = sharedInstance;
+        if (inst == null || inst.closed) return "";
+        Session s = inst.activeSession;
+        return (s != null && !s.revoked && s.blurayLeaseId != null) ? s.blurayLeaseId : "";
+    }
+
+    static String extractCloudLeaseId(String url) {
+        if (url == null || url.isEmpty()) return "";
+        try {
+            URI u = new URI(ProxyAddress.normalizeMediaHttpUrl(url.trim()));
+            if (!isLoopbackOrAnyLocalHost(u.getHost())) return "";
+            String path = u.getPath();
+            if (path == null || !path.startsWith("/cloud/")) return "";
+            String rest = path.substring("/cloud/".length());
+            int slash = rest.indexOf('/');
+            String id = slash >= 0 ? rest.substring(0, slash) : rest;
+            return id.trim();
+        } catch (Throwable ignored) {
+            return "";
+        }
+    }
+
+    static String extractBlurayLeaseId(String url) {
+        if (url == null || url.isEmpty()) return "";
+        try {
+            URI u = new URI(ProxyAddress.normalizeMediaHttpUrl(url.trim()));
+            if (!isLoopbackOrAnyLocalHost(u.getHost())) return "";
+            String path = u.getPath();
+            if (path == null || !path.startsWith("/bluray/")) return "";
+            String rest = path.substring("/bluray/".length());
+            int slash = rest.indexOf('/');
+            String id = slash >= 0 ? rest.substring(0, slash) : rest;
+            return id.trim();
+        } catch (Throwable ignored) {
+            return "";
         }
     }
 
@@ -226,6 +291,7 @@ final class LanCastMediaRelay implements Closeable {
         String localRootDir = "";
         String localRootFile = "";
         boolean allowLoopbackUpstream = false;
+        int allowedLoopbackPort = -1;
         if (isLocalFileUrl(cleanTarget)) {
             File f = toLocalFile(cleanTarget);
             if (f != null) {
@@ -237,6 +303,9 @@ final class LanCastMediaRelay implements Closeable {
             try {
                 URL parsedRoot = new URL(ProxyAddress.normalizeMediaHttpUrl(cleanTarget));
                 allowLoopbackUpstream = isLoopbackOrAnyLocalHost(parsedRoot.getHost());
+                if (allowLoopbackUpstream) {
+                    allowedLoopbackPort = effectivePort(parsedRoot);
+                }
             } catch (Throwable ignored) {
             }
         }
@@ -253,7 +322,8 @@ final class LanCastMediaRelay implements Closeable {
                         baseUrl,
                         localRootDir,
                         localRootFile,
-                        allowLoopbackUpstream);
+                        allowLoopbackUpstream,
+                        allowedLoopbackPort);
         activeSession = session;
         return baseUrl + "/" + inferFilename(cleanTarget, declaredMime);
     }
@@ -293,19 +363,38 @@ final class LanCastMediaRelay implements Closeable {
         return url != null && url.contains("/cast-media/");
     }
 
+    private static boolean isBenignDirectHeader(String lowerKey) {
+        return "accept".equals(lowerKey)
+                || "accept-language".equals(lowerKey)
+                || "accept-encoding".equals(lowerKey)
+                || "connection".equals(lowerKey)
+                || "host".equals(lowerKey)
+                || "cache-control".equals(lowerKey)
+                || "pragma".equals(lowerKey)
+                || "range".equals(lowerKey)
+                || "if-range".equals(lowerKey)
+                || "icy-metadata".equals(lowerKey);
+    }
+
     static boolean requiresHeaderRelay(Map<String, String> headers) {
         if (headers == null || headers.isEmpty()) return false;
         for (Map.Entry<String, String> e : headers.entrySet()) {
             String k = e.getKey() == null ? "" : e.getKey().trim().toLowerCase(Locale.ROOT);
             String v = e.getValue() == null ? "" : e.getValue().trim();
-            if (v.isEmpty()) continue;
+            if (k.isEmpty() || v.isEmpty()) continue;
             if ("cookie".equals(k)
                     || "referer".equals(k)
                     || "authorization".equals(k)
                     || "origin".equals(k)) {
                 return true;
             }
-            if ("user-agent".equals(k) && !v.startsWith("MarcoMovie") && !v.startsWith("Dalvik/")) {
+            if ("user-agent".equals(k)) {
+                if (!v.startsWith("MarcoMovie") && !v.startsWith("Dalvik/")) {
+                    return true;
+                }
+                continue;
+            }
+            if (!isBenignDirectHeader(k)) {
                 return true;
             }
         }
@@ -343,6 +432,7 @@ final class LanCastMediaRelay implements Closeable {
     static String inferExtensionSuffix(String url, String declaredMime) {
         String mime = declaredMime == null ? "" : declaredMime.trim().toLowerCase(Locale.ROOT);
         if (mime.contains("mpegurl")) return ".m3u8";
+        if (mime.contains("dash+xml")) return ".mpd";
         if (mime.contains("mp2t")) return ".ts";
         if (mime.contains("matroska")) return ".mkv";
         if (mime.contains("mp4")) return ".mp4";
@@ -351,6 +441,7 @@ final class LanCastMediaRelay implements Closeable {
         String clean = url == null ? "" : url.trim().toLowerCase(Locale.ROOT).split("[?#]", 2)[0];
         if (clean.endsWith(".m3u8") || clean.endsWith(".m3u")) return ".m3u8";
         if (clean.endsWith(".mpd")) return ".mpd";
+        if (clean.endsWith(".m2ts")) return ".m2ts";
         if (clean.endsWith(".ts")) return ".ts";
         if (clean.endsWith(".m4s")) return ".m4s";
         if (clean.endsWith(".mp4")) return ".mp4";
@@ -361,7 +452,61 @@ final class LanCastMediaRelay implements Closeable {
         if (clean.endsWith(".aac")) return ".aac";
         if (url != null) {
             String low = url.toLowerCase(Locale.ROOT);
-            if (low.contains("/hls?") || low.contains(".m3u8?")) return ".m3u8";
+            if (low.contains("/hls?") || HlsStreamProxy.looksLikeHls(url, declaredMime)) {
+                return ".m3u8";
+            }
+            int qIdx = url.indexOf('?');
+            if (qIdx >= 0 && qIdx + 1 < url.length()) {
+                String query = url.substring(qIdx + 1);
+                int frag = query.indexOf('#');
+                if (frag >= 0) query = query.substring(0, frag);
+                String mediaExt = inferExtensionFromQuery(query);
+                if (!mediaExt.isEmpty()) return mediaExt;
+            }
+        }
+        return "";
+    }
+
+    private static String inferExtensionFromQuery(String rawQuery) {
+        if (rawQuery == null || rawQuery.isEmpty()) return "";
+        for (String pair : rawQuery.split("&")) {
+            int eq = pair.indexOf('=');
+            if (eq <= 0) continue;
+            String key = pair.substring(0, eq).trim().toLowerCase(Locale.ROOT);
+            String val = pair.substring(eq + 1).trim();
+            if (val.isEmpty()) continue;
+            if ("type".equals(key) || "format".equals(key) || "ext".equals(key)) {
+                String lv = val.toLowerCase(Locale.ROOT);
+                if ("m3u8".equals(lv) || "m3u".equals(lv) || "hls".equals(lv)) return ".m3u8";
+                if ("mp4".equals(lv)) return ".mp4";
+                if ("mkv".equals(lv)) return ".mkv";
+                if ("flv".equals(lv)) return ".flv";
+                if ("ts".equals(lv)) return ".ts";
+                if ("m2ts".equals(lv)) return ".m2ts";
+                continue;
+            }
+            if ("url".equals(key)
+                    || "src".equals(key)
+                    || "file".equals(key)
+                    || "path".equals(key)
+                    || "target".equals(key)
+                    || "stream".equals(key)
+                    || "play".equals(key)) {
+                String decoded = val;
+                try {
+                    decoded = java.net.URLDecoder.decode(val, "UTF-8");
+                } catch (Throwable ignored) {
+                }
+                String targetPath = decoded.toLowerCase(Locale.ROOT).split("[?#]", 2)[0];
+                if (targetPath.endsWith(".m3u8") || targetPath.endsWith(".m3u")) return ".m3u8";
+                if (targetPath.endsWith(".mpd")) return ".mpd";
+                if (targetPath.endsWith(".m2ts")) return ".m2ts";
+                if (targetPath.endsWith(".ts")) return ".ts";
+                if (targetPath.endsWith(".mkv")) return ".mkv";
+                if (targetPath.endsWith(".flv")) return ".flv";
+                if (targetPath.endsWith(".webm")) return ".webm";
+                if (targetPath.endsWith(".mp4")) return ".mp4";
+            }
         }
         return "";
     }
@@ -369,6 +514,7 @@ final class LanCastMediaRelay implements Closeable {
     static String inferFilename(String url, String declaredMime) {
         String ext = inferExtensionSuffix(url, declaredMime);
         if (".m3u8".equals(ext)) return "stream.m3u8";
+        if (".m2ts".equals(ext)) return "stream.ts";
         if (ext.isEmpty()) return "stream.mp4";
         return "stream" + ext;
     }
@@ -377,7 +523,7 @@ final class LanCastMediaRelay implements Closeable {
         String ext = inferExtensionSuffix(url, declaredMime);
         if (".m3u8".equals(ext)) return "application/vnd.apple.mpegurl";
         if (".mpd".equals(ext)) return "application/dash+xml";
-        if (".ts".equals(ext)) return "video/mp2t";
+        if (".ts".equals(ext) || ".m2ts".equals(ext)) return "video/mp2t";
         if (".mkv".equals(ext)) return "video/x-matroska";
         if (".flv".equals(ext)) return "video/x-flv";
         if (".webm".equals(ext)) return "video/webm";
@@ -417,6 +563,16 @@ final class LanCastMediaRelay implements Closeable {
                 return;
             }
             String rawTarget = parts[1].trim();
+            if (rawTarget.regionMatches(true, 0, "http://", 0, 7)
+                    || rawTarget.regionMatches(true, 0, "https://", 0, 8)) {
+                try {
+                    String absPath = new java.net.URI(rawTarget).getRawPath();
+                    if (absPath != null && !absPath.isEmpty()) {
+                        rawTarget = absPath;
+                    }
+                } catch (Throwable ignored) {
+                }
+            }
             int q = rawTarget.indexOf('?');
             String path = q >= 0 ? rawTarget.substring(0, q) : rawTarget;
 
@@ -559,7 +715,9 @@ final class LanCastMediaRelay implements Closeable {
 
         StringBuilder hdr = new StringBuilder();
         hdr.append("HTTP/1.1 ").append(partial ? "206 Partial Content" : "200 OK").append("\r\n");
-        hdr.append("Content-Type: ").append(mime).append("\r\n");
+        hdr.append("Content-Type: ")
+                .append(sanitizeHeaderValue(mime, "video/mp4"))
+                .append("\r\n");
         hdr.append("Accept-Ranges: bytes\r\n");
         hdr.append("Content-Length: ").append(contentLen).append("\r\n");
         if (partial) {
@@ -591,6 +749,94 @@ final class LanCastMediaRelay implements Closeable {
         out.flush();
     }
 
+    private static int effectivePort(URL url) {
+        if (url == null) return -1;
+        int p = url.getPort();
+        if (p > 0) return p;
+        return "https".equalsIgnoreCase(url.getProtocol()) ? 443 : 80;
+    }
+
+    private static boolean sameOrigin(URL a, URL b) {
+        if (a == null || b == null) return false;
+        String pa = a.getProtocol() == null ? "" : a.getProtocol();
+        String pb = b.getProtocol() == null ? "" : b.getProtocol();
+        String ha = a.getHost() == null ? "" : a.getHost();
+        String hb = b.getHost() == null ? "" : b.getHost();
+        return pa.equalsIgnoreCase(pb)
+                && ha.equalsIgnoreCase(hb)
+                && effectivePort(a) == effectivePort(b);
+    }
+
+    private static boolean isTargetAllowedForSession(
+            Session session, URL parsed, boolean[] outIsLoopback) {
+        String host = parsed == null ? "" : parsed.getHost();
+        boolean isLoopback = isLoopbackOrAnyLocalHost(host);
+        if (!isLoopback && host != null && !host.isEmpty()) {
+            try {
+                InetAddress[] resolved = InetAddress.getAllByName(host);
+                if (resolved != null) {
+                    for (InetAddress addr : resolved) {
+                        if (addr != null
+                                && (addr.isLoopbackAddress() || addr.isAnyLocalAddress())) {
+                            isLoopback = true;
+                            break;
+                        }
+                    }
+                }
+            } catch (Throwable ignored) {
+            }
+        }
+        if (outIsLoopback != null && outIsLoopback.length > 0) {
+            outIsLoopback[0] = isLoopback;
+        }
+        if (!isLoopback) return true;
+        return session.allowLoopbackUpstream
+                && session.allowedLoopbackPort > 0
+                && effectivePort(parsed) == session.allowedLoopbackPort;
+    }
+
+    private static String sanitizeHeaderValue(String raw, String fallback) {
+        if (raw == null) return fallback;
+        StringBuilder sb = new StringBuilder(raw.length());
+        for (int i = 0; i < raw.length(); i++) {
+            char c = raw.charAt(i);
+            if (c == '\r' || c == '\n' || c == '\0') continue;
+            if (c < 0x20 && c != '\t') continue;
+            sb.append(c);
+        }
+        String clean = sb.toString().trim();
+        return clean.isEmpty() ? fallback : clean;
+    }
+
+    private static void applyUpstreamHeaders(
+            HttpURLConnection conn, Map<String, String> sendHeaders) {
+        if (sendHeaders != null) {
+            for (Map.Entry<String, String> e : sendHeaders.entrySet()) {
+                String k = e.getKey();
+                String v = e.getValue();
+                if (k == null || v == null) continue;
+                String low = k.trim().toLowerCase(Locale.ROOT);
+                if (low.isEmpty()
+                        || "host".equals(low)
+                        || "connection".equals(low)
+                        || "accept-encoding".equals(low)
+                        || "content-length".equals(low)
+                        || "transfer-encoding".equals(low)) {
+                    continue;
+                }
+                String safeK = sanitizeHeaderValue(k, "");
+                String safeV = sanitizeHeaderValue(v, "");
+                if (!safeK.isEmpty() && !safeV.isEmpty()) {
+                    conn.setRequestProperty(safeK, safeV);
+                }
+            }
+        }
+        // Always request uncompressed bytes so Content-Length, Range offsets, and HLS
+        // manifest magic detection are never skewed by transparent gzip handling.
+        conn.setRequestProperty("Accept-Encoding", "identity");
+        conn.setRequestProperty("Connection", "close");
+    }
+
     private void serveHttpUpstream(
             Session session,
             String initialUrl,
@@ -599,69 +845,86 @@ final class LanCastMediaRelay implements Closeable {
             Map<String, String> reqHeaders,
             OutputStream out)
             throws IOException {
+        boolean headOnly = "HEAD".equals(method);
         String currentUrl = initialUrl;
         HttpURLConnection conn = null;
         try {
             Map<String, String> baseHeaders = new LinkedHashMap<>(session.headers);
-            String range = reqHeaders.get("range");
-            String ifRange = reqHeaders.get("if-range");
+            String effectiveDeclaredMime = isSubRequest ? "" : session.declaredMime;
+            boolean initialUrlSaysHls =
+                    inferExtensionSuffix(initialUrl, effectiveDeclaredMime).equals(".m3u8");
+            String range = initialUrlSaysHls ? null : reqHeaders.get("range");
+            String ifRange = initialUrlSaysHls ? null : reqHeaders.get("if-range");
 
             int code = -1;
             for (int hop = 0; hop <= MAX_REDIRECTS; hop++) {
                 URL parsed = new URL(ProxyAddress.normalizeMediaHttpUrl(currentUrl));
-                boolean isLoopback = isLoopbackOrAnyLocalHost(parsed.getHost());
-                if (!isLoopback && !session.allowLoopbackUpstream) {
-                    try {
-                        InetAddress resolvedAddr = InetAddress.getByName(parsed.getHost());
-                        if (resolvedAddr != null
-                                && (resolvedAddr.isLoopbackAddress()
-                                        || resolvedAddr.isAnyLocalAddress())) {
-                            isLoopback = true;
-                        }
-                    } catch (Throwable ignored) {
-                    }
-                }
-                if (isLoopback && !session.allowLoopbackUpstream) {
-                    sendSimple(out, 403, "Forbidden");
+                boolean[] loopbackFlag = new boolean[1];
+                if (!isTargetAllowedForSession(session, parsed, loopbackFlag)) {
+                    sendSimple(out, 403, "Forbidden", headOnly);
                     return;
                 }
+                boolean isLoopback = loopbackFlag[0];
                 Map<String, String> sendHeaders =
                         isLoopback
                                 ? ProxyAddress.sanitizeLoopbackHeaders(
                                         parsed.getHost(), baseHeaders)
                                 : baseHeaders;
-                conn = (HttpURLConnection) parsed.openConnection();
+                conn =
+                        (HttpURLConnection)
+                                (isLoopback
+                                        ? parsed.openConnection(java.net.Proxy.NO_PROXY)
+                                        : parsed.openConnection());
                 conn.setInstanceFollowRedirects(false);
                 conn.setConnectTimeout(12_000);
                 conn.setReadTimeout(25_000);
                 conn.setRequestMethod(method);
-                for (Map.Entry<String, String> e : sendHeaders.entrySet()) {
-                    if (e.getKey() != null && e.getValue() != null) {
-                        conn.setRequestProperty(e.getKey(), e.getValue());
-                    }
-                }
+                applyUpstreamHeaders(conn, sendHeaders);
                 if (range != null && !range.isEmpty()) {
-                    conn.setRequestProperty("Range", range);
+                    conn.setRequestProperty("Range", sanitizeHeaderValue(range, ""));
                 }
                 if (ifRange != null && !ifRange.isEmpty()) {
-                    conn.setRequestProperty("If-Range", ifRange);
+                    conn.setRequestProperty("If-Range", sanitizeHeaderValue(ifRange, ""));
                 }
                 code = conn.getResponseCode();
+                if (headOnly && (code == 403 || code == 405 || code == 501)) {
+                    // Many cloud drives and signed CDNs reject HEAD while allowing GET Range;
+                    // probe 1 byte via GET Range: bytes=0-0 so DLNA TVs receive accurate 200 HEAD
+                    // metadata (Content-Length + Accept-Ranges) instead of aborting playback.
+                    conn.disconnect();
+                    conn = null;
+                    if (serveHeadViaZeroByteRangeProbe(
+                            session, currentUrl, isSubRequest, baseHeaders, out)) {
+                        return;
+                    }
+                    // Proper bodyless HEAD fallback with video MIME (never text/plain "OK").
+                    streamBody(
+                            session,
+                            200,
+                            "OK",
+                            inferMimeType(currentUrl, effectiveDeclaredMime),
+                            -1L,
+                            null,
+                            "",
+                            null,
+                            out);
+                    return;
+                }
                 if (code == 301 || code == 302 || code == 303 || code == 307 || code == 308) {
                     String loc = conn.getHeaderField("Location");
                     conn.disconnect();
                     conn = null;
                     if (loc == null || loc.trim().isEmpty()) {
-                        sendSimple(out, 502, "Redirect missing Location");
+                        sendSimple(out, 502, "Redirect missing Location", headOnly);
                         return;
                     }
                     URL nextUrl = new URL(parsed, loc.trim());
                     if (!"http".equalsIgnoreCase(nextUrl.getProtocol())
                             && !"https".equalsIgnoreCase(nextUrl.getProtocol())) {
-                        sendSimple(out, 502, "Unsupported redirect scheme");
+                        sendSimple(out, 502, "Unsupported redirect scheme", headOnly);
                         return;
                     }
-                    if (!parsed.getHost().equalsIgnoreCase(nextUrl.getHost())) {
+                    if (!sameOrigin(parsed, nextUrl)) {
                         stripSensitiveHeadersOnCrossHostRedirect(baseHeaders);
                     }
                     currentUrl = nextUrl.toString();
@@ -670,7 +933,7 @@ final class LanCastMediaRelay implements Closeable {
                 break;
             }
             if (conn == null) {
-                sendSimple(out, 502, "Too many redirects");
+                sendSimple(out, 502, "Too many redirects", headOnly);
                 return;
             }
 
@@ -686,15 +949,16 @@ final class LanCastMediaRelay implements Closeable {
                 }
             }
 
-            String effectiveDeclaredMime = isSubRequest ? "" : session.declaredMime;
             boolean isSuccess = code >= 200 && code < 300;
             boolean headerSaysHls =
                     contentType != null && contentType.toLowerCase(Locale.ROOT).contains("mpegurl");
             boolean urlSaysHls =
                     inferExtensionSuffix(currentUrl, effectiveDeclaredMime).equals(".m3u8");
+            boolean isPartialResponse = code == 206;
 
             if ("GET".equals(method)
                     && isSuccess
+                    && !isPartialResponse
                     && (headerSaysHls || urlSaysHls || (declaredLen <= MAX_PLAYLIST_BYTES))) {
                 try (PushbackInputStream pbis =
                         new PushbackInputStream(conn.getInputStream(), 16)) {
@@ -733,8 +997,15 @@ final class LanCastMediaRelay implements Closeable {
                 }
             }
 
+            // Rewritten HLS GET playlists are larger than upstream raw manifests; omit
+            // Content-Length on HLS HEAD responses so strict TVs never truncate GET playlists.
+            long headContentLen =
+                    (headOnly && (headerSaysHls || urlSaysHls)) ? -1L : declaredLen;
+            String headAcceptRanges =
+                    (headOnly && (headerSaysHls || urlSaysHls)) ? "" : acceptRanges;
+
             try (InputStream bodyStream =
-                    "HEAD".equals(method)
+                    headOnly
                             ? null
                             : (isSuccess ? conn.getInputStream() : conn.getErrorStream())) {
                 streamBody(
@@ -744,14 +1015,123 @@ final class LanCastMediaRelay implements Closeable {
                         contentType != null && !contentType.isEmpty()
                                 ? contentType
                                 : inferMimeType(currentUrl, effectiveDeclaredMime),
-                        declaredLen,
+                        headContentLen,
                         contentRange,
-                        acceptRanges,
+                        headAcceptRanges,
                         bodyStream,
                         out);
             }
         } finally {
             if (conn != null) conn.disconnect();
+        }
+    }
+
+    static long parseTotalLengthFromContentRange(String contentRange) {
+        if (contentRange == null || contentRange.trim().isEmpty()) return -1L;
+        int slash = contentRange.lastIndexOf('/');
+        if (slash < 0 || slash + 1 >= contentRange.length()) return -1L;
+        String totalStr = contentRange.substring(slash + 1).trim();
+        if ("*".equals(totalStr)) return -1L;
+        try {
+            long total = Long.parseLong(totalStr);
+            return total >= 0L ? total : -1L;
+        } catch (NumberFormatException ignored) {
+            return -1L;
+        }
+    }
+
+    private boolean serveHeadViaZeroByteRangeProbe(
+            Session session,
+            String initialUrl,
+            boolean isSubRequest,
+            Map<String, String> baseHeaders,
+            OutputStream out)
+            throws IOException {
+        String currentUrl = initialUrl;
+        Map<String, String> probeHeaders = new LinkedHashMap<>(baseHeaders);
+        HttpURLConnection probe = null;
+        try {
+            int probeCode = -1;
+            for (int hop = 0; hop <= MAX_REDIRECTS; hop++) {
+                URL parsed = new URL(ProxyAddress.normalizeMediaHttpUrl(currentUrl));
+                boolean[] loopbackFlag = new boolean[1];
+                if (!isTargetAllowedForSession(session, parsed, loopbackFlag)) {
+                    return false;
+                }
+                boolean isLoopback = loopbackFlag[0];
+                Map<String, String> sendHeaders =
+                        isLoopback
+                                ? ProxyAddress.sanitizeLoopbackHeaders(
+                                        parsed.getHost(), probeHeaders)
+                                : probeHeaders;
+                probe =
+                        (HttpURLConnection)
+                                (isLoopback
+                                        ? parsed.openConnection(java.net.Proxy.NO_PROXY)
+                                        : parsed.openConnection());
+                probe.setInstanceFollowRedirects(false);
+                probe.setConnectTimeout(10_000);
+                probe.setReadTimeout(12_000);
+                probe.setRequestMethod("GET");
+                applyUpstreamHeaders(probe, sendHeaders);
+                probe.setRequestProperty("Range", "bytes=0-0");
+                probeCode = probe.getResponseCode();
+                if (probeCode == 301
+                        || probeCode == 302
+                        || probeCode == 303
+                        || probeCode == 307
+                        || probeCode == 308) {
+                    String loc = probe.getHeaderField("Location");
+                    probe.disconnect();
+                    probe = null;
+                    if (loc == null || loc.trim().isEmpty()) return false;
+                    URL nextUrl = new URL(parsed, loc.trim());
+                    if (!"http".equalsIgnoreCase(nextUrl.getProtocol())
+                            && !"https".equalsIgnoreCase(nextUrl.getProtocol())) {
+                        return false;
+                    }
+                    if (!sameOrigin(parsed, nextUrl)) {
+                        stripSensitiveHeadersOnCrossHostRedirect(probeHeaders);
+                    }
+                    currentUrl = nextUrl.toString();
+                    continue;
+                }
+                break;
+            }
+            if (probe == null || probeCode < 200 || probeCode >= 300) {
+                return false;
+            }
+            String ct = probe.getContentType();
+            String effectiveDeclaredMime = isSubRequest ? "" : session.declaredMime;
+            String mime =
+                    (ct != null && !ct.trim().isEmpty())
+                            ? ct.trim()
+                            : inferMimeType(currentUrl, effectiveDeclaredMime);
+            boolean isHls =
+                    mime.toLowerCase(Locale.ROOT).contains("mpegurl")
+                            || inferExtensionSuffix(currentUrl, effectiveDeclaredMime)
+                                    .equals(".m3u8");
+            long totalLen =
+                    isHls ? -1L : parseTotalLengthFromContentRange(probe.getHeaderField("Content-Range"));
+            if (!isHls && totalLen < 0L && probeCode == 200) {
+                String cl = probe.getHeaderField("Content-Length");
+                if (cl != null) {
+                    try {
+                        totalLen = Long.parseLong(cl.trim());
+                    } catch (NumberFormatException ignored) {
+                    }
+                }
+            }
+            String acceptRanges = isHls ? "" : probe.getHeaderField("Accept-Ranges");
+            if (!isHls && (acceptRanges == null || acceptRanges.isEmpty()) && probeCode == 206) {
+                acceptRanges = "bytes";
+            }
+            streamBody(session, 200, "OK", mime, totalLen, null, acceptRanges, null, out);
+            return true;
+        } catch (Throwable ignored) {
+            return false;
+        } finally {
+            if (probe != null) probe.disconnect();
         }
     }
 
@@ -767,21 +1147,22 @@ final class LanCastMediaRelay implements Closeable {
             OutputStream out)
             throws IOException {
         String safeReason =
-                reason != null && !reason.isEmpty()
-                        ? reason
-                        : (code == 206 ? "Partial Content" : "OK");
+                sanitizeHeaderValue(reason, code == 206 ? "Partial Content" : "OK");
+        String safeMime = sanitizeHeaderValue(contentType, "application/octet-stream");
+        String safeRange = sanitizeHeaderValue(contentRange, "");
+        String safeAcceptRanges = sanitizeHeaderValue(acceptRanges, code == 206 ? "bytes" : "");
         StringBuilder hdr = new StringBuilder();
         hdr.append("HTTP/1.1 ").append(code).append(' ').append(safeReason).append("\r\n");
-        hdr.append("Content-Type: ").append(contentType).append("\r\n");
+        hdr.append("Content-Type: ").append(safeMime).append("\r\n");
         if (contentLength >= 0) {
             hdr.append("Content-Length: ").append(contentLength).append("\r\n");
         }
-        if (contentRange != null && !contentRange.isEmpty()) {
-            hdr.append("Content-Range: ").append(contentRange).append("\r\n");
+        if (!safeRange.isEmpty()) {
+            hdr.append("Content-Range: ").append(safeRange).append("\r\n");
         }
-        hdr.append("Accept-Ranges: ")
-                .append(acceptRanges != null && !acceptRanges.isEmpty() ? acceptRanges : "bytes")
-                .append("\r\n");
+        if (!safeAcceptRanges.isEmpty()) {
+            hdr.append("Accept-Ranges: ").append(safeAcceptRanges).append("\r\n");
+        }
         hdr.append("Cache-Control: no-store\r\n");
         hdr.append("Connection: close\r\n\r\n");
         out.write(hdr.toString().getBytes(StandardCharsets.US_ASCII));
@@ -870,7 +1251,10 @@ final class LanCastMediaRelay implements Closeable {
         for (java.util.Iterator<Map.Entry<String, String>> it = headers.entrySet().iterator();
                 it.hasNext(); ) {
             String k = it.next().getKey();
-            if ("authorization".equalsIgnoreCase(k) || "cookie".equalsIgnoreCase(k)) {
+            if ("authorization".equalsIgnoreCase(k)
+                    || "proxy-authorization".equalsIgnoreCase(k)
+                    || "cookie".equalsIgnoreCase(k)
+                    || "cookie2".equalsIgnoreCase(k)) {
                 it.remove();
             }
         }
@@ -960,12 +1344,18 @@ final class LanCastMediaRelay implements Closeable {
     }
 
     private static void sendSimple(OutputStream out, int code, String message) throws IOException {
-        byte[] body = message.getBytes(StandardCharsets.UTF_8);
+        sendSimple(out, code, message, false);
+    }
+
+    private static void sendSimple(
+            OutputStream out, int code, String message, boolean headOnly) throws IOException {
+        String safeMsg = sanitizeHeaderValue(message, "Error");
+        byte[] body = safeMsg.getBytes(StandardCharsets.UTF_8);
         String hdr =
                 "HTTP/1.1 "
                         + code
                         + " "
-                        + message
+                        + safeMsg
                         + "\r\n"
                         + "Content-Type: text/plain; charset=utf-8\r\n"
                         + "Content-Length: "
@@ -973,7 +1363,9 @@ final class LanCastMediaRelay implements Closeable {
                         + "\r\n"
                         + "Connection: close\r\n\r\n";
         out.write(hdr.getBytes(StandardCharsets.US_ASCII));
-        out.write(body);
+        if (!headOnly && body.length > 0) {
+            out.write(body);
+        }
         out.flush();
     }
 

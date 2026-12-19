@@ -94,6 +94,14 @@ public final class MarcoEditorialTopBarView: UIView {
     private var showsBrandHub: Bool = true
 
     private var indicatorCenterXConstraint: NSLayoutConstraint?
+    private var compactRowConstraints: [NSLayoutConstraint] = []
+    private var duoRowConstraints: [NSLayoutConstraint] = []
+    private var duoRowCenterYConstraint: NSLayoutConstraint?
+    private var duoRowLeadingConstraint: NSLayoutConstraint?
+    private var duoRowTrailingConstraint: NSLayoutConstraint?
+    private var isDuoHeaderLayoutActive: Bool = false
+
+    public var isDuoHeaderLayoutActiveForTesting: Bool { isDuoHeaderLayoutActive }
 
     // MARK: - Init
 
@@ -273,15 +281,28 @@ public final class MarcoEditorialTopBarView: UIView {
         actionCapsuleView.addSubview(actionCapsuleStack)
 
         let guide = safeAreaLayoutGuide
+        let compactTop = contentRow.topAnchor.constraint(equalTo: guide.topAnchor, constant: 2)
+        let compactLeading = contentRow.leadingAnchor.constraint(equalTo: guide.leadingAnchor, constant: 16)
+        let compactTrailing = contentRow.trailingAnchor.constraint(equalTo: guide.trailingAnchor, constant: -14)
+        compactRowConstraints = [compactTop, compactLeading, compactTrailing]
+
+        let duoCY = contentRow.centerYAnchor.constraint(equalTo: topAnchor, constant: 48.0)
+        let duoLead = contentRow.leadingAnchor.constraint(equalTo: leadingAnchor, constant: 20.0)
+        let duoTrail = contentRow.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -148.0)
+        duoRowCenterYConstraint = duoCY
+        duoRowLeadingConstraint = duoLead
+        duoRowTrailingConstraint = duoTrail
+        duoRowConstraints = [duoCY, duoLead, duoTrail]
+
         NSLayoutConstraint.activate([
             backdropBlurView.topAnchor.constraint(equalTo: topAnchor),
             backdropBlurView.leadingAnchor.constraint(equalTo: leadingAnchor),
             backdropBlurView.trailingAnchor.constraint(equalTo: trailingAnchor),
             backdropBlurView.bottomAnchor.constraint(equalTo: bottomAnchor, constant: 32),
 
-            contentRow.topAnchor.constraint(equalTo: guide.topAnchor, constant: 2),
-            contentRow.leadingAnchor.constraint(equalTo: guide.leadingAnchor, constant: 16),
-            contentRow.trailingAnchor.constraint(equalTo: guide.trailingAnchor, constant: -14),
+            compactTop,
+            compactLeading,
+            compactTrailing,
             contentRow.heightAnchor.constraint(equalToConstant: Self.contentHeight),
             contentRow.bottomAnchor.constraint(equalTo: bottomAnchor, constant: -4),
 
@@ -350,6 +371,48 @@ public final class MarcoEditorialTopBarView: UIView {
     }
 
     // MARK: - Public API
+
+    /// Aligns `contentRow` directly to the hardware status / Wi-Fi / clock axis on iPhone Duo
+    /// bottom-dock postures (`.duoInnerPortrait`, `.duoTabletop`), keeping compact iPhones pinned
+    /// below `safeAreaLayoutGuide.topAnchor`.
+    public func applyDuoHeaderLayout(
+        isDuo: Bool,
+        rowCenterY: CGFloat = 48.0,
+        leadingAvoidance: CGFloat = 20.0,
+        trailingAvoidance: CGFloat = 148.0
+    ) {
+        if isDuo {
+            let clampedCY = max(Self.contentHeight * 0.5, rowCenterY)
+            let clampedLead = max(16.0, leadingAvoidance)
+            let clampedTrail = max(20.0, trailingAvoidance)
+            var changed = !isDuoHeaderLayoutActive
+            if let cy = duoRowCenterYConstraint, abs(cy.constant - clampedCY) > 0.5 {
+                cy.constant = clampedCY
+                changed = true
+            }
+            if let lead = duoRowLeadingConstraint, abs(lead.constant - clampedLead) > 0.5 {
+                lead.constant = clampedLead
+                changed = true
+            }
+            if let trail = duoRowTrailingConstraint, abs(trail.constant - (-clampedTrail)) > 0.5 {
+                trail.constant = -clampedTrail
+                changed = true
+            }
+            if !isDuoHeaderLayoutActive {
+                NSLayoutConstraint.deactivate(compactRowConstraints)
+                NSLayoutConstraint.activate(duoRowConstraints)
+                isDuoHeaderLayoutActive = true
+            }
+            if changed {
+                setNeedsLayout()
+            }
+        } else if isDuoHeaderLayoutActive {
+            NSLayoutConstraint.deactivate(duoRowConstraints)
+            NSLayoutConstraint.activate(compactRowConstraints)
+            isDuoHeaderLayoutActive = false
+            setNeedsLayout()
+        }
+    }
 
     public func setSelectedSection(_ section: AppSection, animated: Bool) {
         let normalized: AppSection = (section == .discover) ? .home : section

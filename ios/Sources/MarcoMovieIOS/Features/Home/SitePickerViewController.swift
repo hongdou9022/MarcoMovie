@@ -326,11 +326,13 @@ private final class SitePickerRowCell: UITableViewCell {
                     subtitleLabel.textColor = MarcoColors.secondaryText
                 }
             } else {
-                if site.searchable {
+                if site.isHeuristicJarFallbackOnly {
+                    parts.append("实验兼容 · JAR 静态解析")
+                } else if site.searchable {
                     parts.append("可聚合搜索")
                 }
                 subtitleLabel.text = parts.isEmpty ? "正常可用" : parts.joined(separator: " · ")
-                subtitleLabel.textColor = MarcoColors.secondaryText
+                subtitleLabel.textColor = site.isHeuristicJarFallbackOnly ? MarcoColors.ratingGold : MarcoColors.secondaryText
             }
         }
 

@@ -126,7 +126,7 @@ public final class Batch1MobileChecks {
         check(
                 normalizedCtrl.contains("if (ticket == a.generation && a.player == ready")
                         && normalizedCtrl.contains(
-                                "if (!isFullscreenSessionActive( a, ticket, sessionId) || a.player != ready) return;")
+                                "if (!isFullscreenSessionActive(a, ticket, sessionId) || a.player != ready) return;")
                         && normalizedCtrl.contains(
                                 "if (ticket != a.generation || a.player != ready || a.isFinishing()) return;")
                         && normalizedCtrl.contains(

@@ -92,7 +92,9 @@ final class GuardEngine {
             android.content.SharedPreferences prefs =
                     context.getSharedPreferences(Prefs.FILE, Context.MODE_PRIVATE);
             if (prefs != null) {
-                nodeEnabledByUser = prefs.getBoolean(Prefs.CATPAW_NODE_ENABLED, true);
+                nodeEnabledByUser =
+                        TvHardwareCapability.isEffectiveEnabled(
+                                context, prefs, Prefs.CATPAW_NODE_ENABLED, true);
             }
         } catch (Throwable ignored) {
         }

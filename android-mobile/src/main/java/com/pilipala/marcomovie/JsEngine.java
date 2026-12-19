@@ -248,6 +248,36 @@ public final class JsEngine implements SourceEngine {
                 .find();
     }
 
+    static boolean looksLikeJavaScriptSource(String source) {
+        if (source == null || source.isEmpty()) return false;
+        if (isQuickJsBytecode(source)) return true;
+        if (source.contains("__JS_SPIDER__") || source.contains("__jsEvalReturn")) return true;
+        // Real Python spiders use `import <module>` and `class Spider(...)` / `def ...Content(self`
+        // and may embed JS snippets inside string literals; never misclassify them as JavaScript.
+        if (java.util.regex.Pattern.compile(
+                        "(?m)^\\s*(?:from\\s+base\\.spider\\s+import\\b|class\\s+Spider\\s*\\(|def\\s+(?:init|homeContent|homeVideoContent|categoryContent|detailContent|searchContent|playerContent|getName)\\s*\\(\\s*self\\b)")
+                .matcher(source)
+                .find()) {
+            return false;
+        }
+        if (java.util.regex.Pattern.compile(
+                        "(?:^|[;\\n])\\s*(?:export\\s*(?:default\\b|(?:async\\s+)?function\\b|class\\b|const\\b|let\\b|var\\b|\\{|\\*)|import\\s*(?:\\*|\\{|['\"]|[^\\r\\n;'\"]+\\s+from\\s+['\"]))",
+                        java.util.regex.Pattern.MULTILINE)
+                .matcher(source)
+                .find()) {
+            return true;
+        }
+        if (isCommonJs(source)) return true;
+        String t = source.trim();
+        return t.startsWith("(function")
+                || t.startsWith("!function")
+                || t.startsWith("const ")
+                || t.startsWith("let ")
+                || t.startsWith("var ")
+                || t.startsWith("function ")
+                || t.startsWith("async function ");
+    }
+
     public static boolean eligible(Cms.Site s) {
         if (s == null) return false;
         if (s.type == 3 && "csp_LocalPython".equals(s.api) && s.ext instanceof String) return true;
@@ -615,11 +645,14 @@ public final class JsEngine implements SourceEngine {
                         : inlinePython ? (String) site.ext : module(site.api);
         if (!inlinePython && !isQuickJsBytecode(source) && Cms.looksLikeDrpyRule(source))
             throw new DrpyRuleDetected(source);
+        boolean pyUrl = site.api.split("[?#]", 2)[0].toLowerCase(Locale.ROOT).endsWith(".py");
+        boolean runAsPython = inlinePython || (pyUrl && !looksLikeJavaScriptSource(source));
         catApi =
-                !isQuickJsBytecode(source)
+                !runAsPython
+                        && !isQuickJsBytecode(source)
                         && source.contains("__jsEvalReturn")
                         && !isEsModule(source);
-        if (inlinePython || site.api.split("[?#]", 2)[0].toLowerCase(Locale.ROOT).endsWith(".py")) {
+        if (runAsPython) {
             catApi = false;
             pythonSource = true;
             global.setProperty("__movieProxyBase", proxyAddress(true));
@@ -708,12 +741,38 @@ public final class JsEngine implements SourceEngine {
                                     + spiderOptions
                                     + ");void 0;",
                             "commonjs-entry.js");
-                } else if (!checkedScript && !hasRecognizedScriptExtension(site.api)) {
-                    throw new IOException("脚本类型无法识别：未检测到有效的 JavaScript Spider 入口");
+                } else if (source.contains("__JS_SPIDER__")
+                        || hasRecognizedScriptExtension(site.api)
+                        || checkedScript) {
+                    context.evaluate(source, site.api);
+                    context.evaluate(
+                            "(()=>{if(typeof __jsEvalReturn==='function'){"
+                                    + "globalThis.__movieCatApi=true;"
+                                    + "globalThis.__movieSpider=__movieSelectSpider(__jsEvalReturn(),{preserveInit:true});"
+                                    + "}else if(globalThis.__JS_SPIDER__){"
+                                    + "if(globalThis.__JS_SPIDER__.is_cat)globalThis.__movieCatApi=true;"
+                                    + "globalThis.__movieSpider=__movieSelectSpider(globalThis.__JS_SPIDER__,"
+                                    + spiderOptions
+                                    + ");"
+                                    + "}else if(typeof home==='function'||typeof homeContent==='function'||typeof category==='function'||typeof categoryContent==='function'){"
+                                    + "const g={};"
+                                    + "for(const k of ['init','home','homeVod','category','detail','search','play','proxy','action','homeContent','homeVideoContent','categoryContent','detailContent','searchContent','playerContent','liveContent']){"
+                                    + "if(typeof globalThis[k]==='function')g[k]=globalThis[k];}"
+                                    + "globalThis.__movieSpider=__movieSelectSpider(g,"
+                                    + spiderOptions
+                                    + ");"
+                                    + "}else{throw new Error('NO_COMPAT_SPIDER_ENTRY');}})()",
+                            "classic-global-entry.js");
+                    if (Boolean.TRUE.equals(global.getProperty("__movieCatApi"))) {
+                        catApi = true;
+                    }
                 } else {
-                    throw new IOException("脚本没有兼容的 Spider 模块入口；DRPY rule 需要对应宿主适配");
+                    throw new IOException("脚本类型无法识别：未检测到有效的 JavaScript Spider 入口");
                 }
             } catch (Exception e) {
+                if (e.getMessage() != null && e.getMessage().contains("NO_COMPAT_SPIDER_ENTRY")) {
+                    throw new IOException("脚本没有兼容的 Spider 模块入口；DRPY rule 需要对应宿主适配");
+                }
                 if (!checkedScript && !hasRecognizedScriptExtension(site.api)) {
                     throw rethrowOrWrapScriptLoadFailure(
                             site, false, false, e, lastHostCancellation);
@@ -1113,26 +1172,64 @@ public final class JsEngine implements SourceEngine {
             if (!Base64.encodeToString(body, Base64.NO_WRAP).equals(encoded))
                 throw new IOException("脚本二进制请求体 Base64 无效");
         } else if (payload instanceof JSONObject) {
-            StringBuilder form = new StringBuilder();
-            Iterator<String> keys = ((JSONObject) payload).keys();
-            while (keys.hasNext()) {
-                String key = keys.next();
-                if (form.length() > 0) form.append('&');
-                form.append(URLEncoder.encode(key, "UTF-8"))
-                        .append('=')
-                        .append(URLEncoder.encode(((JSONObject) payload).optString(key), "UTF-8"));
+            String postType = opts.optString("postType", "").trim().toLowerCase(Locale.ROOT);
+            String explicitContentType = "";
+            if (inputHeaders != null) {
+                Iterator<String> hKeys = inputHeaders.keys();
+                while (hKeys.hasNext()) {
+                    String hk = hKeys.next();
+                    if ("content-type".equalsIgnoreCase(hk)) {
+                        explicitContentType =
+                                inputHeaders.optString(hk, "").toLowerCase(Locale.ROOT);
+                        break;
+                    }
+                }
             }
-            body = form.toString().getBytes("UTF-8");
+            boolean sendAsForm =
+                    "form".equals(postType)
+                            || "form-data".equals(postType)
+                            || explicitContentType.contains("application/x-www-form-urlencoded");
+            if (sendAsForm) {
+                StringBuilder form = new StringBuilder();
+                Iterator<String> keys = ((JSONObject) payload).keys();
+                while (keys.hasNext()) {
+                    String key = keys.next();
+                    if (form.length() > 0) form.append('&');
+                    form.append(URLEncoder.encode(key, "UTF-8"))
+                            .append('=')
+                            .append(
+                                    URLEncoder.encode(
+                                            ((JSONObject) payload).optString(key), "UTF-8"));
+                }
+                body = form.toString().getBytes("UTF-8");
+            } else {
+                body = payload.toString().getBytes("UTF-8");
+                if (explicitContentType.isEmpty()) {
+                    if (inputHeaders == null) inputHeaders = new JSONObject();
+                    inputHeaders.put("Content-Type", "application/json; charset=UTF-8");
+                }
+            }
         } else if (payload != null && payload != JSONObject.NULL)
             body = String.valueOf(payload).getBytes("UTF-8");
         if (body != null && body.length > maxRequestBytes) throw new IOException("脚本请求体过大");
         if (catvod && body != null && (method.equals("GET") || method.equals("HEAD")))
             throw new IOException("CatVod 请求方法不能携带正文");
+        InetAddress dohOverrideIp = null;
+        String dohOverrideHost = "";
         for (int redirect = 0; redirect < 6; redirect++) {
             checkBudget();
             if (catvod && System.nanoTime() >= requestDeadline)
                 throw new SocketTimeoutException("CatVod 请求超时");
-            HttpURLConnection connection = ProxyAddress.openHttpConnection(next);
+            InetAddress activeDohIp =
+                    dohOverrideIp != null
+                                    && next.getHost() != null
+                                    && next.getHost().equalsIgnoreCase(dohOverrideHost)
+                            ? dohOverrideIp
+                            : null;
+            HttpURLConnection connection =
+                    activeDohIp != null
+                            ? Cms.openConnectionWithOverride(next, activeDohIp, true)
+                            : ProxyAddress.openHttpConnection(next);
             connection.setInstanceFollowRedirects(false);
             int remaining =
                     (int)
@@ -1181,13 +1278,31 @@ public final class JsEngine implements SourceEngine {
                     transportDeadline =
                             REQUEST_TIMEOUTS.schedule(
                                     connection::disconnect, remaining, TimeUnit.MILLISECONDS);
-                if (body != null && !method.equals("GET") && !method.equals("HEAD")) {
-                    connection.setDoOutput(true);
-                    try (OutputStream output = connection.getOutputStream()) {
-                        output.write(body);
+                int code;
+                try {
+                    if (body != null && !method.equals("GET") && !method.equals("HEAD")) {
+                        connection.setDoOutput(true);
+                        try (OutputStream output = connection.getOutputStream()) {
+                            output.write(body);
+                        }
                     }
+                    code = connection.getResponseCode();
+                } catch (UnknownHostException dnsErr) {
+                    String host = next.getHost();
+                    if (activeDohIp == null
+                            && host != null
+                            && !host.isEmpty()
+                            && !host.toLowerCase(Locale.ROOT).endsWith(".invalid")) {
+                        List<InetAddress> dohAddrs = Cms.resolveViaDoh(host);
+                        if (!dohAddrs.isEmpty()) {
+                            dohOverrideHost = host;
+                            dohOverrideIp = dohAddrs.get(0);
+                            redirect--;
+                            continue;
+                        }
+                    }
+                    throw dnsErr;
                 }
-                int code = connection.getResponseCode();
                 if (!catvod) cookies.put(uri, connection.getHeaderFields());
                 if (Arrays.asList(301, 302, 303, 307, 308).contains(code)
                         && opts.optInt("redirect", 1) != 0) {
@@ -1309,17 +1424,64 @@ public final class JsEngine implements SourceEngine {
     }
 
     private static String html(String source, String expression, String kind) throws Exception {
-        String[] parts = expression.split("&&");
-        Elements elements = new Elements(Jsoup.parse(source));
-        boolean many = kind.equals("many");
-        int end = many ? parts.length : Math.max(0, parts.length - 1);
+        boolean many = "many".equals(kind);
+        if (expression == null || expression.trim().isEmpty()) {
+            return many ? "[]" : "";
+        }
+        org.jsoup.nodes.Document doc = Jsoup.parse(source == null ? "" : source);
+        String[] alternatives = expression.split("\\|\\|");
+        for (String alt : alternatives) {
+            String expr = alt == null ? "" : alt.trim();
+            if (expr.isEmpty()) continue;
+            try {
+                String res = evalSingleHtmlExpr(doc, expr, many);
+                if (many) {
+                    if (res != null && !"[]".equals(res)) return res;
+                } else {
+                    if (res != null && !res.isEmpty()) return res;
+                }
+            } catch (Exception ignored) {
+            }
+        }
+        return many ? "[]" : "";
+    }
+
+    private static String evalSingleHtmlExpr(
+            org.jsoup.nodes.Document doc, String expr, boolean many) throws Exception {
+        String[] parts = expr.split("&&");
+        Elements elements = new Elements(doc);
+        String regex = null;
+        int end;
+        String attribute = "Text";
+        if (many) {
+            end = parts.length;
+        } else {
+            end = Math.max(0, parts.length - 1);
+            attribute = parts.length == 0 ? "Text" : parts[parts.length - 1].trim();
+            if (parts.length >= 3) {
+                String last = parts[parts.length - 1].trim();
+                String prev = parts[parts.length - 2].trim();
+                if (!last.isEmpty()
+                        && !prev.isEmpty()
+                        && (last.contains("(")
+                                || last.contains("\\")
+                                || last.startsWith("/")
+                                || last.contains(".*")
+                                || last.contains("+"))) {
+                    end = parts.length - 2;
+                    attribute = prev;
+                    regex = last;
+                }
+            }
+        }
         for (int i = 0; i < end; i++) {
-            String selector = parts[i].trim();
-            if (selector.isEmpty()) continue;
-            Elements next = new Elements();
-            for (Element element : elements) next.addAll(element.select(selector));
-            elements = next;
-            if (!many && elements.size() > 1) elements = new Elements(elements.first());
+            String rawStep = parts[i].trim();
+            if (rawStep.isEmpty()) continue;
+            elements = selectStepWithExclusionsAndEq(elements, rawStep);
+            if (elements.isEmpty()) break;
+            if (!many && elements.size() > 1) {
+                elements = new Elements(elements.first());
+            }
         }
         if (many) {
             JSONArray a = new JSONArray();
@@ -1328,10 +1490,84 @@ public final class JsEngine implements SourceEngine {
         }
         if (elements.isEmpty()) return "";
         Element first = elements.first();
-        String attribute = parts.length == 0 ? "Text" : parts[parts.length - 1].trim();
-        if (attribute.equalsIgnoreCase("Text")) return first.text();
-        if (attribute.equalsIgnoreCase("Html")) return first.html();
-        return first.attr(attribute);
+        String extracted;
+        if (attribute.equalsIgnoreCase("Text")) extracted = first.text();
+        else if (attribute.equalsIgnoreCase("Html")) extracted = first.html();
+        else extracted = first.attr(attribute);
+        if (regex != null && !extracted.isEmpty()) {
+            try {
+                java.util.regex.Matcher m =
+                        java.util.regex.Pattern.compile(regex).matcher(extracted);
+                if (m.find()) {
+                    extracted = m.groupCount() >= 1 ? m.group(1) : m.group(0);
+                }
+            } catch (Exception ignored) {
+            }
+        }
+        return extracted == null ? "" : extracted;
+    }
+
+    private static Elements selectStepWithExclusionsAndEq(Elements roots, String rawStep) {
+        String[] exclSplit = rawStep.split("--");
+        String mainSel = exclSplit[0].trim();
+        Elements selected = new Elements();
+        if (mainSel.isEmpty()) {
+            selected.addAll(roots);
+        } else if (mainSel.contains(":eq(")) {
+            selected = selectWithEqTokens(roots, mainSel);
+        } else {
+            for (Element root : roots) {
+                selected.addAll(root.select(mainSel));
+            }
+        }
+        if (exclSplit.length <= 1 || selected.isEmpty()) {
+            return selected;
+        }
+        Elements cleaned = new Elements();
+        for (Element el : selected) {
+            Element clone = el.clone();
+            for (int e = 1; e < exclSplit.length; e++) {
+                String ex = exclSplit[e].trim();
+                if (!ex.isEmpty()) {
+                    try {
+                        clone.select(ex).remove();
+                    } catch (Exception ignored) {
+                    }
+                }
+            }
+            cleaned.add(clone);
+        }
+        return cleaned;
+    }
+
+    private static Elements selectWithEqTokens(Elements roots, String mainSel) {
+        String[] tokens = mainSel.trim().split("\\s+");
+        Elements current = roots;
+        java.util.regex.Pattern eqPat = java.util.regex.Pattern.compile("^(.*?):eq\\((-?\\d+)\\)$");
+        for (String tok : tokens) {
+            if (tok.isEmpty()) continue;
+            java.util.regex.Matcher m = eqPat.matcher(tok);
+            Elements next = new Elements();
+            if (m.matches()) {
+                String css = m.group(1).trim();
+                int idx = Integer.parseInt(m.group(2));
+                String query = css.isEmpty() ? "*" : css;
+                for (Element root : current) {
+                    Elements found = root.select(query);
+                    int actual = idx < 0 ? found.size() + idx : idx;
+                    if (actual >= 0 && actual < found.size()) {
+                        next.add(found.get(actual));
+                    }
+                }
+            } else {
+                for (Element root : current) {
+                    next.addAll(root.select(tok));
+                }
+            }
+            current = next;
+            if (current.isEmpty()) break;
+        }
+        return current;
     }
 
     private String call(String function, Object... args) throws Exception {

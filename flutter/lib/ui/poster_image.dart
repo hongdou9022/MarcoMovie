@@ -1,4 +1,6 @@
 import 'dart:async';
+import '../core/doh_resolver.dart';
+import '../core/windows_system_proxy.dart';
 import '../core/artwork/canonical_artwork_matcher.dart';
 import '../core/artwork/hero_artwork_coordinator.dart';
 import '../core/curated_discovery.dart';
@@ -165,12 +167,21 @@ class PosterLoader {
   static const int _defaultMaxDiskBytes = 100 * 1024 * 1024;
   static const int _maxConcurrent = 32;
 
-  static final HttpClient _defaultClient = HttpClient()
-    ..connectionTimeout = const Duration(milliseconds: 3200)
-    ..idleTimeout = const Duration(seconds: 25)
-    ..maxConnectionsPerHost = 18
-    ..userAgent = null
-    ..autoUncompress = true;
+  static HttpClient _buildDefaultClient() {
+    final c = HttpClient()
+      ..connectionTimeout = const Duration(milliseconds: 4500)
+      ..idleTimeout = const Duration(seconds: 25)
+      ..maxConnectionsPerHost = 18
+      ..userAgent = null
+      ..autoUncompress = true
+      ..findProxy = WindowsSystemProxy.findProxyWithDirectFallback;
+    if (HttpOverrides.current == null) {
+      c.connectionFactory = CmsDohResolver.shared.connect;
+    }
+    return c;
+  }
+
+  static final HttpClient _defaultClient = _buildDefaultClient();
 
   @visibleForTesting
   static HttpClient Function()? debugHttpClientFactory;
@@ -229,6 +240,7 @@ class PosterLoader {
   static int _activeScrape = 0;
   static final Queue<Completer<void>> _scrapeWaiters =
       Queue<Completer<void>>();
+  static Directory? _customBaseDir;
   static Directory? _diskDir;
   static Future<Directory?>? _diskInitFuture;
   static bool _diskReady = false;
@@ -5719,6 +5731,35 @@ class PosterLoader {
     return false;
   }
 
+  /// Redirects rebuildable poster disk cache into `<baseDir>/marco_poster_cache_v7`
+  /// (or restores the platform default when [baseDir] is null).
+  static Future<Directory?> setCustomCacheDirectory(Directory? baseDir) async {
+    _customBaseDir = baseDir;
+    _diskDir = null;
+    _diskInitFuture = null;
+    _diskReady = false;
+    _startupDiskPruned = false;
+    return _ensureDiskDir();
+  }
+
+  static Future<int> diskCacheBytes() async {
+    try {
+      final dir = await _ensureDiskDir();
+      if (dir == null || !await dir.exists()) return 0;
+      var total = 0;
+      await for (final entity in dir.list(recursive: true, followLinks: false)) {
+        if (entity is File) {
+          try {
+            total += await entity.length();
+          } catch (_) {}
+        }
+      }
+      return total;
+    } catch (_) {
+      return 0;
+    }
+  }
+
   static Future<Directory?> _ensureDiskDir() {
     if (debugDiskDirOverride != null) {
       final dir = debugDiskDirOverride!;
@@ -5741,9 +5782,35 @@ class PosterLoader {
     if (_diskReady) return SynchronousFuture<Directory?>(_diskDir);
     return _diskInitFuture ??= () async {
       Directory? resolved;
+      final customBase = _customBaseDir;
+      if (customBase != null) {
+        try {
+          var basePath = customBase.path.trim();
+          while (basePath.length > 1 &&
+              (basePath.endsWith('/') || basePath.endsWith('\\'))) {
+            if (Platform.isWindows &&
+                basePath.length == 3 &&
+                basePath[1] == ':') {
+              break;
+            }
+            basePath = basePath.substring(0, basePath.length - 1);
+          }
+          final customPath =
+              (basePath.endsWith('/') || basePath.endsWith('\\'))
+                  ? '${basePath}marco_poster_cache_v7'
+                  : '$basePath${Platform.pathSeparator}marco_poster_cache_v7';
+          final customDir = Directory(customPath);
+          if (!await customDir.exists()) {
+            await customDir.create(recursive: true);
+          }
+          if (await customDir.exists()) {
+            resolved = customDir;
+          }
+        } catch (_) {}
+      }
       final isFlutterTest =
           !kIsWeb && Platform.environment.containsKey('FLUTTER_TEST');
-      if (!kIsWeb && !isFlutterTest) {
+      if (resolved == null && !kIsWeb && !isFlutterTest) {
         // Store rebuildable public posters in `Library/Caches` (never
         // iCloud-backed `Application Support`) so OS purge and our byte cap
         // keep storage strictly bounded.

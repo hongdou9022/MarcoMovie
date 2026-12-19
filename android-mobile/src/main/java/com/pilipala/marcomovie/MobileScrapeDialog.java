@@ -6,7 +6,9 @@ import android.text.InputType;
 import android.widget.EditText;
 import java.net.URLEncoder;
 import java.util.ArrayList;
+import java.util.Collections;
 import java.util.List;
+import java.util.Locale;
 import java.util.concurrent.TimeUnit;
 import okhttp3.OkHttpClient;
 import okhttp3.Request;
@@ -429,6 +431,7 @@ final class MobileScrapeDialog {
         a.toast("正在获取作品资料…");
         a.worker.execute(
                 () -> {
+                    if (a == null || a.isFinishing() || a.privateMode) return;
                     try {
                         String id = c.optString("id");
                         String provider = c.optString("provider");
@@ -520,15 +523,55 @@ final class MobileScrapeDialog {
                                 if (pic != null)
                                     c.put("poster", pic.optString("large", c.optString("poster")));
                             }
+                            if (!"movie".equals(c.optString("kind"))) {
+                                SeasonParser.SeasonMeta dMeta =
+                                        SeasonParser.parseSeasonMeta(
+                                                video != null && video.title != null
+                                                        ? video.title
+                                                        : c.optString("title"));
+                                int dSeason = Math.max(1, dMeta.seasonNumber);
+                                c.put("season", dSeason);
+                                java.util.Map<Integer, TmdbService.EpisodeStill> epMap =
+                                        fetchKeylessEpisodesSync(
+                                                a,
+                                                c.optString("title", video != null ? video.title : ""),
+                                                c.optString("year", ""),
+                                                dSeason);
+                                if (!epMap.isEmpty()) {
+                                    JSONObject titles = new JSONObject();
+                                    JSONObject overviews = new JSONObject();
+                                    JSONObject stills = new JSONObject();
+                                    for (java.util.Map.Entry<Integer, TmdbService.EpisodeStill> e :
+                                            epMap.entrySet()) {
+                                        TmdbService.EpisodeStill es = e.getValue();
+                                        if (es == null) continue;
+                                        String k = String.valueOf(e.getKey());
+                                        if (es.name != null && !es.name.isEmpty())
+                                            titles.put(k, es.name);
+                                        if (es.overview != null && !es.overview.isEmpty())
+                                            overviews.put(k, es.overview);
+                                        if (es.stillUrl != null && !es.stillUrl.isEmpty())
+                                            stills.put(k, es.stillUrl);
+                                    }
+                                    if (titles.length() > 0) c.put("episodes", titles);
+                                    if (overviews.length() > 0) c.put("episodeOverviews", overviews);
+                                    if (stills.length() > 0) c.put("episodeStills", stills);
+                                }
+                            }
                         } else {
-                            JSONObject bgmJson =
-                                    fetch(
-                                            "https://api.bgm.tv/v0/episodes?subject_id="
-                                                    + id
-                                                    + "&type=0&limit=100",
-                                            false);
-                            JSONObject titles = episodes(bgmJson);
-                            JSONObject overviews = episodeOverviews(bgmJson);
+                            java.util.Map<Integer, TmdbService.EpisodeStill> bgmEps =
+                                    fetchAllBangumiEpisodesSync(id);
+                            JSONObject titles = new JSONObject();
+                            JSONObject overviews = new JSONObject();
+                            for (java.util.Map.Entry<Integer, TmdbService.EpisodeStill> e :
+                                    bgmEps.entrySet()) {
+                                TmdbService.EpisodeStill es = e.getValue();
+                                if (es == null) continue;
+                                String k = String.valueOf(e.getKey());
+                                if (es.name != null && !es.name.isEmpty()) titles.put(k, es.name);
+                                if (es.overview != null && !es.overview.isEmpty())
+                                    overviews.put(k, es.overview);
+                            }
                             if (titles.length() > 0) c.put("episodes", titles);
                             if (overviews.length() > 0) c.put("episodeOverviews", overviews);
                         }
@@ -576,5 +619,434 @@ final class MobileScrapeDialog {
         latest++;
         a.toast(binding == null ? "已恢复片源资料" : "已绑定 · " + binding.optString("title"));
         update.run();
+    }
+
+    // ---- Automatic Keyless Episode Subtitle & Synopsis Scraper (Bangumi + TVMaze) ----
+    private static final java.util.concurrent.ConcurrentHashMap<
+                    String, java.util.Map<Integer, TmdbService.EpisodeStill>>
+            AUTO_EPISODE_MEM_CACHE = new java.util.concurrent.ConcurrentHashMap<>();
+    private static final long AUTO_EPISODE_CACHE_TTL_MS = 24L * 60L * 60L * 1000L;
+
+    private static String fetchRawText(String url, boolean douban) {
+        RequestScope scope = RequestScope.current();
+        if (scope != null && scope.cancelled) return null;
+        Request.Builder request =
+                new Request.Builder()
+                        .url(url)
+                        .header("User-Agent", douban ? Cms.USER_AGENT : "MarcoMovie/Android");
+        if (douban) request.header("Referer", "https://m.douban.com/");
+        okhttp3.Call call = HTTP.newCall(request.build());
+        final Runnable cancelHook = call::cancel;
+        if (scope != null) RequestScope.onCancel(cancelHook);
+        try (Response response = call.execute()) {
+            if (response.isSuccessful() && response.body() != null) {
+                return Cms.read(response.body().byteStream(), 1024 * 1024);
+            }
+        } catch (Exception ignored) {
+        } finally {
+            if (scope != null) RequestScope.offCancel(cancelHook);
+        }
+        return null;
+    }
+
+    static java.util.Map<Integer, TmdbService.EpisodeStill> fetchAllBangumiEpisodesSync(
+            String subjectId) {
+        java.util.Map<Integer, TmdbService.EpisodeStill> out = new java.util.LinkedHashMap<>();
+        if (subjectId == null || subjectId.trim().isEmpty()) return out;
+        String cleanId = subjectId.trim();
+        for (int offset = 0; offset < 400; offset += 100) {
+            String raw =
+                    fetchRawText(
+                            "https://api.bgm.tv/v0/episodes?subject_id="
+                                    + cleanId
+                                    + "&type=0&limit=100&offset="
+                                    + offset,
+                            false);
+            if (raw == null || raw.trim().isEmpty()) break;
+            try {
+                JSONObject json = new JSONObject(raw);
+                JSONArray items = json.optJSONArray("data");
+                if (items == null || items.length() == 0) break;
+                for (int i = 0; i < items.length(); i++) {
+                    JSONObject row = items.optJSONObject(i);
+                    if (row == null || row.optInt("type", 0) != 0) continue;
+                    double epVal = row.optDouble("ep", 0);
+                    double sortVal = row.optDouble("sort", 0);
+                    double n = (epVal > 0 && !Double.isNaN(epVal)) ? epVal : sortVal;
+                    if (!(n > 0 && n <= 9999 && n == (int) n)) continue;
+                    int epNum = (int) n;
+                    String name = Cms.optSafeString(row, "name_cn", "").trim();
+                    if (name.isEmpty()) name = Cms.optSafeString(row, "name", "").trim();
+                    String desc = Cms.optSafeString(row, "desc", "").trim();
+                    String airDate = Cms.optSafeString(row, "airdate", "").trim();
+                    int runtimeMin = parseDurationMinutes(Cms.optSafeString(row, "duration", ""));
+                    if (!name.isEmpty() || !desc.isEmpty()) {
+                        out.put(
+                                epNum,
+                                new TmdbService.EpisodeStill(
+                                        epNum, name, desc, "", airDate, runtimeMin));
+                    }
+                }
+                if (items.length() < 100) break;
+            } catch (Exception ignored) {
+                break;
+            }
+        }
+        return out;
+    }
+
+    private static int parseDurationMinutes(String raw) {
+        if (raw == null || raw.trim().isEmpty()) return 0;
+        String t = raw.trim();
+        try {
+            if (t.contains(":")) {
+                String[] parts = t.split(":");
+                if (parts.length == 3) {
+                    return Integer.parseInt(parts[0]) * 60 + Integer.parseInt(parts[1]);
+                }
+                if (parts.length == 2) {
+                    return Integer.parseInt(parts[0]);
+                }
+            }
+            String digits = t.replaceAll("[^0-9]", "");
+            if (!digits.isEmpty()) {
+                int v = Integer.parseInt(digits);
+                return v > 0 && v < 600 ? v : 0;
+            }
+        } catch (Exception ignored) {
+        }
+        return 0;
+    }
+
+    private static String normalizeScrapeMatchKey(String s) {
+        if (s == null) return "";
+        return s.trim()
+                .toLowerCase(Locale.ROOT)
+                .replaceAll("[\\s·:：\\-—_（）()【】\\[\\]《》〈〉\"“”'’!！?？,，.。/]+", "");
+    }
+
+    private static boolean hasSequelOrSpinoffMarker(String rem) {
+        if (rem == null || rem.isEmpty()) return false;
+        if (Character.isDigit(rem.charAt(0))) return true;
+        String low = rem.toLowerCase(Locale.ROOT);
+        String[] markers = {
+            "第",
+            "季",
+            "部",
+            "续",
+            "剧场版",
+            "电影版",
+            "番外",
+            "特别篇",
+            "总集篇",
+            "前篇",
+            "后篇",
+            "完结篇",
+            "season",
+            "part",
+            "ova",
+            "oad",
+            "special",
+            "movie",
+            "film",
+            "sp",
+            "ii",
+            "iii",
+            "iv",
+            "returns",
+            "reloaded"
+        };
+        for (String m : markers) {
+            if (low.contains(m)) return true;
+        }
+        for (int i = 0; i < low.length(); i++) {
+            if (Character.isDigit(low.charAt(i))) return true;
+        }
+        return false;
+    }
+
+    static boolean titleMatchesForAutoScrape(String queryTitle, String candidateTitle) {
+        String q = normalizeScrapeMatchKey(queryTitle);
+        String c = normalizeScrapeMatchKey(candidateTitle);
+        if (q.isEmpty() || c.isEmpty()) return false;
+        if (q.equals(c)) return true;
+        if (Math.min(q.length(), c.length()) < 3) return false;
+        if (c.startsWith(q) || q.startsWith(c)) {
+            String rem = c.length() > q.length() ? c.substring(q.length()) : q.substring(c.length());
+            if (hasSequelOrSpinoffMarker(rem)) return false;
+            int diff = rem.length();
+            return diff <= Math.max(4, Math.min(q.length(), c.length()) / 2);
+        }
+        return false;
+    }
+
+    static java.util.Map<Integer, TmdbService.EpisodeStill> parseTvMazeEpisodesJson(
+            String rawArray, int targetSeason) {
+        java.util.Map<Integer, TmdbService.EpisodeStill> out = new java.util.LinkedHashMap<>();
+        if (rawArray == null || !rawArray.trim().startsWith("[")) return out;
+        try {
+            JSONArray arr = new JSONArray(rawArray);
+            for (int i = 0; i < arr.length(); i++) {
+                JSONObject row = arr.optJSONObject(i);
+                if (row == null) continue;
+                int s = row.optInt("season", 1);
+                if (s != targetSeason) continue;
+                int num = row.optInt("number", 0);
+                if (num <= 0 || num > 9999) continue;
+                String name = Cms.optSafeString(row, "name", "").trim();
+                String summary = stripHtmlTags(Cms.optSafeString(row, "summary", ""));
+                String airDate = Cms.optSafeString(row, "airdate", "").trim();
+                int runtime = row.optInt("runtime", 0);
+                JSONObject img = row.optJSONObject("image");
+                String still = img != null ? Cms.optSafeString(img, "medium", "").trim() : "";
+                if (!still.startsWith("https://") && !still.startsWith("http://")) still = "";
+                if (name.isEmpty() && summary.isEmpty() && still.isEmpty()) continue;
+                out.put(num, new TmdbService.EpisodeStill(num, name, summary, still, airDate, runtime));
+            }
+        } catch (Exception ignored) {
+        }
+        return out;
+    }
+
+    static String stripHtmlTags(String html) {
+        if (html == null || html.isEmpty()) return "";
+        try {
+            return org.jsoup.Jsoup.parse(html)
+                    .text()
+                    .replace('\u00A0', ' ')
+                    .replaceAll("\\s+", " ")
+                    .trim();
+        } catch (Throwable ignored) {
+            return html.replaceAll("<[^>]+>", " ")
+                    .replace("&amp;", "&")
+                    .replace("&lt;", "<")
+                    .replace("&gt;", ">")
+                    .replace("&quot;", "\"")
+                    .replace("&#39;", "'")
+                    .replace("&nbsp;", " ")
+                    .replaceAll("\\s+", " ")
+                    .trim();
+        }
+    }
+
+    private static java.io.File autoEpisodeCacheFile(MainActivity a, String cacheKey) {
+        if (a == null || a.privateMode || a.getCacheDir() == null) return null;
+        java.io.File dir = new java.io.File(a.getCacheDir(), "episode_auto_scrape_v1");
+        if (!dir.exists()) dir.mkdirs();
+        return new java.io.File(dir, NetdiskCookieSync.sha256(cacheKey) + ".json");
+    }
+
+    private static java.util.Map<Integer, TmdbService.EpisodeStill> readAutoEpisodeDiskCache(
+            MainActivity a, String cacheKey) {
+        java.io.File f = autoEpisodeCacheFile(a, cacheKey);
+        if (f == null || !f.isFile()) return null;
+        if (System.currentTimeMillis() - f.lastModified() > AUTO_EPISODE_CACHE_TTL_MS) return null;
+        try {
+            String raw = Cms.read(new java.io.FileInputStream(f), 512 * 1024);
+            JSONObject obj = new JSONObject(raw);
+            java.util.Map<Integer, TmdbService.EpisodeStill> out = new java.util.LinkedHashMap<>();
+            java.util.Iterator<String> it = obj.keys();
+            while (it.hasNext()) {
+                String k = it.next();
+                JSONObject row = obj.optJSONObject(k);
+                if (row == null) continue;
+                int num = Integer.parseInt(k);
+                out.put(
+                        num,
+                        new TmdbService.EpisodeStill(
+                                num,
+                                row.optString("n", ""),
+                                row.optString("o", ""),
+                                row.optString("s", ""),
+                                row.optString("d", ""),
+                                row.optInt("r", 0)));
+            }
+            return out;
+        } catch (Exception ignored) {
+            return null;
+        }
+    }
+
+    private static void writeAutoEpisodeDiskCache(
+            MainActivity a, String cacheKey, java.util.Map<Integer, TmdbService.EpisodeStill> map) {
+        java.io.File f = autoEpisodeCacheFile(a, cacheKey);
+        if (f == null || map == null) return;
+        try {
+            JSONObject obj = new JSONObject();
+            for (java.util.Map.Entry<Integer, TmdbService.EpisodeStill> e : map.entrySet()) {
+                TmdbService.EpisodeStill es = e.getValue();
+                if (es == null) continue;
+                JSONObject row = new JSONObject();
+                if (es.name != null && !es.name.isEmpty()) row.put("n", es.name);
+                if (es.overview != null && !es.overview.isEmpty()) row.put("o", es.overview);
+                if (es.stillUrl != null && !es.stillUrl.isEmpty()) row.put("s", es.stillUrl);
+                if (es.airDate != null && !es.airDate.isEmpty()) row.put("d", es.airDate);
+                if (es.runtimeMinutes > 0) row.put("r", es.runtimeMinutes);
+                obj.put(String.valueOf(e.getKey()), row);
+            }
+            try (java.io.FileOutputStream fos = new java.io.FileOutputStream(f)) {
+                fos.write(obj.toString().getBytes(java.nio.charset.StandardCharsets.UTF_8));
+            }
+        } catch (Exception ignored) {
+        }
+    }
+
+    static java.util.Map<Integer, TmdbService.EpisodeStill> fetchKeylessEpisodesSync(
+            MainActivity a, String rawTitle, String year, int targetSeason) {
+        java.util.Map<Integer, TmdbService.EpisodeStill> empty = Collections.emptyMap();
+        if (a != null && a.privateMode) return empty;
+        if (rawTitle == null || rawTitle.trim().isEmpty()) return empty;
+        String cleanTitle = EpisodeNameCleaner.cleanSearchTitle(rawTitle);
+        String stripped = SeasonParser.stripSeriesEditionSuffix(cleanTitle);
+        if (!stripped.isEmpty()) cleanTitle = stripped;
+        if (cleanTitle.isEmpty()) return empty;
+        int season = Math.max(1, targetSeason);
+        String cacheKey = cleanTitle.toLowerCase(Locale.ROOT) + "|" + (year == null ? "" : year) + "|s" + season;
+
+        java.util.Map<Integer, TmdbService.EpisodeStill> memHit = AUTO_EPISODE_MEM_CACHE.get(cacheKey);
+        if (memHit != null) return memHit;
+        java.util.Map<Integer, TmdbService.EpisodeStill> diskHit = readAutoEpisodeDiskCache(a, cacheKey);
+        if (diskHit != null) {
+            AUTO_EPISODE_MEM_CACHE.put(cacheKey, diskHit);
+            return diskHit;
+        }
+
+        java.util.Map<Integer, TmdbService.EpisodeStill> result = new java.util.LinkedHashMap<>();
+        try {
+            String encoded = URLEncoder.encode(cleanTitle, "UTF-8");
+            // 1. Bangumi (strong Chinese anime / C-drama / J-drama episode titles & synopses)
+            String bgmSearchRaw =
+                    fetchRawText(
+                            "https://api.bgm.tv/search/subject/"
+                                    + encoded
+                                    + "?responseGroup=large&max_results=8",
+                            false);
+            if (bgmSearchRaw != null && bgmSearchRaw.trim().startsWith("{")) {
+                JSONObject bgmSearch = new JSONObject(bgmSearchRaw);
+                JSONArray list = bgmSearch.optJSONArray("list");
+                if (list != null) {
+                    String bestId = "";
+                    for (int i = 0; i < Math.min(list.length(), 8); i++) {
+                        JSONObject item = list.optJSONObject(i);
+                        if (item == null) continue;
+                        int type = item.optInt("type", 0);
+                        // 2=Anime, 6=Real/TV drama
+                        if (type != 2 && type != 6) continue;
+                        if (item.optBoolean("nsfw", false)) continue;
+                        int epsCount = item.optInt("eps_count", item.optInt("eps", -1));
+                        if (epsCount == 1) continue;
+                        String nCn = Cms.optSafeString(item, "name_cn", "").trim();
+                        String nRaw = Cms.optSafeString(item, "name", "").trim();
+                        String air = Cms.optSafeString(item, "air_date", "").trim();
+                        String itemYear = air.length() >= 4 ? air.substring(0, 4) : "";
+                        boolean yearOk =
+                                year == null
+                                        || year.isEmpty()
+                                        || itemYear.isEmpty()
+                                        || year.equals(itemYear);
+                        SeasonParser.SeasonMeta cnMeta = SeasonParser.parseSeasonMeta(nCn);
+                        SeasonParser.SeasonMeta rawMeta = SeasonParser.parseSeasonMeta(nRaw);
+                        int candSeason =
+                                cnMeta.seasonNumber > 1
+                                        ? cnMeta.seasonNumber
+                                        : (rawMeta.seasonNumber > 1 ? rawMeta.seasonNumber : 1);
+                        boolean seasonOk = candSeason == season;
+                        String cnBase =
+                                !cnMeta.baseTitle.isEmpty()
+                                        ? SeasonParser.stripSeriesEditionSuffix(cnMeta.baseTitle)
+                                        : nCn;
+                        String rawBase =
+                                !rawMeta.baseTitle.isEmpty()
+                                        ? SeasonParser.stripSeriesEditionSuffix(rawMeta.baseTitle)
+                                        : nRaw;
+                        if (yearOk
+                                && seasonOk
+                                && (titleMatchesForAutoScrape(cleanTitle, cnBase)
+                                        || titleMatchesForAutoScrape(cleanTitle, rawBase))) {
+                            bestId = String.valueOf(item.optInt("id", 0));
+                            break;
+                        }
+                    }
+                    if (!bestId.isEmpty() && !"0".equals(bestId)) {
+                        result = fetchAllBangumiEpisodesSync(bestId);
+                    }
+                }
+            }
+
+            // 2. TVMaze zero-key fallback (international / English / multi-season TV shows)
+            if (result.isEmpty()) {
+                String tvmRaw =
+                        fetchRawText("https://api.tvmaze.com/search/shows?q=" + encoded, false);
+                if (tvmRaw != null && tvmRaw.trim().startsWith("[")) {
+                    JSONArray arr = new JSONArray(tvmRaw);
+                    int bestShowId = 0;
+                    for (int i = 0; i < Math.min(arr.length(), 6); i++) {
+                        JSONObject wrap = arr.optJSONObject(i);
+                        JSONObject show = wrap != null ? wrap.optJSONObject("show") : null;
+                        if (show == null) continue;
+                        String showName = Cms.optSafeString(show, "name", "").trim();
+                        String premiered = Cms.optSafeString(show, "premiered", "").trim();
+                        String showYear = premiered.length() >= 4 ? premiered.substring(0, 4) : "";
+                        boolean yearOk =
+                                year == null
+                                        || year.isEmpty()
+                                        || showYear.isEmpty()
+                                        || year.equals(showYear);
+                        if (yearOk && titleMatchesForAutoScrape(cleanTitle, showName)) {
+                            bestShowId = show.optInt("id", 0);
+                            break;
+                        }
+                    }
+                    if (bestShowId > 0) {
+                        String epsRaw =
+                                fetchRawText(
+                                        "https://api.tvmaze.com/shows/" + bestShowId + "/episodes",
+                                        false);
+                        result = parseTvMazeEpisodesJson(epsRaw, season);
+                    }
+                }
+            }
+        } catch (Exception ignored) {
+        }
+
+        if (AUTO_EPISODE_MEM_CACHE.size() > 128) AUTO_EPISODE_MEM_CACHE.clear();
+        AUTO_EPISODE_MEM_CACHE.put(cacheKey, result);
+        if (!result.isEmpty()) {
+            writeAutoEpisodeDiskCache(a, cacheKey, result);
+        }
+        return result;
+    }
+
+    static void autoScrapeEpisodesKeylessAsync(
+            final MainActivity a,
+            final Cms.Video video,
+            final TmdbService.Callback<java.util.Map<Integer, TmdbService.EpisodeStill>> callback) {
+        if (a == null || a.isFinishing() || a.privateMode || video == null || callback == null) {
+            return;
+        }
+        final TmdbService.SmartDetailQuery smart = TmdbService.buildSmartDetailQuery(video);
+        if (smart == null || "movie".equals(smart.preferredType)) return;
+        final int ticket = a.generation;
+        final TvSearchContext scope = new TvSearchContext(a.config, a.privateMode, a.engineEpoch);
+        a.submitPage(
+                () -> {
+                    java.util.Map<Integer, TmdbService.EpisodeStill> eps =
+                            fetchKeylessEpisodesSync(a, smart.title, smart.year, smart.season);
+                    if (eps.isEmpty() && !smart.fallbackTitle.isEmpty()) {
+                        eps =
+                                fetchKeylessEpisodesSync(
+                                        a, smart.fallbackTitle, smart.year, smart.season);
+                    }
+                    final java.util.Map<Integer, TmdbService.EpisodeStill> finalEps = eps;
+                    a.ui.post(
+                            () -> {
+                                if (a.isFinishing()
+                                        || ticket != a.generation
+                                        || !scope.matchesSession(a.config, a.privateMode)) {
+                                    return;
+                                }
+                                callback.onResult(finalEps);
+                            });
+                });
     }
 }

@@ -41,6 +41,114 @@ class DanmakuView extends View implements AutoCloseable {
     private static final Typeface DANMAKU_TYPEFACE = Typeface.create("sans-serif", Typeface.BOLD);
     private static final float MIN_BOTTOM_SAFE_INSET_DP = 44f;
 
+    static String resolveFontFamilyName(int fontStyle, int fontWeight) {
+        int s = DanmuSettingsPanel.clampFontStyle(fontStyle);
+        int w = DanmuSettingsPanel.clampFontWeight(fontWeight);
+        switch (s) {
+            case DanmuSettingsPanel.FONT_STYLE_SERIF:
+                return "serif";
+            case DanmuSettingsPanel.FONT_STYLE_CONDENSED:
+                return "sans-serif-condensed";
+            case DanmuSettingsPanel.FONT_STYLE_MONO:
+                return "monospace";
+            case DanmuSettingsPanel.FONT_STYLE_ITALIC:
+            case DanmuSettingsPanel.FONT_STYLE_SANS:
+            default:
+                if (w <= 20) return "sans-serif-light";
+                if (w >= 85) return "sans-serif-black";
+                if (w >= 46 && w <= 64) return "sans-serif-medium";
+                return "sans-serif";
+        }
+    }
+
+    static int resolveTypefaceStyle(int fontStyle, int fontWeight) {
+        int s = DanmuSettingsPanel.clampFontStyle(fontStyle);
+        int w = DanmuSettingsPanel.clampFontWeight(fontWeight);
+        boolean italic = s == DanmuSettingsPanel.FONT_STYLE_ITALIC;
+        boolean bold = w >= 65;
+        if (bold && italic) return Typeface.BOLD_ITALIC;
+        if (bold) return Typeface.BOLD;
+        if (italic) return Typeface.ITALIC;
+        return Typeface.NORMAL;
+    }
+
+    static float resolveTextSkewX(int fontStyle) {
+        return DanmuSettingsPanel.clampFontStyle(fontStyle) == DanmuSettingsPanel.FONT_STYLE_ITALIC
+                ? -0.22f
+                : 0f;
+    }
+
+    static float resolveTextScaleX(int fontStyle) {
+        return DanmuSettingsPanel.clampFontStyle(fontStyle)
+                        == DanmuSettingsPanel.FONT_STYLE_CONDENSED
+                ? 0.86f
+                : 1.0f;
+    }
+
+    static int resolveCssFontWeight(int fontWeight) {
+        int w = DanmuSettingsPanel.clampFontWeight(fontWeight);
+        return Math.max(100, Math.min(900, 300 + Math.round(w * 6f)));
+    }
+
+    static boolean shouldUseFakeBold(int fontWeight) {
+        int w = DanmuSettingsPanel.clampFontWeight(fontWeight);
+        return w >= 85;
+    }
+
+    static float resolveStrokeWidthDp(int fontWeight) {
+        int w = DanmuSettingsPanel.clampFontWeight(fontWeight);
+        return Math.round((1.2f + (w / 100f) * 2.0f) * 100f) / 100f;
+    }
+
+    static Typeface resolveTypeface(int fontStyle, int fontWeight) {
+        int s = DanmuSettingsPanel.clampFontStyle(fontStyle);
+        int w = DanmuSettingsPanel.clampFontWeight(fontWeight);
+        try {
+            // Keep base typeface upright for FONT_STYLE_ITALIC and rely on Paint.setTextSkewX(-0.22f)
+            // so both CJK and Latin tilt uniformly without double-skewing Latin glyphs.
+            int baseStyle = w >= 65 ? Typeface.BOLD : Typeface.NORMAL;
+            Typeface base = Typeface.create(resolveFontFamilyName(s, w), baseStyle);
+            if (base == null) base = DANMAKU_TYPEFACE;
+            if (android.os.Build.VERSION.SDK_INT >= 28) {
+                try {
+                    java.lang.reflect.Method createWeighted =
+                            Typeface.class.getMethod(
+                                    "create", Typeface.class, int.class, boolean.class);
+                    Object weighted =
+                            createWeighted.invoke(null, base, resolveCssFontWeight(w), false);
+                    if (weighted instanceof Typeface) {
+                        return (Typeface) weighted;
+                    }
+                } catch (Throwable ignored) {
+                }
+            }
+            return base;
+        } catch (Throwable ignored) {
+            return DANMAKU_TYPEFACE;
+        }
+    }
+
+    static void applyTypographyToPaint(
+            Paint target, Typeface tf, int fontStyle, int fontWeight, boolean isStroke) {
+        if (target == null) return;
+        target.setTypeface(tf != null ? tf : resolveTypeface(fontStyle, fontWeight));
+        boolean fakeBold = !isStroke && shouldUseFakeBold(fontWeight);
+        float skewX = resolveTextSkewX(fontStyle);
+        float scaleX = resolveTextScaleX(fontStyle);
+        try {
+            target.setFakeBoldText(fakeBold);
+        } catch (Throwable ignored) {
+        }
+        try {
+            target.setTextSkewX(skewX);
+        } catch (Throwable ignored) {
+        }
+        try {
+            target.setTextScaleX(scaleX);
+        } catch (Throwable ignored) {
+        }
+    }
+
     /** Sample again while paused or buffering so playback can resume the animation loop. */
     static final long PAUSED_REDRAW_DELAY_MS = 250L;
 
@@ -80,6 +188,8 @@ class DanmakuView extends View implements AutoCloseable {
     float playSpeed = 1.0f;
     long timeOffsetMs = 0L;
     int configuredMaxRows = 14;
+    int fontStyle = DanmuSettingsPanel.FONT_STYLE_SANS;
+    int fontWeight = DanmuSettingsPanel.DEFAULT_FONT_WEIGHT;
     float subtitleBottomClearanceDp = MIN_BOTTOM_SAFE_INSET_DP;
     private boolean pipMode = false;
 
@@ -117,13 +227,18 @@ class DanmakuView extends View implements AutoCloseable {
         super(context);
         this.clock = clock;
         setImportantForAccessibility(IMPORTANT_FOR_ACCESSIBILITY_NO);
-        paint.setTypeface(DANMAKU_TYPEFACE);
         paint.setStyle(Paint.Style.FILL);
-        strokePaint.setTypeface(DANMAKU_TYPEFACE);
         strokePaint.setStyle(Paint.Style.STROKE);
         strokePaint.setStrokeJoin(Paint.Join.ROUND);
         strokePaint.setStrokeCap(Paint.Cap.ROUND);
         strokePaint.setColor(0xd8000000);
+        applyTypography();
+    }
+
+    private void applyTypography() {
+        Typeface tf = resolveTypeface(fontStyle, fontWeight);
+        applyTypographyToPaint(paint, tf, fontStyle, fontWeight, false);
+        applyTypographyToPaint(strokePaint, tf, fontStyle, fontWeight, true);
     }
 
     void enabled(boolean value) {
@@ -196,20 +311,27 @@ class DanmakuView extends View implements AutoCloseable {
         invalidate();
     }
 
-    void applyConfig(DanmuSettingsPanel.DanmuConfig config) {
+    void applyStyleOnly(DanmuSettingsPanel.DanmuConfig config) {
         if (config == null) return;
         boolean offsetChanged = timeOffsetMs != config.timeOffsetMs;
+        boolean typographyChanged =
+                fontStyle != config.fontStyle
+                        || fontWeight != config.fontWeight
+                        || Math.abs(textSize - config.fontSizeSp) > 0.01f;
         tvMode = config.tvProfile;
         ink.configure(config.colors);
         opacity = config.opacity;
         area = config.displayArea;
         textSize = config.fontSizeSp;
+        fontStyle = config.fontStyle;
+        fontWeight = config.fontWeight;
         speedMultiplier = config.speedMultiplier;
         timeOffsetMs = config.timeOffsetMs;
         showScroll = config.showScroll;
         showTop = config.showTop;
         showBottom = config.showBottom;
         configuredMaxRows = config.maxRows;
+        applyTypography();
         if (tvMode) {
             tvPacingMonitor.setCeilingRows(configuredMaxRows);
         }
@@ -226,11 +348,17 @@ class DanmakuView extends View implements AutoCloseable {
         if (filterChanged) {
             rebuildFilteredLegacyItems();
         }
-        if (offsetChanged) {
+        if (offsetChanged || typographyChanged) {
             layoutEngine.reset();
         } else if (filterChanged) {
             layoutEngine.onBlockFilterChanged(blockFilter);
         }
+        invalidate();
+    }
+
+    void applyConfig(DanmuSettingsPanel.DanmuConfig config) {
+        if (config == null) return;
+        applyStyleOnly(config);
         enabled(config.enabled);
     }
 
@@ -713,7 +841,8 @@ class DanmakuView extends View implements AutoCloseable {
                 pipMode ? Math.max(8f * density, pxSize * pipScale) : pxSize;
         paint.setTextSize(effectivePxSize);
         strokePaint.setTextSize(effectivePxSize);
-        strokePaint.setStrokeWidth(Math.max(1.0f, 2.4f * density * pipScale));
+        strokePaint.setStrokeWidth(
+                Math.max(1.0f, resolveStrokeWidthDp(fontWeight) * density * pipScale));
 
         int alpha = Math.max(0, Math.min(255, Math.round(opacity * 255f)));
         strokePaint.setAlpha(Math.min(255, Math.round(alpha * 0.90f)));

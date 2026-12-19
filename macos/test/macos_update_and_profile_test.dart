@@ -96,7 +96,7 @@ void main() {
       final client = MockClient((req) async {
         calls++;
         if (req.url.host != 'api.github.com') {
-          expect(req.url.path, '/movie/updates/macos.json');
+          expect(req.url.path, '/movie/updates/macos-ota.json');
           return http.Response('', 503);
         }
         return http.Response.bytes(

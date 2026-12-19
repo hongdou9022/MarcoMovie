@@ -532,7 +532,7 @@ public final class LocalHeaderProxyServer: @unchecked Sendable {
     private static let prewarmTtlSeconds: TimeInterval = 60.0
     private static let prewarmMaxBodyBytes = 2 * 1024 * 1024
     private static let maxManifestBytes = 4 * 1024 * 1024
-    private static let disguisedTsProbeMaxBytes = 65_536
+    private static let disguisedTsProbeMaxBytes = 262_144
     private static let knownMediaExtensions: Set<String> = [
         "mp4", "mkv", "mov", "ts", "flv", "webm", "m4s", "mp3",
         "aac", "flac", "mpd", "avi", "wmv", "mpg", "mpeg", "m4v", "m4a",
@@ -604,6 +604,8 @@ public final class LocalHeaderProxyServer: @unchecked Sendable {
             return "application/vnd.apple.mpegurl"
         case "mp4", "m4v":
             return "video/mp4"
+        case "m4s":
+            return "video/iso.segment"
         case "mov":
             return "video/quicktime"
         case "mkv":
@@ -796,6 +798,7 @@ public final class LocalHeaderProxyServer: @unchecked Sendable {
         let allowInvalidCert: Bool
         let contentTypeHint: String?
         let fileNameHint: String?
+        let inlineManifest: String?
         let createdAt: Date
     }
 
@@ -1124,7 +1127,9 @@ public final class LocalHeaderProxyServer: @unchecked Sendable {
     /// (and, when HLS, the first variant playlist / first media segment) in a bounded LRU cache
     /// (max 12 entries, 60s TTL, max 2 MiB/entry) so playback startup hits memory immediately.
     public func prewarmSession(_ sessionId: String) async {
-        guard let streamSession = withLock({ sessions[sessionId] }) else { return }
+        guard let streamSession = withLock({ sessions[sessionId] }),
+              streamSession.inlineManifest == nil
+        else { return }
         do {
             guard let (rootResolvedUrl, rootResp) = try await fetchFollowingRedirects(
                 targetUrl: streamSession.rootUrl,
@@ -1501,7 +1506,8 @@ public final class LocalHeaderProxyServer: @unchecked Sendable {
         adHosts: [String] = [],
         allowInvalidCert: Bool = false,
         contentTypeHint: String? = nil,
-        fileNameHint: String? = nil
+        fileNameHint: String? = nil,
+        inlineManifest: String? = nil
     ) async throws -> (sessionId: String, proxyUrl: URL) {
         let activePort = try await startIfNeeded()
         var tokenBytes = [UInt8](repeating: 0, count: 12)
@@ -1519,6 +1525,7 @@ public final class LocalHeaderProxyServer: @unchecked Sendable {
             allowInvalidCert: allowInvalidCert,
             contentTypeHint: contentTypeHint,
             fileNameHint: fileNameHint,
+            inlineManifest: inlineManifest,
             createdAt: Date()
         )
 
@@ -1538,11 +1545,13 @@ public final class LocalHeaderProxyServer: @unchecked Sendable {
         }
         for h in evictedHandles { h.cancel() }
 
-        let leaf = Self.proxyLeafFileName(
-            for: url,
-            contentTypeHint: contentTypeHint,
-            fileNameHint: fileNameHint
-        )
+        let leaf = inlineManifest != nil
+            ? "master.m3u8"
+            : Self.proxyLeafFileName(
+                for: url,
+                contentTypeHint: contentTypeHint,
+                fileNameHint: fileNameHint
+            )
         guard let proxyUrl = URL(string: "http://127.0.0.1:\(activePort)/proxy/\(sessionId)/\(leaf)") else {
             throw MarcoError.networkFailure("无法构造本地代理播放地址")
         }
@@ -1583,6 +1592,45 @@ public final class LocalHeaderProxyServer: @unchecked Sendable {
             allowInvalidCert: allowInvalidCert,
             contentTypeHint: contentTypeHint,
             fileNameHint: fileNameHint
+        )
+    }
+
+    /// Registers an inline synthesized `#EXTM3U` manifest (e.g. decoded from a spider `data:` URI)
+    /// so all segment/variant URIs inside it are rewritten through loopback with header & disguised-TS washing.
+    public func registerInlineM3u8WithId(
+        manifestText: String,
+        baseUrl: URL,
+        headers: [String: String],
+        isLive: Bool = false,
+        stripHlsAds: Bool = true,
+        adHosts: [String] = [],
+        allowInvalidCert: Bool = false
+    ) async throws -> (sessionId: String, proxyUrl: URL) {
+        let host = (baseUrl.host ?? "").lowercased()
+        let isLoopback = (host == "127.0.0.1" || host == "localhost" || host == "::1")
+        let hasMediaAuth = headers.keys.contains { key in
+            let lk = key.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+            return lk == "authorization" || lk == "x-emby-token" || lk == "x-emby-authorization" || lk == "x-plex-token"
+        }
+        let policy = NetdiskHeaderPolicy(
+            originUrl: baseUrl,
+            baseHeaders: headers,
+            cookieDomains: [],
+            allowInsecureLoopbackCredentials: isLoopback,
+            allowSameOriginHttpCredentials: hasMediaAuth,
+            defaultUserAgent: CmsClient.defaultSafariUserAgent,
+            isGeneralCmsStream: true
+        )
+        return try await registerStreamWithId(
+            url: baseUrl,
+            policy: policy,
+            isLive: isLive,
+            stripHlsAds: stripHlsAds,
+            adHosts: adHosts,
+            allowInvalidCert: allowInvalidCert,
+            contentTypeHint: "application/vnd.apple.mpegurl",
+            fileNameHint: "master.m3u8",
+            inlineManifest: manifestText
         )
     }
 
@@ -1712,49 +1760,80 @@ public final class LocalHeaderProxyServer: @unchecked Sendable {
         return false
     }
 
-    /// Detects a fake image/padding prefix (e.g. PNG/JPG/GIF/BMP) prepended before an unencrypted
-    /// 188-byte MPEG-TS packet stream and returns its byte offset. Returns `0` for standard media.
-    public static func findDisguisedTsOffset(_ prefix: Data) -> Int {
+    private static func isKnownNonTsContainerPrefix(_ bytes: [UInt8]) -> Bool {
+        if bytes.count >= 3 && bytes[0] == 0x49 && bytes[1] == 0x44 && bytes[2] == 0x33 { return true }
+        if bytes.count >= 4 {
+            if bytes[0] == 0x46 && bytes[1] == 0x4C && bytes[2] == 0x56 { return true }
+            if bytes[0] == 0x1A && bytes[1] == 0x45 && bytes[2] == 0xDF && bytes[3] == 0xA3 { return true }
+        }
+        if bytes.count >= 8 {
+            let box = String(bytes: bytes[4..<8], encoding: .isoLatin1) ?? ""
+            if ["ftyp", "styp", "moof", "moov", "mdat", "sidx", "free", "wide"].contains(box) {
+                return true
+            }
+        }
+        if bytes.count >= 6 {
+            var s = 0
+            if bytes.count >= 3 && bytes[0] == 0xEF && bytes[1] == 0xBB && bytes[2] == 0xBF { s = 3 }
+            while s < bytes.count && (bytes[s] == 0x20 || bytes[s] == 0x09 || bytes[s] == 0x0D || bytes[s] == 0x0A) {
+                s += 1
+            }
+            if s + 7 <= bytes.count, String(bytes: bytes[s..<(s + 7)], encoding: .isoLatin1) == "#EXTM3U" { return true }
+            if s + 6 <= bytes.count, String(bytes: bytes[s..<(s + 6)], encoding: .isoLatin1) == "WEBVTT" { return true }
+        }
+        return false
+    }
+
+    /// Detects a fake image/padding prefix (e.g. PNG/JPG/GIF/BMP/WebP or custom CDN padding) prepended
+    /// before an unencrypted 188-byte MPEG-TS packet stream and returns its byte offset. Returns `0` for standard media.
+    public static func findDisguisedTsOffset(
+        _ prefix: Data,
+        allowExtendedGarbageScan: Bool = false,
+        isCompletePayload: Bool = true
+    ) -> Int {
         let hasImageMagic = hasFakeImageHeaderMagic(prefix)
-        let scanCap = hasImageMagic ? 65_536 : 3_072
-        let bytes = [UInt8](prefix.prefix(scanCap + 384))
+        let useStrictFourPacketCheck = allowExtendedGarbageScan && !hasImageMagic
+        let scanCap = (hasImageMagic || allowExtendedGarbageScan) ? Self.disguisedTsProbeMaxBytes : 16_384
+        let bytes = [UInt8](prefix.prefix(scanCap + 576))
         guard bytes.count >= 189 else { return 0 }
         // GIF magic starts with 0x47 ('G'), so only short-circuit raw 0x47 TS when no fake image header is present.
         if !hasImageMagic && bytes[0] == 0x47 {
+            if bytes.count >= 377 {
+                if bytes[188] == 0x47 && bytes[376] == 0x47 { return 0 }
+            } else if isCompletePayload && bytes[188] == 0x47 {
+                return 0
+            }
+        }
+
+        if !hasImageMagic && isKnownNonTsContainerPrefix(bytes) {
             return 0
         }
 
-        if !hasImageMagic {
-            // Never strip ID3, FLV, EBML (MKV/WebM), MP4/fMP4 boxes, #EXTM3U, WEBVTT
-            if bytes.count >= 3 && bytes[0] == 0x49 && bytes[1] == 0x44 && bytes[2] == 0x33 { return 0 }
-            if bytes.count >= 4 {
-                if bytes[0] == 0x46 && bytes[1] == 0x4C && bytes[2] == 0x56 { return 0 }
-                if bytes[0] == 0x1A && bytes[1] == 0x45 && bytes[2] == 0xDF && bytes[3] == 0xA3 { return 0 }
-            }
-            if bytes.count >= 8 {
-                let box = String(bytes: bytes[4..<8], encoding: .isoLatin1) ?? ""
-                if ["ftyp", "styp", "moof", "moov", "mdat", "sidx", "free", "wide"].contains(box) {
-                    return 0
-                }
-            }
-            if bytes.count >= 7 {
-                var s = 0
-                if bytes[0] == 0xEF && bytes[1] == 0xBB && bytes[2] == 0xBF { s = 3 }
-                while s < bytes.count && (bytes[s] == 0x20 || bytes[s] == 0x09 || bytes[s] == 0x0D || bytes[s] == 0x0A) {
-                    s += 1
-                }
-                if s + 7 <= bytes.count, String(bytes: bytes[s..<(s + 7)], encoding: .isoLatin1) == "#EXTM3U" { return 0 }
-                if s + 6 <= bytes.count, String(bytes: bytes[s..<(s + 6)], encoding: .isoLatin1) == "WEBVTT" { return 0 }
-            }
+        func isValidTsHeader(at offset: Int) -> Bool {
+            guard offset + 3 < bytes.count else { return false }
+            // Sync byte 0x47, Transport Error Indicator (bit 7 of byte 1) == 0,
+            // and adaptation_field_control (bits 5..4 of byte 3) != reserved 00.
+            return bytes[offset] == 0x47
+                && (bytes[offset + 1] & 0x80) == 0
+                && (bytes[offset + 3] & 0x30) != 0
         }
 
         let maxOffset = min(bytes.count - 189, scanCap)
         guard maxOffset >= 1 else { return 0 }
         for i in 1...maxOffset {
             if bytes[i] != 0x47 { continue }
-            if bytes.count >= i + 377 {
+            if useStrictFourPacketCheck {
+                guard bytes.count >= i + 568 else { break }
+                if isValidTsHeader(at: i)
+                    && isValidTsHeader(at: i + 188)
+                    && isValidTsHeader(at: i + 376)
+                    && isValidTsHeader(at: i + 564)
+                {
+                    return i
+                }
+            } else if bytes.count >= i + 377 {
                 if bytes[i + 188] == 0x47 && bytes[i + 376] == 0x47 { return i }
-            } else if bytes[i + 188] == 0x47 {
+            } else if isCompletePayload && (hasImageMagic || i <= 3_072) && bytes[i + 188] == 0x47 {
                 return i
             }
         }
@@ -1994,7 +2073,12 @@ public final class LocalHeaderProxyServer: @unchecked Sendable {
         sessionId: String
     ) -> String {
         let baseStr = baseUrl.absoluteString
-        func makeProxyUrl(_ rawRef: String) -> String {
+        func makeProxyUrl(
+            _ rawRef: String,
+            forcePlaylistLeaf: Bool = false,
+            isEncryptedMediaSegment: Bool = false,
+            isRawKeyOrMapAsset: Bool = false
+        ) -> String {
             let trimmed = rawRef.trimmingCharacters(in: .whitespacesAndNewlines)
             guard !trimmed.isEmpty else { return rawRef }
             let resolved = CmsParser.resolveUrl(base: baseStr, relative: trimmed)
@@ -2017,38 +2101,89 @@ public final class LocalHeaderProxyServer: @unchecked Sendable {
                 rawExt = (lastComp as NSString).pathExtension.lowercased()
             }
             let suffix: String
-            if rawExt == "m3u8" || rawExt == "m3u"
+            if forcePlaylistLeaf
+                || rawExt == "m3u8" || rawExt == "m3u"
                 || pathLower.hasSuffix(".m3u8") || pathLower.hasSuffix(".m3u")
             {
                 suffix = "sub.m3u8"
+            } else if isRawKeyOrMapAsset && rawExt.isEmpty {
+                suffix = "asset.bin"
             } else if Self.hlsKnownSegmentExtensions.contains(rawExt) {
                 suffix = "seg.\(rawExt)"
             } else {
                 suffix = "seg.ts"
             }
-            return "http://127.0.0.1:\(proxyPort)/proxy/\(sessionId)/\(suffix)?u=\(b64)"
+            var out = "http://127.0.0.1:\(proxyPort)/proxy/\(sessionId)/\(suffix)?u=\(b64)"
+            if suffix != "sub.m3u8" {
+                if isEncryptedMediaSegment {
+                    out += "&enc=1"
+                } else if isRawKeyOrMapAsset {
+                    out += "&raw=1"
+                }
+            }
+            return out
+        }
+
+        func parseKeyEncryptionActive(_ upperTag: String) -> Bool? {
+            guard upperTag.hasPrefix("#EXT-X-KEY:"),
+                  let methodRange = upperTag.range(of: "METHOD=")
+            else {
+                return nil
+            }
+            let afterMethod = upperTag[methodRange.upperBound...]
+            let endIdx = afterMethod.firstIndex(where: { $0 == "," || $0.isWhitespace }) ?? afterMethod.endIndex
+            let methodVal = afterMethod[..<endIdx]
+                .trimmingCharacters(in: CharacterSet(charactersIn: "\"' "))
+            guard !methodVal.isEmpty else { return nil }
+            return methodVal != "NONE"
         }
 
         let uriAttrRegex = try? NSRegularExpression(pattern: #"URI="([^"]+)""#, options: [.caseInsensitive])
-        let lines = manifest.components(separatedBy: .newlines)
+        var normalizedManifest = manifest
+        while normalizedManifest.hasPrefix("\u{FEFF}") {
+            normalizedManifest.removeFirst()
+        }
+        let lines = normalizedManifest.components(separatedBy: .newlines)
         var rewritten: [String] = []
         rewritten.reserveCapacity(lines.count)
+        var expectVariantPlaylistUri = false
+        var activeKeyEncrypted = false
 
         for rawLine in lines {
-            let trimmed = rawLine.trimmingCharacters(in: .whitespacesAndNewlines)
+            var trimmed = rawLine.trimmingCharacters(in: .whitespacesAndNewlines)
+            while trimmed.hasPrefix("\u{FEFF}") {
+                trimmed.removeFirst()
+            }
             if trimmed.isEmpty {
                 rewritten.append("")
                 continue
             }
             if trimmed.hasPrefix("#") {
-                if let regex = uriAttrRegex, trimmed.uppercased().contains("URI=\"") {
+                let upperTag = trimmed.uppercased()
+                if upperTag.hasPrefix("#EXT-X-STREAM-INF") {
+                    expectVariantPlaylistUri = true
+                }
+                if let encState = parseKeyEncryptionActive(upperTag) {
+                    activeKeyEncrypted = encState
+                }
+                let attrPointsToPlaylist = upperTag.hasPrefix("#EXT-X-MEDIA:")
+                    || upperTag.hasPrefix("#EXT-X-I-FRAME-STREAM-INF:")
+                let isKeyOrSessionKey = upperTag.hasPrefix("#EXT-X-KEY:")
+                    || upperTag.hasPrefix("#EXT-X-SESSION-KEY:")
+                let isMapInitAsset = upperTag.hasPrefix("#EXT-X-MAP:")
+                if let regex = uriAttrRegex, upperTag.contains("URI=\"") {
                     let ns = trimmed as NSString
                     let matches = regex.matches(in: trimmed, range: NSRange(location: 0, length: ns.length))
                     if !matches.isEmpty {
                         let mutable = NSMutableString(string: trimmed)
                         for m in matches.reversed() {
                             let innerUri = ns.substring(with: m.range(at: 1))
-                            let proxied = makeProxyUrl(innerUri)
+                            let proxied = makeProxyUrl(
+                                innerUri,
+                                forcePlaylistLeaf: attrPointsToPlaylist,
+                                isEncryptedMediaSegment: isMapInitAsset && activeKeyEncrypted,
+                                isRawKeyOrMapAsset: isKeyOrSessionKey
+                            )
                             mutable.replaceCharacters(in: m.range, with: "URI=\"\(proxied)\"")
                         }
                         rewritten.append(mutable as String)
@@ -2058,7 +2193,15 @@ public final class LocalHeaderProxyServer: @unchecked Sendable {
                 rewritten.append(trimmed)
                 continue
             }
-            rewritten.append(makeProxyUrl(trimmed))
+            let forceSubPlaylist = expectVariantPlaylistUri
+            expectVariantPlaylistUri = false
+            rewritten.append(
+                makeProxyUrl(
+                    trimmed,
+                    forcePlaylistLeaf: forceSubPlaylist,
+                    isEncryptedMediaSegment: !forceSubPlaylist && activeKeyEncrypted
+                )
+            )
         }
         return rewritten.joined(separator: "\n")
     }
@@ -2147,7 +2290,9 @@ public final class LocalHeaderProxyServer: @unchecked Sendable {
         }
 
         let targetUrl: URL
+        let hasEncodedSubResource: Bool
         if let encodedU = comps.queryItems?.first(where: { $0.name == "u" })?.value, !encodedU.isEmpty {
+            hasEncodedSubResource = true
             var b64 = encodedU
                 .replacingOccurrences(of: "-", with: "+")
                 .replacingOccurrences(of: "_", with: "/")
@@ -2163,10 +2308,47 @@ public final class LocalHeaderProxyServer: @unchecked Sendable {
             }
             targetUrl = resolvedUrl
         } else {
+            hasEncodedSubResource = false
             targetUrl = streamSession.rootUrl
         }
 
+        if !hasEncodedSubResource, let inlineManifest = streamSession.inlineManifest {
+            let cleanedManifest: String
+            if streamSession.stripHlsAds && !streamSession.isLive {
+                cleanedManifest = Self.stripHlsAdsIfVod(
+                    inlineManifest,
+                    origin: streamSession.rootUrl,
+                    enabled: true,
+                    isLive: false,
+                    adHosts: streamSession.adHosts
+                ).playlist
+            } else {
+                cleanedManifest = inlineManifest
+            }
+            let rewritten = Self.rewriteM3u8Playlist(
+                cleanedManifest,
+                baseUrl: streamSession.rootUrl,
+                proxyPort: activePort,
+                sessionId: sessionId
+            )
+            let payload = Data(rewritten.utf8)
+            sendResponse(
+                connection: connection,
+                status: 200,
+                headers: [
+                    "Content-Type": "application/vnd.apple.mpegurl; charset=utf-8",
+                    "Cache-Control": "no-store",
+                    "Content-Length": "\(payload.count)",
+                ],
+                body: method == "HEAD" ? Data() : payload
+            )
+            return
+        }
+
         let requestedRange = clientHeaders["range"]
+        let skipDisguisedTsWash = comps.queryItems?.contains(where: {
+            ($0.name == "enc" || $0.name == "raw") && $0.value == "1"
+        }) == true
         let requestId = UUID()
 
         let requestTask = Task { [weak self] in
@@ -2192,7 +2374,8 @@ public final class LocalHeaderProxyServer: @unchecked Sendable {
                         upstream: cached.response,
                         streamSession: streamSession,
                         activePort: activePort,
-                        sessionId: sessionId
+                        sessionId: sessionId,
+                        skipDisguisedTsWash: skipDisguisedTsWash
                     )
                     return
                 }
@@ -2218,7 +2401,8 @@ public final class LocalHeaderProxyServer: @unchecked Sendable {
                         upstream: fetched.response,
                         streamSession: streamSession,
                         activePort: activePort,
-                        sessionId: sessionId
+                        sessionId: sessionId,
+                        skipDisguisedTsWash: skipDisguisedTsWash
                     )
                     return
                 }
@@ -2231,7 +2415,8 @@ public final class LocalHeaderProxyServer: @unchecked Sendable {
                     requestedRange: requestedRange,
                     streamSession: streamSession,
                     activePort: activePort,
-                    sessionId: sessionId
+                    sessionId: sessionId,
+                    skipDisguisedTsWash: skipDisguisedTsWash
                 )
             } catch is CancellationError {
                 connection.cancel()
@@ -2275,7 +2460,8 @@ public final class LocalHeaderProxyServer: @unchecked Sendable {
         upstream: ProxyUpstreamResponse,
         streamSession: StreamSession,
         activePort: UInt16,
-        sessionId: String
+        sessionId: String,
+        skipDisguisedTsWash: Bool = false
     ) {
         let isHls = Self.isHlsResponse(url: currentUrl, response: upstream)
 
@@ -2316,10 +2502,16 @@ public final class LocalHeaderProxyServer: @unchecked Sendable {
         var bodyOut = upstream.body
         var outContentType = Self.headerValue(upstream.headers, name: "content-type")
         var strippedTsOffset = 0
-        let canStripDisguisedTs = (upstream.statusCode == 200)
-            || (upstream.statusCode == 206 && Self.isZeroStartByteRange(requestedRange))
+        let canStripDisguisedTs = !skipDisguisedTsWash && (
+            (upstream.statusCode == 200)
+                || (upstream.statusCode == 206 && Self.isZeroStartByteRange(requestedRange))
+        )
         if canStripDisguisedTs && method != "HEAD" {
-            let tsOffset = Self.findDisguisedTsOffset(bodyOut)
+            let tsOffset = Self.findDisguisedTsOffset(
+                bodyOut,
+                allowExtendedGarbageScan: requestLeaf == "seg.ts",
+                isCompletePayload: true
+            )
             if tsOffset > 0 && tsOffset < bodyOut.count {
                 bodyOut = Data(bodyOut[(bodyOut.startIndex + tsOffset)..<bodyOut.endIndex])
                 outContentType = "video/mp2t"
@@ -2389,7 +2581,8 @@ public final class LocalHeaderProxyServer: @unchecked Sendable {
         requestedRange: String?,
         streamSession: StreamSession,
         activePort: UInt16,
-        sessionId: String
+        sessionId: String,
+        skipDisguisedTsWash: Bool = false
     ) async {
         var headersSent = false
         do {
@@ -2457,13 +2650,17 @@ public final class LocalHeaderProxyServer: @unchecked Sendable {
 
             var firstChunk: Data?
             if let bodyStream = opened.bodyStream {
-                while let next = try await bodyStream.nextChunk() {
+                var initial = Data()
+                while initial.count < 16, let next = try await bodyStream.nextChunk() {
                     try Task.checkCancellation()
                     guard hasActiveSession(sessionId) else { throw CancellationError() }
                     if !next.isEmpty {
-                        firstChunk = next
-                        break
+                        initial.append(next)
+                        if initial.count >= 16 { break }
                     }
+                }
+                if !initial.isEmpty {
+                    firstChunk = initial
                 }
             }
 
@@ -2525,17 +2722,26 @@ public final class LocalHeaderProxyServer: @unchecked Sendable {
             }
 
             // Non-manifest binary media / Range MP4 / MKV / FLV / TS / live stream:
-            // Zero-buffering first-packet check; only probe up to 65,536 bytes when a fake image header
-            // magic (PNG/JPEG/GIF/BMP) is present and 0x47 sync lock hasn't been found yet.
+            // Zero-buffering first-packet check for raw 0x47 or known fMP4/MP4/MKV/FLV headers;
+            // probe up to 256 KiB when a fake image header (PNG/JPEG/GIF/BMP/WebP) or non-0x47 seg.ts prefix is present.
             var initialBuffer = firstChunk ?? Data()
             var outContentType = Self.headerValue(opened.headers, name: "content-type")
             var strippedTsOffset = 0
-            let canStripDisguisedTs = (opened.statusCode == 200)
-                || (opened.statusCode == 206 && Self.isZeroStartByteRange(requestedRange))
+            let canStripDisguisedTs = !skipDisguisedTsWash && (
+                (opened.statusCode == 200)
+                    || (opened.statusCode == 206 && Self.isZeroStartByteRange(requestedRange))
+            )
+            let isSegTsLeaf = (requestLeaf == "seg.ts")
 
             if canStripDisguisedTs && !initialBuffer.isEmpty {
-                if initialBuffer.count < 12, let bodyStream = opened.bodyStream {
-                    while initialBuffer.count < 12, let next = try await bodyStream.nextChunk() {
+                let minInitialProbe = isSegTsLeaf ? 760 : 12
+                var hitStreamEof = (opened.bodyStream == nil)
+                if initialBuffer.count < minInitialProbe, let bodyStream = opened.bodyStream {
+                    while initialBuffer.count < minInitialProbe {
+                        guard let next = try await bodyStream.nextChunk() else {
+                            hitStreamEof = true
+                            break
+                        }
                         try Task.checkCancellation()
                         guard hasActiveSession(sessionId) else { throw CancellationError() }
                         if !next.isEmpty {
@@ -2543,16 +2749,43 @@ public final class LocalHeaderProxyServer: @unchecked Sendable {
                         }
                     }
                 }
-                var tsOffset = Self.findDisguisedTsOffset(initialBuffer)
-                if tsOffset == 0 && Self.hasFakeImageHeaderMagic(initialBuffer), let bodyStream = opened.bodyStream {
-                    let probeCap = Self.disguisedTsProbeMaxBytes + 384
-                    while initialBuffer.count < probeCap, let next = try await bodyStream.nextChunk() {
+                var tsOffset = Self.findDisguisedTsOffset(
+                    initialBuffer,
+                    allowExtendedGarbageScan: isSegTsLeaf,
+                    isCompletePayload: hitStreamEof
+                )
+                let initialBytes = [UInt8](initialBuffer.prefix(32))
+                let rawValidTsStart = !Self.hasFakeImageHeaderMagic(initialBuffer)
+                    && initialBuffer.count >= 377
+                    && initialBuffer[initialBuffer.startIndex] == 0x47
+                    && initialBuffer[initialBuffer.startIndex + 188] == 0x47
+                    && initialBuffer[initialBuffer.startIndex + 376] == 0x47
+                let shouldProbeExtended = Self.hasFakeImageHeaderMagic(initialBuffer)
+                    || (isSegTsLeaf && !rawValidTsStart && !Self.isKnownNonTsContainerPrefix(initialBytes))
+                if tsOffset == 0 && !hitStreamEof && shouldProbeExtended, let bodyStream = opened.bodyStream {
+                    let probeCap = Self.disguisedTsProbeMaxBytes + 576
+                    while initialBuffer.count < probeCap {
+                        guard let next = try await bodyStream.nextChunk() else {
+                            hitStreamEof = true
+                            break
+                        }
                         try Task.checkCancellation()
                         guard hasActiveSession(sessionId) else { throw CancellationError() }
                         if next.isEmpty { continue }
                         initialBuffer.append(next)
-                        tsOffset = Self.findDisguisedTsOffset(initialBuffer)
+                        tsOffset = Self.findDisguisedTsOffset(
+                            initialBuffer,
+                            allowExtendedGarbageScan: isSegTsLeaf,
+                            isCompletePayload: false
+                        )
                         if tsOffset > 0 { break }
+                    }
+                    if tsOffset == 0 && hitStreamEof {
+                        tsOffset = Self.findDisguisedTsOffset(
+                            initialBuffer,
+                            allowExtendedGarbageScan: isSegTsLeaf,
+                            isCompletePayload: true
+                        )
                     }
                 }
                 if tsOffset > 0 && tsOffset < initialBuffer.count {

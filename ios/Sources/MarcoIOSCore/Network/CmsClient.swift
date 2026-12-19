@@ -280,6 +280,7 @@ public final class CmsClient: @unchecked Sendable {
     private var activeIsoLeases: [String: BlurayIsoLease] = [:]
     private let netdiskResolver: NetdiskShareResolver
     private let pythonHost: PythonSourceHost
+    private let jsLocalProxyServer = PythonLocalProxyServer()
     private let catpawHost: CatpawSourceHost
     private let gatewayClient: SpiderGatewayClient
     private let networkCoordinator: NetworkPathTransitionCoordinator
@@ -350,6 +351,7 @@ public final class CmsClient: @unchecked Sendable {
             sessionLock.unlock()
             owned.marcoCancelTasksAndGracefullyInvalidate()
         }
+        jsLocalProxyServer.stop()
         revokeAllBlurayIsoLeases()
     }
 
@@ -2040,7 +2042,9 @@ public final class CmsClient: @unchecked Sendable {
             parses: leaf.config.parses,
             rules: leaf.config.rules,
             ads: leaf.config.ads,
-            spider: leaf.config.spider
+            spider: leaf.config.spider,
+            danmakuUrls: leaf.config.danmakuUrls,
+            danmakuUrlsBySubscription: leaf.config.danmakuUrlsBySubscription
         )
         return ResolvedSubscriptionInput(
             rawContent: leaf.raw,
@@ -2114,7 +2118,9 @@ public final class CmsClient: @unchecked Sendable {
             parses: resolved.config.parses,
             rules: resolved.config.rules,
             ads: resolved.config.ads,
-            spider: resolved.config.spider
+            spider: resolved.config.spider,
+            danmakuUrls: resolved.config.danmakuUrls,
+            danmakuUrlsBySubscription: resolved.config.danmakuUrlsBySubscription
         )
         if !effectivePrivate {
             NetdiskCredentialSyncBridge.extractAndImportMissingCredentials(
@@ -2221,10 +2227,12 @@ public final class CmsClient: @unchecked Sendable {
         var mergedParseMaps: [[String: Any]] = []
         var mergedRuleMaps: [[String: Any]] = []
         var mergedAds: [String] = []
+        var mergedDanmakuUrls: [String] = []
         var seenSiteKeys = Set<String>()
         var seenLiveKeys = Set<String>()
         var seenParseUrls = Set<String>()
         var seenAds = Set<String>()
+        var seenDanmakuUrls = Set<String>()
 
         var directoryOrder: [String] = []
         var directoryByUrl: [String: CmsDepot] = [:]
@@ -2252,6 +2260,14 @@ public final class CmsClient: @unchecked Sendable {
             for discovered in resolved.depots {
                 if directoryByUrl[discovered.url] == nil { directoryOrder.append(discovered.url) }
                 directoryByUrl[discovered.url] = discovered
+            }
+            if isPrivate || !depot.isPrivate {
+                for dmUrl in resolved.config.danmakuUrls {
+                    let cleanDm = dmUrl.trimmingCharacters(in: .whitespacesAndNewlines)
+                    if !cleanDm.isEmpty && seenDanmakuUrls.insert(cleanDm).inserted {
+                        mergedDanmakuUrls.append(cleanDm)
+                    }
+                }
             }
 
             let depotLabel = depot.name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
@@ -2397,14 +2413,18 @@ public final class CmsClient: @unchecked Sendable {
                         uniqueKey = "\(uniqueKey)_\(succeededNames.count + 1)"
                         seenSiteKeys.insert(uniqueKey)
                     }
-                    mergedSiteMaps.append([
+                    var siteMap: [String: Any] = [
                         "key": uniqueKey,
                         "name": site.name,
                         "type": site.type,
                         "api": site.api,
                         "ext": site.ext,
                         "group": depotLabel,
-                    ])
+                    ]
+                    if !site.danmakuUrl.isEmpty {
+                        siteMap["danmaku"] = site.danmakuUrl
+                    }
+                    mergedSiteMaps.append(siteMap)
                 }
                 for live in resolved.config.lives {
                     if seenLiveKeys.insert(live.url.lowercased()).inserted {
@@ -2421,13 +2441,16 @@ public final class CmsClient: @unchecked Sendable {
         }
 
         let mergedDepots = directoryOrder.compactMap { directoryByUrl[$0] }
-        let combinedObj: [String: Any] = [
+        var combinedObj: [String: Any] = [
             "sites": mergedSiteMaps,
             "lives": mergedLiveMaps,
             "parses": mergedParseMaps,
             "rules": mergedRuleMaps,
             "ads": mergedAds,
         ]
+        if !mergedDanmakuUrls.isEmpty {
+            combinedObj["danmaku"] = mergedDanmakuUrls
+        }
         let combinedData = try JSONSerialization.data(withJSONObject: combinedObj, options: [.withoutEscapingSlashes])
         let combinedJson = String(decoding: combinedData, as: UTF8.self)
         let parsed = try CmsParser.parseConfig(
@@ -2447,7 +2470,9 @@ public final class CmsClient: @unchecked Sendable {
             parses: parsed.parses,
             rules: parsed.rules,
             ads: parsed.ads,
-            spider: parsed.spider
+            spider: parsed.spider,
+            danmakuUrls: parsed.danmakuUrls,
+            danmakuUrlsBySubscription: parsed.danmakuUrlsBySubscription
         )
         return ResolvedSubscriptionInput(
             rawContent: combinedJson,
@@ -2606,31 +2631,40 @@ public final class CmsClient: @unchecked Sendable {
             materialized.rawExtension = originalRawExt
         }
 
-        // Automatically decode FTY `fty_0_0_` / shifted / base64-wrapped extensions so native Swift engines
+        // Automatically decode FTY / WEX / Guard shifted or base64-wrapped extensions so native Swift engines
         // (AppGet, CspRuleEngines, CspBridge, MacCmsHtmlFallback, Wogg, Netdisk) receive plaintext JSON/URL,
         // while preserving `rawExtension` for Guard extractors that expect the original raw token.
         let trimmedExt = materialized.ext.trimmingCharacters(in: .whitespacesAndNewlines)
         var preservedRawExt = originalRawExt
+        let lowerExt = trimmedExt.lowercased()
+        let isPlainUrlOrVirtual = lowerExt.hasPrefix("http://")
+            || lowerExt.hasPrefix("https://")
+            || lowerExt.hasPrefix("clan://")
+            || lowerExt.hasPrefix("file://")
+            || trimmedExt.hasPrefix("/")
+            || trimmedExt.contains("|http")
+            || trimmedExt.contains(",http")
         if !trimmedExt.isEmpty
             && !trimmedExt.hasPrefix("{")
             && !trimmedExt.hasPrefix("[")
-            && !trimmedExt.lowercased().hasPrefix("http://")
-            && !trimmedExt.lowercased().hasPrefix("https://")
+            && !isPlainUrlOrVirtual
         {
             let pluginRef = materialized.pluginReference.trimmingCharacters(in: .whitespacesAndNewlines)
             var jarData: Data?
-            if trimmedExt.hasPrefix("fty_0_0_") && !pluginRef.isEmpty {
+            let looksOpaqueGuardToken = trimmedExt.hasPrefix("fty_0_0_")
+                || (materialized.type == 3 && !trimmedExt.contains("://") && !trimmedExt.contains(" "))
+            if !pluginRef.isEmpty {
                 if let cached = JarDexAnalyzer.cachedJarBytesIfFresh(reference: pluginRef, headers: materialized.headers) {
                     jarData = cached
-                } else if let fetched = try? await JarDexAnalyzer.fetchJarBytes(
-                    reference: pluginRef,
-                    headers: materialized.headers,
-                    fetcher: makeBytesFetcher(isPrivate: materialized.isEffectivelyPrivate)
-                ) {
+                } else if looksOpaqueGuardToken,
+                          let fetched = try? await JarDexAnalyzer.fetchJarBytes(
+                              reference: pluginRef,
+                              headers: materialized.headers,
+                              fetcher: makeBytesFetcher(isPrivate: materialized.isEffectivelyPrivate)
+                          )
+                {
                     jarData = fetched.data
                 }
-            } else if !pluginRef.isEmpty {
-                jarData = JarDexAnalyzer.cachedJarBytesIfFresh(reference: pluginRef, headers: materialized.headers)
             }
             let decodedExt = JarDexAnalyzer.decodeGuardExtension(trimmedExt, jarData: jarData)
             if decodedExt != trimmedExt && !decodedExt.isEmpty {
@@ -2657,6 +2691,26 @@ public final class CmsClient: @unchecked Sendable {
             injected.rawExtension = injected.ext
         }
         return injected
+    }
+
+    private static func shouldPreferQuickJsOverWoggNetdisk(_ site: CmsSite) -> Bool {
+        guard site.isWoggNetdiskSource && site.isGuardPortedSource else { return false }
+        let directDomains = WoggNetdiskSource.parseDomains(from: site.ext, siteKey: site.api)
+            + WoggNetdiskSource.parseDomains(from: site.ext, siteKey: site.sourceKey)
+        let configUrls = WoggNetdiskSource.parseConfigUrls(from: site.ext, siteKey: site.api)
+            + WoggNetdiskSource.parseConfigUrls(from: site.ext, siteKey: site.sourceKey)
+        return directDomains.isEmpty && configUrls.isEmpty
+    }
+
+    private static func wrapHeuristicJarFallbackFailure(_ error: Error, site: CmsSite) -> Error {
+        if error is CancellationError { return error }
+        if site.isHeuristicJarFallbackOnly {
+            let label = site.name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? site.api : site.name
+            return MarcoError.unsupportedSite(
+                "「\(label)」依赖 Android 专属加密 JAR 插件（\(site.api)），iOS 系统禁止动态运行外部字节码，建议切换同订阅内其他已原生适配片源或配置蜘蛛网关"
+            )
+        }
+        return error
     }
 
     public func fetchHome(
@@ -2785,8 +2839,22 @@ public final class CmsClient: @unchecked Sendable {
                 fetchText: makeTextFetcher(isPrivate: site.isEffectivelyPrivate),
                 fetchBytes: makeBytesFetcher(isPrivate: site.isEffectivelyPrivate)
             )
-        } else if site.isWoggNetdiskSource {
-            payload = try await woggNetdiskSource.homeContent(site: site)
+        } else if site.isWoggNetdiskSource && !Self.shouldPreferQuickJsOverWoggNetdisk(site) {
+            do {
+                payload = try await woggNetdiskSource.homeContent(site: site)
+            } catch {
+                if error is CancellationError || !site.hasQuickJsAdapter { throw error }
+                switch try await getOrCreateScriptHost(for: site) {
+                case .js(let host):
+                    payload = try await host.homeContent(filter: true)
+                    alreadyProbedFirstCategory = host.didProbeFirstCategoryInLastHome
+                        || (!payload.categories.isEmpty && payload.listing.videos.isEmpty)
+                case .drpy(let host):
+                    payload = try await host.homeContent(filter: true)
+                    alreadyProbedFirstCategory = host.didProbeFirstCategoryInLastHome
+                        || (!payload.categories.isEmpty && payload.listing.videos.isEmpty)
+                }
+            }
         } else if site.isAppGetNativeSource {
             payload = try await appGetClient.fetchHome(site: site)
         } else if site.isNetdiskSearchSource {
@@ -2809,9 +2877,19 @@ public final class CmsClient: @unchecked Sendable {
                 }
             } catch {
                 if error is CancellationError { throw error }
-                if site.isGuardPortedSource, site.hasJarDexFallback,
-                   let fallbackPayload = try? await fetchHomeViaJarFallback(site: site),
-                   (!fallbackPayload.categories.isEmpty || !fallbackPayload.listing.videos.isEmpty)
+                if site.isWoggNetdiskSource,
+                   let woggPayload = try? await woggNetdiskSource.homeContent(site: site),
+                   (!woggPayload.categories.isEmpty || !woggPayload.listing.videos.isEmpty)
+                {
+                    payload = woggPayload
+                } else if site.isMacCmsHtmlFallbackSource,
+                          let htmlPayload = try? await htmlFallbackSource.fetchHome(site: site),
+                          (!htmlPayload.categories.isEmpty || !htmlPayload.listing.videos.isEmpty)
+                {
+                    payload = htmlPayload
+                } else if site.isGuardPortedSource, site.hasJarDexFallback,
+                          let fallbackPayload = try? await fetchHomeViaJarFallback(site: site),
+                          (!fallbackPayload.categories.isEmpty || !fallbackPayload.listing.videos.isEmpty)
                 {
                     payload = fallbackPayload
                 } else {
@@ -2859,7 +2937,7 @@ public final class CmsClient: @unchecked Sendable {
                 }
                 payload = SiteHomePayload(categories: categories, listing: listing, filters: parsedFilters)
             } else if let jarErr = jarFallbackError {
-                throw jarErr
+                throw Self.wrapHeuristicJarFallbackFailure(jarErr, site: site)
             } else {
                 guard site.supported else {
                     throw MarcoError.unsupportedSite(site.unsupportedReason)
@@ -3053,8 +3131,16 @@ public final class CmsClient: @unchecked Sendable {
                 fetchBytes: makeBytesFetcher(isPrivate: site.isEffectivelyPrivate)
             )
         }
-        if site.isWoggNetdiskSource {
-            return try await woggNetdiskSource.categoryContent(site: site, categoryId: categoryId, page: page, filters: filters)
+        if site.isWoggNetdiskSource && !Self.shouldPreferQuickJsOverWoggNetdisk(site) {
+            do {
+                return try await woggNetdiskSource.categoryContent(site: site, categoryId: categoryId, page: page, filters: filters)
+            } catch {
+                if error is CancellationError || !site.hasQuickJsAdapter { throw error }
+                switch try await getOrCreateScriptHost(for: site) {
+                case .js(let host): return try await host.categoryContent(tid: categoryId, page: page, filter: true, extend: filters)
+                case .drpy(let host): return try await host.categoryContent(tid: categoryId, page: page, filter: true, extend: filters)
+                }
+            }
         }
         if site.isAppGetNativeSource {
             return try await appGetClient.fetchCategory(site: site, categoryId: categoryId, page: page, filters: filters)
@@ -3073,6 +3159,18 @@ public final class CmsClient: @unchecked Sendable {
                 }
             } catch {
                 if error is CancellationError { throw error }
+                if site.isWoggNetdiskSource,
+                   let woggListing = try? await woggNetdiskSource.categoryContent(site: site, categoryId: categoryId, page: page, filters: filters),
+                   !woggListing.videos.isEmpty
+                {
+                    return woggListing
+                }
+                if site.isMacCmsHtmlFallbackSource,
+                   let htmlListing = try? await htmlFallbackSource.fetchCategory(site: site, categoryId: categoryId, page: page, filters: filters),
+                   !htmlListing.videos.isEmpty
+                {
+                    return htmlListing
+                }
                 if site.isGuardPortedSource, site.hasJarDexFallback,
                    let fallbackListing = try? await fetchCategoryViaJarFallback(site: site, categoryId: categoryId, page: page, filters: filters),
                    !fallbackListing.videos.isEmpty
@@ -3111,7 +3209,7 @@ public final class CmsClient: @unchecked Sendable {
             return try CmsParser.parseListing(raw)
         }
         if let jarErr = jarFallbackError {
-            throw jarErr
+            throw Self.wrapHeuristicJarFallbackFailure(jarErr, site: site)
         }
 
         guard site.supported else { throw MarcoError.unsupportedSite(site.unsupportedReason) }
@@ -3362,8 +3460,18 @@ public final class CmsClient: @unchecked Sendable {
                 expandShares: false,
                 storage: storage
             )
-        } else if site.isWoggNetdiskSource {
-            detailed = try await woggNetdiskSource.detailContent(site: site, video: video)
+        } else if site.isWoggNetdiskSource && !Self.shouldPreferQuickJsOverWoggNetdisk(site) {
+            do {
+                detailed = try await woggNetdiskSource.detailContent(site: site, video: video)
+            } catch {
+                if error is CancellationError || !site.hasQuickJsAdapter { throw error }
+                let parsed: CmsVideo?
+                switch try await getOrCreateScriptHost(for: site) {
+                case .js(let host): parsed = try await host.detailContent(ids: [video.id])
+                case .drpy(let host): parsed = try await host.detailContent(ids: [video.id])
+                }
+                detailed = parsed.map { mergeVideoFallback(primary: $0, fallback: video) } ?? video
+            }
         } else if site.isAppGetNativeSource {
             detailed = mergeVideoFallback(
                 primary: try await appGetClient.fetchDetail(site: site, video: video),
@@ -3390,9 +3498,19 @@ public final class CmsClient: @unchecked Sendable {
                 }
             } catch {
                 if error is CancellationError { throw error }
-                if site.isGuardPortedSource, site.hasJarDexFallback,
-                   let fallbackDetail = try? await fetchDetailViaJarFallback(site: site, video: video),
-                   !fallbackDetail.lines.isEmpty
+                if site.isWoggNetdiskSource,
+                   let woggDetail = try? await woggNetdiskSource.detailContent(site: site, video: video),
+                   !woggDetail.lines.isEmpty
+                {
+                    detailed = mergeVideoFallback(primary: woggDetail, fallback: video)
+                } else if site.isMacCmsHtmlFallbackSource,
+                          let htmlDetail = try? await htmlFallbackSource.fetchDetail(site: site, video: video),
+                          !htmlDetail.lines.isEmpty
+                {
+                    detailed = mergeVideoFallback(primary: htmlDetail, fallback: video)
+                } else if site.isGuardPortedSource, site.hasJarDexFallback,
+                          let fallbackDetail = try? await fetchDetailViaJarFallback(site: site, video: video),
+                          !fallbackDetail.lines.isEmpty
                 {
                     detailed = mergeVideoFallback(primary: fallbackDetail, fallback: video)
                 } else {
@@ -3431,7 +3549,7 @@ public final class CmsClient: @unchecked Sendable {
                     detailed = video
                 }
             } else if let jarErr = jarFallbackError {
-                throw jarErr
+                throw Self.wrapHeuristicJarFallbackFailure(jarErr, site: site)
             } else {
                 guard site.supported else { throw MarcoError.unsupportedSite(site.unsupportedReason) }
                 guard site.isHttpApi else {
@@ -4688,9 +4806,19 @@ public final class CmsClient: @unchecked Sendable {
             )
             return (videos, true)
         }
-        if site.isWoggNetdiskSource {
-            let videos = try await woggNetdiskSource.searchContent(site: site, keyword: trimmed, page: page).videos
-            return (videos, true)
+        if site.isWoggNetdiskSource && !Self.shouldPreferQuickJsOverWoggNetdisk(site) {
+            do {
+                let videos = try await woggNetdiskSource.searchContent(site: site, keyword: trimmed, page: page).videos
+                return (videos, true)
+            } catch {
+                if error is CancellationError || !site.hasQuickJsAdapter { throw error }
+                let videos: [CmsVideo]
+                switch try await getOrCreateScriptHost(for: site) {
+                case .js(let host): videos = try await host.searchContent(keyword: trimmed, quick: false, page: page)
+                case .drpy(let host): videos = try await host.searchContent(keyword: trimmed, quick: false, page: page)
+                }
+                return (videos, true)
+            }
         }
         if site.isAppGetNativeSource {
             let videos = try await appGetClient.search(site: site, keyword: trimmed, page: page)
@@ -4714,6 +4842,18 @@ public final class CmsClient: @unchecked Sendable {
                 return (videos, true)
             } catch {
                 if error is CancellationError { throw error }
+                if site.isWoggNetdiskSource,
+                   let woggResults = try? await woggNetdiskSource.searchContent(site: site, keyword: trimmed, page: page).videos,
+                   !woggResults.isEmpty
+                {
+                    return (woggResults, true)
+                }
+                if site.isMacCmsHtmlFallbackSource,
+                   let htmlResults = try? await htmlFallbackSource.search(site: site, keyword: trimmed, page: page),
+                   !htmlResults.isEmpty
+                {
+                    return (htmlResults, true)
+                }
                 if site.isGuardPortedSource, site.hasJarDexFallback,
                    let fallbackResults = try? await searchViaJarFallback(site: site, keyword: trimmed, page: page),
                    !fallbackResults.isEmpty
@@ -4748,7 +4888,7 @@ public final class CmsClient: @unchecked Sendable {
             return (try CmsParser.parseListing(raw).videos, true)
         }
         if let jarErr = jarFallbackError {
-            throw jarErr
+            throw Self.wrapHeuristicJarFallbackFailure(jarErr, site: site)
         }
 
         guard site.supported else { return ([], true) }
@@ -4949,7 +5089,8 @@ public final class CmsClient: @unchecked Sendable {
         parses: [CmsParse] = [],
         storage: IOSStorageManager? = nil,
         headerProxy: LocalHeaderProxyServer? = nil,
-        rangeProxy: NetdiskRangeProxyServer? = nil
+        rangeProxy: NetdiskRangeProxyServer? = nil,
+        qualityPreferenceOverride: String? = nil
     ) async throws -> ResolvedPlayback {
         let trimmedInitialEpisodeUrl = episode.url.trimmingCharacters(in: .whitespacesAndNewlines)
         if trimmedInitialEpisodeUrl.hasPrefix("/")
@@ -5080,7 +5221,22 @@ public final class CmsClient: @unchecked Sendable {
         var forceParseOrSniff = false
         var spiderSubtitles: [String] = []
         var spiderExternalSubtitles: [ExternalSubtitleTrack] = []
+        var spiderDanmakuUrls: [String] = []
         var spiderContainerHint = ""
+        var spiderPlayUrl = ""
+        let universalSiteBundleHash = Self.catpawSiteBundleHash(site)
+        let universalHealFetcher = catpawFallbackBundleFetcher(isPrivate: site.isEffectivelyPrivate, storage: storage)
+        let universalSubId = site.subscriptionId.isEmpty ? nil : site.subscriptionId
+
+        func absorbSpiderDanmaku(_ candidates: [String]) {
+            for raw in candidates {
+                let clean = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+                guard !clean.isEmpty else { continue }
+                if !spiderDanmakuUrls.contains(clean) {
+                    spiderDanmakuUrls.append(clean)
+                }
+            }
+        }
 
         func absorbSpiderSubs(_ subs: [[String: String]]) {
             for sub in subs {
@@ -5138,18 +5294,28 @@ public final class CmsClient: @unchecked Sendable {
                 extraHeaders: mergedHeaders,
                 extraSubtitles: spiderSubtitles,
                 extraExternalSubtitles: spiderExternalSubtitles,
+                extraDanmakuUrls: spiderDanmakuUrls,
                 extraContainerHint: spiderContainerHint,
                 storage: storage,
                 headerProxy: headerProxy,
-                rangeProxy: rangeProxy
+                rangeProxy: rangeProxy,
+                qualityPreferenceOverride: qualityPreferenceOverride,
+                defaultCatpawBundleHash: universalSiteBundleHash,
+                subscriptionId: universalSubId,
+                catpawBundleFetcher: universalHealFetcher
             )
         }
 
         let lowerUrlStr = urlStr.lowercased()
-        if lowerUrlStr.hasPrefix("mmappget://") || (site.isAppGetNativeSource && !episode.isDirectPlayable) {
-            if let resolved = try await appGetClient.resolvePlayUrl(site: site, episodeUrl: urlStr) {
-                urlStr = resolved.url
-                mergedHeaders = LiveCatalogParser.mergeHeaders([mergedHeaders, resolved.headers])
+        if lowerUrlStr.hasPrefix("mmappget://") || site.isAppGetNativeSource {
+            do {
+                if let resolved = try await appGetClient.resolvePlayStream(site: site, episodeUrl: urlStr) {
+                    urlStr = resolved.url
+                    mergedHeaders = LiveCatalogParser.mergeHeaders([mergedHeaders, resolved.headers])
+                    absorbSpiderDanmaku(resolved.danmakuUrls)
+                }
+            } catch {
+                if error is CancellationError || !episode.isDirectPlayable { throw error }
             }
         } else if lowerUrlStr.hasPrefix("mmhtml://") || (site.isMacCmsHtmlFallbackSource && !episode.isDirectPlayable) {
             if let resolved = try await htmlFallbackSource.resolvePlayUrl(site: site, episodeUrl: urlStr) {
@@ -5157,14 +5323,15 @@ public final class CmsClient: @unchecked Sendable {
                 mergedHeaders = LiveCatalogParser.mergeHeaders([mergedHeaders, resolved.headers])
             }
         } else if site.isCspBridgeBuiltin,
-                  let bridgeResolved = try await cspBridge.resolvePlayUrl(site: site, episodeUrl: urlStr)
+                  let bridgeResolved = try await cspBridge.resolvePlayStream(site: site, episodeUrl: urlStr)
         {
             urlStr = bridgeResolved.url
             mergedHeaders = LiveCatalogParser.mergeHeaders([mergedHeaders, bridgeResolved.headers])
+            absorbSpiderDanmaku(bridgeResolved.danmakuUrls)
         } else if site.isCatPaw {
-            let siteBundleHash = Self.catpawSiteBundleHash(site)
-            let healFetcher = catpawFallbackBundleFetcher(isPrivate: site.isEffectivelyPrivate, storage: storage)
-            let siteSubId = site.subscriptionId.isEmpty ? nil : site.subscriptionId
+            let siteBundleHash = universalSiteBundleHash
+            let healFetcher = universalHealFetcher
+            let siteSubId = universalSubId
             do {
                 if (!wasMmpawPlayUri || lowerUrlStr.hasPrefix("catpaw://")),
                    let directProxy = try await catpawHost.resolveLocalProxyUrl(
@@ -5246,6 +5413,7 @@ public final class CmsClient: @unchecked Sendable {
                                 }
                                 absorbSpiderSubs(normalizedSubs)
                             }
+                            absorbSpiderDanmaku(DanmuService.extractSourceDanmakuCandidates(from: obj, baseOrigin: site.api))
                             if let fmt = (obj["format"] ?? obj["mime"] ?? obj["type"]) as? String {
                                 let cleanFmt = fmt.trimmingCharacters(in: .whitespacesAndNewlines)
                                 if !cleanFmt.isEmpty { spiderContainerHint = cleanFmt }
@@ -5283,10 +5451,15 @@ public final class CmsClient: @unchecked Sendable {
                                 extraHeaders: mergedHeaders,
                                 extraSubtitles: spiderSubtitles,
                                 extraExternalSubtitles: spiderExternalSubtitles,
+                                extraDanmakuUrls: spiderDanmakuUrls,
                                 extraContainerHint: spiderContainerHint,
                                 storage: storage,
                                 headerProxy: headerProxy,
-                                rangeProxy: rangeProxy
+                                rangeProxy: rangeProxy,
+                                qualityPreferenceOverride: qualityPreferenceOverride,
+                                defaultCatpawBundleHash: siteBundleHash,
+                                subscriptionId: siteSubId,
+                                catpawBundleFetcher: healFetcher
                             )
                         }
 
@@ -5317,11 +5490,16 @@ public final class CmsClient: @unchecked Sendable {
                                     episode: episode,
                                     extraHeaders: mergedHeaders,
                                     extraSubtitles: spiderSubtitles,
-                                extraExternalSubtitles: spiderExternalSubtitles,
+                                    extraExternalSubtitles: spiderExternalSubtitles,
+                                    extraDanmakuUrls: spiderDanmakuUrls,
                                     extraContainerHint: spiderContainerHint,
                                     storage: storage,
                                     headerProxy: headerProxy,
-                                    rangeProxy: rangeProxy
+                                    rangeProxy: rangeProxy,
+                                    qualityPreferenceOverride: qualityPreferenceOverride,
+                                    defaultCatpawBundleHash: siteBundleHash,
+                                    subscriptionId: siteSubId,
+                                    catpawBundleFetcher: healFetcher
                                 )
                             }
                         }
@@ -5344,11 +5522,16 @@ public final class CmsClient: @unchecked Sendable {
                         episode: episode,
                         extraHeaders: mergedHeaders,
                         extraSubtitles: spiderSubtitles,
-                                extraExternalSubtitles: spiderExternalSubtitles,
+                        extraExternalSubtitles: spiderExternalSubtitles,
+                        extraDanmakuUrls: spiderDanmakuUrls,
                         extraContainerHint: spiderContainerHint,
                         storage: storage,
                         headerProxy: headerProxy,
-                        rangeProxy: rangeProxy
+                        rangeProxy: rangeProxy,
+                        qualityPreferenceOverride: qualityPreferenceOverride,
+                        defaultCatpawBundleHash: siteBundleHash,
+                        subscriptionId: siteSubId,
+                        catpawBundleFetcher: healFetcher
                     )
                 }
                 throw error
@@ -5363,6 +5546,7 @@ public final class CmsClient: @unchecked Sendable {
                 if resolved.parse != 0 || resolved.jx != 0 { forceParseOrSniff = true }
                 mergedHeaders = LiveCatalogParser.mergeHeaders([mergedHeaders, resolved.headers])
                 absorbSpiderSubs(resolved.subs)
+                absorbSpiderDanmaku(resolved.danmakuUrls)
                 if !resolved.format.isEmpty { spiderContainerHint = resolved.format }
                 if Self.isEmptyOrPlaceholderPlayUrl(resolved.url)
                     || NetdiskShareResolver.isSharePageOrCustomScheme(resolved.url)
@@ -5379,11 +5563,16 @@ public final class CmsClient: @unchecked Sendable {
                             episode: episode,
                             extraHeaders: mergedHeaders,
                             extraSubtitles: spiderSubtitles,
-                                extraExternalSubtitles: spiderExternalSubtitles,
+                            extraExternalSubtitles: spiderExternalSubtitles,
+                            extraDanmakuUrls: spiderDanmakuUrls,
                             extraContainerHint: spiderContainerHint,
                             storage: storage,
                             headerProxy: headerProxy,
-                            rangeProxy: rangeProxy
+                            rangeProxy: rangeProxy,
+                            qualityPreferenceOverride: qualityPreferenceOverride,
+                            defaultCatpawBundleHash: universalSiteBundleHash,
+                            subscriptionId: universalSubId,
+                            catpawBundleFetcher: universalHealFetcher
                         )
                     }
                 }
@@ -5402,11 +5591,16 @@ public final class CmsClient: @unchecked Sendable {
                         episode: episode,
                         extraHeaders: mergedHeaders,
                         extraSubtitles: spiderSubtitles,
-                                extraExternalSubtitles: spiderExternalSubtitles,
+                        extraExternalSubtitles: spiderExternalSubtitles,
+                        extraDanmakuUrls: spiderDanmakuUrls,
                         extraContainerHint: spiderContainerHint,
                         storage: storage,
                         headerProxy: headerProxy,
-                        rangeProxy: rangeProxy
+                        rangeProxy: rangeProxy,
+                        qualityPreferenceOverride: qualityPreferenceOverride,
+                        defaultCatpawBundleHash: universalSiteBundleHash,
+                        subscriptionId: universalSubId,
+                        catpawBundleFetcher: universalHealFetcher
                     )
                 }
                 throw error
@@ -5435,11 +5629,16 @@ public final class CmsClient: @unchecked Sendable {
                             episode: episode,
                             extraHeaders: mergedHeaders,
                             extraSubtitles: spiderSubtitles,
-                                extraExternalSubtitles: spiderExternalSubtitles,
+                            extraExternalSubtitles: spiderExternalSubtitles,
+                            extraDanmakuUrls: spiderDanmakuUrls,
                             extraContainerHint: spiderContainerHint,
                             storage: storage,
                             headerProxy: headerProxy,
-                            rangeProxy: rangeProxy
+                            rangeProxy: rangeProxy,
+                            qualityPreferenceOverride: qualityPreferenceOverride,
+                            defaultCatpawBundleHash: universalSiteBundleHash,
+                            subscriptionId: universalSubId,
+                            catpawBundleFetcher: universalHealFetcher
                         )
                     }
                 }
@@ -5458,31 +5657,67 @@ public final class CmsClient: @unchecked Sendable {
                         episode: episode,
                         extraHeaders: mergedHeaders,
                         extraSubtitles: spiderSubtitles,
-                                extraExternalSubtitles: spiderExternalSubtitles,
+                        extraExternalSubtitles: spiderExternalSubtitles,
+                        extraDanmakuUrls: spiderDanmakuUrls,
                         extraContainerHint: spiderContainerHint,
                         storage: storage,
                         headerProxy: headerProxy,
-                        rangeProxy: rangeProxy
+                        rangeProxy: rangeProxy,
+                        qualityPreferenceOverride: qualityPreferenceOverride,
+                        defaultCatpawBundleHash: universalSiteBundleHash,
+                        subscriptionId: universalSubId,
+                        catpawBundleFetcher: universalHealFetcher
                     )
                 }
                 throw error
             }
-        } else if site.hasQuickJsAdapter && (!episode.isDirectPlayable || episode.isScriptEpisode) {
+        } else if site.hasQuickJsAdapter {
+            let wasOriginallyDirectMedia = episode.isDirectPlayable
+                && !Self.isOfficialVideoPageOrHtmlWrapper(originalUrlStr)
             do {
                 let resolved: JsResolvedPlayStream
                 switch try await getOrCreateScriptHost(for: site) {
                 case .js(let host): resolved = try await host.playerContent(flag: effectiveFlag, id: urlStr)
                 case .drpy(let host): resolved = try await host.playerContent(flag: effectiveFlag, id: urlStr)
                 }
-                if resolved.parse != 0 || resolved.jx != 0 { forceParseOrSniff = true }
+                var candidateResolvedUrl = resolved.url
+                // `drpy-core.js` runs `decodeURIComponent(MY_URL)` inside `playParse`: if the episode was
+                // already a direct signed URL containing `%2B`/`%26`/`%3D` and the spider merely returned
+                // the unescaped string unchanged, preserve the original percent-encoded query signature.
+                if wasOriginallyDirectMedia,
+                   !candidateResolvedUrl.isEmpty,
+                   originalUrlStr.contains("%"),
+                   candidateResolvedUrl == originalUrlStr.removingPercentEncoding
+                {
+                    candidateResolvedUrl = originalUrlStr
+                }
+                let finalSpiderTarget = candidateResolvedUrl.isEmpty ? urlStr : candidateResolvedUrl
+                let isExplicitDirectMediaContainer: Bool = {
+                    let lower = finalSpiderTarget.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+                    if lower.hasPrefix("data:") { return true }
+                    let noFrag = lower.split(separator: "#", maxSplits: 1).first.map(String.init) ?? lower
+                    let pathPart = noFrag.split(separator: "?", maxSplits: 1).first.map(String.init) ?? noFrag
+                    let directExts = [".m3u8", ".m3u", ".mp4", ".mkv", ".flv", ".mov", ".ts", ".webm", ".avi", ".m4v", ".mpd"]
+                    if directExts.contains(where: { pathPart.hasSuffix($0) }) { return true }
+                    let fmt = resolved.format.lowercased()
+                    return fmt.contains("mpegurl") || fmt.contains("m3u8") || fmt.contains("video/")
+                }()
+                if resolved.jx != 0
+                    || !resolved.playUrl.isEmpty
+                    || (resolved.parse != 0 && (!isExplicitDirectMediaContainer || Self.isOfficialVideoPageOrHtmlWrapper(finalSpiderTarget)))
+                {
+                    forceParseOrSniff = true
+                }
                 mergedHeaders = LiveCatalogParser.mergeHeaders([mergedHeaders, resolved.headers])
                 absorbSpiderSubs(resolved.subs)
+                absorbSpiderDanmaku(resolved.danmakuUrls)
                 if !resolved.format.isEmpty { spiderContainerHint = resolved.format }
-                if Self.isEmptyOrPlaceholderPlayUrl(resolved.url)
-                    || NetdiskShareResolver.isSharePageOrCustomScheme(resolved.url)
+                if !resolved.playUrl.isEmpty { spiderPlayUrl = resolved.playUrl }
+                if Self.isEmptyOrPlaceholderPlayUrl(candidateResolvedUrl)
+                    || NetdiskShareResolver.isSharePageOrCustomScheme(candidateResolvedUrl)
                 {
                     if let fallbackTarget = Self.resolveNetdiskFallbackTarget(
-                        returnedUrl: resolved.url,
+                        returnedUrl: candidateResolvedUrl,
                         originalUrl: originalUrlStr,
                         episodeUrl: episode.url,
                         lineName: lineName
@@ -5493,22 +5728,28 @@ public final class CmsClient: @unchecked Sendable {
                             episode: episode,
                             extraHeaders: mergedHeaders,
                             extraSubtitles: spiderSubtitles,
-                                extraExternalSubtitles: spiderExternalSubtitles,
+                            extraExternalSubtitles: spiderExternalSubtitles,
+                            extraDanmakuUrls: spiderDanmakuUrls,
                             extraContainerHint: spiderContainerHint,
                             storage: storage,
                             headerProxy: headerProxy,
-                            rangeProxy: rangeProxy
+                            rangeProxy: rangeProxy,
+                            qualityPreferenceOverride: qualityPreferenceOverride,
+                            defaultCatpawBundleHash: universalSiteBundleHash,
+                            subscriptionId: universalSubId,
+                            catpawBundleFetcher: universalHealFetcher
                         )
                     }
                 }
-                if !resolved.url.isEmpty { urlStr = resolved.url }
+                if !candidateResolvedUrl.isEmpty { urlStr = candidateResolvedUrl }
             } catch {
                 if error is CancellationError { throw error }
-                if site.isGuardPortedSource, site.hasJarDexFallback,
+                if site.isGuardPortedSource, site.hasJarDexFallback, !episode.isDirectPlayable,
                    let fallbackResolved = try? await resolvePlayViaJarFallback(site: site, episodeUrl: urlStr)
                 {
                     urlStr = fallbackResolved.url
                     mergedHeaders = LiveCatalogParser.mergeHeaders([mergedHeaders, fallbackResolved.headers])
+                    absorbSpiderDanmaku(fallbackResolved.danmakuUrls)
                 } else if let fallbackTarget = Self.resolveNetdiskFallbackTarget(
                     returnedUrl: nil,
                     originalUrl: originalUrlStr,
@@ -5521,18 +5762,74 @@ public final class CmsClient: @unchecked Sendable {
                         episode: episode,
                         extraHeaders: mergedHeaders,
                         extraSubtitles: spiderSubtitles,
-                                extraExternalSubtitles: spiderExternalSubtitles,
+                        extraExternalSubtitles: spiderExternalSubtitles,
+                        extraDanmakuUrls: spiderDanmakuUrls,
                         extraContainerHint: spiderContainerHint,
                         storage: storage,
                         headerProxy: headerProxy,
-                        rangeProxy: rangeProxy
+                        rangeProxy: rangeProxy,
+                        qualityPreferenceOverride: qualityPreferenceOverride,
+                        defaultCatpawBundleHash: universalSiteBundleHash,
+                        subscriptionId: universalSubId,
+                        catpawBundleFetcher: universalHealFetcher
                     )
-                } else {
+                } else if !episode.isDirectPlayable {
                     throw error
                 }
             }
+        } else if site.type == 4 && site.isHttpApi {
+            do {
+                let raw = try await fetchT4Text(
+                    site: site,
+                    params: ["play": urlStr, "flag": effectiveFlag]
+                )
+                let cleaned = ConfigDecoder.stripJsonComments(raw)
+                if let data = cleaned.data(using: .utf8),
+                   let obj = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any]
+                {
+                    let returnedUrl = Self.extractPlayUrl(from: obj)
+                    if Self.indicatesParseOrJx(obj) {
+                        forceParseOrSniff = true
+                    }
+                    let extra = Self.extractHeaderMap(from: obj)
+                    if !extra.isEmpty {
+                        mergedHeaders = LiveCatalogParser.mergeHeaders([mergedHeaders, extra])
+                    }
+                    if let pUrl = (obj["playUrl"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines),
+                       !pUrl.isEmpty
+                    {
+                        spiderPlayUrl = pUrl
+                    }
+                    if let rawSubs = obj["subs"] as? [[String: Any]] {
+                        let normalizedSubs = rawSubs.map { entry -> [String: String] in
+                            var out: [String: String] = [:]
+                            for (k, v) in entry where !(v is NSNull) {
+                                out[k] = String(describing: v).trimmingCharacters(in: .whitespacesAndNewlines)
+                            }
+                            return out
+                        }
+                        absorbSpiderSubs(normalizedSubs)
+                    }
+                    absorbSpiderDanmaku(DanmuService.extractSourceDanmakuCandidates(from: obj, baseOrigin: site.api))
+                    if let fmt = (obj["format"] ?? obj["mime"] ?? obj["type"]) as? String {
+                        let cleanFmt = fmt.trimmingCharacters(in: .whitespacesAndNewlines)
+                        if !cleanFmt.isEmpty { spiderContainerHint = cleanFmt }
+                    }
+                    if let candidate = returnedUrl, !Self.isEmptyOrPlaceholderPlayUrl(candidate) {
+                        urlStr = candidate
+                    }
+                } else {
+                    let trimmedRaw = cleaned.trimmingCharacters(in: .whitespacesAndNewlines)
+                    let lowerRaw = trimmedRaw.lowercased()
+                    if lowerRaw.hasPrefix("http://") || lowerRaw.hasPrefix("https://") || lowerRaw.hasPrefix("data:") {
+                        urlStr = trimmedRaw
+                    }
+                }
+            } catch {
+                if error is CancellationError || !episode.isDirectPlayable { throw error }
+            }
         } else {
-            var jarResolved: (url: String, headers: [String: String])?
+            var jarResolved: (url: String, headers: [String: String], danmakuUrls: [String])?
             var jarFallbackError: Error?
             if site.hasJarDexFallback && !episode.isDirectPlayable {
                 do {
@@ -5545,6 +5842,7 @@ public final class CmsClient: @unchecked Sendable {
             if let fallbackResolved = jarResolved {
                 urlStr = fallbackResolved.url
                 mergedHeaders = LiveCatalogParser.mergeHeaders([mergedHeaders, fallbackResolved.headers])
+                absorbSpiderDanmaku(fallbackResolved.danmakuUrls)
             } else if let storage = storage, SpiderPluginRegistry.shared.canGatewayHandle(site) || (!site.supported && storage.spiderGatewayConfig().isActive) {
                 do {
                     let raw = try await gatewayClient.invoke(
@@ -5565,6 +5863,11 @@ public final class CmsClient: @unchecked Sendable {
                         if !extra.isEmpty {
                             mergedHeaders = LiveCatalogParser.mergeHeaders([mergedHeaders, extra])
                         }
+                        if let pUrl = (obj["playUrl"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines),
+                           !pUrl.isEmpty
+                        {
+                            spiderPlayUrl = pUrl
+                        }
                         if let rawSubs = obj["subs"] as? [[String: Any]] {
                             let normalizedSubs = rawSubs.map { entry -> [String: String] in
                                 var out: [String: String] = [:]
@@ -5575,6 +5878,7 @@ public final class CmsClient: @unchecked Sendable {
                             }
                             absorbSpiderSubs(normalizedSubs)
                         }
+                        absorbSpiderDanmaku(DanmuService.extractSourceDanmakuCandidates(from: obj, baseOrigin: site.api))
                         if let fmt = (obj["format"] ?? obj["mime"] ?? obj["type"]) as? String {
                             let cleanFmt = fmt.trimmingCharacters(in: .whitespacesAndNewlines)
                             if !cleanFmt.isEmpty { spiderContainerHint = cleanFmt }
@@ -5597,11 +5901,16 @@ public final class CmsClient: @unchecked Sendable {
                             episode: episode,
                             extraHeaders: mergedHeaders,
                             extraSubtitles: spiderSubtitles,
-                                extraExternalSubtitles: spiderExternalSubtitles,
+                            extraExternalSubtitles: spiderExternalSubtitles,
+                            extraDanmakuUrls: spiderDanmakuUrls,
                             extraContainerHint: spiderContainerHint,
                             storage: storage,
                             headerProxy: headerProxy,
-                            rangeProxy: rangeProxy
+                            rangeProxy: rangeProxy,
+                            qualityPreferenceOverride: qualityPreferenceOverride,
+                            defaultCatpawBundleHash: universalSiteBundleHash,
+                            subscriptionId: universalSubId,
+                            catpawBundleFetcher: universalHealFetcher
                         )
                     }
                     if let resolved = returnedUrl, !resolved.isEmpty {
@@ -5621,11 +5930,16 @@ public final class CmsClient: @unchecked Sendable {
                             episode: episode,
                             extraHeaders: mergedHeaders,
                             extraSubtitles: spiderSubtitles,
-                                extraExternalSubtitles: spiderExternalSubtitles,
+                            extraExternalSubtitles: spiderExternalSubtitles,
+                            extraDanmakuUrls: spiderDanmakuUrls,
                             extraContainerHint: spiderContainerHint,
                             storage: storage,
                             headerProxy: headerProxy,
-                            rangeProxy: rangeProxy
+                            rangeProxy: rangeProxy,
+                            qualityPreferenceOverride: qualityPreferenceOverride,
+                            defaultCatpawBundleHash: universalSiteBundleHash,
+                            subscriptionId: universalSubId,
+                            catpawBundleFetcher: universalHealFetcher
                         )
                     }
                     throw error
@@ -5634,15 +5948,17 @@ public final class CmsClient: @unchecked Sendable {
                       !episode.isDirectPlayable,
                       NetdiskShareResolver.detectDriveKey(for: urlStr, lineName: lineName) == nil
             {
-                throw jarErr
+                throw Self.wrapHeuristicJarFallbackFailure(jarErr, site: site)
             }
+        }
+
+        // If spider returned `parse == 0` with a `playUrl` prefix and a relative/token `url`, join them directly.
+        if !spiderPlayUrl.isEmpty && !forceParseOrSniff && !urlStr.contains("://") && !urlStr.hasPrefix("/") {
+            urlStr = spiderPlayUrl + urlStr
         }
 
         // Universally rewrite any `catpaw://`, relative CatPaw proxy path, or stale loopback URL
         // into an active loopback URL regardless of which spider branch produced it.
-        let universalSiteBundleHash = Self.catpawSiteBundleHash(site)
-        let universalHealFetcher = catpawFallbackBundleFetcher(isPrivate: site.isEffectivelyPrivate, storage: storage)
-        let universalSubId = site.subscriptionId.isEmpty ? nil : site.subscriptionId
         if let activeCatpawProxy = try await catpawHost.resolveLocalProxyUrl(
             urlStr,
             defaultBundleHash: universalSiteBundleHash,
@@ -5663,11 +5979,16 @@ public final class CmsClient: @unchecked Sendable {
                 episode: episode,
                 extraHeaders: mergedHeaders,
                 extraSubtitles: spiderSubtitles,
-                                extraExternalSubtitles: spiderExternalSubtitles,
+                extraExternalSubtitles: spiderExternalSubtitles,
+                extraDanmakuUrls: spiderDanmakuUrls,
                 extraContainerHint: spiderContainerHint,
                 storage: storage,
                 headerProxy: headerProxy,
-                rangeProxy: rangeProxy
+                rangeProxy: rangeProxy,
+                qualityPreferenceOverride: qualityPreferenceOverride,
+                defaultCatpawBundleHash: universalSiteBundleHash,
+                subscriptionId: universalSubId,
+                catpawBundleFetcher: universalHealFetcher
             )
         }
 
@@ -5685,11 +6006,12 @@ public final class CmsClient: @unchecked Sendable {
             let activeRules = cfg?.rules ?? []
             let activeAds = cfg?.ads ?? []
             var resolvedDirect = false
+            let effectiveSitePlayUrl = spiderPlayUrl.isEmpty ? site.playUrl : spiderPlayUrl
 
             // Stage 1: Concurrent prioritized JSON parse endpoints (race batches of up to 4)
             let jsonParseCandidates = Self.prioritizeJsonParseCandidates(
-                sitePlayUrl: site.playUrl,
-                siteHeaders: site.headers,
+                sitePlayUrl: effectiveSitePlayUrl,
+                siteHeaders: mergedHeaders,
                 parses: effectiveParses,
                 lineName: lineName,
                 effectiveFlag: effectiveFlag
@@ -5703,10 +6025,12 @@ public final class CmsClient: @unchecked Sendable {
                 if let winner = raceOutcome.winner {
                     urlStr = winner.url
                     mergedHeaders = LiveCatalogParser.mergeHeaders([mergedHeaders, winner.headers])
+                    absorbSpiderDanmaku(winner.danmakuUrls)
                     resolvedDirect = true
                 } else if let fallback = raceOutcome.fallback {
                     urlStr = fallback.url
                     mergedHeaders = LiveCatalogParser.mergeHeaders([mergedHeaders, fallback.headers])
+                    absorbSpiderDanmaku(fallback.danmakuUrls)
                     if !fallback.needsSniff
                         && CmsEpisode(name: episode.name, url: urlStr).isDirectPlayable
                         && !Self.isOfficialVideoPageOrHtmlWrapper(urlStr)
@@ -5751,8 +6075,8 @@ public final class CmsClient: @unchecked Sendable {
                 )
                 let preferWebParsesFirst = Self.isOfficialVideoPageOrHtmlWrapper(urlStr)
 
-                if !site.playUrl.isEmpty {
-                    let wrapped = Self.buildParseTargetUrl(parseBase: site.playUrl, rawEpisodeUrl: urlStr)
+                if !effectiveSitePlayUrl.isEmpty {
+                    let wrapped = Self.buildParseTargetUrl(parseBase: effectiveSitePlayUrl, rawEpisodeUrl: urlStr)
                     appendSniffTarget(wrapped, LiveCatalogParser.mergeHeaders([mergedHeaders, site.headers]))
                 }
                 if !preferWebParsesFirst {
@@ -5836,6 +6160,7 @@ public final class CmsClient: @unchecked Sendable {
             preloadedAdHosts: cfg?.ads,
             subtitleUrls: combinedSubtitles,
             externalSubtitles: combinedExternalSubtitles,
+            danmakuUrls: spiderDanmakuUrls,
             containerHint: finalContainerHint,
             audioCodecHint: episode.audioCodecHint,
             forceProxyWhenHeadersPresent: didResolveViaWebSniffer,
@@ -5917,6 +6242,45 @@ public final class CmsClient: @unchecked Sendable {
         return nil
     }
 
+    /// Rewrites any `catpaw://`, relative CatPaw proxy path, or stale loopback URL among
+    /// source-provided danmaku candidates into live loopback URLs while preserving all other candidates.
+    public func resolveDanmakuProxyCandidates(
+        _ candidates: [String],
+        site: CmsSite?,
+        storage: IOSStorageManager? = nil
+    ) async -> [String] {
+        guard !candidates.isEmpty else { return [] }
+        let bundleHash = site.flatMap { Self.catpawSiteBundleHash($0) }
+        let subId = site.flatMap { $0.subscriptionId.isEmpty ? nil : $0.subscriptionId }
+        let healFetcher = site.map { catpawFallbackBundleFetcher(isPrivate: $0.isEffectivelyPrivate, storage: storage) }
+        var resolvedList: [String] = []
+        var seen = Set<String>()
+        for raw in candidates {
+            var clean = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+            guard !clean.isEmpty else { continue }
+            let lower = clean.lowercased()
+            if lower.hasPrefix("catpaw://")
+                || lower.hasPrefix("/proxy")
+                || lower.hasPrefix("http://127.0.0.1:")
+                || lower.hasPrefix("http://localhost:")
+            {
+                if let active = try? await catpawHost.resolveLocalProxyUrl(
+                    clean,
+                    defaultBundleHash: bundleHash,
+                    storage: storage,
+                    subscriptionId: subId,
+                    bundleFetcher: healFetcher
+                ), !active.isEmpty {
+                    clean = active
+                }
+            }
+            if seen.insert(clean).inserted {
+                resolvedList.append(clean)
+            }
+        }
+        return resolvedList
+    }
+
     private func resolveViaNativeNetdisk(
         rawUrl: String,
         lineName: String,
@@ -5924,12 +6288,21 @@ public final class CmsClient: @unchecked Sendable {
         extraHeaders: [String: String],
         extraSubtitles: [String] = [],
         extraExternalSubtitles: [ExternalSubtitleTrack] = [],
+        extraDanmakuUrls: [String] = [],
         extraContainerHint: String = "",
         storage: IOSStorageManager?,
         headerProxy: LocalHeaderProxyServer?,
-        rangeProxy: NetdiskRangeProxyServer?
+        rangeProxy: NetdiskRangeProxyServer?,
+        qualityPreferenceOverride: String? = nil,
+        defaultCatpawBundleHash: String? = nil,
+        subscriptionId: String? = nil,
+        catpawBundleFetcher: CatpawSourceHost.BundleSourceFetcher? = nil
     ) async throws -> ResolvedPlayback {
         let prefs = storage?.preferences() ?? PlaybackPreferences()
+        let effectiveQualityPreference: String = {
+            let trimmed = qualityPreferenceOverride?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+            return trimmed.isEmpty ? prefs.netdiskQuality : trimmed
+        }()
         let effectiveFileName = episode.originalFileName.isEmpty ? episode.name : episode.originalFileName
         let effectiveContainerHint = !extraContainerHint.isEmpty ? extraContainerHint : episode.containerHint
 
@@ -5939,7 +6312,7 @@ public final class CmsClient: @unchecked Sendable {
                 rawUrl: rawUrl,
                 lineName: lineName,
                 extraHeaders: extraHeaders,
-                qualityPreference: prefs.netdiskQuality,
+                qualityPreference: effectiveQualityPreference,
                 playerKernel: prefs.playerKernel,
                 storage: storage,
                 rangeProxy: rangeProxy,
@@ -5951,7 +6324,7 @@ public final class CmsClient: @unchecked Sendable {
             resolvedNetdisk = try await cloudShareClient.resolvePlayback(
                 rawUrl: rawUrl,
                 storage: nil,
-                preferredQuality: prefs.netdiskQuality
+                preferredQuality: effectiveQualityPreference
             )
         }
 
@@ -5969,6 +6342,27 @@ public final class CmsClient: @unchecked Sendable {
             mergedExtSubs.append(extTrack)
         }
         resolvedNetdisk.externalSubtitles = mergedExtSubs
+        if !extraDanmakuUrls.isEmpty {
+            var mergedDanmaku = resolvedNetdisk.danmakuUrls
+            var seenDanmaku = Set(mergedDanmaku)
+            for rawDm in extraDanmakuUrls {
+                var cleanDm = rawDm.trimmingCharacters(in: .whitespacesAndNewlines)
+                guard !cleanDm.isEmpty else { continue }
+                if let activeDmProxy = try? await catpawHost.resolveLocalProxyUrl(
+                    cleanDm,
+                    defaultBundleHash: defaultCatpawBundleHash,
+                    storage: storage,
+                    subscriptionId: subscriptionId,
+                    bundleFetcher: catpawBundleFetcher
+                ) {
+                    cleanDm = activeDmProxy
+                }
+                if seenDanmaku.insert(cleanDm).inserted {
+                    mergedDanmaku.append(cleanDm)
+                }
+            }
+            resolvedNetdisk.danmakuUrls = mergedDanmaku
+        }
         if resolvedNetdisk.containerHint.isEmpty && !effectiveContainerHint.isEmpty {
             resolvedNetdisk.containerHint = effectiveContainerHint
         }
@@ -6012,6 +6406,7 @@ public final class CmsClient: @unchecked Sendable {
                     headerProxySessionId: resolvedNetdisk.headerProxySessionId,
                     subtitleUrls: resolvedNetdisk.subtitleUrls,
                     externalSubtitles: resolvedNetdisk.externalSubtitles,
+                    danmakuUrls: resolvedNetdisk.danmakuUrls,
                     containerHint: "iso",
                     audioCodecHint: resolvedNetdisk.audioCodecHint
                 )
@@ -6210,8 +6605,11 @@ public final class CmsClient: @unchecked Sendable {
                 && !value.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
         }
 
+        // VOD HLS (.m3u8 / .m3u / extensionless HLS) ALWAYS routes through LocalHeaderProxyServer
+        // so fake-image/garbage-disguised MPEG-TS segments (PNG/JPG/GIF/BMP/WebP prefixes) are washed
+        // even when hlsAdStripEnabled is false or headers are empty.
         let effectiveStripHlsAds = stripHlsAds && !isLive
-        if isHls && (effectiveStripHlsAds || hasAnyHeader) {
+        if isHls && (!isLive || effectiveStripHlsAds || hasAnyHeader) {
             return true
         }
 
@@ -6259,6 +6657,75 @@ public final class CmsClient: @unchecked Sendable {
         return false
     }
 
+    /// Returns `true` when an active `LocalHeaderProxyServer` session MUST remain wrapped even on
+    /// Tier 1 (`AVPlayer` direct) or Tier 3/4 (`libmpv`) — preserving HLS fake-image/garbage segment
+    /// stripping, manifest rewriting, TLS cert bypass, and anti-hotlink Origin/Cookie isolation.
+    public static func shouldRetainHeaderProxyForDirectOrMpv(
+        originalUrlString: String,
+        containerHint: String = "",
+        allowInvalidCert: Bool = false,
+        headers: [String: String] = [:]
+    ) -> Bool {
+        if allowInvalidCert {
+            return true
+        }
+        let lowerHint = containerHint.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        if lowerHint == "m3u8" || lowerHint == "m3u" || lowerHint == "hls" {
+            return true
+        }
+        let trimmed = originalUrlString.trimmingCharacters(in: .whitespacesAndNewlines)
+        if trimmed.lowercased().hasPrefix("data:") {
+            return true
+        }
+        let unwrappableDirectContainers: Set<String> = [
+            "mp4", "mkv", "mov", "avi", "flv", "webm", "m4v", "wmv", "mpg", "mpeg",
+            "mp3", "m4a", "aac", "flac", "iso",
+        ]
+        let parsed = URL(string: trimmed)
+        let ext = (parsed?.pathExtension ?? "").lowercased()
+        let isExplicitDirectFile = unwrappableDirectContainers.contains(ext)
+            || (ext.isEmpty && unwrappableDirectContainers.contains(lowerHint))
+        if !isExplicitDirectFile {
+            return true
+        }
+        let hasStrictProxyHeader = headers.contains { key, value in
+            let lk = key.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+            let val = value.trimmingCharacters(in: .whitespacesAndNewlines)
+            guard !val.isEmpty else { return false }
+            return lk == "origin" || lk == "cookie" || (lk == "authorization" && val.lowercased().hasPrefix("basic "))
+        }
+        return hasStrictProxyHeader
+    }
+
+    /// Decodes a spider-synthesized `data:` URI containing an `#EXTM3U` HLS playlist (base64 or percent-encoded).
+    public static func decodeInlineM3u8DataUri(_ raw: String) -> String? {
+        let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard trimmed.lowercased().hasPrefix("data:"),
+              let commaIdx = trimmed.firstIndex(of: ",")
+        else {
+            return nil
+        }
+        let meta = String(trimmed[trimmed.index(trimmed.startIndex, offsetBy: 5)..<commaIdx]).lowercased()
+        let payloadPart = String(trimmed[trimmed.index(after: commaIdx)...])
+        let decodedText: String?
+        if meta.contains(";base64") || meta.hasSuffix("base64") {
+            let cleanedPayload = payloadPart.removingPercentEncoding ?? payloadPart
+            guard let data = Data(base64Encoded: cleanedPayload, options: [.ignoreUnknownCharacters]) else {
+                return nil
+            }
+            decodedText = String(data: data, encoding: .utf8) ?? String(decoding: data, as: UTF8.self)
+        } else {
+            decodedText = payloadPart.removingPercentEncoding ?? payloadPart
+        }
+        guard var manifest = decodedText else { return nil }
+        while manifest.hasPrefix("\u{FEFF}") {
+            manifest.removeFirst()
+        }
+        let stripped = manifest.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard stripped.hasPrefix("#EXTM3U") else { return nil }
+        return stripped
+    }
+
     private func finalizePlayableUrl(
         urlStr: String,
         headers: [String: String],
@@ -6271,6 +6738,7 @@ public final class CmsClient: @unchecked Sendable {
         preloadedAdHosts: [String]? = nil,
         subtitleUrls: [String] = [],
         externalSubtitles: [ExternalSubtitleTrack] = [],
+        danmakuUrls: [String] = [],
         containerHint: String = "",
         audioCodecHint: String = "",
         embyPlaybackSession: EmbyPlaybackSessionMetadata? = nil,
@@ -6333,6 +6801,25 @@ public final class CmsClient: @unchecked Sendable {
             }
         }
 
+        var effectiveDanmakuUrls: [String] = []
+        var seenDanmakuSet = Set<String>()
+        for rawDanmaku in danmakuUrls {
+            var cleanDanmaku = rawDanmaku.trimmingCharacters(in: .whitespacesAndNewlines)
+            guard !cleanDanmaku.isEmpty else { continue }
+            if let resolvedDanmaku = try? await catpawHost.resolveLocalProxyUrl(
+                cleanDanmaku,
+                defaultBundleHash: defaultCatpawBundleHash,
+                storage: storage,
+                subscriptionId: subscriptionId,
+                bundleFetcher: catpawBundleFetcher
+            ) {
+                cleanDanmaku = resolvedDanmaku
+            }
+            if seenDanmakuSet.insert(cleanDanmaku).inserted {
+                effectiveDanmakuUrls.append(cleanDanmaku)
+            }
+        }
+
         let isIso = BlurayIsoLease.isIsoTarget(trimmed) || BlurayIsoLease.isIsoTarget(episodeName)
 
         if trimmed.hasPrefix("/") || trimmed.lowercased().hasPrefix("file://") {
@@ -6351,6 +6838,7 @@ public final class CmsClient: @unchecked Sendable {
                     resolutionBadge: "ISO 原盘",
                     subtitleUrls: effectiveSubtitles,
                     externalSubtitles: effectiveExternalSubtitles,
+                    danmakuUrls: effectiveDanmakuUrls,
                     containerHint: "iso"
                 )
             }
@@ -6363,8 +6851,89 @@ public final class CmsClient: @unchecked Sendable {
                 resolutionBadge: NetdiskShareResolver.inferResolutionBadge(from: trimmed, fallbackQuality: "auto"),
                 subtitleUrls: effectiveSubtitles,
                 externalSubtitles: effectiveExternalSubtitles,
+                danmakuUrls: effectiveDanmakuUrls,
                 containerHint: containerHint.isEmpty ? localUrl.pathExtension.lowercased() : containerHint,
                 audioCodecHint: audioCodecHint
+            )
+        }
+
+        let lowerTrimmed = trimmed.lowercased()
+        if lowerTrimmed.hasPrefix("tvbox-xg://")
+            || lowerTrimmed.hasPrefix("xg://")
+            || lowerTrimmed.hasPrefix("xgplay://")
+        {
+            throw MarcoError.unsupportedSite("当前线路为 P2P 边下边播专有协议（tvbox-xg），iOS 端暂不支持，请切换该影片的其他播放线路")
+        }
+
+        if lowerTrimmed.hasPrefix("data:"), let inlineM3u8 = Self.decodeInlineM3u8DataUri(trimmed) {
+            let prefs = storage?.preferences() ?? PlaybackPreferences()
+            let baseOriginUrl: URL = {
+                for (k, v) in headers {
+                    let lk = k.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+                    if lk == "referer" || lk == "origin",
+                       let parsed = URL(string: v.trimmingCharacters(in: .whitespacesAndNewlines)),
+                       let sc = parsed.scheme?.lowercased(),
+                       (sc == "http" || sc == "https")
+                    {
+                        return parsed
+                    }
+                }
+                for rawLine in inlineM3u8.components(separatedBy: .newlines) {
+                    let line = rawLine.trimmingCharacters(in: .whitespacesAndNewlines)
+                    guard !line.isEmpty, !line.hasPrefix("#") else { continue }
+                    if let parsed = URL(string: line),
+                       let sc = parsed.scheme?.lowercased(),
+                       (sc == "http" || sc == "https")
+                    {
+                        return parsed
+                    }
+                }
+                return URL(string: "http://127.0.0.1/inline/master.m3u8")!
+            }()
+            if let proxy = headerProxy {
+                let (sessionId, proxiedUrl) = try await proxy.registerInlineM3u8WithId(
+                    manifestText: inlineM3u8,
+                    baseUrl: baseOriginUrl,
+                    headers: headers,
+                    isLive: false,
+                    stripHlsAds: prefs.hlsAdStripEnabled,
+                    adHosts: preloadedAdHosts ?? (storage?.mergedConfig().ads ?? []),
+                    allowInvalidCert: allowInvalidCert
+                )
+                return ResolvedPlayback(
+                    originalUrl: trimmed,
+                    playableUrl: proxiedUrl,
+                    headers: headers,
+                    isProxied: true,
+                    kernelLabel: "本地内联 HLS 代理",
+                    resolutionBadge: NetdiskShareResolver.inferResolutionBadge(from: episodeName, fallbackQuality: "auto"),
+                    headerProxySessionId: sessionId,
+                    allowInvalidCert: allowInvalidCert,
+                    subtitleUrls: effectiveSubtitles,
+                    externalSubtitles: effectiveExternalSubtitles,
+                    danmakuUrls: effectiveDanmakuUrls,
+                    containerHint: "m3u8",
+                    audioCodecHint: audioCodecHint,
+                    embyPlaybackSession: embyPlaybackSession
+                )
+            }
+            let tempFile = FileManager.default.temporaryDirectory
+                .appendingPathComponent("marco_inline_\(UUID().uuidString).m3u8")
+            try Data(inlineM3u8.utf8).write(to: tempFile, options: [.atomic])
+            return ResolvedPlayback(
+                originalUrl: trimmed,
+                playableUrl: tempFile,
+                headers: headers,
+                isProxied: false,
+                kernelLabel: "本地内联 HLS 直放",
+                resolutionBadge: NetdiskShareResolver.inferResolutionBadge(from: episodeName, fallbackQuality: "auto"),
+                allowInvalidCert: allowInvalidCert,
+                subtitleUrls: effectiveSubtitles,
+                externalSubtitles: effectiveExternalSubtitles,
+                danmakuUrls: effectiveDanmakuUrls,
+                containerHint: "m3u8",
+                audioCodecHint: audioCodecHint,
+                embyPlaybackSession: embyPlaybackSession
             )
         }
 
@@ -6393,6 +6962,7 @@ public final class CmsClient: @unchecked Sendable {
                 allowInvalidCert: allowInvalidCert,
                 subtitleUrls: effectiveSubtitles,
                 externalSubtitles: effectiveExternalSubtitles,
+                danmakuUrls: effectiveDanmakuUrls,
                 containerHint: "iso",
                 audioCodecHint: audioCodecHint,
                 embyPlaybackSession: embyPlaybackSession
@@ -6440,6 +7010,7 @@ public final class CmsClient: @unchecked Sendable {
                 allowInvalidCert: allowInvalidCert,
                 subtitleUrls: effectiveSubtitles,
                 externalSubtitles: effectiveExternalSubtitles,
+                danmakuUrls: effectiveDanmakuUrls,
                 containerHint: containerHint.isEmpty ? finalUrl.pathExtension.lowercased() : containerHint,
                 audioCodecHint: audioCodecHint,
                 embyPlaybackSession: embyPlaybackSession
@@ -6456,6 +7027,7 @@ public final class CmsClient: @unchecked Sendable {
             allowInvalidCert: allowInvalidCert,
             subtitleUrls: effectiveSubtitles,
             externalSubtitles: effectiveExternalSubtitles,
+            danmakuUrls: effectiveDanmakuUrls,
             containerHint: containerHint.isEmpty ? finalUrl.pathExtension.lowercased() : containerHint,
             audioCodecHint: audioCodecHint,
             embyPlaybackSession: embyPlaybackSession
@@ -6822,24 +7394,38 @@ public final class CmsClient: @unchecked Sendable {
     private func resolvePlayViaJarFallback(
         site: CmsSite,
         episodeUrl: String
-    ) async throws -> (url: String, headers: [String: String])? {
+    ) async throws -> (url: String, headers: [String: String], danmakuUrls: [String])? {
         guard let resolved = await resolveJarFallbackRoute(for: site) else { return nil }
         let effectiveSite = resolved.effectiveSite
         switch resolved.route {
         case .ruleAsset(let ruleText):
             guard let rule = parseRuleDict(ruleText) else { return nil }
-            return try await CspRuleEngines.resolvePlayUrl(
+            let out = try await CspRuleEngines.resolvePlayUrl(
                 site: effectiveSite,
                 preloadedRule: rule,
                 episodeUrl: episodeUrl,
                 fetchText: makeTextFetcher(isPrivate: effectiveSite.isEffectivelyPrivate)
             )
+            return (out.url, out.headers, [])
         case .appGet(let cfg):
-            return try await appGetClient.resolvePlayUrl(site: effectiveSite, episodeUrl: episodeUrl, overrideConfig: cfg)
+            guard let out = try await appGetClient.resolvePlayStream(
+                site: effectiveSite,
+                episodeUrl: episodeUrl,
+                overrideConfig: cfg
+            ) else {
+                return nil
+            }
+            return (out.url, out.headers, out.danmakuUrls)
         case .cspApp(let synth):
-            return try await cspBridge.resolvePlayUrl(site: synth, episodeUrl: episodeUrl)
+            guard let out = try await cspBridge.resolvePlayStream(site: synth, episodeUrl: episodeUrl) else {
+                return nil
+            }
+            return (out.url, out.headers, out.danmakuUrls)
         case .html:
-            return try await htmlFallbackSource.resolvePlayUrl(site: effectiveSite, episodeUrl: episodeUrl)
+            guard let out = try await htmlFallbackSource.resolvePlayUrl(site: effectiveSite, episodeUrl: episodeUrl) else {
+                return nil
+            }
+            return (out.url, out.headers, [])
         }
     }
 
@@ -6971,6 +7557,66 @@ public final class CmsClient: @unchecked Sendable {
         return host
     }
 
+    private func attachJsLocalProxy(to drpyHost: DrpySourceHost, site: CmsSite) async {
+        let proxyRef = self.jsLocalProxyServer
+        if let (tok, base) = try? await proxyRef.register(
+            isPrivate: site.isEffectivelyPrivate,
+            storage: .shared,
+            doKind: "js",
+            handler: { [weak drpyHost] params in
+                guard let drpyHost = drpyHost, !drpyHost.isClosed else {
+                    throw MarcoError.scriptExecutionFailed("DRPY 片源宿主已关闭")
+                }
+                return try await drpyHost.proxyContent(params: params)
+            }
+        ) {
+            drpyHost.configureProxyBaseURL(base) { [weak proxyRef] in
+                proxyRef?.unregister(token: tok)
+            }
+        }
+    }
+
+    private func attachJsLocalProxy(to jsHost: JsSourceHost, site: CmsSite) async {
+        let proxyRef = self.jsLocalProxyServer
+        if let (tok, base) = try? await proxyRef.register(
+            isPrivate: site.isEffectivelyPrivate,
+            storage: .shared,
+            doKind: "js",
+            handler: { [weak jsHost] params in
+                guard let jsHost = jsHost, !jsHost.isClosed else {
+                    throw MarcoError.scriptExecutionFailed("JS 片源宿主已关闭")
+                }
+                return try await jsHost.proxyContent(params: params)
+            }
+        ) {
+            jsHost.configureProxyBaseURL(base) { [weak proxyRef] in
+                proxyRef?.unregister(token: tok)
+            }
+        }
+    }
+
+    /// Probes `jsLocalProxyServer` after iOS foreground resume and refreshes `globalThis.__proxyAddress`
+    /// on any cached `DrpySourceHost` / `JsSourceHost` instances if XNU reclaimed the listening port.
+    @discardableResult
+    public func recoverLocalProxiesAfterForegroundResume() async -> Bool {
+        let rebound = await jsLocalProxyServer.recoverAfterForegroundResume()
+        guard rebound else { return false }
+        let (drpySnapshots, jsSnapshots): ([DrpySourceHost], [JsSourceHost]) = {
+            jsHostLock.lock()
+            defer { jsHostLock.unlock() }
+            let drpys = Array(drpyHostsBySiteKey.values).filter { !$0.isClosed }
+            let jss = Array(jsHostsBySiteKey.values).filter { !$0.isClosed }
+            return (drpys, jss)
+        }()
+        for drpyHost in drpySnapshots {
+            await attachJsLocalProxy(to: drpyHost, site: drpyHost.site)
+        }
+        for jsHost in jsSnapshots {
+            await attachJsLocalProxy(to: jsHost, site: jsHost.site)
+        }
+        return true
+    }
+
     private func createAndStoreScriptHost(for site: CmsSite) async throws -> ScriptHost {
         try Task.checkCancellation()
 
@@ -6997,6 +7643,7 @@ public final class CmsClient: @unchecked Sendable {
                     origin: extracted.origin
                 )
             }
+            await attachJsLocalProxy(to: drpyHost, site: site)
             if Task.isCancelled {
                 drpyHost.signalImmediateAbort()
                 DispatchQueue.global(qos: .utility).async {
@@ -7056,6 +7703,7 @@ public final class CmsClient: @unchecked Sendable {
                     origin: finalOrigin
                 )
             }
+            await attachJsLocalProxy(to: drpyHost, site: site)
             if Task.isCancelled {
                 drpyHost.signalImmediateAbort()
                 DispatchQueue.global(qos: .utility).async {
@@ -7080,6 +7728,7 @@ public final class CmsClient: @unchecked Sendable {
             scriptSource: scriptSource,
             remoteModuleFetcher: makeTextFetcher(isPrivate: site.isEffectivelyPrivate)
         )
+        await attachJsLocalProxy(to: host, site: site)
         if Task.isCancelled {
             host.signalImmediateAbort()
             DispatchQueue.global(qos: .utility).async {
@@ -7122,7 +7771,7 @@ public final class CmsClient: @unchecked Sendable {
 
     private static func buildParseTargetUrl(parseBase: String, rawEpisodeUrl: String) -> String {
         var allowed = CharacterSet.urlQueryAllowed
-        allowed.remove(charactersIn: "&+=?#/")
+        allowed.remove(charactersIn: "&+=?#:/")
         let encoded = rawEpisodeUrl.addingPercentEncoding(withAllowedCharacters: allowed) ?? rawEpisodeUrl
         if parseBase.contains("=") && (parseBase.hasSuffix("=") || parseBase.hasSuffix("&")) {
             return parseBase + encoded
@@ -7223,6 +7872,7 @@ public final class CmsClient: @unchecked Sendable {
         let headers: [String: String]
         let needsSniff: Bool
         let isDirectPlayable: Bool
+        let danmakuUrls: [String]
     }
 
     private static func prioritizeWebParseCandidates(
@@ -7435,7 +8085,8 @@ public final class CmsClient: @unchecked Sendable {
             url: parsed.url,
             headers: parsed.headers,
             needsSniff: parsed.needsSniff,
-            isDirectPlayable: isDirect
+            isDirectPlayable: isDirect,
+            danmakuUrls: parsed.danmakuUrls
         )
     }
 
@@ -7443,7 +8094,7 @@ public final class CmsClient: @unchecked Sendable {
         parseBase: String,
         rawEpisodeUrl: String,
         headers: [String: String]
-    ) async -> (url: String, headers: [String: String], needsSniff: Bool)? {
+    ) async -> (url: String, headers: [String: String], needsSniff: Bool, danmakuUrls: [String])? {
         let target = Self.buildParseTargetUrl(parseBase: parseBase, rawEpisodeUrl: rawEpisodeUrl)
         guard let body = try? await fetchText(from: target, headers: headers),
               let data = ConfigDecoder.stripJsonComments(body).data(using: .utf8),
@@ -7458,7 +8109,8 @@ public final class CmsClient: @unchecked Sendable {
         }
         let extraHeaders = Self.extractHeaderMap(from: obj)
         let needsSniff = Self.indicatesParseOrJx(obj)
-        return (resolvedUrl, extraHeaders, needsSniff)
+        let danmakuUrls = DanmuService.extractSourceDanmakuCandidates(from: obj, baseOrigin: target)
+        return (resolvedUrl, extraHeaders, needsSniff, danmakuUrls)
     }
 
     /// Decodes JavaScript `unescape()` output (`%uXXXX` UTF-16 code units including surrogate pairs

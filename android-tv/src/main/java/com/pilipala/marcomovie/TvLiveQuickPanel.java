@@ -47,7 +47,8 @@ final class TvLiveQuickPanel {
         if (!channelSpec.badge.isEmpty()) {
             subtitleText = subtitleText + " · " + channelSpec.badge;
         }
-        panel.addView(text(subtitleText, TvLiveStyle.T_SUB, TvLiveStyle.MUTED),
+        panel.addView(
+                text(subtitleText, TvLiveStyle.T_SUB, TvLiveStyle.MUTED),
                 new LinearLayout.LayoutParams(-1, a.dp(26)));
 
         TvScrollView scroll = new TvScrollView(a);
@@ -60,15 +61,22 @@ final class TvLiveQuickPanel {
     }
 
     static void show(MainActivity a) {
-        if (!LiveController.isTvLivePlayback(a) || a.playbackControls.dialogOpen
-                || a.liveSession.index < 0 || a.liveSession.index >= a.liveSession.channels.size()) return;
+        if (!LiveController.isTvLivePlayback(a)
+                || a.playbackControls.dialogOpen
+                || a.liveSession.index < 0
+                || a.liveSession.index >= a.liveSession.channels.size()) return;
         new TvLiveQuickPanel(a, "").show();
     }
 
     private boolean current() {
-        return a.liveSession == session && a.playbackControls == owner && !a.isFinishing()
-                && !a.isDestroyed() && session.index == index && index < session.channels.size()
-                && session.channels.get(index) == channel && LiveController.isTvLivePlayback(a);
+        return a.liveSession == session
+                && a.playbackControls == owner
+                && !a.isFinishing()
+                && !a.isDestroyed()
+                && session.index == index
+                && index < session.channels.size()
+                && session.channels.get(index) == channel
+                && LiveController.isTvLivePlayback(a);
     }
 
     private Runnable reopen(String tag) {
@@ -82,16 +90,40 @@ final class TvLiveQuickPanel {
     private void show() {
         buildLines();
         addHeading("播放设置");
-        View epg = action("节目单", LiveEpgService.supportsCatchup(channel) ? "支持回看" : "", TvLiveGlyphs.Icon.HISTORY, TvLiveStyle.TEXT,
-                "live-quick-epg", () -> modal.finish(() -> {
-                    if (current()) TvLiveEpgDialog.show(a, session, channel, true, reopen("live-quick-epg"));
-                }));
+        View epg =
+                action(
+                        "节目单",
+                        LiveEpgService.supportsCatchup(channel) ? "支持回看" : "",
+                        TvLiveGlyphs.Icon.HISTORY,
+                        TvLiveStyle.TEXT,
+                        "live-quick-epg",
+                        () ->
+                                modal.finish(
+                                        () -> {
+                                            if (current())
+                                                TvLiveEpgDialog.show(
+                                                        a,
+                                                        session,
+                                                        channel,
+                                                        true,
+                                                        reopen("live-quick-epg"));
+                                        }));
         String[] aspects = {"适应画面", "铺满屏幕", "16:9", "4:3", "裁切填充"};
         String[] decoders = {"自动", "硬件", "软件"};
-        action("画面比例", prefLabel(Prefs.ASPECT, aspects), TvLiveGlyphs.Icon.CHEVRON_RIGHT,
-                TvLiveStyle.TEXT, "live-quick-aspect", () -> modal.finish(() -> owner.aspect(reopen("live-quick-aspect"))));
-        action("解码", prefLabel(Prefs.DECODER_MODE, decoders), TvLiveGlyphs.Icon.CHEVRON_RIGHT,
-                TvLiveStyle.TEXT, "live-quick-decoder", () -> modal.finish(() -> owner.decoder(reopen("live-quick-decoder"))));
+        action(
+                "画面比例",
+                prefLabel(Prefs.ASPECT, aspects),
+                TvLiveGlyphs.Icon.CHEVRON_RIGHT,
+                TvLiveStyle.TEXT,
+                "live-quick-aspect",
+                () -> modal.finish(() -> owner.aspect(reopen("live-quick-aspect"))));
+        action(
+                "解码",
+                prefLabel(Prefs.DECODER_MODE, decoders),
+                TvLiveGlyphs.Icon.CHEVRON_RIGHT,
+                TvLiveStyle.TEXT,
+                "live-quick-decoder",
+                () -> modal.finish(() -> owner.decoder(reopen("live-quick-decoder"))));
         boolean showTopClock =
                 a.prefs == null || a.prefs.getBoolean(Prefs.TV_LIVE_TOP_RIGHT_CLOCK, true);
         action(
@@ -115,18 +147,52 @@ final class TvLiveQuickPanel {
                     modal.finish(reopen("live-quick-clock"));
                 });
         boolean favorite = LiveSession.isFavorite(LivePreferences.loadFavorites(a), channel);
-        action(favorite ? "取消收藏" : "收藏此频道", "",
+        action(
+                favorite ? "取消收藏" : "收藏此频道",
+                "",
                 favorite ? TvLiveGlyphs.Icon.STAR : TvLiveGlyphs.Icon.STAR_OUTLINE,
-                TvLiveStyle.TEXT, "live-quick-favorite", () -> modal.finish(() -> {
-                    if (!current()) return;
-                    boolean added = LivePreferences.toggleFavorite(a, channel);
-                    if (a.liveOsd != null) a.liveOsd.status(added ? "已收藏" : "已取消收藏");
-                }));
-        action("更多播放设置", "", TvLiveGlyphs.Icon.CHEVRON_RIGHT, TvLiveStyle.TEXT,
-                "live-quick-more", () -> modal.finish(() -> owner.moreLiveSettings(0, reopen("live-quick-more"))));
+                TvLiveStyle.TEXT,
+                "live-quick-favorite",
+                () ->
+                        modal.finish(
+                                () -> {
+                                    if (!current()) return;
+                                    boolean added = LivePreferences.toggleFavorite(a, channel);
+                                    LivePreferences.refreshSession(a, session);
+                                    if (session.index >= 0
+                                            && session.index < session.channels.size()) {
+                                        TvV17LiveScreen.rememberLiveChannel(
+                                                session.source,
+                                                session,
+                                                session.channels.get(session.index));
+                                    }
+                                    if (a.liveOsd != null) {
+                                        a.liveOsd.refreshActiveGroup();
+                                        a.liveOsd.status(added ? "已收藏" : "已取消收藏");
+                                    }
+                                }));
+        action(
+                "播放详情",
+                "信号与解码参数",
+                TvLiveGlyphs.Icon.SIGNAL,
+                TvLiveStyle.TEXT,
+                "live-quick-details",
+                () -> modal.finish(() -> owner.showPlaybackDetails(reopen("live-quick-details"))));
+        action(
+                "更多播放设置",
+                "",
+                TvLiveGlyphs.Icon.CHEVRON_RIGHT,
+                TvLiveStyle.TEXT,
+                "live-quick-more",
+                () -> modal.finish(() -> owner.moreLiveSettings(0, reopen("live-quick-more"))));
         int width = Math.min(a.dp(360), a.windowWidth());
-        modal.present(panel, width, WindowManager.LayoutParams.MATCH_PARENT,
-                restoreFocus != null ? restoreFocus : highlightedLine != null ? highlightedLine : epg);
+        modal.present(
+                panel,
+                width,
+                WindowManager.LayoutParams.MATCH_PARENT,
+                restoreFocus != null
+                        ? restoreFocus
+                        : highlightedLine != null ? highlightedLine : epg);
     }
 
     private void buildLines() {
@@ -136,8 +202,8 @@ final class TvLiveQuickPanel {
                 owner != null && owner.resolved != null
                         ? owner.resolved.media.optInt("_liveUnconfiguredMulticastCount", 0)
                         : 0;
-        Map<String, LiveQualityPolicy.Metrics> metrics = LiveQualityPolicy.parseMetrics(
-                a.prefs.getString(Prefs.LIVE_STREAM_METRICS, ""));
+        Map<String, LiveQualityPolicy.Metrics> metrics =
+                LiveQualityPolicy.parseMetrics(a.prefs.getString(Prefs.LIVE_STREAM_METRICS, ""));
         if (choices.length() == 0) {
             addHeading(unconfiguredMulticast > 0 ? "组播线路需先配置 udpxy 网关" : "暂无可切换线路");
             return;
@@ -221,7 +287,8 @@ final class TvLiveQuickPanel {
                                                     LiveController.liveQualityChoices(owner);
                                             JSONObject candidate = latest.optJSONObject(qualityIdx);
                                             if (candidate == null
-                                                    || !url.equals(candidate.optString("url", ""))) {
+                                                    || !url.equals(
+                                                            candidate.optString("url", ""))) {
                                                 return;
                                             }
                                             if (qualityIdx
@@ -250,8 +317,13 @@ final class TvLiveQuickPanel {
         items.addView(heading, new LinearLayout.LayoutParams(-1, a.dp(32)));
     }
 
-    private View action(String title, String details, TvLiveGlyphs.Icon icon, int tone,
-            String tag, Runnable action) {
+    private View action(
+            String title,
+            String details,
+            TvLiveGlyphs.Icon icon,
+            int tone,
+            String tag,
+            Runnable action) {
         LinearLayout row = a.row();
         row.setGravity(Gravity.CENTER_VERTICAL);
         row.setPadding(a.dp(12), 0, a.dp(12), 0);
@@ -278,17 +350,22 @@ final class TvLiveQuickPanel {
             detailParams.leftMargin = a.dp(8);
             row.addView(detail, detailParams);
         }
-        FocusMotion.observeEmphasisMidpoint(row, focused -> {
-            mark.setTone(focused ? TvLiveStyle.FOCUS_TEXT : tone);
-            label.setTextColor(focused ? TvLiveStyle.FOCUS_TEXT : tone);
-            detail.setTextColor(focused ? TvLiveStyle.FOCUS_TEXT : TvLiveStyle.MUTED);
-        });
-        row.setOnFocusChangeListener((view, focused) ->
-                TvLiveStyle.styleControl(a, row, focused, TvLiveStyle.rowBackground(row.isSelected())));
+        FocusMotion.observeEmphasisMidpoint(
+                row,
+                focused -> {
+                    mark.setTone(focused ? TvLiveStyle.FOCUS_TEXT : tone);
+                    label.setTextColor(focused ? TvLiveStyle.FOCUS_TEXT : tone);
+                    detail.setTextColor(focused ? TvLiveStyle.FOCUS_TEXT : TvLiveStyle.MUTED);
+                });
+        row.setOnFocusChangeListener(
+                (view, focused) ->
+                        TvLiveStyle.styleControl(
+                                a, row, focused, TvLiveStyle.rowBackground(row.isSelected())));
         TvLiveStyle.styleControl(a, row, false, TvLiveStyle.ROW);
-        row.setOnClickListener(view -> {
-            if (current()) action.run();
-        });
+        row.setOnClickListener(
+                view -> {
+                    if (current()) action.run();
+                });
         LinearLayout.LayoutParams rowParams = new LinearLayout.LayoutParams(-1, a.dp(52));
         rowParams.bottomMargin = a.dp(4);
         items.addView(row, rowParams);

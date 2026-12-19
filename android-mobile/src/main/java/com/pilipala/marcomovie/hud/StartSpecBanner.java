@@ -140,18 +140,35 @@ public final class StartSpecBanner extends LinearLayout {
             merged.put("resolution", channelB.get("resolution"));
         }
 
-        // 2. Dynamic range, audio, codec: prefer Channel A, supplement missing from Channel B.
+        // 2. Dynamic range, audio, codec: when real decoded stream parameters are available
+        // (hasRealDims && !channelA.isEmpty()), strictly trust Channel A so filenames never
+        // fabricate DV/HDR/ATMOS/HEVC badges over real SDR/AAC/H.264 streams.
+        boolean strictRealStream = hasRealDims && !channelA.isEmpty();
         for (String grp : new String[] {"dynamic_range", "audio", "codec"}) {
             if (channelA.containsKey(grp)) {
                 merged.put(grp, channelA.get(grp));
-            } else if (channelB.containsKey(grp)) {
+            } else if (!strictRealStream && channelB.containsKey(grp)) {
                 merged.put(grp, channelB.get(grp));
             }
         }
 
-        // 3. Source quality from Channel B metadata.
+        // 3. Source quality from Channel B metadata: never let a fake BluRay/REMUX filename tag
+        // decorate a sub-1080p stream when real decoded dimensions are already known.
         if (channelB.containsKey("source_quality")) {
-            merged.put("source_quality", channelB.get("source_quality"));
+            Badge srcBadge = channelB.get("source_quality");
+            int longEdge = Math.max(videoWidth, videoHeight);
+            int shortEdge = Math.min(videoWidth, videoHeight);
+            boolean dimCompatible = !hasRealDims;
+            if (hasRealDims && srcBadge != null) {
+                if ("src_webdl".equals(srcBadge.id)) {
+                    dimCompatible = longEdge >= 1200 || shortEdge >= 680;
+                } else {
+                    dimCompatible = longEdge >= 1800 || shortEdge >= 1000;
+                }
+            }
+            if (dimCompatible) {
+                merged.put("source_quality", srcBadge);
+            }
         }
 
         // 4. Combo synthesis: DV + Atmos -> DV · ATMOS.
@@ -453,7 +470,10 @@ public final class StartSpecBanner extends LinearLayout {
                             0xeb28282e,
                             0x3bffffff,
                             0xfff5f5f7));
-        } else if (hasToken(lower, "ac3") || hasToken(lower, "dd5.1")) {
+        } else if (hasToken(lower, "ac3")
+                || hasToken(lower, "dd5.1")
+                || lower.contains("dolby audio")
+                || lower.contains("dolby digital")) {
             out.put(
                     "audio",
                     new Badge(
@@ -491,7 +511,7 @@ public final class StartSpecBanner extends LinearLayout {
                             0xfff5f5f7));
         }
 
-        // Source quality (metadata channel)
+        // Source quality (metadata channel — lower priority than real codec/audio/HDR facts)
         if (!isTrack) {
             if (hasToken(lower, "remux")) {
                 out.put(
@@ -500,7 +520,7 @@ public final class StartSpecBanner extends LinearLayout {
                                 "src_remux",
                                 "REMUX",
                                 "source_quality",
-                                25,
+                                50,
                                 0x2930d158,
                                 0xeb142e1c,
                                 0x5c30d158,
@@ -515,7 +535,7 @@ public final class StartSpecBanner extends LinearLayout {
                                 "src_bluray",
                                 "BluRay",
                                 "source_quality",
-                                26,
+                                51,
                                 0x2930d158,
                                 0xeb142e1c,
                                 0x5c30d158,
@@ -527,7 +547,7 @@ public final class StartSpecBanner extends LinearLayout {
                                 "src_webdl",
                                 "WEB-DL",
                                 "source_quality",
-                                27,
+                                52,
                                 0x265ac8fa,
                                 0xeb152936,
                                 0x525ac8fa,

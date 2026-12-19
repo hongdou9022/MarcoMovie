@@ -35,6 +35,38 @@ public final class HlsStreamProxy {
     private static final Pattern EXTINF_DURATION =
             Pattern.compile("^#EXTINF:([0-9]+(?:\\.[0-9]+)?)");
 
+    public static final class AdStripStats {
+        public final int strippedBlocks;
+        public final int strippedSegments;
+        public final double strippedDurationSec;
+
+        AdStripStats(int strippedBlocks, int strippedSegments, double strippedDurationSec) {
+            this.strippedBlocks = strippedBlocks;
+            this.strippedSegments = strippedSegments;
+            this.strippedDurationSec = strippedDurationSec;
+        }
+
+        public boolean hasStrippedAds() {
+            return strippedSegments > 0 && strippedDurationSec > 0.0;
+        }
+
+        public String summaryText() {
+            if (!hasStrippedAds()) return "";
+            int secs = Math.max(1, (int) Math.round(strippedDurationSec));
+            return "已跳过 " + strippedBlocks + " 段广告（" + strippedSegments + " 切片 · 约 " + secs + " 秒）";
+        }
+    }
+
+    static final class StripResult {
+        final List<String> lines;
+        final AdStripStats stats;
+
+        StripResult(List<String> lines, AdStripStats stats) {
+            this.lines = lines;
+            this.stats = stats;
+        }
+    }
+
     static final class Session {
         final String id;
         final Map<String, String> headers;
@@ -42,6 +74,8 @@ public final class HlsStreamProxy {
         final ConcurrentHashMap<Integer, String> idToUrl = new ConcurrentHashMap<>();
         final ConcurrentHashMap<String, Integer> urlToId = new ConcurrentHashMap<>();
         final AtomicInteger nextId = new AtomicInteger(0);
+        volatile AdStripStats lastAdStripStats;
+        volatile boolean adNoticeConsumed;
 
         Session(String id, Map<String, String> headers, boolean stripAds) {
             this.id = id;
@@ -68,6 +102,14 @@ public final class HlsStreamProxy {
     }
 
     private static final Map<String, Session> SESSIONS =
+            Collections.synchronizedMap(
+                    new LinkedHashMap<String, Session>(32, 0.75f, true) {
+                        @Override
+                        protected boolean removeEldestEntry(Map.Entry<String, Session> eldest) {
+                            return size() > MAX_SESSIONS;
+                        }
+                    });
+    private static final Map<String, Session> KCACHE_ALIAS =
             Collections.synchronizedMap(
                     new LinkedHashMap<String, Session>(32, 0.75f, true) {
                         @Override
@@ -179,6 +221,51 @@ public final class HlsStreamProxy {
         }
     }
 
+    /** Returns ad-strip statistics for an active {@code /hls?sid=...} local URL, or null. */
+    public static AdStripStats adStripStatsForLocalUrl(String localUrl) {
+        Session s = sessionForLocalUrl(localUrl);
+        return s != null ? s.lastAdStripStats : null;
+    }
+
+    /** Consumes a one-shot user notification text if ads were stripped for this HLS session. */
+    public static String consumeAdStripNoticeForLocalUrl(String localUrl) {
+        Session s = sessionForLocalUrl(localUrl);
+        if (s == null || s.adNoticeConsumed) return "";
+        AdStripStats stats = s.lastAdStripStats;
+        if (stats == null || !stats.hasStrippedAds()) return "";
+        s.adNoticeConsumed = true;
+        int secs = Math.max(1, (int) Math.round(stats.strippedDurationSec));
+        return "已自动跳过 " + stats.strippedBlocks + " 段插播广告（约 " + secs + " 秒）";
+    }
+
+    private static Session sessionForLocalUrl(String localUrl) {
+        if (localUrl == null || localUrl.trim().isEmpty()) return null;
+        try {
+            URI u = new URI(localUrl.trim());
+            String path = u.getPath();
+            if (path == null) return null;
+            if (path.startsWith("/kcache/")) {
+                String rest = path.substring("/kcache/".length());
+                int slash = rest.indexOf('/');
+                String kcacheSid = slash >= 0 ? rest.substring(0, slash) : rest;
+                return kcacheSid.isEmpty() ? null : KCACHE_ALIAS.get(kcacheSid);
+            }
+            if (!path.startsWith("/hls")) return null;
+            String query = u.getRawQuery();
+            if (query == null || query.isEmpty()) return null;
+            for (String pair : query.split("&")) {
+                int eq = pair.indexOf('=');
+                if (eq <= 0) continue;
+                if ("sid".equals(pair.substring(0, eq))) {
+                    String sid = pair.substring(eq + 1);
+                    return sid.isEmpty() ? null : SESSIONS.get(sid);
+                }
+            }
+        } catch (Throwable ignored) {
+        }
+        return null;
+    }
+
     static String buildLocalUrl(String route, String sid, int targetId, boolean raw) {
         StringBuilder sb =
                 new StringBuilder(ProxyAddress.base())
@@ -245,12 +332,25 @@ public final class HlsStreamProxy {
 
     static String rewritePlaylist(
             String content, String baseUrl, boolean stripAds, LinkRewriter rewriter) {
+        return rewritePlaylist(content, baseUrl, stripAds, rewriter, null);
+    }
+
+    static String rewritePlaylist(
+            String content,
+            String baseUrl,
+            boolean stripAds,
+            LinkRewriter rewriter,
+            AdStripStats[] outStats) {
         if (content == null) return "";
         String[] rawLines = content.replace("\r\n", "\n").replace('\r', '\n').split("\n", -1);
         List<String> lines = new ArrayList<>(rawLines.length);
         Collections.addAll(lines, rawLines);
         if (stripAds) {
-            lines = stripDiscontinuityAds(lines, baseUrl);
+            StripResult res = stripDiscontinuityAdsDetailed(lines, baseUrl);
+            lines = res.lines;
+            if (outStats != null && outStats.length > 0) {
+                outStats[0] = res.stats;
+            }
         }
         StringBuilder out = new StringBuilder(content.length() + 512);
         boolean nextIsVariantPlaylist = false;
@@ -310,27 +410,107 @@ public final class HlsStreamProxy {
         int segmentCount;
         double durationSec;
         boolean adUrlHint;
+        boolean explicitAdMarker;
         String hostPathPrefix = "";
+        String stemSignature = "";
+        String entryKeyLine = "";
+        String activeKeyLine = "";
+        String entryMapLine = "";
+        String activeMapLine = "";
+        boolean declaresKeyBeforeFirstSegment;
+        boolean declaresMapBeforeFirstSegment;
+        long firstSegmentSeq = -1L;
+        int discontinuitiesBefore;
+    }
+
+    private static boolean isCueOutStartTag(String trimmed) {
+        if (trimmed.startsWith("#EXT-X-CUE-OUT-CONT")) return false;
+        if (trimmed.equals("#EXT-X-CUE-OUT")
+                || trimmed.startsWith("#EXT-X-CUE-OUT:")
+                || trimmed.startsWith("#EXT-X-CUE-OUT=")) {
+            return true;
+        }
+        if (trimmed.startsWith("#EXT-X-SCTE35")) return true;
+        return trimmed.startsWith("#EXT-X-DATERANGE:") && trimmed.contains("SCTE35-OUT");
+    }
+
+    private static boolean isImplicitIvAes128(String keyLine) {
+        if (keyLine == null || keyLine.isEmpty()) return false;
+        String upper = keyLine.toUpperCase(Locale.ROOT);
+        return upper.contains("METHOD=AES-128") && !upper.contains(",IV=") && !upper.contains(" IV=");
+    }
+
+    private static String appendExplicitIv(String keyLine, long mediaSeq) {
+        return keyLine + String.format(Locale.US, ",IV=0x%032x", mediaSeq);
+    }
+
+    private static void flushPendingPreBlockTags(
+            List<String> pendingPreBlockTags, SegmentBlock target) {
+        if (pendingPreBlockTags.isEmpty() || target == null) return;
+        for (String tag : pendingPreBlockTags) {
+            String tt = tag.trim();
+            if (tt.startsWith("#EXT-X-KEY:")) {
+                target.declaresKeyBeforeFirstSegment = true;
+                target.activeKeyLine = tag;
+            } else if (tt.startsWith("#EXT-X-MAP:")) {
+                target.declaresMapBeforeFirstSegment = true;
+                target.activeMapLine = tag;
+            }
+            target.lines.add(tag);
+        }
+        pendingPreBlockTags.clear();
     }
 
     /**
-     * Conservative VOD discontinuity ad-block filter. Only removes bounded short blocks (<= 60s,
-     * <= 20 segments) separated by {@code #EXT-X-DISCONTINUITY} whose host/directory prefix differs
-     * from the dominant feature-film blocks or whose segment URLs match explicit ad markers. Never
-     * removes more than 40% of total playlist duration.
+     * Conservative VOD discontinuity ad-block filter. Removes bounded short ad blocks separated by
+     * {@code #EXT-X-DISCONTINUITY} (or explicit HLS ad markers {@code #EXT-X-CUE-OUT} /
+     * {@code SCTE35}) based on explicit ad URL tokens, foreign CDN/directory prefixes (when a
+     * single dominant feature prefix owns >=50% duration), encryption-key flips, or flanked
+     * filename stem divergence. Never strips live streams, offset-less {@code #EXT-X-BYTERANGE}
+     * playlists, or more than 40% of total VOD duration, and preserves {@code #EXT-X-KEY}
+     * (including explicit IV injection for shifted implicit-IV AES-128 segments) and
+     * {@code #EXT-X-MAP} state across stripped blocks.
      */
     static List<String> stripDiscontinuityAds(List<String> lines, String baseUrl) {
+        return stripDiscontinuityAdsDetailed(lines, baseUrl).lines;
+    }
+
+    static StripResult stripDiscontinuityAdsDetailed(List<String> lines, String baseUrl) {
+        AdStripStats emptyStats = new AdStripStats(0, 0, 0.0);
         boolean isVod = false;
         boolean hasDiscontinuity = false;
+        boolean hasExplicitCueOut = false;
+        long baseMediaSeq = 0L;
+        int baseDiscontinuitySeq = 0;
         for (String line : lines) {
             String t = line.trim();
             if ("#EXT-X-ENDLIST".equals(t) || "#EXT-X-PLAYLIST-TYPE:VOD".equals(t)) {
                 isVod = true;
             } else if ("#EXT-X-DISCONTINUITY".equals(t)) {
                 hasDiscontinuity = true;
+            } else if (isCueOutStartTag(t)) {
+                hasExplicitCueOut = true;
+            } else if (t.startsWith("#EXT-X-BYTERANGE:") && !t.contains("@")) {
+                // Implicit running byte-range offsets depend on prior segments; never strip.
+                return new StripResult(lines, emptyStats);
+            } else if (t.startsWith("#EXT-X-MEDIA-SEQUENCE:")) {
+                try {
+                    baseMediaSeq =
+                            Long.parseLong(t.substring("#EXT-X-MEDIA-SEQUENCE:".length()).trim());
+                } catch (NumberFormatException ignored) {
+                }
+            } else if (t.startsWith("#EXT-X-DISCONTINUITY-SEQUENCE:")) {
+                try {
+                    baseDiscontinuitySeq =
+                            Integer.parseInt(
+                                    t.substring("#EXT-X-DISCONTINUITY-SEQUENCE:".length()).trim());
+                } catch (NumberFormatException ignored) {
+                }
             }
         }
-        if (!isVod || !hasDiscontinuity) return lines;
+        if (!isVod || (!hasDiscontinuity && !hasExplicitCueOut)) {
+            return new StripResult(lines, emptyStats);
+        }
 
         List<String> header = new ArrayList<>();
         List<String> footer = new ArrayList<>();
@@ -338,6 +518,11 @@ public final class HlsStreamProxy {
         SegmentBlock current = null;
         boolean inFooter = false;
         double pendingDuration = 0.0;
+        String runningKeyLine = "";
+        String runningMapLine = "";
+        List<String> pendingPreBlockTags = new ArrayList<>();
+        long nextOrigSeq = baseMediaSeq;
+        int discontinuitiesSeen = 0;
 
         for (String line : lines) {
             String t = line.trim();
@@ -351,9 +536,85 @@ public final class HlsStreamProxy {
                 continue;
             }
             if ("#EXT-X-DISCONTINUITY".equals(t)) {
-                current = new SegmentBlock();
-                blocks.add(current);
+                discontinuitiesSeen++;
+                if (current == null || current.segmentCount > 0) {
+                    current = new SegmentBlock();
+                    current.entryKeyLine = runningKeyLine;
+                    current.activeKeyLine = runningKeyLine;
+                    current.entryMapLine = runningMapLine;
+                    current.activeMapLine = runningMapLine;
+                    current.discontinuitiesBefore = discontinuitiesSeen;
+                    flushPendingPreBlockTags(pendingPreBlockTags, current);
+                    blocks.add(current);
+                } else {
+                    current.discontinuitiesBefore = discontinuitiesSeen;
+                }
                 pendingDuration = 0.0;
+                continue;
+            }
+            if (t.startsWith("#EXT-X-CUE-OUT-CONT")) {
+                if (current != null) current.lines.add(line);
+                continue;
+            }
+            if (isCueOutStartTag(t)) {
+                if (current == null || current.segmentCount > 0) {
+                    current = new SegmentBlock();
+                    current.entryKeyLine = runningKeyLine;
+                    current.activeKeyLine = runningKeyLine;
+                    current.entryMapLine = runningMapLine;
+                    current.activeMapLine = runningMapLine;
+                    current.discontinuitiesBefore = discontinuitiesSeen;
+                    flushPendingPreBlockTags(pendingPreBlockTags, current);
+                    blocks.add(current);
+                    pendingDuration = 0.0;
+                }
+                current.explicitAdMarker = true;
+                current.lines.add(line);
+                continue;
+            }
+            if (t.startsWith("#EXT-X-CUE-IN")) {
+                if (current == null || current.segmentCount > 0) {
+                    current = new SegmentBlock();
+                    current.entryKeyLine = runningKeyLine;
+                    current.activeKeyLine = runningKeyLine;
+                    current.entryMapLine = runningMapLine;
+                    current.activeMapLine = runningMapLine;
+                    current.discontinuitiesBefore = discontinuitiesSeen;
+                    flushPendingPreBlockTags(pendingPreBlockTags, current);
+                    blocks.add(current);
+                } else {
+                    current.explicitAdMarker = false;
+                }
+                pendingDuration = 0.0;
+                continue;
+            }
+            if (t.startsWith("#EXT-X-KEY:")) {
+                runningKeyLine = line;
+                if (current == null) {
+                    // Defer attaching KEY to block 0 so stripping a pre-roll ad never leaks its key.
+                    pendingPreBlockTags.add(line);
+                    continue;
+                }
+                if (current.segmentCount == 0) {
+                    current.declaresKeyBeforeFirstSegment = true;
+                    current.entryKeyLine = line;
+                }
+                current.activeKeyLine = line;
+                current.lines.add(line);
+                continue;
+            }
+            if (t.startsWith("#EXT-X-MAP:")) {
+                runningMapLine = line;
+                if (current == null) {
+                    pendingPreBlockTags.add(line);
+                    continue;
+                }
+                if (current.segmentCount == 0) {
+                    current.declaresMapBeforeFirstSegment = true;
+                    current.entryMapLine = line;
+                }
+                current.activeMapLine = line;
+                current.lines.add(line);
                 continue;
             }
             boolean isSegmentMeta =
@@ -362,6 +623,12 @@ public final class HlsStreamProxy {
                             || t.startsWith("#EXT-X-PROGRAM-DATE-TIME:");
             if (current == null && (isSegmentMeta || (!t.isEmpty() && !t.startsWith("#")))) {
                 current = new SegmentBlock();
+                current.entryKeyLine = runningKeyLine;
+                current.activeKeyLine = runningKeyLine;
+                current.entryMapLine = runningMapLine;
+                current.activeMapLine = runningMapLine;
+                current.discontinuitiesBefore = discontinuitiesSeen;
+                flushPendingPreBlockTags(pendingPreBlockTags, current);
                 blocks.add(current);
             }
             if (current == null) {
@@ -379,6 +646,10 @@ public final class HlsStreamProxy {
                     }
                 }
             } else if (!t.isEmpty() && !t.startsWith("#")) {
+                if (current.firstSegmentSeq < 0L) {
+                    current.firstSegmentSeq = nextOrigSeq;
+                }
+                nextOrigSeq++;
                 current.segmentCount++;
                 current.durationSec += pendingDuration;
                 pendingDuration = 0.0;
@@ -386,20 +657,25 @@ public final class HlsStreamProxy {
                 if (current.hostPathPrefix.isEmpty()) {
                     current.hostPathPrefix = urlPrefixSignature(resolved);
                 }
-                String lower = resolved.toLowerCase(Locale.ROOT);
-                if (lower.contains("/ad/")
-                        || lower.contains("/ads/")
-                        || lower.contains("adjump")
-                        || lower.contains("advert")
-                        || lower.contains("_ad_")
-                        || lower.contains("-ad-")) {
+                if (current.stemSignature.isEmpty()) {
+                    current.stemSignature = segmentStemSignature(resolved);
+                }
+                if (hasAdUrlToken(resolved)) {
                     current.adUrlHint = true;
                 }
             }
         }
-        if (blocks.size() < 2) return lines;
+        // Drop empty 0-segment placeholder blocks so flanking checks see real neighbors.
+        List<SegmentBlock> nonEmptyBlocks = new ArrayList<>(blocks.size());
+        for (SegmentBlock b : blocks) {
+            if (b.segmentCount > 0) nonEmptyBlocks.add(b);
+        }
+        blocks = nonEmptyBlocks;
+        if (blocks.size() < 2) return new StripResult(lines, emptyStats);
 
         Map<String, Double> prefixDurations = new LinkedHashMap<>();
+        Map<String, Double> stemDurations = new LinkedHashMap<>();
+        Map<String, Double> keyDurations = new LinkedHashMap<>();
         double totalDuration = 0.0;
         for (SegmentBlock b : blocks) {
             totalDuration += b.durationSec;
@@ -407,8 +683,15 @@ public final class HlsStreamProxy {
                 Double prev = prefixDurations.get(b.hostPathPrefix);
                 prefixDurations.put(b.hostPathPrefix, (prev == null ? 0.0 : prev) + b.durationSec);
             }
+            if (!b.stemSignature.isEmpty()) {
+                Double prev = stemDurations.get(b.stemSignature);
+                stemDurations.put(b.stemSignature, (prev == null ? 0.0 : prev) + b.durationSec);
+            }
+            String keySig = keySignature(b.entryKeyLine);
+            Double prevK = keyDurations.get(keySig);
+            keyDurations.put(keySig, (prevK == null ? 0.0 : prevK) + b.durationSec);
         }
-        if (totalDuration <= 0.0) return lines;
+        if (totalDuration <= 0.0) return new StripResult(lines, emptyStats);
 
         String dominantPrefix = "";
         double dominantDuration = -1.0;
@@ -418,35 +701,228 @@ public final class HlsStreamProxy {
                 dominantPrefix = entry.getKey();
             }
         }
+        String dominantStem = "";
+        double dominantStemDuration = -1.0;
+        for (Map.Entry<String, Double> entry : stemDurations.entrySet()) {
+            if (entry.getValue() > dominantStemDuration) {
+                dominantStemDuration = entry.getValue();
+                dominantStem = entry.getKey();
+            }
+        }
+        String dominantKey = "";
+        double dominantKeyDuration = -1.0;
+        for (Map.Entry<String, Double> entry : keyDurations.entrySet()) {
+            if (entry.getValue() > dominantKeyDuration) {
+                dominantKeyDuration = entry.getValue();
+                dominantKey = entry.getKey();
+            }
+        }
+        boolean hasClearDominantPrefix =
+                !dominantPrefix.isEmpty() && dominantDuration >= totalDuration * 0.50;
+        boolean isLongVodFeature =
+                dominantDuration >= 120.0 && dominantDuration >= totalDuration * 0.60;
+        boolean dominantIsEncrypted =
+                dominantKeyDuration >= totalDuration * 0.60
+                        && !dominantKey.isEmpty()
+                        && !"NONE".equals(dominantKey);
 
         List<SegmentBlock> kept = new ArrayList<>();
         double removedDuration = 0.0;
+        int removedBlocks = 0;
+        int removedSegments = 0;
         for (int i = 0; i < blocks.size(); i++) {
             SegmentBlock b = blocks.get(i);
             boolean shortBlock =
                     b.segmentCount > 0 && b.segmentCount <= 20 && b.durationSec <= 60.0;
+            boolean compactAdWindow =
+                    b.segmentCount > 0 && b.segmentCount <= 16 && b.durationSec <= 45.0;
             boolean foreignPrefix =
-                    !dominantPrefix.isEmpty()
+                    hasClearDominantPrefix
                             && !b.hostPathPrefix.isEmpty()
                             && !dominantPrefix.equals(b.hostPathPrefix);
-            boolean likelyAd = shortBlock && (b.adUrlHint || (i > 0 && foreignPrefix));
+            boolean flankedByDominant =
+                    i > 0
+                            && i < blocks.size() - 1
+                            && dominantPrefix.equals(blocks.get(i - 1).hostPathPrefix)
+                            && dominantPrefix.equals(blocks.get(i + 1).hostPathPrefix);
+            boolean encryptionFlipAd =
+                    isLongVodFeature
+                            && compactAdWindow
+                            && flankedByDominant
+                            && dominantIsEncrypted
+                            && !dominantKey.equals(keySignature(b.entryKeyLine));
+            boolean stemDivergenceAd =
+                    isLongVodFeature
+                            && compactAdWindow
+                            && flankedByDominant
+                            && dominantStemDuration >= totalDuration * 0.65
+                            && !dominantStem.isEmpty()
+                            && !b.stemSignature.isEmpty()
+                            && !dominantStem.equals(b.stemSignature)
+                            && dominantStem.equals(blocks.get(i - 1).stemSignature)
+                            && dominantStem.equals(blocks.get(i + 1).stemSignature);
+            boolean preRollForeignAd = i == 0 && isLongVodFeature && compactAdWindow && foreignPrefix;
+            boolean likelyAd =
+                    shortBlock
+                            && (b.adUrlHint
+                                    || b.explicitAdMarker
+                                    || (i > 0 && foreignPrefix)
+                                    || preRollForeignAd
+                                    || encryptionFlipAd
+                                    || stemDivergenceAd);
             if (likelyAd) {
                 removedDuration += b.durationSec;
+                removedBlocks++;
+                removedSegments += b.segmentCount;
             } else {
                 kept.add(b);
             }
         }
         if (kept.isEmpty() || removedDuration <= 0.0 || removedDuration > totalDuration * 0.40) {
-            return lines;
+            return new StripResult(lines, emptyStats);
         }
-        List<String> rebuilt = new ArrayList<>(lines.size());
-        rebuilt.addAll(header);
+
+        // Adjust header media-sequence / discontinuity-sequence if leading blocks were stripped.
+        long newBaseMediaSeq = baseMediaSeq;
+        SegmentBlock firstKept = kept.get(0);
+        boolean leadingStripped = firstKept.firstSegmentSeq > baseMediaSeq;
+        boolean hasAnyImplicitIv = false;
+        for (SegmentBlock kb : kept) {
+            if (isImplicitIvAes128(kb.entryKeyLine) || isImplicitIvAes128(kb.activeKeyLine)) {
+                hasAnyImplicitIv = true;
+                break;
+            }
+        }
+        List<String> adjustedHeader = new ArrayList<>(header.size() + 1);
+        boolean updatedMediaSeq = false;
+        for (String hLine : header) {
+            String ht = hLine.trim();
+            if (leadingStripped && ht.startsWith("#EXT-X-MEDIA-SEQUENCE:")) {
+                newBaseMediaSeq = firstKept.firstSegmentSeq;
+                adjustedHeader.add("#EXT-X-MEDIA-SEQUENCE:" + newBaseMediaSeq);
+                updatedMediaSeq = true;
+            } else if (firstKept.discontinuitiesBefore > 0
+                    && ht.startsWith("#EXT-X-DISCONTINUITY-SEQUENCE:")) {
+                adjustedHeader.add(
+                        "#EXT-X-DISCONTINUITY-SEQUENCE:"
+                                + (baseDiscontinuitySeq + firstKept.discontinuitiesBefore));
+            } else {
+                adjustedHeader.add(hLine);
+            }
+        }
+        if (leadingStripped && !updatedMediaSeq && hasAnyImplicitIv) {
+            newBaseMediaSeq = firstKept.firstSegmentSeq;
+            int insertAt = adjustedHeader.isEmpty() ? 0 : 1;
+            adjustedHeader.add(insertAt, "#EXT-X-MEDIA-SEQUENCE:" + newBaseMediaSeq);
+        }
+
+        List<String> rebuilt = new ArrayList<>(lines.size() + 32);
+        rebuilt.addAll(adjustedHeader);
+        String emittedKey = "";
+        String emittedMap = "";
+        long emittedSeq = newBaseMediaSeq;
         for (int i = 0; i < kept.size(); i++) {
+            SegmentBlock b = kept.get(i);
             if (i > 0) rebuilt.add("#EXT-X-DISCONTINUITY");
-            rebuilt.addAll(kept.get(i).lines);
+            if (!b.declaresMapBeforeFirstSegment
+                    && !b.entryMapLine.isEmpty()
+                    && !b.entryMapLine.equals(emittedMap)) {
+                rebuilt.add(b.entryMapLine);
+                emittedMap = b.entryMapLine;
+            }
+            String curKey = b.entryKeyLine;
+            int segInBlock = 0;
+            boolean keyEnsuredForPendingSeg = false;
+            for (String bline : b.lines) {
+                String bt = bline.trim();
+                if (bt.startsWith("#EXT-X-KEY:")) {
+                    curKey = bline;
+                    long nextOrig = b.firstSegmentSeq + segInBlock;
+                    if (!isImplicitIvAes128(curKey) || nextOrig == emittedSeq) {
+                        if (!bline.equals(emittedKey)) {
+                            rebuilt.add(bline);
+                            emittedKey = bline;
+                        }
+                    }
+                    continue;
+                }
+                if (bt.startsWith("#EXT-X-MAP:")) {
+                    if (!bline.equals(emittedMap)) {
+                        rebuilt.add(bline);
+                        emittedMap = bline;
+                    }
+                    continue;
+                }
+                boolean isSegStart = bt.startsWith("#EXTINF:");
+                boolean isSegUri = !bt.isEmpty() && !bt.startsWith("#");
+                if ((isSegStart || (isSegUri && !keyEnsuredForPendingSeg)) && !curKey.isEmpty()) {
+                    long origSeq = b.firstSegmentSeq + segInBlock;
+                    if (isImplicitIvAes128(curKey) && origSeq != emittedSeq) {
+                        String expKey = appendExplicitIv(curKey, origSeq);
+                        if (!expKey.equals(emittedKey)) {
+                            rebuilt.add(expKey);
+                            emittedKey = expKey;
+                        }
+                    } else if (!curKey.equals(emittedKey)) {
+                        rebuilt.add(curKey);
+                        emittedKey = curKey;
+                    }
+                    if (isSegStart) keyEnsuredForPendingSeg = true;
+                }
+                rebuilt.add(bline);
+                if (isSegUri) {
+                    segInBlock++;
+                    emittedSeq++;
+                    keyEnsuredForPendingSeg = false;
+                }
+            }
         }
         rebuilt.addAll(footer);
-        return rebuilt;
+        return new StripResult(
+                rebuilt, new AdStripStats(removedBlocks, removedSegments, removedDuration));
+    }
+
+    private static boolean hasAdUrlToken(String resolvedUrl) {
+        String lower = resolvedUrl == null ? "" : resolvedUrl.toLowerCase(Locale.ROOT);
+        return lower.contains("://ads.")
+                || lower.contains("://ad.")
+                || lower.contains("/ad/")
+                || lower.contains("/ads/")
+                || lower.contains("/gg/")
+                || lower.contains("/guanggao/")
+                || lower.contains("adjump")
+                || lower.contains("advert")
+                || lower.contains("_ad_")
+                || lower.contains("-ad-");
+    }
+
+    private static String keySignature(String keyLine) {
+        if (keyLine == null || keyLine.trim().isEmpty()) return "NONE";
+        String t = keyLine.trim();
+        if (t.contains("METHOD=NONE")) return "NONE";
+        return t;
+    }
+
+    private static String segmentStemSignature(String url) {
+        try {
+            URI u = new URI(url);
+            String path = u.getPath();
+            if (path == null || path.isEmpty()) return "";
+            int slash = path.lastIndexOf('/');
+            String file = slash >= 0 ? path.substring(slash + 1) : path;
+            int dot = file.lastIndexOf('.');
+            String base = dot > 0 ? file.substring(0, dot) : file;
+            if (base.isEmpty()) return "";
+            // Pure hex hash >= 24 chars -> classify as hex signature length bucket.
+            if (base.length() >= 24 && base.matches("[0-9a-fA-F]+")) {
+                return "hex:" + base.length();
+            }
+            // Strip trailing digits to recover stem prefix (e.g. "index0001" -> "index").
+            String stem = base.replaceFirst("\\d+$", "");
+            return stem.isEmpty() ? "num" : stem.toLowerCase(Locale.ROOT);
+        } catch (Exception ignored) {
+            return "";
+        }
     }
 
     private static String urlPrefixSignature(String url) {
@@ -507,6 +983,18 @@ public final class HlsStreamProxy {
             String method,
             OutputStream out)
             throws IOException {
+        return servePlaylistPayload(rawBytes, finalUrl, headers, stripAds, method, out, null);
+    }
+
+    static boolean servePlaylistPayload(
+            byte[] rawBytes,
+            String finalUrl,
+            Map<String, String> headers,
+            boolean stripAds,
+            String method,
+            OutputStream out,
+            String kcacheSid)
+            throws IOException {
         byte[] decoded = Cms.gunzipIfNeeded(rawBytes);
         String text = new String(decoded, StandardCharsets.UTF_8);
         if (!isValidM3uPayload(text)) {
@@ -518,6 +1006,9 @@ public final class HlsStreamProxy {
         String sid = UUID.randomUUID().toString().replace("-", "").substring(0, 16);
         Session session = new Session(sid, headers, stripAds);
         SESSIONS.put(sid, session);
+        if (kcacheSid != null && !kcacheSid.isEmpty()) {
+            KCACHE_ALIAS.put(kcacheSid, session);
+        }
         return writeRewrittenPlaylist(session, text, finalUrl, method, out);
     }
 
@@ -533,6 +1024,7 @@ public final class HlsStreamProxy {
     private static boolean writeRewrittenPlaylist(
             Session session, String text, String finalUrl, String method, OutputStream out)
             throws IOException {
+        AdStripStats[] statsOut = new AdStripStats[1];
         String rewritten =
                 rewritePlaylist(
                         text,
@@ -542,7 +1034,11 @@ public final class HlsStreamProxy {
                             int id = session.registerUrl(resolved);
                             return buildLocalUrl(
                                     isPlaylist ? "/hls" : "/seg", session.id, id, isRaw);
-                        });
+                        },
+                        statsOut);
+        if (statsOut[0] != null && statsOut[0].hasStrippedAds()) {
+            session.lastAdStripStats = statsOut[0];
+        }
         byte[] payload = rewritten.getBytes(StandardCharsets.UTF_8);
         String headers =
                 "HTTP/1.1 200 OK\r\n"

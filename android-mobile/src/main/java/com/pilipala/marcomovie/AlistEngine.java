@@ -599,6 +599,11 @@ final class AlistEngine implements SourceEngine {
         }
 
         ListResult listDirectory(String path, int page, int perPage) throws IOException {
+            return listDirectory(path, page, perPage, false);
+        }
+
+        ListResult listDirectory(String path, int page, int perPage, boolean refresh)
+                throws IOException {
             String norm = normalizePath(path);
             try {
                 JSONObject payload =
@@ -607,7 +612,7 @@ final class AlistEngine implements SourceEngine {
                                 .put("password", config.folderPassword)
                                 .put("page", Math.max(1, page))
                                 .put("per_page", Math.max(1, perPage))
-                                .put("refresh", false);
+                                .put("refresh", refresh);
                 JSONObject resp = postApi("/api/fs/list", payload);
                 JSONObject data = resp.optJSONObject("data");
                 if (data == null) {
@@ -689,6 +694,153 @@ final class AlistEngine implements SourceEngine {
             } catch (Exception e) {
                 throw new IOException("获取 AList 文件地址失败：" + e.getMessage(), e);
             }
+        }
+
+        void mkdir(String path) throws IOException {
+            String norm = normalizePath(path);
+            try {
+                JSONObject payload = new JSONObject().put("path", norm);
+                postApi("/api/fs/mkdir", payload);
+            } catch (IOException e) {
+                // Ignore already-exists error so mkdir is idempotent.
+                String msg = e.getMessage() == null ? "" : e.getMessage().toLowerCase(Locale.ROOT);
+                if (!msg.contains("exist") && !msg.contains("已存在")) throw e;
+            } catch (Exception e) {
+                throw new IOException("创建 AList 目录失败：" + e.getMessage(), e);
+            }
+        }
+
+        void uploadBytes(String path, byte[] data) throws IOException {
+            if (data == null || data.length == 0) throw new IOException("上传内容为空");
+            String norm = normalizePath(path);
+            String tok = ensureToken(false);
+            URI originUri = URI.create(config.baseUrl);
+            String target = config.baseUrl + "/api/fs/put";
+            for (int attempt = 0; attempt < 3; attempt++) {
+                HttpURLConnection conn = null;
+                try {
+                    URL url = new URL(target);
+                    if (!isSameOriginUri(originUri, url.toURI())) {
+                        throw new IOException("AList 拒绝跨源重定向以保护凭据");
+                    }
+                    conn = ProxyAddress.openHttpConnection(url);
+                    conn.setRequestMethod("PUT");
+                    conn.setConnectTimeout(CONNECT_TIMEOUT_MS);
+                    conn.setReadTimeout(READ_TIMEOUT_MS);
+                    conn.setDoOutput(true);
+                    conn.setInstanceFollowRedirects(false);
+                    conn.setRequestProperty("Content-Type", "application/octet-stream");
+                    conn.setRequestProperty("File-Path", URLEncoder.encode(norm, "UTF-8").replace("+", "%20"));
+                    conn.setRequestProperty("As-Task", "false");
+                    conn.setRequestProperty("User-Agent", Cms.USER_AGENT);
+                    if (config.folderPassword != null && !config.folderPassword.isEmpty()) {
+                        conn.setRequestProperty("Password", config.folderPassword);
+                    }
+                    if (tok != null && !tok.isEmpty()) {
+                        conn.setRequestProperty("Authorization", tok);
+                    }
+                    conn.setFixedLengthStreamingMode(data.length);
+                    try (OutputStream os = conn.getOutputStream()) {
+                        os.write(data);
+                    }
+                    int status = conn.getResponseCode();
+                    if ((status == 307 || status == 308) && attempt < 2) {
+                        String loc = conn.getHeaderField("Location");
+                        if (loc != null && !loc.trim().isEmpty()) {
+                            URL nextUrl = new URL(url, loc.trim());
+                            if (!isSameOriginUri(originUri, nextUrl.toURI())) {
+                                throw new IOException("AList 拒绝跨源重定向以保护凭据");
+                            }
+                            target = nextUrl.toExternalForm();
+                            continue;
+                        }
+                    }
+                    InputStream in = status >= 400 ? conn.getErrorStream() : conn.getInputStream();
+                    String text = readBoundedUtf8(in);
+                    if (!text.trim().startsWith("{")) {
+                        throw new IOException("AList 上传响应非 JSON（HTTP " + status + "）");
+                    }
+                    JSONObject resp = new JSONObject(text);
+                    int code = resp.optInt("code", -1);
+                    if (code == 401 && attempt == 0 && !config.username.isEmpty()) {
+                        activeToken = "";
+                        tok = ensureToken(true);
+                        continue;
+                    }
+                    if (status >= 200 && status < 300 && code == 200) {
+                        return;
+                    }
+                    throw new IOException(
+                            "AList 上传失败：" + Cms.optSafeString(resp, "message", "HTTP " + status));
+                } catch (IOException e) {
+                    throw e;
+                } catch (Exception e) {
+                    throw new IOException("AList 上传失败：" + e.getMessage(), e);
+                } finally {
+                    if (conn != null) conn.disconnect();
+                }
+            }
+            throw new IOException("AList 上传失败：重定向次数过多");
+        }
+
+        String downloadText(String path, int maxBytes) throws IOException {
+            FsItem item = getFile(path);
+            String downloadUrl = resolvePlayableUrl(item);
+            if (downloadUrl == null || downloadUrl.isEmpty()) {
+                throw new IOException("AList 未返回有效下载地址");
+            }
+            int limit = Math.max(4096, Math.min(Cms.MAX_JSON, maxBytes > 0 ? maxBytes : Cms.MAX_JSON));
+            String current = downloadUrl;
+            String tok = currentAuthToken();
+            for (int hop = 0; hop < 8; hop++) {
+                HttpURLConnection conn = ProxyAddress.openHttpConnection(new URL(current));
+                try {
+                    conn.setRequestMethod("GET");
+                    conn.setConnectTimeout(CONNECT_TIMEOUT_MS);
+                    conn.setReadTimeout(READ_TIMEOUT_MS);
+                    conn.setInstanceFollowRedirects(false);
+                    Map<String, String> hdrs = new LinkedHashMap<>(item.headers);
+                    if (!hdrs.containsKey("User-Agent")) hdrs.put("User-Agent", Cms.USER_AGENT);
+                    boolean sameOrig = isSameOrigin(current);
+                    if (sameOrig && tok != null && !tok.isEmpty() && !hdrs.containsKey("Authorization")) {
+                        hdrs.put("Authorization", tok);
+                    }
+                    if (sameOrig && config.folderPassword != null && !config.folderPassword.isEmpty()) {
+                        hdrs.put("Password", config.folderPassword);
+                    }
+                    for (Map.Entry<String, String> e : hdrs.entrySet()) {
+                        String k = e.getKey();
+                        String v = e.getValue();
+                        if (k == null || v == null) continue;
+                        if (hop > 0
+                                && !sameOrig
+                                && ("Authorization".equalsIgnoreCase(k)
+                                        || "Cookie".equalsIgnoreCase(k)
+                                        || "Password".equalsIgnoreCase(k))) {
+                            continue;
+                        }
+                        conn.setRequestProperty(k, v);
+                    }
+                    int status = conn.getResponseCode();
+                    if (status == 301 || status == 302 || status == 303 || status == 307 || status == 308) {
+                        String loc = conn.getHeaderField("Location");
+                        if (loc == null || loc.trim().isEmpty()) {
+                            throw new IOException("AList 下载重定向缺少地址（HTTP " + status + "）");
+                        }
+                        current = new URL(new URL(current), loc.trim()).toExternalForm();
+                        continue;
+                    }
+                    if (status < 200 || status >= 300) {
+                        throw new IOException("AList 下载失败（HTTP " + status + "）");
+                    }
+                    try (InputStream in = conn.getInputStream()) {
+                        return Cms.read(in, limit);
+                    }
+                } finally {
+                    conn.disconnect();
+                }
+            }
+            throw new IOException("AList 下载重定向次数过多");
         }
 
         ListResult searchFiles(String keywords, int page, int perPage) throws IOException {

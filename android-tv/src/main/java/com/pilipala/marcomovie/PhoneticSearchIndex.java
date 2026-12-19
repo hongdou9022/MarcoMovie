@@ -55,7 +55,6 @@ public final class PhoneticSearchIndex {
         {"藏", "cang", "zang"},
         {"调", "tiao", "diao"},
         {"朝", "chao", "zhao"},
-        {"奇", "qi", "ji"},
         {"宿", "su", "xiu"},
         {"弹", "dan", "tan"},
         {"强", "qiang", "jiang"},
@@ -302,7 +301,9 @@ public final class PhoneticSearchIndex {
                     builders.get(b).append(first);
                 }
             } else {
-                List<StringBuilder> expanded = new ArrayList<>(Math.min(MAX_INITIALS_VARIANTS, builders.size() * distinctCount));
+                List<StringBuilder> expanded =
+                        new ArrayList<>(
+                                Math.min(MAX_INITIALS_VARIANTS, builders.size() * distinctCount));
                 for (int b = 0, bn = builders.size(); b < bn; b++) {
                     String prefix = builders.get(b).toString();
                     for (int d = 0; d < distinctCount; d++) {
@@ -386,7 +387,7 @@ public final class PhoneticSearchIndex {
         return true;
     }
 
-    private static String suggestionDedupeKey(String title) {
+    static String suggestionDedupeKey(String title) {
         if (title == null) return "";
         String t = title.trim();
         while (t.length() >= 2
@@ -488,7 +489,9 @@ public final class PhoneticSearchIndex {
                 if (second < 0) continue;
                 int end = line.indexOf('\t', second + 1);
                 try {
-                    int weight = Integer.parseInt(line.substring(second + 1, end < 0 ? line.length() : end));
+                    int weight =
+                            Integer.parseInt(
+                                    line.substring(second + 1, end < 0 ? line.length() : end));
                     String pronunciation = line.substring(first + 1, second);
                     Entry e = new Entry(line.substring(0, first), pronunciation, weight);
                     if (e.full.isEmpty() || e.text.length() > 12) continue;
@@ -500,7 +503,7 @@ public final class PhoneticSearchIndex {
                         // Avoid regex compilation, split arrays and normalization per syllable.
                         if (e.initials.length() == cpCount) {
                             int offset = 0;
-                            for (int start = 0; start < pronunciation.length();) {
+                            for (int start = 0; start < pronunciation.length(); ) {
                                 if (pronunciation.charAt(start) == ' ') {
                                     start++;
                                     continue;
@@ -734,14 +737,17 @@ public final class PhoneticSearchIndex {
                             // Strictly separated exact full-initials / full-pinyin tier so hot or
                             // recent bonuses can never let a prefix or sequel outrank an exact hit.
                             tierScore = (endMask & (BIT_FULL | BIT_INIT)) != 0 ? 20000 : 19000;
-                        } else if (m >= 2 && t == n - 2 && (endMask & BIT_INIT) != 0
+                        } else if (m >= 2
+                                && t == n - 2
+                                && (endMask & BIT_INIT) != 0
                                 && isSeasonNumber(tokens[n - 1])) {
                             // A single-digit numbered sequel sits in the complete base-initials
                             // tier so chart rank breaks ties between base titles and hot sequels,
                             // while staying far above all prefix and interior matches.
                             tierScore = 20000;
                         } else if (m >= 2 && (endMask & BIT_INIT) != 0) {
-                            // For ZH, two matched characters should beat a truncated "zh..." syllable.
+                            // For ZH, two matched characters should beat a truncated "zh..."
+                            // syllable.
                             tierScore = 6000;
                         } else if ((endMask & BIT_FULL) != 0) {
                             tierScore = 5200;
@@ -798,6 +804,40 @@ public final class PhoneticSearchIndex {
         if (tokens == null) tokens = hotTitles.get(title);
         if (tokens == null) tokens = tokenizeTitle(title);
         return scoreTitleMatch(title, tokens, q, false) >= 18000;
+    }
+
+    /**
+     * Returns the strict leading/clause phonetic confidence score for {@code title} against
+     * {@code query} without allowing weak interior substring matches, also accounting for curated
+     * dictionary aliases pointing to {@code title} (e.g. {@code "cj1995"} -> {@code "肖申克的救赎"}).
+     */
+    public synchronized int scoreTitleConfidence(String title, String query) {
+        if (title == null || query == null) return 0;
+        String q = normalize(query);
+        if (q.isEmpty()) return 0;
+        Token[] tokens = titles.get(title);
+        if (tokens == null) tokens = hotTitles.get(title);
+        if (tokens == null) tokens = tokenizeTitle(title);
+        int best = scoreTitleMatch(title, tokens, q, false);
+        if (best < 18000 && !dictionaryAliases.isEmpty()) {
+            for (Map.Entry<String, String> entry : dictionaryAliases.entrySet()) {
+                if (!title.equals(entry.getValue())) continue;
+                String alias = entry.getKey();
+                Token[] aliasTokens = dictionaryAliasTokens.get(alias);
+                if (aliasTokens == null) aliasTokens = tokenizeTitle(alias);
+                int aliasScore = scoreTitleMatch(alias, aliasTokens, q, false);
+                if (aliasScore > best) best = aliasScore;
+            }
+        }
+        return best;
+    }
+
+    /**
+     * Returns true when {@code title} is a strong leading/exact/clause phonetic or literal match
+     * for {@code query} (safe for auto-search prediction), rejecting weak interior hits.
+     */
+    public synchronized boolean isStrongTitlePrediction(String title, String query) {
+        return scoreTitleConfidence(title, query) >= 3600;
     }
 
     public synchronized boolean matches(String title, String query) {
@@ -878,7 +918,9 @@ public final class PhoneticSearchIndex {
     }
 
     private void scoreIndexedCandidates(String q, boolean suggestions, Map<String, Integer> ranks) {
-        boolean allowInterior = suggestions && q.length() >= 3;
+        // Require >= 4 chars before matching interior initials so 3-letter leading-initials
+        // queries (e.g. "scj" -> 三叉戟) never get hijacked by unrelated interior substrings.
+        boolean allowInterior = suggestions && q.length() >= 4;
         int minRank = suggestions ? 1 : 2400;
         LinkedHashSet<String> candidates = new LinkedHashSet<>(64);
         dictIndex.collectCandidates(q, allowInterior, candidates);

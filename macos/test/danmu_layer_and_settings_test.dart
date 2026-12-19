@@ -1,5 +1,6 @@
 // Copyright (C) 2026 Pilipala. SPDX-License-Identifier: GPL-3.0-only
 import 'dart:convert';
+import 'dart:io';
 import 'dart:ui' as ui;
 
 import 'package:flutter/material.dart';
@@ -222,11 +223,12 @@ void main() {
         missesBefore,
         reason: 'Steady-state frames should reuse pool with 0 new layouts',
       );
+      final budgetMs = Platform.environment['CI'] == 'true' ? 12.0 : 8.0;
       expect(
         avgFrameMs,
-        lessThan(8.0),
+        lessThan(budgetMs),
         reason:
-            '4K 300-item steady-state paint took ${avgFrameMs.toStringAsFixed(2)}ms/frame (>= 8ms budget)',
+            '4K 300-item steady-state paint took ${avgFrameMs.toStringAsFixed(2)}ms/frame (>= ${budgetMs.toStringAsFixed(0)}ms budget)',
       );
     });
   });

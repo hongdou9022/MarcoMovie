@@ -579,8 +579,9 @@ public final class CompatChecks {
                         Arrays.asList(
                                 jsonJar,
                                 androidJar,
-                                deps.resolve("okhttp-3.14.9.jar"),
-                                deps.resolve("okio-1.17.2.jar"),
+                                deps.resolve("okhttp-5.0.0-alpha.14.jar"),
+                                deps.resolve("okio-jvm-3.9.0.jar"),
+                                deps.resolve("kotlin-stdlib-2.0.20.jar"),
                                 deps.resolve("gson-2.10.1.jar"),
                                 deps.resolve("jsoup-1.18.3.jar"),
                                 deps.resolve("jlibtorrent-2.0.12.9.jar"),

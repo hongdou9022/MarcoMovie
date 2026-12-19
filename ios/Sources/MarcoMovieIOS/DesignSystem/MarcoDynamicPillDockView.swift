@@ -1141,11 +1141,15 @@ private final class MarcoDynamicPillArcFanOverlay: UIView {
             )
         }
 
-        // Borderless top guidance text positioned cleanly near top above the highest fanned card
-        let highestCardTop = (itemLayouts.map(\.centerY).min() ?? Double(anchorPointInHost.y - 240)) - cardH * 0.5
+        // Borderless top guidance text positioned cleanly above the rotated upper corner of the highest fanned card
+        let highestCardTop = itemLayouts.map { layout -> Double in
+            let absRot = abs(layout.rotationRadians)
+            let rotatedHalfH = (cardW * sin(absRot) + cardH * cos(absRot)) * 0.5
+            return layout.centerY - rotatedHalfH
+        }.min() ?? Double(anchorPointInHost.y - 240)
         let hintW = min(bounds.width - 40.0, 260.0)
         let hintH: CGFloat = 24.0
-        let hintY = max(CGFloat(safeTop) + 20.0, CGFloat(highestCardTop) - 30.0)
+        let hintY = max(CGFloat(safeTop) + 18.0, CGFloat(highestCardTop) - 22.0)
         hintPill.bounds = CGRect(x: 0, y: 0, width: hintW, height: hintH)
         hintPill.center = CGPoint(x: bounds.width * 0.5, y: hintY)
         hintLabel.frame = hintPill.bounds
@@ -1254,19 +1258,19 @@ private final class MarcoDynamicPillArcFanOverlay: UIView {
                 item.isHovered = isSelected
                 if let active = hoveredIndex {
                     if isSelected {
-                        // Pop card forward, straighten to horizontal, glide outward along diagonal fan
+                        // Pop card forward with crisp 3D depth, straighten to horizontal, glide outward along curved fan
                         item.applyFanPose(
-                            offsetY: -5.0,
-                            offsetX: self.fanBowSign * 14.0,
-                            scale: 1.08,
+                            offsetY: -4.0,
+                            offsetX: self.fanBowSign * 16.0,
+                            scale: 1.075,
                             rotation: 0.0,
                             zPosition: 60.0,
                             alpha: 1.0
                         )
                     } else {
-                        // Gracefully part neighboring cards above & below so hovered card stands out crisply
+                        // Gracefully part neighboring cards above & below to match tighter fan spacing
                         let delta = i - active
-                        let partY: CGFloat = delta > 0 ? -15.0 : 14.0
+                        let partY: CGFloat = delta > 0 ? -12.0 : 11.0
                         let dampAlpha: CGFloat = abs(delta) == 1 ? 0.80 : 0.66
                         item.applyFanPose(
                             offsetY: partY,
@@ -1574,6 +1578,12 @@ public final class MarcoDynamicPillDockView: UIView, UIPointerInteractionDelegat
         let incomingKind: DynamicPillCardKind
         let startOffset: CGPoint
         let direction: CGPoint
+        let releaseVelocity: CGPoint
+        let startTiltRadians: Double
+        let startPitchRadians: Double
+        let startYawRadians: Double
+        let startScale: Double
+        let startElevationZ: Double
         let startRevealProgress: CGFloat
         let startTime: CFTimeInterval
         let duration: CFTimeInterval
@@ -1772,11 +1782,11 @@ public final class MarcoDynamicPillDockView: UIView, UIPointerInteractionDelegat
         deckStageView.accessibilityIdentifier = "marco.dynamic_pill.deck"
         fullContentContainer.addSubview(deckStageView)
 
-        rearCard3View.layer.zPosition = 1
-        rearCard2View.layer.zPosition = 2
-        rearCard1View.layer.zPosition = 3
-        frontCardView.layer.zPosition = 4
-        flyingCardView.layer.zPosition = 20
+        rearCard3View.layer.zPosition = 0
+        rearCard2View.layer.zPosition = 60
+        rearCard1View.layer.zPosition = 120
+        frontCardView.layer.zPosition = 180
+        flyingCardView.layer.zPosition = 260
         flyingCardView.isHidden = true
         flyingCardView.alpha = 0
 
@@ -1788,7 +1798,7 @@ public final class MarcoDynamicPillDockView: UIView, UIPointerInteractionDelegat
 
         deckTapControl.backgroundColor = .clear
         deckTapControl.isExclusiveTouch = true
-        deckTapControl.layer.zPosition = 30
+        deckTapControl.layer.zPosition = 320
         deckTapControl.accessibilityIdentifier = "marco.dynamic_pill.deck_button"
         deckTapControl.accessibilityHint = "轻点打开，任意方向轻滑切换并堆叠到底部，长按向上扇形展开卡片"
         deckTapControl.addTarget(self, action: #selector(handleDeckTouchDown), for: .touchDown)
@@ -2233,19 +2243,27 @@ public final class MarcoDynamicPillDockView: UIView, UIPointerInteractionDelegat
     }
 
     private func applyRestingStackTransforms() {
-        frontCardView.layer.zPosition = 4
+        frontCardView.layer.zPosition = 180
         frontCardView.alpha = 1.0
         frontCardView.transform = .identity
 
-        rearCard1View.layer.zPosition = 3
+        rearCard1View.layer.zPosition = 120
         rearCard1View.alpha = 0.96
-        rearCard1View.transform = CGAffineTransform(translationX: 0, y: 3.6).scaledBy(x: 0.945, y: 0.945)
+        rearCard1View.layer.transform = Self.makeCard3DTransform(
+            tx: 0,
+            ty: 3.6,
+            tz: 0.0,
+            pitch: -0.028,
+            yaw: 0,
+            tilt: 0,
+            scale: 0.945
+        )
 
-        rearCard2View.layer.zPosition = 2
+        rearCard2View.layer.zPosition = 60
         rearCard2View.alpha = 0.84
         rearCard2View.transform = CGAffineTransform(translationX: 0, y: 7.0).scaledBy(x: 0.89, y: 0.89)
 
-        rearCard3View.layer.zPosition = 1
+        rearCard3View.layer.zPosition = 0
         rearCard3View.alpha = 0.72
         rearCard3View.transform = CGAffineTransform(translationX: 0, y: 10.2).scaledBy(x: 0.85, y: 0.85)
     }
@@ -2644,8 +2662,35 @@ public final class MarcoDynamicPillDockView: UIView, UIPointerInteractionDelegat
         }
     }
 
+    private static func makeCard3DTransform(
+        tx: CGFloat,
+        ty: CGFloat,
+        tz: CGFloat,
+        pitch: CGFloat,
+        yaw: CGFloat,
+        tilt: CGFloat,
+        scale: CGFloat
+    ) -> CATransform3D {
+        var t = CATransform3DIdentity
+        t.m34 = -1.0 / 560.0
+        t = CATransform3DTranslate(t, tx, ty, tz)
+        if abs(pitch) > 0.0001 {
+            t = CATransform3DRotate(t, pitch, 1.0, 0.0, 0.0)
+        }
+        if abs(yaw) > 0.0001 {
+            t = CATransform3DRotate(t, yaw, 0.0, 1.0, 0.0)
+        }
+        if abs(tilt) > 0.0001 {
+            t = CATransform3DRotate(t, tilt, 0.0, 0.0, 1.0)
+        }
+        if abs(scale - 1.0) > 0.0001 {
+            t = CATransform3DScale(t, scale, scale, 1.0)
+        }
+        return t
+    }
+
     @objc private func handleDeckPan(_ pan: UIPanGestureRecognizer) {
-        guard !isAnimatingDeck, activeArcFanOverlay == nil, !isScrollMinimized else { return }
+        guard activeArcFanOverlay == nil, !isScrollMinimized else { return }
         let translation = pan.translation(in: deckStageView)
         let velocity = pan.velocity(in: deckStageView)
         let cardW = max(120.0, currentDeckFrameInStage.width > 1 ? currentDeckFrameInStage.width : frontCardView.bounds.width)
@@ -2653,6 +2698,10 @@ public final class MarcoDynamicPillDockView: UIView, UIPointerInteractionDelegat
 
         switch pan.state {
         case .began:
+            // Interruptible rapid-swipe handoff: immediately land any settling tuck so consecutive flicks stay instant.
+            if isAnimatingDeck {
+                finishTuckImmediatelyIfNeeded()
+            }
             isDraggingDeck = true
             brandHintDismissWorkItem?.cancel()
             selectionFeedback.prepare()
@@ -2660,7 +2709,7 @@ public final class MarcoDynamicPillDockView: UIView, UIPointerInteractionDelegat
             beginFloatingCardDrag()
 
         case .changed:
-            guard !UIAccessibility.isReduceMotionEnabled else { return }
+            guard isDraggingDeck, !UIAccessibility.isReduceMotionEnabled else { return }
             let sample = DynamicPillDeckMath.dragFollowSample(
                 dx: Double(translation.x),
                 dy: Double(translation.y),
@@ -2669,14 +2718,22 @@ public final class MarcoDynamicPillDockView: UIView, UIPointerInteractionDelegat
             )
             let p = CGFloat(sample.revealProgress)
 
-            flyingCardView.transform = CGAffineTransform(
-                translationX: CGFloat(sample.offsetX),
-                y: CGFloat(sample.offsetY)
-            ).rotated(by: CGFloat(sample.tiltRadians))
-
+            CATransaction.begin()
+            CATransaction.setDisableActions(true)
+            flyingCardView.layer.transform = Self.makeCard3DTransform(
+                tx: CGFloat(sample.offsetX),
+                ty: CGFloat(sample.offsetY),
+                tz: CGFloat(sample.elevationZ),
+                pitch: CGFloat(sample.pitchRadians),
+                yaw: CGFloat(sample.yawRadians),
+                tilt: CGFloat(sample.tiltRadians),
+                scale: CGFloat(sample.liftScale)
+            )
             applyRisingStackInterpolation(progress: p)
+            CATransaction.commit()
 
         case .ended:
+            guard isDraggingDeck else { return }
             isDraggingDeck = false
             let shouldCommit = DynamicPillDeckMath.shouldCommitOmniSwipe(
                 dx: Double(translation.x),
@@ -2696,15 +2753,22 @@ public final class MarcoDynamicPillDockView: UIView, UIPointerInteractionDelegat
                 performPeelAndTuck(
                     direction: translation,
                     startOffset: CGPoint(x: sample.offsetX, y: sample.offsetY),
+                    releaseVelocity: velocity,
+                    startTiltRadians: sample.tiltRadians,
+                    startPitchRadians: sample.pitchRadians,
+                    startYawRadians: sample.yawRadians,
+                    startScale: sample.liftScale,
+                    startElevationZ: sample.elevationZ,
                     startRevealProgress: CGFloat(sample.revealProgress)
                 )
             } else {
-                cancelFloatingCardDrag()
+                cancelFloatingCardDrag(releaseVelocity: velocity)
             }
 
         case .cancelled, .failed:
+            guard isDraggingDeck else { return }
             isDraggingDeck = false
-            cancelFloatingCardDrag()
+            cancelFloatingCardDrag(releaseVelocity: .zero)
 
         default:
             break
@@ -2715,8 +2779,17 @@ public final class MarcoDynamicPillDockView: UIView, UIPointerInteractionDelegat
         let clamped = min(1.0, max(0.0, p))
         let r1Scale = 0.945 + 0.055 * clamped
         let r1Y = 3.6 * (1.0 - clamped)
+        let r1Pitch = -0.028 * (1.0 - clamped)
         rearCard1View.alpha = 0.96 + 0.04 * clamped
-        rearCard1View.transform = CGAffineTransform(translationX: 0, y: r1Y).scaledBy(x: r1Scale, y: r1Scale)
+        rearCard1View.layer.transform = Self.makeCard3DTransform(
+            tx: 0,
+            ty: r1Y,
+            tz: 0.0,
+            pitch: r1Pitch,
+            yaw: 0,
+            tilt: 0,
+            scale: r1Scale
+        )
 
         let r2Scale = 0.89 + 0.055 * clamped
         let r2Y = 7.0 - 3.4 * clamped
@@ -2733,7 +2806,12 @@ public final class MarcoDynamicPillDockView: UIView, UIPointerInteractionDelegat
         let dark = effectiveDarkAppearance
         let frontContent = cardContents[frontCard]
             ?? MarcoDynamicPillCardContent(title: frontCard.displayName, subtitle: "")
-        flyingCardView.configure(kind: frontCard, content: frontContent, darkOverride: dark, shadowStrength: 1.35)
+        flyingCardView.layer.removeAllAnimations()
+        rearCard1View.layer.removeAllAnimations()
+        rearCard2View.layer.removeAllAnimations()
+        rearCard3View.layer.removeAllAnimations()
+
+        flyingCardView.configure(kind: frontCard, content: frontContent, darkOverride: dark, shadowStrength: 1.40)
         if frontCard == .brand {
             flyingCardView.applyBrandHintVisual(alpha: 0.0)
         }
@@ -2744,25 +2822,31 @@ public final class MarcoDynamicPillDockView: UIView, UIPointerInteractionDelegat
         rearCard3View.configure(kind: upcomingRear2, content: cUpcoming, darkOverride: dark, shadowStrength: 0.18)
 
         let targetFrame = currentDeckFrameInStage.width > 1 ? currentDeckFrameInStage : frontCardView.frame
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        flyingCardView.layer.transform = CATransform3DIdentity
         flyingCardView.bounds = CGRect(origin: .zero, size: targetFrame.size)
         flyingCardView.center = CGPoint(x: targetFrame.midX, y: targetFrame.midY)
-        flyingCardView.layer.zPosition = 20
-        flyingCardView.transform = .identity
+        flyingCardView.layer.zPosition = 260
         flyingCardView.alpha = 1.0
         flyingCardView.isHidden = false
-
         frontCardView.alpha = 0.0
+        CATransaction.commit()
     }
 
-    private func cancelFloatingCardDrag() {
+    private func cancelFloatingCardDrag(releaseVelocity: CGPoint = .zero) {
         let settle = {
-            self.flyingCardView.transform = .identity
+            self.flyingCardView.layer.transform = CATransform3DIdentity
+            self.rearCard1View.layer.transform = CATransform3DIdentity
             self.applyRestingStackTransforms()
             self.frontCardView.alpha = 0.0
         }
         let finish = {
+            guard !self.isDraggingDeck && !self.isAnimatingDeck else { return }
             self.flyingCardView.isHidden = true
             self.flyingCardView.alpha = 0.0
+            self.flyingCardView.layer.transform = CATransform3DIdentity
+            self.rearCard1View.layer.transform = CATransform3DIdentity
             self.syncVisibleCards()
         }
         if UIAccessibility.isReduceMotionEnabled {
@@ -2770,11 +2854,13 @@ public final class MarcoDynamicPillDockView: UIView, UIPointerInteractionDelegat
             finish()
             return
         }
+        let speed = hypot(releaseVelocity.x, releaseVelocity.y)
+        let springVel = min(1.4, max(0.25, speed / 900.0))
         UIView.animate(
-            withDuration: 0.28,
+            withDuration: 0.26,
             delay: 0,
-            usingSpringWithDamping: 0.80,
-            initialSpringVelocity: 0.25,
+            usingSpringWithDamping: 0.78,
+            initialSpringVelocity: springVel,
             options: [.allowUserInteraction, .beginFromCurrentState],
             animations: settle,
             completion: { _ in finish() }
@@ -2784,8 +2870,17 @@ public final class MarcoDynamicPillDockView: UIView, UIPointerInteractionDelegat
     private func performPeelAndTuck(
         direction: CGPoint,
         startOffset: CGPoint,
+        releaseVelocity: CGPoint = .zero,
+        startTiltRadians: Double? = nil,
+        startPitchRadians: Double = 0.0,
+        startYawRadians: Double = 0.0,
+        startScale: Double = 1.0,
+        startElevationZ: Double = 14.0,
         startRevealProgress: CGFloat = 0.0
     ) {
+        if isAnimatingDeck {
+            finishTuckImmediatelyIfNeeded()
+        }
         let outgoing = frontCard
         let nextKind = outgoing.next
 
@@ -2793,6 +2888,8 @@ public final class MarcoDynamicPillDockView: UIView, UIPointerInteractionDelegat
             stopTuckDisplayLink()
             flyingCardView.isHidden = true
             flyingCardView.alpha = 0
+            flyingCardView.layer.transform = CATransform3DIdentity
+            rearCard1View.layer.transform = CATransform3DIdentity
             frontCard = nextKind
             syncVisibleCards()
             selectionFeedback.selectionChanged()
@@ -2800,14 +2897,27 @@ public final class MarcoDynamicPillDockView: UIView, UIPointerInteractionDelegat
             return
         }
 
+        let cardW = max(120.0, currentDeckFrameInStage.width > 1 ? currentDeckFrameInStage.width : frontCardView.bounds.width)
+        let cardH = max(38.0, currentDeckFrameInStage.height > 1 ? currentDeckFrameInStage.height : frontCardView.bounds.height)
+        let resolvedTilt = startTiltRadians ?? min(0.165, max(-0.165, Double(startOffset.x) / max(1.0, Double(cardW) * 0.56) * 0.14))
+
         if flyingCardView.isHidden {
             beginFloatingCardDrag()
-            flyingCardView.transform = CGAffineTransform(translationX: startOffset.x, y: startOffset.y)
+            CATransaction.begin()
+            CATransaction.setDisableActions(true)
+            flyingCardView.layer.transform = Self.makeCard3DTransform(
+                tx: startOffset.x,
+                ty: startOffset.y,
+                tz: CGFloat(startElevationZ),
+                pitch: CGFloat(startPitchRadians),
+                yaw: CGFloat(startYawRadians),
+                tilt: CGFloat(resolvedTilt),
+                scale: CGFloat(startScale)
+            )
+            CATransaction.commit()
         }
 
         // Pre-validate peel apex vector via DynamicPillDeckMath.peelApexOffset
-        let cardW = max(120.0, currentDeckFrameInStage.width > 1 ? currentDeckFrameInStage.width : frontCardView.bounds.width)
-        let cardH = max(38.0, currentDeckFrameInStage.height > 1 ? currentDeckFrameInStage.height : frontCardView.bounds.height)
         _ = DynamicPillDeckMath.peelApexOffset(
             dx: Double(direction.x),
             dy: Double(direction.y),
@@ -2818,15 +2928,27 @@ public final class MarcoDynamicPillDockView: UIView, UIPointerInteractionDelegat
         isAnimatingDeck = true
         selectionFeedback.selectionChanged()
 
+        let duration = DynamicPillDeckMath.tuckDuration(
+            velocityX: Double(releaseVelocity.x),
+            velocityY: Double(releaseVelocity.y)
+        )
         tuckState = TuckAnimationState(
             outgoingKind: outgoing,
             incomingKind: nextKind,
             startOffset: startOffset,
             direction: direction,
+            releaseVelocity: releaseVelocity,
+            startTiltRadians: resolvedTilt,
+            startPitchRadians: startPitchRadians,
+            startYawRadians: startYawRadians,
+            startScale: startScale,
+            startElevationZ: startElevationZ,
             startRevealProgress: startRevealProgress,
             startTime: CACurrentMediaTime(),
-            duration: 0.34
+            duration: duration
         )
+        // Immediately render frame-0 pose matching finger release with zero 1-frame dead gap
+        applyTuckSample(progress: 0.0)
         startTuckDisplayLink()
     }
 
@@ -2856,9 +2978,14 @@ public final class MarcoDynamicPillDockView: UIView, UIPointerInteractionDelegat
         stopTuckDisplayLink()
         guard let state = tuckState else { return }
         tuckState = nil
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
         flyingCardView.isHidden = true
-        flyingCardView.transform = .identity
-        flyingCardView.layer.zPosition = 20
+        flyingCardView.alpha = 0.0
+        flyingCardView.layer.transform = CATransform3DIdentity
+        flyingCardView.layer.zPosition = 260
+        rearCard1View.layer.transform = CATransform3DIdentity
+        CATransaction.commit()
         isAnimatingDeck = false
         frontCard = (pendingPlaybackReturn && hasWatchHistory) ? .resume : state.incomingKind
         pendingPlaybackReturn = false
@@ -2871,8 +2998,12 @@ public final class MarcoDynamicPillDockView: UIView, UIPointerInteractionDelegat
             return
         }
         let elapsed = max(0.0, CACurrentMediaTime() - state.startTime)
-        let progress = min(1.0, elapsed / state.duration)
+        let progress = min(1.0, elapsed / max(0.08, state.duration))
+        applyTuckSample(progress: progress)
+    }
 
+    private func applyTuckSample(progress: Double) {
+        guard let state = tuckState else { return }
         let cardW = max(120.0, currentDeckFrameInStage.width > 1 ? currentDeckFrameInStage.width : frontCardView.bounds.width)
         let cardH = max(38.0, currentDeckFrameInStage.height > 1 ? currentDeckFrameInStage.height : frontCardView.bounds.height)
 
@@ -2884,11 +3015,18 @@ public final class MarcoDynamicPillDockView: UIView, UIPointerInteractionDelegat
             dirY: Double(state.direction.y),
             cardWidth: Double(cardW),
             cardHeight: Double(cardH),
-            rearBottomOffsetY: 10.2
+            rearBottomOffsetY: 10.2,
+            velocityX: Double(state.releaseVelocity.x),
+            velocityY: Double(state.releaseVelocity.y),
+            startTiltRadians: state.startTiltRadians,
+            startPitchRadians: state.startPitchRadians,
+            startYawRadians: state.startYawRadians,
+            startScale: state.startScale,
+            startElevationZ: state.startElevationZ
         )
 
-        // Rise remaining stacked cards into their promoted positions smoothly during the first 72%
-        let rawRise = min(1.0, progress / 0.72)
+        // Rise remaining stacked cards briskly and smoothly into their promoted positions during first 66%
+        let rawRise = min(1.0, progress / 0.66)
         let invRise = 1.0 - rawRise
         let riseEase = CGFloat(1.0 - invRise * invRise * invRise)
         let stackProgress = state.startRevealProgress + (1.0 - state.startRevealProgress) * riseEase
@@ -2897,36 +3035,37 @@ public final class MarcoDynamicPillDockView: UIView, UIPointerInteractionDelegat
         CATransaction.setDisableActions(true)
 
         applyRisingStackInterpolation(progress: stackProgress)
-        // Strictly drop outgoing card's GPU Z-order behind the entire stack once past the peel apex
-        // so it visibly loops behind and physically stacks onto the bottom of the deck (alpha >= 0.72).
-        if sample.behindDeck {
-            rearCard1View.layer.zPosition = 4
-            rearCard2View.layer.zPosition = 3
-            rearCard3View.layer.zPosition = 2
-            flyingCardView.layer.zPosition = 1
-        } else {
-            rearCard1View.layer.zPosition = 3
-            rearCard2View.layer.zPosition = 2
-            rearCard3View.layer.zPosition = 1
-            flyingCardView.layer.zPosition = 20
-        }
+        // Wide >= 60pt sibling Z-bands prevent any CoreAnimation 3D yaw/pitch plane clipping
+        // as the outgoing card orbits past the apex and tucks cleanly behind the entire deck.
+        rearCard1View.layer.zPosition = 120
+        rearCard2View.layer.zPosition = 60
+        rearCard3View.layer.zPosition = 0
+        flyingCardView.layer.zPosition = sample.behindDeck ? -120 : 260
 
         flyingCardView.alpha = CGFloat(sample.alpha)
-        flyingCardView.transform = CGAffineTransform(
-            translationX: CGFloat(sample.translationX),
-            y: CGFloat(sample.translationY)
+        flyingCardView.layer.transform = Self.makeCard3DTransform(
+            tx: CGFloat(sample.translationX),
+            ty: CGFloat(sample.translationY),
+            tz: CGFloat(sample.depthZ),
+            pitch: CGFloat(sample.pitchRadians),
+            yaw: CGFloat(sample.yawRadians),
+            tilt: CGFloat(sample.tiltRadians),
+            scale: CGFloat(sample.scale)
         )
-        .rotated(by: CGFloat(sample.tiltRadians))
-        .scaledBy(x: CGFloat(sample.scale), y: CGFloat(sample.scale))
 
         CATransaction.commit()
 
         if progress >= 1.0 {
             stopTuckDisplayLink()
             tuckState = nil
+            CATransaction.begin()
+            CATransaction.setDisableActions(true)
             flyingCardView.isHidden = true
-            flyingCardView.transform = .identity
-            flyingCardView.layer.zPosition = 20
+            flyingCardView.alpha = 0.0
+            flyingCardView.layer.transform = CATransform3DIdentity
+            flyingCardView.layer.zPosition = 260
+            rearCard1View.layer.transform = CATransform3DIdentity
+            CATransaction.commit()
             isAnimatingDeck = false
             frontCard = (pendingPlaybackReturn && hasWatchHistory) ? .resume : state.incomingKind
             pendingPlaybackReturn = false

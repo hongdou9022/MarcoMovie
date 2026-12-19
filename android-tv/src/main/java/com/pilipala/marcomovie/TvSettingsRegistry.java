@@ -191,7 +191,9 @@ final class TvSettingsRegistry {
                     "setting-" + Prefs.SEARCH_THREADS,
                     "setting-" + Prefs.SEARCH_TIMEOUT,
                     "setting-" + Prefs.NATIVE_PYTHON_ENABLED,
+                    "setting-" + Prefs.CATPAW_NODE_ENABLED,
                     "setting-" + Prefs.WEBVIEW_JS_FALLBACK,
+                    "setting-tv-borderline-sources",
                     "setting-" + Prefs.EXPERIMENTAL_CSP,
                     "setting-" + Prefs.ONLY_ALLOW_HTTPS_PLUGINS,
                     "settings-spider-gateway",
@@ -206,6 +208,7 @@ final class TvSettingsRegistry {
         // Playback
         for (String tag :
                 new String[] {
+                    "setting-tv-borderline-playback",
                     "setting-" + Prefs.PLAY_SPEED,
                     "setting-" + Prefs.AUTO_NEXT,
                     "setting-" + Prefs.TV_PAUSE_SCREENSAVER,
@@ -231,6 +234,7 @@ final class TvSettingsRegistry {
                     "setting-" + Prefs.BUFFER_SECONDS,
                     "setting-" + Prefs.SOFTWARE_AUDIO,
                     "setting-" + Prefs.PREFER_AAC,
+                    "setting-" + Prefs.TV_MPV_PASSTHROUGH,
                     "settings-decoders"
                 }) {
             r.put(tag, CAT_PLAYBACK);
@@ -256,8 +260,13 @@ final class TvSettingsRegistry {
                     "setting-" + Prefs.TV_DOCK_POSITION,
                     "setting-" + Prefs.TV_EPISODE_CARDS,
                     "setting-" + Prefs.TV_SEEK_PREVIEW,
+                    "setting-tv-borderline-appearance",
                     "setting-" + Prefs.TV_EPISODE_METADATA,
                     "setting-episode-credits",
+                    "setting-" + Prefs.TV_DETAIL_ARTWORK,
+                    "setting-tmdb-artwork",
+                    "setting-" + TvHomeRecommendationPolicy.CATEGORY_KEY,
+                    "setting-" + TvHomeRecommendationPolicy.GREEN_KEY,
                     "setting-tv-nav-custom",
                     "settings-wallpaper",
                     "setting-" + Prefs.TV_PLAYER_STYLE,
@@ -265,6 +274,7 @@ final class TvSettingsRegistry {
                     "setting-" + Prefs.UI_SCALE_PERCENT,
                     "setting-" + Prefs.NAV_SCALE_PERCENT,
                     "setting-" + Prefs.HOME_COLUMNS,
+                    "setting-" + Prefs.TV_MEDIA_BADGE_PACK,
                     "setting-" + Prefs.TV_GLASS_TIER,
                     "setting-" + Prefs.TV_FOCUS_SOUND,
                     "setting-" + Prefs.REDUCED_TRANSPARENCY,
@@ -284,9 +294,11 @@ final class TvSettingsRegistry {
         for (String tag :
                 new String[] {
                     "settings-history",
+                    TvCrossSourceHistoryMerger.SETTING_ROW_TAG,
                     "settings-cloud-sync",
                     "settings-backup",
                     "settings-restore",
+                    "settings-restore-safe-copy",
                     "settings-cache-manager",
                     "settings-clear-images",
                     "settings-clear-history",
