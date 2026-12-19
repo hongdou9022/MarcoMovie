@@ -1,0 +1,3238 @@
+{
+  "openapi": "3.1.0",
+  "info": {
+    "title": "CloudTV Data Station",
+    "version": "2.0.0"
+  },
+  "paths": {
+    "/api/v2/bootstrap": {
+      "post": {
+        "operationId": "post_api_v2_bootstrap",
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "parameters": [],
+        "responses": {
+          "default": {
+            "description": "CloudTV error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "201": {
+            "description": "Success"
+          },
+          "409": {
+            "description": "Already initialized. No administrator created.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        },
+        "x-authorization": "bootstrap-admin",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/Bootstrap"
+              }
+            }
+          }
+        },
+        "description": "Install-only operation protected by the deployment bootstrap bearer; atomically creates the sole administrator. No browser/client credential is built in."
+      }
+    },
+    "/api/v2/admin/runs": {
+      "get": {
+        "operationId": "get_api_v2_admin_runs",
+        "security": [
+          {
+            "bearer": []
+          },
+          {
+            "webCookie": []
+          }
+        ],
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": "Success"
+          },
+          "default": {
+            "description": "CloudTV error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        },
+        "x-authorization": "admin"
+      }
+    },
+    "/api/v2/auth/login": {
+      "post": {
+        "operationId": "post_api_v2_auth_login",
+        "security": [],
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": "Success"
+          },
+          "default": {
+            "description": "CloudTV error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        },
+        "x-authorization": "public",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/Login"
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v2/auth/refresh": {
+      "post": {
+        "operationId": "post_api_v2_auth_refresh",
+        "security": [
+          {
+            "bearer": []
+          },
+          {
+            "webCookie": []
+          }
+        ],
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": "Success"
+          },
+          "default": {
+            "description": "CloudTV error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        },
+        "x-authorization": "refresh"
+      }
+    },
+    "/api/v2/auth/logout": {
+      "post": {
+        "operationId": "post_api_v2_auth_logout",
+        "security": [
+          {
+            "bearer": []
+          },
+          {
+            "webCookie": []
+          }
+        ],
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": "Success"
+          },
+          "default": {
+            "description": "CloudTV error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        },
+        "x-authorization": "session"
+      }
+    },
+    "/api/v2/me": {
+      "get": {
+        "operationId": "get_api_v2_me",
+        "security": [
+          {
+            "bearer": []
+          },
+          {
+            "webCookie": []
+          }
+        ],
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": "Success"
+          },
+          "default": {
+            "description": "CloudTV error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        },
+        "x-authorization": "session"
+      }
+    },
+    "/api/v2/me/password": {
+      "post": {
+        "operationId": "post_api_v2_me_password",
+        "security": [
+          {
+            "bearer": []
+          },
+          {
+            "webCookie": []
+          }
+        ],
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": "Success"
+          },
+          "default": {
+            "description": "CloudTV error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        },
+        "x-authorization": "session",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/OwnPassword"
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v2/admin/lines/tags/batch": {
+      "post": {
+        "operationId": "post_api_v2_admin_lines_tags_batch",
+        "security": [
+          {
+            "bearer": []
+          },
+          {
+            "webCookie": []
+          }
+        ],
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": "Success"
+          },
+          "default": {
+            "description": "CloudTV error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        },
+        "x-authorization": "admin"
+      }
+    },
+    "/api/v2/admin/feeds/{id}": {
+      "get": {
+        "operationId": "get_api_v2_admin_feeds_id",
+        "security": [
+          {
+            "bearer": []
+          },
+          {
+            "webCookie": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "id",
+            "schema": {
+              "type": "string",
+              "minLength": 1
+            },
+            "required": true,
+            "in": "path"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Success"
+          },
+          "default": {
+            "description": "CloudTV error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        },
+        "x-authorization": "admin"
+      },
+      "patch": {
+        "operationId": "patch_api_v2_admin_feeds_id",
+        "security": [
+          {
+            "bearer": []
+          },
+          {
+            "webCookie": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "id",
+            "schema": {
+              "type": "string",
+              "minLength": 1
+            },
+            "required": true,
+            "in": "path"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Success"
+          },
+          "default": {
+            "description": "CloudTV error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        },
+        "x-authorization": "admin"
+      },
+      "delete": {
+        "operationId": "delete_api_v2_admin_feeds_id",
+        "security": [
+          {
+            "bearer": []
+          },
+          {
+            "webCookie": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "id",
+            "schema": {
+              "type": "string",
+              "minLength": 1
+            },
+            "required": true,
+            "in": "path"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Success"
+          },
+          "default": {
+            "description": "CloudTV error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        },
+        "x-authorization": "admin"
+      }
+    },
+    "/api/v2/admin/feeds/{id}/preview": {
+      "post": {
+        "operationId": "post_api_v2_admin_feeds_id_preview",
+        "security": [
+          {
+            "bearer": []
+          },
+          {
+            "webCookie": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "id",
+            "schema": {
+              "type": "string",
+              "minLength": 1
+            },
+            "required": true,
+            "in": "path"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Success"
+          },
+          "default": {
+            "description": "CloudTV error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        },
+        "x-authorization": "admin"
+      }
+    },
+    "/api/v2/admin/feeds/{id}/refresh": {
+      "post": {
+        "operationId": "post_api_v2_admin_feeds_id_refresh",
+        "security": [
+          {
+            "bearer": []
+          },
+          {
+            "webCookie": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "id",
+            "schema": {
+              "type": "string",
+              "minLength": 1
+            },
+            "required": true,
+            "in": "path"
+          }
+        ],
+        "responses": {
+          "default": {
+            "description": "CloudTV error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "202": {
+            "description": "Fetch run accepted, not completed",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/FeedRunAccepted"
+                }
+              }
+            }
+          }
+        },
+        "x-authorization": "admin",
+        "description": "Immediately queue a manual fetch and filter run for one feed. Poll /api/v2/admin/runs/{id}. This is not subscription snapshot generation."
+      }
+    },
+    "/api/v2/admin/runs/{id}": {
+      "get": {
+        "operationId": "get_api_v2_admin_runs_id",
+        "security": [
+          {
+            "bearer": []
+          },
+          {
+            "webCookie": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "id",
+            "schema": {
+              "type": "string",
+              "minLength": 1
+            },
+            "required": true,
+            "in": "path"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Success"
+          },
+          "default": {
+            "description": "CloudTV error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        },
+        "x-authorization": "admin"
+      }
+    },
+    "/api/v2/catalog": {
+      "get": {
+        "operationId": "get_api_v2_catalog",
+        "security": [
+          {
+            "bearer": []
+          },
+          {
+            "webCookie": []
+          }
+        ],
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": "Success"
+          },
+          "default": {
+            "description": "CloudTV error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        },
+        "x-authorization": "session"
+      }
+    },
+    "/api/v2/admin/lines/{id}/tags": {
+      "put": {
+        "operationId": "put_api_v2_admin_lines_id_tags",
+        "security": [
+          {
+            "bearer": []
+          },
+          {
+            "webCookie": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "id",
+            "schema": {
+              "type": "string",
+              "minLength": 1
+            },
+            "required": true,
+            "in": "path"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Success"
+          },
+          "default": {
+            "description": "CloudTV error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        },
+        "x-authorization": "admin"
+      }
+    },
+    "/api/v2/admin/defaults": {
+      "patch": {
+        "operationId": "patch_api_v2_admin_defaults",
+        "security": [
+          {
+            "bearer": []
+          },
+          {
+            "webCookie": []
+          }
+        ],
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": "Success"
+          },
+          "default": {
+            "description": "CloudTV error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        },
+        "x-authorization": "admin"
+      }
+    },
+    "/api/v2/me/follow": {
+      "put": {
+        "operationId": "put_api_v2_me_follow",
+        "security": [
+          {
+            "bearer": []
+          },
+          {
+            "webCookie": []
+          }
+        ],
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": "Success"
+          },
+          "default": {
+            "description": "CloudTV error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Stale revision / conflicting change. Fetch latest state before explicit retry."
+          },
+          "412": {
+            "description": "Stale revision / conflicting change. Fetch latest state before explicit retry."
+          }
+        },
+        "x-authorization": "vip",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/Follow"
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v2/me/selections": {
+      "patch": {
+        "operationId": "patch_api_v2_me_selections",
+        "security": [
+          {
+            "bearer": []
+          },
+          {
+            "webCookie": []
+          }
+        ],
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": "Success"
+          },
+          "default": {
+            "description": "CloudTV error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Stale revision / conflicting change. Fetch latest state before explicit retry."
+          },
+          "412": {
+            "description": "Stale revision / conflicting change. Fetch latest state before explicit retry."
+          }
+        },
+        "x-authorization": "vip",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/Selections"
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v2/me/subscription": {
+      "get": {
+        "operationId": "get_api_v2_me_subscription",
+        "security": [
+          {
+            "bearer": []
+          },
+          {
+            "webCookie": []
+          }
+        ],
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": "Success"
+          },
+          "default": {
+            "description": "CloudTV error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        },
+        "x-authorization": "session"
+      }
+    },
+    "/api/v2/me/subscription/generate": {
+      "post": {
+        "operationId": "post_api_v2_me_subscription_generate",
+        "security": [
+          {
+            "bearer": []
+          },
+          {
+            "webCookie": []
+          }
+        ],
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": "Success"
+          },
+          "default": {
+            "description": "CloudTV error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        },
+        "x-authorization": "session"
+      }
+    },
+    "/api/v2/me/subscription/rotate": {
+      "post": {
+        "operationId": "post_api_v2_me_subscription_rotate",
+        "security": [
+          {
+            "bearer": []
+          },
+          {
+            "webCookie": []
+          }
+        ],
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": "Success"
+          },
+          "default": {
+            "description": "CloudTV error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        },
+        "x-authorization": "session"
+      }
+    },
+    "/api/v2/me/subscription/config": {
+      "get": {
+        "operationId": "get_api_v2_me_subscription_config",
+        "security": [
+          {
+            "bearer": []
+          },
+          {
+            "webCookie": []
+          }
+        ],
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TVBox"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "CloudTV error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "304": {
+            "description": "Not modified: authorized ETag matches the current revision"
+          }
+        },
+        "x-authorization": "session"
+      }
+    },
+    "/api/v2/me/devices": {
+      "get": {
+        "operationId": "get_api_v2_me_devices",
+        "security": [
+          {
+            "bearer": []
+          },
+          {
+            "webCookie": []
+          }
+        ],
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": "Success"
+          },
+          "default": {
+            "description": "CloudTV error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        },
+        "x-authorization": "session"
+      }
+    },
+    "/api/v2/me/devices/{id}": {
+      "delete": {
+        "operationId": "delete_api_v2_me_devices_id",
+        "security": [
+          {
+            "bearer": []
+          },
+          {
+            "webCookie": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "id",
+            "schema": {
+              "type": "string",
+              "minLength": 1
+            },
+            "required": true,
+            "in": "path"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Success"
+          },
+          "default": {
+            "description": "CloudTV error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        },
+        "x-authorization": "session"
+      }
+    },
+    "/api/v2/me/settings/bootstrap": {
+      "post": {
+        "operationId": "post_api_v2_me_settings_bootstrap",
+        "security": [
+          {
+            "bearer": []
+          },
+          {
+            "webCookie": []
+          }
+        ],
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": "Success"
+          },
+          "default": {
+            "description": "CloudTV error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        },
+        "x-authorization": "bound-device",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/Settings"
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v2/me/settings/{kind}": {
+      "get": {
+        "operationId": "get_api_v2_me_settings_kind",
+        "security": [
+          {
+            "bearer": []
+          },
+          {
+            "webCookie": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "kind",
+            "schema": {
+              "type": "string",
+              "minLength": 1
+            },
+            "required": true,
+            "in": "path"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Success"
+          },
+          "default": {
+            "description": "CloudTV error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        },
+        "x-authorization": "bound-device"
+      },
+      "patch": {
+        "operationId": "patch_api_v2_me_settings_kind",
+        "security": [
+          {
+            "bearer": []
+          },
+          {
+            "webCookie": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "kind",
+            "schema": {
+              "type": "string",
+              "minLength": 1
+            },
+            "required": true,
+            "in": "path"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Success"
+          },
+          "default": {
+            "description": "CloudTV error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Stale revision / conflicting change. Fetch latest state before explicit retry."
+          },
+          "412": {
+            "description": "Stale revision / conflicting change. Fetch latest state before explicit retry."
+          }
+        },
+        "x-authorization": "bound-device",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/Settings"
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v2/pair-tickets": {
+      "post": {
+        "operationId": "post_api_v2_pair_tickets",
+        "security": [
+          {
+            "bearer": []
+          },
+          {
+            "webCookie": []
+          }
+        ],
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": "Success"
+          },
+          "default": {
+            "description": "CloudTV error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        },
+        "x-authorization": "tv"
+      }
+    },
+    "/api/v2/pairs": {
+      "get": {
+        "operationId": "get_api_v2_pairs",
+        "security": [
+          {
+            "bearer": []
+          },
+          {
+            "webCookie": []
+          }
+        ],
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": "Success"
+          },
+          "default": {
+            "description": "CloudTV error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        },
+        "x-authorization": "session"
+      },
+      "post": {
+        "operationId": "post_api_v2_pairs",
+        "security": [
+          {
+            "bearer": []
+          },
+          {
+            "webCookie": []
+          }
+        ],
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": "Success"
+          },
+          "default": {
+            "description": "CloudTV error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        },
+        "x-authorization": "session"
+      }
+    },
+    "/api/v2/pairs/{id}/confirm": {
+      "post": {
+        "operationId": "post_api_v2_pairs_id_confirm",
+        "security": [
+          {
+            "bearer": []
+          },
+          {
+            "webCookie": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "id",
+            "schema": {
+              "type": "string",
+              "minLength": 1
+            },
+            "required": true,
+            "in": "path"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Success"
+          },
+          "default": {
+            "description": "CloudTV error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        },
+        "x-authorization": "tv"
+      }
+    },
+    "/api/v2/pairs/{id}": {
+      "delete": {
+        "operationId": "delete_api_v2_pairs_id",
+        "security": [
+          {
+            "bearer": []
+          },
+          {
+            "webCookie": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "id",
+            "schema": {
+              "type": "string",
+              "minLength": 1
+            },
+            "required": true,
+            "in": "path"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Success"
+          },
+          "default": {
+            "description": "CloudTV error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        },
+        "x-authorization": "session"
+      }
+    },
+    "/api/v2/pushes": {
+      "post": {
+        "operationId": "post_api_v2_pushes",
+        "security": [
+          {
+            "bearer": []
+          },
+          {
+            "webCookie": []
+          }
+        ],
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": "Success"
+          },
+          "default": {
+            "description": "CloudTV error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        },
+        "x-authorization": "mobile",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/Push"
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v2/pushes/claim": {
+      "post": {
+        "operationId": "post_api_v2_pushes_claim",
+        "security": [
+          {
+            "bearer": []
+          },
+          {
+            "webCookie": []
+          }
+        ],
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": "Success"
+          },
+          "default": {
+            "description": "CloudTV error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        },
+        "x-authorization": "tv"
+      }
+    },
+    "/api/v2/pushes/{id}/ack": {
+      "post": {
+        "operationId": "post_api_v2_pushes_id_ack",
+        "security": [
+          {
+            "bearer": []
+          },
+          {
+            "webCookie": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "id",
+            "schema": {
+              "type": "string",
+              "minLength": 1
+            },
+            "required": true,
+            "in": "path"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Success"
+          },
+          "default": {
+            "description": "CloudTV error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        },
+        "x-authorization": "tv"
+      }
+    },
+    "/api/v2/pushes/{id}/release": {
+      "post": {
+        "operationId": "post_api_v2_pushes_id_release",
+        "security": [
+          {
+            "bearer": []
+          },
+          {
+            "webCookie": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "id",
+            "schema": {
+              "type": "string",
+              "minLength": 1
+            },
+            "required": true,
+            "in": "path"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Success"
+          },
+          "default": {
+            "description": "CloudTV error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        },
+        "x-authorization": "tv"
+      }
+    },
+    "/api/v2/pushes/{id}": {
+      "get": {
+        "operationId": "get_api_v2_pushes_id",
+        "security": [
+          {
+            "bearer": []
+          },
+          {
+            "webCookie": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "id",
+            "schema": {
+              "type": "string",
+              "minLength": 1
+            },
+            "required": true,
+            "in": "path"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Success"
+          },
+          "default": {
+            "description": "CloudTV error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        },
+        "x-authorization": "session"
+      }
+    },
+    "/api/v2/me/capabilities": {
+      "get": {
+        "operationId": "get_api_v2_me_capabilities",
+        "security": [
+          {
+            "bearer": []
+          },
+          {
+            "webCookie": []
+          }
+        ],
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": "Success"
+          },
+          "default": {
+            "description": "CloudTV error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        },
+        "x-authorization": "session"
+      }
+    },
+    "/api/v2/admin/users": {
+      "get": {
+        "operationId": "get_api_v2_admin_users",
+        "security": [
+          {
+            "bearer": []
+          },
+          {
+            "webCookie": []
+          }
+        ],
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": "Success"
+          },
+          "default": {
+            "description": "CloudTV error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        },
+        "x-authorization": "admin"
+      },
+      "post": {
+        "operationId": "post_api_v2_admin_users",
+        "security": [
+          {
+            "bearer": []
+          },
+          {
+            "webCookie": []
+          }
+        ],
+        "parameters": [],
+        "responses": {
+          "default": {
+            "description": "CloudTV error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "201": {
+            "description": "Success"
+          }
+        },
+        "x-authorization": "admin",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/MemberCreate"
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v2/admin/users/{id}": {
+      "patch": {
+        "operationId": "patch_api_v2_admin_users_id",
+        "security": [
+          {
+            "bearer": []
+          },
+          {
+            "webCookie": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "id",
+            "schema": {
+              "type": "string",
+              "minLength": 1
+            },
+            "required": true,
+            "in": "path"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Success"
+          },
+          "default": {
+            "description": "CloudTV error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        },
+        "x-authorization": "admin"
+      },
+      "delete": {
+        "operationId": "delete_api_v2_admin_users_id",
+        "security": [
+          {
+            "bearer": []
+          },
+          {
+            "webCookie": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "id",
+            "schema": {
+              "type": "string",
+              "minLength": 1
+            },
+            "required": true,
+            "in": "path"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Success"
+          },
+          "default": {
+            "description": "CloudTV error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        },
+        "x-authorization": "admin"
+      }
+    },
+    "/api/v2/admin/sites": {
+      "get": {
+        "operationId": "get_api_v2_admin_sites",
+        "security": [
+          {
+            "bearer": []
+          },
+          {
+            "webCookie": []
+          }
+        ],
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": "Success"
+          },
+          "default": {
+            "description": "CloudTV error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        },
+        "x-authorization": "admin"
+      },
+      "post": {
+        "operationId": "post_api_v2_admin_sites",
+        "security": [
+          {
+            "bearer": []
+          },
+          {
+            "webCookie": []
+          }
+        ],
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": "Success"
+          },
+          "default": {
+            "description": "CloudTV error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        },
+        "x-authorization": "admin"
+      }
+    },
+    "/api/v2/admin/sites/{id}": {
+      "patch": {
+        "operationId": "patch_api_v2_admin_sites_id",
+        "security": [
+          {
+            "bearer": []
+          },
+          {
+            "webCookie": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "id",
+            "schema": {
+              "type": "string",
+              "minLength": 1
+            },
+            "required": true,
+            "in": "path"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Success"
+          },
+          "default": {
+            "description": "CloudTV error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        },
+        "x-authorization": "admin"
+      },
+      "delete": {
+        "operationId": "delete_api_v2_admin_sites_id",
+        "security": [
+          {
+            "bearer": []
+          },
+          {
+            "webCookie": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "id",
+            "schema": {
+              "type": "string",
+              "minLength": 1
+            },
+            "required": true,
+            "in": "path"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Success"
+          },
+          "default": {
+            "description": "CloudTV error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        },
+        "x-authorization": "admin"
+      }
+    },
+    "/api/v2/admin/custom-lines": {
+      "get": {
+        "operationId": "get_api_v2_admin_custom_lines",
+        "security": [
+          {
+            "bearer": []
+          },
+          {
+            "webCookie": []
+          }
+        ],
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": "Success"
+          },
+          "default": {
+            "description": "CloudTV error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        },
+        "x-authorization": "admin"
+      },
+      "post": {
+        "operationId": "post_api_v2_admin_custom_lines",
+        "security": [
+          {
+            "bearer": []
+          },
+          {
+            "webCookie": []
+          }
+        ],
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": "Success"
+          },
+          "default": {
+            "description": "CloudTV error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        },
+        "x-authorization": "admin"
+      }
+    },
+    "/api/v2/admin/custom-lines/{id}": {
+      "patch": {
+        "operationId": "patch_api_v2_admin_custom_lines_id",
+        "security": [
+          {
+            "bearer": []
+          },
+          {
+            "webCookie": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "id",
+            "schema": {
+              "type": "string",
+              "minLength": 1
+            },
+            "required": true,
+            "in": "path"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Success"
+          },
+          "default": {
+            "description": "CloudTV error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        },
+        "x-authorization": "admin"
+      },
+      "delete": {
+        "operationId": "delete_api_v2_admin_custom_lines_id",
+        "security": [
+          {
+            "bearer": []
+          },
+          {
+            "webCookie": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "id",
+            "schema": {
+              "type": "string",
+              "minLength": 1
+            },
+            "required": true,
+            "in": "path"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Success"
+          },
+          "default": {
+            "description": "CloudTV error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        },
+        "x-authorization": "admin"
+      }
+    },
+    "/api/v2/admin/feeds": {
+      "get": {
+        "operationId": "get_api_v2_admin_feeds",
+        "security": [
+          {
+            "bearer": []
+          },
+          {
+            "webCookie": []
+          }
+        ],
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": "Success"
+          },
+          "default": {
+            "description": "CloudTV error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        },
+        "x-authorization": "admin"
+      },
+      "post": {
+        "operationId": "post_api_v2_admin_feeds",
+        "security": [
+          {
+            "bearer": []
+          },
+          {
+            "webCookie": []
+          }
+        ],
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": "Success"
+          },
+          "default": {
+            "description": "CloudTV error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        },
+        "x-authorization": "admin"
+      }
+    },
+    "/api/v2/admin/tags": {
+      "get": {
+        "operationId": "get_api_v2_admin_tags",
+        "security": [
+          {
+            "bearer": []
+          },
+          {
+            "webCookie": []
+          }
+        ],
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": "Success"
+          },
+          "default": {
+            "description": "CloudTV error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        },
+        "x-authorization": "admin"
+      },
+      "post": {
+        "operationId": "post_api_v2_admin_tags",
+        "security": [
+          {
+            "bearer": []
+          },
+          {
+            "webCookie": []
+          }
+        ],
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": "Success"
+          },
+          "default": {
+            "description": "CloudTV error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        },
+        "x-authorization": "admin"
+      }
+    },
+    "/api/v2/admin/tags/{id}": {
+      "patch": {
+        "operationId": "patch_api_v2_admin_tags_id",
+        "security": [
+          {
+            "bearer": []
+          },
+          {
+            "webCookie": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "id",
+            "schema": {
+              "type": "string",
+              "minLength": 1
+            },
+            "required": true,
+            "in": "path"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Success"
+          },
+          "default": {
+            "description": "CloudTV error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        },
+        "x-authorization": "admin"
+      },
+      "delete": {
+        "operationId": "delete_api_v2_admin_tags_id",
+        "security": [
+          {
+            "bearer": []
+          },
+          {
+            "webCookie": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "id",
+            "schema": {
+              "type": "string",
+              "minLength": 1
+            },
+            "required": true,
+            "in": "path"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Success"
+          },
+          "default": {
+            "description": "CloudTV error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        },
+        "x-authorization": "admin"
+      }
+    },
+    "/api/v2/bootstrap/status": {
+      "get": {
+        "operationId": "get_api_v2_bootstrap_status",
+        "security": [],
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/BootstrapStatus"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "CloudTV error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        },
+        "x-authorization": "public",
+        "description": "Reports only whether the site has been initialized; never returns account identifiers or installation credentials."
+      }
+    },
+    "/api/v2/admin/users/{id}/password": {
+      "post": {
+        "operationId": "post_api_v2_admin_users_id_password",
+        "security": [
+          {
+            "bearer": []
+          },
+          {
+            "webCookie": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "id",
+            "schema": {
+              "type": "string",
+              "minLength": 1
+            },
+            "required": true,
+            "in": "path"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Ok"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "CloudTV error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        },
+        "x-authorization": "admin",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/MemberReset"
+              }
+            }
+          }
+        },
+        "description": "Resets an existing member’s password and revokes the member’s existing sessions. Never resets any administrator; own-password changes use /me/password."
+      }
+    },
+    "/api/v2/me/follow/batch": {
+      "patch": {
+        "operationId": "patch_api_v2_me_follow_batch",
+        "security": [
+          {
+            "bearer": []
+          },
+          {
+            "webCookie": []
+          }
+        ],
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/FollowResult"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "CloudTV error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Mode revision or selected entries changed. No selected entries were changed.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        },
+        "x-authorization": "vip",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/FollowBatch"
+              }
+            }
+          }
+        },
+        "description": "Change only the selected entries. Unfollow preserves their current value unless enabled is included; includes no change to the category new-item policy."
+      }
+    },
+    "/api/v2/admin/catalog/batch": {
+      "patch": {
+        "operationId": "patch_api_v2_admin_catalog_batch",
+        "security": [
+          {
+            "bearer": []
+          },
+          {
+            "webCookie": []
+          }
+        ],
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CatalogBatchResult"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "CloudTV error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Selected entries or labels changed. Nothing was partially committed.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        },
+        "x-authorization": "admin",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CatalogBatch"
+              }
+            }
+          }
+        },
+        "description": "Enable, prioritize, and update tags or remarks for selected entries in one category. At least one update field is required; no source URL, payload, or link identity changes."
+      }
+    },
+    "/api/v2/admin/sites/import": {
+      "post": {
+        "operationId": "post_api_v2_admin_sites_import",
+        "security": [
+          {
+            "bearer": []
+          },
+          {
+            "webCookie": []
+          }
+        ],
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SiteImportResult"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "CloudTV error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        },
+        "x-authorization": "admin",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SiteImport"
+              }
+            }
+          }
+        },
+        "description": "Only dryRun=false writes. Report invalid/duplicate rows without overwriting existing sites. Input is normalized and validated as a TVBox site; it is not fetched."
+      }
+    },
+    "/api/v2/admin/sites/delete-batch": {
+      "post": {
+        "operationId": "post_api_v2_admin_sites_delete_batch",
+        "security": [
+          {
+            "bearer": []
+          },
+          {
+            "webCookie": []
+          }
+        ],
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SiteBatchDeleteResult"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "CloudTV error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Selection changed or included non-site IDs; no sites deleted.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        },
+        "x-authorization": "admin",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SiteBatchDelete"
+              }
+            }
+          }
+        },
+        "description": "Delete selected records from the sites category only; report a conflict rather than partially committing a stale or mixed-category selection."
+      }
+    },
+    "/s/{token}/tvbox.json": {
+      "get": {
+        "operationId": "get_s_token_tvbox_json",
+        "security": [],
+        "parameters": [
+          {
+            "name": "token",
+            "schema": {
+              "type": "string",
+              "minLength": 1
+            },
+            "required": true,
+            "in": "path"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TVBox"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "CloudTV error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "304": {
+            "description": "Not modified: authorized ETag matches the current revision"
+          }
+        },
+        "x-authorization": "download"
+      }
+    },
+    "/health": {
+      "get": {
+        "operationId": "get_health",
+        "security": [],
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": "Success"
+          },
+          "default": {
+            "description": "CloudTV error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        },
+        "x-authorization": "public"
+      }
+    }
+  },
+  "components": {
+    "schemas": {
+      "ClientKind": {
+        "type": "string",
+        "enum": [
+          "android_phone",
+          "android_pad",
+          "android_tv",
+          "windows",
+          "ios_phone",
+          "ios_pad"
+        ]
+      },
+      "Category": {
+        "type": "string",
+        "enum": [
+          "feeds",
+          "subscription_lines",
+          "custom_lines",
+          "sites"
+        ]
+      },
+      "Settings": {
+        "type": "object",
+        "properties": {
+          "playbackSpeed": {
+            "type": "number",
+            "minimum": 0.25,
+            "maximum": 4,
+            "default": 1
+          },
+          "resume": {
+            "type": "boolean",
+            "default": true
+          },
+          "skipIntroSeconds": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 3600,
+            "default": 0
+          },
+          "skipOutroSeconds": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 3600,
+            "default": 0
+          },
+          "subtitleScale": {
+            "type": "number",
+            "minimum": 0.5,
+            "maximum": 3,
+            "default": 1
+          },
+          "danmuEnabled": {
+            "type": "boolean",
+            "default": true
+          },
+          "danmuSize": {
+            "type": "number",
+            "minimum": 0.5,
+            "maximum": 3,
+            "default": 1
+          },
+          "danmuOpacity": {
+            "type": "number",
+            "minimum": 0,
+            "maximum": 1,
+            "default": 0.8
+          },
+          "danmuArea": {
+            "type": "number",
+            "minimum": 0.1,
+            "maximum": 1,
+            "default": 0.75
+          },
+          "danmuBlockedWords": {
+            "type": "array",
+            "maxItems": 100,
+            "items": {
+              "type": "string",
+              "maxLength": 80
+            },
+            "default": []
+          },
+          "theme": {
+            "type": "string",
+            "enum": [
+              "system",
+              "light",
+              "dark"
+            ],
+            "default": "system"
+          },
+          "videoEngine": {
+            "type": "string",
+            "enum": [
+              "auto",
+              "native",
+              "mpv",
+              "exo",
+              "ijk",
+              "mdk",
+              "avplayer",
+              "range_proxy",
+              "media_kit"
+            ],
+            "default": "auto"
+          },
+          "hardwareDecode": {
+            "type": "boolean",
+            "default": true
+          },
+          "HDR": {
+            "type": "string",
+            "enum": [
+              "auto",
+              "sdr",
+              "hdr"
+            ],
+            "default": "auto"
+          },
+          "remoteNavigation": {
+            "type": "string",
+            "enum": [
+              "auto",
+              "dpad"
+            ],
+            "default": "auto"
+          },
+          "gestures": {
+            "type": "boolean",
+            "default": true
+          }
+        },
+        "required": [],
+        "additionalProperties": false
+      },
+      "Error": {
+        "type": "object",
+        "properties": {
+          "error": {
+            "type": "string",
+            "minLength": 1
+          },
+          "requestId": {
+            "type": "string",
+            "minLength": 1
+          }
+        },
+        "required": [
+          "error",
+          "requestId"
+        ],
+        "additionalProperties": false
+      },
+      "Bootstrap": {
+        "type": "object",
+        "properties": {
+          "username": {
+            "type": "string",
+            "minLength": 1
+          },
+          "password": {
+            "type": "string",
+            "format": "password"
+          }
+        },
+        "required": [
+          "username",
+          "password"
+        ],
+        "additionalProperties": false
+      },
+      "Login": {
+        "type": "object",
+        "properties": {
+          "username": {
+            "type": "string",
+            "minLength": 1
+          },
+          "password": {
+            "type": "string",
+            "format": "password"
+          },
+          "clientKind": {
+            "$ref": "#/components/schemas/ClientKind"
+          },
+          "installationId": {
+            "type": "string",
+            "minLength": 1
+          }
+        },
+        "required": [
+          "username",
+          "password"
+        ],
+        "additionalProperties": false
+      },
+      "Follow": {
+        "oneOf": [
+          {
+            "type": "object",
+            "properties": {
+              "scope": {
+                "const": "global"
+              },
+              "modeRevision": {
+                "type": "integer",
+                "minimum": 0
+              },
+              "follow": {
+                "type": "boolean"
+              }
+            },
+            "required": [
+              "scope",
+              "modeRevision",
+              "follow"
+            ],
+            "additionalProperties": false
+          },
+          {
+            "type": "object",
+            "properties": {
+              "scope": {
+                "const": "category"
+              },
+              "modeRevision": {
+                "type": "integer",
+                "minimum": 0
+              },
+              "follow": {
+                "type": "boolean"
+              },
+              "category": {
+                "$ref": "#/components/schemas/Category"
+              }
+            },
+            "required": [
+              "scope",
+              "modeRevision",
+              "follow",
+              "category"
+            ],
+            "additionalProperties": false
+          },
+          {
+            "type": "object",
+            "properties": {
+              "scope": {
+                "const": "item"
+              },
+              "modeRevision": {
+                "type": "integer",
+                "minimum": 0
+              },
+              "follow": {
+                "type": "boolean"
+              },
+              "category": {
+                "$ref": "#/components/schemas/Category"
+              },
+              "itemId": {
+                "type": "string",
+                "minLength": 1
+              }
+            },
+            "required": [
+              "scope",
+              "modeRevision",
+              "follow",
+              "category",
+              "itemId"
+            ],
+            "additionalProperties": false
+          }
+        ]
+      },
+      "Selections": {
+        "type": "object",
+        "properties": {
+          "modeRevision": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "items": {
+            "type": "array",
+            "minItems": 1,
+            "maxItems": 1000,
+            "items": {
+              "type": "object",
+              "properties": {
+                "category": {
+                  "$ref": "#/components/schemas/Category"
+                },
+                "itemId": {
+                  "type": "string",
+                  "minLength": 1
+                },
+                "enabled": {
+                  "type": "boolean"
+                }
+              },
+              "required": [
+                "category",
+                "itemId",
+                "enabled"
+              ],
+              "additionalProperties": false
+            }
+          }
+        },
+        "required": [
+          "modeRevision",
+          "items"
+        ],
+        "additionalProperties": false
+      },
+      "Push": {
+        "type": "object",
+        "properties": {
+          "messageId": {
+            "type": "string",
+            "minLength": 1
+          },
+          "targetDeviceId": {
+            "type": "string",
+            "minLength": 1
+          },
+          "publishedRevision": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "lineId": {
+            "type": "string",
+            "minLength": 1
+          },
+          "vodId": {
+            "type": "string",
+            "minLength": 1
+          },
+          "groupId": {
+            "type": "string",
+            "minLength": 1
+          },
+          "episodeId": {
+            "type": "string",
+            "minLength": 1
+          },
+          "positionMs": {
+            "type": "integer",
+            "minimum": 0
+          }
+        },
+        "required": [
+          "messageId",
+          "targetDeviceId",
+          "publishedRevision",
+          "lineId",
+          "vodId",
+          "groupId",
+          "episodeId",
+          "positionMs"
+        ],
+        "additionalProperties": false
+      },
+      "TVBox": {
+        "type": "object",
+        "properties": {
+          "sites": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "required": [
+                "key",
+                "name",
+                "type",
+                "api"
+              ]
+            }
+          },
+          "lives": {
+            "type": "array"
+          },
+          "parses": {
+            "type": "array"
+          }
+        },
+        "required": [
+          "sites",
+          "lives",
+          "parses"
+        ],
+        "additionalProperties": false
+      },
+      "SiteImport": {
+        "type": "object",
+        "properties": {
+          "sites": {
+            "type": "array",
+            "minItems": 1,
+            "maxItems": 25,
+            "items": {}
+          },
+          "dryRun": {
+            "type": "boolean",
+            "default": true
+          }
+        },
+        "required": [
+          "sites"
+        ],
+        "additionalProperties": false
+      },
+      "SiteImportResult": {
+        "type": "object",
+        "properties": {
+          "created": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "results": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "row": {
+                  "type": "integer",
+                  "minimum": 1
+                },
+                "name": {
+                  "type": "string",
+                  "minLength": 1
+                },
+                "status": {
+                  "type": "string",
+                  "enum": [
+                    "invalid",
+                    "duplicate",
+                    "ready",
+                    "created"
+                  ]
+                },
+                "reason": {
+                  "type": "string",
+                  "enum": [
+                    "invalid_or_unpublishable_site"
+                  ]
+                }
+              },
+              "required": [
+                "row",
+                "status"
+              ],
+              "additionalProperties": false
+            }
+          }
+        },
+        "required": [
+          "created",
+          "results"
+        ],
+        "additionalProperties": false
+      },
+      "SiteBatchDelete": {
+        "type": "object",
+        "properties": {
+          "ids": {
+            "type": "array",
+            "minItems": 1,
+            "maxItems": 1000,
+            "items": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 128
+            }
+          }
+        },
+        "required": [
+          "ids"
+        ],
+        "additionalProperties": false
+      },
+      "SiteBatchDeleteResult": {
+        "type": "object",
+        "properties": {
+          "deleted": {
+            "type": "integer",
+            "minimum": 0
+          }
+        },
+        "required": [
+          "deleted"
+        ],
+        "additionalProperties": false
+      },
+      "FeedRunAccepted": {
+        "type": "object",
+        "properties": {
+          "runId": {
+            "type": "string",
+            "minLength": 1
+          }
+        },
+        "required": [
+          "runId"
+        ],
+        "additionalProperties": false
+      },
+      "BootstrapStatus": {
+        "type": "object",
+        "properties": {
+          "initialized": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "initialized"
+        ],
+        "additionalProperties": false
+      },
+      "MemberCreate": {
+        "type": "object",
+        "properties": {
+          "username": {
+            "type": "string",
+            "minLength": 1
+          },
+          "password": {
+            "type": "string",
+            "format": "password",
+            "maxLength": 256,
+            "writeOnly": true
+          },
+          "role": {
+            "const": "vip"
+          }
+        },
+        "required": [
+          "username",
+          "password"
+        ],
+        "additionalProperties": false
+      },
+      "MemberReset": {
+        "type": "object",
+        "properties": {
+          "newPassword": {
+            "type": "string",
+            "format": "password",
+            "maxLength": 256,
+            "writeOnly": true
+          }
+        },
+        "required": [
+          "newPassword"
+        ],
+        "additionalProperties": false
+      },
+      "OwnPassword": {
+        "type": "object",
+        "properties": {
+          "currentPassword": {
+            "type": "string",
+            "format": "password",
+            "maxLength": 256,
+            "writeOnly": true
+          },
+          "newPassword": {
+            "type": "string",
+            "format": "password",
+            "maxLength": 256,
+            "writeOnly": true
+          }
+        },
+        "required": [
+          "currentPassword",
+          "newPassword"
+        ],
+        "additionalProperties": false
+      },
+      "Ok": {
+        "type": "object",
+        "properties": {
+          "ok": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "ok"
+        ],
+        "additionalProperties": false
+      },
+      "FollowBatch": {
+        "oneOf": [
+          {
+            "type": "object",
+            "properties": {
+              "modeRevision": {
+                "type": "integer",
+                "minimum": 0
+              },
+              "follow": {
+                "const": true
+              },
+              "items": {
+                "type": "array",
+                "minItems": 1,
+                "maxItems": 1000,
+                "uniqueItems": true,
+                "items": {
+                  "type": "object",
+                  "properties": {
+                    "category": {
+                      "$ref": "#/components/schemas/Category"
+                    },
+                    "itemId": {
+                      "type": "string",
+                      "minLength": 1,
+                      "maxLength": 128
+                    }
+                  },
+                  "required": [
+                    "category",
+                    "itemId"
+                  ],
+                  "additionalProperties": false
+                }
+              }
+            },
+            "required": [
+              "modeRevision",
+              "follow",
+              "items"
+            ],
+            "additionalProperties": false
+          },
+          {
+            "type": "object",
+            "properties": {
+              "modeRevision": {
+                "type": "integer",
+                "minimum": 0
+              },
+              "follow": {
+                "const": false
+              },
+              "items": {
+                "type": "array",
+                "minItems": 1,
+                "maxItems": 1000,
+                "uniqueItems": true,
+                "items": {
+                  "type": "object",
+                  "properties": {
+                    "category": {
+                      "$ref": "#/components/schemas/Category"
+                    },
+                    "itemId": {
+                      "type": "string",
+                      "minLength": 1,
+                      "maxLength": 128
+                    }
+                  },
+                  "required": [
+                    "category",
+                    "itemId"
+                  ],
+                  "additionalProperties": false
+                }
+              },
+              "enabled": {
+                "type": "boolean"
+              }
+            },
+            "required": [
+              "modeRevision",
+              "follow",
+              "items"
+            ],
+            "additionalProperties": false
+          }
+        ]
+      },
+      "FollowResult": {
+        "type": "object",
+        "properties": {
+          "modeRevision": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "unchanged": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "modeRevision"
+        ],
+        "additionalProperties": false
+      },
+      "CatalogBatch": {
+        "type": "object",
+        "properties": {
+          "category": {
+            "$ref": "#/components/schemas/Category"
+          },
+          "ids": {
+            "type": "array",
+            "minItems": 1,
+            "maxItems": 1000,
+            "uniqueItems": true,
+            "items": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 128
+            }
+          },
+          "enabled": {
+            "type": "boolean"
+          },
+          "priority": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 9999
+          },
+          "remark": {
+            "type": "string",
+            "maxLength": 400
+          },
+          "tags": {
+            "oneOf": [
+              {
+                "type": "object",
+                "properties": {
+                  "operation": {
+                    "type": "string",
+                    "enum": [
+                      "add",
+                      "remove",
+                      "replace"
+                    ]
+                  },
+                  "tagIds": {
+                    "type": "array",
+                    "minItems": 1,
+                    "maxItems": 50,
+                    "uniqueItems": true,
+                    "items": {
+                      "type": "string",
+                      "minLength": 1
+                    }
+                  }
+                },
+                "required": [
+                  "operation",
+                  "tagIds"
+                ],
+                "additionalProperties": false
+              },
+              {
+                "type": "object",
+                "properties": {
+                  "operation": {
+                    "const": "clear"
+                  },
+                  "tagIds": {
+                    "type": "array",
+                    "maxItems": 0
+                  }
+                },
+                "required": [
+                  "operation",
+                  "tagIds"
+                ],
+                "additionalProperties": false
+              }
+            ]
+          }
+        },
+        "required": [
+          "category",
+          "ids"
+        ],
+        "additionalProperties": false
+      },
+      "CatalogBatchResult": {
+        "type": "object",
+        "properties": {
+          "changed": {
+            "type": "integer",
+            "minimum": 0
+          }
+        },
+        "required": [
+          "changed"
+        ],
+        "additionalProperties": false
+      }
+    },
+    "securitySchemes": {
+      "bearer": {
+        "type": "http",
+        "scheme": "bearer"
+      },
+      "webCookie": {
+        "type": "apiKey",
+        "name": "__Host-ct-session",
+        "in": "cookie"
+      }
+    }
+  }
+}

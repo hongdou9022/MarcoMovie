@@ -1,0 +1,140 @@
+"""Generate the checked-in v2 wire contract; no runtime/deployment dependencies."""
+import json
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parents[1] / 'contracts'
+KINDS = 'android_phone android_pad android_tv windows ios_phone ios_pad'.split()
+CATEGORIES = 'feeds subscription_lines custom_lines sites'.split()
+def write(n,v):
+    dest = ROOT / n
+    dest.parent.mkdir(parents=True, exist_ok=True)
+    dest.write_text(json.dumps(v,ensure_ascii=False,indent=2)+'\n',encoding='utf-8')
+def ref(s): return {'$ref':'#/components/schemas/'+s}
+def obj(p,required=None):
+    return dict(type='object',properties=p,required=list(p) if required is None else required,additionalProperties=False)
+def enum(v): return dict(type='string',enum=v)
+def number(a,b,d,kind='number'): return dict(type=kind,minimum=a,maximum=b,default=d)
+STR=dict(type='string',minLength=1)
+REV=dict(type='integer',minimum=0)
+BOOL=dict(type='boolean')
+SETTINGS=dict(playbackSpeed=number(0.25,4,1),resume=dict(type='boolean',default=True),
+    skipIntroSeconds=number(0,3600,0,'integer'),skipOutroSeconds=number(0,3600,0,'integer'),
+    subtitleScale=number(0.5,3,1),danmuEnabled=dict(type='boolean',default=True),
+    danmuSize=number(0.5,3,1),danmuOpacity=number(0,1,0.8),danmuArea=number(0.1,1,0.75),
+    danmuBlockedWords=dict(type='array',maxItems=100,items=dict(type='string',maxLength=80),default=[]),
+    theme=dict(type='string',enum=['system','light','dark'],default='system'))
+EACH=dict(
+    videoEngine=dict(type='string',enum=['auto','native','mpv','exo','ijk','mdk','avplayer','range_proxy','media_kit'],default='auto',kinds=KINDS),
+    hardwareDecode=dict(type='boolean',default=True,kinds=KINDS),
+    HDR=dict(type='string',enum=['auto','sdr','hdr'],default='auto',kinds=KINDS),
+    remoteNavigation=dict(type='string',enum=['auto','dpad'],default='auto',kinds=['android_tv']),
+    gestures=dict(type='boolean',default=True,kinds=['android_phone','android_pad','ios_phone','ios_pad']))
+schemas=dict(ClientKind=enum(KINDS),Category=enum(CATEGORIES),Settings=obj({**SETTINGS,**{k:{p:q for p,q in s.items() if p!='kinds'} for k,s in EACH.items()}},[]),
+    Error=obj(dict(error=STR,requestId=STR)),
+    Bootstrap=obj(dict(username=STR,password=dict(type='string',format='password'))),
+    Login=obj(dict(username=STR,password=dict(type='string',format='password'),clientKind=ref('ClientKind'),installationId=STR),['username','password']),
+    Follow={'oneOf':[obj(dict(scope={'const':s},modeRevision=REV,follow=BOOL,**p)) for s,p in [('global',{}),('category',dict(category=ref('Category'))),('item',dict(category=ref('Category'),itemId=STR))]]},
+    Selections=obj(dict(modeRevision=REV,items=dict(type='array',minItems=1,maxItems=1000,items=obj(dict(category=ref('Category'),itemId=STR,enabled=BOOL))))),
+    Push=obj(dict(messageId=STR,targetDeviceId=STR,publishedRevision=REV,lineId=STR,vodId=STR,groupId=STR,episodeId=STR,positionMs=REV)),
+    TVBox=obj(dict(sites=dict(type='array',items=dict(type='object',required=['key','name','type','api'])),lives=dict(type='array'),parses=dict(type='array'))))
+schemas.update(
+    SiteImport=obj(dict(sites=dict(type='array',minItems=1,maxItems=25,items={}),dryRun=dict(type='boolean',default=True)),['sites']),
+    SiteImportResult=obj(dict(created=REV,results=dict(type='array',items=obj(dict(
+        row=dict(type='integer',minimum=1),name=STR,status=enum(['invalid','duplicate','ready','created']),
+        reason=enum(['invalid_or_unpublishable_site'])),['row','status'])))),
+    SiteBatchDelete=obj(dict(ids=dict(type='array',minItems=1,maxItems=1000,items=dict(type='string',minLength=1,maxLength=128)))),
+    SiteBatchDeleteResult=obj(dict(deleted=REV)),
+    FeedRunAccepted=obj(dict(runId=STR)),
+)
+ID_LIST=dict(type='array',minItems=1,maxItems=1000,uniqueItems=True,items=dict(type='string',minLength=1,maxLength=128))
+BATCH_ITEM=obj(dict(category=ref('Category'),itemId=dict(type='string',minLength=1,maxLength=128)))
+PWORD=dict(type='string',format='password',maxLength=256,writeOnly=True)
+schemas.update(
+    BootstrapStatus=obj(dict(initialized=BOOL)),
+    MemberCreate=obj(dict(username=STR,password=PWORD,role={'const':'vip'}),['username','password']),
+    MemberReset=obj(dict(newPassword=PWORD)),
+    OwnPassword=obj(dict(currentPassword=PWORD,newPassword=PWORD)),
+    Ok=obj(dict(ok=BOOL)),
+    FollowBatch={'oneOf': [
+        obj(dict(modeRevision=REV,follow={'const':True},items=dict(type='array',minItems=1,maxItems=1000,uniqueItems=True,items=BATCH_ITEM))),
+        obj(dict(modeRevision=REV,follow={'const':False},items=dict(type='array',minItems=1,maxItems=1000,uniqueItems=True,items=BATCH_ITEM),enabled=BOOL),['modeRevision','follow','items']),
+    ]},
+    FollowResult=obj(dict(modeRevision=REV,unchanged=BOOL),['modeRevision']),
+    CatalogBatch=obj(dict(category=ref('Category'),ids=ID_LIST,enabled=BOOL,priority=dict(type='integer',minimum=0,maximum=9999),
+        remark=dict(type='string',maxLength=400),tags={'oneOf': [
+            obj(dict(operation=enum(['add','remove','replace']),tagIds=dict(type='array',minItems=1,maxItems=50,uniqueItems=True,items=STR))),
+            obj(dict(operation={'const':'clear'},tagIds=dict(type='array',maxItems=0))),
+        ]}),['category','ids']),
+    CatalogBatchResult=obj(dict(changed=REV)),
+)
+paths={}
+def route(path,methods,auth='session',body=None,out=None):
+    import re
+    group=paths.setdefault(path,{})
+    for m in methods.split():
+        op=dict(operationId=m+'_'+re.sub(r'\W+','_',path).strip('_'),security=[] if auth in ['public','download'] else [{'bearer':[]},{'webCookie':[]}],
+            parameters=[dict(name=p,schema=STR,required=True,**{'in':'path'}) for p in re.findall(r'{(\w+)}',path)],
+            responses={'200':{'description':'Success'},'default':{'description':'CloudTV error','content':{'application/json':{'schema':ref('Error')}}}})
+        op['x-authorization']=auth
+        if body and m!='get': op['requestBody']={'required':True,'content':{'application/json':{'schema':ref(body)}}}
+        if out: op['responses']['200']['content']={'application/json':{'schema':ref(out)}}
+        group[m]=op
+for args in [('bootstrap','post','bootstrap-admin','Bootstrap'),('admin/runs','get','admin'),('auth/login','post','public','Login'),('auth/refresh','post','refresh'),('auth/logout','post'),('me','get'),('me/password','post'),('admin/lines/tags/batch','post','admin'),
+    ('admin/feeds/{id}','get','admin'),('admin/feeds/{id}/preview','post','admin'),('admin/feeds/{id}/refresh','post','admin'),('admin/runs/{id}','get','admin'),
+    ('catalog','get'),('admin/lines/{id}/tags','put','admin'),('admin/defaults','patch','admin'),('me/follow','put','vip','Follow'),
+    ('me/selections','patch','vip','Selections'),('me/subscription','get'),('me/subscription/generate','post'),('me/subscription/rotate','post'),
+    ('me/subscription/config','get','session',None,'TVBox'),('me/devices','get'),('me/devices/{id}','delete'),
+    ('me/settings/bootstrap','post','bound-device','Settings'),('me/settings/{kind}','get patch','bound-device','Settings'),
+    ('pair-tickets','post','tv'),('pairs','get post'),('pairs/{id}/confirm','post','tv'),('pairs/{id}','delete'),
+    ('pushes','post','mobile','Push'),('pushes/claim','post','tv'),('pushes/{id}/ack','post','tv'),('pushes/{id}/release','post','tv'),
+    ('pushes/{id}','get'),('me/capabilities','get')]:
+    route('/api/v2/'+args[0],*args[1:])
+for name in ['users','sites','custom-lines','feeds','tags']:
+    route('/api/v2/admin/'+name,'get post','admin');route('/api/v2/admin/'+name+'/{id}','patch delete','admin')
+route('/api/v2/bootstrap/status','get','public',None,'BootstrapStatus')
+route('/api/v2/admin/users','post','admin','MemberCreate')
+route('/api/v2/admin/users/{id}/password','post','admin','MemberReset','Ok')
+route('/api/v2/me/password','post','session','OwnPassword')
+route('/api/v2/me/follow/batch','patch','vip','FollowBatch','FollowResult')
+route('/api/v2/admin/catalog/batch','patch','admin','CatalogBatch','CatalogBatchResult')
+route('/api/v2/admin/sites/import','post','admin','SiteImport','SiteImportResult')
+route('/api/v2/admin/sites/delete-batch','post','admin','SiteBatchDelete','SiteBatchDeleteResult')
+paths['/api/v2/admin/sites/import']['post']['description'] = 'Only dryRun=false writes. Report invalid/duplicate rows without overwriting existing sites. Input is normalized and validated as a TVBox site; it is not fetched.'
+site_delete = paths['/api/v2/admin/sites/delete-batch']['post']
+site_delete['description'] = 'Delete selected records from the sites category only; report a conflict rather than partially committing a stale or mixed-category selection.'
+site_delete['responses']['409'] = {'description':'Selection changed or included non-site IDs; no sites deleted.', 'content':{'application/json':{'schema':ref('Error')}}}
+refresh = paths['/api/v2/admin/feeds/{id}/refresh']['post']
+refresh['description'] = 'Immediately queue a manual fetch and filter run for one feed. Poll /api/v2/admin/runs/{id}. This is not subscription snapshot generation.'
+refresh['responses'].pop('200')
+refresh['responses']['202'] = dict(description='Fetch run accepted, not completed', content={'application/json':{'schema':ref('FeedRunAccepted')}})
+route('/s/{token}/tvbox.json','get','download',None,'TVBox')
+route('/health','get','public')
+bootstrap=paths['/api/v2/bootstrap']['post']
+bootstrap['security']=[{'bearer':[]}]
+bootstrap['description']='Install-only operation protected by the deployment bootstrap bearer; atomically creates the sole administrator. No browser/client credential is built in.'
+bootstrap['responses']['201']=bootstrap['responses'].pop('200')
+paths['/api/v2/bootstrap/status']['get']['description']='Reports only whether the site has been initialized; never returns account identifiers or installation credentials.'
+paths['/api/v2/admin/users']['post']['responses']['201']=paths['/api/v2/admin/users']['post']['responses'].pop('200')
+def conflict(path,method,desc):
+    paths['/api/v2/'+path][method]['responses']['409']={'description':desc,'content':{'application/json':{'schema':ref('Error')}}}
+conflict('bootstrap','post','Already initialized. No administrator created.')
+conflict('me/follow/batch','patch','Mode revision or selected entries changed. No selected entries were changed.')
+conflict('admin/catalog/batch','patch','Selected entries or labels changed. Nothing was partially committed.')
+paths['/api/v2/me/follow/batch']['patch']['description']='Change only the selected entries. Unfollow preserves their current value unless enabled is included; includes no change to the category new-item policy.'
+paths['/api/v2/admin/catalog/batch']['patch']['description']='Enable, prioritize, and update tags or remarks for selected entries in one category. At least one update field is required; no source URL, payload, or link identity changes.'
+paths['/api/v2/admin/users/{id}/password']['post']['description']='Resets an existing member’s password and revokes the member’s existing sessions. Never resets any administrator; own-password changes use /me/password.'
+
+for path in ['/api/v2/me/subscription/config','/s/{token}/tvbox.json']:
+    paths[path]['get']['responses']['304']={'description':'Not modified: authorized ETag matches the current revision'}
+for path,method in [('/api/v2/me/follow','put'),('/api/v2/me/selections','patch'),('/api/v2/me/settings/{kind}','patch')]:
+    for code in ('409','412'):paths[path][method]['responses'][code]={'description':'Stale revision / conflicting change. Fetch latest state before explicit retry.'}
+write('openapi.json',dict(openapi='3.1.0',info=dict(title='CloudTV Data Station',version='2.0.0'),paths=paths,
+    components=dict(schemas=schemas,securitySchemes={'bearer':dict(type='http',scheme='bearer'),'webCookie':dict(type='apiKey',name='__Host-ct-session',**{'in':'cookie'})})))
+write('settings-v1.json',dict(schema=1,clientKinds=KINDS,portable=SETTINGS,sameKindFields=EACH,perKindOnly=['videoEngine','hardwareDecode','HDR','remoteNavigation','gestures'],
+    localOnly=['credentials','paths','history','favorites','privateSpace','rawSubscriptions','deviceId']))
+write('fixtures/compatible.json',{'sites':[dict(key='ct_sample',name='CloudTV synthetic',type=1,api='https://media.example.invalid/api',searchable=1,quickSearch=1),dict(key='ct_xml_demo',name='CloudTV XML sample',type=0,api='https://media.example.invalid/xml'),dict(key='ct_type4_demo',name='CloudTV HTTP sample',type=4,api='https://media.example.invalid/http4')],'lives':[],'parses':[]})
+write('fixtures/empty.json',dict(sites=[],lives=[],parses=[]));write('fixtures/invalid.json',dict(error='not a TVBox config'))
+write('fixtures/states.json',dict(schema=1,globalFollowed=dict(modeRevision=1,following=8,total=8,eligible=6),
+    feedBOff=dict(modeRevision=2,following=7,total=8,eligible=3),allIndependent=dict(modeRevision=3,following=0,total=8),
+    expired=dict(status=401,error='expired'),disabled=dict(status=403,error='forbidden'),adminRouteForVip=dict(status=403,error='forbidden'),
+    messageStates=dict(queued=['claimed','expired','failed'],claimed=['queued','played','rejected','failed','expired'],played=[],rejected=[],failed=[],expired=[])))

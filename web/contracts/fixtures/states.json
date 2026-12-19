@@ -1,0 +1,50 @@
+{
+  "schema": 1,
+  "globalFollowed": {
+    "modeRevision": 1,
+    "following": 8,
+    "total": 8,
+    "eligible": 6
+  },
+  "feedBOff": {
+    "modeRevision": 2,
+    "following": 7,
+    "total": 8,
+    "eligible": 3
+  },
+  "allIndependent": {
+    "modeRevision": 3,
+    "following": 0,
+    "total": 8
+  },
+  "expired": {
+    "status": 401,
+    "error": "expired"
+  },
+  "disabled": {
+    "status": 403,
+    "error": "forbidden"
+  },
+  "adminRouteForVip": {
+    "status": 403,
+    "error": "forbidden"
+  },
+  "messageStates": {
+    "queued": [
+      "claimed",
+      "expired",
+      "failed"
+    ],
+    "claimed": [
+      "queued",
+      "played",
+      "rejected",
+      "failed",
+      "expired"
+    ],
+    "played": [],
+    "rejected": [],
+    "failed": [],
+    "expired": []
+  }
+}

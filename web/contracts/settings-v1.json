@@ -1,0 +1,172 @@
+{
+  "schema": 1,
+  "clientKinds": [
+    "android_phone",
+    "android_pad",
+    "android_tv",
+    "windows",
+    "ios_phone",
+    "ios_pad"
+  ],
+  "portable": {
+    "playbackSpeed": {
+      "type": "number",
+      "minimum": 0.25,
+      "maximum": 4,
+      "default": 1
+    },
+    "resume": {
+      "type": "boolean",
+      "default": true
+    },
+    "skipIntroSeconds": {
+      "type": "integer",
+      "minimum": 0,
+      "maximum": 3600,
+      "default": 0
+    },
+    "skipOutroSeconds": {
+      "type": "integer",
+      "minimum": 0,
+      "maximum": 3600,
+      "default": 0
+    },
+    "subtitleScale": {
+      "type": "number",
+      "minimum": 0.5,
+      "maximum": 3,
+      "default": 1
+    },
+    "danmuEnabled": {
+      "type": "boolean",
+      "default": true
+    },
+    "danmuSize": {
+      "type": "number",
+      "minimum": 0.5,
+      "maximum": 3,
+      "default": 1
+    },
+    "danmuOpacity": {
+      "type": "number",
+      "minimum": 0,
+      "maximum": 1,
+      "default": 0.8
+    },
+    "danmuArea": {
+      "type": "number",
+      "minimum": 0.1,
+      "maximum": 1,
+      "default": 0.75
+    },
+    "danmuBlockedWords": {
+      "type": "array",
+      "maxItems": 100,
+      "items": {
+        "type": "string",
+        "maxLength": 80
+      },
+      "default": []
+    },
+    "theme": {
+      "type": "string",
+      "enum": [
+        "system",
+        "light",
+        "dark"
+      ],
+      "default": "system"
+    }
+  },
+  "sameKindFields": {
+    "videoEngine": {
+      "type": "string",
+      "enum": [
+        "auto",
+        "native",
+        "mpv",
+        "exo",
+        "ijk",
+        "mdk",
+        "avplayer",
+        "range_proxy",
+        "media_kit"
+      ],
+      "default": "auto",
+      "kinds": [
+        "android_phone",
+        "android_pad",
+        "android_tv",
+        "windows",
+        "ios_phone",
+        "ios_pad"
+      ]
+    },
+    "hardwareDecode": {
+      "type": "boolean",
+      "default": true,
+      "kinds": [
+        "android_phone",
+        "android_pad",
+        "android_tv",
+        "windows",
+        "ios_phone",
+        "ios_pad"
+      ]
+    },
+    "HDR": {
+      "type": "string",
+      "enum": [
+        "auto",
+        "sdr",
+        "hdr"
+      ],
+      "default": "auto",
+      "kinds": [
+        "android_phone",
+        "android_pad",
+        "android_tv",
+        "windows",
+        "ios_phone",
+        "ios_pad"
+      ]
+    },
+    "remoteNavigation": {
+      "type": "string",
+      "enum": [
+        "auto",
+        "dpad"
+      ],
+      "default": "auto",
+      "kinds": [
+        "android_tv"
+      ]
+    },
+    "gestures": {
+      "type": "boolean",
+      "default": true,
+      "kinds": [
+        "android_phone",
+        "android_pad",
+        "ios_phone",
+        "ios_pad"
+      ]
+    }
+  },
+  "perKindOnly": [
+    "videoEngine",
+    "hardwareDecode",
+    "HDR",
+    "remoteNavigation",
+    "gestures"
+  ],
+  "localOnly": [
+    "credentials",
+    "paths",
+    "history",
+    "favorites",
+    "privateSpace",
+    "rawSubscriptions",
+    "deviceId"
+  ]
+}

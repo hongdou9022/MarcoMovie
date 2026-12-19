@@ -1,0 +1,69 @@
+import assert from "node:assert/strict";
+import { randomBytes } from "node:crypto";
+import { readFile } from "node:fs/promises";
+import { Miniflare } from "miniflare";
+
+export async function checkAccountControls({bundle, check}) {
+  const secret = randomBytes(32).toString("hex");
+  const pw = "fixture-original-" + randomBytes(16).toString("hex");
+  const next = "fixture-reset-" + randomBytes(16).toString("hex");
+  const mf = new Miniflare({
+    modules: true, script: bundle, compatibilityDate: "2025-11-01",
+    d1Databases: ["DB"], bindings: { STAGE: "local", BOOTSTRAP_SECRET: secret },
+  });
+  async function call(path, method = "GET", body, token) {
+    const r = await mf.dispatchFetch("http://localhost/api/v2/" + path, {
+      method,
+      headers: { ...(token ? {Authorization: "Bearer " + token} : {}),
+        ...(body !== undefined ? {"Content-Type":"application/json"} : {}) },
+      ...(body !== undefined ? {body:JSON.stringify(body)} : {}),
+    });
+    return {status:r.status, body:await r.json()};
+  }
+  try {
+    const db = await mf.getD1Database("DB");
+    for (const name of ["0001_cloudtv", "0002_danmu", "0003_mode_guard", "0004_run_observability"])
+      await db.exec(await readFile(`migrations/${name}.sql`, "utf8"));
+    const migration = await readFile("migrations/0005_single_admin.sql", "utf8");
+    const add = (id, enabled) => db.prepare("INSERT INTO users(id,username,role,enabled,password_hash,created_at) VALUES(?,?,'admin',?,'fixture',0)")
+      .bind(id,id,enabled).run();
+    await add("historic_active",1);
+    await add("historic_disabled",0);
+    await assert.rejects(db.exec(migration), /unique/i);
+    assert.equal((await db.prepare("SELECT count(*) AS n FROM users").first()).n,2);
+    check(true, "legacy multiple admins block migration without changing accounts");
+    await db.exec("DROP TRIGGER protect_admin_delete;");
+    await db.exec("DELETE FROM users;"); // remove synthetic fixture only
+    await db.exec(migration);
+    assert.deepEqual((await call("bootstrap/status")).body,{initialized:false});
+    assert.equal((await call("bootstrap","POST",{username:"intruder",password:pw})).status,403);
+    const concurrent = await Promise.all(["one","two"].map(username =>
+      call("bootstrap","POST",{username,password:pw},secret)));
+    assert.deepEqual(concurrent.map(r=>r.status).sort(),[201,409]);
+    assert.deepEqual((await call("bootstrap/status")).body,{initialized:true});
+    assert.equal((await db.prepare("SELECT count(*) AS n FROM users WHERE role='admin'").first()).n,1);
+    check(true, "anonymous status is boolean-only; authorized concurrent init creates one administrator");
+    const admin = concurrent.find(r=>r.status===201).body.id;
+    const name = concurrent[0].status === 201 ? "one" : "two";
+    const login = (username,password=pw) => call("auth/login","POST",
+      {username,password,clientKind:"windows",installationId:"synthetic-"+username});
+    const adminToken = (await login(name)).body.accessToken;
+    const user = (await call("admin/users","POST",{username:"member",password:pw},adminToken)).body.id;
+    const loginA = (await login("member")).body;
+    assert.equal((await call("admin/users","POST",{username:"admin2",password:pw,role:"admin"},adminToken)).status,400);
+    assert.equal((await call("admin/users/"+user,"PATCH",{role:"admin"},adminToken)).status,400);
+    assert.equal((await call("admin/users/"+admin,"DELETE",undefined,adminToken)).status,403);
+    assert.equal((await call("admin/users/"+admin+"/password","POST",{newPassword:next},adminToken)).status,403);
+    assert.equal((await call("admin/users/"+user+"/password","POST",{newPassword:next},loginA.accessToken)).status,403);
+    check(true, "admin immutable; member cannot escalate or use reset");
+    assert.equal((await call("admin/users/"+user+"/password","POST",{newPassword:next},adminToken)).status,200);
+    assert.equal((await call("me","GET",undefined,loginA.accessToken)).status,401);
+    assert.equal((await call("auth/refresh","POST",{refreshToken:loginA.refreshToken})).status,401);
+    assert.equal((await login("member")).status,401);
+    assert.equal((await login("member",next)).status,200);
+    assert.equal((await call("me","GET",undefined,adminToken)).status,200);
+    check(true, "admin resets only VIP; old password and sessions gone; administrator session remains active");
+  } finally {
+    await mf.dispose();
+  }
+}

@@ -1,0 +1,6 @@
+ALTER TABLE feeds ADD COLUMN remark TEXT NOT NULL DEFAULT '';
+ALTER TABLE lines ADD COLUMN remark TEXT NOT NULL DEFAULT '';
+ALTER TABLE lines ADD COLUMN priority_override INTEGER;
+CREATE TABLE feed_tags(feed_id TEXT NOT NULL REFERENCES feeds ON DELETE CASCADE,tag_id TEXT NOT NULL REFERENCES tags ON DELETE CASCADE,PRIMARY KEY(feed_id,tag_id));
+CREATE INDEX feed_tags_tag ON feed_tags(tag_id);
+CREATE TABLE catalog_mutation_guards(token TEXT PRIMARY KEY,ok INTEGER NOT NULL CONSTRAINT cloudtv_catalog_guard CHECK(ok=1));

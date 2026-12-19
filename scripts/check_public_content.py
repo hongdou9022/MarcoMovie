@@ -23,6 +23,18 @@ UPSTREAM_TEXT = json.loads((ROOT/'scripts/upstream-text-sha256.json').read_text(
 # loopback origin. Never allow their apparent username-as-host globally, and do
 # not suppress any of the private-value checks above the URL review below.
 TEST_AUTHORITIES = {
+    # npm tarballs and package funding metadata, scoped to this lockfile.
+    'web/package-lock.json': {'registry.npmjs.org', 'opencollective.com', 'paypal.me', 'tidelift.com'},
+    # Synthetic URL validation cases and mocked Miniflare requests only.
+    'web/tests/domain.test.mjs': {'media.example.org'},
+    'web/tests/worker.integration.mjs': {'192.0.2.10:8080', '192.0.2.1:8081', '[2001:db8::2]:9443'},
+    'web/tests/feed-url.test.mjs': {
+        'feeds.example.org', 'another.example.org:443', 'example.org:80', 'example.org:8080',
+        'example.org:8443', 'example.org:65536', 'example.org:invalid', 'example.org',
+        '203.0.113.10:8080', '192.168.1.10:9000', '[::1]:8443', '[fd00::1]:8080',
+        '[2001:db8::1]', '2130706433', '0x7f000001', 'user:pass@example.org',
+        'service.localhost', 'service.local', 'service.internal', 'service.lan', 'intranet',
+    },
     # Placeholder in the Lite source engine's multi-quality array example.
     'lite/src/main/java/com/pilipala/marcomovie/lite/LiteSourceEngine.java': {'...'},
     'flutter/test/fixtures/harmony_art/README.md': {'mango.blender.org'},
@@ -141,6 +153,7 @@ CONFORMANCE_INPUT_SHA256 = {
 
 # Only these reviewed SSRF/LAN boundary unit tests may assert 192.168.x.x matching.
 LAN_IP_TEST_FILES = {
+    'web/tests/feed-url.test.mjs',
     'flutter/test/adversarial_f8_test.dart',
     'flutter/test/security_hardening_test.dart',
     'macos/test/adversarial_f8_test.dart',

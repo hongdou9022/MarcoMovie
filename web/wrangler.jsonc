@@ -1,0 +1,170 @@
+{
+  "$schema": "node_modules/wrangler/config-schema.json",
+  "name": "cloudtv-local",
+  "vars": {
+    "STAGE": "local"
+  },
+  "d1_databases": [
+    {
+      "binding": "DB",
+      "database_name": "cloudtv-local",
+      "database_id": "00000000-0000-4000-8000-000000000001",
+      "migrations_dir": "migrations"
+    }
+  ],
+  "r2_buckets": [
+    {
+      "binding": "SNAPSHOTS",
+      "bucket_name": "cloudtv-local-private"
+    }
+  ],
+  "queues": {
+    "producers": [
+      {
+        "binding": "JOBS",
+        "queue": "cloudtv-local-jobs"
+      }
+    ],
+    "consumers": [
+      {
+        "queue": "cloudtv-local-jobs",
+        "max_retries": 3,
+        "dead_letter_queue": "cloudtv-local-dead"
+      }
+    ]
+  },
+  "durable_objects": {
+    "bindings": [
+      {
+        "name": "PUBLISHER",
+        "class_name": "PublishCoordinator"
+      }
+    ]
+  },
+  "triggers": {
+    "crons": [
+      "0 16 * * *",
+      "*/5 * * * *"
+    ]
+  },
+  "main": "worker/src/index.ts",
+  "compatibility_date": "2025-11-01",
+  "workers_dev": false,
+  "preview_urls": false,
+  "assets": {
+    "directory": "./dist/admin",
+    "binding": "ASSETS",
+    "run_worker_first": true
+  },
+  "migrations": [
+    {
+      "tag": "v1",
+      "new_sqlite_classes": [
+        "PublishCoordinator"
+      ]
+    }
+  ],
+  "observability": {
+    "enabled": false
+  },
+  "env": {
+    "staging": {
+      "name": "cloudtv-staging",
+      "vars": {
+        "STAGE": "staging"
+      },
+      "d1_databases": [
+        {
+          "binding": "DB",
+          "database_name": "cloudtv-staging",
+          "database_id": "00000000-0000-4000-8000-000000000002",
+          "migrations_dir": "migrations"
+        }
+      ],
+      "r2_buckets": [
+        {
+          "binding": "SNAPSHOTS",
+          "bucket_name": "cloudtv-staging-private"
+        }
+      ],
+      "queues": {
+        "producers": [
+          {
+            "binding": "JOBS",
+            "queue": "cloudtv-staging-jobs"
+          }
+        ],
+        "consumers": [
+          {
+            "queue": "cloudtv-staging-jobs",
+            "max_retries": 3,
+            "dead_letter_queue": "cloudtv-staging-dead"
+          }
+        ]
+      },
+      "durable_objects": {
+        "bindings": [
+          {
+            "name": "PUBLISHER",
+            "class_name": "PublishCoordinator"
+          }
+        ]
+      },
+      "triggers": {
+        "crons": [
+          "0 16 * * *",
+          "*/5 * * * *"
+        ]
+      }
+    },
+    "production": {
+      "name": "cloudtv-production",
+      "vars": {
+        "STAGE": "production"
+      },
+      "d1_databases": [
+        {
+          "binding": "DB",
+          "database_name": "cloudtv-production",
+          "database_id": "00000000-0000-4000-8000-000000000003",
+          "migrations_dir": "migrations"
+        }
+      ],
+      "r2_buckets": [
+        {
+          "binding": "SNAPSHOTS",
+          "bucket_name": "cloudtv-production-private"
+        }
+      ],
+      "queues": {
+        "producers": [
+          {
+            "binding": "JOBS",
+            "queue": "cloudtv-production-jobs"
+          }
+        ],
+        "consumers": [
+          {
+            "queue": "cloudtv-production-jobs",
+            "max_retries": 3,
+            "dead_letter_queue": "cloudtv-production-dead"
+          }
+        ]
+      },
+      "durable_objects": {
+        "bindings": [
+          {
+            "name": "PUBLISHER",
+            "class_name": "PublishCoordinator"
+          }
+        ]
+      },
+      "triggers": {
+        "crons": [
+          "0 16 * * *",
+          "*/5 * * * *"
+        ]
+      }
+    }
+  }
+}

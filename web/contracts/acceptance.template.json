@@ -1,0 +1,115 @@
+{
+  "schema": 1,
+  "revision": "",
+  "stage": "preproduction",
+  "gates": {
+    "G0": {
+      "evidence": [],
+      "approved": false
+    },
+    "G1": {
+      "evidence": [],
+      "approved": false
+    },
+    "G2": {
+      "evidence": [],
+      "approved": false
+    },
+    "G3": {
+      "evidence": [],
+      "approved": false
+    },
+    "G4": {
+      "evidence": [],
+      "approved": false
+    },
+    "G5": {
+      "evidence": [],
+      "approved": false
+    },
+    "G6": {
+      "evidence": [],
+      "approved": false
+    }
+  },
+  "devices": {
+    "android_phone": {
+      "physicalOrNative": false,
+      "releaseDigest": "",
+      "tested": [],
+      "evidence": []
+    },
+    "android_pad": {
+      "physicalOrNative": false,
+      "releaseDigest": "",
+      "tested": [],
+      "evidence": []
+    },
+    "android_tv": {
+      "physicalOrNative": false,
+      "releaseDigest": "",
+      "tested": [],
+      "evidence": []
+    },
+    "windows": {
+      "physicalOrNative": false,
+      "releaseDigest": "",
+      "tested": [],
+      "evidence": []
+    },
+    "ios_phone": {
+      "physicalOrNative": false,
+      "releaseDigest": "",
+      "tested": [],
+      "evidence": []
+    },
+    "ios_pad": {
+      "physicalOrNative": false,
+      "releaseDigest": "",
+      "tested": [],
+      "evidence": []
+    }
+  },
+  "handoffs": {
+    "android_phone": {
+      "receiver": "android_tv",
+      "episode": 3,
+      "targetSeconds": 95,
+      "actualSeconds": null,
+      "rejectedWithoutInterrupt": false,
+      "evidence": []
+    },
+    "android_pad": {
+      "receiver": "android_tv",
+      "episode": 3,
+      "targetSeconds": 95,
+      "actualSeconds": null,
+      "rejectedWithoutInterrupt": false,
+      "evidence": []
+    },
+    "ios_phone": {
+      "receiver": "android_tv",
+      "episode": 3,
+      "targetSeconds": 95,
+      "actualSeconds": null,
+      "rejectedWithoutInterrupt": false,
+      "evidence": []
+    },
+    "ios_pad": {
+      "receiver": "android_tv",
+      "episode": 3,
+      "targetSeconds": 95,
+      "actualSeconds": null,
+      "rejectedWithoutInterrupt": false,
+      "evidence": []
+    }
+  },
+  "migration": {
+    "oldDataApproved": false,
+    "countsReconciled": false,
+    "teamApprovedCohort": false,
+    "rollbackRehearsed": false,
+    "shanghaiMidnightObserved": "",
+    "evidence": []
+  }
+}

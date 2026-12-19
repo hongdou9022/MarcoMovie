@@ -1,0 +1,11 @@
+node_modules/
+dist/
+.wrangler/
+.dev.vars*
+.env*
+*.local.json
+*.log
+test-results/
+playwright-report/
+artifacts/
+private-exports/

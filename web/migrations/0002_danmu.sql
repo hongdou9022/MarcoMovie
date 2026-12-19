@@ -1,0 +1,1 @@
+CREATE TABLE danmu_service(id INTEGER PRIMARY KEY CHECK(id=1),origin TEXT NOT NULL,enabled INTEGER NOT NULL CHECK(enabled IN(0,1)));
