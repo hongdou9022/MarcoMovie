@@ -1,6 +1,6 @@
 # 客户端需求与业务规则
 
-> [AL14 最新执行计划](android-library/al14-execution-plan.md)　AL14-ID 影片与剧季收藏、版本独立进度、范围绑定、可纠错映射和高可信自动续播。AL14-PLAY 限量备源与事件同步。均待实施。 [AL13 实施报告](android-library/al13-report.md) 已记录隔离验证。
+> [AL14 新会话交接](android-library/al14-handoff.md)　AL14-ID、AL14-PLAY、AL14-CF 已进入实现和复验，完整规则见[执行计划](android-library/al14-execution-plan.md)。
 
 > [AL10 多集连播、跨线路续播、下架恢复与封面](android-library/al10-series-recovery.md)　按集独立保存，跨站关联需先确认同版和集号，来源不可用时保留原记录。封面在客户端按需补全。
 

@@ -1,6 +1,6 @@
 # 客户端验收用例
 
-> [AL14 最新执行计划](android-library/al14-execution-plan.md)　AL14-ID 至少 32 组及特殊分集，AL14-PLAY 24 项恢复，AL14-CF 复测 10 人事件负载。全部待验。 [AL13 实施报告](android-library/al13-report.md) 已记录隔离验证。
+> [AL14 新会话交接](android-library/al14-handoff.md)　两端 39 组宿主样本已有记录，四维归属、P01～P24 设备断言和容量仍需分项验收。
 
 > [AL10 多集连播、跨线路续播、下架恢复与封面](android-library/al10-series-recovery.md)　2026-12-20 双端模拟器通过真实订阅前三集、跨源续播、隔离下架恢复和封面补图，最终第 3 集 25:45。TV 运行时崩溃根因及实体机稳定性待验证。
 

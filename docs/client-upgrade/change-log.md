@@ -1,6 +1,6 @@
 # 开发与验证记录
 
-> [AL14 最新执行计划](android-library/al14-execution-plan.md)　完成 AL12 四轮产品选择，登记 AL14-ID、AL14-PLAY、AL14-CF。仅计划，尚未修改协议实现、数据库或客户端。 [AL13 实施报告](android-library/al13-report.md) 已记录隔离验证。
+> [AL14 新会话交接](android-library/al14-handoff.md)　核对代码基线 77f950b1 及两端本地 APK，统一接力入口，保留阶段证据。本次仅更新文档。
 
 > [AL10 多集连播、跨线路续播、下架恢复与封面](android-library/al10-series-recovery.md)　2026-12-20 双端模拟器通过真实订阅前三集、跨源续播、隔离下架恢复和封面补图，最终第 3 集 25:45。TV 运行时崩溃根因及实体机稳定性待验证。
 

@@ -2,7 +2,7 @@
 
 ## CloudTV 客户端升级项目记忆（2026-12-20）
 
-- [AL14 最新执行计划](docs/client-upgrade/android-library/al14-execution-plan.md) 已确认 AL12 四轮 B 方案。下一会话从 S0 开始，Web library v2 先行，手机和 TV 分别实现与验收。高可信同版唯一同集允许自动续播，临时聚合不写云，不永久合并主体。计划尚未实施。[AL13 报告](docs/client-upgrade/android-library/al13-report.md) 已完成隔离验证，保留事件同步，真实线路和实体设备待验。
+- [AL14 新会话交接](docs/client-upgrade/android-library/al14-handoff.md) 优先于下方历史接力记录。cloudtv@77f950b1 已包含 S0、S1 本地验证及两端后续实现。先核对新旧包和 TV 日期版构建阻塞，再按交接补 S2～S6。Web v2 默认关闭，灰度未放行。AL12 四轮 B 方案已确定，规则见[执行计划](docs/client-upgrade/android-library/al14-execution-plan.md)。
 - [AL10 多集与恢复](docs/client-upgrade/android-library/al10-series-recovery.md) 真实订阅跨端第 1～3 集已验证至 r76。缺失来源仅使用同账户已绑定版本或明确确认后关联，避免按下标猜集。封面本地按需补全，805 视频解码丢失触发回退。TV 模拟器中途崩溃根因及实体设备稳定性仍待核验。
 - [AL09 观影同步验收](docs/client-upgrade/android-library/al09-local-sync.md) 已在本地 8787 应用 0007 并启用同步。手机与 TV 隔离测试包通过真实订阅单片双向同步、续播及冲突复测，原包分别验签并冷启动。同步变更后维护需求、变更和验收档案，区分真实播放与协议验证。禁止提交本地密钥或把测试 CA 放进交付包。
 

@@ -1,6 +1,6 @@
 # Web 服务端接口与客户端接入
 
-> [AL14 拟议契约](android-library/al14-execution-plan.md)　library v2 在 S1 实施前仍以 v1 为准。复用现有路径，计划增加 source.map、source.review、source.split 及扩展字段。
+> [AL14 新会话交接](android-library/al14-handoff.md)　library v2 已在隔离环境验证，默认关闭。详见 [v2 契约](../../web/contracts/library-v2.json) 和 [Web 实测](android-library/al14-web-verification.md)。
 
 > [AL09 本地网站真实订阅双端联调](android-library/al09-local-sync.md) 记录 0007 迁移、观影同步开启、双向播放、冲突及修复验证。
 

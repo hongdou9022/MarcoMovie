@@ -1,6 +1,6 @@
 # 平台进度和下一步
 
-> [AL14 最新执行计划](android-library/al14-execution-plan.md)　Web 先实现 library v2 和容量计量，手机、TV 分别实现 AL14-ID / PLAY 并验包联调。三端均待实施。 [AL13 实施报告](android-library/al13-report.md) 已记录隔离验证。
+> [AL14 新会话交接](android-library/al14-handoff.md)　Web v2 本地通过，灰度未放行。手机日期版已验签，TV 日期版构建受阻，两端设备验收未完。
 
 > [AL10 多集连播、跨线路续播、下架恢复与封面](android-library/al10-series-recovery.md)　2026-12-20 双端模拟器通过真实订阅前三集、跨源续播、隔离下架恢复和封面补图，最终第 3 集 25:45。TV 运行时崩溃根因及实体机稳定性待验证。
 

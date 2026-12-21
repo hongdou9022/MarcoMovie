@@ -1,6 +1,6 @@
 # CloudTV 客户端升级档案
 
-> [AL14 最新执行计划](android-library/al14-execution-plan.md)　AL12 四轮方案已确认，先实施 Web v2，再分别联调手机和 TV。 [AL13 实施报告](android-library/al13-report.md) 已记录隔离验证。
+> [AL14 新会话交接](android-library/al14-handoff.md)　从已提交的 AL14 进度继续，S1 本地通过，S2～S6 分项接续。
 
 > [AL10 多集连播、跨线路续播、下架恢复与封面](android-library/al10-series-recovery.md)　按集独立保存，跨站关联需先确认同版和集号，来源不可用时保留原记录。封面在客户端按需补全。
 
