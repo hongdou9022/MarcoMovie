@@ -55,7 +55,54 @@ final class FavoritesScreen {
         this.a = a;
     }
 
+
+    /** Bind artwork only after the card enters the visible viewport. */
+    static void posterWhenVisible(final MainActivity a, final String address, final ImageView image) {
+        posterWhenVisible(a, address, "", "", image);
+    }
+
+    static void posterWhenVisible(final MainActivity a, final String address, final String site, final String id, final ImageView image) {
+        if ((address == null || address.isEmpty()) && !LibraryPoster.managed(a, site, id)) return;
+        final class VisiblePoster implements View.OnAttachStateChangeListener,
+                ViewTreeObserver.OnGlobalLayoutListener, ViewTreeObserver.OnScrollChangedListener {
+            ViewTreeObserver observer;
+            boolean loaded;
+            final android.graphics.Rect bounds = new android.graphics.Rect();
+            void check() {
+                if (loaded || !image.isShown() || image.getWindowVisibility() != View.VISIBLE
+                        || !image.getGlobalVisibleRect(bounds) || bounds.isEmpty()) return;
+                loaded = true;
+                detach();
+                image.removeOnAttachStateChangeListener(this);
+                if (address != null && !address.isEmpty()) a.poster(address, image);
+                else LibraryPoster.load(a, site, id, image);
+                LibraryPoster.fallback(a, site, id, image, () -> image.getDrawable() == null, image::setImageBitmap);
+            }
+            void detach() {
+                if (observer != null && observer.isAlive()) {
+                    observer.removeOnGlobalLayoutListener(this);
+                    observer.removeOnScrollChangedListener(this);
+                }
+                observer = null;
+            }
+            public void onViewAttachedToWindow(View v) {
+                if (loaded) return;
+                observer = v.getViewTreeObserver();
+                observer.addOnGlobalLayoutListener(this);
+                observer.addOnScrollChangedListener(this);
+                v.post(this::check);
+            }
+            public void onViewDetachedFromWindow(View v) { detach(); }
+            public void onGlobalLayout() { check(); }
+            public void onScrollChanged() { check(); }
+        }
+        VisiblePoster listener = new VisiblePoster();
+        image.addOnAttachStateChangeListener(listener);
+        if (image.isAttachedToWindow()) listener.onViewAttachedToWindow(image);
+    }
+
     void show() {
+        ViewingLibrary.foreground(a);
         a.renderPage("", "");
         int padHPx = a.dp(48);
         a.body.setPadding(padHPx, a.dp(24), padHPx, a.dp(36));
@@ -76,7 +123,7 @@ final class FavoritesScreen {
         header.addView(heading, new LinearLayout.LayoutParams(0, -2, 1f));
 
         TextView countPill =
-                a.text(entries.isEmpty() ? "暂无片单" : entries.size() + " 部", 12, 0xccebebf5);
+                a.text(entries.size() + " / " + Favorites.LIMIT, 12, 0xccebebf5);
         countPill.setTypeface(null, Typeface.BOLD);
         countPill.setSingleLine(true);
         countPill.setEllipsize(TextUtils.TruncateAt.END);
@@ -90,9 +137,9 @@ final class FavoritesScreen {
         if (!a.privateMode) {
             Button syncBtn =
                     a.navButton(
-                            "多端云同步",
+                            "观影同步",
                             "favorites-cloud-sync",
-                            () -> CloudSyncDialog.show(a, a::refresh));
+                            () -> ViewingLibrary.show(a, a::refresh));
             syncBtn.setMinHeight(a.dp(44));
             syncBtn.setMinimumHeight(a.dp(44));
             syncBtn.setPadding(a.dp(16), 0, a.dp(16), 0);
@@ -154,7 +201,7 @@ final class FavoritesScreen {
             card.addView(
                     poster,
                     new LinearLayout.LayoutParams(layout.posterWidthPx, layout.posterHeightPx));
-            a.poster(e.poster, poster);
+            posterWhenVisible(a, e.poster, e.site, e.id, poster);
             TextView title = a.text(e.title, 13, TvV17Theme.TEXT);
             title.setTypeface(null, Typeface.BOLD);
             title.setSingleLine(true);
@@ -216,6 +263,7 @@ final class FavoritesScreen {
     }
 
     void open(Favorites.Entry e) {
+        if (ViewingLibrary.recoverFavorite(a, e)) return;
         if (a.isTvDevice()
                 && a.multiSourceStore != null
                 && a.configStore != null
@@ -415,9 +463,10 @@ final class FavoritesScreen {
         new AppDialog.Builder(a)
                 .setTitle(e.title)
                 .setItems(
-                        new String[] {"打开详情", "取消收藏"},
+                        new String[] {"打开详情", ViewingLibrary.pinned(a, e.site, e.id) ? "取消置顶" : "置顶收藏", "取消收藏"},
                         (d, n) -> {
                             if (n == 0) open(e);
+                            else if (n == 1) { ViewingLibrary.pin(a, e.site, e.id, a::refresh); }
                             else {
                                 a.prefs
                                         .edit()

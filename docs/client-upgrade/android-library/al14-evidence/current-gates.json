@@ -1,0 +1,243 @@
+{
+  "lastComplete": "S1 local, not rollout",
+  "S2-S3": "partial: per-case native grouping/binding/resume/ownership incomplete",
+  "S4": "partial: every assertion in 24 cases not accepted",
+  "S5": "rollout blocked on existing-layout physical limit, migration headroom & actual cross-device event mix",
+  "S6": "not accepted; physical phone/pad/TV and trusted real provider video unavailable",
+  "siteReadOnly": {
+    "login": 200,
+    "capabilitiesHttp": 200,
+    "configHttp": 200,
+    "librarySync": true,
+    "interval": 90,
+    "sites": 20,
+    "withHttpPlugin": 20,
+    "typeCounts": {
+      "3": 20
+    },
+    "revision": "c7c6d35180251a2c2a5a9ee0cf5d17b9",
+    "logout": 200
+  },
+  "at": "2026-12-21T04:09:50+08:00",
+  "platforms": {
+    "mobile": {
+      "APK": {
+        "package": "com.pilipala.marcomovie",
+        "edition": "mobile",
+        "version": "0.7.35",
+        "versionCode": 135,
+        "abis": [
+          "arm64-v8a",
+          "armeabi-v7a"
+        ],
+        "path": "dist\\MarcoMovie-0.7.35-android-mobile.apk",
+        "sha256": "21a9723c071fc426ee49efada13fa5c194939bf2652849bd42f0474be73f50a5",
+        "bytes": 103948957,
+        "signature": {
+          "v1": "true",
+          "v2": "true",
+          "v3": "true"
+        },
+        "certificateSha256": "ef6e318459351b2a566c7864d0afd2664eaa92bee01a3d52e9c2c8969984e64a",
+        "localDevelopment": true,
+        "zipCrc": true,
+        "zipalign4": true
+      },
+      "installedPayloadMatchesLatest": true,
+      "settingsCandidate": "66b9b100fbc82cd28b34bd05ebb43522f90cc4817554bba48fabd49fbb72da22",
+      "settingsCandidateInstalled": true,
+      "oldCandidate": {
+        "samples": 61,
+        "audioAndPixels": 61,
+        "decodedHour": true,
+        "minutePass": true,
+        "progressDelta": 0,
+        "extraBackupBytes": 0
+      },
+      "newCandidate": {
+        "samples": 0,
+        "audioAndPixels": 0,
+        "decodedHour": false,
+        "minutePass": false,
+        "progressDelta": null,
+        "extraBackupBytes": null
+      },
+      "naturalEnd": null,
+      "baselineWindowSeconds": 1705.69,
+      "baselineSettingsGets": 121,
+      "postfix180sStable": true,
+      "postfix180sSettingsGets": 0,
+      "faultCases": {
+        "P03": "NOT VERIFIED",
+        "P04": "NOT VERIFIED",
+        "P05": "NOT VERIFIED",
+        "P06": "NOT VERIFIED",
+        "P07": "NOT VERIFIED",
+        "P11": "NOT VERIFIED",
+        "P12": "NOT VERIFIED",
+        "P13": "NOT VERIFIED",
+        "P16": "NOT VERIFIED",
+        "P22": "NOT VERIFIED"
+      },
+      "controls": {
+        "P09": "NOT VERIFIED"
+      },
+      "postOrchestrator": "fault observations recorded individually, not an automatic acceptance"
+    },
+    "tv": {
+      "APK": {
+        "package": "com.pilipala.marcomovie",
+        "edition": "tv",
+        "version": "0.7.26",
+        "versionCode": 138,
+        "abis": [
+          "armeabi-v7a"
+        ],
+        "path": "dist\\MarcoMovie-0.7.26-android-tv.apk",
+        "sha256": "2ac0aadc66e8bcfb8e1bc04f3b21861c7994880e349d8731dec5cba35d20b82d",
+        "bytes": 60129212,
+        "signature": {
+          "v1": "true",
+          "v2": "true",
+          "v3": "true"
+        },
+        "certificateSha256": "855ebc085c3ce127b82e66a260d41b6f5b5ed1c025338487d57389abad734a33",
+        "localDevelopment": true,
+        "zipCrc": true,
+        "zipalign4": true
+      },
+      "installedPayloadMatchesLatest": true,
+      "settingsCandidate": "8d4ad1083904ba508148a138c702a33b8acab22d47fb63e5921137edd387060d",
+      "settingsCandidateInstalled": true,
+      "oldCandidate": {
+        "samples": 61,
+        "audioAndPixels": 61,
+        "decodedHour": true,
+        "minutePass": false,
+        "progressDelta": 3,
+        "extraBackupBytes": 0
+      },
+      "newCandidate": {
+        "samples": 12,
+        "audioAndPixels": 11,
+        "decodedHour": false,
+        "minutePass": false,
+        "progressDelta": null,
+        "extraBackupBytes": null
+      },
+      "naturalEnd": null,
+      "baselineWindowSeconds": 1753.99,
+      "baselineSettingsGets": 122,
+      "postfix180sStable": true,
+      "postfix180sSettingsGets": 0,
+      "faultCases": {
+        "P03": "NOT VERIFIED",
+        "P04": "NOT VERIFIED",
+        "P05": "NOT VERIFIED",
+        "P06": "NOT VERIFIED",
+        "P07": "NOT VERIFIED",
+        "P11": "NOT VERIFIED",
+        "P12": "NOT VERIFIED",
+        "P13": "NOT VERIFIED",
+        "P16": "NOT VERIFIED",
+        "P22": "NOT VERIFIED"
+      },
+      "controls": {
+        "P09": "OBSERVED_PAUSED_10M",
+        "P10": "NOT VERIFIED",
+        "P19": "NOT VERIFIED",
+        "P20": "NOT APPLICABLE"
+      },
+      "postOrchestrator": "fault observations recorded individually, not an automatic acceptance"
+    }
+  },
+  "actionTimings": {},
+  "joint": {
+    "stages": [
+      "start",
+      "mobileNativeSearch",
+      "closed"
+    ],
+    "blocker": "mobile: origin-primary failed; sanitized local test log retained"
+  },
+  "naturalEdgeRun": {
+    "mobile": null,
+    "tv": null
+  },
+  "latestRunStatus": {
+    "mobile": "not passed",
+    "tv": "not passed"
+  },
+  "capacity": {
+    "separateDatabaseExperiment": {
+      "basis": "two separate synthetic SQLite files held quiescent, no D1 deployment, no online dual-writer or real rollback",
+      "allTables": 35,
+      "nonemptyTables": 3,
+      "physicalRowsReconciled": 357030,
+      "allTableLogicalDigestsMatched": true,
+      "foreignKeyCheck": true,
+      "quickCheck": true,
+      "failedCopyRolledBackBeforeCutover": true,
+      "oldDatabaseUnchangedAfterCandidateOnlyWrite": true,
+      "oldDatabaseBytes": 470851584,
+      "newDatabaseBytes": 338452480,
+      "sumOfTwoLocalDatabasesBytes": 809304064,
+      "elapsedSeconds": 14.26,
+      "notProven": [
+        "ordinary D1 export/import limits, target binding cutover, live writes and backlog replay, standby switchback after accepting real writes, remote quota/billing/CPU"
+      ]
+    },
+    "oldAllocated": 508936192,
+    "candidateB": 348086272,
+    "candidateC": 334389248,
+    "fullCandidateWorkerSuites": {
+      "library.integration.mjs": 0,
+      "library-races.mjs": 0,
+      "library-identity.integration.mjs": 0,
+      "library-identity-boundaries.mjs": 0,
+      "library-identity-rollout.mjs": 0,
+      "library-identity-capacity.mjs": 0
+    },
+    "sameFileShadowLowerBound": 730984448,
+    "retention": [
+      {
+        "day": 7,
+        "bytes": 339361792,
+        "receipts": 11480,
+        "tombs": 140
+      },
+      {
+        "day": 30,
+        "bytes": 340930560,
+        "receipts": 11480,
+        "tombs": 600
+      },
+      {
+        "day": 90,
+        "bytes": 341790720,
+        "receipts": 11480,
+        "tombs": 1800
+      },
+      {
+        "day": 365,
+        "bytes": 342007808,
+        "receipts": 11480,
+        "tombs": 1800
+      }
+    ]
+  },
+  "settingsProjection": {
+    "before": {
+      "settingsEndpointOnlyProjectedRequestsDuringPlayback": 10085,
+      "d1RowsRead": 40340,
+      "d1RowsWritten": 0,
+      "deltaVs480AssumedSteadyChecks": 9605,
+      "closedWindows": true
+    }
+  },
+  "hostChecks": {
+    "passed": 45,
+    "failed": 2,
+    "missing": 0
+  }
+}

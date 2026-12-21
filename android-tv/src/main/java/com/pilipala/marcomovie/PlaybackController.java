@@ -284,7 +284,7 @@ final class PlaybackController {
             return false;
         }
         WatchHistory.Entry updated = WatchHistory.cloneEntry(bm);
-        if (currentPositionMs > updated.position) {
+        if (currentPositionMs > 0) { // A deliberate rewind may be behind the previous bookmark.
             updated.position = currentPositionMs;
         }
         a.historyFallbackBookmark = null;
@@ -790,6 +790,9 @@ final class PlaybackController {
             Cms.Line activeLine,
             Cms.Episode original,
             Cms.Episode resolved) {
+        return nextLineAfterPlaybackFailure(null,site,video,activeLine,original,resolved);
+    }
+    static FreshOriginalTarget nextLineAfterPlaybackFailure(MainActivity host,Cms.Site site,Cms.Video video,Cms.Line activeLine,Cms.Episode original,Cms.Episode resolved) {
         if (resolved == null
                 || resolved.media == null
                 || video == null
@@ -798,7 +801,7 @@ final class PlaybackController {
         int hops = resolved.media.optInt("_lineHopCount", 0);
         if (hops >= Math.min(MAX_BACKUP_LINES, video.lines.size() - 1)) return null;
         java.util.Set<String> tried = readTriedLineNames(resolved, activeLine);
-        List<Cms.Line> candidates = rankSiblingFallbackLines(site, activeLine, video.lines);
+        List<Cms.Line> candidates = TvRouteHistory.prioritize(host,site,video,original,rankSiblingFallbackLines(site, activeLine, video.lines));
         for (int tier = 0; tier < 2; tier++) {
             for (Cms.Line candidate : candidates) {
                 if (candidate.name != null && tried.contains(candidate.name.trim())) continue;
@@ -818,6 +821,7 @@ final class PlaybackController {
                     return null;
                 }
                 recordTriedLineNames(next, tried);
+                TvPlaybackRecovery.mark(next);
                 return new FreshOriginalTarget(candidate, next);
             }
         }
@@ -1511,7 +1515,7 @@ final class PlaybackController {
 
     private static Cms.Episode findMatchingEpisode(
             Cms.Line targetLine, Cms.Line fromLine, Cms.Episode ep) {
-        return TvSeriesScraper.findMatchingEpisodeAcrossLines("", targetLine, fromLine, ep, null);
+        return PlaybackLineSelection.matching(targetLine, ep);
     }
 
     static DanmuOwnership.RequestContext beginDanmuContext(
@@ -1582,6 +1586,10 @@ final class PlaybackController {
                 beginDanmuContext(a, s, v, line, ep, switchingExisting);
         a.activeLine = line;
         a.activeEpisode = ep;
+        if (a.resumeAt==0 && a.prefs.getBoolean("cloudtv.resume",true) && line!=null && ep!=null) {
+            int position=ViewingLibrary.resume(a,s.key,v.id,ep.name,Math.max(0,line.episodes.indexOf(ep)));
+            if(position>0)a.resumeAt=position;
+        }
         if (a.resumeAt == 0 && a.prefs.getBoolean("cloudtv.resume", true)) {
             TvCrossSourceHistoryMerger.EpisodeResumeMatch savedMatch =
                     lookupSavedBookmarkResult(a, s, v, line, ep);
@@ -3047,6 +3055,7 @@ final class PlaybackController {
             if (resolvedYear.isEmpty() && saved != null) {
                 resolvedYear = WatchHistory.sanitizeMediaYear(saved.mediaYear);
             }
+            TvOriginEvidence.remember(a,s,v);
             a.playingBookmark = new WatchHistory.Entry();
             a.playingBookmark.site = s.key;
             a.playingBookmark.id = bookmarkId;
@@ -3584,6 +3593,13 @@ final class PlaybackController {
                                                                                 != a.playbackSessionId
                                                                         || a.player != ready
                                                                         || a.isFinishing()) return;
+                                                                if(s!=null&&!"live".equals(s.key))TvPlaybackRecovery.event(a,ready,s,buf,()->ticket==a.generation&&sessionId==a.playbackSessionId&&a.player==ready&&a.foreground&&a.prepared&&a.playing&&!ready.isSeekInFlight(),()->{
+                                                                    if(!TvPlaybackRecovery.budget(ep,SystemClock.elapsedRealtime(),false))return;
+                                                                    TvRouteHistory.sample(a,ready,s.key,v.id,a.activeLine,ep.name,2);
+                                                                    FreshOriginalTarget next=nextLineAfterPlaybackFailure(a,s,v,a.activeLine,a.activeEpisode,ep);
+                                                                    if(next==null)return;TvPlaybackRecovery.mark(next.episode);a.resumeAt=TvHandoffClock.confirmed(ep,next.episode,ready.getCurrentPosition(),ready.getDuration());
+                                                                    a.toast("线路持续卡顿，切换至 "+next.line.name);rememberEpisodeOnBackStack(a,next.line,next.episode);resolveWithinPlayRequest(a,s,v,next.line,next.episode);
+                                                                });
                                                                 outputState.onBufferingChanged(
                                                                         buf,
                                                                         SystemClock
@@ -3810,6 +3826,7 @@ final class PlaybackController {
                                                                                 .isCurrent())
                                                                     return;
                                                                 a.prepared = true;
+                                                                if(ep.media!=null && ep.media.has("_al14OriginDurationMs")&&!TvHandoffClock.comparable(ep.media.optInt("_al14OriginDurationMs"),mp.getDuration(),true)){a.resumeAt=0;android.widget.Toast.makeText(a,"版本时长不一致，未自动续播",android.widget.Toast.LENGTH_LONG).show();}
                                                                 if (tvLiveOsd
                                                                         && a.liveOsd != null) {
                                                                     a.liveOsd.prepared(
@@ -4141,6 +4158,7 @@ final class PlaybackController {
                                                                             450L);
                                                                     return;
                                                                 }
+                                                                if (!"live".equals(s.key) && curDur>0 && curPos>=curDur-1500) ViewingLibrary.observeFrame(a,s.key,v.id,ep.name,ready,true);
                                                                 if (a.playingBookmark != null) {
                                                                     if (curDur > 0) {
                                                                         a.playingBookmark.duration =
@@ -4179,6 +4197,7 @@ final class PlaybackController {
                                                                                 != a.playbackSessionId
                                                                         || a.player != ready)
                                                                     return true;
+                                                                String libraryHold=TvPlaybackRecovery.holdMessage(a,s,mp,what);if(libraryHold!=null){a.playStatus.setText(libraryHold);a.toast(libraryHold);return true;}
                                                                 if (liveWatchdog != null) {
                                                                     liveWatchdog.fail(
                                                                             mp.getFailureMessage(
@@ -4868,18 +4887,18 @@ final class PlaybackController {
                                                                                             ep)) {
                                                                                         return;
                                                                                     }
+                                                                                    TvRouteHistory.sample(a,ready,s.key,v.id,a.activeLine,ep.name,0);
                                                                                     FreshOriginalTarget
                                                                                             next =
                                                                                                     nextLineAfterPlaybackFailure(
-                                                                                                            s,
+                                                                                                            a,s,
                                                                                                             v,
                                                                                                             a.activeLine,
                                                                                                             a.activeEpisode,
                                                                                                             ep);
                                                                                     if (next
                                                                                             != null) {
-                                                                                        a.resumeAt =
-                                                                                                preservedResumePos;
+                                                                                        a.resumeAt = TvHandoffClock.confirmed(ep,next.episode,preservedResumePos,mp.getDuration());
                                                                                         a.playStatus
                                                                                                 .setText(
                                                                                                         "当前线路异常，正在切换至 "
@@ -5722,6 +5741,7 @@ final class PlaybackController {
                 || sessionId != a.playbackSessionId
                 || a.player == null
                 || !a.prepared) return;
+        SourcePreferences.notePlayback(a, s);
         updateInMemoryBookmark(a);
         savePlaybackHistory(a, false);
         PlaybackOutputState outputState = a.playbackOutputState;
@@ -6558,6 +6578,8 @@ final class PlaybackController {
             return;
         }
         if (a.player == null || !a.prepared || a.playingBookmark == null) return;
+        TvRouteHistory.sample(a,a.player,a.playingBookmark.site,a.playingBookmark.id,a.activeLine,a.playingBookmark.episode,1);
+        ViewingLibrary.observeFrame(a,a.playingBookmark.site,a.playingBookmark.id,a.playingBookmark.episode,a.player,false);
         WatchHistory.PendingMigration pending = a.pendingHistoryMigration;
         if (pending != null) {
             if (pending.matchesSavedBookmark(a.playingBookmark)) {
@@ -6574,7 +6596,7 @@ final class PlaybackController {
         a.lastBookmarkSave = now;
         final WatchHistory.Entry snapshot = cloneBookmark(a.playingBookmark);
         if (a.prefs != null && snapshot != null) {
-            WatchHistory.enqueueUpsert(a.historyPersistence(), snapshot);
+            WatchHistory.enqueueUpsert(a.historyPersistence(), snapshot, force);
         }
         CloudSyncDialog.scheduleAutoPush(a, force);
     }

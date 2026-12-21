@@ -1,0 +1,23 @@
+{
+  "mobile": {
+    "transport": "device",
+    "qaRunning": false,
+    "exitRecords": []
+  },
+  "tv": {
+    "transport": "device",
+    "qaRunning": false,
+    "exitRecords": [
+      {
+        "reason": "5 (APP CRASH(NATIVE)",
+        "status": "11",
+        "time": "2026-12-20 18:19:34.532"
+      },
+      {
+        "reason": "10 (USER REQUESTED)",
+        "status": "0",
+        "time": "2026-12-20 18:01:25.792"
+      }
+    ]
+  }
+}

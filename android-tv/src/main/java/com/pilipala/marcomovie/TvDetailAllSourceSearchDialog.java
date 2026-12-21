@@ -567,33 +567,8 @@ final class TvDetailAllSourceSearchDialog {
         }
 
         private void refreshGroupButton() {
-            if (groupBtn == null) return;
-            List<String> groups = GlobalSearchScreen.collectSearchableGroups(allAvailableSites);
-            boolean multiDepots = GlobalSearchScreen.hasMultipleDepots(a.config);
-            boolean allDepotsSelected =
-                    GlobalSearchScreen.SEARCH_SCOPE_ALL_DEPOTS.equals(activeSearchGroup);
-            if (allDepotsSelected && !multiDepots) {
-                activeSearchGroup = "";
-                allDepotsSelected = false;
-            } else if (!allDepotsSelected
-                    && !activeSearchGroup.isEmpty()
-                    && !groups.contains(activeSearchGroup)) {
-                activeSearchGroup = "";
-            }
-            if (groups.size() < 2 && !multiDepots) {
-                activeSearchGroup = "";
-                groupBtn.setVisibility(View.GONE);
-                return;
-            }
-            groupBtn.setVisibility(View.VISIBLE);
-            String groupLabel =
-                    allDepotsSelected
-                            ? ("全部子仓(" + GlobalSearchScreen.depotCount(a.config) + ")")
-                            : (activeSearchGroup.isEmpty() ? "全部分组" : activeSearchGroup);
-            groupBtn.setText(groupLabel + " ▾");
-            groupBtn.setContentDescription("搜索范围：" + groupLabel);
-            groupBtn.setSelected(!activeSearchGroup.isEmpty());
-            stylePill(groupBtn, groupBtn.hasFocus(), groupBtn.isSelected());
+            activeSearchGroup = "";
+            if (groupBtn != null) groupBtn.setVisibility(View.GONE);
         }
 
         private void chooseGroup() {
@@ -662,26 +637,8 @@ final class TvDetailAllSourceSearchDialog {
             lastFocusedResultTag = "";
             lastFocusedResultPos = -1;
 
-            if (GlobalSearchScreen.SEARCH_SCOPE_ALL_DEPOTS.equals(activeSearchGroup)
-                    && GlobalSearchScreen.hasMultipleDepots(a.config)) {
-                searchSites.clear();
-                sourceCount = 0;
-                statusView.setText(
-                        "正在汇集全部 " + GlobalSearchScreen.depotCount(a.config) + " 个子仓站点…");
-                emptyText.setText("正在汇集多仓子仓库并发检索「" + query + "」…");
-                emptyScroll.setVisibility(View.VISIBLE);
-                recycler.setVisibility(View.GONE);
-                GlobalSearchScreen.loadAllDepotSearchSitesAsync(
-                        a,
-                        allAvailableSites,
-                        merged -> {
-                            if (!alive() || serial != searchSerial) return;
-                            startSearchWithSites(merged, serial);
-                        });
-                return;
-            }
             startSearchWithSites(
-                    GlobalSearchScreen.filterSitesByGroup(allAvailableSites, activeSearchGroup),
+                    allAvailableSites,
                     serial);
         }
 

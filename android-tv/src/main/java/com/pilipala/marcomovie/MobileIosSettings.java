@@ -1495,7 +1495,7 @@ final class MobileIosSettings {
         PaneSpec cloudSyncSub =
                 new PaneSpec(
                         "多端网络同步",
-                        "通过 WebDAV 或同局域网在手机、电脑、平板与电视间自动同步进度、收藏与公开订阅源",
+                        "通过登录网站同步观影数据，或使用独立的局域网功能",
                         ICON_CLOUD,
                         COLOR_BLUE,
                         (body, ctl) -> {
@@ -1506,85 +1506,21 @@ final class MobileIosSettings {
                                         ICON_LAYERS,
                                         COLOR_PURPLE,
                                         "隐私空间数据仅保存在本机",
-                                        "当前处于独立隐私空间，不参与任何 WebDAV 或局域网同步",
+                                        "当前处于独立隐私空间，不参与网站或局域网同步",
                                         () -> a.toast("隐私空间已严格隔离，不会上传或覆盖同步数据"));
                                 return;
                             }
                             addActionCapsule(
-                                    a,
-                                    body,
-                                    ICON_CLOUD,
-                                    COLOR_BLUE,
-                                    "配置 WebDAV 或连接局域网设备",
+                                    a, body, ICON_CLOUD, COLOR_BLUE,
+                                    "网站观影同步",
                                     CloudSyncDialog.statusSummary(a),
                                     () -> CloudSyncDialog.show(a, ctl::rerenderInPlace));
 
                             addActionCapsule(
-                                    a,
-                                    body,
-                                    ICON_TRAY,
-                                    COLOR_TEAL,
-                                    "立即执行 WebDAV 云同步",
-                                    CloudSyncDialog.isConfigured(a)
-                                            ? "拉取云端最新数据并合并推送本机观看记录、收藏与订阅"
-                                            : "尚未填写 WebDAV 服务器信息，点击前往配置",
-                                    () -> {
-                                        if (CloudSyncDialog.isConfigured(a)) {
-                                            CloudSyncDialog.runWebdavSync(
-                                                    a, false, ctl::rerenderInPlace);
-                                        } else {
-                                            CloudSyncDialog.show(a, ctl::rerenderInPlace);
-                                        }
-                                    });
-
-                            addActionCapsule(
-                                    a,
-                                    body,
-                                    ICON_DISPLAY,
-                                    COLOR_GREEN,
+                                    a, body, ICON_DISPLAY, COLOR_GREEN,
                                     "生成本机局域网同步码 / 二维码",
-                                    "无需云服务器，供同一局域网内的电视、电脑或另一台手机扫码双向合并",
-                                    () ->
-                                            new PhoneConfigDialog(a)
-                                                    .showLanSyncReceiver(ctl::rerenderInPlace));
-
-                            a.gap(body, 6);
-                            boolean autoSync = CloudSyncDialog.isAutoEnabled(a);
-                            addChoices(
-                                    a,
-                                    body,
-                                    "观看与收藏变更后自动云同步",
-                                    new String[] {"开启自动同步", "仅手动同步"},
-                                    autoSync ? 0 : 1,
-                                    idx -> {
-                                        a.prefs
-                                                .edit()
-                                                .putBoolean(Prefs.WEBDAV_AUTO, idx == 0)
-                                                .apply();
-                                        ctl.rerenderInPlace();
-                                    });
-
-                            boolean syncSubs = CloudSyncDialog.isSyncSubscriptionsEnabled(a);
-                            boolean syncHist = CloudSyncDialog.isSyncHistoryEnabled(a);
-                            int syncScopeIdx = (syncSubs && syncHist) ? 0 : (!syncSubs ? 1 : 2);
-                            addChoices(
-                                    a,
-                                    body,
-                                    "云同步内容范围",
-                                    new String[] {"同步订阅源 + 进度与收藏", "仅同步进度与收藏", "仅同步订阅源（隔离观看记录）"},
-                                    syncScopeIdx,
-                                    idx -> {
-                                        boolean nextSubs = idx != 1;
-                                        boolean nextHist = idx != 2;
-                                        a.prefs
-                                                .edit()
-                                                .putBoolean(Prefs.WEBDAV_SYNC_SUBS, nextSubs)
-                                                .putBoolean(
-                                                        CloudSyncDialog.PREF_WEBDAV_SYNC_HISTORY,
-                                                        nextHist)
-                                                .apply();
-                                        ctl.rerenderInPlace();
-                                    });
+                                    "无需云服务器，供同一局域网内设备扫码",
+                                    () -> new PhoneConfigDialog(a).showLanSyncReceiver(ctl::rerenderInPlace));
                         });
 
         PaneSpec backupRestoreSub =

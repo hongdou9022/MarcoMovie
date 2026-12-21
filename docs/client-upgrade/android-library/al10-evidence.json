@@ -1,0 +1,1032 @@
+[
+  {
+    "event": "手机第 1 集、TV 第 2 集完播，首个备用源确认后解析失败",
+    "observedAt": "2026-12-20T15:42:04",
+    "rows": [
+      [
+        "favorite",
+        32,
+        0,
+        null,
+        {}
+      ],
+      [
+        "media",
+        32,
+        0,
+        null,
+        {}
+      ],
+      [
+        "source",
+        32,
+        0,
+        null,
+        {
+          "matchType": "confirmed"
+        }
+      ],
+      [
+        "progress",
+        38,
+        0,
+        "android_phone",
+        {
+          "episodeId": "ep-1",
+          "positionMs": 2728920,
+          "durationMs": 2728920,
+          "completed": true
+        }
+      ],
+      [
+        "progress",
+        49,
+        0,
+        "android_tv",
+        {
+          "episodeId": "ep-2",
+          "positionMs": 2726120,
+          "durationMs": 2726120,
+          "completed": true
+        }
+      ],
+      [
+        "history",
+        50,
+        0,
+        null,
+        {
+          "episodeId": "ep-3"
+        }
+      ],
+      [
+        "progress",
+        53,
+        0,
+        "android_tv",
+        {
+          "episodeId": "ep-3",
+          "positionMs": 11472,
+          "durationMs": 2705320,
+          "completed": false
+        }
+      ],
+      [
+        "source",
+        54,
+        0,
+        null,
+        {
+          "matchType": "confirmed"
+        }
+      ]
+    ]
+  },
+  {
+    "event": "TV 原站点第 3 集换线前后核对",
+    "observedAt": "2026-12-20T15:44:32",
+    "rows": [
+      [
+        "favorite",
+        32,
+        0,
+        null,
+        {}
+      ],
+      [
+        "media",
+        32,
+        0,
+        null,
+        {}
+      ],
+      [
+        "source",
+        32,
+        0,
+        null,
+        {
+          "matchType": "confirmed"
+        }
+      ],
+      [
+        "progress",
+        38,
+        0,
+        "android_phone",
+        {
+          "episodeId": "ep-1",
+          "positionMs": 2728920,
+          "durationMs": 2728920,
+          "completed": true
+        }
+      ],
+      [
+        "progress",
+        49,
+        0,
+        "android_tv",
+        {
+          "episodeId": "ep-2",
+          "positionMs": 2726120,
+          "durationMs": 2726120,
+          "completed": true
+        }
+      ],
+      [
+        "history",
+        50,
+        0,
+        null,
+        {
+          "episodeId": "ep-3"
+        }
+      ],
+      [
+        "source",
+        54,
+        0,
+        null,
+        {
+          "matchType": "confirmed"
+        }
+      ],
+      [
+        "progress",
+        56,
+        0,
+        "android_tv",
+        {
+          "episodeId": "ep-3",
+          "positionMs": 41469,
+          "durationMs": 2705320,
+          "completed": false
+        }
+      ]
+    ]
+  },
+  {
+    "event": "原站点缺失，手机确认第二个可用备用源，检查并发进度",
+    "observedAt": "2026-12-20T15:44:59",
+    "rows": [
+      [
+        "favorite",
+        32,
+        0,
+        null,
+        {}
+      ],
+      [
+        "media",
+        32,
+        0,
+        null,
+        {}
+      ],
+      [
+        "source",
+        32,
+        0,
+        null,
+        {
+          "matchType": "confirmed"
+        }
+      ],
+      [
+        "progress",
+        38,
+        0,
+        "android_phone",
+        {
+          "episodeId": "ep-1",
+          "positionMs": 2728920,
+          "durationMs": 2728920,
+          "completed": true
+        }
+      ],
+      [
+        "progress",
+        49,
+        0,
+        "android_tv",
+        {
+          "episodeId": "ep-2",
+          "positionMs": 2726120,
+          "durationMs": 2726120,
+          "completed": true
+        }
+      ],
+      [
+        "history",
+        50,
+        0,
+        null,
+        {
+          "episodeId": "ep-3"
+        }
+      ],
+      [
+        "source",
+        54,
+        0,
+        null,
+        {
+          "matchType": "confirmed"
+        }
+      ],
+      [
+        "source",
+        57,
+        0,
+        null,
+        {
+          "matchType": "confirmed"
+        }
+      ],
+      [
+        "progress",
+        58,
+        0,
+        "android_phone",
+        {
+          "episodeId": "ep-3",
+          "positionMs": 41469,
+          "durationMs": 2705320,
+          "completed": false
+        }
+      ]
+    ]
+  },
+  {
+    "event": "TV 同样过滤原站点，已确认的咕噜线路第 3 集续播",
+    "observedAt": "2026-12-20T15:46:43",
+    "rows": [
+      [
+        "favorite",
+        32,
+        0,
+        null,
+        {}
+      ],
+      [
+        "media",
+        32,
+        0,
+        null,
+        {}
+      ],
+      [
+        "source",
+        32,
+        0,
+        null,
+        {
+          "matchType": "confirmed"
+        }
+      ],
+      [
+        "progress",
+        38,
+        0,
+        "android_phone",
+        {
+          "episodeId": "ep-1",
+          "positionMs": 2728920,
+          "durationMs": 2728920,
+          "completed": true
+        }
+      ],
+      [
+        "progress",
+        49,
+        0,
+        "android_tv",
+        {
+          "episodeId": "ep-2",
+          "positionMs": 2726120,
+          "durationMs": 2726120,
+          "completed": true
+        }
+      ],
+      [
+        "history",
+        50,
+        0,
+        null,
+        {
+          "episodeId": "ep-3"
+        }
+      ],
+      [
+        "source",
+        54,
+        0,
+        null,
+        {
+          "matchType": "confirmed"
+        }
+      ],
+      [
+        "source",
+        57,
+        0,
+        null,
+        {
+          "matchType": "confirmed"
+        }
+      ],
+      [
+        "progress",
+        60,
+        0,
+        "android_tv",
+        {
+          "episodeId": "ep-3",
+          "positionMs": 41953,
+          "durationMs": 2756840,
+          "completed": false
+        }
+      ]
+    ]
+  },
+  {
+    "event": "TV 离开备用源第 3 集，保留前两集",
+    "observedAt": "2026-12-20T15:47:17",
+    "rows": [
+      [
+        "favorite",
+        32,
+        0,
+        null,
+        {}
+      ],
+      [
+        "media",
+        32,
+        0,
+        null,
+        {}
+      ],
+      [
+        "source",
+        32,
+        0,
+        null,
+        {
+          "matchType": "confirmed"
+        }
+      ],
+      [
+        "progress",
+        38,
+        0,
+        "android_phone",
+        {
+          "episodeId": "ep-1",
+          "positionMs": 2728920,
+          "durationMs": 2728920,
+          "completed": true
+        }
+      ],
+      [
+        "progress",
+        49,
+        0,
+        "android_tv",
+        {
+          "episodeId": "ep-2",
+          "positionMs": 2726120,
+          "durationMs": 2726120,
+          "completed": true
+        }
+      ],
+      [
+        "history",
+        50,
+        0,
+        null,
+        {
+          "episodeId": "ep-3"
+        }
+      ],
+      [
+        "source",
+        54,
+        0,
+        null,
+        {
+          "matchType": "confirmed"
+        }
+      ],
+      [
+        "source",
+        57,
+        0,
+        null,
+        {
+          "matchType": "confirmed"
+        }
+      ],
+      [
+        "progress",
+        61,
+        0,
+        "android_tv",
+        {
+          "episodeId": "ep-3",
+          "positionMs": 41962,
+          "durationMs": 2756840,
+          "completed": false
+        }
+      ]
+    ]
+  },
+  {
+    "event": "修复后首次使用备用源，核验历史来源持久化",
+    "observedAt": "2026-12-20T15:51:04",
+    "rows": [
+      [
+        "favorite",
+        32,
+        0,
+        null,
+        {}
+      ],
+      [
+        "media",
+        32,
+        0,
+        null,
+        {}
+      ],
+      [
+        "source",
+        32,
+        0,
+        null,
+        {
+          "matchType": "confirmed"
+        }
+      ],
+      [
+        "progress",
+        38,
+        0,
+        "android_phone",
+        {
+          "episodeId": "ep-1",
+          "positionMs": 2728920,
+          "durationMs": 2728920,
+          "completed": true
+        }
+      ],
+      [
+        "progress",
+        49,
+        0,
+        "android_tv",
+        {
+          "episodeId": "ep-2",
+          "positionMs": 2726120,
+          "durationMs": 2726120,
+          "completed": true
+        }
+      ],
+      [
+        "source",
+        54,
+        0,
+        null,
+        {
+          "matchType": "confirmed"
+        }
+      ],
+      [
+        "source",
+        57,
+        0,
+        null,
+        {
+          "matchType": "confirmed"
+        }
+      ],
+      [
+        "progress",
+        61,
+        0,
+        "android_tv",
+        {
+          "episodeId": "ep-3",
+          "positionMs": 41962,
+          "durationMs": 2756840,
+          "completed": false
+        }
+      ],
+      [
+        "history",
+        62,
+        0,
+        null,
+        {
+          "episodeId": "ep-3"
+        }
+      ]
+    ]
+  },
+  {
+    "event": "手机停在确认框时 TV 主动跳转",
+    "observedAt": "2026-12-20T15:53:20",
+    "rows": [
+      [
+        "favorite",
+        32,
+        0,
+        null,
+        {}
+      ],
+      [
+        "media",
+        32,
+        0,
+        null,
+        {}
+      ],
+      [
+        "source",
+        32,
+        0,
+        null,
+        {
+          "matchType": "confirmed"
+        }
+      ],
+      [
+        "progress",
+        38,
+        0,
+        "android_phone",
+        {
+          "episodeId": "ep-1",
+          "positionMs": 2728920,
+          "durationMs": 2728920,
+          "completed": true
+        }
+      ],
+      [
+        "progress",
+        49,
+        0,
+        "android_tv",
+        {
+          "episodeId": "ep-2",
+          "positionMs": 2726120,
+          "durationMs": 2726120,
+          "completed": true
+        }
+      ],
+      [
+        "source",
+        54,
+        0,
+        null,
+        {
+          "matchType": "confirmed"
+        }
+      ],
+      [
+        "source",
+        57,
+        0,
+        null,
+        {
+          "matchType": "confirmed"
+        }
+      ],
+      [
+        "history",
+        62,
+        0,
+        null,
+        {
+          "episodeId": "ep-3"
+        }
+      ],
+      [
+        "progress",
+        63,
+        0,
+        "android_tv",
+        {
+          "episodeId": "ep-3",
+          "positionMs": 1384750,
+          "durationMs": 2756840,
+          "completed": false
+        }
+      ]
+    ]
+  },
+  {
+    "event": "手机确认新线路后复核第 3 集起播位置",
+    "observedAt": "2026-12-20T15:53:39",
+    "rows": [
+      [
+        "favorite",
+        32,
+        0,
+        null,
+        {}
+      ],
+      [
+        "media",
+        32,
+        0,
+        null,
+        {}
+      ],
+      [
+        "source",
+        32,
+        0,
+        null,
+        {
+          "matchType": "confirmed"
+        }
+      ],
+      [
+        "progress",
+        38,
+        0,
+        "android_phone",
+        {
+          "episodeId": "ep-1",
+          "positionMs": 2728920,
+          "durationMs": 2728920,
+          "completed": true
+        }
+      ],
+      [
+        "progress",
+        49,
+        0,
+        "android_tv",
+        {
+          "episodeId": "ep-2",
+          "positionMs": 2726120,
+          "durationMs": 2726120,
+          "completed": true
+        }
+      ],
+      [
+        "source",
+        54,
+        0,
+        null,
+        {
+          "matchType": "confirmed"
+        }
+      ],
+      [
+        "source",
+        57,
+        0,
+        null,
+        {
+          "matchType": "confirmed"
+        }
+      ],
+      [
+        "source",
+        64,
+        0,
+        null,
+        {
+          "matchType": "confirmed"
+        }
+      ],
+      [
+        "history",
+        65,
+        0,
+        null,
+        {
+          "episodeId": "ep-3"
+        }
+      ],
+      [
+        "progress",
+        67,
+        0,
+        "android_phone",
+        {
+          "episodeId": "ep-3",
+          "positionMs": 1386443,
+          "durationMs": 2705317,
+          "completed": false
+        }
+      ]
+    ]
+  },
+  {
+    "event": "TV 同集换线旋风 23:18 出画，手机新源进度核对",
+    "observedAt": "2026-12-20T15:54:26",
+    "rows": [
+      [
+        "favorite",
+        32,
+        0,
+        null,
+        {}
+      ],
+      [
+        "media",
+        32,
+        0,
+        null,
+        {}
+      ],
+      [
+        "source",
+        32,
+        0,
+        null,
+        {
+          "matchType": "confirmed"
+        }
+      ],
+      [
+        "progress",
+        38,
+        0,
+        "android_phone",
+        {
+          "episodeId": "ep-1",
+          "positionMs": 2728920,
+          "durationMs": 2728920,
+          "completed": true
+        }
+      ],
+      [
+        "progress",
+        49,
+        0,
+        "android_tv",
+        {
+          "episodeId": "ep-2",
+          "positionMs": 2726120,
+          "durationMs": 2726120,
+          "completed": true
+        }
+      ],
+      [
+        "source",
+        54,
+        0,
+        null,
+        {
+          "matchType": "confirmed"
+        }
+      ],
+      [
+        "source",
+        57,
+        0,
+        null,
+        {
+          "matchType": "confirmed"
+        }
+      ],
+      [
+        "source",
+        64,
+        0,
+        null,
+        {
+          "matchType": "confirmed"
+        }
+      ],
+      [
+        "history",
+        65,
+        0,
+        null,
+        {
+          "episodeId": "ep-3"
+        }
+      ],
+      [
+        "progress",
+        69,
+        0,
+        "android_phone",
+        {
+          "episodeId": "ep-3",
+          "positionMs": 1404596,
+          "durationMs": 2705317,
+          "completed": false
+        }
+      ]
+    ]
+  },
+  {
+    "event": "手机文才线路系统解码失败后 MPV 恢复画面，退出核对",
+    "observedAt": "2026-12-20T15:57:54",
+    "rows": [
+      [
+        "favorite",
+        32,
+        0,
+        null,
+        {}
+      ],
+      [
+        "media",
+        32,
+        0,
+        null,
+        {}
+      ],
+      [
+        "source",
+        32,
+        0,
+        null,
+        {
+          "matchType": "confirmed"
+        }
+      ],
+      [
+        "progress",
+        38,
+        0,
+        "android_phone",
+        {
+          "episodeId": "ep-1",
+          "positionMs": 2728920,
+          "durationMs": 2728920,
+          "completed": true
+        }
+      ],
+      [
+        "progress",
+        49,
+        0,
+        "android_tv",
+        {
+          "episodeId": "ep-2",
+          "positionMs": 2726120,
+          "durationMs": 2726120,
+          "completed": true
+        }
+      ],
+      [
+        "source",
+        54,
+        0,
+        null,
+        {
+          "matchType": "confirmed"
+        }
+      ],
+      [
+        "source",
+        57,
+        0,
+        null,
+        {
+          "matchType": "confirmed"
+        }
+      ],
+      [
+        "source",
+        64,
+        0,
+        null,
+        {
+          "matchType": "confirmed"
+        }
+      ],
+      [
+        "history",
+        65,
+        0,
+        null,
+        {
+          "episodeId": "ep-3"
+        }
+      ],
+      [
+        "progress",
+        73,
+        0,
+        "android_phone",
+        {
+          "episodeId": "ep-3",
+          "positionMs": 1543240,
+          "durationMs": 2705317,
+          "completed": false
+        }
+      ]
+    ]
+  },
+  {
+    "event": "TV 第 3 集从 25:43 播放，暂停退出",
+    "observedAt": "2026-12-20T15:59:16",
+    "rows": [
+      [
+        "favorite",
+        32,
+        0,
+        null,
+        {}
+      ],
+      [
+        "media",
+        32,
+        0,
+        null,
+        {}
+      ],
+      [
+        "source",
+        32,
+        0,
+        null,
+        {
+          "matchType": "confirmed"
+        }
+      ],
+      [
+        "progress",
+        38,
+        0,
+        "android_phone",
+        {
+          "episodeId": "ep-1",
+          "positionMs": 2728920,
+          "durationMs": 2728920,
+          "completed": true
+        }
+      ],
+      [
+        "progress",
+        49,
+        0,
+        "android_tv",
+        {
+          "episodeId": "ep-2",
+          "positionMs": 2726120,
+          "durationMs": 2726120,
+          "completed": true
+        }
+      ],
+      [
+        "source",
+        54,
+        0,
+        null,
+        {
+          "matchType": "confirmed"
+        }
+      ],
+      [
+        "source",
+        57,
+        0,
+        null,
+        {
+          "matchType": "confirmed"
+        }
+      ],
+      [
+        "source",
+        64,
+        0,
+        null,
+        {
+          "matchType": "confirmed"
+        }
+      ],
+      [
+        "history",
+        65,
+        0,
+        null,
+        {
+          "episodeId": "ep-3"
+        }
+      ],
+      [
+        "progress",
+        76,
+        0,
+        "android_tv",
+        {
+          "episodeId": "ep-3",
+          "positionMs": 1545147,
+          "durationMs": 2705316,
+          "completed": false
+        }
+      ]
+    ]
+  }
+]

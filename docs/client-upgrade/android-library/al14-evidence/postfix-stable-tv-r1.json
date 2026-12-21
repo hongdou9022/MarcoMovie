@@ -1,0 +1,108 @@
+{
+  "basis": "three-minute stable newest installed isolated package, spare traffic versus baseline; not 60-minute gate",
+  "samples": [
+    {
+      "top": true,
+      "alive": true,
+      "moving": true,
+      "audio": true,
+      "delta": 5.752,
+      "elapsedS": 1.36,
+      "pssKiB": 147496
+    },
+    {
+      "top": true,
+      "alive": true,
+      "moving": true,
+      "audio": true,
+      "delta": 6.953,
+      "elapsedS": 61.31,
+      "pssKiB": 139770
+    },
+    {
+      "top": true,
+      "alive": true,
+      "moving": true,
+      "audio": true,
+      "delta": 6.5964,
+      "elapsedS": 121.32,
+      "pssKiB": 141108
+    },
+    {
+      "top": true,
+      "alive": true,
+      "moving": true,
+      "audio": true,
+      "delta": 6.9047,
+      "elapsedS": 181.35,
+      "pssKiB": 139584
+    }
+  ],
+  "initialCloud": {
+    "rev": 2,
+    "rows": [
+      {
+        "kind": "history",
+        "rev": 1,
+        "media": "de691423-b1dc-48d7-8df2-676514118f69",
+        "source": "908ade2c-898f-4d5c-8647-aedbd4a3e092",
+        "episode": "ep-1",
+        "edition": "main"
+      },
+      {
+        "kind": "source",
+        "rev": 1,
+        "media": "de691423-b1dc-48d7-8df2-676514118f69",
+        "source": "908ade2c-898f-4d5c-8647-aedbd4a3e092",
+        "edition": "main",
+        "status": "active"
+      },
+      {
+        "kind": "progress",
+        "rev": 2,
+        "media": "de691423-b1dc-48d7-8df2-676514118f69",
+        "source": "908ade2c-898f-4d5c-8647-aedbd4a3e092",
+        "episode": "ep-1",
+        "position": 24,
+        "duration": 3900040,
+        "edition": "main"
+      }
+    ]
+  },
+  "workerRequests": {
+    "POST /api/v2/pushes/claim 200": 4
+  },
+  "finalCloud": {
+    "rev": 2,
+    "rows": [
+      {
+        "kind": "history",
+        "rev": 1,
+        "media": "de691423-b1dc-48d7-8df2-676514118f69",
+        "source": "908ade2c-898f-4d5c-8647-aedbd4a3e092",
+        "episode": "ep-1",
+        "edition": "main"
+      },
+      {
+        "kind": "source",
+        "rev": 1,
+        "media": "de691423-b1dc-48d7-8df2-676514118f69",
+        "source": "908ade2c-898f-4d5c-8647-aedbd4a3e092",
+        "edition": "main",
+        "status": "active"
+      },
+      {
+        "kind": "progress",
+        "rev": 2,
+        "media": "de691423-b1dc-48d7-8df2-676514118f69",
+        "source": "908ade2c-898f-4d5c-8647-aedbd4a3e092",
+        "episode": "ep-1",
+        "position": 24,
+        "duration": 3900040,
+        "edition": "main"
+      }
+    ]
+  },
+  "stableFullWindow": true,
+  "settingsGets": 0
+}

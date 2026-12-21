@@ -1,0 +1,25 @@
+{
+  "basis": "older isolated ARM32 TV actual watched playback and real local Worker receipts; production never contacted",
+  "completionEvents": [
+    {
+      "episode": "ep-1",
+      "positionMs": 3898605,
+      "observedAtMs": 1797794102555
+    },
+    {
+      "episode": "ep-1",
+      "positionMs": 3900040,
+      "observedAtMs": 1797794104050
+    }
+  ],
+  "wallClockSpacingMs": 1495,
+  "positionDifferenceMs": 1435,
+  "fix": "Only fold the later passive terminal packet for same playback/session, identity and bound source revision, unchanged duration and monotonically advanced position. Do not fold seeks, restarts, different owners or sources.",
+  "hostCasesPerPlatform": 11,
+  "nativeWireIntoLocalWorker": [
+    "mobile→peer PASS",
+    "TV→peer PASS"
+  ],
+  "acceptedLatestNativePlayback": false,
+  "followupArtifact": "latest-endurance-terminal.json → devices.<platform>.naturalEnd"
+}

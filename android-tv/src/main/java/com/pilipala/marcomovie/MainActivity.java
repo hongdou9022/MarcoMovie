@@ -5035,6 +5035,7 @@ public final class MainActivity extends Activity {
     }
 
     void historyPage() {
+        ViewingLibrary.foreground(this);
         CatalogScreen.historyPage(this);
     }
 
@@ -5386,6 +5387,7 @@ public final class MainActivity extends Activity {
     @Override
     protected void onResume() {
         super.onResume();
+        ViewingLibrary.foreground(this);
         cloudSyncLifecycle.resume(this);
         CloudTvTvReceiver.resume(this);
         activeActivity = this;
@@ -5432,7 +5434,7 @@ public final class MainActivity extends Activity {
         cancelActiveTransition();
         if (markerHost != null) markerHost.abort();
         if (playerChrome != null) playerChrome.cancelEpisodeHoldSwitch();
-        savePlaybackHistory(true);
+        savePlaybackHistory(false);
         super.onPause();
     }
 

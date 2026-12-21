@@ -1,0 +1,14 @@
+{
+  "login": 200,
+  "capabilitiesHttp": 200,
+  "configHttp": 200,
+  "librarySync": true,
+  "interval": 90,
+  "sites": 20,
+  "withHttpPlugin": 20,
+  "typeCounts": {
+    "3": 20
+  },
+  "revision": "c7c6d35180251a2c2a5a9ee0cf5d17b9",
+  "logout": 200
+}

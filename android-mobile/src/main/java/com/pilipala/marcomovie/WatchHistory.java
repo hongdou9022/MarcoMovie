@@ -10,7 +10,7 @@ import org.json.*;
 
 /** Device-local bookmarks. Resolve fresh media URLs; never persist signed playback URLs. */
 final class WatchHistory {
-    static final int LIMIT = 60;
+    static final int LIMIT = 200;
     static final String CORRUPTED_PREF = "watch_history_corrupted";
     static volatile boolean historyCorrupted = false;
     private static final java.util.concurrent.atomic.AtomicLong REVISION =
@@ -64,6 +64,8 @@ final class WatchHistory {
         e.line = src.line;
         e.lineId = src.lineId;
         e.driveKey = src.driveKey;
+        e.cloudEpisode = src.cloudEpisode;
+        e.cloudEdition=src.cloudEdition;e.cloudMapping=src.cloudMapping;
         e.episode = src.episode;
         e.episodeKey = src.episodeKey;
         e.episodeMediaId = src.episodeMediaId;
@@ -217,6 +219,13 @@ final class WatchHistory {
     }
 
     static Future<String> enqueueUpsert(final Persistence persistence, final Entry entry) {
+        return enqueueUpsert(persistence, entry, false);
+    }
+
+    // The event travels with the exact snapshot on STORAGE_EXECUTOR, not a delayed time window.
+    private static final ThreadLocal<Boolean> playbackBoundary = new ThreadLocal<>();
+    static boolean atPlaybackBoundary() { return Boolean.TRUE.equals(playbackBoundary.get()); }
+    static Future<String> enqueueUpsert(final Persistence persistence, final Entry entry, final boolean boundary) {
         final Entry snapshot = cloneEntry(entry);
         return STORAGE_EXECUTOR.submit(
                 new Callable<String>() {
@@ -229,7 +238,9 @@ final class WatchHistory {
                         String current = persistence.readRaw();
                         String updated = upsert(current, snapshot);
                         if (updated != null && !updated.equals(current)) {
-                            persistence.writeState(updated, historyCorrupted);
+                            if (boundary) playbackBoundary.set(Boolean.TRUE);
+                            try { persistence.writeState(updated, historyCorrupted); }
+                            finally { playbackBoundary.remove(); }
                             bumpRevision();
                         }
                         return updated;
@@ -1556,6 +1567,8 @@ final class WatchHistory {
     }
 
     static final class Entry {
+        String cloudEpisode = "";
+        String cloudEdition = "main", cloudMapping = ""; // Account-private, bounded origin scope.
         String site,
                 id,
                 title,
@@ -1598,6 +1611,8 @@ final class WatchHistory {
                             .put("title", title != null ? title : "")
                             .put("poster", poster != null ? poster : "")
                             .put("line", line != null ? line : "")
+                            .put("cloudEpisode", cloudEpisode.isEmpty() ? null : cloudEpisode)
+                        .put("cloudEdition",cloudEdition).put("cloudMapping",cloudMapping.isEmpty()?null:cloudMapping)
                             .put("episode", episode != null ? episode : "")
                             .put("index", index)
                             .put("position", position)
@@ -1787,6 +1802,8 @@ final class WatchHistory {
                 e.line = optFirstSafeString(o, "line", "routeName", "playFrom");
                 e.lineId = optFirstSafeString(o, "lineId", "routeId");
                 e.driveKey = optFirstSafeString(o, "driveKey", "drive_key");
+                e.cloudEpisode = o.optString("cloudEpisode", "");
+            e.cloudEdition=o.optString("cloudEdition","main");e.cloudMapping=o.optString("cloudMapping","");
                 e.episode = optFirstSafeString(o, "episode", "episodeName", "episodeTitle", "ep");
                 e.episodeKey = optFirstSafeString(o, "episodeKey", "episode_key");
                 e.episodeMediaId =

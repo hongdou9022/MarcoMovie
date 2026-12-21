@@ -1221,7 +1221,7 @@ final class TvV17DetailScreen {
                                     a,
                                     this.video,
                                     () -> {
-                                        int targetIdx = SourcePreferences.lineIndex(a, this.video);
+                                        int targetIdx = SourcePreferences.lineIndex(a, null, this.video);
                                         selectInlineLine(
                                                 targetIdx, 0, true, "detail-line:" + targetIdx);
                                     });

@@ -13,6 +13,67 @@ final class SourcePreferences {
         return site.key + "\n" + baseApi;
     }
 
+    private static java.lang.ref.WeakReference<Object> samplePlayer =
+            new java.lang.ref.WeakReference<>(null);
+    private static String sampleKey = "";
+    private static int samplePosition;
+
+    private static String recentKey(Cms.Site site) {
+        return "recent_play_line." + java.util.UUID.nameUUIDFromBytes(
+                identity(site).getBytes(java.nio.charset.StandardCharsets.UTF_8));
+    }
+
+    private static String lineToken(Cms.Line line) {
+        String name = PlaybackLineSelection.lineKey(line);
+        return name.isEmpty() ? "" : java.util.UUID.nameUUIDFromBytes(
+                name.getBytes(java.nio.charset.StandardCharsets.UTF_8)).toString();
+    }
+
+    /** Save only after the active player advances. Never change an explicit in-session selection. */
+    static void notePlayback(MainActivity a, Cms.Site site) {
+        if (a == null || a.privateMode || a.prefs == null || site == null
+                || "live".equals(site.key) || a.player == null || a.activeLine == null) return;
+        try {
+            if (!a.player.isPlaying()) return;
+            String token = lineToken(a.activeLine);
+            if (token.isEmpty()) return;
+            String key = recentKey(site);
+            String sample = key + token;
+            int pos = a.player.getCurrentPosition();
+            if (samplePlayer.get() != a.player || !sample.equals(sampleKey) || pos < samplePosition) {
+                samplePlayer = new java.lang.ref.WeakReference<Object>(a.player);
+                sampleKey = sample;
+                samplePosition = pos;
+                return;
+            }
+            if (pos - samplePosition >= 1000 && !token.equals(a.prefs.getString(key, "")))
+                a.prefs.edit().putString(key, token).apply();
+        } catch (Exception ignored) {
+        }
+    }
+
+    private static void clearRecentDefaults(MainActivity a) {
+        if (a == null || a.prefs == null) return;
+        android.content.SharedPreferences.Editor edit = a.prefs.edit();
+        for (String key : a.prefs.getAll().keySet())
+            if (key.startsWith("recent_play_line.")) edit.remove(key);
+        edit.apply();
+    }
+
+    static int recentLineIndex(MainActivity a, Cms.Site site, List<Cms.Line> lines) {
+        if (a == null || a.privateMode || a.prefs == null || site == null || lines == null) return -1;
+        String token = a.prefs.getString(recentKey(site), "");
+        if (token.isEmpty()) return -1;
+        int found = -1;
+        for (int i = 0; i < lines.size(); i++) {
+            Cms.Line line = lines.get(i);
+            if (line == null || line.episodes.isEmpty() || !token.equals(lineToken(line))) continue;
+            if (found >= 0) return -1;
+            found = i;
+        }
+        return found;
+    }
+
     static boolean isPreferred(MainActivity a, Cms.Site site) {
         String pref = a.prefs.getString(Prefs.PREFERRED_SITE, "");
         if (pref.isEmpty()) return false;
@@ -163,12 +224,24 @@ final class SourcePreferences {
     }
 
     static int lineIndex(MainActivity a, Cms.Video video) {
+        return lineIndex(a, null, video);
+    }
+
+    static int lineIndex(MainActivity a, Cms.Site site, Cms.Video video) {
         if (video == null || video.lines == null || video.lines.isEmpty()) return 0;
+        int recent = recentLineIndex(a, site, video.lines);
         String preferred = a.prefs.getString(Prefs.PREFERRED_LINE, "");
         java.util.Set<String> loggedIn = new java.util.HashSet<>();
         try {
             loggedIn.addAll(NetdiskCookieSync.readVaultMap(a).keySet());
         } catch (Throwable ignored) {
+        }
+        if (recent >= 0) {
+            Cms.Line line = video.lines.get(recent);
+            String provider = detectLineProviderToken(line.name);
+            if ((line.name == null || !line.name.contains("待补链"))
+                    && (provider.isEmpty() || loggedIn.contains(provider)
+                            || ("uc".equals(provider) && loggedIn.contains("uc_tv")))) return recent;
         }
         return pickDefaultLineIndex(video.lines, preferred, loggedIn);
     }
@@ -198,6 +271,7 @@ final class SourcePreferences {
                 .setItems(
                         names,
                         (d, index) -> {
+                            clearRecentDefaults(a);
                             a.prefs
                                     .edit()
                                     .putString(

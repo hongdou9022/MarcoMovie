@@ -2830,6 +2830,23 @@ final class MobileDetailScreen {
                                         && liveHost.generation == a.generation) {
                                     liveHost.syncInlineDisplayState();
                                 }
+                                // The player queues its final checkpoint before notifying us.
+                                // Refresh only after that write has reached the history store.
+                                if (!a.privateMode && !a.switchingPrivacy) {
+                                    WatchHistory.STORAGE_EXECUTOR.execute(
+                                            () -> a.ui.post(
+                                                    () -> {
+                                                        if (a.isFinishing() || a.privateMode
+                                                                || a.switchingPrivacy
+                                                                || a.inlinePlayer != null
+                                                                || a.player != null
+                                                                || a.root == null) return;
+                                                        View button = a.root.findViewWithTag("detail-play");
+                                                        if (button == null || !(button.getParent() instanceof View)) return;
+                                                        Object refresh = ((View) button.getParent()).getTag();
+                                                        if (refresh instanceof Runnable) ((Runnable) refresh).run();
+                                                    }));
+                                }
                             });
             if (slot.getVisibility() == View.VISIBLE
                     && host != null
@@ -4883,6 +4900,12 @@ final class MobileDetailScreen {
                 view -> {
                     final Cms.Site targetSite = activeSiteRef[0];
                     final Cms.Video targetVideo = activeVideoRef[0];
+                    String current = a.prefs.getString(Prefs.FAVORITES, "[]");
+                    boolean wasFavorite = Favorites.contains(current, targetSite.key, targetVideo.id);
+                    if (!wasFavorite && Favorites.read(current).size() >= Favorites.LIMIT) {
+                        a.toast("收藏已满 " + Favorites.LIMIT + " 部，请先取消部分收藏");
+                        return;
+                    }
                     CloudSyncDialog.toggleFavoriteWithTombstone(
                             a,
                             targetSite.key,
@@ -4900,7 +4923,8 @@ final class MobileDetailScreen {
                                             MobileFavoritePostcard.peekBitmapFromView(posterHook));
                                 } else {
                                     MobileFavoritePostcard.dismissActive();
-                                    a.toast("已取消收藏");
+                                    if (wasFavorite) a.toast("已取消收藏");
+                                    else a.toast("未能加入收藏，请检查收藏数量");
                                 }
                             });
                 });
@@ -5490,7 +5514,7 @@ final class MobileDetailScreen {
                     String resolvedYearForLookup = activeMediaYearForVideo(curSite, v);
                     CrossSourceHistoryMerger.BookmarkMatchResult mergedBmResult =
                             CrossSourceHistoryMerger.findBestBookmarkForVideo(
-                                    a.watchHistory(),
+                                    ViewingLibrary.resumeHistory(a, curSite, v, a.watchHistory()),
                                     curSite,
                                     v,
                                     resolvedTmdbKeyForLookup,
@@ -5539,6 +5563,7 @@ final class MobileDetailScreen {
                                     || sameHistoryTitle(openingBookmark.title, v.title))) {
                         bookmark = openingBookmark;
                     }
+                    ViewingLibrary.bindEpisode(curSite, v, bookmark);
                     final WatchHistory.Entry remembered = bookmark;
                     final boolean rememberedFromCrossSource =
                             remembered != null && !Objects.equals(remembered.site, curSite.key);
@@ -5750,6 +5775,49 @@ final class MobileDetailScreen {
                         bmInfoRef[0] = bmInfo;
                     }
 
+                    // Refresh the existing controls without fetching detail or season data again.
+                    playBtnWrap.setTag((Runnable) () -> {
+                        if (a.isFinishing() || a.privateMode || a.switchingPrivacy
+                                || ticket != a.generation || a.current != screen
+                                || v != activeVideoRef[0] || curSite != activeSiteRef[0]) return;
+                        CrossSourceHistoryMerger.BookmarkMatchResult result =
+                                CrossSourceHistoryMerger.findBestBookmarkForVideo(
+                                        ViewingLibrary.resumeHistory(a, curSite, v, a.watchHistory()), curSite, v, resolvedTmdbKeyForLookup,
+                                        resolvedDoubanIdForLookup, resolvedYearForLookup,
+                                        crossSourceMergeEnabled);
+                        if (result == null || result.bookmark == null) return;
+                        WatchHistory.Entry latest = result.bookmark;
+                        ViewingLibrary.bindEpisode(curSite, v, latest);
+                        boolean cross = !Objects.equals(latest.site, curSite.key);
+                        PrimaryPlayAction action = cross
+                                ? resolveCrossSourcePlayAction(a, curSite, v, defaultLineIdx,
+                                        latest, false, null, -1, false, presentAiUnlocked,
+                                        presentStoredCleanMode)
+                                : resolvePrimaryPlayAction(v, defaultLineIdx, latest, false,
+                                        null, -1, presentAiUnlocked, presentStoredCleanMode);
+                        latestResolvedActionRef[0] = action;
+                        bindPrimaryPlayButton(a, curSite, v, playBtn, action, cross);
+                        if (cross && action.requiresReselection) return;
+                        String label = action.buttonLabel;
+                        String summary = cross ? "已同步跨源进度 [" + label + "]"
+                                : "已观看 [" + label + "]";
+                        int position = cross ? action.resumePositionMs : latest.position;
+                        if (position > 0) summary += " 至 " + PlaybackController.formatTime(position);
+                        if (!cross && action.line != null) summary += " · 线路：" + action.line.name;
+                        if (bmInfoRef[0] == null) {
+                            TextView info = a.text(summary, 12, p.textSecondary);
+                            info.setTag("detail-history-summary");
+                            info.setSingleLine(true);
+                            info.setEllipsize(TextUtils.TruncateAt.MIDDLE);
+                            info.setGravity(Gravity.CENTER);
+                            info.setPadding(a.dp(8), a.dp(8), a.dp(8), 0);
+                            playBtnWrap.addView(info, new LinearLayout.LayoutParams(-1, -2));
+                            bmInfoRef[0] = info;
+                        } else {
+                            bmInfoRef[0].setText(summary);
+                        }
+                    });
+
                     // Late-resolved TMDB/Douban alias match: if the initial render didn't have a
                     // cross-source bookmark yet (e.g. English vs Chinese title across sources),
                     // dynamically surface the newly matched cross-source progress once TMDB/Douban
@@ -5781,7 +5849,7 @@ final class MobileDetailScreen {
                                 String lateYear = activeMediaYearForVideo(curSite, v);
                                 CrossSourceHistoryMerger.BookmarkMatchResult lateRes =
                                         CrossSourceHistoryMerger.findBestBookmarkForVideo(
-                                                a.watchHistory(),
+                                                ViewingLibrary.resumeHistory(a, curSite, v, a.watchHistory()),
                                                 curSite,
                                                 v,
                                                 lateTmdb,
@@ -8106,7 +8174,7 @@ final class MobileDetailScreen {
 
                 TextView numPill =
                         a.text(
-                                String.valueOf(posIdx + 1),
+                                PlaybackLineSelection.displayLocator(ep.name, posIdx, false),
                                 13f,
                                 isCurrent ? p.accentOnFill : p.textPrimary);
                 numPill.setTag("episode:" + line.name + ":" + posIdx);
@@ -8170,7 +8238,8 @@ final class MobileDetailScreen {
                 selectionState.putNumPill(posIdx, numPill);
                 LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(-2, pillTouchPx);
                 lp.rightMargin = a.dp(8);
-                numRow.addView(numPill, lp);
+                EpisodeProgressMarks.bind(a, site.key, video.id, ep.name, posIdx, numPill);
+            numRow.addView(numPill, lp);
             }
         }
 
@@ -8221,7 +8290,7 @@ final class MobileDetailScreen {
             EpisodeDisplay disp =
                     parseEpisodeDisplay(
                             ep.name, posIdx + 1, renderAiUnlocked, renderStoredCleanMode);
-            String eBadgeText = "E" + String.format(Locale.US, "%02d", posIdx + 1);
+            String eBadgeText = PlaybackLineSelection.displayLocator(ep.name, posIdx, true);
 
             LinearLayout cardWrap = a.vertical();
             cardWrap.setTag("ep-card:" + line.name + ":" + posIdx);
@@ -8283,6 +8352,7 @@ final class MobileDetailScreen {
                         }
                         handleDetailEpisodeTap(a, site, video, line, ep, posIdx + 1, false);
                     };
+            EpisodeProgressMarks.bind(a, site.key, video.id, ep.name, posIdx, cardWrap);
             cardWrap.setOnClickListener(v -> playEpisodeCard.run());
             cardWrap.setOnLongClickListener(
                     v -> {
@@ -8883,7 +8953,8 @@ final class MobileDetailScreen {
                         });
                 LinearLayout.LayoutParams rLp = new LinearLayout.LayoutParams(-1, -2);
                 rLp.setMargins(a.dp(2), a.dp(4), a.dp(2), a.dp(4));
-                grid.addView(rowCard, rLp);
+                EpisodeProgressMarks.bind(a, site.key, video.id, ep.name, posIdx, rowCard);
+            grid.addView(rowCard, rLp);
                 continue;
             }
             if (i % cols == 0) {
@@ -8923,6 +8994,7 @@ final class MobileDetailScreen {
                     });
             LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(0, a.dp(42), 1f);
             lp.setMargins(a.dp(4), a.dp(4), a.dp(4), a.dp(4));
+            EpisodeProgressMarks.bind(a, site.key, video.id, ep.name, posIdx, cell);
             currentRow.addView(cell, lp);
         }
         if (!hasRichEpisodeMeta && currentRow != null && total % cols != 0) {

@@ -1,0 +1,472 @@
+{
+  "environment": "local Miniflare/SQLite; capacity extrapolation, not remote billing",
+  "accounts": 10,
+  "devices": 30,
+  "limits": {
+    "favorites": 500,
+    "history": 200,
+    "progress": 5000,
+    "pinned": 10,
+    "sourcesPerMedia": 5
+  },
+  "syntheticRetainedSessions": 4800,
+  "fullDBBytes": 88928256,
+  "emptyDBBytes": 421888,
+  "entityCounts": [
+    {
+      "kind": "favorite",
+      "n": 5000
+    },
+    {
+      "kind": "history",
+      "n": 2000
+    },
+    {
+      "kind": "media",
+      "n": 5000
+    },
+    {
+      "kind": "progress",
+      "n": 50000
+    },
+    {
+      "kind": "source",
+      "n": 25000
+    }
+  ],
+  "fullSnapshotRows": 87000,
+  "lastSlotRace": [
+    200,
+    409
+  ],
+  "backgroundOps": {
+    "daily": {
+      "queue": 20,
+      "doCalls": 0,
+      "r2puts": 0,
+      "r2gets": 0
+    },
+    "first": {
+      "queue": 0,
+      "doCalls": 1,
+      "r2puts": 0,
+      "r2gets": 1
+    },
+    "publish": {
+      "queue": 0,
+      "doCalls": 0,
+      "r2puts": 1,
+      "r2gets": 0
+    },
+    "unchanged": {
+      "queue": 0,
+      "doCalls": 0,
+      "r2puts": 0,
+      "r2gets": 1
+    }
+  },
+  "pageQueryPlan": [
+    "SEARCH library_entities USING INDEX library_page (user_id=? AND (rev,kind,key)>(?,?,?))"
+  ],
+  "metrics": {
+    "burst_30_login": {
+      "calls": 31,
+      "queries": 4.97,
+      "maxSQL": 5,
+      "reads": 5.71,
+      "writes": 9.35,
+      "meanMs": 1250.35,
+      "p95Ms": 1292.53,
+      "p99Ms": 1292.54,
+      "failed": 0
+    },
+    "full_snapshot_10_accounts": {
+      "calls": 870,
+      "queries": 4,
+      "maxSQL": 4,
+      "reads": 109,
+      "writes": 0,
+      "meanMs": 67.63,
+      "p95Ms": 72.53,
+      "p99Ms": 83.94,
+      "failed": 0
+    },
+    "steady_tick": {
+      "calls": 40,
+      "queries": 14,
+      "maxSQL": 14,
+      "reads": 40.15,
+      "writes": 6,
+      "meanMs": 14.54,
+      "p95Ms": 15.63,
+      "p99Ms": 16.91,
+      "failed": 0
+    },
+    "lost_response_replay": {
+      "calls": 1,
+      "queries": 7,
+      "maxSQL": 7,
+      "reads": 19,
+      "writes": 0,
+      "meanMs": 9.51,
+      "p95Ms": 9.51,
+      "p99Ms": 9.51,
+      "failed": 0
+    },
+    "peak_10_writers": {
+      "calls": 10,
+      "queries": 14,
+      "maxSQL": 14,
+      "reads": 40.9,
+      "writes": 6,
+      "meanMs": 149.51,
+      "p95Ms": 149.75,
+      "p99Ms": 149.75,
+      "failed": 0
+    },
+    "burst_30_states": {
+      "calls": 30,
+      "queries": 3,
+      "maxSQL": 3,
+      "reads": 7.67,
+      "writes": 0,
+      "meanMs": 161.42,
+      "p95Ms": 162.04,
+      "p99Ms": 162.05,
+      "failed": 0
+    },
+    "no_change_pull": {
+      "calls": 10,
+      "queries": 4,
+      "maxSQL": 4,
+      "reads": 8.9,
+      "writes": 0,
+      "meanMs": 46.19,
+      "p95Ms": 62.76,
+      "p99Ms": 62.76,
+      "failed": 0
+    },
+    "quota_rejection": {
+      "calls": 1,
+      "queries": 5,
+      "maxSQL": 5,
+      "reads": 18,
+      "writes": 0,
+      "meanMs": 9.21,
+      "p95Ms": 9.21,
+      "p99Ms": 9.21,
+      "failed": 1
+    },
+    "device_takeover": {
+      "calls": 6,
+      "queries": 8.5,
+      "maxSQL": 14,
+      "reads": 23.83,
+      "writes": 4,
+      "meanMs": 10.35,
+      "p95Ms": 15.74,
+      "p99Ms": 15.74,
+      "failed": 0
+    },
+    "offline_backlog": {
+      "calls": 24,
+      "queries": 14,
+      "maxSQL": 14,
+      "reads": 41,
+      "writes": 6,
+      "meanMs": 14.27,
+      "p95Ms": 15.16,
+      "p99Ms": 15.38,
+      "failed": 0
+    },
+    "cron_empty": {
+      "calls": 1,
+      "queries": 6,
+      "maxSQL": 6,
+      "reads": 46,
+      "writes": 1,
+      "meanMs": 11.44,
+      "p95Ms": 11.44,
+      "p99Ms": 11.44,
+      "failed": 0
+    },
+    "base_me": {
+      "calls": 3,
+      "queries": 2,
+      "maxSQL": 2,
+      "reads": 4,
+      "writes": 0,
+      "meanMs": 6.06,
+      "p95Ms": 6.59,
+      "p99Ms": 6.59,
+      "failed": 0
+    },
+    "base_devices": {
+      "calls": 3,
+      "queries": 2,
+      "maxSQL": 2,
+      "reads": 7,
+      "writes": 0,
+      "meanMs": 5.74,
+      "p95Ms": 5.84,
+      "p99Ms": 5.84,
+      "failed": 0
+    },
+    "base_pairs": {
+      "calls": 3,
+      "queries": 2,
+      "maxSQL": 2,
+      "reads": 5,
+      "writes": 0,
+      "meanMs": 6.61,
+      "p95Ms": 7.66,
+      "p99Ms": 7.66,
+      "failed": 0
+    },
+    "base_claim": {
+      "calls": 3,
+      "queries": 7,
+      "maxSQL": 7,
+      "reads": 16,
+      "writes": 0,
+      "meanMs": 8.6,
+      "p95Ms": 8.88,
+      "p99Ms": 8.88,
+      "failed": 0
+    },
+    "base_settings": {
+      "calls": 3,
+      "queries": 2,
+      "maxSQL": 2,
+      "reads": 4,
+      "writes": 0,
+      "meanMs": 7.33,
+      "p95Ms": 9.16,
+      "p99Ms": 9.16,
+      "failed": 0
+    },
+    "base_catalog": {
+      "calls": 3,
+      "queries": 5,
+      "maxSQL": 5,
+      "reads": 9,
+      "writes": 0,
+      "meanMs": 9.81,
+      "p95Ms": 12.37,
+      "p99Ms": 12.37,
+      "failed": 0
+    },
+    "base_adminUsers": {
+      "calls": 3,
+      "queries": 2,
+      "maxSQL": 2,
+      "reads": 13,
+      "writes": 0,
+      "meanMs": 6.2,
+      "p95Ms": 6.54,
+      "p99Ms": 6.54,
+      "failed": 0
+    },
+    "base_meSubscription": {
+      "calls": 3,
+      "queries": 3,
+      "maxSQL": 3,
+      "reads": 3,
+      "writes": 0,
+      "meanMs": 8.07,
+      "p95Ms": 8.09,
+      "p99Ms": 8.09,
+      "failed": 0
+    },
+    "base_daily20": {
+      "calls": 1,
+      "queries": 24,
+      "maxSQL": 24,
+      "reads": 222,
+      "writes": 240,
+      "meanMs": 55.21,
+      "p95Ms": 55.21,
+      "p99Ms": 55.21,
+      "failed": 0
+    },
+    "base_feed_first100": {
+      "calls": 1,
+      "queries": 18,
+      "maxSQL": 18,
+      "reads": 522,
+      "writes": 611,
+      "meanMs": 52.35,
+      "p95Ms": 52.35,
+      "p99Ms": 52.35,
+      "failed": 0
+    },
+    "base_publish": {
+      "calls": 1,
+      "queries": 6,
+      "maxSQL": 6,
+      "reads": 124,
+      "writes": 3,
+      "meanMs": 15.78,
+      "p95Ms": 15.78,
+      "p99Ms": 15.78,
+      "failed": 0
+    },
+    "base_feed_unchanged100": {
+      "calls": 1,
+      "queries": 6,
+      "maxSQL": 6,
+      "reads": 107,
+      "writes": 4,
+      "meanMs": 15.43,
+      "p95Ms": 15.43,
+      "p99Ms": 15.43,
+      "failed": 0
+    },
+    "cron_expired": {
+      "calls": 1,
+      "queries": 6,
+      "maxSQL": 6,
+      "reads": 151,
+      "writes": 30,
+      "meanMs": 11.17,
+      "p95Ms": 11.17,
+      "p99Ms": 11.17,
+      "failed": 0
+    },
+    "burst_30_write_and_recover": {
+      "calls": 60,
+      "queries": 10,
+      "maxSQL": 17,
+      "reads": 35.12,
+      "writes": 9.5,
+      "meanMs": 262.4,
+      "p95Ms": 440.47,
+      "p99Ms": 457.44,
+      "failed": 0
+    },
+    "event_favorite_remove": {
+      "calls": 1,
+      "queries": 14,
+      "maxSQL": 14,
+      "reads": 41,
+      "writes": 9,
+      "meanMs": 29.38,
+      "p95Ms": 29.38,
+      "p99Ms": 29.38,
+      "failed": 0
+    },
+    "event_favorite_restore": {
+      "calls": 1,
+      "queries": 13,
+      "maxSQL": 13,
+      "reads": 40,
+      "writes": 8,
+      "meanMs": 14,
+      "p95Ms": 14,
+      "p99Ms": 14,
+      "failed": 0
+    },
+    "event_new_episode_at_limit": {
+      "calls": 1,
+      "queries": 20,
+      "maxSQL": 20,
+      "reads": 211,
+      "writes": 29,
+      "meanMs": 21.1,
+      "p95Ms": 21.1,
+      "p99Ms": 21.1,
+      "failed": 0
+    },
+    "event_complete": {
+      "calls": 1,
+      "queries": 14,
+      "maxSQL": 14,
+      "reads": 40,
+      "writes": 7,
+      "meanMs": 14.97,
+      "p95Ms": 14.97,
+      "p99Ms": 14.97,
+      "failed": 0
+    }
+  },
+  "runSeconds": 69.558,
+  "tableIndexBytes": {
+    "library_state": 4096,
+    "sqlite_autoindex_library_state_1": 4096,
+    "library_devices": 12288,
+    "library_operations": 24576,
+    "library_ops_expiry": 16384,
+    "library_entities": 49868800,
+    "library_natural": 13783040,
+    "library_page": 8658944,
+    "library_by_media": 12877824,
+    "library_tomb": 4096,
+    "library_old_history": 229376,
+    "library_rank": 16384,
+    "library_orphans": 4096,
+    "library_strong_tmdb": 4096,
+    "library_strong_imdb": 4096,
+    "library_strong_douban": 4096,
+    "library_evict_done": 557056
+  },
+  "receiptMarginalBytesPerRow": 378.88,
+  "tombMarginalBytesPerRow": 539.648,
+  "steadyRowsPerStatement": [
+    [
+      3,
+      0
+    ],
+    [
+      1,
+      0
+    ],
+    [
+      3,
+      0
+    ],
+    [
+      0,
+      0
+    ],
+    [
+      12,
+      0
+    ],
+    [
+      2,
+      0
+    ],
+    [
+      6,
+      0
+    ],
+    [
+      1,
+      2
+    ],
+    [
+      1,
+      1
+    ],
+    [
+      0,
+      1
+    ],
+    [
+      0,
+      2
+    ],
+    [
+      1,
+      0
+    ],
+    [
+      5,
+      0
+    ],
+    [
+      3,
+      0
+    ]
+  ]
+}

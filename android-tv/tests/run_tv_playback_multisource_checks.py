@@ -8,6 +8,7 @@ import tempfile
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from android_compile_support import SUFFIX, compile_real_android_sources, ensure_android_jar, resolve_jdk_bin
+from legacy_settings_fixture import compile_legacy_settings
 
 ROOT = Path(__file__).resolve().parents[2]
 JDK = resolve_jdk_bin()
@@ -146,15 +147,25 @@ with tempfile.TemporaryDirectory(prefix="tv-playback-ms-checks-") as tmp:
         test_sources=[ROOT / "android-tv/tests/TvPlaybackMultiSourceChecks.java"],
     )
     run_cp = os.pathsep.join([str(stub_classes_dir)] + [str(p) for p in runtime_cp])
+    java = str(JDK / ("java" + SUFFIX))
+    main = "com.pilipala.marcomovie.TvPlaybackMultiSourceChecks"
+    # Verify the current production policy against the unmodified classes.
     subprocess.run(
-        [
-            str(JDK / ("java" + SUFFIX)),
-            "-Dfile.encoding=UTF-8",
-            "-cp",
-            run_cp,
-            "com.pilipala.marcomovie.TvPlaybackMultiSourceChecks",
-            str(work_dir / "store"),
-        ],
-        cwd=ROOT,
-        check=True,
+        [java, "-Dfile.encoding=UTF-8", "-cp", run_cp, main,
+         str(work_dir / "website-store"), "--website-only"],
+        cwd=ROOT, check=True,
+    )
+    # Run normal playback and source behavior against the production classes.
+    subprocess.run(
+        [java, "-Dfile.encoding=UTF-8", "-cp", run_cp, main, str(work_dir / "current-store")],
+        cwd=ROOT, check=True,
+    )
+    # Run the original archive transaction/fault checks against the isolated
+    # legacy settings path. All other classes remain the real compiled classes.
+    legacy = compile_legacy_settings(ROOT, work_dir, JDK / ("javac" + SUFFIX), run_cp)
+    legacy_cp = os.pathsep.join([str(legacy), run_cp])
+    subprocess.run(
+        [java, "-Dfile.encoding=UTF-8", "-cp", legacy_cp, main,
+         str(work_dir / "legacy-store"), "--legacy-archive"],
+        cwd=ROOT, check=True,
     )

@@ -1,0 +1,15 @@
+{
+  "state": "blocked; no acceptance or new TV APK for date revision",
+  "dateMobileVerified": "607cb8d5b6a080c23d4701ed01a21fa1a47d82ff4f021f60d87b0e225d0d1e2f",
+  "previousTvStillInDist": "2ac0aadc66e8bcfb8e1bc04f3b21861c7994880e349d8731dec5cba35d20b82d",
+  "dateTv": {
+    "JBR21_BT35": "host JVM access violation in Android build",
+    "MS21_BT35": "aapt2 compile of TV resources exited with 0xc0000005",
+    "MS21_BT36": "D8 host JVM native access violation, restricted to one host CPU and C1. Did not bypass native library, signature or ABI validation."
+  },
+  "hostSuccessDoesNotProveTV": "standalone Java classifiers pass; Android full signed TV date package not produced",
+  "nextStableHostCommand": "python -X utf8 scripts/build_android_tv.py",
+  "thenVerifyOnlyIfNewBuildSucceeded": "python -X utf8 docs/client-upgrade/android-library/al14-build-evidence.py --label date",
+  "mobileEmulator": "no further retries while existing personal MuMu is unstable",
+  "notDiagnosed": "No attribution to host hardware, OS or app vulnerability."
+}

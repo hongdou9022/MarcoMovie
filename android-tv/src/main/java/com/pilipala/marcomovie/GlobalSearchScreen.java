@@ -3617,32 +3617,10 @@ public final class GlobalSearchScreen implements AutoCloseable {
      * {@code ::8hex} stable keys pointing to the exact same {@code (type, api, primaryJar, ext)}).
      */
     static List<Cms.Site> deduplicateSearchSites(Cms.Config config, List<Cms.Site> sites) {
-        if (sites == null || sites.size() <= 1) {
-            return sites == null ? Collections.emptyList() : new ArrayList<>(sites);
-        }
-        List<Cms.Site> out = new ArrayList<>(sites.size());
-        Set<String> seen = new HashSet<>(sites.size() * 2);
-        for (Cms.Site site : sites) {
-            if (site == null) continue;
-            String api = site.api == null ? "" : site.api.trim();
-            String sig;
-            if (api.isEmpty()) {
-                sig = "key:" + (site.key == null ? "" : site.key);
-            } else if (site.supported() || HttpT4Engine.eligible(site)) {
-                // HTTP JSON/XML CMS & T4 endpoints never use spider JARs; collapse identical
-                // API URLs merged from multiple sub-depots.
-                sig = "http|" + site.type + "|" + api;
-            } else {
-                String jar =
-                        config != null
-                                ? site.primaryJar(config)
-                                : (site.jar == null ? "" : site.jar.trim());
-                String ext = site.ext == null ? "" : site.ext.toString().trim();
-                sig = site.type + "|" + api + "|" + jar + "|" + ext;
-            }
-            if (seen.add(sig)) {
-                out.add(site);
-            }
+        List<Cms.Site> out = new ArrayList<>();
+        Set<String> seen = new HashSet<>();
+        if (sites != null) for (Cms.Site site : sites) {
+            if (site != null && site.key != null && seen.add(site.key)) out.add(site);
         }
         return out;
     }
@@ -5183,7 +5161,7 @@ public final class GlobalSearchScreen implements AutoCloseable {
         }
         if (extraSites != null) {
             for (Cms.Site s : extraSites) {
-                if (s == null || !s.searchable || s.key == null || s.key.isEmpty()) continue;
+                if (s == null || s.key == null || s.key.isEmpty()) continue;
                 if (!seenRoutes.add(siteRouteFingerprint(s))) continue;
                 if (!seenKeys.add(s.key)) continue;
                 merged.add(s);
@@ -5269,7 +5247,6 @@ public final class GlobalSearchScreen implements AutoCloseable {
                                                             Cms.parseConfig(raw, origin);
                                                     for (Cms.Site s : depotCfg.sites) {
                                                         if (s == null
-                                                                || !s.searchable
                                                                 || "live-only-placeholder"
                                                                         .equals(s.key)
                                                                 || SourceController
@@ -5365,41 +5342,8 @@ public final class GlobalSearchScreen implements AutoCloseable {
     }
 
     private void refreshGroupScopeButton(List<Cms.Site> allAvailable) {
-        if (groupScopeBtn == null) return;
-        List<String> groups = collectSearchableGroups(allAvailable);
-        boolean multiDepots = hasMultipleDepots(a.config);
-        boolean allDepotsSelected = SEARCH_SCOPE_ALL_DEPOTS.equals(activeSearchGroup);
-        if (allDepotsSelected && !multiDepots) {
-            activeSearchGroup = "";
-            allDepotsSelected = false;
-        } else if (!allDepotsSelected
-                && !activeSearchGroup.isEmpty()
-                && !groups.contains(activeSearchGroup)) {
-            activeSearchGroup = "";
-        }
-        if (groups.size() < 2 && !multiDepots) {
-            activeSearchGroup = "";
-            groupScopeBtn.setVisibility(View.GONE);
-            return;
-        }
-        groupScopeBtn.setVisibility(View.VISIBLE);
-        groupScopeBtn.setText(
-                allDepotsSelected
-                        ? ("全部子仓(" + depotCount(a.config) + ") ▾")
-                        : (activeSearchGroup.isEmpty()
-                                ? "全部分组 ▾"
-                                : ("分组：" + activeSearchGroup + " ▾")));
-        if (groupScopeSpring != null) {
-            groupScopeSpring.refresh();
-        } else if (!groupScopeBtn.hasFocus()
-                && groupScopeBtn.getBackground() instanceof GradientDrawable) {
-            GradientDrawable gbg = (GradientDrawable) groupScopeBtn.getBackground();
-            boolean filteredGroup = !activeSearchGroup.isEmpty();
-            gbg.setColor(filteredGroup ? BG_FILTER_SELECTED : BG_FILTER);
-            gbg.setStroke(
-                    filteredGroup ? Math.max(1, a.dp(1)) : 0,
-                    filteredGroup ? BORDER_FILTER_SELECTED : Color.TRANSPARENT);
-        }
+        activeSearchGroup = "";
+        if (groupScopeBtn != null) groupScopeBtn.setVisibility(View.GONE);
     }
 
     private void chooseSearchGroup() {
@@ -5575,29 +5519,7 @@ public final class GlobalSearchScreen implements AutoCloseable {
         final int serial = ++searchSerial;
         List<Cms.Site> allAvailable = collectAvailableSearchSites();
         refreshGroupScopeButton(allAvailable);
-        if (SEARCH_SCOPE_ALL_DEPOTS.equals(activeSearchGroup) && hasMultipleDepots(a.config)) {
-            if (status != null) {
-                status.setText("正在汇集全部 " + depotCount(a.config) + " 个子仓站点…");
-            }
-            if (a.isTvDevice()) {
-                if (tvRecentScroll != null) tvRecentScroll.setVisibility(View.GONE);
-                if (tvRecentContainer != null) tvRecentContainer.setVisibility(View.GONE);
-                if (tvResultAdapter != null) tvResultAdapter.clearAll();
-                if (tvResultRecycler != null) tvResultRecycler.setVisibility(View.GONE);
-            } else {
-                resetGrid();
-            }
-            loadAllDepotSearchSitesAsync(
-                    a,
-                    allAvailable,
-                    mergedSites -> {
-                        if (!current() || serial != searchSerial) return;
-                        launchSearchWithCandidateSites(
-                                mergedSites, query, serial, preserveFilter, autoCollapseLeft);
-                    });
-            return;
-        }
-        List<Cms.Site> groupSites = filterSitesByGroup(allAvailable, activeSearchGroup);
+        List<Cms.Site> groupSites = allAvailable;
         launchSearchWithCandidateSites(groupSites, query, serial, preserveFilter, autoCollapseLeft);
     }
 
@@ -7235,6 +7157,9 @@ public final class GlobalSearchScreen implements AutoCloseable {
         return false;
     }
 
+    private void splitGroup(List<TvSearchMatcher.Hit> hits){TvGroupChoice.choose(a,hits,()->{lastAllCountKey="";lastAllRankedHits=null;renderResults();});}
+    private final Map<String,String> resultAnchors=new java.util.HashMap<>();
+    private int anchorQuery=-1;
     private List<TvSearchMatcher.Hit> collectRankedHitsForFilter(String filterKey) {
         if (submitted.isEmpty() || results.isEmpty()) return Collections.emptyList();
         boolean allFilter = filterKey == null || filterKey.isEmpty();
@@ -7243,6 +7168,21 @@ public final class GlobalSearchScreen implements AutoCloseable {
             return lastAllRankedHits;
         }
         List<TvSearchMatcher.Hit> hits = TvSearchMatcher.sourceHits(results.values(), filterKey);
+        if (allFilter) {
+            if(anchorQuery!=searchSerial){resultAnchors.clear();anchorQuery=searchSerial;}
+            List<TvSearchMatcher.Hit> grouped = new ArrayList<>();
+            java.util.Set<String> reserved=new java.util.HashSet<>();
+            for (List<TvSearchMatcher.Hit> base : SearchResultIdentity.group(hits,h -> h.video)) for(List<TvSearchMatcher.Hit> group:TvGroupChoice.partition(a,base)){
+                TvSearchMatcher.Hit first = group.get(0);
+                TvSearchMatcher.Hit display = new TvSearchMatcher.Hit(first.site, first.video);
+                display.alternatives = group;
+                String anchor=null;for(TvSearchMatcher.Hit h:group){String prior=resultAnchors.get(h.hitId().stableKey());if(prior!=null&&!reserved.contains(prior)){anchor=prior;break;}}
+                if(anchor==null)for(TvSearchMatcher.Hit h:group){String own=h.hitId().stableKey();if(!reserved.contains(own)){anchor=own;break;}}
+                if(anchor!=null){reserved.add(anchor);display.displayAnchor=anchor;for(TvSearchMatcher.Hit h:group)resultAnchors.put(h.hitId().stableKey(),anchor);}
+                grouped.add(display);
+            }
+            hits = grouped;
+        }
         if (allFilter) {
             lastAllCountKey = expectedKey;
             lastAllCountValue = hits.size();
@@ -7689,7 +7629,7 @@ public final class GlobalSearchScreen implements AutoCloseable {
             }
             LinearLayout card = posterCards.get(key);
             if (card == null) {
-                card = makeCard(hit.site, hit.video);
+                card = makeCard(hit);
                 posterCards.put(key, card);
             }
             if (card.getParent() instanceof ViewGroup)
@@ -8276,7 +8216,8 @@ public final class GlobalSearchScreen implements AutoCloseable {
                                 public boolean areContentsTheSame(int oldPos, int newPos) {
                                     TvSearchMatcher.Hit o = oldList.get(oldPos);
                                     TvSearchMatcher.Hit n = newList.get(newPos);
-                                    return TextUtils.equals(o.video.title, n.video.title)
+                                    return sameSearchSources(o, n)
+                                            && TextUtils.equals(o.video.title, n.video.title)
                                             && TextUtils.equals(o.video.year, n.video.year)
                                             && TextUtils.equals(o.video.remarks, n.video.remarks)
                                             && TextUtils.equals(o.video.tag, n.video.tag)
@@ -8443,7 +8384,8 @@ public final class GlobalSearchScreen implements AutoCloseable {
             final int seq = ++holder.bindSeq;
             holder.itemView.setTag(cardTag);
             holder.title.setText(video.title == null ? "" : video.title);
-            String origin = sourceLabel(site);
+            String origin = hit.alternatives != null && hit.alternatives.size() > 1
+                    ? hit.alternatives.size() + " 个来源" : sourceLabel(site);
             String metadata = formatCardMeta(video, site);
             holder.posterArt.setSourceName(origin);
             holder.meta.setText(metadata);
@@ -8513,6 +8455,22 @@ public final class GlobalSearchScreen implements AutoCloseable {
                         saveHistory(query);
                         a.openListing(site, video);
                     });
+            holder.itemView.setContentDescription(video.title + (hit.alternatives != null && hit.alternatives.size() > 1 ? "，长按确定选择来源" : ""));
+            holder.itemView.setOnLongClickListener(v -> {
+                        if (hit.alternatives == null || hit.alternatives.size() < 2) return false;
+                        String[] labels = new String[hit.alternatives.size()];
+                        for (int i = 0; i < labels.length; i++) {
+                            Cms.Site source = hit.alternatives.get(i).site;
+                            labels[i] = sourceLabel(source) + " · " + source.key;
+                        }
+                        new android.app.AlertDialog.Builder(a).setTitle("选择来源").setNeutralButton("不是同一部",(dlg,w)->splitGroup(hit.alternatives))
+                                .setItems(labels, (dialog, which) -> {
+                                    TvSearchMatcher.Hit source = hit.alternatives.get(which);
+                                    if (a.isSiteEnabledInMultiSource(source.site.key))
+                                        a.openListing(source.site, source.video);
+                                }).show();
+                        return true;
+            });
             holder.itemView.setOnFocusChangeListener(
                     (v, focused) -> {
                         if (holder.pendingPrefetch != null) {
@@ -8607,6 +8565,7 @@ public final class GlobalSearchScreen implements AutoCloseable {
             ImageLoader.unbindBitmapTarget(holder.posterArt);
             holder.posterArt.clearPoster();
             holder.itemView.setOnClickListener(null);
+            holder.itemView.setOnLongClickListener(null);
             holder.itemView.setOnFocusChangeListener(null);
             holder.itemView.setOnKeyListener(null);
         }
@@ -8726,7 +8685,21 @@ public final class GlobalSearchScreen implements AutoCloseable {
         }
     }
 
-    LinearLayout makeCard(final Cms.Site site, final Cms.Video video) {
+    private static boolean sameSearchSources(TvSearchMatcher.Hit a, TvSearchMatcher.Hit b) {
+        int sizeA = a.alternatives == null ? 1 : a.alternatives.size();
+        int sizeB = b.alternatives == null ? 1 : b.alternatives.size();
+        if (sizeA != sizeB) return false;
+        for (int i = 0; i < sizeA; i++) {
+            TvSearchMatcher.Hit left = a.alternatives == null ? a : a.alternatives.get(i);
+            TvSearchMatcher.Hit right = b.alternatives == null ? b : b.alternatives.get(i);
+            if (!left.hitId().equals(right.hitId())) return false;
+        }
+        return true;
+    }
+
+    LinearLayout makeCard(final TvSearchMatcher.Hit hit) {
+        final Cms.Site site = hit.site;
+        final Cms.Video video = hit.video;
         LinearLayout card = a.vertical();
         card.setPadding(a.dp(4), a.dp(4), a.dp(4), a.dp(8));
         ImageView poster = new ImageView(a);
@@ -8751,7 +8724,8 @@ public final class GlobalSearchScreen implements AutoCloseable {
         title.setEllipsize(TextUtils.TruncateAt.END);
         title.setPadding(a.dp(2), a.dp(6), 0, 0);
         card.addView(title);
-        TextView origin = a.text(formatCardMeta(video, site), 11, MainActivity.MUTED);
+        TextView origin = a.text(hit.alternatives != null && hit.alternatives.size() > 1
+                ? hit.alternatives.size() + " 个来源" : formatCardMeta(video, site), 11, MainActivity.MUTED);
         origin.setSingleLine(true);
         origin.setEllipsize(TextUtils.TruncateAt.END);
         card.addView(origin);
@@ -8773,6 +8747,22 @@ public final class GlobalSearchScreen implements AutoCloseable {
                     saveHistory(query);
                     a.openListing(site, video);
                 });
+        card.setContentDescription(video.title + (hit.alternatives != null && hit.alternatives.size() > 1 ? "，长按确定选择来源" : ""));
+        card.setOnLongClickListener(v -> {
+                    if (hit.alternatives == null || hit.alternatives.size() < 2) return false;
+                    String[] labels = new String[hit.alternatives.size()];
+                    for (int i = 0; i < labels.length; i++) {
+                        Cms.Site source = hit.alternatives.get(i).site;
+                        labels[i] = sourceLabel(source) + " · " + source.key;
+                    }
+                    new android.app.AlertDialog.Builder(a).setTitle("选择来源").setNeutralButton("不是同一部",(dlg,w)->splitGroup(hit.alternatives))
+                            .setItems(labels, (dialog, which) -> {
+                                TvSearchMatcher.Hit source = hit.alternatives.get(which);
+                                if (a.isSiteEnabledInMultiSource(source.site.key))
+                                    a.openListing(source.site, source.video);
+                            }).show();
+                    return true;
+        });
         card.setOnFocusChangeListener(
                 (view, selected) -> {
                     if (selected) sourceFocus.put(activeFilter, String.valueOf(card.getTag()));

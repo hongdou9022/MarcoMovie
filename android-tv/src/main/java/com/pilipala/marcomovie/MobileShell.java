@@ -2167,7 +2167,7 @@ final class MobileShell {
             a.gap(card, 10);
             addMobileActionBtn(
                     card,
-                    "从多端同步拉取配置与记录 (WebDAV / 局域网)",
+                    "网站观影同步与局域网互传",
                     0xff1e2724,
                     0xff5ac8fa,
                     () -> CloudSyncDialog.show(a, () -> MobileShell.show(a)));

@@ -363,7 +363,9 @@ public class MoviePlayer {
                 || lower.startsWith("omx.google.");
     }
 
-    private int lastHttpStatus, lastErrorTrack;
+    private int lastHttpStatus, lastErrorTrack, libraryRetryAfterSeconds;
+    public int libraryHttpStatus(){return lastHttpStatus;}
+    public int libraryRetryDelay(){return libraryRetryAfterSeconds;}
     private volatile boolean lastTlsError;
     private volatile Surface currentSurface;
     private volatile boolean firstFrameRenderedOnCurrentSurface;
@@ -1098,7 +1100,7 @@ public class MoviePlayer {
                                                                             .rendererFormat
                                                                             .sampleMimeType))
                                                     : C.TRACK_TYPE_UNKNOWN;
-                                    lastHttpStatus = 0;
+                                    lastHttpStatus = 0;libraryRetryAfterSeconds=0;
                                     lastTlsError = PlaybackFailure.isTlsError(error);
                                     lastStuckPlayer =
                                             error.errorCode == PlaybackException.ERROR_CODE_TIMEOUT
@@ -1115,6 +1117,7 @@ public class MoviePlayer {
                                                                             .InvalidResponseCodeException)
                                                                     cause)
                                                             .responseCode;
+                                            if(lastHttpStatus==429)libraryRetryAfterSeconds=TvPlaybackRecovery.retrySeconds(((androidx.media3.datasource.HttpDataSource.InvalidResponseCodeException)cause).headerFields,System.currentTimeMillis());
                                             break;
                                         }
                                     AppLog.w(
@@ -3701,7 +3704,12 @@ public class MoviePlayer {
                 androidx.media3.datasource.DataSpec template, long offset) {
             Map<String, String> reqHeaders = new LinkedHashMap<>(template.httpRequestHeaders);
             reqHeaders.put(HEADER_CHUNKED_CLIENT, "1");
-            reqHeaders.put("Range", "bytes=" + offset + "-");
+            // OkHttpDataSource derives Range from DataSpec.position. Supplying it
+            // twice makes strict origins reject otherwise valid resume requests.
+            for (java.util.Iterator<String> it = reqHeaders.keySet().iterator(); it.hasNext();) {
+                if ("Range".equalsIgnoreCase(it.next())) it.remove();
+            }
+            if (offset == 0L) reqHeaders.put("Range", "bytes=0-");
             return template.buildUpon()
                     .setPosition(offset)
                     .setLength(C.LENGTH_UNSET)

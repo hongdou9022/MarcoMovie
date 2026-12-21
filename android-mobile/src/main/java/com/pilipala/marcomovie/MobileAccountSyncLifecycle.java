@@ -11,14 +11,27 @@ final class MobileAccountSyncLifecycle {
     private MainActivity a;private boolean foreground;
     private long gen;
     private final Runnable periodic=new Runnable(){public void run(){if(!foreground)return;refresh();ui.postDelayed(this,300000L);}};
-    private final Runnable settle=()->{if(foreground&&a!=null&&!a.privateMode&&!CloudTvSession.get(a).username().isEmpty())disk.execute(()->{try{new MobileAccountSettings(a).sync();}catch(Exception retryLater){}});};
+    private final Runnable settle=()->{if(foreground&&a!=null&&!a.privateMode&&!CloudTvSession.get(a).username().isEmpty())disk.execute(()->{try{new MobileAccountSettings(a).syncEdits();}catch(Exception retryLater){}});};
     private final SharedPreferences.OnSharedPreferenceChangeListener listener=(p,k)->{
         MainActivity current=a;if(!foreground||current==null||current.privateMode||current.prefs==null)return;
+        if(!MobilePortableChange.relevant(k,p==current.prefs,p==current.mobilePrefs(),p==current.getSharedPreferences(DanmuSettingsPanel.PREFS_FILE,0)))return;
         final long g=CloudTvSession.get(current).generation();
         disk.execute(()->{try{if(foreground&&current==a&&g==CloudTvSession.get(current).generation()&&!current.privateMode)new MobileAccountSettings(current).changed();}catch(Exception ignored){}});
         ui.removeCallbacks(settle);ui.postDelayed(settle,1500L);
     };
-    private final Runnable connected=()->{if(foreground&&a!=null&&!a.privateMode)CloudTvMobilePanel.reconnected(a);};
+    private static boolean online(MainActivity a){
+        try{
+            ConnectivityManager cm=(ConnectivityManager)a.getSystemService(Context.CONNECTIVITY_SERVICE);
+            NetworkInfo network=cm==null?null:cm.getActiveNetworkInfo();
+            return network!=null&&network.isConnected();
+        }catch(RuntimeException ignored){return false;}
+    }
+    private final Runnable connected=()->{
+        MainActivity current=a;
+        if(!foreground||current==null||current.privateMode||current.isFinishing()||current.isDestroyed()||!online(current))return;
+        CloudTvMobilePanel.reconnected(current);
+        ViewingLibrary.foreground(current);
+    };
     private void refresh(){if(a==null||a.privateMode||CloudTvSession.get(a).username().isEmpty())return;CloudTvMobilePanel.refresh(a,false);}
     void resume(MainActivity value){
         if(foreground)pause();a=value;if(a.prefs==null)return;foreground=true;gen++;

@@ -5251,16 +5251,71 @@ public final class TvPlaybackMultiSourceChecks {
                 "a corrupt cached detail must not suppress the next source detail lookup");
     }
 
+    /** Runs only against unmodified production classes. */
+    private static void testWebsiteOnlyBackupRestore(File root) throws Exception {
+        File dir = new File(root, "website-only-restore");
+        dir.mkdirs();
+        MainActivity activity = makeMockActivity(dir);
+        File prefsFile = new File(dir, "prefs.json");
+        activity.prefs = makeFileBackedPrefs(prefsFile, null);
+        ConfigLibrary archive = new ConfigLibrary(dir);
+        String oldRaw = "{\"sites\":[{\"key\":\"old\",\"type\":1,\"api\":\"https://old.invalid/api\"}]}";
+        String incomingRaw = "{\"sites\":[{\"key\":\"new\",\"type\":1,\"api\":\"https://new.invalid/api\"}]}";
+        ConfigLibrary.Entry old = archive.remember(oldRaw, "https://old.invalid/config", "old", "", 1L);
+        File configFile = new File(dir, "config.json");
+        Files.write(configFile.toPath(), oldRaw.getBytes(StandardCharsets.UTF_8));
+        String before = activity.multiSourceStore.readState().toJson().toString();
+        org.json.JSONObject incoming = new org.json.JSONObject()
+                .put("name", "new").put("url", "https://new.invalid/config")
+                .put("rawContent", incomingRaw).put("enabled", true);
+        org.json.JSONArray subscriptions = new org.json.JSONArray().put(incoming);
+        org.json.JSONObject settings = new org.json.JSONObject()
+                .put(Prefs.REDUCED, true).put("saved_subscriptions", subscriptions);
+        SettingsScreen.BackupRestorePlan plan =
+                new SettingsScreen.BackupRestorePlan("https://new.invalid/config", incomingRaw,
+                        null, settings, subscriptions, null);
+        SettingsScreen.commitBackupRestoreOnWorker(activity, plan);
+        check(activity.prefs.getBoolean(Prefs.REDUCED, false),
+                "website restore applies allowed preferences");
+        check(archive.entries().size() == 1 && archive.entries().get(0).id.equals(old.id)
+                        && archive.raw(old).equals(oldRaw),
+                "website restore preserves the existing archive and rejects incoming subscriptions");
+        check(before.equals(activity.multiSourceStore.readState().toJson().toString()),
+                "website restore does not activate or change multi-source subscriptions");
+        check(activity.config == null
+                        && oldRaw.equals(new String(Files.readAllBytes(configFile.toPath()), StandardCharsets.UTF_8)),
+                "website restore does not activate the incoming configuration");
+        System.out.println("PASS website-only production backup restore");
+    }
+
     public static void main(String[] args) throws Exception {
-        testPendingSourceDetail();
-        testPlaybackFallbackProbeLimit();
-        testExpiredPlaybackRecovery();
+        if (args.length > 1 && "--website-only".equals(args[1])) {
+            testWebsiteOnlyBackupRestore(new File(args[0]));
+            return;
+        }
+        boolean legacyArchive = args.length > 1 && "--legacy-archive".equals(args[1]);
+        if (!legacyArchive) {
+            testPendingSourceDetail();
+            testPlaybackFallbackProbeLimit();
+            testExpiredPlaybackRecovery();
+        }
         File tmpRoot =
                 args.length > 0
                         ? new File(args[0])
                         : Files.createTempDirectory("tv-playback-ms-checks-").toFile();
         tmpRoot.mkdirs();
 
+        if (legacyArchive) {
+            testFourthRecheckReworkContracts(tmpRoot);
+            testFifthRecheckReworkContracts(tmpRoot);
+            testSixthRecheckReworkContracts(tmpRoot);
+            testSeventhRecheckReworkContracts(tmpRoot);
+            testEighthRecheckReworkContracts(tmpRoot);
+            testNinthRecheckReworkContracts(tmpRoot);
+            testTenthRecheckReworkContracts(tmpRoot);
+            System.out.println("PASS legacy archive transactions (" + passed + " checks)");
+            return;
+        }
         File syncDir = new File(tmpRoot, "synced-switches");
         ConfigLibrary library = new ConfigLibrary(syncDir);
         TvMultiSourceStore switches = new TvMultiSourceStore(syncDir);
@@ -5281,14 +5336,34 @@ public final class TvPlaybackMultiSourceChecks {
                 File.class, java.util.List.class, String.class);
         receive.setAccessible(true);
         receive.invoke(null, peerDir, payload, "{}");
+        check(!first.id.equals(second.id), "legacy subscriptions retain distinct identities");
+        check(payload.size() == 2 && payload.get(0).enabled && !payload.get(1).enabled,
+                "legacy fixture preserves independently enabled and disabled subscriptions");
+        check(!CloudSyncDialog.isSyncSubscriptionsEnabled(null),
+                "website-owned subscriptions cannot be enabled through WebDAV sync");
+        ConfigLibrary websiteLibrary = ConfigLibrary.forWebsiteClient(syncDir);
+        check(websiteLibrary.entries().isEmpty(), "website client cannot enumerate legacy subscriptions");
+        try {
+            websiteLibrary.remember(raw, "https://third.invalid/config", "C", "", 300L);
+            throw new AssertionError("website client accepted a manual subscription");
+        } catch (java.io.IOException expected) {
+            check(true, "website client rejects manual subscription writes");
+        }
         TvMultiSourceStore peer = new TvMultiSourceStore(peerDir);
         TvMultiSourceStore.State received = peer.readState();
-        check(received.findByLibraryEntryId(first.id).enabled && !received.findByLibraryEntryId(second.id).enabled,
-                "Cloud sync round trip persists both enabled and explicitly disabled subscriptions on a fresh TV");
-        peer.setSubscriptionEnabled(received.findByLibraryEntryId(first.id).id, false);
+        check(received.findByLibraryEntryId(first.id) == null
+                        && received.findByLibraryEntryId(second.id) == null
+                        && ConfigLibrary.forWebsiteClient(peerDir).entries().isEmpty(),
+                "legacy sync payload cannot restore enabled or disabled manual subscriptions");
         receive.invoke(null, peerDir, payload, "{}");
-        check(!peer.readState().findByLibraryEntryId(first.id).enabled,
-                "Repeating an older sync preserves the local disable");
+        check(peer.readState().findByLibraryEntryId(first.id) == null
+                        && peer.readState().findByLibraryEntryId(second.id) == null,
+                "repeating legacy sync cannot restore manual subscriptions");
+        java.util.List<ConfigLibrary.Entry> archived = library.entries();
+        check(archived.size() == 2 && archived.get(0).id.equals(first.id)
+                        && archived.get(1).id.equals(second.id)
+                        && library.raw(first).equals(raw) && library.raw(second).equals(raw),
+                "website-only policy preserves the distinct legacy archive and its order");
         testR7ReworkContracts();
         testNetdiskSharePages();
         testSpiderShareResponse();
@@ -5300,13 +5375,6 @@ public final class TvPlaybackMultiSourceChecks {
         testPostReviewReworkCounterexamples(tmpRoot);
         testSecondRecheckReworkContracts(tmpRoot);
         testThirdRecheckReworkContracts(tmpRoot);
-        testFourthRecheckReworkContracts(tmpRoot);
-        testFifthRecheckReworkContracts(tmpRoot);
-        testSixthRecheckReworkContracts(tmpRoot);
-        testSeventhRecheckReworkContracts(tmpRoot);
-        testEighthRecheckReworkContracts(tmpRoot);
-        testNinthRecheckReworkContracts(tmpRoot);
-        testTenthRecheckReworkContracts(tmpRoot);
         testEleventhRecheckReworkContracts();
         testTwelfthRecheckSameLineSeasonContracts();
         testRound5HistoryAndNetdiskRecoveryContracts();

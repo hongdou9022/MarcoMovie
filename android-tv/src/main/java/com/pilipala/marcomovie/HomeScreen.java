@@ -7,6 +7,7 @@ import android.graphics.drawable.GradientDrawable;
 import android.text.TextUtils;
 import android.view.Gravity;
 import android.view.View;
+import android.widget.Button;
 import android.widget.FrameLayout;
 import android.widget.ImageView;
 import android.widget.LinearLayout;
@@ -62,6 +63,7 @@ final class HomeScreen {
     final List<View> historyCards = new ArrayList<>(), tabs = new ArrayList<>();
     final List<List<View>> rows = new ArrayList<>();
     LinearLayout historyHost, content;
+    private View personalHistory, personalFavorites;
     LinearLayout curatedHost;
     View curatedHeroBtn;
     int curatedHeroHeightPx;
@@ -1194,6 +1196,31 @@ final class HomeScreen {
         } else {
             belowHeroWrap = a.body;
         }
+        personalHistory = null;
+        personalFavorites = null;
+        if (!a.privateMode && site != null && CloudTvManagedSites.tagged(site)) {
+            LinearLayout personal = a.row();
+            personal.setGravity(Gravity.CENTER_VERTICAL);
+            personal.setPadding(0, a.dp(6), 0, a.dp(12));
+            Button watching = a.navButton("继续观看", "home-personal-history", () -> {
+                WatchHistory.Entry resume = null;
+                for (WatchHistory.Entry e : ViewingLibrary.continuing(a, a.displayWatchHistory()))
+                    if (e != null && !e.complete()) { resume = e; break; }
+                if (resume != null) a.resumeHistory(resume);
+                else a.open(new MainActivity.Screen(a::historyPage), true);
+            });
+            Button favorites = a.navButton("我的收藏", "home-personal-favorites",
+                    () -> a.open(new MainActivity.Screen(() -> new FavoritesScreen(a).show()), true));
+            watching.setId(View.generateViewId());
+            favorites.setId(View.generateViewId());
+            personalHistory = watching;
+            personalFavorites = favorites;
+            personal.addView(watching, new LinearLayout.LayoutParams(-2, a.dp(42)));
+            LinearLayout.LayoutParams favLp = new LinearLayout.LayoutParams(-2, a.dp(42));
+            favLp.leftMargin = a.dp(10);
+            personal.addView(favorites, favLp);
+            belowHeroWrap.addView(personal, new LinearLayout.LayoutParams(-1, -2));
+        }
         historyHost = a.vertical();
         historyHost.setBackground(null);
         historyHost.setClipChildren(false);
@@ -2297,7 +2324,7 @@ final class HomeScreen {
             List<WatchHistory.Entry> recentEntries =
                     showHistory
                             ? selectCuratedRecentHistory(
-                                    a.displayWatchHistory(), a.privateMode, maxHistoryCards)
+                                    ViewingLibrary.continuing(a, a.displayWatchHistory()), a.privateMode, maxHistoryCards)
                             : java.util.Collections.emptyList();
             String nextSig =
                     (expandFullRow ? "F:" : "S:") + buildCuratedHistorySignature(recentEntries);
@@ -3426,7 +3453,7 @@ final class HomeScreen {
         List<WatchHistory.Entry> recentEntries =
                 showHistory
                         ? selectCuratedRecentHistory(
-                                a.displayWatchHistory(), a.privateMode, maxHistoryCards)
+                                ViewingLibrary.continuing(a, a.displayWatchHistory()), a.privateMode, maxHistoryCards)
                         : java.util.Collections.emptyList();
         String nextSig =
                 (expandFullRow ? "F:" : "S:") + buildCuratedHistorySignature(recentEntries);
@@ -3468,7 +3495,7 @@ final class HomeScreen {
         List<WatchHistory.Entry> recent =
                 showHistory
                         ? selectCuratedRecentHistory(
-                                a.displayWatchHistory(), a.privateMode, maxHistoryCards)
+                                ViewingLibrary.continuing(a, a.displayWatchHistory()), a.privateMode, maxHistoryCards)
                         : java.util.Collections.emptyList();
         lastCuratedHistorySig =
                 (expandHistoryFullRow ? "F:" : "S:") + buildCuratedHistorySignature(recent);
@@ -3719,7 +3746,9 @@ final class HomeScreen {
             TvV17PosterCard.artwork(a, art);
             artWrap.addView(art, new FrameLayout.LayoutParams(a.dp(cardW), cardH));
             TvV17PosterCard.bindArtworkContainer(artWrap, art);
-            if (shouldEagerLoadCuratedHistoryCard(a.isTvDevice(), i)) {
+            if ((entry.poster == null || entry.poster.isEmpty()) && LibraryPoster.managed(a, entry.site, entry.id)) {
+                FavoritesScreen.posterWhenVisible(a, entry.poster, entry.site, entry.id, art);
+            } else if (shouldEagerLoadCuratedHistoryCard(a.isTvDevice(), i)) {
                 a.poster(entry.poster, art);
             } else if (entry.poster != null && !entry.poster.trim().isEmpty()) {
                 art.setTag(entry.poster);
@@ -5624,7 +5653,7 @@ final class HomeScreen {
             LinearLayout.LayoutParams art = new LinearLayout.LayoutParams(a.dp(42), a.dp(60));
             art.rightMargin = a.dp(12);
             card.addView(image, art);
-            a.poster(e.poster, image);
+            FavoritesScreen.posterWhenVisible(a, e.poster, e.site, e.id, image);
             LinearLayout info = a.vertical();
             info.setGravity(Gravity.CENTER_VERTICAL);
             card.addView(info, new LinearLayout.LayoutParams(0, -1, 1));
@@ -7295,6 +7324,7 @@ final class HomeScreen {
         earlier.setNextFocusDownId(rows.isEmpty() ? more.getId() : rows.get(0).get(0).getId());
         more.setNextFocusUpId(
                 rows.isEmpty() ? aboveGridId : rows.get(rows.size() - 1).get(0).getId());
+
     }
 
     private List<List<View>> activeCuratedShelfRows() {
@@ -7364,7 +7394,7 @@ final class HomeScreen {
 
         List<List<View>> curatedShelfRows = activeCuratedShelfRows();
         int afterAllCuratedId =
-                !historyCards.isEmpty()
+                personalHistory != null ? personalHistory.getId() : !historyCards.isEmpty()
                         ? historyCards.get(0).getId()
                         : (sourceLibraryVisible ? source.getId() : View.NO_ID);
         int firstAfterHeroId =
@@ -7421,7 +7451,7 @@ final class HomeScreen {
         }
 
         int aboveHistoryId =
-                !curatedShelfRows.isEmpty()
+                personalFavorites != null ? personalFavorites.getId() : !curatedShelfRows.isEmpty()
                         ? curatedShelfRows.get(curatedShelfRows.size() - 1).get(0).getId()
                         : (curatedHeroBtn != null ? curatedHeroBtn.getId() : View.NO_ID);
 
@@ -7639,6 +7669,19 @@ final class HomeScreen {
         earlier.setNextFocusDownId(rows.isEmpty() ? more.getId() : rows.get(0).get(0).getId());
         more.setNextFocusUpId(
                 rows.isEmpty() ? aboveGridId : rows.get(rows.size() - 1).get(0).getId());
+        if (personalHistory != null && personalFavorites != null) {
+            int up = !curatedShelfRows.isEmpty()
+                    ? curatedShelfRows.get(curatedShelfRows.size() - 1).get(0).getId()
+                    : curatedHeroBtn != null ? curatedHeroBtn.getId()
+                    : topDockHomeId != View.NO_ID ? topDockHomeId : personalHistory.getId();
+            personalHistory.setNextFocusUpId(up);
+            personalFavorites.setNextFocusUpId(up);
+            personalHistory.setNextFocusRightId(personalFavorites.getId());
+            personalFavorites.setNextFocusLeftId(personalHistory.getId());
+            personalHistory.setNextFocusDownId(sourceLibraryVisible ? source.getId() : personalHistory.getId());
+            personalFavorites.setNextFocusDownId(sourceLibraryVisible ? source.getId() : personalFavorites.getId());
+            if (tvLeftDock) a.homeDock.leftEdge(personalHistory, false);
+        }
     }
 
     private static class CuratedShelfViewport extends android.widget.HorizontalScrollView {

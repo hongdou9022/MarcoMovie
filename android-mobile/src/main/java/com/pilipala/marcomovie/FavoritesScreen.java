@@ -11,18 +11,66 @@ final class FavoritesScreen {
         this.a = a;
     }
 
+
+    /** Bind artwork only after the card enters the visible viewport. */
+    static void posterWhenVisible(final MainActivity a, final String address, final ImageView image) {
+        posterWhenVisible(a, address, "", "", image);
+    }
+
+    static void posterWhenVisible(final MainActivity a, final String address, final String site, final String id, final ImageView image) {
+        if ((address == null || address.isEmpty()) && !LibraryPoster.managed(a, site, id)) return;
+        final class VisiblePoster implements View.OnAttachStateChangeListener,
+                ViewTreeObserver.OnGlobalLayoutListener, ViewTreeObserver.OnScrollChangedListener {
+            ViewTreeObserver observer;
+            boolean loaded;
+            final android.graphics.Rect bounds = new android.graphics.Rect();
+            void check() {
+                if (loaded || !image.isShown() || image.getWindowVisibility() != View.VISIBLE
+                        || !image.getGlobalVisibleRect(bounds) || bounds.isEmpty()) return;
+                loaded = true;
+                detach();
+                image.removeOnAttachStateChangeListener(this);
+                if (address != null && !address.isEmpty()) a.poster(address, image);
+                else LibraryPoster.load(a, site, id, image);
+                LibraryPoster.fallback(a, site, id, image, () -> image.getDrawable() == null, image::setImageBitmap);
+            }
+            void detach() {
+                if (observer != null && observer.isAlive()) {
+                    observer.removeOnGlobalLayoutListener(this);
+                    observer.removeOnScrollChangedListener(this);
+                }
+                observer = null;
+            }
+            public void onViewAttachedToWindow(View v) {
+                if (loaded) return;
+                observer = v.getViewTreeObserver();
+                observer.addOnGlobalLayoutListener(this);
+                observer.addOnScrollChangedListener(this);
+                v.post(this::check);
+            }
+            public void onViewDetachedFromWindow(View v) { detach(); }
+            public void onGlobalLayout() { check(); }
+            public void onScrollChanged() { check(); }
+        }
+        VisiblePoster listener = new VisiblePoster();
+        image.addOnAttachStateChangeListener(listener);
+        if (image.isAttachedToWindow()) listener.onViewAttachedToWindow(image);
+    }
+
     void show() {
+        ViewingLibrary.foreground(a);
         a.renderPage("我的收藏", "YOUR COLLECTION");
         List<Favorites.Entry> entries = Favorites.read(a.prefs.getString(Prefs.FAVORITES, "[]"));
+        a.paragraph(entries.size() + " / " + Favorites.LIMIT + " 部收藏");
         if (entries.isEmpty()) {
             a.paragraph("把喜欢的内容留在这里。打开影片详情，选择“加入收藏”。");
             if (!a.privateMode) {
                 a.addButton(
                         a.body,
                         a.navButton(
-                                "多端云同步",
+                                "观影同步",
                                 "favorites-cloud-sync",
-                                () -> CloudSyncDialog.show(a, a::refresh)));
+                                () -> ViewingLibrary.show(a, a::refresh)));
             }
             return;
         }
@@ -37,9 +85,9 @@ final class FavoritesScreen {
             if (!a.privateMode) {
                 Button syncBtn =
                         a.navButton(
-                                "多端云同步",
+                                "观影同步",
                                 "favorites-cloud-sync",
-                                () -> CloudSyncDialog.show(a, a::refresh));
+                                () -> ViewingLibrary.show(a, a::refresh));
                 topBar.addView(syncBtn, new LinearLayout.LayoutParams(-2, a.dp(36)));
             }
             a.body.addView(topBar, new LinearLayout.LayoutParams(-1, -2));
@@ -50,9 +98,9 @@ final class FavoritesScreen {
                 a.addButton(
                         a.body,
                         a.navButton(
-                                "多端云同步",
+                                "观影同步",
                                 "favorites-cloud-sync",
-                                () -> CloudSyncDialog.show(a, a::refresh)));
+                                () -> ViewingLibrary.show(a, a::refresh)));
             }
         }
         float screen = a.windowWidth() / a.getResources().getDisplayMetrics().density;
@@ -81,7 +129,7 @@ final class FavoritesScreen {
             poster.setBackground(a.bg(0xff29292e, 10));
             poster.setClipToOutline(true);
             card.addView(poster, new LinearLayout.LayoutParams(a.dp(width), a.dp(width * 1.5f)));
-            a.poster(e.poster, poster);
+            posterWhenVisible(a, e.poster, e.site, e.id, poster);
             TextView title = a.text(e.title, 13, MainActivity.WHITE);
             title.setSingleLine(true);
             title.setEllipsize(android.text.TextUtils.TruncateAt.END);
@@ -128,6 +176,7 @@ final class FavoritesScreen {
     }
 
     void open(Favorites.Entry e) {
+        if (ViewingLibrary.recoverFavorite(a, e)) return;
         Cms.Site found = null;
         if (a.config != null) for (Cms.Site s : a.config.sites) if (s.key.equals(e.site)) found = s;
         if (found == null || !a.available(found)) {
@@ -156,9 +205,10 @@ final class FavoritesScreen {
         new AppDialog.Builder(a)
                 .setTitle(e.title)
                 .setItems(
-                        new String[] {"打开详情", "取消收藏"},
+                        new String[] {"打开详情", ViewingLibrary.pinned(a, e.site, e.id) ? "取消置顶" : "置顶收藏", "取消收藏"},
                         (d, n) -> {
                             if (n == 0) open(e);
+                            else if (n == 1) { ViewingLibrary.pin(a, e.site, e.id, a::refresh); }
                             else {
                                 a.prefs
                                         .edit()

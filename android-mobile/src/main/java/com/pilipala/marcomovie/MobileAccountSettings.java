@@ -32,6 +32,8 @@ final class MobileAccountSettings {
             q.decide(field,shown.get("remote"),shown.getLong("seq"),local);
             if(!local){apply(new JSONObject().put(field,shown.get("remote")));q.project(local());}save(k,q);}
     }
+    // A renderer writing back an already-applied setting is not a remote change or an edit.
+    void syncEdits()throws Exception{synchronized(SYNC){long gen=s.generation();SharedPreferences target=a.prefs;synchronized(LOCK){ensure(gen,target);MobilePreferenceQueue q=capture(owner());if(q.revision>0&&q.edits.length()==0)return;}sync();}}
     void sync()throws Exception{
         synchronized(SYNC){long gen=s.generation();SharedPreferences target=a.prefs;ensure(gen,target);String k=owner();final String kind=s.kind();String path="/api/v2/me/settings/"+kind;
             MobilePreferenceQueue q;JSONObject seed;

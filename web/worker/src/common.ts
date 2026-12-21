@@ -6,6 +6,10 @@ export type Environ = {
   JOBS: Queue<Job>;
   PUBLISHER: DurableObjectNamespace;
   STAGE: string;
+  LIBRARY_SYNC_ENABLED?: string;
+  LIBRARY_PAGE_SECRET?: string;
+  LIBRARY_IDENTITY_ENABLED?: string;
+  LIBRARY_IDENTITY_ACCOUNTS?: string;
   BOOTSTRAP_SECRET?: string;
   CATALOG_KEY?: string;
 };

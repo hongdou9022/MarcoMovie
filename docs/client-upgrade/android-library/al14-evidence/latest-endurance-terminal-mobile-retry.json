@@ -1,0 +1,9 @@
+{
+  "basis": "existing test devices, fresh disposable device-specific sources, formal code equal to isolated DEX/SO; not physical or production provider",
+  "devices": {
+    "mobile": {
+      "status": "not passed",
+      "reason": "login failed; partial evidence retained"
+    }
+  }
+}

@@ -1,0 +1,14 @@
+{
+  "basis": "existing test devices, fresh disposable device-specific sources, formal code equal to isolated DEX/SO; not physical or production provider",
+  "devices": {
+    "mobile": {
+      "status": "not passed",
+      "reason": "play failed; partial evidence retained"
+    },
+    "tv": {
+      "status": "not passed",
+      "originalSha256": "2ac0aadc66e8bcfb8e1bc04f3b21861c7994880e349d8731dec5cba35d20b82d",
+      "reason": "sample failed; partial evidence retained"
+    }
+  }
+}

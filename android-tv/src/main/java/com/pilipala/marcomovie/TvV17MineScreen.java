@@ -443,7 +443,7 @@ final class TvV17MineScreen {
 
         ImageView art = new ImageView(a);
         art.setScaleType(ImageView.ScaleType.CENTER_CROP);
-        a.poster(entry.poster, art);
+        FavoritesScreen.posterWhenVisible(a, entry.poster, entry.site, entry.id, art);
         frame.addView(art, new FrameLayout.LayoutParams(-1, -1));
 
         // Cinematic bottom gradient scrim
@@ -599,7 +599,7 @@ final class TvV17MineScreen {
         ImageView art = new ImageView(a);
         TvV17PosterCard.artwork(a, art);
         card.addView(art, new LinearLayout.LayoutParams(-1, a.dp(202)));
-        a.poster(entry.poster, art);
+        FavoritesScreen.posterWhenVisible(a, entry.poster, entry.site, entry.id, art);
 
         TextView name = a.text(entry.title == null ? "" : entry.title, 14.5f, TvV17Theme.TEXT);
         name.setTypeface(Typeface.create("sans-serif-medium", Typeface.BOLD));

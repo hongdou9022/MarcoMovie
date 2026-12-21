@@ -23,11 +23,32 @@ final class CloudTvManagedSites {
         return api.startsWith("emby://account/")||api.startsWith("alist://mount/")||api.startsWith("cloudlib://")||
                ("local_drive".equals(s.key)&&"local://drive".equals(api))||(("cast".equals(s.key)||"download".equals(s.key))&&api.isEmpty());
     }
+    // Only a website-declared remote JAR can enter the native CSP pipeline.
+    // Never resolve a missing plug-in from a former local subscription.
+    static boolean csp(Cms.Site site) {
+        if (!CspEngine.eligible(site) || site.isExtTooLarge() || site.jar == null) return false;
+        String[] parts = site.jar.split("(?i);md5;", -1);
+        if (parts.length > 2 || (parts.length == 2 && !parts[1].matches("[0-9a-fA-F]{32}"))) return false;
+        try {
+            java.net.URI uri = new java.net.URI(parts[0]);
+            return uri.getHost() != null && uri.getUserInfo() == null
+                    && ("https".equalsIgnoreCase(uri.getScheme())
+                        || ("http".equalsIgnoreCase(uri.getScheme()) && parts.length == 2));
+        } catch (java.net.URISyntaxException malformed) {
+            return false;
+        }
+    }
     static SourceEngine managedEngine(MainActivity a,Cms.Site site)throws Exception{
         if(!tagged(site)){if(independent(site))return null;throw new java.io.IOException("此来源不属于当前网站目录");}
         if(!managed(a,site))throw new java.io.IOException("托管来源已退出、下架或账号已切换");
         if(HttpT4Engine.eligible(site))return new HttpT4Engine(site);
         if((site.type==0||site.type==1)&&site.supported())return new JsonCmsEngine(site);
+        if (csp(site) && a.config.sites.contains(site)) {
+            if (!a.prefs.getBoolean(Prefs.EXPERIMENTAL_CSP, true))
+                throw new java.io.IOException("此线路需要启用 CSP 引擎");
+            // SourceController owns the per-account engine queue and checks its epoch again.
+            return null;
+        }
         throw new java.io.IOException("此线路所需运行时不受支持");
     }
 }

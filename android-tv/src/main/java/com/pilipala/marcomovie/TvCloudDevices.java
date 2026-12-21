@@ -19,7 +19,7 @@ final class TvCloudDevices {
     static void show(MainActivity a){
         CloudTvTvStation s=CloudTvTvStation.of(a);long g=s.generation();
         worker.execute(()->{try{
-            JSONArray data=s.devices();String self=s.deviceId();
+            JSONArray data=s.devices(a);String self=s.deviceId();
             String[] ids=new String[data.length()],labels=new String[data.length()];boolean[] revoked=new boolean[ids.length];
             for(int i=0;i<ids.length;i++){
                 JSONObject item=data.getJSONObject(i);String id=ids[i]=item.getString("id");revoked[i]=item.optInt("revoked")==1||item.optBoolean("revoked");

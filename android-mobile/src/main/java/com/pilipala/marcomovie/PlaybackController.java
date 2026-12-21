@@ -399,7 +399,7 @@ final class PlaybackController {
             return false;
         }
         WatchHistory.Entry updated = WatchHistory.cloneEntry(bm);
-        if (currentPositionMs > updated.position) {
+        if (currentPositionMs > 0) { // A deliberate rewind may be behind the previous bookmark.
             updated.position = currentPositionMs;
         }
         a.historyFallbackBookmark = null;
@@ -509,19 +509,7 @@ final class PlaybackController {
     }
 
     static Cms.Episode findMatchingEpisode(Cms.Line targetLine, Cms.Line fromLine, Cms.Episode ep) {
-        if (targetLine == null || targetLine.episodes.isEmpty()) return null;
-        if (ep != null && ep.name != null) {
-            for (Cms.Episode candidate : targetLine.episodes) {
-                if (ep.name.equalsIgnoreCase(candidate.name)) {
-                    return candidate;
-                }
-            }
-        }
-        int idx = fromLine != null && ep != null ? fromLine.episodes.indexOf(ep) : 0;
-        if (idx >= 0 && idx < targetLine.episodes.size()) {
-            return targetLine.episodes.get(idx);
-        }
-        return targetLine.episodes.get(0);
+        return PlaybackLineSelection.matching(targetLine, ep);
     }
 
     static Cms.Episode matchUcShareFile(Cms.Line targetLine, JSONObject selected) {
@@ -574,6 +562,7 @@ final class PlaybackController {
 
     static void resolvePlayer(
             MainActivity a, Cms.Site s, Cms.Video v, Cms.Line line, Cms.Episode ep) {
+        MobileOriginCredits.remember(a,s,v);
         MobileFloatingMiniPlayer.closeIfActive(a, true);
         if (s != null
                 && MobileDownloads.DOWNLOAD_SITE_KEY.equals(s.key)
@@ -680,6 +669,10 @@ final class PlaybackController {
         }
         a.activeLine = line;
         a.activeEpisode = ep;
+        if (a.resumeAt==0 && a.prefs.getBoolean("cloudtv.resume",true) && line!=null && ep!=null) {
+            int position=ViewingLibrary.resume(a,s.key,v.id,ep.name,Math.max(0,line.episodes.indexOf(ep)));
+            if(position>0)a.resumeAt=position;
+        }
         if (a.resumeAt == 0 && a.prefs.getBoolean("cloudtv.resume",true)) {
             CrossSourceHistoryMerger.EpisodeResumeMatch savedMatch =
                     lookupSavedBookmarkResult(a, s, v, line, ep);
@@ -3764,6 +3757,17 @@ final class PlaybackController {
                 buf -> {
                     if (isFullscreenSessionActive(a, ticket, sessionId) && a.player == ready) {
                         SeekCommitGuard.forHost(a).buffering = buf;
+                        if(s!=null&&!"live".equals(s.key))MobileVodRecovery.event(a,ready,s,buf,
+                            ()->isFullscreenSessionActive(a,ticket,sessionId)&&a.player==ready&&a.foreground&&a.prepared&&a.playing&&!SeekCommitGuard.forHost(a).isPendingSeek(),
+                            ()->{if(!MobileVodRecovery.budget(ep,android.os.SystemClock.elapsedRealtime(),false)||v==null||v.lines==null||a.activeLine==null)return;
+                                java.util.Set<String> seen=PlaybackLineSelection.tried(ep,a.activeLine);
+                                MobileLineJournal.observe(a,ready,s.key,v.id,a.activeLine,ep.name,2);
+                                for(Cms.Line alt:MobileLineJournal.ranked(a,s,v,a.activeLine,ep,v.lines)){if(alt==a.activeLine||seen.contains(PlaybackLineSelection.lineKey(alt)))continue;
+                                  Cms.Episode candidate=PlaybackLineSelection.matching(alt,a.activeEpisode==null?ep:a.activeEpisode);
+                                  if(candidate==null||!canAutoHopToLine(a,s,alt,candidate))continue;
+                                  PlaybackLineSelection.markHop(ep,a.activeLine,candidate);MobileVodRecovery.mark(candidate);a.resumeAt=MobileTransferClock.confirmed(ep,candidate,ready.getCurrentPosition(),ready.getDuration());
+                                  a.toast("线路持续卡顿，切换至 "+alt.name);rememberEpisodeOnBackStack(a,alt,candidate);resolvePlayer(a,s,v,alt,candidate);return;
+                                }});
                         if ("live".equals(s.key)) {
                             if (buf) {
                                 cancelFullscreenLiveHealthyReset(a);
@@ -3790,6 +3794,7 @@ final class PlaybackController {
                         scheduleFullscreenLiveHealthyReset(a, ticket, sessionId, ready, ep);
                     }
                     a.prepared = true;
+                    if(ep.media!=null && ep.media.has("_al14OriginDurationMs") && !MobileTransferClock.comparable(ep.media.optInt("_al14OriginDurationMs"),mp.getDuration(),true)){a.resumeAt=0;android.widget.Toast.makeText(a,"两条线路时长差异过大，未沿用原播放时间",android.widget.Toast.LENGTH_LONG).show();}
                     a.historyFallbackInFlight = false;
                     a.historyFallbackBookmark = null;
                     if (a.migratingHistoryOldKey != null) {
@@ -3944,6 +3949,7 @@ final class PlaybackController {
                                 450L);
                         return;
                     }
+                    if (!"live".equals(s.key) && curDur>0 && curPos>=curDur-1500) ViewingLibrary.observeFrame(a,s.key,v.id,ep.name,ready,true);
                     if (a.playingBookmark != null) {
                         if (curDur > 0) {
                             a.playingBookmark.duration = curDur;
@@ -3966,6 +3972,7 @@ final class PlaybackController {
                             || sessionId != a.fullscreenPlaybackSession
                             || a.player != ready
                             || isFullscreenIsoProbeInFlight(a, ready)) return true;
+                    String libraryHold=MobileVodRecovery.holdMessage(a,s,mp,what);if(libraryHold!=null){a.playStatus.setText(libraryHold);a.toast(libraryHold);return true;}
                     cancelFullscreenLiveStallWatchdog(a);
                     cancelFullscreenLiveHealthyReset(a);
                     if (a.markerHost != null) a.markerHost.abort();
@@ -4131,11 +4138,12 @@ final class PlaybackController {
                                         Cms.Episode chosenHopEp = null;
                                         Cms.Episode refEp =
                                                 a.activeEpisode != null ? a.activeEpisode : ep;
-                                        for (int off = 1; off < v.lines.size(); off++) {
-                                            Cms.Line candLine =
-                                                    v.lines.get(
-                                                            (curLineIdx + off) % v.lines.size());
-                                            if (candLine == null || candLine == a.activeLine)
+                                        java.util.Set<String> tried =
+                                                PlaybackLineSelection.tried(ep, a.activeLine);
+                                        MobileLineJournal.observe(a,mp,s.key,v.id,a.activeLine,refEp.name,0);
+                                        for (Cms.Line candLine : MobileLineJournal.ranked(a,s,v,a.activeLine,refEp,v.lines)) {
+                                            if (candLine == null || candLine == a.activeLine
+                                                    || tried.contains(PlaybackLineSelection.lineKey(candLine)))
                                                 continue;
                                             Cms.Episode candEp =
                                                     findMatchingEpisode(
@@ -4150,11 +4158,9 @@ final class PlaybackController {
                                         final Cms.Line nextLine = chosenHopLine;
                                         final Cms.Episode nextEp = chosenHopEp;
                                         if (nextLine != null && nextEp != null) {
-                                            try {
-                                                nextEp.media.put("_lineHopCount", hopCount + 1);
-                                            } catch (Exception ignored) {
-                                            }
-                                            a.resumeAt = mp.getCurrentPosition();
+                                            PlaybackLineSelection.markHop(ep, a.activeLine, nextEp);
+                                            MobileVodRecovery.mark(nextEp);
+                                            a.resumeAt = MobileTransferClock.confirmed(ep, nextEp, mp.getCurrentPosition(),mp.getDuration());
                                             a.playStatus.setText(
                                                     "当前线路异常，正在切换至 " + nextLine.name + "…");
                                             final Cms.Line origLine = a.activeLine;
@@ -4494,6 +4500,7 @@ final class PlaybackController {
                 || a.player == null
                 || !a.prepared) return;
         a.syncAutoPip();
+        SourcePreferences.notePlayback(a, a.playbackControls != null ? a.playbackControls.site : null);
         updateInMemoryBookmark(a);
         savePlaybackHistory(a, false);
         try {
@@ -4939,6 +4946,8 @@ final class PlaybackController {
     static void savePlaybackHistory(MainActivity a, boolean force) {
         if (a.privateMode) return;
         if (a.player == null || !a.prepared || a.playingBookmark == null) return;
+        MobileLineJournal.observe(a,a.player,a.playingBookmark.site,a.playingBookmark.id,a.activeLine,a.playingBookmark.episode,1);
+        ViewingLibrary.observeFrame(a,a.playingBookmark.site,a.playingBookmark.id,a.playingBookmark.episode,a.player,false);
         updateInMemoryBookmark(a);
         if (a.playingBookmark.position < 1000 && a.playingBookmark.position == 0) return;
         long now = System.currentTimeMillis();
@@ -4946,7 +4955,7 @@ final class PlaybackController {
         a.lastBookmarkSave = now;
         final WatchHistory.Entry snapshot = cloneBookmark(a.playingBookmark);
         if (a.prefs != null && snapshot != null) {
-            WatchHistory.enqueueUpsert(a.historyPersistence(), snapshot);
+            WatchHistory.enqueueUpsert(a.historyPersistence(), snapshot, force);
             MobileDynamicPill.markPlaybackReturned();
         }
         CloudSyncDialog.scheduleAutoPush(a, force);

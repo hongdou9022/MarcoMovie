@@ -861,6 +861,21 @@ public final class LocalProxyRangeChecks {
             String boundHost =
                     TvLanConfigBridge.armOnHost(null, null, resolver, "127.0.0.1", 0, 60_000L);
             int port = TvLanConfigBridge.boundPortForTest();
+            if (TvWebsiteSources.websiteOnly()) {
+                check(boundHost.isEmpty() && port <= 0 && !TvLanConfigBridge.isArmedNow(),
+                        "CT-09: LAN configuration is inert; no socket or resolver call");
+                check(lastParams.isEmpty(), "CT-09: denied LAN arming cannot modify any configuration");
+                check(TvLanConfigBridge.isAllowedLanConfigRoute("/proxy", Collections.singletonMap("do","settings"))
+                        && TvLanConfigBridge.isAllowedLanConfigRoute("/proxy", Collections.singletonMap("do","ck")),
+                        "standalone route classification still recognizes non-media plugin config");
+                for (String blocked : new String[]{"js","hls","seg","danmu","refresh"})
+                    check(!TvLanConfigBridge.isAllowedLanConfigRoute("/proxy", Collections.singletonMap("do",blocked)),
+                            "standalone route filter blocks " + blocked);
+                check(!TvLanConfigBridge.isAllowedLanConfigRoute("/api/config",Collections.emptyMap())
+                        && !TvLanConfigBridge.isAllowedLanConfigRoute("/kcache/item",Collections.emptyMap()),
+                        "route filter does not grant import/file routes");
+                return;
+            }
             check(
                     "127.0.0.1".equals(boundHost) && port > 0,
                     "TvLanConfigBridge binds dedicated LAN listener when armed");

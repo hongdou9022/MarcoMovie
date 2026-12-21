@@ -470,7 +470,9 @@ public final class Cms {
                 action,
                 tag,
                 doubanScore = "",
-                doubanId = "";
+                doubanId = "",
+                tmdbSeriesId = "",
+                tmdbMovieId = "";
         public final List<Line> lines = new ArrayList<>();
     }
 
@@ -4241,6 +4243,14 @@ public final class Cms {
         String rawDbId =
                 optSafeString(j, "vod_douban_id", optSafeString(j, "douban_id", "")).trim();
         v.doubanId = rawDbId.matches("\\d{5,12}") ? rawDbId : "";
+        String typedTmdb = optSafeString(j, "tmdb_type", "").trim();
+        String series = optSafeString(j, "tmdb_series_id", "").trim();
+        String movie = optSafeString(j, "tmdb_movie_id", "").trim();
+        String generic = optSafeString(j, "tmdb_id", optSafeString(j, "vod_tmdb_id", "")).trim();
+        if ("tv".equalsIgnoreCase(typedTmdb) && series.isEmpty()) series=generic;
+        if ("movie".equalsIgnoreCase(typedTmdb) && movie.isEmpty()) movie=generic;
+        if (!"movie".equalsIgnoreCase(typedTmdb) && series.matches("[1-9][0-9]{0,9}")) v.tmdbSeriesId=series;
+        if (!"tv".equalsIgnoreCase(typedTmdb) && movie.matches("[1-9][0-9]{0,9}")) v.tmdbMovieId=movie;
         v.description =
                 optSafeString(j, "vod_content", "")
                         .replaceAll("<[^>]*>", " ")

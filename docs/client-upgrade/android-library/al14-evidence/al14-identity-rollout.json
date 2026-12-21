@@ -1,0 +1,10 @@
+{
+  "environment": "isolated persisted D1 with live fixture restart",
+  "legacy0007WorksBeforeMigration": true,
+  "readOnlyDoesNotPromote": true,
+  "promotedReadsSurvivePause": true,
+  "v1StillWorksForOtherAccount": true,
+  "pausedDoesNotConsumePending": true,
+  "replayAfterRestart": true,
+  "explicitPendingCommittedAfterUnpause": true
+}

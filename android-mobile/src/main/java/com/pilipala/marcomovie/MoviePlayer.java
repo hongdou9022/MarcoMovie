@@ -292,7 +292,9 @@ public class MoviePlayer {
     private volatile boolean audioOutOffload;
     private volatile boolean audioOutTunneling;
     private volatile int audioOutBufferSize = -1;
-    private int lastHttpStatus, lastErrorTrack;
+    private int lastHttpStatus, lastErrorTrack, libraryRetryAfterSeconds;
+    public int libraryHttpStatus(){return lastHttpStatus;}
+    public int libraryRetryDelay(){return libraryRetryAfterSeconds;}
     private org.json.JSONObject options = new org.json.JSONObject();
     private DefaultMediaSourceFactory mediaSourceFactory;
     private androidx.media3.datasource.DataSource.Factory subtitleDataSourceFactory;
@@ -952,7 +954,7 @@ public class MoviePlayer {
                                                                             .rendererFormat
                                                                             .sampleMimeType))
                                                     : C.TRACK_TYPE_UNKNOWN;
-                                    lastHttpStatus = 0;
+                                    lastHttpStatus = 0;libraryRetryAfterSeconds=0;
                                     for (Throwable cause = error;
                                             cause != null;
                                             cause = cause.getCause())
@@ -965,6 +967,7 @@ public class MoviePlayer {
                                                                             .InvalidResponseCodeException)
                                                                     cause)
                                                             .responseCode;
+                                            if(lastHttpStatus==429)libraryRetryAfterSeconds=MobileVodRecovery.retrySeconds(((androidx.media3.datasource.HttpDataSource.InvalidResponseCodeException)cause).headerFields,System.currentTimeMillis());
                                             break;
                                         }
                                     if (errorListener != null)
@@ -3389,7 +3392,12 @@ public class MoviePlayer {
                 androidx.media3.datasource.DataSpec template, long offset) {
             Map<String, String> reqHeaders = new LinkedHashMap<>(template.httpRequestHeaders);
             reqHeaders.put(HEADER_CHUNKED_CLIENT, "1");
-            reqHeaders.put("Range", "bytes=" + offset + "-");
+            // Media3 supplies a nonzero seek range from DataSpec.position.
+            // Only the initial request needs the application's explicit header.
+            for (java.util.Iterator<String> names = reqHeaders.keySet().iterator(); names.hasNext();) {
+                if ("Range".equalsIgnoreCase(names.next())) names.remove();
+            }
+            if (offset == 0L) reqHeaders.put("Range", "bytes=0-");
             return template.buildUpon()
                     .setPosition(offset)
                     .setLength(C.LENGTH_UNSET)

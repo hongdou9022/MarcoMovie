@@ -1,0 +1,2081 @@
+{
+  "basis": "owned synthetic local origin; distinct device; no private source/plugin",
+  "rows": [
+    {
+      "case": "P03",
+      "mode": "missing",
+      "status": "NOT VERIFIED",
+      "samples": [
+        {
+          "top": true,
+          "alive": true,
+          "moving": false,
+          "audio": false,
+          "elapsedS": 10.29
+        },
+        {
+          "top": true,
+          "alive": true,
+          "moving": false,
+          "audio": false,
+          "elapsedS": 11.93
+        },
+        {
+          "top": true,
+          "alive": true,
+          "moving": false,
+          "audio": false,
+          "elapsedS": 13.58
+        },
+        {
+          "top": true,
+          "alive": true,
+          "moving": false,
+          "audio": false,
+          "elapsedS": 15.22
+        },
+        {
+          "top": true,
+          "alive": true,
+          "moving": false,
+          "audio": false,
+          "elapsedS": 16.87
+        },
+        {
+          "top": true,
+          "alive": true,
+          "moving": false,
+          "audio": false,
+          "elapsedS": 18.51
+        },
+        {
+          "top": true,
+          "alive": true,
+          "moving": false,
+          "audio": false,
+          "elapsedS": 20.16
+        },
+        {
+          "top": true,
+          "alive": true,
+          "moving": false,
+          "audio": false,
+          "elapsedS": 21.8
+        },
+        {
+          "top": true,
+          "alive": true,
+          "moving": false,
+          "audio": false,
+          "elapsedS": 23.44
+        },
+        {
+          "top": true,
+          "alive": true,
+          "moving": false,
+          "audio": false,
+          "elapsedS": 25.08
+        },
+        {
+          "top": true,
+          "alive": true,
+          "moving": false,
+          "audio": false,
+          "elapsedS": 26.72
+        },
+        {
+          "top": true,
+          "alive": true,
+          "moving": false,
+          "audio": false,
+          "elapsedS": 28.36
+        },
+        {
+          "top": true,
+          "alive": true,
+          "moving": false,
+          "audio": false,
+          "elapsedS": 30.0
+        },
+        {
+          "top": true,
+          "alive": true,
+          "moving": false,
+          "audio": false,
+          "elapsedS": 31.64
+        },
+        {
+          "top": true,
+          "alive": true,
+          "moving": false,
+          "audio": false,
+          "elapsedS": 33.29
+        },
+        {
+          "top": true,
+          "alive": true,
+          "moving": false,
+          "audio": false,
+          "elapsedS": 34.93
+        },
+        {
+          "top": true,
+          "alive": true,
+          "moving": false,
+          "audio": false,
+          "elapsedS": 36.57
+        },
+        {
+          "top": true,
+          "alive": true,
+          "moving": false,
+          "audio": false,
+          "elapsedS": 38.21
+        },
+        {
+          "top": true,
+          "alive": true,
+          "moving": false,
+          "audio": false,
+          "elapsedS": 39.86
+        },
+        {
+          "top": true,
+          "alive": true,
+          "moving": false,
+          "audio": false,
+          "elapsedS": 41.5
+        },
+        {
+          "top": true,
+          "alive": true,
+          "moving": false,
+          "audio": false,
+          "elapsedS": 43.17
+        },
+        {
+          "top": true,
+          "alive": true,
+          "moving": false,
+          "audio": false,
+          "elapsedS": 44.82
+        },
+        {
+          "top": true,
+          "alive": true,
+          "moving": false,
+          "audio": false,
+          "elapsedS": 46.46
+        },
+        {
+          "top": true,
+          "alive": true,
+          "moving": false,
+          "audio": false,
+          "elapsedS": 48.1
+        }
+      ],
+      "realProvider": false,
+      "initialNativeNavigationExit": 1,
+      "pssKiBAfterNavigation": 130661,
+      "cloudAfterNavigation": {
+        "rev": 2,
+        "rows": [
+          {
+            "kind": "history",
+            "rev": 1,
+            "media": "de691423-b1dc-48d7-8df2-676514118f69",
+            "source": "908ade2c-898f-4d5c-8647-aedbd4a3e092",
+            "episode": "ep-1",
+            "edition": "main"
+          },
+          {
+            "kind": "source",
+            "rev": 1,
+            "media": "de691423-b1dc-48d7-8df2-676514118f69",
+            "source": "908ade2c-898f-4d5c-8647-aedbd4a3e092",
+            "edition": "main",
+            "status": "active"
+          },
+          {
+            "kind": "progress",
+            "rev": 2,
+            "media": "de691423-b1dc-48d7-8df2-676514118f69",
+            "source": "908ade2c-898f-4d5c-8647-aedbd4a3e092",
+            "episode": "ep-1",
+            "position": 24,
+            "duration": 3900040,
+            "edition": "main"
+          }
+        ]
+      },
+      "originDelta": {
+        "primary.catalogue": 1,
+        "sample.bytes": 65536,
+        "primary.details": 1
+      },
+      "pssKiBAtLastSample": 114051,
+      "cloudAtEnd": {
+        "rev": 2,
+        "rows": [
+          {
+            "kind": "history",
+            "rev": 1,
+            "media": "de691423-b1dc-48d7-8df2-676514118f69",
+            "source": "908ade2c-898f-4d5c-8647-aedbd4a3e092",
+            "episode": "ep-1",
+            "edition": "main"
+          },
+          {
+            "kind": "source",
+            "rev": 1,
+            "media": "de691423-b1dc-48d7-8df2-676514118f69",
+            "source": "908ade2c-898f-4d5c-8647-aedbd4a3e092",
+            "edition": "main",
+            "status": "active"
+          },
+          {
+            "kind": "progress",
+            "rev": 2,
+            "media": "de691423-b1dc-48d7-8df2-676514118f69",
+            "source": "908ade2c-898f-4d5c-8647-aedbd4a3e092",
+            "episode": "ep-1",
+            "position": 24,
+            "duration": 3900040,
+            "edition": "main"
+          }
+        ]
+      },
+      "visibleTimeLabelsOnly": [],
+      "libraryOpDelta": {},
+      "remaining": "source-side injection is not sufficient to accept all P case assertions; see counters",
+      "totalSeconds": 51.288
+    },
+    {
+      "case": "P04",
+      "mode": "retryOnce",
+      "status": "NOT VERIFIED",
+      "samples": [
+        {
+          "top": true,
+          "alive": true,
+          "moving": false,
+          "audio": false,
+          "elapsedS": 10.27
+        },
+        {
+          "top": true,
+          "alive": true,
+          "moving": false,
+          "audio": false,
+          "elapsedS": 11.91
+        },
+        {
+          "top": true,
+          "alive": true,
+          "moving": false,
+          "audio": false,
+          "elapsedS": 13.55
+        },
+        {
+          "top": true,
+          "alive": true,
+          "moving": false,
+          "audio": false,
+          "elapsedS": 15.19
+        },
+        {
+          "top": true,
+          "alive": true,
+          "moving": false,
+          "audio": false,
+          "elapsedS": 16.83
+        },
+        {
+          "top": true,
+          "alive": true,
+          "moving": false,
+          "audio": false,
+          "elapsedS": 18.48
+        },
+        {
+          "top": true,
+          "alive": true,
+          "moving": false,
+          "audio": false,
+          "elapsedS": 20.12
+        },
+        {
+          "top": true,
+          "alive": true,
+          "moving": false,
+          "audio": false,
+          "elapsedS": 21.76
+        },
+        {
+          "top": true,
+          "alive": true,
+          "moving": false,
+          "audio": false,
+          "elapsedS": 23.39
+        },
+        {
+          "top": true,
+          "alive": true,
+          "moving": false,
+          "audio": false,
+          "elapsedS": 25.03
+        },
+        {
+          "top": true,
+          "alive": true,
+          "moving": false,
+          "audio": false,
+          "elapsedS": 26.68
+        },
+        {
+          "top": true,
+          "alive": true,
+          "moving": false,
+          "audio": false,
+          "elapsedS": 28.32
+        },
+        {
+          "top": true,
+          "alive": true,
+          "moving": false,
+          "audio": false,
+          "elapsedS": 29.96
+        },
+        {
+          "top": true,
+          "alive": true,
+          "moving": false,
+          "audio": false,
+          "elapsedS": 31.6
+        },
+        {
+          "top": true,
+          "alive": true,
+          "moving": false,
+          "audio": false,
+          "elapsedS": 33.24
+        },
+        {
+          "top": true,
+          "alive": true,
+          "moving": false,
+          "audio": false,
+          "elapsedS": 34.88
+        },
+        {
+          "top": true,
+          "alive": true,
+          "moving": false,
+          "audio": false,
+          "elapsedS": 36.53
+        },
+        {
+          "top": true,
+          "alive": true,
+          "moving": false,
+          "audio": false,
+          "elapsedS": 38.17
+        },
+        {
+          "top": true,
+          "alive": true,
+          "moving": false,
+          "audio": false,
+          "elapsedS": 39.8
+        },
+        {
+          "top": true,
+          "alive": true,
+          "moving": false,
+          "audio": false,
+          "elapsedS": 41.44
+        },
+        {
+          "top": true,
+          "alive": true,
+          "moving": false,
+          "audio": false,
+          "elapsedS": 43.12
+        },
+        {
+          "top": true,
+          "alive": true,
+          "moving": false,
+          "audio": false,
+          "elapsedS": 44.76
+        },
+        {
+          "top": true,
+          "alive": true,
+          "moving": false,
+          "audio": false,
+          "elapsedS": 46.41
+        },
+        {
+          "top": true,
+          "alive": true,
+          "moving": false,
+          "audio": false,
+          "elapsedS": 48.05
+        }
+      ],
+      "realProvider": false,
+      "initialNativeNavigationExit": 1,
+      "pssKiBAfterNavigation": 136857,
+      "cloudAfterNavigation": {
+        "rev": 2,
+        "rows": [
+          {
+            "kind": "history",
+            "rev": 1,
+            "media": "de691423-b1dc-48d7-8df2-676514118f69",
+            "source": "908ade2c-898f-4d5c-8647-aedbd4a3e092",
+            "episode": "ep-1",
+            "edition": "main"
+          },
+          {
+            "kind": "source",
+            "rev": 1,
+            "media": "de691423-b1dc-48d7-8df2-676514118f69",
+            "source": "908ade2c-898f-4d5c-8647-aedbd4a3e092",
+            "edition": "main",
+            "status": "active"
+          },
+          {
+            "kind": "progress",
+            "rev": 2,
+            "media": "de691423-b1dc-48d7-8df2-676514118f69",
+            "source": "908ade2c-898f-4d5c-8647-aedbd4a3e092",
+            "episode": "ep-1",
+            "position": 24,
+            "duration": 3900040,
+            "edition": "main"
+          }
+        ]
+      },
+      "originDelta": {
+        "primary.catalogue": 1
+      },
+      "pssKiBAtLastSample": 115188,
+      "cloudAtEnd": {
+        "rev": 2,
+        "rows": [
+          {
+            "kind": "history",
+            "rev": 1,
+            "media": "de691423-b1dc-48d7-8df2-676514118f69",
+            "source": "908ade2c-898f-4d5c-8647-aedbd4a3e092",
+            "episode": "ep-1",
+            "edition": "main"
+          },
+          {
+            "kind": "source",
+            "rev": 1,
+            "media": "de691423-b1dc-48d7-8df2-676514118f69",
+            "source": "908ade2c-898f-4d5c-8647-aedbd4a3e092",
+            "edition": "main",
+            "status": "active"
+          },
+          {
+            "kind": "progress",
+            "rev": 2,
+            "media": "de691423-b1dc-48d7-8df2-676514118f69",
+            "source": "908ade2c-898f-4d5c-8647-aedbd4a3e092",
+            "episode": "ep-1",
+            "position": 24,
+            "duration": 3900040,
+            "edition": "main"
+          }
+        ]
+      },
+      "visibleTimeLabelsOnly": [],
+      "libraryOpDelta": {},
+      "remaining": "source-side injection is not sufficient to accept all P case assertions; see counters",
+      "totalSeconds": 51.218
+    },
+    {
+      "case": "P05",
+      "mode": "stream3",
+      "status": "NOT VERIFIED",
+      "samples": [
+        {
+          "top": true,
+          "alive": true,
+          "moving": false,
+          "audio": false,
+          "elapsedS": 10.25
+        },
+        {
+          "top": true,
+          "alive": true,
+          "moving": false,
+          "audio": false,
+          "elapsedS": 11.89
+        },
+        {
+          "top": true,
+          "alive": true,
+          "moving": false,
+          "audio": false,
+          "elapsedS": 13.55
+        },
+        {
+          "top": true,
+          "alive": true,
+          "moving": false,
+          "audio": false,
+          "elapsedS": 15.2
+        },
+        {
+          "top": true,
+          "alive": true,
+          "moving": false,
+          "audio": false,
+          "elapsedS": 16.84
+        },
+        {
+          "top": true,
+          "alive": true,
+          "moving": false,
+          "audio": false,
+          "elapsedS": 18.48
+        },
+        {
+          "top": true,
+          "alive": true,
+          "moving": false,
+          "audio": false,
+          "elapsedS": 20.13
+        },
+        {
+          "top": true,
+          "alive": true,
+          "moving": false,
+          "audio": false,
+          "elapsedS": 21.77
+        },
+        {
+          "top": true,
+          "alive": true,
+          "moving": false,
+          "audio": false,
+          "elapsedS": 23.41
+        },
+        {
+          "top": true,
+          "alive": true,
+          "moving": false,
+          "audio": false,
+          "elapsedS": 25.05
+        },
+        {
+          "top": true,
+          "alive": true,
+          "moving": false,
+          "audio": false,
+          "elapsedS": 26.7
+        },
+        {
+          "top": true,
+          "alive": true,
+          "moving": false,
+          "audio": false,
+          "elapsedS": 28.35
+        },
+        {
+          "top": true,
+          "alive": true,
+          "moving": false,
+          "audio": false,
+          "elapsedS": 29.99
+        },
+        {
+          "top": true,
+          "alive": true,
+          "moving": false,
+          "audio": false,
+          "elapsedS": 31.64
+        },
+        {
+          "top": true,
+          "alive": true,
+          "moving": false,
+          "audio": false,
+          "elapsedS": 33.29
+        },
+        {
+          "top": true,
+          "alive": true,
+          "moving": false,
+          "audio": false,
+          "elapsedS": 34.93
+        },
+        {
+          "top": true,
+          "alive": true,
+          "moving": false,
+          "audio": false,
+          "elapsedS": 36.57
+        },
+        {
+          "top": true,
+          "alive": true,
+          "moving": false,
+          "audio": false,
+          "elapsedS": 38.23
+        },
+        {
+          "top": true,
+          "alive": true,
+          "moving": false,
+          "audio": false,
+          "elapsedS": 39.86
+        },
+        {
+          "top": true,
+          "alive": true,
+          "moving": false,
+          "audio": false,
+          "elapsedS": 41.5
+        },
+        {
+          "top": true,
+          "alive": true,
+          "moving": false,
+          "audio": false,
+          "elapsedS": 43.15
+        },
+        {
+          "top": true,
+          "alive": true,
+          "moving": false,
+          "audio": false,
+          "elapsedS": 44.79
+        },
+        {
+          "top": true,
+          "alive": true,
+          "moving": false,
+          "audio": false,
+          "elapsedS": 46.43
+        },
+        {
+          "top": true,
+          "alive": true,
+          "moving": false,
+          "audio": false,
+          "elapsedS": 48.07
+        }
+      ],
+      "realProvider": false,
+      "initialNativeNavigationExit": 1,
+      "pssKiBAfterNavigation": 135316,
+      "cloudAfterNavigation": {
+        "rev": 2,
+        "rows": [
+          {
+            "kind": "history",
+            "rev": 1,
+            "media": "de691423-b1dc-48d7-8df2-676514118f69",
+            "source": "908ade2c-898f-4d5c-8647-aedbd4a3e092",
+            "episode": "ep-1",
+            "edition": "main"
+          },
+          {
+            "kind": "source",
+            "rev": 1,
+            "media": "de691423-b1dc-48d7-8df2-676514118f69",
+            "source": "908ade2c-898f-4d5c-8647-aedbd4a3e092",
+            "edition": "main",
+            "status": "active"
+          },
+          {
+            "kind": "progress",
+            "rev": 2,
+            "media": "de691423-b1dc-48d7-8df2-676514118f69",
+            "source": "908ade2c-898f-4d5c-8647-aedbd4a3e092",
+            "episode": "ep-1",
+            "position": 24,
+            "duration": 3900040,
+            "edition": "main"
+          }
+        ]
+      },
+      "originDelta": {
+        "primary.catalogue": 1
+      },
+      "pssKiBAtLastSample": 116335,
+      "cloudAtEnd": {
+        "rev": 2,
+        "rows": [
+          {
+            "kind": "history",
+            "rev": 1,
+            "media": "de691423-b1dc-48d7-8df2-676514118f69",
+            "source": "908ade2c-898f-4d5c-8647-aedbd4a3e092",
+            "episode": "ep-1",
+            "edition": "main"
+          },
+          {
+            "kind": "source",
+            "rev": 1,
+            "media": "de691423-b1dc-48d7-8df2-676514118f69",
+            "source": "908ade2c-898f-4d5c-8647-aedbd4a3e092",
+            "edition": "main",
+            "status": "active"
+          },
+          {
+            "kind": "progress",
+            "rev": 2,
+            "media": "de691423-b1dc-48d7-8df2-676514118f69",
+            "source": "908ade2c-898f-4d5c-8647-aedbd4a3e092",
+            "episode": "ep-1",
+            "position": 24,
+            "duration": 3900040,
+            "edition": "main"
+          }
+        ]
+      },
+      "visibleTimeLabelsOnly": [],
+      "libraryOpDelta": {},
+      "remaining": "source-side injection is not sufficient to accept all P case assertions; see counters",
+      "totalSeconds": 51.244
+    },
+    {
+      "case": "P06",
+      "mode": "stream10",
+      "status": "NOT VERIFIED",
+      "samples": [
+        {
+          "top": true,
+          "alive": true,
+          "moving": false,
+          "audio": false,
+          "elapsedS": 10.19
+        },
+        {
+          "top": true,
+          "alive": true,
+          "moving": false,
+          "audio": false,
+          "elapsedS": 11.84
+        },
+        {
+          "top": true,
+          "alive": true,
+          "moving": false,
+          "audio": false,
+          "elapsedS": 13.48
+        },
+        {
+          "top": true,
+          "alive": true,
+          "moving": false,
+          "audio": false,
+          "elapsedS": 15.12
+        },
+        {
+          "top": true,
+          "alive": true,
+          "moving": false,
+          "audio": false,
+          "elapsedS": 16.76
+        },
+        {
+          "top": true,
+          "alive": true,
+          "moving": false,
+          "audio": false,
+          "elapsedS": 18.4
+        },
+        {
+          "top": true,
+          "alive": true,
+          "moving": false,
+          "audio": false,
+          "elapsedS": 20.06
+        },
+        {
+          "top": true,
+          "alive": true,
+          "moving": false,
+          "audio": false,
+          "elapsedS": 21.72
+        },
+        {
+          "top": true,
+          "alive": true,
+          "moving": false,
+          "audio": false,
+          "elapsedS": 23.37
+        },
+        {
+          "top": true,
+          "alive": true,
+          "moving": false,
+          "audio": false,
+          "elapsedS": 25.01
+        },
+        {
+          "top": true,
+          "alive": true,
+          "moving": false,
+          "audio": false,
+          "elapsedS": 26.65
+        },
+        {
+          "top": true,
+          "alive": true,
+          "moving": false,
+          "audio": false,
+          "elapsedS": 28.29
+        },
+        {
+          "top": true,
+          "alive": true,
+          "moving": false,
+          "audio": false,
+          "elapsedS": 29.93
+        },
+        {
+          "top": true,
+          "alive": true,
+          "moving": false,
+          "audio": false,
+          "elapsedS": 31.57
+        },
+        {
+          "top": true,
+          "alive": true,
+          "moving": false,
+          "audio": false,
+          "elapsedS": 33.21
+        },
+        {
+          "top": true,
+          "alive": true,
+          "moving": false,
+          "audio": false,
+          "elapsedS": 34.88
+        },
+        {
+          "top": true,
+          "alive": true,
+          "moving": false,
+          "audio": false,
+          "elapsedS": 36.52
+        },
+        {
+          "top": true,
+          "alive": true,
+          "moving": false,
+          "audio": false,
+          "elapsedS": 38.17
+        },
+        {
+          "top": true,
+          "alive": true,
+          "moving": false,
+          "audio": false,
+          "elapsedS": 39.81
+        },
+        {
+          "top": true,
+          "alive": true,
+          "moving": false,
+          "audio": false,
+          "elapsedS": 41.45
+        },
+        {
+          "top": true,
+          "alive": true,
+          "moving": false,
+          "audio": false,
+          "elapsedS": 43.1
+        },
+        {
+          "top": true,
+          "alive": true,
+          "moving": false,
+          "audio": false,
+          "elapsedS": 44.74
+        },
+        {
+          "top": true,
+          "alive": true,
+          "moving": false,
+          "audio": false,
+          "elapsedS": 46.38
+        },
+        {
+          "top": true,
+          "alive": true,
+          "moving": false,
+          "audio": false,
+          "elapsedS": 48.02
+        }
+      ],
+      "realProvider": false,
+      "initialNativeNavigationExit": 1,
+      "pssKiBAfterNavigation": 121296,
+      "cloudAfterNavigation": {
+        "rev": 2,
+        "rows": [
+          {
+            "kind": "history",
+            "rev": 1,
+            "media": "de691423-b1dc-48d7-8df2-676514118f69",
+            "source": "908ade2c-898f-4d5c-8647-aedbd4a3e092",
+            "episode": "ep-1",
+            "edition": "main"
+          },
+          {
+            "kind": "source",
+            "rev": 1,
+            "media": "de691423-b1dc-48d7-8df2-676514118f69",
+            "source": "908ade2c-898f-4d5c-8647-aedbd4a3e092",
+            "edition": "main",
+            "status": "active"
+          },
+          {
+            "kind": "progress",
+            "rev": 2,
+            "media": "de691423-b1dc-48d7-8df2-676514118f69",
+            "source": "908ade2c-898f-4d5c-8647-aedbd4a3e092",
+            "episode": "ep-1",
+            "position": 24,
+            "duration": 3900040,
+            "edition": "main"
+          }
+        ]
+      },
+      "originDelta": {
+        "primary.catalogue": 1
+      },
+      "pssKiBAtLastSample": 115851,
+      "cloudAtEnd": {
+        "rev": 2,
+        "rows": [
+          {
+            "kind": "history",
+            "rev": 1,
+            "media": "de691423-b1dc-48d7-8df2-676514118f69",
+            "source": "908ade2c-898f-4d5c-8647-aedbd4a3e092",
+            "episode": "ep-1",
+            "edition": "main"
+          },
+          {
+            "kind": "source",
+            "rev": 1,
+            "media": "de691423-b1dc-48d7-8df2-676514118f69",
+            "source": "908ade2c-898f-4d5c-8647-aedbd4a3e092",
+            "edition": "main",
+            "status": "active"
+          },
+          {
+            "kind": "progress",
+            "rev": 2,
+            "media": "de691423-b1dc-48d7-8df2-676514118f69",
+            "source": "908ade2c-898f-4d5c-8647-aedbd4a3e092",
+            "episode": "ep-1",
+            "position": 24,
+            "duration": 3900040,
+            "edition": "main"
+          }
+        ]
+      },
+      "visibleTimeLabelsOnly": [],
+      "libraryOpDelta": {},
+      "remaining": "source-side injection is not sufficient to accept all P case assertions; see counters",
+      "totalSeconds": 51.215
+    },
+    {
+      "case": "P07",
+      "mode": "streamRepeat",
+      "status": "NOT VERIFIED",
+      "samples": [
+        {
+          "top": true,
+          "alive": true,
+          "moving": false,
+          "audio": false,
+          "elapsedS": 15.3
+        },
+        {
+          "top": true,
+          "alive": true,
+          "moving": false,
+          "audio": false,
+          "elapsedS": 16.94
+        },
+        {
+          "top": true,
+          "alive": true,
+          "moving": false,
+          "audio": false,
+          "elapsedS": 18.58
+        },
+        {
+          "top": true,
+          "alive": true,
+          "moving": false,
+          "audio": false,
+          "elapsedS": 20.22
+        },
+        {
+          "top": true,
+          "alive": true,
+          "moving": false,
+          "audio": false,
+          "elapsedS": 21.86
+        },
+        {
+          "top": true,
+          "alive": true,
+          "moving": false,
+          "audio": false,
+          "elapsedS": 23.51
+        },
+        {
+          "top": true,
+          "alive": true,
+          "moving": false,
+          "audio": false,
+          "elapsedS": 25.16
+        },
+        {
+          "top": true,
+          "alive": true,
+          "moving": false,
+          "audio": false,
+          "elapsedS": 26.81
+        },
+        {
+          "top": true,
+          "alive": true,
+          "moving": false,
+          "audio": false,
+          "elapsedS": 28.46
+        },
+        {
+          "top": true,
+          "alive": true,
+          "moving": false,
+          "audio": false,
+          "elapsedS": 30.1
+        },
+        {
+          "top": true,
+          "alive": true,
+          "moving": false,
+          "audio": false,
+          "elapsedS": 31.75
+        },
+        {
+          "top": true,
+          "alive": true,
+          "moving": false,
+          "audio": false,
+          "elapsedS": 33.39
+        },
+        {
+          "top": true,
+          "alive": true,
+          "moving": false,
+          "audio": false,
+          "elapsedS": 35.04
+        },
+        {
+          "top": true,
+          "alive": true,
+          "moving": false,
+          "audio": false,
+          "elapsedS": 36.69
+        },
+        {
+          "top": true,
+          "alive": true,
+          "moving": false,
+          "audio": false,
+          "elapsedS": 38.33
+        },
+        {
+          "top": true,
+          "alive": true,
+          "moving": false,
+          "audio": false,
+          "elapsedS": 39.97
+        },
+        {
+          "top": true,
+          "alive": true,
+          "moving": false,
+          "audio": false,
+          "elapsedS": 41.61
+        },
+        {
+          "top": true,
+          "alive": true,
+          "moving": false,
+          "audio": false,
+          "elapsedS": 43.24
+        },
+        {
+          "top": true,
+          "alive": true,
+          "moving": false,
+          "audio": false,
+          "elapsedS": 44.88
+        },
+        {
+          "top": true,
+          "alive": true,
+          "moving": false,
+          "audio": false,
+          "elapsedS": 46.52
+        },
+        {
+          "top": true,
+          "alive": true,
+          "moving": false,
+          "audio": false,
+          "elapsedS": 48.16
+        },
+        {
+          "top": true,
+          "alive": true,
+          "moving": false,
+          "audio": false,
+          "elapsedS": 49.8
+        },
+        {
+          "top": true,
+          "alive": true,
+          "moving": false,
+          "audio": false,
+          "elapsedS": 51.45
+        },
+        {
+          "top": true,
+          "alive": true,
+          "moving": false,
+          "audio": false,
+          "elapsedS": 53.09
+        }
+      ],
+      "realProvider": false,
+      "initialNativeNavigationExit": 1,
+      "pssKiBAfterNavigation": 112905,
+      "cloudAfterNavigation": {
+        "rev": 2,
+        "rows": [
+          {
+            "kind": "history",
+            "rev": 1,
+            "media": "de691423-b1dc-48d7-8df2-676514118f69",
+            "source": "908ade2c-898f-4d5c-8647-aedbd4a3e092",
+            "episode": "ep-1",
+            "edition": "main"
+          },
+          {
+            "kind": "source",
+            "rev": 1,
+            "media": "de691423-b1dc-48d7-8df2-676514118f69",
+            "source": "908ade2c-898f-4d5c-8647-aedbd4a3e092",
+            "edition": "main",
+            "status": "active"
+          },
+          {
+            "kind": "progress",
+            "rev": 2,
+            "media": "de691423-b1dc-48d7-8df2-676514118f69",
+            "source": "908ade2c-898f-4d5c-8647-aedbd4a3e092",
+            "episode": "ep-1",
+            "position": 24,
+            "duration": 3900040,
+            "edition": "main"
+          }
+        ]
+      },
+      "originDelta": {
+        "primary.catalogue": 1
+      },
+      "pssKiBAtLastSample": 94408,
+      "cloudAtEnd": {
+        "rev": 2,
+        "rows": [
+          {
+            "kind": "history",
+            "rev": 1,
+            "media": "de691423-b1dc-48d7-8df2-676514118f69",
+            "source": "908ade2c-898f-4d5c-8647-aedbd4a3e092",
+            "episode": "ep-1",
+            "edition": "main"
+          },
+          {
+            "kind": "source",
+            "rev": 1,
+            "media": "de691423-b1dc-48d7-8df2-676514118f69",
+            "source": "908ade2c-898f-4d5c-8647-aedbd4a3e092",
+            "edition": "main",
+            "status": "active"
+          },
+          {
+            "kind": "progress",
+            "rev": 2,
+            "media": "de691423-b1dc-48d7-8df2-676514118f69",
+            "source": "908ade2c-898f-4d5c-8647-aedbd4a3e092",
+            "episode": "ep-1",
+            "position": 24,
+            "duration": 3900040,
+            "edition": "main"
+          }
+        ]
+      },
+      "visibleTimeLabelsOnly": [],
+      "libraryOpDelta": {},
+      "remaining": "source-side injection is not sufficient to accept all P case assertions; see counters",
+      "totalSeconds": 56.231
+    },
+    {
+      "case": "P11",
+      "mode": "decode",
+      "status": "NOT VERIFIED",
+      "samples": [
+        {
+          "top": true,
+          "alive": true,
+          "moving": false,
+          "audio": false,
+          "elapsedS": 15.29
+        },
+        {
+          "top": true,
+          "alive": true,
+          "moving": false,
+          "audio": false,
+          "elapsedS": 16.92
+        },
+        {
+          "top": true,
+          "alive": true,
+          "moving": false,
+          "audio": false,
+          "elapsedS": 18.57
+        },
+        {
+          "top": true,
+          "alive": true,
+          "moving": false,
+          "audio": false,
+          "elapsedS": 20.21
+        },
+        {
+          "top": true,
+          "alive": true,
+          "moving": false,
+          "audio": false,
+          "elapsedS": 21.85
+        },
+        {
+          "top": true,
+          "alive": true,
+          "moving": false,
+          "audio": false,
+          "elapsedS": 23.49
+        },
+        {
+          "top": true,
+          "alive": true,
+          "moving": false,
+          "audio": false,
+          "elapsedS": 25.13
+        },
+        {
+          "top": true,
+          "alive": true,
+          "moving": false,
+          "audio": false,
+          "elapsedS": 26.78
+        },
+        {
+          "top": true,
+          "alive": true,
+          "moving": false,
+          "audio": false,
+          "elapsedS": 28.44
+        },
+        {
+          "top": true,
+          "alive": true,
+          "moving": false,
+          "audio": false,
+          "elapsedS": 30.09
+        },
+        {
+          "top": true,
+          "alive": true,
+          "moving": false,
+          "audio": false,
+          "elapsedS": 31.74
+        },
+        {
+          "top": true,
+          "alive": true,
+          "moving": false,
+          "audio": false,
+          "elapsedS": 33.39
+        },
+        {
+          "top": true,
+          "alive": true,
+          "moving": false,
+          "audio": false,
+          "elapsedS": 35.03
+        },
+        {
+          "top": true,
+          "alive": true,
+          "moving": false,
+          "audio": false,
+          "elapsedS": 36.68
+        },
+        {
+          "top": true,
+          "alive": true,
+          "moving": false,
+          "audio": false,
+          "elapsedS": 38.33
+        },
+        {
+          "top": true,
+          "alive": true,
+          "moving": false,
+          "audio": false,
+          "elapsedS": 39.97
+        },
+        {
+          "top": true,
+          "alive": true,
+          "moving": false,
+          "audio": false,
+          "elapsedS": 41.63
+        },
+        {
+          "top": true,
+          "alive": true,
+          "moving": false,
+          "audio": false,
+          "elapsedS": 43.27
+        },
+        {
+          "top": true,
+          "alive": true,
+          "moving": false,
+          "audio": false,
+          "elapsedS": 44.92
+        },
+        {
+          "top": true,
+          "alive": true,
+          "moving": false,
+          "audio": false,
+          "elapsedS": 46.56
+        },
+        {
+          "top": true,
+          "alive": true,
+          "moving": false,
+          "audio": false,
+          "elapsedS": 48.23
+        },
+        {
+          "top": true,
+          "alive": true,
+          "moving": false,
+          "audio": false,
+          "elapsedS": 49.87
+        },
+        {
+          "top": true,
+          "alive": true,
+          "moving": false,
+          "audio": false,
+          "elapsedS": 51.52
+        },
+        {
+          "top": true,
+          "alive": true,
+          "moving": false,
+          "audio": false,
+          "elapsedS": 53.18
+        }
+      ],
+      "realProvider": false,
+      "initialNativeNavigationExit": 1,
+      "pssKiBAfterNavigation": 114256,
+      "cloudAfterNavigation": {
+        "rev": 2,
+        "rows": [
+          {
+            "kind": "history",
+            "rev": 1,
+            "media": "de691423-b1dc-48d7-8df2-676514118f69",
+            "source": "908ade2c-898f-4d5c-8647-aedbd4a3e092",
+            "episode": "ep-1",
+            "edition": "main"
+          },
+          {
+            "kind": "source",
+            "rev": 1,
+            "media": "de691423-b1dc-48d7-8df2-676514118f69",
+            "source": "908ade2c-898f-4d5c-8647-aedbd4a3e092",
+            "edition": "main",
+            "status": "active"
+          },
+          {
+            "kind": "progress",
+            "rev": 2,
+            "media": "de691423-b1dc-48d7-8df2-676514118f69",
+            "source": "908ade2c-898f-4d5c-8647-aedbd4a3e092",
+            "episode": "ep-1",
+            "position": 24,
+            "duration": 3900040,
+            "edition": "main"
+          }
+        ]
+      },
+      "originDelta": {
+        "primary.catalogue": 1
+      },
+      "pssKiBAtLastSample": 94038,
+      "cloudAtEnd": {
+        "rev": 2,
+        "rows": [
+          {
+            "kind": "history",
+            "rev": 1,
+            "media": "de691423-b1dc-48d7-8df2-676514118f69",
+            "source": "908ade2c-898f-4d5c-8647-aedbd4a3e092",
+            "episode": "ep-1",
+            "edition": "main"
+          },
+          {
+            "kind": "source",
+            "rev": 1,
+            "media": "de691423-b1dc-48d7-8df2-676514118f69",
+            "source": "908ade2c-898f-4d5c-8647-aedbd4a3e092",
+            "edition": "main",
+            "status": "active"
+          },
+          {
+            "kind": "progress",
+            "rev": 2,
+            "media": "de691423-b1dc-48d7-8df2-676514118f69",
+            "source": "908ade2c-898f-4d5c-8647-aedbd4a3e092",
+            "episode": "ep-1",
+            "position": 24,
+            "duration": 3900040,
+            "edition": "main"
+          }
+        ]
+      },
+      "visibleTimeLabelsOnly": [],
+      "libraryOpDelta": {},
+      "remaining": "source-side injection is not sufficient to accept all P case assertions; see counters",
+      "totalSeconds": 56.341
+    },
+    {
+      "case": "P12",
+      "mode": "allMissing",
+      "status": "NOT VERIFIED",
+      "samples": [
+        {
+          "top": true,
+          "alive": true,
+          "moving": false,
+          "audio": false,
+          "elapsedS": 15.31
+        },
+        {
+          "top": true,
+          "alive": true,
+          "moving": false,
+          "audio": false,
+          "elapsedS": 16.95
+        },
+        {
+          "top": true,
+          "alive": true,
+          "moving": false,
+          "audio": false,
+          "elapsedS": 18.59
+        },
+        {
+          "top": true,
+          "alive": true,
+          "moving": false,
+          "audio": false,
+          "elapsedS": 20.23
+        },
+        {
+          "top": true,
+          "alive": true,
+          "moving": false,
+          "audio": false,
+          "elapsedS": 21.87
+        },
+        {
+          "top": true,
+          "alive": true,
+          "moving": false,
+          "audio": false,
+          "elapsedS": 23.51
+        },
+        {
+          "top": true,
+          "alive": true,
+          "moving": false,
+          "audio": false,
+          "elapsedS": 25.16
+        },
+        {
+          "top": true,
+          "alive": true,
+          "moving": false,
+          "audio": false,
+          "elapsedS": 26.8
+        },
+        {
+          "top": true,
+          "alive": true,
+          "moving": false,
+          "audio": false,
+          "elapsedS": 28.44
+        },
+        {
+          "top": true,
+          "alive": true,
+          "moving": false,
+          "audio": false,
+          "elapsedS": 30.08
+        },
+        {
+          "top": true,
+          "alive": true,
+          "moving": false,
+          "audio": false,
+          "elapsedS": 31.72
+        },
+        {
+          "top": true,
+          "alive": true,
+          "moving": false,
+          "audio": false,
+          "elapsedS": 33.37
+        },
+        {
+          "top": true,
+          "alive": true,
+          "moving": false,
+          "audio": false,
+          "elapsedS": 35.01
+        },
+        {
+          "top": true,
+          "alive": true,
+          "moving": false,
+          "audio": false,
+          "elapsedS": 36.67
+        },
+        {
+          "top": true,
+          "alive": true,
+          "moving": false,
+          "audio": false,
+          "elapsedS": 38.31
+        },
+        {
+          "top": true,
+          "alive": true,
+          "moving": false,
+          "audio": false,
+          "elapsedS": 39.95
+        },
+        {
+          "top": true,
+          "alive": true,
+          "moving": false,
+          "audio": false,
+          "elapsedS": 41.6
+        },
+        {
+          "top": true,
+          "alive": true,
+          "moving": false,
+          "audio": false,
+          "elapsedS": 43.24
+        },
+        {
+          "top": true,
+          "alive": true,
+          "moving": false,
+          "audio": false,
+          "elapsedS": 44.89
+        },
+        {
+          "top": true,
+          "alive": true,
+          "moving": false,
+          "audio": false,
+          "elapsedS": 46.56
+        },
+        {
+          "top": true,
+          "alive": true,
+          "moving": false,
+          "audio": false,
+          "elapsedS": 48.2
+        },
+        {
+          "top": true,
+          "alive": true,
+          "moving": false,
+          "audio": false,
+          "elapsedS": 49.84
+        },
+        {
+          "top": true,
+          "alive": true,
+          "moving": false,
+          "audio": false,
+          "elapsedS": 51.5
+        },
+        {
+          "top": true,
+          "alive": true,
+          "moving": false,
+          "audio": false,
+          "elapsedS": 53.14
+        }
+      ],
+      "realProvider": false,
+      "initialNativeNavigationExit": 1,
+      "pssKiBAfterNavigation": 113889,
+      "cloudAfterNavigation": {
+        "rev": 2,
+        "rows": [
+          {
+            "kind": "history",
+            "rev": 1,
+            "media": "de691423-b1dc-48d7-8df2-676514118f69",
+            "source": "908ade2c-898f-4d5c-8647-aedbd4a3e092",
+            "episode": "ep-1",
+            "edition": "main"
+          },
+          {
+            "kind": "source",
+            "rev": 1,
+            "media": "de691423-b1dc-48d7-8df2-676514118f69",
+            "source": "908ade2c-898f-4d5c-8647-aedbd4a3e092",
+            "edition": "main",
+            "status": "active"
+          },
+          {
+            "kind": "progress",
+            "rev": 2,
+            "media": "de691423-b1dc-48d7-8df2-676514118f69",
+            "source": "908ade2c-898f-4d5c-8647-aedbd4a3e092",
+            "episode": "ep-1",
+            "position": 24,
+            "duration": 3900040,
+            "edition": "main"
+          }
+        ]
+      },
+      "originDelta": {
+        "primary.catalogue": 1
+      },
+      "pssKiBAtLastSample": 94608,
+      "cloudAtEnd": {
+        "rev": 2,
+        "rows": [
+          {
+            "kind": "history",
+            "rev": 1,
+            "media": "de691423-b1dc-48d7-8df2-676514118f69",
+            "source": "908ade2c-898f-4d5c-8647-aedbd4a3e092",
+            "episode": "ep-1",
+            "edition": "main"
+          },
+          {
+            "kind": "source",
+            "rev": 1,
+            "media": "de691423-b1dc-48d7-8df2-676514118f69",
+            "source": "908ade2c-898f-4d5c-8647-aedbd4a3e092",
+            "edition": "main",
+            "status": "active"
+          },
+          {
+            "kind": "progress",
+            "rev": 2,
+            "media": "de691423-b1dc-48d7-8df2-676514118f69",
+            "source": "908ade2c-898f-4d5c-8647-aedbd4a3e092",
+            "episode": "ep-1",
+            "position": 24,
+            "duration": 3900040,
+            "edition": "main"
+          }
+        ]
+      },
+      "visibleTimeLabelsOnly": [],
+      "libraryOpDelta": {},
+      "remaining": "source-side injection is not sufficient to accept all P case assertions; see counters",
+      "totalSeconds": 56.277
+    },
+    {
+      "case": "P13",
+      "mode": "unmatchable",
+      "status": "NOT VERIFIED",
+      "samples": [
+        {
+          "top": true,
+          "alive": true,
+          "moving": false,
+          "audio": false,
+          "elapsedS": 15.32
+        },
+        {
+          "top": true,
+          "alive": true,
+          "moving": false,
+          "audio": false,
+          "elapsedS": 16.95
+        },
+        {
+          "top": true,
+          "alive": true,
+          "moving": false,
+          "audio": false,
+          "elapsedS": 18.59
+        },
+        {
+          "top": true,
+          "alive": true,
+          "moving": false,
+          "audio": false,
+          "elapsedS": 20.23
+        },
+        {
+          "top": true,
+          "alive": true,
+          "moving": false,
+          "audio": false,
+          "elapsedS": 21.87
+        },
+        {
+          "top": true,
+          "alive": true,
+          "moving": false,
+          "audio": false,
+          "elapsedS": 23.5
+        },
+        {
+          "top": true,
+          "alive": true,
+          "moving": false,
+          "audio": false,
+          "elapsedS": 25.16
+        },
+        {
+          "top": true,
+          "alive": true,
+          "moving": false,
+          "audio": false,
+          "elapsedS": 26.79
+        },
+        {
+          "top": true,
+          "alive": true,
+          "moving": false,
+          "audio": false,
+          "elapsedS": 28.43
+        },
+        {
+          "top": true,
+          "alive": true,
+          "moving": false,
+          "audio": false,
+          "elapsedS": 30.07
+        },
+        {
+          "top": true,
+          "alive": true,
+          "moving": false,
+          "audio": false,
+          "elapsedS": 31.74
+        },
+        {
+          "top": true,
+          "alive": true,
+          "moving": false,
+          "audio": false,
+          "elapsedS": 33.39
+        },
+        {
+          "top": true,
+          "alive": true,
+          "moving": false,
+          "audio": false,
+          "elapsedS": 35.03
+        },
+        {
+          "top": true,
+          "alive": true,
+          "moving": false,
+          "audio": false,
+          "elapsedS": 36.67
+        },
+        {
+          "top": true,
+          "alive": true,
+          "moving": false,
+          "audio": false,
+          "elapsedS": 38.31
+        },
+        {
+          "top": true,
+          "alive": true,
+          "moving": false,
+          "audio": false,
+          "elapsedS": 39.96
+        },
+        {
+          "top": true,
+          "alive": true,
+          "moving": false,
+          "audio": false,
+          "elapsedS": 41.6
+        },
+        {
+          "top": true,
+          "alive": true,
+          "moving": false,
+          "audio": false,
+          "elapsedS": 43.24
+        },
+        {
+          "top": true,
+          "alive": true,
+          "moving": false,
+          "audio": false,
+          "elapsedS": 44.88
+        },
+        {
+          "top": true,
+          "alive": true,
+          "moving": false,
+          "audio": false,
+          "elapsedS": 46.52
+        },
+        {
+          "top": true,
+          "alive": true,
+          "moving": false,
+          "audio": false,
+          "elapsedS": 48.17
+        },
+        {
+          "top": true,
+          "alive": true,
+          "moving": false,
+          "audio": false,
+          "elapsedS": 49.83
+        },
+        {
+          "top": true,
+          "alive": true,
+          "moving": false,
+          "audio": false,
+          "elapsedS": 51.51
+        },
+        {
+          "top": true,
+          "alive": true,
+          "moving": false,
+          "audio": false,
+          "elapsedS": 53.17
+        }
+      ],
+      "realProvider": false,
+      "initialNativeNavigationExit": 1,
+      "pssKiBAfterNavigation": 113316,
+      "cloudAfterNavigation": {
+        "rev": 2,
+        "rows": [
+          {
+            "kind": "history",
+            "rev": 1,
+            "media": "de691423-b1dc-48d7-8df2-676514118f69",
+            "source": "908ade2c-898f-4d5c-8647-aedbd4a3e092",
+            "episode": "ep-1",
+            "edition": "main"
+          },
+          {
+            "kind": "source",
+            "rev": 1,
+            "media": "de691423-b1dc-48d7-8df2-676514118f69",
+            "source": "908ade2c-898f-4d5c-8647-aedbd4a3e092",
+            "edition": "main",
+            "status": "active"
+          },
+          {
+            "kind": "progress",
+            "rev": 2,
+            "media": "de691423-b1dc-48d7-8df2-676514118f69",
+            "source": "908ade2c-898f-4d5c-8647-aedbd4a3e092",
+            "episode": "ep-1",
+            "position": 24,
+            "duration": 3900040,
+            "edition": "main"
+          }
+        ]
+      },
+      "originDelta": {
+        "primary.catalogue": 1
+      },
+      "pssKiBAtLastSample": 94177,
+      "cloudAtEnd": {
+        "rev": 2,
+        "rows": [
+          {
+            "kind": "history",
+            "rev": 1,
+            "media": "de691423-b1dc-48d7-8df2-676514118f69",
+            "source": "908ade2c-898f-4d5c-8647-aedbd4a3e092",
+            "episode": "ep-1",
+            "edition": "main"
+          },
+          {
+            "kind": "source",
+            "rev": 1,
+            "media": "de691423-b1dc-48d7-8df2-676514118f69",
+            "source": "908ade2c-898f-4d5c-8647-aedbd4a3e092",
+            "edition": "main",
+            "status": "active"
+          },
+          {
+            "kind": "progress",
+            "rev": 2,
+            "media": "de691423-b1dc-48d7-8df2-676514118f69",
+            "source": "908ade2c-898f-4d5c-8647-aedbd4a3e092",
+            "episode": "ep-1",
+            "position": 24,
+            "duration": 3900040,
+            "edition": "main"
+          }
+        ]
+      },
+      "visibleTimeLabelsOnly": [],
+      "libraryOpDelta": {},
+      "remaining": "source-side injection is not sufficient to accept all P case assertions; see counters",
+      "totalSeconds": 56.321
+    },
+    {
+      "case": "P16",
+      "mode": "selfHeal",
+      "status": "NOT VERIFIED",
+      "samples": [],
+      "realProvider": false,
+      "error": "TimeoutExpired",
+      "cloudAtEnd": {
+        "rev": 2,
+        "rows": [
+          {
+            "kind": "history",
+            "rev": 1,
+            "media": "de691423-b1dc-48d7-8df2-676514118f69",
+            "source": "908ade2c-898f-4d5c-8647-aedbd4a3e092",
+            "episode": "ep-1",
+            "edition": "main"
+          },
+          {
+            "kind": "source",
+            "rev": 1,
+            "media": "de691423-b1dc-48d7-8df2-676514118f69",
+            "source": "908ade2c-898f-4d5c-8647-aedbd4a3e092",
+            "edition": "main",
+            "status": "active"
+          },
+          {
+            "kind": "progress",
+            "rev": 2,
+            "media": "de691423-b1dc-48d7-8df2-676514118f69",
+            "source": "908ade2c-898f-4d5c-8647-aedbd4a3e092",
+            "episode": "ep-1",
+            "position": 24,
+            "duration": 3900040,
+            "edition": "main"
+          }
+        ]
+      },
+      "originDelta": {
+        "primary.catalogue": 1,
+        "primary.search": 1
+      },
+      "libraryOpDelta": {},
+      "totalSeconds": 72.699
+    },
+    {
+      "case": "P22",
+      "mode": "limited",
+      "status": "NOT VERIFIED",
+      "samples": [],
+      "realProvider": false,
+      "error": "TimeoutExpired",
+      "cloudAtEnd": {
+        "rev": 2,
+        "rows": [
+          {
+            "kind": "history",
+            "rev": 1,
+            "media": "de691423-b1dc-48d7-8df2-676514118f69",
+            "source": "908ade2c-898f-4d5c-8647-aedbd4a3e092",
+            "episode": "ep-1",
+            "edition": "main"
+          },
+          {
+            "kind": "source",
+            "rev": 1,
+            "media": "de691423-b1dc-48d7-8df2-676514118f69",
+            "source": "908ade2c-898f-4d5c-8647-aedbd4a3e092",
+            "edition": "main",
+            "status": "active"
+          },
+          {
+            "kind": "progress",
+            "rev": 2,
+            "media": "de691423-b1dc-48d7-8df2-676514118f69",
+            "source": "908ade2c-898f-4d5c-8647-aedbd4a3e092",
+            "episode": "ep-1",
+            "position": 24,
+            "duration": 3900040,
+            "edition": "main"
+          }
+        ]
+      },
+      "originDelta": {
+        "primary.catalogue": 1,
+        "primary.search": 1
+      },
+      "libraryOpDelta": {},
+      "totalSeconds": 72.735
+    }
+  ]
+}

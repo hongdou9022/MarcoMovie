@@ -6,9 +6,11 @@ import { randomBytes } from "node:crypto";
 import assert from "node:assert/strict";
 const bootstrap = randomBytes(32).toString("hex");
 const at = resolve("dist/admin");
+const measureBaseline = process.argv.includes("--capacity");
+const baselineMetrics = new Map();
 const bundle = (
   await build({
-    entryPoints: ["worker/src/index.ts"],
+    ...(measureBaseline ? {stdin:{contents:(await import("./library-harness.mjs")).wrapper,resolveDir:process.cwd(),sourcefile:"baseline-fixture.ts",loader:"ts"}} : {entryPoints: ["worker/src/index.ts"]}),
     write: false,
     bundle: true,
     format: "esm",
@@ -120,6 +122,18 @@ async function call(path, method = "GET", body, who, headers = {}) {
     },
     ...(body === undefined ? {} : { body: JSON.stringify(body) }),
   });
+  if (measureBaseline && r.status<400) {
+    const stats=r.headers.get("x-fixture-d1");
+    if(stats){
+      const [queries,reads,writes]=stats.split(",").map(Number);
+      const route=method+" "+path.split("?")[0].replace(/\b[a-f0-9]{8}-[a-f0-9-]{27,36}\b/gi,":id").replace(/\/s\/[^/]+\//g,"/s/:redacted/");
+      // Aggregate a public route template; never include credentials, body or account IDs.
+      if(/^((GET|POST|DELETE|PUT|PATCH) )\/api\/v2\//.test(route)){
+        const bucket=baselineMetrics.get(route)??{samples:0,queries:0,reads:0,writes:0};
+        bucket.samples++;bucket.queries+=queries;bucket.reads+=reads;bucket.writes+=writes;baselineMetrics.set(route,bucket)
+      }
+    }
+  }
   const t = await r.text();
   let v;
   try {
@@ -884,6 +898,10 @@ try {
         },
       });
     } finally { await browser.close(); }
+  }
+  if(measureBaseline){
+    const {mkdir,writeFile}=await import("node:fs/promises");await mkdir("artifacts",{recursive:true});
+    await writeFile("artifacts/library-existing-baseline.json",JSON.stringify(Object.fromEntries(baselineMetrics),null,2));
   }
   console.log("Verified", checks, "checks; simulated identities only.");
 } finally {

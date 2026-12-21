@@ -327,7 +327,7 @@ export function authRoutes(app: Hono<AppEnv>) {
     if (!ret[0].meta.changes) fail(409, "conflict");
     return c.json({ requiresLogin: true });
   });
-  app.get("/api/v2/me", (c) => {
+  app.get("/api/v2/me", async (c) => {
     const a = actor(c);
     return c.json({
       id: a.id,
@@ -336,6 +336,7 @@ export function authRoutes(app: Hono<AppEnv>) {
       kind: a.kind,
       deviceId: a.device_id,
       modeRevision: a.mode_revision,
+      ...(a.device_id && a.kind ? {libraryRevision:c.env.LIBRARY_SYNC_ENABLED==='1' && (c.env.LIBRARY_PAGE_SECRET?.length??0)>=32 ? Number((await one(c.env,'SELECT revision FROM library_state WHERE user_id=?',a.id))?.revision??0):0}:{}),
     });
   });
   app.post("/api/v2/auth/logout", async (c) => {

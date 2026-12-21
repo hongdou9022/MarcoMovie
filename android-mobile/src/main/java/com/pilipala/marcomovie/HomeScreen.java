@@ -1414,7 +1414,7 @@ final class HomeScreen {
             LinearLayout.LayoutParams art = new LinearLayout.LayoutParams(a.dp(42), a.dp(60));
             art.rightMargin = a.dp(12);
             card.addView(image, art);
-            a.poster(e.poster, image);
+            FavoritesScreen.posterWhenVisible(a, e.poster, e.site, e.id, image);
             LinearLayout info = a.vertical();
             info.setGravity(Gravity.CENTER_VERTICAL);
             card.addView(info, new LinearLayout.LayoutParams(0, -1, 1));

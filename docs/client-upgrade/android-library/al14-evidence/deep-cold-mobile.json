@@ -1,0 +1,30 @@
+{
+  "platform": "default MuMu isolated local.al14.mobile only",
+  "evidenceVersion": "build-retest.json:mobile",
+  "site": "dedicated local synthetic test account, no real provider",
+  "records": [
+    {
+      "fixtureCase": "P03 setup",
+      "localTime": "03:29:11",
+      "observed": [
+        "native SIGSEGV reported for isolated app thread",
+        "Android Runtime: DeadSystemException"
+      ],
+      "media404WasActuallyDelivered": false
+    },
+    {
+      "fixtureCase": "P04 setup",
+      "localTime": "03:29:46",
+      "observed": [
+        "Android Runtime NullPointerException, MainActivity.artworkRequests target null",
+        "ImageLoader.startPosterLoadWithBounds",
+        "ImageLoader.posterCompact",
+        "MobileCuratedSection.addMoodCapsule",
+        "MobileHomePage.renderSourceHome callback"
+      ],
+      "media410WasActuallyDelivered": false
+    }
+  ],
+  "interpretation": "Both were cold re-entry observations before the intended media request, not parser-fault reproduction, not proof of an emulator or source-code root cause. Later force-stop exit records are harness actions, not additional crashes. No system settings or personal packages changed; no crash logs sent upstream.",
+  "secondaryCheck": "Current source guards null activity ahead of the invocation and reads activity.generation before queuing. Do not present a speculative duplicate null check as a fix."
+}

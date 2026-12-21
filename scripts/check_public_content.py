@@ -22,9 +22,42 @@ UPSTREAM_TEXT = json.loads((ROOT/'scripts/upstream-text-sha256.json').read_text(
 # Exact synthetic authorities used to test URL authentication/IPv6 and a second
 # loopback origin. Never allow their apparent username-as-host globally, and do
 # not suppress any of the private-value checks above the URL review below.
+# Public references are exact document URLs, not a general allowlist for a host.
+_REFERENCE_URLS = {
+    'docs/client-upgrade/android-library/README.md': {
+        'https://developer.android.com/guide/components/activities/activity-lifecycle',
+        'https://developers.cloudflare.com/d1/platform/pricing/',
+        'https://developers.cloudflare.com/workers/platform/limits/',
+    },
+    'docs/client-upgrade/android-library/al14-execution-plan.md': {
+        'https://developer.themoviedb.org/docs/faq', 'https://www.tvmaze.com/api',
+        'https://developers.cloudflare.com/d1/platform/limits/',
+        'https://developers.cloudflare.com/d1/platform/pricing/',
+        'https://developers.cloudflare.com/workers/platform/limits/',
+    },
+    'docs/client-upgrade/android-library/al14-web-verification.md': {
+        'https://developers.cloudflare.com/d1/platform/limits/',
+        'https://developers.cloudflare.com/d1/platform/pricing/',
+        'https://developers.cloudflare.com/workers/platform/limits/',
+    },
+    'web/contracts/library-v2.json': {'https://json-schema.org/draft/2020-12/schema'},
+    'web/scripts/library_identity_contract.py': {'https://json-schema.org/draft/2020-12/schema'},
+}
+
 TEST_AUTHORITIES = {
     # npm tarballs and package funding metadata, scoped to this lockfile.
     'web/package-lock.json': {'registry.npmjs.org', 'opencollective.com', 'paypal.me', 'tidelift.com'},
+    # Links to the published Cloudflare quotas, scoped to the operating and acceptance references.
+    'docs/client-upgrade/web-sync/storage.md': {'developers.cloudflare.com'},
+    'docs/client-upgrade/web-sync/verification.md': {'developers.cloudflare.com'},
+    'docs/client-upgrade/web-sync/cloudflare-capacity-report.md': {'developers.cloudflare.com'},
+    # Published JSON Schema identifier in these two generated-contract files; no runtime fetch.
+    'web/contracts/library-v1.json': {'json-schema.org'},
+    'web/scripts/library_contract.py': {'json-schema.org'},
+    # These exact non-routable fixture authorities exercise IPv6 loopback and userinfo rejection.
+    # Keep the exception scoped to these two existing Java tests; never allow arbitrary credentials.
+    'android-mobile/tests/CloudTvOriginChecks.java': {'[::1]:443', '[::1]', 'u:p@a.test'},
+    'android-tv/tests/CloudTvOriginChecks.java': {'[::1]:443', '[::1]', 'u:p@a.test'},
     # Synthetic URL validation cases and mocked Miniflare requests only.
     'web/tests/domain.test.mjs': {'media.example.org'},
     'web/tests/worker.integration.mjs': {'192.0.2.10:8080', '192.0.2.1:8081', '[2001:db8::2]:9443'},
@@ -345,6 +378,11 @@ for p in files:
     if UPSTREAM_TEXT.get(relative.as_posix()) == hashlib.sha256(text.replace('\r\n','\n').encode('utf-8')).hexdigest():
         continue
     for match in re.finditer(r'https?://([^/\s"\'<>\\)`' + '\u3000-\u303f\uff00-\uffef' + r']+)',text):
+        # Require a Markdown/JSON/string closing delimiter directly after the reviewed URL.
+        if any(text.startswith(url, match.start()) and
+               text[match.start()+len(url):match.start()+len(url)+1] in (')', '"', "'")
+               for url in _REFERENCE_URLS.get(relative.as_posix(), ())):
+            continue
         authority=match.group(1)
         if authority in TEST_AUTHORITIES.get(relative.as_posix(), set()):continue
         if re.fullmatch(r'\$(?:[A-Za-z_][A-Za-z0-9_]*|\{[A-Za-z_][A-Za-z0-9_.]*\})',authority):continue

@@ -301,19 +301,15 @@ export async function enqueueFeed(
   return rid;
 }
 export async function daily(e: Environ, ms: number) {
-  let cursor = "";
-  for (;;) {
-    const list = await rows(
-      e,
-      "SELECT f.id FROM feeds f WHERE f.id>? AND " +
-        eligible +
-        " ORDER BY f.id LIMIT 80",
-      cursor,
-    );
-    for (const f of list) await enqueueFeed(e, f.id, "daily", businessDay(ms));
-    if (list.length < 80) break;
-    cursor = list[list.length - 1].id;
-  }
+  // Enqueue the entire business day atomically, instead of three D1 calls per feed.
+  // Unique(feed_id,kind,day) makes a repeated scheduled delivery idempotent.
+  const day=businessDay(ms);
+  const uuidSql="lower(hex(randomblob(4)))||'-'||lower(hex(randomblob(2)))||'-4'||substr(lower(hex(randomblob(2))),2)||'-'||substr('89ab',1+(abs(random()%4)),1)||substr(lower(hex(randomblob(2))),2)||'-'||lower(hex(randomblob(6)))";
+  await e.DB.batch([
+    sql(e,"INSERT OR IGNORE INTO runs(id,feed_id,kind,day,generation,config_revision,status) SELECT "+uuidSql+",f.id,'daily',?,f.generation+1,f.revision,'pending' FROM feeds f WHERE "+eligible+" AND NOT EXISTS(SELECT 1 FROM runs r WHERE r.feed_id=f.id AND r.kind='daily' AND r.day=?)",day,day),
+    sql(e,"UPDATE feeds SET generation=(SELECT r.generation FROM runs r WHERE r.feed_id=feeds.id AND r.kind='daily' AND r.day=?) WHERE EXISTS(SELECT 1 FROM runs r WHERE r.feed_id=feeds.id AND r.kind='daily' AND r.day=? AND feeds.generation<r.generation)",day,day),
+    sql(e,"INSERT OR IGNORE INTO outbox(id,kind,entity,revision,due_at) SELECT 'fetch:'||id,'fetch',id,config_revision,? FROM runs WHERE kind='daily' AND day=? AND status='pending'",now(),day)
+  ]);
   await compensate(e);
 }
 export async function runFetch(e: Environ, rid: string) {
@@ -418,6 +414,9 @@ export async function runFetch(e: Environ, rid: string) {
           rid,
         ),
       );
+    // An unchanged source must not rewrite its entire catalog or keep a staging copy per run.
+    if (!added && !changed && !removed) batch.length=0;
+    batch.push(sql(e,"DELETE FROM staged_lines WHERE run_id=?",rid));
     batch.push(
       sql(
         e,

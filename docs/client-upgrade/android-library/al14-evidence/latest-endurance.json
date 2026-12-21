@@ -1,0 +1,5 @@
+{
+  "basis": "existing test devices, fresh disposable device-specific sources, formal code equal to isolated DEX/SO; not physical or production provider",
+  "devices": {},
+  "blocker": "superseded while waiting: newer signed completion-edge repair will receive the full untouched-device interval; no install, playback or samples on this run"
+}

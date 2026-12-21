@@ -27,7 +27,7 @@ final class TvScopedLibrary implements SharedPreferences {
         for(int i=0;i<next.length();i++){JSONObject row=next.optJSONObject(i);if(row!=null&&visible(site(row),owner))out.put(row);}
         for(int i=0;i<rows.length();i++){JSONObject row=rows.optJSONObject(i);if(row!=null&&!visible(site(row),owner))out.put(row);}
         return out.toString();}catch(Exception malformed){return before;}}
-    public Map<String,?> getAll(){Map<String,Object> r=new HashMap<>(raw.getAll());r.put(Prefs.SELECTED_SITE,selected());for(String k:new String[]{Prefs.WATCH_HISTORY,Prefs.FAVORITES})if(r.get(k) instanceof String)r.put(k,view((String)r.get(k)));return r;}
+    public Map<String,?> getAll(){Map<String,Object> r=new HashMap<>(raw.getAll());for(String key:new ArrayList<>(r.keySet()))if(key.startsWith("library."))r.remove(key);r.put(Prefs.SELECTED_SITE,selected());for(String k:new String[]{Prefs.WATCH_HISTORY,Prefs.FAVORITES})if(r.get(k) instanceof String)r.put(k,view((String)r.get(k)));return r;}
     public String getString(String k,String d){if(Prefs.SELECTED_SITE.equals(k))return selected();String v=raw.getString(k,d);return list(k)&&v!=null?view(v):v;}
     public Set<String> getStringSet(String k,Set<String>d){return raw.getStringSet(k,d);}
     public int getInt(String k,int d){return raw.getInt(k,d);} public long getLong(String k,long d){return raw.getLong(k,d);}
@@ -46,8 +46,15 @@ final class TvScopedLibrary implements SharedPreferences {
         public Editor putLong(String k,long v){e.putLong(k,v);return this;}public Editor putBoolean(String k,boolean v){e.putBoolean(k,v);return this;}
         public Editor remove(String k){if(Prefs.SELECTED_SITE.equals(k))return this;if(list(k))changes.put(k,null);else e.remove(k);return this;}
         public Editor clear(){clear=true;return this;}
-        private void prepare(){if(clear){e.clear();for(String k:new String[]{Prefs.WATCH_HISTORY,Prefs.FAVORITES})if(!changes.containsKey(k))changes.put(k,null);}
-            for(Map.Entry<String,String> ent:changes.entrySet()){String k=ent.getKey();if(Prefs.SELECTED_SITE.equals(k)){select(ent.getValue());continue;}String result=replaceVisible(raw.getString(k,"[]"),ent.getValue());if(result!=null)e.putString(k,result);}}
+        private void prepare(){if(clear){
+                // A UI preference reset cannot destroy another account's offline work.
+                for(String k:raw.getAll().keySet())if(!list(k)&&!k.startsWith("library."))e.remove(k);
+                // Only explicit list edits may generate remote deletions.
+            }
+            for(Map.Entry<String,String> ent:changes.entrySet()){String k=ent.getKey();if(Prefs.SELECTED_SITE.equals(k)){select(ent.getValue());continue;}String result=replaceVisible(raw.getString(k,"[]"),ent.getValue());if(result!=null){
+                    ViewingLibrary.record(a,activeOwner(),e,k,raw.getString(k,"[]"),result);
+                    e.putString(k,result);
+                }}}
         public boolean commit(){synchronized(raw){prepare();return e.commit();}}public void apply(){synchronized(raw){prepare();e.apply();}}
     }
 }

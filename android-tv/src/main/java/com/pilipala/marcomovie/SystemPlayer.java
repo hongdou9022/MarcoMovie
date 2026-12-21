@@ -39,6 +39,9 @@ public final class SystemPlayer extends MoviePlayer {
     private CueListener cueListener;
     private boolean prepared, focusHeld;
     private volatile boolean released;
+    // Android reports video decoder loss as an info event while audio keeps running.
+    private static final int INFO_VIDEO_NOT_PLAYING = 805;
+    private boolean videoFailed;
     private volatile long prepareStarted;
     private volatile long firstFrameMs = -1L;
     private volatile Surface currentSurface;
@@ -138,6 +141,19 @@ public final class SystemPlayer extends MoviePlayer {
                     nativePlayer.setOnInfoListener(
                             (player, what, extra) -> {
                                 if (released) return false;
+                                if (what == INFO_VIDEO_NOT_PLAYING && player == nativePlayer) {
+                                    if (videoFailed) return true;
+                                    videoFailed = true;
+                                    lastError = "SYSTEM_VIDEO_NOT_PLAYING_" + extra;
+                                    try {
+                                        if (prepared && player.isPlaying()) player.pause();
+                                    } catch (IllegalStateException ignored) {
+                                        // The native decoder may already have stopped.
+                                    }
+                                    if (errorListener != null)
+                                        errorListener.onError(SystemPlayer.this, what, extra);
+                                    return true;
+                                }
                                 if (what == MediaPlayer.MEDIA_INFO_VIDEO_RENDERING_START) {
                                     Surface surface = currentSurface;
                                     if (surface != null && surface.isValid()) {
@@ -172,7 +188,7 @@ public final class SystemPlayer extends MoviePlayer {
                             });
                     nativePlayer.setOnErrorListener(
                             (player, what, extra) -> {
-                                if (released) return true;
+                                if (released || videoFailed) return true;
                                 prepared = false;
                                 lastError = "SYSTEM_" + what + "_" + extra;
                                 return errorListener == null
@@ -229,6 +245,7 @@ public final class SystemPlayer extends MoviePlayer {
                     check();
                     mediaUri = uri;
                     headers = Collections.unmodifiableMap(new LinkedHashMap<>(requestHeaders));
+                    videoFailed = false;
                     nativePlayer.setDataSource(context, uri, headers);
                     return null;
                 });

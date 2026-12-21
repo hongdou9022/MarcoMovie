@@ -1,0 +1,38 @@
+{
+  "pull": {
+    "schemaVersion": 1,
+    "cursor": 0,
+    "operations": []
+  },
+  "write": {
+    "schemaVersion": 1,
+    "cursor": 0,
+    "batchId": "10000000-0000-4000-8000-000000000001",
+    "deviceSeq": 1,
+    "operations": [
+      {
+        "type": "media.upsert",
+        "baseRevision": 0,
+        "mediaId": "20000000-0000-4000-8000-000000000001",
+        "title": "Example",
+        "year": null,
+        "season": null,
+        "mediaType": "movie",
+        "externalIds": {}
+      },
+      {
+        "type": "favorite.add",
+        "baseRevision": 0,
+        "mediaId": "20000000-0000-4000-8000-000000000001"
+      }
+    ]
+  },
+  "conflict": {
+    "error": "conflict",
+    "requestId": "synthetic",
+    "opIndex": 0,
+    "kind": "progress",
+    "currentRevision": 4,
+    "reason": "stale_session"
+  }
+}

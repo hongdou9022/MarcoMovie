@@ -26,6 +26,7 @@ import java.util.concurrent.ThreadPoolExecutor;
  * rendering extracted from {@link MainActivity}.
  */
 final class ImageLoader {
+    private static final PosterFailureCooldown PUBLIC_ART_MISSES = new PosterFailureCooldown();
     private static final class InFlightEntry {
         final int ticket;
         final java.util.List<ImageView> waiters = new java.util.ArrayList<>(2);
@@ -1264,6 +1265,12 @@ final class ImageLoader {
             if (candidate == null || candidate.isEmpty() || !tried.add(candidate)) continue;
             byte[] cached = readDiskCachedPoster(a, candidate);
             if (cached != null) return cached;
+            String missKey = null;
+            if (!a.privateMode && source.headers.isEmpty()) {
+                // URLs can contain signed query parameters: keep only a digest in this bounded cache.
+                missKey = CloudTvSession.get(a).generation() + ":" + LibraryWire.label(candidate);
+            }
+            if (PUBLIC_ART_MISSES.cooling(missKey, android.os.SystemClock.elapsedRealtime())) continue;
             if (candidate.contains("image.tmdb.org/")) {
                 byte[] dohBytes =
                         TmdbService.fetchImageBytesWithDoh(
@@ -1273,6 +1280,7 @@ final class ImageLoader {
                     return dohBytes;
                 }
             }
+            int missingAgents = 0;
             for (String ua : userAgents) {
                 HttpURLConnection connection = null;
                 try {
@@ -1312,6 +1320,10 @@ final class ImageLoader {
                         break;
                     }
                     if (connection == null) continue;
+                    if (PosterFailureCooldown.permanentMiss(connection.getResponseCode())) {
+                        missingAgents++;
+                        continue;
+                    }
                     try (InputStream in = connection.getInputStream()) {
                         ByteArrayOutputStream out = new ByteArrayOutputStream();
                         byte[] buffer = new byte[8192];
@@ -1337,6 +1349,8 @@ final class ImageLoader {
                     }
                 }
             }
+            if (missingAgents == userAgents.length)
+                PUBLIC_ART_MISSES.failed(missKey, android.os.SystemClock.elapsedRealtime());
         }
         if (lastError != null) throw lastError;
         return null;

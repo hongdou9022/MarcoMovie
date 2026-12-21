@@ -434,6 +434,7 @@ final class PlaybackControls {
     }
 
     void recordUserSeek(int targetMs) {
+        ViewingLibrary.userSeek(a,targetMs);
         // Never override an explicit scrub when duration becomes available later.
         pendingResumeMs = 0;
         clearPendingIntro();
@@ -4673,7 +4674,7 @@ final class PlaybackControls {
                                 a.togglePlayerOrientation();
                             }));
         }
-        if (!live && !a.privateMode && site!=null && site.key.startsWith("ct_") && !CloudTvSession.get(a).username().isEmpty()) {
+        if (!live && !a.privateMode && site!=null && CloudTvManagedSites.managed(a,site)) {
             rows.add(buildMobileMoreToolRow(MobileIcons.IC_CAST,"CloudTV 接播","保留本集和进度",()->{
                 if(dlgRef[0]!=null)dlgRef[0].dismiss();CloudTvMobilePanel.sendPlaying(a,site,video,a.activeLine,a.activeEpisode,a.player==null?0:a.player.getCurrentPosition());
             }));
@@ -5866,7 +5867,7 @@ final class PlaybackControls {
         b.enabled = true;
         DanmuSettingsPanel.DanmuConfig enabledCfg = b.build();
         DanmuSettingsPanel.saveConfig(a, enabledCfg);
-        DandanplayProvider provider = CloudTvDanmu.provider(a, site, enabledCfg);
+        DandanplayProvider provider = enabledCfg.createProvider();
         DanmuSegmentCache cache = new DanmuSegmentCache(provider);
         danmuSegmentCache = cache;
         danmakuLoaded = false;
@@ -5929,7 +5930,7 @@ final class PlaybackControls {
             return;
         }
         danmaku.applyConfig(cfg);
-        final DandanplayProvider provider = CloudTvDanmu.provider(a, site, cfg);
+        final DandanplayProvider provider = cfg.createProvider();
         if (provider.getConfiguredOrigins().isEmpty()) {
             if (showFeedback) {
                 a.toast("未配置自定义弹幕服务源，请在弹幕设置中填写服务地址或导入本地文件");

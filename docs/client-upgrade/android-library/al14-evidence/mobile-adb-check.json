@@ -1,0 +1,26 @@
+{
+  "shellInitial": [
+    -1,
+    "timeout"
+  ],
+  "reconnectOnlyThisTestTransport": [
+    0,
+    "reconnecting 127.0.0.1:16384 [device]"
+  ],
+  "transport": [
+    -1,
+    "timeout"
+  ],
+  "shellAfter": [
+    1,
+    ""
+  ],
+  "MuMuDefaultInstance": {
+    "index": 0,
+    "processStarted": true,
+    "androidStarted": true,
+    "adbStatus": "offline",
+    "confirmedPort": 16384,
+    "vendorCliShellReady": false
+  }
+}

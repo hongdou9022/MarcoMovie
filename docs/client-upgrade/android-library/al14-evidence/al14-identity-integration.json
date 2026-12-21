@@ -1,0 +1,19 @@
+{
+  "environment": "local Worker+D1",
+  "steps": [
+    "allowlist, capabilities and read-only negotiation",
+    "atomic account promotion, first-watch sourceOpIndex, lost response replay, blocked v1",
+    "device & schema-bound pages and strict envelope",
+    "whole/overlap, rollback and atomic split, stable source ID & nulled ambiguous pointer",
+    "canonical target, stale source, hard conflict and dispute",
+    "unbind preserves data/blocks stale rebinding; byte accounting",
+    "clear/accounting integrity, range index used"
+  ],
+  "queryPlan": [
+    "SEARCH library_entities USING INDEX library_source_scope (user_id=? AND <expr>=? AND <expr>=? AND <expr>=? AND kind=?)"
+  ],
+  "integrity": {
+    "saved": 350,
+    "actual": 350
+  }
+}

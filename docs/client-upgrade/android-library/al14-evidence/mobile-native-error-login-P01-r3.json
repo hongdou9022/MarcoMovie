@@ -1,0 +1,6 @@
+{
+  "action": "login",
+  "run": "P01-r3",
+  "exception": "ValueError",
+  "stage": "isolated package not visible"
+}

@@ -1961,7 +1961,7 @@ final class MobileHomePage {
                             catId.isEmpty()
                                     && MobileHomeSections.isVisible(
                                             a, MobileHomeSections.ID_WATCH_HISTORY)
-                                    && !a.watchHistory().isEmpty();
+                                    && !ViewingLibrary.continuing(a, a.watchHistory()).isEmpty();
                     if (showHistory
                             && (historyWrap.getChildCount() == 0
                                     || !Long.valueOf(WatchHistory.revision())
@@ -2579,7 +2579,7 @@ final class MobileHomePage {
             return;
         }
         List<Cms.Site> availableSites = a.config != null ? a.config.sites : null;
-        List<WatchHistory.Entry> rawItems = a.watchHistory();
+        List<WatchHistory.Entry> rawItems = ViewingLibrary.continuing(a, a.watchHistory());
         boolean mergeAcrossSources = CrossSourceHistoryMerger.isEnabled(a);
         List<WatchHistory.Entry> items =
                 mergeAcrossSources
@@ -2613,7 +2613,10 @@ final class MobileHomePage {
         acLp.leftMargin = a.dp(2);
         allBtn.addView(allChev, acLp);
         MobileMotion.bindPress(allBtn, 0.94f);
-        allBtn.setOnClickListener(v -> MobileRootShell.openTab(a, MobileRootShell.TAB_LIBRARY));
+        allBtn.setOnClickListener(v -> {
+            MobileRootShell.librarySubTab = 0;
+            MobileRootShell.openTab(a, MobileRootShell.TAB_LIBRARY);
+        });
         header.addView(allBtn);
         parent.addView(header);
 
@@ -2670,7 +2673,7 @@ final class MobileHomePage {
             pic.setScaleType(ImageView.ScaleType.CENTER_CROP);
             pic.setBackground(MobileTheme.subtleBg(a, 10));
             pic.setClipToOutline(true);
-            if (e.poster != null && !e.poster.isEmpty()) a.poster(e.poster, pic);
+            FavoritesScreen.posterWhenVisible(a, e.poster, e.site, e.id, pic);
             LinearLayout.LayoutParams pLp = new LinearLayout.LayoutParams(a.dp(44), a.dp(60));
             pLp.rightMargin = a.dp(10);
             card.addView(pic, pLp);
@@ -4596,7 +4599,7 @@ final class MobileHomePage {
                 MobileHomeSections.isVisible(a, MobileHomeSections.ID_HERO_BILLBOARD);
         final boolean showHistorySection =
                 MobileHomeSections.isVisible(a, MobileHomeSections.ID_WATCH_HISTORY)
-                        && !a.watchHistory().isEmpty();
+                        && !ViewingLibrary.continuing(a, a.watchHistory()).isEmpty();
         final List<String> enabledCurated = MobileHomeSections.visibleCuratedIds(a);
         final boolean allHidden = MobileHomeSections.areAllHidden(a, false);
 

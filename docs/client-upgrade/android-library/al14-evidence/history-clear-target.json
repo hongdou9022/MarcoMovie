@@ -1,0 +1,31 @@
+{
+  "basis": "both independent production guards on host JVM, plus actual queue materializer call sites; no real-site writes",
+  "perPlatform": {
+    "mobile": [
+      "sameCut",
+      "mainNotCut",
+      "staleEpisode",
+      "wrongMedia",
+      "missingClickEpisode",
+      "historyMissingEdition",
+      "wrongMediaFromSource",
+      "missingEdit",
+      "stalePointerForHide",
+      "v2LegacyRowVerifiedBinding",
+      "suppliedAbsentMediaIsNotAuthority"
+    ],
+    "tv": [
+      "sameCut",
+      "mainNotCut",
+      "staleEpisode",
+      "wrongMedia",
+      "missingClickEpisode",
+      "historyMissingEdition",
+      "wrongMediaFromSource",
+      "missingEdit",
+      "stalePointerForHide",
+      "v2LegacyRowVerifiedBinding",
+      "suppliedAbsentMediaIsNotAuthority"
+    ]
+  }
+}

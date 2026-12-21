@@ -1,0 +1,106 @@
+{
+  "basis": "three-minute stable newest installed isolated package, spare traffic versus baseline; not 60-minute gate",
+  "samples": [
+    {
+      "top": true,
+      "alive": true,
+      "moving": true,
+      "audio": true,
+      "delta": 29.0573,
+      "elapsedS": 1.1,
+      "pssKiB": 263486
+    },
+    {
+      "top": true,
+      "alive": true,
+      "moving": true,
+      "audio": true,
+      "delta": 29.0104,
+      "elapsedS": 61.08,
+      "pssKiB": 261835
+    },
+    {
+      "top": true,
+      "alive": true,
+      "moving": true,
+      "audio": true,
+      "delta": 29.9469,
+      "elapsedS": 121.14,
+      "pssKiB": 261379
+    },
+    {
+      "top": true,
+      "alive": true,
+      "moving": true,
+      "audio": true,
+      "delta": 29.2938,
+      "elapsedS": 181.13,
+      "pssKiB": 261354
+    }
+  ],
+  "initialCloud": {
+    "rev": 2,
+    "rows": [
+      {
+        "kind": "history",
+        "rev": 1,
+        "media": "2684a384-228d-4dad-b4c0-a854ecf353ac",
+        "source": "c9a0a18a-826f-433b-8e54-5744f73edf6c",
+        "episode": "ep-1",
+        "edition": "main"
+      },
+      {
+        "kind": "source",
+        "rev": 1,
+        "media": "2684a384-228d-4dad-b4c0-a854ecf353ac",
+        "source": "c9a0a18a-826f-433b-8e54-5744f73edf6c",
+        "edition": "main",
+        "status": "active"
+      },
+      {
+        "kind": "progress",
+        "rev": 2,
+        "media": "2684a384-228d-4dad-b4c0-a854ecf353ac",
+        "source": "c9a0a18a-826f-433b-8e54-5744f73edf6c",
+        "episode": "ep-1",
+        "position": 1969,
+        "duration": 3900040,
+        "edition": "main"
+      }
+    ]
+  },
+  "workerRequests": {},
+  "finalCloud": {
+    "rev": 2,
+    "rows": [
+      {
+        "kind": "history",
+        "rev": 1,
+        "media": "2684a384-228d-4dad-b4c0-a854ecf353ac",
+        "source": "c9a0a18a-826f-433b-8e54-5744f73edf6c",
+        "episode": "ep-1",
+        "edition": "main"
+      },
+      {
+        "kind": "source",
+        "rev": 1,
+        "media": "2684a384-228d-4dad-b4c0-a854ecf353ac",
+        "source": "c9a0a18a-826f-433b-8e54-5744f73edf6c",
+        "edition": "main",
+        "status": "active"
+      },
+      {
+        "kind": "progress",
+        "rev": 2,
+        "media": "2684a384-228d-4dad-b4c0-a854ecf353ac",
+        "source": "c9a0a18a-826f-433b-8e54-5744f73edf6c",
+        "episode": "ep-1",
+        "position": 1969,
+        "duration": 3900040,
+        "edition": "main"
+      }
+    ]
+  },
+  "stableFullWindow": true,
+  "settingsGets": 0
+}

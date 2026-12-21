@@ -1,0 +1,58 @@
+{
+  "stage": "S2/S3 in progress, not accepted",
+  "initialJVM": {
+    "mobileExistingSearchCheck": "PASS",
+    "tvExistingSearchCheck": "PASS"
+  },
+  "initialBuild": {
+    "mobile": "0.7.35/135, armeabi-v7a + arm64-v8a, dev signer verified",
+    "tv": "0.7.26/138, armeabi-v7a, dev signer verified",
+    "note": "Intermediate code only; builds do not prove installation or playback."
+  },
+  "actual8787": {
+    "oldDbBefore": {
+      "login": 200,
+      "capabilities": 500,
+      "subscription": 200,
+      "sites": 20
+    },
+    "after": {
+      "login": 200,
+      "capabilities": 200,
+      "subscription": 200,
+      "logout": 200,
+      "sites": 20,
+      "sameRevision": true,
+      "type3Http": 20
+    },
+    "note": "read-only catalogue, no unsigned plugin executed; no migration of the live local SQLite state"
+  },
+  "outstanding": [
+    "S2 32+ cases both platforms",
+    "S3 special episode and real two-way tested handoff",
+    "S4 24 cases per platform and 60 minute real rendered output",
+    "S5 release budget",
+    "S6 final binaries and real-device evidence"
+  ],
+  "firstNativeIntermediate": {
+    "deviceInstalls": "device-installs.json",
+    "website": "dedicated TLS loopback, synthetic CMS and MP4, real Android SDK/players",
+    "observedFramesAtCheckpoint": {
+      "mobile": {
+        "samples": 8,
+        "seconds": 421.32,
+        "allForeground": true,
+        "allAudio": true,
+        "allPixelsChange": true
+      },
+      "tv": {
+        "samples": 2,
+        "seconds": 61.51,
+        "allForeground": true,
+        "allAudio": true,
+        "allPixelsChange": true
+      }
+    },
+    "result": "not 60-minute or final-package acceptance, neither an external CMS nor physical devices"
+  }
+}

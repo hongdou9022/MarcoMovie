@@ -1,0 +1,45 @@
+{
+  "mobile": {
+    "package": "com.pilipala.marcomovie",
+    "edition": "mobile",
+    "version": "0.7.35",
+    "versionCode": 135,
+    "abis": [
+      "arm64-v8a",
+      "armeabi-v7a"
+    ],
+    "path": "dist\\MarcoMovie-0.7.35-android-mobile.apk",
+    "sha256": "21a9723c071fc426ee49efada13fa5c194939bf2652849bd42f0474be73f50a5",
+    "bytes": 103948957,
+    "signature": {
+      "v1": "true",
+      "v2": "true",
+      "v3": "true"
+    },
+    "certificateSha256": "ef6e318459351b2a566c7864d0afd2664eaa92bee01a3d52e9c2c8969984e64a",
+    "localDevelopment": true,
+    "zipCrc": true,
+    "zipalign4": true
+  },
+  "tv": {
+    "package": "com.pilipala.marcomovie",
+    "edition": "tv",
+    "version": "0.7.26",
+    "versionCode": 138,
+    "abis": [
+      "armeabi-v7a"
+    ],
+    "path": "dist\\MarcoMovie-0.7.26-android-tv.apk",
+    "sha256": "2ac0aadc66e8bcfb8e1bc04f3b21861c7994880e349d8731dec5cba35d20b82d",
+    "bytes": 60129212,
+    "signature": {
+      "v1": "true",
+      "v2": "true",
+      "v3": "true"
+    },
+    "certificateSha256": "855ebc085c3ce127b82e66a260d41b6f5b5ed1c025338487d57389abad734a33",
+    "localDevelopment": true,
+    "zipCrc": true,
+    "zipalign4": true
+  }
+}

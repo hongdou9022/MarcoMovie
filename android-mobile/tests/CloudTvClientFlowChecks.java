@@ -2,7 +2,7 @@ package com.pilipala.marcomovie;
 import android.content.Context;import java.io.*;import java.nio.charset.StandardCharsets;import java.nio.file.*;import java.util.*;import java.util.concurrent.*;import java.security.KeyStore;import javax.net.ssl.*;import com.sun.net.httpserver.*;import org.json.*;
 /** Real production session and snapshot I/O over localhost HTTPS. No Android UI, Worker or device Keystore claim. */
 public class CloudTvClientFlowChecks {
- static int passed,rotations,retries,configRequests;static volatile String who="",kind="",token="",mode="";static final CountDownLatch entered=new CountDownLatch(1),resume=new CountDownLatch(1);
+ static int passed,rotations,retries,configRequests,meRequests;static volatile String who="",kind="",token="",mode="";static final CountDownLatch entered=new CountDownLatch(1),resume=new CountDownLatch(1);
  static final String good="{\"sites\":[{\"key\":\"ct_A\",\"name\":\"A\",\"type\":1,\"api\":\"https://media.example.invalid/cms\"}]}";
  static void check(boolean yes,String what){if(!yes)throw new AssertionError(what);passed++;}
  static void handler(HttpExchange e)throws IOException{int code=200;String result="{}";try{
@@ -10,7 +10,7 @@ public class CloudTvClientFlowChecks {
   if(p.equals("auth/login")){if(!"qa-example".equals(body.optString("password")))code=401;else{who=body.getString("username");kind=body.getString("clientKind");token=UUID.randomUUID().toString();result=new JSONObject().put("accessToken",token).put("refreshToken",UUID.randomUUID().toString()).put("deviceId","dev-a").put("user",new JSONObject().put("id",who).put("username",who)).toString();}}
   else if(p.equals("auth/refresh")){rotations++;if(mode.equals("revoked"))code=401;else if(mode.equals("refresh-fault"))code=503;else{token=UUID.randomUUID().toString();result=new JSONObject().put("accessToken",token).put("refreshToken",UUID.randomUUID().toString()).toString();}}
   else if(!("Bearer "+token).equals(e.getRequestHeaders().getFirst("Authorization")))code=401;
-  else if(p.equals("me"))result=new JSONObject().put("id",who).put("kind",kind).put("deviceId","dev-a").toString();
+  else if(p.equals("me")){meRequests++;result=new JSONObject().put("id",who).put("kind",kind).put("deviceId","dev-a").put("libraryRevision",17).toString();}
   else if(p.equals("me/devices"))result="[{\"id\":\"dev-a\"},{\"id\":\"dev-b\"}]";
   else if(p.equals("me/subscription/config")){
     if(mode.equals("delayed")){entered.countDown();resume.await(5,TimeUnit.SECONDS);}configRequests++;String tag=e.getRequestHeaders().getFirst("If-None-Match");String etag="\"v1\"";long rev=1;
@@ -30,7 +30,7 @@ public class CloudTvClientFlowChecks {
  server.setExecutor(Executors.newCachedThreadPool(r->{Thread t=new Thread(r);t.setDaemon(true);return t;}));server.setHttpsConfigurator(new HttpsConfigurator(tls));server.createContext("/",CloudTvClientFlowChecks::handler);server.start();
  try{MainActivity c=new MainActivity(new File(args[1]));c.dp=Integer.parseInt(args[2]);String u="https://localhost:"+server.getAddress().getPort();CloudTvSession s=get(c);
  try{s.login(u,"A","wrong");throw new AssertionError("wrong password");}catch(IOException ex){check(s.username().isEmpty(),"wrong credentials do not authenticate");}
- s.login(u,"A","qa-example");check((c.dp>=600?"android_pad":"android_phone").equals(kind),"immutable kind");s.verifyIdentity();check(s.devices().length()==2,"device list through real HTTP");
+ s.login(u,"A","qa-example");check((c.dp>=600?"android_pad":"android_phone").equals(kind),"immutable kind");int beforeMe=meRequests;s.verifyIdentity(c);check(meRequests==beforeMe+1&&ViewingLibrary.calls==1&&ViewingLibrary.revision==17&&ViewingLibrary.owner.equals(s.owner()),"existing me response forwards scoped library revision once");c.privateMode=true;s.verifyIdentity(c);c.privateMode=false;check(ViewingLibrary.calls==1,"private mode suppresses library revision");check(s.devices().length()==2,"device list through real HTTP");
  mode="pending";try{available(c);throw new AssertionError("pending mistaken for empty");}catch(CloudTvSnapshot.Unavailable e){check(e.getMessage().contains("等待发布"),"no-cache pending distinguished");}mode="";check(available(c)==1,"nonempty publication");check(disk(c)==1,"saved snapshot");mode="rate";check(available(c)==1,"429 retains cached catalog");int limited=configRequests;check(available(c)==1&&configRequests==limited,"retry-after suppresses early request");Thread.sleep(1100);mode="304";check(available(c)==1,"conditional 304");
  mode="unmatched";check(available(c)==1&&retries==1,"bad 304 retried unconditionally");
  mode="bad";check(available(c)==1,"invalid JSON cannot replace valid snapshot");mode="503";check(available(c)==1,"server failure keeps usable snapshot");

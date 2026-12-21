@@ -127,7 +127,7 @@ final class MobileQrScannerDialog {
         topBar.addView(closeBtn);
 
         TextView title = new TextView(a);
-        title.setText("  扫码绑定 WebDAV / 局域网同步");
+        title.setText("  扫码连接局域网设备");
         title.setTextColor(Color.WHITE);
         title.setTextSize(16f);
         topBar.addView(title, new LinearLayout.LayoutParams(0, -2, 1f));

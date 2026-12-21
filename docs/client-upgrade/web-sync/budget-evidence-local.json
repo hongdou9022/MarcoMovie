@@ -1,0 +1,588 @@
+{
+  "sources": "local real Worker + D1 metadata; scenario counts, auxiliary operations and long-term growth are projections",
+  "date": "2026-12-19",
+  "scenarios": [
+    {
+      "hoursPerUser": 2,
+      "interval": 30,
+      "foregroundTVHoursPerUser": 0.8,
+      "progressWrites": 2400,
+      "retries": 50,
+      "baseline": {
+        "requests": 9627,
+        "reads": 197538,
+        "writes": 3033
+      },
+      "library": {
+        "requests": 2660,
+        "reads": 119487,
+        "writes": 20050
+      },
+      "whole": {
+        "requests": 12287,
+        "reads": 317025,
+        "writes": 23083
+      },
+      "quotaPct": {
+        "workers": 12.287,
+        "d1Read": 6.3405,
+        "d1Write": 23.083
+      },
+      "resources": {
+        "r2ClassAperMonth": 240,
+        "r2ClassBperMonth": 1410,
+        "queueOpsPerDay": 66,
+        "doRequestsPerDay": 16,
+        "doGBSecondsPerDayModel": 0.5,
+        "kv": 0
+      }
+    },
+    {
+      "hoursPerUser": 2,
+      "interval": 60,
+      "foregroundTVHoursPerUser": 0.8,
+      "progressWrites": 1200,
+      "retries": 26,
+      "baseline": {
+        "requests": 9627,
+        "reads": 197538,
+        "writes": 3033
+      },
+      "library": {
+        "requests": 1436,
+        "reads": 64851,
+        "writes": 10450
+      },
+      "whole": {
+        "requests": 11063,
+        "reads": 262389,
+        "writes": 13483
+      },
+      "quotaPct": {
+        "workers": 11.063,
+        "d1Read": 5.24778,
+        "d1Write": 13.483
+      },
+      "resources": {
+        "r2ClassAperMonth": 240,
+        "r2ClassBperMonth": 1410,
+        "queueOpsPerDay": 66,
+        "doRequestsPerDay": 16,
+        "doGBSecondsPerDayModel": 0.5,
+        "kv": 0
+      }
+    },
+    {
+      "hoursPerUser": 2,
+      "interval": 90,
+      "foregroundTVHoursPerUser": 0.8,
+      "progressWrites": 800,
+      "retries": 18,
+      "baseline": {
+        "requests": 9627,
+        "reads": 197538,
+        "writes": 3033
+      },
+      "library": {
+        "requests": 1028,
+        "reads": 46639,
+        "writes": 7250
+      },
+      "whole": {
+        "requests": 10655,
+        "reads": 244177,
+        "writes": 10283
+      },
+      "quotaPct": {
+        "workers": 10.655,
+        "d1Read": 4.88354,
+        "d1Write": 10.283
+      },
+      "resources": {
+        "r2ClassAperMonth": 240,
+        "r2ClassBperMonth": 1410,
+        "queueOpsPerDay": 66,
+        "doRequestsPerDay": 16,
+        "doGBSecondsPerDayModel": 0.5,
+        "kv": 0
+      }
+    },
+    {
+      "hoursPerUser": 2,
+      "interval": 120,
+      "foregroundTVHoursPerUser": 0.8,
+      "progressWrites": 600,
+      "retries": 14,
+      "baseline": {
+        "requests": 9627,
+        "reads": 197538,
+        "writes": 3033
+      },
+      "library": {
+        "requests": 824,
+        "reads": 37533,
+        "writes": 5650
+      },
+      "whole": {
+        "requests": 10451,
+        "reads": 235071,
+        "writes": 8683
+      },
+      "quotaPct": {
+        "workers": 10.451,
+        "d1Read": 4.70142,
+        "d1Write": 8.683
+      },
+      "resources": {
+        "r2ClassAperMonth": 240,
+        "r2ClassBperMonth": 1410,
+        "queueOpsPerDay": 66,
+        "doRequestsPerDay": 16,
+        "doGBSecondsPerDayModel": 0.5,
+        "kv": 0
+      }
+    },
+    {
+      "hoursPerUser": 4,
+      "interval": 30,
+      "foregroundTVHoursPerUser": 1.6,
+      "progressWrites": 4800,
+      "retries": 99,
+      "baseline": {
+        "requests": 18655,
+        "reads": 287732,
+        "writes": 3833
+      },
+      "library": {
+        "requests": 5229,
+        "reads": 233003,
+        "writes": 39810
+      },
+      "whole": {
+        "requests": 23884,
+        "reads": 520735,
+        "writes": 43643
+      },
+      "quotaPct": {
+        "workers": 23.884,
+        "d1Read": 10.4147,
+        "d1Write": 43.643
+      },
+      "resources": {
+        "r2ClassAperMonth": 240,
+        "r2ClassBperMonth": 2130,
+        "queueOpsPerDay": 66,
+        "doRequestsPerDay": 16,
+        "doGBSecondsPerDayModel": 0.5,
+        "kv": 0
+      }
+    },
+    {
+      "hoursPerUser": 4,
+      "interval": 60,
+      "foregroundTVHoursPerUser": 1.6,
+      "progressWrites": 2400,
+      "retries": 51,
+      "baseline": {
+        "requests": 18655,
+        "reads": 287732,
+        "writes": 3833
+      },
+      "library": {
+        "requests": 2781,
+        "reads": 123731,
+        "writes": 20610
+      },
+      "whole": {
+        "requests": 21436,
+        "reads": 411463,
+        "writes": 24443
+      },
+      "quotaPct": {
+        "workers": 21.436,
+        "d1Read": 8.22926,
+        "d1Write": 24.443
+      },
+      "resources": {
+        "r2ClassAperMonth": 240,
+        "r2ClassBperMonth": 2130,
+        "queueOpsPerDay": 66,
+        "doRequestsPerDay": 16,
+        "doGBSecondsPerDayModel": 0.5,
+        "kv": 0
+      }
+    },
+    {
+      "hoursPerUser": 4,
+      "interval": 90,
+      "foregroundTVHoursPerUser": 1.6,
+      "progressWrites": 1600,
+      "retries": 35,
+      "baseline": {
+        "requests": 18655,
+        "reads": 287732,
+        "writes": 3833
+      },
+      "library": {
+        "requests": 1965,
+        "reads": 87307,
+        "writes": 14210
+      },
+      "whole": {
+        "requests": 20620,
+        "reads": 375039,
+        "writes": 18043
+      },
+      "quotaPct": {
+        "workers": 20.62,
+        "d1Read": 7.50078,
+        "d1Write": 18.043
+      },
+      "resources": {
+        "r2ClassAperMonth": 240,
+        "r2ClassBperMonth": 2130,
+        "queueOpsPerDay": 66,
+        "doRequestsPerDay": 16,
+        "doGBSecondsPerDayModel": 0.5,
+        "kv": 0
+      }
+    },
+    {
+      "hoursPerUser": 4,
+      "interval": 120,
+      "foregroundTVHoursPerUser": 1.6,
+      "progressWrites": 1200,
+      "retries": 27,
+      "baseline": {
+        "requests": 18655,
+        "reads": 287732,
+        "writes": 3833
+      },
+      "library": {
+        "requests": 1557,
+        "reads": 69095,
+        "writes": 11010
+      },
+      "whole": {
+        "requests": 20212,
+        "reads": 356827,
+        "writes": 14843
+      },
+      "quotaPct": {
+        "workers": 20.212,
+        "d1Read": 7.13654,
+        "d1Write": 14.843
+      },
+      "resources": {
+        "r2ClassAperMonth": 240,
+        "r2ClassBperMonth": 2130,
+        "queueOpsPerDay": 66,
+        "doRequestsPerDay": 16,
+        "doGBSecondsPerDayModel": 0.5,
+        "kv": 0
+      }
+    },
+    {
+      "hoursPerUser": 8,
+      "interval": 30,
+      "foregroundTVHoursPerUser": 3.2,
+      "progressWrites": 9600,
+      "retries": 196,
+      "baseline": {
+        "requests": 36713,
+        "reads": 468141,
+        "writes": 5433
+      },
+      "library": {
+        "requests": 10366,
+        "reads": 460016,
+        "writes": 79330
+      },
+      "whole": {
+        "requests": 47079,
+        "reads": 928157,
+        "writes": 84763
+      },
+      "quotaPct": {
+        "workers": 47.079,
+        "d1Read": 18.56314,
+        "d1Write": 84.763
+      },
+      "resources": {
+        "r2ClassAperMonth": 240,
+        "r2ClassBperMonth": 3570,
+        "queueOpsPerDay": 66,
+        "doRequestsPerDay": 16,
+        "doGBSecondsPerDayModel": 0.5,
+        "kv": 0
+      }
+    },
+    {
+      "hoursPerUser": 8,
+      "interval": 60,
+      "foregroundTVHoursPerUser": 3.2,
+      "progressWrites": 4800,
+      "retries": 100,
+      "baseline": {
+        "requests": 36713,
+        "reads": 468141,
+        "writes": 5433
+      },
+      "library": {
+        "requests": 5470,
+        "reads": 241472,
+        "writes": 40930
+      },
+      "whole": {
+        "requests": 42183,
+        "reads": 709613,
+        "writes": 46363
+      },
+      "quotaPct": {
+        "workers": 42.183,
+        "d1Read": 14.19226,
+        "d1Write": 46.363
+      },
+      "resources": {
+        "r2ClassAperMonth": 240,
+        "r2ClassBperMonth": 3570,
+        "queueOpsPerDay": 66,
+        "doRequestsPerDay": 16,
+        "doGBSecondsPerDayModel": 0.5,
+        "kv": 0
+      }
+    },
+    {
+      "hoursPerUser": 8,
+      "interval": 90,
+      "foregroundTVHoursPerUser": 3.2,
+      "progressWrites": 3200,
+      "retries": 68,
+      "baseline": {
+        "requests": 36713,
+        "reads": 468141,
+        "writes": 5433
+      },
+      "library": {
+        "requests": 3838,
+        "reads": 168624,
+        "writes": 28130
+      },
+      "whole": {
+        "requests": 40551,
+        "reads": 636765,
+        "writes": 33563
+      },
+      "quotaPct": {
+        "workers": 40.551,
+        "d1Read": 12.7353,
+        "d1Write": 33.563
+      },
+      "resources": {
+        "r2ClassAperMonth": 240,
+        "r2ClassBperMonth": 3570,
+        "queueOpsPerDay": 66,
+        "doRequestsPerDay": 16,
+        "doGBSecondsPerDayModel": 0.5,
+        "kv": 0
+      }
+    },
+    {
+      "hoursPerUser": 8,
+      "interval": 120,
+      "foregroundTVHoursPerUser": 3.2,
+      "progressWrites": 2400,
+      "retries": 52,
+      "baseline": {
+        "requests": 36713,
+        "reads": 468141,
+        "writes": 5433
+      },
+      "library": {
+        "requests": 3022,
+        "reads": 132200,
+        "writes": 21730
+      },
+      "whole": {
+        "requests": 39735,
+        "reads": 600341,
+        "writes": 27163
+      },
+      "quotaPct": {
+        "workers": 39.735,
+        "d1Read": 12.00682,
+        "d1Write": 27.163
+      },
+      "resources": {
+        "r2ClassAperMonth": 240,
+        "r2ClassBperMonth": 3570,
+        "queueOpsPerDay": 66,
+        "doRequestsPerDay": 16,
+        "doGBSecondsPerDayModel": 0.5,
+        "kv": 0
+      }
+    }
+  ],
+  "usageAssumptions": {
+    "users": 10,
+    "devices": 30,
+    "feeds": 20,
+    "linesPerFeed": 100,
+    "tvHoursShare": 0.4,
+    "tvPollSeconds": 7,
+    "refreshMinutes": 15,
+    "foregroundCheckMinutes": 5,
+    "pauseOrExitPostsPerHour": 2,
+    "extraFavoriteOrPinPerUserPerDay": 2,
+    "tagAndAdminRequests": 24,
+    "changedFeedsDaily": 2,
+    "privateSnapshotsIncludingDefaultPerChangedFeed": 4,
+    "downloadFraction": 0.1,
+    "snapshotBytes": 250000,
+    "auxiliaryRetryRate": 0.02
+  },
+  "allDayTVFloor": {
+    "hours": 24,
+    "pairedTVs": 10,
+    "pollInterval": 7,
+    "requests": 246860,
+    "excludes": "all other traffic"
+  },
+  "allTVHeavyFloor": {
+    "hours": 8,
+    "pairedTVs": 10,
+    "pollInterval": 7,
+    "requests": 82300
+  },
+  "initialFullSnapshot": {
+    "pages": 870,
+    "reads": 94830,
+    "writes": 0,
+    "p95Ms": 72.53,
+    "p99Ms": 83.94
+  },
+  "peak": {
+    "tenWriters": {
+      "calls": 10,
+      "queries": 14,
+      "maxSQL": 14,
+      "reads": 40.9,
+      "writes": 6,
+      "meanMs": 149.51,
+      "p95Ms": 149.75,
+      "p99Ms": 149.75,
+      "failed": 0
+    },
+    "thirtyWriteRecovery": {
+      "calls": 60,
+      "queries": 10,
+      "maxSQL": 17,
+      "reads": 35.12,
+      "writes": 9.5,
+      "meanMs": 262.4,
+      "p95Ms": 440.47,
+      "p99Ms": 457.44,
+      "failed": 0
+    },
+    "thirtyState": {
+      "calls": 30,
+      "queries": 3,
+      "maxSQL": 3,
+      "reads": 7.67,
+      "writes": 0,
+      "meanMs": 161.42,
+      "p95Ms": 162.04,
+      "p99Ms": 162.05,
+      "failed": 0
+    },
+    "thirtyLoginAndOneRefresh": {
+      "calls": 31,
+      "queries": 4.97,
+      "maxSQL": 5,
+      "reads": 5.71,
+      "writes": 9.35,
+      "meanMs": 1250.35,
+      "p95Ms": 1292.53,
+      "p99Ms": 1292.54,
+      "failed": 0
+    },
+    "offline24": {
+      "calls": 24,
+      "queries": 14,
+      "maxSQL": 14,
+      "reads": 41,
+      "writes": 6,
+      "meanMs": 14.27,
+      "p95Ms": 15.16,
+      "p99Ms": 15.38,
+      "failed": 0
+    },
+    "lateReplay": {
+      "calls": 1,
+      "queries": 7,
+      "maxSQL": 7,
+      "reads": 19,
+      "writes": 0,
+      "meanMs": 9.51,
+      "p95Ms": 9.51,
+      "p99Ms": 9.51,
+      "failed": 0
+    },
+    "errorsExpected": [
+      200,
+      409
+    ]
+  },
+  "longTerm": [
+    {
+      "days": 7,
+      "activeDBBytes": 88928256,
+      "receiptsBytes": 6656922,
+      "tombstonesBytes": 75551,
+      "legacyMetadataModelBytes": 917504,
+      "projectedDBBytes": 96578233,
+      "standardR2Bytes": 14000000
+    },
+    {
+      "days": 30,
+      "activeDBBytes": 88928256,
+      "receiptsBytes": 6656922,
+      "tombstonesBytes": 323789,
+      "legacyMetadataModelBytes": 3932160,
+      "projectedDBBytes": 99841127,
+      "standardR2Bytes": 60000000
+    },
+    {
+      "days": 90,
+      "activeDBBytes": 88928256,
+      "receiptsBytes": 6656922,
+      "tombstonesBytes": 971367,
+      "legacyMetadataModelBytes": 11796480,
+      "projectedDBBytes": 108353024,
+      "standardR2Bytes": 180000000
+    },
+    {
+      "days": 180,
+      "activeDBBytes": 88928256,
+      "receiptsBytes": 6656922,
+      "tombstonesBytes": 971367,
+      "legacyMetadataModelBytes": 23592960,
+      "projectedDBBytes": 120149504,
+      "standardR2Bytes": 360000000
+    },
+    {
+      "days": 365,
+      "activeDBBytes": 88928256,
+      "receiptsBytes": 6656922,
+      "tombstonesBytes": 971367,
+      "legacyMetadataModelBytes": 47841280,
+      "projectedDBBytes": 144397824,
+      "standardR2Bytes": 730000000
+    }
+  ],
+  "cpuPartial": {
+    "steadyPlannerNodeMs": 0.0065,
+    "hundredRowJSONNodeMs": 0.029916666666666668,
+    "note": "Node process CPU for production validation/planning and sample page JSON only. Does not measure authentication, JS binding overhead, Workers platform CPU, or PBKDF2 login. Not comparable to a complete 10ms invocation."
+  }
+}

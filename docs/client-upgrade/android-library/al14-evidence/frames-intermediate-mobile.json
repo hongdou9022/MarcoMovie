@@ -1,0 +1,256 @@
+{
+ "basis": "owned generated clip; app process/audio/video pixels; service counters aggregate both devices; not physical hardware",
+ "minutesRequested": 60,
+ "initial": {
+  "syncAttempts": 4,
+  "progressSubmitted": 1
+ },
+ "samples": [
+  {
+   "elapsedS": 1.28,
+   "samePid": true,
+   "audio": true,
+   "resumed": true,
+   "pixelDelta": 20.6401,
+   "serviceSharedCounts": {
+    "syncAttempts": 4,
+    "progressSubmitted": 1
+   }
+  },
+  {
+   "elapsedS": 61.27,
+   "samePid": true,
+   "audio": true,
+   "resumed": true,
+   "pixelDelta": 17.9958,
+   "serviceSharedCounts": {
+    "syncAttempts": 4,
+    "progressSubmitted": 1
+   }
+  },
+  {
+   "elapsedS": 121.29,
+   "samePid": true,
+   "audio": true,
+   "resumed": true,
+   "pixelDelta": 18.8066,
+   "serviceSharedCounts": {
+    "syncAttempts": 4,
+    "progressSubmitted": 1
+   }
+  },
+  {
+   "elapsedS": 181.27,
+   "samePid": true,
+   "audio": true,
+   "resumed": true,
+   "pixelDelta": 17.6294,
+   "serviceSharedCounts": {
+    "syncAttempts": 4,
+    "progressSubmitted": 1
+   }
+  },
+  {
+   "elapsedS": 241.27,
+   "samePid": true,
+   "audio": true,
+   "resumed": true,
+   "pixelDelta": 17.7124,
+   "serviceSharedCounts": {
+    "syncAttempts": 4,
+    "progressSubmitted": 1
+   }
+  },
+  {
+   "elapsedS": 301.28,
+   "samePid": true,
+   "audio": true,
+   "resumed": true,
+   "pixelDelta": 18.0636,
+   "serviceSharedCounts": {
+    "syncAttempts": 4,
+    "progressSubmitted": 1
+   }
+  },
+  {
+   "elapsedS": 361.35,
+   "samePid": true,
+   "audio": true,
+   "resumed": true,
+   "pixelDelta": 17.8588,
+   "serviceSharedCounts": {
+    "syncAttempts": 5,
+    "progressSubmitted": 1
+   }
+  },
+  {
+   "elapsedS": 421.32,
+   "samePid": true,
+   "audio": true,
+   "resumed": true,
+   "pixelDelta": 18.0308,
+   "serviceSharedCounts": {
+    "syncAttempts": 5,
+    "progressSubmitted": 1
+   }
+  },
+  {
+   "elapsedS": 481.3,
+   "samePid": true,
+   "audio": true,
+   "resumed": true,
+   "pixelDelta": 17.7774,
+   "serviceSharedCounts": {
+    "syncAttempts": 5,
+    "progressSubmitted": 1
+   }
+  },
+  {
+   "elapsedS": 541.33,
+   "samePid": true,
+   "audio": true,
+   "resumed": true,
+   "pixelDelta": 18.2344,
+   "serviceSharedCounts": {
+    "syncAttempts": 5,
+    "progressSubmitted": 1
+   }
+  },
+  {
+   "elapsedS": 601.32,
+   "samePid": true,
+   "audio": true,
+   "resumed": true,
+   "pixelDelta": 17.7271,
+   "serviceSharedCounts": {
+    "syncAttempts": 5,
+    "progressSubmitted": 1
+   }
+  },
+  {
+   "elapsedS": 661.32,
+   "samePid": true,
+   "audio": true,
+   "resumed": true,
+   "pixelDelta": 18.4951,
+   "serviceSharedCounts": {
+    "syncAttempts": 5,
+    "progressSubmitted": 1
+   }
+  },
+  {
+   "elapsedS": 721.32,
+   "samePid": true,
+   "audio": true,
+   "resumed": true,
+   "pixelDelta": 18.0642,
+   "serviceSharedCounts": {
+    "syncAttempts": 5,
+    "progressSubmitted": 1
+   }
+  },
+  {
+   "elapsedS": 781.32,
+   "samePid": true,
+   "audio": true,
+   "resumed": true,
+   "pixelDelta": 17.9208,
+   "serviceSharedCounts": {
+    "syncAttempts": 5,
+    "progressSubmitted": 1
+   }
+  },
+  {
+   "elapsedS": 841.38,
+   "samePid": true,
+   "audio": true,
+   "resumed": true,
+   "pixelDelta": 23.5709,
+   "serviceSharedCounts": {
+    "syncAttempts": 5,
+    "progressSubmitted": 1
+   }
+  },
+  {
+   "elapsedS": 901.31,
+   "samePid": true,
+   "audio": true,
+   "resumed": true,
+   "pixelDelta": 18.5308,
+   "serviceSharedCounts": {
+    "syncAttempts": 5,
+    "progressSubmitted": 1
+   }
+  },
+  {
+   "elapsedS": 961.36,
+   "samePid": true,
+   "audio": true,
+   "resumed": true,
+   "pixelDelta": 17.999,
+   "serviceSharedCounts": {
+    "syncAttempts": 5,
+    "progressSubmitted": 1
+   }
+  },
+  {
+   "elapsedS": 1021.36,
+   "samePid": true,
+   "audio": true,
+   "resumed": true,
+   "pixelDelta": 17.936,
+   "serviceSharedCounts": {
+    "syncAttempts": 5,
+    "progressSubmitted": 1
+   }
+  },
+  {
+   "elapsedS": 1081.31,
+   "samePid": true,
+   "audio": true,
+   "resumed": true,
+   "pixelDelta": 18.4699,
+   "serviceSharedCounts": {
+    "syncAttempts": 5,
+    "progressSubmitted": 1
+   }
+  },
+  {
+   "elapsedS": 1141.35,
+   "samePid": true,
+   "audio": true,
+   "resumed": true,
+   "pixelDelta": 14.0657,
+   "serviceSharedCounts": {
+    "syncAttempts": 8,
+    "progressSubmitted": 3
+   }
+  },
+  {
+   "elapsedS": 1201.32,
+   "samePid": true,
+   "audio": true,
+   "resumed": true,
+   "pixelDelta": 14.7552,
+   "serviceSharedCounts": {
+    "syncAttempts": 8,
+    "progressSubmitted": 3
+   }
+  },
+  {
+   "elapsedS": 1261.33,
+   "samePid": true,
+   "audio": true,
+   "resumed": true,
+   "pixelDelta": 14.0197,
+   "serviceSharedCounts": {
+    "syncAttempts": 8,
+    "progressSubmitted": 3
+   }
+  },
+  {
+   "elapsedS": 1320.05,
+   "error": "CalledProcessError"
+  }
+ ]
+}

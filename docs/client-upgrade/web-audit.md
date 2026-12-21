@@ -1,6 +1,6 @@
 # Web 功能审查与客户端验收边界
 
-> 下文记录原有 Web 基线。后续 [Web 观影同步设计](web-sync/README.md) 尚未实施，新增独立数据接口，不新增网页片库管理或搜索策略。
+> 下文为此前基线。[观影库 Web 本地交付](web-sync/implementation-report.md) 已完成，双端接入中，预发布和线上用量待验证。
 
 本文件依据当前工作区的 Web 源码、契约、测试及既有验收记录整理。服务端实际路由优先于 OpenAPI 草案。本文只描述本地实现，尚未证明部署环境与真实设备通过。
 
@@ -45,3 +45,7 @@
 - 既有 docs/cloudtv/10-web-implementation.md 记录本地 npm test 5/5、test:browser 99/99，涵盖角色、批量操作、长列表、采集、登录轮换与密码操作。docs/cloudtv/03-execution-evidence.md 记录容量和模拟测试。本轮重跑 npm test 7/7、npm run test:browser 105/105，覆盖 95 项 Worker 检查及 10 项 Edge 检查。容量测试沿用历史证据。
 - web/tests/worker.integration.mjs 覆盖 Worker、D1、R2、Queue、DO 的合成数据流程。web/tests/domain.test.mjs、feed-url.test.mjs、browser-session.test.mjs 覆盖独立规则及浏览器会话。客户端需各自验证真实登录、首帧、续播、弱网、跨账号隔离、设置冲突、手机至 TV 接播和遥控操作。
 - 本地测试、FFmpeg 解码或另一端测试不能代替本端真实应用验收。客户端实现进度以各端独立测试记录为准。
+
+### Web 观影同步交付 · 2026-12-19
+
+三条原生接口与两个已有响应扩展，Web 后台不增加观影数据访问入口，旧站点启停/优先级/发布语义未改。 [实施及验收](web-sync/implementation-report.md)。

@@ -128,6 +128,11 @@ for path in ['/api/v2/me/subscription/config','/s/{token}/tvbox.json']:
     paths[path]['get']['responses']['304']={'description':'Not modified: authorized ETag matches the current revision'}
 for path,method in [('/api/v2/me/follow','put'),('/api/v2/me/selections','patch'),('/api/v2/me/settings/{kind}','patch')]:
     for code in ('409','412'):paths[path][method]['responses'][code]={'description':'Stale revision / conflicting change. Fetch latest state before explicit retry.'}
+from library_contract import extend
+route('/api/v2/pushes/{id}/renew','post','tv')  # Existing lease renewal is part of the baseline wire API.
+extend(paths,schemas,route,write)
+from library_identity_contract import extend as extend_identity
+extend_identity(paths,schemas,write)
 write('openapi.json',dict(openapi='3.1.0',info=dict(title='CloudTV Data Station',version='2.0.0'),paths=paths,
     components=dict(schemas=schemas,securitySchemes={'bearer':dict(type='http',scheme='bearer'),'webCookie':dict(type='apiKey',name='__Host-ct-session',**{'in':'cookie'})})))
 write('settings-v1.json',dict(schema=1,clientKinds=KINDS,portable=SETTINGS,sameKindFields=EACH,perKindOnly=['videoEngine','hardwareDecode','HDR','remoteNavigation','gestures'],

@@ -38,16 +38,26 @@ final class CloudTvTvStation {
       void ok()throws Exception{if(code<200||code>=300)throw new IOException("CloudTV "+code);} JSONObject object()throws Exception{ok();return new JSONObject(raw);}JSONArray array()throws Exception{ok();return new JSONArray(raw);}}
     static long retryAt(java.net.HttpURLConnection c){long now=System.currentTimeMillis();String v=c.getHeaderField("Retry-After");if(v==null)return now+30000;
         try{long sec=Long.parseLong(v.trim());return sec<0?now+30000:now+Math.min(sec,(Long.MAX_VALUE-now)/1000L)*1000L;}catch(Exception date){return Math.max(now+1000L,c.getHeaderFieldDate("Retry-After",now+30000L));}}
+    private static String libraryFailure(HttpURLConnection h){
+        try(InputStream in=h.getErrorStream();ByteArrayOutputStream out=new ByteArrayOutputStream()){
+            if(in==null)return "";
+            byte[] buf=new byte[2048];int n;
+            while((n=in.read(buf))!=-1){if(out.size()+n>65536)return "";out.write(buf,0,n);}
+            return new String(out.toByteArray(),StandardCharsets.UTF_8);
+        }catch(Exception ignored){return "";}
+    }
     static String publicError(java.net.HttpURLConnection c){try(java.io.InputStream in=c.getErrorStream()){if(in==null)return "";byte[] b=new byte[4096];int n=0;
         while(n<b.length){int r=in.read(b,n,b.length-n);if(r<=0)break;n+=r;}String e=new JSONObject(new String(b,0,n,java.nio.charset.StandardCharsets.UTF_8)).optString("error");
         return "pending".equals(e)?"pending":"";}catch(Exception ignored){return "";}}
-    private R http(String base,String path,String method,JSONObject data,String token,String tag)throws Exception{
-      if(!path.matches("[A-Za-z0-9_/-]+")||path.startsWith("/")||path.contains("//"))throw new IOException("无效请求");
+    private R http(String base,String path,String method,JSONObject data,String token,String tag)throws Exception{return http(base,path,method,data,token,tag,1);}
+    private R http(String base,String path,String method,JSONObject data,String token,String tag,int librarySchema)throws Exception{
+      if((!path.matches("[A-Za-z0-9_/-]+")&&!path.matches("me/library/snapshot[?]limit=100(&page=[A-Za-z0-9_-]+[.][A-Za-z0-9_-]+)?"))||path.startsWith("/")||path.contains("//"))throw new IOException("无效请求");
       HttpURLConnection h=(HttpURLConnection)new URL(base+"/api/v2/"+path).openConnection(Proxy.NO_PROXY);requests.add(h);
       try{h.setConnectTimeout(7500);h.setReadTimeout(12000);h.setUseCaches(false);h.setInstanceFollowRedirects(false);h.setRequestMethod(method);
+        if(librarySchema==2 && path.startsWith("me/library/"))h.setRequestProperty("X-Library-Schema","2");
         if(token!=null)h.setRequestProperty("Authorization","Bearer "+token);if(tag!=null&&!tag.isEmpty())h.setRequestProperty("PATCH".equals(method)?"If-Match":"If-None-Match",tag);
         if(data!=null){h.setDoOutput(true);h.setRequestProperty("Content-Type","application/json");try(OutputStream o=h.getOutputStream()){o.write(data.toString().getBytes(StandardCharsets.UTF_8));}}
-        int status=h.getResponseCode();if(status==429)return new R(status,"","",retryAt(h));if(status>=300&&status!=304)return new R(status,status==503?publicError(h):"","",0);
+        int status=h.getResponseCode();if(status==429)return new R(status,"","",retryAt(h));if(status>=300&&status!=304)return new R(status,status==503?publicError(h):status==409&&path.startsWith("me/library/")?libraryFailure(h):"","",0);
         String e=h.getHeaderField("ETag");long revision=0;try{revision=Long.parseLong(h.getHeaderField("X-CloudTV-Revision"));}catch(Exception ignored){}
         if(status==304)return new R(status,"",e,revision);try(InputStream in=h.getInputStream();ByteArrayOutputStream out=new ByteArrayOutputStream()){
           byte[] b=new byte[8192];int n;while((n=in.read(b))>=0){if(n+out.size()>4194304)throw new IOException("响应过大");out.write(b,0,n);}
@@ -58,10 +68,11 @@ final class CloudTvTvStation {
     synchronized void assertGeneration(long g)throws IOException{if(session==null||g!=epoch)throw new IOException("账号已切换或登录已失效");}
     private final Object tokenRotation=new Object();
     R api(String path,String method,JSONObject body,String etag)throws Exception{return api(generation(),path,method,body,etag);}
-    R api(long expected,String path,String method,JSONObject body,String etag)throws Exception{
+    R api(long expected,String path,String method,JSONObject body,String etag)throws Exception{return api(expected,path,method,body,etag,1);}
+    R api(long expected,String path,String method,JSONObject body,String etag,int librarySchema)throws Exception{
       final String origin,access;final long g;
       synchronized(this){g=expected;assertGeneration(g);origin=session.getString("url");access=session.getString("access");}
-      R r=http(origin,path,method,body,access,etag);assertGeneration(g);
+      R r=http(origin,path,method,body,access,etag,librarySchema);assertGeneration(g);
       if(r.code!=401||"auth/logout".equals(path))return r;
       String fresh;
       synchronized(tokenRotation){
@@ -72,15 +83,23 @@ final class CloudTvTvStation {
             JSONObject j=n.object();String at=required(j,"accessToken"),rt=required(j,"refreshToken");session.put("access",at).put("refresh",rt);persist();}}
         synchronized(this){assertGeneration(g);fresh=session.getString("access");}
       }
-      r=http(origin,path,method,body,fresh,etag);
+      r=http(origin,path,method,body,fresh,etag,librarySchema);
       synchronized(this){assertGeneration(g);if(r.code==401){clear();throw new IOException("登录已失效");}}return r;
     }
     private static String required(JSONObject j,String key)throws Exception{String v=j.getString(key);if(v.trim().isEmpty())throw new IOException("账号响应无效");return v;}
     synchronized String deviceId()throws Exception{assertGeneration(epoch);return session.optString("deviceId","");}
-    void verifyIdentity()throws Exception{long gen=generation();JSONObject j=api("me","GET",null,null).object();
+    void verifyIdentity()throws Exception{verifyIdentity(null);}
+    void verifyIdentity(MainActivity a)throws Exception{long gen=generation();JSONObject j=api("me","GET",null,null).object();
       synchronized(this){assertGeneration(gen);String id=required(j,"deviceId");if(!session.getString("id").equals(j.getString("id"))||!"android_tv".equals(j.optString("kind"))||(!deviceId().isEmpty()&&!deviceId().equals(id))){clear();throw new IOException("设备身份已改变");}
-        if(deviceId().isEmpty()){session.put("deviceId",id);persist();}}}
-    JSONArray devices()throws Exception{verifyIdentity();return api("me/devices","GET",null,null).array();}
+        if(deviceId().isEmpty()){session.put("deviceId",id);persist();}
+        Object value=j.opt("libraryRevision");
+        if(a!=null&&!a.privateMode&&!a.isFinishing()&&!a.isDestroyed()&&value instanceof Number){
+          long revision=((Number)value).longValue();
+          if(revision>=0&&revision<=9007199254740991L)ViewingLibrary.onRevision(a,accountScope(),revision);
+        }
+      }}
+    JSONArray devices()throws Exception{return devices(null);}
+    JSONArray devices(MainActivity a)throws Exception{verifyIdentity(a);return api("me/devices","GET",null,null).array();}
     void revoke(String id,long gen)throws Exception{assertGeneration(gen);if(!id.matches("[A-Za-z0-9_-]{1,128}"))throw new IOException("无效设备");String mine=deviceId();if(mine.isEmpty())throw new IOException("请先核验本机身份");
       api(gen,"me/devices/"+id,"DELETE",null,null).ok();synchronized(this){assertGeneration(gen);if(mine.equals(id))clear();}}
     private AtomicFile cache()throws Exception{File dir=new File(app.getNoBackupFilesDir(),"cloudtv-tv");if(!dir.isDirectory()&&!dir.mkdirs()&&!dir.isDirectory())throw new IOException();return new AtomicFile(new File(dir,sha(session.getString("url")+"\n"+session.getString("id"))+".json"));}

@@ -99,29 +99,45 @@ final class CloudTvSession {
     synchronized void assertGeneration(long gen)throws IOException{ensure();if(gen!=epoch)throw new IOException("账号已切换");}
     private static String required(JSONObject obj,String key)throws Exception{String s=obj.getString(key);if(s.trim().isEmpty())throw new IOException("账号响应无效");return s;}
     synchronized String deviceId()throws Exception {ensure();return active.optString("deviceId","");}
-    void verifyIdentity()throws Exception{
+    void verifyIdentity()throws Exception{verifyIdentity(null);}
+    void verifyIdentity(MainActivity a)throws Exception{
         long gen=generation();Reply r=call("GET","/api/v2/me",null,null,null);r.ok();JSONObject obj=r.json();
         synchronized(this){assertGeneration(gen);String id=required(obj,"deviceId");if(!active.getString("userId").equals(obj.getString("id"))||!kind().equals(obj.optString("kind"))||(!deviceId().isEmpty()&&!deviceId().equals(id))){invalidate();throw new IOException("账号身份已改变");}
-            if(deviceId().isEmpty()){active.put("deviceId",id);keep();}}
+            if(deviceId().isEmpty()){active.put("deviceId",id);keep();}
+            Object value=obj.opt("libraryRevision");
+            if(a!=null&&!a.privateMode&&!a.isFinishing()&&!a.isDestroyed()&&value instanceof Number){
+                long revision=((Number)value).longValue();
+                if(revision>=0&&revision<=9007199254740991L)ViewingLibrary.onRevision(a,owner(),revision);
+            }
+        }
     }
-    org.json.JSONArray devices()throws Exception{verifyIdentity();Reply r=call("GET","/api/v2/me/devices",null,null,null);r.ok();return new org.json.JSONArray(r.body);}
+    org.json.JSONArray devices()throws Exception{return devices(null);}
+    org.json.JSONArray devices(MainActivity a)throws Exception{verifyIdentity(a);Reply r=call("GET","/api/v2/me/devices",null,null,null);r.ok();return new org.json.JSONArray(r.body);}
     void revoke(String id,long gen)throws Exception{assertGeneration(gen);if(!id.matches("[A-Za-z0-9_-]{1,128}"))throw new IOException("无效设备");String mine=deviceId();if(mine.isEmpty())throw new IOException("设备身份未确认");Reply r=call(gen,"DELETE","/api/v2/me/devices/"+id,null,null,null);r.ok();
         synchronized(this){assertGeneration(gen);if(id.equals(mine))invalidate();}}
     static final class Reply {final int status;final String body,etag;long revision;Reply(int s,String b,String e){status=s;body=b;etag=e;}Reply at(long value){revision=value;return this;}
         JSONObject json() throws Exception{return new JSONObject(body);}void ok() throws IOException{if(status<200||status>=300)throw new IOException("CloudTV 请求失败（"+status+"）");}}
     static long retryAt(java.net.HttpURLConnection c){long now=System.currentTimeMillis();String v=c.getHeaderField("Retry-After");if(v==null)return now+30000;
         try{long sec=Long.parseLong(v.trim());return sec<0?now+30000:now+Math.min(sec,(Long.MAX_VALUE-now)/1000L)*1000L;}catch(Exception date){return Math.max(now+1000L,c.getHeaderFieldDate("Retry-After",now+30000L));}}
+    private static String libraryFailure(HttpURLConnection h){
+        try(InputStream in=h.getErrorStream();ByteArrayOutputStream out=new ByteArrayOutputStream()){
+            if(in==null)return "";
+            byte[] buf=new byte[2048];int n;
+            while((n=in.read(buf))!=-1){if(out.size()+n>65536)return "";out.write(buf,0,n);}
+            return new String(out.toByteArray(),StandardCharsets.UTF_8);
+        }catch(Exception ignored){return "";}
+    }
     static String publicError(java.net.HttpURLConnection c){try(java.io.InputStream in=c.getErrorStream()){if(in==null)return "";byte[] b=new byte[4096];int n=0;
         while(n<b.length){int r=in.read(b,n,b.length-n);if(r<=0)break;n+=r;}String e=new JSONObject(new String(b,0,n,java.nio.charset.StandardCharsets.UTF_8)).optString("error");
         return "pending".equals(e)?"pending":"";}catch(Exception ignored){return "";}}
     private Reply request(String base,String path,String method,JSONObject body,String auth,String header,String value) throws Exception {
-        if(!path.startsWith("/api/v2/")||path.contains("..")||path.indexOf('?')>=0||path.indexOf('#')>=0)throw new IOException("无效 API");
+        if(!path.startsWith("/api/v2/")||path.contains("..")||(path.indexOf('?')>=0&&!path.matches("/api/v2/me/library/snapshot[?]limit=100(&page=[A-Za-z0-9_-]+[.][A-Za-z0-9_-]+)?"))||path.indexOf('#')>=0)throw new IOException("无效 API");
         HttpURLConnection h=(HttpURLConnection)new URL(base+path).openConnection(Proxy.NO_PROXY);requests.add(h);
         try{h.setInstanceFollowRedirects(false);h.setConnectTimeout(8000);h.setReadTimeout(12000);h.setUseCaches(false);h.setRequestMethod(method);
         if(auth!=null)h.setRequestProperty("Authorization","Bearer "+auth);
-        if(header!=null && ("If-Match".equals(header)||"If-None-Match".equals(header)) && value!=null)h.setRequestProperty(header,value);
+        if(header!=null && ("If-Match".equals(header)||"If-None-Match".equals(header)||("X-Library-Schema".equals(header)&&path.startsWith("/api/v2/me/library/")&&"2".equals(value))) && value!=null)h.setRequestProperty(header,value);
             if(body!=null){h.setDoOutput(true);h.setRequestProperty("Content-Type","application/json");try(OutputStream out=h.getOutputStream()){out.write(body.toString().getBytes(StandardCharsets.UTF_8));}}
-            int status=h.getResponseCode();if(status==429)return new Reply(status,"",null).at(retryAt(h));if(status>=300&&status!=304)return new Reply(status,status==503?publicError(h):"",null);
+            int status=h.getResponseCode();if(status==429)return new Reply(status,"",null).at(retryAt(h));if(status>=300&&status!=304)return new Reply(status,status==503?publicError(h):status==409&&path.startsWith("/api/v2/me/library/")?libraryFailure(h):"",null);
             long rev=0;try{rev=Long.parseLong(h.getHeaderField("X-CloudTV-Revision"));}catch(Exception ignored){}if(status==304)return new Reply(status,"",h.getHeaderField("ETag")).at(rev);
             try(InputStream in=h.getInputStream();ByteArrayOutputStream out=new ByteArrayOutputStream()){byte[] b=new byte[8192];int n;
                 while((n=in.read(b))!=-1){if(out.size()+n>4*1024*1024)throw new IOException("CloudTV 响应超出限制");out.write(b,0,n);}

@@ -1,0 +1,16 @@
+{
+  "app": "local.al14.tv",
+  "reportFound": true,
+  "onlyModules": [
+    "libhwui.so",
+    "libhwui.so",
+    "libhwui.so",
+    "libhwui.so",
+    "libhwui.so",
+    "libhwui.so",
+    "boot-framework.oat",
+    "boot-framework.oat"
+  ],
+  "reason": "native process exit; not sufficient to attribute cause",
+  "device": "existing API 30 TV ARM32 translation"
+}

@@ -57,11 +57,24 @@ final class MobileSearchPage {
     static final class Hit {
         final Cms.Site site;
         final Cms.Video video;
+        List<Hit> alternatives;
+        Runnable splitRedraw;
 
         Hit(Cms.Site site, Cms.Video video) {
             this.site = site;
             this.video = video;
         }
+    }
+
+    static List<Hit> groupConfirmedHits(List<Hit> hits) {
+        List<Hit> out = new ArrayList<>();
+        for (List<Hit> group : SearchResultIdentity.group(hits, h -> h.video)) {
+            Hit first = group.get(0);
+            Hit display = new Hit(first.site, first.video);
+            display.alternatives = group;
+            out.add(display);
+        }
+        return out;
     }
 
     /** Per-query isolated state preventing late callbacks from mixing into newer queries. */
@@ -724,22 +737,7 @@ final class MobileSearchPage {
         if (availableSearchableSites == null || availableSearchableSites.isEmpty()) {
             return Collections.emptyList();
         }
-        SearchSourceGroup activeGroup = groupState != null ? groupState.activeGroup() : null;
-        if (activeGroup != null) {
-            List<Cms.Site> out = new ArrayList<>();
-            for (Cms.Site s : availableSearchableSites) {
-                if (s != null
-                        && s.searchable
-                        && s.key != null
-                        && activeGroup.siteKeys.contains(s.key)) {
-                    out.add(s);
-                }
-            }
-            return out;
-        }
-        Set<String> effPinned =
-                resolveEffectiveSelectedSiteKeys(adHocPinnedKeys, availableSearchableSites);
-        return filterSitesByPinnedSelection(availableSearchableSites, effPinned);
+        return new ArrayList<>(availableSearchableSites);
     }
 
     static void resetScopeMemory() {
@@ -976,7 +974,7 @@ final class MobileSearchPage {
         List<Cms.Site> out = new ArrayList<>();
         if (a == null || cfg == null || cfg.sites == null) return out;
         for (Cms.Site s : cfg.sites) {
-            if (s != null && SourceController.available(a, cfg, s) && s.searchable) {
+            if (s != null && SourceController.available(a, cfg, s)) {
                 out.add(s);
             }
         }
@@ -1212,8 +1210,7 @@ final class MobileSearchPage {
         if (sites == null || sites.isEmpty()) return Collections.emptyList();
         List<Cms.Site> filtered = new ArrayList<>(sites.size());
         for (Cms.Site s : sites) {
-            if (s == null || !s.searchable) continue;
-            if (skipUtilitySites && isNonMediaUtilitySite(s)) continue;
+            if (s == null) continue;
             filtered.add(s);
         }
         final long now = System.currentTimeMillis();
@@ -1771,7 +1768,7 @@ final class MobileSearchPage {
         scopeSummaryTv.setEllipsize(TextUtils.TruncateAt.END);
         scopeRow.addView(scopeSummaryTv, new LinearLayout.LayoutParams(0, -2, 1f));
         if (a.config != null && (!a.config.sites.isEmpty() || hasMultiDepots)) {
-            page.addView(scopeRow, new LinearLayout.LayoutParams(-1, -2));
+            // Search scope is the full set of enabled website sources.
         }
 
         // 1c-2. Quick-Switch Custom Search Groups Strip (多个自定义搜索分组一键切换)
@@ -1783,7 +1780,7 @@ final class MobileSearchPage {
         groupStripRow.setGravity(Gravity.CENTER_VERTICAL);
         groupStripScroll.addView(groupStripRow);
         if (a.config != null && (!a.config.sites.isEmpty() || hasMultiDepots)) {
-            page.addView(groupStripScroll, new LinearLayout.LayoutParams(-1, -2));
+            // Search scope is the full set of enabled website sources.
         }
 
         // 1d. Active pinned-sources removable chip strip (visible whenever user pins fixed sources)
@@ -1796,7 +1793,7 @@ final class MobileSearchPage {
         pinnedStripRow.setGravity(Gravity.CENTER_VERTICAL);
         pinnedStripScroll.addView(pinnedStripRow);
         if (a.config != null && (!a.config.sites.isEmpty() || hasMultiDepots)) {
-            page.addView(pinnedStripScroll, new LinearLayout.LayoutParams(-1, -2));
+            // Search scope is the full set of enabled website sources.
         }
 
         final Runnable[] runSearchRefForChips = new Runnable[1];
@@ -2201,6 +2198,7 @@ final class MobileSearchPage {
                     syncSearchControls.run();
                 });
 
+        final boolean[] renderedGrouped = {false};
         final Runnable rebuildResults =
                 new Runnable() {
                     @Override
@@ -2283,6 +2281,14 @@ final class MobileSearchPage {
                                         (stageWidth - sidebarWidth - (useSidebar ? a.dp(4) : 0))
                                                 / density,
                                         a.getResources().getConfiguration().fontScale);
+                        boolean groupedView = session.isComplete() && curFilter.isEmpty();
+                        if(groupedView){List<Hit> displayed=new ArrayList<>();final Runnable repaint=this;
+                    for(Hit bundle:groupConfirmedHits(snapshot)){
+                      for(List<Hit> part:MobileGroupSeparation.partition(a,bundle.alternatives)){
+                        Hit first=part.get(0),show=new Hit(first.site,first.video);show.alternatives=part;
+                        show.splitRedraw=()->{renderPlan.reset();renderedQuerySeq[0]=-1L;renderedGrouped[0]=false;repaint.run();};displayed.add(show);
+                      }
+                    }snapshot=displayed;}
                         IncrementalResultPlan.Diff diff =
                                 renderPlan.planUpdate(
                                         session.querySeq,
@@ -2316,7 +2322,8 @@ final class MobileSearchPage {
                         // either the site sidebar or the results grid NEVER snaps back to top.
                         boolean allowIncremental = !diff.fullRebuild;
                         boolean stageMountedForQuery =
-                                mountedStageQuerySeq[0] == session.querySeq
+                                renderedGrouped[0] == groupedView
+                                        && mountedStageQuerySeq[0] == session.querySeq
                                         && mountedStageSidebar[0] == useSidebar
                                         && mountedStageColumns[0] == gridCols
                                         && mountedStageWidth[0] == stageWidth
@@ -2427,6 +2434,7 @@ final class MobileSearchPage {
                         resultsStage.removeAllViews();
                         siteFilterChips.clear();
                         pagerRowRef[0] = null;
+                        renderedGrouped[0] = groupedView;
                         mountedStageQuerySeq[0] = session.querySeq;
                         mountedStageSidebar[0] = useSidebar;
                         mountedStageColumns[0] = gridCols;
@@ -2838,7 +2846,7 @@ final class MobileSearchPage {
                                     searchable.size(), perSourceTimeoutMs, poolCap);
                     final TvSearchContext searchCtx =
                             new TvSearchContext(a.config, a.privateMode, a.engineEpoch);
-                    final boolean filterSpam = searchable.size() > 1;
+                    final boolean filterSpam = false;
                     final String normalizedCacheQuery = SearchRanking.normalizeFuzzyTitle(q);
 
                     final SearchCoordinator coordinator =
@@ -3525,7 +3533,9 @@ final class MobileSearchPage {
         }
         posterWrap.addView(pic, new FrameLayout.LayoutParams(-1, -2));
 
-        TextView siteTag = a.text(h.site.name, 9.5f, 0xFFFFFFFF);
+        TextView siteTag = a.text(
+                h.alternatives != null && h.alternatives.size() > 1
+                        ? h.alternatives.size() + " 个来源" : h.site.name, 9.5f, 0xFFFFFFFF);
         siteTag.setTypeface(null, Typeface.BOLD);
         siteTag.setSingleLine(true);
         siteTag.setEllipsize(TextUtils.TruncateAt.END);
@@ -3571,10 +3581,24 @@ final class MobileSearchPage {
         t.setPadding(a.dp(2), a.dp(6), a.dp(2), 0);
         card.addView(t, new LinearLayout.LayoutParams(-1, -2));
 
-        card.setOnClickListener(
-                v ->
+        card.setOnClickListener(v -> MobilePosterTransition.openDetailFromCard(a, h.site, h.video, pic, 10f, false));
+        if (h.alternatives != null && h.alternatives.size() > 1) {
+            siteTag.setContentDescription("展开全部 " + h.alternatives.size() + " 个来源");
+            siteTag.setFocusable(true);
+            siteTag.setOnClickListener(v -> {
+            String[] labels = new String[h.alternatives.size()];
+            for (int i = 0; i < labels.length; i++) {
+                Hit source = h.alternatives.get(i);
+                labels[i] = source.site.name + " · " + source.site.key;
+            }
+            new android.app.AlertDialog.Builder(a).setTitle("选择来源").setNeutralButton("不是同一部",(dlg,w)->MobileGroupSeparation.choose(a,h.alternatives,h.splitRedraw))
+                    .setItems(labels, (dialog, which) -> {
+                        Hit source = h.alternatives.get(which);
                         MobilePosterTransition.openDetailFromCard(
-                                a, h.site, h.video, pic, 10f, false));
+                                a, source.site, source.video, pic, 10f, false);
+                    }).show();
+            });
+        }
         return card;
     }
 
@@ -4535,110 +4559,7 @@ final class MobileSearchPage {
 
     private static void resolveSearchTargetsAsync(
             final MainActivity a, final Cms.Config activeConfig, final SiteListCallback cb) {
-        final List<Cms.Site> allAvailable = collectAvailableSearchableSites(a, activeConfig);
-        final ScopeSearchGroupState activeGrpState = currentInMemoryGroupState();
-        final SearchSourceGroup activeGroup = activeGrpState.activeGroup();
-        final Set<String> effectivePinned =
-                resolveEffectiveSelectedSiteKeys(SELECTED_SITE_KEYS, allAvailable);
-        final List<Cms.Site> baseSites =
-                resolveTargetSitesForSearch(allAvailable, activeGrpState, effectivePinned);
-        if (activeGroup != null) {
-            cb.onReady(baseSites);
-            return;
-        }
-        final List<String> depotUrls = new ArrayList<>();
-        final List<String> depotNames = new ArrayList<>();
-        final List<Integer> depotOrigIndices = new ArrayList<>();
-        if (activeConfig != null && activeConfig.depots != null && !SELECTED_DEPOT_URLS.isEmpty()) {
-            for (int i = 0; i < activeConfig.depots.length(); i++) {
-                JSONObject dep = activeConfig.depots.optJSONObject(i);
-                if (dep == null) continue;
-                String u = dep.optString("url", "").trim();
-                String n = dep.optString("name", "仓库" + (i + 1)).trim();
-                if (!u.isEmpty() && SELECTED_DEPOT_URLS.contains(u)) {
-                    depotUrls.add(u);
-                    depotNames.add(n);
-                    depotOrigIndices.add(i);
-                }
-            }
-        }
-        if (depotUrls.isEmpty()) {
-            cb.onReady(baseSites);
-            return;
-        }
-        final List<Cms.Site> combined = new ArrayList<>();
-        if (!effectivePinned.isEmpty()) {
-            combined.addAll(baseSites);
-        }
-        final int total = depotUrls.size();
-        final List<List<Cms.Site>> perDepot = new ArrayList<>(total);
-        for (int i = 0; i < total; i++) perDepot.add(null);
-        final AtomicInteger remaining = new AtomicInteger(total);
-        final AtomicBoolean delivered = new AtomicBoolean(false);
-        final Runnable deliverReady =
-                () -> {
-                    if (!delivered.compareAndSet(false, true)) return;
-                    synchronized (perDepot) {
-                        for (List<Cms.Site> list : perDepot) {
-                            if (list != null) combined.addAll(list);
-                        }
-                    }
-                    if (combined.isEmpty()) {
-                        combined.addAll(baseSites);
-                    }
-                    cb.onReady(combined);
-                };
-        // Bound multi-depot config resolution so 1 dead sub-depot never stalls global search.
-        a.ui.postDelayed(deliverReady, 7000L);
-        for (int i = 0; i < total; i++) {
-            final int slotIdx = i;
-            final int origDepotIdx = depotOrigIndices.get(i);
-            final String dUrl = depotUrls.get(i);
-            final String dName = depotNames.get(i);
-            a.worker.execute(
-                    () -> {
-                        List<Cms.Site> resolved = Collections.emptyList();
-                        RequestScope scope = new RequestScope();
-                        scope.configureSearchBudget(6000L);
-                        try {
-                            resolved =
-                                    scope.call(
-                                            () -> {
-                                                Cms.Config depotCfg = loadDepotConfigSync(a, dUrl);
-                                                if (depotCfg == null)
-                                                    return Collections.emptyList();
-                                                List<Cms.Site> cloned = new ArrayList<>();
-                                                for (Cms.Site s : depotCfg.sites) {
-                                                    if (s == null
-                                                            || !s.searchable
-                                                            || !SourceController.available(
-                                                                    a, depotCfg, s)) {
-                                                        continue;
-                                                    }
-                                                    Cms.Site clonedSite =
-                                                            cloneDepotSite(
-                                                                    s,
-                                                                    origDepotIdx,
-                                                                    dName,
-                                                                    depotCfg);
-                                                    if (SourceController.available(
-                                                            a, activeConfig, clonedSite)) {
-                                                        cloned.add(clonedSite);
-                                                    }
-                                                }
-                                                return cloned;
-                                            });
-                        } catch (Exception ignored) {
-                        }
-                        synchronized (perDepot) {
-                            perDepot.set(slotIdx, resolved);
-                        }
-                        if (remaining.decrementAndGet() == 0) {
-                            a.ui.removeCallbacks(deliverReady);
-                            a.ui.post(deliverReady);
-                        }
-                    });
-        }
+        cb.onReady(collectAvailableSearchableSites(a, activeConfig));
     }
 
     static Cms.Config loadDepotConfigSync(MainActivity a, String depotUrl) throws Exception {

@@ -1,0 +1,61 @@
+{
+  "basis": "localhost owned media HTTP payload trace, NOT an Android decoder or Cloudflare traffic",
+  "results": {
+    "gone": {
+      "first": 410,
+      "other": 206,
+      "retryAfter": null
+    },
+    "missing": {
+      "first": 404,
+      "other": 206,
+      "retryAfter": null
+    },
+    "limited": {
+      "first": 429,
+      "other": 206,
+      "retryAfter": "3"
+    },
+    "allMissing": {
+      "first": 404,
+      "other": 404,
+      "retryAfter": null
+    },
+    "retryOnce": {
+      "first": 410,
+      "other": 206,
+      "retryAfter": null
+    },
+    "unmatchable": {
+      "first": 404,
+      "other": 206,
+      "retryAfter": null
+    },
+    "stream3": {
+      "firstChunkSeconds": 0.011,
+      "laterTransferGapsSeconds": [
+        3.001
+      ],
+      "bytesAtObservation": 1089536,
+      "injectedOriginGaps": 1
+    },
+    "stream10": {
+      "firstChunkSeconds": 0.001,
+      "laterTransferGapsSeconds": [
+        15.001
+      ],
+      "bytesAtObservation": 1089536,
+      "injectedOriginGaps": 1
+    },
+    "streamRepeat": {
+      "firstChunkSeconds": 0.01,
+      "laterTransferGapsSeconds": [
+        4.578,
+        4.577,
+        4.581
+      ],
+      "bytesAtObservation": 1220608,
+      "injectedOriginGaps": 3
+    }
+  }
+}

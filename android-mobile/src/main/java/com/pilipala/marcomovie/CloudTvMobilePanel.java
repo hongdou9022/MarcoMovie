@@ -23,7 +23,7 @@ final class CloudTvMobilePanel {
         CloudTvSession s=CloudTvSession.get(a);if(a.privateMode||s.username().isEmpty())return;
         long now=android.os.SystemClock.elapsedRealtime();if(!force&&lastCheck!=0&&now-lastCheck<30000)return;lastCheck=now;
         long gen=s.generation(),order=refreshOrder.incrementAndGet();
-        PREFS.execute(()->{try{s.assertGeneration(gen);if(!a.privateMode){try{if(s.deviceId().isEmpty())s.verifyIdentity();}catch(Exception retry){}s.assertGeneration(gen);new CloudTvPortablePrefs(a).sync();}}catch(Exception ignored){/* independently retried */}});
+        PREFS.execute(()->{try{s.assertGeneration(gen);if(!a.privateMode){try{if(s.deviceId().isEmpty())s.verifyIdentity(a);}catch(Exception retry){}s.assertGeneration(gen);new CloudTvPortablePrefs(a).sync();}}catch(Exception ignored){/* independently retried */}});
         IO.execute(()->{try{
             s.assertGeneration(gen);if(a.privateMode)return;CloudTvManagedCatalog.Snapshot snap=new CloudTvManagedCatalog(a).available();
             Cms.Config cfg=snap.count==0?null:Cms.parseConfig(snap.raw,"");String label=snap.fromCache?(snap.count==0?"此账号暂无已启用线路 · ":"")+snap.data.cacheLabel():(snap.count==0?"此账号暂无启用线路":"已更新");
@@ -50,8 +50,9 @@ final class CloudTvMobilePanel {
             new MobileWebsiteDialog(a).setTitle("登录 CloudTV").setView(l).setNegativeButton("取消",null).setPositiveButton("登录",(q,i)->{
                 String u=url.getText().toString(),n=name.getText().toString(),p=pass.getText().toString();pass.setText("");
                 job(a,()->{s.login(u,n,p);return true;},v->{lastCheck=0;a.recreate();});}).show();return;}
-        String[] choices={"浏览托管线路","刷新订阅和设置","配对电视（输入配对码）","退出此账号","处理设置冲突","登录设备"};
+        String[] choices={"浏览托管线路","刷新订阅和设置","配对电视（输入配对码）","退出此账号","处理设置冲突","登录设备","观影同步"};
         new MobileWebsiteDialog(a).setTitle("CloudTV · "+s.username()+(s.persisted()?"":"（仅本次登录，重启需重登）")).setItems(choices,(dialog,i)->{
+            if(i==6)ViewingLibrary.show(a,null);
             if(i==5)MobileCloudDevices.show(a);
             if(i==0)MobileWebsiteSources.choose(a);
             if(i==1)refresh(a,true);

@@ -6,7 +6,7 @@ import android.content.SharedPreferences;
 final class MobileWebsiteSources {
     static boolean websiteOnly(){return true;}
     static void account(MainActivity a){CloudTvMobilePanel.show(a);}
-    static boolean allowed(Cms.Site s){return s!=null&&(HttpT4Engine.eligible(s)||((s.type==0||s.type==1)&&s.supported()));}
+    static boolean allowed(Cms.Site s){return s!=null&&(CloudTvManagedSites.csp(s)||HttpT4Engine.eligible(s)||((s.type==0||s.type==1)&&s.supported()));}
     private static String scope(MainActivity a){try{return a.privateMode?"":CloudTvSession.get(a).owner();}catch(Exception noSession){return "";}}
     private static SharedPreferences state(MainActivity a){return a.getSharedPreferences("cloudtv_mobile_selection",0);}
     static String selected(MainActivity a){String k=scope(a);return k.isEmpty()?"":state(a).getString(k,"");}

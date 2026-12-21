@@ -15,3 +15,6 @@
 - admin：Vue 控制台。浏览器不持有可读的会话令牌。私有订阅签发链接不要发给第三方。
 - migrations：本地/staging/prod 必须分别迁移。不将授权导出的旧库、设备安装 ID 或诊断原文入库到 Git。
 - ../docs/cloudtv/03-execution-evidence.md：当前真实证据与不满足的放行条件；本机模拟不得当作真机或上线结果。
+
+### 原生观影同步（独立于 settings-v1）
+迁移 `0007_library.sql`，默认关闭。仅设置 `LIBRARY_SYNC_ENABLED=1` 且单独配置 `LIBRARY_PAGE_SECRET` 后开放。操作与验收见 [实施报告](../docs/client-upgrade/web-sync/implementation-report.md)、[客户端协议](../docs/client-upgrade/web-sync/client-integration.md)、[部署/回退](../docs/client-upgrade/web-sync/deployment-guide.md)。

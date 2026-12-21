@@ -271,7 +271,7 @@ final class DetailScreen {
                                     () -> {
                                         if (remembered != null) a.playBookmark(s, v, remembered);
                                         else {
-                                            int prefIdx = SourcePreferences.lineIndex(a, v);
+                                            int prefIdx = SourcePreferences.lineIndex(a, s, v);
                                             a.resolvePlayer(
                                                     s,
                                                     v,
@@ -294,7 +294,7 @@ final class DetailScreen {
                         lastLp.topMargin = a.dp(6);
                         hero.addView(last, lastLp);
                     }
-                    int rememberedLine = SourcePreferences.lineIndex(a, v), rememberedPage = 0;
+                    int rememberedLine = SourcePreferences.lineIndex(a, s, v), rememberedPage = 0;
                     if (remembered != null)
                         for (int i = 0; i < v.lines.size(); i++)
                             if (v.lines.get(i).name.equals(remembered.line)) {
@@ -398,6 +398,12 @@ final class DetailScreen {
     }
 
     static boolean toggleFavorite(MainActivity a, Cms.Site site, Cms.Video video) {
+        String current = a.prefs.getString(Prefs.FAVORITES, "[]");
+        if (!Favorites.contains(current, site.key, video.id)
+                && Favorites.read(current).size() >= Favorites.LIMIT) {
+            a.toast("收藏已满 " + Favorites.LIMIT + " 部，请先取消部分收藏");
+            return false;
+        }
         a.prefs
                 .edit()
                 .putString(
@@ -731,6 +737,7 @@ final class DetailScreen {
                 best = entry;
             }
         }
+        ViewingLibrary.bindEpisode(site, video, best);
         return best;
     }
 
@@ -803,7 +810,7 @@ final class DetailScreen {
                                         a,
                                         video,
                                         () -> {
-                                            int targetIdx = SourcePreferences.lineIndex(a, video);
+                                            int targetIdx = SourcePreferences.lineIndex(a, site, video);
                                             renderEpisodes(
                                                     a, site, video, targetIdx, 0, panel, null);
                                             View epFile =
@@ -1237,7 +1244,14 @@ final class DetailScreen {
                             && controls.video == video
                             && a.playbackLayer != null) {
                         PlaybackControls.markSleepTimerInPlaceSwitch();
-                        a.changeEpisode(site, video, line, episode, 0);
+                        int resume = 0;
+                        if (a.activeLine != line && CloudTvManagedSites.managed(a, site)
+                                && PlaybackLineSelection.matching(line, a.activeEpisode) == episode) {
+                            if (a.prepared && a.player != null) resume = a.player.getCurrentPosition();
+                            if (resume <= 0) resume = Math.max(0, ViewingLibrary.resume(
+                                    a, site.key, video.id, episode.name, originalIndex));
+                        }
+                        a.changeEpisode(site, video, line, episode, resume);
                     } else {
                         a.resumeAt = 0;
                         a.resolvePlayer(site, video, line, episode);
@@ -1254,6 +1268,7 @@ final class DetailScreen {
             rich.setOnClickListener(v -> play.run());
             card = rich;
         }
+        EpisodeProgressMarks.bind(a, site.key, video.id, episode.name, originalIndex, card);
         card.setId(View.generateViewId());
         card.setOnFocusChangeListener(
                 (v, focused) -> {

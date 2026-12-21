@@ -1,0 +1,929 @@
+{
+ "basis": "owned generated clip; app process/audio/video pixels; service counters aggregate both devices; not physical hardware",
+ "minutesRequested": 60,
+ "initial": {
+  "media": {
+   "sample.requests": 3,
+   "sample.bytes": 62390272
+  },
+  "syncAttempts": 4,
+  "progressSubmitted": 2
+ },
+ "samples": [
+  {
+   "elapsedS": 1.68,
+   "samePid": true,
+   "audio": true,
+   "resumed": true,
+   "pixelDelta": 37.0949,
+   "serviceSharedCounts": {
+    "media": {
+     "sample.requests": 3,
+     "sample.bytes": 62390272
+    },
+    "syncAttempts": 4,
+    "progressSubmitted": 2
+   }
+  },
+  {
+   "elapsedS": 61.57,
+   "samePid": true,
+   "audio": true,
+   "resumed": true,
+   "pixelDelta": 35.6014,
+   "serviceSharedCounts": {
+    "media": {
+     "sample.requests": 3,
+     "sample.bytes": 62390272
+    },
+    "syncAttempts": 4,
+    "progressSubmitted": 2
+   }
+  },
+  {
+   "elapsedS": 121.54,
+   "samePid": true,
+   "audio": true,
+   "resumed": true,
+   "pixelDelta": 38.1698,
+   "serviceSharedCounts": {
+    "media": {
+     "sample.requests": 3,
+     "sample.bytes": 66060288
+    },
+    "syncAttempts": 4,
+    "progressSubmitted": 2
+   }
+  },
+  {
+   "elapsedS": 181.58,
+   "samePid": true,
+   "audio": true,
+   "resumed": true,
+   "pixelDelta": 38.1476,
+   "serviceSharedCounts": {
+    "media": {
+     "sample.requests": 3,
+     "sample.bytes": 70254592
+    },
+    "syncAttempts": 4,
+    "progressSubmitted": 2
+   }
+  },
+  {
+   "elapsedS": 241.57,
+   "samePid": true,
+   "audio": true,
+   "resumed": true,
+   "pixelDelta": 30.1983,
+   "serviceSharedCounts": {
+    "media": {
+     "sample.requests": 3,
+     "sample.bytes": 70254592
+    },
+    "syncAttempts": 4,
+    "progressSubmitted": 2
+   }
+  },
+  {
+   "elapsedS": 301.55,
+   "samePid": true,
+   "audio": true,
+   "resumed": true,
+   "pixelDelta": 30.0437,
+   "serviceSharedCounts": {
+    "media": {
+     "sample.requests": 3,
+     "sample.bytes": 72351744
+    },
+    "syncAttempts": 4,
+    "progressSubmitted": 2
+   }
+  },
+  {
+   "elapsedS": 361.57,
+   "samePid": true,
+   "audio": true,
+   "resumed": true,
+   "pixelDelta": 29.8339,
+   "serviceSharedCounts": {
+    "media": {
+     "sample.requests": 3,
+     "sample.bytes": 72351744
+    },
+    "syncAttempts": 4,
+    "progressSubmitted": 2
+   }
+  },
+  {
+   "elapsedS": 421.54,
+   "samePid": true,
+   "audio": true,
+   "resumed": true,
+   "pixelDelta": 28.9887,
+   "serviceSharedCounts": {
+    "media": {
+     "sample.requests": 3,
+     "sample.bytes": 74448896
+    },
+    "syncAttempts": 4,
+    "progressSubmitted": 2
+   }
+  },
+  {
+   "elapsedS": 481.58,
+   "samePid": true,
+   "audio": true,
+   "resumed": true,
+   "pixelDelta": 29.8734,
+   "serviceSharedCounts": {
+    "media": {
+     "sample.requests": 3,
+     "sample.bytes": 76546048
+    },
+    "syncAttempts": 4,
+    "progressSubmitted": 2
+   }
+  },
+  {
+   "elapsedS": 541.58,
+   "samePid": true,
+   "audio": true,
+   "resumed": true,
+   "pixelDelta": 28.8902,
+   "serviceSharedCounts": {
+    "media": {
+     "sample.requests": 3,
+     "sample.bytes": 76546048
+    },
+    "syncAttempts": 4,
+    "progressSubmitted": 2
+   }
+  },
+  {
+   "elapsedS": 601.54,
+   "samePid": true,
+   "audio": true,
+   "resumed": true,
+   "pixelDelta": 28.6038,
+   "serviceSharedCounts": {
+    "media": {
+     "sample.requests": 3,
+     "sample.bytes": 78643200
+    },
+    "syncAttempts": 4,
+    "progressSubmitted": 2
+   }
+  },
+  {
+   "elapsedS": 661.54,
+   "samePid": true,
+   "audio": true,
+   "resumed": true,
+   "pixelDelta": 29.444,
+   "serviceSharedCounts": {
+    "media": {
+     "sample.requests": 3,
+     "sample.bytes": 78643200
+    },
+    "syncAttempts": 4,
+    "progressSubmitted": 2
+   }
+  },
+  {
+   "elapsedS": 721.51,
+   "samePid": true,
+   "audio": true,
+   "resumed": true,
+   "pixelDelta": 30.263,
+   "serviceSharedCounts": {
+    "media": {
+     "sample.requests": 3,
+     "sample.bytes": 80740352
+    },
+    "syncAttempts": 4,
+    "progressSubmitted": 2
+   }
+  },
+  {
+   "elapsedS": 781.56,
+   "samePid": true,
+   "audio": true,
+   "resumed": true,
+   "pixelDelta": 29.7599,
+   "serviceSharedCounts": {
+    "media": {
+     "sample.requests": 3,
+     "sample.bytes": 82837504
+    },
+    "syncAttempts": 4,
+    "progressSubmitted": 2
+   }
+  },
+  {
+   "elapsedS": 841.52,
+   "samePid": true,
+   "audio": true,
+   "resumed": true,
+   "pixelDelta": 29.3685,
+   "serviceSharedCounts": {
+    "media": {
+     "sample.requests": 3,
+     "sample.bytes": 82837504
+    },
+    "syncAttempts": 4,
+    "progressSubmitted": 2
+   }
+  },
+  {
+   "elapsedS": 901.55,
+   "samePid": true,
+   "audio": true,
+   "resumed": true,
+   "pixelDelta": 29.4454,
+   "serviceSharedCounts": {
+    "media": {
+     "sample.requests": 3,
+     "sample.bytes": 84934656
+    },
+    "syncAttempts": 4,
+    "progressSubmitted": 2
+   }
+  },
+  {
+   "elapsedS": 961.55,
+   "samePid": true,
+   "audio": true,
+   "resumed": true,
+   "pixelDelta": 30.7878,
+   "serviceSharedCounts": {
+    "media": {
+     "sample.requests": 3,
+     "sample.bytes": 87031808
+    },
+    "syncAttempts": 4,
+    "progressSubmitted": 2
+   }
+  },
+  {
+   "elapsedS": 1021.52,
+   "samePid": true,
+   "audio": true,
+   "resumed": true,
+   "pixelDelta": 31.263,
+   "serviceSharedCounts": {
+    "media": {
+     "sample.requests": 3,
+     "sample.bytes": 87031808
+    },
+    "syncAttempts": 4,
+    "progressSubmitted": 2
+   }
+  },
+  {
+   "elapsedS": 1081.56,
+   "samePid": true,
+   "audio": true,
+   "resumed": true,
+   "pixelDelta": 30.8552,
+   "serviceSharedCounts": {
+    "media": {
+     "sample.requests": 3,
+     "sample.bytes": 89128960
+    },
+    "syncAttempts": 4,
+    "progressSubmitted": 2
+   }
+  },
+  {
+   "elapsedS": 1141.54,
+   "samePid": true,
+   "audio": true,
+   "resumed": true,
+   "pixelDelta": 29.3638,
+   "serviceSharedCounts": {
+    "media": {
+     "sample.requests": 3,
+     "sample.bytes": 89128960
+    },
+    "syncAttempts": 4,
+    "progressSubmitted": 2
+   }
+  },
+  {
+   "elapsedS": 1201.53,
+   "samePid": true,
+   "audio": true,
+   "resumed": true,
+   "pixelDelta": 29.9601,
+   "serviceSharedCounts": {
+    "media": {
+     "sample.requests": 3,
+     "sample.bytes": 91226112
+    },
+    "syncAttempts": 4,
+    "progressSubmitted": 2
+   }
+  },
+  {
+   "elapsedS": 1261.58,
+   "samePid": true,
+   "audio": true,
+   "resumed": true,
+   "pixelDelta": 29.6107,
+   "serviceSharedCounts": {
+    "media": {
+     "sample.requests": 3,
+     "sample.bytes": 93323264
+    },
+    "syncAttempts": 4,
+    "progressSubmitted": 2
+   }
+  },
+  {
+   "elapsedS": 1321.49,
+   "samePid": true,
+   "audio": true,
+   "resumed": true,
+   "pixelDelta": 30.4207,
+   "serviceSharedCounts": {
+    "media": {
+     "sample.requests": 3,
+     "sample.bytes": 93323264
+    },
+    "syncAttempts": 4,
+    "progressSubmitted": 2
+   }
+  },
+  {
+   "elapsedS": 1381.58,
+   "samePid": true,
+   "audio": true,
+   "resumed": true,
+   "pixelDelta": 25.7279,
+   "serviceSharedCounts": {
+    "media": {
+     "sample.requests": 3,
+     "sample.bytes": 95420416
+    },
+    "syncAttempts": 4,
+    "progressSubmitted": 2
+   }
+  },
+  {
+   "elapsedS": 1441.57,
+   "samePid": true,
+   "audio": true,
+   "resumed": true,
+   "pixelDelta": 25.998,
+   "serviceSharedCounts": {
+    "media": {
+     "sample.requests": 3,
+     "sample.bytes": 97517568
+    },
+    "syncAttempts": 4,
+    "progressSubmitted": 2
+   }
+  },
+  {
+   "elapsedS": 1501.53,
+   "samePid": true,
+   "audio": true,
+   "resumed": true,
+   "pixelDelta": 25.36,
+   "serviceSharedCounts": {
+    "media": {
+     "sample.requests": 3,
+     "sample.bytes": 97517568
+    },
+    "syncAttempts": 4,
+    "progressSubmitted": 2
+   }
+  },
+  {
+   "elapsedS": 1561.55,
+   "samePid": true,
+   "audio": true,
+   "resumed": true,
+   "pixelDelta": 24.5231,
+   "serviceSharedCounts": {
+    "media": {
+     "sample.requests": 3,
+     "sample.bytes": 99614720
+    },
+    "syncAttempts": 4,
+    "progressSubmitted": 2
+   }
+  },
+  {
+   "elapsedS": 1621.5,
+   "samePid": true,
+   "audio": true,
+   "resumed": true,
+   "pixelDelta": 24.6695,
+   "serviceSharedCounts": {
+    "media": {
+     "sample.requests": 3,
+     "sample.bytes": 99614720
+    },
+    "syncAttempts": 4,
+    "progressSubmitted": 2
+   }
+  },
+  {
+   "elapsedS": 1681.58,
+   "samePid": true,
+   "audio": true,
+   "resumed": true,
+   "pixelDelta": 25.9091,
+   "serviceSharedCounts": {
+    "media": {
+     "sample.requests": 3,
+     "sample.bytes": 101711872
+    },
+    "syncAttempts": 4,
+    "progressSubmitted": 2
+   }
+  },
+  {
+   "elapsedS": 1741.55,
+   "samePid": true,
+   "audio": true,
+   "resumed": true,
+   "pixelDelta": 25.803,
+   "serviceSharedCounts": {
+    "media": {
+     "sample.requests": 3,
+     "sample.bytes": 103809024
+    },
+    "syncAttempts": 4,
+    "progressSubmitted": 2
+   }
+  },
+  {
+   "elapsedS": 1801.58,
+   "samePid": true,
+   "audio": true,
+   "resumed": true,
+   "pixelDelta": 24.3317,
+   "serviceSharedCounts": {
+    "media": {
+     "sample.requests": 3,
+     "sample.bytes": 103809024
+    },
+    "syncAttempts": 4,
+    "progressSubmitted": 2
+   }
+  },
+  {
+   "elapsedS": 1861.55,
+   "samePid": true,
+   "audio": true,
+   "resumed": true,
+   "pixelDelta": 25.4528,
+   "serviceSharedCounts": {
+    "media": {
+     "sample.requests": 3,
+     "sample.bytes": 105906176
+    },
+    "syncAttempts": 4,
+    "progressSubmitted": 2
+   }
+  },
+  {
+   "elapsedS": 1921.51,
+   "samePid": true,
+   "audio": true,
+   "resumed": true,
+   "pixelDelta": 25.9806,
+   "serviceSharedCounts": {
+    "media": {
+     "sample.requests": 3,
+     "sample.bytes": 105906176
+    },
+    "syncAttempts": 4,
+    "progressSubmitted": 2
+   }
+  },
+  {
+   "elapsedS": 1981.57,
+   "samePid": true,
+   "audio": true,
+   "resumed": true,
+   "pixelDelta": 27.0591,
+   "serviceSharedCounts": {
+    "media": {
+     "sample.requests": 3,
+     "sample.bytes": 108003328
+    },
+    "syncAttempts": 4,
+    "progressSubmitted": 2
+   }
+  },
+  {
+   "elapsedS": 2041.58,
+   "samePid": true,
+   "audio": true,
+   "resumed": true,
+   "pixelDelta": 25.7496,
+   "serviceSharedCounts": {
+    "media": {
+     "sample.requests": 3,
+     "sample.bytes": 110100480
+    },
+    "syncAttempts": 4,
+    "progressSubmitted": 2
+   }
+  },
+  {
+   "elapsedS": 2101.58,
+   "samePid": true,
+   "audio": true,
+   "resumed": true,
+   "pixelDelta": 25.4277,
+   "serviceSharedCounts": {
+    "media": {
+     "sample.requests": 3,
+     "sample.bytes": 110100480
+    },
+    "syncAttempts": 4,
+    "progressSubmitted": 2
+   }
+  },
+  {
+   "elapsedS": 2161.56,
+   "samePid": true,
+   "audio": true,
+   "resumed": true,
+   "pixelDelta": 27.3488,
+   "serviceSharedCounts": {
+    "media": {
+     "sample.requests": 3,
+     "sample.bytes": 112197632
+    },
+    "syncAttempts": 4,
+    "progressSubmitted": 2
+   }
+  },
+  {
+   "elapsedS": 2221.52,
+   "samePid": true,
+   "audio": true,
+   "resumed": true,
+   "pixelDelta": 25.931,
+   "serviceSharedCounts": {
+    "media": {
+     "sample.requests": 3,
+     "sample.bytes": 114294784
+    },
+    "syncAttempts": 4,
+    "progressSubmitted": 2
+   }
+  },
+  {
+   "elapsedS": 2281.57,
+   "samePid": true,
+   "audio": true,
+   "resumed": true,
+   "pixelDelta": 26.2952,
+   "serviceSharedCounts": {
+    "media": {
+     "sample.requests": 3,
+     "sample.bytes": 114294784
+    },
+    "syncAttempts": 4,
+    "progressSubmitted": 2
+   }
+  },
+  {
+   "elapsedS": 2341.57,
+   "samePid": true,
+   "audio": true,
+   "resumed": true,
+   "pixelDelta": 25.3912,
+   "serviceSharedCounts": {
+    "media": {
+     "sample.requests": 3,
+     "sample.bytes": 116391936
+    },
+    "syncAttempts": 4,
+    "progressSubmitted": 2
+   }
+  },
+  {
+   "elapsedS": 2401.58,
+   "samePid": true,
+   "audio": true,
+   "resumed": true,
+   "pixelDelta": 25.6517,
+   "serviceSharedCounts": {
+    "media": {
+     "sample.requests": 3,
+     "sample.bytes": 116391936
+    },
+    "syncAttempts": 4,
+    "progressSubmitted": 2
+   }
+  },
+  {
+   "elapsedS": 2461.59,
+   "samePid": true,
+   "audio": true,
+   "resumed": true,
+   "pixelDelta": 25.8777,
+   "serviceSharedCounts": {
+    "media": {
+     "sample.requests": 3,
+     "sample.bytes": 118152929
+    },
+    "syncAttempts": 4,
+    "progressSubmitted": 2
+   }
+  },
+  {
+   "elapsedS": 2521.51,
+   "samePid": true,
+   "audio": true,
+   "resumed": true,
+   "pixelDelta": 17.7732,
+   "serviceSharedCounts": {
+    "media": {
+     "sample.requests": 3,
+     "sample.bytes": 118152929
+    },
+    "syncAttempts": 4,
+    "progressSubmitted": 2
+   }
+  },
+  {
+   "elapsedS": 2581.52,
+   "samePid": true,
+   "audio": true,
+   "resumed": true,
+   "pixelDelta": 17.0774,
+   "serviceSharedCounts": {
+    "media": {
+     "sample.requests": 3,
+     "sample.bytes": 118152929
+    },
+    "syncAttempts": 4,
+    "progressSubmitted": 2
+   }
+  },
+  {
+   "elapsedS": 2641.55,
+   "samePid": true,
+   "audio": true,
+   "resumed": true,
+   "pixelDelta": 17.6595,
+   "serviceSharedCounts": {
+    "media": {
+     "sample.requests": 3,
+     "sample.bytes": 118152929
+    },
+    "syncAttempts": 4,
+    "progressSubmitted": 2
+   }
+  },
+  {
+   "elapsedS": 2701.53,
+   "samePid": true,
+   "audio": true,
+   "resumed": true,
+   "pixelDelta": 19.1331,
+   "serviceSharedCounts": {
+    "media": {
+     "sample.requests": 3,
+     "sample.bytes": 118152929
+    },
+    "syncAttempts": 4,
+    "progressSubmitted": 2
+   }
+  },
+  {
+   "elapsedS": 2761.52,
+   "samePid": true,
+   "audio": true,
+   "resumed": true,
+   "pixelDelta": 17.9143,
+   "serviceSharedCounts": {
+    "media": {
+     "sample.requests": 3,
+     "sample.bytes": 118152929
+    },
+    "syncAttempts": 4,
+    "progressSubmitted": 2
+   }
+  },
+  {
+   "elapsedS": 2821.48,
+   "samePid": true,
+   "audio": true,
+   "resumed": true,
+   "pixelDelta": 17.4749,
+   "serviceSharedCounts": {
+    "media": {
+     "sample.requests": 3,
+     "sample.bytes": 118152929
+    },
+    "syncAttempts": 4,
+    "progressSubmitted": 2
+   }
+  },
+  {
+   "elapsedS": 2881.52,
+   "samePid": true,
+   "audio": true,
+   "resumed": true,
+   "pixelDelta": 17.1127,
+   "serviceSharedCounts": {
+    "media": {
+     "sample.requests": 3,
+     "sample.bytes": 118152929
+    },
+    "syncAttempts": 4,
+    "progressSubmitted": 2
+   }
+  },
+  {
+   "elapsedS": 2941.54,
+   "samePid": true,
+   "audio": true,
+   "resumed": true,
+   "pixelDelta": 18.7406,
+   "serviceSharedCounts": {
+    "media": {
+     "sample.requests": 3,
+     "sample.bytes": 118152929
+    },
+    "syncAttempts": 4,
+    "progressSubmitted": 2
+   }
+  },
+  {
+   "elapsedS": 3001.52,
+   "samePid": true,
+   "audio": true,
+   "resumed": true,
+   "pixelDelta": 38.0914,
+   "serviceSharedCounts": {
+    "media": {
+     "sample.requests": 4,
+     "sample.bytes": 127655649
+    },
+    "syncAttempts": 8,
+    "progressSubmitted": 5
+   }
+  },
+  {
+   "elapsedS": 3061.53,
+   "samePid": true,
+   "audio": true,
+   "resumed": true,
+   "pixelDelta": 35.8845,
+   "serviceSharedCounts": {
+    "media": {
+     "sample.requests": 4,
+     "sample.bytes": 131325665
+    },
+    "syncAttempts": 8,
+    "progressSubmitted": 5
+   }
+  },
+  {
+   "elapsedS": 3121.55,
+   "samePid": true,
+   "audio": true,
+   "resumed": true,
+   "pixelDelta": 39.1541,
+   "serviceSharedCounts": {
+    "media": {
+     "sample.requests": 4,
+     "sample.bytes": 131325665
+    },
+    "syncAttempts": 8,
+    "progressSubmitted": 5
+   }
+  },
+  {
+   "elapsedS": 3181.57,
+   "samePid": true,
+   "audio": true,
+   "resumed": true,
+   "pixelDelta": 35.0951,
+   "serviceSharedCounts": {
+    "media": {
+     "sample.requests": 4,
+     "sample.bytes": 135519969
+    },
+    "syncAttempts": 8,
+    "progressSubmitted": 5
+   }
+  },
+  {
+   "elapsedS": 3241.55,
+   "samePid": true,
+   "audio": true,
+   "resumed": true,
+   "pixelDelta": 34.4637,
+   "serviceSharedCounts": {
+    "media": {
+     "sample.requests": 4,
+     "sample.bytes": 137617121
+    },
+    "syncAttempts": 8,
+    "progressSubmitted": 5
+   }
+  },
+  {
+   "elapsedS": 3301.57,
+   "samePid": true,
+   "audio": true,
+   "resumed": true,
+   "pixelDelta": 33.8613,
+   "serviceSharedCounts": {
+    "media": {
+     "sample.requests": 4,
+     "sample.bytes": 137617121
+    },
+    "syncAttempts": 8,
+    "progressSubmitted": 5
+   }
+  },
+  {
+   "elapsedS": 3361.54,
+   "samePid": true,
+   "audio": true,
+   "resumed": true,
+   "pixelDelta": 38.0063,
+   "serviceSharedCounts": {
+    "media": {
+     "sample.requests": 4,
+     "sample.bytes": 139714273
+    },
+    "syncAttempts": 8,
+    "progressSubmitted": 5
+   }
+  },
+  {
+   "elapsedS": 3421.55,
+   "samePid": true,
+   "audio": true,
+   "resumed": true,
+   "pixelDelta": 34.3036,
+   "serviceSharedCounts": {
+    "media": {
+     "sample.requests": 4,
+     "sample.bytes": 139714273
+    },
+    "syncAttempts": 8,
+    "progressSubmitted": 5
+   }
+  },
+  {
+   "elapsedS": 3481.52,
+   "samePid": true,
+   "audio": true,
+   "resumed": true,
+   "pixelDelta": 36.5858,
+   "serviceSharedCounts": {
+    "media": {
+     "sample.requests": 4,
+     "sample.bytes": 141811425
+    },
+    "syncAttempts": 8,
+    "progressSubmitted": 5
+   }
+  },
+  {
+   "elapsedS": 3541.54,
+   "samePid": true,
+   "audio": true,
+   "resumed": true,
+   "pixelDelta": 36.3968,
+   "serviceSharedCounts": {
+    "media": {
+     "sample.requests": 4,
+     "sample.bytes": 143908577
+    },
+    "syncAttempts": 8,
+    "progressSubmitted": 5
+   }
+  },
+  {
+   "elapsedS": 3601.57,
+   "samePid": true,
+   "audio": true,
+   "resumed": true,
+   "pixelDelta": 35.5579,
+   "serviceSharedCounts": {
+    "media": {
+     "sample.requests": 4,
+     "sample.bytes": 143908577
+    },
+    "syncAttempts": 8,
+    "progressSubmitted": 5
+   }
+  }
+ ]
+}

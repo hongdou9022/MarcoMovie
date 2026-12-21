@@ -2260,7 +2260,7 @@ final class MobileSettingsScreen {
 
         // Section ①: 多端数据同步
         String syncStatus = CloudSyncDialog.compactSettingsBadge(a);
-        addSection(a,body,"CloudTV",null,Arrays.<View>asList(tagged(MobileSectionGroup.navRow(a,MobileIcons.IC_CLOUD_SYNC,TINT_TEAL,"CloudTV 账号与托管线路","登录、同步、配对电视",()->CloudTvMobilePanel.show(a)),"ms-cloudtv-account")));
+        addSection(a,body,"CloudTV",null,Arrays.<View>asList(tagged(MobileSectionGroup.subtitleNavRow(a,MobileIcons.IC_CLOUD_SYNC,TINT_TEAL,"CloudTV 账号与托管线路","登录、同步、配对电视",()->CloudTvMobilePanel.show(a)),"ms-cloudtv-account")));
         addSection(a,body,"续播",null,Arrays.<View>asList(coreToggleRow(a,"ms-cloudtv-resume",MobileIcons.IC_REFRESH,TINT_BLUE,"自动恢复上次播放位置","cloudtv.resume",true,null)));
         addSection(
                 a,
@@ -2273,7 +2273,7 @@ final class MobileSettingsScreen {
                                         a,
                                         MobileIcons.IC_CLOUD_SYNC,
                                         TINT_TEAL,
-                                        "WebDAV 云同步",
+                                        "网站观影同步",
                                         syncStatus,
                                         () ->
                                                 CloudSyncDialog.show(
@@ -2297,8 +2297,8 @@ final class MobileSettingsScreen {
                                         a,
                                         MobileIcons.IC_TV_LINK,
                                         TINT_TEAL,
-                                        "扫码绑定 WebDAV",
-                                        "一扫互通",
+                                        "扫码连接局域网",
+                                        "扫描对方局域网接收码",
                                         () ->
                                                 CloudSyncDialog.startScanToBindPeer(
                                                         a,

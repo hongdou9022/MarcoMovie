@@ -1,0 +1,12 @@
+{
+  "mobile": {
+    "package": "local.al14.mobile",
+    "productionPackageUnchanged": true,
+    "verifiedPayloads": 52,
+    "releaseSha256": "66b9b100fbc82cd28b34bd05ebb43522f90cc4817554bba48fabd49fbb72da22",
+    "qaSha256": "99a55d660afac52859d2f17492bb7ad27ac4b58a1d9d18a2a07869d7d09fce05",
+    "deviceABIs": "x86_64,arm64-v8a,x86",
+    "version": "0.7.35",
+    "actualInstall": true
+  }
+}

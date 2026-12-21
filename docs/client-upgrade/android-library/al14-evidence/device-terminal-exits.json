@@ -1,0 +1,22 @@
+{
+  "basis": "observed isolated app samples and post-test package status; does not infer OS root cause",
+  "releaseTested": {
+    "mobile": "21a9723c071fc426ee49efada13fa5c194939bf2652849bd42f0474be73f50a5",
+    "tv": "2ac0aadc66e8bcfb8e1bc04f3b21861c7994880e349d8731dec5cba35d20b82d"
+  },
+  "tv": {
+    "goodMinuteSamples": 11,
+    "lastGoodSeconds": 601.5,
+    "firstMissingSeconds": 660.1,
+    "captureError": "CalledProcessError",
+    "postTestAppPidAlive": true,
+    "postTestOwnAppForeground": true,
+    "postTestRecentCrashBufferMentionsApp": false,
+    "completedOneHour": false,
+    "naturalEndObserved": false
+  },
+  "mobile": {
+    "firstAttempt": "Verifier selected the recent-query chip rather than fixture card; no decoded audio. QA driver fixed to require title and fixture badge within same clickable result.",
+    "secondAttempt": "isolated local.al14.mobile native SIGSEGV before login, app no longer present in foreground; launcher returned. Do not assign failure to content, do not cyclically restart the personal emulator."
+  }
+}

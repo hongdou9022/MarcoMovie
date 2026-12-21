@@ -860,7 +860,7 @@ final class TvDetailHost {
         String tmdbKey = TvCrossSourceHistoryMerger.resolveTmdbKey(a, site, video);
         String doubanId = TvCrossSourceHistoryMerger.resolveDoubanId(a, site, video);
         String year = WatchHistory.sanitizeMediaYear(video.year);
-        return TvCrossSourceHistoryMerger.findBestBookmarkForVideo(
+        TvCrossSourceHistoryMerger.BookmarkMatchResult result = TvCrossSourceHistoryMerger.findBestBookmarkForVideo(
                 a.watchHistory(),
                 site,
                 video,
@@ -868,6 +868,8 @@ final class TvDetailHost {
                 doubanId,
                 year,
                 TvCrossSourceHistoryMerger.isEnabled(a));
+        if (result != null) ViewingLibrary.bindEpisode(site, video, result.bookmark);
+        return result;
     }
 
     private static WatchHistory.Entry findBookmark(MainActivity a, Cms.Site site, Cms.Video video) {

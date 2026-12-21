@@ -1,0 +1,20 @@
+{
+  "source": "local Worker/D1; independent synthetic accounts",
+  "groups": [
+    "shared wire fixture and idempotent replay",
+    "unavailable/withdrawn line and omitted source on a bound media denied",
+    "remapping same target to a different upstream coordinate cannot redirect watched progress",
+    "account partitions and revoked device checked at mutation",
+    "null does not erase profile or year; unverified ID and overlong profile rejected",
+    "independent device writes with overlapping scopes cannot both commit",
+    "sequence gap and minute rate do not consume a receipt",
+    "limits permit five bound sources, sixth rejects without evicting manual data",
+    "32 inclusive ranges accepted, 33 denied; 9 segments, 17 exceptions, impossible calendar date denied",
+    "real 8 MiB account extension pressure rolls back the entire batch and byte counter"
+  ],
+  "quotaSeed": {
+    "rows": 4293,
+    "actualBytes": 8388522,
+    "accountLimit": 8388608
+  }
+}

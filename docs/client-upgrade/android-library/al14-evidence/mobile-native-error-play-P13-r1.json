@@ -1,0 +1,6 @@
+{
+  "action": "play",
+  "run": "P13-r1",
+  "exception": "ValueError",
+  "stage": "synthetic catalogue item absent"
+}

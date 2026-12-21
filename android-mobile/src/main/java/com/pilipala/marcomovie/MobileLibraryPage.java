@@ -114,12 +114,13 @@ final class MobileLibraryPage {
                         MobileIcons.IC_CLOUD_SYNC,
                         "同步",
                         true,
-                        () -> CloudSyncDialog.show(a, onSyncDone)));
+                        () -> ViewingLibrary.show(a, onSyncDone)));
         return specs;
     }
 
     static void render(final MobileRootShell shell, final FrameLayout container) {
         final MainActivity a = shell.a;
+        ViewingLibrary.foreground(a);
         final MobileTheme.Palette p = MobileTheme.of(a);
         final MobilePostureLayout.AdaptiveShellSpec adaptive = shell.currentAdaptiveSpec();
         if (selectedWeekday <= 0) selectedWeekday = TrackingRatingService.todayWeekday();
@@ -163,6 +164,7 @@ final class MobileLibraryPage {
                 new Runnable() {
                     @Override
                     public void run() {
+                        shell.refreshDynamicPill(false);
                         int cur = MobileRootShell.librarySubTab;
                         int prev = lastRenderedSub[0];
                         lastRenderedSub[0] = cur;
@@ -227,7 +229,7 @@ final class MobileLibraryPage {
             syncLbl.setTypeface(null, Typeface.BOLD);
             syncPill.addView(syncLbl);
             MobileMotion.bindPress(syncPill, 0.94f);
-            syncPill.setOnClickListener(v -> CloudSyncDialog.show(a, refreshSubTab));
+            syncPill.setOnClickListener(v -> ViewingLibrary.show(a, refreshSubTab));
             topRow.addView(syncPill);
 
             page.addView(topRow, new LinearLayout.LayoutParams(-1, -2));
@@ -626,7 +628,7 @@ final class MobileLibraryPage {
         pic.setScaleType(ImageView.ScaleType.CENTER_CROP);
         pic.setBackground(MobileTheme.subtleBg(a, 10));
         pic.setClipToOutline(true);
-        if (e.poster != null && !e.poster.isEmpty()) a.poster(e.poster, pic);
+        FavoritesScreen.posterWhenVisible(a, e.poster, e.site, e.id, pic);
         LinearLayout.LayoutParams pLp = new LinearLayout.LayoutParams(a.dp(52), a.dp(74));
         pLp.rightMargin = a.dp(12);
         row.addView(pic, pLp);
@@ -718,7 +720,7 @@ final class MobileLibraryPage {
                     }
                     ImageView pic = new ImageView(a);
                     pic.setScaleType(ImageView.ScaleType.CENTER_CROP);
-                    if (e.poster != null && !e.poster.isEmpty()) a.poster(e.poster, pic);
+                    FavoritesScreen.posterWhenVisible(a, e.poster, e.site, e.id, pic);
                     posterFrame.addView(pic, new FrameLayout.LayoutParams(-1, -1));
 
                     View scrim = new View(a);
@@ -814,7 +816,7 @@ final class MobileLibraryPage {
                     artBox.setBackgroundColor(p.bgSubtle);
                     ImageView pic = new ImageView(a);
                     pic.setScaleType(ImageView.ScaleType.CENTER_CROP);
-                    if (e.poster != null && !e.poster.isEmpty()) a.poster(e.poster, pic);
+                    FavoritesScreen.posterWhenVisible(a, e.poster, e.site, e.id, pic);
                     artBox.addView(pic, new FrameLayout.LayoutParams(-1, -1));
 
                     View scrim = new View(a);
@@ -999,7 +1001,7 @@ final class MobileLibraryPage {
         pic.setScaleType(ImageView.ScaleType.CENTER_CROP);
         pic.setBackground(MobileTheme.subtleBg(a, 8));
         pic.setClipToOutline(true);
-        if (e.poster != null && !e.poster.isEmpty()) a.poster(e.poster, pic);
+        FavoritesScreen.posterWhenVisible(a, e.poster, e.site, e.id, pic);
         LinearLayout.LayoutParams pLp = new LinearLayout.LayoutParams(a.dp(38), a.dp(50));
         pLp.rightMargin = a.dp(11);
         row.addView(pic, pLp);
@@ -1046,117 +1048,71 @@ final class MobileLibraryPage {
     private static void renderFavoritesList(
             final MainActivity a, LinearLayout parent, final Runnable reload) {
         MobileTheme.Palette p = MobileTheme.of(a);
-        List<Favorites.Entry> favs = Favorites.read(a.prefs.getString(Prefs.FAVORITES, "[]"));
-        if (favs.isEmpty()) {
-            renderEmptyState(
-                    a,
-                    parent,
-                    MobileIcons.IC_HEART,
-                    p.danger,
-                    "暂无收藏影片",
+        List<Favorites.Entry> favorites = Favorites.read(a.prefs.getString(Prefs.FAVORITES, "[]"));
+        TextView count = a.text(
+                "共 " + favorites.size() + " / " + Favorites.LIMIT + " 部收藏", 13f, p.textSecondary);
+        count.setPadding(0, 0, 0, a.dp(12));
+        parent.addView(count);
+        if (favorites.isEmpty()) {
+            renderEmptyState(a, parent, MobileIcons.IC_HEART, p.danger, "暂无收藏影片",
                     "看到喜欢的影视作品，点一下详情页右上角爱心即可收藏",
-                    "去发现影片",
-                    () -> MobileRootShell.openTab(a, MobileRootShell.TAB_HOME));
+                    "去发现影片", () -> MobileRootShell.openTab(a, MobileRootShell.TAB_HOME));
             return;
         }
-
-        LinearLayout groupCard = createGroupedListCard(a, p);
-        for (int i = 0; i < favs.size(); i++) {
-            final Favorites.Entry f = favs.get(i);
-            if (i > 0) addInsetDivider(a, groupCard, p, 76);
-
-            LinearLayout row = a.row();
-            row.setGravity(Gravity.CENTER_VERTICAL);
-            row.setPadding(a.dp(12), a.dp(11), a.dp(12), a.dp(11));
-            MobileSectionGroup.bindPressHighlight(row, p.bgPressed);
-            Runnable confirmRemoveFavorite =
-                    () ->
-                            MobileBottomSheet.showConfirm(
-                                    a,
-                                    "取消收藏影片？",
-                                    "将把《" + f.title + "》移出收藏列表。",
-                                    "取消收藏",
-                                    true,
-                                    () ->
-                                            CloudSyncDialog.removeFavoriteWithTombstone(
-                                                    a, f.site, f.id, reload));
-            final ImageView pic = new ImageView(a);
+        int columns = a.windowWidth() / a.getResources().getDisplayMetrics().density >= 600 ? 5 : 3;
+        int width = Math.max(a.dp(60), (a.windowWidth() - a.dp(64 + columns * 8)) / columns);
+        LinearLayout row = null;
+        for (int i = 0; i < favorites.size(); i++) {
+            final Favorites.Entry f = favorites.get(i);
+            if (i % columns == 0) {
+                row = a.row();
+                row.setGravity(Gravity.TOP);
+                parent.addView(row, new LinearLayout.LayoutParams(-1, -2));
+            }
+            LinearLayout card = a.vertical();
+            ImageView pic = new ImageView(a);
             pic.setScaleType(ImageView.ScaleType.CENTER_CROP);
             pic.setBackground(MobileTheme.subtleBg(a, 10));
             pic.setClipToOutline(true);
-            if (f.poster != null && !f.poster.isEmpty()) a.poster(f.poster, pic);
-
-            row.setOnClickListener(
-                    v -> {
-                        if (PersonalNetdiskBrowser.tryOpenPersonalCloudEntry(a, f.site, f.id)) {
-                            return;
-                        }
-                        Cms.Site targetSite = null;
-                        if (a.config != null) {
-                            for (Cms.Site s : a.config.sites) {
-                                if (s.key.equals(f.site)) {
-                                    targetSite = s;
-                                    break;
-                                }
-                            }
-                        }
-                        if (targetSite == null) {
-                            MobileRootShell.openSearch(a, f.title);
-                            return;
-                        }
-                        final Cms.Site resolvedSite = targetSite;
-                        final Cms.Video vid = f.video();
-                        MobilePosterTransition.openDetailFromCard(
-                                a, resolvedSite, vid, pic, 10f, false);
-                    });
-            row.setOnLongClickListener(
-                    v -> {
-                        confirmRemoveFavorite.run();
-                        return true;
-                    });
-
-            LinearLayout.LayoutParams pLp = new LinearLayout.LayoutParams(a.dp(52), a.dp(74));
-            pLp.rightMargin = a.dp(12);
-            row.addView(pic, pLp);
-
-            LinearLayout info = a.vertical();
-            TextView t = a.text(f.title, 14.5f, p.textPrimary);
-            t.setTypeface(null, Typeface.BOLD);
-            t.setSingleLine(true);
-            t.setEllipsize(TextUtils.TruncateAt.END);
-            info.addView(t);
-
-            String siteDisplay = f.site;
-            if (a.config != null) {
-                for (Cms.Site s : a.config.sites) {
-                    if (s.key.equals(f.site)) {
-                        siteDisplay = s.name;
-                        break;
-                    }
+            card.addView(pic, new LinearLayout.LayoutParams(-1, Math.round(width * 1.5f)));
+            FavoritesScreen.posterWhenVisible(a, f.poster, f.site, f.id, pic);
+            String title = (ViewingLibrary.pinned(a, f.site, f.id) ? "置顶 · " : "") + f.title;
+            TextView label = a.text(title, 13f, p.textPrimary);
+            label.setSingleLine(true);
+            label.setEllipsize(TextUtils.TruncateAt.END);
+            label.setPadding(0, a.dp(6), 0, a.dp(10));
+            card.addView(label);
+            card.setOnClickListener(v -> {
+                if (PersonalNetdiskBrowser.tryOpenPersonalCloudEntry(a, f.site, f.id)) return;
+                Cms.Site site = null;
+                if (a.config != null) for (Cms.Site candidate : a.config.sites)
+                    if (candidate.key.equals(f.site)) { site = candidate; break; }
+                if (site == null) {
+                    if (!ViewingLibrary.recoverFavorite(a, f)) MobileRootShell.openSearch(a, f.title);
+                    return;
                 }
-            }
-            TextView sub = a.text("来源：" + siteDisplay, 12f, p.textSecondary);
-            sub.setSingleLine(true);
-            sub.setEllipsize(TextUtils.TruncateAt.END);
-            sub.setPadding(0, a.dp(4), 0, 0);
-            info.addView(sub);
-            row.addView(info, new LinearLayout.LayoutParams(0, -2, 1f));
-
-            FrameLayout removeBtn = new FrameLayout(a);
-            removeBtn.setBackground(MobileTheme.subtleBg(a, 999));
-            MobileIcons.IconView heartIcon =
-                    MobileIcons.create(a, MobileIcons.IC_HEART_FILLED, 15f, p.danger);
-            removeBtn.addView(
-                    heartIcon, new FrameLayout.LayoutParams(a.dp(15), a.dp(15), Gravity.CENTER));
-            MobileMotion.bindPress(removeBtn, 0.90f);
-            removeBtn.setOnClickListener(v -> confirmRemoveFavorite.run());
-            LinearLayout.LayoutParams dLp = new LinearLayout.LayoutParams(a.dp(32), a.dp(32));
-            dLp.leftMargin = a.dp(10);
-            row.addView(removeBtn, dLp);
-
-            groupCard.addView(row, new LinearLayout.LayoutParams(-1, -2));
+                MobilePosterTransition.openDetailFromCard(a, site, f.video(), pic, 10f, false);
+            });
+            card.setOnLongClickListener(v -> {
+                boolean pinned = ViewingLibrary.pinned(a, f.site, f.id);
+                new AppDialog.Builder(a).setTitle(f.title)
+                    .setItems(new String[]{pinned ? "取消置顶" : "置顶收藏", "取消收藏"}, (dialog, index) -> {
+                        if (index == 0) {
+                            ViewingLibrary.pin(a, f.site, f.id, reload);
+                        } else {
+                            MobileBottomSheet.showConfirm(a, "取消收藏影片？",
+                                "将把《" + f.title + "》移出收藏列表。", "取消收藏", true,
+                                () -> CloudSyncDialog.removeFavoriteWithTombstone(a, f.site, f.id, reload));
+                        }
+                    }).setNegativeButton("返回", null).show();
+                return true;
+            });
+            LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(0, -2, 1f);
+            lp.setMargins(a.dp(4), 0, a.dp(4), a.dp(5));
+            row.addView(card, lp);
         }
-        parent.addView(groupCard, new LinearLayout.LayoutParams(-1, -2));
+        if (row != null) for (int n = favorites.size() % columns; n > 0 && n < columns; n++)
+            row.addView(new View(a), new LinearLayout.LayoutParams(0, 1, 1f));
     }
 
     private static void renderFollowCalendar(final MainActivity a, final LinearLayout parent) {

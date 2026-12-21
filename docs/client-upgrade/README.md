@@ -1,8 +1,18 @@
 # CloudTV 客户端升级档案
 
-> 下一阶段交接为 [Web 观影数据同步](web-sync/README.md)，仅完成设计。原 Android 任务独立推进。
+> [AL14 最新执行计划](android-library/al14-execution-plan.md)　AL12 四轮方案已确认，先实施 Web v2，再分别联调手机和 TV。 [AL13 实施报告](android-library/al13-report.md) 已记录隔离验证。
 
-**当前交接入口：[Android 手机、平板与 TV 改造设计](design/README.md)。** 本阶段以网站作为唯一订阅来源。已在两个 Android 工程实施，手机和平板可安装测试，TV 正式打包受阻。以[分端实施与实测交付报告](android-delivery-2026-12-19.md)为最新状态，未完成跨设备验收。
+> [AL10 多集连播、跨线路续播、下架恢复与封面](android-library/al10-series-recovery.md)　按集独立保存，跨站关联需先确认同版和集号，来源不可用时保留原记录。封面在客户端按需补全。
+
+> [AL09 本地网站真实订阅双端联调](android-library/al09-local-sync.md) 记录 0007 迁移、观影同步开启、双向播放、冲突及修复验证。
+
+> CT-03 / AL08　[上游合并、TV 打包修复与双端联调](android-library/integration-2026-12-20.md)。手机 0.7.35 与 TV 0.7.26 安装启动通过。网站下发 type 3 CSP 线路的适配与播放独立验收。
+
+> 2026-12-20　[两端阶段验证与容量复算](android-library/verification.md)。此为早期记录。后续打包与联调结果见 AL08～10。
+
+> 当前任务为 [安卓观影升级](android-library/README.md)。两端分批开发和验证。Web 已本地交付，详见 [接入说明](web-sync/client-integration.md)。
+
+[Android 手机、平板与 TV 改造设计](design/README.md)与[早期交付报告](android-delivery-2026-12-19.md)保留托管订阅的设计及实施背景。TV 打包已恢复，跨端同步和实际播放已在模拟器验证。实体设备稳定性仍待验收。
 
 2026-12-19 起恢复客户端开发。首批完成 Web 审查并推进 Android 手机、平板与 TV 的托管订阅。当前处于本地验证阶段。
 
@@ -18,3 +28,7 @@
 沿用[原设计](../cloudtv/01-refactoring-design.md)与[验收板](../cloudtv/06-acceptance-ledger.md)的发布门槛。[Web 优先记录](../cloudtv/09-web-first.md)的暂停安排已结束。发生冲突时，按当前实现、可复现实测及本档案中的最新决策核对差异。
 
 每次以需求编号关联实现、平台状态、测试与变更记录。新增或修改协议须核对 Worker、契约和实际响应，分别记录现有能力与目标行为。手机和 TV 都验证稳定后再安排其他平台。每个客户端单独记录构建、交互、回归、设备和未通过项。
+
+### Web 观影同步交付 · 2026-12-19
+
+本地 Web 服务端已可联调；Android、TV 等平台尚未接入。 [实施及验收](web-sync/implementation-report.md)。

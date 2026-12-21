@@ -1,0 +1,28 @@
+{
+  "kind": "MuMu Api35 isolated package cold-start after replacing own QA APK",
+  "appLocalCrashNotice": true,
+  "exitReasons": [
+    "0 (UNKNOWN)",
+    "10 (USER REQUESTED)",
+    "21 (FORCE STOP)"
+  ],
+  "matchingCrashBuffer": [
+    {
+      "signal": "SIGABRT",
+      "nativeFrames": [
+        "libc.so",
+        "libart.so",
+        "libbase.so",
+        "libbase.so",
+        "libart.so",
+        "libart.so",
+        "libart.so",
+        "libart.so",
+        "other",
+        "libart.so"
+      ]
+    }
+  ],
+  "notes": "No personal application logs retained. Not the three historical TV crashes; root cause not inferred from a status code.",
+  "abortDiagnostic": "Invalid address for an implicit NullPointerException check: [address], at invoke-static {v0}, void kotlin.jvm.internal.Intrinsics.checkNotNull(java.lang.Object) // method@39236 in byte okio.Buffer.readByte()'"
+}

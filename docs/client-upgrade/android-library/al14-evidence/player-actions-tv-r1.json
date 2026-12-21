@@ -1,0 +1,62 @@
+{
+  "basis": "native QA playback against own direct source; not physical hardware",
+  "cases": {
+    "P09": {
+      "status": "OBSERVED_PAUSED_10M",
+      "samples": [
+        {
+          "seconds": 0.14,
+          "top": true,
+          "alive": true,
+          "moving": false,
+          "audio": false
+        },
+        {
+          "seconds": 120.14,
+          "top": true,
+          "alive": true,
+          "moving": false,
+          "audio": false
+        },
+        {
+          "seconds": 300.15,
+          "top": true,
+          "alive": true,
+          "moving": false,
+          "audio": false
+        },
+        {
+          "seconds": 600.15,
+          "top": true,
+          "alive": true,
+          "moving": false,
+          "audio": false
+        }
+      ],
+      "cloudPositionsUnchanged": true,
+      "eventsWhilePaused": {},
+      "extraBackupRequests": 0,
+      "afterResume": {
+        "top": true,
+        "alive": true,
+        "moving": true,
+        "audio": true,
+        "delta": 29.2637
+      }
+    },
+    "P10": {
+      "status": "NOT VERIFIED",
+      "note": "A touch seek on TV is not accepted as a remote seek",
+      "beforeCloud": {
+        "('de691423-b1dc-48d7-8df2-676514118f69', 'ep-1', 'main')": 190987
+      }
+    },
+    "P19": {
+      "status": "NOT VERIFIED",
+      "switches": []
+    },
+    "P20": {
+      "status": "NOT APPLICABLE"
+    }
+  }
+}

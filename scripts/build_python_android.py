@@ -114,7 +114,7 @@ def _build_site_packages_zip(out_zip: Path) -> bytes:
     return out_zip.read_bytes()
 
 
-def build_for_module(module_dir: Path, abis=('armeabi-v7a',)):
+def build_for_module(module_dir: Path, abis=('armeabi-v7a',), *, stamp_at_packaging=False):
     """Build CPython JNI bridge and runtime assets isolated to a single Android edition module."""
     module_dir = Path(module_dir)
     build_dir = module_dir / 'build/python'
@@ -211,7 +211,7 @@ def build_for_module(module_dir: Path, abis=('armeabi-v7a',)):
             + ':'
             + hashlib.sha256(site_bytes).hexdigest()
             + ':'
-            + hashlib.sha256(runner_src.read_bytes()).hexdigest()
+            + ('packaged-assets' if stamp_at_packaging else hashlib.sha256(runner_src.read_bytes()).hexdigest())
         ).encode('utf-8')
     ).hexdigest()[:16]
 

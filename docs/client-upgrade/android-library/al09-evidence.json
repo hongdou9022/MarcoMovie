@@ -1,0 +1,937 @@
+[
+  {
+    "revision": 3,
+    "favorites": 1,
+    "history": 1,
+    "progress": 1,
+    "pinned": 0,
+    "event": "手机补传收藏、历史与进度",
+    "observedAt": "2026-12-20T11:16:38",
+    "rows": [
+      [
+        "favorite",
+        1,
+        0,
+        null,
+        {
+          "pinnedRank": null
+        }
+      ],
+      [
+        "history",
+        2,
+        0,
+        null,
+        {
+          "hidden": false
+        }
+      ],
+      [
+        "progress",
+        3,
+        0,
+        "android_phone",
+        {
+          "positionMs": 28282,
+          "durationMs": 7805120,
+          "completed": false,
+          "sessionSeq": 1
+        }
+      ]
+    ]
+  },
+  {
+    "revision": 4,
+    "favorites": 1,
+    "history": 1,
+    "progress": 1,
+    "pinned": 1,
+    "event": "手机置顶",
+    "observedAt": "2026-12-20T11:16:49",
+    "rows": [
+      [
+        "history",
+        2,
+        0,
+        null,
+        {
+          "hidden": false
+        }
+      ],
+      [
+        "progress",
+        3,
+        0,
+        "android_phone",
+        {
+          "positionMs": 28282,
+          "durationMs": 7805120,
+          "completed": false,
+          "sessionSeq": 1
+        }
+      ],
+      [
+        "favorite",
+        4,
+        0,
+        null,
+        {
+          "pinnedRank": 1
+        }
+      ]
+    ]
+  },
+  {
+    "revision": 6,
+    "favorites": 1,
+    "history": 1,
+    "progress": 1,
+    "pinned": 1,
+    "event": "TV 续播后暂停",
+    "observedAt": "2026-12-20T11:17:20",
+    "rows": [
+      [
+        "history",
+        2,
+        0,
+        null,
+        {
+          "hidden": false
+        }
+      ],
+      [
+        "favorite",
+        4,
+        0,
+        null,
+        {
+          "pinnedRank": 1
+        }
+      ],
+      [
+        "progress",
+        6,
+        0,
+        "android_tv",
+        {
+          "positionMs": 39477,
+          "durationMs": 7805120,
+          "completed": false,
+          "sessionSeq": 2
+        }
+      ]
+    ]
+  },
+  {
+    "revision": 8,
+    "favorites": 0,
+    "history": 1,
+    "progress": 1,
+    "pinned": 0,
+    "event": "TV 取消已置顶的收藏",
+    "observedAt": "2026-12-20T11:17:38",
+    "rows": [
+      [
+        "history",
+        2,
+        0,
+        null,
+        {
+          "hidden": false
+        }
+      ],
+      [
+        "favorite",
+        7,
+        1,
+        null,
+        {}
+      ],
+      [
+        "progress",
+        8,
+        0,
+        "android_tv",
+        {
+          "positionMs": 39485,
+          "durationMs": 7805120,
+          "completed": false,
+          "sessionSeq": 3
+        }
+      ]
+    ]
+  },
+  {
+    "revision": 9,
+    "favorites": 1,
+    "history": 1,
+    "progress": 1,
+    "pinned": 0,
+    "event": "TV 重新收藏并在手机重新拉取",
+    "observedAt": "2026-12-20T11:17:52",
+    "rows": [
+      [
+        "history",
+        2,
+        0,
+        null,
+        {
+          "hidden": false
+        }
+      ],
+      [
+        "progress",
+        8,
+        0,
+        "android_tv",
+        {
+          "positionMs": 39485,
+          "durationMs": 7805120,
+          "completed": false,
+          "sessionSeq": 3
+        }
+      ],
+      [
+        "favorite",
+        9,
+        0,
+        null,
+        {
+          "pinnedRank": null
+        }
+      ]
+    ]
+  },
+  {
+    "revision": 9,
+    "favorites": 1,
+    "history": 1,
+    "progress": 1,
+    "pinned": 0,
+    "event": "原手机会话操作后云端仍是 TV 位置",
+    "observedAt": "2026-12-20T11:18:39",
+    "rows": [
+      [
+        "history",
+        2,
+        0,
+        null,
+        {
+          "hidden": false
+        }
+      ],
+      [
+        "progress",
+        8,
+        0,
+        "android_tv",
+        {
+          "positionMs": 39485,
+          "durationMs": 7805120,
+          "completed": false,
+          "sessionSeq": 3
+        }
+      ],
+      [
+        "favorite",
+        9,
+        0,
+        null,
+        {
+          "pinnedRank": null
+        }
+      ]
+    ]
+  },
+  {
+    "revision": 11,
+    "favorites": 1,
+    "history": 1,
+    "progress": 1,
+    "pinned": 0,
+    "event": "手机手动接管 TV 会话并使用本机位置",
+    "observedAt": "2026-12-20T11:18:53",
+    "rows": [
+      [
+        "history",
+        2,
+        0,
+        null,
+        {
+          "hidden": false
+        }
+      ],
+      [
+        "favorite",
+        9,
+        0,
+        null,
+        {
+          "pinnedRank": null
+        }
+      ],
+      [
+        "progress",
+        11,
+        0,
+        "android_phone",
+        {
+          "positionMs": 905036,
+          "durationMs": 7805120,
+          "completed": false,
+          "sessionSeq": 2
+        }
+      ]
+    ]
+  },
+  {
+    "revision": 13,
+    "favorites": 1,
+    "history": 1,
+    "progress": 1,
+    "pinned": 0,
+    "event": "手机内嵌播放器主动向后拖动",
+    "observedAt": "2026-12-20T11:19:21",
+    "rows": [
+      [
+        "history",
+        2,
+        0,
+        null,
+        {
+          "hidden": false
+        }
+      ],
+      [
+        "favorite",
+        9,
+        0,
+        null,
+        {
+          "pinnedRank": null
+        }
+      ],
+      [
+        "progress",
+        13,
+        0,
+        "android_phone",
+        {
+          "positionMs": 503688,
+          "durationMs": 7805120,
+          "completed": false,
+          "sessionSeq": 4
+        }
+      ]
+    ]
+  },
+  {
+    "revision": 13,
+    "favorites": 1,
+    "history": 1,
+    "progress": 1,
+    "pinned": 0,
+    "event": "断开网站转发，手机离线取消收藏及退出播放",
+    "observedAt": "2026-12-20T11:19:47",
+    "rows": [
+      [
+        "history",
+        2,
+        0,
+        null,
+        {
+          "hidden": false
+        }
+      ],
+      [
+        "favorite",
+        9,
+        0,
+        null,
+        {
+          "pinnedRank": null
+        }
+      ],
+      [
+        "progress",
+        13,
+        0,
+        "android_phone",
+        {
+          "positionMs": 503688,
+          "durationMs": 7805120,
+          "completed": false,
+          "sessionSeq": 4
+        }
+      ]
+    ]
+  },
+  {
+    "revision": 13,
+    "favorites": 1,
+    "history": 1,
+    "progress": 1,
+    "pinned": 0,
+    "event": "恢复转发后检查自动补传",
+    "observedAt": "2026-12-20T11:20:03",
+    "rows": [
+      [
+        "history",
+        2,
+        0,
+        null,
+        {
+          "hidden": false
+        }
+      ],
+      [
+        "favorite",
+        9,
+        0,
+        null,
+        {
+          "pinnedRank": null
+        }
+      ],
+      [
+        "progress",
+        13,
+        0,
+        "android_phone",
+        {
+          "positionMs": 503688,
+          "durationMs": 7805120,
+          "completed": false,
+          "sessionSeq": 4
+        }
+      ]
+    ]
+  },
+  {
+    "revision": 15,
+    "favorites": 0,
+    "history": 1,
+    "progress": 1,
+    "pinned": 0,
+    "event": "重连自动补传手机进度和取消收藏，TV 旧会话未覆盖",
+    "observedAt": "2026-12-20T11:20:47",
+    "rows": [
+      [
+        "history",
+        2,
+        0,
+        null,
+        {
+          "hidden": false
+        }
+      ],
+      [
+        "progress",
+        14,
+        0,
+        "android_phone",
+        {
+          "positionMs": 505720,
+          "durationMs": 7805120,
+          "completed": false,
+          "sessionSeq": 5
+        }
+      ],
+      [
+        "favorite",
+        15,
+        1,
+        null,
+        {}
+      ]
+    ]
+  },
+  {
+    "revision": 16,
+    "favorites": 1,
+    "history": 1,
+    "progress": 1,
+    "pinned": 0,
+    "event": "手机重新收藏，准备验证历史独立删除",
+    "observedAt": "2026-12-20T11:24:06",
+    "rows": [
+      [
+        "history",
+        2,
+        0,
+        null,
+        {
+          "hidden": false
+        }
+      ],
+      [
+        "progress",
+        14,
+        0,
+        "android_phone",
+        {
+          "positionMs": 505720,
+          "durationMs": 7805120,
+          "completed": false,
+          "sessionSeq": 5
+        }
+      ],
+      [
+        "favorite",
+        16,
+        0,
+        null,
+        {
+          "pinnedRank": null
+        }
+      ]
+    ]
+  },
+  {
+    "revision": 17,
+    "favorites": 1,
+    "history": 0,
+    "progress": 1,
+    "pinned": 0,
+    "event": "手机删除单片历史，保留分集进度",
+    "observedAt": "2026-12-20T11:24:24",
+    "rows": [
+      [
+        "progress",
+        14,
+        0,
+        "android_phone",
+        {
+          "positionMs": 505720,
+          "durationMs": 7805120,
+          "completed": false,
+          "sessionSeq": 5
+        }
+      ],
+      [
+        "favorite",
+        16,
+        0,
+        null,
+        {
+          "pinnedRank": null
+        }
+      ],
+      [
+        "history",
+        17,
+        1,
+        null,
+        {}
+      ]
+    ]
+  },
+  {
+    "revision": 20,
+    "favorites": 1,
+    "history": 1,
+    "progress": 1,
+    "pinned": 0,
+    "event": "TV 从收藏续播已删历史的影片，暂停后核对",
+    "observedAt": "2026-12-20T11:25:35",
+    "rows": [
+      [
+        "favorite",
+        16,
+        0,
+        null,
+        {
+          "pinnedRank": null
+        }
+      ],
+      [
+        "history",
+        18,
+        0,
+        null,
+        {
+          "hidden": false
+        }
+      ],
+      [
+        "progress",
+        20,
+        0,
+        "android_tv",
+        {
+          "positionMs": 506730,
+          "durationMs": 7805120,
+          "completed": false,
+          "sessionSeq": 2
+        }
+      ]
+    ]
+  },
+  {
+    "revision": 22,
+    "favorites": 1,
+    "history": 0,
+    "progress": 1,
+    "pinned": 0,
+    "event": "TV 删除历史并保留进度",
+    "observedAt": "2026-12-20T11:26:38",
+    "rows": [
+      [
+        "favorite",
+        16,
+        0,
+        null,
+        {
+          "pinnedRank": null
+        }
+      ],
+      [
+        "progress",
+        21,
+        0,
+        "android_tv",
+        {
+          "positionMs": 506734,
+          "durationMs": 7805120,
+          "completed": false,
+          "sessionSeq": 3
+        }
+      ],
+      [
+        "history",
+        22,
+        1,
+        null,
+        {}
+      ]
+    ]
+  },
+  {
+    "revision": 23,
+    "favorites": 1,
+    "history": 1,
+    "progress": 1,
+    "pinned": 0,
+    "event": "手机从收藏续播 TV 进度并跳转，核对新历史",
+    "observedAt": "2026-12-20T11:27:00",
+    "rows": [
+      [
+        "favorite",
+        16,
+        0,
+        null,
+        {
+          "pinnedRank": null
+        }
+      ],
+      [
+        "progress",
+        21,
+        0,
+        "android_tv",
+        {
+          "positionMs": 506734,
+          "durationMs": 7805120,
+          "completed": false,
+          "sessionSeq": 3
+        }
+      ],
+      [
+        "history",
+        23,
+        0,
+        null,
+        {
+          "hidden": false
+        }
+      ]
+    ]
+  },
+  {
+    "revision": 23,
+    "favorites": 1,
+    "history": 1,
+    "progress": 1,
+    "pinned": 0,
+    "event": "手机放弃本地 25:30，采用 TV 08:26",
+    "observedAt": "2026-12-20T11:27:30",
+    "rows": [
+      [
+        "favorite",
+        16,
+        0,
+        null,
+        {
+          "pinnedRank": null
+        }
+      ],
+      [
+        "progress",
+        21,
+        0,
+        "android_tv",
+        {
+          "positionMs": 506734,
+          "durationMs": 7805120,
+          "completed": false,
+          "sessionSeq": 3
+        }
+      ],
+      [
+        "history",
+        23,
+        0,
+        null,
+        {
+          "hidden": false
+        }
+      ]
+    ]
+  },
+  {
+    "revision": 26,
+    "favorites": 1,
+    "history": 1,
+    "progress": 1,
+    "pinned": 0,
+    "event": "手机 24:10，检查 TV 旧会话",
+    "observedAt": "2026-12-20T11:29:25",
+    "rows": [
+      [
+        "favorite",
+        16,
+        0,
+        null,
+        {
+          "pinnedRank": null
+        }
+      ],
+      [
+        "history",
+        23,
+        0,
+        null,
+        {
+          "hidden": false
+        }
+      ],
+      [
+        "progress",
+        26,
+        0,
+        "android_phone",
+        {
+          "positionMs": 1450276,
+          "durationMs": 7805120,
+          "completed": false,
+          "sessionSeq": 3
+        }
+      ]
+    ]
+  },
+  {
+    "revision": 26,
+    "favorites": 1,
+    "history": 1,
+    "progress": 1,
+    "pinned": 0,
+    "event": "TV 关闭同步播放到 08:29，开启后选择合并",
+    "observedAt": "2026-12-20T11:30:19",
+    "rows": [
+      [
+        "favorite",
+        16,
+        0,
+        null,
+        {
+          "pinnedRank": null
+        }
+      ],
+      [
+        "history",
+        23,
+        0,
+        null,
+        {
+          "hidden": false
+        }
+      ],
+      [
+        "progress",
+        26,
+        0,
+        "android_phone",
+        {
+          "positionMs": 1450276,
+          "durationMs": 7805120,
+          "completed": false,
+          "sessionSeq": 3
+        }
+      ]
+    ]
+  },
+  {
+    "revision": 28,
+    "favorites": 1,
+    "history": 1,
+    "progress": 1,
+    "pinned": 0,
+    "event": "TV 明确接管并使用本机进度",
+    "observedAt": "2026-12-20T11:30:28",
+    "rows": [
+      [
+        "favorite",
+        16,
+        0,
+        null,
+        {
+          "pinnedRank": null
+        }
+      ],
+      [
+        "history",
+        23,
+        0,
+        null,
+        {
+          "hidden": false
+        }
+      ],
+      [
+        "progress",
+        28,
+        0,
+        "android_tv",
+        {
+          "positionMs": 509058,
+          "durationMs": 7805120,
+          "completed": false,
+          "sessionSeq": 2
+        }
+      ]
+    ]
+  },
+  {
+    "revision": 28,
+    "favorites": 1,
+    "history": 1,
+    "progress": 1,
+    "pinned": 0,
+    "event": "手机采用 TV 进度，列表和底部卡片重新核对",
+    "observedAt": "2026-12-20T11:30:53",
+    "rows": [
+      [
+        "favorite",
+        16,
+        0,
+        null,
+        {
+          "pinnedRank": null
+        }
+      ],
+      [
+        "history",
+        23,
+        0,
+        null,
+        {
+          "hidden": false
+        }
+      ],
+      [
+        "progress",
+        28,
+        0,
+        "android_tv",
+        {
+          "positionMs": 509058,
+          "durationMs": 7805120,
+          "completed": false,
+          "sessionSeq": 2
+        }
+      ]
+    ]
+  },
+  {
+    "revision": 31,
+    "favorites": 1,
+    "history": 1,
+    "progress": 1,
+    "pinned": 0,
+    "event": "TV 旧播放至 08:30，云端保留手机 17:09",
+    "observedAt": "2026-12-20T11:31:40",
+    "rows": [
+      [
+        "favorite",
+        16,
+        0,
+        null,
+        {
+          "pinnedRank": null
+        }
+      ],
+      [
+        "history",
+        23,
+        0,
+        null,
+        {
+          "hidden": false
+        }
+      ],
+      [
+        "progress",
+        31,
+        0,
+        "android_phone",
+        {
+          "positionMs": 1029588,
+          "durationMs": 7805120,
+          "completed": false,
+          "sessionSeq": 3
+        }
+      ]
+    ]
+  },
+  {
+    "revision": 31,
+    "favorites": 1,
+    "history": 1,
+    "progress": 1,
+    "pinned": 0,
+    "event": "TV 采用手机进度，未手工二次同步",
+    "observedAt": "2026-12-20T11:31:47",
+    "rows": [
+      [
+        "favorite",
+        16,
+        0,
+        null,
+        {
+          "pinnedRank": null
+        }
+      ],
+      [
+        "history",
+        23,
+        0,
+        null,
+        {
+          "hidden": false
+        }
+      ],
+      [
+        "progress",
+        31,
+        0,
+        "android_phone",
+        {
+          "positionMs": 1029588,
+          "durationMs": 7805120,
+          "completed": false,
+          "sessionSeq": 3
+        }
+      ]
+    ]
+  }
+]

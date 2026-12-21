@@ -204,12 +204,7 @@ final class MobileDetailRoutePicker {
         List<Cms.Site> secondary = new ArrayList<>();
         Set<String> seenKeys = new LinkedHashSet<>();
         for (Cms.Site cand : allSites) {
-            if (cand == null
-                    || !cand.searchable
-                    || MobileCuratedDiscovery.isCuratedSite(cand)
-                    || MobileSearchPage.isNonMediaUtilitySite(cand)
-                    || isNonFilmEntertainmentSite(cand)
-                    || (excludeSiteKey != null && excludeSiteKey.equals(cand.key))) {
+            if (cand == null) {
                 continue;
             }
             String k = cand.key == null ? "" : cand.key;
@@ -1256,7 +1251,6 @@ final class MobileDetailRoutePicker {
                                     List<Cms.Site> cloned = new ArrayList<>();
                                     for (Cms.Site raw : depotCfg.sites) {
                                         if (raw == null
-                                                || !raw.searchable
                                                 || !SourceController.available(a, depotCfg, raw)) {
                                             continue;
                                         }
@@ -1704,12 +1698,7 @@ final class MobileDetailRoutePicker {
         Set<String> warmKeys = new LinkedHashSet<>();
         MainActivity.pruneExpiredQuarantinedFinishSites();
         for (Cms.Site s : cfg.sites) {
-            if (s == null
-                    || !a.available(s)
-                    || !s.searchable
-                    || MobileCuratedDiscovery.isCuratedSite(s)
-                    || MainActivity.QUARANTINED_FINISH_SITES.contains(s.key)
-                    || (excludeSiteKey != null && excludeSiteKey.equals(s.key))) {
+            if (s == null || !a.available(s)) {
                 continue;
             }
             if (SourceController.hasWarmEngine(a, s)) {

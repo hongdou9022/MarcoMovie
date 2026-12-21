@@ -1,0 +1,16 @@
+{
+  "basis": "default MuMu after earlier Android system death, existing QA-only mapping status",
+  "missingMappingsRestoredWithoutReplacingAnother": [
+    [
+      18940,
+      18980
+    ],
+    [
+      18981,
+      18981
+    ]
+  ],
+  "personalApplicationTouched": false,
+  "deviceRebootedOrNetworkSettingsChanged": false,
+  "evidence": "Previously both present during 180s stable playback; both missing while subsequent fault URLs failed to receive any requests. Restored only exact known fixture mappings with adb reverse --no-rebind. Earlier outcomes are NOT passed retroactively."
+}

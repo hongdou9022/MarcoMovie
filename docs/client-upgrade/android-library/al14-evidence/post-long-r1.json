@@ -1,0 +1,42 @@
+{
+  "mobile": {
+    "status": "fault observations recorded individually, not an automatic acceptance",
+    "physical": false,
+    "priorSamples": 61,
+    "priorComplete": true,
+    "confirmedPayloadFiles": 52,
+    "sha256": "66b9b100fbc82cd28b34bd05ebb43522f90cc4817554bba48fabd49fbb72da22",
+    "outcomes": {
+      "P03": "NOT VERIFIED",
+      "P04": "NOT VERIFIED",
+      "P05": "NOT VERIFIED",
+      "P06": "NOT VERIFIED",
+      "P07": "NOT VERIFIED",
+      "P11": "NOT VERIFIED",
+      "P12": "NOT VERIFIED",
+      "P13": "NOT VERIFIED",
+      "P16": "NOT VERIFIED",
+      "P22": "NOT VERIFIED"
+    }
+  },
+  "tv": {
+    "status": "fault observations recorded individually, not an automatic acceptance",
+    "physical": false,
+    "priorSamples": 61,
+    "priorComplete": true,
+    "confirmedPayloadFiles": 32,
+    "sha256": "8d4ad1083904ba508148a138c702a33b8acab22d47fb63e5921137edd387060d",
+    "outcomes": {
+      "P03": "NOT VERIFIED",
+      "P04": "NOT VERIFIED",
+      "P05": "NOT VERIFIED",
+      "P06": "NOT VERIFIED",
+      "P07": "NOT VERIFIED",
+      "P11": "NOT VERIFIED",
+      "P12": "NOT VERIFIED",
+      "P13": "NOT VERIFIED",
+      "P16": "NOT VERIFIED",
+      "P22": "NOT VERIFIED"
+    }
+  }
+}

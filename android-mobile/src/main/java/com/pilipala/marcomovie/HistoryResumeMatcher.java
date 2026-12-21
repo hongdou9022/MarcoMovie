@@ -863,6 +863,11 @@ final class HistoryResumeMatcher {
     static EpisodeMatch matchEpisode(
             Cms.Video video, WatchHistory.Entry bookmark, boolean crossSourceFailover) {
         if (video == null || video.lines == null || video.lines.isEmpty()) return null;
+        if (bookmark != null && !bookmark.cloudEpisode.isEmpty()) {
+            if (crossSourceFailover && bookmark.cloudEpisode.startsWith("local-")) return null;
+            if(!bookmark.cloudMapping.isEmpty()){if(crossSourceFailover)return null;return ViewingLibrary.mappedCloudMatch(video,bookmark);}
+            return ViewingLibrary.cloudMatch(video, bookmark);
+        }
         String bmEp = bookmark == null || bookmark.episode == null ? "" : bookmark.episode.trim();
         String bmEpKey = bookmarkEpisodeKey(bookmark);
         String bmEpMediaId =

@@ -65,16 +65,16 @@ final class TvSetupGuide {
                 }),
         WEBDAV(
                 "多端同步",
-                "配置 WebDAV",
-                "同步进度与收藏，也可选择同步公开订阅源。",
-                new String[] {"设置 → 数据与同步", "打开「多端网络同步」", "配置自己的 WebDAV，再选择保存并同步"},
+                "网站观影同步",
+                "登录网站后同步收藏、观看历史与播放进度。",
+                new String[] {"设置 → 数据与同步", "打开网站观影同步", "登录同一网站账号并开启同步"},
                 "SYNC YOUR DEVICES",
-                "Set up WebDAV",
-                "Sync progress and favorites across devices. Public subscription sync is optional.",
+                "Website viewing sync",
+                "Sync favorites, watch history and progress with your website account.",
                 new String[] {
                     "Settings → Data & Sync",
-                    "Open Multi-device Sync",
-                    "Configure your own WebDAV, then save and sync"
+                    "Open Website Viewing Sync",
+                    "Sign in to the same website account and enable sync"
                 });
 
         private final String eyebrowZh;

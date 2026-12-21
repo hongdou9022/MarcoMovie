@@ -166,6 +166,8 @@ final class TvSearchMatcher {
         final Cms.Site site;
         final Cms.Video video;
         final HitId hitId;
+        List<Hit> alternatives;
+        String displayAnchor; // UI identity only; authorization and playback continue to use hitId().
 
         Hit(Cms.Site site, Cms.Video video) {
             this.site = site;
@@ -178,7 +180,7 @@ final class TvSearchMatcher {
         }
 
         String stableKey() {
-            return hitId.stableKey();
+            return displayAnchor==null?hitId.stableKey():displayAnchor;
         }
     }
 

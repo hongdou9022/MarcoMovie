@@ -1,0 +1,188 @@
+{
+  "basis": "local stage handoff journal from observed test JSON; no control of devices or real site",
+  "rows": [
+    {
+      "at": "2026-12-21T03:41:32+08:00",
+      "observed": {
+        "post": {
+          "mobile": "fault observations recorded individually, not an automatic acceptance",
+          "tv": "isolated latest candidate installed"
+        },
+        "jointStages": [
+          "start"
+        ],
+        "jointBlocker": null,
+        "endurance": {},
+        "enduranceBlocker": null
+      },
+      "terminalDeviceWorkflowEnded": false,
+      "clockLimitReached": false
+    },
+    {
+      "at": "2026-12-21T03:52:32+08:00",
+      "observed": {
+        "post": {
+          "mobile": "fault observations recorded individually, not an automatic acceptance",
+          "tv": "fault observations recorded individually, not an automatic acceptance"
+        },
+        "jointStages": [
+          "start"
+        ],
+        "jointBlocker": null,
+        "endurance": {},
+        "enduranceBlocker": null
+      },
+      "terminalDeviceWorkflowEnded": false,
+      "clockLimitReached": false
+    },
+    {
+      "at": "2026-12-21T03:53:32+08:00",
+      "observed": {
+        "post": {
+          "mobile": "fault observations recorded individually, not an automatic acceptance",
+          "tv": "fault observations recorded individually, not an automatic acceptance"
+        },
+        "jointStages": [
+          "start",
+          "mobileNativeSearch"
+        ],
+        "jointBlocker": null,
+        "endurance": {},
+        "enduranceBlocker": null
+      },
+      "terminalDeviceWorkflowEnded": false,
+      "clockLimitReached": false
+    },
+    {
+      "at": "2026-12-21T03:53:47+08:00",
+      "observed": {
+        "post": {
+          "mobile": "fault observations recorded individually, not an automatic acceptance",
+          "tv": "fault observations recorded individually, not an automatic acceptance"
+        },
+        "jointStages": [
+          "start",
+          "mobileNativeSearch",
+          "closed"
+        ],
+        "jointBlocker": "mobile: origin-primary failed; sanitized local test log retained",
+        "endurance": {},
+        "enduranceBlocker": null
+      },
+      "terminalDeviceWorkflowEnded": false,
+      "clockLimitReached": false
+    },
+    {
+      "at": "2026-12-21T03:54:02+08:00",
+      "observed": {
+        "post": {
+          "mobile": "fault observations recorded individually, not an automatic acceptance",
+          "tv": "fault observations recorded individually, not an automatic acceptance"
+        },
+        "jointStages": [
+          "start",
+          "mobileNativeSearch",
+          "closed"
+        ],
+        "jointBlocker": "mobile: origin-primary failed; sanitized local test log retained",
+        "endurance": {
+          "mobile": [
+            "starting clean owned fixture",
+            null
+          ],
+          "tv": [
+            "starting clean owned fixture",
+            null
+          ]
+        },
+        "enduranceBlocker": null
+      },
+      "terminalDeviceWorkflowEnded": false,
+      "clockLimitReached": false
+    },
+    {
+      "at": "2026-12-21T03:55:02+08:00",
+      "observed": {
+        "post": {
+          "mobile": "fault observations recorded individually, not an automatic acceptance",
+          "tv": "fault observations recorded individually, not an automatic acceptance"
+        },
+        "jointStages": [
+          "start",
+          "mobileNativeSearch",
+          "closed"
+        ],
+        "jointBlocker": "mobile: origin-primary failed; sanitized local test log retained",
+        "endurance": {
+          "mobile": [
+            "not passed",
+            null
+          ],
+          "tv": [
+            "starting clean owned fixture",
+            null
+          ]
+        },
+        "enduranceBlocker": null
+      },
+      "terminalDeviceWorkflowEnded": false,
+      "clockLimitReached": false
+    },
+    {
+      "at": "2026-12-21T03:55:32+08:00",
+      "observed": {
+        "post": {
+          "mobile": "fault observations recorded individually, not an automatic acceptance",
+          "tv": "fault observations recorded individually, not an automatic acceptance"
+        },
+        "jointStages": [
+          "start",
+          "mobileNativeSearch",
+          "closed"
+        ],
+        "jointBlocker": "mobile: origin-primary failed; sanitized local test log retained",
+        "endurance": {
+          "mobile": [
+            "not passed",
+            null
+          ],
+          "tv": [
+            "native 60-minute measurement underway",
+            null
+          ]
+        },
+        "enduranceBlocker": null
+      },
+      "terminalDeviceWorkflowEnded": false,
+      "clockLimitReached": false
+    },
+    {
+      "at": "2026-12-21T04:06:33+08:00",
+      "observed": {
+        "post": {
+          "mobile": "fault observations recorded individually, not an automatic acceptance",
+          "tv": "fault observations recorded individually, not an automatic acceptance"
+        },
+        "jointStages": [
+          "start",
+          "mobileNativeSearch",
+          "closed"
+        ],
+        "jointBlocker": "mobile: origin-primary failed; sanitized local test log retained",
+        "endurance": {
+          "mobile": [
+            "not passed",
+            null
+          ],
+          "tv": [
+            "not passed",
+            null
+          ]
+        },
+        "enduranceBlocker": null
+      },
+      "terminalDeviceWorkflowEnded": true,
+      "clockLimitReached": false
+    }
+  ]
+}

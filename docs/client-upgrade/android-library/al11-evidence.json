@@ -1,0 +1,3235 @@
+{
+  "scope": "AL11 local development; synthetic media cannot substitute for actual subscribed source playback; AL12 is design only",
+  "baseline": "cloudtv@b251c282687a77b6605e71138991306420357a2b, existing work preserved",
+  "realWebsite": {
+    "readOnlyUserLibrary": true,
+    "beforeAfterSame": true,
+    "observed": {
+      "login": 200,
+      "enabled": true,
+      "sites": 20,
+      "types": {
+        "3": 20
+      },
+      "pluginTransport": {
+        "http": 20
+      },
+      "revision": 76,
+      "hasMore": false,
+      "targetFound": true,
+      "targetKinds": {
+        "favorite": 1,
+        "media": 1,
+        "source": 4,
+        "progress": 3,
+        "history": 1
+      },
+      "targetProgress": [
+        {
+          "episodeId": "ep-1",
+          "positionMs": 2728920,
+          "durationMs": 2728920,
+          "completed": true
+        },
+        {
+          "episodeId": "ep-2",
+          "positionMs": 2726120,
+          "durationMs": 2726120,
+          "completed": true
+        },
+        {
+          "episodeId": "ep-3",
+          "positionMs": 1545147,
+          "durationMs": 2705316,
+          "completed": false
+        }
+      ]
+    }
+  },
+  "platforms": [
+    "existing default MuMu Android 15/API 35 with native translation",
+    "existing dedicated Android 11/API 30 x86 with ARM32 translation"
+  ],
+  "realHardwareTested": false,
+  "previousCrashes": {
+    "clearlogo_native": "not reproduced within measured paths; no cause established",
+    "main_jit": "not reproduced within measured paths; no cause established",
+    "text_layout": "not reproduced within measured paths; no cause established"
+  },
+  "tvBaselineColdStarts": [
+    {
+      "run": 1,
+      "ok": true,
+      "ms": 460
+    },
+    {
+      "run": 2,
+      "ok": true,
+      "ms": 342
+    },
+    {
+      "run": 3,
+      "ok": true,
+      "ms": 321
+    },
+    {
+      "run": 4,
+      "ok": true,
+      "ms": 308
+    },
+    {
+      "run": 5,
+      "ok": true,
+      "ms": 309
+    },
+    {
+      "run": 6,
+      "ok": true,
+      "ms": 309
+    },
+    {
+      "run": 7,
+      "ok": true,
+      "ms": 336
+    },
+    {
+      "run": 8,
+      "ok": true,
+      "ms": 309
+    },
+    {
+      "run": 9,
+      "ok": true,
+      "ms": 332
+    },
+    {
+      "run": 10,
+      "ok": true,
+      "ms": 315
+    }
+  ],
+  "tvNavigation": [
+    {
+      "n": 1,
+      "home": 0.0,
+      "history": 0.86,
+      "detail": 0.01,
+      "play": 0.99,
+      "alive": true
+    },
+    {
+      "n": 2,
+      "home": 0.0,
+      "history": 0.8,
+      "detail": 0.01,
+      "play": 0.99,
+      "alive": true
+    },
+    {
+      "n": 3,
+      "home": 0.0,
+      "history": 0.75,
+      "detail": 0.0,
+      "play": 0.99,
+      "alive": true
+    },
+    {
+      "n": 4,
+      "home": 0.0,
+      "history": 0.68,
+      "detail": 0.02,
+      "play": 1.0,
+      "alive": true
+    },
+    {
+      "n": 5,
+      "home": 0.0,
+      "history": 0.61,
+      "detail": 0.02,
+      "play": 1.0,
+      "alive": true
+    },
+    {
+      "n": 6,
+      "home": 0.0,
+      "history": 0.58,
+      "detail": 0.02,
+      "play": 1.0,
+      "alive": true
+    },
+    {
+      "n": 7,
+      "home": 0.0,
+      "history": 0.52,
+      "detail": 0.02,
+      "play": 1.0,
+      "alive": true
+    },
+    {
+      "n": 8,
+      "home": 0.0,
+      "history": 0.44,
+      "detail": 0.02,
+      "play": 0.99,
+      "alive": true
+    },
+    {
+      "n": 9,
+      "home": 0.0,
+      "history": 0.41,
+      "detail": 0.03,
+      "play": 0.99,
+      "alive": true
+    },
+    {
+      "n": 10,
+      "home": 0.0,
+      "history": 0.23,
+      "detail": 0.17,
+      "play": 1.0,
+      "alive": true
+    },
+    {
+      "n": 11,
+      "home": 0.0,
+      "history": 0.94,
+      "detail": 0.01,
+      "play": 0.99,
+      "alive": true
+    },
+    {
+      "n": 12,
+      "home": 0.0,
+      "history": 0.95,
+      "detail": 0.02,
+      "play": 0.99,
+      "alive": true
+    },
+    {
+      "n": 13,
+      "home": 0.0,
+      "history": 0.89,
+      "detail": 0.0,
+      "play": 0.99,
+      "alive": true
+    },
+    {
+      "n": 14,
+      "home": 0.0,
+      "history": 0.85,
+      "detail": 0.01,
+      "play": 0.99,
+      "alive": true
+    },
+    {
+      "n": 15,
+      "home": 0.0,
+      "history": 0.79,
+      "detail": 0.01,
+      "play": 0.99,
+      "alive": true
+    },
+    {
+      "n": 16,
+      "home": 0.0,
+      "history": 0.74,
+      "detail": 0.0,
+      "play": 0.99,
+      "alive": true
+    },
+    {
+      "n": 17,
+      "home": 0.0,
+      "history": 0.68,
+      "detail": 0.02,
+      "play": 1.0,
+      "alive": true
+    },
+    {
+      "n": 18,
+      "home": 0.0,
+      "history": 0.61,
+      "detail": 0.02,
+      "play": 1.0,
+      "alive": true
+    },
+    {
+      "n": 19,
+      "home": 0.0,
+      "history": 0.57,
+      "detail": 0.02,
+      "play": 0.99,
+      "alive": true
+    },
+    {
+      "n": 20,
+      "home": 0.0,
+      "history": 0.54,
+      "detail": 0.02,
+      "play": 0.99,
+      "alive": true
+    }
+  ],
+  "afterCyclesMemoryKiB": {
+    "PSS": 159588,
+    "RSS": 303308
+  },
+  "mediaHTTP": {
+    "mobileBefore": [
+      "bytes=5321570-, bytes=5321570-",
+      416
+    ],
+    "tvBefore": [
+      "bytes=4210815-, bytes=4210815-",
+      416
+    ],
+    "mobileAfter": [
+      "bytes=7074986-",
+      206
+    ],
+    "tvAfter": [
+      "bytes=5321570-",
+      206
+    ],
+    "mobileMotion": {
+      "seconds": 2.2,
+      "meanRgbDiff": 15.33
+    }
+  },
+  "mobileReorder": [
+    {
+      "n": 1,
+      "line": "alternate",
+      "selectedSlot": 1,
+      "expectedSlot": 1,
+      "scores": [
+        354,
+        0,
+        0
+      ],
+      "motion": 18.65
+    },
+    {
+      "n": 2,
+      "line": "first",
+      "selectedSlot": 3,
+      "expectedSlot": 3,
+      "scores": [
+        0,
+        0,
+        318
+      ],
+      "motion": 22.81
+    },
+    {
+      "n": 3,
+      "line": "alternate",
+      "selectedSlot": 1,
+      "expectedSlot": 1,
+      "scores": [
+        354,
+        0,
+        0
+      ],
+      "motion": 20.98
+    },
+    {
+      "n": 4,
+      "line": "first",
+      "selectedSlot": 3,
+      "expectedSlot": 3,
+      "scores": [
+        0,
+        0,
+        318
+      ],
+      "motion": 11.57
+    },
+    {
+      "n": 5,
+      "line": "alternate",
+      "selectedSlot": 1,
+      "expectedSlot": 1,
+      "scores": [
+        354,
+        0,
+        0
+      ],
+      "motion": 10.79
+    },
+    {
+      "n": 6,
+      "line": "first",
+      "selectedSlot": 3,
+      "expectedSlot": 3,
+      "scores": [
+        0,
+        0,
+        318
+      ],
+      "motion": 8.94
+    },
+    {
+      "n": 7,
+      "line": "alternate",
+      "selectedSlot": 1,
+      "expectedSlot": 1,
+      "scores": [
+        354,
+        0,
+        0
+      ],
+      "motion": 24.17
+    },
+    {
+      "n": 8,
+      "line": "first",
+      "selectedSlot": 3,
+      "expectedSlot": 3,
+      "scores": [
+        0,
+        0,
+        318
+      ],
+      "motion": 21.21
+    },
+    {
+      "n": 9,
+      "line": "alternate",
+      "selectedSlot": 1,
+      "expectedSlot": 1,
+      "scores": [
+        354,
+        0,
+        0
+      ],
+      "motion": 20.2
+    },
+    {
+      "n": 10,
+      "line": "first",
+      "selectedSlot": 3,
+      "expectedSlot": 3,
+      "scores": [
+        0,
+        0,
+        318
+      ],
+      "motion": 16.91
+    }
+  ],
+  "mobileMissingPoster": {
+    "before": {
+      "HTTP404": 20,
+      "uiSwitches": 10
+    },
+    "after": {
+      "HTTP404": 0,
+      "uiSwitches": 10
+    }
+  },
+  "syntheticCatalogue": {
+    "siteViewCount": [
+      2,
+      1,
+      0,
+      2
+    ],
+    "favoriteOnlyAfterBind": {
+      "counts": {
+        "media": 1,
+        "favorite": 1,
+        "history": 0,
+        "source": 2,
+        "progress": 0
+      },
+      "episodes": []
+    },
+    "favoriteOnlyRestored": {
+      "counts": {
+        "media": 1,
+        "favorite": 1,
+        "history": 0,
+        "source": 2,
+        "progress": 0
+      },
+      "episodes": []
+    },
+    "historyOnlyOfflineVsCloud": {
+      "counts": {
+        "media": 1,
+        "favorite": 0,
+        "history": 1,
+        "source": 2,
+        "progress": 2
+      },
+      "episodes": [
+        [
+          "ep-2",
+          120000,
+          120000,
+          true
+        ],
+        [
+          "ep-3",
+          17000,
+          120000,
+          false
+        ]
+      ]
+    },
+    "outdatedPhoneMs": 85000,
+    "acceptedActiveRewindMs": 17000
+  },
+  "quality": {
+    "HTTPExpired": 410,
+    "mobileUHD": [
+      3840,
+      2160,
+      15
+    ],
+    "mobileUHDObserved": {
+      "interval_s": 0.8,
+      "deltas": [
+        2.7,
+        3.07,
+        0.0,
+        0.0,
+        2.75,
+        2.47,
+        3.2,
+        0.0,
+        0.0,
+        4.15,
+        11.63,
+        11.81
+      ]
+    },
+    "tvUHDFrames": [
+      {
+        "sec": 0.24,
+        "color": 0,
+        "delta": 0
+      },
+      {
+        "sec": 1.02,
+        "color": 7525,
+        "delta": 109.5
+      },
+      {
+        "sec": 1.81,
+        "color": 7539,
+        "delta": 0.18
+      },
+      {
+        "sec": 2.61,
+        "color": 7525,
+        "delta": 0.17
+      },
+      {
+        "sec": 3.41,
+        "color": 7540,
+        "delta": 0.18
+      },
+      {
+        "sec": 4.21,
+        "color": 7525,
+        "delta": 0.18
+      },
+      {
+        "sec": 5.01,
+        "color": 7538,
+        "delta": 0.18
+      },
+      {
+        "sec": 5.8,
+        "color": 7480,
+        "delta": 4.12
+      },
+      {
+        "sec": 6.6,
+        "color": 7540,
+        "delta": 1.65
+      },
+      {
+        "sec": 7.41,
+        "color": 7471,
+        "delta": 2.72
+      },
+      {
+        "sec": 8.22,
+        "color": 7468,
+        "delta": 0.13
+      },
+      {
+        "sec": 9.0,
+        "color": 7468,
+        "delta": 0.04
+      },
+      {
+        "sec": 9.81,
+        "color": 7467,
+        "delta": 0.04
+      },
+      {
+        "sec": 10.6,
+        "color": 7840,
+        "delta": 16.51
+      },
+      {
+        "sec": 11.39,
+        "color": 7837,
+        "delta": 0.04
+      },
+      {
+        "sec": 12.2,
+        "color": 7840,
+        "delta": 0.04
+      },
+      {
+        "sec": 12.99,
+        "color": 7837,
+        "delta": 0.04
+      },
+      {
+        "sec": 13.8,
+        "color": 7841,
+        "delta": 0.04
+      },
+      {
+        "sec": 14.59,
+        "color": 7838,
+        "delta": 0.04
+      },
+      {
+        "sec": 15.4,
+        "color": 7839,
+        "delta": 0.05
+      },
+      {
+        "sec": 16.2,
+        "color": 7837,
+        "delta": 0.04
+      },
+      {
+        "sec": 16.99,
+        "color": 7840,
+        "delta": 0.04
+      },
+      {
+        "sec": 17.8,
+        "color": 7839,
+        "delta": 0.04
+      },
+      {
+        "sec": 18.59,
+        "color": 7818,
+        "delta": 5.17
+      },
+      {
+        "sec": 19.38,
+        "color": 7543,
+        "delta": 8.31
+      },
+      {
+        "sec": 20.19,
+        "color": 7883,
+        "delta": 7.83
+      }
+    ],
+    "tvExpired": {
+      "screenDiffSamples": [
+        48.86,
+        48.89,
+        48.3,
+        48.87,
+        48.82,
+        48.65,
+        48.87,
+        48.27,
+        0.08
+      ],
+      "matchesVisibleError": true,
+      "HTTP410": 39
+    }
+  },
+  "artifacts": {
+    "mobile": {
+      "path": "dist/MarcoMovie-0.7.35-android-mobile.apk",
+      "sha256": "0d3e2d723606de52014defefcdecd3eda38632a7989154e67d85dd9a1fd1ec3b",
+      "signature_verified": true,
+      "signer": "ef6e318459351b2a566c7864d0afd2664eaa92bee01a3d52e9c2c8969984e64a",
+      "signature_schemes": [
+        "Verified using v1 scheme (JAR signing): true",
+        "Verified using v2 scheme (APK Signature Scheme v2): true",
+        "Verified using v3 scheme (APK Signature Scheme v3): true"
+      ],
+      "zipalign_ok": true,
+      "archive_ok": true,
+      "abis": [
+        "arm64-v8a",
+        "armeabi-v7a"
+      ],
+      "dex_and_lib_count": 52,
+      "test_variant_dex_and_lib_identical": true
+    },
+    "tv": {
+      "path": "dist/MarcoMovie-0.7.26-android-tv.apk",
+      "sha256": "f6e0318499cc06f6ca20eee32d9b7034fe85795017a2abbaf7d87fd2623578d7",
+      "signature_verified": true,
+      "signer": "855ebc085c3ce127b82e66a260d41b6f5b5ed1c025338487d57389abad734a33",
+      "signature_schemes": [
+        "Verified using v1 scheme (JAR signing): true",
+        "Verified using v2 scheme (APK Signature Scheme v2): true",
+        "Verified using v3 scheme (APK Signature Scheme v3): true"
+      ],
+      "zipalign_ok": true,
+      "archive_ok": true,
+      "abis": [
+        "armeabi-v7a"
+      ],
+      "dex_and_lib_count": 32,
+      "test_variant_dex_and_lib_identical": true
+    }
+  },
+  "originalTvInstallDigestChecked": true,
+  "personalMobileOriginalNotReplaced": true,
+  "testSigningOnly": true,
+  "testMatrix": {
+    "scripts": [
+      [
+        "mobile",
+        "run_cloud_episode_match_checks.py",
+        0,
+        0.65
+      ],
+      [
+        "mobile",
+        "run_episode_progress_marks_checks.py",
+        0,
+        0.5
+      ],
+      [
+        "mobile",
+        "run_playback_line_selection_checks.py",
+        0,
+        0.65
+      ],
+      [
+        "mobile",
+        "run_library_poster_checks.py",
+        0,
+        0.04
+      ],
+      [
+        "mobile",
+        "run_system_video_loss_checks.py",
+        0,
+        0.45
+      ],
+      [
+        "mobile",
+        "run_viewing_refresh_checks.py",
+        0,
+        0.04
+      ],
+      [
+        "mobile",
+        "run_al11_single_range_checks.py",
+        0,
+        0.56
+      ],
+      [
+        "mobile",
+        "run_local_proxy_checks.py",
+        0,
+        8.5
+      ],
+      [
+        "mobile",
+        "run_search_result_identity_checks.py",
+        0,
+        0.59
+      ],
+      [
+        "mobile",
+        "run_cloudtv_client_flow_checks.py",
+        0,
+        5.67
+      ],
+      [
+        "mobile",
+        "run_viewing_webdav_boundary_checks.py",
+        0,
+        0.04
+      ],
+      [
+        "mobile",
+        "run_inline_detail_refresh_checks.py",
+        0,
+        0.04
+      ],
+      [
+        "mobile",
+        "run_inline_library_seek_checks.py",
+        0,
+        0.04
+      ],
+      [
+        "mobile",
+        "run_al11_last_candidate_checks.py",
+        0,
+        0.04
+      ],
+      [
+        "mobile",
+        "run_al11_artwork_cooldown_checks.py",
+        0,
+        0.5
+      ],
+      [
+        "mobile",
+        "run_hq_upgrade_checks.py",
+        0,
+        8.25
+      ],
+      [
+        "mobile",
+        "run_al11_managed_resume_scope_checks.py",
+        0,
+        0.48
+      ],
+      [
+        "mobile",
+        "run_al11_zero_transition_checks.py",
+        0,
+        0.5
+      ],
+      [
+        "mobile",
+        "run_al11_managed_empty_view_checks.py",
+        0,
+        0.04
+      ],
+      [
+        "tv",
+        "run_cloud_episode_match_checks.py",
+        0,
+        0.6
+      ],
+      [
+        "tv",
+        "run_episode_progress_marks_checks.py",
+        0,
+        0.49
+      ],
+      [
+        "tv",
+        "run_playback_line_selection_checks.py",
+        0,
+        0.61
+      ],
+      [
+        "tv",
+        "run_library_poster_checks.py",
+        0,
+        0.04
+      ],
+      [
+        "tv",
+        "run_system_video_loss_checks.py",
+        0,
+        0.43
+      ],
+      [
+        "tv",
+        "run_viewing_refresh_checks.py",
+        0,
+        0.04
+      ],
+      [
+        "tv",
+        "run_al11_single_range_checks.py",
+        0,
+        0.54
+      ],
+      [
+        "tv",
+        "run_local_proxy_checks.py",
+        1,
+        12.22
+      ],
+      [
+        "tv",
+        "run_search_result_identity_checks.py",
+        0,
+        0.66
+      ],
+      [
+        "tv",
+        "run_cloudtv_client_flow_checks.py",
+        0,
+        4.25
+      ],
+      [
+        "tv",
+        "run_viewing_webdav_boundary_checks.py",
+        0,
+        0.04
+      ],
+      [
+        "tv",
+        "run_tv_history_cache_and_speed_checks.py",
+        0,
+        9.96
+      ],
+      [
+        "tv",
+        "run_tv_playback_multisource_checks.py",
+        0,
+        29.78
+      ],
+      [
+        "tv",
+        "run_tv_episode_metadata_checks.py",
+        0,
+        9.89
+      ],
+      [
+        "tv",
+        "run_al11_zero_transition_checks.py",
+        0,
+        0.54
+      ],
+      [
+        "tv",
+        "run_al11_managed_empty_view_checks.py",
+        0,
+        0.04
+      ],
+      [
+        "web",
+        "tests/android-library-wire.mjs",
+        0,
+        4.05
+      ],
+      [
+        "web",
+        "tests/library.integration.mjs",
+        0,
+        3.35
+      ]
+    ],
+    "repoGuards": [
+      {
+        "script": "scripts/check_public_content.py",
+        "code": 0,
+        "summary": "pass"
+      },
+      {
+        "script": "scripts/sync_readme_versions.py",
+        "code": 0,
+        "summary": "pass"
+      },
+      {
+        "script": "scripts/test_readme_sync.py",
+        "code": 0,
+        "summary": "pass"
+      },
+      {
+        "script": "git diff --check",
+        "code": 0,
+        "summary": "clean"
+      }
+    ]
+  },
+  "published": false,
+  "endurance": {
+    "tv": {
+      "appBuildSHA256": "24d8306d90c5d031d879355d5b302c551f8389e71466081067b154c2fbf14792",
+      "media": "synthetic 3665.03s, sampled once/minute (+ two frames per sample)",
+      "samePidAndMotionSamples": 61,
+      "samples": 61,
+      "elapsedSeconds": 3601.73,
+      "PSSKiB": {
+        "min": 128859,
+        "max": 154841,
+        "first": 144056,
+        "last": 138569
+      },
+      "points": [
+        {
+          "minute": 0,
+          "elapsed_s": 1.78,
+          "same_pid": true,
+          "movie_rgb_delta": 22.34,
+          "chromatic_pixels": 9401,
+          "pss_kib": 144056
+        },
+        {
+          "minute": 1,
+          "elapsed_s": 61.74,
+          "same_pid": true,
+          "movie_rgb_delta": 18.39,
+          "chromatic_pixels": 9366,
+          "pss_kib": 142275
+        },
+        {
+          "minute": 2,
+          "elapsed_s": 121.72,
+          "same_pid": true,
+          "movie_rgb_delta": 18.78,
+          "chromatic_pixels": 9381,
+          "pss_kib": 142079
+        },
+        {
+          "minute": 3,
+          "elapsed_s": 181.72,
+          "same_pid": true,
+          "movie_rgb_delta": 17.55,
+          "chromatic_pixels": 9366,
+          "pss_kib": 128859
+        },
+        {
+          "minute": 4,
+          "elapsed_s": 241.92,
+          "same_pid": true,
+          "movie_rgb_delta": 23.96,
+          "chromatic_pixels": 9381,
+          "pss_kib": 144227
+        },
+        {
+          "minute": 5,
+          "elapsed_s": 301.75,
+          "same_pid": true,
+          "movie_rgb_delta": 17.55,
+          "chromatic_pixels": 9366,
+          "pss_kib": 154841
+        },
+        {
+          "minute": 6,
+          "elapsed_s": 361.74,
+          "same_pid": true,
+          "movie_rgb_delta": 17.65,
+          "chromatic_pixels": 9362,
+          "pss_kib": 138334
+        },
+        {
+          "minute": 7,
+          "elapsed_s": 421.72,
+          "same_pid": true,
+          "movie_rgb_delta": 15.83,
+          "chromatic_pixels": 9361,
+          "pss_kib": 150186
+        },
+        {
+          "minute": 8,
+          "elapsed_s": 481.72,
+          "same_pid": true,
+          "movie_rgb_delta": 15.91,
+          "chromatic_pixels": 9362,
+          "pss_kib": 137146
+        },
+        {
+          "minute": 9,
+          "elapsed_s": 541.72,
+          "same_pid": true,
+          "movie_rgb_delta": 13.94,
+          "chromatic_pixels": 9334,
+          "pss_kib": 149986
+        },
+        {
+          "minute": 10,
+          "elapsed_s": 601.73,
+          "same_pid": true,
+          "movie_rgb_delta": 14.95,
+          "chromatic_pixels": 9332,
+          "pss_kib": 137937
+        },
+        {
+          "minute": 11,
+          "elapsed_s": 661.76,
+          "same_pid": true,
+          "movie_rgb_delta": 14.91,
+          "chromatic_pixels": 9334,
+          "pss_kib": 139567
+        },
+        {
+          "minute": 12,
+          "elapsed_s": 721.72,
+          "same_pid": true,
+          "movie_rgb_delta": 13.5,
+          "chromatic_pixels": 9326,
+          "pss_kib": 134231
+        },
+        {
+          "minute": 13,
+          "elapsed_s": 781.72,
+          "same_pid": true,
+          "movie_rgb_delta": 12.38,
+          "chromatic_pixels": 9317,
+          "pss_kib": 137263
+        },
+        {
+          "minute": 14,
+          "elapsed_s": 841.72,
+          "same_pid": true,
+          "movie_rgb_delta": 13.5,
+          "chromatic_pixels": 9326,
+          "pss_kib": 139339
+        },
+        {
+          "minute": 15,
+          "elapsed_s": 901.72,
+          "same_pid": true,
+          "movie_rgb_delta": 12.06,
+          "chromatic_pixels": 9328,
+          "pss_kib": 140531
+        },
+        {
+          "minute": 16,
+          "elapsed_s": 961.71,
+          "same_pid": true,
+          "movie_rgb_delta": 12.55,
+          "chromatic_pixels": 9326,
+          "pss_kib": 139107
+        },
+        {
+          "minute": 17,
+          "elapsed_s": 1021.72,
+          "same_pid": true,
+          "movie_rgb_delta": 18.64,
+          "chromatic_pixels": 9386,
+          "pss_kib": 140363
+        },
+        {
+          "minute": 18,
+          "elapsed_s": 1081.73,
+          "same_pid": true,
+          "movie_rgb_delta": 20.25,
+          "chromatic_pixels": 9381,
+          "pss_kib": 135595
+        },
+        {
+          "minute": 19,
+          "elapsed_s": 1141.72,
+          "same_pid": true,
+          "movie_rgb_delta": 18.39,
+          "chromatic_pixels": 9366,
+          "pss_kib": 136035
+        },
+        {
+          "minute": 20,
+          "elapsed_s": 1201.72,
+          "same_pid": true,
+          "movie_rgb_delta": 18.52,
+          "chromatic_pixels": 9362,
+          "pss_kib": 140676
+        },
+        {
+          "minute": 21,
+          "elapsed_s": 1261.73,
+          "same_pid": true,
+          "movie_rgb_delta": 17.55,
+          "chromatic_pixels": 9366,
+          "pss_kib": 135520
+        },
+        {
+          "minute": 22,
+          "elapsed_s": 1321.72,
+          "same_pid": true,
+          "movie_rgb_delta": 17.65,
+          "chromatic_pixels": 9362,
+          "pss_kib": 142660
+        },
+        {
+          "minute": 23,
+          "elapsed_s": 1381.7,
+          "same_pid": true,
+          "movie_rgb_delta": 15.83,
+          "chromatic_pixels": 9361,
+          "pss_kib": 143700
+        },
+        {
+          "minute": 24,
+          "elapsed_s": 1441.72,
+          "same_pid": true,
+          "movie_rgb_delta": 17.06,
+          "chromatic_pixels": 9362,
+          "pss_kib": 135365
+        },
+        {
+          "minute": 25,
+          "elapsed_s": 1501.74,
+          "same_pid": true,
+          "movie_rgb_delta": 15.83,
+          "chromatic_pixels": 9361,
+          "pss_kib": 136921
+        },
+        {
+          "minute": 26,
+          "elapsed_s": 1561.73,
+          "same_pid": true,
+          "movie_rgb_delta": 14.95,
+          "chromatic_pixels": 9332,
+          "pss_kib": 140673
+        },
+        {
+          "minute": 27,
+          "elapsed_s": 1621.73,
+          "same_pid": true,
+          "movie_rgb_delta": 14.91,
+          "chromatic_pixels": 9334,
+          "pss_kib": 138893
+        },
+        {
+          "minute": 28,
+          "elapsed_s": 1681.79,
+          "same_pid": true,
+          "movie_rgb_delta": 11.95,
+          "chromatic_pixels": 8796,
+          "pss_kib": 144151
+        },
+        {
+          "minute": 29,
+          "elapsed_s": 1741.72,
+          "same_pid": true,
+          "movie_rgb_delta": 13.37,
+          "chromatic_pixels": 9317,
+          "pss_kib": 141383
+        },
+        {
+          "minute": 30,
+          "elapsed_s": 1801.72,
+          "same_pid": true,
+          "movie_rgb_delta": 13.5,
+          "chromatic_pixels": 9326,
+          "pss_kib": 139591
+        },
+        {
+          "minute": 31,
+          "elapsed_s": 1861.7,
+          "same_pid": true,
+          "movie_rgb_delta": 12.38,
+          "chromatic_pixels": 9317,
+          "pss_kib": 137015
+        },
+        {
+          "minute": 32,
+          "elapsed_s": 1921.73,
+          "same_pid": true,
+          "movie_rgb_delta": 13.5,
+          "chromatic_pixels": 9326,
+          "pss_kib": 141351
+        },
+        {
+          "minute": 33,
+          "elapsed_s": 1981.72,
+          "same_pid": true,
+          "movie_rgb_delta": 12.06,
+          "chromatic_pixels": 9328,
+          "pss_kib": 138399
+        },
+        {
+          "minute": 34,
+          "elapsed_s": 2041.71,
+          "same_pid": true,
+          "movie_rgb_delta": 12.17,
+          "chromatic_pixels": 9329,
+          "pss_kib": 137989
+        },
+        {
+          "minute": 35,
+          "elapsed_s": 2101.72,
+          "same_pid": true,
+          "movie_rgb_delta": 18.39,
+          "chromatic_pixels": 9366,
+          "pss_kib": 141165
+        },
+        {
+          "minute": 36,
+          "elapsed_s": 2161.71,
+          "same_pid": true,
+          "movie_rgb_delta": 18.52,
+          "chromatic_pixels": 9362,
+          "pss_kib": 136533
+        },
+        {
+          "minute": 37,
+          "elapsed_s": 2221.74,
+          "same_pid": true,
+          "movie_rgb_delta": 18.39,
+          "chromatic_pixels": 9366,
+          "pss_kib": 137101
+        },
+        {
+          "minute": 38,
+          "elapsed_s": 2281.73,
+          "same_pid": true,
+          "movie_rgb_delta": 18.52,
+          "chromatic_pixels": 9362,
+          "pss_kib": 144021
+        },
+        {
+          "minute": 39,
+          "elapsed_s": 2341.73,
+          "same_pid": true,
+          "movie_rgb_delta": 17.55,
+          "chromatic_pixels": 9366,
+          "pss_kib": 136548
+        },
+        {
+          "minute": 40,
+          "elapsed_s": 2401.72,
+          "same_pid": true,
+          "movie_rgb_delta": 17.65,
+          "chromatic_pixels": 9362,
+          "pss_kib": 139176
+        },
+        {
+          "minute": 41,
+          "elapsed_s": 2461.71,
+          "same_pid": true,
+          "movie_rgb_delta": 16.96,
+          "chromatic_pixels": 9361,
+          "pss_kib": 141348
+        },
+        {
+          "minute": 42,
+          "elapsed_s": 2521.71,
+          "same_pid": true,
+          "movie_rgb_delta": 15.91,
+          "chromatic_pixels": 9362,
+          "pss_kib": 135960
+        },
+        {
+          "minute": 43,
+          "elapsed_s": 2581.74,
+          "same_pid": true,
+          "movie_rgb_delta": 15.83,
+          "chromatic_pixels": 9361,
+          "pss_kib": 139784
+        },
+        {
+          "minute": 44,
+          "elapsed_s": 2641.73,
+          "same_pid": true,
+          "movie_rgb_delta": 15.91,
+          "chromatic_pixels": 9362,
+          "pss_kib": 141444
+        },
+        {
+          "minute": 45,
+          "elapsed_s": 2701.72,
+          "same_pid": true,
+          "movie_rgb_delta": 13.94,
+          "chromatic_pixels": 9334,
+          "pss_kib": 137048
+        },
+        {
+          "minute": 46,
+          "elapsed_s": 2761.79,
+          "same_pid": true,
+          "movie_rgb_delta": 14.95,
+          "chromatic_pixels": 9332,
+          "pss_kib": 139432
+        },
+        {
+          "minute": 47,
+          "elapsed_s": 2821.73,
+          "same_pid": true,
+          "movie_rgb_delta": 13.37,
+          "chromatic_pixels": 9317,
+          "pss_kib": 141492
+        },
+        {
+          "minute": 48,
+          "elapsed_s": 2881.72,
+          "same_pid": true,
+          "movie_rgb_delta": 13.5,
+          "chromatic_pixels": 9326,
+          "pss_kib": 139304
+        },
+        {
+          "minute": 49,
+          "elapsed_s": 2941.71,
+          "same_pid": true,
+          "movie_rgb_delta": 12.38,
+          "chromatic_pixels": 9317,
+          "pss_kib": 137032
+        },
+        {
+          "minute": 50,
+          "elapsed_s": 3001.72,
+          "same_pid": true,
+          "movie_rgb_delta": 12.55,
+          "chromatic_pixels": 9326,
+          "pss_kib": 141496
+        },
+        {
+          "minute": 51,
+          "elapsed_s": 3061.75,
+          "same_pid": true,
+          "movie_rgb_delta": 12.06,
+          "chromatic_pixels": 9328,
+          "pss_kib": 137024
+        },
+        {
+          "minute": 52,
+          "elapsed_s": 3121.76,
+          "same_pid": true,
+          "movie_rgb_delta": 12.17,
+          "chromatic_pixels": 9329,
+          "pss_kib": 139556
+        },
+        {
+          "minute": 53,
+          "elapsed_s": 3181.81,
+          "same_pid": true,
+          "movie_rgb_delta": 20.21,
+          "chromatic_pixels": 9386,
+          "pss_kib": 144473
+        },
+        {
+          "minute": 54,
+          "elapsed_s": 3241.73,
+          "same_pid": true,
+          "movie_rgb_delta": 18.52,
+          "chromatic_pixels": 9362,
+          "pss_kib": 152121
+        },
+        {
+          "minute": 55,
+          "elapsed_s": 3301.73,
+          "same_pid": true,
+          "movie_rgb_delta": 18.39,
+          "chromatic_pixels": 9366,
+          "pss_kib": 141305
+        },
+        {
+          "minute": 56,
+          "elapsed_s": 3361.74,
+          "same_pid": true,
+          "movie_rgb_delta": 18.52,
+          "chromatic_pixels": 9362,
+          "pss_kib": 142049
+        },
+        {
+          "minute": 57,
+          "elapsed_s": 3421.73,
+          "same_pid": true,
+          "movie_rgb_delta": 17.55,
+          "chromatic_pixels": 9366,
+          "pss_kib": 138437
+        },
+        {
+          "minute": 58,
+          "elapsed_s": 3481.74,
+          "same_pid": true,
+          "movie_rgb_delta": 17.06,
+          "chromatic_pixels": 9362,
+          "pss_kib": 144169
+        },
+        {
+          "minute": 59,
+          "elapsed_s": 3541.72,
+          "same_pid": true,
+          "movie_rgb_delta": 15.83,
+          "chromatic_pixels": 9361,
+          "pss_kib": 142477
+        },
+        {
+          "minute": 60,
+          "elapsed_s": 3601.73,
+          "same_pid": true,
+          "movie_rgb_delta": 17.06,
+          "chromatic_pixels": 9362,
+          "pss_kib": 138569
+        }
+      ]
+    },
+    "mobile": {
+      "appBuildSHA256": "001167ef867951d7bb7619201e739020cc6b8db6b5e44bc18ce43bdb5eb776d2",
+      "media": "synthetic 3665.03s, sampled once/minute (+ two frames per sample)",
+      "samePidAndMotionSamples": 61,
+      "samples": 61,
+      "elapsedSeconds": 3601.52,
+      "PSSKiB": {
+        "min": 249068,
+        "max": 286058,
+        "first": 278197,
+        "last": 257184
+      },
+      "points": [
+        {
+          "minute": 0,
+          "elapsed_s": 1.56,
+          "same_pid": true,
+          "movie_rgb_delta": 14.93,
+          "chromatic_pixels": 9732,
+          "pss_kib": 278197
+        },
+        {
+          "minute": 1,
+          "elapsed_s": 61.51,
+          "same_pid": true,
+          "movie_rgb_delta": 14.31,
+          "chromatic_pixels": 9706,
+          "pss_kib": 286058
+        },
+        {
+          "minute": 2,
+          "elapsed_s": 121.54,
+          "same_pid": true,
+          "movie_rgb_delta": 14.45,
+          "chromatic_pixels": 9675,
+          "pss_kib": 278588
+        },
+        {
+          "minute": 3,
+          "elapsed_s": 181.53,
+          "same_pid": true,
+          "movie_rgb_delta": 14.63,
+          "chromatic_pixels": 9675,
+          "pss_kib": 280907
+        },
+        {
+          "minute": 4,
+          "elapsed_s": 241.52,
+          "same_pid": true,
+          "movie_rgb_delta": 14.91,
+          "chromatic_pixels": 9638,
+          "pss_kib": 267763
+        },
+        {
+          "minute": 5,
+          "elapsed_s": 301.51,
+          "same_pid": true,
+          "movie_rgb_delta": 15.02,
+          "chromatic_pixels": 9627,
+          "pss_kib": 279579
+        },
+        {
+          "minute": 6,
+          "elapsed_s": 361.54,
+          "same_pid": true,
+          "movie_rgb_delta": 15.7,
+          "chromatic_pixels": 9602,
+          "pss_kib": 264178
+        },
+        {
+          "minute": 7,
+          "elapsed_s": 421.6,
+          "same_pid": true,
+          "movie_rgb_delta": 15.02,
+          "chromatic_pixels": 9626,
+          "pss_kib": 269470
+        },
+        {
+          "minute": 8,
+          "elapsed_s": 481.52,
+          "same_pid": true,
+          "movie_rgb_delta": 15.32,
+          "chromatic_pixels": 9601,
+          "pss_kib": 274083
+        },
+        {
+          "minute": 9,
+          "elapsed_s": 541.52,
+          "same_pid": true,
+          "movie_rgb_delta": 15.38,
+          "chromatic_pixels": 9601,
+          "pss_kib": 255255
+        },
+        {
+          "minute": 10,
+          "elapsed_s": 601.51,
+          "same_pid": true,
+          "movie_rgb_delta": 15.84,
+          "chromatic_pixels": 9578,
+          "pss_kib": 262315
+        },
+        {
+          "minute": 11,
+          "elapsed_s": 661.51,
+          "same_pid": true,
+          "movie_rgb_delta": 15.89,
+          "chromatic_pixels": 9569,
+          "pss_kib": 276363
+        },
+        {
+          "minute": 12,
+          "elapsed_s": 721.51,
+          "same_pid": true,
+          "movie_rgb_delta": 16.37,
+          "chromatic_pixels": 9556,
+          "pss_kib": 255351
+        },
+        {
+          "minute": 13,
+          "elapsed_s": 781.53,
+          "same_pid": true,
+          "movie_rgb_delta": 16.37,
+          "chromatic_pixels": 9544,
+          "pss_kib": 262703
+        },
+        {
+          "minute": 14,
+          "elapsed_s": 841.55,
+          "same_pid": true,
+          "movie_rgb_delta": 16.24,
+          "chromatic_pixels": 9533,
+          "pss_kib": 273637
+        },
+        {
+          "minute": 15,
+          "elapsed_s": 901.54,
+          "same_pid": true,
+          "movie_rgb_delta": 16.23,
+          "chromatic_pixels": 9516,
+          "pss_kib": 277221
+        },
+        {
+          "minute": 16,
+          "elapsed_s": 961.51,
+          "same_pid": true,
+          "movie_rgb_delta": 16.25,
+          "chromatic_pixels": 9520,
+          "pss_kib": 266497
+        },
+        {
+          "minute": 17,
+          "elapsed_s": 1021.51,
+          "same_pid": true,
+          "movie_rgb_delta": 16.17,
+          "chromatic_pixels": 9504,
+          "pss_kib": 273699
+        },
+        {
+          "minute": 18,
+          "elapsed_s": 1081.52,
+          "same_pid": true,
+          "movie_rgb_delta": 15.08,
+          "chromatic_pixels": 9635,
+          "pss_kib": 274726
+        },
+        {
+          "minute": 19,
+          "elapsed_s": 1141.51,
+          "same_pid": true,
+          "movie_rgb_delta": 15.2,
+          "chromatic_pixels": 9625,
+          "pss_kib": 266053
+        },
+        {
+          "minute": 20,
+          "elapsed_s": 1201.52,
+          "same_pid": true,
+          "movie_rgb_delta": 14.91,
+          "chromatic_pixels": 9635,
+          "pss_kib": 269785
+        },
+        {
+          "minute": 21,
+          "elapsed_s": 1261.52,
+          "same_pid": true,
+          "movie_rgb_delta": 15.02,
+          "chromatic_pixels": 9625,
+          "pss_kib": 251692
+        },
+        {
+          "minute": 22,
+          "elapsed_s": 1321.54,
+          "same_pid": true,
+          "movie_rgb_delta": 15.7,
+          "chromatic_pixels": 9598,
+          "pss_kib": 261101
+        },
+        {
+          "minute": 23,
+          "elapsed_s": 1381.54,
+          "same_pid": true,
+          "movie_rgb_delta": 16.13,
+          "chromatic_pixels": 9599,
+          "pss_kib": 269355
+        },
+        {
+          "minute": 24,
+          "elapsed_s": 1441.53,
+          "same_pid": true,
+          "movie_rgb_delta": 15.7,
+          "chromatic_pixels": 9597,
+          "pss_kib": 273184
+        },
+        {
+          "minute": 25,
+          "elapsed_s": 1501.52,
+          "same_pid": true,
+          "movie_rgb_delta": 16.1,
+          "chromatic_pixels": 9567,
+          "pss_kib": 261547
+        },
+        {
+          "minute": 26,
+          "elapsed_s": 1561.56,
+          "same_pid": true,
+          "movie_rgb_delta": 15.7,
+          "chromatic_pixels": 9598,
+          "pss_kib": 271416
+        },
+        {
+          "minute": 27,
+          "elapsed_s": 1621.53,
+          "same_pid": true,
+          "movie_rgb_delta": 16.1,
+          "chromatic_pixels": 9566,
+          "pss_kib": 271960
+        },
+        {
+          "minute": 28,
+          "elapsed_s": 1681.53,
+          "same_pid": true,
+          "movie_rgb_delta": 16.05,
+          "chromatic_pixels": 9575,
+          "pss_kib": 259816
+        },
+        {
+          "minute": 29,
+          "elapsed_s": 1741.54,
+          "same_pid": true,
+          "movie_rgb_delta": 16.1,
+          "chromatic_pixels": 9567,
+          "pss_kib": 267641
+        },
+        {
+          "minute": 30,
+          "elapsed_s": 1801.52,
+          "same_pid": true,
+          "movie_rgb_delta": 15.83,
+          "chromatic_pixels": 9575,
+          "pss_kib": 272051
+        },
+        {
+          "minute": 31,
+          "elapsed_s": 1861.56,
+          "same_pid": true,
+          "movie_rgb_delta": 16.1,
+          "chromatic_pixels": 9567,
+          "pss_kib": 258617
+        },
+        {
+          "minute": 32,
+          "elapsed_s": 1921.52,
+          "same_pid": true,
+          "movie_rgb_delta": 16.35,
+          "chromatic_pixels": 9553,
+          "pss_kib": 267687
+        },
+        {
+          "minute": 33,
+          "elapsed_s": 1981.6,
+          "same_pid": true,
+          "movie_rgb_delta": 16.59,
+          "chromatic_pixels": 9542,
+          "pss_kib": 269709
+        },
+        {
+          "minute": 34,
+          "elapsed_s": 2041.52,
+          "same_pid": true,
+          "movie_rgb_delta": 16.24,
+          "chromatic_pixels": 9530,
+          "pss_kib": 258047
+        },
+        {
+          "minute": 35,
+          "elapsed_s": 2101.51,
+          "same_pid": true,
+          "movie_rgb_delta": 16.23,
+          "chromatic_pixels": 9514,
+          "pss_kib": 268496
+        },
+        {
+          "minute": 36,
+          "elapsed_s": 2161.54,
+          "same_pid": true,
+          "movie_rgb_delta": 14.45,
+          "chromatic_pixels": 9671,
+          "pss_kib": 249068
+        },
+        {
+          "minute": 37,
+          "elapsed_s": 2221.53,
+          "same_pid": true,
+          "movie_rgb_delta": 14.62,
+          "chromatic_pixels": 9672,
+          "pss_kib": 258452
+        },
+        {
+          "minute": 38,
+          "elapsed_s": 2281.57,
+          "same_pid": true,
+          "movie_rgb_delta": 15.08,
+          "chromatic_pixels": 9635,
+          "pss_kib": 267211
+        },
+        {
+          "minute": 39,
+          "elapsed_s": 2341.52,
+          "same_pid": true,
+          "movie_rgb_delta": 15.79,
+          "chromatic_pixels": 9599,
+          "pss_kib": 265885
+        },
+        {
+          "minute": 40,
+          "elapsed_s": 2401.52,
+          "same_pid": true,
+          "movie_rgb_delta": 15.7,
+          "chromatic_pixels": 9599,
+          "pss_kib": 257759
+        },
+        {
+          "minute": 41,
+          "elapsed_s": 2461.51,
+          "same_pid": true,
+          "movie_rgb_delta": 15.89,
+          "chromatic_pixels": 9568,
+          "pss_kib": 268848
+        },
+        {
+          "minute": 42,
+          "elapsed_s": 2521.52,
+          "same_pid": true,
+          "movie_rgb_delta": 15.74,
+          "chromatic_pixels": 9555,
+          "pss_kib": 269816
+        },
+        {
+          "minute": 43,
+          "elapsed_s": 2581.53,
+          "same_pid": true,
+          "movie_rgb_delta": 15.72,
+          "chromatic_pixels": 9543,
+          "pss_kib": 258140
+        },
+        {
+          "minute": 44,
+          "elapsed_s": 2641.53,
+          "same_pid": true,
+          "movie_rgb_delta": 16.24,
+          "chromatic_pixels": 9533,
+          "pss_kib": 266897
+        },
+        {
+          "minute": 45,
+          "elapsed_s": 2701.58,
+          "same_pid": true,
+          "movie_rgb_delta": 16.81,
+          "chromatic_pixels": 9517,
+          "pss_kib": 249232
+        },
+        {
+          "minute": 46,
+          "elapsed_s": 2761.54,
+          "same_pid": true,
+          "movie_rgb_delta": 16.24,
+          "chromatic_pixels": 9535,
+          "pss_kib": 259161
+        },
+        {
+          "minute": 47,
+          "elapsed_s": 2821.51,
+          "same_pid": true,
+          "movie_rgb_delta": 16.01,
+          "chromatic_pixels": 9507,
+          "pss_kib": 267760
+        },
+        {
+          "minute": 48,
+          "elapsed_s": 2881.52,
+          "same_pid": true,
+          "movie_rgb_delta": 16.31,
+          "chromatic_pixels": 9494,
+          "pss_kib": 270223
+        },
+        {
+          "minute": 49,
+          "elapsed_s": 2941.51,
+          "same_pid": true,
+          "movie_rgb_delta": 16.25,
+          "chromatic_pixels": 9498,
+          "pss_kib": 258787
+        },
+        {
+          "minute": 50,
+          "elapsed_s": 3001.51,
+          "same_pid": true,
+          "movie_rgb_delta": 16.58,
+          "chromatic_pixels": 9458,
+          "pss_kib": 270467
+        },
+        {
+          "minute": 51,
+          "elapsed_s": 3061.52,
+          "same_pid": true,
+          "movie_rgb_delta": 16.58,
+          "chromatic_pixels": 9463,
+          "pss_kib": 263056
+        },
+        {
+          "minute": 52,
+          "elapsed_s": 3121.51,
+          "same_pid": true,
+          "movie_rgb_delta": 16.89,
+          "chromatic_pixels": 9467,
+          "pss_kib": 256409
+        },
+        {
+          "minute": 53,
+          "elapsed_s": 3181.52,
+          "same_pid": true,
+          "movie_rgb_delta": 16.76,
+          "chromatic_pixels": 9465,
+          "pss_kib": 267022
+        },
+        {
+          "minute": 54,
+          "elapsed_s": 3241.51,
+          "same_pid": true,
+          "movie_rgb_delta": 16.31,
+          "chromatic_pixels": 9493,
+          "pss_kib": 257707
+        },
+        {
+          "minute": 55,
+          "elapsed_s": 3301.51,
+          "same_pid": true,
+          "movie_rgb_delta": 16.23,
+          "chromatic_pixels": 9497,
+          "pss_kib": 273090
+        },
+        {
+          "minute": 56,
+          "elapsed_s": 3361.52,
+          "same_pid": true,
+          "movie_rgb_delta": 16.31,
+          "chromatic_pixels": 9494,
+          "pss_kib": 271162
+        },
+        {
+          "minute": 57,
+          "elapsed_s": 3421.51,
+          "same_pid": true,
+          "movie_rgb_delta": 16.26,
+          "chromatic_pixels": 9496,
+          "pss_kib": 256170
+        },
+        {
+          "minute": 58,
+          "elapsed_s": 3481.52,
+          "same_pid": true,
+          "movie_rgb_delta": 16.47,
+          "chromatic_pixels": 9459,
+          "pss_kib": 272082
+        },
+        {
+          "minute": 59,
+          "elapsed_s": 3541.56,
+          "same_pid": true,
+          "movie_rgb_delta": 16.54,
+          "chromatic_pixels": 9446,
+          "pss_kib": 265489
+        },
+        {
+          "minute": 60,
+          "elapsed_s": 3601.52,
+          "same_pid": true,
+          "movie_rgb_delta": 16.45,
+          "chromatic_pixels": 9484,
+          "pss_kib": 257184
+        }
+      ]
+    }
+  },
+  "mobileNavigation": [
+    {
+      "n": 1,
+      "home": 0.0,
+      "history": 0.0,
+      "detail": 0.0,
+      "video": [
+        13.93,
+        13697
+      ],
+      "alive": true
+    },
+    {
+      "n": 2,
+      "home": 0.0,
+      "history": 0.0,
+      "detail": 0.0,
+      "video": [
+        10.33,
+        13209
+      ],
+      "alive": true
+    },
+    {
+      "n": 3,
+      "home": 0.0,
+      "history": 0.0,
+      "detail": 0.0,
+      "video": [
+        10.84,
+        13511
+      ],
+      "alive": true
+    },
+    {
+      "n": 4,
+      "home": 0.0,
+      "history": 0.0,
+      "detail": 0.0,
+      "video": [
+        15.05,
+        13655
+      ],
+      "alive": true
+    },
+    {
+      "n": 5,
+      "home": 0.0,
+      "history": 0.0,
+      "detail": 0.0,
+      "video": [
+        16.05,
+        13531
+      ],
+      "alive": true
+    },
+    {
+      "n": 6,
+      "home": 0.0,
+      "history": 0.0,
+      "detail": 0.0,
+      "video": [
+        23.84,
+        13456
+      ],
+      "alive": true
+    },
+    {
+      "n": 7,
+      "home": 0.0,
+      "history": 0.0,
+      "detail": 0.0,
+      "video": [
+        9.76,
+        13702
+      ],
+      "alive": true
+    },
+    {
+      "n": 8,
+      "home": 0.0,
+      "history": 0.0,
+      "detail": 0.0,
+      "video": [
+        9.58,
+        13575
+      ],
+      "alive": true
+    },
+    {
+      "n": 9,
+      "home": 0.0,
+      "history": 0.0,
+      "detail": 0.0,
+      "video": [
+        9.91,
+        13597
+      ],
+      "alive": true
+    },
+    {
+      "n": 10,
+      "home": 0.0,
+      "history": 0.0,
+      "detail": 0.0,
+      "video": [
+        11.61,
+        13490
+      ],
+      "alive": true
+    },
+    {
+      "n": 11,
+      "home": 0.0,
+      "history": 0.0,
+      "detail": 0.0,
+      "video": [
+        22.99,
+        13477
+      ],
+      "alive": true
+    },
+    {
+      "n": 12,
+      "home": 0.0,
+      "history": 0.0,
+      "detail": 0.0,
+      "video": [
+        12.87,
+        13317
+      ],
+      "alive": true
+    },
+    {
+      "n": 13,
+      "home": 0.0,
+      "history": 0.0,
+      "detail": 0.0,
+      "video": [
+        14.76,
+        13521
+      ],
+      "alive": true
+    },
+    {
+      "n": 14,
+      "home": 0.0,
+      "history": 0.0,
+      "detail": 0.0,
+      "video": [
+        10.07,
+        13698
+      ],
+      "alive": true
+    },
+    {
+      "n": 15,
+      "home": 0.0,
+      "history": 0.0,
+      "detail": 0.0,
+      "video": [
+        13.31,
+        13510
+      ],
+      "alive": true
+    },
+    {
+      "n": 16,
+      "home": 0.0,
+      "history": 0.0,
+      "detail": 0.0,
+      "video": [
+        20.84,
+        13606
+      ],
+      "alive": true
+    },
+    {
+      "n": 17,
+      "home": 0.0,
+      "history": 0.0,
+      "detail": 0.0,
+      "video": [
+        10.6,
+        13198
+      ],
+      "alive": true
+    },
+    {
+      "n": 18,
+      "home": 0.0,
+      "history": 0.0,
+      "detail": 0.0,
+      "video": [
+        12.6,
+        13529
+      ],
+      "alive": true
+    },
+    {
+      "n": 19,
+      "home": 0.0,
+      "history": 0.0,
+      "detail": 0.0,
+      "video": [
+        15.03,
+        13548
+      ],
+      "alive": true
+    },
+    {
+      "n": 20,
+      "home": 0.0,
+      "history": 0.0,
+      "detail": 0.0,
+      "video": [
+        10.65,
+        13694
+      ],
+      "alive": true
+    }
+  ],
+  "mobileColdStarts": [
+    {
+      "n": 1,
+      "cold": true,
+      "fg": true,
+      "alive": true,
+      "ms": 408,
+      "pssKiB": 331213
+    },
+    {
+      "n": 2,
+      "cold": true,
+      "fg": true,
+      "alive": true,
+      "ms": 281,
+      "pssKiB": 302012
+    },
+    {
+      "n": 3,
+      "cold": true,
+      "fg": true,
+      "alive": true,
+      "ms": 257,
+      "pssKiB": 260007
+    },
+    {
+      "n": 4,
+      "cold": true,
+      "fg": true,
+      "alive": true,
+      "ms": 321,
+      "pssKiB": 268274
+    },
+    {
+      "n": 5,
+      "cold": true,
+      "fg": true,
+      "alive": true,
+      "ms": 261,
+      "pssKiB": 244709
+    },
+    {
+      "n": 6,
+      "cold": true,
+      "fg": true,
+      "alive": true,
+      "ms": 248,
+      "pssKiB": 250685
+    },
+    {
+      "n": 7,
+      "cold": true,
+      "fg": true,
+      "alive": true,
+      "ms": 253,
+      "pssKiB": 262834
+    },
+    {
+      "n": 8,
+      "cold": true,
+      "fg": true,
+      "alive": true,
+      "ms": 235,
+      "pssKiB": 258102
+    },
+    {
+      "n": 9,
+      "cold": true,
+      "fg": true,
+      "alive": true,
+      "ms": 248,
+      "pssKiB": 259239
+    },
+    {
+      "n": 10,
+      "cold": true,
+      "fg": true,
+      "alive": true,
+      "ms": 253,
+      "pssKiB": 251143
+    }
+  ],
+  "tvReorder": [
+    {
+      "n": 1,
+      "beforeLine": 1,
+      "targetLine": 2,
+      "movieDelta": 15.14,
+      "coloredPixels": 24275,
+      "afterLine": 2,
+      "ok": true
+    },
+    {
+      "n": 2,
+      "beforeLine": 2,
+      "targetLine": 1,
+      "movieDelta": 13.22,
+      "coloredPixels": 24227,
+      "afterLine": 1,
+      "ok": true
+    },
+    {
+      "n": 3,
+      "beforeLine": 1,
+      "targetLine": 2,
+      "movieDelta": 8.45,
+      "coloredPixels": 24318,
+      "afterLine": 2,
+      "ok": true
+    },
+    {
+      "n": 4,
+      "beforeLine": 2,
+      "targetLine": 1,
+      "movieDelta": 6.69,
+      "coloredPixels": 24316,
+      "afterLine": 1,
+      "ok": true
+    },
+    {
+      "n": 5,
+      "beforeLine": 1,
+      "targetLine": 2,
+      "movieDelta": 10.32,
+      "coloredPixels": 24276,
+      "afterLine": 2,
+      "ok": true
+    },
+    {
+      "n": 6,
+      "beforeLine": 2,
+      "targetLine": 1,
+      "movieDelta": 8.85,
+      "coloredPixels": 24335,
+      "afterLine": 1,
+      "ok": true
+    },
+    {
+      "n": 7,
+      "beforeLine": 1,
+      "targetLine": 2,
+      "movieDelta": 8.51,
+      "coloredPixels": 24324,
+      "afterLine": 2,
+      "ok": true
+    },
+    {
+      "n": 8,
+      "beforeLine": 2,
+      "targetLine": 1,
+      "movieDelta": 6.23,
+      "coloredPixels": 24268,
+      "afterLine": 1,
+      "ok": true
+    },
+    {
+      "n": 9,
+      "beforeLine": 1,
+      "targetLine": 2,
+      "movieDelta": 10.5,
+      "coloredPixels": 24280,
+      "afterLine": 2,
+      "ok": true
+    },
+    {
+      "n": 10,
+      "beforeLine": 2,
+      "targetLine": 1,
+      "movieDelta": 13.53,
+      "coloredPixels": 24275,
+      "afterLine": 1,
+      "ok": true
+    }
+  ],
+  "accountB": {
+    "media": 0,
+    "activeRecords": 0,
+    "more": false
+  },
+  "handover": {
+    "anchor-from-phone": {
+      "cloudEpisode": "ep-2",
+      "episodes": [
+        [
+          "ep-1",
+          12005,
+          12005,
+          true
+        ],
+        [
+          "ep-2",
+          10850,
+          35016,
+          false
+        ]
+      ],
+      "sources": [
+        "130"
+      ]
+    },
+    "anchor-from-tv": {
+      "cloudEpisode": "ep-3",
+      "episodes": [
+        [
+          "ep-1",
+          12005,
+          12005,
+          true
+        ],
+        [
+          "ep-2",
+          35016,
+          35016,
+          true
+        ],
+        [
+          "ep-3",
+          11779,
+          120000,
+          false
+        ]
+      ],
+      "sources": [
+        "130"
+      ]
+    },
+    "anchor-reverse": {
+      "delta": 18.0,
+      "seconds": 1.4
+    },
+    "anchor-late-phone": {
+      "cloudEpisode": "ep-3",
+      "episodes": [
+        [
+          "ep-1",
+          12005,
+          12005,
+          true
+        ],
+        [
+          "ep-2",
+          35016,
+          35016,
+          true
+        ],
+        [
+          "ep-3",
+          72916,
+          120000,
+          false
+        ]
+      ],
+      "sources": [
+        "130"
+      ]
+    },
+    "anchor-confirmed-tv": {
+      "cloudEpisode": "ep-3",
+      "episodes": [
+        [
+          "ep-1",
+          12005,
+          12005,
+          true
+        ],
+        [
+          "ep-2",
+          35016,
+          35016,
+          true
+        ],
+        [
+          "ep-3",
+          74514,
+          120000,
+          false
+        ]
+      ],
+      "sources": [
+        "130",
+        "230"
+      ]
+    },
+    "tv-late-motion": {
+      "interval": 1.3,
+      "delta": 12.64
+    },
+    "anchor-mobile": [
+      {
+        "s": 3,
+        "delta": 16.4
+      },
+      {
+        "s": 16,
+        "delta": 23.58
+      },
+      {
+        "s": 22,
+        "delta": 9.76
+      }
+    ],
+    "anchor-tv": [
+      {
+        "s": 4,
+        "delta": 10.79
+      },
+      {
+        "s": 29,
+        "delta": 14.74
+      },
+      {
+        "s": 37,
+        "delta": 15.74
+      }
+    ],
+    "final-from-phone": {
+      "cloudEpisode": "ep-2",
+      "episodes": [
+        [
+          "ep-1",
+          12005,
+          12005,
+          true
+        ],
+        [
+          "ep-2",
+          6939,
+          35016,
+          false
+        ]
+      ],
+      "sources": [
+        "141"
+      ]
+    },
+    "final-from-tv": {
+      "cloudEpisode": "ep-3",
+      "episodes": [
+        [
+          "ep-1",
+          12005,
+          12005,
+          true
+        ],
+        [
+          "ep-2",
+          35016,
+          35016,
+          true
+        ],
+        [
+          "ep-3",
+          7465,
+          120000,
+          false
+        ]
+      ],
+      "sources": [
+        "141"
+      ]
+    },
+    "final-from-mobile-again": {
+      "cloudEpisode": "ep-3",
+      "episodes": [
+        [
+          "ep-1",
+          12005,
+          12005,
+          true
+        ],
+        [
+          "ep-2",
+          35016,
+          35016,
+          true
+        ],
+        [
+          "ep-3",
+          28327,
+          120000,
+          false
+        ]
+      ],
+      "sources": [
+        "141",
+        "241"
+      ]
+    },
+    "same-phone-initial": {
+      "cloudEpisode": "ep-1",
+      "episodes": [
+        [
+          "ep-1",
+          10029,
+          120000,
+          false
+        ]
+      ],
+      "sources": [
+        "149"
+      ]
+    },
+    "same-tv-advance": {
+      "cloudEpisode": "ep-1",
+      "episodes": [
+        [
+          "ep-1",
+          28754,
+          120000,
+          false
+        ]
+      ],
+      "sources": [
+        "149"
+      ]
+    },
+    "same-phone-confirmed": {
+      "cloudEpisode": "ep-1",
+      "episodes": [
+        [
+          "ep-1",
+          36284,
+          120000,
+          false
+        ]
+      ],
+      "sources": [
+        "149",
+        "249"
+      ]
+    },
+    "final-tv-while-phone-waits": {
+      "cloudEpisode": "ep-3",
+      "episodes": [
+        [
+          "ep-1",
+          12005,
+          12005,
+          true
+        ],
+        [
+          "ep-2",
+          35016,
+          35016,
+          true
+        ],
+        [
+          "ep-3",
+          26799,
+          120000,
+          false
+        ]
+      ],
+      "sources": [
+        "141"
+      ]
+    },
+    "phone-final-ui-result": {
+      "emptyDialogScreenshot": "al11-mobile-empty-after.png",
+      "restoredViaNativeButton": "[\"both\",2,2]"
+    }
+  },
+  "finalOriginalTV": {
+    "sha256_on_device": "f6e0318499cc06f6ca20eee32d9b7034fe85795017a2abbaf7d87fd2623578d7",
+    "foregroundCold": true,
+    "alive": true,
+    "coldMs": 293,
+    "isolatedFinalLaunch": true,
+    "endurancePackageShaBeforeHistoryFix": "24d8306d90c5d031d879355d5b302c551f8389e71466081067b154c2fbf14792",
+    "finalTenColdLaunches": [
+      {
+        "n": 1,
+        "alive": true,
+        "fg": true,
+        "ms": 329,
+        "cold": true
+      },
+      {
+        "n": 2,
+        "alive": true,
+        "fg": true,
+        "ms": 322,
+        "cold": true
+      },
+      {
+        "n": 3,
+        "alive": true,
+        "fg": true,
+        "ms": 337,
+        "cold": true
+      },
+      {
+        "n": 4,
+        "alive": true,
+        "fg": true,
+        "ms": 376,
+        "cold": true
+      },
+      {
+        "n": 5,
+        "alive": true,
+        "fg": true,
+        "ms": 352,
+        "cold": true
+      },
+      {
+        "n": 6,
+        "alive": true,
+        "fg": true,
+        "ms": 320,
+        "cold": true
+      },
+      {
+        "n": 7,
+        "alive": true,
+        "fg": true,
+        "ms": 344,
+        "cold": true
+      },
+      {
+        "n": 8,
+        "alive": true,
+        "fg": true,
+        "ms": 328,
+        "cold": true
+      },
+      {
+        "n": 9,
+        "alive": true,
+        "fg": true,
+        "ms": 341,
+        "cold": true
+      },
+      {
+        "n": 10,
+        "alive": true,
+        "fg": true,
+        "ms": 293,
+        "cold": true
+      }
+    ],
+    "afterFinalNavigation": {
+      "PSSKiB": 192889,
+      "RSSKiB": 334744,
+      "appCrashEntries": 0
+    }
+  },
+  "finalTVNavigation": [
+    {
+      "n": 1,
+      "home": 0.0,
+      "history": 0.0,
+      "detail": 1.64,
+      "play": {
+        "colorFrac": 0.99,
+        "delta": 11.36
+      },
+      "alive": true
+    },
+    {
+      "n": 2,
+      "home": 0.0,
+      "history": 0.0,
+      "detail": 1.66,
+      "play": {
+        "colorFrac": 0.99,
+        "delta": 11.38
+      },
+      "alive": true
+    },
+    {
+      "n": 3,
+      "home": 0.0,
+      "history": 0.01,
+      "detail": 1.66,
+      "play": {
+        "colorFrac": 0.99,
+        "delta": 15.17
+      },
+      "alive": true
+    },
+    {
+      "n": 4,
+      "home": 0.0,
+      "history": 0.03,
+      "detail": 1.65,
+      "play": {
+        "colorFrac": 0.99,
+        "delta": 12.34
+      },
+      "alive": true
+    },
+    {
+      "n": 5,
+      "home": 0.0,
+      "history": 0.04,
+      "detail": 1.66,
+      "play": {
+        "colorFrac": 0.99,
+        "delta": 18.32
+      },
+      "alive": true
+    },
+    {
+      "n": 6,
+      "home": 0.0,
+      "history": 0.04,
+      "detail": 1.66,
+      "play": {
+        "colorFrac": 0.99,
+        "delta": 10.71
+      },
+      "alive": true
+    },
+    {
+      "n": 7,
+      "home": 0.0,
+      "history": 0.03,
+      "detail": 1.65,
+      "play": {
+        "colorFrac": 1.0,
+        "delta": 4.9
+      },
+      "alive": true
+    },
+    {
+      "n": 8,
+      "home": 0.0,
+      "history": 0.03,
+      "detail": 1.67,
+      "play": {
+        "colorFrac": 1.0,
+        "delta": 9.74
+      },
+      "alive": true
+    },
+    {
+      "n": 9,
+      "home": 0.0,
+      "history": 0.03,
+      "detail": 1.66,
+      "play": {
+        "colorFrac": 0.99,
+        "delta": 19.78
+      },
+      "alive": true
+    },
+    {
+      "n": 10,
+      "home": 0.0,
+      "history": 0.03,
+      "detail": 1.66,
+      "play": {
+        "colorFrac": 0.99,
+        "delta": 12.58
+      },
+      "alive": true
+    },
+    {
+      "n": 11,
+      "home": 0.0,
+      "history": 0.03,
+      "detail": 1.66,
+      "play": {
+        "colorFrac": 0.99,
+        "delta": 14.17
+      },
+      "alive": true
+    },
+    {
+      "n": 12,
+      "home": 0.0,
+      "history": 0.04,
+      "detail": 1.65,
+      "play": {
+        "colorFrac": 1.0,
+        "delta": 10.73
+      },
+      "alive": true
+    },
+    {
+      "n": 13,
+      "home": 0.0,
+      "history": 0.04,
+      "detail": 1.66,
+      "play": {
+        "colorFrac": 1.0,
+        "delta": 9.6
+      },
+      "alive": true
+    },
+    {
+      "n": 14,
+      "home": 0.0,
+      "history": 0.04,
+      "detail": 1.65,
+      "play": {
+        "colorFrac": 0.99,
+        "delta": 20.83
+      },
+      "alive": true
+    },
+    {
+      "n": 15,
+      "home": 0.0,
+      "history": 0.05,
+      "detail": 1.65,
+      "play": {
+        "colorFrac": 0.99,
+        "delta": 11.34
+      },
+      "alive": true
+    },
+    {
+      "n": 16,
+      "home": 0.0,
+      "history": 0.05,
+      "detail": 1.65,
+      "play": {
+        "colorFrac": 0.99,
+        "delta": 10.37
+      },
+      "alive": true
+    },
+    {
+      "n": 17,
+      "home": 0.0,
+      "history": 0.05,
+      "detail": 1.65,
+      "play": {
+        "colorFrac": 0.99,
+        "delta": 22.08
+      },
+      "alive": true
+    },
+    {
+      "n": 18,
+      "home": 0.0,
+      "history": 0.05,
+      "detail": 1.66,
+      "play": {
+        "colorFrac": 0.99,
+        "delta": 14.84
+      },
+      "alive": true
+    },
+    {
+      "n": 19,
+      "home": 0.0,
+      "history": 0.05,
+      "detail": 1.66,
+      "play": {
+        "colorFrac": 0.99,
+        "delta": 3.12
+      },
+      "alive": true
+    },
+    {
+      "n": 20,
+      "home": 0.0,
+      "history": 0.05,
+      "detail": 1.65,
+      "play": {
+        "colorFrac": 0.99,
+        "delta": 12.44
+      },
+      "alive": true
+    }
+  ],
+  "testCleanup": {
+    "local.al11.cloudtv.mobile": {
+      "isolatedUninstalled": true,
+      "qaReverseRemoved": true,
+      "originalDigest": "b1c9b4703b05e6daf48a925086f25b0d0609fa282180ab299e8e42f81f7ecfed"
+    },
+    "local.al11.cloudtv.tv": {
+      "isolatedUninstalled": true,
+      "qaReverseRemoved": true,
+      "originalDigest": "f6e0318499cc06f6ca20eee32d9b7034fe85795017a2abbaf7d87fd2623578d7"
+    },
+    "initialEmulatorsStopped": true,
+    "remainingTestListeners": [],
+    "testListenersStopped": true,
+    "original8787Healthy": true,
+    "tempPrivateFilesRemoved": true,
+    "productionUntouched": true
+  },
+  "scopeLimits": [
+    "20 real type-3 subscription sources use external HTTP executable dependencies; no trusted copy/pin available; real-source playback not verified",
+    "no physical ARM32 TV or tablet",
+    "OS 805 not reproduced this round",
+    "the two measured one-hour soaks precede the final managed-empty-history dialog; verify final APK(s) separately",
+    "only counts for synthetic account B; original other users not inspected"
+  ],
+  "finalTVEpisodeFocusLoops": [
+    {
+      "i": 1,
+      "modalDiff": 0.23,
+      "restoredFocusPixels": 370,
+      "samePID": true,
+      "pass": true
+    },
+    {
+      "i": 2,
+      "modalDiff": 0.14,
+      "restoredFocusPixels": 370,
+      "samePID": true,
+      "pass": true
+    },
+    {
+      "i": 3,
+      "modalDiff": 0.15,
+      "restoredFocusPixels": 370,
+      "samePID": true,
+      "pass": true
+    },
+    {
+      "i": 4,
+      "modalDiff": 0.14,
+      "restoredFocusPixels": 370,
+      "samePID": true,
+      "pass": true
+    },
+    {
+      "i": 5,
+      "modalDiff": 0.25,
+      "restoredFocusPixels": 370,
+      "samePID": true,
+      "pass": true
+    },
+    {
+      "i": 6,
+      "modalDiff": 0.42,
+      "restoredFocusPixels": 370,
+      "samePID": true,
+      "pass": true
+    },
+    {
+      "i": 7,
+      "modalDiff": 0.14,
+      "restoredFocusPixels": 370,
+      "samePID": true,
+      "pass": true
+    },
+    {
+      "i": 8,
+      "modalDiff": 0.15,
+      "restoredFocusPixels": 370,
+      "samePID": true,
+      "pass": true
+    },
+    {
+      "i": 9,
+      "modalDiff": 0.14,
+      "restoredFocusPixels": 370,
+      "samePID": true,
+      "pass": true
+    },
+    {
+      "i": 10,
+      "modalDiff": 0.47,
+      "restoredFocusPixels": 370,
+      "samePID": true,
+      "pass": true
+    },
+    {
+      "i": 11,
+      "modalDiff": 0.36,
+      "restoredFocusPixels": 370,
+      "samePID": true,
+      "pass": true
+    },
+    {
+      "i": 12,
+      "modalDiff": 0.14,
+      "restoredFocusPixels": 370,
+      "samePID": true,
+      "pass": true
+    },
+    {
+      "i": 13,
+      "modalDiff": 0.14,
+      "restoredFocusPixels": 370,
+      "samePID": true,
+      "pass": true
+    },
+    {
+      "i": 14,
+      "modalDiff": 0.14,
+      "restoredFocusPixels": 370,
+      "samePID": true,
+      "pass": true
+    },
+    {
+      "i": 15,
+      "modalDiff": 0.37,
+      "restoredFocusPixels": 370,
+      "samePID": true,
+      "pass": true
+    },
+    {
+      "i": 16,
+      "modalDiff": 0.16,
+      "restoredFocusPixels": 370,
+      "samePID": true,
+      "pass": true
+    },
+    {
+      "i": 17,
+      "modalDiff": 0.25,
+      "restoredFocusPixels": 370,
+      "samePID": true,
+      "pass": true
+    },
+    {
+      "i": 18,
+      "modalDiff": 0.14,
+      "restoredFocusPixels": 370,
+      "samePID": true,
+      "pass": true
+    },
+    {
+      "i": 19,
+      "modalDiff": 0.14,
+      "restoredFocusPixels": 370,
+      "samePID": true,
+      "pass": true
+    },
+    {
+      "i": 20,
+      "modalDiff": 0.18,
+      "restoredFocusPixels": 370,
+      "samePID": true,
+      "pass": true
+    }
+  ],
+  "tvFavoriteOnlyAfterBinding": {
+    "counts": {
+      "media": 1,
+      "favorite": 1,
+      "history": 0,
+      "source": 2,
+      "progress": 0
+    },
+    "episodes": []
+  },
+  "finalMobileIsolatedInstall": {
+    "samples": 61,
+    "samePidMotion": 61,
+    "deployedTestVariantSha256": "3cf41959c08b9941b07111be667f638ca24c0b7d450d6030c7dd745db36a6349",
+    "variantLaunchMs": 358,
+    "personalInstallNotTouched": true
+  },
+  "tvAccountIsolation": {
+    "emptyAccountHistoryVisible": true,
+    "emptyAccountFavoriteCount": 0,
+    "originalTestAccountRestoredHistoryCount": 7,
+    "media": "synthetic test accounts only",
+    "emptyScreenshot": "al11-tv-account-b-empty.png",
+    "restoredScreenshot": "al11-tv-account-a-restored.png"
+  },
+  "extraTvOffline": {
+    "localHistoryAfterRestartSeconds": 86,
+    "localScreenshot": "al11-tv-offline-restart.png",
+    "tv-offline-cloud-before": {
+      "cloudEpisode": "ep-3",
+      "episodes": [
+        [
+          "ep-1",
+          12005,
+          12005,
+          true
+        ],
+        [
+          "ep-2",
+          35016,
+          35016,
+          true
+        ],
+        [
+          "ep-3",
+          74514,
+          120000,
+          false
+        ]
+      ],
+      "sources": [
+        "130",
+        "230"
+      ]
+    },
+    "tv-offline-peer": {
+      "cloudEpisode": "ep-3",
+      "episodes": [
+        [
+          "ep-1",
+          12005,
+          12005,
+          true
+        ],
+        [
+          "ep-2",
+          35016,
+          35016,
+          true
+        ],
+        [
+          "ep-3",
+          20833,
+          120000,
+          false
+        ]
+      ],
+      "sources": [
+        "130",
+        "230"
+      ]
+    },
+    "tv-offline-after": {
+      "cloudEpisode": "ep-3",
+      "episodes": [
+        [
+          "ep-1",
+          12005,
+          12005,
+          true
+        ],
+        [
+          "ep-2",
+          35016,
+          35016,
+          true
+        ],
+        [
+          "ep-3",
+          20833,
+          120000,
+          false
+        ]
+      ],
+      "sources": [
+        "130",
+        "230"
+      ]
+    },
+    "tv-offline-ui-result": {
+      "TVLocalBefore": 86,
+      "freshMobileWebsiteMs": 20833,
+      "tvHistoryAfterAdoptingSeconds": 20,
+      "offlineStrongStop": true,
+      "twoActualClients": true,
+      "affectedEpisode": "ep-3",
+      "remainingSources": [
+        "130",
+        "230"
+      ]
+    }
+  }
+}

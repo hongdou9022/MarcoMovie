@@ -1,0 +1,39 @@
+{
+  "scope": "production serialization eligibility on host JVM, not Android end-to-end",
+  "suites": {
+    "mobile": {
+      "cases": [
+        "accepted",
+        "previewZero",
+        "otherEpisode",
+        "noSource",
+        "otherMedia",
+        "otherEdition",
+        "olderSource",
+        "seek",
+        "sameEpisode",
+        "missingHistory",
+        "notComplete",
+        "wrongStart"
+      ],
+      "exit": 0
+    },
+    "tv": {
+      "cases": [
+        "accepted",
+        "previewZero",
+        "otherEpisode",
+        "noSource",
+        "otherMedia",
+        "otherEdition",
+        "olderSource",
+        "seek",
+        "sameEpisode",
+        "missingHistory",
+        "notComplete",
+        "wrongStart"
+      ],
+      "exit": 0
+    }
+  }
+}

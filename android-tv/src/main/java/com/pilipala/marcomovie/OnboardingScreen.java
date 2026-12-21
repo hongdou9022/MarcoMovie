@@ -1078,13 +1078,13 @@ public final class OnboardingScreen extends FrameLayout {
     private View buildAct3Sync(boolean wide) {
         LinearLayout left =
                 makeInfoColumn(
-                        zh ? "第 3 幕 · 多端同步（WebDAV / 局域网）" : "Act 3 · Multi-Device Sync",
-                        zh ? "历史、收藏与订阅跨端同步" : "Sync History, Favorites & Sources",
+                        zh ? "第 3 幕 · 网站同步与局域网" : "Act 3 · Multi-Device Sync",
+                        zh ? "历史、收藏与进度跨端同步" : "Sync History, Favorites & Progress",
                         zh
-                                ? "基于 marco-movie-sync v2 协议，支持自配 WebDAV"
-                                      + " 云盘与同一局域网点对点免云盘直连同步。隐私空间与网盘/Emby 登录凭据始终保持本机隔离。"
-                                : "Powered by marco-movie-sync v2 with both self-hosted WebDAV and"
-                                      + " cloud-free LAN peer-to-peer sync. Privacy space and"
+                                ? "使用网站账号同步收藏、观看历史与播放进度，"
+                                      + "也可使用同一局域网内的点对点直连。隐私空间与网盘/Emby 登录凭据始终保持本机隔离。"
+                                : "Sync viewing data using your website account, or use"
+                                      + " cloud-free LAN peer-to-peer transfer. Privacy space and"
                                       + " netdisk/Emby credentials remain strictly device-local.");
 
         TextView syncBtn = makeActionPill(zh ? "配置同步" : "Configure Sync", false);
@@ -1107,10 +1107,10 @@ public final class OnboardingScreen extends FrameLayout {
         LinearLayout right = makeGlassCard();
         right.addView(
                 makeSyncPathRow(
-                        zh ? "自配 WebDAV 云盘" : "Self-Hosted WebDAV",
+                        zh ? "网站观影同步" : "Website Viewing Sync",
                         zh
-                                ? "自动双向合并观看历史、收藏与公开订阅"
-                                : "Two-way merge for history, favorites & public subscriptions",
+                                ? "使用同一账号同步观看历史、收藏与播放进度"
+                                : "Sync history, favorites and progress with the same account",
                         COLOR_ACCENT));
         LinearLayout lanRow =
                 makeSyncPathRow(

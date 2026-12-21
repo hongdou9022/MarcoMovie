@@ -1066,10 +1066,10 @@ final class MobileFloatingMiniPlayer {
                         activeDoubanId,
                         activeMediaYear);
         if (a.prefs != null && entry != null) {
-            WatchHistory.enqueueUpsert(a.historyPersistence(), entry);
+            WatchHistory.enqueueUpsert(a.historyPersistence(), entry, force);
             MobileDynamicPill.markPlaybackReturned();
             if (force) {
-                CloudSyncDialog.scheduleAutoPush(a, false);
+                CloudSyncDialog.scheduleAutoPush(a, force);
             }
         }
     }

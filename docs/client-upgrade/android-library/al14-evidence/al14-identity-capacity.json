@@ -1,0 +1,954 @@
+{
+  "scope": "Local Miniflare/D1 measured executions; scenario totals/storage retention are projections, NOT cloud CPU or billing.",
+  "base": {
+    "schema": "v1",
+    "users": 10,
+    "devices": 30,
+    "DBBytes": 86089728,
+    "rows": [
+      {
+        "kind": "favorite",
+        "n": 5000
+      },
+      {
+        "kind": "history",
+        "n": 2000
+      },
+      {
+        "kind": "media",
+        "n": 5000
+      },
+      {
+        "kind": "progress",
+        "n": 50000
+      },
+      {
+        "kind": "source",
+        "n": 25000
+      }
+    ]
+  },
+  "migration": {
+    "untouchedRows": 87000,
+    "n": 10,
+    "schemas": 10,
+    "bytes": 0,
+    "indexedDBBytes": 86093824
+  },
+  "v1Snapshot": {
+    "total": 87000,
+    "pages": 870
+  },
+  "v2Snapshot": {
+    "total": 87000,
+    "pages": 870
+  },
+  "allDeviceSnapshot": {
+    "total": 261000,
+    "pages": 2610
+  },
+  "fullPlusTouchedBytes": 86147072,
+  "rawAccounting": {
+    "identityBytes": 6069
+  },
+  "bytes": {
+    "sqlite": 86147072,
+    "source": "allocated local database with complete v1 base + sampled v2 extension; scenario extension cap shown separately",
+    "tablePages": {
+      "library_state": 4096,
+      "sqlite_autoindex_library_state_1": 4096,
+      "library_devices": 4096,
+      "library_operations": 28672,
+      "library_ops_expiry": 16384,
+      "library_entities": 49733632,
+      "library_natural": 13717504,
+      "library_page": 8626176,
+      "library_by_media": 12832768,
+      "library_tomb": 4096,
+      "library_old_history": 225280,
+      "library_rank": 16384,
+      "library_orphans": 4096,
+      "library_strong_tmdb": 4096,
+      "library_strong_imdb": 4096,
+      "library_strong_douban": 4096,
+      "library_evict_done": 548864,
+      "library_source_scope": 4096
+    }
+  },
+  "routeMetrics": {
+    "v1_full_snapshot": {
+      "requests": 870,
+      "ms": {
+        "mean": 82.37127747126435,
+        "p50": 79.18159999999625,
+        "p95": 98.84479999999894,
+        "max": 222.93699999999808
+      },
+      "responseBytes": {
+        "mean": 33763.0459770115,
+        "p50": 39124,
+        "p95": 39124,
+        "max": 39124
+      },
+      "queries": {
+        "mean": 4,
+        "p50": 4,
+        "p95": 4,
+        "max": 4
+      },
+      "rows_read": {
+        "mean": 108.99885057471265,
+        "p50": 109,
+        "p95": 109,
+        "max": 109
+      },
+      "rows_written": {
+        "mean": 0,
+        "p50": 0,
+        "p95": 0,
+        "max": 0
+      }
+    },
+    "v2_first_profiles_10": {
+      "requests": 10,
+      "ms": {
+        "mean": 158.84390999999815,
+        "p50": 158.83840000000055,
+        "p95": 158.88299999999435,
+        "max": 158.88299999999435
+      },
+      "responseBytes": {
+        "mean": 529,
+        "p50": 529,
+        "p95": 529,
+        "max": 529
+      },
+      "queries": {
+        "mean": 17,
+        "p50": 17,
+        "p95": 17,
+        "max": 17
+      },
+      "rows_read": {
+        "mean": 43.9,
+        "p50": 44,
+        "p95": 44,
+        "max": 44
+      },
+      "rows_written": {
+        "mean": 10,
+        "p50": 10,
+        "p95": 10,
+        "max": 10
+      }
+    },
+    "v2_full_snapshot": {
+      "requests": 870,
+      "ms": {
+        "mean": 79.33837632183932,
+        "p50": 78.26339999999618,
+        "p95": 93.64939999999478,
+        "max": 108.78959999999643
+      },
+      "responseBytes": {
+        "mean": 33763.96551724138,
+        "p50": 39124,
+        "p95": 39124,
+        "max": 39124
+      },
+      "queries": {
+        "mean": 4,
+        "p50": 4,
+        "p95": 4,
+        "max": 4
+      },
+      "rows_read": {
+        "mean": 110.99885057471265,
+        "p50": 111,
+        "p95": 111,
+        "max": 111
+      },
+      "rows_written": {
+        "mean": 0,
+        "p50": 0,
+        "p95": 0,
+        "max": 0
+      }
+    },
+    "v2_full_30_devices": {
+      "requests": 2610,
+      "ms": {
+        "mean": 229.67780095785454,
+        "p50": 229.33729999999923,
+        "p95": 243.2789000000048,
+        "max": 256.7662999999884
+      },
+      "responseBytes": {
+        "mean": 33763.96551724138,
+        "p50": 39124,
+        "p95": 39124,
+        "max": 39124
+      },
+      "queries": {
+        "mean": 4,
+        "p50": 4,
+        "p95": 4,
+        "max": 4
+      },
+      "rows_read": {
+        "mean": 109.6655172413793,
+        "p50": 109,
+        "p95": 111,
+        "max": 111
+      },
+      "rows_written": {
+        "mean": 0,
+        "p50": 0,
+        "p95": 0,
+        "max": 0
+      }
+    },
+    "thirty_simultaneous_states": {
+      "requests": 30,
+      "ms": {
+        "mean": 184.558156666667,
+        "p50": 185.0503999999928,
+        "p95": 185.18469999999797,
+        "max": 185.1935000000085
+      },
+      "responseBytes": {
+        "mean": 304,
+        "p50": 304,
+        "p95": 304,
+        "max": 304
+      },
+      "queries": {
+        "mean": 3,
+        "p50": 3,
+        "p95": 3,
+        "max": 3
+      },
+      "rows_read": {
+        "mean": 7.666666666666667,
+        "p50": 7,
+        "p95": 9,
+        "max": 9
+      },
+      "rows_written": {
+        "mean": 0,
+        "p50": 0,
+        "p95": 0,
+        "max": 0
+      }
+    },
+    "pause_or_exit": {
+      "requests": 10,
+      "ms": {
+        "mean": 199.80462000000117,
+        "p50": 199.80349999999453,
+        "p95": 199.83099999999104,
+        "max": 199.83099999999104
+      },
+      "responseBytes": {
+        "mean": 677,
+        "p50": 677,
+        "p95": 677,
+        "max": 677
+      },
+      "queries": {
+        "mean": 21,
+        "p50": 21,
+        "p95": 21,
+        "max": 21
+      },
+      "rows_read": {
+        "mean": 62.9,
+        "p50": 63,
+        "p95": 63,
+        "max": 63
+      },
+      "rows_written": {
+        "mean": 7,
+        "p50": 7,
+        "p95": 7,
+        "max": 7
+      }
+    },
+    "replay": {
+      "requests": 10,
+      "ms": {
+        "mean": 14.385289999999804,
+        "p50": 11.04439999999886,
+        "p95": 45.69659999999567,
+        "max": 45.69659999999567
+      },
+      "responseBytes": {
+        "mean": 676,
+        "p50": 676,
+        "p95": 676,
+        "max": 676
+      },
+      "queries": {
+        "mean": 7,
+        "p50": 7,
+        "p95": 7,
+        "max": 7
+      },
+      "rows_read": {
+        "mean": 18.9,
+        "p50": 19,
+        "p95": 19,
+        "max": 19
+      },
+      "rows_written": {
+        "mean": 0,
+        "p50": 0,
+        "p95": 0,
+        "max": 0
+      }
+    },
+    "complete": {
+      "requests": 10,
+      "ms": {
+        "mean": 131.93132999999943,
+        "p50": 128.71910000000207,
+        "p95": 184.2960000000021,
+        "max": 184.2960000000021
+      },
+      "responseBytes": {
+        "mean": 679,
+        "p50": 679,
+        "p95": 679,
+        "max": 679
+      },
+      "queries": {
+        "mean": 21,
+        "p50": 21,
+        "p95": 21,
+        "max": 21
+      },
+      "rows_read": {
+        "mean": 61.9,
+        "p50": 62,
+        "p95": 62,
+        "max": 62
+      },
+      "rows_written": {
+        "mean": 7,
+        "p50": 7,
+        "p95": 7,
+        "max": 7
+      }
+    },
+    "favorite_remove": {
+      "requests": 10,
+      "ms": {
+        "mean": 164.3924600000013,
+        "p50": 164.5072000000073,
+        "p95": 164.53740000000107,
+        "max": 164.53740000000107
+      },
+      "responseBytes": {
+        "mean": 327,
+        "p50": 327,
+        "p95": 327,
+        "max": 327
+      },
+      "queries": {
+        "mean": 17,
+        "p50": 17,
+        "p95": 17,
+        "max": 17
+      },
+      "rows_read": {
+        "mean": 45.9,
+        "p50": 46,
+        "p95": 46,
+        "max": 46
+      },
+      "rows_written": {
+        "mean": 10,
+        "p50": 10,
+        "p95": 10,
+        "max": 10
+      }
+    },
+    "favorite_restore": {
+      "requests": 10,
+      "ms": {
+        "mean": 160.0929299999989,
+        "p50": 160.52489999998943,
+        "p95": 160.67009999998845,
+        "max": 160.67009999998845
+      },
+      "responseBytes": {
+        "mean": 416,
+        "p50": 416,
+        "p95": 416,
+        "max": 416
+      },
+      "queries": {
+        "mean": 16,
+        "p50": 16,
+        "p95": 16,
+        "max": 16
+      },
+      "rows_read": {
+        "mean": 44.9,
+        "p50": 45,
+        "p95": 45,
+        "max": 45
+      },
+      "rows_written": {
+        "mean": 8,
+        "p50": 8,
+        "p95": 8,
+        "max": 8
+      }
+    },
+    "start_existing_episode": {
+      "requests": 10,
+      "ms": {
+        "mean": 195.2600999999995,
+        "p50": 195.41760000000068,
+        "p95": 195.4363000000012,
+        "max": 195.4363000000012
+      },
+      "responseBytes": {
+        "mean": 995,
+        "p50": 995,
+        "p95": 995,
+        "max": 995
+      },
+      "queries": {
+        "mean": 22,
+        "p50": 22,
+        "p95": 22,
+        "max": 22
+      },
+      "rows_read": {
+        "mean": 86.9,
+        "p50": 87,
+        "p95": 87,
+        "max": 87
+      },
+      "rows_written": {
+        "mean": 15,
+        "p50": 15,
+        "p95": 15,
+        "max": 15
+      }
+    },
+    "takeover": {
+      "requests": 10,
+      "ms": {
+        "mean": 209.02522000000172,
+        "p50": 209.00299999999697,
+        "p95": 209.2548999999999,
+        "max": 209.2548999999999
+      },
+      "responseBytes": {
+        "mean": 677,
+        "p50": 677,
+        "p95": 677,
+        "max": 677
+      },
+      "queries": {
+        "mean": 21,
+        "p50": 21,
+        "p95": 21,
+        "max": 21
+      },
+      "rows_read": {
+        "mean": 60.9,
+        "p50": 61,
+        "p95": 61,
+        "max": 61
+      },
+      "rows_written": {
+        "mean": 8,
+        "p50": 8,
+        "p95": 8,
+        "max": 8
+      }
+    },
+    "bind_evidence": {
+      "requests": 10,
+      "ms": {
+        "mean": 162.14967000000033,
+        "p50": 162.1490000000049,
+        "p95": 162.17359999999462,
+        "max": 162.17359999999462
+      },
+      "responseBytes": {
+        "mean": 660,
+        "p50": 660,
+        "p95": 660,
+        "max": 660
+      },
+      "queries": {
+        "mean": 21,
+        "p50": 21,
+        "p95": 21,
+        "max": 21
+      },
+      "rows_read": {
+        "mean": 61.9,
+        "p50": 62,
+        "p95": 62,
+        "max": 62
+      },
+      "rows_written": {
+        "mean": 9,
+        "p50": 9,
+        "p95": 9,
+        "max": 9
+      }
+    },
+    "mapping_update": {
+      "requests": 10,
+      "ms": {
+        "mean": 187.02698999999703,
+        "p50": 187.1631999999954,
+        "p95": 187.23859999999695,
+        "max": 187.23859999999695
+      },
+      "responseBytes": {
+        "mean": 675,
+        "p50": 675,
+        "p95": 675,
+        "max": 675
+      },
+      "queries": {
+        "mean": 21,
+        "p50": 21,
+        "p95": 21,
+        "max": 21
+      },
+      "rows_read": {
+        "mean": 84.9,
+        "p50": 85,
+        "p95": 85,
+        "max": 85
+      },
+      "rows_written": {
+        "mean": 9,
+        "p50": 9,
+        "p95": 9,
+        "max": 9
+      }
+    },
+    "delta_empty": {
+      "requests": 10,
+      "ms": {
+        "mean": 65.71425999999774,
+        "p50": 65.69559999999183,
+        "p95": 65.82080000000133,
+        "max": 65.82080000000133
+      },
+      "responseBytes": {
+        "mean": 109,
+        "p50": 109,
+        "p95": 109,
+        "max": 109
+      },
+      "queries": {
+        "mean": 4,
+        "p50": 4,
+        "p95": 4,
+        "max": 4
+      },
+      "rows_read": {
+        "mean": 10.9,
+        "p50": 11,
+        "p95": 11,
+        "max": 11
+      },
+      "rows_written": {
+        "mean": 0,
+        "p50": 0,
+        "p95": 0,
+        "max": 0
+      }
+    },
+    "completed_then_actual_next_start": {
+      "requests": 10,
+      "ms": {
+        "mean": 213.21663000000117,
+        "p50": 213.35480000000098,
+        "p95": 213.37850000000617,
+        "max": 213.37850000000617
+      },
+      "responseBytes": {
+        "mean": 1463,
+        "p50": 1463,
+        "p95": 1463,
+        "max": 1463
+      },
+      "queries": {
+        "mean": 22,
+        "p50": 22,
+        "p95": 22,
+        "max": 22
+      },
+      "rows_read": {
+        "mean": 94.9,
+        "p50": 95,
+        "p95": 95,
+        "max": 95
+      },
+      "rows_written": {
+        "mean": 21,
+        "p50": 21,
+        "p95": 21,
+        "max": 21
+      }
+    },
+    "disputed_and_conflict": {
+      "requests": 3,
+      "ms": {
+        "mean": 20.215033333336276,
+        "p50": 25.7670999999973,
+        "p95": 25.814300000012736,
+        "max": 25.814300000012736
+      },
+      "responseBytes": {
+        "mean": 514.6666666666666,
+        "p50": 534,
+        "p95": 705,
+        "max": 705
+      },
+      "queries": {
+        "mean": 9.333333333333334,
+        "p50": 7,
+        "p95": 18,
+        "max": 18
+      },
+      "rows_read": {
+        "mean": 31.333333333333332,
+        "p50": 29,
+        "p95": 56,
+        "max": 56
+      },
+      "rows_written": {
+        "mean": 3,
+        "p50": 0,
+        "p95": 9,
+        "max": 9
+      }
+    },
+    "thirty_simultaneous_replay_or_read": {
+      "requests": 30,
+      "ms": {
+        "mean": 221.39361333333267,
+        "p50": 221.99959999999555,
+        "p95": 223.19000000000233,
+        "max": 223.21410000001197
+      },
+      "responseBytes": {
+        "mean": 706.6666666666666,
+        "p50": 305,
+        "p95": 1462,
+        "max": 1942
+      },
+      "queries": {
+        "mean": 4.333333333333333,
+        "p50": 3,
+        "p95": 7,
+        "max": 7
+      },
+      "rows_read": {
+        "mean": 12.333333333333334,
+        "p50": 9,
+        "p95": 21,
+        "max": 22
+      },
+      "rows_written": {
+        "mean": 0,
+        "p50": 0,
+        "p95": 0,
+        "max": 0
+      }
+    },
+    "maintenance": {
+      "requests": 1,
+      "ms": {
+        "mean": 15.91129999999248,
+        "p50": 15.91129999999248,
+        "p95": 15.91129999999248,
+        "max": 15.91129999999248
+      },
+      "responseBytes": {
+        "mean": 2,
+        "p50": 2,
+        "p95": 2,
+        "max": 2
+      },
+      "queries": {
+        "mean": 6,
+        "p50": 6,
+        "p95": 6,
+        "max": 6
+      },
+      "rows_read": {
+        "mean": 37,
+        "p50": 37,
+        "p95": 37,
+        "max": 37
+      },
+      "rows_written": {
+        "mean": 1,
+        "p50": 1,
+        "p95": 1,
+        "max": 1
+      }
+    }
+  },
+  "scenarios": [
+    {
+      "name": "normal",
+      "hours": 2,
+      "baselineAssumption": "non-library traffic anchored to AL14 4h reference; 2/8h vary viewing and pairing only; not a site peak bound",
+      "events": {
+        "start_existing_episode": 30,
+        "complete": 30,
+        "pause_or_exit": 20,
+        "favorite_remove": 10,
+        "favorite_restore": 10,
+        "takeover": 10,
+        "v2_first_profiles_10": 50,
+        "bind_evidence": 30,
+        "mapping_update": 10
+      },
+      "polls": 700,
+      "requests": 3241,
+      "rowsRead": 144024,
+      "rowsWritten": 6173,
+      "dailyLibraryWrites": 2340
+    },
+    {
+      "name": "alwaysTV",
+      "hours": 2,
+      "baselineAssumption": "non-library traffic anchored to AL14 4h reference; 2/8h vary viewing and pairing only; not a site peak bound",
+      "events": {
+        "start_existing_episode": 30,
+        "complete": 30,
+        "pause_or_exit": 20,
+        "favorite_remove": 10,
+        "favorite_restore": 10,
+        "takeover": 10,
+        "v2_first_profiles_10": 50,
+        "bind_evidence": 30,
+        "mapping_update": 10
+      },
+      "polls": 19260,
+      "requests": 21801,
+      "rowsRead": 440984,
+      "rowsWritten": 6173,
+      "dailyLibraryWrites": 2340
+    },
+    {
+      "name": "short",
+      "hours": 2,
+      "baselineAssumption": "non-library traffic anchored to AL14 4h reference; 2/8h vary viewing and pairing only; not a site peak bound",
+      "events": {
+        "start_existing_episode": 180,
+        "complete": 180,
+        "pause_or_exit": 20,
+        "favorite_remove": 10,
+        "favorite_restore": 10,
+        "takeover": 10,
+        "v2_first_profiles_10": 50,
+        "bind_evidence": 30,
+        "mapping_update": 10
+      },
+      "polls": 700,
+      "requests": 3547,
+      "rowsRead": 166457,
+      "rowsWritten": 10073,
+      "dailyLibraryWrites": 6240
+    },
+    {
+      "name": "normal",
+      "hours": 4,
+      "baselineAssumption": "non-library traffic anchored to AL14 4h reference; 2/8h vary viewing and pairing only; not a site peak bound",
+      "events": {
+        "start_existing_episode": 60,
+        "complete": 60,
+        "pause_or_exit": 40,
+        "favorite_remove": 10,
+        "favorite_restore": 10,
+        "takeover": 10,
+        "v2_first_profiles_10": 50,
+        "bind_evidence": 30,
+        "mapping_update": 10
+      },
+      "polls": 1340,
+      "requests": 4043,
+      "rowsRead": 160896,
+      "rowsWritten": 7133,
+      "dailyLibraryWrites": 3300
+    },
+    {
+      "name": "alwaysTV",
+      "hours": 4,
+      "baselineAssumption": "non-library traffic anchored to AL14 4h reference; 2/8h vary viewing and pairing only; not a site peak bound",
+      "events": {
+        "start_existing_episode": 60,
+        "complete": 60,
+        "pause_or_exit": 40,
+        "favorite_remove": 10,
+        "favorite_restore": 10,
+        "takeover": 10,
+        "v2_first_profiles_10": 50,
+        "bind_evidence": 30,
+        "mapping_update": 10
+      },
+      "polls": 19260,
+      "requests": 21963,
+      "rowsRead": 447616,
+      "rowsWritten": 7133,
+      "dailyLibraryWrites": 3300
+    },
+    {
+      "name": "short",
+      "hours": 4,
+      "baselineAssumption": "non-library traffic anchored to AL14 4h reference; 2/8h vary viewing and pairing only; not a site peak bound",
+      "events": {
+        "start_existing_episode": 360,
+        "complete": 360,
+        "pause_or_exit": 40,
+        "favorite_remove": 10,
+        "favorite_restore": 10,
+        "takeover": 10,
+        "v2_first_profiles_10": 50,
+        "bind_evidence": 30,
+        "mapping_update": 10
+      },
+      "polls": 1340,
+      "requests": 4655,
+      "rowsRead": 205763,
+      "rowsWritten": 14933,
+      "dailyLibraryWrites": 11100
+    },
+    {
+      "name": "normal",
+      "hours": 8,
+      "baselineAssumption": "non-library traffic anchored to AL14 4h reference; 2/8h vary viewing and pairing only; not a site peak bound",
+      "events": {
+        "start_existing_episode": 120,
+        "complete": 120,
+        "pause_or_exit": 80,
+        "favorite_remove": 10,
+        "favorite_restore": 10,
+        "takeover": 10,
+        "v2_first_profiles_10": 50,
+        "bind_evidence": 30,
+        "mapping_update": 10
+      },
+      "polls": 2620,
+      "requests": 5646,
+      "rowsRead": 194621,
+      "rowsWritten": 9053,
+      "dailyLibraryWrites": 5220
+    },
+    {
+      "name": "alwaysTV",
+      "hours": 8,
+      "baselineAssumption": "non-library traffic anchored to AL14 4h reference; 2/8h vary viewing and pairing only; not a site peak bound",
+      "events": {
+        "start_existing_episode": 120,
+        "complete": 120,
+        "pause_or_exit": 80,
+        "favorite_remove": 10,
+        "favorite_restore": 10,
+        "takeover": 10,
+        "v2_first_profiles_10": 50,
+        "bind_evidence": 30,
+        "mapping_update": 10
+      },
+      "polls": 19260,
+      "requests": 22286,
+      "rowsRead": 460861,
+      "rowsWritten": 9053,
+      "dailyLibraryWrites": 5220
+    },
+    {
+      "name": "short",
+      "hours": 8,
+      "baselineAssumption": "non-library traffic anchored to AL14 4h reference; 2/8h vary viewing and pairing only; not a site peak bound",
+      "events": {
+        "start_existing_episode": 720,
+        "complete": 720,
+        "pause_or_exit": 80,
+        "favorite_remove": 10,
+        "favorite_restore": 10,
+        "takeover": 10,
+        "v2_first_profiles_10": 50,
+        "bind_evidence": 30,
+        "mapping_update": 10
+      },
+      "polls": 2620,
+      "requests": 6870,
+      "rowsRead": 284354,
+      "rowsWritten": 24653,
+      "dailyLibraryWrites": 20820
+    }
+  ],
+  "combinedScenarios": [
+    {
+      "hours": 2,
+      "note": "only where both durable actual events are pending; no prestart or lost exit",
+      "matchedTransitions": 180,
+      "requestsUpperBound": 3367,
+      "rowsReadUpperBound": 156755,
+      "libraryWrites": 5700,
+      "siteWrites": 9533
+    },
+    {
+      "hours": 4,
+      "note": "only where both durable actual events are pending; no prestart or lost exit",
+      "matchedTransitions": 360,
+      "requestsUpperBound": 4295,
+      "rowsReadUpperBound": 186359,
+      "libraryWrites": 10020,
+      "siteWrites": 13853
+    },
+    {
+      "hours": 8,
+      "note": "only where both durable actual events are pending; no prestart or lost exit",
+      "matchedTransitions": 720,
+      "requestsUpperBound": 6150,
+      "rowsReadUpperBound": 245546,
+      "libraryWrites": 18660,
+      "siteWrites": 22493
+    }
+  ],
+  "retention": [
+    {
+      "days": 7,
+      "projection": 87882732,
+      "extensionWorstCaseAdditional": 83886080
+    },
+    {
+      "days": 30,
+      "projection": 91145626,
+      "extensionWorstCaseAdditional": 83886080
+    },
+    {
+      "days": 90,
+      "projection": 99657524,
+      "extensionWorstCaseAdditional": 83886080
+    },
+    {
+      "days": 365,
+      "projection": 135702324,
+      "extensionWorstCaseAdditional": 83886080
+    }
+  ],
+  "caveats": [
+    "Not an online CPU or billing measurement. Other projects usage unavailable.",
+    "30-device reads and mixed reconnects measured locally, not thirty playback UIs.",
+    "Setup D1 statements are outside per-route totals. Event mix is an assumption."
+  ]
+}

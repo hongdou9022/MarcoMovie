@@ -1215,9 +1215,7 @@ final class MobileDynamicPill {
                     poster.setOutlineProvider(ViewOutlineProvider.BACKGROUND);
                     UiCompat.setClipToOutline(poster, true);
                 }
-                if (f.poster != null && !f.poster.isEmpty()) {
-                    a.poster(f.poster, poster);
-                }
+                FavoritesScreen.posterWhenVisible(a, f.poster, f.site, f.id, poster);
                 LinearLayout.LayoutParams pLp = new LinearLayout.LayoutParams(a.dp(38), a.dp(52));
                 pLp.rightMargin = a.dp(11);
                 row.addView(poster, pLp);

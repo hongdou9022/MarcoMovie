@@ -29,12 +29,13 @@ public final class FavoritesChecks {
                 "Persist only source, title, ID and poster; no playback URL");
         check(Favorites.read("broken").isEmpty(), "Malformed storage recovers");
         check(Favorites.read("[{},null]").isEmpty(), "Invalid entries ignored");
-        for (int i = 0; i < 305; i++) {
+        for (int i = 0; i < 505; i++) {
             video.id = "id" + i;
             data = Favorites.toggle(data, "alpha", video);
         }
-        check(Favorites.read(data).size() == 300, "Bounded collection");
-        check(Favorites.read(data).get(0).id.equals("id304"), "Newest favorite first");
+        check(Favorites.read(data).size() == 500, "Bounded collection");
+        check(Favorites.read(data).get(0).id.equals("id498"), "Full collection rejects new entries");
+        check(Favorites.contains(data, "beta", "one") && !Favorites.contains(data, "alpha", "id499"), "Never evict oldest at quota");
 
         String skips = VideoSkipStore.writeSkip("[]", "siteA", "vod-1", true, 88, 1000L);
         skips = VideoSkipStore.writeSkip(skips, "siteA", "vod-1", false, 95, 1001L);

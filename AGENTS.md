@@ -1,5 +1,17 @@
 # Marco Movie 仓库开发规范
 
+## CloudTV 客户端升级项目记忆（2026-12-20）
+
+- [AL14 最新执行计划](docs/client-upgrade/android-library/al14-execution-plan.md) 已确认 AL12 四轮 B 方案。下一会话从 S0 开始，Web library v2 先行，手机和 TV 分别实现与验收。高可信同版唯一同集允许自动续播，临时聚合不写云，不永久合并主体。计划尚未实施。[AL13 报告](docs/client-upgrade/android-library/al13-report.md) 已完成隔离验证，保留事件同步，真实线路和实体设备待验。
+- [AL10 多集与恢复](docs/client-upgrade/android-library/al10-series-recovery.md) 真实订阅跨端第 1～3 集已验证至 r76。缺失来源仅使用同账户已绑定版本或明确确认后关联，避免按下标猜集。封面本地按需补全，805 视频解码丢失触发回退。TV 模拟器中途崩溃根因及实体设备稳定性仍待核验。
+- [AL09 观影同步验收](docs/client-upgrade/android-library/al09-local-sync.md) 已在本地 8787 应用 0007 并启用同步。手机与 TV 隔离测试包通过真实订阅单片双向同步、续播及冲突复测，原包分别验签并冷启动。同步变更后维护需求、变更和验收档案，区分真实播放与协议验证。禁止提交本地密钥或把测试 CA 放进交付包。
+
+- 当前阶段已从 Web 优先转为 Android 手机/平板和 Android TV 先行。先读 [升级档案](docs/client-upgrade/README.md)，以当前 Worker、Web 实测和最终业务规则为准。旧记录中的客户端暂停安排已结束。
+- 先在手机与 TV 按功能分别实现、分别验证，需求稳定后再按平台范围推进其他客户端，各自验收。用户已授权这轮修改两个 Android 工程，后续单端任务仍遵守下方隔离规则。不要将代码、版本号或构建产物跨端同步。
+- 每次变更同步更新档案中的需求编号、业务规则、平台矩阵、验收用例及变更记录。接口变化更新接口档案。保留决策原因、验证命令、结果及未验项。编译、本地模拟和真机验收分开记录。
+- 现有 settings-v1 仍排除收藏、历史、进度。[Web 观影同步](docs/client-upgrade/web-sync/client-integration.md) 已本地交付。按 [AL01～07](docs/client-upgrade/android-library/README.md) 独立实施手机端和 TV，按 AL13 转为事件上传，[阶段验证](docs/client-upgrade/android-library/verification.md) 已记录手机测试包和 TV 全量 Java 编译，[AL08](docs/client-upgrade/android-library/integration-2026-12-20.md) 已解决 TV 打包，原包安装与本地 HTTPS 测试包的联调结果分别登记。缺少元数据的识别、聚合和收藏结构列入 [TODO](docs/client-upgrade/android-library/TODO.md)，未确认不自动合并。取消 WebDAV 同步，无迁移。所有启用且下发的站点含影视站均参与客户端搜索，Web 不加搜索策略。保留本地弹幕、可同步弹幕偏好、私密空间及无关 LAN 功能，Web 不提供弹幕服务。
+- Android 手机、平板和 TV 实施以[第二阶段交接设计](docs/client-upgrade/design/README.md)为准。订阅仅由登录网站下发，旧手工数据保留但禁用导入和激活。断网继续使用同账号有效缓存。开发时同步维护需求档案，完成后分别验证。
+
 ## Android 电视端与手机端彻底分离规则（强制）
 
 `android-tv/` 与 `android-mobile/` 是两个**完全独立、互不同步、各自演进**的原生 Android 工程，严禁再合并回单一 `android/` 目录：
@@ -60,3 +72,80 @@
    - 成品验包：`python -X utf8 ios/patch_ios_ipa.py <MarcoMovieIOS.app> --min-ios <15.0|14.0> --expected-version <ver> --expected-build <build> --ipa <out.ipa>`
    - 通用守卫：`python -X utf8 scripts/check_public_content.py`、`python -X utf8 scripts/sync_readme_versions.py --check`、`python -X utf8 scripts/test_readme_sync.py`
 
+
+### CloudTV AL11 / AL12（2026-12-20）
+双端严格单区间续播与未知分集误配已实测修复；手机乱序选集按来源集号显示。历史三次 TV 崩溃尚无根因，不得因模拟器通过而标记修复。AL12 四项仅为讨论。见 [AL11 证据](docs/client-upgrade/android-library/al11-stability-recovery.md)。
+
+AL11/R03 追加：手机从原站下架记录进入，最后一个候选被拒绝/失效时必须结束自动查找并提供保留记录、手动搜索，不得停在恢复动画。手机 CatalogScreen 与独立校验已调整；TV 不改此回调。
+
+AL11/R05：手机对反复返回 404/410 的同一公开图片限时冷却（仅无额外头、非私密、账号代次隔离）；保留按需加载、可见占位及到期重试。模拟器前后请求计数、代码和未验条件见 AL11 报告。
+
+- AL11 手机托管详情展示进度时，使用所选主体的已确认同版来源；不要用标题相似的独立云主体覆盖当前记录。AL12 的弱匹配阈值仍待定。
+
+- AL11：新集刚打开的 0 秒不是实际观看；应记住集切换，在第一笔正进度时移动网站历史锚点，以后心跳只发进度。
+
+- 网站托管历史遇到有效空目录：保留记录并提供刷新网站订阅，不引导导入手工片源。
+
+### 2026-12-20 · AL11 / AL12 交接
+
+下次先看 docs/client-upgrade/android-library/al11-stability-recovery.md 和 al11-evidence.json。真实订阅只读，隔离模拟器用合成片验证，不能代替外部站点和真实 ARM32 盒子。AL10 三起 TV 崩溃暂未复现；不应标为已修。AL12 尚待确认；按 al12-identity-discussion.md 与 al12-samples.json 讨论，不默认实施。
+
+### 2026-12-20 · AL13
+
+两端的正常连续播放只保存到当前账号本机，不再按网站声明的 60、90 秒或缺省间隔上传。首次正进度、暂停/退出、转入后台、切集、完播、明确操作仍按原协议结算。刷新和收藏不能顺便提交普通采样。发现页不增加个人并排快捷行；保留旧继续观看栏和“我的”。网站自有弹窗使用不透明面板，不改全局插件弹窗。施工与证据见 docs/client-upgrade/android-library/al13-report.md。
+
+AL13 当前规则：两端连续播放采样只存本机，事件才提交。最终原包用相同 DEX/原生库的独立安装验证：每个平台在 60/90/缺省各 630 秒，稳定区间 0 个进度操作；手机到 TV / TV 到手机同集双向原生续播均已验证。保留旧发现页历史横栏与底部续播卡，不恢复并排个人快捷行。真实第三方播放与实体设备仍未验证。
+
+
+AL14 S0：保留 cloudtv@b251c282 的现有工作树；v1 Worker/D1 25 项、并发组和两端 Native Java wire 基线通过。原包与差异清单保存在 android-library/al14-evidence/s0-baseline.json。个人应用待办未读取。v2 尚未放行，生产不变。
+
+
+### AL14 · S1 / S5 服务端首轮（2026-12-21）
+见 [阶段记录](docs/client-upgrade/android-library/al14-web-verification.md)。v1 25 项、v2 7+9 组通过；10 账号/30 会话本地实测、场景账单推算另列。Web 身份 v2 默认关闭；8 小时短剧压力超内部预算，未放行灰度。手机/平板/TV 均未据此标记完成。
+最后已通过：S0 基线、S1 首轮和 S5 服务端首轮；S1 完整放行未通过。下一条：`cd web; npm.cmd run test:integration`。
+
+### AL14 S1 本地协议验收 / S5 容量阻塞
+本地 v1 25 项、v2 7+10+1 组（含三次进程开关重启）、旧库备份恢复回放及 10 账号计量通过。S1 夹具 web/contracts/fixtures/library-sync-v2.json 冻结供本地双端开发；S5 仍不放行，极端库实际 508,936,192 B，不改线上或旧表；普通日及其他敏感性见 al14-web-verification.md。安卓版本无新验签/安装结果。
+
+### AL14 S2/S3 施工记录：尚未放行
+新 Worker 对尚未应用 0008 的 8787 旧库曾在 capabilities 返回 500。修复到可在 0007 安全读 v1 能力/保留授权；已回归 v1 写读，现场复核登录、能力、目录、退出均为 200，20 条、修订未变。未执行真实 HTTP 外置插件。双端已接入分类型 ID、非传递搜索分组、library v2 协商、旧待办保护和本地分集映射；中间包独立编译验签通过，不等同真机播放。见 al14-evidence/s2-progress.json；环境切换 Build Tools 35.0.0 不改变版本和 ABI。
+
+### AL14 模拟器首次实播（施工中）
+隔离模拟器已分别实装原包等价代码（手机 52 项、TV 32 项 DEX/SO 逐字节一致），独立包名；个人应用未覆盖。两端从原生登录、搜索及详情播放本站自制影片；前台音频和画面变化均实测。样本为中间构建，不是最终包、真实第三方播放或实体设备。最后通过阶段仍为 S1。S2/S3 冷库分范围、争议解绑、主动回拖和技术回退持续集成；S4 24 项和 S5 极限存储（超过 350 MB）仍未放行。 复验见 `al14-device-native.py`、`al14-frames.py` 和 `al14-evidence/device-installs.json`。下一条：`python -X utf8 docs/client-upgrade/android-library/al14-device-native.py tv sample`。
+
+### AL14 S2/S3、S4 施工 · 实际观测与未放行项
+两个正式工程各自的 39 组同输入 JVM 走实类，分组、成员保全、特殊标签与范围以及 0/3/5 秒本地回退策略均通过；六组旧回归通过。不能由此证明跨设备 39 项绑定/播放/进度归属。分季/映射反查进播放、离线生成时来源修订、按账号本机拆组、TV 稳定结果键和手动云端标争议/解绑定已施工。移除争议保留旧进度。被动 VOD 恢复中间包双端正式构建通过并仅替换核对上一版本 SHA 的隔离包。
+首次短片链路两端均确认真实前台/音频/变化帧，手机号与 TV 各在原生表单登录。短片只有 1150 秒；结尾的云写为自然完播及下一集首次正进度，不列为单片长播。新回环 3900.039 秒受控故障视频正在独立复测。MuMu 本轮重装后首次冷启 SIGABRT，ART 堆栈报 okio.Buffer.readByte 的隐式空指针检查地址不合法，二次可打开，原因未定；不将模拟器问题归为实体机问题。TV 已在新长源出画。真实 8787 的未验证第三方插件不执行。S4 清单仍需逐端逐项完成，S5 极限存储仍阻止发布。
+复验：`python -X utf8 docs/client-upgrade/android-library/al14-identity-matrix.py mobile`，分别以 tv 再跑；观测编号见 al14-evidence/matrix-{mobile,tv}.json、device-installs-s3.json、mobile-cold-start-observation.json。
+
+
+### AL14 · S2–S4 本地联调接力
+AL14 接力：8787 真实目录只读保留，未运行其未知外置插件；手机使用既有 MuMu #0、TV 本轮专用既有 CloudTvPlayback30。系统曾自行恢复 ADB，未重启/清理个人应用。仅可替换 local.al14.* 且须回读上次 SHA。两端和 JBR 21 构建异常与设备崩溃分开记录；见执行报告。 参见 docs/client-upgrade/android-library/al14-execution-report.md。
+
+AL14 更新：实际站点元数据才标 origin；自动争议仍走原 source.review＋来源修订。自动恢复只限制客户端，未新增正式 HTTP 路径。27 项脚本通过不代表原生播放清单通过。参见 docs/client-upgrade/android-library/al14-execution-report.md。
+
+
+### AL14 原生来源确认与撤销 / 容量副本复核
+AL14 跟进：仅在 cloudtv 本地工作区；按 docs/client-upgrade/android-library/al14-execution-plan.md 末尾继续。区别正式构建文件、隔离安装 SHA 和实际播放的候选；S1 本地通过，旧库和生产不可改，三条副本查询不是迁移授权。用现有隔离测试包，不要读取个人应用资料或向不明供应方传凭据。
+
+
+### AL14 已落盘切集事件合批（候选复验）
+AL14 当前候选：以 android-library/al14-evidence/build-retest.json 为最新正式构建证据，不能与 P01 较早候选混称；故障原生结果在 faults-*.json，origin-check 仅为 HTTP 源端。
+
+
+### AL14 双端设置请求根因与容量复验
+AL14 本地接力：最新正式包是 build-retest.json 的 66b9b100fbc8 / 8d4ad1083904；早期合批包留在 build-transition.json。当前状态优先看 docs/client-upgrade/android-library/al14-delivery-status.md，并从该目录下 current-gates、post-long、joint-device、latest-endurance 各 JSON 核实，不把排队视为执行完成。
+
+
+### AL14 自然完播重复与分库演练
+守住三种证据：自然播放跨尾回调可重报，须按会话、来源修订和用户意图区分；早期候选、设置修复候选、最新完播修复候选以正式 SHA 分层。不得用独立库静态文件核对代替在线 D1 切库。
+
+
+### AL14 / 精确清除选中的版本与单集
+旧原生队列查找和提交 `progress.clear` 均写死 main。两端现按用户确认时的账号水位、主体、剪辑版和规范集定位；不一致、不明或已争议的来源保留数据并要求重选。有效的 library-only 记录须与本账号投影的主体一致。全站数据库与正式用户数据没有做清除。协议不变。
+
+### AL14-S3 / 日期范围例外和旧回归分账
+2026-12-21。手机/平板共用的 MobileEpisodeScope 和独立 TV 的 TvSourceEdition，均在按日期划分的来源范围用网站原始坐标 YYYYMMDD[-分段] 查例外，规范目标仍原样沿用；仅变更后续匹配，不重写既有记录。无效日期拒绝，旧 whole 坐标不变。 原两端各 4 个实测反例，修复后各 10/10 宿主 JVM；另保留原 39 身份输入。命令：python -X utf8 docs/client-upgrade/android-library/al14-date-wire.py --label after。详见 al14-evidence/date-wire-{before,after}.json。未在实体手机、平板、TV 或可信供应方实播日期例外。
+
+### AL14 日期阶段／实物与阻塞
+本轮最终断点（非最终验收）：日期版手机 0.7.35(135) 正式脚本及独立 v1/v2/v3、CRC、zipalign、双 ABI 核验均过，SHA 607cb8d5b6a080c23d4701ed01a21fa1a47d82ff4f021f60d87b0e225d0d1e2f。TV 日期版未产出：在 JBR 21 和 Microsoft JDK 21、BT35/36 上见宿主进程原生异常，最后为 D8 的 JVM 原生访问异常。现存 dist/ TV 是较早 0.7.26(138) 候选 2ac0aadc66e8bcfb8e1bc04f3b21861c7994880e349d8731dec5cba35d20b82d，不是日期版。没有降低校验或安装到个人应用。 最后整阶段 S1 本地；S2/S3 功能与四维归属、S4 恢复、S5 灰度预算、S6 均未完成。不能把宿主不稳解释成业务崩溃。恢复入口：`python -X utf8 docs/client-upgrade/android-library/al14-resume.py`；在稳定构建环境下一条实际开发命令：`python -X utf8 scripts/build_android_tv.py`。

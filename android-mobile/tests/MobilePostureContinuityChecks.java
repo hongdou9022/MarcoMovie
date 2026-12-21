@@ -24,7 +24,7 @@ public final class MobilePostureContinuityChecks {
 
     private static String readUtf8(File root, String rel) throws Exception {
         File f = new File(root, rel);
-        return new String(Files.readAllBytes(f.toPath()), StandardCharsets.UTF_8);
+        return new String(Files.readAllBytes(f.toPath()), StandardCharsets.UTF_8).replace("\r\n", "\n");
     }
 
     private static String extractMethodBody(String src, String signature) {

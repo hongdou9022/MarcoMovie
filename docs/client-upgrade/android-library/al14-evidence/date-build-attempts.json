@@ -1,0 +1,18 @@
+{
+  "basis": "Windows host and project-generated local artifacts only; no host vs emulator crash root-cause attribution",
+  "firstMobile": {
+    "stage": "AAPT2-generated resources-mobile.apk later failed official package read CRC check",
+    "member": "assets/python-native/lib-dynload-armeabi-v7a.zip",
+    "crcInDirectory": "e45a58e9",
+    "actualStoredCrc": "c31ac163",
+    "duplicateNames": false,
+    "sourceInnerZipCrcOK": true,
+    "sourceEqualsStoredBytes": true
+  },
+  "hostJdk21_0_8": {
+    "mobile": "javac host process access violation; no Android source compilation result from this attempt",
+    "tv": "Java host process access violation; no accepted APK from this attempt"
+  },
+  "retry": "Original build scripts using installed Microsoft OpenJDK 21.0.9, one host CPU, C1. Does not change Android SDK, ABI, signer or device runtime. See build-date.json only after both original packages verify",
+  "realEmulator": "MuMu isolated local.al14.mobile cold process exited with native SIGSEGV before second login; actual customer app not replaced; no root cause claim. No more cold reinstall loops."
+}

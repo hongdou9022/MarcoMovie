@@ -1,0 +1,1287 @@
+{
+ "type": "actual local JVM execution of compiled independent client functions, not UI/device, cloud writes, or receipt integration",
+ "cases": 39,
+ "failedCases": [],
+ "rows": [
+  {
+   "episodeKey": "s01-e002",
+   "groups": [
+    [
+     0,
+     1
+    ]
+   ],
+   "clockPolicy": {
+    "stableOnImmediateRepeatMs": 47000,
+    "manualRewindMs": 4000,
+    "confirmedHopMs": 47000,
+    "unconfirmedObservationCandidateMs": 45000,
+    "sameSourceMs": 50000,
+    "over10pcDurationAccepted": false
+   },
+   "id": "01",
+   "matches": 1,
+   "linearTarget": "",
+   "purpose": "同剧同季同剪辑，两站同一 Douban ID，S1E02 唯一可播，尚未绑定",
+   "expectedGroupCount": 1,
+   "sourceLost": false,
+   "unknownEpisode": false,
+   "bindingWrite": "search does not emit a write; per-case network receipts not observed",
+   "actualDeviceResumeMs": null,
+   "progressOwnerFromDevice": null,
+   "checks": {
+    "groupCount": true,
+    "allSourcesReachableInModel": true,
+    "clock": true
+   }
+  },
+  {
+   "episodeKey": "e2",
+   "groups": [
+    [
+     0
+    ],
+    [
+     1
+    ]
+   ],
+   "clockPolicy": {
+    "stableOnImmediateRepeatMs": 47000,
+    "manualRewindMs": 4000,
+    "confirmedHopMs": 47000,
+    "unconfirmedObservationCandidateMs": 45000,
+    "sameSourceMs": 50000,
+    "over10pcDurationAccepted": false
+   },
+   "id": "02",
+   "matches": 1,
+   "linearTarget": "",
+   "purpose": "两站同名，无 ID/年份/季数，仅演员相同",
+   "expectedGroupCount": 2,
+   "sourceLost": false,
+   "unknownEpisode": false,
+   "bindingWrite": "search does not emit a write; per-case network receipts not observed",
+   "actualDeviceResumeMs": null,
+   "progressOwnerFromDevice": null,
+   "checks": {
+    "groupCount": true,
+    "allSourcesReachableInModel": true,
+    "clock": true
+   }
+  },
+  {
+   "episodeKey": "e2",
+   "groups": [
+    [
+     0
+    ],
+    [
+     1
+    ]
+   ],
+   "clockPolicy": {
+    "stableOnImmediateRepeatMs": 47000,
+    "manualRewindMs": 4000,
+    "confirmedHopMs": 47000,
+    "unconfirmedObservationCandidateMs": 45000,
+    "sameSourceMs": 50000,
+    "over10pcDurationAccepted": false
+   },
+   "id": "03",
+   "matches": 1,
+   "linearTarget": "",
+   "purpose": "同名翻拍、已知年份 1998 / 2024 且导演不同",
+   "expectedGroupCount": 2,
+   "sourceLost": false,
+   "unknownEpisode": false,
+   "bindingWrite": "search does not emit a write; per-case network receipts not observed",
+   "actualDeviceResumeMs": null,
+   "progressOwnerFromDevice": null,
+   "checks": {
+    "groupCount": true,
+    "allSourcesReachableInModel": true,
+    "clock": true
+   }
+  },
+  {
+   "episodeKey": "e2",
+   "groups": [
+    [
+     0
+    ],
+    [
+     1
+    ]
+   ],
+   "clockPolicy": {
+    "stableOnImmediateRepeatMs": 47000,
+    "manualRewindMs": 4000,
+    "confirmedHopMs": 47000,
+    "unconfirmedObservationCandidateMs": 45000,
+    "sameSourceMs": 50000,
+    "over10pcDurationAccepted": false
+   },
+   "id": "04",
+   "matches": 1,
+   "linearTarget": "",
+   "purpose": "同命名空间强 ID 互斥，标题年份均同",
+   "expectedGroupCount": 2,
+   "sourceLost": false,
+   "unknownEpisode": false,
+   "bindingWrite": "search does not emit a write; per-case network receipts not observed",
+   "actualDeviceResumeMs": null,
+   "progressOwnerFromDevice": null,
+   "checks": {
+    "groupCount": true,
+    "allSourcesReachableInModel": true,
+    "clock": true
+   }
+  },
+  {
+   "episodeKey": "s02-e002",
+   "groups": [
+    [
+     0
+    ],
+    [
+     1
+    ]
+   ],
+   "clockPolicy": {
+    "stableOnImmediateRepeatMs": 47000,
+    "manualRewindMs": 4000,
+    "confirmedHopMs": 47000,
+    "unconfirmedObservationCandidateMs": 45000,
+    "sameSourceMs": 50000,
+    "over10pcDurationAccepted": false
+   },
+   "id": "05",
+   "matches": 0,
+   "linearTarget": "",
+   "purpose": "总剧 ID 一致、一个未标季、另一个 S2；均有第 1 集",
+   "expectedGroupCount": 2,
+   "sourceLost": false,
+   "unknownEpisode": false,
+   "bindingWrite": "search does not emit a write; per-case network receipts not observed",
+   "actualDeviceResumeMs": null,
+   "progressOwnerFromDevice": null,
+   "checks": {
+    "groupCount": true,
+    "allSourcesReachableInModel": true,
+    "clock": true
+   }
+  },
+  {
+   "episodeKey": "feature",
+   "groups": [
+    [
+     0
+    ],
+    [
+     1
+    ]
+   ],
+   "clockPolicy": {
+    "stableOnImmediateRepeatMs": 47000,
+    "manualRewindMs": 4000,
+    "confirmedHopMs": 47000,
+    "unconfirmedObservationCandidateMs": 45000,
+    "sameSourceMs": 50000,
+    "over10pcDurationAccepted": false
+   },
+   "id": "06",
+   "matches": 1,
+   "linearTarget": "",
+   "purpose": "电影、剧场加长版，时长不同；已有同一电影 ID",
+   "expectedGroupCount": 2,
+   "sourceLost": false,
+   "unknownEpisode": false,
+   "bindingWrite": "search does not emit a write; per-case network receipts not observed",
+   "actualDeviceResumeMs": null,
+   "progressOwnerFromDevice": null,
+   "checks": {
+    "groupCount": true,
+    "allSourcesReachableInModel": true,
+    "clock": true
+   }
+  },
+  {
+   "episodeKey": "feature",
+   "groups": [
+    [
+     0
+    ],
+    [
+     1
+    ]
+   ],
+   "clockPolicy": {
+    "stableOnImmediateRepeatMs": 47000,
+    "manualRewindMs": 4000,
+    "confirmedHopMs": 47000,
+    "unconfirmedObservationCandidateMs": 45000,
+    "sameSourceMs": 50000,
+    "over10pcDurationAccepted": false
+   },
+   "id": "07",
+   "matches": 0,
+   "linearTarget": "",
+   "purpose": "上部/下部、预告/特别篇与正片、未识别的分集 ID",
+   "expectedGroupCount": 2,
+   "sourceLost": false,
+   "unknownEpisode": false,
+   "bindingWrite": "search does not emit a write; per-case network receipts not observed",
+   "actualDeviceResumeMs": null,
+   "progressOwnerFromDevice": null,
+   "checks": {
+    "groupCount": true,
+    "allSourcesReachableInModel": true,
+    "clock": true
+   }
+  },
+  {
+   "episodeKey": "",
+   "groups": [
+    [
+     0,
+     1
+    ],
+    [
+     2
+    ]
+   ],
+   "clockPolicy": {
+    "stableOnImmediateRepeatMs": 47000,
+    "manualRewindMs": 4000,
+    "confirmedHopMs": 47000,
+    "unconfirmedObservationCandidateMs": 45000,
+    "sameSourceMs": 50000,
+    "over10pcDurationAccepted": false
+   },
+   "id": "08",
+   "matches": 0,
+   "linearTarget": "",
+   "purpose": "A 与 B 同导演，B 与 C 同演员，A/C 无独立同片证据",
+   "expectedGroupCount": 2,
+   "sourceLost": false,
+   "unknownEpisode": true,
+   "bindingWrite": "search does not emit a write; per-case network receipts not observed",
+   "actualDeviceResumeMs": null,
+   "progressOwnerFromDevice": null,
+   "checks": {
+    "groupCount": true,
+    "allSourcesReachableInModel": true,
+    "clock": true
+   }
+  },
+  {
+   "episodeKey": "e2",
+   "groups": [
+    [
+     0,
+     1
+    ]
+   ],
+   "clockPolicy": {
+    "stableOnImmediateRepeatMs": 47000,
+    "manualRewindMs": 4000,
+    "confirmedHopMs": 47000,
+    "unconfirmedObservationCandidateMs": 45000,
+    "sameSourceMs": 50000,
+    "over10pcDurationAccepted": false
+   },
+   "id": "09",
+   "matches": 0,
+   "linearTarget": "",
+   "purpose": "主站下架，备站已有确认绑定；来源只列 E03/E01，无 E02",
+   "expectedGroupCount": 1,
+   "sourceLost": false,
+   "unknownEpisode": false,
+   "bindingWrite": "search does not emit a write; per-case network receipts not observed",
+   "actualDeviceResumeMs": null,
+   "progressOwnerFromDevice": null,
+   "checks": {
+    "groupCount": true,
+    "allSourcesReachableInModel": true,
+    "clock": true
+   }
+  },
+  {
+   "episodeKey": "e3",
+   "groups": [
+    [
+     0,
+     1
+    ]
+   ],
+   "clockPolicy": {
+    "stableOnImmediateRepeatMs": 47000,
+    "manualRewindMs": 4000,
+    "confirmedHopMs": 47000,
+    "unconfirmedObservationCandidateMs": 45000,
+    "sameSourceMs": 50000,
+    "over10pcDurationAccepted": false
+   },
+   "id": "10",
+   "matches": 1,
+   "linearTarget": "",
+   "purpose": "备站已确认同版，E03 次序变化但唯一；E03 在原版 120s，当前也是 120s",
+   "expectedGroupCount": 1,
+   "sourceLost": false,
+   "unknownEpisode": false,
+   "bindingWrite": "search does not emit a write; per-case network receipts not observed",
+   "actualDeviceResumeMs": null,
+   "progressOwnerFromDevice": null,
+   "checks": {
+    "groupCount": true,
+    "allSourcesReachableInModel": true,
+    "clock": true
+   }
+  },
+  {
+   "episodeKey": "e2",
+   "groups": [
+    [
+     0,
+     1
+    ]
+   ],
+   "clockPolicy": {
+    "stableOnImmediateRepeatMs": 47000,
+    "manualRewindMs": 4000,
+    "confirmedHopMs": 47000,
+    "unconfirmedObservationCandidateMs": 45000,
+    "sameSourceMs": 50000,
+    "over10pcDurationAccepted": false
+   },
+   "id": "11",
+   "matches": 2,
+   "linearTarget": "",
+   "purpose": "备站两个可播 E02，原集 34 分钟",
+   "expectedGroupCount": 1,
+   "sourceLost": false,
+   "unknownEpisode": false,
+   "bindingWrite": "search does not emit a write; per-case network receipts not observed",
+   "actualDeviceResumeMs": null,
+   "progressOwnerFromDevice": null,
+   "checks": {
+    "groupCount": true,
+    "allSourcesReachableInModel": true,
+    "clock": true,
+    "edge": true
+   }
+  },
+  {
+   "episodeKey": "",
+   "groups": [
+    [
+     0
+    ]
+   ],
+   "clockPolicy": {
+    "stableOnImmediateRepeatMs": 47000,
+    "manualRewindMs": 4000,
+    "confirmedHopMs": 47000,
+    "unconfirmedObservationCandidateMs": 45000,
+    "sameSourceMs": 50000,
+    "over10pcDurationAccepted": false
+   },
+   "id": "12",
+   "matches": 0,
+   "linearTarget": "",
+   "purpose": "来源下架后所有来源为零；该影片只有收藏",
+   "expectedGroupCount": 1,
+   "sourceLost": false,
+   "unknownEpisode": true,
+   "bindingWrite": "search does not emit a write; per-case network receipts not observed",
+   "actualDeviceResumeMs": null,
+   "progressOwnerFromDevice": null,
+   "checks": {
+    "groupCount": true,
+    "allSourcesReachableInModel": true,
+    "clock": true
+   }
+  },
+  {
+   "episodeKey": "s01-e002",
+   "groups": [
+    [
+     0
+    ],
+    [
+     1
+    ]
+   ],
+   "clockPolicy": {
+    "stableOnImmediateRepeatMs": 47000,
+    "manualRewindMs": 4000,
+    "confirmedHopMs": 47000,
+    "unconfirmedObservationCandidateMs": 45000,
+    "sameSourceMs": 50000,
+    "over10pcDurationAccepted": false
+   },
+   "id": "13",
+   "matches": 1,
+   "linearTarget": "",
+   "purpose": "A 后补强 ID 与已绑 B 冲突；另一台在 B 上已有进度",
+   "expectedGroupCount": 2,
+   "sourceLost": false,
+   "unknownEpisode": false,
+   "bindingWrite": "search does not emit a write; per-case network receipts not observed",
+   "actualDeviceResumeMs": null,
+   "progressOwnerFromDevice": null,
+   "checks": {
+    "groupCount": true,
+    "allSourcesReachableInModel": true,
+    "clock": true
+   }
+  },
+  {
+   "episodeKey": "e2",
+   "groups": [
+    [
+     0,
+     1
+    ]
+   ],
+   "clockPolicy": {
+    "stableOnImmediateRepeatMs": 47000,
+    "manualRewindMs": 4000,
+    "confirmedHopMs": 47000,
+    "unconfirmedObservationCandidateMs": 45000,
+    "sameSourceMs": 50000,
+    "over10pcDurationAccepted": false
+   },
+   "id": "14",
+   "matches": 1,
+   "linearTarget": "",
+   "purpose": "用户命名不同但两个站都已绑定同版，原端明确主动回拖",
+   "expectedGroupCount": 1,
+   "sourceLost": false,
+   "unknownEpisode": false,
+   "bindingWrite": "search does not emit a write; per-case network receipts not observed",
+   "actualDeviceResumeMs": null,
+   "progressOwnerFromDevice": null,
+   "checks": {
+    "groupCount": true,
+    "allSourcesReachableInModel": true,
+    "clock": true
+   }
+  },
+  {
+   "episodeKey": "e2",
+   "groups": [
+    [
+     0
+    ],
+    [
+     1
+    ]
+   ],
+   "clockPolicy": {
+    "stableOnImmediateRepeatMs": 47000,
+    "manualRewindMs": 4000,
+    "confirmedHopMs": 47000,
+    "unconfirmedObservationCandidateMs": 45000,
+    "sameSourceMs": 50000,
+    "over10pcDurationAccepted": false
+   },
+   "id": "15",
+   "matches": 1,
+   "linearTarget": "",
+   "purpose": "刊载年份差一（首映/上线）且仅一个来源有稳定 ID",
+   "expectedGroupCount": 2,
+   "sourceLost": false,
+   "unknownEpisode": false,
+   "bindingWrite": "search does not emit a write; per-case network receipts not observed",
+   "actualDeviceResumeMs": null,
+   "progressOwnerFromDevice": null,
+   "checks": {
+    "groupCount": true,
+    "allSourcesReachableInModel": true,
+    "clock": true
+   }
+  },
+  {
+   "episodeKey": "",
+   "groups": [
+    [
+     0,
+     1
+    ]
+   ],
+   "clockPolicy": {
+    "stableOnImmediateRepeatMs": 47000,
+    "manualRewindMs": 4000,
+    "confirmedHopMs": 47000,
+    "unconfirmedObservationCandidateMs": 45000,
+    "sameSourceMs": 50000,
+    "over10pcDurationAccepted": false
+   },
+   "id": "16",
+   "matches": 0,
+   "linearTarget": "",
+   "purpose": "仅一个可播“导演访谈”，来自另一平台的 opaque slug 没有可比集键",
+   "expectedGroupCount": 1,
+   "sourceLost": false,
+   "unknownEpisode": true,
+   "bindingWrite": "search does not emit a write; per-case network receipts not observed",
+   "actualDeviceResumeMs": null,
+   "progressOwnerFromDevice": null,
+   "checks": {
+    "groupCount": true,
+    "allSourcesReachableInModel": true,
+    "clock": true,
+    "edge": true
+   }
+  },
+  {
+   "episodeKey": "e2",
+   "groups": [
+    [
+     0,
+     1
+    ]
+   ],
+   "clockPolicy": {
+    "stableOnImmediateRepeatMs": 47000,
+    "manualRewindMs": 4000,
+    "confirmedHopMs": 47000,
+    "unconfirmedObservationCandidateMs": 45000,
+    "sameSourceMs": 50000,
+    "over10pcDurationAccepted": false
+   },
+   "id": "17",
+   "matches": 1,
+   "linearTarget": "",
+   "purpose": "无 ID 同年同导演电影",
+   "expectedGroupCount": 1,
+   "sourceLost": false,
+   "unknownEpisode": false,
+   "bindingWrite": "search does not emit a write; per-case network receipts not observed",
+   "actualDeviceResumeMs": null,
+   "progressOwnerFromDevice": null,
+   "checks": {
+    "groupCount": true,
+    "allSourcesReachableInModel": true,
+    "clock": true
+   }
+  },
+  {
+   "episodeKey": "e2",
+   "groups": [
+    [
+     0,
+     1
+    ]
+   ],
+   "clockPolicy": {
+    "stableOnImmediateRepeatMs": 47000,
+    "manualRewindMs": 4000,
+    "confirmedHopMs": 47000,
+    "unconfirmedObservationCandidateMs": 45000,
+    "sameSourceMs": 50000,
+    "over10pcDurationAccepted": false
+   },
+   "id": "18",
+   "matches": 1,
+   "linearTarget": "",
+   "purpose": "缺年同季导演两位独立主演",
+   "expectedGroupCount": 1,
+   "sourceLost": false,
+   "unknownEpisode": false,
+   "bindingWrite": "search does not emit a write; per-case network receipts not observed",
+   "actualDeviceResumeMs": null,
+   "progressOwnerFromDevice": null,
+   "checks": {
+    "groupCount": true,
+    "allSourcesReachableInModel": true,
+    "clock": true
+   }
+  },
+  {
+   "episodeKey": "e2",
+   "groups": [
+    [
+     0,
+     1
+    ]
+   ],
+   "clockPolicy": {
+    "stableOnImmediateRepeatMs": 47000,
+    "manualRewindMs": 4000,
+    "confirmedHopMs": 47000,
+    "unconfirmedObservationCandidateMs": 45000,
+    "sameSourceMs": 50000,
+    "over10pcDurationAccepted": false
+   },
+   "id": "19",
+   "matches": 1,
+   "linearTarget": "",
+   "purpose": "中英文季标签",
+   "expectedGroupCount": 1,
+   "sourceLost": false,
+   "unknownEpisode": false,
+   "bindingWrite": "search does not emit a write; per-case network receipts not observed",
+   "actualDeviceResumeMs": null,
+   "progressOwnerFromDevice": null,
+   "checks": {
+    "groupCount": true,
+    "allSourcesReachableInModel": true,
+    "clock": true
+   }
+  },
+  {
+   "episodeKey": "e2",
+   "groups": [
+    [
+     0
+    ],
+    [
+     1
+    ]
+   ],
+   "clockPolicy": {
+    "stableOnImmediateRepeatMs": 47000,
+    "manualRewindMs": 4000,
+    "confirmedHopMs": 47000,
+    "unconfirmedObservationCandidateMs": 45000,
+    "sameSourceMs": 50000,
+    "over10pcDurationAccepted": false
+   },
+   "id": "20",
+   "matches": 1,
+   "linearTarget": "",
+   "purpose": "保留电影尾数",
+   "expectedGroupCount": 2,
+   "sourceLost": false,
+   "unknownEpisode": false,
+   "bindingWrite": "search does not emit a write; per-case network receipts not observed",
+   "actualDeviceResumeMs": null,
+   "progressOwnerFromDevice": null,
+   "checks": {
+    "groupCount": true,
+    "allSourcesReachableInModel": true,
+    "clock": true
+   }
+  },
+  {
+   "episodeKey": "e2",
+   "groups": [
+    [
+     0,
+     1
+    ]
+   ],
+   "clockPolicy": {
+    "stableOnImmediateRepeatMs": 47000,
+    "manualRewindMs": 4000,
+    "confirmedHopMs": 47000,
+    "unconfirmedObservationCandidateMs": 45000,
+    "sameSourceMs": 50000,
+    "over10pcDurationAccepted": false
+   },
+   "id": "21",
+   "matches": 1,
+   "linearTarget": "",
+   "purpose": "国语粤语不是版本差异",
+   "expectedGroupCount": 1,
+   "sourceLost": false,
+   "unknownEpisode": false,
+   "bindingWrite": "search does not emit a write; per-case network receipts not observed",
+   "actualDeviceResumeMs": null,
+   "progressOwnerFromDevice": null,
+   "checks": {
+    "groupCount": true,
+    "allSourcesReachableInModel": true,
+    "clock": true
+   }
+  },
+  {
+   "episodeKey": "e2",
+   "groups": [
+    [
+     0,
+     1
+    ]
+   ],
+   "clockPolicy": {
+    "stableOnImmediateRepeatMs": 47000,
+    "manualRewindMs": 4000,
+    "confirmedHopMs": 47000,
+    "unconfirmedObservationCandidateMs": 45000,
+    "sameSourceMs": 50000,
+    "over10pcDurationAccepted": false
+   },
+   "id": "22",
+   "matches": 1,
+   "linearTarget": "",
+   "purpose": "清晰度不是版本差异",
+   "expectedGroupCount": 1,
+   "sourceLost": false,
+   "unknownEpisode": false,
+   "bindingWrite": "search does not emit a write; per-case network receipts not observed",
+   "actualDeviceResumeMs": null,
+   "progressOwnerFromDevice": null,
+   "checks": {
+    "groupCount": true,
+    "allSourcesReachableInModel": true,
+    "clock": true
+   }
+  },
+  {
+   "episodeKey": "e2",
+   "groups": [
+    [
+     0
+    ],
+    [
+     1
+    ]
+   ],
+   "clockPolicy": {
+    "stableOnImmediateRepeatMs": 47000,
+    "manualRewindMs": 4000,
+    "confirmedHopMs": 47000,
+    "unconfirmedObservationCandidateMs": 45000,
+    "sameSourceMs": 50000,
+    "over10pcDurationAccepted": false
+   },
+   "id": "23",
+   "matches": 1,
+   "linearTarget": "",
+   "purpose": "18 集重剪与 36 集原版",
+   "expectedGroupCount": 2,
+   "sourceLost": false,
+   "unknownEpisode": false,
+   "bindingWrite": "search does not emit a write; per-case network receipts not observed",
+   "actualDeviceResumeMs": null,
+   "progressOwnerFromDevice": null,
+   "checks": {
+    "groupCount": true,
+    "allSourcesReachableInModel": true,
+    "clock": true
+   }
+  },
+  {
+   "episodeKey": "e2",
+   "groups": [
+    [
+     0,
+     1
+    ]
+   ],
+   "clockPolicy": {
+    "stableOnImmediateRepeatMs": 47000,
+    "manualRewindMs": 4000,
+    "confirmedHopMs": 47000,
+    "unconfirmedObservationCandidateMs": 45000,
+    "sameSourceMs": 50000,
+    "over10pcDurationAccepted": false
+   },
+   "id": "24",
+   "matches": 1,
+   "linearTarget": "",
+   "purpose": "连载更新不是不同版本",
+   "expectedGroupCount": 1,
+   "sourceLost": false,
+   "unknownEpisode": false,
+   "bindingWrite": "search does not emit a write; per-case network receipts not observed",
+   "actualDeviceResumeMs": null,
+   "progressOwnerFromDevice": null,
+   "checks": {
+    "groupCount": true,
+    "allSourcesReachableInModel": true,
+    "clock": true
+   }
+  },
+  {
+   "episodeKey": "e2",
+   "groups": [
+    [
+     0
+    ],
+    [
+     1
+    ]
+   ],
+   "clockPolicy": {
+    "stableOnImmediateRepeatMs": 47000,
+    "manualRewindMs": 4000,
+    "confirmedHopMs": 47000,
+    "unconfirmedObservationCandidateMs": 45000,
+    "sameSourceMs": 50000,
+    "over10pcDurationAccepted": false
+   },
+   "id": "25",
+   "matches": 1,
+   "linearTarget": "",
+   "purpose": "站内 ID 复用，强 ID 相斥",
+   "expectedGroupCount": 2,
+   "sourceLost": false,
+   "unknownEpisode": false,
+   "bindingWrite": "search does not emit a write; per-case network receipts not observed",
+   "actualDeviceResumeMs": null,
+   "progressOwnerFromDevice": null,
+   "checks": {
+    "groupCount": true,
+    "allSourcesReachableInModel": true,
+    "clock": true
+   }
+  },
+  {
+   "episodeKey": "e2",
+   "groups": [
+    [
+     0,
+     1
+    ]
+   ],
+   "clockPolicy": {
+    "stableOnImmediateRepeatMs": 47000,
+    "manualRewindMs": 4000,
+    "confirmedHopMs": 47000,
+    "unconfirmedObservationCandidateMs": 45000,
+    "sameSourceMs": 50000,
+    "over10pcDurationAccepted": false
+   },
+   "id": "26",
+   "matches": 1,
+   "linearTarget": "",
+   "purpose": "站内 ID 变化但可见资料不变",
+   "expectedGroupCount": 1,
+   "sourceLost": false,
+   "unknownEpisode": false,
+   "bindingWrite": "search does not emit a write; per-case network receipts not observed",
+   "actualDeviceResumeMs": null,
+   "progressOwnerFromDevice": null,
+   "checks": {
+    "groupCount": true,
+    "allSourcesReachableInModel": true,
+    "clock": true
+   }
+  },
+  {
+   "episodeKey": "e2",
+   "groups": [
+    [
+     0,
+     1
+    ]
+   ],
+   "clockPolicy": {
+    "stableOnImmediateRepeatMs": 47000,
+    "manualRewindMs": 4000,
+    "confirmedHopMs": 47000,
+    "unconfirmedObservationCandidateMs": 45000,
+    "sameSourceMs": 50000,
+    "over10pcDurationAccepted": false
+   },
+   "id": "27",
+   "matches": 1,
+   "linearTarget": "",
+   "purpose": "离线重复收藏的候选（幂等另验）",
+   "expectedGroupCount": 1,
+   "sourceLost": false,
+   "unknownEpisode": false,
+   "bindingWrite": "search does not emit a write; per-case network receipts not observed",
+   "actualDeviceResumeMs": null,
+   "progressOwnerFromDevice": null,
+   "checks": {
+    "groupCount": true,
+    "allSourcesReachableInModel": true,
+    "clock": true
+   }
+  },
+  {
+   "episodeKey": "",
+   "groups": [
+    [
+     0
+    ],
+    [
+     1
+    ]
+   ],
+   "clockPolicy": {
+    "stableOnImmediateRepeatMs": 47000,
+    "manualRewindMs": 4000,
+    "confirmedHopMs": 47000,
+    "unconfirmedObservationCandidateMs": 45000,
+    "sameSourceMs": 50000,
+    "over10pcDurationAccepted": false
+   },
+   "id": "28",
+   "matches": 0,
+   "linearTarget": "",
+   "purpose": "已看误绑，争议不应外借秒数",
+   "expectedGroupCount": 2,
+   "sourceLost": false,
+   "unknownEpisode": true,
+   "bindingWrite": "search does not emit a write; per-case network receipts not observed",
+   "actualDeviceResumeMs": null,
+   "progressOwnerFromDevice": null,
+   "checks": {
+    "groupCount": true,
+    "allSourcesReachableInModel": true,
+    "clock": true
+   }
+  },
+  {
+   "episodeKey": "e2",
+   "groups": [
+    [
+     0
+    ]
+   ],
+   "clockPolicy": {
+    "stableOnImmediateRepeatMs": 47000,
+    "manualRewindMs": 4000,
+    "confirmedHopMs": 47000,
+    "unconfirmedObservationCandidateMs": 45000,
+    "sameSourceMs": 50000,
+    "over10pcDurationAccepted": false
+   },
+   "id": "29",
+   "matches": 0,
+   "linearTarget": "",
+   "purpose": "播放中下架，不凭相同序号找回",
+   "expectedGroupCount": 1,
+   "sourceLost": false,
+   "unknownEpisode": false,
+   "bindingWrite": "search does not emit a write; per-case network receipts not observed",
+   "actualDeviceResumeMs": null,
+   "progressOwnerFromDevice": null,
+   "checks": {
+    "groupCount": true,
+    "allSourcesReachableInModel": true,
+    "clock": true
+   }
+  },
+  {
+   "episodeKey": "e2",
+   "groups": [
+    [
+     0,
+     1
+    ]
+   ],
+   "clockPolicy": {
+    "stableOnImmediateRepeatMs": 47000,
+    "manualRewindMs": 4000,
+    "confirmedHopMs": 47000,
+    "unconfirmedObservationCandidateMs": 45000,
+    "sameSourceMs": 50000,
+    "over10pcDurationAccepted": false
+   },
+   "id": "30",
+   "matches": 1,
+   "linearTarget": "",
+   "purpose": "无 ID 找回：同导演两名主演",
+   "expectedGroupCount": 1,
+   "sourceLost": false,
+   "unknownEpisode": false,
+   "bindingWrite": "search does not emit a write; per-case network receipts not observed",
+   "actualDeviceResumeMs": null,
+   "progressOwnerFromDevice": null,
+   "checks": {
+    "groupCount": true,
+    "allSourcesReachableInModel": true,
+    "clock": true
+   }
+  },
+  {
+   "episodeKey": "e2",
+   "groups": [
+    [
+     0,
+     1,
+     2
+    ]
+   ],
+   "clockPolicy": {
+    "stableOnImmediateRepeatMs": 47000,
+    "manualRewindMs": 4000,
+    "confirmedHopMs": 47000,
+    "unconfirmedObservationCandidateMs": 45000,
+    "sameSourceMs": 50000,
+    "over10pcDurationAccepted": false
+   },
+   "id": "31",
+   "matches": 1,
+   "linearTarget": "",
+   "purpose": "异步结果追加保留三个来源",
+   "expectedGroupCount": 1,
+   "sourceLost": false,
+   "unknownEpisode": false,
+   "bindingWrite": "search does not emit a write; per-case network receipts not observed",
+   "actualDeviceResumeMs": null,
+   "progressOwnerFromDevice": null,
+   "checks": {
+    "groupCount": true,
+    "allSourcesReachableInModel": true,
+    "clock": true
+   }
+  },
+  {
+   "episodeKey": "e2",
+   "groups": [
+    [
+     0
+    ],
+    [
+     1
+    ]
+   ],
+   "clockPolicy": {
+    "stableOnImmediateRepeatMs": 47000,
+    "manualRewindMs": 4000,
+    "confirmedHopMs": 47000,
+    "unconfirmedObservationCandidateMs": 45000,
+    "sameSourceMs": 50000,
+    "over10pcDurationAccepted": false
+   },
+   "id": "32",
+   "matches": 1,
+   "linearTarget": "",
+   "purpose": "并发补 ID，发生同域矛盾",
+   "expectedGroupCount": 2,
+   "sourceLost": false,
+   "unknownEpisode": false,
+   "bindingWrite": "search does not emit a write; per-case network receipts not observed",
+   "actualDeviceResumeMs": null,
+   "progressOwnerFromDevice": null,
+   "checks": {
+    "groupCount": true,
+    "allSourcesReachableInModel": true,
+    "clock": true
+   }
+  },
+  {
+   "episodeKey": "e17",
+   "groups": [
+    [
+     0
+    ]
+   ],
+   "clockPolicy": {
+    "stableOnImmediateRepeatMs": 47000,
+    "manualRewindMs": 4000,
+    "confirmedHopMs": 47000,
+    "unconfirmedObservationCandidateMs": 45000,
+    "sameSourceMs": 50000,
+    "over10pcDurationAccepted": false
+   },
+   "id": "33",
+   "matches": 1,
+   "linearTarget": "s02-e005",
+   "purpose": "线性映射原第17集到第二季第五集",
+   "expectedGroupCount": 1,
+   "sourceLost": false,
+   "unknownEpisode": false,
+   "bindingWrite": "search does not emit a write; per-case network receipts not observed",
+   "actualDeviceResumeMs": null,
+   "progressOwnerFromDevice": null,
+   "checks": {
+    "groupCount": true,
+    "allSourcesReachableInModel": true,
+    "clock": true,
+    "scope": true
+   }
+  },
+  {
+   "episodeKey": "e25",
+   "groups": [
+    [
+     0
+    ]
+   ],
+   "clockPolicy": {
+    "stableOnImmediateRepeatMs": 47000,
+    "manualRewindMs": 4000,
+    "confirmedHopMs": 47000,
+    "unconfirmedObservationCandidateMs": 45000,
+    "sameSourceMs": 50000,
+    "over10pcDurationAccepted": false
+   },
+   "id": "34",
+   "matches": 1,
+   "linearTarget": "",
+   "purpose": "范围外不外推",
+   "expectedGroupCount": 1,
+   "sourceLost": false,
+   "unknownEpisode": false,
+   "bindingWrite": "search does not emit a write; per-case network receipts not observed",
+   "actualDeviceResumeMs": null,
+   "progressOwnerFromDevice": null,
+   "checks": {
+    "groupCount": true,
+    "allSourcesReachableInModel": true,
+    "clock": true,
+    "edge": true,
+    "scope": true
+   }
+  },
+  {
+   "episodeKey": "d20261218-a",
+   "groups": [
+    [
+     0
+    ]
+   ],
+   "clockPolicy": {
+    "stableOnImmediateRepeatMs": 47000,
+    "manualRewindMs": 4000,
+    "confirmedHopMs": 47000,
+    "unconfirmedObservationCandidateMs": 45000,
+    "sameSourceMs": 50000,
+    "over10pcDurationAccepted": false
+   },
+   "id": "35",
+   "matches": 0,
+   "linearTarget": "",
+   "purpose": "同日上期不借下期秒值",
+   "expectedGroupCount": 1,
+   "sourceLost": false,
+   "unknownEpisode": false,
+   "bindingWrite": "search does not emit a write; per-case network receipts not observed",
+   "actualDeviceResumeMs": null,
+   "progressOwnerFromDevice": null,
+   "checks": {
+    "groupCount": true,
+    "allSourcesReachableInModel": true,
+    "clock": true,
+    "edge": true
+   }
+  },
+  {
+   "episodeKey": "e012-5",
+   "groups": [
+    [
+     0
+    ]
+   ],
+   "clockPolicy": {
+    "stableOnImmediateRepeatMs": 47000,
+    "manualRewindMs": 4000,
+    "confirmedHopMs": 47000,
+    "unconfirmedObservationCandidateMs": 45000,
+    "sameSourceMs": 50000,
+    "over10pcDurationAccepted": false
+   },
+   "id": "36",
+   "matches": 0,
+   "linearTarget": "",
+   "purpose": "12.5 与 12 不共键",
+   "expectedGroupCount": 1,
+   "sourceLost": false,
+   "unknownEpisode": false,
+   "bindingWrite": "search does not emit a write; per-case network receipts not observed",
+   "actualDeviceResumeMs": null,
+   "progressOwnerFromDevice": null,
+   "checks": {
+    "groupCount": true,
+    "allSourcesReachableInModel": true,
+    "clock": true,
+    "edge": true
+   }
+  },
+  {
+   "episodeKey": "r011-020",
+   "groups": [
+    [
+     0
+    ]
+   ],
+   "clockPolicy": {
+    "stableOnImmediateRepeatMs": 47000,
+    "manualRewindMs": 4000,
+    "confirmedHopMs": 47000,
+    "unconfirmedObservationCandidateMs": 45000,
+    "sameSourceMs": 50000,
+    "over10pcDurationAccepted": false
+   },
+   "id": "37",
+   "matches": 1,
+   "linearTarget": "",
+   "purpose": "合集只匹配原范围",
+   "expectedGroupCount": 1,
+   "sourceLost": false,
+   "unknownEpisode": false,
+   "bindingWrite": "search does not emit a write; per-case network receipts not observed",
+   "actualDeviceResumeMs": null,
+   "progressOwnerFromDevice": null,
+   "checks": {
+    "groupCount": true,
+    "allSourcesReachableInModel": true,
+    "clock": true
+   }
+  },
+  {
+   "episodeKey": "",
+   "groups": [
+    [
+     0
+    ]
+   ],
+   "clockPolicy": {
+    "stableOnImmediateRepeatMs": 47000,
+    "manualRewindMs": 4000,
+    "confirmedHopMs": 47000,
+    "unconfirmedObservationCandidateMs": 45000,
+    "sameSourceMs": 50000,
+    "over10pcDurationAccepted": false
+   },
+   "id": "38",
+   "matches": 0,
+   "linearTarget": "",
+   "purpose": "裸 SP、预告和访谈不是稳定集号",
+   "expectedGroupCount": 1,
+   "sourceLost": false,
+   "unknownEpisode": true,
+   "bindingWrite": "search does not emit a write; per-case network receipts not observed",
+   "actualDeviceResumeMs": null,
+   "progressOwnerFromDevice": null,
+   "checks": {
+    "groupCount": true,
+    "allSourcesReachableInModel": true,
+    "clock": true,
+    "edge": true
+   }
+  },
+  {
+   "episodeKey": "e2",
+   "groups": [
+    [
+     0
+    ],
+    [
+     1
+    ]
+   ],
+   "clockPolicy": {
+    "stableOnImmediateRepeatMs": 47000,
+    "manualRewindMs": 4000,
+    "confirmedHopMs": 47000,
+    "unconfirmedObservationCandidateMs": 45000,
+    "sameSourceMs": 50000,
+    "over10pcDurationAccepted": false
+   },
+   "id": "39",
+   "matches": 1,
+   "linearTarget": "",
+   "purpose": "跨域 ID 同数不同型",
+   "expectedGroupCount": 2,
+   "sourceLost": false,
+   "unknownEpisode": false,
+   "bindingWrite": "search does not emit a write; per-case network receipts not observed",
+   "actualDeviceResumeMs": null,
+   "progressOwnerFromDevice": null,
+   "checks": {
+    "groupCount": true,
+    "allSourcesReachableInModel": true,
+    "clock": true
+   }
+  }
+ ]
+}

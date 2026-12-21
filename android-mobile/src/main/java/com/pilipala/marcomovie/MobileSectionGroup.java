@@ -130,6 +130,23 @@ final class MobileSectionGroup {
         return row;
     }
 
+    /** Two-line label for long account entries; the accessible touch target stays a single row. */
+    static LinearLayout subtitleNavRow(MainActivity a, int icon, int tint, String title, String subtitle, Runnable action) {
+        MobileTheme.Palette p = MobileTheme.of(a);
+        LinearLayout row = navRow(a, icon, tint, title, "", action);
+        int at = icon == 0 ? 0 : 1;
+        TextView label = (TextView) row.getChildAt(at);
+        row.removeView(label);
+        label.setSingleLine(false);
+        label.setEllipsize(null);
+        LinearLayout captions = a.vertical();
+        captions.addView(label, new LinearLayout.LayoutParams(-1, -2));
+        TextView note = a.text(subtitle, 12.5f, p.textTertiary);
+        captions.addView(note);
+        row.addView(captions, at, new LinearLayout.LayoutParams(0, -2, 1f));
+        return row;
+    }
+
     static LinearLayout toggleRow(
             MainActivity a,
             int icon,

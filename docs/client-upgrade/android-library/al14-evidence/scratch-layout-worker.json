@@ -1,0 +1,36 @@
+{
+  "basis": "local disposable Miniflare/D1 only; default production Worker code and SQL unchanged, test-only schema copy",
+  "shape": "full owner index, full page index, rowid, natural partial source/progress plus invariant; never installed to existing CloudTV DB",
+  "suites": {
+    "library.integration.mjs": {
+      "exit": 0,
+      "seconds": 3.491,
+      "log": "scratch-layout-library.integration.mjs.log"
+    },
+    "library-races.mjs": {
+      "exit": 0,
+      "seconds": 2.253,
+      "log": "scratch-layout-library-races.mjs.log"
+    },
+    "library-identity.integration.mjs": {
+      "exit": 0,
+      "seconds": 1.551,
+      "log": "scratch-layout-library-identity.integration.mjs.log"
+    },
+    "library-identity-boundaries.mjs": {
+      "exit": 0,
+      "seconds": 3.512,
+      "log": "scratch-layout-library-identity-boundaries.mjs.log"
+    },
+    "library-identity-rollout.mjs": {
+      "exit": 0,
+      "seconds": 2.326,
+      "log": "scratch-layout-library-identity-rollout.mjs.log"
+    },
+    "library-identity-capacity.mjs": {
+      "exit": 0,
+      "seconds": 69.053,
+      "log": "scratch-layout-library-identity-capacity.mjs.log"
+    }
+  }
+}

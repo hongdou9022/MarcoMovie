@@ -1,0 +1,61 @@
+{
+  "basis": "host JVM real compiled production pure methods; not native fault acceptance",
+  "results": {
+    "mobile": {
+      "expected": 21,
+      "passed": 21,
+      "names": [
+        "weights",
+        "reliability-weight",
+        "fluency-weight",
+        "first-frame-weight",
+        "throughput-weight",
+        "site-prior-weight",
+        "title-history-weight",
+        "clipped",
+        "isolated-3s-stall",
+        "threshold-8s",
+        "three-short-over-8",
+        "two-short-no-hop",
+        "fast-5s",
+        "conservative-15s",
+        "retry-after-header",
+        "retry-after-date",
+        "retry-after-bad",
+        "disabled",
+        "manual-seek-priority",
+        "large-duration-contrast",
+        "no-cumulative-rewind"
+      ],
+      "exit": 0
+    },
+    "tv": {
+      "expected": 21,
+      "passed": 21,
+      "names": [
+        "weights",
+        "reliability-weight",
+        "fluency-weight",
+        "first-frame-weight",
+        "throughput-weight",
+        "site-prior-weight",
+        "title-history-weight",
+        "clipped",
+        "isolated-3s-stall",
+        "threshold-8s",
+        "three-short-over-8",
+        "two-short-no-hop",
+        "fast-5s",
+        "conservative-15s",
+        "retry-after-header",
+        "retry-after-date",
+        "retry-after-bad",
+        "disabled",
+        "manual-seek-priority",
+        "large-duration-contrast",
+        "no-cumulative-rewind"
+      ],
+      "exit": 0
+    }
+  }
+}

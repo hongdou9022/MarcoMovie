@@ -1,0 +1,149 @@
+{
+  "basis": "independent Android real Java coordinate/projector; date wire keys as in Worker v2; synthetic titles, no real device playback",
+  "platforms": {
+    "mobile": [
+      {
+        "case": "up",
+        "coordinate": "d20261218-a",
+        "actual": "",
+        "expected": "s02-e008",
+        "passed": false
+      },
+      {
+        "case": "down",
+        "coordinate": "d20261218-b",
+        "actual": "",
+        "expected": "s02-e009",
+        "passed": false
+      },
+      {
+        "case": "direct",
+        "coordinate": "20261218-a",
+        "actual": "s02-e008",
+        "expected": "s02-e008",
+        "passed": true
+      },
+      {
+        "case": "raw",
+        "coordinate": "d20261218",
+        "actual": "",
+        "expected": "episode-8",
+        "passed": false
+      },
+      {
+        "case": "unknown",
+        "coordinate": "d20261219-b",
+        "actual": "",
+        "expected": "",
+        "passed": true
+      },
+      {
+        "case": "outside",
+        "coordinate": "d20270101-a",
+        "actual": "",
+        "expected": "",
+        "passed": true
+      },
+      {
+        "case": "leapInvalid",
+        "coordinate": "20260230",
+        "actual": "20260230",
+        "expected": "",
+        "passed": false
+      },
+      {
+        "case": "leapValid",
+        "coordinate": "d20260228",
+        "actual": "d20260228",
+        "expected": "d20260228",
+        "passed": true
+      },
+      {
+        "case": "held",
+        "coordinate": "d20261218-a",
+        "actual": "",
+        "expected": "",
+        "passed": true
+      },
+      {
+        "case": "wholeLegacy",
+        "coordinate": "d20261218-a",
+        "actual": "same-old-key",
+        "expected": "same-old-key",
+        "passed": true
+      }
+    ],
+    "tv": [
+      {
+        "case": "up",
+        "coordinate": "d20261218-a",
+        "actual": "",
+        "expected": "s02-e008",
+        "passed": false
+      },
+      {
+        "case": "down",
+        "coordinate": "d20261218-b",
+        "actual": "",
+        "expected": "s02-e009",
+        "passed": false
+      },
+      {
+        "case": "direct",
+        "coordinate": "20261218-a",
+        "actual": "s02-e008",
+        "expected": "s02-e008",
+        "passed": true
+      },
+      {
+        "case": "raw",
+        "coordinate": "d20261218",
+        "actual": "",
+        "expected": "episode-8",
+        "passed": false
+      },
+      {
+        "case": "unknown",
+        "coordinate": "d20261219-b",
+        "actual": "",
+        "expected": "",
+        "passed": true
+      },
+      {
+        "case": "outside",
+        "coordinate": "d20270101-a",
+        "actual": "",
+        "expected": "",
+        "passed": true
+      },
+      {
+        "case": "leapInvalid",
+        "coordinate": "20260230",
+        "actual": "20260230",
+        "expected": "",
+        "passed": false
+      },
+      {
+        "case": "leapValid",
+        "coordinate": "d20260228",
+        "actual": "d20260228",
+        "expected": "d20260228",
+        "passed": true
+      },
+      {
+        "case": "held",
+        "coordinate": "d20261218-a",
+        "actual": "",
+        "expected": "",
+        "passed": true
+      },
+      {
+        "case": "wholeLegacy",
+        "coordinate": "d20261218-a",
+        "actual": "same-old-key",
+        "expected": "same-old-key",
+        "passed": true
+      }
+    ]
+  }
+}

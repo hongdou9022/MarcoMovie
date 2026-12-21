@@ -1,0 +1,19 @@
+{
+  "basis": "two native isolated packages selecting two synthetic website-delivered sites, never the real 8787 provider",
+  "stages": {
+    "start": "waiting for final-candidate device fault observations; no device touched",
+    "mobileNativeSearch": {
+      "before": {
+        "revision": 0,
+        "rows": []
+      },
+      "after": {
+        "revision": 0,
+        "rows": []
+      },
+      "noLibraryWrites": true
+    },
+    "closed": true
+  },
+  "blocker": "mobile: origin-primary failed; sanitized local test log retained"
+}

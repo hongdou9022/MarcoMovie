@@ -91,15 +91,19 @@ public final class TvSearchAcceptanceChecks {
         String key = store.id(config, first);
         Set<String> skipped = Collections.singleton(key);
         check(key.matches("[0-9a-f]{64}"), "check identities omit raw source data");
+        check(!store.id(config, second).equals(key), "same-name sources retain distinct identities");
         check(
-                store.included(config, both, skipped).equals(Collections.singletonList(second)),
-                "filter by source identity even when two sources have the same display name");
+                store.included(config, both, skipped).equals(both),
+                "all enabled sources remain searchable in configured order despite old skip state");
         check(
-                store.included(config, Collections.singletonList(first), skipped).isEmpty(),
-                "an entirely excluded group stays empty");
+                store.included(config, Collections.singletonList(first), skipped)
+                        .equals(Collections.singletonList(first)),
+                "an old skip cannot exclude even a single enabled source");
         check(
-                store.included(config, both, Collections.emptySet()).equals(both),
-                "restoring an exclusion makes the source searchable again");
+                store.included(config, Arrays.asList(second, first), skipped)
+                        .equals(Arrays.asList(second, first))
+                        && store.included(config, both, Collections.emptySet()).equals(both),
+                "source order is preserved independently of old skip state");
         Cms.Config other = new Cms.Config();
         other.origin = "fixture:subscription-b";
         check(!store.id(other, first).equals(key), "subscription switch isolates probe state");
@@ -165,7 +169,7 @@ public final class TvSearchAcceptanceChecks {
         }
 
         List<String> called = Collections.synchronizedList(new ArrayList<String>());
-        CountDownLatch done = new CountDownLatch(1);
+        CountDownLatch done = new CountDownLatch(2);
         try (SearchCoordinator search =
                 new SearchCoordinator(
                         (s, term) -> {
@@ -176,8 +180,9 @@ public final class TvSearchAcceptanceChecks {
             search.start(store.included(config, both, skipped), "西游记");
             check(
                     done.await(4, TimeUnit.SECONDS)
-                            && called.equals(Collections.singletonList(second.key)),
-                    "the search worker never invokes the excluded source");
+                            && called.size() == 2
+                            && new HashSet<>(called).equals(new HashSet<>(Arrays.asList(first.key, second.key))),
+                    "the search worker invokes both distinct same-name sources despite old skip state");
         }
     }
 
@@ -312,8 +317,9 @@ public final class TvSearchAcceptanceChecks {
         Set<String> skipped = new HashSet<>();
         check(
                 TvSourceCheck.finishFullPass(config, config.sites, ids, seen, pass, skipped) == 1500
-                        && store.included(config, config.sites, skipped).size() == 1500,
-                "one representative per matching imported endpoint remains searchable");
+                        && skipped.size() == 1500
+                        && store.included(config, config.sites, skipped).equals(config.sites),
+                "duplicate health results remain recorded while all enabled sources stay searchable in order");
     }
 
     private static void testOriginalSourceResults() throws Exception {

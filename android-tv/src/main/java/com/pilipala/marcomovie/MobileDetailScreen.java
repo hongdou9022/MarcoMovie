@@ -868,7 +868,7 @@ final class MobileDetailScreen {
                             v.lines.isEmpty()
                                     ? 0
                                     : v.lines
-                                            .get(SourcePreferences.lineIndex(a, v))
+                                            .get(SourcePreferences.lineIndex(a, s, v))
                                             .episodes
                                             .size();
                     populateHeroPills(a, pillsRow, v, firstLineCount);
@@ -886,6 +886,12 @@ final class MobileDetailScreen {
 
                     favTopBtn.setOnClickListener(
                             view -> {
+                                String current = a.prefs.getString(Prefs.FAVORITES, "[]");
+                                if (!Favorites.contains(current, s.key, v.id)
+                                        && Favorites.read(current).size() >= Favorites.LIMIT) {
+                                    a.toast("收藏已满 " + Favorites.LIMIT + " 部，请先取消部分收藏");
+                                    return;
+                                }
                                 a.prefs
                                         .edit()
                                         .putString(
@@ -990,7 +996,7 @@ final class MobileDetailScreen {
                                     ? formatPlayEpisodeLabel(remembered.episode, remEpNum)
                                     : formatPlayEpisodeLabel(
                                             v.lines
-                                                    .get(SourcePreferences.lineIndex(a, v))
+                                                    .get(SourcePreferences.lineIndex(a, s, v))
                                                     .episodes
                                                     .get(0)
                                                     .name,
@@ -1019,9 +1025,9 @@ final class MobileDetailScreen {
                                     a.resolvePlayer(
                                             s,
                                             v,
-                                            v.lines.get(SourcePreferences.lineIndex(a, v)),
+                                            v.lines.get(SourcePreferences.lineIndex(a, s, v)),
                                             v.lines
-                                                    .get(SourcePreferences.lineIndex(a, v))
+                                                    .get(SourcePreferences.lineIndex(a, s, v))
                                                     .episodes
                                                     .get(0));
                             });
@@ -1046,7 +1052,7 @@ final class MobileDetailScreen {
                         playBtnWrap.addView(bmInfo, new LinearLayout.LayoutParams(-1, -2));
                     }
 
-                    int initLine = SourcePreferences.lineIndex(a, v), initPage = 0;
+                    int initLine = SourcePreferences.lineIndex(a, s, v), initPage = 0;
                     if (remembered != null) {
                         for (int i = 0; i < v.lines.size(); i++) {
                             if (v.lines.get(i).name.equals(remembered.line)) {

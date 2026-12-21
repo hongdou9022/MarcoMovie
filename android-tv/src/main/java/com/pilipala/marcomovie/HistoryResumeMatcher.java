@@ -187,6 +187,11 @@ final class HistoryResumeMatcher {
     private static EpisodeMatch matchEpisode(
             Cms.Video video, WatchHistory.Entry bookmark, boolean alternative) {
         if (video == null || video.lines == null || video.lines.isEmpty()) return null;
+        if (bookmark != null && !bookmark.cloudEpisode.isEmpty()) {
+            if (alternative && bookmark.cloudEpisode.startsWith("local-")) return null;
+            if(!bookmark.cloudMapping.isEmpty()){if(alternative)return null;return ViewingLibrary.mappedCloudMatch(video,bookmark);}
+            return ViewingLibrary.cloudMatch(video, bookmark);
+        }
         String bmLine = bookmark == null || bookmark.line == null ? "" : bookmark.line.trim();
         String bmEp = bookmark == null || bookmark.episode == null ? "" : bookmark.episode.trim();
         int bmIndex = bookmark == null ? 0 : Math.max(0, bookmark.index);

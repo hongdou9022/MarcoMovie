@@ -1,0 +1,3427 @@
+{
+  "baseline": "cloudtv@b251c282",
+  "actualSiteReadOnly": {
+    "login": 200,
+    "capabilitiesHttp": 200,
+    "configHttp": 200,
+    "librarySync": true,
+    "interval": 90,
+    "sites": 20,
+    "typeCounts": {
+      "3": 20
+    },
+    "logout": 200
+  },
+  "scope": {
+    "realSite": "read-only login, native capability & catalog; no plugin execution",
+    "devicePlayback": "native maintained apps against isolated Miniflare/D1 + local CMS and generated video",
+    "noNewEmulator": true,
+    "personalSameNameAppOverwritten": false
+  },
+  "apks": {
+    "mobile": {
+      "package": "MarcoMovie-0.7.35-android-mobile.apk",
+      "sha256": "fa74dd600762071022638b0784095e786c972581fc2e6241cbe9708f810408d2",
+      "variantSha": "947c166a8193ac5997269e1042ebd255d0da15c975d5ce006cee621a81dc00d4",
+      "abi": [
+        "arm64-v8a",
+        "armeabi-v7a"
+      ],
+      "verifiedDexAndNative": 52,
+      "crc": true,
+      "edition": "mobile",
+      "originalVerification": {
+        "alignment": true,
+        "signature": [
+          "Verified using v1 scheme (JAR signing): true",
+          "Verified using v2 scheme (APK Signature Scheme v2): true",
+          "Verified using v3 scheme (APK Signature Scheme v3): true",
+          "Signer #1 certificate SHA-256 digest: ef6e318459351b2a566c7864d0afd2664eaa92bee01a3d52e9c2c8969984e64a"
+        ]
+      },
+      "isolatedVerification": {
+        "alignment": true,
+        "signature": [
+          "Verified using v1 scheme (JAR signing): true",
+          "Verified using v2 scheme (APK Signature Scheme v2): true",
+          "Verified using v3 scheme (APK Signature Scheme v3): true",
+          "Signer #1 certificate SHA-256 digest: ef6e318459351b2a566c7864d0afd2664eaa92bee01a3d52e9c2c8969984e64a"
+        ]
+      },
+      "badging": [
+        "package: name='com.pilipala.marcomovie' versionCode='135' versionName='0.7.35' platformBuildVersionName='16' platformBuildVersionCode='36' compileSdkVersion='36' compileSdkVersionCodename='16'",
+        "targetSdkVersion:'28'",
+        "native-code: 'arm64-v8a' 'armeabi-v7a'"
+      ]
+    },
+    "tv": {
+      "package": "MarcoMovie-0.7.26-android-tv.apk",
+      "sha256": "e05459bb67586395542ea1b6fbdb390d06e225988411449f56b329084dd48d5e",
+      "variantSha": "567dae519eb7eabeb16c5864b45d8dcda58186f62776c14803ebb3d41c53b7d7",
+      "abi": [
+        "armeabi-v7a"
+      ],
+      "verifiedDexAndNative": 32,
+      "crc": true,
+      "edition": "tv",
+      "originalVerification": {
+        "alignment": true,
+        "signature": [
+          "Verified using v1 scheme (JAR signing): true",
+          "Verified using v2 scheme (APK Signature Scheme v2): true",
+          "Verified using v3 scheme (APK Signature Scheme v3): true",
+          "Signer #1 certificate SHA-256 digest: 855ebc085c3ce127b82e66a260d41b6f5b5ed1c025338487d57389abad734a33"
+        ]
+      },
+      "isolatedVerification": {
+        "alignment": true,
+        "signature": [
+          "Verified using v1 scheme (JAR signing): true",
+          "Verified using v2 scheme (APK Signature Scheme v2): true",
+          "Verified using v3 scheme (APK Signature Scheme v3): true",
+          "Signer #1 certificate SHA-256 digest: 855ebc085c3ce127b82e66a260d41b6f5b5ed1c025338487d57389abad734a33"
+        ]
+      },
+      "badging": [
+        "package: name='com.pilipala.marcomovie' versionCode='138' versionName='0.7.26' platformBuildVersionName='16' platformBuildVersionCode='36' compileSdkVersion='36' compileSdkVersionCodename='16'",
+        "targetSdkVersion:'28'",
+        "native-code: 'armeabi-v7a'"
+      ]
+    }
+  },
+  "onDeviceInstall": {
+    "mobile": {
+      "installedQaSha256": "947c166a8193ac5997269e1042ebd255d0da15c975d5ce006cee621a81dc00d4",
+      "matchesUploadedVariant": true,
+      "separateOriginalPackagePresent": true,
+      "api": "35",
+      "abis": "x86_64,arm64-v8a,x86"
+    },
+    "tv": {
+      "installedQaSha256": "567dae519eb7eabeb16c5864b45d8dcda58186f62776c14803ebb3d41c53b7d7",
+      "matchesUploadedVariant": true,
+      "separateOriginalPackagePresent": true,
+      "api": "30",
+      "abis": "x86,armeabi-v7a,armeabi"
+    }
+  },
+  "beforeOrderAPKs": {
+    "mobile": {
+      "package": "MarcoMovie-0.7.35-android-mobile.apk",
+      "sha256": "c0e35e5adeaf2879fd381dfbf0909d6239afd2fe31ffb1c11a2a8c235321a8a4",
+      "variantSha": "b76cd435749bc1e895102e3c78c95bf17adc1a8334ea7159cc652d211f6bc8f5",
+      "abi": [
+        "arm64-v8a",
+        "armeabi-v7a"
+      ],
+      "verifiedDexAndNative": 52,
+      "crc": true,
+      "edition": "mobile",
+      "originalVerification": {
+        "alignment": true,
+        "signature": [
+          "Verified using v1 scheme (JAR signing): true",
+          "Verified using v2 scheme (APK Signature Scheme v2): true",
+          "Verified using v3 scheme (APK Signature Scheme v3): true",
+          "Signer #1 certificate SHA-256 digest: ef6e318459351b2a566c7864d0afd2664eaa92bee01a3d52e9c2c8969984e64a"
+        ]
+      },
+      "isolatedVerification": {
+        "alignment": true,
+        "signature": [
+          "Verified using v1 scheme (JAR signing): true",
+          "Verified using v2 scheme (APK Signature Scheme v2): true",
+          "Verified using v3 scheme (APK Signature Scheme v3): true",
+          "Signer #1 certificate SHA-256 digest: ef6e318459351b2a566c7864d0afd2664eaa92bee01a3d52e9c2c8969984e64a"
+        ]
+      },
+      "badging": [
+        "package: name='com.pilipala.marcomovie' versionCode='135' versionName='0.7.35' platformBuildVersionName='16' platformBuildVersionCode='36' compileSdkVersion='36' compileSdkVersionCodename='16'",
+        "targetSdkVersion:'28'",
+        "native-code: 'arm64-v8a' 'armeabi-v7a'"
+      ]
+    },
+    "tv": {
+      "package": "MarcoMovie-0.7.26-android-tv.apk",
+      "sha256": "9bcf962433a271770084fb93ac69a162e02de26170ca6d8d59a462d32b9abf09",
+      "variantSha": "ac83bec024d0a5bd62483f9d06532e1d5283ad61d7e3245636297310185df4db",
+      "abi": [
+        "armeabi-v7a"
+      ],
+      "verifiedDexAndNative": 32,
+      "crc": true,
+      "edition": "tv",
+      "originalVerification": {
+        "alignment": true,
+        "signature": [
+          "Verified using v1 scheme (JAR signing): true",
+          "Verified using v2 scheme (APK Signature Scheme v2): true",
+          "Verified using v3 scheme (APK Signature Scheme v3): true",
+          "Signer #1 certificate SHA-256 digest: 855ebc085c3ce127b82e66a260d41b6f5b5ed1c025338487d57389abad734a33"
+        ]
+      },
+      "isolatedVerification": {
+        "alignment": true,
+        "signature": [
+          "Verified using v1 scheme (JAR signing): true",
+          "Verified using v2 scheme (APK Signature Scheme v2): true",
+          "Verified using v3 scheme (APK Signature Scheme v3): true",
+          "Signer #1 certificate SHA-256 digest: 855ebc085c3ce127b82e66a260d41b6f5b5ed1c025338487d57389abad734a33"
+        ]
+      },
+      "badging": [
+        "package: name='com.pilipala.marcomovie' versionCode='138' versionName='0.7.26' platformBuildVersionName='16' platformBuildVersionCode='36' compileSdkVersion='36' compileSdkVersionCodename='16'",
+        "targetSdkVersion:'28'",
+        "native-code: 'armeabi-v7a'"
+      ]
+    }
+  },
+  "frameClockEstimates": {
+    "m60": {
+      "end-unpaused": {
+        "positionSec": 636.0,
+        "score": 0.931
+      },
+      "local-checkpoint": {
+        "positionSec": 636.0,
+        "score": 0.931
+      }
+    },
+    "m90": {
+      "end-unpaused": {
+        "positionSec": 677.5,
+        "score": 0.94
+      },
+      "local-checkpoint": {
+        "positionSec": 677.5,
+        "score": 0.9395
+      }
+    },
+    "mdefault": {
+      "end-unpaused": {
+        "positionSec": 886.0,
+        "score": 0.9361
+      },
+      "local-checkpoint": {
+        "positionSec": 887.0,
+        "score": 0.9379
+      }
+    },
+    "mPrevFull90": {
+      "end-unpaused": {
+        "positionSec": 889.0,
+        "score": 0.8573
+      }
+    },
+    "t60": {
+      "local-checkpoint": {
+        "positionSec": 666.5,
+        "score": 0.9082
+      },
+      "playback": {
+        "positionSec": 52.0,
+        "score": 0.5057
+      }
+    },
+    "t90": {
+      "local-checkpoint": {
+        "positionSec": 661.5,
+        "score": 0.9166
+      },
+      "playback": {
+        "positionSec": 31.0,
+        "score": 0.9256
+      }
+    },
+    "tF60": {
+      "local-checkpoint": {
+        "positionSec": 647.0,
+        "score": 0.9478
+      },
+      "playback": {
+        "positionSec": 15.0,
+        "score": 0.9456
+      }
+    },
+    "tF90": {
+      "local-checkpoint": {
+        "positionSec": 647.0,
+        "score": 0.9049
+      },
+      "playback": {
+        "positionSec": 15.0,
+        "score": 0.9006
+      }
+    },
+    "tFdefault": {
+      "local-checkpoint": {
+        "positionSec": 647.0,
+        "score": 0.9121
+      },
+      "playback": {
+        "positionSec": 15.0,
+        "score": 0.9041
+      }
+    },
+    "mF60": {
+      "end-unpaused": {
+        "positionSec": 835.0,
+        "score": 0.9316
+      },
+      "local-checkpoint": {
+        "positionSec": 835.0,
+        "score": 0.9316
+      }
+    },
+    "mF90": {
+      "end-unpaused": {
+        "positionSec": 838.0,
+        "score": 0.8629
+      }
+    },
+    "mFdefault": {
+      "end-unpaused": {
+        "positionSec": 834.0,
+        "score": 0.9322
+      },
+      "local-checkpoint": {
+        "positionSec": 835.0,
+        "score": 0.9316
+      }
+    }
+  },
+  "runtimeSetups": {
+    "tF60": {
+      "cap": 60,
+      "nativeDelivered": true,
+      "gatewayStartMs": 1797776500714,
+      "variantSha": "567dae519eb7eabeb16c5864b45d8dcda58186f62776c14803ebb3d41c53b7d7"
+    },
+    "tF90": {
+      "cap": 90,
+      "nativeDelivered": true,
+      "gatewayStartMs": 1797777224833,
+      "variantSha": "567dae519eb7eabeb16c5864b45d8dcda58186f62776c14803ebb3d41c53b7d7"
+    },
+    "tFdefault": {
+      "cap": "default",
+      "nativeDelivered": true,
+      "gatewayStartMs": 1797775837449,
+      "variantSha": "567dae519eb7eabeb16c5864b45d8dcda58186f62776c14803ebb3d41c53b7d7"
+    },
+    "mF60": {
+      "cap": 60,
+      "beforePlaybackMs": 200102,
+      "full": false,
+      "sha": "947c166a8193ac5997269e1042ebd255d0da15c975d5ce006cee621a81dc00d4"
+    },
+    "mF90": {
+      "cap": 90,
+      "beforePlaybackMs": 200113,
+      "full": true,
+      "sha": "947c166a8193ac5997269e1042ebd255d0da15c975d5ce006cee621a81dc00d4"
+    },
+    "mFdefault": {
+      "cap": "default",
+      "beforePlaybackMs": 200119,
+      "full": false,
+      "sha": "947c166a8193ac5997269e1042ebd255d0da15c975d5ce006cee621a81dc00d4"
+    }
+  },
+  "testScripts": {
+    "mobile": [
+      {
+        "suite": "android-mobile/tests/run_viewing_refresh_checks.py",
+        "exit": 0
+      },
+      {
+        "suite": "android-mobile/tests/run_cloud_episode_match_checks.py",
+        "exit": 0
+      },
+      {
+        "suite": "android-mobile/tests/run_library_poster_checks.py",
+        "exit": 0
+      },
+      {
+        "suite": "android-mobile/tests/run_personal_home_checks.py",
+        "exit": 0
+      },
+      {
+        "suite": "android-mobile/tests/run_event_only_progress_checks.py",
+        "exit": 0
+      },
+      {
+        "suite": "android-mobile/tests/run_event_only_outbox_checks.py",
+        "exit": 0
+      },
+      {
+        "suite": "android-mobile/tests/run_al11_zero_transition_checks.py",
+        "exit": 0
+      },
+      {
+        "suite": "android-mobile/tests/run_al11_single_range_checks.py",
+        "exit": 0
+      },
+      {
+        "suite": "android-mobile/tests/run_al11_managed_resume_scope_checks.py",
+        "exit": 0
+      },
+      {
+        "suite": "android-mobile/tests/run_cloudtv_dialog_ownership_checks.py",
+        "exit": 0
+      },
+      {
+        "suite": "android-mobile/tests/run_home_refresh_checks.py",
+        "exit": 0
+      },
+      {
+        "suite": "android-mobile/tests/run_mobile_config_center_ui_checks.py",
+        "exit": 0
+      },
+      {
+        "suite": "android-mobile/tests/run_mobile_posture_continuity_checks.py",
+        "exit": 0
+      },
+      {
+        "suite": "android-mobile/tests/run_home_paging_render_checks.py",
+        "exit": 0
+      },
+      {
+        "suite": "android-mobile/tests/run_al11_last_candidate_checks.py",
+        "exit": 0
+      },
+      {
+        "suite": "android-mobile/tests/run_al11_managed_empty_view_checks.py",
+        "exit": 0
+      },
+      {
+        "suite": "android-mobile/tests/run_al11_artwork_cooldown_checks.py",
+        "exit": 0
+      }
+    ],
+    "tv": [
+      {
+        "suite": "android-tv/tests/run_viewing_refresh_checks.py",
+        "exit": 0
+      },
+      {
+        "suite": "android-tv/tests/run_cloud_episode_match_checks.py",
+        "exit": 0
+      },
+      {
+        "suite": "android-tv/tests/run_library_poster_checks.py",
+        "exit": 0
+      },
+      {
+        "suite": "android-tv/tests/run_personal_home_checks.py",
+        "exit": 0
+      },
+      {
+        "suite": "android-tv/tests/run_event_only_progress_checks.py",
+        "exit": 0
+      },
+      {
+        "suite": "android-tv/tests/run_event_only_outbox_checks.py",
+        "exit": 0
+      },
+      {
+        "suite": "android-tv/tests/run_al11_zero_transition_checks.py",
+        "exit": 0
+      },
+      {
+        "suite": "android-tv/tests/run_al11_single_range_checks.py",
+        "exit": 0
+      },
+      {
+        "suite": "android-tv/tests/run_al11_managed_empty_view_checks.py",
+        "exit": 0
+      },
+      {
+        "suite": "android-tv/tests/run_local_proxy_checks.py",
+        "exit": 0
+      }
+    ],
+    "other": [
+      {
+        "suite": "scripts/check_public_content.py",
+        "exit": 0
+      },
+      {
+        "suite": "scripts/sync_readme_versions.py",
+        "exit": 0
+      },
+      {
+        "suite": "scripts/test_readme_sync.py",
+        "exit": 0
+      },
+      {
+        "suite": "web/tests/android-library-wire.mjs",
+        "exit": 0
+      },
+      {
+        "suite": "web/tests/library.integration.mjs",
+        "exit": 0
+      }
+    ]
+  },
+  "mobileScreenMatrix": {
+    "titleBounds": "[122,254][627,292]",
+    "portrait-dark": {
+      "reachable": 7,
+      "close": true
+    },
+    "outsideTapStillOnSettings": true,
+    "panel-浏览托管线路": {
+      "opened": true
+    },
+    "keyboardVisible": true,
+    "panel-配对电视（输入配对码）": {
+      "opened": true
+    },
+    "panel-退出此账号": {
+      "opened": true
+    },
+    "panel-登录设备": {
+      "opened": true
+    },
+    "panel-观影同步": {
+      "opened": true
+    },
+    "panel-处理设置冲突": {
+      "opened": false
+    },
+    "panel-刷新订阅和设置": {
+      "opened": true
+    },
+    "initialDisplay": {
+      "size": "Physical size: 720x1280",
+      "density": "Physical density: 320",
+      "font": "1.0",
+      "night": "Night mode: yes"
+    },
+    "light": {
+      "reachable": 7,
+      "close": true,
+      "pixels": [
+        720,
+        1280
+      ],
+      "orientation": "portrait",
+      "fontScale": "1.0",
+      "panelColorSample": [
+        255,
+        255,
+        255
+      ]
+    },
+    "narrow-large": {
+      "reachable": 7,
+      "close": true,
+      "viewport": [
+        580,
+        1000
+      ],
+      "fontScale": "1.35",
+      "orientation": "narrow-large"
+    },
+    "landscape": {
+      "reachable": 7,
+      "close": true,
+      "viewport": [
+        1280,
+        720
+      ],
+      "fontScale": "1.0",
+      "orientation": "landscape"
+    },
+    "tablet-width": {
+      "reachable": 7,
+      "close": true,
+      "pixels": [
+        1600,
+        2000
+      ],
+      "orientation": "portrait",
+      "fontScale": "1.0",
+      "panelColorSample": [
+        21,
+        23,
+        30
+      ]
+    },
+    "restoredDisplay": {
+      "size": "Physical size: 720x1280",
+      "density": "Physical density: 320",
+      "font": "1.0",
+      "night": "Night mode: yes"
+    },
+    "keyboardVisual": {
+      "hardwareKeyboardPrevious": "0",
+      "reportedShown": true,
+      "lowerThirdPixelChange": 0.0,
+      "noCredentialsTyped": true
+    },
+    "imeSettingRestored": true
+  },
+  "mobilePlayback": {
+    "m90": {
+      "actualPlayback": "isolated MuMu default",
+      "samples": 22,
+      "moving": 22,
+      "samePid": true,
+      "allForeground": true,
+      "durationSec": 630.0,
+      "selectedCapability": 90,
+      "before": {
+        "at": 1797771977524,
+        "revision": 2,
+        "counts": {
+          "favorites": 0,
+          "pinnedFavorites": 0,
+          "history": 1,
+          "progress": 1
+        },
+        "interval": 90,
+        "rows": [
+          {
+            "kind": "history",
+            "rev": 1,
+            "episodeId": "ep-1",
+            "hidden": false
+          },
+          {
+            "kind": "progress",
+            "rev": 2,
+            "episodeId": "ep-1",
+            "positionMs": 1964,
+            "completed": false
+          }
+        ]
+      },
+      "end": {
+        "at": 1797772521634,
+        "revision": 2,
+        "counts": {
+          "favorites": 0,
+          "pinnedFavorites": 0,
+          "history": 1,
+          "progress": 1
+        },
+        "interval": 90,
+        "rows": [
+          {
+            "kind": "history",
+            "rev": 1,
+            "episodeId": "ep-1",
+            "hidden": false
+          },
+          {
+            "kind": "progress",
+            "rev": 2,
+            "episodeId": "ep-1",
+            "positionMs": 1964,
+            "completed": false
+          }
+        ]
+      },
+      "afterPause": {
+        "at": 1797772524681,
+        "revision": 3,
+        "counts": {
+          "favorites": 0,
+          "pinnedFavorites": 0,
+          "history": 1,
+          "progress": 1
+        },
+        "interval": 90,
+        "rows": [
+          {
+            "kind": "history",
+            "rev": 1,
+            "episodeId": "ep-1",
+            "hidden": false
+          },
+          {
+            "kind": "progress",
+            "rev": 3,
+            "episodeId": "ep-1",
+            "positionMs": 677681,
+            "completed": false
+          }
+        ]
+      },
+      "afterReturn": {
+        "at": 1797772578636,
+        "revision": 3,
+        "counts": {
+          "favorites": 0,
+          "pinnedFavorites": 0,
+          "history": 1,
+          "progress": 1
+        },
+        "interval": 60,
+        "rows": [
+          {
+            "kind": "history",
+            "rev": 1,
+            "episodeId": "ep-1",
+            "hidden": false
+          },
+          {
+            "kind": "progress",
+            "rev": 3,
+            "episodeId": "ep-1",
+            "positionMs": 677681,
+            "completed": false
+          }
+        ]
+      },
+      "actions": {
+        "before": 1797772521390,
+        "audioBefore": true,
+        "frameSamples": 22,
+        "after": 1797772524476,
+        "audioPaused": true
+      },
+      "steadyOperations": [],
+      "pauseOperations": [
+        {
+          "ms": 1797772522456,
+          "operation": "progress.update",
+          "episode": "ep-1",
+          "positionMs": 677681,
+          "source": "mobile_or_test_fixture"
+        }
+      ],
+      "stableTimedProgress": 0
+    },
+    "m60": {
+      "actualPlayback": "isolated MuMu default",
+      "samples": 22,
+      "moving": 22,
+      "samePid": true,
+      "allForeground": true,
+      "durationSec": 630.0,
+      "selectedCapability": 60,
+      "before": {
+        "at": 1797772786257,
+        "revision": 6,
+        "counts": {
+          "favorites": 0,
+          "pinnedFavorites": 0,
+          "history": 1,
+          "progress": 2
+        },
+        "interval": 60,
+        "rows": [
+          {
+            "kind": "progress",
+            "rev": 4,
+            "episodeId": "ep-1",
+            "positionMs": 721391,
+            "completed": false
+          },
+          {
+            "kind": "history",
+            "rev": 5,
+            "episodeId": "ep-2",
+            "hidden": false
+          },
+          {
+            "kind": "progress",
+            "rev": 6,
+            "episodeId": "ep-2",
+            "positionMs": 1956,
+            "completed": false
+          }
+        ]
+      },
+      "end": {
+        "at": 1797773418951,
+        "revision": 6,
+        "counts": {
+          "favorites": 0,
+          "pinnedFavorites": 0,
+          "history": 1,
+          "progress": 2
+        },
+        "interval": 60,
+        "rows": [
+          {
+            "kind": "progress",
+            "rev": 4,
+            "episodeId": "ep-1",
+            "positionMs": 721391,
+            "completed": false
+          },
+          {
+            "kind": "history",
+            "rev": 5,
+            "episodeId": "ep-2",
+            "hidden": false
+          },
+          {
+            "kind": "progress",
+            "rev": 6,
+            "episodeId": "ep-2",
+            "positionMs": 1956,
+            "completed": false
+          }
+        ]
+      },
+      "afterPause": {
+        "at": 1797773421960,
+        "revision": 7,
+        "counts": {
+          "favorites": 0,
+          "pinnedFavorites": 0,
+          "history": 1,
+          "progress": 2
+        },
+        "interval": 60,
+        "rows": [
+          {
+            "kind": "progress",
+            "rev": 4,
+            "episodeId": "ep-1",
+            "positionMs": 721391,
+            "completed": false
+          },
+          {
+            "kind": "history",
+            "rev": 5,
+            "episodeId": "ep-2",
+            "hidden": false
+          },
+          {
+            "kind": "progress",
+            "rev": 7,
+            "episodeId": "ep-2",
+            "positionMs": 636952,
+            "completed": false
+          }
+        ]
+      },
+      "afterReturn": {
+        "at": 1797773424915,
+        "revision": 7,
+        "counts": {
+          "favorites": 0,
+          "pinnedFavorites": 0,
+          "history": 1,
+          "progress": 2
+        },
+        "interval": 60,
+        "rows": [
+          {
+            "kind": "progress",
+            "rev": 4,
+            "episodeId": "ep-1",
+            "positionMs": 721391,
+            "completed": false
+          },
+          {
+            "kind": "history",
+            "rev": 5,
+            "episodeId": "ep-2",
+            "hidden": false
+          },
+          {
+            "kind": "progress",
+            "rev": 7,
+            "episodeId": "ep-2",
+            "positionMs": 636952,
+            "completed": false
+          }
+        ]
+      },
+      "actions": {
+        "before": 1797773418735,
+        "audioBefore": true,
+        "frameSamples": 22,
+        "after": 1797773421751,
+        "audioPaused": true
+      },
+      "steadyOperations": [],
+      "pauseOperations": [
+        {
+          "ms": 1797773419730,
+          "operation": "progress.update",
+          "episode": "ep-2",
+          "positionMs": 636952,
+          "source": "mobile_or_test_fixture"
+        }
+      ],
+      "stableTimedProgress": 0
+    },
+    "mdefault": {
+      "actualPlayback": "isolated MuMu default",
+      "samples": 22,
+      "moving": 22,
+      "samePid": true,
+      "allForeground": true,
+      "durationSec": 630.0,
+      "selectedCapability": "default",
+      "before": {
+        "at": 1797773469595,
+        "revision": 8,
+        "counts": {
+          "favorites": 0,
+          "pinnedFavorites": 0,
+          "history": 1,
+          "progress": 2
+        },
+        "interval": "default",
+        "rows": [
+          {
+            "kind": "progress",
+            "rev": 4,
+            "episodeId": "ep-1",
+            "positionMs": 721391,
+            "completed": false
+          },
+          {
+            "kind": "history",
+            "rev": 5,
+            "episodeId": "ep-2",
+            "hidden": false
+          },
+          {
+            "kind": "progress",
+            "rev": 8,
+            "episodeId": "ep-2",
+            "positionMs": 250212,
+            "completed": false
+          }
+        ]
+      },
+      "end": {
+        "at": 1797774102209,
+        "revision": 8,
+        "counts": {
+          "favorites": 0,
+          "pinnedFavorites": 0,
+          "history": 1,
+          "progress": 2
+        },
+        "interval": "default",
+        "rows": [
+          {
+            "kind": "progress",
+            "rev": 4,
+            "episodeId": "ep-1",
+            "positionMs": 721391,
+            "completed": false
+          },
+          {
+            "kind": "history",
+            "rev": 5,
+            "episodeId": "ep-2",
+            "hidden": false
+          },
+          {
+            "kind": "progress",
+            "rev": 8,
+            "episodeId": "ep-2",
+            "positionMs": 250212,
+            "completed": false
+          }
+        ]
+      },
+      "afterPause": {
+        "at": 1797774105218,
+        "revision": 9,
+        "counts": {
+          "favorites": 0,
+          "pinnedFavorites": 0,
+          "history": 1,
+          "progress": 2
+        },
+        "interval": "default",
+        "rows": [
+          {
+            "kind": "progress",
+            "rev": 4,
+            "episodeId": "ep-1",
+            "positionMs": 721391,
+            "completed": false
+          },
+          {
+            "kind": "history",
+            "rev": 5,
+            "episodeId": "ep-2",
+            "hidden": false
+          },
+          {
+            "kind": "progress",
+            "rev": 9,
+            "episodeId": "ep-2",
+            "positionMs": 887103,
+            "completed": false
+          }
+        ]
+      },
+      "afterReturn": null,
+      "actions": {
+        "before": 1797774101987,
+        "audioBefore": true,
+        "frameSamples": 22,
+        "after": 1797774105011,
+        "audioPaused": true
+      },
+      "steadyOperations": [],
+      "pauseOperations": [
+        {
+          "ms": 1797774102997,
+          "operation": "progress.update",
+          "episode": "ep-2",
+          "positionMs": 887103,
+          "source": "mobile_or_test_fixture"
+        }
+      ],
+      "stableTimedProgress": 0
+    },
+    "mPrevFull90": {
+      "actualPlayback": "isolated MuMu default",
+      "samples": 22,
+      "moving": 22,
+      "samePid": true,
+      "allForeground": true,
+      "durationSec": 629.9,
+      "selectedCapability": 90,
+      "before": {
+        "at": 1797774251899,
+        "revision": 12,
+        "counts": {
+          "favorites": 0,
+          "pinnedFavorites": 0,
+          "history": 1,
+          "progress": 2
+        },
+        "interval": 90,
+        "rows": [
+          {
+            "kind": "progress",
+            "rev": 4,
+            "episodeId": "ep-1",
+            "positionMs": 721391,
+            "completed": false
+          },
+          {
+            "kind": "history",
+            "rev": 5,
+            "episodeId": "ep-2",
+            "hidden": false
+          },
+          {
+            "kind": "progress",
+            "rev": 12,
+            "episodeId": "ep-2",
+            "positionMs": 254140,
+            "completed": false
+          }
+        ]
+      },
+      "end": {
+        "at": 1797774883451,
+        "revision": 12,
+        "counts": {
+          "favorites": 0,
+          "pinnedFavorites": 0,
+          "history": 1,
+          "progress": 2
+        },
+        "interval": 90,
+        "rows": [
+          {
+            "kind": "progress",
+            "rev": 4,
+            "episodeId": "ep-1",
+            "positionMs": 721391,
+            "completed": false
+          },
+          {
+            "kind": "history",
+            "rev": 5,
+            "episodeId": "ep-2",
+            "hidden": false
+          },
+          {
+            "kind": "progress",
+            "rev": 12,
+            "episodeId": "ep-2",
+            "positionMs": 254140,
+            "completed": false
+          }
+        ]
+      },
+      "afterPause": null,
+      "afterReturn": null,
+      "actions": {
+        "before": 1797774883243,
+        "audioBefore": true,
+        "frameSamples": 22,
+        "after": 1797774888154,
+        "backgroundAction": "BACK_then_HOME",
+        "audioAfter": true
+      },
+      "steadyOperations": [],
+      "pauseOperations": [
+        {
+          "ms": 1797774883912,
+          "operation": "progress.update",
+          "episode": "ep-2",
+          "positionMs": 889586,
+          "source": "mobile_or_test_fixture"
+        }
+      ],
+      "stableTimedProgress": 0,
+      "afterBackground": {
+        "at": 1797774888377,
+        "revision": 13,
+        "counts": {
+          "favorites": 0,
+          "pinnedFavorites": 0,
+          "history": 1,
+          "progress": 2
+        },
+        "interval": 90,
+        "rows": [
+          {
+            "kind": "progress",
+            "rev": 4,
+            "episodeId": "ep-1",
+            "positionMs": 721391,
+            "completed": false
+          },
+          {
+            "kind": "history",
+            "rev": 5,
+            "episodeId": "ep-2",
+            "hidden": false
+          },
+          {
+            "kind": "progress",
+            "rev": 13,
+            "episodeId": "ep-2",
+            "positionMs": 889586,
+            "completed": false
+          }
+        ]
+      }
+    },
+    "mF60": {
+      "actualPlayback": "isolated MuMu default",
+      "samples": 22,
+      "moving": 22,
+      "samePid": true,
+      "allForeground": true,
+      "durationSec": 629.9,
+      "selectedCapability": 60,
+      "before": {
+        "at": 1797775861900,
+        "revision": 23,
+        "counts": {
+          "favorites": 1,
+          "pinnedFavorites": 0,
+          "history": 1,
+          "progress": 2
+        },
+        "interval": 60,
+        "rows": [
+          {
+            "kind": "favorite",
+            "rev": 15
+          },
+          {
+            "kind": "progress",
+            "rev": 20,
+            "episodeId": "ep-1",
+            "positionMs": 1150000,
+            "completed": true
+          },
+          {
+            "kind": "history",
+            "rev": 22,
+            "episodeId": "ep-2",
+            "hidden": false
+          },
+          {
+            "kind": "progress",
+            "rev": 23,
+            "episodeId": "ep-2",
+            "positionMs": 200102,
+            "completed": false
+          }
+        ]
+      },
+      "end": {
+        "at": 1797776493517,
+        "revision": 23,
+        "counts": {
+          "favorites": 1,
+          "pinnedFavorites": 0,
+          "history": 1,
+          "progress": 2
+        },
+        "interval": 60,
+        "rows": [
+          {
+            "kind": "favorite",
+            "rev": 15
+          },
+          {
+            "kind": "progress",
+            "rev": 20,
+            "episodeId": "ep-1",
+            "positionMs": 1150000,
+            "completed": true
+          },
+          {
+            "kind": "history",
+            "rev": 22,
+            "episodeId": "ep-2",
+            "hidden": false
+          },
+          {
+            "kind": "progress",
+            "rev": 23,
+            "episodeId": "ep-2",
+            "positionMs": 200102,
+            "completed": false
+          }
+        ]
+      },
+      "afterPause": {
+        "at": 1797776496522,
+        "revision": 24,
+        "counts": {
+          "favorites": 1,
+          "pinnedFavorites": 0,
+          "history": 1,
+          "progress": 2
+        },
+        "interval": 60,
+        "rows": [
+          {
+            "kind": "favorite",
+            "rev": 15
+          },
+          {
+            "kind": "progress",
+            "rev": 20,
+            "episodeId": "ep-1",
+            "positionMs": 1150000,
+            "completed": true
+          },
+          {
+            "kind": "history",
+            "rev": 22,
+            "episodeId": "ep-2",
+            "hidden": false
+          },
+          {
+            "kind": "progress",
+            "rev": 24,
+            "episodeId": "ep-2",
+            "positionMs": 835343,
+            "completed": false
+          }
+        ]
+      },
+      "afterReturn": {
+        "at": 1797776498756,
+        "revision": 24,
+        "counts": {
+          "favorites": 1,
+          "pinnedFavorites": 0,
+          "history": 1,
+          "progress": 2
+        },
+        "interval": 60,
+        "rows": [
+          {
+            "kind": "favorite",
+            "rev": 15
+          },
+          {
+            "kind": "progress",
+            "rev": 20,
+            "episodeId": "ep-1",
+            "positionMs": 1150000,
+            "completed": true
+          },
+          {
+            "kind": "history",
+            "rev": 22,
+            "episodeId": "ep-2",
+            "hidden": false
+          },
+          {
+            "kind": "progress",
+            "rev": 24,
+            "episodeId": "ep-2",
+            "positionMs": 835343,
+            "completed": false
+          }
+        ]
+      },
+      "actions": {
+        "before": 1797776493307,
+        "audioBefore": true,
+        "frameSamples": 22,
+        "after": 1797776496310,
+        "audioPaused": true
+      },
+      "steadyOperations": [],
+      "pauseOperations": [
+        {
+          "ms": 1797776494285,
+          "operation": "progress.update",
+          "episode": "ep-2",
+          "positionMs": 835343,
+          "source": "mobile_or_test_fixture"
+        }
+      ],
+      "stableTimedProgress": 0
+    },
+    "mFdefault": {
+      "actualPlayback": "isolated MuMu default",
+      "samples": 22,
+      "moving": 22,
+      "samePid": true,
+      "allForeground": true,
+      "durationSec": 630.0,
+      "selectedCapability": "default",
+      "before": {
+        "at": 1797776548394,
+        "revision": 25,
+        "counts": {
+          "favorites": 1,
+          "pinnedFavorites": 0,
+          "history": 1,
+          "progress": 2
+        },
+        "interval": "default",
+        "rows": [
+          {
+            "kind": "favorite",
+            "rev": 15
+          },
+          {
+            "kind": "progress",
+            "rev": 20,
+            "episodeId": "ep-1",
+            "positionMs": 1150000,
+            "completed": true
+          },
+          {
+            "kind": "history",
+            "rev": 22,
+            "episodeId": "ep-2",
+            "hidden": false
+          },
+          {
+            "kind": "progress",
+            "rev": 25,
+            "episodeId": "ep-2",
+            "positionMs": 200119,
+            "completed": false
+          }
+        ]
+      },
+      "end": {
+        "at": 1797777180032,
+        "revision": 25,
+        "counts": {
+          "favorites": 1,
+          "pinnedFavorites": 0,
+          "history": 1,
+          "progress": 2
+        },
+        "interval": "default",
+        "rows": [
+          {
+            "kind": "favorite",
+            "rev": 15
+          },
+          {
+            "kind": "progress",
+            "rev": 20,
+            "episodeId": "ep-1",
+            "positionMs": 1150000,
+            "completed": true
+          },
+          {
+            "kind": "history",
+            "rev": 22,
+            "episodeId": "ep-2",
+            "hidden": false
+          },
+          {
+            "kind": "progress",
+            "rev": 25,
+            "episodeId": "ep-2",
+            "positionMs": 200119,
+            "completed": false
+          }
+        ]
+      },
+      "afterPause": {
+        "at": 1797777183045,
+        "revision": 26,
+        "counts": {
+          "favorites": 1,
+          "pinnedFavorites": 0,
+          "history": 1,
+          "progress": 2
+        },
+        "interval": "default",
+        "rows": [
+          {
+            "kind": "favorite",
+            "rev": 15
+          },
+          {
+            "kind": "progress",
+            "rev": 20,
+            "episodeId": "ep-1",
+            "positionMs": 1150000,
+            "completed": true
+          },
+          {
+            "kind": "history",
+            "rev": 22,
+            "episodeId": "ep-2",
+            "hidden": false
+          },
+          {
+            "kind": "progress",
+            "rev": 26,
+            "episodeId": "ep-2",
+            "positionMs": 835332,
+            "completed": false
+          }
+        ]
+      },
+      "afterReturn": {
+        "at": 1797777185271,
+        "revision": 26,
+        "counts": {
+          "favorites": 1,
+          "pinnedFavorites": 0,
+          "history": 1,
+          "progress": 2
+        },
+        "interval": "default",
+        "rows": [
+          {
+            "kind": "favorite",
+            "rev": 15
+          },
+          {
+            "kind": "progress",
+            "rev": 20,
+            "episodeId": "ep-1",
+            "positionMs": 1150000,
+            "completed": true
+          },
+          {
+            "kind": "history",
+            "rev": 22,
+            "episodeId": "ep-2",
+            "hidden": false
+          },
+          {
+            "kind": "progress",
+            "rev": 26,
+            "episodeId": "ep-2",
+            "positionMs": 835332,
+            "completed": false
+          }
+        ]
+      },
+      "actions": {
+        "before": 1797777179822,
+        "audioBefore": true,
+        "frameSamples": 22,
+        "after": 1797777182837,
+        "audioPaused": true
+      },
+      "steadyOperations": [],
+      "pauseOperations": [
+        {
+          "ms": 1797777180821,
+          "operation": "progress.update",
+          "episode": "ep-2",
+          "positionMs": 835332,
+          "source": "mobile_or_test_fixture"
+        }
+      ],
+      "stableTimedProgress": 0
+    },
+    "mF90": {
+      "actualPlayback": "isolated MuMu default",
+      "samples": 22,
+      "moving": 22,
+      "samePid": true,
+      "allForeground": true,
+      "durationSec": 630.0,
+      "selectedCapability": 90,
+      "before": {
+        "at": 1797777238381,
+        "revision": 28,
+        "counts": {
+          "favorites": 1,
+          "pinnedFavorites": 0,
+          "history": 1,
+          "progress": 2
+        },
+        "interval": 90,
+        "rows": [
+          {
+            "kind": "favorite",
+            "rev": 15
+          },
+          {
+            "kind": "progress",
+            "rev": 20,
+            "episodeId": "ep-1",
+            "positionMs": 1150000,
+            "completed": true
+          },
+          {
+            "kind": "history",
+            "rev": 22,
+            "episodeId": "ep-2",
+            "hidden": false
+          },
+          {
+            "kind": "progress",
+            "rev": 28,
+            "episodeId": "ep-2",
+            "positionMs": 203147,
+            "completed": false
+          }
+        ]
+      },
+      "end": {
+        "at": 1797777869851,
+        "revision": 28,
+        "counts": {
+          "favorites": 1,
+          "pinnedFavorites": 0,
+          "history": 1,
+          "progress": 2
+        },
+        "interval": 90,
+        "rows": [
+          {
+            "kind": "favorite",
+            "rev": 15
+          },
+          {
+            "kind": "progress",
+            "rev": 20,
+            "episodeId": "ep-1",
+            "positionMs": 1150000,
+            "completed": true
+          },
+          {
+            "kind": "history",
+            "rev": 22,
+            "episodeId": "ep-2",
+            "hidden": false
+          },
+          {
+            "kind": "progress",
+            "rev": 28,
+            "episodeId": "ep-2",
+            "positionMs": 203147,
+            "completed": false
+          }
+        ]
+      },
+      "afterPause": null,
+      "afterReturn": null,
+      "actions": {
+        "before": 1797777869859,
+        "after": 1797777873663,
+        "boundary": "remote BACK then HOME",
+        "revisions": [
+          28,
+          29
+        ]
+      },
+      "steadyOperations": [],
+      "pauseOperations": [
+        {
+          "ms": 1797777870308,
+          "operation": "progress.update",
+          "episode": "ep-2",
+          "positionMs": 838374,
+          "source": "mobile_or_test_fixture"
+        }
+      ],
+      "stableTimedProgress": 0,
+      "afterBackground": {
+        "at": 1797777873656,
+        "revision": 29,
+        "counts": {
+          "favorites": 1,
+          "pinnedFavorites": 0,
+          "history": 1,
+          "progress": 2
+        },
+        "interval": 90,
+        "rows": [
+          {
+            "kind": "favorite",
+            "rev": 15
+          },
+          {
+            "kind": "progress",
+            "rev": 20,
+            "episodeId": "ep-1",
+            "positionMs": 1150000,
+            "completed": true
+          },
+          {
+            "kind": "history",
+            "rev": 22,
+            "episodeId": "ep-2",
+            "hidden": false
+          },
+          {
+            "kind": "progress",
+            "rev": 29,
+            "episodeId": "ep-2",
+            "positionMs": 838374,
+            "completed": false
+          }
+        ]
+      }
+    }
+  },
+  "tvPlayback": {
+    "t60": {
+      "actualPlayback": "existing ARM32 TV AVD",
+      "samples": 22,
+      "moving": 21,
+      "samePid": true,
+      "allForeground": true,
+      "durationSec": 630.0,
+      "selectedCapability": 60,
+      "before": {
+        "at": 1797774265438,
+        "revision": 2,
+        "counts": {
+          "favorites": 0,
+          "pinnedFavorites": 0,
+          "history": 1,
+          "progress": 1
+        },
+        "interval": 60,
+        "rows": [
+          {
+            "kind": "history",
+            "rev": 1,
+            "episodeId": "ep-1",
+            "hidden": false
+          },
+          {
+            "kind": "progress",
+            "rev": 2,
+            "episodeId": "ep-1",
+            "positionMs": 13938,
+            "completed": false
+          }
+        ]
+      },
+      "end": {
+        "at": 1797774897401,
+        "revision": 2,
+        "counts": {
+          "favorites": 0,
+          "pinnedFavorites": 0,
+          "history": 1,
+          "progress": 1
+        },
+        "interval": 60,
+        "rows": [
+          {
+            "kind": "history",
+            "rev": 1,
+            "episodeId": "ep-1",
+            "hidden": false
+          },
+          {
+            "kind": "progress",
+            "rev": 2,
+            "episodeId": "ep-1",
+            "positionMs": 13938,
+            "completed": false
+          }
+        ]
+      },
+      "afterPause": {
+        "at": 1797774900716,
+        "revision": 3,
+        "counts": {
+          "favorites": 0,
+          "pinnedFavorites": 0,
+          "history": 1,
+          "progress": 1
+        },
+        "interval": 60,
+        "rows": [
+          {
+            "kind": "history",
+            "rev": 1,
+            "episodeId": "ep-1",
+            "hidden": false
+          },
+          {
+            "kind": "progress",
+            "rev": 3,
+            "episodeId": "ep-1",
+            "positionMs": 666389,
+            "completed": false
+          }
+        ]
+      },
+      "afterReturn": {
+        "at": 1797774903762,
+        "revision": 3,
+        "counts": {
+          "favorites": 0,
+          "pinnedFavorites": 0,
+          "history": 1,
+          "progress": 1
+        },
+        "interval": 60,
+        "rows": [
+          {
+            "kind": "history",
+            "rev": 1,
+            "episodeId": "ep-1",
+            "hidden": false
+          },
+          {
+            "kind": "progress",
+            "rev": 3,
+            "episodeId": "ep-1",
+            "positionMs": 666389,
+            "completed": false
+          }
+        ]
+      },
+      "actions": {
+        "before": 1797774897408,
+        "after": 1797774900724,
+        "action": "remote pause",
+        "audioPaused": true,
+        "readEndRevision": 2,
+        "readAfterRevision": 3
+      },
+      "steadyOperations": [],
+      "pauseOperations": [
+        {
+          "ms": 1797774898113,
+          "operation": "progress.update",
+          "episode": "ep-1",
+          "positionMs": 666389,
+          "source": "tv",
+          "receiptRevision": 3
+        }
+      ],
+      "stableTimedProgress": 0
+    },
+    "t90": {
+      "actualPlayback": "existing ARM32 TV AVD",
+      "samples": 22,
+      "moving": 22,
+      "samePid": true,
+      "allForeground": true,
+      "durationSec": 630.0,
+      "selectedCapability": 90,
+      "before": {
+        "at": 1797775017500,
+        "revision": 6,
+        "counts": {
+          "favorites": 0,
+          "pinnedFavorites": 0,
+          "history": 1,
+          "progress": 2
+        },
+        "interval": 90,
+        "rows": [
+          {
+            "kind": "progress",
+            "rev": 4,
+            "episodeId": "ep-1",
+            "positionMs": 669254,
+            "completed": false
+          },
+          {
+            "kind": "history",
+            "rev": 5,
+            "episodeId": "ep-2",
+            "hidden": false
+          },
+          {
+            "kind": "progress",
+            "rev": 6,
+            "episodeId": "ep-2",
+            "positionMs": 13650,
+            "completed": false
+          }
+        ]
+      },
+      "end": {
+        "at": 1797775649469,
+        "revision": 6,
+        "counts": {
+          "favorites": 0,
+          "pinnedFavorites": 0,
+          "history": 1,
+          "progress": 2
+        },
+        "interval": 90,
+        "rows": [
+          {
+            "kind": "progress",
+            "rev": 4,
+            "episodeId": "ep-1",
+            "positionMs": 669254,
+            "completed": false
+          },
+          {
+            "kind": "history",
+            "rev": 5,
+            "episodeId": "ep-2",
+            "hidden": false
+          },
+          {
+            "kind": "progress",
+            "rev": 6,
+            "episodeId": "ep-2",
+            "positionMs": 13650,
+            "completed": false
+          }
+        ]
+      },
+      "afterPause": {
+        "at": 1797775652850,
+        "revision": 7,
+        "counts": {
+          "favorites": 0,
+          "pinnedFavorites": 0,
+          "history": 1,
+          "progress": 2
+        },
+        "interval": 90,
+        "rows": [
+          {
+            "kind": "progress",
+            "rev": 4,
+            "episodeId": "ep-1",
+            "positionMs": 669254,
+            "completed": false
+          },
+          {
+            "kind": "history",
+            "rev": 5,
+            "episodeId": "ep-2",
+            "hidden": false
+          },
+          {
+            "kind": "progress",
+            "rev": 7,
+            "episodeId": "ep-2",
+            "positionMs": 662299,
+            "completed": false
+          }
+        ]
+      },
+      "afterReturn": {
+        "at": 1797775655915,
+        "revision": 7,
+        "counts": {
+          "favorites": 0,
+          "pinnedFavorites": 0,
+          "history": 1,
+          "progress": 2
+        },
+        "interval": 90,
+        "rows": [
+          {
+            "kind": "progress",
+            "rev": 4,
+            "episodeId": "ep-1",
+            "positionMs": 669254,
+            "completed": false
+          },
+          {
+            "kind": "history",
+            "rev": 5,
+            "episodeId": "ep-2",
+            "hidden": false
+          },
+          {
+            "kind": "progress",
+            "rev": 7,
+            "episodeId": "ep-2",
+            "positionMs": 662299,
+            "completed": false
+          }
+        ]
+      },
+      "actions": {
+        "before": 1797775649476,
+        "after": 1797775652857,
+        "action": "remote pause",
+        "audioPaused": true,
+        "readEndRevision": 6,
+        "readAfterRevision": 7
+      },
+      "steadyOperations": [],
+      "pauseOperations": [
+        {
+          "ms": 1797775650232,
+          "operation": "progress.update",
+          "episode": "ep-2",
+          "positionMs": 662299,
+          "source": "tv",
+          "receiptRevision": 7
+        }
+      ],
+      "stableTimedProgress": 0
+    },
+    "tF60": {
+      "actualPlayback": "existing ARM32 TV AVD",
+      "samples": 22,
+      "moving": 22,
+      "samePid": true,
+      "allForeground": true,
+      "durationSec": 630.0,
+      "selectedCapability": 60,
+      "before": {
+        "at": 1797776586148,
+        "revision": 2,
+        "counts": {
+          "favorites": 0,
+          "pinnedFavorites": 0,
+          "history": 1,
+          "progress": 1
+        },
+        "interval": 60,
+        "rows": [
+          {
+            "kind": "history",
+            "rev": 1,
+            "episodeId": "ep-1",
+            "hidden": false
+          },
+          {
+            "kind": "progress",
+            "rev": 2,
+            "episodeId": "ep-1",
+            "positionMs": 12709,
+            "completed": false
+          }
+        ]
+      },
+      "end": {
+        "at": 1797777218124,
+        "revision": 2,
+        "counts": {
+          "favorites": 0,
+          "pinnedFavorites": 0,
+          "history": 1,
+          "progress": 1
+        },
+        "interval": 60,
+        "rows": [
+          {
+            "kind": "history",
+            "rev": 1,
+            "episodeId": "ep-1",
+            "hidden": false
+          },
+          {
+            "kind": "progress",
+            "rev": 2,
+            "episodeId": "ep-1",
+            "positionMs": 12709,
+            "completed": false
+          }
+        ]
+      },
+      "afterPause": {
+        "at": 1797777221443,
+        "revision": 3,
+        "counts": {
+          "favorites": 0,
+          "pinnedFavorites": 0,
+          "history": 1,
+          "progress": 1
+        },
+        "interval": 60,
+        "rows": [
+          {
+            "kind": "history",
+            "rev": 1,
+            "episodeId": "ep-1",
+            "hidden": false
+          },
+          {
+            "kind": "progress",
+            "rev": 3,
+            "episodeId": "ep-1",
+            "positionMs": 647570,
+            "completed": false
+          }
+        ]
+      },
+      "afterReturn": {
+        "at": 1797777224535,
+        "revision": 3,
+        "counts": {
+          "favorites": 0,
+          "pinnedFavorites": 0,
+          "history": 1,
+          "progress": 1
+        },
+        "interval": 60,
+        "rows": [
+          {
+            "kind": "history",
+            "rev": 1,
+            "episodeId": "ep-1",
+            "hidden": false
+          },
+          {
+            "kind": "progress",
+            "rev": 3,
+            "episodeId": "ep-1",
+            "positionMs": 647570,
+            "completed": false
+          }
+        ]
+      },
+      "actions": {
+        "before": 1797777218132,
+        "after": 1797777221451,
+        "action": "remote pause",
+        "audioPaused": true,
+        "readEndRevision": 2,
+        "readAfterRevision": 3
+      },
+      "steadyOperations": [],
+      "pauseOperations": [
+        {
+          "ms": 1797777218854,
+          "operation": "progress.update",
+          "episode": "ep-1",
+          "positionMs": 647570,
+          "source": "tv",
+          "receiptRevision": 3
+        }
+      ],
+      "stableTimedProgress": 0
+    },
+    "tF90": {
+      "actualPlayback": "existing ARM32 TV AVD",
+      "samples": 22,
+      "moving": 22,
+      "samePid": true,
+      "allForeground": true,
+      "durationSec": 630.0,
+      "selectedCapability": 90,
+      "before": {
+        "at": 1797777310521,
+        "revision": 2,
+        "counts": {
+          "favorites": 0,
+          "pinnedFavorites": 0,
+          "history": 1,
+          "progress": 1
+        },
+        "interval": 90,
+        "rows": [
+          {
+            "kind": "history",
+            "rev": 1,
+            "episodeId": "ep-1",
+            "hidden": false
+          },
+          {
+            "kind": "progress",
+            "rev": 2,
+            "episodeId": "ep-1",
+            "positionMs": 12337,
+            "completed": false
+          }
+        ]
+      },
+      "end": {
+        "at": 1797777942507,
+        "revision": 2,
+        "counts": {
+          "favorites": 0,
+          "pinnedFavorites": 0,
+          "history": 1,
+          "progress": 1
+        },
+        "interval": 90,
+        "rows": [
+          {
+            "kind": "history",
+            "rev": 1,
+            "episodeId": "ep-1",
+            "hidden": false
+          },
+          {
+            "kind": "progress",
+            "rev": 2,
+            "episodeId": "ep-1",
+            "positionMs": 12337,
+            "completed": false
+          }
+        ]
+      },
+      "afterPause": {
+        "at": 1797777945862,
+        "revision": 3,
+        "counts": {
+          "favorites": 0,
+          "pinnedFavorites": 0,
+          "history": 1,
+          "progress": 1
+        },
+        "interval": 90,
+        "rows": [
+          {
+            "kind": "history",
+            "rev": 1,
+            "episodeId": "ep-1",
+            "hidden": false
+          },
+          {
+            "kind": "progress",
+            "rev": 3,
+            "episodeId": "ep-1",
+            "positionMs": 647341,
+            "completed": false
+          }
+        ]
+      },
+      "afterReturn": {
+        "at": 1797777948952,
+        "revision": 3,
+        "counts": {
+          "favorites": 0,
+          "pinnedFavorites": 0,
+          "history": 1,
+          "progress": 1
+        },
+        "interval": 90,
+        "rows": [
+          {
+            "kind": "history",
+            "rev": 1,
+            "episodeId": "ep-1",
+            "hidden": false
+          },
+          {
+            "kind": "progress",
+            "rev": 3,
+            "episodeId": "ep-1",
+            "positionMs": 647341,
+            "completed": false
+          }
+        ]
+      },
+      "actions": {
+        "before": 1797777942515,
+        "after": 1797777945869,
+        "action": "remote pause",
+        "audioPaused": true,
+        "readEndRevision": 2,
+        "readAfterRevision": 3
+      },
+      "steadyOperations": [],
+      "pauseOperations": [
+        {
+          "ms": 1797777943237,
+          "operation": "progress.update",
+          "episode": "ep-1",
+          "positionMs": 647341,
+          "source": "tv",
+          "receiptRevision": 3
+        }
+      ],
+      "stableTimedProgress": 0
+    },
+    "tFdefault": {
+      "actualPlayback": "existing ARM32 TV AVD",
+      "samples": 22,
+      "moving": 22,
+      "samePid": true,
+      "allForeground": true,
+      "durationSec": 630.0,
+      "selectedCapability": "default",
+      "before": {
+        "at": 1797775862078,
+        "revision": 2,
+        "counts": {
+          "favorites": 0,
+          "pinnedFavorites": 0,
+          "history": 1,
+          "progress": 1
+        },
+        "interval": "default",
+        "rows": [
+          {
+            "kind": "history",
+            "rev": 1,
+            "episodeId": "ep-1",
+            "hidden": false
+          },
+          {
+            "kind": "progress",
+            "rev": 2,
+            "episodeId": "ep-1",
+            "positionMs": 13133,
+            "completed": false
+          }
+        ]
+      },
+      "end": {
+        "at": 1797776494066,
+        "revision": 2,
+        "counts": {
+          "favorites": 0,
+          "pinnedFavorites": 0,
+          "history": 1,
+          "progress": 1
+        },
+        "interval": "default",
+        "rows": [
+          {
+            "kind": "history",
+            "rev": 1,
+            "episodeId": "ep-1",
+            "hidden": false
+          },
+          {
+            "kind": "progress",
+            "rev": 2,
+            "episodeId": "ep-1",
+            "positionMs": 13133,
+            "completed": false
+          }
+        ]
+      },
+      "afterPause": {
+        "at": 1797776497361,
+        "revision": 3,
+        "counts": {
+          "favorites": 0,
+          "pinnedFavorites": 0,
+          "history": 1,
+          "progress": 1
+        },
+        "interval": "default",
+        "rows": [
+          {
+            "kind": "history",
+            "rev": 1,
+            "episodeId": "ep-1",
+            "hidden": false
+          },
+          {
+            "kind": "progress",
+            "rev": 3,
+            "episodeId": "ep-1",
+            "positionMs": 648084,
+            "completed": false
+          }
+        ]
+      },
+      "afterReturn": {
+        "at": 1797776500415,
+        "revision": 3,
+        "counts": {
+          "favorites": 0,
+          "pinnedFavorites": 0,
+          "history": 1,
+          "progress": 1
+        },
+        "interval": "default",
+        "rows": [
+          {
+            "kind": "history",
+            "rev": 1,
+            "episodeId": "ep-1",
+            "hidden": false
+          },
+          {
+            "kind": "progress",
+            "rev": 3,
+            "episodeId": "ep-1",
+            "positionMs": 648084,
+            "completed": false
+          }
+        ]
+      },
+      "actions": {
+        "before": 1797776494074,
+        "after": 1797776497368,
+        "action": "remote pause",
+        "audioPaused": true,
+        "readEndRevision": 2,
+        "readAfterRevision": 3
+      },
+      "steadyOperations": [],
+      "pauseOperations": [
+        {
+          "ms": 1797776494770,
+          "operation": "progress.update",
+          "episode": "ep-1",
+          "positionMs": 648084,
+          "source": "tv",
+          "receiptRevision": 3
+        }
+      ],
+      "stableTimedProgress": 0
+    }
+  },
+  "mobileDiscovery": {
+    "有历史的原生发现页": {
+      "historyTitle": 1,
+      "synthTitle": true,
+      "pairedQuickFavorites": false,
+      "historyAll": true
+    },
+    "全部进入历史": {
+      "screen": true,
+      "card": true
+    },
+    "网站离线后重启发现页": {
+      "historyTitle": 1,
+      "synthTitle": true,
+      "pairedQuickFavorites": false,
+      "historyAll": true
+    },
+    "隐藏唯一条目": {
+      "allHidden": true,
+      "home": {
+        "historyTitle": 0,
+        "synthTitle": true,
+        "pairedQuickFavorites": false,
+        "historyAll": false
+      },
+      "stillRetainsProgress": true,
+      "afterExplicitConflictResolution": true
+    },
+    "关闭继续观看专题": {
+      "historyTitle": 0,
+      "synthTitle": true,
+      "pairedQuickFavorites": false,
+      "historyAll": false
+    },
+    "重新开启继续观看专题": {
+      "historyTitle": 1,
+      "synthTitle": true,
+      "pairedQuickFavorites": false,
+      "historyAll": true
+    },
+    "私密空间": {
+      "nativePrivateModeVerified": true,
+      "syntheticPublicSeriesExposed": false,
+      "visibleNativeHistoryAll": false
+    }
+  },
+  "crossDevice": {
+    "phoneEvent": {
+      "episode": "ep-2",
+      "positionMs": 353216,
+      "revision": 30
+    },
+    "phoneToTV": {
+      "episode": "ep-2",
+      "websiteMs": 353216,
+      "nativeFrames": [
+        {
+          "seconds": 359.0,
+          "score": 0.7341,
+          "videoTop": 0
+        },
+        {
+          "seconds": 361.0,
+          "score": 0.9171,
+          "videoTop": 0
+        }
+      ],
+      "deltaMs": 5784,
+      "matchesWithin25s": true
+    },
+    "tvEvent": {
+      "episode": "ep-2",
+      "positionMs": 460161,
+      "revision": 38,
+      "method": "TV dedicated fast-forward keys followed by native pause"
+    },
+    "tvToPhone": {
+      "episode": "ep-2",
+      "websiteMs": 460161,
+      "nativeFrames": [
+        {
+          "seconds": 466.0,
+          "score": 0.9344,
+          "videoTop": 63
+        },
+        {
+          "seconds": 468.0,
+          "score": 0.933,
+          "videoTop": 63
+        }
+      ],
+      "deltaMs": 5839,
+      "matchesWithin25s": true
+    },
+    "finalPhonePause": {
+      "episode": "ep-2",
+      "positionMs": 460161,
+      "revision": 38
+    }
+  },
+  "tvScenarios": {
+    "电视自动下一集": {
+      "separateSyntheticMember": true,
+      "completedDuringWindow": true,
+      "nextEpisodeObserved": true,
+      "oldBeforeNew": true,
+      "receivedOps": [
+        [
+          "progress.update",
+          "ep-1",
+          1117387
+        ],
+        [
+          "progress.complete",
+          "ep-1",
+          1150000
+        ],
+        [
+          "history.update",
+          "ep-2",
+          null
+        ],
+        [
+          "progress.update",
+          "ep-2",
+          12069
+        ]
+      ],
+      "nativeAudio": true
+    },
+    "电视真正退后台": {
+      "revisions": [
+        38,
+        39
+      ],
+      "ops": [
+        [
+          "progress.update",
+          "ep-2",
+          26357
+        ]
+      ],
+      "audioStopped": true
+    }
+  },
+  "extra": {
+    "forceKill": {
+      "beforeRevision": 9,
+      "playingAfterRevision": 9,
+      "afterKillRevision": 9,
+      "same": true
+    },
+    "offline": {
+      "old": {
+        "ep-1": 721391,
+        "ep-2": 887103
+      },
+      "whileOffline": {
+        "ep-1": 721391,
+        "ep-2": 887103
+      },
+      "reconnected": {
+        "ep-1": 721391,
+        "ep-2": 914538
+      },
+      "isolatedSiteOnly": true
+    },
+    "favoriteWhilePlaying": {
+      "audioAfter": true,
+      "ops": [
+        {
+          "ms": 1797775149243,
+          "operation": "favorite.add",
+          "episode": null,
+          "positionMs": null,
+          "source": "mobile_or_test_fixture"
+        }
+      ],
+      "favoriteCountBefore": 0,
+      "favoriteCountAfter": 1
+    },
+    "refreshWhilePlaying": {
+      "audioAfter": true,
+      "ops": []
+    },
+    "completion": {
+      "completeOperations": [
+        {
+          "ms": 1797775221178,
+          "operation": "progress.complete",
+          "episode": "ep-1",
+          "positionMs": 1150000,
+          "source": "mobile_or_test_fixture"
+        }
+      ],
+      "progressRows": [
+        {
+          "kind": "progress",
+          "rev": 17,
+          "episodeId": "ep-2",
+          "positionMs": 917889,
+          "completed": false
+        },
+        {
+          "kind": "progress",
+          "rev": 20,
+          "episodeId": "ep-1",
+          "positionMs": 1150000,
+          "completed": true
+        }
+      ]
+    },
+    "settingsConflict": {
+      "baseline": "system",
+      "local": "light",
+      "other": "dark",
+      "visibleFields": 2,
+      "choiceDialog": true
+    },
+    "跨端晚到暂停的保护": {
+      "nativeStatus": "观影同步 · 1 项冲突待处理",
+      "peerEventMs": 460161,
+      "websiteStayedAtPeerRevision": 38
+    },
+    "浮窗播放中手动立即同步": {
+      "audioAtReadback": true,
+      "revisions": [
+        43,
+        44
+      ],
+      "acceptedProgress": [
+        {
+          "ms": 1797778946341,
+          "operation": "progress.update",
+          "episode": "ep-2",
+          "positionMs": 498096,
+          "source": "mobile_or_test_fixture"
+        }
+      ]
+    }
+  },
+  "account": {
+    "accountA": {
+      "verifiedAccount": "A",
+      "cloudCounts": {
+        "favorites": 1,
+        "pinnedFavorites": 0,
+        "history": 1,
+        "progress": 2
+      }
+    },
+    "toggleEnabledDisabled": {
+      "offStateObserved": true,
+      "backOn": true
+    },
+    "accountB": {
+      "verifiedAccount": "B",
+      "home": {
+        "historyTitle": 1,
+        "synthTitle": false,
+        "pairedQuickFavorites": false,
+        "historyAll": false
+      },
+      "websiteCounts": {
+        "favorites": 0,
+        "pinnedFavorites": 0,
+        "history": 0,
+        "progress": 0
+      }
+    },
+    "onlySyntheticBDeviceRevoked": {
+      "revoked": 1
+    },
+    "revokedCurrentDevice": {
+      "loginRequired": true
+    },
+    "returnedA": {
+      "verifiedAccount": "A",
+      "home": {
+        "historyTitle": 1,
+        "synthTitle": true,
+        "pairedQuickFavorites": false,
+        "historyAll": true
+      },
+      "cloudCounts": {
+        "favorites": 1,
+        "pinnedFavorites": 0,
+        "history": 1,
+        "progress": 2
+      }
+    }
+  },
+  "fullScreen": {
+    "width": 1280,
+    "height": 720,
+    "audio": true
+  },
+  "otherRunErrors": {},
+  "supplementaryUiRemaining": {},
+  "events": [
+    {
+      "ms": 1797771844123,
+      "operation": "media.upsert",
+      "episode": null,
+      "positionMs": null,
+      "source": "mobile_or_test_fixture"
+    },
+    {
+      "ms": 1797771844123,
+      "operation": "source.bind",
+      "episode": null,
+      "positionMs": null,
+      "source": "mobile_or_test_fixture"
+    },
+    {
+      "ms": 1797771844123,
+      "operation": "history.update",
+      "episode": "ep-1",
+      "positionMs": null,
+      "source": "mobile_or_test_fixture"
+    },
+    {
+      "ms": 1797771844155,
+      "operation": "progress.update",
+      "episode": "ep-1",
+      "positionMs": 1964,
+      "source": "mobile_or_test_fixture"
+    },
+    {
+      "ms": 1797772522456,
+      "operation": "progress.update",
+      "episode": "ep-1",
+      "positionMs": 677681,
+      "source": "mobile_or_test_fixture"
+    },
+    {
+      "ms": 1797772782377,
+      "operation": "progress.update",
+      "episode": "ep-1",
+      "positionMs": 721391,
+      "source": "mobile_or_test_fixture"
+    },
+    {
+      "ms": 1797772784489,
+      "operation": "history.update",
+      "episode": "ep-2",
+      "positionMs": null,
+      "source": "mobile_or_test_fixture"
+    },
+    {
+      "ms": 1797772784517,
+      "operation": "progress.update",
+      "episode": "ep-2",
+      "positionMs": 1956,
+      "source": "mobile_or_test_fixture"
+    },
+    {
+      "ms": 1797773419730,
+      "operation": "progress.update",
+      "episode": "ep-2",
+      "positionMs": 636952,
+      "source": "mobile_or_test_fixture"
+    },
+    {
+      "ms": 1797773466001,
+      "operation": "progress.update",
+      "episode": "ep-2",
+      "positionMs": 250212,
+      "source": "mobile_or_test_fixture"
+    },
+    {
+      "ms": 1797774102997,
+      "operation": "progress.update",
+      "episode": "ep-2",
+      "positionMs": 887103,
+      "source": "mobile_or_test_fixture"
+    },
+    {
+      "ms": 1797774171572,
+      "operation": "progress.update",
+      "episode": "ep-2",
+      "positionMs": 914538,
+      "source": "mobile_or_test_fixture"
+    },
+    {
+      "ms": 1797774244502,
+      "operation": "progress.update",
+      "episode": "ep-2",
+      "positionMs": 250241,
+      "source": "mobile_or_test_fixture"
+    },
+    {
+      "ms": 1797774245616,
+      "operation": "media.upsert",
+      "episode": null,
+      "positionMs": null,
+      "source": "tv",
+      "receiptRevision": 1
+    },
+    {
+      "ms": 1797774245616,
+      "operation": "source.bind",
+      "episode": null,
+      "positionMs": null,
+      "source": "tv",
+      "receiptRevision": 1
+    },
+    {
+      "ms": 1797774245616,
+      "operation": "history.update",
+      "episode": "ep-1",
+      "positionMs": null,
+      "source": "tv",
+      "receiptRevision": 1
+    },
+    {
+      "ms": 1797774245671,
+      "operation": "progress.update",
+      "episode": "ep-1",
+      "positionMs": 13938,
+      "source": "tv",
+      "receiptRevision": 2
+    },
+    {
+      "ms": 1797774248393,
+      "operation": "progress.update",
+      "episode": "ep-2",
+      "positionMs": 254140,
+      "source": "mobile_or_test_fixture"
+    },
+    {
+      "ms": 1797774883912,
+      "operation": "progress.update",
+      "episode": "ep-2",
+      "positionMs": 889586,
+      "source": "mobile_or_test_fixture"
+    },
+    {
+      "ms": 1797774898113,
+      "operation": "progress.update",
+      "episode": "ep-1",
+      "positionMs": 666389,
+      "source": "tv",
+      "receiptRevision": 3
+    },
+    {
+      "ms": 1797774984819,
+      "operation": "progress.update",
+      "episode": "ep-1",
+      "positionMs": 669254,
+      "source": "tv",
+      "receiptRevision": 4
+    },
+    {
+      "ms": 1797775000161,
+      "operation": "history.update",
+      "episode": "ep-2",
+      "positionMs": null,
+      "source": "tv",
+      "receiptRevision": 5
+    },
+    {
+      "ms": 1797775000205,
+      "operation": "progress.update",
+      "episode": "ep-2",
+      "positionMs": 13650,
+      "source": "tv",
+      "receiptRevision": 6
+    },
+    {
+      "ms": 1797775146303,
+      "operation": "progress.update",
+      "episode": "ep-2",
+      "positionMs": 893324,
+      "source": "mobile_or_test_fixture"
+    },
+    {
+      "ms": 1797775149243,
+      "operation": "favorite.add",
+      "episode": null,
+      "positionMs": null,
+      "source": "mobile_or_test_fixture"
+    },
+    {
+      "ms": 1797775192456,
+      "operation": "history.update",
+      "episode": "ep-1",
+      "positionMs": null,
+      "source": "mobile_or_test_fixture"
+    },
+    {
+      "ms": 1797775192482,
+      "operation": "progress.update",
+      "episode": "ep-2",
+      "positionMs": 917889,
+      "source": "mobile_or_test_fixture"
+    },
+    {
+      "ms": 1797775207547,
+      "operation": "progress.update",
+      "episode": "ep-1",
+      "positionMs": 1136495,
+      "source": "mobile_or_test_fixture"
+    },
+    {
+      "ms": 1797775221148,
+      "operation": "history.update",
+      "episode": "ep-2",
+      "positionMs": null,
+      "source": "mobile_or_test_fixture"
+    },
+    {
+      "ms": 1797775221178,
+      "operation": "progress.complete",
+      "episode": "ep-1",
+      "positionMs": 1150000,
+      "source": "mobile_or_test_fixture"
+    },
+    {
+      "ms": 1797775650232,
+      "operation": "progress.update",
+      "episode": "ep-2",
+      "positionMs": 662299,
+      "source": "tv",
+      "receiptRevision": 7
+    },
+    {
+      "ms": 1797775793355,
+      "operation": "history.hide",
+      "episode": null,
+      "positionMs": null,
+      "source": "mobile_or_test_fixture"
+    },
+    {
+      "ms": 1797775859058,
+      "operation": "history.update",
+      "episode": "ep-2",
+      "positionMs": null,
+      "source": "mobile_or_test_fixture"
+    },
+    {
+      "ms": 1797775859093,
+      "operation": "progress.update",
+      "episode": "ep-2",
+      "positionMs": 200102,
+      "source": "mobile_or_test_fixture"
+    },
+    {
+      "ms": 1797775859760,
+      "operation": "media.upsert",
+      "episode": null,
+      "positionMs": null,
+      "source": "tv",
+      "receiptRevision": 1
+    },
+    {
+      "ms": 1797775859760,
+      "operation": "source.bind",
+      "episode": null,
+      "positionMs": null,
+      "source": "tv",
+      "receiptRevision": 1
+    },
+    {
+      "ms": 1797775859760,
+      "operation": "history.update",
+      "episode": "ep-1",
+      "positionMs": null,
+      "source": "tv",
+      "receiptRevision": 1
+    },
+    {
+      "ms": 1797775859798,
+      "operation": "progress.update",
+      "episode": "ep-1",
+      "positionMs": 13133,
+      "source": "tv",
+      "receiptRevision": 2
+    },
+    {
+      "ms": 1797776494285,
+      "operation": "progress.update",
+      "episode": "ep-2",
+      "positionMs": 835343,
+      "source": "mobile_or_test_fixture"
+    },
+    {
+      "ms": 1797776494770,
+      "operation": "progress.update",
+      "episode": "ep-1",
+      "positionMs": 648084,
+      "source": "tv",
+      "receiptRevision": 3
+    },
+    {
+      "ms": 1797776545637,
+      "operation": "progress.update",
+      "episode": "ep-2",
+      "positionMs": 200119,
+      "source": "mobile_or_test_fixture"
+    },
+    {
+      "ms": 1797776583946,
+      "operation": "media.upsert",
+      "episode": null,
+      "positionMs": null,
+      "source": "tv",
+      "receiptRevision": 1
+    },
+    {
+      "ms": 1797776583946,
+      "operation": "source.bind",
+      "episode": null,
+      "positionMs": null,
+      "source": "tv",
+      "receiptRevision": 1
+    },
+    {
+      "ms": 1797776583946,
+      "operation": "history.update",
+      "episode": "ep-1",
+      "positionMs": null,
+      "source": "tv",
+      "receiptRevision": 1
+    },
+    {
+      "ms": 1797776583981,
+      "operation": "progress.update",
+      "episode": "ep-1",
+      "positionMs": 12709,
+      "source": "tv",
+      "receiptRevision": 2
+    },
+    {
+      "ms": 1797777180821,
+      "operation": "progress.update",
+      "episode": "ep-2",
+      "positionMs": 835332,
+      "source": "mobile_or_test_fixture"
+    },
+    {
+      "ms": 1797777218854,
+      "operation": "progress.update",
+      "episode": "ep-1",
+      "positionMs": 647570,
+      "source": "tv",
+      "receiptRevision": 3
+    },
+    {
+      "ms": 1797777232045,
+      "operation": "progress.update",
+      "episode": "ep-2",
+      "positionMs": 200113,
+      "source": "mobile_or_test_fixture"
+    },
+    {
+      "ms": 1797777235024,
+      "operation": "progress.update",
+      "episode": "ep-2",
+      "positionMs": 203147,
+      "source": "mobile_or_test_fixture"
+    },
+    {
+      "ms": 1797777308187,
+      "operation": "media.upsert",
+      "episode": null,
+      "positionMs": null,
+      "source": "tv",
+      "receiptRevision": 1
+    },
+    {
+      "ms": 1797777308187,
+      "operation": "source.bind",
+      "episode": null,
+      "positionMs": null,
+      "source": "tv",
+      "receiptRevision": 1
+    },
+    {
+      "ms": 1797777308187,
+      "operation": "history.update",
+      "episode": "ep-1",
+      "positionMs": null,
+      "source": "tv",
+      "receiptRevision": 1
+    },
+    {
+      "ms": 1797777308220,
+      "operation": "progress.update",
+      "episode": "ep-1",
+      "positionMs": 12337,
+      "source": "tv",
+      "receiptRevision": 2
+    },
+    {
+      "ms": 1797777870308,
+      "operation": "progress.update",
+      "episode": "ep-2",
+      "positionMs": 838374,
+      "source": "mobile_or_test_fixture"
+    },
+    {
+      "ms": 1797777943237,
+      "operation": "progress.update",
+      "episode": "ep-1",
+      "positionMs": 647341,
+      "source": "tv",
+      "receiptRevision": 3
+    },
+    {
+      "ms": 1797777997222,
+      "operation": "progress.update",
+      "episode": "ep-2",
+      "positionMs": 353216,
+      "source": "mobile_or_test_fixture"
+    },
+    {
+      "ms": 1797778118311,
+      "operation": "progress.update",
+      "episode": "ep-2",
+      "positionMs": 353216,
+      "source": "tv",
+      "receiptRevision": 31
+    },
+    {
+      "ms": 1797778167923,
+      "operation": "progress.update",
+      "episode": "ep-2",
+      "positionMs": 380999,
+      "source": "tv",
+      "receiptRevision": 32
+    },
+    {
+      "ms": 1797778169301,
+      "operation": "progress.update",
+      "episode": "ep-2",
+      "positionMs": 396651,
+      "source": "tv",
+      "receiptRevision": 33
+    },
+    {
+      "ms": 1797778170713,
+      "operation": "progress.update",
+      "episode": "ep-2",
+      "positionMs": 411651,
+      "source": "tv",
+      "receiptRevision": 34
+    },
+    {
+      "ms": 1797778172127,
+      "operation": "progress.update",
+      "episode": "ep-2",
+      "positionMs": 426651,
+      "source": "tv",
+      "receiptRevision": 35
+    },
+    {
+      "ms": 1797778173508,
+      "operation": "progress.update",
+      "episode": "ep-2",
+      "positionMs": 442675,
+      "source": "tv",
+      "receiptRevision": 36
+    },
+    {
+      "ms": 1797778174896,
+      "operation": "progress.update",
+      "episode": "ep-2",
+      "positionMs": 457675,
+      "source": "tv",
+      "receiptRevision": 37
+    },
+    {
+      "ms": 1797778178214,
+      "operation": "progress.update",
+      "episode": "ep-2",
+      "positionMs": 460161,
+      "source": "tv",
+      "receiptRevision": 38
+    },
+    {
+      "ms": 1797778405720,
+      "operation": "progress.update",
+      "episode": "ep-1",
+      "positionMs": 647347,
+      "source": "tv",
+      "receiptRevision": 4
+    },
+    {
+      "ms": 1797778410169,
+      "operation": "progress.update",
+      "episode": "ep-1",
+      "positionMs": 649049,
+      "source": "tv",
+      "receiptRevision": 5
+    },
+    {
+      "ms": 1797778421836,
+      "operation": "progress.update",
+      "episode": "ep-1",
+      "positionMs": 670422,
+      "source": "tv",
+      "receiptRevision": 6
+    },
+    {
+      "ms": 1797778423217,
+      "operation": "progress.update",
+      "episode": "ep-1",
+      "positionMs": 685422,
+      "source": "tv",
+      "receiptRevision": 7
+    },
+    {
+      "ms": 1797778424482,
+      "operation": "progress.update",
+      "episode": "ep-1",
+      "positionMs": 700680,
+      "source": "tv",
+      "receiptRevision": 8
+    },
+    {
+      "ms": 1797778425904,
+      "operation": "progress.update",
+      "episode": "ep-1",
+      "positionMs": 716757,
+      "source": "tv",
+      "receiptRevision": 9
+    },
+    {
+      "ms": 1797778427242,
+      "operation": "progress.update",
+      "episode": "ep-1",
+      "positionMs": 731757,
+      "source": "tv",
+      "receiptRevision": 10
+    },
+    {
+      "ms": 1797778428574,
+      "operation": "progress.update",
+      "episode": "ep-1",
+      "positionMs": 747323,
+      "source": "tv",
+      "receiptRevision": 11
+    },
+    {
+      "ms": 1797778429922,
+      "operation": "progress.update",
+      "episode": "ep-1",
+      "positionMs": 762323,
+      "source": "tv",
+      "receiptRevision": 12
+    },
+    {
+      "ms": 1797778432406,
+      "operation": "progress.update",
+      "episode": "ep-1",
+      "positionMs": 778323,
+      "source": "tv",
+      "receiptRevision": 13
+    },
+    {
+      "ms": 1797778433718,
+      "operation": "progress.update",
+      "episode": "ep-1",
+      "positionMs": 794064,
+      "source": "tv",
+      "receiptRevision": 14
+    },
+    {
+      "ms": 1797778435067,
+      "operation": "progress.update",
+      "episode": "ep-1",
+      "positionMs": 809064,
+      "source": "tv",
+      "receiptRevision": 15
+    },
+    {
+      "ms": 1797778436354,
+      "operation": "progress.update",
+      "episode": "ep-1",
+      "positionMs": 824400,
+      "source": "tv",
+      "receiptRevision": 16
+    },
+    {
+      "ms": 1797778437787,
+      "operation": "progress.update",
+      "episode": "ep-1",
+      "positionMs": 839400,
+      "source": "tv",
+      "receiptRevision": 17
+    },
+    {
+      "ms": 1797778439119,
+      "operation": "progress.update",
+      "episode": "ep-1",
+      "positionMs": 854400,
+      "source": "tv",
+      "receiptRevision": 18
+    },
+    {
+      "ms": 1797778440455,
+      "operation": "progress.update",
+      "episode": "ep-1",
+      "positionMs": 870116,
+      "source": "tv",
+      "receiptRevision": 19
+    },
+    {
+      "ms": 1797778442941,
+      "operation": "progress.update",
+      "episode": "ep-1",
+      "positionMs": 885260,
+      "source": "tv",
+      "receiptRevision": 20
+    },
+    {
+      "ms": 1797778444288,
+      "operation": "progress.update",
+      "episode": "ep-1",
+      "positionMs": 900398,
+      "source": "tv",
+      "receiptRevision": 21
+    },
+    {
+      "ms": 1797778445628,
+      "operation": "progress.update",
+      "episode": "ep-1",
+      "positionMs": 916546,
+      "source": "tv",
+      "receiptRevision": 22
+    },
+    {
+      "ms": 1797778446976,
+      "operation": "progress.update",
+      "episode": "ep-1",
+      "positionMs": 931546,
+      "source": "tv",
+      "receiptRevision": 23
+    },
+    {
+      "ms": 1797778448262,
+      "operation": "progress.update",
+      "episode": "ep-1",
+      "positionMs": 947109,
+      "source": "tv",
+      "receiptRevision": 24
+    },
+    {
+      "ms": 1797778449690,
+      "operation": "progress.update",
+      "episode": "ep-1",
+      "positionMs": 962109,
+      "source": "tv",
+      "receiptRevision": 25
+    },
+    {
+      "ms": 1797778451050,
+      "operation": "progress.update",
+      "episode": "ep-1",
+      "positionMs": 977109,
+      "source": "tv",
+      "receiptRevision": 26
+    },
+    {
+      "ms": 1797778453518,
+      "operation": "progress.update",
+      "episode": "ep-1",
+      "positionMs": 994218,
+      "source": "tv",
+      "receiptRevision": 27
+    },
+    {
+      "ms": 1797778454796,
+      "operation": "progress.update",
+      "episode": "ep-1",
+      "positionMs": 1009218,
+      "source": "tv",
+      "receiptRevision": 28
+    },
+    {
+      "ms": 1797778456206,
+      "operation": "progress.update",
+      "episode": "ep-1",
+      "positionMs": 1024372,
+      "source": "tv",
+      "receiptRevision": 29
+    },
+    {
+      "ms": 1797778457544,
+      "operation": "progress.update",
+      "episode": "ep-1",
+      "positionMs": 1039372,
+      "source": "tv",
+      "receiptRevision": 30
+    },
+    {
+      "ms": 1797778458908,
+      "operation": "progress.update",
+      "episode": "ep-1",
+      "positionMs": 1054372,
+      "source": "tv",
+      "receiptRevision": 31
+    },
+    {
+      "ms": 1797778460240,
+      "operation": "progress.update",
+      "episode": "ep-1",
+      "positionMs": 1070110,
+      "source": "tv",
+      "receiptRevision": 32
+    },
+    {
+      "ms": 1797778461520,
+      "operation": "progress.update",
+      "episode": "ep-1",
+      "positionMs": 1085110,
+      "source": "tv",
+      "receiptRevision": 33
+    },
+    {
+      "ms": 1797778464055,
+      "operation": "progress.update",
+      "episode": "ep-1",
+      "positionMs": 1101352,
+      "source": "tv",
+      "receiptRevision": 34
+    },
+    {
+      "ms": 1797778465322,
+      "operation": "progress.update",
+      "episode": "ep-1",
+      "positionMs": 1117387,
+      "source": "tv",
+      "receiptRevision": 35
+    },
+    {
+      "ms": 1797778504127,
+      "operation": "progress.complete",
+      "episode": "ep-1",
+      "positionMs": 1150000,
+      "source": "tv",
+      "receiptRevision": 36
+    },
+    {
+      "ms": 1797778519500,
+      "operation": "history.update",
+      "episode": "ep-2",
+      "positionMs": null,
+      "source": "tv",
+      "receiptRevision": 37
+    },
+    {
+      "ms": 1797778519537,
+      "operation": "progress.update",
+      "episode": "ep-2",
+      "positionMs": 12069,
+      "source": "tv",
+      "receiptRevision": 38
+    },
+    {
+      "ms": 1797778534955,
+      "operation": "progress.update",
+      "episode": "ep-2",
+      "positionMs": 26357,
+      "source": "tv",
+      "receiptRevision": 39
+    },
+    {
+      "ms": 1797778579083,
+      "operation": "history.hide",
+      "episode": null,
+      "positionMs": null,
+      "source": "mobile_or_test_fixture"
+    },
+    {
+      "ms": 1797778759674,
+      "operation": "history.update",
+      "episode": "ep-2",
+      "positionMs": null,
+      "source": "mobile_or_test_fixture"
+    },
+    {
+      "ms": 1797778759708,
+      "operation": "progress.update",
+      "episode": "ep-2",
+      "positionMs": 460161,
+      "source": "mobile_or_test_fixture"
+    },
+    {
+      "ms": 1797778760231,
+      "operation": "progress.update",
+      "episode": "ep-2",
+      "positionMs": 471571,
+      "source": "mobile_or_test_fixture"
+    },
+    {
+      "ms": 1797778923335,
+      "operation": "progress.update",
+      "episode": "ep-2",
+      "positionMs": 474140,
+      "source": "mobile_or_test_fixture"
+    },
+    {
+      "ms": 1797778946341,
+      "operation": "progress.update",
+      "episode": "ep-2",
+      "positionMs": 498096,
+      "source": "mobile_or_test_fixture"
+    }
+  ],
+  "cleanup": {
+    "privatePortsClosed": true,
+    "noPersonalDataDeleted": true,
+    "mobileOriginalPreserved": true,
+    "temporaryTrustFilesRemoved": true,
+    "dedicatedTvShutdownRequested": true,
+    "tvQaRemoved": true,
+    "defaultMuMuLeftAvailable": true,
+    "mobileQaRemoved": true,
+    "tvOriginalPreserved": true,
+    "dedicatedTvDisconnected": true,
+    "defaultMuMuStillConnected": true
+  },
+  "deployment": false,
+  "physicalHardware": false
+}

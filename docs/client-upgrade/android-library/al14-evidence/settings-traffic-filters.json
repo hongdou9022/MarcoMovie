@@ -1,0 +1,7 @@
+{
+  "basis": "production key dispatch on host JVM; not a native measured HTTP rate",
+  "checks": {
+    "mobile": 27,
+    "tv": 27
+  }
+}

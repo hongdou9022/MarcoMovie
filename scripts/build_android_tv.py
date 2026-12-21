@@ -32,8 +32,27 @@ BUILD = MODULE / 'build'
 ABIS = ('armeabi-v7a',)
 
 
+TV_PYTHON_STAMP = 'assets/python-native/runtime-version.txt'
+TV_PYTHON_SOURCES = ('assets/python-native/android_runner.py', 'assets/python-native/base/spider.py')
+
+
+def tv_python_stamp(resources, runtime_seed):
+    """Version both files copied by NativePythonEngine from the actual aapt2 output."""
+    digest = hashlib.sha256(runtime_seed)
+    names = resources.namelist()
+    for name in TV_PYTHON_SOURCES:
+        if names.count(name) != 1:
+            raise RuntimeError(f'TV Python asset missing or duplicated: {name}')
+        source = resources.read(name)
+        if not source.strip():
+            raise RuntimeError(f'Empty TV Python asset: {name}')
+        compile(source, name, 'exec')
+        digest.update(hashlib.sha256(source).digest())
+    return (digest.hexdigest()[:16] + '\n').encode('ascii')
+
+
 def build_tv_python_runtime():
-    native_libs, assets = build_python_module(MODULE, abis=ABIS)
+    native_libs, assets = build_python_module(MODULE, abis=ABIS, stamp_at_packaging=True)
     ndk = toolchain()
     for abi in ABIS:
         unpack = BUILD / 'python/unpack' / abi
@@ -236,8 +255,10 @@ def main():
     )
 
     with zipfile.ZipFile(BUILD / 'resources.apk') as source, zipfile.ZipFile(BUILD / 'unsigned.apk', 'w', zipfile.ZIP_DEFLATED, compresslevel=9) as dest:
+        runtime_seed = source.read(TV_PYTHON_STAMP)
+        stamp = tv_python_stamp(source, runtime_seed)
         for entry in source.infolist():
-            dest.writestr(entry, source.read(entry.filename))
+            dest.writestr(entry, stamp if entry.filename == TV_PYTHON_STAMP else source.read(entry.filename))
         for dex in (BUILD / 'dex').glob('*.dex'):
             dest.write(dex, dex.name)
         for name, data in java_resources.items():
@@ -266,6 +287,9 @@ def main():
 
     run(exe(SDK, 'zipalign'), '-c', '4', apk, capture=True)
     badging = run(exe(SDK, 'aapt'), 'dump', 'badging', apk, capture=True)
+    with zipfile.ZipFile(apk) as signed:
+        if signed.read(TV_PYTHON_STAMP) != tv_python_stamp(signed, runtime_seed):
+            raise RuntimeError('Signed TV Python runtime differs from packaged resources')
     digest = hashlib.sha256(apk.read_bytes()).hexdigest()
 
     git_commit = ''

@@ -1,0 +1,10 @@
+{
+  "basis": "native QA playback against own direct source; not physical hardware",
+  "cases": {
+    "P09": {
+      "status": "NOT VERIFIED",
+      "samples": []
+    }
+  },
+  "blocker": "ValueError"
+}

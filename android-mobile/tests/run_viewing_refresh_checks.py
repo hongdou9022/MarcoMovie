@@ -1,0 +1,16 @@
+"""Guard ordering of explicit sync and conflict UI refreshes."""
+from pathlib import Path
+
+src = Path(__file__).resolve().parents[1] / "src/main/java/com/pilipala/marcomovie"
+library = (src / "ViewingLibrary.java").read_text("utf-8")
+notify = library.split("private void runAndNotify(", 1)[1].split("static void show(", 1)[0]
+assert notify.index('setting+"retry"') < notify.index("IO.execute(")
+assert notify.index("run();") < notify.index("runOnUiThread") < notify.index("a.current != screen") < notify.index("check();") < notify.index("updated.run()")
+for action in ("confirmHistory", "progressChoices", "resolve"):
+    body = library.split("private void " + action + "(", 1)[1].split("    private ", 1)[0]
+    assert "runAndNotify(updated)" in body, action
+assert 'remove(setting+"play."+e.getKey())' in library
+projection = library.split("String previousHistory=", 1)[1].split("private void run()", 1)[0]
+assert projection.index("ed.commit()") < projection.index("WatchHistory.bumpRevision()")
+assert "shell.refreshDynamicPill(false)" in (src / "MobileLibraryPage.java").read_text("utf-8")
+print("PASS viewing sync projection and callback ordering")

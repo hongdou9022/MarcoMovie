@@ -1,0 +1,19 @@
+from pathlib import Path
+root=Path(__file__).resolve().parents[1]
+src=root/"src/main/java/com/pilipala/marcomovie"
+helper=(src/"LibraryPoster.java").read_text("utf8")
+library=(src/"ViewingLibrary.java").read_text("utf8")
+binding=(src/"FavoritesScreen.java").read_text("utf8")
+assert 'site.startsWith("ct@" + owner + "@ct_")' in helper
+assert 'a.privateMode' in helper and 'accountGeneration(a)' in helper
+assert 'site.equals(candidate.key)' in helper and 'a.loadDetail(requested, id' in helper
+assert 'id.equals(video.id)' in helper and 'Cms.isHttp(video.poster)' in helper
+assert 'active.size() >= 3' in helper and 'failed.containsKey(key)' in helper
+assert 'row.optString("poster").isEmpty()' in helper
+assert 'Prefs.FAVORITES, Prefs.WATCH_HISTORY' in helper
+assert 'LibraryPoster.cached(raw,owner,site,id)' in library
+assert 'LibraryPoster.load(a, site, id, image)' in binding
+assert 'getGlobalVisibleRect(bounds)' in binding
+page=(src/'MobileLibraryPage.java').read_text("utf8")
+assert 'e.site, e.id, pic)' in page
+print("PASS visible account-scoped artwork fallback")

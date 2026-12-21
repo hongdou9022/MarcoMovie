@@ -1,6 +1,10 @@
 import { Hono } from "hono";
 import { type AppEnv, type Environ, type Job, Fault, noStore } from "./common";
 import { authRoutes } from "./auth";
+import {libraryRoutes} from "./library/routes";
+import {maintainLibrary} from "./library/maintenance";
+import {capabilities} from "./library/service";
+import {LibraryFault} from "./library/model";
 import { clientRoutes, expire } from "./clients";
 import { subscriptions } from "./subscriptions";
 import { compensate } from "./publishing";
@@ -19,11 +23,13 @@ authRoutes(app);
 subscriptions(app);
 feedRoutes(app);
 clientRoutes(app);
+libraryRoutes(app);
 app.get("/api/v2/me/capabilities", async (c) =>
   c.json({
     version: 2,
     managedSubscription: true,
     danmu: false,
+    ...await capabilities(c),
   }),
 );
 app.get("/", (c) =>
@@ -49,7 +55,7 @@ app.onError((e, c) => {
     status = 409;
     code = "conflict";
   }
-  return c.json({ error: code, requestId: c.get("requestId") }, status as any);
+  return c.json({ error: code, requestId: c.get("requestId"), ...(e instanceof LibraryFault?e.details:{}) }, status as any);
 });
 export default {
   fetch: app.fetch,
@@ -63,6 +69,7 @@ export default {
         ? daily(env, controller.scheduledTime)
         : Promise.all([
             compensate(env),
+            maintainLibrary(env,controller.scheduledTime),
             expire(env.DB, controller.scheduledTime),
           ]),
     );

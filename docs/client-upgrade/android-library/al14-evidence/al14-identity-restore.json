@@ -1,0 +1,205 @@
+{
+  "method": "local standard SQLite physical backup of synthetic 0007 fixture then 0008 and identical extension replay; NOT actual D1 remote time travel",
+  "accounts": 10,
+  "distinctTitlesPerAccount": 5000,
+  "sourceBindingsPerTitle": 5,
+  "v1": {
+    "digest": "8df29fbdb389b7366b26821193b54d14a5770a803bf74221aeb908262ecda819",
+    "totals": {
+      "entities": {
+        "alias": 10,
+        "favorite": 5000,
+        "history": 2000,
+        "media": 50000,
+        "progress": 50000,
+        "source": 250000
+      },
+      "rollups": [
+        5000,
+        100,
+        2000,
+        50000
+      ]
+    },
+    "bytes": 294662144
+  },
+  "v2AfterMigrationBytes": 294666240,
+  "v2Replay": {
+    "digest": "28470faa19b26a08f87881605c6d3308d94cd70ca9c35a243eded1867f80aa7e",
+    "totals": {
+      "entities": {
+        "alias": 10,
+        "favorite": 5000,
+        "history": 2000,
+        "media": 50000,
+        "progress": 50000,
+        "source": 250000
+      },
+      "rollups": [
+        5000,
+        100,
+        2000,
+        50000
+      ]
+    },
+    "extensions": 590,
+    "bytes": 294666240
+  },
+  "restoreEquals": true,
+  "extraBytesIfAllReach8MiB": 83885490,
+  "estimated350MBGate": "worst_case_failed",
+  "remoteCloudTest": false,
+  "filled": {
+    "allocatedBytes": 508936192,
+    "minUserExtensionBytes": 8320000,
+    "maxUserExtensionBytes": 8320000,
+    "totalUserExtensionBytes": 83200000,
+    "internalGateBytes": 350000000,
+    "overInternalGate": true,
+    "upperAccountProjectionMB": 500
+  },
+  "layoutOnlyExperiments": {
+    "baselineBytes": 508936192,
+    "vacuumedBaselineBytes": 470851584,
+    "ordinaryRowidSameFieldsAndIndexesBytes": 353185792,
+    "candidateUnder350MB": false,
+    "logicalReplayDigestUnchanged": true,
+    "productionMigrationApplied": false,
+    "fullOwnerIndexPrototype": {
+      "bytes": 348086272,
+      "fullLogicalReplayEqual": true,
+      "nonsourceNaturalKeyViolations": 0,
+      "pointReadPlans": [
+        [
+          "SEARCH library_entities USING INDEX library_natural (user_id=? AND kind=? AND natural=?)"
+        ],
+        [
+          "SEARCH library_entities USING INDEX library_natural (user_id=? AND kind=? AND natural=?)"
+        ]
+      ],
+      "under350MB": true,
+      "oldTablesModified": false
+    },
+    "fullMediaIndexPrototype": {
+      "bytes": 334389248,
+      "headroom350MB": 15610752,
+      "fullLogicalReplayEqual": true,
+      "identicalMediaIdTwoAccountsReturnOnlyRequestedOwner": true,
+      "pointReadPlan": [
+        "SEARCH library_entities USING INDEX library_by_media (media=? AND kind=?)"
+      ],
+      "unchangedWorkerFullAccountPredicateRequired": true,
+      "under350MB": true,
+      "productionMigrationApplied": false,
+      "sameFileShadowCopyPeakLowerBoundBytes": 730984448,
+      "retentionRowsActuallyInserted": true,
+      "shortDramaDailyBatches": 1640,
+      "dailyTombstoneHypothesis": 20,
+      "syntheticDayCheckpoints": [
+        {
+          "day": 7,
+          "bytes": 339361792,
+          "receipts": 11480,
+          "tombs": 140
+        },
+        {
+          "day": 30,
+          "bytes": 340930560,
+          "receipts": 11480,
+          "tombs": 600
+        },
+        {
+          "day": 90,
+          "bytes": 341790720,
+          "receipts": 11480,
+          "tombs": 1800
+        },
+        {
+          "day": 365,
+          "bytes": 342007808,
+          "receipts": 11480,
+          "tombs": 1800
+        }
+      ],
+      "note": "Real physical pages in a synthetic 365-day loop; excludes unrelated legacy metadata growth, real hosting, and transaction/rebuild headroom. Cleanup catches up daily in this fixture."
+    },
+    "compactIndexPrototypeBytes": 314118144,
+    "compactHotQueryProbe": {
+      "accounts": 10,
+      "rows": [
+        {
+          "pageRows": 100,
+          "relatedRows": 10,
+          "naturalRows": 1
+        },
+        {
+          "pageRows": 100,
+          "relatedRows": 10,
+          "naturalRows": 1
+        },
+        {
+          "pageRows": 100,
+          "relatedRows": 10,
+          "naturalRows": 1
+        },
+        {
+          "pageRows": 100,
+          "relatedRows": 10,
+          "naturalRows": 1
+        },
+        {
+          "pageRows": 100,
+          "relatedRows": 10,
+          "naturalRows": 1
+        },
+        {
+          "pageRows": 100,
+          "relatedRows": 10,
+          "naturalRows": 1
+        },
+        {
+          "pageRows": 100,
+          "relatedRows": 10,
+          "naturalRows": 1
+        },
+        {
+          "pageRows": 100,
+          "relatedRows": 10,
+          "naturalRows": 1
+        },
+        {
+          "pageRows": 100,
+          "relatedRows": 10,
+          "naturalRows": 1
+        },
+        {
+          "pageRows": 100,
+          "relatedRows": 10,
+          "naturalRows": 1
+        }
+      ],
+      "prefixOnlyNeverAuthorizesRows": true,
+      "productionQueryChanged": false,
+      "limitations": "Three read paths on independent scratch files; not all Worker reads/writes, rollout, D1 copying/headroom or billing."
+    },
+    "compactIndexVerifiedQueries": false
+  },
+  "separateDatabaseExperiment": {
+    "basis": "two separate synthetic SQLite files held quiescent, no D1 deployment, no online dual-writer or real rollback",
+    "allTables": 35,
+    "nonemptyTables": 3,
+    "physicalRowsReconciled": 357030,
+    "allTableLogicalDigestsMatched": true,
+    "foreignKeyCheck": true,
+    "quickCheck": true,
+    "failedCopyRolledBackBeforeCutover": true,
+    "oldDatabaseUnchangedAfterCandidateOnlyWrite": true,
+    "oldDatabaseBytes": 470851584,
+    "newDatabaseBytes": 338452480,
+    "sumOfTwoLocalDatabasesBytes": 809304064,
+    "elapsedSeconds": 14.26,
+    "notProven": [
+      "ordinary D1 export/import limits, target binding cutover, live writes and backlog replay, standby switchback after accepting real writes, remote quota/billing/CPU"
+    ]
+  }
+}

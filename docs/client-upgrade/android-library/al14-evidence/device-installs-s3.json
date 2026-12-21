@@ -1,0 +1,22 @@
+{
+  "mobile": {
+    "package": "local.al14.mobile",
+    "productionPackageUnchanged": true,
+    "verifiedPayloads": 52,
+    "releaseSha256": "357937db4037a22132d8342fca8c3d971243672c53e409da0dbff5236aeddfdd",
+    "qaSha256": "176f05983b8c69d264eff6d674391c1ac9ba57a1b8f794badea3147d3cbf4132",
+    "deviceABIs": "x86_64,arm64-v8a,x86",
+    "version": "0.7.35",
+    "actualInstall": true
+  },
+  "tv": {
+    "package": "local.al14.tv",
+    "productionPackageUnchanged": true,
+    "verifiedPayloads": 32,
+    "releaseSha256": "dd27f82c66eb46c772c3511b65216abbe997868f6db39415ab93cda2fc231907",
+    "qaSha256": "03cc12d53480ffa2aee2e0d6b058c9932e3697787a08c26b510e128b601c2c8e",
+    "deviceABIs": "x86,armeabi-v7a,armeabi",
+    "version": "0.7.26",
+    "actualInstall": true
+  }
+}

@@ -1,0 +1,139 @@
+{
+  "basis": "independent localhost service for each isolated Android device, measured SUBWINDOW, not all-day Cloudflare billing",
+  "beginUtc": "2026-12-20T18:56:47.221904+00:00",
+  "elapsedSeconds": 1705.69,
+  "startedAtP01SampleCount": 32,
+  "endedAtP01SampleCount": 61,
+  "lastSeenP01Failure": false,
+  "rows": [
+    {
+      "elapsedSeconds": 0.0,
+      "ownPackageKiB": {
+        "TOTAL PSS": 262484,
+        "TOTAL RSS": 384500
+      }
+    },
+    {
+      "elapsedSeconds": 120.12,
+      "ownPackageKiB": {
+        "TOTAL PSS": 255659,
+        "TOTAL RSS": 377796
+      }
+    },
+    {
+      "elapsedSeconds": 240.23,
+      "ownPackageKiB": {
+        "TOTAL PSS": 258368,
+        "TOTAL RSS": 380552
+      }
+    },
+    {
+      "elapsedSeconds": 360.34,
+      "ownPackageKiB": {
+        "TOTAL PSS": 255964,
+        "TOTAL RSS": 378152
+      }
+    },
+    {
+      "elapsedSeconds": 480.46,
+      "ownPackageKiB": {
+        "TOTAL PSS": 257793,
+        "TOTAL RSS": 379984
+      }
+    },
+    {
+      "elapsedSeconds": 600.57,
+      "ownPackageKiB": {
+        "TOTAL PSS": 256247,
+        "TOTAL RSS": 378448
+      }
+    },
+    {
+      "elapsedSeconds": 720.69,
+      "ownPackageKiB": {
+        "TOTAL PSS": 256406,
+        "TOTAL RSS": 378648
+      }
+    },
+    {
+      "elapsedSeconds": 840.8,
+      "ownPackageKiB": {
+        "TOTAL PSS": 259029,
+        "TOTAL RSS": 381288
+      }
+    },
+    {
+      "elapsedSeconds": 960.91,
+      "ownPackageKiB": {
+        "TOTAL PSS": 254393,
+        "TOTAL RSS": 375496
+      }
+    },
+    {
+      "elapsedSeconds": 1081.02,
+      "ownPackageKiB": {
+        "TOTAL PSS": 256093,
+        "TOTAL RSS": 377376
+      }
+    },
+    {
+      "elapsedSeconds": 1201.14,
+      "ownPackageKiB": {
+        "TOTAL PSS": 254470,
+        "TOTAL RSS": 375784
+      }
+    },
+    {
+      "elapsedSeconds": 1321.25,
+      "ownPackageKiB": {
+        "TOTAL PSS": 254556,
+        "TOTAL RSS": 375892
+      }
+    },
+    {
+      "elapsedSeconds": 1441.36,
+      "ownPackageKiB": {
+        "TOTAL PSS": 257064,
+        "TOTAL RSS": 378424
+      }
+    },
+    {
+      "elapsedSeconds": 1561.48,
+      "ownPackageKiB": {
+        "TOTAL PSS": 254798,
+        "TOTAL RSS": 376172
+      }
+    },
+    {
+      "elapsedSeconds": 1681.59,
+      "ownPackageKiB": {
+        "TOTAL PSS": 256742,
+        "TOTAL RSS": 378140
+      }
+    }
+  ],
+  "workerRequests": {
+    "GET /api/v2/me/settings/android_phone 200": 120,
+    "GET /api/v2/me/subscription/config 304": 6,
+    "GET /api/v2/me/subscription/config 401": 1,
+    "GET /api/v2/me/settings/android_phone 401": 1,
+    "POST /api/v2/auth/refresh 200": 2
+  },
+  "initialMediaCounts": {
+    "media": {
+      "sample.requests": 1,
+      "sample.bytes": 51707904
+    },
+    "syncAttempts": 3,
+    "progressSubmitted": 1
+  },
+  "lastMediaCounts": {
+    "media": {
+      "sample.requests": 1,
+      "sample.bytes": 85589276
+    },
+    "syncAttempts": 3,
+    "progressSubmitted": 1
+  },
+  "closed": true
+}

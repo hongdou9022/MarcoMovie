@@ -4711,6 +4711,7 @@ public final class MainActivity extends Activity {
     @Override
     protected void onResume() {
         super.onResume();
+        ViewingLibrary.foreground(this);
         cloudSyncLifecycle.resume(this);
         if (prefs != null) CloudTvMobilePanel.foreground(this);
         externalActivityPending = false;
@@ -5076,9 +5077,7 @@ public final class MainActivity extends Activity {
         cancelActiveTransition();
         if (markerHost != null) markerHost.abort();
         if (playerChrome != null) playerChrome.cancelEpisodeHoldSwitch();
-        savePlaybackHistory(true);
-        if (inlinePlayer != null) inlinePlayer.flushHistoryProgress();
-        MobileFloatingMiniPlayer.flushHistory(this);
+        savePlaybackHistory(false);
         if (foldableTabletop != null) foldableTabletop.onPause();
         super.onPause();
     }
@@ -5117,6 +5116,8 @@ public final class MainActivity extends Activity {
         clearLiveNumber();
         if (startupIntro != null) startupIntro.cancel();
         introSkipKey = false;
+        if (inlinePlayer != null) inlinePlayer.flushHistoryProgress();
+        MobileFloatingMiniPlayer.flushHistory(this);
         savePlaybackHistory(true);
         if (isFinishing() && !privateMode && !switchingPrivacy) {
             CloudSyncDialog.pushOnExit(this);

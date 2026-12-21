@@ -1,0 +1,456 @@
+[
+  {
+    "case": "01",
+    "hits": [
+      {
+        "title": "海城 第1季",
+        "year": "2026",
+        "doubanId": "123456",
+        "tmdbSeriesId": ""
+      },
+      {
+        "title": "海城 第1季",
+        "year": "2026",
+        "doubanId": "123456",
+        "tmdbSeriesId": ""
+      }
+    ],
+    "currentEpisode": "S1E02",
+    "line": [
+      "S1E02",
+      "S1E03"
+    ],
+    "discussion": {
+      "example": "同剧同季同剪辑，两站同一 Douban ID，S1E02 唯一可播，尚未绑定",
+      "group": "临时组",
+      "writeBinding": "用户确认后",
+      "resume": "确认同版后才可",
+      "owner": "同账号同影片同版 S1E02"
+    }
+  },
+  {
+    "case": "02",
+    "hits": [
+      {
+        "title": "海城",
+        "year": "",
+        "doubanId": "",
+        "tmdbSeriesId": ""
+      },
+      {
+        "title": "海城",
+        "year": "",
+        "doubanId": "",
+        "tmdbSeriesId": ""
+      }
+    ],
+    "currentEpisode": "第2集",
+    "line": [
+      "2"
+    ],
+    "discussion": {
+      "example": "两站同名，无 ID/年份/季数，仅演员相同",
+      "group": "候选",
+      "writeBinding": "否",
+      "resume": "否",
+      "owner": "两条独立来源；不写云库"
+    }
+  },
+  {
+    "case": "03",
+    "hits": [
+      {
+        "title": "海城",
+        "year": "1998",
+        "doubanId": "321234",
+        "tmdbSeriesId": ""
+      },
+      {
+        "title": "海城",
+        "year": "2024",
+        "doubanId": "654321",
+        "tmdbSeriesId": ""
+      }
+    ],
+    "currentEpisode": "2",
+    "line": [
+      "2"
+    ],
+    "discussion": {
+      "example": "同名翻拍、已知年份 1998 / 2024 且导演不同",
+      "group": "禁止组",
+      "writeBinding": "禁止",
+      "resume": "否",
+      "owner": "各归其影片"
+    }
+  },
+  {
+    "case": "04",
+    "hits": [
+      {
+        "title": "海城 第1季",
+        "year": "2026",
+        "doubanId": "123456",
+        "tmdbSeriesId": ""
+      },
+      {
+        "title": "海城 第1季",
+        "year": "2026",
+        "doubanId": "987654",
+        "tmdbSeriesId": ""
+      }
+    ],
+    "currentEpisode": "2",
+    "line": [
+      "2"
+    ],
+    "discussion": {
+      "example": "同命名空间强 ID 互斥，标题年份均同",
+      "group": "禁止组",
+      "writeBinding": "禁止",
+      "resume": "否",
+      "owner": "分别保留，待用户纠正元数据"
+    }
+  },
+  {
+    "case": "05",
+    "hits": [
+      {
+        "title": "海城",
+        "year": "2026",
+        "doubanId": "",
+        "tmdbSeriesId": "456"
+      },
+      {
+        "title": "海城 第2季",
+        "year": "2026",
+        "doubanId": "",
+        "tmdbSeriesId": "456"
+      }
+    ],
+    "currentEpisode": "S2E02",
+    "line": [
+      "S1E02",
+      "S1E03"
+    ],
+    "discussion": {
+      "example": "总剧 ID 一致、一个未标季、另一个 S2；均有第 1 集",
+      "group": "候选",
+      "writeBinding": "必须确认季及版本",
+      "resume": "否",
+      "owner": "原季进度不迁移"
+    }
+  },
+  {
+    "case": "06",
+    "hits": [
+      {
+        "title": "远航",
+        "year": "2026",
+        "doubanId": "222222",
+        "tmdbSeriesId": ""
+      },
+      {
+        "title": "远航 导演剪辑版",
+        "year": "2026",
+        "doubanId": "222222",
+        "tmdbSeriesId": ""
+      }
+    ],
+    "currentEpisode": "正片",
+    "line": [
+      "正片"
+    ],
+    "discussion": {
+      "example": "电影、剧场加长版，时长不同；已有同一电影 ID",
+      "group": "版本并列（不同版）",
+      "writeBinding": "可分别绑定不同版",
+      "resume": "否",
+      "owner": "收藏归影片；进度各归 edition"
+    }
+  },
+  {
+    "case": "07",
+    "hits": [
+      {
+        "title": "案卷 上部",
+        "year": "2026",
+        "doubanId": "123456",
+        "tmdbSeriesId": ""
+      },
+      {
+        "title": "案卷 下部",
+        "year": "2026",
+        "doubanId": "123456",
+        "tmdbSeriesId": ""
+      }
+    ],
+    "currentEpisode": "正片",
+    "line": [
+      "预告",
+      "SP01"
+    ],
+    "discussion": {
+      "example": "上部/下部、预告/特别篇与正片、未识别的分集 ID",
+      "group": "独立条目",
+      "writeBinding": "不可据此绑定到正片",
+      "resume": "否",
+      "owner": "原进度保留，不按下标找"
+    }
+  },
+  {
+    "case": "08",
+    "hits": [
+      {
+        "title": "沿海 第1季",
+        "year": "2026",
+        "doubanId": "",
+        "tmdbSeriesId": ""
+      },
+      {
+        "title": "沿海 第1季",
+        "year": "2026",
+        "doubanId": "",
+        "tmdbSeriesId": ""
+      },
+      {
+        "title": "沿海 第1季",
+        "year": "2026",
+        "doubanId": "",
+        "tmdbSeriesId": ""
+      }
+    ],
+    "currentEpisode": "opaque",
+    "line": [
+      "演员访谈"
+    ],
+    "discussion": {
+      "example": "A 与 B 同导演，B 与 C 同演员，A/C 无独立同片证据",
+      "group": "仅成对提示",
+      "writeBinding": "不传递",
+      "resume": "否",
+      "owner": "A、B、C 独立"
+    }
+  },
+  {
+    "case": "09",
+    "hits": [
+      {
+        "title": "海城 第1季",
+        "year": "2026",
+        "doubanId": "123456",
+        "tmdbSeriesId": ""
+      },
+      {
+        "title": "海城 第1季",
+        "year": "2026",
+        "doubanId": "123456",
+        "tmdbSeriesId": ""
+      }
+    ],
+    "currentEpisode": "EP02",
+    "line": [
+      "EP03",
+      "EP01"
+    ],
+    "discussion": {
+      "example": "主站下架，备站已有确认绑定；来源只列 E03/E01，无 E02",
+      "group": "保留已绑来源",
+      "writeBinding": "原绑定保留",
+      "resume": "E02 不可",
+      "owner": "只显示不可用，不清 E02"
+    }
+  },
+  {
+    "case": "10",
+    "hits": [
+      {
+        "title": "海城 第1季",
+        "year": "2026",
+        "doubanId": "123456",
+        "tmdbSeriesId": ""
+      },
+      {
+        "title": "海城 第1季",
+        "year": "2026",
+        "doubanId": "123456",
+        "tmdbSeriesId": ""
+      }
+    ],
+    "currentEpisode": "EP03",
+    "line": [
+      "EP02",
+      "EP03",
+      "EP01"
+    ],
+    "discussion": {
+      "example": "备站已确认同版，E03 次序变化但唯一；E03 在原版 120s，当前也是 120s",
+      "group": "临时组",
+      "writeBinding": "复用",
+      "resume": "可定位唯一 E03；从新进度读取",
+      "owner": "进度键不变"
+    }
+  },
+  {
+    "case": "11",
+    "hits": [
+      {
+        "title": "海城 第1季",
+        "year": "2026",
+        "doubanId": "123456",
+        "tmdbSeriesId": ""
+      },
+      {
+        "title": "海城 第1季",
+        "year": "2026",
+        "doubanId": "123456",
+        "tmdbSeriesId": ""
+      }
+    ],
+    "currentEpisode": "EP02",
+    "line": [
+      "EP02",
+      "第2集"
+    ],
+    "discussion": {
+      "example": "备站两个可播 E02，原集 34 分钟",
+      "group": "分集歧义",
+      "writeBinding": "不以其触发新绑定",
+      "resume": "否",
+      "owner": "单独提示选择，不静默继承"
+    }
+  },
+  {
+    "case": "12",
+    "hits": [
+      {
+        "title": "海城 第1季",
+        "year": "2026",
+        "doubanId": "123456",
+        "tmdbSeriesId": ""
+      }
+    ],
+    "currentEpisode": "",
+    "line": [],
+    "discussion": {
+      "example": "来源下架后所有来源为零；该影片只有收藏",
+      "group": "收藏仍显示",
+      "writeBinding": "无站不绑",
+      "resume": "否",
+      "owner": "保留 media/favorite，不创建 history"
+    }
+  },
+  {
+    "case": "13",
+    "hits": [
+      {
+        "title": "海城 第1季",
+        "year": "2026",
+        "doubanId": "123456",
+        "tmdbSeriesId": "98765"
+      },
+      {
+        "title": "海城 第1季",
+        "year": "2026",
+        "doubanId": "123456",
+        "tmdbSeriesId": "34567"
+      }
+    ],
+    "currentEpisode": "S1E02",
+    "line": [
+      "S1E02",
+      "S1E03"
+    ],
+    "discussion": {
+      "example": "A 后补强 ID 与已绑 B 冲突；另一台在 B 上已有进度",
+      "group": "拆组并提示",
+      "writeBinding": "先停止使用冲突绑定",
+      "resume": "否",
+      "owner": "不移进度；审阅后纠正"
+    }
+  },
+  {
+    "case": "14",
+    "hits": [
+      {
+        "title": "海城 第1季",
+        "year": "2026",
+        "doubanId": "",
+        "tmdbSeriesId": "421"
+      },
+      {
+        "title": "海城 第一季",
+        "year": "2026",
+        "doubanId": "",
+        "tmdbSeriesId": "421"
+      }
+    ],
+    "currentEpisode": "EP02",
+    "line": [
+      "EP02"
+    ],
+    "discussion": {
+      "example": "用户命名不同但两个站都已绑定同版，原端明确主动回拖",
+      "group": "依现有绑定",
+      "writeBinding": "复用",
+      "resume": "用云端有效意图，不取最大秒数",
+      "owner": "同集进度受会话水位保护"
+    }
+  },
+  {
+    "case": "15",
+    "hits": [
+      {
+        "title": "海城 第1季",
+        "year": "2025",
+        "doubanId": "123456",
+        "tmdbSeriesId": ""
+      },
+      {
+        "title": "海城 第1季",
+        "year": "2026",
+        "doubanId": "",
+        "tmdbSeriesId": ""
+      }
+    ],
+    "currentEpisode": "EP02",
+    "line": [
+      "EP02"
+    ],
+    "discussion": {
+      "example": "刊载年份差一（首映/上线）且仅一个来源有稳定 ID",
+      "group": "候选",
+      "writeBinding": "待确认；补证并解释差异",
+      "resume": "否",
+      "owner": "不得由日期差阈值直接合并"
+    }
+  },
+  {
+    "case": "16",
+    "hits": [
+      {
+        "title": "海城 第1季",
+        "year": "2026",
+        "doubanId": "",
+        "tmdbSeriesId": "123456"
+      },
+      {
+        "title": "海城 第1季",
+        "year": "2026",
+        "doubanId": "",
+        "tmdbSeriesId": "123456"
+      }
+    ],
+    "currentEpisode": "foreign-special-id",
+    "line": [
+      "导演访谈"
+    ],
+    "discussion": {
+      "example": "仅一个可播“导演访谈”，来自另一平台的 opaque slug 没有可比集键",
+      "group": "独立条目",
+      "writeBinding": "不能据此认集",
+      "resume": "否",
+      "owner": "保持原进度，此项已有 AL11 防错"
+    }
+  }
+]

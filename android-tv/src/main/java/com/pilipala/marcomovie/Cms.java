@@ -385,6 +385,7 @@ public final class Cms {
                 doubanScore = "",
                 doubanId = "",
                 tmdbSeriesId = "",
+                tmdbMovieId = "",
                 tvmazeSeriesId = "",
                 imdbSeriesId = "",
                 tvdbSeriesId = "";
@@ -3881,6 +3882,9 @@ public final class Cms {
                         .replace("&nbsp;", " ")
                         .trim();
         String providerType = optSafeString(j, "tmdb_type", "");
+        String movieIdentity=optSafeString(j,"tmdb_movie_id","").trim();
+        if (movieIdentity.isEmpty() && "movie".equalsIgnoreCase(providerType)) movieIdentity=optSafeString(j,"tmdb_id",optSafeString(j,"vod_tmdb_id","")).trim();
+        if (!"tv".equalsIgnoreCase(providerType) && movieIdentity.matches("[1-9][0-9]{0,9}")) v.tmdbMovieId=movieIdentity;
         if (!"movie".equalsIgnoreCase(providerType)) {
             String id = optSafeString(j, "tmdb_series_id", "");
             if (id.isEmpty() && "tv".equalsIgnoreCase(providerType)) {

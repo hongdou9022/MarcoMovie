@@ -1,0 +1,6 @@
+{
+  "action": "play",
+  "run": "P12-r1",
+  "exception": "ValueError",
+  "stage": "TV home search absent"
+}

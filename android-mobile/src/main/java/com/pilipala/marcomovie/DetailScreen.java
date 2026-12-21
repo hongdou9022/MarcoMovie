@@ -264,6 +264,7 @@ final class DetailScreen {
                             bookmark = entry;
                             break;
                         }
+                    ViewingLibrary.bindEpisode(s, v, bookmark);
                     final WatchHistory.Entry remembered = bookmark;
 
                     // 3d. Centered Prominent Play / Continue Stadium Button (Mobile Hero Style)
@@ -401,6 +402,12 @@ final class DetailScreen {
     }
 
     static boolean toggleFavorite(MainActivity a, Cms.Site site, Cms.Video video) {
+        String current = a.prefs.getString(Prefs.FAVORITES, "[]");
+        if (!Favorites.contains(current, site.key, video.id)
+                && Favorites.read(current).size() >= Favorites.LIMIT) {
+            a.toast("收藏已满 " + Favorites.LIMIT + " 部，请先取消部分收藏");
+            return false;
+        }
         a.prefs
                 .edit()
                 .putString(

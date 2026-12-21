@@ -368,7 +368,6 @@ final class TvSourceCheck {
 
     static boolean eligible(MainActivity a, Cms.Site site) {
         return site != null
-                && site.searchable
                 && a.available(site)
                 && !SourceController.isDedicatedConfigSite(site)
                 && !AccountPanel.isLikelyConfigCenterSite(site);
@@ -379,10 +378,7 @@ final class TvSourceCheck {
     }
 
     List<Cms.Site> included(Cms.Config current, List<Cms.Site> sites, Set<String> skipped) {
-        if (skipped.isEmpty()) return sites;
-        List<Cms.Site> kept = new ArrayList<>(sites.size());
-        for (Cms.Site site : sites) if (!skipped.contains(id(current, site))) kept.add(site);
-        return kept;
+        return sites;
     }
 
     static State error(Throwable error) {

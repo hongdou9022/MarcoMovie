@@ -59,6 +59,7 @@ public final class GlobalSearchScreen implements AutoCloseable {
     final Map<String, Button> filterButtons = new LinkedHashMap<>();
     final Map<String, String> filterNames = new HashMap<>();
     final Set<String> displayed = new LinkedHashSet<>();
+    String groupedResultSignature = "";
     LinearLayout resultGrid, lastRow;
     TextView emptyResult, resultHint;
     Button moreResults;
@@ -1263,7 +1264,7 @@ public final class GlobalSearchScreen implements AutoCloseable {
         List<Cms.Site> sources = new ArrayList<>();
         if (a.config != null)
             for (Cms.Site site : SourcePreferences.prioritized(a, a.config.sites))
-                if (site.searchable && a.available(site)) sources.add(site);
+                if (site != null && a.available(site)) sources.add(site);
         // Only changes scheduling order; every available searchable source participates.
         final String selected = a.prefs.getString(Prefs.SELECTED_SITE, "");
         Collections.sort(
@@ -1883,12 +1884,25 @@ public final class GlobalSearchScreen implements AutoCloseable {
         renderPasses++;
         int available = 0, added = 0;
         boolean remaining = false;
-        for (SourceResult source : results.values())
-            if (activeFilter.isEmpty() || source.site.key.equals(activeFilter))
-                for (int i = 0; i < source.videos.size(); i++) {
+        List<MobileSearchPage.Hit> rawHits = new ArrayList<>();
+        for (SourceResult source : results.values()) {
+            if (!activeFilter.isEmpty() && !source.site.key.equals(activeFilter)) continue;
+            for (Cms.Video video : source.videos)
+                rawHits.add(new MobileSearchPage.Hit(source.site, video));
+        }
+        boolean group = activeFilter.isEmpty() && finished >= sourceCount;
+        List<MobileSearchPage.Hit> hits = group ? MobileSearchPage.groupConfirmedHits(rawHits) : rawHits;
+        String signature = group ? searchSerial + ":" + rawHits.size() : "";
+        if (!signature.equals(groupedResultSignature)) {
+            groupedResultSignature = signature;
+            clearCards();
+            resetGrid();
+        }
+        for (MobileSearchPage.Hit hit : hits) {
+                    SourceResult source = results.get(hit.site.key);
+                    Cms.Video video = hit.video;
                     available++;
                     if (available > shownLimit) continue;
-                    Cms.Video video = source.videos.get(i);
                     String key = source.site.key + ":" + video.id;
                     if (displayed.contains(key)) continue;
                     if (added >= 4) {
@@ -1909,7 +1923,7 @@ public final class GlobalSearchScreen implements AutoCloseable {
                     }
                     LinearLayout card = posterCards.get(key);
                     if (card == null) {
-                        card = makeCard(source, video);
+                        card = makeCard(source, video, hit.alternatives);
                         posterCards.put(key, card);
                     }
                     if (card.getParent() instanceof ViewGroup)
@@ -2003,7 +2017,7 @@ public final class GlobalSearchScreen implements AutoCloseable {
         }
     }
 
-    LinearLayout makeCard(SourceResult source, Cms.Video video) {
+    LinearLayout makeCard(SourceResult source, Cms.Video video, List<MobileSearchPage.Hit> alternatives) {
         LinearLayout card = a.vertical();
         card.setPadding(a.dp(4), a.dp(4), a.dp(4), a.dp(8));
         ImageView poster = new ImageView(a);
@@ -2038,7 +2052,8 @@ public final class GlobalSearchScreen implements AutoCloseable {
         title.setEllipsize(android.text.TextUtils.TruncateAt.END);
         title.setPadding(a.dp(2), a.dp(6), 0, 0);
         card.addView(title);
-        TextView origin = a.text(clean(source.site.name), 11, MainActivity.MUTED);
+        TextView origin = a.text(alternatives != null && alternatives.size() > 1
+                ? alternatives.size() + " 个来源" : clean(source.site.name), 11, MainActivity.MUTED);
         origin.setSingleLine(true);
         origin.setEllipsize(android.text.TextUtils.TruncateAt.END);
         card.addView(origin);
@@ -2053,7 +2068,19 @@ public final class GlobalSearchScreen implements AutoCloseable {
                 view -> {
                     if (!current()) return;
                     saveHistory(query);
-                    a.openListing(source.site, video);
+                    if (alternatives == null || alternatives.size() < 2) {
+                        a.openListing(source.site, video);
+                        return;
+                    }
+                    String[] labels = new String[alternatives.size()];
+                    for (int i = 0; i < labels.length; i++)
+                        labels[i] = alternatives.get(i).site.name + " · " + alternatives.get(i).site.key;
+                    new android.app.AlertDialog.Builder(a).setTitle("选择来源")
+                            .setItems(labels, (dialog, which) -> {
+                                MobileSearchPage.Hit selected = alternatives.get(which);
+                                if (a.available(selected.site))
+                                    a.openListing(selected.site, selected.video);
+                            }).show();
                 });
         card.setOnFocusChangeListener(
                 (view, selected) -> {

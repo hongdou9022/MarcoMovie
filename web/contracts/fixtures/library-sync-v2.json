@@ -1,0 +1,147 @@
+{
+  "schemaVersion": 2,
+  "facets": {
+    "strongIds": [
+      "douban",
+      "tmdb",
+      "imdb"
+    ],
+    "isolation": [
+      "website",
+      "account",
+      "deviceGeneration"
+    ],
+    "scopes": [
+      {
+        "kind": "whole"
+      },
+      {
+        "kind": "season",
+        "season": 2
+      },
+      {
+        "kind": "absolute",
+        "from": 13,
+        "to": 24
+      },
+      {
+        "kind": "date",
+        "from": "20261201",
+        "to": "20261231"
+      }
+    ]
+  },
+  "mappingPairs": [
+    {
+      "scope": {
+        "kind": "absolute",
+        "from": 13,
+        "to": 24
+      },
+      "mapping": {
+        "formatVersion": 1,
+        "mode": "linear",
+        "segments": [
+          {
+            "from": 13,
+            "to": 24,
+            "season": 2,
+            "first": 1
+          }
+        ],
+        "exceptions": []
+      },
+      "upstream": "17",
+      "canonical": "s02-e005",
+      "outside": "25"
+    }
+  ],
+  "firstWatch": {
+    "schemaVersion": 2,
+    "cursor": 0,
+    "deviceSeq": 1,
+    "batchId": "aaaa0000-0000-4000-a000-000000000001",
+    "operations": [
+      {
+        "type": "media.upsert",
+        "baseRevision": 0,
+        "mediaId": "aaaa0000-0000-4000-a000-000000000002",
+        "title": "离线夹具",
+        "mediaType": "series",
+        "year": null,
+        "season": 2,
+        "externalIds": {}
+      },
+      {
+        "type": "source.bind",
+        "baseRevision": 0,
+        "mediaId": "aaaa0000-0000-4000-a000-000000000002",
+        "lineId": "al14-fixture",
+        "vodId": "example",
+        "editionId": "main",
+        "matchType": "confirmed",
+        "scope": {
+          "kind": "absolute",
+          "from": 13,
+          "to": 24
+        },
+        "mapping": {
+          "formatVersion": 1,
+          "mode": "linear",
+          "segments": [
+            {
+              "from": 13,
+              "to": 24,
+              "season": 2,
+              "first": 1
+            }
+          ],
+          "exceptions": []
+        },
+        "ruleVersion": 1,
+        "mediaRevision": 0,
+        "evidence": [
+          "manual"
+        ]
+      },
+      {
+        "type": "history.update",
+        "baseRevision": 0,
+        "mediaId": "aaaa0000-0000-4000-a000-000000000002",
+        "editionId": "main",
+        "episodeId": "s02-e005",
+        "sourceOpIndex": 1,
+        "lineId": "al14-fixture"
+      },
+      {
+        "type": "progress.update",
+        "baseRevision": 0,
+        "mediaId": "aaaa0000-0000-4000-a000-000000000002",
+        "editionId": "main",
+        "episodeId": "s02-e005",
+        "positionMs": 33000,
+        "durationMs": 2700000,
+        "playSessionId": "aaaa0000-0000-4000-a000-000000000003",
+        "sessionSeq": 1,
+        "intent": "tick",
+        "sourceOpIndex": 1
+      }
+    ]
+  },
+  "expect": {
+    "receipt": {
+      "deviceSeq": 1,
+      "appliedRevision": 1
+    },
+    "kinds": [
+      "media",
+      "source",
+      "history",
+      "progress"
+    ],
+    "exactReplay": true,
+    "staleSource": "source_stale",
+    "overlap": "scope_overlap",
+    "changedMapping": "mapping_conflict"
+  }
+}

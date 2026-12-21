@@ -1,0 +1,62 @@
+{
+  "basis": "4h/day x 10 accounts, mobile 60% TV 40%, no tablet measured. Prior baseline 12 settings GET/hour plus 30 launch checks. Forecast concerns only successful settings GET during steady playback; it is not a whole-site total, paid bill or real daily traffic. Do not add these figures directly to the whole-site scenario. An unfinished interval is labelled provisional; a 180-second smoke run cannot be projected.",
+  "atUtc": "2026-12-20T20:09:49.905936+00:00",
+  "assumedForegroundHours": {
+    "mobile": 24,
+    "tv": 16
+  },
+  "referenceSteadyChecks": 480,
+  "referenceExtraColdChecks": 30,
+  "localEndpointCost": {
+    "d1RowsReadPerSuccessfulSettingsGET": 4,
+    "d1RowsWrittenPerSuccessfulSettingsGET": 0,
+    "localMeterSamples": 3
+  },
+  "windows": {
+    "before": {
+      "mobile": {
+        "successfulSettingsGETs": 120,
+        "intervalSeconds": 1705.69,
+        "closed": true,
+        "valid": true,
+        "source": "native isolated earlier candidate / measured subwindow",
+        "observedGETsPerHour": 253.27
+      },
+      "tv": {
+        "successfulSettingsGETs": 122,
+        "intervalSeconds": 1753.99,
+        "closed": true,
+        "valid": true,
+        "source": "native isolated earlier candidate / measured subwindow",
+        "observedGETsPerHour": 250.4
+      }
+    },
+    "after": {
+      "mobile": {
+        "successfulSettingsGETs": 0,
+        "intervalSeconds": 0,
+        "closed": false,
+        "valid": false,
+        "source": "native isolated latest signed code / foreground interval",
+        "observedGETsPerHour": null
+      },
+      "tv": {
+        "successfulSettingsGETs": 0,
+        "intervalSeconds": 660.1,
+        "closed": false,
+        "valid": false,
+        "source": "native isolated latest signed code / foreground interval",
+        "observedGETsPerHour": null
+      }
+    }
+  },
+  "projection": {
+    "before": {
+      "settingsEndpointOnlyProjectedRequestsDuringPlayback": 10085,
+      "d1RowsRead": 40340,
+      "d1RowsWritten": 0,
+      "deltaVs480AssumedSteadyChecks": 9605,
+      "closedWindows": true
+    }
+  }
+}

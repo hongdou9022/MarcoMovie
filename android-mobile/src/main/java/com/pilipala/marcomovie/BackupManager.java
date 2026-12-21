@@ -1078,46 +1078,11 @@ final class BackupManager {
                 backup.optInt("version", 0))) {
             throw new IOException("Invalid backup");
         }
-        String origin =
-                backup.has("origin") && !backup.optString("origin").isEmpty()
-                        ? backup.optString("origin", "")
-                        : backup.optString("configOrigin", "");
         String backupScope = backup.optString("deviceScope", "");
-        String configJson;
-        if (!backup.has("config") || backup.isNull("config")) {
-            configJson = null;
-        } else {
-            configJson = Prefs.extractBackupConfigJson(backup.opt("config"));
-            if (configJson == null) throw new IOException("Invalid backup config");
-        }
-        Cms.Config config = configJson == null ? null : Cms.parseConfig(configJson, origin);
+        // A website account owns the active subscription. Do not parse backup plug-ins.
         JSONObject settings = backup.optJSONObject("settings");
         JSONObject mobileSettings = backup.optJSONObject("mobileSettings");
-        JSONArray rawSubs =
-                settings == null ? null : settings.optJSONArray("saved_subscriptions");
-        JSONArray savedSubscriptions = null;
-        if (rawSubs != null) {
-            if (rawSubs.length() > 64) {
-                throw new IOException("备份订阅数量超限（最多 64 条）");
-            }
-            savedSubscriptions = new JSONArray();
-            for (int i = 0; i < rawSubs.length(); i++) {
-                JSONObject sub = rawSubs.getJSONObject(i);
-                if (sub.optBoolean("isPrivate", false) || sub.optBoolean("hidden", false)) {
-                    continue;
-                }
-                String subRaw = sub.optString("rawContent", "").trim();
-                String subOrigin = sub.optString("url", "");
-                if (subRaw.length() > 4 * 1024 * 1024) {
-                    throw new IOException("备份订阅单条体积超限");
-                }
-                if (!subRaw.isEmpty()) {
-                    Cms.parseConfig(subRaw, subOrigin);
-                    savedSubscriptions.put(sub);
-                }
-            }
-            if (savedSubscriptions.length() == 0) savedSubscriptions = null;
-        }
+        if (settings != null) settings.remove("saved_subscriptions");
         if (settings != null) {
             for (String key :
                     new String[] {
@@ -1140,7 +1105,7 @@ final class BackupManager {
             }
         }
         return new ParsedBackup(
-                origin, backupScope, config, settings, mobileSettings, savedSubscriptions);
+                "", backupScope, null, settings, mobileSettings, null);
     }
 
     static JSONObject buildBackupPayload(MainActivity a) throws Exception {
@@ -1189,29 +1154,6 @@ final class BackupManager {
             settings.put(Prefs.LIVE_URL, Cms.normalizeHttp(savedLiveUrl));
             settings.put(Prefs.LIVE_NAME, a.prefs.getString(Prefs.LIVE_NAME, "自定义直播源"));
         }
-        try {
-            if (!MobileWebsiteSources.websiteOnly() && a.configStore != null && a.configStore.directory != null) {
-                ConfigLibrary lib = new ConfigLibrary(a.configStore.directory);
-                JSONArray subs = new JSONArray();
-                for (ConfigLibrary.Entry entry : lib.entries()) {
-                    String rawSub = lib.raw(entry);
-                    if (rawSub != null && !rawSub.trim().isEmpty()) {
-                        subs.put(
-                                new JSONObject()
-                                        .put("id", entry.id)
-                                        .put("name", entry.name)
-                                        .put("url", entry.origin)
-                                        .put("rawContent", rawSub)
-                                        .put("enabled", true)
-                                        .put("isPrivate", false));
-                    }
-                }
-                if (subs.length() > 0) {
-                    settings.put("saved_subscriptions", subs);
-                }
-            }
-        } catch (Exception ignored) {
-        }
         backup.put("settings", settings);
         if (!tv) {
             SharedPreferences mobilePrefs = a.mobilePrefs();
@@ -1255,57 +1197,8 @@ final class BackupManager {
                                                 .getInt(Prefs.MOBILE_UI_SCALE_PERCENT, 100);
                         restoreSettingsScoped(
                                 a, parsed.settings, parsed.mobileSettings, parsed.deviceScope);
-                        final String restoredSelectedSite =
-                                parsed.settings != null && parsed.settings.has(Prefs.SELECTED_SITE)
-                                        ? sanitizeBackupUserData(
-                                                Prefs.SELECTED_SITE,
-                                                parsed.settings.opt(Prefs.SELECTED_SITE))
-                                        : null;
-                        if (!MobileWebsiteSources.websiteOnly() && parsed.config != null) a.saveConfig(parsed.config, parsed.origin);
-                        else a.refresh();
-                        if (restoredSelectedSite != null && !restoredSelectedSite.isEmpty()) {
-                            a.prefs.edit().putString(Prefs.SELECTED_SITE, restoredSelectedSite).apply();
-                        }
-                        if (!MobileWebsiteSources.websiteOnly() && parsed.savedSubscriptions != null
-                                && a.configStore != null
-                                && a.configStore.directory != null) {
-                            final File storeDir = a.configStore.directory;
-                            a.worker.execute(
-                                    () -> {
-                                        try {
-                                            ConfigLibrary lib = new ConfigLibrary(storeDir);
-                                            for (int idx = 0;
-                                                    idx < parsed.savedSubscriptions.length();
-                                                    idx++) {
-                                                JSONObject sub =
-                                                        parsed.savedSubscriptions.optJSONObject(
-                                                                idx);
-                                                if (sub == null) continue;
-                                                if (sub.optBoolean("isPrivate", false)
-                                                        || sub.optBoolean("hidden", false)) {
-                                                    continue;
-                                                }
-                                                String subRaw =
-                                                        sub.optString("rawContent", "").trim();
-                                                if (subRaw.isEmpty()) continue;
-                                                lib.rememberIfAbsent(
-                                                        subRaw,
-                                                        sub.optString("url", ""),
-                                                        sub.optString("name", "已恢复的订阅"),
-                                                        "");
-                                            }
-                                        } catch (Exception ignored) {
-                                        }
-                                        a.ui.post(
-                                                () -> {
-                                                    if (!a.isFinishing()
-                                                            && !a.isDestroyed()
-                                                            && !a.privateMode) {
-                                                        CloudSyncDialog.scheduleAutoPush(a, true);
-                                                    }
-                                                });
-                                    });
-                        } else if (!a.privateMode) {
+                        a.refresh();
+                        if (!a.privateMode) {
                             a.ui.postDelayed(
                                     () -> {
                                         if (!a.isFinishing()
