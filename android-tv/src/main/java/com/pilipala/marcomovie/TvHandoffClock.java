@@ -5,6 +5,10 @@ final class TvHandoffClock{
   if(!change)return p;int back=first?5000:3000;
   int source=previousPoint>=p&&previousPoint-p<=back?previousPoint:p;
   return Math.max(0,source-back);}
+ // Only a local automatic rewind gets the original continuation point as a floor.
+ static int prerollEnd(int initial,int anchor){
+  return initial>=0&&anchor>initial&&initial==Math.max(0,anchor-3000)?anchor:0;
+ }
  static boolean comparable(long original,long replacement,boolean knownCut){
   if(original<=0||replacement<=0)return knownCut;
   long delta=Math.abs(original-replacement);double ratio=(double)delta/original;

@@ -30,6 +30,7 @@ import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
+import java.util.concurrent.Future;
 import java.util.concurrent.ThreadFactory;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
@@ -85,6 +86,9 @@ public final class DanmuEngineChecks {
         testTvP90AdaptiveDegradation();
         testSpeedBoostMonotonicReAnchorAndModePurge();
         testLocalHttpProtocolAndFullEpisodeFallback();
+        testConcurrentSegmentRefillAndReuse();
+        testSharedSegmentCancellation();
+        testResumeWindowAndRebind();
         testBoundaryContinuityNegativeOffsetAndPinning();
         testConcurrent410SingleflightAndCap();
         testSeekStormDebounceAndCancellation();
@@ -937,6 +941,209 @@ public final class DanmuEngineChecks {
         } finally {
             goodServer.stop(0);
             badServer.stop(0);
+        }
+    }
+
+    private static DanmuProvider.SegmentDescriptor segment(long start, long end, String url) {
+        return new DanmuProvider.SegmentDescriptor(start, end, url);
+    }
+
+    private static String comment(String id, int seconds, String text) {
+        return "{\"cid\":\"" + id + "\",\"p\":\"" + seconds
+                + ",1,16777215\",\"m\":\"" + text + "\"}";
+    }
+
+    private static void testConcurrentSegmentRefillAndReuse() throws Exception {
+        HttpServer server = HttpServer.create(new InetSocketAddress("127.0.0.1", 0), 0);
+        ExecutorService workers = daemonPool(6);
+        ExecutorService calls = daemonPool(2);
+        server.setExecutor(workers);
+        String origin = "http://127.0.0.1:" + server.getAddress().getPort();
+        AtomicInteger active = new AtomicInteger();
+        AtomicInteger peak = new AtomicInteger();
+        AtomicInteger hits = new AtomicInteger();
+        AtomicInteger sharedCalls = new AtomicInteger();
+        CountDownLatch firstHeld = new CountDownLatch(1);
+        CountDownLatch lastSent = new CountDownLatch(1);
+        CountDownLatch release = new CountDownLatch(1);
+        server.createContext("/parts/", ex -> {
+            String name = ex.getRequestURI().getPath().substring("/parts/".length());
+            hits.incrementAndGet();
+            peak.accumulateAndGet(active.incrementAndGet(), Math::max);
+            try {
+                if ("0".equals(name)) {
+                    firstHeld.countDown();
+                    release.await(5, TimeUnit.SECONDS);
+                } else {
+                    firstHeld.await(2, TimeUnit.SECONDS);
+                }
+            } catch (InterruptedException e) {
+                Thread.currentThread().interrupt();
+                return;
+            } finally {
+                active.decrementAndGet();
+            }
+            int number = Integer.parseInt(name);
+            String items = comment(name, 29 - number, "part" + number);
+            if (number == 4) {
+                sharedCalls.incrementAndGet();
+                items += "," + comment("next", 30, "boundary");
+            }
+            if (number == 3) items += "," + comment("0", 29, "later duplicate");
+            sendResponse(ex, 200, "application/json", "{\"comments\":[" + items + "]}");
+            if (number == 4) lastSent.countDown();
+        });
+        server.start();
+        try {
+            DandanplayProvider provider = new DandanplayProvider(origin, "", "", 2, 0L);
+            String bound = DandanplayProvider.encodeBoundEpisodeId(origin, "one");
+            List<DanmuProvider.SegmentDescriptor> parts = Arrays.asList(
+                    segment(0, 30000, "/parts/0"), segment(0, 30000, "/parts/1"),
+                    segment(0, 30000, "/parts/2"), segment(0, 30000, "/parts/3"),
+                    segment(0, 60000, "/parts/4"), segment(0, 30000, origin + "/parts/4"));
+            EpisodeSession session = new EpisodeSession(bound, true, parts, null);
+            Future<List<DanmuItem>> first = calls.submit(() -> provider.fetchWindow(session, 0, null));
+            check(firstHeld.await(2, TimeUnit.SECONDS) && lastSent.await(2, TimeUnit.SECONDS)
+                            && !first.isDone() && hits.get() == 5,
+                    "One held HTTP segment does not block dispatch of the remaining four");
+            check(peak.get() == 2, "Sliding segment pool respects the configured two workers");
+            release.countDown();
+            List<DanmuItem> window0 = first.get(3, TimeUnit.SECONDS);
+            check(window0.size() == 5 && window0.get(0).timeMs == 25000L
+                            && window0.get(4).timeMs == 29000L
+                            && "part0".equals(window0.get(4).text),
+                    "Out-of-order segment responses are sorted and deduplicated");
+            List<DanmuItem> window1 = provider.fetchWindow(session, 1, null);
+            check(window1.size() == 1 && window1.get(0).timeMs == 30000L
+                            && sharedCalls.get() == 1,
+                    "Adjacent half-open windows reuse the parsed wide segment");
+            provider.fetchWindow(new EpisodeSession(bound, true, parts, null), 1, null);
+            check(sharedCalls.get() == 2, "A refreshed manifest cannot read an earlier epoch's URL cache");
+            new DandanplayProvider(origin, "", "", 2, 0L).fetchWindow(session, 1, null);
+            check(sharedCalls.get() == 3, "Different providers do not share session response data");
+            List<DanmuProvider.SegmentDescriptor> invalid =
+                    Arrays.asList(segment(0, 30000, "/parts/1"),
+                            segment(0, 30000, "https://unlisted.invalid/not-allowed"));
+            int before = hits.get();
+            try {
+                provider.fetchWindow(new EpisodeSession(bound, true, invalid, null), 0, null);
+                throw new AssertionError("unlisted segment URL accepted");
+            } catch (IOException expected) {
+                check(hits.get() == before, "Entire requested window validated before dispatch");
+            }
+        } finally {
+            release.countDown();
+            server.stop(0);
+            workers.shutdownNow();
+            calls.shutdownNow();
+        }
+    }
+
+    private static void testSharedSegmentCancellation() throws Exception {
+        HttpServer server = HttpServer.create(new InetSocketAddress("127.0.0.1", 0), 0);
+        ExecutorService workers = daemonPool(4);
+        ExecutorService calls = daemonPool(2);
+        server.setExecutor(workers);
+        String origin = "http://127.0.0.1:" + server.getAddress().getPort();
+        AtomicInteger wideHits = new AtomicInteger();
+        CountDownLatch held = new CountDownLatch(1);
+        CountDownLatch joined = new CountDownLatch(1);
+        CountDownLatch release = new CountDownLatch(1);
+        server.createContext("/wide", ex -> {
+            wideHits.incrementAndGet();
+            held.countDown();
+            try {
+                release.await(5, TimeUnit.SECONDS);
+                sendResponse(ex, 200, "application/json",
+                        "{\"comments\":[" + comment("w", 31, "shared") + "]}");
+            } catch (InterruptedException e) {
+                Thread.currentThread().interrupt();
+            }
+        });
+        server.createContext("/other", ex -> {
+            joined.countDown();
+            sendResponse(ex, 200, "application/json", "{\"comments\":[]}");
+        });
+        server.start();
+        try {
+            DandanplayProvider provider = new DandanplayProvider(origin, "", "", 2, 0L);
+            EpisodeSession session = new EpisodeSession(
+                    DandanplayProvider.encodeBoundEpisodeId(origin, "shared"), true,
+                    Arrays.asList(segment(0, 60000, "/wide"), segment(30000, 60000, "/other")), null);
+            CancellationToken old = new CancellationToken();
+            Future<List<DanmuItem>> before = calls.submit(() -> provider.fetchWindow(session, 0, old));
+            check(held.await(2, TimeUnit.SECONDS), "Wide segment request started");
+            Future<List<DanmuItem>> after = calls.submit(() -> provider.fetchWindow(session, 1, null));
+            check(joined.await(2, TimeUnit.SECONDS), "Prefetched window joined the active segment");
+            old.cancel();
+            try {
+                before.get(2, TimeUnit.SECONDS);
+                throw new AssertionError("Cancelled window returned data");
+            } catch (java.util.concurrent.ExecutionException expected) {
+                check(expected.getCause() instanceof DanmuProvider.CancelledException,
+                        "A cancelled window exits before the shared response returns");
+            }
+            release.countDown();
+            List<DanmuItem> items = after.get(3, TimeUnit.SECONDS);
+            check(wideHits.get() == 1 && items.size() == 1 && "shared".equals(items.get(0).text),
+                    "Cancelling one window does not cancel a shared request needed by another");
+        } finally {
+            release.countDown();
+            server.stop(0);
+            workers.shutdownNow();
+            calls.shutdownNow();
+        }
+    }
+
+    private static void testResumeWindowAndRebind() throws Exception {
+        HttpServer server = HttpServer.create(new InetSocketAddress("127.0.0.1", 0), 0);
+        ExecutorService workers = daemonPool(5);
+        server.setExecutor(workers);
+        String origin = "http://127.0.0.1:" + server.getAddress().getPort();
+        AtomicInteger zeroHits = new AtomicInteger();
+        AtomicInteger targetHits = new AtomicInteger();
+        CountDownLatch held = new CountDownLatch(1);
+        CountDownLatch release = new CountDownLatch(1);
+        server.createContext("/api/v2/comment/", ex ->
+                sendResponse(ex, 200, "application/json",
+                        "{\"segments\":[{\"startMs\":0,\"endMs\":30000,\"segmentUrl\":\"/zero\"},"
+                        + "{\"startMs\":120000,\"endMs\":150000,\"segmentUrl\":\"/target\"}]}"));
+        server.createContext("/zero", ex -> {
+            zeroHits.incrementAndGet();
+            sendResponse(ex, 200, "application/json", "{\"comments\":[]}");
+        });
+        server.createContext("/target", ex -> {
+            int hit = targetHits.incrementAndGet();
+            if (hit == 1) {
+                held.countDown();
+                try {
+                    release.await(5, TimeUnit.SECONDS);
+                } catch (InterruptedException e) {
+                    Thread.currentThread().interrupt();
+                }
+            }
+            sendResponse(ex, 200, "application/json",
+                    "{\"comments\":[" + comment("id", 122, hit == 1 ? "old" : "new") + "]}");
+        });
+        server.start();
+        try (DanmuSegmentCache cache =
+                     new DanmuSegmentCache(new DandanplayProvider(origin, "", "", 2, 0L))) {
+            cache.bindSession(DandanplayProvider.encodeBoundEpisodeId(origin, "old"));
+            cache.onPlaybackTick(123000, false);
+            check(held.await(2, TimeUnit.SECONDS) && zeroHits.get() == 0,
+                    "First request on resume goes directly to window four");
+            cache.bindSession(DandanplayProvider.encodeBoundEpisodeId(origin, "new"));
+            cache.onPlaybackTick(123000, false);
+            release.countDown();
+            check(cache.awaitIdle(3000), "Old and replacement window workers settled");
+            List<DanmuItem> visible = cache.visibleWindowSnapshot(123000);
+            check(visible.size() == 1 && "new".equals(visible.get(0).text)
+                            && targetHits.get() == 2 && zeroHits.get() == 0,
+                    "Rebinding an identical segment URL discards the stale episode");
+        } finally {
+            release.countDown();
+            server.stop(0);
+            workers.shutdownNow();
         }
     }
 

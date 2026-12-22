@@ -1,5 +1,6 @@
 package com.pilipala.marcomovie;
 
+import android.content.SharedPreferences;
 import android.graphics.Canvas;
 import android.graphics.Color;
 import android.graphics.ColorFilter;
@@ -812,6 +813,31 @@ final class MobileDynamicPill {
             hostStage.addView(
                     pillBody, new FrameLayout.LayoutParams(targetW, pillH, Gravity.CENTER));
 
+            hostStage.addOnAttachStateChangeListener(new View.OnAttachStateChangeListener() {
+                private SharedPreferences observed;
+                private final SharedPreferences.OnSharedPreferenceChangeListener listener =
+                        (prefs, key) -> {
+                            if (prefs != observed || prefs != a.prefs) return;
+                            if (key == null || Prefs.WATCH_HISTORY.equals(key)
+                                    || Prefs.HISTORY_CROSS_SOURCE_MERGE.equals(key)) {
+                                // The commit notification can precede the revision increment.
+                                bindResumeCardIfChanged(true);
+                            }
+                        };
+
+                @Override
+                public void onViewAttachedToWindow(View v) {
+                    observed = a.prefs;
+                    if (observed != null) observed.registerOnSharedPreferenceChangeListener(listener);
+                    bindResumeCardIfChanged(false);
+                }
+
+                @Override
+                public void onViewDetachedFromWindow(View v) {
+                    if (observed != null) observed.unregisterOnSharedPreferenceChangeListener(listener);
+                    observed = null;
+                }
+            });
             refreshState(false);
         }
 
@@ -1027,6 +1053,7 @@ final class MobileDynamicPill {
             cardViews[SLOT_RESUME] = resumeCard;
             cardTapActions[SLOT_RESUME] =
                     () -> {
+                        bindResumeCardIfChanged(false);
                         if (cachedLatestHistory != null) {
                             final WatchHistory.Entry target = cachedLatestHistory;
                             a.ui.post(() -> a.resumeHistory(target));
@@ -1296,22 +1323,15 @@ final class MobileDynamicPill {
                             a, "追剧收藏（" + favs.size() + " 部）", list, null);
         }
 
-        private void bindLiveCardDataIfChanged() {
+        private void bindResumeCardIfChanged(boolean notified) {
             long rev = WatchHistory.revision();
-            String siteKey = shell.activeSite != null && shell.activeSite.key != null
-                    ? shell.activeSite.key
-                    : "";
-            int totalSites = a.config != null && a.config.sites != null ? a.config.sites.size() : 0;
-            int drives = NetdiskStore.loggedInCount(a);
-            boolean ucTvReady = NetdiskStore.hasUcTvCredential(a);
-            String favRaw = a.prefs != null ? a.prefs.getString(Prefs.FAVORITES, "[]") : "[]";
-
-            if (rev != lastBoundHistoryRev) {
+            if (needsResumeUpdate(lastBoundHistoryRev, rev, notified)) {
                 lastBoundHistoryRev = rev;
                 List<Cms.Site> sites = a.config != null ? a.config.sites : null;
                 List<WatchHistory.Entry> history =
                         CrossSourceHistoryMerger.collapseForDisplay(
-                                a.watchHistory(), sites, CrossSourceHistoryMerger.isEnabled(a));
+                                ViewingLibrary.continuing(a, a.watchHistory()),
+                                sites, CrossSourceHistoryMerger.isEnabled(a));
                 cachedLatestHistory =
                         (history != null && !history.isEmpty()) ? history.get(0) : null;
                 if (cachedLatestHistory == null) {
@@ -1320,6 +1340,7 @@ final class MobileDynamicPill {
                     resumeTitleView.setText("继续观看");
                     resumeSubView.setText("播放影片后自动出现在这里");
                     resumeProgressTrack.setVisibility(View.GONE);
+                    if (!cachedResumePosterUrl.isEmpty()) a.poster("", resumePosterView);
                     cachedResumePosterUrl = "";
                 } else {
                     resumeArtWrap.setVisibility(View.VISIBLE);
@@ -1329,9 +1350,7 @@ final class MobileDynamicPill {
                             cachedLatestHistory.poster != null ? cachedLatestHistory.poster : "";
                     if (!posterUrl.equals(cachedResumePosterUrl)) {
                         cachedResumePosterUrl = posterUrl;
-                        if (!posterUrl.isEmpty()) {
-                            a.poster(posterUrl, resumePosterView);
-                        }
+                        a.poster(posterUrl, resumePosterView);
                     }
                     String titleStr =
                             cachedLatestHistory.title != null
@@ -1361,6 +1380,21 @@ final class MobileDynamicPill {
                     }
                 }
             }
+        }
+
+        static boolean needsResumeUpdate(long boundRevision, long currentRevision, boolean notified) {
+            return notified || boundRevision != currentRevision;
+        }
+
+        private void bindLiveCardDataIfChanged() {
+            bindResumeCardIfChanged(false);
+            String siteKey = shell.activeSite != null && shell.activeSite.key != null
+                    ? shell.activeSite.key
+                    : "";
+            int totalSites = a.config != null && a.config.sites != null ? a.config.sites.size() : 0;
+            int drives = NetdiskStore.loggedInCount(a);
+            boolean ucTvReady = NetdiskStore.hasUcTvCredential(a);
+            String favRaw = a.prefs != null ? a.prefs.getString(Prefs.FAVORITES, "[]") : "[]";
 
             if (!siteKey.equals(lastBoundSiteKey) || totalSites != lastBoundSiteCount) {
                 lastBoundSiteKey = siteKey;
@@ -1411,6 +1445,7 @@ final class MobileDynamicPill {
         }
 
         void syncActiveTab(int activeTab) {
+            bindResumeCardIfChanged(false);
             MobileTheme.Palette p = MobileTheme.of(a);
             boolean searchAct = activeTab == MobileRootShell.TAB_SEARCH;
             boolean settingsAct = activeTab == MobileRootShell.TAB_SETTINGS;
@@ -1517,7 +1552,7 @@ final class MobileDynamicPill {
             }
         }
 
-        private String buildCompactProgressText(WatchHistory.Entry e) {
+        static String buildCompactProgressText(WatchHistory.Entry e) {
             StringBuilder sb = new StringBuilder();
             if (e.episode != null && !e.episode.trim().isEmpty()) {
                 sb.append(e.episode.trim());
@@ -1532,7 +1567,7 @@ final class MobileDynamicPill {
             return sb.length() == 0 ? "点击继续观看" : sb.toString();
         }
 
-        private String formatClock(long ms) {
+        private static String formatClock(long ms) {
             long totalSec = Math.max(0L, ms / 1000L);
             long h = totalSec / 3600L;
             long m = (totalSec % 3600L) / 60L;

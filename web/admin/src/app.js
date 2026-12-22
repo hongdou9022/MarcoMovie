@@ -1,6 +1,7 @@
 
 import {createApp,h,cloneVNode,ref,shallowRef,reactive,computed,onMounted,nextTick} from "vue";
 import {browserSession} from "./browser-session.js";
+import {pinNames,pinText} from "../../shared/feed-names.mjs";
 import "./style.css";
 
 const pages = {
@@ -8,14 +9,26 @@ const pages = {
  feeds:{name:"采集来源",icon:"⇩",route:"feeds",desc:"管理从哪里抓取片源，查看采集结果。"},
  subscription_lines:{name:"托管线路",icon:"☷",desc:"采集生成的线路随账号同步。来源内容只读，可管理启用、优先级、标签与备注。"},
  custom_lines:{name:"自定义线路",icon:"⌁",route:"custom-lines",desc:"单独管理手工维护的线路，不影响采集结果。"},
+ live:{name:"直播源",icon:"▤",route:"custom-lines",desc:"管理公开播放列表。手工源归在自定义线路，采集源跟随所属订阅更新。"},
  preview:{name:"订阅预览",icon:"◉",desc:"按客户端接收的顺序查看当前账号已发布的线路。"},
+ metadata:{name:"影视元数据",icon:"◫",desc:"设置当前账号的剧照、简介与评分。客户端登录或刷新网站订阅后使用。"},
  devices:{name:"设备与设置",icon:"▣",desc:"管理登录设备、密码和客户端同步。"},
  users:{name:"用户管理",icon:"♙",desc:"添加大会员、重置大会员密码或删除账号。"},
  jobs:{name:"任务记录",icon:"≡",desc:"追踪采集与发布任务，查看结果及重试。"},
 };
+const newPasswordMinLength=7;
 const categories=["sites","feeds","subscription_lines","custom_lines"];
 const deviceNames={android_phone:"Android 手机",android_pad:"Android 平板",android_tv:"Android 电视",windows:"Windows",ios_phone:"iPhone",ios_pad:"iPad"};
-const filterSummary=c=>c.raw==null?"":"读取 "+c.raw+" 条，保留 "+c.keep+" 条 · 未命中白名单 "+c.not_whitelisted+" · 命中黑名单 "+c.blacklist+" · 含敏感字段或不合规地址 "+c.sensitive;
+const feedGroups=[
+ {key:"vod",title:"点播线路",kind:"线路",prefix:"",allow:"allowlist",deny:"denylist",include:"includeList"},
+ {key:"live",title:"直播源",kind:"直播源",prefix:"直播",allow:"liveAllowlist",deny:"liveDenylist",include:"liveIncludeList"}
+];
+const exclusionReasons={not_whitelisted:"未命中白名单",blacklist:"命中黑名单",sensitive:"含敏感字段或不合规地址"};
+const filterSummary=c=>{
+ if(c.raw==null)return "";
+ const kept=c.vod&&c.live?feedGroups.map(g=>g.title+"保留 "+c[g.key].keep+" / "+c[g.key].raw).join(" · "):"读取 "+c.raw+" 条，保留 "+c.keep+" 条";
+ return [kept,c.pinned?"其中指定 "+c.pinned+" 条":null,...Object.entries(exclusionReasons).map(([key,reason])=>c[key]?reason+" "+c[key]:null)].filter(Boolean).join(" · ");
+};
 const safeJSON=(s,fallback={})=>{try{return typeof s==="string"?JSON.parse(s)||fallback:s||fallback}catch{return fallback}};
 const enc=encodeURIComponent;
 const formatDate=v=>v?new Intl.DateTimeFormat("zh-CN",{month:"2-digit",day:"2-digit",hour:"2-digit",minute:"2-digit",second:"2-digit"}).format(new Date(v)):"—";
@@ -80,7 +93,7 @@ createApp({
   async function load(){
     if(!user.value)return;
     const ticket=++loadTicket,a=epoch,p=page.value;
-    const result=await Promise.all([req("catalog"),p==="users"?req("admin/users"):p==="jobs"?req("admin/runs"):p==="devices"?req("me/devices"):Promise.resolve([]),["devices","preview"].includes(p)?req("me/subscription"):Promise.resolve({}),
+    const result=await Promise.all([req("catalog"),p==="users"?req("admin/users"):p==="jobs"?req("admin/runs"):p==="devices"?req("me/devices"):p==="metadata"?req("me/media-settings"):Promise.resolve([]),["devices","preview"].includes(p)?req("me/subscription"):Promise.resolve({}),
       p==="preview"?req("me/subscription/config").catch(e=>{
         if(/^pending\b/.test(e.message))return {pending:true};
         throw e;
@@ -93,8 +106,21 @@ createApp({
     const msg=err?.message||String(err);
     return msg.replace(/^conflict\b/,"配置已在其他设备更新，请核对最新状态后重试")
       .replace(/^unapproved_feed\b/,"请填写有效的 HTTP 或 HTTPS 地址（域名或 IP，可带端口），不能包含账号、密码或锚点")
+      .replace(/^feed_html\b/,"来源返回了网页，请检查是否复制了完整的 TVBox 接口地址（含端口和路径）")
+      .replace(/^feed_unreachable\b/,"采集服务器未能从该地址获取配置，请检查端口、路径和网络")
+      .replace(/^feed_timeout\b/,"获取配置超时，请稍后重试")
+      .replace(/^feed_limits\b/,"配置过大、层级过深或存在循环引用")
+      .replace(/^invalid_config\b/,"无法识别订阅配置，请检查是否为有效的 TVBox 或 JSON 配置")
+      .replace(/^duplicate_key\b/,"来源包含内容不同但标识相同的线路")
+      .replace(/^feed_refresh_failed\b/,"采集失败，请检查来源后重试")
+      .replace(/^metadata_(not_ready|key_missing|key_invalid|unavailable)\b/,"网站尚未就绪，请检查元数据存储和加密密钥")
+      .replace(/^confirm_metadata_proxy\b/,"切换 TMDB 接口代理会改变密钥接收方，请重新输入 API Key 确认")
+      .replace(/^invalid_metadata_proxy\b/,"代理需使用 HTTPS 地址，不支持账号、查询参数或片段")
+      .replace(/^invalid_metadata_key\b/,"请检查 API Key 或 Token，启用网站配置需要有效密钥")
+      .replace(/^invalid_metadata\b/,"请核对元数据选项")
+      .replace(/^invalid_live\b/,"请检查直播源名称与网址。使用公开 HTTP(S) 地址，去掉账号、查询参数和片段")
       .replace(/^bad_credentials\b/,"用户名或密码不正确")
-      .replace(/^password_policy\b/,"密码应为 12–256 个字符")
+      .replace(/^password_policy\b/,"密码应为 "+newPasswordMinLength+"–256 个字符")
       .replace(/^forbidden\b/,"没有权限执行此操作")
       .replace(/^already_initialized\b/,"管理员已创建，请直接登录");
   }
@@ -236,7 +262,7 @@ createApp({
   }
   async function remove(k,items){
    const route=pages[k].route;if(!isAdmin.value||!route||!items.length)return;
-   const title="删除"+pages[k].name;
+   const title="删除"+(items.every(x=>x.live)?"直播源":pages[k].name);
    const labels=items.length>12?items.slice(0,12).map(i=>i.name).join("、")+" 等 "+items.length+" 项":items.map(i=>i.name).join("、");
    let done=0;
    return openModal(title,()=>[
@@ -281,7 +307,7 @@ createApp({
        const tagsList=(i.tags||[]).map(x=>badge(x));
        return {key:i.id,attrs:{"data-item-id":i.id},cells:[
         check(picked.value.includes(i.id),on=>selectAll([i],on),{"aria-label":"选中 "+i.name}),
-        h("div",{class:"item-name"},[h("span",{class:"item-icon","aria-hidden":"true"},pages[k].icon),h("div",[h("b",i.name),h("small",origin)])]),
+        h("div",{class:"item-name"},[h("span",{class:"item-icon","aria-hidden":"true"},pages[k].icon),h("div",[h("b",i.name),h("small",(i.live?"直播 · ":"")+origin)])]),
         ...(admin?[i.priority??i.ordinal??"—"]:[]),
         h("div",{class:"item-notes"},[h("div",tagsList),i.remark?h("small",i.remark):null,
          k==="feeds"&&admin&&update?h("small",{role:"status"},update.message):null]),
@@ -313,9 +339,9 @@ createApp({
        return;
       }
       if(["stale","failed","dead"].includes(result.status)){
-       feedRuns[feedId].message=result.status==="stale"?"本次任务已被更新的配置取代":"更新失败，请查看任务记录";return;
+       feedRuns[feedId].message=result.status==="stale"?"本次任务已被更新的配置取代":result.error?friendly(result.error):"更新失败，请查看任务记录";return;
       }
-      if(result.status==="retry")feedRuns[feedId].message="更新暂未完成，系统将重试";
+      if(result.status==="retry")feedRuns[feedId].message=(result.error?friendly(result.error)+"，":"更新暂未完成，")+"系统将重试";
       else if(result.started_at)feedRuns[feedId].message="正在获取并筛选线路…";
       await new Promise(resolve=>setTimeout(resolve,1000));
     }
@@ -329,47 +355,165 @@ createApp({
     try{let {runId}=await req("admin/feeds/"+enc(i.id)+"/refresh","POST",{});if(account===epoch)await pollFeed(i.id,runId)}
     catch(e){if(account===epoch)feedRuns[i.id]={pending:false,message:friendly(e)}}
   }
+  function livePage(){
+   const admin=isAdmin.value,all=catalog.value.items.filter(i=>i.live),q=query.value.trim().toLowerCase();
+   const feeds=new Map(catalog.value.items.filter(i=>i.category==="feeds").map(i=>[i.id,i.name]));
+   const rows=all.filter(i=>!q||[i.name,feeds.get(i.feedId)].some(v=>String(v||"").toLowerCase().includes(q)))
+     .sort((a,b)=>(a.priority??0)-(b.priority??0)||a.name.localeCompare(b.name,"zh-CN"));
+   return section(null,[
+    h("div",{class:"toolbar"},[input(query.value,v=>query.value=v,{type:"search",placeholder:"按名称或采集来源搜索","aria-label":"筛选直播源"}),
+     h("span",{class:"muted"},all.filter(i=>i.effective).length+" / "+all.length+" 个源生效")]),
+    table(["直播源","来源",...(admin?["优先级"]:[]),"启用",...(admin?["操作"]:["沿用管理员设置"])],rows.map(i=>({
+      key:i.id,attrs:{"data-item-id":i.id},cells:[
+       h("div",{class:"item-name"},[h("b",i.name),i.enabled&&!i.effective?badge("采集来源已关","warm"):null]),
+       i.feedId?feeds.get(i.feedId)||"采集来源":"手工添加",...(admin?[i.priority]:[]),
+       switchButton(i,"enable",i.enabled,toggle(i),!admin&&i.following),
+       admin?(i.feedId?button("管理采集来源",choose("feeds"),{class:"quiet"}):h("div",{class:"row-ops"},[
+         button("编辑",run(()=>editLive(i)),{class:"quiet"}),button("删除",()=>void remove("live",[i]),{class:"danger"})]))
+        :switchButton(i,"follow",i.following,updateScope("item",!i.following,i.category,i.id))
+      ]
+    })),q?"没有匹配的直播源。":"暂无直播源。可添加公开播放列表，或从含 lives 的订阅采集。"),
+    h("div",{class:"panel-foot"},"发布后在客户端刷新网站订阅，打开「直播」即可选台。")
+   ]);
+  }
+  async function editLive(i=null){
+   const base="admin/custom-lines",account=epoch,from=page.value;
+   const src=i?(await req(base)).find(x=>x.id===i.id):null;
+   if(account!==epoch||!isAdmin.value||page.value!==from)return;
+   const original=safeJSON(src?.payload);
+   if(i&&!original.url)throw Error("直播源已变更，请刷新后重试。");
+   const edit=reactive({name:original.name||"",url:original.url||"",epg:original.epg||"",logo:original.logo||"",ua:original.ua||"",
+     priority:String(src?.ordinal??0),enabled:i?i.enabled:true});
+   const field=(k,n,opts={},hint)=>label(n,input(edit[k],v=>edit[k]=v,opts),hint);
+   const url={type:"url",maxLength:2048,placeholder:"https://…"};
+   return openModal(i?"编辑直播源":"新增直播源",()=>[
+     h("p",{class:"lead"},"地址会出现在订阅链接里。请仅填写可公开分享的播放列表，不要填写登录信息或带密钥的链接。"),
+     grid([field("name","名称",{required:true,maxLength:128}),field("priority","优先级",{type:"number",min:0,max:2147483647,required:true}),
+       field("url","直播列表地址",{...url,required:true},"支持 M3U、TXT 和客户端可解析的直播目录。"),
+       field("epg","节目单地址（可选）",url),field("logo","台标地址（可选）",url),
+       field("ua","User-Agent（可选）",{maxLength:512,placeholder:"默认使用客户端标识"}),
+       label("启用直播源",check(edit.enabled,v=>edit.enabled=v))])
+    ],async()=>{
+      const live={...original,name:edit.name.trim(),url:edit.url.trim()};
+      for(const k of ["epg","logo","ua"]){if(edit[k].trim())live[k]=edit[k].trim();else delete live[k]}
+      await req(base+(i?"/"+enc(i.id):""),i?"PATCH":"POST",{live,enabled:edit.enabled,ordinal:Number(edit.priority)});
+      await load();notice.value="直播源已保存，等待发布。";
+    },{wide:true});
+  }
+  function editFeed(title,src){
+   const endpoint="admin/feeds"+(src?"/"+enc(src.id):""),account=epoch;
+   const edit=reactive({name:src?.name||"",url:src?.url||"",enabled:src?Boolean(src.enabled):true});
+   const rules=reactive(Object.fromEntries(feedGroups.flatMap(g=>
+     [g.allow,g.deny,g.include].map(key=>[key,src?.[key]||""]))));
+   const preview=shallowRef(null),previewBusy=ref(false);
+   let revision=0;
+   function invalidate(){
+     revision++;preview.value=null;modalError.value="";
+   }
+   async function calculate(){
+     if(previewBusy.value||modalBusy.value||!edit.url.trim())return;
+     const m=modal.value,version=revision;
+     const current=()=>account===epoch&&modal.value===m&&version===revision;
+     previewBusy.value=true;preview.value=null;modalError.value="";
+     try{
+       const result=await req(endpoint+"/preview","POST",{url:edit.url.trim(),...rules});
+       if(!current())return;
+       preview.value=result;
+       await nextTick();
+       if(current())dialog.value?.querySelector(".feed-results")?.scrollIntoView({block:"nearest"});
+     }catch(e){if(current())modalError.value=friendly(e)}
+     finally{previewBusy.value=false}
+   }
+   function include(g,name){
+     rules[g.include]=pinText([...pinNames(rules[g.include]),name]);
+     invalidate();
+     return calculate();
+   }
+   const rule=(key,name,placeholder)=>label(name,input(rules[key],value=>{
+     rules[key]=value;invalidate();
+   },{name:key,placeholder,autocomplete:"off",disabled:modalBusy.value}));
+   const ruleGroup=g=>h("section",{class:"batch-field",key:g.key,"aria-label":g.title+"规则"},[
+     h("h3",g.title),
+     rule(g.allow,g.prefix+"白名单","关键词，留空不限"),
+     rule(g.deny,g.prefix+"黑名单","关键词，留空不排除"),
+     rule(g.include,g.prefix+"指定采集","填写完整名称，多个用逗号分隔"),
+   ]);
+   function excludedRow(g,{name,reason}){
+     const canInclude=reason==="blacklist"||reason==="not_whitelisted";
+     return h("li",[
+       h("div",[h("span",name),h("small",exclusionReasons[reason]||"不符合采集条件")]),
+       !canInclude?null:button("指定采集",()=>include(g,name),{class:"small-button","aria-label":"指定采集 "+name,disabled:modalBusy.value||previewBusy.value})
+     ]);
+   }
+   function resultGroup(g){
+     const {counts,kept,excluded}=preview.value[g.key];
+     return h("section",{key:g.key,"aria-label":g.title+"试算"},[
+       h("h3",[g.title,badge("保留 "+counts.keep+" / "+counts.raw)]),
+       counts.raw?h("small",{role:"status"},filterSummary(counts)):h("small","来源中没有"+g.kind),
+       kept.length?h("p",{tabindex:0},"保留"+g.kind+" · "+kept.join("、")):null,
+       excluded.length?h("details",[
+         h("summary","查看排除的"+g.kind+"（"+excluded.length+"）"),
+         h("ul",excluded.map(item=>excludedRow(g,item)))
+       ]):null
+     ]);
+   }
+   return openModal(title,()=>[
+     grid([
+       label("名称",input(edit.name,v=>edit.name=v,{required:true,maxLength:128,disabled:modalBusy.value})),
+       label("启用",select(edit.enabled?"on":"off",v=>edit.enabled=v==="on",[["on","启用"],["off","关闭"]],{disabled:modalBusy.value})),
+     ]),
+     label("采集地址",input(edit.url,v=>{edit.url=v;invalidate()},{
+       inputmode:"url",required:true,autocomplete:"off",spellcheck:false,placeholder:"https://…",disabled:modalBusy.value
+     }),"支持 JSON 和 TVBox 接口，可填中文域名或 IP。请保留协议、端口和路径。"),
+     h("div",{class:"feed-rules"},[
+       h("p","点播和直播独立筛选，多项用逗号分隔。白名单和黑名单按名称包含的关键词匹配，黑名单优先。"),
+       h("p",[h("b","指定采集"),"按完整名称匹配，跳过黑白名单。可在试算结果中直接指定，仍会检查地址和敏感字段。"]),
+       grid(feedGroups.map(ruleGroup))
+     ]),
+     preview.value?h("div",{class:"form-grid feed-results"},feedGroups.map(resultGroup)):null
+   ],async()=>{
+     if(previewBusy.value)return false;
+     const url=edit.url.trim();
+     const saved=await req(endpoint,src?"PATCH":"POST",{
+       name:edit.name.trim(),enabled:edit.enabled,...rules,...(url!==src?.url?{url}:{})
+     });
+     await load();notice.value="已保存采集来源，等待更新";
+     if(saved.runId)void pollFeed(saved.id,saved.runId);
+   },{wide:true,disabled:()=>previewBusy.value,extra:()=>button(previewBusy.value?"试算中…":"筛选试算",calculate,{
+     disabled:previewBusy.value||modalBusy.value||!edit.url.trim()
+   })});
+  }
   async function editDialog(k,i=null){
+   if(i?.live)return editLive(i);
    const route=pages[k].route;if(!isAdmin.value||!route)return;
    const feed=k==="feeds",base="admin/"+route,account=epoch;
    const src=!i?null:feed?await req(base+"/"+enc(i.id)):(await req(base)).find(r=>r.id===i.id);
    if(account!==epoch||!isAdmin.value||page.value!==k)return;
    if(i&&!src)throw Error("此条目已变更，请刷新列表后再试。");
-   const original=safeJSON(src?.payload),metadata=safeJSON(src?.settings);
-   const edit=reactive({name:(feed?src:i)?.name||"",url:feed?(src?.url??""):"",api:original.api||"",type:String(original.type??1),jar:original.jar||"",allow:src?.allowlist||"",deny:src?.denylist||"",priority:String(src?.ordinal??0),enabled:i?Boolean(feed?src.enabled:i.enabled):true,remark:metadata.remark||"",legacyKey:metadata.legacyKey||"",preview:null,previewBusy:false});
-   const field=(x,t,p={},help)=>label(t,input(edit[x],v=>edit[x]=v,p),help);
    const title=(i?"编辑":"新增")+titleText(k);
+   if(feed)return editFeed(title,src);
+   const original=safeJSON(src?.payload),metadata=safeJSON(src?.settings);
+   const edit=reactive({name:i?.name||"",api:original.api||"",type:String(original.type??1),jar:original.jar||"",priority:String(src?.ordinal??0),enabled:i?Boolean(i.enabled):true,remark:metadata.remark||"",legacyKey:metadata.legacyKey||""});
+   const field=(x,t,p={},help)=>label(t,input(edit[x],v=>edit[x]=v,p),help);
    return openModal(title,()=>[
       grid([
         field("name","名称",{required:true,maxLength:200}),
         label("启用",select(edit.enabled?"on":"off",v=>edit.enabled=v==="on",[["on","启用"],["off","关闭"]])),
-        feed?field("url","采集地址",{type:"url",required:true,autocomplete:"off",spellcheck:false,placeholder:"https://…"},"支持 HTTP 和 HTTPS，可填写域名或 IP，端口可自定义。"):
-          field("api","公开可下发的 API 地址",{required:true,placeholder:"https://…"}),
-        feed?field("allow","白名单",{placeholder:"逗号分隔，可留空"},"按线路名称匹配任一关键词，黑名单优先。"):
-          label("TVBox 类型",select(edit.type,v=>edit.type=v,[["0","XML（0）"],["1","JSON（1）"],["3","扩展（3）"],["4","HTTP Type 4"]])),
-        feed?field("deny","黑名单",{placeholder:"逗号分隔，可留空"}):
-          field("priority","优先级",{type:"number",min:0,step:1,required:true,max:2147483647},"值越小越靠前。"),
-        !feed&&(edit.type==="3"||original.jar)?field("jar","公开 JAR 地址",{placeholder:"https://…"}):null,
+        field("api","公开可下发的 API 地址",{required:true,placeholder:"https://…"}),
+        label("TVBox 类型",select(edit.type,v=>edit.type=v,[["0","XML（0）"],["1","JSON（1）"],["3","扩展（3）"],["4","HTTP Type 4"]])),
+        field("priority","优先级",{type:"number",min:0,step:1,required:true,max:2147483647},"值越小越靠前。"),
+        edit.type==="3"||original.jar?field("jar","公开 JAR 地址",{placeholder:"https://…"}):null,
         k==="sites"?field("legacyKey","原站点 key",{maxLength:128},"留空时不保留旧站点 key。"):null,
         k==="sites"?field("remark","备注",{maxLength:400}):null,
-      ]),
-      edit.preview?h("div",[h("p",filterSummary(edit.preview.counts)),h("pre",{class:"preview"},JSON.stringify(edit.preview,null,2))]):null,
+      ])
    ],async()=>{
-    let b;
-    if(feed){b={name:edit.name.trim(),enabled:edit.enabled,allowlist:edit.allow,denylist:edit.deny,...(!i||edit.url.trim()!==src.url?{url:edit.url.trim()}:{})}}
-    else{
-      // Retain all normalized TVBox capabilities of an existing entry, including hidden search settings.
-      const site={...original,name:edit.name.trim(),type:Number(edit.type),api:edit.api.trim()};
-      if(edit.jar.trim())site.jar=edit.jar.trim();else delete site.jar;
-      b={site,enabled:edit.enabled,ordinal:Number(edit.priority),...(k==="sites"?{metadata:{legacyKey:edit.legacyKey,remark:edit.remark}}:{})};
-    }
-    const saved=await req(base+(i?"/"+enc(i.id):""),i?"PATCH":"POST",b);
-    await load();notice.value=feed?"已保存采集来源，等待更新":"已保存";
-    if(feed&&saved.runId)void pollFeed(saved.id,saved.runId);
-   },{wide:true,extra:()=>feed&&i?button(edit.previewBusy?"试算中…":"筛选试算",async()=>{
-      if(edit.previewBusy||modalBusy.value)return;edit.previewBusy=true;modalError.value="";
-      try{edit.preview=await req(base+"/"+enc(i.id)+"/preview","POST",{allowlist:edit.allow,denylist:edit.deny,...(edit.url.trim()?{url:edit.url.trim()}:{})})}catch(e){modalError.value=friendly(e)}finally{edit.previewBusy=false}
-   },{disabled:edit.previewBusy||modalBusy.value}):null});
+     // Retain all normalized TVBox capabilities of an existing entry, including hidden search settings.
+     const site={...original,name:edit.name.trim(),type:Number(edit.type),api:edit.api.trim()};
+     if(edit.jar.trim())site.jar=edit.jar.trim();else delete site.jar;
+     const b={site,enabled:edit.enabled,ordinal:Number(edit.priority),...(k==="sites"?{metadata:{legacyKey:edit.legacyKey,remark:edit.remark}}:{})};
+     await req(base+(i?"/"+enc(i.id):""),i?"PATCH":"POST",b);
+     await load();notice.value="已保存";
+   },{wide:true});
   }
   function showImport(){
    const data=reactive({input:"",preview:null,wait:false});
@@ -416,7 +560,7 @@ createApp({
   }
 
 
-  const passField=(name,v,set,autocomplete="new-password")=>label(name,input(v,set,{type:"password",required:true,autocomplete,maxLength:256,minLength:autocomplete==="new-password"?12:undefined}),autocomplete==="new-password"&&!name.startsWith("确认")?"至少 12 个字符。":undefined);
+  const passField=(name,v,set,autocomplete="new-password")=>label(name,input(v,set,{type:"password",required:true,autocomplete,maxLength:256,minLength:autocomplete==="new-password"?newPasswordMinLength:undefined}),autocomplete==="new-password"&&!name.startsWith("确认")?"至少 "+newPasswordMinLength+" 个字符。":undefined);
   function ownPassword(){
    const p=reactive({old:"",next:"",repeat:""});const wipe=()=>{p.old=p.next=p.repeat=""};
    return openModal("修改我的密码",()=>[
@@ -508,6 +652,73 @@ createApp({
     ])])
    ];
   }
+  const providerNames={tmdb:"TMDB",mdblist:"MDBList"};
+  const languages=[["zh-CN","简体中文"],["zh-TW","繁體中文"],["en-US","English"]];
+  const ratings=[["douban","豆瓣"],["tmdb","TMDB"],["mdblist","MDBList"],["rotten","烂番茄"]];
+  const modes={local:"跟随本机设置",enabled:"使用网站配置",disabled:"在此账号停用"};
+  function metadataPage(){
+    const p=other.value;
+    if(!p.tmdb)return section(null,[h("p",{class:"panel-pad"},busy.value?"正在读取…":"未读取到元数据设置。")]);
+    return [
+      section("数据服务",[
+        ...Object.entries(providerNames).map(([k,name])=>{
+          const provider=p[k],on=provider.mode==="enabled";
+          const scope=k==="tmdb"?"手机、平板和 TV · 海报、剧照及资料":"手机与平板 · 多平台评分";
+          return h("div",{class:"media-option"},[
+            h("div",[h("h3",name),h("p",{class:"muted"},scope)]),
+            h("div",[badge(modes[provider.mode],on?"":"warm"),
+              h("small",provider.configured?"已保存密钥":"未保存密钥")]),
+            button("配置",()=>editProvider(k,p),{"aria-label":"配置 "+name})
+          ]);
+        }),
+        h("div",{class:"media-option"},[
+          h("div",[h("h3","详情页评分"),h("p",{class:"muted"},"手机与平板 · 控制评分标签的显示")]),
+          h("div",[badge(p.ratings.managed?"使用网站配置":"跟随本机设置"),
+            h("small",p.ratings.managed?(ratings.filter(([k])=>p.ratings[k]).map(([,n])=>n).join("、")||"隐藏全部评分"):"由每台设备自行选择")]),
+          button("配置",()=>editRatings(p),{"aria-label":"配置详情页评分"})]),
+        h("div",{class:"panel-foot"},"仅同步到当前账号，不写入订阅链接。网站不回显已保存的密钥。"+(p.updatedAt?" 上次更新 "+formatDate(p.updatedAt):""))
+      ])
+    ];
+  }
+  async function saveMetadata(data){
+    const account=epoch;
+    const saved=await req("me/media-settings","PATCH",data);
+    if(account!==epoch||page.value!=="metadata")return;
+    other.value=saved;notice.value="已保存。客户端可立即刷新网站订阅获取新设置。";
+  }
+  function editProvider(k,p){
+    const prior=p[k],name=providerNames[k],tmdb=k==="tmdb";
+    const edit=reactive({...prior,apiKey:"",forget:false});
+    const address=(key,title,help)=>label(title,input(edit[key],v=>edit[key]=v,{type:"url",placeholder:"留空使用官方服务",maxLength:1024}),help);
+    return openModal("配置 "+name,()=>[
+      label("使用方式",select(edit.mode,v=>edit.mode=v,Object.entries(modes))),
+      edit.mode==="local"?h("p",{class:"lead"},prior.configured?"保存后移除网站保存的密钥，仍可使用各设备原来的本机配置。":"当前使用各设备原来的设置。改为「使用网站配置」即可一次配置多端。"):null,
+      edit.mode==="disabled"?h("p",{class:"lead"},"同步后停止该账号的服务请求。本机原有配置不会被改写。"):null,
+      edit.mode==="disabled"&&prior.configured?label("同时移除网站密钥",check(edit.forget,v=>edit.forget=v)):null,
+      edit.mode==="enabled"?label(tmdb?"TMDB API Key 或 v4 Token":"MDBList API Key",
+        input(edit.apiKey,v=>edit.apiKey=v,{type:"password",autocomplete:"new-password",placeholder:prior.configured?"留空沿用已保存的密钥":"输入密钥",maxLength:2048,required:!prior.configured}),
+        "仅供当前账号的受支持设备使用。请勿输入 Cookie 或账户密码。"):null,
+      tmdb&&edit.mode==="enabled"?label("资料语言",select(edit.language,v=>edit.language=v,languages)):null,
+      tmdb&&edit.mode==="enabled"?grid([
+        address("apiProxy","接口代理（可选）","代理会收到密钥。仅填写可信的 HTTPS 地址，切换代理需重新输入密钥。"),
+        address("imageProxy","图片代理（可选）","使用 HTTPS 地址，不带查询参数。")]):null
+    ],async()=>{
+      const part={mode:edit.mode};
+      if(edit.mode==="enabled"){
+        if(edit.apiKey.trim())part.apiKey=edit.apiKey.trim();
+        if(tmdb)Object.assign(part,{language:edit.language,apiProxy:edit.apiProxy.trim(),imageProxy:edit.imageProxy.trim()});
+      }else if(edit.mode==="disabled"&&edit.forget)part.apiKey=null;
+      await saveMetadata({revision:p.revision,[k]:part});
+    },{cleanup:()=>{edit.apiKey=""},wide:tmdb});
+  }
+  function editRatings(p){
+    const edit=reactive({...p.ratings});
+    return openModal("详情页评分",()=>[
+      label("使用网站配置",check(edit.managed,v=>edit.managed=v)),
+      edit.managed?grid(ratings.map(([k,title])=>label(title,check(edit[k],v=>edit[k]=v)))):null,
+      h("p",{class:"lead"},"已勾选的评分在有可用数据时显示，数据服务开关单独设置。")
+    ],()=>saveMetadata({revision:p.revision,ratings:edit}));
+  }
   function subscriptionPreview(){
     const config=snapshot.value;
     if(!config)return busy.value?section(null,[h("p",{class:"panel-pad",role:"status"},"正在读取订阅…")]):null;
@@ -515,17 +726,17 @@ createApp({
       h("b","订阅尚未发布"),h("span",{class:"muted"},"发布完成后，点击「刷新预览」查看最新内容。")
     ])]);
     const items=new Map(catalog.value.items.map(i=>[i.id,i]));
-    const sites=config.sites.map((site,index)=>{
+    const sites=[...config.sites,...(config.lives||[])].map((site,index)=>{
       const item=items.get(site.key?.replace(/^ct_/,""));
-      return {site,index,category:item?.category,origin:items.get(item?.feedId)?.name||"—"};
+      return {site,index,category:site.url?"live":item?.category,origin:items.get(item?.feedId)?.name||"—"};
     });
     const keyword=query.value.trim().toLowerCase();
     const filtered=sites.filter(({site,origin,category})=>
-      (!status.value||status.value===category)&&(!keyword||[site.name,origin,site.api].some(v=>String(v).toLowerCase().includes(keyword))));
+      (!status.value||status.value===category)&&(!keyword||[site.name,origin,site.api||site.url].some(v=>String(v).toLowerCase().includes(keyword))));
     const updating=sub.value.revision>sub.value.publishedRevision;
     return [
       h("div",{class:"preview-summary"},[
-        h("div",{class:"actions-inline"},[badge(updating?"等待更新":"已发布",updating?"warm":""),h("strong",sites.length+" 条线路"),
+        h("div",{class:"actions-inline"},[badge(updating?"等待更新":"已发布",updating?"warm":""),h("strong",config.sites.length+" 条线路"),config.lives?.length?badge(config.lives.length+" 个直播源"):null,
           h("span",{class:"muted"},updating?"最新配置 v"+sub.value.revision+" 尚未发布":"版本 v"+sub.value.publishedRevision)]),
         h("div",{class:"tabs","aria-label":"预览方式"},[["线路列表",false],["原始 JSON",true]].map(([name,raw])=>
           button(name,()=>{rawView.value=raw},{"aria-pressed":raw===rawView.value})))
@@ -534,11 +745,11 @@ createApp({
       section(null,[
         h("div",{class:"toolbar"},[
           input(query.value,v=>query.value=v,{type:"search",placeholder:"搜索线路、来源或 API","aria-label":"搜索订阅线路"}),
-          select(status.value,v=>status.value=v,[["","全部分类"],...["sites","subscription_lines","custom_lines"].map(k=>[k,pages[k].name])],{"aria-label":"订阅分类"}),
+          select(status.value,v=>status.value=v,[["","全部分类"],...["sites","subscription_lines","custom_lines","live"].map(k=>[k,pages[k].name])],{"aria-label":"订阅分类"}),
           h("span",{class:"muted"},"显示 "+filtered.length+" / "+sites.length+" 条")
         ]),
-        table(["顺序","线路名称","分类","采集来源","类型","API"],filtered.map(({site,index,category,origin})=>({
-          key:site.key,cells:[index+1,h("b",site.name),pages[category]?.name||"—",origin,({0:"XML",1:"JSON",3:"扩展",4:"HTTP"})[site.type]??site.type,h("code",{class:"preview-api"},site.api)]
+        table(["顺序","线路名称","分类","采集来源","类型","API / 直播地址"],filtered.map(({site,index,category,origin})=>({
+          key:site.key,cells:[index+1,h("b",site.name),pages[category]?.name||"—",origin,site.url?"直播":({0:"XML",1:"JSON",3:"扩展",4:"HTTP"})[site.type]??site.type,h("code",{class:"preview-api"},site.api||site.url)]
         })),sites.length?"没有符合筛选条件的线路。":"当前发布版本没有可用线路。")
       ])
     ];
@@ -553,7 +764,7 @@ createApp({
          h("div",{class:"item-notes"},[h("b",source||r.kind),h("small",[r.day||"",r.id?.slice(0,8)].filter(Boolean).join(" · "))]),
          h("div",{class:"item-notes"},[formatDate(r.started_at||r.queued_at),h("small",formatDate(r.finished_at))]),
          badge((state[r.status]||r.status)+" · "+(r.attempts||0)+" 次",["failed","dead","retry"].includes(r.status)?"warm":""),
-         r.error||h("div",{class:"item-notes"},[h("small",filterSummary(c)),((c.before??"—")+" → "+(c.after??"—")+" · 新增 "+(c.added??0)+" / 修改 "+(c.changed??0)+" / 移除 "+(c.removed??0))]),
+         r.error?friendly(r.error):h("div",{class:"item-notes"},[h("small",filterSummary(c)),((c.before??"—")+" → "+(c.after??"—")+" · 新增 "+(c.added??0)+" / 修改 "+(c.changed??0)+" / 移除 "+(c.removed??0))]),
          r.feed_id&&source?button(feedRuns[r.feed_id]?.pending?"进行中…":"手动重试",()=>void refreshFeed({id:r.feed_id}),{class:"quiet",disabled:feedRuns[r.feed_id]?.pending}):"—"
        ]}
     }),"暂无采集或发布任务。")
@@ -613,8 +824,8 @@ createApp({
    return h("div",{class:"shell"},[
     h("aside",{class:"sidebar"},[
       brand(),h("nav",{"aria-label":"工作台导航"},[
-       h("p",{class:"nav-label"},"片源管理"),...categories.map(navItem),navItem("preview"),
-       h("p",{class:"nav-label"},"系统"),navItem("devices"),...(admin?[navItem("users"),navItem("jobs")]:[])
+       h("p",{class:"nav-label"},"片源管理"),...categories.map(navItem),navItem("live"),navItem("preview"),
+       h("p",{class:"nav-label"},"系统"),navItem("metadata"),navItem("devices"),...(admin?[navItem("users"),navItem("jobs")]:[])
       ]),
       h("div",{class:"sidebar-foot"},[h("b","● 客户端同步"),h("small","使用同一账号登录即可同步。")])
     ]),
@@ -630,12 +841,13 @@ createApp({
           id==="preview"?button("刷新预览",run(load),{class:"primary",disabled:busy.value}):null,
           admin&&cat?button("管理标签",run(tagManager),{disabled:busy.value}):null,
           cat&&!admin?button("分类设置",()=>scopeDialog(id)):null,
+          admin&&id==="live"?button("新增直播源",run(()=>editLive()),{class:"primary",disabled:busy.value}):null,
           admin&&id==="sites"?button("批量导入影视站",showImport,{disabled:busy.value}):null,
           admin&&cat&&p.route?button("新增"+p.name,run(()=>editDialog(id)),{class:"primary",disabled:busy.value,"data-action":"new-item"}):null,
           admin&&id==="users"?button("添加大会员",addMember,{class:"primary","data-action":"new-member"}):null,
         ])
        ]),
-       ...message(),cat?itemTable(id):id==="preview"?subscriptionPreview():id==="users"?people():id==="devices"?devices():jobs()
+       ...message(),cat?itemTable(id):id==="live"?livePage():id==="metadata"?metadataPage():id==="preview"?subscriptionPreview():id==="users"?people():id==="devices"?devices():jobs()
      ])
     ])
    ]);

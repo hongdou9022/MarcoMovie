@@ -1044,7 +1044,8 @@ public final class DanmuSettingsPanel {
 
         final TextView serverBadge = makeValueBadge(context, d);
         serverCard.addView(makeCardHeader(context, "自定义兼容弹幕服务", serverBadge, d));
-        serverCard.addView(makeCardCaption(context, "每行填写一个 HTTP / HTTPS 地址（最多 8 个），默认留空", d));
+        serverCard.addView(makeCardCaption(context,
+                "每行一个 HTTP / HTTPS 地址，最多 8 个。留空时，网站点播开启弹幕后可自动匹配内置平台。", d));
 
         final EditText serverUrlsInput =
                 makeInput(context, state[0].serverUrls, "https://danmu.example", true, d);
@@ -1616,7 +1617,9 @@ public final class DanmuSettingsPanel {
                         persistAndNotify(context, state[0], listener);
                         int origins = state[0].createProvider().getConfiguredOrigins().size();
                         serverFeedback.setText(
-                                origins > 0 ? "✓ 已保存，生效 " + origins + " 个服务源" : "已保存（当前未配置服务源）");
+                                origins > 0 ? "✓ 已保存，生效 " + origins + " 个服务源"
+                                        : state[0].serverUrls.isEmpty() ? "已保存，使用默认来源"
+                                        : "未识别到可用的自定义服务，请检查地址");
                         serverFeedback.setTextColor(
                                 origins > 0 ? COLOR_GREEN : COLOR_TEXT_SECONDARY);
                         serverFeedback.setVisibility(View.VISIBLE);

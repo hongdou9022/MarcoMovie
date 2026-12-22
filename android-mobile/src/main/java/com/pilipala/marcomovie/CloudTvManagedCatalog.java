@@ -21,6 +21,7 @@ final class CloudTvManagedCatalog {
         final int count;
         final long revision;
         final CloudTvSnapshot data;
+        final Cms.Config config;
         boolean fromCache;
 
         Snapshot(String owner, CloudTvSnapshot data) throws Exception {
@@ -29,7 +30,13 @@ final class CloudTvManagedCatalog {
             raw = data.raw;
             revision = data.revision;
             count = data.count;
-            if (count > 0) Cms.parseConfig(raw, "");
+            if (count > 0) config = Cms.parseConfig(raw, "");
+            else if (data.liveCount > 0) {
+                // The legacy parser creates a synthetic VOD plugin for a live-only file.
+                config = new Cms.Config();
+                config.raw = raw;
+                config.spider = "";
+            } else config = null;
         }
     }
 

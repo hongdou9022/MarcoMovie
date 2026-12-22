@@ -600,6 +600,10 @@ final class TvInPlayerSourceSwitcher {
             initialFocus = 0;
         }
 
+        if (controls.menuAnchor!=null && TvPlayerToolbarOrder.KEY_QUALITY.equals(controls.menuAnchor.getTag())) {
+            if (qCount>0) initialFocus=qStart+Math.max(0,Math.min(qCount-1,currentQualityIdx));
+            else if (vTrackMenuCount>0) initialFocus=vTrackStart;
+        }
         if (focusedLabel != null && !focusedLabel.isEmpty()) {
             for (PlayerBubble.Row row : rows) {
                 if (row.actionIndex >= 0 && focusedLabel.equals(row.label)) {

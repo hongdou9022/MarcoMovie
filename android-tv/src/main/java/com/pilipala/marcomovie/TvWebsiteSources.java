@@ -19,16 +19,25 @@ final class TvWebsiteSources {
         a.config=cfg;a.configOrigin="";a.cloudCatalogLabel=label;
         if(changed){if(a.player!=null&&a.cloudPlayingManaged&&!CloudTvManagedSites.playable(a,a.cloudPlayingSite))a.releasePlayer();a.closeEngines();}
     }
+    static void activate(MainActivity a, Cms.Config cfg, Cms.Site site, long gen){
+        String owner=scope(a);
+        if(owner.isEmpty() || gen!=CloudTvTvStation.of(a).generation() || cfg!=a.config || !valid(a,site)){
+            a.toast("此线路已更新或本设备不支持，请重新选择");return;
+        }
+        state(a).edit().putString(owner,site.key).apply();
+        a.back.clear();a.open(new MainActivity.Screen(()->a.contentHome(site)),false);
+    }
     static void choose(MainActivity a){
         String owner=scope(a);if(owner.isEmpty()){account(a);return;}
         long gen=CloudTvTvStation.of(a).generation();Cms.Config cfg=a.config;
-        if(cfg==null||cfg.sites.isEmpty()){a.toast(a.cloudCatalogLabel.isEmpty()?"尚无可用缓存，连接网站后可重试":a.cloudCatalogLabel);account(a);return;}
+        if(cfg!=null&&cfg.sites.isEmpty()){a.toast("仅有直播源，请打开直播页");return;}
+        if(cfg==null){a.toast(a.cloudCatalogLabel.isEmpty()?"尚无可用缓存，连接网站后可重试":a.cloudCatalogLabel);account(a);return;}
         String[] names=new String[cfg.sites.size()];int current=-1;String selected=selected(a);
         for(int i=0;i<names.length;i++){Cms.Site s=cfg.sites.get(i);names[i]=s.name+(allowed(s)?"":"（本设备不支持）");if(s.key.equals(selected))current=i;}
         new TvWebsiteDialog(a).setTitle("网站线路"+(a.cloudCatalogLabel.isEmpty()?"":" · "+a.cloudCatalogLabel))
             .setSingleChoiceItems(names,current,(d,i)->{if(!owner.equals(scope(a))||gen!=CloudTvTvStation.of(a).generation()||a.config!=cfg){d.dismiss();return;}
                 Cms.Site site=cfg.sites.get(i);if(!allowed(site)){a.toast("本设备不支持此线路");return;}
-                state(a).edit().putString(owner,site.key).apply();d.dismiss();a.back.clear();a.open(new MainActivity.Screen(()->a.contentHome(site)),false);
+                d.dismiss();activate(a,cfg,site,gen);
             }).setNegativeButton("关闭",null).show();
     }
 }

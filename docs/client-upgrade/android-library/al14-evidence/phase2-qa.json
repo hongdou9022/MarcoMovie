@@ -1,0 +1,38 @@
+{
+  "mobile": {
+    "package": "local.al14.mobile",
+    "baseSha256": "c10446a67997edd7faf48638c2ab8b3d976dd460d869bdb6e4ecf364eaf336c3",
+    "isolatedSha256": "b4eb708131c43025338bba94e588c2b80a3c5a065f6088dc1ec0b7239ce4dd78",
+    "verifiedDexAndSoFiles": 52,
+    "sameSigner": true,
+    "verifiedSignatures": [
+      "v1",
+      "v2",
+      "v3"
+    ],
+    "zipCrc": true,
+    "zipalign4": true,
+    "separateProvider": true,
+    "testCAOnlyInFixture": true,
+    "installed": false,
+    "devicePlayback": false
+  },
+  "tv": {
+    "package": "local.al14.tv",
+    "baseSha256": "2426e4adc99af0796cb0c7a26b47d23de1ce227d2f83cdc965c2024edc769f1b",
+    "isolatedSha256": "da4f5d7d356cac0c95fd48e04120d81dcfa6de776b4732f176b02de5efafb7e6",
+    "verifiedDexAndSoFiles": 32,
+    "sameSigner": true,
+    "verifiedSignatures": [
+      "v1",
+      "v2",
+      "v3"
+    ],
+    "zipCrc": true,
+    "zipalign4": true,
+    "separateProvider": true,
+    "testCAOnlyInFixture": true,
+    "installed": false,
+    "devicePlayback": false
+  }
+}

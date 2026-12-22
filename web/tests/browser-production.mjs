@@ -9,6 +9,10 @@ const btn = (where, name) => where.getByRole("button", { name, exact: typeof nam
 const heading = (page, name) => page.getByRole("heading",{name,exact: typeof name==="string"}).first();
 const field = (where, name) => where.getByLabel(typeof name==="string" ? new RegExp("^"+name) : name).first();
 const item = (page, name) => page.getByRole("row").filter({has:page.getByText(name,{exact:true})}).first();
+async function checkNewPasswords(form) {
+  const fields = form.locator('input[autocomplete="new-password"]');
+  assert.deepEqual(await fields.evaluateAll(xs=>xs.map(x=>[x.minLength,x.maxLength])), [[7,256],[7,256]]);
+}
 const endpoint = (p, path, method, act) => Promise.all([
   p.waitForResponse(r => new URL(r.url()).pathname === "/api/v2/"+path && r.request().method()===method),
   act(),
@@ -60,6 +64,7 @@ async function installUI({browser,makeFixture,applyMigrations,bootstrap,pw,check
       await p.goto(home.href);
       const action=p.locator('[data-action="bootstrap"]');
       await action.waitFor();
+      await checkNewPasswords(p);
       assert.equal(await p.locator('[data-page]:visible').count(),0,"empty installation cannot reach admin navigation");
       await shot(p,"cloudtv-web-first-run");
       const enter=async(secret) => {
@@ -74,6 +79,7 @@ async function installUI({browser,makeFixture,applyMigrations,bootstrap,pw,check
       await action.waitFor();
       assert.equal((await enter(bootstrap)).status(),201);
       await p.locator('[data-action="login"]').waitFor();
+      assert.equal(await field(p,"密码").getAttribute("minlength"),null);
       assert.equal(await action.count(),0);
       await logIn(p,"first_local_admin",pw);
       assert.equal((await db.prepare("SELECT COUNT(*) AS n FROM users WHERE role='admin'").first()).n,1);
@@ -188,7 +194,41 @@ export async function checkProductionBrowser({browser,makeFixture,applyMigration
     await btn(page,/新增采集来源|添加采集来源|添加来源/).click();
     const feedForm=page.getByRole("dialog");
     await field(feedForm,"名称").fill("浏览器验收来源");
-    await field(feedForm,"采集地址").fill("https://cms.example.invalid/browser-fixture");
+    const feedUrl=field(feedForm,"采集地址");
+    await feedUrl.fill("https://cms.example.invalid/download");
+    const rejected=await endpoint(page,"admin/feeds/preview","POST",()=>btn(feedForm,"筛选试算").click());
+    assert.equal(rejected.status(),422);
+    await feedForm.getByText(/来源返回了网页/).waitFor();
+    await feedUrl.fill("https://cms.example.invalid/mixed-rules");
+    await field(feedForm,"白名单").fill("电影");
+    await field(feedForm,"黑名单").fill("禁");
+    await field(feedForm,"直播白名单").fill("新闻");
+    await field(feedForm,"直播黑名单").fill("禁");
+    const runDraft=action=>endpoint(page,"admin/feeds/preview","POST",action);
+    await runDraft(()=>btn(feedForm,"筛选试算").click());
+    const results=feedForm.locator(".feed-results");
+    await results.getByText("保留线路 · 电影",{exact:true}).waitFor();
+    await results.getByText("保留直播源 · 新闻",{exact:true}).waitFor();
+    for(const [kind,name] of [["线路","禁Ａ"],["直播源","禁Ｂ"]]){
+      await results.getByText(new RegExp("查看排除的"+kind)).click();
+      const response=await runDraft(()=>btn(results,"指定采集 "+name).click());
+      assert.equal(response.status(),200);
+      await results.getByText(new RegExp("保留"+kind+" · .*、"+name+"$")).waitFor();
+    }
+    assert.equal(await field(feedForm,"指定采集").inputValue(),"禁Ａ");
+    assert.equal(await field(feedForm,"直播指定采集").inputValue(),"禁Ｂ");
+    assert.equal(await results.getByRole("button",{name:/指定采集 .*私密/}).count(),0);
+    check(true,"Edge separates VOD and live results and one-click pins excluded names in each list");
+    for(const label of ["白名单","黑名单","指定采集","直播白名单","直播黑名单","直播指定采集"])
+      await field(feedForm,label).fill("");
+    await feedUrl.fill("http://仓库.example.invalid:25252/测试路径");
+    const computed=await endpoint(page,"admin/feeds/preview","POST",()=>btn(feedForm,"筛选试算").click());
+    assert.equal(computed.status(),200);
+    await feedForm.getByText(/保留线路 · 首轮采集线路/).waitFor();
+    await field(feedForm,"白名单").fill("首轮");
+    assert.equal(await feedForm.getByText(/保留线路 · 首轮采集线路/).count(),0);
+    await field(feedForm,"白名单").fill("");
+    check(true,"Edge tests TVBox before saving, explains HTML and discards stale previews");
     const created=await endpoint(page,"admin/feeds","POST",()=>btn(feedForm,/保存|创建/).click());
     const fData=await created.json();
     assert.ok(created.ok() && fData.id && fData.runId);
@@ -198,6 +238,19 @@ export async function checkProductionBrowser({browser,makeFixture,applyMigration
     const update=await endpoint(page,"admin/feeds/"+fData.id+"/refresh","POST",()=>btn(fRow,"立即更新").click());
     assert.equal(update.status(),202);
     await fRow.getByText(/新增\s*1/).first().waitFor({timeout:20000});
+    await btn(fRow,"编辑").click();
+    await field(feedForm,"直播白名单").fill("新闻");
+    await field(feedForm,"直播黑名单").fill("回放");
+    await field(feedForm,"直播指定采集").fill("综合直播");
+    await field(feedForm,"指定采集").fill("首轮采集线路");
+    const updateRules=await endpoint(page,"admin/feeds/"+fData.id,"PATCH",()=>btn(feedForm,"保存").click());
+    assert.equal(updateRules.status(),200);
+    await fRow.getByText(/其中指定 1 条/).first().waitFor({timeout:20000});
+    await btn(fRow,"编辑").click();
+    for(const [k,v] of [["直播白名单","新闻"],["直播黑名单","回放"],["直播指定采集","综合直播"],["指定采集","首轮采集线路"]])
+      assert.equal(await field(feedForm,k).inputValue(),v);
+    await btn(feedForm,"取消").click();
+    check(true,"Edge saved pins and independent live filters survive reopening the feed");
     await go(page,"subscription_lines","托管线路");
     await item(page,"更新线路验收").waitFor();
     assert.equal(await page.getByRole("button",{name:/新增|编辑|删除/}).count(),0);
@@ -229,9 +282,10 @@ export async function checkProductionBrowser({browser,makeFixture,applyMigration
     await logOut(page);
     await logIn(page,"admin_test",pw);
     await go(page,"users","用户管理");
-    const localMember="web_review_member", next="synthetic-next-"+randomUUID();
+    const localMember="web_review_member", next=randomUUID().slice(0,7);
     await btn(page,/添加大会员|新增大会员/).click();
     const add=page.getByRole("dialog");
+    await checkNewPasswords(add);
     await field(add,"用户名").fill(localMember);
     await field(add,"初始密码").fill(pw);
     await field(add,"确认初始密码").fill(pw);
@@ -239,6 +293,7 @@ export async function checkProductionBrowser({browser,makeFixture,applyMigration
     const m=item(page,localMember);
     await btn(m,"重置密码").click();
     const reset=page.getByRole("dialog");
+    await checkNewPasswords(reset);
     await field(reset,"新密码").fill(next);
     await field(reset,"确认新密码").fill(next);
     const userId=(await call("/api/v2/admin/users","GET",undefined,admin.accessToken)).b.find(x=>x.username===localMember).id;
@@ -255,6 +310,8 @@ export async function checkProductionBrowser({browser,makeFixture,applyMigration
     await btn(page,"密码").click();
     await btn(page,"修改我的密码").click();
     const own=page.getByRole("dialog");await shot(page,"cloudtv-web-own-password");
+    await checkNewPasswords(own);
+    assert.equal(await field(own,"当前密码").getAttribute("minlength"),null);
     await field(own,"当前密码").fill(pw);
     await field(own,"新密码").fill(next);
     await field(own,"确认新密码").fill(next);

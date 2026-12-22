@@ -17,10 +17,49 @@ final class CloudTvTvStation {
     static synchronized CloudTvTvStation of(Context context){if(self==null)self=new CloudTvTvStation(context.getApplicationContext());return self;}
     private final SharedPreferences prefs; private final Context app;
     private JSONObject session;private CloudTvSnapshot snapshot;private Cms.Config catalog;
+    private volatile TvWebsiteMetadata media = TvWebsiteMetadata.LOCAL;
+    TvWebsiteMetadata metadata() { return media; }
     private CloudTvTvStation(Context app){this.app=app;prefs=app.getSharedPreferences("cloudtv_tv_v2",0);
-      try{String sealed=prefs.getString("session","");if(!prefs.getBoolean("signedOut",false)&&!sealed.isEmpty())session=new JSONObject(SecureStorage.decrypt(sealed));}catch(Exception ignored){prefs.edit().remove("session").apply();}}
+      try{String sealed=prefs.getString("session","");if(!prefs.getBoolean("signedOut",false)&&!sealed.isEmpty())session=new JSONObject(SecureStorage.decrypt(sealed));}catch(Exception ignored){prefs.edit().remove("session").apply();}
+      if (session != null) try {
+          media = TvWebsiteMetadata.read(session.optJSONObject("tvMedia"));
+      } catch (Exception invalid) {
+          session.remove("tvMedia");
+          session.remove("tvMediaTag");
+      }
+    }
+
+    boolean refreshArtwork(long expected) throws Exception {
+        String cached;
+        synchronized (this) {
+            assertGeneration(expected);
+            cached = session.optString("tvMediaTag","");
+        }
+        R response = api(expected,"me/media-settings/device","GET",null,cached);
+        if (response.code == 304 && (cached.isEmpty() || !cached.equals(response.etag)))
+            response = api(expected,"me/media-settings/device","GET",null,null);
+        synchronized (this) {
+            assertGeneration(expected);
+            if (response.code == 304 && !cached.isEmpty() && cached.equals(response.etag)) return false;
+            if (response.code == 403 || response.code == 404) {
+                if (media == TvWebsiteMetadata.LOCAL) return false;
+                session.remove("tvMedia");
+                session.remove("tvMediaTag");
+                media = TvWebsiteMetadata.LOCAL;
+            } else {
+                if (response.code != 200) throw new IOException("网站影片资料设置暂不可用");
+                JSONObject profile = response.object();
+                TvWebsiteMetadata changed = TvWebsiteMetadata.read(profile);
+                session.put("tvMedia",profile).put("tvMediaTag",response.etag);
+                media = changed;
+            }
+            persist();
+            return true;
+        }
+    }
     synchronized String accountScope()throws Exception{if(session==null)throw new IOException();return sha(session.getString("url")+"\n"+session.getString("id"));}
     synchronized boolean persisted(){return !prefs.getString("session","").isEmpty()&&!prefs.getBoolean("signedOut",false);}
+    synchronized String service() throws Exception {assertGeneration(epoch);return session.getString("url");}
     synchronized String name(){return session==null?"":session.optString("name");}
     private void persist(){if(session!=null)try{String enc=SecureStorage.encrypt(session.toString());if(!enc.isEmpty()){prefs.edit().putString("session",enc).remove("signedOut").commit();return;}}catch(Exception ignored){}prefs.edit().remove("session").commit();}
     static String checkedOrigin(String value)throws Exception{return TvAccountOrigin.parse(value);}
@@ -112,14 +151,28 @@ final class CloudTvTvStation {
         snapshot = next;
     }
 
+    private static Cms.Config parseCatalog(CloudTvSnapshot value) throws Exception {
+        if (value.empty()) return null;
+        if (value.count > 0) return Cms.parseConfig(value.raw, "");
+        // Only the live picker needs this payload. Never offer a placeholder as a VOD site.
+        Cms.Config playlists = new Cms.Config();
+        playlists.raw = value.raw;
+        playlists.spider = "";
+        return playlists;
+    }
+    synchronized long catalogTime() { return snapshot == null ? 0 : snapshot.savedAt; }
+    synchronized String catalogSummary() {
+        return snapshot == null ? "此账号暂无启用线路" : snapshot.summary();
+    }
+
     private final Object publishLock=new Object();
     synchronized Cms.Config cachedConfig() throws Exception {
         if(session==null||prefs.getBoolean("denied."+accountScope(),false))return null;
         if(snapshot==null){try{CloudTvSnapshot saved=new CloudTvSnapshot(new JSONObject(new String(cache().readFully(),StandardCharsets.UTF_8)));
-            install(saved,saved.count==0?null:Cms.parseConfig(saved.raw,""));}catch(Exception missingOrInvalid){return null;}}
+            install(saved,parseCatalog(saved));}catch(Exception missingOrInvalid){return null;}}
         return catalog;
     }
-    synchronized String cacheLabel(){return snapshot==null?"":(snapshot.count==0?"此账号暂无已启用线路 · ":"")+snapshot.cacheLabel();}
+    synchronized String cacheLabel(){return snapshot==null?"":(snapshot.empty()?"此账号暂无已启用线路 · ":"")+snapshot.cacheLabel();}
     int sync()throws Exception{return sync(generation());}
     private int sync(long g)throws Exception{
         synchronized(publishLock){
@@ -132,7 +185,7 @@ final class CloudTvTvStation {
               if(r.code==403){snapshot=null;catalog=null;if(!prefs.edit().putBoolean("denied."+scope,true).commit())cache().delete();throw new CloudTvSnapshot.AccessDenied();}
               CloudTvSnapshot next=CloudTvSnapshot.receive(previous,r.code,r.raw,r.etag,r.revision);
               if(next==previous)return next.count;
-              Cms.Config parsed=next.count==0?null:Cms.parseConfig(next.raw,"");AtomicFile file=cache();FileOutputStream out=null;
+              Cms.Config parsed=parseCatalog(next);AtomicFile file=cache();FileOutputStream out=null;
               try{out=file.startWrite();out.write(next.encode());file.finishWrite(out);}catch(Exception failure){if(out!=null)file.failWrite(out);throw failure;}
               if(!prefs.edit().remove("denied."+scope).commit())throw new IOException("无法恢复订阅访问");
               install(next,parsed);return next.count;
@@ -162,6 +215,6 @@ final class CloudTvTvStation {
     }
     Cms.Site site(String line,long required)throws Exception{return site(line,required,generation());}
     Cms.Site site(String line,long required,long gen)throws Exception{sync(gen);assertGeneration(gen);if(catalog!=null&&snapshot.revision>=required)for(Cms.Site s:catalog.sites)if(CloudTvManagedSites.wireKey(s).equals("ct_"+line))return s;throw new IOException("线路已变化或不可用");}
-    private void clear(){++epoch;cancelRequests();prefs.edit().remove("session").putBoolean("signedOut",true).commit();try{if(session!=null){app.getSharedPreferences("cloudtv_tv_settings",0).edit().remove(accountScope()).remove(accountScope()+".remote").apply();cache().delete();}}catch(Exception ignored){}session=null;snapshot=null;catalog=null;persist();}
+    private void clear(){++epoch;media=TvWebsiteMetadata.LOCAL;cancelRequests();prefs.edit().remove("session").putBoolean("signedOut",true).commit();try{if(session!=null){app.getSharedPreferences("cloudtv_tv_settings",0).edit().remove(accountScope()).remove(accountScope()+".remote").apply();cache().delete();}}catch(Exception ignored){}session=null;snapshot=null;catalog=null;persist();}
     void logout(){JSONObject former;synchronized(this){former=session;clear();}if(former!=null)try{http(former.getString("url"),"auth/logout","POST",new JSONObject(),former.getString("access"),null);}catch(Exception offline){/* already signed out locally */}}
 }

@@ -401,7 +401,12 @@ final class DetailScreen {
         return false;
     }
 
-    static boolean toggleFavorite(MainActivity a, Cms.Site site, Cms.Video video) {
+    static void toggleFavorite(MainActivity a, Cms.Site site, Cms.Video video, CloudSyncDialog.BooleanCallback updated) {
+        MobileFavoriteScope.route(a,site,video,
+                () -> updated.onResult(toggleDirectFavorite(a,site,video)),updated);
+    }
+
+    private static boolean toggleDirectFavorite(MainActivity a, Cms.Site site, Cms.Video video) {
         String current = a.prefs.getString(Prefs.FAVORITES, "[]");
         if (!Favorites.contains(current, site.key, video.id)
                 && Favorites.read(current).size() >= Favorites.LIMIT) {
@@ -424,12 +429,12 @@ final class DetailScreen {
         boolean isFav = Favorites.contains(a.prefs.getString(Prefs.FAVORITES, "[]"), s.key, v.id);
         favorite.setText(isFav ? "♥ 已收藏" : "♡ 加入收藏");
         styleGlassButton(a, favorite, favorite.hasFocus(), isFav);
-        favorite.setOnClickListener(
-                view -> {
-                    boolean nowFav = toggleFavorite(a, s, v);
-                    favorite.setText(nowFav ? "♥ 已收藏" : "♡ 加入收藏");
-                    styleGlassButton(a, favorite, favorite.hasFocus(), nowFav);
-                });
+        CloudSyncDialog.BooleanCallback update = selected -> {
+            favorite.setText(selected ? "♥ 已收藏" : "♡ 加入收藏");
+            styleGlassButton(a, favorite, favorite.hasFocus(), selected);
+        };
+        MobileFavoriteScope.route(a,s,v,null,update);
+        favorite.setOnClickListener(view -> toggleFavorite(a,s,v,update));
         favorite.setOnFocusChangeListener(
                 (view, focus) -> {
                     boolean nowFav =

@@ -90,6 +90,7 @@ final class DanmakuView extends View implements AutoCloseable {
     private volatile BlockFilter blockFilter = BlockFilter.EMPTY;
 
     boolean closed, enabled;
+    private boolean tracedVisible;
     boolean tvMode = false;
     boolean showScroll = true;
     boolean showTop = true;
@@ -236,6 +237,7 @@ final class DanmakuView extends View implements AutoCloseable {
             segmentCache.setListener(null);
         }
         segmentCache = cache;
+        tracedVisible = false;
         comments = Collections.emptyList();
         legacyItems = Collections.emptyList();
         filteredLegacyItems = Collections.emptyList();
@@ -298,6 +300,7 @@ final class DanmakuView extends View implements AutoCloseable {
 
     /** Immediately invalidates in-flight loads and wipes all displayed danmu text. */
     void clearAll() {
+        tracedVisible = false;
         request++;
         detachSegmentCache();
         comments = Collections.emptyList();
@@ -808,6 +811,11 @@ final class DanmakuView extends View implements AutoCloseable {
             paint.setColor(0xff000000 | (slot.rgbColor & 0xffffff));
             paint.setAlpha(alpha);
             canvas.drawText(slot.text, slot.x, slot.y, paint);
+            if (!tracedVisible && slot.x < getWidth() && slot.x + slot.widthPx > 0
+                    && slot.y > 0 && slot.y < getHeight() && alpha > 0) {
+                tracedVisible = true;
+                TvDanmuPlayback.trace("phase=visible");
+            }
         }
 
         if (playing) postInvalidateOnAnimation();

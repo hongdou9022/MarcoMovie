@@ -28,6 +28,13 @@ class ProbeQueue {
  boolean on=true,authorized=true;Map<String,Long> seeks=new HashMap<>();boolean enabled(){return on;}long cursor(){return 19;}
  void check()throws IOException{if(!authorized)throw new IOException("revoked");}String key(String k,String site,String id){return k+"."+id;}
  String sampleKey(String site,String id){return setting+"sample."+key("history",site,id);}
+ Object a=new Object();
+ static class WatchHistory {static String currentCheckpoint(){return null;}}
+ static class TvOriginEvidence {static JSONObject get(Object a,String site,String id){return new JSONObject();}}
+ boolean sampleBelongsTo(JSONObject row,boolean single){return raw.contains(sampleKey("",row.optString("id")));}
+ String cardRef(String kind,JSONObject row){return key(kind,row.optString("site"),row.optString("id"))+"."+row.optString("cloudMedia");}
+ void recordEdition(JSONObject row){if(!row.has("cloudEdition"))row.put("cloudEdition","main");}
+ void stampSource(JSONObject change,JSONObject row){change.put("capturedSource","").put("capturedSourceRevision",0);}
 """
 tail="""
  static void must(boolean x,String m){if(!x)throw new AssertionError(m);}
@@ -57,7 +64,13 @@ tail="""
   must(keys.indexOf(oldEp)<keys.indexOf(hist),"equal wall-clock stamps preserve episode boundary");
   ordering.put(oldEp,old.put("conflict",true).toString());orderPlaybackBoundaries(keys,ordering);
   must(keys.indexOf(oldEp)>keys.indexOf(hist),"do not promote held conflicts");
-  System.out.println("PASS 17 outbox/migration/account boundaries, real production methods + deterministic in-memory persistence");
+  JSONObject open=row("fresh",2100);
+  stage(raw,"history",open,false,19,"frame-1");stage(raw,"progress",open,false,19,"frame-1");
+  must("frame-1".equals(new JSONObject(raw.getString(pending+"history.fresh","")).getString("tvOpening")),"history carries first frame");
+  must("frame-1".equals(new JSONObject(raw.getString(prog("fresh"),"")).getString("tvOpening")),"tick carries first frame");
+  stage(raw,"progress",row("fresh",5100),false,19,"frame-2");
+  must(!new JSONObject(raw.getString(prog("fresh"),"")).has("tvOpening"),"replacement must fall back to independent delivery");
+  System.out.println("PASS 20 outbox/migration/account boundaries, real production methods + deterministic in-memory persistence");
  }
  public static void main(String[] args)throws Exception{new ProbeQueue().checkAll();}
 }

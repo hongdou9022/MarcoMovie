@@ -1,0 +1,161 @@
+{
+  "date": "2026-12-21",
+  "timeZone": "Asia/Shanghai",
+  "device": "MuMu #2 Android 15",
+  "layoutDp": [
+    360,
+    617
+  ],
+  "video": "local fixture",
+  "comments": "Tencent",
+  "qaApkSha256": {
+    "waitAll": "cbe28476216bcf94debb626a19a88313c4591ba051ad07e85a7d5474cdd0c93c",
+    "fast": "dd3d92cbdee66c3b9a7614711b0bd7e5da2ce1e6103177dff24bff2b593f8978",
+    "testCAOnly": "fbe05ee558e4598e6003334f36bd30514c0bb89107ffeaa718a667325e228d4e",
+    "final": "6a29be2821a2f849ec01cf7428bbfbd20918a5a46334aede12186e8ab9ec721e"
+  },
+  "temporaryApplicationRemoved": true,
+  "clock": "CloudDanmu phase=start to first occurrence of each event in the same job. Counts are items, timings are milliseconds.",
+  "samples": [
+    {
+      "sample": "phone-cold-e5",
+      "build": "waitAll",
+      "time": "16:10:15.826",
+      "fromStartMs": {
+        "video-frame": 147,
+        "matched": 1618,
+        "ready": 1672,
+        "windowItems": 600,
+        "visible": 1688
+      }
+    },
+    {
+      "sample": "phone-cold-e5",
+      "build": "fast",
+      "time": "16:13:53.172",
+      "fromStartMs": {
+        "video-frame": 304,
+        "group": 1046,
+        "fast-ready": 1201,
+        "windowItems": 600,
+        "visible": 1215,
+        "matched": 2569
+      }
+    },
+    {
+      "sample": "phone-toggle-e5",
+      "build": "fast",
+      "time": "16:14:20.492",
+      "fromStartMs": {
+        "matched": 3,
+        "ready": 3,
+        "windowItems": 600,
+        "visible": 21
+      }
+    },
+    {
+      "sample": "phone-next-e6",
+      "build": "fast",
+      "time": "16:14:21.416",
+      "fromStartMs": {
+        "matched": 10,
+        "ready": 135,
+        "windowItems": 600,
+        "video-frame": 244,
+        "visible": 280
+      }
+    },
+    {
+      "sample": "phone-cold-resume-e6",
+      "build": "fast",
+      "time": "16:14:50.837",
+      "fromStartMs": {
+        "video-frame": 180,
+        "group": 1071,
+        "fast-ready": 1175,
+        "windowItems": 600,
+        "visible": 1201,
+        "matched": 2253
+      }
+    },
+    {
+      "sample": "pad-cold-resume-e6",
+      "build": "fast",
+      "time": "16:15:29.214",
+      "fromStartMs": {
+        "video-frame": 160,
+        "group": 903,
+        "fast-ready": 959,
+        "windowItems": 599,
+        "visible": 967,
+        "matched": 2200
+      }
+    },
+    {
+      "sample": "pad-toggle-e6",
+      "build": "fast",
+      "time": "16:15:40.194",
+      "fromStartMs": {
+        "matched": 2,
+        "ready": 2,
+        "windowItems": 599,
+        "visible": 19
+      }
+    },
+    {
+      "sample": "pad-next-e7",
+      "build": "fast",
+      "time": "16:15:41.201",
+      "fromStartMs": {
+        "matched": 18,
+        "video-frame": 152,
+        "ready": 174,
+        "windowItems": 599,
+        "visible": 196
+      }
+    },
+    {
+      "sample": "pad-cancel-e7",
+      "build": "fast",
+      "time": "16:16:02.617",
+      "fromStartMs": {
+        "video-frame": 159,
+        "replacedAfter": 492
+      }
+    },
+    {
+      "sample": "pad-replace-e8",
+      "build": "fast",
+      "time": "16:16:03.109",
+      "fromStartMs": {
+        "video-frame": 127,
+        "group": 688,
+        "fast-ready": 1018,
+        "windowItems": 598,
+        "visible": 1021,
+        "matched": 2054
+      }
+    },
+    {
+      "sample": "pad-external-unavailable-e8",
+      "build": "testCAOnly",
+      "time": "16:17:28.433",
+      "fromStartMs": {
+        "video-frame": 201,
+        "matched": 683
+      }
+    },
+    {
+      "sample": "pad-cold-manual-e1",
+      "build": "final",
+      "time": "16:29:00.644",
+      "fromStartMs": {
+        "video-frame": 161,
+        "matched": 1304,
+        "ready": 1504,
+        "windowItems": 600,
+        "visible": 1525
+      }
+    }
+  ]
+}

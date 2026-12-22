@@ -36,6 +36,169 @@ final class TvDetailHost {
     private static final int INLINE_DETAIL_PREFETCH_CAP = 6;
     private static final int SESSION_CACHE_MAX_ENTRIES = 8;
 
+    /** The optional details view and the direct player share source discovery and its identity rules. */
+    static abstract class SourceView {
+        abstract int getActiveInlineLineIndex();
+        abstract void setPreSearchStatus(String message);
+        abstract void setLoadingStatus(String message);
+        abstract void setSourceLoading(String message);
+        abstract void setSourceFailure(String message);
+        abstract void updateSourceCandidates(List<SourceCandidate> candidates);
+        abstract void bindResolvedVideo(Cms.Site site, Cms.Video video, WatchHistory.Entry bookmark,
+                boolean favorite, String playLabel, String episodes, String file, String history);
+    }
+
+    private static WatchHistory.Entry watchBookmark(MainActivity a,Cms.Site site,Cms.Video video) {
+        WatchHistory.Entry bookmark = findBookmark(a,site,video);
+        return bookmark != null ? bookmark : resolveHistoryFallbackBookmark(null,a.historyFallbackBookmark,site,video);
+    }
+
+    static void watch(MainActivity a, Cms.Site site, Cms.Video listing, Cms.Video ready) {
+        if (a == null || listing == null || site == null) return;
+        if (a.redirectListing(site,listing)) return;
+        if (!TvCuratedHome.isCuratedSite(site) && !CloudTvManagedSites.playable(a,site)) {
+            a.toast("该节目来源不在当前账号目录中");
+            return;
+        }
+        final long firstPaint = TvEpisodeFirstPaint.start();
+        a.renderPage(listing.title == null ? "正在播放" : listing.title, "", false);
+        MainActivity.Screen screen = a.current;
+        if (screen == null) return;
+        screen.directWatch = true;
+        int generation = a.generation;
+        TvSearchContext context = new TvSearchContext(a.config,a.privateMode,a.engineEpoch);
+        Valid valid = () -> a.current == screen && generation == a.generation && !a.isFinishing()
+                && !a.isDestroyed() && context.matches(a.config,a.privateMode,a.engineEpoch);
+        Cms.Site[] source = {site};
+        Cms.Video[] data = {ready == null ? listing : ready};
+        WatchHistory.Entry[] bookmark = {null};
+        int[] serial = {0};
+        boolean[] recovered = {false}, started = {false};
+        PreSearchSession session = new PreSearchSession(1);
+        String query = listing.title == null ? "" : listing.title.trim();
+        TvWatchStage stage = new TvWatchStage(a,query,valid,session::cancel);
+        stage.search = () -> {
+            if (!valid.get()) return;
+            ++serial[0];
+            session.cancel();
+            TvDetailAllSourceSearchDialog.show(a, query, (selected,video) -> {
+                if (valid.get()) a.open(new MainActivity.Screen(() -> a.detail(selected,video)),false);
+            });
+        };
+        stage.retry = () -> {
+            if (valid.get()) {
+                session.cancel();
+                a.clearPlaybackLoading();
+                a.cancelPageRequests();
+                watch(a,site,listing,null);
+            }
+        };
+        stage.attach(firstPaint,Cms.hasReadyLines(data[0]));
+        Runnable start = () -> {
+            if (started[0] || !valid.get()) return;
+            Cms.Site selected = source[0];
+            Cms.Video video = data[0];
+            if (TvCuratedHome.isCuratedSite(selected) || !CloudTvManagedSites.playable(a,selected)
+                    || !Cms.hasReadyLines(video)) {
+                stage.setSourceFailure("未找到可播放线路，请重新选择片源");
+                return;
+            }
+            WatchHistory.Entry saved = bookmark[0];
+            int[] selection = initialSelection(video,saved,a.prefs.getString(Prefs.PREFERRED_LINE,""),
+                    screen.selection,a.prefs.getBoolean(Prefs.EPISODES_DESCENDING,false));
+            int index = readyLineIndex(video.lines,selection[0]);
+            Cms.Line line = index < 0 ? null : video.lines.get(index);
+            Cms.Episode episode = line == null ? null : resolveActiveEpisode(line,saved);
+            if (episode == null) { stage.setSourceFailure("没有可播放的剧集");return; }
+            HistoryResumeMatcher.EpisodeMatch match = saved==null?null:HistoryResumeMatcher.matchEpisode(video,saved);
+            if (saved!=null && match==null && video.lines.size()>0 && line.episodes.size()>1
+                    && saved.episode!=null && !saved.episode.trim().isEmpty()
+                    && !saved.episode.equals(episode.name)) {
+                stage.setSourceFailure("未匹配到上次观看的剧集，请重新选集");
+                stage.select = () -> showEpisodesDialog(a,selected,video,index,selection[1],null);
+                stage.offerEpisodes();
+                return;
+            }
+            started[0] = true;
+            stage.setSourceLoading("正在解析播放地址…");
+            stage.showSource(selected.name,episode.name);
+            markDetailResolved(a,video.title,selected,video);
+            if (match != null && match.line == line && match.episode == episode) {
+                if (saved.site!=null && !TvMultiSourceStore.siteMatchesHistoryKey(a,selected,saved.site)) {
+                    a.resumeAt=saved.resume();
+                    a.resolvePlayer(selected,video,line,episode);
+                } else a.playBookmark(selected,video,saved);
+            } else a.resolvePlayer(selected,video,line,episode);
+        };
+        if (TvCuratedHome.isCuratedSite(site)) {
+            if (query.isEmpty()) {stage.setSourceFailure("缺少节目名称");return;}
+            if (collectUserSearchableSites(a).isEmpty()) {
+                stage.setSourceFailure("当前账号没有可用的点播线路");
+                return;
+            }
+            stage.setSourceLoading("正在匹配可播放的线路…");
+            startConcurrentPreSearch(a,stage,valid,context,listing,query,session,source,data,
+                    bookmark,screen,true,new boolean[]{false},serial,start);
+            return;
+        }
+
+        stage.showSource(site.name,"");
+        mergeListingFallback(data[0],listing);
+        PlaybackController.clearMismatchedHistoryMigration(a,site,data[0]);
+        bookmark[0] = watchBookmark(a,site,data[0]);
+        final WatchResumeGate resume = ViewingLibrary.beforeResume(a,bookmark[0]);
+        final int expected = serial[0];
+        final MainActivity.Done<Cms.Video>[] deliver = new MainActivity.Done[1];
+        Runnable fail = () -> {
+            if (!valid.get() || serial[0]!=expected || started[0]) return;
+            WatchHistory.Entry last = bookmark[0];
+            if (last!=null && !a.historyFallbackInFlight && CatalogScreen.hasAlternativeHistorySources(a,site.key)) {
+                a.historyFallbackBookmark=null;
+                CatalogScreen.resumeHistoryFromAlternativeSources(a,last,site.key,"原片源暂无可播放线路",true);
+            } else stage.setSourceFailure("未找到可播放线路，请重试或切换片源");
+        };
+        Runnable recover = () -> {
+            if (!valid.get() || serial[0]!=expected || started[0]) return;
+            if (bookmark[0]==null || recovered[0] || !site.searchable) {fail.run();return;}
+            recovered[0]=true;
+            tryRecoverSameSiteHistoryDetail(a,site,bookmark[0],context,valid,serial,expected,
+                    listing,stage,bookmark,deliver[0],fail);
+        };
+        deliver[0] = resolved -> {
+            if (!valid.get() || serial[0]!=expected || started[0]) return;
+            if (resolved==null || !Cms.hasReadyLines(resolved)) {recover.run();return;}
+            mergeListingFallback(resolved,listing);
+            SeriesScrapeStore.OverrideRecord override=SeriesScrapeStore.load(a,site.key,resolved.id,resolved.title);
+            if (override!=null) TvSeriesScrapeDialog.applyOverrideToVideo(resolved,override);
+            Runnable readyToPlay = () -> {
+                if (!valid.get() || serial[0]!=expected || started[0]) return;
+                data[0]=resolved;
+                WatchHistory.Entry saved=watchBookmark(a,site,resolved);
+                if (saved!=null || !recovered[0]) bookmark[0]=saved;
+                start.run();
+            };
+            if (resume==null || !resume.defer(readyToPlay)) readyToPlay.run();
+        };
+        stage.setSourceLoading("正在获取播放线路…");
+        if (Cms.hasReadyLines(data[0])) {
+            try {deliver[0].accept(data[0]);}
+            catch (Exception failed) {stage.setSourceFailure("无法打开本集，请重试或切换线路");}
+        } else if (bookmark[0]!=null && site.searchable && isGenericPlaceholderVodId(listing.id)) {
+            recover.run();
+        } else {
+            boolean fresh=a.historyFallbackBookmark!=null;
+            if (fresh && listing.id!=null && !listing.id.trim().isEmpty()) {
+                String key=a.engineEpoch+":"+site.key.length()+":"+site.key+listing.id;
+                if (!shouldPreserveFreshSessionDetailCache(site,a.detailCache.hasFreshNetwork(key))) {
+                    a.detailCache.remove(key);
+                    SourceController.invalidateDetailDiskCache(a,site,listing.id);
+                }
+            }
+            SourceController.loadDetail(a,site,listing.id,deliver[0],error->recover.run(),false,fresh);
+        }
+    }
+
+
     interface Valid {
         boolean get();
     }
@@ -1123,10 +1286,7 @@ final class TvDetailHost {
                             s,
                             v,
                             activeBookmark[0],
-                            Favorites.contains(
-                                    a.prefs.getString(Prefs.FAVORITES, "[]"),
-                                    s != null ? s.key : "",
-                                    v.id),
+                            TvScopedFavorite.selected(a, s, v.id),
                             activeBookmark[0] == null ? "► 开始播放" : "► 继续播放",
                             buildEpisodesButtonLabel(v, sel[0]),
                             fc,
@@ -1150,7 +1310,7 @@ final class TvDetailHost {
 
     private static void switchToSourceCandidateInPlace(
             MainActivity a,
-            TvV17DetailScreen ui,
+            SourceView ui,
             MainActivity.Screen screen,
             Valid valid,
             PreSearchSession session,
@@ -1317,15 +1477,13 @@ final class TvDetailHost {
                             cand.site,
                             loaded,
                             bm,
-                            Favorites.contains(
-                                    a.prefs.getString(Prefs.FAVORITES, "[]"),
-                                    cand.site.key,
-                                    loaded.id),
+                            TvScopedFavorite.selected(a, cand.site, loaded.id),
                             bm == null ? "► 开始播放" : "► 继续播放",
                             buildEpisodesButtonLabel(loaded, sel[0]),
                             fileCap,
                             histCap);
-                    bindSeasonPopupDiscovery(a, cand.site, loaded, ui);
+                    if (ui instanceof TvV17DetailScreen)
+                        bindSeasonPopupDiscovery(a,cand.site,loaded,(TvV17DetailScreen)ui);
                     if (onBoundCallback != null) onBoundCallback.run();
                 };
 
@@ -1381,7 +1539,7 @@ final class TvDetailHost {
 
     private static void startConcurrentPreSearch(
             final MainActivity a,
-            final TvV17DetailScreen ui,
+            final SourceView ui,
             final Valid valid,
             final TvSearchContext context,
             final Cms.Video targetVideo,
@@ -1709,7 +1867,7 @@ final class TvDetailHost {
 
     private static void prefetchCandidateDetail(
             final MainActivity a,
-            final TvV17DetailScreen ui,
+            final SourceView ui,
             final Valid valid,
             final TvSearchContext context,
             final int cacheEpoch,
@@ -2164,10 +2322,7 @@ final class TvDetailHost {
                         initialVideo,
                         resolvedBackdrop,
                         resolvedLogo,
-                        Favorites.contains(
-                                a.prefs.getString(Prefs.FAVORITES, "[]"),
-                                site.key,
-                                initialVideo.id),
+                        TvScopedFavorite.selected(a, site, initialVideo.id),
                         initiallyPlayable,
                         initPlayLabel,
                         buildEpisodesButtonLabel(initialVideo, initSel[0]),
@@ -2238,9 +2393,7 @@ final class TvDetailHost {
                                     a.toast("正在匹配可播放片源，稍后即可收藏");
                                     return;
                                 }
-                                holder[0].setFavorite(
-                                        DetailScreen.toggleFavorite(
-                                                a, activeSite[0], activeVideo[0]));
+                                DetailScreen.toggleFavorite(a, activeSite[0], activeVideo[0], holder[0]::setFavorite);
                             }
 
                             public void synopsis() {
@@ -2484,10 +2637,7 @@ final class TvDetailHost {
                             site,
                             resolved,
                             bm,
-                            Favorites.contains(
-                                    a.prefs.getString(Prefs.FAVORITES, "[]"),
-                                    site.key,
-                                    resolved.id),
+                            TvScopedFavorite.selected(a, site, resolved.id),
                             bm == null ? "► 开始播放" : "► 继续播放",
                             buildEpisodesButtonLabel(resolved, sel[0]),
                             fileCap,
@@ -2699,7 +2849,7 @@ final class TvDetailHost {
             final int[] activeSourceRequestSerial,
             final int expectedRequestSerial,
             final Cms.Video listingFallback,
-            final TvV17DetailScreen ui,
+            final SourceView ui,
             final WatchHistory.Entry[] activeBookmark,
             final MainActivity.Done<Cms.Video> bindInPlace,
             final Runnable onRecoverFailed) {
@@ -2824,7 +2974,7 @@ final class TvDetailHost {
         }
         a.open(
                 new MainActivity.Screen(
-                        () -> showCurated(a, curated, verifiedBackdrop, verifiedLogoUrl)),
+                        () -> watch(a, TvCuratedHome.curatedSite(), curated, null)),
                 pushHistory);
     }
 
@@ -3110,9 +3260,7 @@ final class TvDetailHost {
                                     a.toast("正在匹配可播放片源，稍后即可收藏");
                                     return;
                                 }
-                                holder[0].setFavorite(
-                                        DetailScreen.toggleFavorite(
-                                                a, activeSite[0], activeVideo[0]));
+                                DetailScreen.toggleFavorite(a, activeSite[0], activeVideo[0], holder[0]::setFavorite);
                             }
 
                             public void synopsis() {

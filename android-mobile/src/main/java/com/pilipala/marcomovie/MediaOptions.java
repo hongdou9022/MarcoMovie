@@ -6,6 +6,24 @@ import java.util.*;
 
 /** Normalizes playback metadata returned by a source, without persisting signed URLs. */
 final class MediaOptions {
+    private static final String[] LINE_STATE = {
+        "_lineHopCount", "_triedLines", "_al14LastSwitch",
+        "_al14TransferAnchorMs", "_al14OriginDurationMs"
+    };
+
+    // Only the current play request supplies local recovery state. Plugin metadata
+    // may replace the episode object each time a new route is resolved.
+    static void carryLineState(Cms.Episode source, Cms.Episode target) {
+        if (target == null || target.media == null || source == target) return;
+        JSONObject previous = source == null ? null : source.media;
+        for (String key : LINE_STATE) {
+            if (previous == null || !previous.has(key)) target.media.remove(key);
+            else try {
+                target.media.put(key, previous.get(key));
+            } catch (JSONException ignored) {}
+        }
+    }
+
     static Cms.Episode episode(Cms.Site site, Cms.Episode original, JSONObject result)
             throws Exception {
         Cms.Episode out = new Cms.Episode();
@@ -14,9 +32,7 @@ final class MediaOptions {
         if (original.name != null && !original.name.isEmpty()) {
             out.media.put("_episodeName", original.name);
         }
-        if (original.media != null && original.media.has("_lineHopCount")) {
-            out.media.put("_lineHopCount", original.media.optInt("_lineHopCount", 0));
-        }
+        carryLineState(original, out);
         JSONArray qualities = new JSONArray();
         out.url = extractPlayUrl(result.opt("url"), qualities);
         if (out.url.isEmpty()

@@ -19,11 +19,54 @@ ALLOWED_HOSTS={'nodejs.org','api.github.com','release-assets.githubusercontent.c
 # file goes through normal host review again. Private-value scanning remains active.
 UPSTREAM_TEXT = json.loads((ROOT/'scripts/upstream-text-sha256.json').read_text(encoding='utf-8'))
 
+# The executable mobile danmu asset must match its reviewed digest AND pass the URL scan.
+# Keep the original private-value checks and restrict additional HTTPS origins to these files.
+MOBILE_DANMU_SCRIPT = 'android-mobile/src/main/assets/local_danmaku/engine.js'
+MOBILE_DANMU_SHA256 = '13c4df8a026967b4c5a46755ab2e6bc28d711d04d8aee93fae58b3aab89ac4c9'
+MOBILE_DANMU_HOSTS = {
+    MOBILE_DANMU_SCRIPT: {
+        'api.so.360kan.com', 'api.web.360kan.com', 'pbaccess.video.qq.com',
+        'vv.video.qq.com', 'dm.video.qq.com', 'www.iqiyi.com', 'pcw-api.iq.com',
+        'pcw-api.iqiyi.com', 'mesh.if.iqiyi.com', 'cmts.iqiyi.com', 'app.bilibili.com',
+        'www.youku.com', 'openapi.youku.com', 'search.youku.com', 'v.youku.com', 'acs.youku.com',
+    },
+    'android-mobile/src/main/java/com/pilipala/marcomovie/MobileDanmuTencent.java': {'dm.video.qq.com'},
+    # The provider accepts a catalogue ID only with a matching HTTPS iQIYI episode page.
+    'android-mobile/src/main/java/com/pilipala/marcomovie/MobileDanmuProvider.java': {'www.iqiyi.com'},
+}
+
+# The TV archive is reviewed independently. Its 32-bit window limits change the digest.
+TV_DANMU_SCRIPT = 'android-tv/src/main/assets/local_danmaku/engine.js'
+TV_DANMU_SHA256 = 'f15294ef386f91f0b63db08bd61b74885646f6dba71b282d8e6cfc5bc612ecf4'
+TV_DANMU_HOSTS = {
+    TV_DANMU_SCRIPT: {
+        'api.so.360kan.com', 'api.web.360kan.com', 'pbaccess.video.qq.com',
+        'vv.video.qq.com', 'dm.video.qq.com', 'www.iqiyi.com', 'pcw-api.iq.com',
+        'pcw-api.iqiyi.com', 'mesh.if.iqiyi.com', 'cmts.iqiyi.com', 'app.bilibili.com',
+        'www.youku.com', 'openapi.youku.com', 'search.youku.com', 'v.youku.com', 'acs.youku.com',
+    },
+    'android-tv/src/main/java/com/pilipala/marcomovie/TvDanmuTencent.java': {'dm.video.qq.com'},
+    # The provider accepts a catalogue ID only with a matching HTTPS iQIYI episode page.
+    'android-tv/src/main/java/com/pilipala/marcomovie/TvDanmuProvider.java': {'www.iqiyi.com'},
+}
+
 # Exact synthetic authorities used to test URL authentication/IPv6 and a second
 # loopback origin. Never allow their apparent username-as-host globally, and do
 # not suppress any of the private-value checks above the URL review below.
 # Public references are exact document URLs, not a general allowlist for a host.
 _REFERENCE_URLS = {
+    'docs/client-upgrade/android-library/al14-build-recovery.md': {
+        'https://developer.android.com/reference/java/util/function/BooleanSupplier',
+    },
+    'docs/client-upgrade/android-library/ct10-15.md': {
+        'https://cheatsheetseries.owasp.org/cheatsheets/Secrets_Management_Cheat_Sheet.html',
+        'https://www.rfc-editor.org/rfc/rfc9700.html#section-4.14',
+    },
+    'docs/client-upgrade/design/cloudtv-review.html': {'https://tv.example.com'},
+    'android-tv/tests/TvSourceEditChecks.java': {'https://example.com'},
+    # Invalid userinfo cases exercise rejection before fetching.
+    'web/tests/managed-media-contract.test.mjs': {'http://user:pass@example.invalid/a'},
+    'web/tests/managed-media.integration.mjs': {'https://u:p@media.example.invalid/a'},
     'docs/client-upgrade/android-library/README.md': {
         'https://developer.android.com/guide/components/activities/activity-lifecycle',
         'https://developers.cloudflare.com/d1/platform/pricing/',
@@ -43,6 +86,18 @@ _REFERENCE_URLS = {
     'web/contracts/library-v2.json': {'https://json-schema.org/draft/2020-12/schema'},
     'web/scripts/library_identity_contract.py': {'https://json-schema.org/draft/2020-12/schema'},
 }
+
+# Both porting scripts match this upstream text literally. The other URLs
+# are fixed test inputs for clip matching, request validation and rejection.
+for edition, prefix in (('android-mobile', 'Mobile'), ('android-tv', 'Tv')):
+    _REFERENCE_URLS[f'{edition}/scripts/import_danmu.py'] = {'https://www.bilibili.com${t}'}
+    _REFERENCE_URLS[f'{edition}/tests/{prefix}DanmuProviderChecks.java'] = {'https://www.iqiyi.com/v_test'}
+    _REFERENCE_URLS[f'{edition}/tests/{prefix.lower()}_danmu_engine.cjs'] = {'https://www.iqiyi.com/v_fixture.html'}
+    _REFERENCE_URLS[f'{edition}/tests/{prefix}DanmuRuntimeChecks.java'] = {
+        'https://a@v.qq.com/', 'https://dm.video.qq.com/barrage/', 'https://log.mmstat.com/',
+        'https://v.youku.com/v_show/id_sample.html', 'https://www.iqiyi.com/v_1234.html',
+        'https://www.iqiyi.com/v_1234.html@-5',
+    }
 
 TEST_AUTHORITIES = {
     # npm tarballs and package funding metadata, scoped to this lockfile.
@@ -375,7 +430,13 @@ for p in files:
         if pattern == r'192\.168\.\d+\.\d+' and relative.as_posix() in LAN_IP_TEST_FILES:
             continue
         if re.search(pattern,text):issues.append(f'{relative}: private value pattern')
-    if UPSTREAM_TEXT.get(relative.as_posix()) == hashlib.sha256(text.replace('\r\n','\n').encode('utf-8')).hexdigest():
+    if relative.as_posix() == MOBILE_DANMU_SCRIPT:
+        if hashlib.sha256(data).hexdigest() != MOBILE_DANMU_SHA256:
+            issues.append(f'{relative}: review changed mobile danmu engine')
+    if relative.as_posix() == TV_DANMU_SCRIPT:
+        if hashlib.sha256(data).hexdigest() != TV_DANMU_SHA256:
+            issues.append(f'{relative}: review changed TV danmu engine')
+    elif UPSTREAM_TEXT.get(relative.as_posix()) == hashlib.sha256(text.replace('\r\n','\n').encode('utf-8')).hexdigest():
         continue
     for match in re.finditer(r'https?://([^/\s"\'<>\\)`' + '\u3000-\u303f\uff00-\uffef' + r']+)',text):
         # Require a Markdown/JSON/string closing delimiter directly after the reviewed URL.
@@ -397,6 +458,10 @@ for p in files:
                 and authority == 'api.tmdb.org' and match.group(0).startswith('https://')):continue
         if host in EXPERIMENT_HOSTS.get(relative.as_posix(), set()):continue
         if host in CLOUD_SHARE_HOSTS.get(relative.as_posix(), set()):continue
+        if match.group(0).startswith('https://') and (
+            authority in MOBILE_DANMU_HOSTS.get(relative.as_posix(), set())
+            or authority in TV_DANMU_HOSTS.get(relative.as_posix(), set())
+        ):continue
         if relative.as_posix() in {'flutter/pubspec.lock', 'macos/pubspec.lock'} and host in {'pub.dev','dart.dev'}:continue
         if relative.as_posix() == 'docs/python-json-compatibility.md' and host == 'docs.python.org':continue
         if host not in ALLOWED_HOSTS and not host.endswith(('.test','.example','.invalid')):

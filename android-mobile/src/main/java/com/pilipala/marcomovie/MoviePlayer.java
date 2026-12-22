@@ -677,6 +677,7 @@ public class MoviePlayer {
                                 @Override
                                 public void onRenderedFirstFrame(
                                         EventTime time, Object output, long renderTimeMs) {
+                                    MobileDanmuPlayback.trace("phase=video-frame");
                                     firstFrameMs =
                                             android.os.SystemClock.elapsedRealtime()
                                                     - prepareStarted;

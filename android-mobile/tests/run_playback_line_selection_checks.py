@@ -70,7 +70,32 @@ class SelectionCheck {
         check(PlaybackLineSelection.confirmedTransfer(null,"ct@a","old","ct@b","confirmed","2",line,line.episodes.get(0)));
         check(!PlaybackLineSelection.confirmedTransfer(null,"ct@a","old","ct@b","unknown","2",line,line.episodes.get(0)));
         check(!PlaybackLineSelection.confirmedTransfer(null,"ct@a","old","ct@b","confirmed","3",line,line.episodes.get(0)));
-        System.out.println("PASS playback line selection");
+        Cms.Line hd = new Cms.Line(), spare = new Cms.Line();
+        hd.name="蓝光-2"; spare.name="蓝光-1";
+        Cms.Episode original=ep("HD国语版"), candidate=ep("HD国语");
+        hd.episodes.add(original); spare.episodes.add(candidate);
+        check(PlaybackLineSelection.sibling(spare,hd,original) == candidate);
+        check(PlaybackLineSelection.sibling(hd,spare,candidate) == original);
+        check(PlaybackLineSelection.sibling(hd,hd,original) == null);
+        check(PlaybackLineSelection.sibling(spare,hd,ep("HD国语版")) == null);
+        check(PlaybackLineSelection.matching(spare,original) == null);
+        check(!PlaybackLineSelection.confirmedTransfer(null,"ct@a","old","ct@b","confirmed",
+                original.name,spare,candidate));
+        for (String label : new String[]{"预告","HD国语花絮","HD粤语","HD","4K","HD国语加长版","第2集",""}) {
+            candidate.name=label;
+            check(PlaybackLineSelection.sibling(spare,hd,original) == null);
+        }
+        candidate.name="hd 国语";
+        check(PlaybackLineSelection.sibling(spare,hd,original) == candidate);
+        candidate.url="待补链";
+        check(PlaybackLineSelection.sibling(spare,hd,original) == null);
+        candidate.url="video"; spare.name="蓝光-1 预告";
+        check(PlaybackLineSelection.sibling(spare,hd,original) == null);
+        spare.name="蓝光-1"; spare.episodes.add(ep("HD国语"));
+        check(PlaybackLineSelection.sibling(spare,hd,original) == null);
+        spare.episodes.remove(1); hd.episodes.add(ep("花絮"));
+        check(PlaybackLineSelection.sibling(spare,hd,original) == null);
+        System.out.println("PASS playback line selection including single-feature recovery");
     }
 }
 """)

@@ -245,6 +245,13 @@ final class TvTmdbArtworkClient {
         return ctx.getApplicationContext().getSharedPreferences(PREF_FILE, Context.MODE_PRIVATE);
     }
 
+    // Local getters are also called by the LAN settings server. Never expose a website value there.
+    static TvWebsiteMetadata website(Context ctx) {
+        if (!(ctx instanceof MainActivity)) return TvWebsiteMetadata.LOCAL;
+        MainActivity a = (MainActivity)ctx;
+        return a.privateMode || a.isDestroyed() ? TvWebsiteMetadata.LOCAL : CloudTvTvStation.of(a).metadata();
+    }
+
     static String getApiKey(Context ctx) {
         if (ctx == null) return "";
         String direct = prefs(ctx).getString(KEY_API_KEY, "").trim();
@@ -254,7 +261,8 @@ final class TvTmdbArtworkClient {
     }
 
     static boolean hasValidApiKey(Context ctx) {
-        return getApiKey(ctx).length() >= 16;
+        TvWebsiteMetadata w = website(ctx);
+        return (w.managed ? w.credential : getApiKey(ctx)).length() >= 16;
     }
 
     static String getApiProxy(Context ctx) {
@@ -267,13 +275,17 @@ final class TvTmdbArtworkClient {
         return normalizeProxyBase(prefs(ctx).getString(KEY_IMAGE_PROXY, ""));
     }
 
-    static String getApiBaseUrl(Context ctx) {
-        String proxy = getApiProxy(ctx);
+    private static String apiBase(Context ctx, TvWebsiteMetadata w) {
+        String proxy = w.managed ? w.apiProxy : getApiProxy(ctx);
         return proxy.isEmpty() ? DEFAULT_API_BASE : proxy;
     }
 
-    static String getImageBaseUrl(Context ctx) {
-        String proxy = getImageProxy(ctx);
+    static String getApiBaseUrl(Context ctx) { return apiBase(ctx, website(ctx)); }
+
+    static String getImageBaseUrl(Context ctx) { return imageBase(ctx, website(ctx)); }
+
+    private static String imageBase(Context ctx, TvWebsiteMetadata w) {
+        String proxy = w.managed ? w.imageProxy : getImageProxy(ctx);
         return proxy.isEmpty() ? DEFAULT_IMAGE_BASE : proxy;
     }
 
@@ -342,6 +354,8 @@ final class TvTmdbArtworkClient {
     }
 
     static String statusSummary(Context ctx) {
+        TvWebsiteMetadata profile = website(ctx);
+        if (profile.managed) return profile.credential.isEmpty() ? "网站已停用" : "网站已配置 · " + profile.language;
         if (ctx == null || !hasValidApiKey(ctx)) {
             return "未配置 Key（可选：配置后直出官方剧照与透明艺术字 ClearLogo，内置 DoH 防污染）";
         }
@@ -362,7 +376,8 @@ final class TvTmdbArtworkClient {
         if (urlStr == null || urlStr.trim().isEmpty()) return "";
         String trimmed = urlStr.trim();
         if (ctx == null) return trimmed;
-        String proxy = getImageProxy(ctx);
+        TvWebsiteMetadata w = website(ctx);
+        String proxy = w.managed ? w.imageProxy : getImageProxy(ctx);
         if (proxy.isEmpty()) return trimmed;
         if (trimmed.startsWith(DEFAULT_IMAGE_BASE + "/")) {
             return proxy + trimmed.substring(DEFAULT_IMAGE_BASE.length());
@@ -420,16 +435,21 @@ final class TvTmdbArtworkClient {
             String cleanYear,
             boolean likelyTvSeries,
             List<String> altTitles) {
-        if (ctx == null || !hasValidApiKey(ctx)) return null;
+        if (ctx == null) return null;
+        TvWebsiteMetadata profile = website(ctx);
+        String key = profile.managed ? profile.credential : getApiKey(ctx);
+        if (key.length() < 16) return null;
         ArtworkResult metadata =
                 resolveMetadataWithConfig(
-                        getApiKey(ctx),
-                        getApiBaseUrl(ctx),
-                        getImageBaseUrl(ctx),
+                        key,
+                        apiBase(ctx, profile),
+                        imageBase(ctx, profile),
                         cleanTitle,
                         cleanYear,
                         likelyTvSeries,
-                        altTitles);
+                        altTitles,
+                        profile.language);
+        if (profile != website(ctx)) return null;
         return preferSimplifiedLogo(
                 metadata,
                 cleanTitle,
@@ -550,6 +570,13 @@ final class TvTmdbArtworkClient {
             String cleanYear,
             boolean likelyTvSeries,
             List<String> altTitles) {
+        return resolveMetadataWithConfig(rawApiKey, rawApiBase, rawImageBase, cleanTitle, cleanYear,
+                likelyTvSeries, altTitles, "zh-CN");
+    }
+
+    private static ArtworkResult resolveMetadataWithConfig(
+            String rawApiKey, String rawApiBase, String rawImageBase, String cleanTitle, String cleanYear,
+            boolean likelyTvSeries, List<String> altTitles, String language) {
         final String apiKey = rawApiKey == null ? "" : rawApiKey.trim();
         if (apiKey.length() < 16) return null;
         if (cleanTitle == null || cleanTitle.trim().isEmpty()) return null;
@@ -563,7 +590,7 @@ final class TvTmdbArtworkClient {
         final List<String> sanitizedAlts = sanitizeAltTitles(title, altTitles);
         final String altSig = sanitizedAlts.isEmpty() ? "" : ("#" + sanitizedAlts.get(0));
         final String cacheKey =
-                (title + "#" + year + "#" + (likelyTvSeries ? "tv" : "mv") + altSig)
+                (apiBase + "#" + imageBase + "#" + language + "#" + title + "#" + year + "#" + (likelyTvSeries ? "tv" : "mv") + altSig)
                         .toLowerCase(Locale.ROOT);
         long now = System.currentTimeMillis();
         ArtworkResult cached = ARTWORK_CACHE.get(cacheKey);
@@ -588,7 +615,7 @@ final class TvTmdbArtworkClient {
                             title,
                             year,
                             likelyTvSeries,
-                            sanitizedAlts);
+                            sanitizedAlts, language);
             if (outcome != null && outcome.result != null) {
                 return outcome.result;
             }
@@ -602,7 +629,7 @@ final class TvTmdbArtworkClient {
                                 title,
                                 year,
                                 likelyTvSeries,
-                                sanitizedAlts);
+                                sanitizedAlts, language);
                 if (retry != null && retry.result != null) {
                     return retry.result;
                 }
@@ -652,7 +679,7 @@ final class TvTmdbArtworkClient {
             String title,
             String year,
             boolean likelyTvSeries,
-            List<String> altTitles)
+            List<String> altTitles, String language)
             throws Exception {
         return IN_FLIGHT.get(
                 cacheKey,
@@ -678,7 +705,7 @@ final class TvTmdbArtworkClient {
                                     title,
                                     year,
                                     likelyTvSeries,
-                                    altTitles);
+                                    altTitles, language);
                     if (fetched != null
                             && fetched.result != null
                             && !isCallerCancelled(flightScope)) {
@@ -740,7 +767,7 @@ final class TvTmdbArtworkClient {
             String title,
             String year,
             boolean likelyTvSeries,
-            List<String> altTitles) {
+            List<String> altTitles, String language) {
         final RequestScope callerScope = RequestScope.current();
         boolean bearer = isBearerToken(apiKey);
         try {
@@ -748,7 +775,7 @@ final class TvTmdbArtworkClient {
                     apiBase
                             + "/3/search/multi?query="
                             + URLEncoder.encode(title, "UTF-8")
-                            + "&language=zh-CN&include_adult=false"
+                            + "&language=" + language + "&include_adult=false"
                             + (bearer ? "" : "&api_key=" + URLEncoder.encode(apiKey, "UTF-8"));
             ApiJsonResponse searchRes =
                     httpGetApiJsonDetailed(searchUrl, bearer ? apiKey : "", 2200, 2600);
@@ -809,7 +836,7 @@ final class TvTmdbArtworkClient {
                             apiBase
                                     + "/3/search/multi?query="
                                     + URLEncoder.encode(alt, "UTF-8")
-                                    + "&language=zh-CN&include_adult=false"
+                                    + "&language=" + language + "&include_adult=false"
                                     + (bearer
                                             ? ""
                                             : "&api_key=" + URLEncoder.encode(apiKey, "UTF-8"));
@@ -845,7 +872,7 @@ final class TvTmdbArtworkClient {
                             + tmdbId
                             // The detail language also filters appended images. Keep Chinese and
                             // English artwork plus the untagged, usually textless, backdrops.
-                            + "?language=zh-CN&append_to_response=images,translations"
+                            + "?language=" + language + "&append_to_response=images,translations"
                             + "&include_image_language=zh,en,null,cn"
                             + (best[3].isEmpty() ? "" : "," + best[3])
                             + (bearer ? "" : "&api_key=" + URLEncoder.encode(apiKey, "UTF-8"));
@@ -1503,16 +1530,17 @@ final class TvTmdbArtworkClient {
     /** Relative paths are produced by the TV episode metadata resolver, never by a source. */
     static JSONObject requestEpisodeMetadata(Context ctx, String relativePath, String language)
             throws Exception {
-        String key = getApiKey(ctx);
+        TvWebsiteMetadata profile = website(ctx);
+        String key = profile.managed ? profile.credential : getApiKey(ctx);
         if (key.length() < 16) return null;
         boolean bearer = isBearerToken(key);
         String address =
-                getApiBaseUrl(ctx)
+                apiBase(ctx, profile)
                         + "/3"
                         + relativePath
                         + (relativePath.contains("?") ? "&" : "?")
                         + "language="
-                        + ("en-US".equals(language) ? "en-US" : "zh-CN")
+                        + ("en-US".equals(language) ? "en-US" : "zh-TW".equals(language) ? "zh-TW" : "zh-CN")
                         + (bearer ? "" : "&api_key=" + URLEncoder.encode(key, "UTF-8"));
         ApiJsonResponse response = httpGetApiJsonDetailed(address, bearer ? key : "", 2200, 2800);
         if (response.isDefinitiveNotFound()) return new JSONObject();
@@ -1546,6 +1574,8 @@ final class TvTmdbArtworkClient {
             okhttp3.OkHttpClient client =
                     getTmdbOkHttpClient()
                             .newBuilder()
+                            .followRedirects(false)
+                            .followSslRedirects(false)
                             .connectTimeout(connectMs, java.util.concurrent.TimeUnit.MILLISECONDS)
                             .readTimeout(readMs, java.util.concurrent.TimeUnit.MILLISECONDS)
                             .build();
@@ -1748,6 +1778,10 @@ final class TvTmdbArtworkClient {
 
     static void showSettingsDialog(final MainActivity a, final Runnable onSaved) {
         if (a == null || a.isFinishing()) return;
+        if (website(a).managed) {
+            a.toast("TMDB 由网站管理，请在影视元数据中修改");
+            return;
+        }
         LinearLayout body = a.vertical();
         body.setClipChildren(false);
         body.setClipToPadding(false);

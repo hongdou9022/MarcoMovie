@@ -3,6 +3,11 @@ private/
 tools/
 dist/
 android/build/
+# Local AL14 test APKs, logs and short-lived TLS material
+/build/al14-lab/
+# Local MuMu screenshots, network probes and CT-12 test artifacts
+/build/ct12/
+/.wrangler/
 android-tv/build/
 android-mobile/build/
 lite/build/

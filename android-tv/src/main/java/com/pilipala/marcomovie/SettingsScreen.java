@@ -1713,7 +1713,7 @@ final class SettingsScreen {
                 true,
                 a::invalidateWatchHistoryCache);
         if (!a.privateMode) {
-            link("CloudTV 账号与接播","登录、更新订阅、配对电视和确认接播","settings-cloudtv-account",()->CloudTvTvReceiver.show(a));
+            link("账号与设备","网站线路、影视元数据、登录设备和配对手机","settings-cloudtv-account",()->CloudTvTvReceiver.show(a));
             link(
                     "多端网络同步",
                     CloudSyncDialog.statusSummary(a),
@@ -4146,7 +4146,7 @@ final class SettingsScreen {
 
     void backupRows() {
         if (!a.privateMode) {
-            link("CloudTV 账号与接播","登录、更新订阅、配对电视和确认接播","settings-cloudtv-account",()->CloudTvTvReceiver.show(a));
+            link("账号与设备","网站线路、影视元数据、登录设备和配对手机","settings-cloudtv-account",()->CloudTvTvReceiver.show(a));
             link(
                     "多端网络同步",
                     CloudSyncDialog.statusSummary(a),

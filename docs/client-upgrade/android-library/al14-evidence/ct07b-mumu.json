@@ -1,0 +1,764 @@
+{
+  "date": "2026-12-21",
+  "timeZone": "Asia/Shanghai",
+  "device": "MuMu #2 Android 15",
+  "layoutsDp": {
+    "phone": 360,
+    "tablet": 617
+  },
+  "video": "local 65 minute fixture",
+  "clock": "Milliseconds from CloudDanmu phase=start to the first event of each kind. A missing event was not observed.",
+  "counts": "First 30-second window before user filters. No comments, credentials, playback URLs or account records stored.",
+  "gridApkSha256": {
+    "segments": "92d25aa26cfe19a0129c34792435e33c6633d47af4f212b65ed215da3f1c2196",
+    "final": "6c672e0ab70303d9ab5c1cd5c73856cfe32ca9f05289398f6ab45ed3fc3bcf74"
+  },
+  "temporaryApplicationsRemoved": true,
+  "tabletProcessColdMedianMs": {
+    "segments": {
+      "iqiyi": {
+        "video-frame": 201,
+        "fast-ready": 3173,
+        "visible": 3183
+      },
+      "youku": {
+        "video-frame": 163,
+        "fast-ready": 1477,
+        "visible": 1485
+      }
+    },
+    "final": {
+      "iqiyi": {
+        "video-frame": 151,
+        "fast-ready": 2326,
+        "visible": 2340
+      },
+      "youku": {
+        "video-frame": 155,
+        "fast-ready": 1422,
+        "visible": 1439
+      }
+    }
+  },
+  "probe": {
+    "clock": "Independent instrumentation. Includes manual catalogue enumeration. No player or rendering.",
+    "baseline": {
+      "iqiyi": {
+        "source": "iqiyi",
+        "searchMs": 1789,
+        "openAndFetchMs": 8876,
+        "readyMs": 10668,
+        "firstWindowItems": 95,
+        "receivedItems": 5331
+      },
+      "youkuManual": {
+        "source": "youku",
+        "searchMs": 2207,
+        "openAndFetchMs": 3145,
+        "readyMs": 5357,
+        "firstWindowItems": 220,
+        "receivedItems": 15934
+      },
+      "bilibili": {
+        "source": "bilibili",
+        "searchMs": 2059,
+        "openAndFetchMs": 7510,
+        "readyMs": 9571,
+        "firstWindowItems": 93,
+        "receivedItems": 4857
+      }
+    },
+    "segments": {
+      "iqiyi": {
+        "source": "iqiyi",
+        "searchMs": 1954,
+        "openAndFetchMs": 1590,
+        "readyMs": 3547,
+        "firstWindowItems": 95,
+        "receivedItems": 163,
+        "adjacentMs": 0
+      },
+      "youku": {
+        "source": "youku",
+        "searchMs": 1915,
+        "openAndFetchMs": 578,
+        "readyMs": 2501,
+        "firstWindowItems": 217,
+        "receivedItems": 259,
+        "adjacentMs": 0
+      },
+      "bilibili": {
+        "source": "bilibili",
+        "searchMs": 1512,
+        "openAndFetchMs": 2062,
+        "readyMs": 3578,
+        "firstWindowItems": 93,
+        "receivedItems": 1010,
+        "adjacentMs": 0
+      }
+    },
+    "final": {
+      "iqiyi": {
+        "source": "iqiyi",
+        "searchMs": 1821,
+        "openAndFetchMs": 788,
+        "readyMs": 2613,
+        "firstWindowItems": 95,
+        "receivedItems": 163,
+        "adjacentMs": 0,
+        "reusedPublicId": true
+      },
+      "youku2019": {
+        "source": "youku",
+        "searchMs": 1093,
+        "openAndFetchMs": 587,
+        "readyMs": 1686,
+        "firstWindowItems": 120,
+        "receivedItems": 162,
+        "adjacentMs": 0
+      }
+    },
+    "notes": [
+      "Baseline Youku selection was manual. Later selection was automatic.",
+      "Bilibili was intermittent. A probe succeeded. Both UI attempts failed.",
+      "Youku 2019 is a different series, excluded from timing comparisons."
+    ]
+  },
+  "samples": [
+    {
+      "sample": "iqiyi-ep1-cold-a",
+      "build": "segments",
+      "time": "17:03:37.869",
+      "fromStartMs": {
+        "video-frame": 201,
+        "group": 1253,
+        "matched": 2496,
+        "matches": 1,
+        "fast-ready": 3476,
+        "windowItems": 95,
+        "visible": 3497
+      }
+    },
+    {
+      "sample": "iqiyi-ep2-after-ep1",
+      "build": "segments",
+      "time": "17:03:47.523",
+      "fromStartMs": {
+        "matched": 10,
+        "matches": 1,
+        "video-frame": 144,
+        "ready": 981,
+        "windowItems": 122,
+        "visible": 1256
+      }
+    },
+    {
+      "sample": "iqiyi-ep3-card",
+      "build": "segments",
+      "time": "17:05:06.726",
+      "fromStartMs": {
+        "matched": 14,
+        "matches": 1,
+        "video-frame": 249,
+        "ready": 1682,
+        "windowItems": 71,
+        "visible": 1688
+      }
+    },
+    {
+      "sample": "iqiyi-ep1-warm",
+      "build": "segments",
+      "time": "17:05:19.426",
+      "fromStartMs": {
+        "matched": 33,
+        "matches": 1,
+        "ready": 36,
+        "windowItems": 95,
+        "video-frame": 165,
+        "visible": 173
+      }
+    },
+    {
+      "sample": "iqiyi-ep1-cold-b",
+      "build": "segments",
+      "time": "17:05:46.797",
+      "fromStartMs": {
+        "video-frame": 177,
+        "group": 917,
+        "matched": 1677,
+        "matches": 1,
+        "fast-ready": 3173,
+        "windowItems": 95,
+        "visible": 3183
+      }
+    },
+    {
+      "sample": "iqiyi-ep2-resume-32m",
+      "build": "segments",
+      "time": "17:05:58.083",
+      "fromStartMs": {
+        "matched": 13,
+        "matches": 1,
+        "video-frame": 189,
+        "ready": 1034,
+        "windowItems": 109,
+        "visible": 1047
+      }
+    },
+    {
+      "sample": "iqiyi-ep1-warm-2",
+      "build": "segments",
+      "time": "17:06:15.620",
+      "fromStartMs": {
+        "matched": 22,
+        "matches": 1,
+        "ready": 22,
+        "windowItems": 95,
+        "video-frame": 168,
+        "visible": 948
+      }
+    },
+    {
+      "sample": "iqiyi-ep1-cold-c",
+      "build": "segments",
+      "time": "17:06:22.026",
+      "fromStartMs": {
+        "video-frame": 252,
+        "group": 1133,
+        "matched": 1522,
+        "matches": 1,
+        "fast-ready": 3035,
+        "windowItems": 95,
+        "visible": 3037
+      }
+    },
+    {
+      "sample": "youku-ep1-new-title",
+      "build": "segments",
+      "time": "17:07:04.474",
+      "fromStartMs": {
+        "video-frame": 151,
+        "group": 662,
+        "fast-ready": 1528,
+        "windowItems": 216,
+        "visible": 1541,
+        "matched": 1844,
+        "matches": 1
+      }
+    },
+    {
+      "sample": "youku-ep2-after-ep1",
+      "build": "segments",
+      "time": "17:07:14.061",
+      "fromStartMs": {
+        "matched": 17,
+        "matches": 1,
+        "video-frame": 194,
+        "ready": 590,
+        "windowItems": 235,
+        "visible": 602
+      }
+    },
+    {
+      "sample": "youku-ep1-warm",
+      "build": "segments",
+      "time": "17:07:24.245",
+      "fromStartMs": {
+        "matched": 28,
+        "matches": 1,
+        "ready": 28,
+        "windowItems": 216,
+        "video-frame": 154,
+        "visible": 168
+      }
+    },
+    {
+      "sample": "youku-ep1-cold-a",
+      "build": "segments",
+      "time": "17:07:30.776",
+      "fromStartMs": {
+        "video-frame": 163,
+        "group": 576,
+        "matched": 1462,
+        "matches": 1,
+        "fast-ready": 1514,
+        "windowItems": 216,
+        "visible": 1520
+      }
+    },
+    {
+      "sample": "youku-ep1-cold-b",
+      "build": "segments",
+      "time": "17:07:47.212",
+      "fromStartMs": {
+        "video-frame": 148,
+        "group": 568,
+        "fast-ready": 1477,
+        "windowItems": 217,
+        "visible": 1485,
+        "matched": 2476,
+        "matches": 1
+      }
+    },
+    {
+      "sample": "youku-ep1-cold-c",
+      "build": "segments",
+      "time": "17:08:08.491",
+      "fromStartMs": {
+        "video-frame": 166,
+        "group": 647,
+        "fast-ready": 1395,
+        "windowItems": 217,
+        "visible": 1405,
+        "matched": 1417,
+        "matches": 1
+      }
+    },
+    {
+      "sample": "youku-ep1-phone-cold",
+      "build": "segments",
+      "time": "17:09:31.967",
+      "fromStartMs": {
+        "video-frame": 167,
+        "group": 615,
+        "matched": 1318,
+        "matches": 1,
+        "fast-ready": 1474,
+        "windowItems": 217,
+        "visible": 1479
+      }
+    },
+    {
+      "sample": "youku-ep1-phone-toggle",
+      "build": "segments",
+      "time": "17:09:44.113",
+      "fromStartMs": {
+        "matched": 3,
+        "matches": 1,
+        "ready": 3,
+        "windowItems": 217,
+        "visible": 16
+      }
+    },
+    {
+      "sample": "youku-ep2-phone",
+      "build": "segments",
+      "time": "17:09:46.930",
+      "fromStartMs": {
+        "matched": 19,
+        "matches": 1,
+        "video-frame": 161,
+        "ready": 583,
+        "windowItems": 228,
+        "visible": 601
+      }
+    },
+    {
+      "sample": "youku-ep3-phone-interrupted",
+      "build": "segments",
+      "time": "17:09:55.763",
+      "fromStartMs": {
+        "matched": 12,
+        "matches": 1,
+        "video-frame": 240
+      }
+    },
+    {
+      "sample": "youku-ep4-phone-final",
+      "build": "segments",
+      "time": "17:09:56.282",
+      "fromStartMs": {
+        "matched": 24,
+        "matches": 1,
+        "video-frame": 159,
+        "ready": 596,
+        "windowItems": 196,
+        "visible": 614
+      }
+    },
+    {
+      "sample": "iqiyi-ep1-phone-cold",
+      "build": "segments",
+      "time": "17:10:09.431",
+      "fromStartMs": {
+        "video-frame": 165,
+        "group": 940,
+        "matched": 1909,
+        "matches": 1,
+        "fast-ready": 3392,
+        "windowItems": 95,
+        "visible": 3416
+      }
+    },
+    {
+      "sample": "iqiyi-ep2-phone-reenable-32m",
+      "build": "segments",
+      "time": "17:10:33.912",
+      "fromStartMs": {
+        "matched": 2,
+        "matches": 1,
+        "ready": 900,
+        "windowItems": 115,
+        "visible": 919
+      }
+    },
+    {
+      "sample": "bilibili-ep1-cold-failed",
+      "build": "segments",
+      "time": "17:12:38.619",
+      "fromStartMs": {
+        "video-frame": 179,
+        "group": 629,
+        "source-failed": 1012,
+        "matched": 2351,
+        "matches": 1
+      }
+    },
+    {
+      "sample": "tencent-ep1-new-title",
+      "build": "segments",
+      "time": "17:13:11.580",
+      "fromStartMs": {
+        "video-frame": 117,
+        "group": 442,
+        "fast-ready": 821,
+        "windowItems": 600,
+        "visible": 835,
+        "matched": 1055,
+        "matches": 1
+      }
+    },
+    {
+      "sample": "tencent-ep2-after-ep1",
+      "build": "segments",
+      "time": "17:13:21.975",
+      "fromStartMs": {
+        "matched": 28,
+        "matches": 1,
+        "video-frame": 182,
+        "ready": 205,
+        "windowItems": 600,
+        "visible": 238
+      }
+    },
+    {
+      "sample": "tencent-ep2-cold",
+      "build": "final",
+      "time": "17:21:42.534",
+      "fromStartMs": {
+        "video-frame": 231,
+        "group": 769,
+        "fast-ready": 1133,
+        "windowItems": 600,
+        "visible": 1150,
+        "matched": 1409,
+        "matches": 1
+      }
+    },
+    {
+      "sample": "bilibili-ep1-resume",
+      "build": "final",
+      "time": "17:22:52.859",
+      "fromStartMs": {
+        "video-frame": 107,
+        "group": 475,
+        "source-paused": 848,
+        "matched": 1954,
+        "matches": 1
+      }
+    },
+    {
+      "sample": "bilibili-ep1-toggle",
+      "build": "final",
+      "time": "17:23:07.427",
+      "fromStartMs": {
+        "matched": 2,
+        "matches": 1,
+        "source-paused": 2
+      }
+    },
+    {
+      "sample": "iqiyi-ep1-cold-a",
+      "build": "final",
+      "time": "17:24:45.389",
+      "fromStartMs": {
+        "video-frame": 194,
+        "group": 1030,
+        "fast-ready": 2326,
+        "windowItems": 95,
+        "visible": 2340,
+        "matched": 2476,
+        "matches": 1
+      }
+    },
+    {
+      "sample": "iqiyi-ep2-after-ep1",
+      "build": "final",
+      "time": "17:24:54.989",
+      "fromStartMs": {
+        "matched": 24,
+        "matches": 1,
+        "video-frame": 162,
+        "ready": 724,
+        "windowItems": 122,
+        "visible": 1274
+      }
+    },
+    {
+      "sample": "iqiyi-ep1-warm",
+      "build": "final",
+      "time": "17:25:12.990",
+      "fromStartMs": {
+        "matched": 14,
+        "matches": 1,
+        "ready": 14,
+        "windowItems": 95,
+        "video-frame": 160,
+        "visible": 173
+      }
+    },
+    {
+      "sample": "iqiyi-ep1-cold-b",
+      "build": "final",
+      "time": "17:25:19.478",
+      "fromStartMs": {
+        "video-frame": 151,
+        "group": 916,
+        "matched": 2041,
+        "matches": 1,
+        "fast-ready": 2671,
+        "windowItems": 95,
+        "visible": 2685
+      }
+    },
+    {
+      "sample": "iqiyi-ep1-cold-c",
+      "build": "final",
+      "time": "17:25:30.876",
+      "fromStartMs": {
+        "video-frame": 147,
+        "group": 855,
+        "matched": 1436,
+        "matches": 1,
+        "fast-ready": 1911,
+        "windowItems": 95,
+        "visible": 1920
+      }
+    },
+    {
+      "sample": "youku-ep1-new-title",
+      "build": "final",
+      "time": "17:26:08.579",
+      "fromStartMs": {
+        "video-frame": 134,
+        "group": 614,
+        "matched": 1327,
+        "matches": 1,
+        "fast-ready": 1476,
+        "windowItems": 217,
+        "visible": 1484
+      }
+    },
+    {
+      "sample": "youku-ep1-cold-a",
+      "build": "final",
+      "time": "17:26:30.411",
+      "fromStartMs": {
+        "video-frame": 163,
+        "group": 553,
+        "fast-ready": 1466,
+        "windowItems": 216,
+        "visible": 1468,
+        "matched": 2216,
+        "matches": 1
+      }
+    },
+    {
+      "sample": "youku-ep1-cold-b",
+      "build": "final",
+      "time": "17:26:40.504",
+      "fromStartMs": {
+        "video-frame": 155,
+        "group": 577,
+        "fast-ready": 1390,
+        "windowItems": 217,
+        "visible": 1392,
+        "matched": 2057,
+        "matches": 1
+      }
+    },
+    {
+      "sample": "youku-ep1-cold-c",
+      "build": "final",
+      "time": "17:26:50.608",
+      "fromStartMs": {
+        "video-frame": 143,
+        "group": 574,
+        "matched": 1216,
+        "matches": 1,
+        "fast-ready": 1422,
+        "windowItems": 217,
+        "visible": 1439
+      }
+    },
+    {
+      "sample": "youku-ep1-phone-cold",
+      "build": "final",
+      "time": "17:27:10.712",
+      "fromStartMs": {
+        "video-frame": 174,
+        "group": 838,
+        "fast-ready": 1509,
+        "windowItems": 217,
+        "visible": 1518,
+        "matched": 2267,
+        "matches": 1
+      }
+    },
+    {
+      "sample": "iqiyi-ep1-phone-cold",
+      "build": "final",
+      "time": "17:27:29.107",
+      "fromStartMs": {
+        "video-frame": 161,
+        "group": 862,
+        "matched": 1928,
+        "matches": 1,
+        "fast-ready": 2352,
+        "windowItems": 95,
+        "visible": 2356
+      }
+    },
+    {
+      "sample": "iqiyi-ep1-phone-toggle-29m",
+      "build": "final",
+      "time": "17:27:52.956",
+      "fromStartMs": {
+        "matched": 2,
+        "matches": 1,
+        "ready": 2,
+        "windowItems": 86,
+        "visible": 23
+      }
+    },
+    {
+      "sample": "youku-ep1-resume-near-start",
+      "build": "final",
+      "time": "17:28:11.457",
+      "fromStartMs": {
+        "video-frame": 133,
+        "group": 621,
+        "matched": 1105,
+        "matches": 1,
+        "fast-ready": 1452,
+        "windowItems": 217,
+        "visible": 1457
+      }
+    },
+    {
+      "sample": "iqiyi-ep1-resume-29m-cold",
+      "build": "final",
+      "time": "17:28:41.342",
+      "fromStartMs": {
+        "video-frame": 152,
+        "group": 915,
+        "matched": 1725,
+        "matches": 1,
+        "fast-ready": 2411,
+        "windowItems": 124,
+        "visible": 2421
+      }
+    },
+    {
+      "sample": "iqiyi-variety-issue1-first-half-1",
+      "build": "final",
+      "time": "17:29:10.820",
+      "fromStartMs": {
+        "video-frame": 132,
+        "group": 1535,
+        "matched": 1552,
+        "matches": 1,
+        "fast-ready": 2204,
+        "windowItems": 67,
+        "visible": 2211
+      }
+    },
+    {
+      "sample": "iqiyi-variety-issue1-first-half-2",
+      "build": "final",
+      "time": "17:29:22.352",
+      "fromStartMs": {
+        "matched": 39,
+        "matches": 1,
+        "video-frame": 159,
+        "ready": 678,
+        "windowItems": 94,
+        "visible": 3244
+      }
+    },
+    {
+      "sample": "iqiyi-variety-issue1-unspecified-section",
+      "build": "final",
+      "time": "17:29:25.970",
+      "fromStartMs": {
+        "matched": 30,
+        "matches": 0,
+        "video-frame": 157
+      }
+    },
+    {
+      "sample": "youku-variety-date-first-half",
+      "build": "final",
+      "time": "17:29:49.877",
+      "fromStartMs": {
+        "video-frame": 134,
+        "group": 973,
+        "matched": 1498,
+        "matches": 1,
+        "ready": 2083,
+        "windowItems": 219,
+        "visible": 2091
+      }
+    },
+    {
+      "sample": "youku-variety-date-second-half",
+      "build": "final",
+      "time": "17:29:54.823",
+      "fromStartMs": {
+        "matched": 55,
+        "matches": 1,
+        "video-frame": 178,
+        "ready": 707,
+        "windowItems": 222,
+        "visible": 725
+      }
+    },
+    {
+      "sample": "tencent-variety-issue1-first-half",
+      "build": "final",
+      "time": "17:30:07.793",
+      "fromStartMs": {
+        "video-frame": 179,
+        "group": 890,
+        "fast-ready": 1052,
+        "windowItems": 546,
+        "visible": 1072,
+        "matched": 1592,
+        "matches": 1
+      }
+    },
+    {
+      "sample": "tencent-variety-issue1-second-half",
+      "build": "final",
+      "time": "17:30:17.907",
+      "fromStartMs": {
+        "matched": 14,
+        "matches": 1,
+        "video-frame": 168,
+        "ready": 298,
+        "windowItems": 492,
+        "visible": 306
+      }
+    }
+  ]
+}

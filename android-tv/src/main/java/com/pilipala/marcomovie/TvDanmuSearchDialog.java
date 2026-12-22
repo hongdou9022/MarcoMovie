@@ -32,6 +32,10 @@ final class TvDanmuSearchDialog {
         void onEpisodeSelected(DanmuProvider.Candidate candidate);
     }
 
+    interface QuerySelection {
+        void select(String keyword, DanmuProvider.Candidate candidate);
+    }
+
     private interface IndexAction {
         void run(int index);
     }
@@ -60,13 +64,31 @@ final class TvDanmuSearchDialog {
             final String episodeName,
             final int currentEpisodeNumber,
             final SelectionCallback callback) {
+        return show(a, provider, rawTitle, episodeName, currentEpisodeNumber, 0,
+                (query, item) -> { if (callback != null) callback.onEpisodeSelected(item); }, null);
+    }
+
+    static Dialog show(
+            final MainActivity a, final DanmuProvider provider, final String rawTitle,
+            final String episodeName, final int currentEpisodeNumber, final int releaseYear,
+            final QuerySelection callback,
+            final android.content.DialogInterface.OnDismissListener onDismiss) {
         if (a == null || provider == null) return null;
-        if (provider.getConfiguredOrigins().isEmpty()) {
+        if (provider instanceof DandanplayProvider
+                && ((DandanplayProvider) provider).getConfiguredOrigins().isEmpty()) {
             a.toast("尚未配置弹幕服务源，请先在「弹幕偏好设置」中填写服务地址");
             return null;
         }
 
-        final String defaultQuery = TvSeriesScraper.cleanNetdiskDanmuQuery(rawTitle, episodeName);
+        final boolean builtin = provider instanceof TvDanmuProvider;
+        final String defaultQuery = builtin
+                ? (TvDanmuProvider.searchable(rawTitle) ? TvDanmuMatch.query(rawTitle) : "")
+                : TvSeriesScraper.cleanNetdiskDanmuQuery(rawTitle, episodeName);
+        final String[] submitted = {""};
+        final java.util.concurrent.ExecutorService lookup = builtin
+                ? java.util.concurrent.Executors.newSingleThreadExecutor(r -> new Thread(r, "tv-danmu-manual"))
+                : null;
+        final java.util.concurrent.Executor executor = lookup != null ? lookup : a.worker;
 
         LinearLayout root = a.vertical();
         root.setClipChildren(false);
@@ -84,7 +106,7 @@ final class TvDanmuSearchDialog {
         if (!defaultQuery.isEmpty()) input.setSelection(defaultQuery.length());
         input.setTextColor(MainActivity.WHITE);
         input.setHintTextColor(0x88ffffff);
-        input.setHint("输入剧名（支持网盘加长文件名自动精简）");
+        input.setHint(builtin ? "输入节目名称" : "输入剧名（支持网盘加长文件名自动精简）");
         input.setTextSize(13.5f);
         input.setMinHeight(a.dp(42));
         input.setMinimumHeight(a.dp(42));
@@ -140,25 +162,41 @@ final class TvDanmuSearchDialog {
                     }
                 };
 
-        final Runnable renderEpisodeRows =
+        final int[] first = {0};
+        final int[] cursor = {0};
+        final int pageSize = 48;
+        final Runnable[] redraw = new Runnable[1];
+        final Runnable renderEpisodeRows = redraw[0] =
                 () -> {
-                    epRows.removeAllViews();
+                    // Rebind a fixed set of views. Removing the focused row during a burst of
+                    // DPAD events lets Android hand subsequent events to the programme pane.
                     epRowViews.clear();
-                    for (int i = 0; i < epHits.size(); i++) {
+                    int limit = Math.min(epHits.size(), first[0] + pageSize);
+                    for (int i = first[0]; i < limit; i++) {
                         final int pos = i;
                         final String baseLabel = i < epLabels.size() ? epLabels.get(i) : "";
                         final boolean isMatched = (i == matchedEpisodeIndex[0]);
-                        final TextView row = new TextView(a);
-                        row.setId(View.generateViewId());
-                        row.setFocusable(true);
-                        row.setFocusableInTouchMode(false);
-                        row.setClickable(true);
-                        row.setTextSize(13f);
-                        row.setMaxLines(2);
-                        row.setEllipsize(TextUtils.TruncateAt.END);
-                        row.setPadding(a.dp(10), a.dp(8), a.dp(10), a.dp(8));
-                        UiCompat.setDefaultFocusHighlightEnabled(row, false);
-                        applyEpisodeRowStyle(a, row, false, isMatched, baseLabel);
+                        final int slot = i - first[0];
+                        final TextView row;
+                        if (slot < epRows.getChildCount()) {
+                            row = (TextView) epRows.getChildAt(slot);
+                            row.setVisibility(View.VISIBLE);
+                        } else {
+                            row = new TextView(a);
+                            row.setId(View.generateViewId());
+                            row.setFocusable(true);
+                            row.setFocusableInTouchMode(false);
+                            row.setClickable(true);
+                            row.setTextSize(13f);
+                            row.setMaxLines(2);
+                            row.setEllipsize(TextUtils.TruncateAt.END);
+                            row.setPadding(a.dp(10), a.dp(8), a.dp(10), a.dp(8));
+                            UiCompat.setDefaultFocusHighlightEnabled(row, false);
+                            LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(-1, -2);
+                            lp.bottomMargin = a.dp(4);
+                            epRows.addView(row, lp);
+                        }
+                        applyEpisodeRowStyle(a, row, row.hasFocus(), isMatched, baseLabel);
                         row.setOnFocusChangeListener(
                                 (v, hasFocus) ->
                                         applyEpisodeRowStyle(
@@ -170,18 +208,34 @@ final class TvDanmuSearchDialog {
                                     if (activeSearchToken[0] != null) activeSearchToken[0].cancel();
                                     if (activeEpisodeToken[0] != null)
                                         activeEpisodeToken[0].cancel();
-                                    if (dialogHolder[0] != null) {
-                                        dialogHolder[0].dismiss();
-                                    }
-                                    if (callback != null) {
-                                        callback.onEpisodeSelected(chosen);
-                                    }
+                                    if (callback != null) callback.select(submitted[0], chosen);
+                                    if (dialogHolder[0] != null) dialogHolder[0].dismiss();
                                 });
                         row.setOnKeyListener(
                                 (v, keyCode, event) -> {
                                     if (event.getAction() == KeyEvent.ACTION_DOWN
+                                            && (keyCode == KeyEvent.KEYCODE_DPAD_DOWN
+                                                    || keyCode == KeyEvent.KEYCODE_DPAD_UP)) {
+                                        // Android's geometric focus search can jump to the other
+                                        // scroll pane while a newly created page is laying out.
+                                        int dest = pos + (keyCode == KeyEvent.KEYCODE_DPAD_DOWN ? 1 : -1);
+                                        if (dest < 0 || dest >= epHits.size()) return true;
+                                        cursor[0] = dest;
+                                        if (dest < first[0] || dest >= limit) {
+                                            first[0] = dest / pageSize * pageSize;
+                                            redraw[0].run();
+                                        }
+                                        TextView target = epRowViews.get(dest - first[0]);
+                                        target.requestFocus();
+                                        epScroll.post(() -> {
+                                            if (target.hasFocus()) epScroll.reveal(target);
+                                        });
+                                        return true;
+                                    }
+                                    if (event.getAction() == KeyEvent.ACTION_DOWN
                                             && keyCode == KeyEvent.KEYCODE_DPAD_LEFT
                                             && !animeRowViews.isEmpty()) {
+                                        cursor[0] = pos;
                                         int targetIdx =
                                                 selectedAnimeIndex[0] >= 0
                                                                 && selectedAnimeIndex[0]
@@ -195,10 +249,16 @@ final class TvDanmuSearchDialog {
                                     }
                                     return false;
                                 });
-                        LinearLayout.LayoutParams rlp = new LinearLayout.LayoutParams(-1, -2);
-                        rlp.bottomMargin = a.dp(4);
-                        epRows.addView(row, rlp);
                         epRowViews.add(row);
+                    }
+                    if (epRows.hasFocus() && !epRowViews.isEmpty())
+                        epRowViews.get(cursor[0] - first[0]).requestFocus();
+                    for (int i = epRowViews.size(); i < epRows.getChildCount(); ++i) {
+                        View unused = epRows.getChildAt(i);
+                        unused.setOnClickListener(null);
+                        unused.setOnFocusChangeListener(null);
+                        unused.setOnKeyListener(null);
+                        unused.setVisibility(View.GONE);
                     }
                 };
 
@@ -218,7 +278,7 @@ final class TvDanmuSearchDialog {
                     matchedEpisodeIndex[0] = -1;
                     renderEpisodeRows.run();
                     statusLabel.setText("正在读取「" + hit.animeTitle + "」分集弹幕列表…");
-                    a.worker.execute(
+                    executor.execute(
                             () -> {
                                 try {
                                     List<DanmuProvider.Candidate> eps =
@@ -239,12 +299,14 @@ final class TvDanmuSearchDialog {
                                                         DanmuProvider.Candidate c = eps.get(i);
                                                         if (c == null) continue;
                                                         epHits.add(c);
-                                                        String label =
-                                                                c.episodeTitle.isEmpty()
-                                                                        ? ("第" + (i + 1) + "集")
-                                                                        : c.episodeTitle;
+                                                        String label = builtin
+                                                                ? TvDanmuMatch.episodeLabel(hit.animeTitle, c.episodeTitle)
+                                                                : c.episodeTitle;
+                                                        if (label.isEmpty() || (builtin && "未标集号".equals(label)))
+                                                            label = builtin ? "未标集号 · 条目 " + (i + 1)
+                                                                    : "第" + (i + 1) + "集";
                                                         epLabels.add(label);
-                                                        if (selectPos < 0
+                                                        if (!builtin && selectPos < 0
                                                                 && currentEpisodeNumber > 0) {
                                                             int parsed =
                                                                     DandanplayProvider
@@ -256,7 +318,15 @@ final class TvDanmuSearchDialog {
                                                         }
                                                     }
                                                 }
+                                                if (builtin) {
+                                                    int season = TvDanmuMatch.season(hit.animeTitle, episodeName);
+                                                    String wanted = TvDanmuMatch.episodeLabel(rawTitle, episodeName);
+                                                    if (season >= 0) selectPos = TvDanmuMatch.episode(
+                                                            wanted, season, 0, epLabels);
+                                                }
                                                 matchedEpisodeIndex[0] = selectPos;
+                                                cursor[0] = Math.max(0, selectPos);
+                                                first[0] = cursor[0] / pageSize * pageSize;
                                                 renderEpisodeRows.run();
                                                 if (epHits.isEmpty()) {
                                                     statusLabel.setText(
@@ -269,9 +339,9 @@ final class TvDanmuSearchDialog {
                                                                     + epHits.size()
                                                                     + " 集 · 确认选择即可加载弹幕");
                                                     if (selectPos >= 0
-                                                            && selectPos < epRowViews.size()) {
+                                                            && selectPos - first[0] < epRowViews.size()) {
                                                         final TextView matchedView =
-                                                                epRowViews.get(selectPos);
+                                                                epRowViews.get(selectPos - first[0]);
                                                         epScroll.post(
                                                                 () -> epScroll.reveal(matchedView));
                                                     }
@@ -285,7 +355,7 @@ final class TvDanmuSearchDialog {
                                                         || token.isCancelled()) {
                                                     return;
                                                 }
-                                                statusLabel.setText("读取分集失败：" + a.message(err));
+                                                statusLabel.setText(builtin ? "分集暂不可用，请重新搜索" : "读取分集失败：" + a.message(err));
                                             });
                                 }
                             });
@@ -322,13 +392,9 @@ final class TvDanmuSearchDialog {
                                 (v, keyCode, event) -> {
                                     if (event.getAction() == KeyEvent.ACTION_DOWN
                                             && keyCode == KeyEvent.KEYCODE_DPAD_RIGHT
-                                            && !epRowViews.isEmpty()) {
-                                        int targetIdx =
-                                                matchedEpisodeIndex[0] >= 0
-                                                                && matchedEpisodeIndex[0]
-                                                                        < epRowViews.size()
-                                                        ? matchedEpisodeIndex[0]
-                                                        : 0;
+                                            && pos == selectedAnimeIndex[0] && !epRowViews.isEmpty()) {
+                                        int targetIdx = Math.max(0, Math.min(epRowViews.size() - 1,
+                                                cursor[0] - first[0]));
                                         TextView target = epRowViews.get(targetIdx);
                                         target.requestFocus();
                                         epScroll.reveal(target);
@@ -345,12 +411,19 @@ final class TvDanmuSearchDialog {
 
         final Runnable runSearch =
                 () -> {
+                    if (dialogHolder[0] == null || !dialogHolder[0].isShowing()) return;
                     String rawQ = input.getText() == null ? "" : input.getText().toString().trim();
                     final String q = rawQ.isEmpty() ? defaultQuery : rawQ;
                     if (q.isEmpty()) {
                         statusLabel.setText("请先输入搜索关键词");
                         return;
                     }
+                    if (builtin && !TvDanmuProvider.searchable(q)) {
+                        statusLabel.setText("请输入节目名称，请勿输入网址或路径");
+                        return;
+                    }
+                    submitted[0] = q;
+                    first[0] = 0;
                     final int ticket = searchSeq.incrementAndGet();
                     episodeSeq.incrementAndGet();
                     if (activeSearchToken[0] != null) activeSearchToken[0].cancel();
@@ -367,11 +440,13 @@ final class TvDanmuSearchDialog {
                     renderAnimeRows.run();
                     renderEpisodeRows.run();
                     statusLabel.setText("正在搜索弹幕库「" + q + "」…");
-                    a.worker.execute(
+                    executor.execute(
                             () -> {
                                 try {
                                     List<DanmuProvider.AnimeHit> hits =
-                                            provider.searchAnimes(q, token);
+                                            builtin ? ((TvDanmuProvider) provider).searchAnimes(
+                                                    q, q.equals(defaultQuery) ? releaseYear : 0, token)
+                                                    : provider.searchAnimes(q, token);
                                     a.ui.post(
                                             () -> {
                                                 if (a.isFinishing()
@@ -422,7 +497,7 @@ final class TvDanmuSearchDialog {
                                                         || token.isCancelled()) {
                                                     return;
                                                 }
-                                                statusLabel.setText("搜索弹幕失败：" + a.message(err));
+                                                statusLabel.setText(builtin ? "内置弹幕搜索失败，请重试" : "搜索弹幕失败：" + a.message(err));
                                             });
                                 }
                             });
@@ -444,8 +519,8 @@ final class TvDanmuSearchDialog {
 
         int paneH = computePaneHeightPx(a);
         LinearLayout panes = a.row();
-        panes.setClipChildren(false);
-        panes.setClipToPadding(false);
+        panes.setClipChildren(true);
+        panes.setClipToPadding(true);
         LinearLayout.LayoutParams leftLp = new LinearLayout.LayoutParams(0, paneH, 1f);
         LinearLayout.LayoutParams rightLp = new LinearLayout.LayoutParams(0, paneH, 1.05f);
         rightLp.leftMargin = a.dp(10);
@@ -455,7 +530,7 @@ final class TvDanmuSearchDialog {
 
         Dialog dlg =
                 new AppDialog.Builder(a)
-                        .setTitle("手动搜索匹配弹幕")
+                        .setTitle(builtin ? "手动搜索弹幕 · 内置平台" : "手动搜索匹配弹幕")
                         .setWide(true)
                         .setDisableContentScroll(true)
                         .setView(root)
@@ -469,7 +544,10 @@ final class TvDanmuSearchDialog {
                     if (activeEpisodeToken[0] != null) {
                         activeEpisodeToken[0].cancel();
                     }
+                    if (lookup != null) lookup.shutdownNow();
+                    dialogHolder[0] = null;
                     TvQrInputHelper.dismissActive();
+                    if (onDismiss != null) onDismiss.onDismiss(d);
                 });
         dialogHolder[0] = dlg;
 
@@ -485,8 +563,8 @@ final class TvDanmuSearchDialog {
         sv.setBackground(
                 TvV17Surface.rounded(0x36141a24, a.dp(10), 0x28ffffff, Math.max(1, a.dp(1))));
         sv.setPadding(a.dp(6), a.dp(6), a.dp(6), a.dp(6));
-        sv.setClipChildren(false);
-        sv.setClipToPadding(false);
+        sv.setClipChildren(true);
+        sv.setClipToPadding(true);
         sv.setVerticalScrollBarEnabled(false);
     }
 

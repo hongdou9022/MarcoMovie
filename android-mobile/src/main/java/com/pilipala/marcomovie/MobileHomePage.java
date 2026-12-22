@@ -3,6 +3,7 @@ package com.pilipala.marcomovie;
 import android.content.ClipData;
 import android.content.ClipboardManager;
 import android.content.Context;
+import android.content.SharedPreferences;
 import android.graphics.Canvas;
 import android.graphics.Color;
 import android.graphics.LinearGradient;
@@ -179,15 +180,13 @@ final class MobileHomePage {
     }
 
     /**
-     * Builds the unified 3-action top-right cluster ({@code 多仓 / 换源 / 配置}) mounted inside the
+     * Builds the website source and settings actions mounted inside the
      * always-pinned Scheme 3 persistent Top Bar (never hides on scroll).
      */
     static List<MobileEditorialChrome.TopActionSpec> buildHomeTopActions(
             final MobileRootShell shell, final MainActivity a, final boolean hasConfig) {
-        final boolean hasMultiDepots =
-                a.config != null && a.config.depots != null && a.config.depots.length() > 1;
         final boolean hasDriveLoggedIn = NetdiskStore.loggedInCount(a) > 0;
-        List<MobileEditorialChrome.TopActionSpec> specs = new ArrayList<>(3);
+        List<MobileEditorialChrome.TopActionSpec> specs = new ArrayList<>(2);
         specs.add(
                 new MobileEditorialChrome.TopActionSpec(
                         null,
@@ -1143,7 +1142,7 @@ final class MobileHomePage {
 
     /**
      * Classic 0.7.20 floating iOS-style Home top bar: left horizontal Marco Movie wordmark (5-tap
-     * Privacy Space trigger) + right 3 compact frosted pills ({@code 多仓 / 换源 / 配置}) that ride
+     * Privacy Space trigger) + right source and settings pills that ride
      * upward smoothly with the immersive Hero billboard.
      */
     private static final class ClassicHomeTopBar {
@@ -1295,8 +1294,6 @@ final class MobileHomePage {
             topRow.addView(exitPriv, epLp);
         }
 
-        final boolean hasMultiDepots =
-                a.config != null && a.config.depots != null && a.config.depots.length() > 1;
         final boolean hasDriveLoggedIn = NetdiskStore.loggedInCount(a) > 0;
         final int heroAccent = 0xFF5AC8FA;
 
@@ -1410,6 +1407,7 @@ final class MobileHomePage {
         final LinearLayout historyWrap = a.vertical();
         body.addView(historyWrap, new LinearLayout.LayoutParams(-1, -2));
         renderContinueWatchingStrip(a, historyWrap);
+        observeContinueWatching(a, historyWrap, true);
 
         // Fixed iOS-style 6-module Curated Editorial Discovery (光影风向标 / 月度策划 / 热播剧影榜 /
         // 灵感片单 / 影业档案室 / 口碑典藏馆) — always displayed on Home regardless of source switcher
@@ -1481,7 +1479,7 @@ final class MobileHomePage {
         categoryBarWrap.addView(filterBtn, new LinearLayout.LayoutParams(-2, -2));
         body.addView(categoryBarWrap, new LinearLayout.LayoutParams(-1, -2));
 
-        // 2. Dual Top Header: Classic floating Brand + 3 compact pills OR Editorial PersistentTopBar
+        // 2. Dual Top Header: Classic floating Brand + 2 compact pills OR Editorial PersistentTopBar
         final ClassicHomeTopBar classicTopBar =
                 classicStyle ? mountClassicFloatingTopBar(shell, page, p, true) : null;
         if (!classicStyle) {
@@ -2571,6 +2569,58 @@ final class MobileHomePage {
         row.addView(chip, lp);
     }
 
+    // The station may update history while the user stays on Home. Refresh only this
+    // strip, preserving the scroll position and the active source category.
+    private static void observeContinueWatching(MainActivity a, LinearLayout strip, boolean categories) {
+        View.OnAttachStateChangeListener observer = new View.OnAttachStateChangeListener() {
+            private SharedPreferences observed;
+            private boolean detached;
+            private final Runnable refresh = () -> {
+                if (observed == null || observed != a.prefs || !strip.isAttachedToWindow()
+                        || a.isFinishing() || a.isDestroyed()) return;
+                if ((categories && !selectedCategoryId.isEmpty())
+                        || !MobileHomeSections.isVisible(a, MobileHomeSections.ID_WATCH_HISTORY)) {
+                    strip.setTag(null);
+                    strip.setVisibility(View.GONE);
+                    return;
+                }
+                View previous = strip.getChildCount() > 1 ? strip.getChildAt(1) : null;
+                int scrollX = previous instanceof HorizontalScrollView ? previous.getScrollX() : 0;
+                renderContinueWatchingStrip(a, strip);
+                if (scrollX > 0 && strip.getChildCount() > 1) {
+                    View row = strip.getChildAt(1);
+                    row.post(() -> { if (row.getParent() == strip) row.scrollTo(scrollX, 0); });
+                }
+            };
+            private final SharedPreferences.OnSharedPreferenceChangeListener listener = (prefs, key) -> {
+                if (prefs != observed || prefs != a.prefs) return;
+                if (key == null || Prefs.WATCH_HISTORY.equals(key)
+                        || Prefs.HISTORY_CROSS_SOURCE_MERGE.equals(key)
+                        || Prefs.MOBILE_SHOW_HISTORY.equals(key)) {
+                    // A preference change may arrive before the revision is incremented.
+                    strip.removeCallbacks(refresh);
+                    strip.post(refresh);
+                }
+            };
+            @Override public void onViewAttachedToWindow(View view) {
+                if (observed != null) return;
+                observed = a.prefs;
+                if (observed != null) observed.registerOnSharedPreferenceChangeListener(listener);
+                if (detached || !Long.valueOf(WatchHistory.revision()).equals(strip.getTag()))
+                    strip.post(refresh);
+            }
+            @Override public void onViewDetachedFromWindow(View view) {
+                if (observed != null) observed.unregisterOnSharedPreferenceChangeListener(listener);
+                observed = null;
+                detached = true;
+                strip.removeCallbacks(refresh);
+            }
+        };
+        strip.addOnAttachStateChangeListener(observer);
+        // A tab restored into an existing shell can be attached before this listener exists.
+        if (strip.isAttachedToWindow()) observer.onViewAttachedToWindow(strip);
+    }
+
     private static void renderContinueWatchingStrip(MainActivity a, LinearLayout parent) {
         parent.removeAllViews();
         parent.setTag(WatchHistory.revision());
@@ -2648,7 +2698,18 @@ final class MobileHomePage {
             card.setBackground(MobileTheme.cardBg(a, 16));
             if (!p.isDark) UiCompat.setElevation(card, a.dp(2f));
             MobileMotion.bindPress(card, 0.97f);
-            card.setOnClickListener(v -> a.resumeHistory(e));
+            card.setOnClickListener(v -> {
+                // A tap can race the posted refresh. Resolve this exact card again, never
+                // the first card of a newly sorted list or one from a different account.
+                for (WatchHistory.Entry current : ViewingLibrary.continuing(a, a.watchHistory())) {
+                    if (current.key().equals(e.key())) {
+                        a.resumeHistory(current);
+                        return;
+                    }
+                }
+                renderContinueWatchingStrip(a, parent);
+                a.toast("记录已更新，请重新选择");
+            });
             card.setOnLongClickListener(
                     v -> {
                         MobileBottomSheet.showConfirm(
@@ -3782,8 +3843,14 @@ final class MobileHomePage {
                 favLbl.setTypeface(null, Typeface.BOLD);
                 favCta.addView(favLbl);
                 MobileMotion.bindPress(favCta, 0.94f);
+                CloudSyncDialog.BooleanCallback scopedFavorite = selected -> {
+                    favIc.setIcon(selected ? MobileIcons.IC_HEART_FILLED : MobileIcons.IC_HEART);
+                    favIc.setTint(selected ? 0xFFFF453A : Color.WHITE);
+                    favLbl.setText(selected ? "已收藏" : "收藏");
+                };
+                MobileFavoriteScope.route(a, site, featured, null, scopedFavorite);
                 favCta.setOnClickListener(
-                        v ->
+                        v -> MobileFavoriteScope.route(a, site, featured, () ->
                                 CloudSyncDialog.toggleFavoriteWithTombstone(
                                         a,
                                         site.key,
@@ -3799,7 +3866,7 @@ final class MobileHomePage {
                                                             : favLbl.getCurrentTextColor());
                                             favLbl.setText(faved ? "已收藏" : "收藏");
                                             MobileMotion.popBounce(favIc);
-                                        }));
+                                        }), scopedFavorite));
                 LinearLayout.LayoutParams favLp = new LinearLayout.LayoutParams(-2, minTouchPx);
                 favLp.leftMargin = a.dp(10);
                 actionRow.addView(favCta, favLp);
@@ -4656,6 +4723,7 @@ final class MobileHomePage {
         } else {
             historyWrap.setVisibility(View.GONE);
         }
+        observeContinueWatching(a, historyWrap, false);
 
         final LinearLayout curatedWrap = a.vertical();
         curatedWrap.setPadding(0, a.dp(8), 0, a.dp(12));
@@ -4666,7 +4734,7 @@ final class MobileHomePage {
             body.addView(buildAllSectionsHiddenCard(shell), new LinearLayout.LayoutParams(-1, -2));
         }
 
-        // Dual Top Header: Classic floating Brand + 3 compact pills OR Editorial PersistentTopBar
+        // Dual Top Header: Classic floating Brand + 2 compact pills OR Editorial PersistentTopBar
         final ClassicHomeTopBar classicTopBar =
                 classicStyle ? mountClassicFloatingTopBar(shell, page, p, false) : null;
         if (!classicStyle) {

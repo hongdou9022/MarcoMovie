@@ -58,10 +58,26 @@ final class CloudTvTvReceiver {
     static void refresh(MainActivity a,boolean manual){
         CloudTvTvStation s=service(a);if(a.privateMode||s.name().isEmpty())return;
         final int g=epoch;long gen=s.generation(),order=catalogOrder.incrementAndGet();
+        prefsIo.execute(() -> {
+            if (!valid(a,g) || gen!=s.generation() || order!=catalogOrder.get()) return;
+            try {
+                if (s.refreshArtwork(gen) && valid(a,g) && gen==s.generation()) {
+                    TvTmdbArtworkClient.clearCache();
+                    ui.post(() -> {
+                        if (valid(a,g) && gen==s.generation() && a.current!=null && a.current.home
+                                && s.metadata().revision>0) a.refresh();
+                    });
+                }
+            } catch (Exception e) {
+                if (manual) ui.post(() -> {
+                    if (valid(a,g) && gen==s.generation()) a.toast("影片资料设置未更新，继续使用已有配置");
+                });
+            }
+        });
         prefsIo.execute(()->{try{if(valid(a,g)&&gen==s.generation()){try{if(s.deviceId().isEmpty())s.verifyIdentity(a);}catch(Exception retry){}s.assertGeneration(gen);CloudTvTvPreferences.sync(a,s);}}catch(Exception ignored){}});
         catalogIo.execute(()->{try{
             if(!valid(a,g)||gen!=s.generation())return;String scope=s.accountScope();CloudTvTvStation.Library results=s.available();Cms.Config cfg=s.cachedConfig();
-            String label=results.suffix.isEmpty()?(cfg==null?"此账号暂无启用线路":"已更新"):s.cacheLabel();
+            String label=results.suffix.isEmpty()?s.catalogSummary():s.cacheLabel();
             ui.post(()->{if(!valid(a,g)||gen!=s.generation()||order!=catalogOrder.get())return;
               boolean same=(cfg==null&&a.config==null)||(cfg!=null&&a.config!=null&&cfg.raw.equals(a.config.raw));
               if(!same||a.cloudCatalogLabel.isEmpty())TvWebsiteSources.install(a,scope,gen,cfg,label);else a.cloudCatalogLabel=label;
@@ -138,43 +154,23 @@ final class CloudTvTvReceiver {
     private static void terminal(MainActivity a,Pending p,String status){try{if(p.journal!=null)a.getSharedPreferences("cloudtv_tv_receipts",0).edit().putString(p.journal,status).commit();service(a).api(p.ownerGen,"pushes/"+p.id+"/ack","POST",new JSONObject().put("status",status).put("lease",p.lease),null).ok();
         if(p.journal!=null)a.getSharedPreferences("cloudtv_tv_receipts",0).edit().remove(p.journal).apply();}catch(Exception ignored){}}
     private static void release(MainActivity a,Pending p){try{service(a).api(p.ownerGen,"pushes/"+p.id+"/release","POST",new JSONObject().put("lease",p.lease),null).ok();}catch(Exception ignored){}}
-    interface Job{String run()throws Exception;}
-    private static void job(MainActivity a,Job work){io.execute(()->{String msg;try{msg=work.run();}catch(Exception e){msg=e instanceof CloudTvSnapshot.Unavailable || e instanceof CloudTvSnapshot.AccessDenied ? e.getMessage() : e.getMessage()!=null&&e.getMessage().startsWith("CloudTV 设置冲突")?"设置有冲突，请在账号页选择处理设置冲突":("账号或密码错误，或账号不可用".equals(e.getMessage())||"此设备已被撤销或类型不匹配".equals(e.getMessage())||"请输入有效的 HTTPS 网站根地址".equals(e.getMessage())?e.getMessage():"操作未完成，请检查登录、配对状态或网络");}final String text=msg;ui.post(()->{if(a.isFinishing()||a.isDestroyed()||a.privateMode)return;new TvWebsiteDialog(a).setMessage(text).setPositiveButton("确定",null).show();});});}
-    private static EditText field(MainActivity a,LinearLayout l,String hint,boolean pw){EditText v=new EditText(a);v.setSingleLine(true);v.setHint(hint);if(pw)v.setInputType(InputType.TYPE_CLASS_TEXT|InputType.TYPE_TEXT_VARIATION_PASSWORD);l.addView(v);return v;}
-    static void openLibrary(MainActivity a){TvWebsiteSources.choose(a);}
-    private static void browse(MainActivity a,CloudTvTvStation s){
-      final int gen=epoch;io.execute(()->{try{final String owner=s.accountScope();CloudTvTvStation.Library library=s.available();java.util.List<Cms.Site> sites=library.sites;
-        ui.post(()->{if(!valid(a,gen))return;if(sites.isEmpty()){a.toast("这个账号没有启用的托管线路"+library.suffix);return;}
-        String[] names=new String[sites.size()];for(int j=0;j<sites.size();j++)names[j]=sites.get(j).name;
-        new TvWebsiteDialog(a).setTitle("选择托管线路"+library.suffix).setItems(names,(d,i)->{final Cms.Site site=sites.get(i);EditText query=new EditText(a);query.setSingleLine(true);
-          new TvWebsiteDialog(a).setTitle("搜索 · "+site.name).setView(query).setNegativeButton("取消",null).setPositiveButton("搜索",(x,y)->{
-            final String q=query.getText().toString().trim();if(q.isEmpty())return;io.execute(()->{try{if(!valid(a,gen)||!owner.equals(s.accountScope()))return;
-              java.util.List<Cms.Video> videos=Cms.listing(SourceController.engine(a,site).search(q,1)).videos;ui.post(()->{if(!valid(a,gen))return;
-                if(videos.isEmpty()){a.toast("没有找到节目");return;}String[] titles=new String[videos.size()];for(int j=0;j<titles.length;j++)titles[j]=videos.get(j).title;
-                new TvWebsiteDialog(a).setTitle("搜索结果").setItems(titles,(p,k)->{try{if(valid(a,gen)&&owner.equals(s.accountScope()))a.detail(site,videos.get(k));}catch(Exception ignored){}}).show();});
-            }catch(Exception e){ui.post(()->{if(valid(a,gen))a.toast("此线路暂不可用");});}});}).show();
-        }).setNegativeButton("关闭",null).show();});
-      }catch(Exception e){ui.post(()->{if(valid(a,gen))a.toast(e instanceof CloudTvSnapshot.Unavailable || e instanceof CloudTvSnapshot.AccessDenied ? e.getMessage() : "暂时无法读取线路");});}});}
-    private static void unpair(MainActivity a,CloudTvTvStation s){
-        int g=epoch;long ownerGen=s.generation();io.execute(()->{try{JSONArray rows=s.api(ownerGen,"pairs","GET",null,null).array();java.util.List<String> ids=new java.util.ArrayList<>(),labels=new java.util.ArrayList<>();
-        for(int i=0;i<rows.length();i++){JSONObject pair=rows.getJSONObject(i);if(!"active".equals(pair.optString("status")))continue;ids.add(pair.getString("id"));String id=pair.getString("mobile_id");labels.add("移动设备 · "+id.substring(Math.max(0,id.length()-6)));}
-        ui.post(()->{if(!valid(a,g))return;if(ids.isEmpty()){a.toast("没有绑定的移动设备");return;}new TvWebsiteDialog(a).setTitle("选择取消绑定的设备")
-          .setItems(labels.toArray(new String[0]),(x,i)->new TvWebsiteDialog(a).setMessage("取消绑定后，这台设备不能再向电视接播。").setNegativeButton("保留",null).setPositiveButton("取消绑定",(b,k)->job(a,()->{s.api(ownerGen,"pairs/"+ids.get(i),"DELETE",null,null).ok();return "已取消绑定";})).show()).setNegativeButton("关闭",null).show();});
-        }catch(Exception e){ui.post(()->{if(valid(a,g))a.toast("未能获取设备");});}});}
-    static void show(MainActivity a){if(a.privateMode)return;CloudTvTvStation s=service(a);
-      if(s.name().isEmpty()){LinearLayout l=new LinearLayout(a);l.setOrientation(LinearLayout.VERTICAL);EditText url=field(a,l,"HTTPS 服务地址",false),name=field(a,l,"用户名",false),pass=field(a,l,"密码",true);
-        new TvWebsiteDialog(a).setTitle("CloudTV 电视登录").setView(l).setNegativeButton("取消",null).setPositiveButton("登录",(d,w)->{
-          String base=url.getText().toString(),user=name.getText().toString(),pwd=pass.getText().toString();pass.setText("");job(a,()->{s.login(base,user,pwd);ui.post(()->{if(!a.isFinishing()&&!a.isDestroyed())a.recreate();});return "已登录";});}).show();return;}
-      final long ownerGen=s.generation();new TvWebsiteDialog(a).setTitle("CloudTV · "+s.name()+(s.persisted()?"":"（仅本次登录，重启需重登）")).setItems(new String[]{"更新托管线路和电视偏好","显示配对码","确认或拒绝待配对设备","退出账号","浏览托管线路","取消已绑定设备","处理设置冲突","登录设备","观影同步"},(d,i)->{
-        if(i==8)ViewingLibrary.show(a,null);
-        if(i==7)TvCloudDevices.show(a);
-        if(i==0)refresh(a,true);
-        if(i==6)TvSettingsActions.conflicts(a);if(i==4)TvWebsiteSources.choose(a);if(i==5)unpair(a,s);
-        if(i==1)job(a,()->"电视配对码（两分钟有效）\n"+s.api(ownerGen,"pair-tickets","POST",new JSONObject(),null).object().getString("code"));
-        if(i==2)io.execute(()->{try{JSONArray pairs=s.api(ownerGen,"pairs","GET",null,null).array();for(int j=0;j<pairs.length();j++){JSONObject pair=pairs.getJSONObject(j);if(!"pending".equals(pair.optString("status")))continue;
-                String id=pair.getString("id");ui.post(()->{if(a.privateMode||active!=a||ownerGen!=s.generation())return;new TvWebsiteDialog(a).setTitle("允许同账号移动设备向这台电视接播？")
-                    .setPositiveButton("允许",(x,y)->job(a,()->{s.api(ownerGen,"pairs/"+id+"/confirm","POST",new JSONObject().put("accept",true),null).ok();wake(a);return "配对成功";}))
-                    .setNegativeButton("拒绝",(x,y)->job(a,()->{s.api(ownerGen,"pairs/"+id+"/confirm","POST",new JSONObject().put("accept",false),null).ok();return "已拒绝";})).show();});return;}
-                ui.post(()->a.toast("没有待配对设备"));}catch(Exception e){ui.post(()->a.toast("未能读取配对状态"));}});
-        if(i==3)TvSettingsActions.logout(a);}).setNegativeButton("关闭",null).show();}
+    static void openLibrary(MainActivity a) { TvWebsiteSources.choose(a); }
+
+    static void show(MainActivity a) {
+        if (a.privateMode) { a.toast("请先退出隐私空间"); return; }
+        TvAccountPage.open(a);
+    }
+
+    static void refreshAccount(MainActivity a, Runnable updated) {
+        refresh(a, true);
+        // Join the two existing serial queues without blocking the UI or starting a second fetch.
+        java.util.concurrent.atomic.AtomicInteger pending = new java.util.concurrent.atomic.AtomicInteger(2);
+        Runnable barrier = () -> {
+            if (pending.decrementAndGet() == 0) a.runOnUiThread(updated);
+        };
+        prefsIo.execute(barrier);
+        catalogIo.execute(barrier);
+    }
+
+    static void paired(MainActivity a) { wake(a); }
 }

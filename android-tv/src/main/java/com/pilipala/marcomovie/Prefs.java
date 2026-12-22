@@ -489,6 +489,8 @@ final class Prefs {
                     new HashSet<>(
                             Arrays.asList(
                                     "play-pause",
+                                    "previous-episode",
+                                    "quality",
                                     "next-episode",
                                     "episodes",
                                     "subtitles",

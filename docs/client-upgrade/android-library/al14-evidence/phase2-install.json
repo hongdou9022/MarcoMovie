@@ -1,0 +1,21 @@
+{
+  "scope": "Dedicated MuMu QA package upgrades only, after temporary v2 packages were removed. No replay of the real movie.",
+  "devices": {
+    "mobile": {
+      "package": "local.al14.mobile",
+      "before": "02799d2b7a0416cd926d0dd39ba18f6aa3d1aff25f9410531b541682f8871bbf",
+      "after": "b4eb708131c43025338bba94e588c2b80a3c5a065f6088dc1ec0b7239ce4dd78",
+      "launch": "ok",
+      "uiHistoryPosition": "02:35",
+      "syntheticPackageRemoved": true
+    },
+    "tv": {
+      "package": "local.al14.tv",
+      "before": "299ed8f30cff6c86e2d4e82c07dcc2b0c90af664d30e4b22566c5c14ef890a46",
+      "after": "da4f5d7d356cac0c95fd48e04120d81dcfa6de776b4732f176b02de5efafb7e6",
+      "launch": "ok",
+      "uiHistoryPosition": "02:35",
+      "syntheticPackageRemoved": true
+    }
+  }
+}

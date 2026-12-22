@@ -2,7 +2,7 @@
 from pathlib import Path
 import subprocess, os, tempfile
 root=Path(__file__).resolve().parents[2]; ed=root/'android-mobile'; base=ed/'src/main/java/com/pilipala/marcomovie';exe=lambda n:str(Path(os.environ['JAVA_HOME'])/'bin'/(n+('.exe' if os.name=='nt' else '')))
-src=['MobileScopedLibrary','Cms','RequestScope','ProxyAddress','CloudTvSnapshot','MobileAccountOrigin','CloudTvSession','CloudTvManagedCatalog']
+src=['MobileScopedLibrary','Cms','RequestScope','ProxyAddress','CloudTvSnapshot','MobileAccountOrigin','MobileWebsiteMetadata','CloudTvSession','CloudTvManagedCatalog']
 with tempfile.TemporaryDirectory(prefix='cloudtv-client-https-') as wd:
  w=Path(wd); disk=w/'data';disk.mkdir()
  inputs=[]

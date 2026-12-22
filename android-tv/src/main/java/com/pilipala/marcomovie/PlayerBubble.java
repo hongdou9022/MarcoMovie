@@ -72,6 +72,15 @@ final class PlayerBubble {
         return controller.update(title, statusBanner, rows, action);
     }
 
+    static void updateDanmuStatus(Dialog dialog, String status) {
+        if (dialog == null || !dialog.isShowing()) return;
+        LiveController controller = LIVE_CONTROLLERS.get(dialog);
+        if (controller == null || controller.heading == null
+                || !"弹幕".contentEquals(controller.heading.getText())) return;
+        TextView banner = controller.bannerView;
+        if (banner != null && !status.contentEquals(banner.getText())) banner.setText(status);
+    }
+
     static Dialog show(
             MainActivity a,
             View anchor,

@@ -1,0 +1,293 @@
+{
+  "type": "focused scripted checks, not device scenarios",
+  "passed": 57,
+  "failed": 0,
+  "missing": 0,
+  "rows": [
+    {
+      "name": "mobile-run_search_result_identity_checks",
+      "code": 0,
+      "seconds": 0.56
+    },
+    {
+      "name": "mobile-run_cloud_episode_match_checks",
+      "code": 0,
+      "seconds": 0.5
+    },
+    {
+      "name": "mobile-run_al11_managed_resume_scope_checks",
+      "code": 0,
+      "seconds": 0.42
+    },
+    {
+      "name": "mobile-run_inline_library_seek_checks",
+      "code": 0,
+      "seconds": 0.04
+    },
+    {
+      "name": "mobile-run_episode_progress_marks_checks",
+      "code": 0,
+      "seconds": 0.42
+    },
+    {
+      "name": "mobile-run_playback_line_selection_checks",
+      "code": 0,
+      "seconds": 0.51
+    },
+    {
+      "name": "mobile-run_library_poster_checks",
+      "code": 0,
+      "seconds": 0.04
+    },
+    {
+      "name": "mobile-run_wave2_android_wire_checks",
+      "code": 0,
+      "seconds": 24.41
+    },
+    {
+      "name": "mobile-run_cloudtv_account_checks",
+      "code": 0,
+      "seconds": 0.43
+    },
+    {
+      "name": "mobile-run_cloudtv_client_flow_checks",
+      "code": 0,
+      "seconds": 5.2
+    },
+    {
+      "name": "mobile-run_cloudtv_snapshot_checks",
+      "code": 0,
+      "seconds": 0.48
+    },
+    {
+      "name": "mobile-run_cloudtv_field_checks",
+      "code": 0,
+      "seconds": 0.49
+    },
+    {
+      "name": "mobile-run_event_only_progress_checks",
+      "code": 0,
+      "seconds": 0.86
+    },
+    {
+      "name": "mobile-run_cloud_sync_checks",
+      "code": 0,
+      "seconds": 9.16
+    },
+    {
+      "name": "mobile-run_home_earlier_focus_checks",
+      "code": 0,
+      "seconds": 0.77
+    },
+    {
+      "name": "mobile-run_inline_detail_refresh_checks",
+      "code": 0,
+      "seconds": 0.04
+    },
+    {
+      "name": "mobile-run_mobile_perf_sync_ux_checks",
+      "code": 0,
+      "seconds": 8.55
+    },
+    {
+      "name": "mobile-run_mobile_detail_overhaul_checks",
+      "code": 0,
+      "seconds": 8.6
+    },
+    {
+      "name": "mobile-run_mobile_source_editor_checks",
+      "code": 0,
+      "seconds": 0.73
+    },
+    {
+      "name": "mobile-run_mobile_episode_scope_checks",
+      "code": 0,
+      "seconds": 0.58
+    },
+    {
+      "name": "mobile-run_mobile_scoped_favorite_checks",
+      "code": 0,
+      "seconds": 0.86
+    },
+    {
+      "name": "mobile-run_event_only_outbox_checks",
+      "code": 0,
+      "seconds": 0.78
+    },
+    {
+      "name": "mobile-run_mobile_opening_checks",
+      "code": 0,
+      "seconds": 0.91
+    },
+    {
+      "name": "mobile-al14-identity-39",
+      "code": 0,
+      "seconds": 0.58
+    },
+    {
+      "name": "tv-run_search_result_identity_checks",
+      "code": 0,
+      "seconds": 0.52
+    },
+    {
+      "name": "tv-run_cloud_episode_match_checks",
+      "code": 0,
+      "seconds": 0.48
+    },
+    {
+      "name": "tv-run_episode_progress_marks_checks",
+      "code": 0,
+      "seconds": 0.4
+    },
+    {
+      "name": "tv-run_playback_line_selection_checks",
+      "code": 0,
+      "seconds": 0.5
+    },
+    {
+      "name": "tv-run_config_library_checks",
+      "code": 0,
+      "seconds": 0.92
+    },
+    {
+      "name": "tv-run_library_poster_checks",
+      "code": 0,
+      "seconds": 0.04
+    },
+    {
+      "name": "tv-run_tv_episode_metadata_checks",
+      "code": 0,
+      "seconds": 12.24
+    },
+    {
+      "name": "tv-run_wave2_android_wire_checks",
+      "code": 0,
+      "seconds": 25.19
+    },
+    {
+      "name": "tv-run_event_only_progress_checks",
+      "code": 0,
+      "seconds": 1.0
+    },
+    {
+      "name": "tv-run_cloudtv_account_checks",
+      "code": 0,
+      "seconds": 0.46
+    },
+    {
+      "name": "tv-run_cloudtv_client_flow_checks",
+      "code": 0,
+      "seconds": 3.52
+    },
+    {
+      "name": "tv-run_cloudtv_snapshot_checks",
+      "code": 0,
+      "seconds": 0.53
+    },
+    {
+      "name": "tv-run_cloudtv_field_checks",
+      "code": 0,
+      "seconds": 0.51
+    },
+    {
+      "name": "tv-run_cloudtv_dialog_ownership_checks",
+      "code": 0,
+      "seconds": 0.1
+    },
+    {
+      "name": "tv-run_cloud_sync_checks",
+      "code": 0,
+      "seconds": 14.98
+    },
+    {
+      "name": "tv-run_home_earlier_focus_checks",
+      "code": 0,
+      "seconds": 1.13
+    },
+    {
+      "name": "tv-run_tv_history_cache_and_speed_checks",
+      "code": 0,
+      "seconds": 8.75
+    },
+    {
+      "name": "tv-run_tv_settings_layout_checks",
+      "code": 0,
+      "seconds": 0.04
+    },
+    {
+      "name": "tv-run_tv_playback_details_checks",
+      "code": 0,
+      "seconds": 7.9
+    },
+    {
+      "name": "tv-run_tv_source_edit_checks",
+      "code": 0,
+      "seconds": 1.0
+    },
+    {
+      "name": "tv-run_tv_source_edition_checks",
+      "code": 0,
+      "seconds": 0.6
+    },
+    {
+      "name": "tv-run_event_only_outbox_checks",
+      "code": 0,
+      "seconds": 0.75
+    },
+    {
+      "name": "tv-run_tv_opening_batch_checks",
+      "code": 0,
+      "seconds": 0.68
+    },
+    {
+      "name": "tv-al14-identity-39",
+      "code": 0,
+      "seconds": 0.61
+    },
+    {
+      "name": "scoped-history-both",
+      "code": 0,
+      "seconds": 2.05
+    },
+    {
+      "name": "episode-clear-exact-target-both",
+      "code": 0,
+      "seconds": 0.85
+    },
+    {
+      "name": "native-setting-trigger-filter-both",
+      "code": 0,
+      "seconds": 0.83
+    },
+    {
+      "name": "actual-episode-batch-both",
+      "code": 0,
+      "seconds": 0.91
+    },
+    {
+      "name": "passive-policy-both",
+      "code": 0,
+      "seconds": 0.99
+    },
+    {
+      "name": "public-content",
+      "code": 0,
+      "seconds": 2.33
+    },
+    {
+      "name": "readme-versions",
+      "code": 0,
+      "seconds": 0.04
+    },
+    {
+      "name": "readme-sync",
+      "code": 0,
+      "seconds": 0.1
+    },
+    {
+      "name": "diff-whitespace",
+      "code": 0,
+      "seconds": 0.1
+    }
+  ]
+}

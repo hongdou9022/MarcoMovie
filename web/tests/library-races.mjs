@@ -38,4 +38,9 @@ export async function races(x){
  assert.equal((await x.request('/api/v2/me/library/sync','POST','x'.repeat(262145),a)).status,413);
  console.log('PASS WS-T07/08/09/10/14, identity/merge/alias, quota & concurrent duplicate, scope guards and media-type/size boundaries')
 }
-if(process.argv[1]?.endsWith('library-races.mjs')){const x=await fixture();try{await races(x)}finally{await x.close()}}
+if(process.argv[1]?.endsWith('library-races.mjs')){
+ const {playbackRaces}=await import('./library-playback-races.mjs');
+ const x=await fixture();
+ try{await races(x)}finally{await x.close()}
+ await playbackRaces();
+}

@@ -5,8 +5,10 @@ import { Miniflare } from "miniflare";
 
 export async function checkAccountControls({bundle, check}) {
   const secret = randomBytes(32).toString("hex");
-  const pw = "fixture-original-" + randomBytes(16).toString("hex");
-  const next = "fixture-reset-" + randomBytes(16).toString("hex");
+  const pw = randomBytes(4).toString("hex").slice(0,7);
+  const next = "r" + randomBytes(3).toString("hex");
+  const short = pw.slice(1);
+  const tooLong = randomBytes(129).toString("hex").slice(0,257);
   const mf = new Miniflare({
     modules: true, script: bundle, compatibilityDate: "2025-11-01",
     d1Databases: ["DB"], bindings: { STAGE: "local", BOOTSTRAP_SECRET: secret },
@@ -19,6 +21,11 @@ export async function checkAccountControls({bundle, check}) {
       ...(body !== undefined ? {body:JSON.stringify(body)} : {}),
     });
     return {status:r.status, body:await r.json()};
+  }
+  async function rejectsPassword(path, body, token) {
+    const rejected = await call(path, "POST", body, token);
+    assert.equal(rejected.status,400);
+    assert.equal(rejected.body.error,"password_policy");
   }
   try {
     const db = await mf.getD1Database("DB");
@@ -37,6 +44,8 @@ export async function checkAccountControls({bundle, check}) {
     await db.exec(migration);
     assert.deepEqual((await call("bootstrap/status")).body,{initialized:false});
     assert.equal((await call("bootstrap","POST",{username:"intruder",password:pw})).status,403);
+    await rejectsPassword("bootstrap",{username:"too_short",password:short},secret);
+    assert.equal((await call("bootstrap/status")).body.initialized,false);
     const concurrent = await Promise.all(["one","two"].map(username =>
       call("bootstrap","POST",{username,password:pw},secret)));
     assert.deepEqual(concurrent.map(r=>r.status).sort(),[201,409]);
@@ -48,6 +57,8 @@ export async function checkAccountControls({bundle, check}) {
     const login = (username,password=pw) => call("auth/login","POST",
       {username,password,clientKind:"windows",installationId:"synthetic-"+username});
     const adminToken = (await login(name)).body.accessToken;
+    await rejectsPassword("admin/users",{username:"member",password:short},adminToken);
+    await rejectsPassword("admin/users",{username:"member",password:tooLong},adminToken);
     const user = (await call("admin/users","POST",{username:"member",password:pw},adminToken)).body.id;
     const loginA = (await login("member")).body;
     assert.equal((await call("admin/users","POST",{username:"admin2",password:pw,role:"admin"},adminToken)).status,400);
@@ -56,6 +67,8 @@ export async function checkAccountControls({bundle, check}) {
     assert.equal((await call("admin/users/"+admin+"/password","POST",{newPassword:next},adminToken)).status,403);
     assert.equal((await call("admin/users/"+user+"/password","POST",{newPassword:next},loginA.accessToken)).status,403);
     check(true, "admin immutable; member cannot escalate or use reset");
+    await rejectsPassword("admin/users/"+user+"/password",{newPassword:short},adminToken);
+    assert.equal((await call("me","GET",undefined,loginA.accessToken)).status,200);
     assert.equal((await call("admin/users/"+user+"/password","POST",{newPassword:next},adminToken)).status,200);
     assert.equal((await call("me","GET",undefined,loginA.accessToken)).status,401);
     assert.equal((await call("auth/refresh","POST",{refreshToken:loginA.refreshToken})).status,401);
@@ -63,6 +76,14 @@ export async function checkAccountControls({bundle, check}) {
     assert.equal((await login("member",next)).status,200);
     assert.equal((await call("me","GET",undefined,adminToken)).status,200);
     check(true, "admin resets only VIP; old password and sessions gone; administrator session remains active");
+    const change = newPassword => ({currentPassword:pw,newPassword});
+    await rejectsPassword("me/password",change(short),adminToken);
+    assert.equal((await call("me/password","POST",change(next),adminToken)).status,200);
+    const renewed = (await login(name,next)).body.accessToken;
+    const longest = tooLong.slice(0,256);
+    assert.equal((await call("me/password","POST",{currentPassword:next,newPassword:longest},renewed)).status,200);
+    assert.equal((await login(name,longest)).status,200);
+    check(true,"Password policy accepts 7 and rejects 6 for setup, member creation, reset and self-change; upper limit remains 256");
   } finally {
     await mf.dispose();
   }

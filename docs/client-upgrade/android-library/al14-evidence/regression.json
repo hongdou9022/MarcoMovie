@@ -1,23 +1,23 @@
 {
   "type": "focused scripted checks, not device scenarios",
-  "passed": 45,
-  "failed": 2,
+  "passed": 47,
+  "failed": 0,
   "missing": 0,
   "rows": [
     {
       "name": "mobile-run_search_result_identity_checks",
       "code": 0,
-      "seconds": 0.65
+      "seconds": 0.5
     },
     {
       "name": "mobile-run_cloud_episode_match_checks",
       "code": 0,
-      "seconds": 0.63
+      "seconds": 0.48
     },
     {
       "name": "mobile-run_al11_managed_resume_scope_checks",
       "code": 0,
-      "seconds": 0.5
+      "seconds": 0.4
     },
     {
       "name": "mobile-run_inline_library_seek_checks",
@@ -27,102 +27,102 @@
     {
       "name": "mobile-run_episode_progress_marks_checks",
       "code": 0,
-      "seconds": 0.5
+      "seconds": 0.42
     },
     {
       "name": "mobile-run_playback_line_selection_checks",
       "code": 0,
-      "seconds": 0.61
+      "seconds": 0.48
     },
     {
       "name": "mobile-run_library_poster_checks",
       "code": 0,
-      "seconds": 0.05
+      "seconds": 0.04
     },
     {
       "name": "mobile-run_wave2_android_wire_checks",
       "code": 0,
-      "seconds": 26.77
+      "seconds": 24.34
     },
     {
       "name": "mobile-run_cloudtv_account_checks",
       "code": 0,
-      "seconds": 0.6
+      "seconds": 0.41
     },
     {
       "name": "mobile-run_cloudtv_client_flow_checks",
       "code": 0,
-      "seconds": 6.15
+      "seconds": 5.15
     },
     {
       "name": "mobile-run_cloudtv_snapshot_checks",
       "code": 0,
-      "seconds": 0.72
+      "seconds": 0.47
     },
     {
       "name": "mobile-run_cloudtv_field_checks",
       "code": 0,
-      "seconds": 0.72
+      "seconds": 0.47
     },
     {
       "name": "mobile-run_event_only_progress_checks",
       "code": 0,
-      "seconds": 0.91
+      "seconds": 0.73
     },
     {
       "name": "mobile-run_cloud_sync_checks",
       "code": 0,
-      "seconds": 11.57
+      "seconds": 8.53
     },
     {
       "name": "mobile-run_home_earlier_focus_checks",
       "code": 0,
-      "seconds": 1.18
+      "seconds": 0.74
     },
     {
       "name": "mobile-run_inline_detail_refresh_checks",
       "code": 0,
-      "seconds": 0.05
+      "seconds": 0.04
     },
     {
       "name": "mobile-run_mobile_perf_sync_ux_checks",
-      "code": 1,
-      "seconds": 10.82
+      "code": 0,
+      "seconds": 8.37
     },
     {
       "name": "mobile-run_mobile_detail_overhaul_checks",
-      "code": 1,
-      "seconds": 11.08
+      "code": 0,
+      "seconds": 8.34
     },
     {
       "name": "mobile-al14-identity-39",
       "code": 0,
-      "seconds": 0.75
+      "seconds": 0.58
     },
     {
       "name": "tv-run_search_result_identity_checks",
       "code": 0,
-      "seconds": 0.68
+      "seconds": 0.5
     },
     {
       "name": "tv-run_cloud_episode_match_checks",
       "code": 0,
-      "seconds": 0.67
+      "seconds": 0.47
     },
     {
       "name": "tv-run_episode_progress_marks_checks",
       "code": 0,
-      "seconds": 0.54
+      "seconds": 0.38
     },
     {
       "name": "tv-run_playback_line_selection_checks",
       "code": 0,
-      "seconds": 0.61
+      "seconds": 0.46
     },
     {
       "name": "tv-run_config_library_checks",
       "code": 0,
-      "seconds": 1.05
+      "seconds": 0.94
     },
     {
       "name": "tv-run_library_poster_checks",
@@ -132,112 +132,112 @@
     {
       "name": "tv-run_tv_episode_metadata_checks",
       "code": 0,
-      "seconds": 11.36
+      "seconds": 8.17
     },
     {
       "name": "tv-run_wave2_android_wire_checks",
       "code": 0,
-      "seconds": 27.54
+      "seconds": 24.22
     },
     {
       "name": "tv-run_event_only_progress_checks",
       "code": 0,
-      "seconds": 0.95
+      "seconds": 0.74
     },
     {
       "name": "tv-run_cloudtv_account_checks",
       "code": 0,
-      "seconds": 0.63
+      "seconds": 0.41
     },
     {
       "name": "tv-run_cloudtv_client_flow_checks",
       "code": 0,
-      "seconds": 4.25
+      "seconds": 3.43
     },
     {
       "name": "tv-run_cloudtv_snapshot_checks",
       "code": 0,
-      "seconds": 0.72
+      "seconds": 0.47
     },
     {
       "name": "tv-run_cloudtv_field_checks",
       "code": 0,
-      "seconds": 0.69
+      "seconds": 0.47
     },
     {
       "name": "tv-run_cloudtv_dialog_ownership_checks",
       "code": 0,
-      "seconds": 0.11
+      "seconds": 0.08
     },
     {
       "name": "tv-run_cloud_sync_checks",
       "code": 0,
-      "seconds": 11.94
+      "seconds": 9.92
     },
     {
       "name": "tv-run_home_earlier_focus_checks",
       "code": 0,
-      "seconds": 1.19
+      "seconds": 0.76
     },
     {
       "name": "tv-run_tv_history_cache_and_speed_checks",
       "code": 0,
-      "seconds": 11.36
+      "seconds": 9.06
     },
     {
       "name": "tv-run_tv_settings_layout_checks",
       "code": 0,
-      "seconds": 0.05
+      "seconds": 0.04
     },
     {
       "name": "tv-run_tv_playback_details_checks",
       "code": 0,
-      "seconds": 11.76
+      "seconds": 7.81
     },
     {
       "name": "tv-al14-identity-39",
       "code": 0,
-      "seconds": 0.81
+      "seconds": 0.78
     },
     {
       "name": "episode-clear-exact-target-both",
       "code": 0,
-      "seconds": 1.12
+      "seconds": 0.91
     },
     {
       "name": "native-setting-trigger-filter-both",
       "code": 0,
-      "seconds": 1.28
+      "seconds": 0.9
     },
     {
       "name": "actual-episode-batch-both",
       "code": 0,
-      "seconds": 1.12
+      "seconds": 0.97
     },
     {
       "name": "passive-policy-both",
       "code": 0,
-      "seconds": 1.42
+      "seconds": 0.91
     },
     {
       "name": "public-content",
       "code": 0,
-      "seconds": 2.39
+      "seconds": 2.1
     },
     {
       "name": "readme-versions",
       "code": 0,
-      "seconds": 0.05
+      "seconds": 0.04
     },
     {
       "name": "readme-sync",
       "code": 0,
-      "seconds": 0.2
+      "seconds": 0.1
     },
     {
       "name": "diff-whitespace",
       "code": 0,
-      "seconds": 0.17
+      "seconds": 0.04
     }
   ]
 }

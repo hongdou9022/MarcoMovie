@@ -33,6 +33,16 @@ import {
   compensate,
 } from "./publishing";
 import { publishable } from "./feeds";
+import { normalizeLive, isLivePayload } from "./live.mjs";
+
+function livePayload(value: unknown) {
+  if (!publishable(value)) fail(400, "invalid_live");
+  try {
+    const source = normalizeLive(value);
+    if (publishable(source)) return source;
+  } catch { /* invalid field or URL */ }
+  return fail(400, "invalid_live");
+}
 function sitePayload(site: unknown) {
   let payload: { name: string; type: number; api: string; jar?: string };
   try {
@@ -80,6 +90,7 @@ export function subscriptions(app: Hono<AppEnv>) {
         id: i.id,
         name: i.name,
         category: i.kind,
+        ...(i.payload && isLivePayload(JSON.parse(i.payload)) ? { live: true } : {}),
         feedId: i.feedId,
         tags: marks.get(i.id) ?? [],
         ...(a.role === "admin" ? {priority:i.ordinal,remark:i.remark} : {}),
@@ -561,17 +572,14 @@ export function subscriptions(app: Hono<AppEnv>) {
         admin(c);
         const b = await json(c),
           uid = method === "post" ? id() : c.req.param("id")!;
-        if (
-          method === "patch" &&
-          !(await one(
-            c.env,
-            "SELECT id FROM lines WHERE id=? AND kind=?",
-            uid,
-            kind,
-          ))
-        )
-          fail(404, "not_found");
-        const payload = sitePayload(b.site);
+        const live = b.live !== undefined;
+        if (live && (kind !== "custom_lines" || b.site !== undefined)) fail(400, "invalid_live");
+        if (method === "patch") {
+          const row = await one(c.env, "SELECT payload FROM lines WHERE id=? AND kind=?", uid, kind);
+          if (!row) fail(404, "not_found");
+          if (live !== isLivePayload(JSON.parse(row.payload))) fail(409, "catalog_changed");
+        }
+        const payload = live ? livePayload(b.live) : sitePayload(b.site);
         const v = b.enabled === undefined ? 1 : flag(b.enabled),
           ord = b.ordinal === undefined ? 0 : revision(b.ordinal);
         const q =

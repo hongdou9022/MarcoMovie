@@ -119,12 +119,19 @@ final class TrackingRatingService {
 
     private TrackingRatingService() {}
 
+    private static String mdblistKey(MainActivity a) {
+        MobileWebsiteMetadata w = TmdbService.website(a);
+        return w.ownsList() ? w.listKey : a.secretsPrefs().getString(Prefs.SECRET_MDBLIST_API_KEY, "").trim();
+    }
+
     static boolean hasMdblistKey(MainActivity a) {
         if (a == null) return false;
-        return !a.secretsPrefs().getString(Prefs.SECRET_MDBLIST_API_KEY, "").trim().isEmpty();
+        return !mdblistKey(a).isEmpty();
     }
 
     static String mdblistStatusSummary(MainActivity a) {
+        MobileWebsiteMetadata w = TmdbService.website(a);
+        if (w.ownsList()) return w.listKey.isEmpty() ? "网站已停用" : "网站已配置";
         return hasMdblistKey(a) ? "已配置" : "未配置";
     }
 
@@ -361,6 +368,7 @@ final class TrackingRatingService {
         Cms.ensureApi23RootTrust();
         URL u = new URL(urlStr);
         HttpURLConnection conn = ProxyAddress.openHttpConnection(u);
+        conn.setInstanceFollowRedirects(false);
         conn.setConnectTimeout(10000);
         conn.setReadTimeout(15000);
         conn.setRequestProperty("Accept", "application/json");
@@ -543,7 +551,7 @@ final class TrackingRatingService {
             final boolean isTv,
             final Callback<MultiRating> callback) {
         if (a == null || callback == null) return;
-        final String mdbKey = a.secretsPrefs().getString(Prefs.SECRET_MDBLIST_API_KEY, "").trim();
+        final String mdbKey = mdblistKey(a);
         if (mdbKey.isEmpty()) {
             callback.onResult(new MultiRating());
             return;
@@ -722,7 +730,7 @@ final class TrackingRatingService {
 
                     // 2. MDBList multi-score lookup when user configured SECRET_MDBLIST_API_KEY
                     String mdbKey =
-                            a.secretsPrefs().getString(Prefs.SECRET_MDBLIST_API_KEY, "").trim();
+                            mdblistKey(a);
                     if (!mdbKey.isEmpty() && tmdbId > 0) {
                         try {
                             String url =

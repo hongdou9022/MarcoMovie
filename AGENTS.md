@@ -1,8 +1,13 @@
 # Marco Movie 仓库开发规范
 
-## CloudTV 客户端升级项目记忆（2026-12-20）
+## CloudTV 客户端升级项目记忆（2026-12-22）
 
-- [AL14 新会话交接](docs/client-upgrade/android-library/al14-handoff.md) 优先于下方历史接力记录。cloudtv@77f950b1 已包含 S0、S1 本地验证及两端后续实现。先核对新旧包和 TV 日期版构建阻塞，再按交接补 S2～S6。Web v2 默认关闭，灰度未放行。AL12 四轮 B 方案已确定，规则见[执行计划](docs/client-upgrade/android-library/al14-execution-plan.md)。
+- 先读 [CT-10 至 CT-15 实施与复测](docs/client-upgrade/android-library/ct10-15.md)。工作目录 CloudTV，New 开发，Old 与 PandaTV 只读。继续复用 New/web 已配置的本机 8787 和同一个持久目录。MuMu 的 18942 只转发 HTTPS，不能另起空站替代，也不要在原库自动应用 0008 或重建管理员。当前构建以 [ct10-13 清单](docs/client-upgrade/android-library/al14-evidence/build-ct10-13.json)及[隔离包核对](docs/client-upgrade/android-library/al14-evidence/ct10-13-qa.json)为准，下方旧构建号与 SHA 是历史记录。
+- 已确认并落地账号和播放器设计。可播放卡片直达播放页，保留特殊入口、选集、分季与资料操作。直播随网站目录同步，TMDB、MDBList 使用账号私有设置。网盘集中授权仅评估，现有凭证留在本机。后续按 [TODO](docs/client-upgrade/android-library/TODO.md) 推进。
+
+- [CT-07A TV 独立移植](docs/client-upgrade/android-library/ct07tv.md)接入 Old 的固定版脚本，保留 TV 默认关闭、单剧设置和自定义服务。MuMu #3 实测腾讯、爱奇艺、优酷、360 分集补号，B 站曾拒绝请求、冷却后上屏。常用隔离包已原位更新，保留账号、20 条线路和原历史。TV 当前开发包与常用隔离包分别核对 build-ct07tv-tv.json 和 ct07tv-qa.json。旧的 phase2 数据只对应当时构建。
+- [CT-07A 手机和平板第三轮](docs/client-upgrade/android-library/ct07c.md)已修密集分片末窗、360 补号和目录刷新、手动开关提示及同名跨年误用元数据。当前手机包核对 build-ct07c-mobile.json 与 ct07c-qa.json。MuMu #2 常用隔离包已原位更新，保留账号、20 个线路名称和首页《1921》02:35。51 条记录按构建分组。B 站遇过暂停，两次保留进程并在冷却后重新播放均恢复，仍未判定稳定。16 组回归已通过。额外 Lane E1 审计仍有 9 个文件共 44 处同步写入待核查。[第二轮记录](docs/client-upgrade/android-library/ct07b.md)为历史对照。
+- [AL14 新会话交接](docs/client-upgrade/android-library/al14-handoff.md)与[来源编辑和双向回读](docs/client-upgrade/android-library/al14-source-editor.md)优先于下方历史记录。两端已实现 S2/S3 来源拆分、分集编辑、分季收藏和历史归属。57 项宿主回归与本地 Worker 双向回读通过。TV 续测前按上方 CT-07A 记录核对 SHA。[MuMu 联调](docs/client-upgrade/android-library/al14-mumu.md)已测受控分季和真实线路双向续播，[第一阶段稳定性](docs/client-upgrade/android-library/al14-stability.md)已验首次历史卡、底栏、自动接管和同站 404 恢复，[第二阶段](docs/client-upgrade/android-library/al14-phase2.md)已验两端各 61 次音画采样、自然连播、并发接管、离线重放、换源立即退出与主动回拖。[存储候选 D](docs/client-upgrade/android-library/al14-layout-d.md)仅在临时库验证，待实体设备、完整恢复矩阵与迁移复核，S2～S6 未整阶段通过，Web v2 默认关闭。规则见[执行计划](docs/client-upgrade/android-library/al14-execution-plan.md)。 Web 新密码为 7～256 位，登录兼容原密码。
 - [AL10 多集与恢复](docs/client-upgrade/android-library/al10-series-recovery.md) 真实订阅跨端第 1～3 集已验证至 r76。缺失来源仅使用同账户已绑定版本或明确确认后关联，避免按下标猜集。封面本地按需补全，805 视频解码丢失触发回退。TV 模拟器中途崩溃根因及实体设备稳定性仍待核验。
 - [AL09 观影同步验收](docs/client-upgrade/android-library/al09-local-sync.md) 已在本地 8787 应用 0007 并启用同步。手机与 TV 隔离测试包通过真实订阅单片双向同步、续播及冲突复测，原包分别验签并冷启动。同步变更后维护需求、变更和验收档案，区分真实播放与协议验证。禁止提交本地密钥或把测试 CA 放进交付包。
 

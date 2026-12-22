@@ -958,7 +958,7 @@ final class PlayerChrome {
 
             mobileMoreBtn =
                     buildMobileTopIconButton(
-                            MobileIcons.IC_MORE,
+                            MobileIcons.IC_PLAYER_SETTINGS,
                             19f,
                             "player-more",
                             "更多",
@@ -2011,6 +2011,9 @@ final class PlayerChrome {
             return;
         }
         int mask = a.mobilePrefs().getInt(Prefs.PLAYER_CORNER_HUD, 7);
+        if (watchBarActive() && !a.mobilePrefs().contains(Prefs.PLAYER_CORNER_HUD)) {
+            mask = Prefs.HUD_CLOCK;
+        }
         boolean hasProgress = (mask & Prefs.HUD_PROGRESS) != 0 && !a.isLive();
         boolean longDuration = false;
         String progElapsed = "--:--";
@@ -2289,7 +2292,8 @@ final class PlayerChrome {
             } else if (a.isTvDevice()) {
                 setTextSizeSpIfChanged(titleView, portrait ? 20f : 26f);
             } else {
-                setTextSizeSpIfChanged(titleView, compact ? 14.5f : 15.5f);
+                setTextSizeSpIfChanged(titleView, mobileLandscape && !isLiveStream
+                        ? (compact ? 16f : 20f) : (compact ? 14.5f : 15.5f));
             }
         }
         boolean ultraShort = !a.isTvDevice() && height < a.dp(325);
@@ -2298,7 +2302,7 @@ final class PlayerChrome {
             int epVis = modernTv ? View.GONE : View.VISIBLE;
             if (episodeLabel.getVisibility() != epVis) episodeLabel.setVisibility(epVis);
         } else {
-            setTextSizeSpIfChanged(episodeLabel, compact ? 11f : 11.5f);
+            setTextSizeSpIfChanged(episodeLabel, compact ? 11f : (mobileLandscape ? 12.5f : 11.5f));
             boolean hasLineText =
                     episodeLabel.getText() != null && episodeLabel.getText().length() > 0;
             int epVis = !ultraShort && hasLineText ? View.VISIBLE : View.GONE;
@@ -2415,10 +2419,12 @@ final class PlayerChrome {
             // Mobile 4-layer Cinema Touch HUD:
             // Full-width Top Bar, unobstructed right half, horizontal bottom Deck (progress above
             // dock)
-            int sideMargin = Math.min(a.dp(compact ? 16 : 14), Math.max(a.dp(10), width / 24));
+            int sideMargin = mobileLandscape && !isLiveStream
+                    ? Math.min(a.dp(compact ? 20 : 36),width/28)
+                    : Math.min(a.dp(compact ? 16 : 14), Math.max(a.dp(10), width / 24));
             int deckWidth =
                     MobileLargeScreenPolicy.playerDeckWidth(
-                            width, sideMargin, a.dp(compact ? 860 : 760));
+                            width, sideMargin, mobileLandscape && !isLiveStream ? width : a.dp(compact ? 860 : 760));
             dock.setPadding(0, 0, 0, 0);
             int dockBottom = a.dp(compact ? 6 : 12);
             place(
@@ -2500,6 +2506,20 @@ final class PlayerChrome {
         }
         if (a.playbackControls != null) {
             a.playbackControls.relayout(mobileLandscape);
+        }
+        if (mobileRotateBtn != null) {
+            mobileRotateBtn.setVisibility(watchBarActive() ? View.GONE : View.VISIBLE);
+            if (watchBarActive() && centerRow!=null) centerRow.setVisibility(View.GONE);
+            if (watchBarActive() && mobileElapsedTime!=null && mobileTotalTime!=null) {
+                setTextSizeSpIfChanged(mobileElapsedTime,compact?12f:14f);
+                setTextSizeSpIfChanged(mobileTotalTime,compact?12f:14f);
+            }
+            if (!watchBarActive() && watchInfo!=null) {
+                watchInfo=null;
+                episodeLabel.setText(a.activeLine!=null ? a.activeLine.name : "");
+                lastMobileSpecSignature="";
+                refreshMobileHeaderBadges();
+            }
         }
         applyLoadingCardBounds(width);
     }
@@ -2721,7 +2741,36 @@ final class PlayerChrome {
         refreshMobileHeaderBadges();
     }
 
+    private String watchInfo;
+
+    private boolean watchBarActive() {
+        return !isLiveStream && a.playbackControls!=null && a.playbackControls.hasWatchBar();
+    }
+
+    void setWatchInfo(String text) {
+        watchInfo=text;
+        String heading=titleView.getText().toString();
+        String prefix=chromeVideo==null? "" : WatchSpecs.clean(chromeVideo.title);
+        if (!prefix.isEmpty() && heading.startsWith(prefix+" · ")) {
+            String part=heading.substring(prefix.length()+3);
+            android.text.SpannableString value=new android.text.SpannableString(prefix+"  │  "+part);
+            value.setSpan(new android.text.style.RelativeSizeSpan(.82f),prefix.length(),value.length(),33);
+            value.setSpan(new android.text.style.ForegroundColorSpan(0x99d4dce6),prefix.length(),prefix.length()+5,33);
+            titleView.setText(value);
+        }
+        if (mobileSpecBadgeRow!=null) mobileSpecBadgeRow.setVisibility(View.GONE);
+        if (!text.contentEquals(episodeLabel.getText())) episodeLabel.setText(text);
+        episodeLabel.setVisibility(text.isEmpty() ? View.GONE : View.VISIBLE);
+        episodeLabel.setOnClickListener(v -> {
+            if (a.playbackControls!=null) a.playbackControls.openPlaybackDetailsSheet();
+        });
+    }
+
     void refreshMobileHeaderBadges() {
+        if (watchBarActive()) {
+            if (mobileSpecBadgeRow!=null) mobileSpecBadgeRow.setVisibility(View.GONE);
+            return;
+        }
         if (mobileSpecBadgeRow == null || a.isTvDevice()) return;
         boolean badgesEnabled = MobileMediaBadgePacks.showInPlayer(a);
         boolean hidePartial = MobileMediaBadgePacks.isHidePartial(a);
@@ -2833,6 +2882,7 @@ final class PlayerChrome {
     }
 
     void resolution(int width, int height) {
+        if (watchBarActive()) a.playbackControls.refreshWatchTrack();
         if (a.player != null && a.prepared) {
             resolution.setText(a.player.videoResolution());
         } else {
@@ -3545,7 +3595,7 @@ final class PlayerChrome {
                                 ? View.INVISIBLE
                                 : (modernTv && a.prepared && a.playing ? View.GONE : View.VISIBLE));
         state.setVisibility(stateVis);
-        if (centerRow != null) centerRow.setVisibility(stateVis);
+        if (centerRow != null) centerRow.setVisibility(watchBarActive() ? View.GONE : stateVis);
         state.setContentDescription(!a.prepared ? "正在准备" : a.playing ? "正在播放，确认暂停" : "已暂停，确认继续");
         state.invalidate();
     }

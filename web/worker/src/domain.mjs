@@ -1,3 +1,5 @@
+import { pinNames } from "../../shared/feed-names.mjs";
+
 export const categories = [
   "feeds",
   "subscription_lines",
@@ -23,12 +25,33 @@ export function terms(v) {
     ),
   ];
 }
+export function nameFilter(allow, deny, include = "") {
+  const allowed = terms(allow), blocked = terms(deny), pinned = new Set(pinNames(include).map(norm));
+  return (name) => {
+    if (typeof name !== "string" || !norm(name)) return "invalid";
+    const n = norm(name);
+    if (pinned.has(n)) return "pinned";
+    if (blocked.some((k) => n.includes(k))) return "blacklist";
+    return !allowed.length || allowed.some((k) => n.includes(k)) ? "keep" : "not_whitelisted";
+  };
+}
 export function verdict(name, allow, deny) {
-  if (typeof name !== "string" || !norm(name)) return "invalid";
-  const n = norm(name);
-  if (terms(deny).some((k) => n.includes(k))) return "blacklist";
-  const w = terms(allow);
-  return !w.length || w.some((k) => n.includes(k)) ? "keep" : "not_whitelisted";
+  return nameFilter(allow, deny)(name);
+}
+export function emptyCounts() {
+  return { raw: 0, keep: 0, pinned: 0, blacklist: 0, not_whitelisted: 0, sensitive: 0 };
+}
+// Call only after address, sensitive-field and duplicate checks.
+export function selectLine(result, filter, identity, site) {
+  const reason = filter(site.name);
+  if (reason === "pinned" || reason === "keep") {
+    if (reason === "pinned") result.counts.pinned++;
+    result.counts.keep++;
+    result.kept.push({ identity, site });
+  } else {
+    result.counts[reason]++;
+    result.excluded.push({ name: site.name, reason });
+  }
 }
 export function scopeItems(items, s) {
   if (
@@ -145,19 +168,16 @@ export function planRefresh(
   allow,
   deny,
   canPublish = (_value) => true,
+  include = "",
 ) {
   if (!cfg || !Array.isArray(cfg.sites)) throw Error("invalid_config");
   if (cfg.sites.length > 10000) throw Error("too_many_sites");
   const kept = [],
     excluded = [],
     seen = new Map();
-  const counts = {
-    raw: cfg.sites.length,
-    keep: 0,
-    blacklist: 0,
-    not_whitelisted: 0,
-    sensitive: 0,
-  };
+  const counts = { ...emptyCounts(), raw: cfg.sites.length };
+  const result = { kept, excluded, counts };
+  const filter = nameFilter(allow, deny, include);
   for (const raw of cfg.sites) {
     if (raw && typeof raw === "object" && !canPublish(raw)) {
       counts.sensitive++;
@@ -181,10 +201,7 @@ export function planRefresh(
       continue;
     }
     seen.set(key, signature);
-    const reason = verdict(site.name, allow, deny);
-    counts[reason]++;
-    if (reason === "keep") kept.push({ identity: key, site });
-    else excluded.push({ name: site.name, reason });
+    selectLine(result, filter, key, site);
   }
-  return { kept, excluded, counts };
+  return result;
 }

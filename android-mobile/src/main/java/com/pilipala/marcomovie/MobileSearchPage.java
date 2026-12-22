@@ -1210,7 +1210,7 @@ final class MobileSearchPage {
         if (sites == null || sites.isEmpty()) return Collections.emptyList();
         List<Cms.Site> filtered = new ArrayList<>(sites.size());
         for (Cms.Site s : sites) {
-            if (s == null) continue;
+            if (s == null || (skipUtilitySites && isNonMediaUtilitySite(s))) continue;
             filtered.add(s);
         }
         final long now = System.currentTimeMillis();

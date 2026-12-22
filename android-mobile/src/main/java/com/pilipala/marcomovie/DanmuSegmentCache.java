@@ -81,6 +81,7 @@ public final class DanmuSegmentCache implements AutoCloseable {
             new LinkedHashMap<>(32, 0.75f, true);
     private final Map<Integer, CancellationToken> inFlightWindows = new HashMap<>();
     private final Set<Integer> retried410Windows = new HashSet<>();
+    private final LinkedHashMap<Integer, Long> retryAfterNanos = new LinkedHashMap<>();
     private final AtomicInteger activeTasks = new AtomicInteger(0);
 
     private String boundEpisodeId = "";
@@ -211,6 +212,7 @@ public final class DanmuSegmentCache implements AutoCloseable {
             this.session410RefreshCount = 0;
             this.activeRefreshFlight = null;
             this.retried410Windows.clear();
+            this.retryAfterNanos.clear();
             this.windowCache.clear();
             invalidateFastWindowLocked();
             this.totalCachedItems = 0;
@@ -444,6 +446,11 @@ public final class DanmuSegmentCache implements AutoCloseable {
         if (activeSession == null || windowIndex < 0) return;
         if (windowCache.containsKey(windowIndex) || inFlightWindows.containsKey(windowIndex))
             return;
+        Long retryAt = retryAfterNanos.get(windowIndex);
+        if (retryAt != null) {
+            if (System.nanoTime() - retryAt < 0) return;
+            retryAfterNanos.remove(windowIndex);
+        }
         final EpisodeSession sessionSnapshot = activeSession;
         final int epochSnapshot = sessionEpoch;
         final CancellationToken token = new CancellationToken();
@@ -490,7 +497,17 @@ public final class DanmuSegmentCache implements AutoCloseable {
                         } catch (Exception e) {
                             Listener l;
                             synchronized (lock) {
-                                l = (closed || token.isCancelled()) ? null : listener;
+                                if (closed || token.isCancelled() || gen != bindGeneration) return;
+                                // Ticks are frame driven. A failed window must not start a new
+                                // request on every frame or block a seek to another window.
+                                long waitMs = e instanceof HttpStatusException
+                                        ? ((HttpStatusException) e).retryAfterMs : 0L;
+                                waitMs = Math.max(3000L, Math.min(waitMs, 86400000L));
+                                retryAfterNanos.put(windowIndex, System.nanoTime()
+                                        + TimeUnit.MILLISECONDS.toNanos(waitMs));
+                                if (retryAfterNanos.size() > 16)
+                                    retryAfterNanos.remove(retryAfterNanos.keySet().iterator().next());
+                                l = listener;
                             }
                             if (l != null) {
                                 l.onError(e.getMessage() == null ? "分片弹幕拉取失败" : e.getMessage());
@@ -499,9 +516,9 @@ public final class DanmuSegmentCache implements AutoCloseable {
                             synchronized (lock) {
                                 if (inFlightWindows.get(windowIndex) == token) {
                                     inFlightWindows.remove(windowIndex);
-                                }
-                                if (isPrefetch && activePrefetchWindow == windowIndex) {
-                                    activePrefetchWindow = -1;
+                                    if (isPrefetch && activePrefetchWindow == windowIndex) {
+                                        activePrefetchWindow = -1;
+                                    }
                                 }
                             }
                             finishTask();

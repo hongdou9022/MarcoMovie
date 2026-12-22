@@ -438,10 +438,15 @@ public final class MobileUiRedesignChecks {
                 "Pillar 4: MobileSettingsIndex.search(\"弹幕\") matches danmaku sub-page");
         check(
                 hasHit(
-                        MobileSettingsIndex.search("WebDAV"),
+                        MobileSettingsIndex.search("网站观影同步"),
                         MobileSettingsIndex.SUB_SYNC,
                         "ms-cloud-sync"),
-                "Pillar 4: MobileSettingsIndex.search(\"WebDAV\") matches cloud sync sub-page");
+                "Pillar 4: Website viewing sync is discoverable on the sync sub-page");
+        List<MobileSettingsIndex.Entry> webDavHits = MobileSettingsIndex.search("WebDAV");
+        check(
+                !hasHit(webDavHits, MobileSettingsIndex.SUB_SYNC, null)
+                        && hasHit(webDavHits, MobileSettingsIndex.SUB_SERVICES, "ms-alist"),
+                "Pillar 4: WebDAV search hides retired viewing sync and retains independent AList mounts");
         check(
                 hasHit(
                         MobileSettingsIndex.search("新手引导"),
@@ -1496,7 +1501,11 @@ public final class MobileUiRedesignChecks {
                         && !homeSrc.contains("TmdbService.isConfigured(")
                         && !shellSrc.contains("最近热门推荐首页")
                         && MobileCuratedDiscovery.MODULES.size() == 8
-                        && detailSrc.contains("暂无数据 · 请添加订阅资源")
+                        && detailSrc.contains("当前网站订阅中没有可播放")
+                        && detailSrc.contains("登录网站账号后，即可从已发布的线路匹配")
+                        && detailSrc.contains("if (signedIn) CloudTvMobilePanel.refresh(a, true);")
+                        && detailSrc.contains("else CloudTvMobilePanel.show(a);")
+                        && !detailSrc.contains("暂无数据 · 请添加订阅资源")
                         && settingsSrc.contains("ms-tmdb-key")
                         && settingsSrc.contains("ms-tmdb-enabled")
                         && !settingsSrc.contains("ms-mdblist-cfg")
@@ -1508,12 +1517,19 @@ public final class MobileUiRedesignChecks {
                 "Pillar 8 device guard: 8 curated modules fixed on Home (removed from source switcher/settings), no-source prompt clear, optional TMDB settings are discoverable, and ms-ai-enable zero-flash");
 
         String liveSrc = readUtf8(root, javaBase + "MobileLivePage.java");
+        Runnable refreshChannels = () -> {};
+        List<MobileEditorialChrome.TopActionSpec> liveActions =
+                MobileLivePage.buildLiveTopActions(null, refreshChannels);
         check(
                 liveSrc.contains("MobileIcons.IC_SPARKLE")
                         && liveSrc.contains("replaceFirst(\"^✨\\\\s*\", \"\")")
-                        && liveSrc.contains("\"live-import-btn\"")
-                        && liveSrc.contains("SourceController.showLiveImportDialog(a)"),
-                "Pillar 8 device guard: MobileLivePage strips ✨ emoji, renders vector IC_SPARKLE, and exposes top-right import live source button");
+                        && liveActions.size() == 1
+                        && "live-refresh-btn".equals(liveActions.get(0).rootTag)
+                        && liveActions.get(0).onClick == refreshChannels
+                        && !liveSrc.contains("\"live-import-btn\"")
+                        && liveSrc.contains("网站尚未提供直播频道")
+                        && MobileWebsiteSources.websiteOnly(),
+                "Pillar 8 device guard: MobileLivePage uses vector sparkles, explains empty website listings and offers refresh without manual import");
 
         String crashSrc = readUtf8(root, javaBase + "CrashReportDialog.java");
         check(

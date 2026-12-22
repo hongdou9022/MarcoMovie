@@ -342,6 +342,7 @@ public final class MainActivity extends Activity {
     View playbackLoadingFocus;
     int playbackResolveSerial;
     DanmuOwnership.RequestContext activeDanmuContext;
+    final TvDanmuPlayback tvDanmu = new TvDanmuPlayback(this);
     final TvSourceCheck tvSourceCheck = new TvSourceCheck();
     GlobalSearchScreen searchScreen;
     Dialog sourceDialog, accountDialog;
@@ -1034,7 +1035,9 @@ public final class MainActivity extends Activity {
         int episodeFocus = -1;
         String episodeFocusLine = "";
         final EpisodeSelection selection = new EpisodeSelection();
-        boolean player, home, liveScreen;
+        boolean player, home, liveScreen, directWatch;
+        TvWatchStage watchStage;
+        String websiteLiveUrl;
         String explicitlySelectedHomeSite;
         HomeScreen.State homeState;
         HomeScreen retainedHome;
@@ -2390,6 +2393,12 @@ public final class MainActivity extends Activity {
         void setActiveRoot(View nextActive) {
             if (activeRoot == nextActive) return;
             activeRoot = nextActive;
+            // A same-size retained root can miss layout while another page is active.
+            // Its descendants' requests stop at the still-dirty root. Propagate the
+            // pending request on activation so the first synced history card can bind.
+            if (nextActive != null && nextActive.getParent() == this && nextActive.isLayoutRequested()) {
+                requestLayout();
+            }
             invalidate();
         }
 
@@ -3131,6 +3140,12 @@ public final class MainActivity extends Activity {
         codecWarmupAllowed = false;
         dismissOnboarding();
         cancelActiveTransition();
+        if (s != null && s.player && current != null && current.directWatch) {
+            // Replace the resolving frame, preserving exactly one return to the originating list.
+            s.directWatch = true;
+            openScreenNow(s, false);
+            return;
+        }
         boolean detailToPlayer =
                 s != null
                         && s.player
@@ -3605,6 +3620,9 @@ public final class MainActivity extends Activity {
             clearPlaybackLoading();
             cancelPageRequests();
             stopWeb();
+            if (current != null && current.directWatch && !current.player && !back.isEmpty()) {
+                current=back.pop();renderReturn(current);restore(current);return;
+            }
             if (current != null && current.player && !prepared) {
                 if (playerChrome != null) playerChrome.setLoading(false);
                 if (playStatus != null) playStatus.setText("已取消加载");
@@ -3627,7 +3645,7 @@ public final class MainActivity extends Activity {
                     return;
                 }
                 if (controlsVisible) showControls(false);
-                else if (isLive() || isCast() || !isTvDevice()) leavePlayback();
+                else if (isLive() || isCast() || !isTvDevice() || current.directWatch) leavePlayback();
                 else minimizePlayback();
                 return;
             }
@@ -4314,6 +4332,23 @@ public final class MainActivity extends Activity {
         restoredLiveLine = null;
         preparedLiveDrawer = null;
         liveSession = null;
+    }
+
+    void openWebsiteLive(String url) {
+        if (privateMode || config==null || url==null || url.trim().isEmpty()) return;
+        boolean found=false;
+        for (LiveCatalog.Source source : LiveController.rawSourcesFor(this)) {
+            if (source!=null && url.equals(source.url)) { found=true;break; }
+        }
+        if (!found) {
+            toast("该直播源已停用或已更新，请刷新网站线路");
+            return;
+        }
+        invalidateLiveAutoPlayIntents();
+        Screen target=new Screen(this::liveSources);
+        target.liveScreen=true;
+        target.websiteLiveUrl=url;
+        open(target,true);
     }
 
     void liveSources() {
@@ -5500,6 +5535,7 @@ public final class MainActivity extends Activity {
 
     @Override
     protected void onDestroy() {
+        tvDanmu.close();
         CloudSyncDialog.cancel(this);
         if (isTvDevice() && privateMode && !switchingPrivacy) VideoMarkerRepository.clearPrivate();
         if (privateMode && isFinishing() && !switchingPrivacy) {

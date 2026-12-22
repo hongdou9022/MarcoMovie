@@ -111,7 +111,18 @@ final class MobilePlayerHudButtons {
         return sb.toString();
     }
 
+    private static final String WATCH_ORDER = "subtitles,audio-tracks,lines,quality,speed,episodes";
+
+    static boolean useWatchBar(String customCsv, String legacyOrderCsv) {
+        String clean = sanitizePrefValue(customCsv);
+        return WATCH_ORDER.equals(clean) || (clean.isEmpty() && (legacyOrderCsv == null
+                || legacyOrderCsv.isEmpty() || Prefs.DEFAULT_PLAYER_BUTTON_ORDER.equals(legacyOrderCsv)));
+    }
+
     static List<String> resolveEditableButtons(String customCsv, String legacyOrderCsv) {
+        if (useWatchBar(customCsv, legacyOrderCsv)) {
+            return new ArrayList<>(Arrays.asList(WATCH_ORDER.split(",")));
+        }
         String cleanCustom = sanitizePrefValue(customCsv);
         if (cleanCustom.isEmpty()) {
             return PlaybackControls.resolveMobileHighFrequencyOrder(legacyOrderCsv, false);

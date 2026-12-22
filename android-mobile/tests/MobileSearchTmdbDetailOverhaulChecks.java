@@ -476,7 +476,8 @@ public final class MobileSearchTmdbDetailOverhaulChecks {
                         && mobileDetail.contains("postDelayed(")
                         && sourceCtrl.contains("hasWarmEngine(")
                         && (mainAct.contains("details = Executors.newFixedThreadPool(8)")
-                                || mainAct.contains("details = Executors.newFixedThreadPool(12)")),
+                                || mainAct.contains("details = Executors.newFixedThreadPool(12)")
+                                || mainAct.contains("details = createTimeoutFixedPool(12,")),
                 "#3 wiring: inline-playable fast-path, staggered secondary enrichment, and >=8-thread details pool");
     }
 

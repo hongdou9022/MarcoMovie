@@ -176,11 +176,19 @@ class DanmakuView extends View implements AutoCloseable {
     private volatile BlockFilter blockFilter = BlockFilter.EMPTY;
 
     boolean closed, enabled;
+    private boolean tracedVisible;
     boolean tvMode = false;
     boolean showScroll = true;
     boolean showTop = true;
     boolean showBottom = true;
     int request;
+    private DanmuProvider.CancellationToken legacyRequest;
+
+    private void cancelLegacyLoad() {
+        request++;
+        if (legacyRequest != null) legacyRequest.cancel();
+        legacyRequest = null;
+    }
     float textSize = 20f;
     float opacity = 0.85f;
     float area = 0.50f;
@@ -245,6 +253,7 @@ class DanmakuView extends View implements AutoCloseable {
         enabled = value;
         setVisibility(value ? VISIBLE : GONE);
         if (!value) {
+            cancelLegacyLoad();
             lastDrawNanos = 0L;
         } else {
             invalidate();
@@ -363,6 +372,12 @@ class DanmakuView extends View implements AutoCloseable {
     }
 
     void attachSegmentCache(DanmuSegmentCache cache) {
+        attachSegmentCache(cache, null);
+    }
+
+    void attachSegmentCache(DanmuSegmentCache cache, Runnable firstFailure) {
+        if (cache != null) cancelLegacyLoad();
+        tracedVisible = false;
         if (segmentCache != null && segmentCache != cache) {
             segmentCache.setListener(null);
         }
@@ -373,8 +388,12 @@ class DanmakuView extends View implements AutoCloseable {
             cache.setBlockFilter(blockFilter);
             cache.setListener(
                     new DanmuSegmentCache.Listener() {
+                        private final java.util.concurrent.atomic.AtomicBoolean pending =
+                                new java.util.concurrent.atomic.AtomicBoolean(firstFailure != null);
+
                         @Override
                         public void onWindowReady(int windowIndex, int count) {
+                            pending.set(false);
                             if (!closed) postInvalidate();
                         }
 
@@ -386,6 +405,9 @@ class DanmakuView extends View implements AutoCloseable {
                         @Override
                         public void onError(String message) {
                             AppLog.w("DanmakuView", "Segmented danmu error: " + message, null);
+                            if (pending.getAndSet(false)) post(() -> {
+                                if (!closed && segmentCache == cache) firstFailure.run();
+                            });
                         }
                     });
             invalidate();
@@ -503,6 +525,12 @@ class DanmakuView extends View implements AutoCloseable {
     }
 
     static String fetchDanmaku(String candidate, Map<String, String> headers) throws Exception {
+        return fetchDanmaku(candidate, headers, new DanmuProvider.CancellationToken());
+    }
+
+    private static String fetchDanmaku(String candidate, Map<String, String> headers,
+            DanmuProvider.CancellationToken token) throws Exception {
+        token.throwIfCancelled();
         String input = candidate == null ? "" : candidate.trim();
         if (input.startsWith("[") || input.startsWith("{")) {
             try {
@@ -530,7 +558,8 @@ class DanmakuView extends View implements AutoCloseable {
             throw new IOException("来源没有提供有效弹幕地址");
         }
         String encodedAddress = encodeDanmakuUrl(address);
-        String body = fetchDanmakuOnce(encodedAddress, headers, true);
+        String body = fetchDanmakuOnce(encodedAddress, headers, true, token);
+        token.throwIfCancelled();
         if (body == null || body.trim().isEmpty()) {
             // Retry once cleanly with identity encoding and empty headers after brief wait
             // (handles async plugin cache warm-up and servers sensitive to gzip/extra headers).
@@ -539,28 +568,36 @@ class DanmakuView extends View implements AutoCloseable {
             } catch (InterruptedException ie) {
                 Thread.currentThread().interrupt();
             }
-            body = fetchDanmakuOnce(encodedAddress, Collections.emptyMap(), false);
+            token.throwIfCancelled();
+            body = fetchDanmakuOnce(encodedAddress, Collections.emptyMap(), false, token);
         }
         return body == null ? "" : body;
     }
 
     private static String fetchDanmakuOnce(
-            String address, Map<String, String> headers, boolean allowCompressed) throws Exception {
+            String address, Map<String, String> headers, boolean allowCompressed,
+            DanmuProvider.CancellationToken token) throws Exception {
         Map<String, String> reqHeaders =
                 ProxyAddress.requestHeaders(
                         address,
                         headers != null ? headers : Collections.<String, String>emptyMap());
         URL currentUrl = new URL(Cms.normalizeHttp(address));
         HttpURLConnection connection = null;
+        Runnable disconnect = null;
         Map<String, Cms.RedirectCookie> redirectCookies = new LinkedHashMap<>();
 
         try {
             for (int redirect = 0; redirect < 5; redirect++) {
+                token.throwIfCancelled();
                 if (connection != null) {
+                    token.removeCancelHook(disconnect);
                     connection.disconnect();
                 }
                 boolean isLoopback = LocalProxy.loopbackHost(currentUrl.getHost());
                 connection = ProxyAddress.openHttpConnection(currentUrl);
+                disconnect = connection::disconnect;
+                token.onCancel(disconnect);
+                token.throwIfCancelled();
                 connection.setInstanceFollowRedirects(false);
                 connection.setConnectTimeout(12000);
                 connection.setReadTimeout(25000);
@@ -577,6 +614,7 @@ class DanmakuView extends View implements AutoCloseable {
                     }
                     connection.setRequestProperty(k, h.getValue());
                 }
+                token.throwIfCancelled();
                 int status = connection.getResponseCode();
 
                 // Track Set-Cookie headers
@@ -658,6 +696,7 @@ class DanmakuView extends View implements AutoCloseable {
             }
             throw new IOException("弹幕重定向次数过多");
         } finally {
+            token.removeCancelHook(disconnect);
             if (connection != null) {
                 connection.disconnect();
             }
@@ -681,11 +720,15 @@ class DanmakuView extends View implements AutoCloseable {
     }
 
     void load(String url, Map<String, String> headers, Listener listener) {
-        final int ticket = ++request;
+        cancelLegacyLoad();
+        final int ticket = request;
+        final DanmuProvider.CancellationToken token = new DanmuProvider.CancellationToken();
+        legacyRequest = token;
         loader.execute(
                 () -> {
                     try {
-                        String body = fetchDanmaku(url, headers);
+                        String body = fetchDanmaku(url, headers, token);
+                        token.throwIfCancelled();
                         List<Comment> values = DanmakuData.parse(body);
                         BlockFilter filterSnap = blockFilter;
                         List<DanmuItem> converted = convertLegacyComments(values);
@@ -708,10 +751,8 @@ class DanmakuView extends View implements AutoCloseable {
                                     }
                                 });
                     } catch (Exception error) {
-                        AppLog.w(
-                                "DanmakuView",
-                                "Failed to load danmaku: " + error.getMessage(),
-                                error);
+                        if (token.isCancelled()) return;
+                        AppLog.w("DanmakuView", "Failed to load danmaku", null);
                         post(
                                 () -> {
                                     if (!closed && ticket == request) {
@@ -723,7 +764,8 @@ class DanmakuView extends View implements AutoCloseable {
     }
 
     void loadText(String text, Listener listener) {
-        final int ticket = ++request;
+        cancelLegacyLoad();
+        final int ticket = request;
         loader.execute(
                 () -> {
                     try {
@@ -883,6 +925,11 @@ class DanmakuView extends View implements AutoCloseable {
             if (!slot.active || slot.text == null) continue;
             activeDrawn++;
             canvas.drawText(slot.text, slot.x, slot.y, strokePaint);
+            if (!tracedVisible && slot.x < getWidth() && slot.x + slot.widthPx > 0
+                    && slot.y > 0 && slot.y <= getHeight() && isShown()) {
+                tracedVisible = true;
+                MobileDanmuPlayback.trace("phase=visible");
+            }
             ink.draw(
                     canvas,
                     paint,
@@ -950,7 +997,7 @@ class DanmakuView extends View implements AutoCloseable {
     @Override
     public void close() {
         closed = true;
-        request++;
+        cancelLegacyLoad();
         lastDrawNanos = 0L;
         smoothClock.reset();
         detachSegmentCache();

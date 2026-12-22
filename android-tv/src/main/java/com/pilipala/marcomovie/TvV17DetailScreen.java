@@ -42,7 +42,7 @@ import java.util.Objects;
  *   <li>Display-only cast strip and optional related multi-season shelf
  * </ul>
  */
-final class TvV17DetailScreen {
+final class TvV17DetailScreen extends TvDetailHost.SourceView {
     interface Actions {
         void back();
 

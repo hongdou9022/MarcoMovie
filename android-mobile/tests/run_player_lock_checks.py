@@ -157,6 +157,18 @@ public class Context {
     public static final String WINDOW_SERVICE = "window";
     public static final int MODE_PRIVATE = 0;
 
+    // MainActivity checks for a blocking notice before handling a locked player's back key.
+    public Context getApplicationContext() { return this; }
+    public SharedPreferences getSharedPreferences(String name, int mode) {
+        return (SharedPreferences) java.lang.reflect.Proxy.newProxyInstance(
+            Context.class.getClassLoader(), new Class<?>[]{SharedPreferences.class}, (obj, method, args) -> {
+                if ("getAll".equals(method.getName())) return java.util.Collections.emptyMap();
+                if ("contains".equals(method.getName())) return false;
+                if (method.getName().startsWith("get") && args != null && args.length == 2) return args[1];
+                throw new AssertionError("Unexpected preference operation: " + method.getName());
+            });
+    }
+
     public File getFilesDir() {
         return new File(".");
     }

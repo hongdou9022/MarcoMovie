@@ -21,7 +21,7 @@ import org.json.JSONObject;
  * 1. Curated/gallery & detail fast loading (adaptive grace-window race, smart queries, cache, health)
  * 2. Instant bottom sheets & responsive edge-to-edge status bar (zero cross-window blur lag)
  * 3. Home logo 5-tap Privacy Space & removal of Settings long-press Privacy Space
- * 4. iOS-style 3-button Home top-right cluster & larger Marco Movie brand header
+ * 4. Managed website sources and settings on both Home headers
  * 5. Offline download watch-history resume + HLS discontinuity/disguised-TS crash/blue-screen fixes
  * 6. Subscription custom naming across all imports, multi-file select, and batch management
  * 7. Smooth overlapping cross-fade transitions & dead-code cleanup
@@ -50,11 +50,12 @@ public final class MobilePerfSyncUxChecks {
         Path root = Paths.get(args.length > 0 ? args[0] : ".").toAbsolutePath().normalize();
         test1_CuratedAndDetailFastLoading(root);
         test2_BottomSheetAndStatusBarResponsiveness(root);
-        test3_PrivacySpaceEntryAndIosThreeButtonHeader(root);
+        test3_PrivacySpaceEntryAndManagedHeaders(root);
         test4_DownloadsHistoryResumeAndPlaybackStability(root);
         test5_SubscriptionCustomNamingAndBatchManagement(root);
         test6_SmoothTransitionsAndDeadCodeCleanup(root);
         test7_WebdavCrossDeviceHistorySync(root);
+        testResumeAfterSync(root);
         test8_PlainTextLongPressSpeedHud(root);
         test9_CrossDeviceHistoryCuratedGuardAndLiveMerge(root);
 
@@ -205,7 +206,7 @@ public final class MobilePerfSyncUxChecks {
                 "#2 wiring: MobileRootShell quick source-switch sheet renders cards incrementally without UI freeze");
     }
 
-    private static void test3_PrivacySpaceEntryAndIosThreeButtonHeader(Path root)
+    private static void test3_PrivacySpaceEntryAndManagedHeaders(Path root)
             throws Exception {
         List<MobileRootShell.DockQuickAction> settingsActions =
                 MobileRootShell.quickActionsForTab(MobileRootShell.TAB_SETTINGS);
@@ -230,14 +231,24 @@ public final class MobilePerfSyncUxChecks {
                         && homeSrc.contains("logo.setHapticFeedbackEnabled(false)"),
                 "#3/#4 wiring: Home logo is a pure non-button brand display with silent 5-tap PrivacySpace.logoTap trigger");
         check(
-                homeSrc.contains("\"home-depot-btn\"")
-                        && homeSrc.contains("\"多仓\"")
-                        && homeSrc.contains("\"source-switcher\"")
-                        && homeSrc.contains("\"换源\"")
-                        && homeSrc.contains("\"home-config-center-btn\"")
-                        && homeSrc.contains("\"配置\"")
+                !homeSrc.contains("\"home-depot-btn\"")
+                        && !homeSrc.contains("\"多仓\"")
                         && !homeSrc.contains("final TextView srcLabel = a.text(site.name"),
-                "#4 wiring: Home top-right header expands into iOS 3-button cluster (多仓 / 换源 / 配置) without displaying active line name");
+                "#4: Home does not expose legacy depots or display the active line name");
+        for (String method : new String[] {"buildHomeTopActions", "mountClassicFloatingTopBar"}) {
+            int start = homeSrc.indexOf(" " + method + "(");
+            int end = homeSrc.indexOf("\n    }", start);
+            String header = start >= 0 && end > start ? homeSrc.substring(start, end) : "";
+            check(
+                    header.contains("\"source-switcher\"")
+                            && header.contains("\"换源\"")
+                            && header.contains("MobileWebsiteSources.choose(a)")
+                            && header.contains("CloudTvMobilePanel.show(a)")
+                            && header.contains("\"home-config-center-btn\"")
+                            && header.contains("\"配置\"")
+                            && header.contains("AccountPanel.show(a)"),
+                    "#4: " + method + " offers website source selection, sign-in and settings");
+        }
     }
 
     private static void test4_DownloadsHistoryResumeAndPlaybackStability(Path root)
@@ -507,6 +518,33 @@ public final class MobilePerfSyncUxChecks {
                         && syncDlgSrc.contains(".commit();")
                         && shellSrc.contains("renderedHistoryRev != WatchHistory.revision()"),
                 "#8 wiring: CloudSyncDialog self-heals stale corrupt flag, commits synchronously, and MobileRootShell tracks history revision");
+    }
+
+    private static void testResumeAfterSync(Path root) throws Exception {
+        WatchHistory.Entry item = new WatchHistory.Entry();
+        item.episode = "HD国语";
+        item.position = 17660;
+        item.duration = 8262185;
+        long before = WatchHistory.revision();
+        check("HD国语 · 00:17 / 2:17:42".equals(MobileDynamicPill.Controller.buildCompactProgressText(item))
+                        && !MobileDynamicPill.Controller.needsResumeUpdate(before, before, false),
+                "Resume card skips an unchanged tab switch");
+        item.position = 36542;
+        check(MobileDynamicPill.Controller.needsResumeUpdate(before, before, true)
+                        && "HD国语 · 00:36 / 2:17:42".equals(MobileDynamicPill.Controller.buildCompactProgressText(item)),
+                "Resume card honors the storage callback even before the revision changes");
+        WatchHistory.bumpRevision();
+        check(MobileDynamicPill.Controller.needsResumeUpdate(before, WatchHistory.revision(), false),
+                "Resume card catches a change that occurred offscreen without a playback return");
+        String pill = readUtf8(root, "android-mobile/src/main/java/com/pilipala/marcomovie/MobileDynamicPill.java");
+        check(pill.contains("observed.registerOnSharedPreferenceChangeListener(listener)")
+                        && pill.contains("observed.unregisterOnSharedPreferenceChangeListener(listener)")
+                        && pill.contains("Prefs.WATCH_HISTORY.equals(key)")
+                        && pill.contains("bindResumeCardIfChanged(true)")
+                        && pill.contains("ViewingLibrary.continuing(a, a.watchHistory())")
+                        && pill.substring(pill.indexOf("void syncActiveTab("), pill.indexOf("void refreshState("))
+                                .contains("bindResumeCardIfChanged(false)"),
+                "Resume card follows visible history while attached and checks its revision on tab switches");
     }
 
     private static void test8_PlainTextLongPressSpeedHud(Path root) throws Exception {

@@ -179,8 +179,10 @@ final class TvV17LiveScreen {
             a.registerActiveLiveAutoPlayIntent(autoPlayIntent);
         }
         context = new TvSearchContext(a.config, a.privateMode, a.engineEpoch);
-        sources = LiveController.sourcesFor(a);
-        pendingReturnFocus = peekReturnFocus();
+        String websiteUrl=a.current==null?null:a.current.websiteLiveUrl;
+        if (a.current!=null) a.current.websiteLiveUrl=null;
+        sources=websiteUrl==null?LiveController.sourcesFor(a):LiveController.rawSourcesFor(a);
+        pendingReturnFocus = websiteUrl==null ? peekReturnFocus() : null;
         firstCatalog = true;
         LiveLineMemory memory = LiveController.lineMemory(a);
         boolean autoPlayWanted =
@@ -216,7 +218,7 @@ final class TvV17LiveScreen {
                                 sources,
                                 a.privateMode
                                         ? ""
-                                        : a.prefs.getString(Prefs.LIVE_LAST_SOURCE_URL, ""));
+                                        : websiteUrl!=null ? websiteUrl : a.prefs.getString(Prefs.LIVE_LAST_SOURCE_URL, ""));
             }
         }
         pageRoot = a.root;

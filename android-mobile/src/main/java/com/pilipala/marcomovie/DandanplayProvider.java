@@ -17,18 +17,25 @@ import java.util.Collection;
 import java.util.Collections;
 import java.util.Comparator;
 import java.util.HashMap;
+import java.util.Iterator;
 import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 import java.util.Set;
+import java.util.TreeMap;
+import java.util.WeakHashMap;
+import java.util.concurrent.BlockingQueue;
 import java.util.concurrent.Callable;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.ExecutionException;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.Future;
+import java.util.concurrent.LinkedBlockingQueue;
+import java.util.concurrent.ThreadPoolExecutor;
+import java.util.concurrent.TimeUnit;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 import java.util.zip.GZIPInputStream;
@@ -110,6 +117,10 @@ public final class DandanplayProvider implements DanmuProvider {
     private final int maxConcurrency;
     private final long minRequestIntervalMs;
     private final ConcurrentHashMap<String, Long> domainNextAllowedMs = new ConcurrentHashMap<>();
+    // One concurrency budget across current and prefetched windows. A reopened session (even the
+    // same episode after HTTP 410) must never inherit old signed URLs or parsed responses.
+    private final ThreadPoolExecutor segmentWorkers;
+    private final Map<EpisodeSession, SessionSegments> segmentStores = new WeakHashMap<>();
     private volatile RateLimitObserver rateLimitObserver;
 
     void setRateLimitObserver(RateLimitObserver observer) {
@@ -145,6 +156,16 @@ public final class DandanplayProvider implements DanmuProvider {
         this.appSecret = appSecret == null ? "" : appSecret.trim();
         this.maxConcurrency = Math.max(1, Math.min(5, maxConcurrency));
         this.minRequestIntervalMs = Math.max(0L, minRequestIntervalMs);
+        this.segmentWorkers =
+                new ThreadPoolExecutor(
+                        this.maxConcurrency, this.maxConcurrency, 15L, TimeUnit.SECONDS,
+                        new LinkedBlockingQueue<>(),
+                        task -> {
+                            Thread thread = new Thread(task, "Danmu-segment");
+                            thread.setDaemon(true);
+                            return thread;
+                        });
+        segmentWorkers.allowCoreThreadTimeOut(true);
     }
 
     public List<String> getConfiguredOrigins() {
@@ -964,30 +985,162 @@ public final class DandanplayProvider implements DanmuProvider {
         }
 
         BoundEpisode bound = decodeBoundEpisodeId(session.boundEpisodeId, originWhitelist);
-        List<SegmentDescriptor> overlapping = new ArrayList<>();
+        Map<String, Integer> overlapping = new LinkedHashMap<>();
         for (SegmentDescriptor seg : session.segments) {
             // Strict half-open intersection: [seg.startMs, seg.endMs) ∩ [windowStartMs,
             // windowEndMs)
             if (seg.startMs < windowEndMs && seg.endMs > windowStartMs) {
-                overlapping.add(seg);
+                String url = validateSegmentUrl(seg.segmentUrl, bound.origin);
+                if (!overlapping.containsKey(url)) overlapping.put(url, overlapping.size());
             }
         }
         if (overlapping.isEmpty()) {
             return Collections.emptyList();
         }
-        List<DanmuItem> collected = new ArrayList<>();
-        for (SegmentDescriptor seg : overlapping) {
-            if (token != null) token.throwIfCancelled();
-            String validUrl = validateSegmentUrl(seg.segmentUrl, bound.origin);
-            String body = executeHttp(bound.origin, validUrl, "GET", null, token);
-            List<DanmuItem> parsed = parseDanmuPayload(body, MAX_FULL_EPISODE_ITEMS);
-            for (DanmuItem item : parsed) {
-                if (item.timeMs >= windowStartMs && item.timeMs < windowEndMs) {
-                    collected.add(item);
+        SessionSegments store;
+        synchronized (segmentStores) {
+            store = segmentStores.get(session);
+            if (store == null) {
+                store = new SessionSegments(bound.origin);
+                segmentStores.put(session, store);
+            }
+        }
+        return store.window(overlapping, windowStartMs, windowEndMs, token);
+    }
+
+    /** Bounded parsed segments shared by overlapping windows of one manifest only. */
+    private final class SessionSegments {
+        private static final int MAX_RETAINED_SEGMENTS = 6;
+        private final String origin;
+        private final Map<String, Segment> running = new HashMap<>();
+        private final LinkedHashMap<String, Segment> cached = new LinkedHashMap<>(8, .75f, true);
+        private int retainedItems;
+
+        SessionSegments(String origin) {
+            this.origin = origin;
+        }
+
+        private final class Segment implements Runnable {
+            final String url;
+            final CancellationToken request = new CancellationToken();
+            final List<BlockingQueue<String>> readers = new ArrayList<>();
+            List<DanmuItem> items;
+            IOException error;
+
+            Segment(String url) {
+                this.url = url;
+            }
+
+            @Override
+            public void run() {
+                try {
+                    String body = executeHttp(origin, url, "GET", null, request);
+                    request.throwIfCancelled();
+                    items = parseDanmuPayload(body, MAX_FULL_EPISODE_ITEMS);
+                } catch (IOException e) {
+                    error = e;
+                } catch (RuntimeException e) {
+                    error = new IOException("分片弹幕解析失败", e);
+                } finally {
+                    finished(this);
                 }
             }
         }
-        return sortDedupAndCap(collected, MAX_WINDOW_ITEMS);
+
+        private synchronized Segment subscribe(String url, BlockingQueue<String> ready) {
+            Segment segment = cached.get(url);
+            if (segment != null) {
+                ready.offer(url);
+                return segment;
+            }
+            segment = running.get(url);
+            if (segment == null) {
+                segment = new Segment(url);
+                running.put(url, segment);
+                segmentWorkers.execute(segment);
+            }
+            segment.readers.add(ready);
+            return segment;
+        }
+
+        private synchronized void finished(Segment segment) {
+            if (running.get(segment.url) != segment) return;
+            running.remove(segment.url);
+            if (segment.items != null && segment.error == null) {
+                cached.put(segment.url, segment);
+                retainedItems += segment.items.size();
+                while (cached.size() > MAX_RETAINED_SEGMENTS
+                        || retainedItems > MAX_FULL_EPISODE_ITEMS) {
+                    Iterator<Segment> oldest = cached.values().iterator();
+                    retainedItems -= oldest.next().items.size();
+                    oldest.remove();
+                }
+            }
+            for (BlockingQueue<String> reader : segment.readers) reader.offer(segment.url);
+            segment.readers.clear();
+        }
+
+        private void unsubscribe(Segment segment, BlockingQueue<String> ready) {
+            synchronized (this) {
+                if (!segment.readers.remove(ready) || !segment.readers.isEmpty()) return;
+                running.remove(segment.url);
+            }
+            segmentWorkers.remove(segment);
+            segment.request.cancel();
+        }
+
+        List<DanmuItem> window(Map<String, Integer> urls, long start, long end, CancellationToken token)
+                throws IOException {
+            BlockingQueue<String> ready = new LinkedBlockingQueue<>();
+            Runnable wake = () -> ready.offer(""); // Never a valid segment URL.
+            Map<String, Segment> pending = new HashMap<>();
+            Iterator<String> next = urls.keySet().iterator();
+            Map<String, DanmuItem> byId = new HashMap<>();
+            TreeMap<DanmuItem, Integer> ordered = new TreeMap<>(ITEM_ORDER);
+            if (token != null) token.onCancel(wake);
+            try {
+                while (next.hasNext() || !pending.isEmpty()) {
+                    // Refill as soon as *any* response arrives, including cached responses.
+                    while (next.hasNext() && pending.size() < maxConcurrency) {
+                        if (token != null) token.throwIfCancelled();
+                        String url = next.next();
+                        pending.put(url, subscribe(url, ready));
+                    }
+                    String url = ready.take();
+                    if (token != null) token.throwIfCancelled();
+                    Segment segment = pending.remove(url);
+                    if (segment.error != null) throw segment.error;
+                    if (segment.items == null) throw new IOException("分片弹幕不可用");
+                    List<DanmuItem> slice = sliceWindow(segment.items, start, end);
+                    if (urls.size() == 1) return slice;
+                    // Match the old stable sort on (time, id), breaking ties by manifest order
+                    // even when network responses arrive in reverse. Keep only the best 1500.
+                    int rank = urls.get(url);
+                    for (DanmuItem item : slice) {
+                        DanmuItem old = byId.get(item.id);
+                        if (old != null) {
+                            if (item.timeMs > old.timeMs
+                                    || (item.timeMs == old.timeMs && rank >= ordered.get(old))) {
+                                continue;
+                            }
+                            ordered.remove(old);
+                        }
+                        byId.put(item.id, item);
+                        ordered.put(item, rank);
+                        if (ordered.size() > MAX_WINDOW_ITEMS) {
+                            byId.remove(ordered.pollLastEntry().getKey().id);
+                        }
+                    }
+                }
+                return new ArrayList<>(ordered.keySet());
+            } catch (InterruptedException e) {
+                Thread.currentThread().interrupt();
+                throw new CancelledException("Segment window interrupted");
+            } finally {
+                if (token != null) token.removeCancelHook(wake);
+                for (Segment segment : pending.values()) unsubscribe(segment, ready);
+            }
+        }
     }
 
     private static List<DanmuItem> sliceWindow(

@@ -23,6 +23,10 @@ for item in json.loads((ROOT / 'android-mobile/torrent-dependencies.json').read_
 JDK = Path(os.environ.get('MARCOMOVIE_JDK', os.environ.get('JAVA_HOME', 'missing-jdk')))
 folder = ROOT / 'android-mobile/build/compat-check'
 folder.mkdir(exist_ok=True, parents=True)
+# WatchHistory resolves managed site aliases through the app's actual CatalogScreen.
+compiled = ROOT / 'android-mobile/build/classes'
+sdk_jar = Path(os.environ.get('MARCOMOVIE_ANDROID_JAR') or ROOT / 'tools/android-35/android.jar')
+classpath = os.pathsep.join(map(str, [jar, compiled, sdk_jar]))
 sources = [
     ROOT / 'android-mobile/src/main/java/com/pilipala/marcomovie' / name
     for name in [
@@ -34,6 +38,8 @@ sources = [
         'DanmakuData.java',
         'PhoneticSearchIndex.java',
         'WatchHistory.java',
+        'MobileEpisodeScope.java',
+        'LibraryWire.java',
         'HomeKeyTracker.java',
     ]
 ]
@@ -43,7 +49,7 @@ subprocess.run(
         '-encoding',
         'UTF-8',
         '-cp',
-        str(jar),
+        classpath,
         '-d',
         str(folder),
         str(ROOT / 'shared/java/com/pilipala/source/Json.java'),
@@ -58,7 +64,7 @@ result = subprocess.run(
         str(JDK / 'bin' / ('java.exe' if os.name == 'nt' else 'java')),
         '-Dfile.encoding=UTF-8',
         '-cp',
-        str(folder) + os.pathsep + str(jar),
+        str(folder) + os.pathsep + classpath,
         'com.pilipala.marcomovie.CompatChecks',
         str(ROOT),
     ],

@@ -6,6 +6,7 @@ import {maintainLibrary} from "./library/maintenance";
 import {capabilities} from "./library/service";
 import {LibraryFault} from "./library/model";
 import { clientRoutes, expire } from "./clients";
+import { mediaSettingsRoutes } from "./media-settings";
 import { subscriptions } from "./subscriptions";
 import { compensate } from "./publishing";
 import { daily, feedRoutes, runFetch } from "./feeds";
@@ -23,6 +24,7 @@ authRoutes(app);
 subscriptions(app);
 feedRoutes(app);
 clientRoutes(app);
+mediaSettingsRoutes(app);
 libraryRoutes(app);
 app.get("/api/v2/me/capabilities", async (c) =>
   c.json({

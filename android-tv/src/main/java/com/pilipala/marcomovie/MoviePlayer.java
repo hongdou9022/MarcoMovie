@@ -2443,7 +2443,8 @@ public class MoviePlayer {
                     }
                     info.put("first_frame_ms", firstFrameMs);
                     if (af != null)
-                        info.put("audio_mime", af.sampleMimeType).put("channels", af.channelCount);
+                        info.put("audio_mime", af.sampleMimeType).put("channels", af.channelCount)
+                                .put("audio_language", af.language != null ? af.language : "");
                     androidx.media3.exoplayer.DecoderCounters vc = exo.getVideoDecoderCounters(),
                             ac = exo.getAudioDecoderCounters();
                     if (vc != null) {

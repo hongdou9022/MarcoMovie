@@ -65,6 +65,27 @@ public final class TvHistoryCacheAndSpeedChecks {
     public static void main(String[] args) throws Exception {
         Path root = Paths.get(args.length > 0 ? args[0] : ".").toAbsolutePath().normalize();
 
+        // The empty prewarmed history root stays attached behind Home. The first
+        // sync dirties that tree, then a traversal skips the same-sized inactive root.
+        MainActivity.TvStageLayout stage = new MainActivity.TvStageLayout(null);
+        android.view.View home = new android.view.View(null);
+        android.view.View history = new android.view.View(null);
+        stage.addView(home);
+        stage.addView(history);
+        stage.setActiveRoot(home);
+        stage.layout(0, 0, 1920, 1080);
+        history.requestLayout();
+        stage.layout(0, 0, 1920, 1080);
+        check(history.isLayoutRequested() && !stage.isLayoutRequested(),
+                "inactive history can still have pending layout after a Home traversal");
+        stage.setActiveRoot(history);
+        check(stage.isLayoutRequested(),
+                "opening retained history reschedules its pending first layout");
+        stage.layout(0, 0, 1920, 1080);
+        check(!history.isLayoutRequested(), "active history consumes the pending layout");
+        stage.setActiveRoot(home);
+        check(!stage.isLayoutRequested(), "returning to clean Home skips redundant layout");
+
         // =========================================================================
         // 1. P1.3 DetailCache provenance & real age preservation
         // =========================================================================

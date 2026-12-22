@@ -27,7 +27,10 @@ class Probe {
  String sampleKey(String site,String id){return setting+"sample."+key("history",site,id);}
  static JSONObject sampleRow(JSONObject r){return r;}
  void stage(Store edit,String kind,JSONObject row,boolean remove){events.add(kind+":"+row.optLong("position"));}
- void stage(Store edit,String kind,JSONObject row,boolean remove,long observed){stage(edit,kind,row,remove);}
+ String historyOpening,progressOpening;
+ void stage(Store edit,String kind,JSONObject row,boolean remove,long observed,String opening){
+ if(kind.equals("history"))historyOpening=opening;else progressOpening=opening;
+ stage(edit,kind,row,remove);}
  void step(JSONObject old,JSONObject row,boolean favorites,boolean event)throws Exception{
  WatchHistory.boundary=event; Probe s=this; Store edit=raw; String kind=favorites?"favorite":"history";long delay=Long.MAX_VALUE;
  """
@@ -39,6 +42,7 @@ tail="""
  for(int version:new int[]{1,2})for(int advertised:new int[]{60,90,-1}){
  Probe s=new Probe();s.raw.wire=version;JSONObject one=row("第1集",120000),zero=row("第2集",0),e=row("第2集",1000);
  s.step(one,zero,false,false);s.want();s.step(zero,e,false,false);s.want("history:1000","progress:1000");
+ if(!Objects.equals(s.historyOpening,s.progressOpening)||(version==2)!=(s.historyOpening!=null))throw new AssertionError("v2 opening pair only");
  for(int i=1;i<=620;i++){JSONObject n=row("第2集",1000+1000*i);s.step(e,n,false,false);e=n;}
  s.want();JSONObject checkpoint=new JSONObject(s.raw.get(s.sampleKey("s","v")));
  if(checkpoint.getJSONObject("row").getLong("position")!=621000 || checkpoint.getLong("observed")!=10)throw new AssertionError("local sample");
@@ -48,6 +52,7 @@ tail="""
  s.frozen=true;s.step(e,row("第2集",621500),false,true);s.want();s.frozen=false;
  s.step(null,e,true,false);s.want("favorite:621000");
  s.step(e,row("第2集",622000),false,true);s.want("progress:622000");
+ if(s.progressOpening!=null)throw new AssertionError("pause cannot inherit opening");
  s.step(row("第2集",622000),row("第2集",1799000),false,false);s.want("progress:1799000");
  JSONObject after=row("特别篇",0);s.step(e,after,false,false);s.want();
  s.step(after,row("第3集",0),false,false);s.want();s.step(row("第3集",0),row("第3集",1000),false,false);s.want("history:1000","progress:1000");

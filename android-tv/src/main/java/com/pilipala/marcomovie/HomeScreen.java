@@ -4944,7 +4944,7 @@ final class HomeScreen {
         actionRow.setGravity(Gravity.CENTER_VERTICAL);
         actionRow.setClipChildren(false);
 
-        final TextView playBtn = a.text("详情", 15f, 0xfff5f5f7);
+        final TextView playBtn = a.text("播放", 15f, 0xfff5f5f7);
         playBtn.setTypeface(null, Typeface.BOLD);
         playBtn.setGravity(Gravity.CENTER);
         playBtn.setPadding(a.dp(34), 0, a.dp(34), 0);
@@ -5264,7 +5264,7 @@ final class HomeScreen {
         h.setTypeface(null, Typeface.BOLD);
         single(h);
         header.addView(h);
-        TextView sub = a.text("  ·  点击查看详情与片源", 12f, 0x99ebebf5);
+        TextView sub = a.text("  ·  选中后直接播放", 12f, 0x99ebebf5);
         single(sub);
         header.addView(sub);
         parent.addView(header, new LinearLayout.LayoutParams(-1, -2));

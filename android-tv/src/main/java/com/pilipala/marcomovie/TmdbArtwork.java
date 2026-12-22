@@ -151,9 +151,12 @@ final class TmdbArtwork {
 
     private static Images lookup(
             MainActivity a, String title, String year, boolean series, boolean needBackdrops) {
-        if (a.privateMode || !configured(a) || Thread.currentThread().isInterrupted()) return null;
+        TvWebsiteMetadata profile = TvTmdbArtworkClient.website(a);
+        if (a.privateMode || (profile.managed ? profile.credential.isEmpty() : !configured(a))
+                || Thread.currentThread().isInterrupted()) return null;
         long now = android.os.SystemClock.elapsedRealtime();
         String key = title + "#" + year + "#" + series;
+        if (profile.managed) key += "#" + profile.apiProxy + "#" + profile.imageProxy + "#" + profile.language;
         synchronized (cache) {
             Images hit = cache.get(key);
             if (hit != null && hit.expires > now && (!needBackdrops || hit.backdropsLoaded))
@@ -161,29 +164,35 @@ final class TmdbArtwork {
         }
         if (now < retryAfter) return null;
         try {
-            String encrypted = storage(a).getString(KEY, "");
-            String token = SecureStorage.decrypt(encrypted);
+            String encrypted = profile.managed ? "" : storage(a).getString(KEY, "");
+            String token = profile.managed ? profile.credential : SecureStorage.decrypt(encrypted);
             if (token == null || token.isEmpty()) return null;
-            JSONObject search =
-                    api(
-                            a,
-                            "/search/multi?language=zh-CN&include_adult=false&query="
-                                    + URLEncoder.encode(title, "UTF-8"),
-                            token);
+            String query = "/search/multi?include_adult=false&query=" + URLEncoder.encode(title, "UTF-8");
+            JSONObject search = profile.managed
+                    ? TvTmdbArtworkClient.requestEpisodeMetadata(a, query, profile.language)
+                    : api(a, query + "&language=zh-CN", token);
+            if (search == null || profile != TvTmdbArtworkClient.website(a)) return null;
             JSONObject item = match(search.optJSONArray("results"), title, year, series);
             Images images = new Images();
             if (item != null && !Thread.currentThread().isInterrupted()) {
                 String route =
                         "/" + item.getString("media_type") + "/" + item.getLong("id") + "/images";
-                if (needBackdrops) images = rank(api(a, route, token).optJSONArray("backdrops"));
+                if (needBackdrops) {
+                    JSONObject gallery = profile.managed
+                            ? TvTmdbArtworkClient.requestEpisodeMetadata(a, route, profile.language)
+                            : api(a, route, token);
+                    if (gallery != null) images = rank(gallery.optJSONArray("backdrops"));
+                }
                 String path = item.optString("poster_path");
                 if (path.matches("/[a-zA-Z0-9_-]{1,100}\\.(jpg|png|webp)")) {
-                    images.portrait = "https://image.tmdb.org/t/p/w500" + path;
+                    images.portrait = (profile.imageProxy.isEmpty() ? "https://image.tmdb.org" : profile.imageProxy)
+                            + "/t/p/w500" + path;
                 }
             }
             images.backdropsLoaded = item == null || needBackdrops;
             images.expires = now + 30L * 60 * 1000;
-            if (!encrypted.equals(storage(a).getString(KEY, "")) || a.privateMode) return null;
+            if (a.privateMode || profile != TvTmdbArtworkClient.website(a)
+                    || (!profile.managed && !encrypted.equals(storage(a).getString(KEY, "")))) return null;
             synchronized (cache) {
                 Images prior = cache.get(key);
                 if (prior == null

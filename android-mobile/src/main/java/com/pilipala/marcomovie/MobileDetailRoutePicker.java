@@ -189,10 +189,8 @@ final class MobileDetailRoutePicker {
     }
 
     /**
-     * Pure-JVM searchable candidate collector that fixes curated detail misses: NEVER drops
-     * non-{@code changeable} searchable sites when {@code changeable} sites exist and NEVER caps
-     * candidates at 16, while prioritizing preferred -&gt; warm -&gt; changeable/fast -&gt;
-     * remaining searchable sites.
+     * Keep all eligible sites, including non-changeable ones, except the failed source.
+     * The fallback race may use this list directly without an active route session.
      */
     static List<Cms.Site> collectSearchableCandidates(
             List<Cms.Site> allSites,
@@ -208,6 +206,7 @@ final class MobileDetailRoutePicker {
                 continue;
             }
             String k = cand.key == null ? "" : cand.key;
+            if (!k.isEmpty() && k.equals(excludeSiteKey)) continue;
             if (!k.isEmpty() && !seenKeys.add(k)) continue;
             if (cand.changeable) {
                 primary.add(cand);
@@ -218,17 +217,9 @@ final class MobileDetailRoutePicker {
         Set<String> safeWarm = warmKeys == null ? Collections.<String>emptySet() : warmKeys;
         List<Cms.Site> orderedPrimary =
                 MobileSearchPage.orderSitesForFastSearch(primary, prefSiteKey, safeWarm, true);
-        if (orderedPrimary.isEmpty() && !primary.isEmpty()) {
-            orderedPrimary =
-                    MobileSearchPage.orderSitesForFastSearch(primary, prefSiteKey, safeWarm, false);
-        }
+        // An all-utility group has no playable candidates. Keep manual entry via the source picker.
         List<Cms.Site> orderedSecondary =
                 MobileSearchPage.orderSitesForFastSearch(secondary, prefSiteKey, safeWarm, true);
-        if (orderedSecondary.isEmpty() && !secondary.isEmpty()) {
-            orderedSecondary =
-                    MobileSearchPage.orderSitesForFastSearch(
-                            secondary, prefSiteKey, safeWarm, false);
-        }
         List<Cms.Site> combined = new ArrayList<>(orderedPrimary.size() + orderedSecondary.size());
         combined.addAll(CuratedSourceRace.prioritizeHealthy(orderedPrimary));
         combined.addAll(CuratedSourceRace.prioritizeHealthy(orderedSecondary));

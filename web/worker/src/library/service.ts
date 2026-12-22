@@ -1,5 +1,5 @@
 import {actor,C,Environ,sql,one,digest} from "../common";
-import {State,Row,Obj,empty,unpack,tuple,counts,limits,validate,stable,reject} from "./model";
+import {LibraryFault,State,Row,Obj,empty,unpack,tuple,counts,limits,validate,stable,reject} from "./model";
 import {policy,natural} from "./identity";
 import {Plan} from "./plan";
 export const enabled=(e:Environ)=>e.LIBRARY_SYNC_ENABLED==="1"&&typeof e.LIBRARY_PAGE_SECRET==="string"&&e.LIBRARY_PAGE_SECRET.length>=32;
@@ -82,10 +82,17 @@ async function commit(c:C,b:Obj,hash:string,p:Plan,seq:number){
   q("UPDATE library_entities SET body=NULL,writer=NULL,deleted=1,rev=?,at=? WHERE "+where,p.rev,p.now,...args);
  }
  if(p.sequenceOnly.size)q("WITH changes(k,n) AS (SELECT json_extract(value,'$[0]'),json_extract(value,'$[1]') FROM json_each(?)) UPDATE library_entities SET seen_seq=(SELECT n FROM changes WHERE k=key) WHERE user_id=? AND kind='progress' AND key IN(SELECT k FROM changes)",JSON.stringify([...p.sequenceOnly]),u);
- const dirty=[...p.changed.values()];const original=dirty.length===1?p.originals.get(p.id(dirty[0])):undefined;
- // The hot path changes only progress contents and its version. Do not rewrite stable owner/natural-key indexes.
- if(original?.kind==="progress"&&!original.deleted&&dirty[0].kind==="progress"&&!dirty[0].deleted&&original.writer===dirty[0].writer&&original.media===dirty[0].media&&original.natural===dirty[0].natural){
-  const r=dirty.pop()!;q("UPDATE library_entities SET body=?,rev=?,at=?,seen_seq=0 WHERE user_id=? AND kind='progress' AND key=?",JSON.stringify(r.body),r.rev,r.at,u,r.key)
+ const dirty:Row[]=[];
+ // Preserve the media and natural-key indexes on playback, including an episode transition.
+ // Keep clears, merges and tombstones on the ordered upsert path.
+ const playback=b.operations.every((o:Obj)=>["history.update","progress.update","progress.complete","progress.restart"].includes(o.type));
+ for(const r of p.changed.values()){
+  const prior=p.originals.get(p.id(r));
+  if(playback && (r.kind==="history"||r.kind==="progress") && prior && !prior.deleted && !r.deleted &&
+     prior.media===r.media && prior.natural===r.natural && prior.clear_rev===r.clear_rev){
+   q("UPDATE library_entities SET body=?,rev=?,at=?,writer=?,seen_seq=? WHERE user_id=? AND kind=? AND key=?",
+     JSON.stringify(r.body),r.rev,r.at,r.writer,r.seen_seq??0,u,r.kind,r.key);
+  }else dirty.push(r);
  }
  const tomb=dirty.filter(r=>r.deleted),other=dirty.filter(r=>!r.deleted);
  for(const list of [tomb,other])if(list.length)q(UPSERT,u,JSON.stringify(list));
@@ -102,17 +109,41 @@ async function commit(c:C,b:Obj,hash:string,p:Plan,seq:number){
 export async function apply(c:C,b:Obj){
  validate(b);if(requested(c,b.schemaVersion)!==b.schemaVersion)reject(400,"schema_mismatch");if(!b.operations.length)return null;const a=actor(c);
  const hash=await digest(stable({schemaVersion:b.schemaVersion,cursor:b.cursor,batchId:b.batchId,deviceSeq:b.deviceSeq,operations:b.operations}));
- for(let attempt=0;attempt<2;attempt++){
+ const checkpoint=async()=>{
   const [state,dev,rec]=await c.env.DB.batch<Obj>([st(c),summary(c),sql(c.env,"SELECT * FROM library_operations WHERE user_id=? AND device_id=? AND batch_id=? AND expires>?",a.id,a.device_id,b.batchId,now())]);
   if(!dev.results[0].live)reject(401,"unauthenticated");
   const s=(state.results[0]??empty) as State,seq=Number(dev.results[0].seq),r=rec.results[0];
   await gate(c,s,b.schemaVersion,true);
-  if(r){if(r.digest!==hash||r.seq!==b.deviceSeq)reject(409,"batch_reused");return receipt(b,Number(r.revision),JSON.parse(String(r.aliases)),true)}
+  if(r){if(r.digest!==hash||r.seq!==b.deviceSeq)reject(409,"batch_reused");return {s,seq,replay:receipt(b,Number(r.revision),JSON.parse(String(r.aliases)),true)}}
   if(Number(dev.results[0].accepted)>=120){c.header("Retry-After",String(60-Math.floor(now()/1000)%60));reject(429,"rate_limited")}
   if(b.deviceSeq<=seq)reject(409,"sequence_replayed",{deviceSeq:seq});if(b.deviceSeq!==seq+1)reject(409,"sequence_gap",{deviceSeq:seq});
   if(b.cursor<s.min_revision)reject(409,"snapshot_required");if(b.cursor>s.revision)reject(409,"cursor_ahead");
-  const p=await plan(c,b,s);if(b.schemaVersion===2&&(s.schema_version??1)===1)p.s.revision=p.rev;
-  try{await commit(c,b,hash,p,seq);return receipt(b,p.s.revision,p.aliases,false)}catch(e){const msg=String(e)+String((e as any)?.cause);if(msg.includes("identity_byte_quota"))reject(409,"quota_exceeded",{resource:"identityBytes",limit:policy.identityBytes});if(!/library_guard|UNIQUE constraint/.test(msg))throw e;if(attempt){const a=await summary(c).first<Obj>();if(!a?.live)reject(401,"unauthenticated");reject(409,"conflict",{reason:"concurrent_write"})}}
+  return {s,seq,replay:null}
+ };
+ for(let attempt=0;attempt<2;attempt++){
+  const {s,seq,replay}=await checkpoint();
+  if(replay)return replay;
+  let p:Plan;
+  try{p=await plan(c,b,s)}catch(e){
+   // A duplicate may commit between the receipt read and the entity reads. Its own
+   // changes can now fail planning before the transactional guard ever runs.
+   if(e instanceof LibraryFault&&e.status===409){
+    const current=await checkpoint();
+    if(current.replay)return current.replay;
+   }
+   throw e
+  }
+  if(b.schemaVersion===2&&(s.schema_version??1)===1)p.s.revision=p.rev;
+  try{await commit(c,b,hash,p,seq);return receipt(b,p.s.revision,p.aliases,false)}catch(e){
+   const msg=String(e)+String((e as any)?.cause);
+   if(msg.includes("identity_byte_quota"))reject(409,"quota_exceeded",{resource:"identityBytes",limit:policy.identityBytes});
+   if(!/library_guard|UNIQUE constraint/.test(msg))throw e;
+   if(attempt){
+    const current=await checkpoint();
+    if(current.replay)return current.replay;
+    reject(409,"conflict",{reason:"concurrent_write"})
+   }
+  }
  }
  return null;
 }

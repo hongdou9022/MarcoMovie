@@ -1,0 +1,192 @@
+{
+  "date": "2026-12-21",
+  "basis": "Local MuMu only, development-signed test packages. No production rollout.",
+  "releaseAccepted": false,
+  "originalChecks": "build-stability.json",
+  "qaChecks": "stability-qa.json",
+  "installed": [
+    {
+      "edition": "mobile",
+      "package": "local.al14.mobile",
+      "previousSha256": "fca3dd3a9bba37dbd9a75568b7bec02781ec72a964802bad3cd5556425d7300e",
+      "readbackSha256": "02799d2b7a0416cd926d0dd39ba18f6aa3d1aff25f9410531b541682f8871bbf",
+      "launch": [
+        "Status: ok",
+        "LaunchState: COLD",
+        "TotalTime: 257"
+      ]
+    },
+    {
+      "edition": "tv",
+      "package": "local.al14.tv",
+      "previousSha256": "41af364154b6c4f8a25a1ce5744e331c3901b89d9425e29dc7b3d723efdac9f4",
+      "readbackSha256": "299ed8f30cff6c86e2d4e82c07dcc2b0c90af664d30e4b22566c5c14ef890a46",
+      "launch": [
+        "Status: ok",
+        "LaunchState: COLD",
+        "TotalTime: 581"
+      ]
+    }
+  ],
+  "live": {
+    "title": "1921",
+    "subscriptionRevision": 2,
+    "routeFrom": "蓝光-2",
+    "routeTo": "蓝光-1",
+    "httpStatus": 404,
+    "pad": {
+      "startMs": 126867,
+      "localPrerollSeenSec": 123,
+      "video": true,
+      "audio": true,
+      "exitMs": 134086
+    },
+    "tv": {
+      "historyBeforeSec": 134,
+      "video": true,
+      "audio": true,
+      "exitMs": 155442
+    },
+    "finalVisibleSec": {
+      "tvHistory": 155,
+      "padHome": 155,
+      "padFooter": 155
+    },
+    "observations": [
+      {
+        "rev": 14,
+        "positionMs": 83943
+      },
+      {
+        "rev": 22,
+        "positionMs": 126867
+      },
+      {
+        "rev": 23,
+        "positionMs": 126867
+      },
+      {
+        "rev": 24,
+        "positionMs": 134086
+      },
+      {
+        "rev": 25,
+        "positionMs": 134086
+      },
+      {
+        "rev": 26,
+        "positionMs": 155442
+      }
+    ],
+    "manualTakeover": false,
+    "orphanFromEarlierBuild": {
+      "rev": 14,
+      "positionMs": 83943,
+      "mutatedInFinalRun": false
+    }
+  },
+  "grid": {
+    "basis": "Second candidate. Separate temporary package IDs with the same DEX, resources and native libraries as that candidate. Removed after test.",
+    "appHashes": {
+      "tv": "3b7f89f085d654c28de7c652d822fd39c7493b8112c9ff887a4e741e5dabbffe",
+      "mobile": "13c275a617cbaaac54ea8aa85b3d085cf9d9a3adc40093a04ed9a3ae9d5f219c"
+    },
+    "secondCandidate": {
+      "mobile": "3d42fb8a7f06544b5a1b6d305aa4c45a53084ac866cf150bb67c8e9e9ea6bedc",
+      "tv": "a7431d2b2c644810e0bc8e046f14dc6ee62e0f4e39a4e77d9c74ba0d14420021"
+    },
+    "countBefore": 0,
+    "countAfter": 1,
+    "focused": true,
+    "cardBounds": [
+      32,
+      34,
+      363,
+      604
+    ],
+    "confirmedByRemote": true,
+    "schema": 2,
+    "positionMs": [
+      13312,
+      36186,
+      38801
+    ],
+    "finalHistoryCount": 1,
+    "finalProgressCount": 1,
+    "manualTakeover": false
+  },
+  "intermediateInstalls": [
+    [
+      {
+        "edition": "mobile",
+        "package": "local.al14.mobile",
+        "previousSha256": "241c3cd8ebd4e88cf1b98d4cde76c520cc1738ba61f5803c32e253fc008a9330",
+        "readbackSha256": "03171665f76572c036653bda23c7fba44e1d539008992a7e7610884b14a7485a",
+        "launch": [
+          "Status: ok",
+          "LaunchState: COLD",
+          "TotalTime: 339"
+        ]
+      },
+      {
+        "edition": "tv",
+        "package": "local.al14.tv",
+        "previousSha256": "716f12b672355f973f85e51acdcf0309b30c8c0473ba0c7a516551c187d9a4bc",
+        "readbackSha256": "b0afe1524ca48a35c638f2cc68f3a5fd7833d65a8dfe04508ac8dbebb90b2f2c",
+        "launch": [
+          "Status: ok",
+          "LaunchState: COLD",
+          "TotalTime: 632"
+        ]
+      }
+    ],
+    [
+      {
+        "edition": "mobile",
+        "package": "local.al14.mobile",
+        "previousSha256": "03171665f76572c036653bda23c7fba44e1d539008992a7e7610884b14a7485a",
+        "readbackSha256": "ca3e08b101b6edbaa21c1264837c1cb2acc40e4a69b7254158aa40137c4e219e",
+        "launch": [
+          "Status: ok",
+          "LaunchState: COLD",
+          "TotalTime: 306"
+        ]
+      },
+      {
+        "edition": "tv",
+        "package": "local.al14.tv",
+        "previousSha256": "b0afe1524ca48a35c638f2cc68f3a5fd7833d65a8dfe04508ac8dbebb90b2f2c",
+        "readbackSha256": "0fb899ae3cad410be9c3f6b096f7734dd4a14fe5fdb7d74cd7d1ad7993a33392",
+        "launch": [
+          "Status: ok",
+          "LaunchState: COLD",
+          "TotalTime: 547"
+        ]
+      }
+    ],
+    [
+      {
+        "edition": "mobile",
+        "package": "local.al14.mobile",
+        "previousSha256": "ca3e08b101b6edbaa21c1264837c1cb2acc40e4a69b7254158aa40137c4e219e",
+        "readbackSha256": "fca3dd3a9bba37dbd9a75568b7bec02781ec72a964802bad3cd5556425d7300e",
+        "launch": [
+          "Status: ok",
+          "LaunchState: COLD",
+          "TotalTime: 450"
+        ]
+      },
+      {
+        "edition": "tv",
+        "package": "local.al14.tv",
+        "previousSha256": "0fb899ae3cad410be9c3f6b096f7734dd4a14fe5fdb7d74cd7d1ad7993a33392",
+        "readbackSha256": "41af364154b6c4f8a25a1ce5744e331c3901b89d9425e29dc7b3d723efdac9f4",
+        "launch": [
+          "Status: ok",
+          "LaunchState: COLD",
+          "TotalTime: 504"
+        ]
+      }
+    ]
+  ]
+}

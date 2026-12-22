@@ -1,0 +1,14 @@
+{
+  "basis": "Independent mobile and TV JVM projections fed into real local Worker/D1, synthetic account and both device sessions. Not physical playback.",
+  "phoneToTv": {
+    "episode": "s02-e008",
+    "positionMs": 41000
+  },
+  "tvToPhone": {
+    "episode": "s02-e009",
+    "positionMs": 93000
+  },
+  "activeProgressRows": 2,
+  "ownerUnchanged": true,
+  "replayed": true
+}

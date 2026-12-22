@@ -20,11 +20,51 @@ final class CloudTvSession {
         if (singleton == null) singleton = new CloudTvSession(c.getApplicationContext());
         return singleton;
     }
+    private volatile MobileWebsiteMetadata media = MobileWebsiteMetadata.LOCAL;
+    MobileWebsiteMetadata metadata() { return media; }
     private CloudTvSession(Context c) {
         app=c; prefs=c.getSharedPreferences(VAULT,Context.MODE_PRIVATE);
         String sealed=prefs.getString("sealed","");
         if(!prefs.getBoolean("signedOut",false)&&!sealed.isEmpty())try {active=new JSONObject(SecureStorage.decrypt(sealed));} catch(Exception ignored){prefs.edit().remove("sealed").apply();}
+        if (active != null) try {
+            media = MobileWebsiteMetadata.read(active.optJSONObject("websiteMedia"));
+        } catch (Exception invalid) {
+            active.remove("websiteMedia");
+            active.remove("mediaTag");
+        }
     }
+
+    // Runs on the serial preferences worker, separate from the catalog and its public ETag.
+    boolean syncMetadata(long gen) throws Exception {
+        String tag;
+        synchronized (this) {
+            assertGeneration(gen);
+            tag = active.optString("mediaTag", "");
+        }
+        Reply reply = call(gen,"GET","/api/v2/me/media-settings/device",null,
+                tag.isEmpty() ? null : "If-None-Match",tag);
+        if (reply.status == 304 && (tag.isEmpty() || !tag.equals(reply.etag)))
+            reply = call(gen,"GET","/api/v2/me/media-settings/device",null,null,null);
+        synchronized (this) {
+            assertGeneration(gen);
+            if (reply.status == 304 && !tag.isEmpty() && tag.equals(reply.etag)) return false;
+            if (reply.status == 403 || reply.status == 404) {
+                if (media == MobileWebsiteMetadata.LOCAL) return false;
+                media = MobileWebsiteMetadata.LOCAL;
+                active.remove("websiteMedia");
+                active.remove("mediaTag");
+            } else {
+                if (reply.status != 200) throw new IOException("网站影视元数据暂不可用");
+                JSONObject json = reply.json();
+                MobileWebsiteMetadata next = MobileWebsiteMetadata.read(json);
+                active.put("websiteMedia", json).put("mediaTag",reply.etag);
+                media = next;
+            }
+            keep();
+            return true;
+        }
+    }
+
     static String origin(String value)throws Exception{return MobileAccountOrigin.parse(value);}
     static String identity(String s) throws Exception {
         byte[] bytes=MessageDigest.getInstance("SHA-256").digest(s.getBytes(StandardCharsets.UTF_8));
@@ -56,7 +96,7 @@ final class CloudTvSession {
     private volatile long epoch;
     long generation(){return epoch;}
     private void invalidate() {
-        ++epoch;cancelRequests();
+        ++epoch;media=MobileWebsiteMetadata.LOCAL;cancelRequests();
         try { if(active!=null){String key=owner();
             // Clear the durable credential before deleting subsidiary caches.
             prefs.edit().remove("sealed").putBoolean("signedOut",true).commit();

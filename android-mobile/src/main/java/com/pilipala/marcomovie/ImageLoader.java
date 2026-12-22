@@ -410,12 +410,13 @@ final class ImageLoader {
     private static String queryTmdbHdPosterUrl(MainActivity a, String cleanTitle) {
         try {
             if (!TmdbService.isConfigured(a)) return "";
-            String lang = a.mobilePrefs().getString(Prefs.TMDB_LANGUAGE, "zh-CN");
-            String key = a.secretsPrefs().getString(Prefs.SECRET_TMDB_API_KEY, "").trim();
+            TmdbService.Endpoint destination = new TmdbService.Endpoint(a);
+            String lang = destination.language;
+            String key = destination.key;
             if (key.isEmpty()) return "";
             boolean bearer = key.length() > 64 || key.startsWith("eyJ");
             String url =
-                    TmdbService.apiBase(a)
+                    destination.base
                             + "/search/multi?language="
                             + lang
                             + "&query="

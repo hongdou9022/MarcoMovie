@@ -2,8 +2,8 @@
   "basis": "host JVM real compiled production pure methods; not native fault acceptance",
   "results": {
     "mobile": {
-      "expected": 21,
-      "passed": 21,
+      "expected": 25,
+      "passed": 25,
       "names": [
         "weights",
         "reliability-weight",
@@ -25,13 +25,17 @@
         "disabled",
         "manual-seek-priority",
         "large-duration-contrast",
-        "no-cumulative-rewind"
+        "no-cumulative-rewind",
+        "preroll-keeps-cloud-time",
+        "short-preroll",
+        "no-floor-without-hop",
+        "no-floor-after-manual-seek"
       ],
       "exit": 0
     },
     "tv": {
-      "expected": 21,
-      "passed": 21,
+      "expected": 25,
+      "passed": 25,
       "names": [
         "weights",
         "reliability-weight",
@@ -53,7 +57,11 @@
         "disabled",
         "manual-seek-priority",
         "large-duration-contrast",
-        "no-cumulative-rewind"
+        "no-cumulative-rewind",
+        "preroll-keeps-cloud-time",
+        "short-preroll",
+        "no-floor-without-hop",
+        "no-floor-after-manual-seek"
       ],
       "exit": 0
     }

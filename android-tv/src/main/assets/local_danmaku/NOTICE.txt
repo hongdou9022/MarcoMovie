@@ -1,0 +1,24 @@
+Android TV danmu engine
+
+Source    https://github.com/hongdou9022/danmu_api
+Release   android-20261114.1-native-migu
+Imported  https://github.com/hongdou9022/Box/tree/25aa37940dfbeba9e369a9e0f19886d57d3435f2/app/src/main/assets/local_danmaku
+Original SHA-256 c5093406457902bf763d32f13a663ccc9daab9309704de5ce3f346b6656e3e7a
+
+engine.js is adapted from the above AGPLv3 distribution. See LICENSE.danmu_api.
+The original copyright and license continue to apply.
+
+CloudTV TV changes, 2026-12-21
+- Search only Tencent, iQIYI, Youku, Bilibili and 360, with a bounded per-source wait.
+- Emit complete direct platform groups while other sources finish the same search.
+- Fetch the current iQIYI, Youku or Bilibili playback segment through the bundled adapters.
+  Retain iQIYI public episode IDs in memory to avoid resolving the same page twice.
+  The Android client also handles Tencent segments natively and reuses adjacent time windows.
+- Bound TV catalogue sizes, trim dense playback windows and use a separate TV script budget.
+- Keep only in-memory episode links from this search and avoid fabricated episode numbers.
+- Disable engine cache restore and persistence.
+- Remove unused service addresses and inherited static Tencent request headers.
+- Use Youku's local fallback ID and preserve only its server-issued anonymous token pair in memory.
+- Use the APK-bundled script only. No release manifest, downloader or remote update key.
+
+Source edits are reproducible with android-tv/scripts/import_danmu.py in this project.

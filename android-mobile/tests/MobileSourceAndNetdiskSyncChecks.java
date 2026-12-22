@@ -127,21 +127,22 @@ public final class MobileSourceAndNetdiskSyncChecks {
 
         String settingsSrc = readUtf8(root, "android-mobile/src/main/java/com/pilipala/marcomovie/MobileSettingsScreen.java");
         String pickerSrc = readUtf8(root, "android-mobile/src/main/java/com/pilipala/marcomovie/SourcePicker.java");
-        boolean indexedManageSources = false;
+        boolean indexedAccount = false, indexedRefresh = false;
         for (MobileSettingsIndex.Entry e : MobileSettingsIndex.all()) {
-            if ("ms-manage-sources".equals(e.key)) {
-                indexedManageSources = true;
-                break;
-            }
+            check(!"ms-manage-sources".equals(e.key), "manual depot import stays out of the website-only index");
+            indexedAccount |= "ms-cloudtv-account".equals(e.key);
+            indexedRefresh |= "ms-cloudtv-refresh".equals(e.key);
         }
         check(
-                indexedManageSources
-                        && settingsSrc.contains("\"ms-manage-sources\"")
-                        && settingsSrc.contains("片源与线路管理")
+                indexedAccount && indexedRefresh
+                        && settingsSrc.contains("\"ms-cloudtv-account\"")
+                        && settingsSrc.contains("MobileWebsiteSources.choose(a)")
+                        && settingsSrc.contains("CloudTvMobilePanel.refresh(a,true)")
+                        && !settingsSrc.contains("\"ms-manage-sources\"")
                         && pickerSrc.contains("removeDepotsInPlace(")
                         && pickerSrc.contains("showMobileRestoreRemovedDepotsSheet(")
                         && pickerSrc.contains("恢复已删子仓"),
-                "MobileSettingsScreen, MobileSettingsIndex, and SourcePicker wire dedicated route & sub-depot deletion/restore UI");
+                "CloudTV exposes managed sources while preserving legacy sub-depot removal and restoration code");
 
         // -----------------------------------------------------------------
         // 3. Mobile Netdisk -> Source Config Center Sync Fixes (TV 0.7.22 parity)

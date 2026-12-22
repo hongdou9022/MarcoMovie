@@ -8,13 +8,15 @@ CATEGORIES = 'feeds subscription_lines custom_lines sites'.split()
 def write(n,v):
     dest = ROOT / n
     dest.parent.mkdir(parents=True, exist_ok=True)
-    dest.write_text(json.dumps(v,ensure_ascii=False,indent=2)+'\n',encoding='utf-8')
+    dest.write_bytes((json.dumps(v,ensure_ascii=False,indent=2)+'\n').encode('utf-8'))
 def ref(s): return {'$ref':'#/components/schemas/'+s}
 def obj(p,required=None):
     return dict(type='object',properties=p,required=list(p) if required is None else required,additionalProperties=False)
 def enum(v): return dict(type='string',enum=v)
 def number(a,b,d,kind='number'): return dict(type=kind,minimum=a,maximum=b,default=d)
 STR=dict(type='string',minLength=1)
+PWORD=dict(type='string',format='password',maxLength=256,writeOnly=True)
+NEW_PASSWORD=dict(PWORD,minLength=7)
 REV=dict(type='integer',minimum=0)
 BOOL=dict(type='boolean')
 SETTINGS=dict(playbackSpeed=number(0.25,4,1),resume=dict(type='boolean',default=True),
@@ -31,12 +33,55 @@ EACH=dict(
     gestures=dict(type='boolean',default=True,kinds=['android_phone','android_pad','ios_phone','ios_pad']))
 schemas=dict(ClientKind=enum(KINDS),Category=enum(CATEGORIES),Settings=obj({**SETTINGS,**{k:{p:q for p,q in s.items() if p!='kinds'} for k,s in EACH.items()}},[]),
     Error=obj(dict(error=STR,requestId=STR)),
-    Bootstrap=obj(dict(username=STR,password=dict(type='string',format='password'))),
-    Login=obj(dict(username=STR,password=dict(type='string',format='password'),clientKind=ref('ClientKind'),installationId=STR),['username','password']),
+    Bootstrap=obj(dict(username=STR,password=NEW_PASSWORD)),
+    Login=obj(dict(username=STR,password=PWORD,clientKind=ref('ClientKind'),installationId=STR),['username','password']),
     Follow={'oneOf':[obj(dict(scope={'const':s},modeRevision=REV,follow=BOOL,**p)) for s,p in [('global',{}),('category',dict(category=ref('Category'))),('item',dict(category=ref('Category'),itemId=STR))]]},
     Selections=obj(dict(modeRevision=REV,items=dict(type='array',minItems=1,maxItems=1000,items=obj(dict(category=ref('Category'),itemId=STR,enabled=BOOL))))),
     Push=obj(dict(messageId=STR,targetDeviceId=STR,publishedRevision=REV,lineId=STR,vodId=STR,groupId=STR,episodeId=STR,positionMs=REV)),
-    TVBox=obj(dict(sites=dict(type='array',items=dict(type='object',required=['key','name','type','api'])),lives=dict(type='array'),parses=dict(type='array'))))
+    TVBox=obj(dict(sites=dict(type='array',items=dict(type='object',required=['key','name','type','api'])),lives=dict(type='array',items=ref('PublishedLive')),parses=dict(type='array'))))
+# Only public live addresses belong in the portable TVBox response.
+LIVE_ADDRESS=dict(type='string',format='uri',maxLength=2048,pattern=r'^https?:/{2}[^\s?#]+$',
+    description='Public HTTP(S) address without userinfo, signed parameters or fragments.')
+LIVE_FIELDS=dict(name=dict(STR,maxLength=128),url=LIVE_ADDRESS,epg=LIVE_ADDRESS,logo=LIVE_ADDRESS,
+    referer=LIVE_ADDRESS,origin=LIVE_ADDRESS,ua=dict(type='string',maxLength=512),
+    timeout=dict(type='integer',minimum=1,maximum=30),type=dict(type='integer',enum=[0,1]))
+MODE=enum(['local','enabled','disabled'])
+PROXY=dict(type='string',maxLength=1024,pattern=r'^(?:https:/{2}[^\s\\?#@]+)?$')
+TMDB_FIELDS=dict(language=enum(['zh-CN','zh-TW','en-US']),apiProxy=PROXY,imageProxy=PROXY)
+def credential(minimum):
+    return dict(type='string',minLength=minimum,maxLength=2048,pattern='^[A-Za-z0-9._~-]+$',format='password')
+def edit_provider(minimum,fields):
+    secret={'oneOf':[credential(minimum),{'type':'null'}],'writeOnly':True,
+        'description':'Omit to keep the saved key. Null clears it. Local mode removes server storage. Enabled mode requires a key.'}
+    return obj(dict(mode=MODE,apiKey=secret,**fields),['mode'])
+def device_provider(minimum,fields):
+    return {'oneOf':[obj(dict(mode=enum(['local','disabled']))),
+        obj(dict(mode={'const':'enabled'},apiKey=credential(minimum),**fields))]}
+TV_MEDIA=dict(schemaVersion={'const':1},revision=REV,tmdb=device_provider(16,TMDB_FIELDS))
+schemas.update(
+    Live=obj(LIVE_FIELDS,['name','url']),
+    PublishedLive=obj(dict(key=dict(STR,pattern='^ct_'),**LIVE_FIELDS),['key','name','url']),
+    CustomLineWrite={'oneOf':[obj(dict(enabled=BOOL,ordinal=REV,**{k:v}),[k])
+        for k,v in [('site',dict(type='object')),('live',ref('Live'))]]},
+    SavedLine=obj(dict(id=STR)),
+    MediaRatings=obj(dict(managed=BOOL,douban=BOOL,tmdb=BOOL,mdblist=BOOL,rotten=BOOL)),
+    MediaSettings=obj(dict(revision=REV,updatedAt=REV,tmdb=obj(dict(mode=MODE,configured=BOOL,**TMDB_FIELDS)),
+        mdblist=obj(dict(mode=MODE,configured=BOOL)),ratings=ref('MediaRatings'))),
+    MediaSettingsPatch=dict(obj(dict(revision=REV,tmdb=edit_provider(16,TMDB_FIELDS),
+        mdblist=edit_provider(1,{}),ratings=ref('MediaRatings')),['revision']),minProperties=2),
+    DeviceMediaSettings={'oneOf':[obj(TV_MEDIA),obj(dict(**TV_MEDIA,mdblist=device_provider(1,{}),ratings=ref('MediaRatings')))]},
+)
+def feed_rules(kind):
+    return (
+        dict(type='string',description=f'Allow {kind} names containing any listed keyword. Empty allows all names.'),
+        dict(type='string',description=f'Exclude {kind} names containing any listed keyword. Takes precedence over the allowlist.'),
+        dict(type='string',description=f'Keep exact normalized {kind} names regardless of either keyword list. Address and sensitive-field checks still apply.'))
+FEED_FIELDS=dict(url=STR)
+FEED_FIELDS['allowlist'],FEED_FIELDS['denylist'],FEED_FIELDS['includeList']=feed_rules('VOD')
+FEED_FIELDS['liveAllowlist'],FEED_FIELDS['liveDenylist'],FEED_FIELDS['liveIncludeList']=feed_rules('live source')
+FEED_WRITE=dict(name=dict(STR,maxLength=128),enabled=BOOL,**FEED_FIELDS)
+FEED_PREVIEW=dict(counts=ref('FeedCounts'),kept=dict(type='array',items=STR),
+    excluded=dict(type='array',items=obj(dict(name=STR,reason=enum(['blacklist','not_whitelisted','sensitive'])))))
 schemas.update(
     SiteImport=obj(dict(sites=dict(type='array',minItems=1,maxItems=25,items={}),dryRun=dict(type='boolean',default=True)),['sites']),
     SiteImportResult=obj(dict(created=REV,results=dict(type='array',items=obj(dict(
@@ -45,15 +90,24 @@ schemas.update(
     SiteBatchDelete=obj(dict(ids=dict(type='array',minItems=1,maxItems=1000,items=dict(type='string',minLength=1,maxLength=128)))),
     SiteBatchDeleteResult=obj(dict(deleted=REV)),
     FeedRunAccepted=obj(dict(runId=STR)),
+    FeedDetail=obj(dict(id=STR,name=STR,enabled=dict(type='integer',enum=[0,1]),**FEED_FIELDS)),
+    FeedCreate=obj(FEED_WRITE,['name','url']),
+    FeedPatch=obj(FEED_WRITE,[]),
+    SavedFeed=obj(dict(id=STR,runId=STR)),
+    FeedDraftPreview=obj(FEED_FIELDS,['url']),
+    FeedSavedPreview=obj(FEED_FIELDS,[]),
+    FeedCounts=obj(dict(raw=REV,keep=REV,blacklist=REV,not_whitelisted=REV,sensitive=REV,
+        pinned=dict(REV,description='Kept by exact name, included in keep.'))),
+    FeedPreviewPart=obj(FEED_PREVIEW),
+    FeedPreviewResult=obj(dict(**FEED_PREVIEW,vod=ref('FeedPreviewPart'),live=ref('FeedPreviewPart'))),
 )
 ID_LIST=dict(type='array',minItems=1,maxItems=1000,uniqueItems=True,items=dict(type='string',minLength=1,maxLength=128))
 BATCH_ITEM=obj(dict(category=ref('Category'),itemId=dict(type='string',minLength=1,maxLength=128)))
-PWORD=dict(type='string',format='password',maxLength=256,writeOnly=True)
 schemas.update(
     BootstrapStatus=obj(dict(initialized=BOOL)),
-    MemberCreate=obj(dict(username=STR,password=PWORD,role={'const':'vip'}),['username','password']),
-    MemberReset=obj(dict(newPassword=PWORD)),
-    OwnPassword=obj(dict(currentPassword=PWORD,newPassword=PWORD)),
+    MemberCreate=obj(dict(username=STR,password=NEW_PASSWORD,role={'const':'vip'}),['username','password']),
+    MemberReset=obj(dict(newPassword=NEW_PASSWORD)),
+    OwnPassword=obj(dict(currentPassword=PWORD,newPassword=NEW_PASSWORD)),
     Ok=obj(dict(ok=BOOL)),
     FollowBatch={'oneOf': [
         obj(dict(modeRevision=REV,follow={'const':True},items=dict(type='array',minItems=1,maxItems=1000,uniqueItems=True,items=BATCH_ITEM))),
@@ -80,7 +134,7 @@ def route(path,methods,auth='session',body=None,out=None):
         if out: op['responses']['200']['content']={'application/json':{'schema':ref(out)}}
         group[m]=op
 for args in [('bootstrap','post','bootstrap-admin','Bootstrap'),('admin/runs','get','admin'),('auth/login','post','public','Login'),('auth/refresh','post','refresh'),('auth/logout','post'),('me','get'),('me/password','post'),('admin/lines/tags/batch','post','admin'),
-    ('admin/feeds/{id}','get','admin'),('admin/feeds/{id}/preview','post','admin'),('admin/feeds/{id}/refresh','post','admin'),('admin/runs/{id}','get','admin'),
+    ('admin/feeds/{id}','get','admin',None,'FeedDetail'),('admin/feeds/{id}/refresh','post','admin'),('admin/runs/{id}','get','admin'),
     ('catalog','get'),('admin/lines/{id}/tags','put','admin'),('admin/defaults','patch','admin'),('me/follow','put','vip','Follow'),
     ('me/selections','patch','vip','Selections'),('me/subscription','get'),('me/subscription/generate','post'),('me/subscription/rotate','post'),
     ('me/subscription/config','get','session',None,'TVBox'),('me/devices','get'),('me/devices/{id}','delete'),
@@ -103,6 +157,12 @@ paths['/api/v2/admin/sites/import']['post']['description'] = 'Only dryRun=false 
 site_delete = paths['/api/v2/admin/sites/delete-batch']['post']
 site_delete['description'] = 'Delete selected records from the sites category only; report a conflict rather than partially committing a stale or mixed-category selection.'
 site_delete['responses']['409'] = {'description':'Selection changed or included non-site IDs; no sites deleted.', 'content':{'application/json':{'schema':ref('Error')}}}
+for path,method,body in [('/api/v2/admin/feeds','post','FeedCreate'),('/api/v2/admin/feeds/{id}','patch','FeedPatch')]:
+    route(path,method,'admin',body,'SavedFeed')
+    paths[path][method]['description'] = 'Save the feed and queue a refresh. VOD and live sources have separate filters. Live filters start empty. Omitted fields retain their saved values on update.'
+for path,body in [('/api/v2/admin/feeds/preview','FeedDraftPreview'),('/api/v2/admin/feeds/{id}/preview','FeedSavedPreview')]:
+    route(path,'post','admin',body,'FeedPreviewResult')
+    paths[path]['post']['description'] = 'Preview the combined result and separate VOD and live results. No feed, job, cache or line changes. A saved feed supplies omitted fields.'
 refresh = paths['/api/v2/admin/feeds/{id}/refresh']['post']
 refresh['description'] = 'Immediately queue a manual fetch and filter run for one feed. Poll /api/v2/admin/runs/{id}. This is not subscription snapshot generation.'
 refresh['responses'].pop('200')
@@ -128,6 +188,23 @@ for path in ['/api/v2/me/subscription/config','/s/{token}/tvbox.json']:
     paths[path]['get']['responses']['304']={'description':'Not modified: authorized ETag matches the current revision'}
 for path,method in [('/api/v2/me/follow','put'),('/api/v2/me/selections','patch'),('/api/v2/me/settings/{kind}','patch')]:
     for code in ('409','412'):paths[path][method]['responses'][code]={'description':'Stale revision / conflicting change. Fetch latest state before explicit retry.'}
+route('/api/v2/admin/custom-lines','post','admin','CustomLineWrite','SavedLine')
+route('/api/v2/admin/custom-lines/{id}','patch','admin','CustomLineWrite','SavedLine')
+conflict('admin/custom-lines/{id}','patch','A saved line cannot switch between live and on-demand.')
+media_path='/api/v2/me/media-settings'
+route(media_path,'get patch','web-only','MediaSettingsPatch','MediaSettings')
+for op in paths[media_path].values():
+    op['security']=[{'webCookie':[]}]
+    op['description']='Private account settings. Browser responses only report whether each key exists.'
+paths[media_path]['patch']['parameters'].append(dict(name='X-CSRF-Token',required=True,schema=STR,**{'in':'header'}))
+conflict('me/media-settings','patch','Stale account revision. Reload before retrying.')
+route(media_path+'/device','get','bound-android',None,'DeviceMediaSettings')
+device_media=paths[media_path+'/device']['get']
+device_media['security']=[{'bearer':[]}]
+device_media['description']='Bound Android devices only, no shared caching. TV receives TMDB only. Phone and tablet also receive MDBList and rating visibility. Only enabled providers include a key.'
+device_media['parameters'].append(dict(name='If-None-Match',required=False,schema=STR,**{'in':'header'}))
+device_media['responses']['200']['headers']={'ETag':dict(schema=STR,description='Schema, client kind and account settings revision')}
+device_media['responses']['304']={'description':'The authorized device already has the current settings.'}
 from library_contract import extend
 route('/api/v2/pushes/{id}/renew','post','tv')  # Existing lease renewal is part of the baseline wire API.
 extend(paths,schemas,route,write)

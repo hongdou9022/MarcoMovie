@@ -30,6 +30,17 @@ public final class LibraryWireChecks {
         JSONObject tick=LibraryWire.play(id,"main",ep,row,null,0,session,"tick");
         JSONObject take=LibraryWire.play(id,"main",ep,row.put("position",0),tick,2,LibraryWire.uuid(),"takeover");
         check(take.getLong("positionMs")==120000);
+        JSONObject peer = new JSONObject(take.toString()).put("progressId",LibraryWire.uuid()).put("_rev",3);
+        JSONObject returning = new JSONObject().put("resumeAnchor",LibraryWire.resumeAnchor("pad-episode",3,peer));
+        check(LibraryWire.resumedByPlayer("pad-episode",peer,returning));
+        check(!LibraryWire.resumedByPlayer("other-episode",peer,returning));
+        check(!LibraryWire.resumedByPlayer("pad-episode",peer,new JSONObject()));
+        check(!LibraryWire.resumedByPlayer("pad-episode",peer,new JSONObject(returning.toString()).put("local",true)));
+        check(!LibraryWire.resumedByPlayer("pad-episode",peer,new JSONObject(returning.toString()).put("conflict","stale")));
+        for(String field:new String[]{"_rev","progressId","positionMs","playSessionId","completed"}){
+            Object value=field.equals("_rev")?4:field.equals("positionMs")?119999:field.equals("completed")?true:LibraryWire.uuid();
+            check(!LibraryWire.resumedByPlayer("pad-episode",new JSONObject(peer.toString()).put(field,value),returning));
+        }
         JSONObject seek=LibraryWire.play(id,"main",ep,row.put("position",90000),take,3,take.getString("playSessionId"),"seek");
         JSONObject done=LibraryWire.play(id,"main",ep,row.put("position",2399500),seek,4,take.getString("playSessionId"),"tick");
         check(done.getString("type").equals("progress.complete"));

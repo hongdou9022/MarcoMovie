@@ -1,0 +1,243 @@
+{
+  "type": "focused scripted checks, not device scenarios",
+  "passed": 45,
+  "failed": 2,
+  "missing": 0,
+  "rows": [
+    {
+      "name": "mobile-run_search_result_identity_checks",
+      "code": 0,
+      "seconds": 0.65
+    },
+    {
+      "name": "mobile-run_cloud_episode_match_checks",
+      "code": 0,
+      "seconds": 0.63
+    },
+    {
+      "name": "mobile-run_al11_managed_resume_scope_checks",
+      "code": 0,
+      "seconds": 0.5
+    },
+    {
+      "name": "mobile-run_inline_library_seek_checks",
+      "code": 0,
+      "seconds": 0.04
+    },
+    {
+      "name": "mobile-run_episode_progress_marks_checks",
+      "code": 0,
+      "seconds": 0.5
+    },
+    {
+      "name": "mobile-run_playback_line_selection_checks",
+      "code": 0,
+      "seconds": 0.61
+    },
+    {
+      "name": "mobile-run_library_poster_checks",
+      "code": 0,
+      "seconds": 0.05
+    },
+    {
+      "name": "mobile-run_wave2_android_wire_checks",
+      "code": 0,
+      "seconds": 26.77
+    },
+    {
+      "name": "mobile-run_cloudtv_account_checks",
+      "code": 0,
+      "seconds": 0.6
+    },
+    {
+      "name": "mobile-run_cloudtv_client_flow_checks",
+      "code": 0,
+      "seconds": 6.15
+    },
+    {
+      "name": "mobile-run_cloudtv_snapshot_checks",
+      "code": 0,
+      "seconds": 0.72
+    },
+    {
+      "name": "mobile-run_cloudtv_field_checks",
+      "code": 0,
+      "seconds": 0.72
+    },
+    {
+      "name": "mobile-run_event_only_progress_checks",
+      "code": 0,
+      "seconds": 0.91
+    },
+    {
+      "name": "mobile-run_cloud_sync_checks",
+      "code": 0,
+      "seconds": 11.57
+    },
+    {
+      "name": "mobile-run_home_earlier_focus_checks",
+      "code": 0,
+      "seconds": 1.18
+    },
+    {
+      "name": "mobile-run_inline_detail_refresh_checks",
+      "code": 0,
+      "seconds": 0.05
+    },
+    {
+      "name": "mobile-run_mobile_perf_sync_ux_checks",
+      "code": 1,
+      "seconds": 10.82
+    },
+    {
+      "name": "mobile-run_mobile_detail_overhaul_checks",
+      "code": 1,
+      "seconds": 11.08
+    },
+    {
+      "name": "mobile-al14-identity-39",
+      "code": 0,
+      "seconds": 0.75
+    },
+    {
+      "name": "tv-run_search_result_identity_checks",
+      "code": 0,
+      "seconds": 0.68
+    },
+    {
+      "name": "tv-run_cloud_episode_match_checks",
+      "code": 0,
+      "seconds": 0.67
+    },
+    {
+      "name": "tv-run_episode_progress_marks_checks",
+      "code": 0,
+      "seconds": 0.54
+    },
+    {
+      "name": "tv-run_playback_line_selection_checks",
+      "code": 0,
+      "seconds": 0.61
+    },
+    {
+      "name": "tv-run_config_library_checks",
+      "code": 0,
+      "seconds": 1.05
+    },
+    {
+      "name": "tv-run_library_poster_checks",
+      "code": 0,
+      "seconds": 0.04
+    },
+    {
+      "name": "tv-run_tv_episode_metadata_checks",
+      "code": 0,
+      "seconds": 11.36
+    },
+    {
+      "name": "tv-run_wave2_android_wire_checks",
+      "code": 0,
+      "seconds": 27.54
+    },
+    {
+      "name": "tv-run_event_only_progress_checks",
+      "code": 0,
+      "seconds": 0.95
+    },
+    {
+      "name": "tv-run_cloudtv_account_checks",
+      "code": 0,
+      "seconds": 0.63
+    },
+    {
+      "name": "tv-run_cloudtv_client_flow_checks",
+      "code": 0,
+      "seconds": 4.25
+    },
+    {
+      "name": "tv-run_cloudtv_snapshot_checks",
+      "code": 0,
+      "seconds": 0.72
+    },
+    {
+      "name": "tv-run_cloudtv_field_checks",
+      "code": 0,
+      "seconds": 0.69
+    },
+    {
+      "name": "tv-run_cloudtv_dialog_ownership_checks",
+      "code": 0,
+      "seconds": 0.11
+    },
+    {
+      "name": "tv-run_cloud_sync_checks",
+      "code": 0,
+      "seconds": 11.94
+    },
+    {
+      "name": "tv-run_home_earlier_focus_checks",
+      "code": 0,
+      "seconds": 1.19
+    },
+    {
+      "name": "tv-run_tv_history_cache_and_speed_checks",
+      "code": 0,
+      "seconds": 11.36
+    },
+    {
+      "name": "tv-run_tv_settings_layout_checks",
+      "code": 0,
+      "seconds": 0.05
+    },
+    {
+      "name": "tv-run_tv_playback_details_checks",
+      "code": 0,
+      "seconds": 11.76
+    },
+    {
+      "name": "tv-al14-identity-39",
+      "code": 0,
+      "seconds": 0.81
+    },
+    {
+      "name": "episode-clear-exact-target-both",
+      "code": 0,
+      "seconds": 1.12
+    },
+    {
+      "name": "native-setting-trigger-filter-both",
+      "code": 0,
+      "seconds": 1.28
+    },
+    {
+      "name": "actual-episode-batch-both",
+      "code": 0,
+      "seconds": 1.12
+    },
+    {
+      "name": "passive-policy-both",
+      "code": 0,
+      "seconds": 1.42
+    },
+    {
+      "name": "public-content",
+      "code": 0,
+      "seconds": 2.39
+    },
+    {
+      "name": "readme-versions",
+      "code": 0,
+      "seconds": 0.05
+    },
+    {
+      "name": "readme-sync",
+      "code": 0,
+      "seconds": 0.2
+    },
+    {
+      "name": "diff-whitespace",
+      "code": 0,
+      "seconds": 0.17
+    }
+  ]
+}

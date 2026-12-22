@@ -13,8 +13,17 @@ final class MobileVodRecovery{
    String s=entry.getValue().get(0);try{if(s.matches("[0-9]{1,9}"))return (int)Math.min(86400,Math.max(1,Long.parseLong(s)));java.text.SimpleDateFormat http=new java.text.SimpleDateFormat("EEE, dd MMM yyyy HH:mm:ss zzz",java.util.Locale.US);http.setLenient(false);return (int)Math.min(86400,Math.max(1,(http.parse(s).getTime()-now+999)/1000));}catch(Exception invalid){break;}}
   return 60;
  }
+ static boolean allowLineChange(MainActivity host, Cms.Site site) {
+  return site != null && (!managed(site) || ViewingLibrary.recoveryMode(host) != 3);
+ }
+ private static boolean managed(Cms.Site site) {
+  return site != null && site.key != null && site.key.startsWith("ct@");
+ }
+ static boolean missingStream(Cms.Site site, MoviePlayer player) {
+  return managed(site) && player != null && player.libraryHttpStatus() == 404;
+ }
  static String holdMessage(MainActivity host,Cms.Site site,MoviePlayer player,int error){
-  if(site==null||player==null||error<2000||error>=3000||!ViewingLibrary.identityReady(host,site.key))return null;
+  if(!managed(site)||player==null||error<2000||error>=3000)return null;
   try{android.net.ConnectivityManager cm=(android.net.ConnectivityManager)host.getSystemService(android.content.Context.CONNECTIVITY_SERVICE);
     if(cm!=null&&(cm.getActiveNetworkInfo()==null||!cm.getActiveNetworkInfo().isConnected()))return "网络已断开，进度已保留。恢复网络后可重试";}catch(RuntimeException unknown){}
   return player.libraryHttpStatus()==429?"片源暂时限流，请在 "+Math.max(1,player.libraryRetryDelay())+" 秒后重试，或手动换线":null;

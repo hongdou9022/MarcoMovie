@@ -27,7 +27,7 @@ class Probe {
  String sampleKey(String site,String id){return setting+"sample."+key("history",site,id);}
  static JSONObject sampleRow(JSONObject r){return r;}
  void stage(Store edit,String kind,JSONObject row,boolean remove){events.add(kind+":"+row.optLong("position"));}
- void stage(Store edit,String kind,JSONObject row,boolean remove,long observed){stage(edit,kind,row,remove);}
+ void stage(Store edit,String kind,JSONObject row,boolean remove,long observed,String opening){stage(edit,kind,row,remove);}
  void step(JSONObject old,JSONObject row,boolean favorites,boolean event)throws Exception{
  WatchHistory.boundary=event; Probe s=this; Store edit=raw; String kind=favorites?"favorite":"history";long delay=Long.MAX_VALUE;
  """

@@ -889,7 +889,7 @@ final class MobileSettingsScreen {
                         : "历史订阅";
         String lastAuto = a.prefs.getString(Prefs.SUBSCRIPTION_LAST_AUTO_STATUS, "").trim();
         List<View> cfgRows = new ArrayList<>();
-        cfgRows.add(tagged(MobileSectionGroup.navRow(a, MobileIcons.IC_LINK,TINT_BLUE,"网站账号与设备",
+        cfgRows.add(tagged(MobileSectionGroup.navRow(a, MobileIcons.IC_LINK,TINT_BLUE,"账号与设备",
                 CloudTvSession.get(a).username().isEmpty()?"登录后获取订阅":CloudTvSession.get(a).username(),()->CloudTvMobilePanel.show(a)),"ms-cloudtv-account"));
         cfgRows.add(tagged(MobileSectionGroup.navRow(a,MobileIcons.IC_SWITCH_SOURCE,TINT_TEAL,"选择网站线路",
                 a.cloudCatalogLabel,()->MobileWebsiteSources.choose(a)),"ms-switch-site"));
@@ -2121,7 +2121,7 @@ final class MobileSettingsScreen {
         int boundTrackers = (bgmUser.isEmpty() ? 0 : 1) + (traktBound ? 1 : 0);
 
         List<View> trackerRows = new ArrayList<>();
-        trackerRows.add(
+        if (!TmdbService.website(a).ownsTmdb()) trackerRows.add(
                 mobileToggleRow(
                         a,
                         "ms-tmdb-enabled",
@@ -2260,7 +2260,7 @@ final class MobileSettingsScreen {
 
         // Section ①: 多端数据同步
         String syncStatus = CloudSyncDialog.compactSettingsBadge(a);
-        addSection(a,body,"CloudTV",null,Arrays.<View>asList(tagged(MobileSectionGroup.subtitleNavRow(a,MobileIcons.IC_CLOUD_SYNC,TINT_TEAL,"CloudTV 账号与托管线路","登录、同步、配对电视",()->CloudTvMobilePanel.show(a)),"ms-cloudtv-account")));
+        addSection(a,body,"CloudTV",null,Arrays.<View>asList(tagged(MobileSectionGroup.subtitleNavRow(a,MobileIcons.IC_CLOUD_SYNC,TINT_TEAL,"账号与设备","网站线路、影视元数据与配对电视",()->CloudTvMobilePanel.show(a)),"ms-cloudtv-sync-account")));
         addSection(a,body,"续播",null,Arrays.<View>asList(coreToggleRow(a,"ms-cloudtv-resume",MobileIcons.IC_REFRESH,TINT_BLUE,"自动恢复上次播放位置","cloudtv.resume",true,null)));
         addSection(
                 a,
@@ -3630,7 +3630,7 @@ final class MobileSettingsScreen {
         box.setPadding(a.dp(2), a.dp(4), a.dp(2), a.dp(4));
 
         if (list.isEmpty()) {
-            box.addView(a.text("尚未添加自定义 LogVar 兼容弹幕源（默认使用弹弹Play 搜索接口）。", 12.5f, p.textSecondary));
+            box.addView(a.text("未添加自定义服务。开启弹幕后，网站点播会使用片名搜索内置平台。隐私空间不自动搜索。", 12.5f, p.textSecondary));
         } else {
             for (int i = 0; i < list.size(); i++) {
                 final int idx = i;
@@ -4354,7 +4354,7 @@ final class MobileSettingsScreen {
                         MobileIcons.IC_STAR,
                         TINT_AMBER,
                         "详情页评分铭牌",
-                        MobileRatingBadges.settingsSummary(a),
+                        (TmdbService.website(a).ratings ? "网站配置 · " : "") + MobileRatingBadges.settingsSummary(a),
                         () ->
                                 MobileRatingBadges.showRatingSettingsSheet(
                                         a, () -> reloadPreservingScroll(shell, sv), false)),
@@ -4420,6 +4420,10 @@ final class MobileSettingsScreen {
             final boolean saved,
             final boolean showEnableToggle,
             final Runnable onChanged) {
+        if (TmdbService.website(a).ownsTmdb()) {
+            a.toast("TMDB 由网站管理，请在影视元数据中修改");
+            return;
+        }
         final MobileTheme.Palette p = MobileTheme.of(a);
         LinearLayout box = a.vertical();
         box.setPadding(a.dp(2), a.dp(4), a.dp(2), a.dp(4));

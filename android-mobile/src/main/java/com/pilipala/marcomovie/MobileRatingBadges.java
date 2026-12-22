@@ -32,6 +32,7 @@ final class MobileRatingBadges {
     static final int KIND_IMDB = 6;
 
     static final class State {
+        boolean hideSetup;
         double doubanScore;
         double tmdbScore;
         int mdblistScore;
@@ -76,19 +77,23 @@ final class MobileRatingBadges {
     private MobileRatingBadges() {}
 
     static boolean isDoubanEnabled(MainActivity a) {
-        return a == null || a.mobilePrefs().getBoolean(Prefs.DETAIL_RATING_DOUBAN, true);
+        MobileWebsiteMetadata w = TmdbService.website(a);
+        return w.ratings ? w.douban : a == null || a.mobilePrefs().getBoolean(Prefs.DETAIL_RATING_DOUBAN, true);
     }
 
     static boolean isTmdbEnabled(MainActivity a) {
-        return a == null || a.mobilePrefs().getBoolean(Prefs.DETAIL_RATING_TMDB, true);
+        MobileWebsiteMetadata w = TmdbService.website(a);
+        return w.ratings ? w.tmdb : a == null || a.mobilePrefs().getBoolean(Prefs.DETAIL_RATING_TMDB, true);
     }
 
     static boolean isMdblistEnabled(MainActivity a) {
-        return a == null || a.mobilePrefs().getBoolean(Prefs.DETAIL_RATING_MDBLIST, true);
+        MobileWebsiteMetadata w = TmdbService.website(a);
+        return w.ratings ? w.list : a == null || a.mobilePrefs().getBoolean(Prefs.DETAIL_RATING_MDBLIST, true);
     }
 
     static boolean isRtEnabled(MainActivity a) {
-        return a == null || a.mobilePrefs().getBoolean(Prefs.DETAIL_RATING_RT, true);
+        MobileWebsiteMetadata w = TmdbService.website(a);
+        return w.ratings ? w.rotten : a == null || a.mobilePrefs().getBoolean(Prefs.DETAIL_RATING_RT, true);
     }
 
     static int enabledCount(MainActivity a) {
@@ -122,12 +127,14 @@ final class MobileRatingBadges {
     }
 
     static boolean hasTmdbKey(MainActivity a) {
+        MobileWebsiteMetadata w = TmdbService.website(a);
+        if (w.ownsTmdb()) return !w.tmdbKey.isEmpty();
         return a != null
                 && !a.secretsPrefs().getString(Prefs.SECRET_TMDB_API_KEY, "").trim().isEmpty();
     }
 
     static boolean isTmdbConfigured(MainActivity a) {
-        return a != null && a.mobilePrefs().getBoolean(Prefs.TMDB_ENABLED, true) && hasTmdbKey(a);
+        return TmdbService.isConfigured(a);
     }
 
     static String formatDoubanScore(double score) {
@@ -228,7 +235,7 @@ final class MobileRatingBadges {
                 badge.setTag("detail-tmdb-rating");
                 badge.setContentDescription(formatTmdbScore(st.tmdbScore));
                 addBadgeWithGap(a, host, badge);
-            } else if (!isTmdbConfigured(a) && !TrackingRatingService.hasMdblistKey(a)) {
+            } else if (!st.hideSetup && !isTmdbConfigured(a) && !TrackingRatingService.hasMdblistKey(a)) {
                 View guide =
                         createBadgePill(
                                 a,
@@ -273,7 +280,7 @@ final class MobileRatingBadges {
                 badge.setTag("detail-mdblist-rating");
                 badge.setContentDescription(formatMdblistScore(st.mdblistScore));
                 addBadgeWithGap(a, host, badge);
-            } else if (!TrackingRatingService.hasMdblistKey(a)) {
+            } else if (!st.hideSetup && !TrackingRatingService.hasMdblistKey(a)) {
                 View guide =
                         createBadgePill(
                                 a,
@@ -300,7 +307,7 @@ final class MobileRatingBadges {
                 badge.setTag("detail-rt-rating");
                 badge.setContentDescription(formatRtScore(rt));
                 addBadgeWithGap(a, host, badge);
-            } else if (!TrackingRatingService.hasMdblistKey(a)) {
+            } else if (!st.hideSetup && !TrackingRatingService.hasMdblistKey(a)) {
                 View guide =
                         createBadgePill(
                                 a,
@@ -609,6 +616,10 @@ final class MobileRatingBadges {
     static void showRatingSettingsSheet(
             final MainActivity a, final Runnable onChanged, final boolean showApiShortcuts) {
         if (a == null || a.isFinishing()) return;
+        if (TmdbService.website(a).ratings) {
+            a.toast("详情页评分由网站管理，请在影视元数据中修改");
+            return;
+        }
         final MobileTheme.Palette p = MobileTheme.of(a);
         final MobileBottomSheet.SheetHandle[] hRef = new MobileBottomSheet.SheetHandle[1];
 
@@ -888,6 +899,10 @@ final class MobileRatingBadges {
 
     static void showMdblistApiSheet(final MainActivity a, final Runnable onSaved) {
         if (a == null || a.isFinishing()) return;
+        if (TmdbService.website(a).ownsList()) {
+            a.toast("MDBList 由网站管理，请在影视元数据中修改");
+            return;
+        }
         final MobileTheme.Palette p = MobileTheme.of(a);
         final SharedPreferences sec = a.secretsPrefs();
         final boolean saved = !sec.getString(Prefs.SECRET_MDBLIST_API_KEY, "").trim().isEmpty();

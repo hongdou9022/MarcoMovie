@@ -370,8 +370,8 @@ final class TvDetailHost {
 
                             public void favorite() {
                                 if (!valid.get()) return;
-                                holder[0].setFavorite(
-                                        DetailScreen.toggleFavorite(a, site, activeVideo[0]));
+                                DetailScreen.toggleFavorite(a, site, activeVideo[0],
+                                        selected -> { if (valid.get()) holder[0].setFavorite(selected); });
                             }
 
                             public void synopsis() {
@@ -733,9 +733,8 @@ final class TvDetailHost {
                                     a.toast("正在匹配可播放片源，稍后即可收藏");
                                     return;
                                 }
-                                holder[0].setFavorite(
-                                        DetailScreen.toggleFavorite(
-                                                a, activeSite[0], activeVideo[0]));
+                                DetailScreen.toggleFavorite(a, activeSite[0], activeVideo[0],
+                                        selected -> { if (valid.get()) holder[0].setFavorite(selected); });
                             }
 
                             public void synopsis() {

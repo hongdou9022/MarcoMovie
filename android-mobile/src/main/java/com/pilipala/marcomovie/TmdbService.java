@@ -249,11 +249,40 @@ final class TmdbService {
 
     private TmdbService() {}
 
+    static MobileWebsiteMetadata website(MainActivity a) {
+        if (a == null || a.privateMode || a.isDestroyed()) return MobileWebsiteMetadata.LOCAL;
+        return CloudTvSession.get(a).metadata();
+    }
+
+    static String language(MainActivity a) {
+        MobileWebsiteMetadata w = website(a);
+        return w.ownsTmdb() ? w.language : a.mobilePrefs().getString(Prefs.TMDB_LANGUAGE,"zh-CN");
+    }
+
+    // Take one snapshot for both credential and destination, including during logout/rotation.
+    static final class Endpoint {
+        final String key, base, language;
+        Endpoint(MainActivity a) {
+            MobileWebsiteMetadata w = website(a);
+            if (w.ownsTmdb()) {
+                key = w.tmdbKey;
+                base = buildApiBase(w.apiProxy);
+                language = w.language;
+            } else {
+                key = a.mobilePrefs().getBoolean(Prefs.TMDB_ENABLED,true)
+                        ? a.secretsPrefs().getString(Prefs.SECRET_TMDB_API_KEY,"").trim() : "";
+                base = buildApiBase(a.mobilePrefs().getString(Prefs.TMDB_API_PROXY,""));
+                language = a.mobilePrefs().getString(Prefs.TMDB_LANGUAGE,"zh-CN");
+            }
+        }
+    }
+
     static boolean isConfigured(MainActivity a) {
         if (a == null || a.isTvDevice()) return false;
-        if (!a.mobilePrefs().getBoolean(Prefs.TMDB_ENABLED, true)) return false;
-        String key = a.secretsPrefs().getString(Prefs.SECRET_TMDB_API_KEY, "").trim();
-        return !key.isEmpty();
+        MobileWebsiteMetadata w = website(a);
+        if (w.ownsTmdb()) return !w.tmdbKey.isEmpty();
+        return a.mobilePrefs().getBoolean(Prefs.TMDB_ENABLED,true)
+                && !a.secretsPrefs().getString(Prefs.SECRET_TMDB_API_KEY,"").trim().isEmpty();
     }
 
     static boolean isAllowedForArtwork(MainActivity a) {
@@ -263,7 +292,7 @@ final class TmdbService {
     static JSONObject fetchImagesJsonSync(MainActivity a, int tmdbId, boolean isTv) {
         if (!isAllowedForArtwork(a) || tmdbId <= 0) return null;
         try {
-            String prefLang = a.mobilePrefs().getString(Prefs.TMDB_LANGUAGE, "zh-CN");
+            String prefLang = language(a);
             StringBuilder langs = new StringBuilder("zh,zh-CN,zh-TW,zh-HK,cn,en,ja,null");
             if (prefLang != null && !prefLang.trim().isEmpty()) {
                 String clean = prefLang.trim();
@@ -607,7 +636,7 @@ final class TmdbService {
     static JSONObject searchMultiSync(MainActivity a, String query) {
         if (!isAllowedForArtwork(a) || query == null || query.trim().isEmpty()) return null;
         try {
-            String lang = a.mobilePrefs().getString(Prefs.TMDB_LANGUAGE, "zh-CN");
+            String lang = language(a);
             String safeLang = (lang == null || lang.trim().isEmpty()) ? "zh-CN" : lang.trim();
             String path =
                     "/search/multi?language="
@@ -672,12 +701,14 @@ final class TmdbService {
 
     static String getApiProxy(MainActivity a) {
         if (a == null) return "";
-        return normalizeProxyBase(a.mobilePrefs().getString(Prefs.TMDB_API_PROXY, ""));
+        MobileWebsiteMetadata w = website(a);
+        return normalizeProxyBase(w.ownsTmdb() ? w.apiProxy : a.mobilePrefs().getString(Prefs.TMDB_API_PROXY, ""));
     }
 
     static String getImageProxy(MainActivity a) {
         if (a == null) return "";
-        return normalizeProxyBase(a.mobilePrefs().getString(Prefs.TMDB_IMAGE_PROXY, ""));
+        MobileWebsiteMetadata w = website(a);
+        return normalizeProxyBase(w.ownsTmdb() ? w.imageProxy : a.mobilePrefs().getString(Prefs.TMDB_IMAGE_PROXY, ""));
     }
 
     static String apiBase(MainActivity a) {
@@ -714,6 +745,8 @@ final class TmdbService {
 
     static String statusSummary(MainActivity a) {
         if (a == null) return "未填写";
+        MobileWebsiteMetadata w = website(a);
+        if (w.ownsTmdb()) return w.summary();
         String key = a.secretsPrefs().getString(Prefs.SECRET_TMDB_API_KEY, "").trim();
         if (key.isEmpty()) return "未填写";
         boolean enabled = a.mobilePrefs().getBoolean(Prefs.TMDB_ENABLED, true);
@@ -782,7 +815,7 @@ final class TmdbService {
     static void fetchDiscoveryAsync(final MainActivity a, final Callback<DiscoveryFeed> callback) {
         if (!isConfigured(a) || callback == null) return;
         final int ticket = a.generation;
-        final String lang = a.mobilePrefs().getString(Prefs.TMDB_LANGUAGE, "zh-CN");
+        final String lang = language(a);
         a.worker.execute(
                 () -> {
                     try {
@@ -1354,7 +1387,7 @@ final class TmdbService {
                         ? parsePositiveInt(binding.optString("id", ""))
                         : binding.optInt("tmdbId", 0);
         if (explicitTmdbId > 0) {
-            final String lang = a.mobilePrefs().getString(Prefs.TMDB_LANGUAGE, "zh-CN");
+            final String lang = language(a);
             a.submitPage(
                     () -> {
                         try {
@@ -1775,7 +1808,7 @@ final class TmdbService {
                         ? sMeta.seasonNumber
                         : 1;
         final int targetSeason = Math.max(1, seasonNumber > 0 ? seasonNumber : parsedSafeSeason);
-        final String lang = a.mobilePrefs().getString(Prefs.TMDB_LANGUAGE, "zh-CN");
+        final String lang = language(a);
         final String wantYear = extractDelimitedReleaseYear(rawTitle);
         final String wantType = (seasonNumber > 1 || parsedSafeSeason > 1) ? "tv" : "";
 
@@ -2276,17 +2309,17 @@ final class TmdbService {
 
     private static JSONObject getJson(MainActivity a, String pathAndQuery, long maxAgeMs)
             throws Exception {
-        SharedPreferences secrets = a.secretsPrefs();
-        String apiKey = secrets.getString(Prefs.SECRET_TMDB_API_KEY, "").trim();
+        Endpoint endpoint = new Endpoint(a);
+        String apiKey = endpoint.key;
         if (apiKey.isEmpty()) return null;
 
-        String cacheKey = "tmdb_" + sha256(pathAndQuery);
+        String cacheKey = "tmdb_" + sha256(endpoint.base + "\n" + pathAndQuery);
         if (!a.privateMode) {
             String cached = readCache(a, cacheKey, maxAgeMs);
             if (cached != null) return new JSONObject(cached);
         }
 
-        String base = apiBase(a);
+        String base = endpoint.base;
         Map<String, String> headers = new HashMap<>();
         String fullUrl;
         if (apiKey.length() > 64 || apiKey.startsWith("eyJ")) {
@@ -2321,7 +2354,10 @@ final class TmdbService {
                     }
                 }
             }
-            okhttp3.Call call = getTmdbOkHttpClient().newCall(rb.build());
+            okhttp3.OkHttpClient client = getTmdbOkHttpClient();
+            if (urlStr.contains("api_key=") || (headers != null && headers.containsKey("Authorization")))
+                client = client.newBuilder().followRedirects(false).followSslRedirects(false).build();
+            okhttp3.Call call = client.newCall(rb.build());
             Runnable cancelHook = call::cancel;
             RequestScope.onCancel(cancelHook);
             try (okhttp3.Response resp = call.execute()) {
@@ -2342,6 +2378,8 @@ final class TmdbService {
         }
         Cms.ensureApi23RootTrust();
         HttpURLConnection conn = ProxyAddress.openHttpConnection(u);
+        if (urlStr.contains("api_key=") || (headers != null && headers.containsKey("Authorization")))
+            conn.setInstanceFollowRedirects(false);
         conn.setConnectTimeout(10000);
         conn.setReadTimeout(15000);
         conn.setRequestProperty("Accept", "application/json");

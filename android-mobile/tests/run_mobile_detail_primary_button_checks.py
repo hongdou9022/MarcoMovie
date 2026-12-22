@@ -1,10 +1,12 @@
-"""Real-bytecode behavioral regression suite for MobileDetailScreen primary play button &
+"""Real-bytecode regression suite for direct playback, the retained primary action and
 related-seasons refresh (Codex Round-11 P2 acceptance criteria ①-④).
 
 Compiles the real unmodified Android production classes (MobileDetailScreen, CatalogScreen,
 HistoryResumeMatcher, WatchHistory, NetdiskStore, SourcePreferences, PlaybackLineRules, Cms)
 and executes actual View/Button/Card/Line/Page click listeners and deferred related-seasons
 background delivery in default portrait inline mode (DETAIL_TAP_MODE=0) as well as fullscreen mode.
+The first cases use the production watch page. The legacy controller cases explicitly remount
+the detached controls in the JVM fixture. Those controls are not a second page in the app.
 """
 
 from pathlib import Path
@@ -24,7 +26,7 @@ STUBS = dict(wave2.EXTRA_RUNTIME_STUBS)
 from run_player_lock_checks import EXTRA_STUBS as PLAYER_FRAMEWORK_STUBS
 STUBS["android/util/LruCache.java"] = PLAYER_FRAMEWORK_STUBS["android/util/LruCache.java"]
 # Android attaches added children to an existing window and detaches removed children.
-STUBS["android/view/ViewGroup.java"] = STUBS["android/view/ViewGroup.java"].replace("child.parent = this;", "child.parent = this; if(isAttachedToWindow()) child.dispatchAttachedToWindow();").replace("child.parent = null;", "if(child.isAttachedToWindow()) child.dispatchDetachedFromWindow(); child.parent = null;")
+STUBS["android/view/ViewGroup.java"] = STUBS["android/view/ViewGroup.java"].replace("child.parent = this;", "if(params!=null) child.setLayoutParams(params); child.parent = this; if(isAttachedToWindow()) child.dispatchAttachedToWindow();").replace("child.parent = null;", "if(child.isAttachedToWindow()) child.dispatchDetachedFromWindow(); child.parent = null;")
 
 STUBS["android/view/View.java"] = STUBS["android/view/View.java"].replace(
     "    public interface OnClickListener {\n        void onClick(View v);\n    }\n",
@@ -206,6 +208,12 @@ public class ScrollView extends FrameLayout {
 }
 """
 
+STUBS["android/widget/Space.java"] = """package android.widget;
+public final class Space extends android.view.View {
+    public Space(android.content.Context context) { super(context); }
+}
+"""
+
 STUBS["android/widget/HorizontalScrollView.java"] = """package android.widget;
 import android.content.Context;
 public class HorizontalScrollView extends FrameLayout {
@@ -261,6 +269,11 @@ STUBS["android/widget/ImageView.java"] = STUBS["android/widget/ImageView.java"].
 
 STUBS["android/text/TextUtils.java"] = """package android.text;
 public final class TextUtils {
+    public static String join(CharSequence delimiter, Iterable<?> parts) {
+        java.util.StringJoiner values = new java.util.StringJoiner(delimiter);
+        for (Object part:parts) values.add(String.valueOf(part));
+        return values.toString();
+    }
     public enum TruncateAt { START, MIDDLE, END, MARQUEE }
     public static boolean isEmpty(CharSequence s) { return s == null || s.length() == 0; }
 }
@@ -457,6 +470,7 @@ public interface SharedPreferences {
     }
     String getString(String k, String def);
     int getInt(String k, int def);
+    default float getFloat(String k, float def) { return def; }
     long getLong(String k, long def);
     boolean getBoolean(String k, boolean def);
     boolean contains(String k);
@@ -549,6 +563,8 @@ final class MobileInlinePlayer {
     }
 
     void detach() {}
+    boolean isClosed() { return false; }
+    void rebindHostSlot(FrameLayout slot, int width, int height, int inset) {}
 
     void startEpisode(
             Cms.Site s,
@@ -648,6 +664,7 @@ public final class MainActivity extends Activity {
         final Runnable show;
         boolean home;
         boolean player;
+        boolean directWatch;
         String focus;
         final EpisodeSelection selection = new EpisodeSelection();
         Screen(Runnable show) { this.show = show; }
@@ -668,6 +685,10 @@ public final class MainActivity extends Activity {
     int engineEpoch;
     int generation;
     boolean suppressTransitionContentView = true;
+    boolean restoringWatchPlayer;
+    boolean exerciseLegacyControls = true;
+    LinearLayout body;
+    MoviePlayer player;
     Screen current;
     FrameLayout root;
     ScrollView scroll;
@@ -749,7 +770,7 @@ public final class MainActivity extends Activity {
         if (r != null) deferredPageTasks.add(r);
         return CompletableFuture.completedFuture(null);
     }
-    static final java.util.Set<String> QUARANTINED_FINISH_SITES=java.util.Collections.newSetFromMap(new java.util.concurrent.ConcurrentHashMap<String,Boolean>());
+
     final java.util.Map<String,SourceEngine> engines=new java.util.HashMap<>();
     final List<Future<?>> pageRequests=new ArrayList<>();
     final DetailCache detailCache=new DetailCache();
@@ -801,10 +822,35 @@ public final class MainActivity extends Activity {
         if(this.root!=null && !this.root.isAttachedToWindow()) this.root.dispatchAttachedToWindow();
     }
     void detail(Cms.Site s, Cms.Video listing) {
-        MobileDetailScreen.show(this, s, listing, readyDetailVideo);
+        detail(s,listing,readyDetailVideo);
     }
     void detail(Cms.Site s, Cms.Video listing, Cms.Video ready) {
+        restoringWatchPlayer = exerciseLegacyControls;
         MobileDetailScreen.show(this, s, listing, ready);
+        if (exerciseLegacyControls) mountAdvancedFixture();
+    }
+    // Preserve coverage for the old primary controller and season callbacks without adding
+    // a production switch that could bring back the poster or double-start playback.
+    private void mountAdvancedFixture() {
+        try {
+            java.lang.reflect.Field ref = MobileDetailScreen.class.getDeclaredField("sActiveHost");
+            ref.setAccessible(true);
+            Object host = ((java.lang.ref.WeakReference<?>)ref.get(null)).get();
+            java.lang.reflect.Field page = host.getClass().getDeclaredField("watch");
+            page.setAccessible(true);
+            Object watch = page.get(host);
+            if (watch == null) return;
+            java.lang.reflect.Field more = watch.getClass().getDeclaredField("advanced");
+            more.setAccessible(true);
+            Runnable render = (Runnable)more.get(watch);
+            page.set(host, null);
+            java.lang.reflect.Method relayout = host.getClass().getDeclaredMethod("syncInlineDisplayState");
+            relayout.setAccessible(true);
+            relayout.invoke(host);
+            if (render != null) render.run();
+        } catch (ReflectiveOperationException e) {
+            throw new AssertionError("Cannot mount the retained advanced controls", e);
+        }
     }
     void loadDetail(Cms.Site s, String id, Done<Cms.Video> done) {
         try {
@@ -929,6 +975,10 @@ final class MobileBottomSheet {
     }
 
     static Dialog show(MainActivity a, String title, View content) {
+        if (a.exerciseLegacyControls && "剧集详情".equals(title)) {
+            a.root.addView(content);
+            return new Dialog();
+        }
         return showHandle(a, title, null, null, null, content, true).dialog;
     }
 
@@ -1194,6 +1244,49 @@ public final class MobileDetailPrimaryButtonChecks {
         WatchHistory.Entry bmQuarkEp2 = bookmark(
                 "site_main", "vod_xt", "星途 第二季", "夸克·第二季", NetdiskStore.DRIVE_QUARK,
                 "第2集", "https://pan.quark.cn/s/xt_qk_s2_e2", 1, 42_000);
+
+        // Real watch surface, using an independent local library source in the offline fixture.
+        Cms.Site local = new Cms.Site();
+        local.key = site.key; local.name = site.name; local.api = "cloudlib://fixture";
+        MainActivity direct = new MainActivity();
+        direct.exerciseLegacyControls = false;
+        direct.setupForTest(local, Collections.singletonList(bmQuarkEp2), video("vod_xt", "星途 第二季", qkS2, bdS2), 0);
+        CatalogScreen.resumeHistory(direct, bmQuarkEp2);
+        android.os.Handler.flushPending();
+        check(direct.root.findViewWithTag("watch-page") != null
+                        && direct.root.findViewWithTag("watch-stage") != null
+                        && direct.root.findViewWithTag("detail-play") == null,
+                "Watch: opening a video mounts a player directly without a poster CTA");
+        check(direct.playCalls.size() == 1 && direct.playCalls.get(0).epNum == 2
+                        && direct.playCalls.get(0).resumeAt == 42000,
+                "Watch: history starts the matched episode once at 42 seconds, count=" + direct.playCalls.size() +
+                        (direct.playCalls.isEmpty() ? " notes="+direct.toasts : " ep="+direct.playCalls.get(0).epNum+" pos="+direct.playCalls.get(0).resumeAt));
+        View first = direct.root.findViewWithTag("watch-episode-0");
+        check(first != null, "Watch: the episode grid is attached");
+        first.performClick();
+        android.os.Handler.flushPending();
+        check(direct.playCalls.size() == 2 && direct.playCalls.get(1).epNum == 1
+                        && direct.playCalls.get(1).resumeAt == 0,
+                "Watch: a manual episode choice starts once and clears the previous resume point");
+
+        MainActivity fresh = new MainActivity();
+        fresh.exerciseLegacyControls = false;
+        fresh.setupForTest(local, Collections.<WatchHistory.Entry>emptyList(), video("vod_xt", "星途 第二季", qkS2, bdS2), 0);
+        fresh.detail(local, fresh.readyDetailVideo);
+        android.os.Handler.flushPending();
+        check(fresh.playCalls.size() == 1 && fresh.playCalls.get(0).epNum == 1 && fresh.playCalls.get(0).resumeAt == 0,
+                "Watch: fresh video opens the first available episode exactly once");
+        fresh.root.findViewWithTag("episodes-order").performClick();
+        android.os.Handler.flushPending();
+        check(fresh.playCalls.size() == 1 && fresh.root.findViewWithTag("watch-episode-1") != null,
+                "Watch: changing episode order does not restart playback");
+        MainActivity stale = new MainActivity();
+        stale.exerciseLegacyControls = false;
+        stale.setupForTest(local, Collections.<WatchHistory.Entry>emptyList(), video("vod_xt", "星途 第二季", qkS2, bdS2), 0);
+        stale.detail(local, stale.readyDetailVideo);
+        ++stale.generation;
+        android.os.Handler.flushPending();
+        check(stale.playCalls.isEmpty(), "Watch: a detached page cannot start or steal playback");
 
         MainActivity a1 = new MainActivity();
         a1.setupForTest(site, Collections.singletonList(bmQuarkEp2), video("vod_xt", "星途 第二季", qkS2, bdS2), 0);
@@ -2681,8 +2774,14 @@ def main() -> int:
         start = actual.index("static boolean isDedicatedConfigSite(")
         end = actual.index("\n    }", start) + len("\n    }")
         fixture_source = SOURCE_CONTROLLER_OVERRIDE.replace("final class SourceController {", "final class SourceController {\n" + actual[start:end])
+        # Match the route picker's production quarantine state, including expiration.
+        activity = (ROOT / "android-mobile/src/main/java/com/pilipala/marcomovie/MainActivity.java").read_text(encoding="utf-8")
+        start = activity.index("    static final long QUARANTINED_FINISH_TTL_MS")
+        end = activity.index("    void beginBackgroundRace()", start)
+        header = "public final class MainActivity extends Activity {"
+        fixture_activity = MAIN_ACTIVITY_OVERRIDE.replace(header, header + "\n" + activity[start:end])
         overrides = {
-            "com/pilipala/marcomovie/MainActivity.java": MAIN_ACTIVITY_OVERRIDE,
+            "com/pilipala/marcomovie/MainActivity.java": fixture_activity,
             "com/pilipala/marcomovie/MobileInlinePlayer.java": MOBILE_INLINE_PLAYER_OVERRIDE,
             "com/pilipala/marcomovie/SourceController.java": fixture_source,
             "com/pilipala/marcomovie/ImmersivePoster.java": IMMERSIVE_POSTER_OVERRIDE,

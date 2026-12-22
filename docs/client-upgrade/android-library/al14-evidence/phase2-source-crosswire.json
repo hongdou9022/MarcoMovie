@@ -1,0 +1,105 @@
+{
+  "basis": "Native Java editors, episode projection and play operations. Synthetic local Worker/D1 sessions. No Android UI or real playback.",
+  "runs": [
+    {
+      "initiator": "mobile",
+      "peer": "tv",
+      "upstream": "v42",
+      "owners": [
+        "season 1",
+        "season 2"
+      ],
+      "favorites": 2,
+      "projection": {
+        "first": {
+          "s01-e004": 4,
+          "s01-e005": 5,
+          "s01-e006": 6,
+          "s01-e007": 7,
+          "s01-e008": 8,
+          "s01-e009": 9,
+          "s01-e010": 10,
+          "s01-e011": 11,
+          "s01-e001": 1,
+          "s01-e012": 12,
+          "s01-e002": 2,
+          "s01-e003": 3
+        },
+        "second": {
+          "s02-e009": 21,
+          "s02-e006": 18,
+          "s02-e005": 17,
+          "s02-e008": 20,
+          "s02-e007": 19,
+          "s02-e002": 14,
+          "s02-e001": 13,
+          "s02-e004": 16,
+          "s02-e015": 24,
+          "s02-e003": 15,
+          "s02-e011": 23,
+          "s02-e010": 22
+        }
+      },
+      "progressOwner": "season 2",
+      "editionId": "main",
+      "episode": "s02-e005",
+      "peerReadMs": 83000,
+      "afterTakeoverAndSeekMs": 34000,
+      "staleSplitAtomic": true,
+      "staleMapAndSourceRejected": true,
+      "lateSessionRejected": true,
+      "idempotentReplay": true,
+      "actualDeviceResumeMs": null
+    },
+    {
+      "initiator": "tv",
+      "peer": "mobile",
+      "upstream": "v42",
+      "owners": [
+        "season 1",
+        "season 2"
+      ],
+      "favorites": 2,
+      "projection": {
+        "first": {
+          "s01-e004": 4,
+          "s01-e005": 5,
+          "s01-e006": 6,
+          "s01-e007": 7,
+          "s01-e008": 8,
+          "s01-e009": 9,
+          "s01-e010": 10,
+          "s01-e011": 11,
+          "s01-e001": 1,
+          "s01-e012": 12,
+          "s01-e002": 2,
+          "s01-e003": 3
+        },
+        "second": {
+          "s02-e009": 21,
+          "s02-e006": 18,
+          "s02-e005": 17,
+          "s02-e008": 20,
+          "s02-e007": 19,
+          "s02-e002": 14,
+          "s02-e001": 13,
+          "s02-e004": 16,
+          "s02-e015": 24,
+          "s02-e003": 15,
+          "s02-e011": 23,
+          "s02-e010": 22
+        }
+      },
+      "progressOwner": "season 2",
+      "editionId": "main",
+      "episode": "s02-e005",
+      "peerReadMs": 83000,
+      "afterTakeoverAndSeekMs": 34000,
+      "staleSplitAtomic": true,
+      "staleMapAndSourceRejected": true,
+      "lateSessionRejected": true,
+      "idempotentReplay": true,
+      "actualDeviceResumeMs": null
+    }
+  ]
+}

@@ -1,6 +1,8 @@
 import { Hono } from "hono";
+import { pinNames, pinText } from "../../shared/feed-names.mjs";
 import {
   type AppEnv,
+  type C,
   type Environ,
   fail,
   one,
@@ -16,11 +18,14 @@ import {
 } from "./common";
 import {
   businessDay,
+  emptyCounts,
   planRefresh,
   terms,
   norm,
 } from "./domain.mjs";
 import { dirtyAll, compensate } from "./publishing";
+import { appendLives } from "./live.mjs";
+import { feedDocument } from "./feed-document.mjs";
 import { isFeedUrl } from "./feed-url.mjs";
 const now = () => Date.now();
 const b64 = (v: Uint8Array) =>
@@ -127,129 +132,226 @@ async function previous(e: Environ, k: string): Promise<ReplayBody | null> {
 function validator(s: string | null) {
   return s && s.length <= 512 && !/[\r\n]/.test(s) ? s : "";
 }
+// Some source directories expose a public "copy primary interface" button.
+// Follow only one explicitly labelled same-host address, never scripts or arbitrary links.
+async function primaryInterface(html: string, page: string) {
+  const parent = new URL(page);
+  const candidates = new Set<string>();
+  const parser = new HTMLRewriter().on('[data-type="copy"][data-url][data-badge]', {
+    element(el) {
+      const group = el.getAttribute("data-category")?.trim() ?? "";
+      if (!/^(?:空壳|TVBox|影视)接口$/i.test(group) ||
+          el.getAttribute("data-badge")?.trim() !== "主用") return;
+      candidates.add(el.getAttribute("data-url")?.trim() ?? "");
+    },
+  });
+  await parser.transform(new Response(html)).body?.pipeTo(new WritableStream());
+  if (candidates.size !== 1) return null;
+  const [raw] = candidates;
+  if (!isFeedUrl(raw)) return null;
+  const target = new URL(raw);
+  if (target.hostname !== parent.hostname || target.protocol !== parent.protocol ||
+      target.href === parent.href || target.search) return null;
+  return target.href;
+}
+
+// Only these stable codes may cross the admin API or be kept in run records.
+function feedError(error: unknown) {
+  const code = error instanceof Error ? error.message : "";
+  if (["feed_timeout", "feed_unreachable", "feed_html", "feed_limits",
+       "unapproved_feed", "duplicate_key", "invalid_config"].includes(code)) return code;
+  if (["invalid_site", "invalid_lives", "unpublishable_site"].includes(code)) return "invalid_config";
+  if (["too_many_sites", "duplicate_or_large"].includes(code)) return "feed_limits";
+  return "feed_refresh_failed";
+}
+// Read all six filters from the same feed revision, including on 304 replay.
+// Omitted PATCH/preview fields inherit the saved rule. An empty value clears it.
+function feedRules(body: Record<string, unknown>, saved?: Record<string, unknown> | null) {
+  function read(key: string, column = key) {
+    const value = body[key] ?? saved?.[column] ?? "";
+    if (typeof value !== "string" && !(Array.isArray(value) && value.every(v => typeof v === "string")))
+      fail(400, "invalid");
+    if (column === "include_list" || column === "live_include_list") return pinText(pinNames(value));
+    return terms(value).join(",");
+  }
+  return {
+    allowlist: read("allowlist"),
+    denylist: read("denylist"),
+    includeList: read("includeList", "include_list"),
+    liveAllowlist: read("liveAllowlist", "live_allowlist"),
+    liveDenylist: read("liveDenylist", "live_denylist"),
+    liveIncludeList: read("liveIncludeList", "live_include_list"),
+  };
+}
+function summary() {
+  return {
+    counts: emptyCounts(),
+    kept: [] as string[],
+    excluded: [] as { name: string; reason: string }[],
+  };
+}
 export async function collect(
   e: Environ,
   url: string,
-  allow: string,
-  deny: string,
+  rules: ReturnType<typeof feedRules>,
   save = false,
 ) {
   const visited = new Set<string>();
   let requests = 0,
     size = 0;
   const stop = now() + 10000;
-  const all: any[] = [],
-    excluded: { name: string; reason: string }[] = [],
-    counts = {
-      raw: 0,
-      keep: 0,
-      not_whitelisted: 0,
-      blacklist: 0,
-      sensitive: 0,
-    };
-  async function load(raw: string, depth: number) {
-    if (depth > 3 || visited.has(raw) || visited.size >= 16)
-      throw Error("feed_limits");
-    visited.add(raw);
-    let u = raw;
-    let response: Response | undefined,
-      prior: ReplayBody | null = null,
-      cacheKey = "",
-      fromCache = false;
-    for (let i = 0; i < 4; i++) {
-      if (!isFeedUrl(u) || now() >= stop || ++requests > 24)
-        throw Error("unapproved_feed");
-      cacheKey = await resourceKey(u);
-      prior = await previous(e, cacheKey);
-      const headers: Record<string, string> = { Accept: "application/json" };
-      if (prior?.etag) headers["If-None-Match"] = prior.etag;
-      if (prior?.modified) headers["If-Modified-Since"] = prior.modified;
-      response = await fetch(u, {
-        redirect: "manual",
-        signal: AbortSignal.timeout(Math.max(1, stop - now())),
-        headers,
-      });
-      if (response.status === 304) {
-        if (!prior) throw Error("unexpected_304");
-        fromCache = true;
-        response = new Response(prior.body);
-        break;
-      }
-      if ([301, 302, 303, 307, 308].includes(response.status)) {
-        const loc = response.headers.get("location");
-        await response.body?.cancel();
-        if (!loc) throw Error("bad_redirect");
-        u = new URL(loc, u).href;
-        continue;
-      }
-      break;
-    }
-    if (!response?.ok || !response.body) throw Error("fetch_failed");
-    const reader = response.body.getReader();
+  const all: any[] = [];
+  const vod = summary(), live = summary();
+  const counts = emptyCounts();
+  const excluded: typeof vod.excluded = [];
+  async function readBody(stream: ReadableStream<Uint8Array>) {
+    const reader = stream.getReader();
     const chunks: Uint8Array[] = [];
-    let local = 0;
+    let length = 0;
     while (true) {
       const r = await reader.read();
       if (r.done) break;
       size += r.value.length;
-      local += r.value.length;
-      if (size > 1024 * 1024 || now() > stop) {
+      if (size > 1024 * 1024 || now() >= stop) {
         await reader.cancel();
-        throw Error("feed_limits");
+        throw Error(size > 1024 * 1024 ? "feed_limits" : "feed_timeout");
       }
+      length += r.value.length;
       chunks.push(r.value);
     }
-    const b = new Uint8Array(local);
-    let at = 0;
-    for (const ch of chunks) {
-      b.set(ch, at);
-      at += ch.length;
+    const bytes = new Uint8Array(length);
+    let offset = 0;
+    for (const part of chunks) {
+      bytes.set(part, offset);
+      offset += part.length;
     }
-    const rawBody = new TextDecoder("utf-8", {
-        fatal: true,
-        ignoreBOM: false,
-      }).decode(b),
-      data = JSON.parse(rawBody);
-    if (save && !fromCache) {
-      const etag = validator(response.headers.get("ETag")),
-        modified = validator(response.headers.get("Last-Modified"));
-      if (etag || modified) {
-        const value = JSON.stringify({ etag, modified, body: rawBody });
-        await e.SNAPSHOTS.put(cacheKey, await seal(e, value), {
-          httpMetadata: { cacheControl: "private, no-store" },
-        });
-      } else if (prior) await e.SNAPSHOTS.delete(cacheKey);
+    try {
+      return new TextDecoder("utf-8", { fatal: true, ignoreBOM: false }).decode(bytes);
+    } catch {
+      throw Error("invalid_config");
     }
-    if (Array.isArray(data.sites)) {
-      const got = planRefresh(data, u, allow, deny, publishable);
-      excluded.push(...got.excluded);
-      for (const k of Object.keys(counts) as (keyof typeof counts)[])
-        counts[k] += got.counts[k];
-      for (const line of got.kept) {
-        if (!publishable(line.site)) throw Error("unpublishable_site");
-        const identity =
-          (depth === 0 ? "root" : new URL(u).origin + new URL(u).pathname) +
-          "|" +
-          line.identity;
-        all.push({ identity, site: line.site });
+  }
+  async function readDocument(raw: string, tvbox: boolean, directory: boolean) {
+    let u = raw;
+    for (let hop = 0; hop < 4; hop++) {
+      if (!isFeedUrl(u)) throw Error("unapproved_feed");
+      if (++requests > 24) throw Error("feed_limits");
+      // Validators from a web page or the other client must never select a body.
+      const cacheKey = await resourceKey(tvbox ? "tvbox:" + u : u);
+      const prior = await previous(e, cacheKey);
+      const headers: Record<string, string> = { Accept: "application/json" };
+      if (tvbox) headers["User-Agent"] = "okhttp/3.15";
+      if (prior?.etag) headers["If-None-Match"] = prior.etag;
+      if (prior?.modified) headers["If-Modified-Since"] = prior.modified;
+      if (now() >= stop) throw Error("feed_timeout");
+      const signal = AbortSignal.timeout(Math.max(1, stop - now()));
+      let response: Response, rawBody: string, fromCache = false;
+      try {
+        response = await fetch(u, { redirect: "manual", signal, headers });
+        if ([301, 302, 303, 307, 308].includes(response.status)) {
+          const loc = response.headers.get("location");
+          await response.body?.cancel();
+          if (!loc) throw Error("bad_redirect");
+          u = new URL(loc, u).href;
+          continue;
+        }
+        if (response.status === 304 && prior) {
+          fromCache = true;
+          response = new Response(prior.body);
+        }
+        if (!response.ok || !response.body) {
+          await response.body?.cancel();
+          if (tvbox && response.status === 406) return null;
+          throw Error("feed_unreachable");
+        }
+        rawBody = await readBody(response.body);
+      } catch (error) {
+        if (signal.aborted || now() >= stop) throw Error("feed_timeout");
+        if (error instanceof Error && ["feed_limits", "invalid_config"].includes(error.message)) throw error;
+        throw Error("feed_unreachable");
       }
-      return;
+      let data;
+      try {
+        data = feedDocument(rawBody);
+      } catch (error) {
+        // Retry from the entry point, not the browser's final download page.
+        if (error instanceof Error && error.message === "feed_html") {
+          if (directory) {
+            const entry = await primaryInterface(rawBody, u);
+            if (entry) return { entry };
+          }
+          if (tvbox) return null;
+        }
+        throw error;
+      }
+      if (save && !fromCache) {
+        const etag = validator(response.headers.get("ETag")),
+          modified = validator(response.headers.get("Last-Modified"));
+        if (etag || modified) {
+          const value = JSON.stringify({ etag, modified, body: rawBody });
+          await e.SNAPSHOTS.put(cacheKey, await seal(e, value), {
+            httpMetadata: { cacheControl: "private, no-store" },
+          });
+        } else if (prior) await e.SNAPSHOTS.delete(cacheKey);
+      }
+      return { data, u };
+    }
+    throw Error("feed_limits");
+  }
+  async function load(raw: string, depth: number, directory = false): Promise<void> {
+    if (!isFeedUrl(raw)) throw Error("unapproved_feed");
+    const entry = new URL(raw).href;
+    if (depth > 3 || visited.has(entry) || visited.size >= 16)
+      throw Error("feed_limits");
+    visited.add(entry);
+    const doc = await readDocument(entry, true, directory) ??
+      await readDocument(entry, false, directory);
+    if (!doc) throw Error("invalid_config");
+    if (doc.entry !== undefined) return load(doc.entry, depth);
+    const { data, u } = doc;
+    if (Array.isArray(data.sites) || Array.isArray(data.lives)) {
+      const sites = planRefresh({ ...data, sites: data.sites ?? [] }, u,
+        rules.allowlist, rules.denylist, publishable, rules.includeList);
+      const streams = { counts: emptyCounts(), kept: [], excluded: [] };
+      appendLives(streams, data, u, rules.liveAllowlist, rules.liveDenylist,
+        publishable, rules.liveIncludeList);
+      const prefix = depth === 0 ? "root" : new URL(u).origin + new URL(u).pathname;
+      for (const [got, group] of [[sites, vod], [streams, live]] as const) {
+        group.excluded.push(...got.excluded);
+        excluded.push(...got.excluded);
+        for (const k of Object.keys(counts) as (keyof typeof counts)[]) {
+          group.counts[k] += got.counts[k];
+          counts[k] += got.counts[k];
+        }
+        for (const line of got.kept) {
+          if (!publishable(line.site)) throw Error("unpublishable_site");
+          group.kept.push(line.site.name);
+          all.push({ identity: prefix + "|" + line.identity, site: line.site });
+        }
+      }
+      if (data.sites?.length || !Array.isArray(data.urls) || !data.urls.length) return;
     }
     if (!Array.isArray(data.urls) || !data.urls.length)
       throw Error("invalid_config");
     for (const child of data.urls) {
-      if (!child || typeof child.url !== "string")
+      if (!child || typeof child.url !== "string" || !child.url.trim())
         throw Error("invalid_config");
-      await load(new URL(child.url, u).href, depth + 1);
+      let url: URL;
+      try {
+        url = new URL(child.url, u);
+      } catch {
+        throw Error("unapproved_feed");
+      }
+      await load(url.href, depth + 1);
     }
   }
-  await load(url, 0);
+  await load(url, 0, true);
   if (
     all.length > 5000 ||
     new Set(all.map((x) => x.identity)).size !== all.length
   )
     throw Error("duplicate_or_large");
-  return { kept: all, excluded, counts };
+  return { kept: all, excluded, counts, vod, live };
 }
 const eligible =
   "(f.enabled=1 OR EXISTS(SELECT 1 FROM feed_flags ff JOIN users u ON ff.user_id=u.id WHERE ff.feed_id=f.id AND ff.enabled=1 AND u.enabled=1 AND u.role='vip'))";
@@ -315,7 +417,7 @@ export async function daily(e: Environ, ms: number) {
 export async function runFetch(e: Environ, rid: string) {
   const r = await one(
     e,
-    "SELECT r.*,f.url_cipher,f.allowlist,f.denylist,f.revision AS live_revision,f.generation AS live_generation FROM runs r JOIN feeds f ON f.id=r.feed_id WHERE r.id=?",
+    "SELECT r.*,f.url_cipher,f.allowlist,f.denylist,f.include_list,f.live_allowlist,f.live_denylist,f.live_include_list,f.revision AS live_revision,f.generation AS live_generation FROM runs r JOIN feeds f ON f.id=r.feed_id WHERE r.id=?",
     rid,
   );
   if (!r || r.status === "success" || r.status === "stale") return;
@@ -336,8 +438,7 @@ export async function runFetch(e: Environ, rid: string) {
     const result = await collect(
       e,
       await open(e, r.url_cipher),
-      r.allowlist,
-      r.denylist,
+      feedRules({}, r),
       true,
     );
     const old = await rows(
@@ -424,6 +525,8 @@ export async function runFetch(e: Environ, rid: string) {
           guard,
         JSON.stringify({
           ...result.counts,
+          vod: result.vod.counts,
+          live: result.live.counts,
           before: old.length,
           after: result.kept.length,
           added,
@@ -440,7 +543,8 @@ export async function runFetch(e: Environ, rid: string) {
   } catch (x) {
     await sql(
       e,
-      "UPDATE runs SET status='retry',error='feed_refresh_failed' WHERE id=? AND status!='success'",
+      "UPDATE runs SET status='retry',error=? WHERE id=? AND status!='success'",
+      feedError(x),
       rid,
     ).run();
     throw x;
@@ -452,7 +556,7 @@ export function feedRoutes(app: Hono<AppEnv>) {
     return c.json(
       await rows(
         c.env,
-        "SELECT id,name,allowlist,denylist,enabled,revision,generation,ordinal FROM feeds ORDER BY ordinal,id",
+        "SELECT id,name,allowlist,denylist,include_list AS includeList,live_allowlist AS liveAllowlist,live_denylist AS liveDenylist,live_include_list AS liveIncludeList,enabled,revision,generation,ordinal FROM feeds ORDER BY ordinal,id",
       ),
     );
   });
@@ -460,13 +564,13 @@ export function feedRoutes(app: Hono<AppEnv>) {
     admin(c);
     const feed = await one(
       c.env,
-      "SELECT id,name,enabled,allowlist,denylist,url_cipher FROM feeds WHERE id=?",
+      "SELECT * FROM feeds WHERE id=?",
       c.req.param("id"),
     );
     if (!feed) fail(404, "not_found");
     c.header("Cache-Control", "private, no-store");
-    const { id, name, enabled, allowlist, denylist } = feed;
-    return c.json({ id, name, enabled, allowlist, denylist, url: await open(c.env, feed.url_cipher) });
+    const { id, name, enabled } = feed;
+    return c.json({ id, name, enabled, ...feedRules({}, feed), url: await open(c.env, feed.url_cipher) });
   });
   for (const m of ["post", "patch"] as const)
     app[m](
@@ -483,8 +587,7 @@ export function feedRoutes(app: Hono<AppEnv>) {
         const raw = b.url ?? (prior ? await open(c.env, prior.url_cipher) : "");
         if (!isFeedUrl(raw)) fail(400, "unapproved_feed");
         const name = textField(b.name ?? prior?.name),
-          allow = terms(b.allowlist ?? prior?.allowlist ?? "").join(","),
-          deny = terms(b.denylist ?? prior?.denylist ?? "").join(","),
+          rules = feedRules(b, prior),
           enabled =
             b.enabled === undefined ? (prior?.enabled ?? 1) : flag(b.enabled),
           cipher = await seal(c.env, raw);
@@ -492,21 +595,29 @@ export function feedRoutes(app: Hono<AppEnv>) {
           m === "post"
             ? sql(
                 c.env,
-                "INSERT INTO feeds(id,name,url_cipher,allowlist,denylist,enabled) VALUES(?,?,?,?,?,?)",
+                "INSERT INTO feeds(id,name,url_cipher,allowlist,denylist,include_list,live_allowlist,live_denylist,live_include_list,enabled) VALUES(?,?,?,?,?,?,?,?,?,?)",
                 fid,
                 name,
                 cipher,
-                allow,
-                deny,
+                rules.allowlist,
+                rules.denylist,
+                rules.includeList,
+                rules.liveAllowlist,
+                rules.liveDenylist,
+                rules.liveIncludeList,
                 enabled,
               )
             : sql(
                 c.env,
-                "UPDATE feeds SET name=?,url_cipher=?,allowlist=?,denylist=?,enabled=?,revision=revision+1 WHERE id=?",
+                "UPDATE feeds SET name=?,url_cipher=?,allowlist=?,denylist=?,include_list=?,live_allowlist=?,live_denylist=?,live_include_list=?,enabled=?,revision=revision+1 WHERE id=?",
                 name,
                 cipher,
-                allow,
-                deny,
+                rules.allowlist,
+                rules.denylist,
+                rules.includeList,
+                rules.liveAllowlist,
+                rules.liveDenylist,
+                rules.liveIncludeList,
                 enabled,
                 fid,
               ),
@@ -540,29 +651,34 @@ export function feedRoutes(app: Hono<AppEnv>) {
     c.executionCtx.waitUntil(compensate(c.env));
     return c.json({ ok: true });
   });
-  app.post("/api/v2/admin/feeds/:id/preview", async (c) => {
+  async function preview(c: C) {
     admin(c);
-    const f = await one(
-      c.env,
-      "SELECT * FROM feeds WHERE id=?",
-      c.req.param("id"),
-    );
-    if (!f) fail(404, "not_found");
+    const fid = c.req.param("id");
+    const f = fid ? await one(c.env, "SELECT * FROM feeds WHERE id=?", fid) : null;
+    if (fid && !f) fail(404, "not_found");
     const b = await json(c);
-    const url = b.url ?? await open(c.env, f.url_cipher);
+    const url = b.url ?? (f ? await open(c.env, f.url_cipher) : "");
     if (!isFeedUrl(url)) fail(400, "unapproved_feed");
     const p = await collect(
       c.env,
       url,
-      terms(b.allowlist ?? f.allowlist).join(","),
-      terms(b.denylist ?? f.denylist).join(","),
-    );
+      feedRules(b, f),
+    ).catch((error) => {
+      const code = feedError(error);
+      if (code === "feed_refresh_failed") throw error;
+      fail(code === "feed_timeout" ? 504 : code === "feed_unreachable" ? 502 : 422, code);
+    });
+    c.header("Cache-Control", "private, no-store");
     return c.json({
       counts: p.counts,
       kept: p.kept.map((x) => x.site.name),
       excluded: p.excluded,
+      vod: p.vod,
+      live: p.live,
     });
-  });
+  }
+  app.post("/api/v2/admin/feeds/preview", preview);
+  app.post("/api/v2/admin/feeds/:id/preview", preview);
   app.post("/api/v2/admin/feeds/:id/refresh", async (c) => {
     admin(c);
     const f = c.req.param("id");

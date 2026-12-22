@@ -1284,7 +1284,7 @@ final class MobilePlayerOverlay {
             }
             mediaType = maxEps > 1 ? "tv" : "movie";
         }
-        String preferredLang = a.mobilePrefs().getString(Prefs.TMDB_LANGUAGE, "zh-CN");
+        String preferredLang = TmdbService.language(a);
         int scale =
                 clampWatermarkScale(
                         a.mobilePrefs()

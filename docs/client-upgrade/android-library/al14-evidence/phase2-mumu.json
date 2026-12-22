@@ -1,0 +1,2518 @@
+{
+  "scope": "Dedicated MuMu instances with loopback-only synthetic v2 Worker and generated MP4. Not a production or physical device test.",
+  "workerSha256": "526171dfce8599ea10a0d1573f7c6f39118bfdf59c10def3fa931c35b08f1cd0",
+  "devices": {
+    "mobile": {
+      "android": 15,
+      "packageAbi": "arm64-v8a",
+      "emulatorAbi": "x86_64",
+      "releaseSha256": "c10446a67997edd7faf48638c2ab8b3d976dd460d869bdb6e4ecf364eaf336c3",
+      "gridSha256": "46515e2e896a73fda267ced4df23550b6d40fd851c68afe88c5ccca19ea2852d",
+      "gridPackage": "local.al14.grid.mobile",
+      "verifiedDeviceReadback": true,
+      "byteMatched": [
+        "DEX",
+        "SO",
+        "resources.arsc"
+      ],
+      "samples": {
+        "points": 61,
+        "passed": 61,
+        "badMinutes": [],
+        "spanSeconds": 3601.246,
+        "foreground": 61,
+        "pidCount": 1,
+        "audio": 61,
+        "motion": 61,
+        "minChangedFraction": 0.195926,
+        "minMeanGray": 121.98
+      }
+    },
+    "tv": {
+      "android": 12,
+      "packageAbi": "armeabi-v7a",
+      "emulatorAbi": "x86_64",
+      "releaseSha256": "2426e4adc99af0796cb0c7a26b47d23de1ce227d2f83cdc965c2024edc769f1b",
+      "gridSha256": "6971a268dee115dd84c9145509ca0de01f61196a277912d9e051a1ec22796334",
+      "gridPackage": "local.al14.grid.tv",
+      "verifiedDeviceReadback": true,
+      "byteMatched": [
+        "DEX",
+        "SO",
+        "resources.arsc"
+      ],
+      "samples": {
+        "points": 61,
+        "passed": 61,
+        "badMinutes": [],
+        "spanSeconds": 3601.246,
+        "foreground": 61,
+        "pidCount": 1,
+        "audio": 61,
+        "motion": 61,
+        "minChangedFraction": 0.196019,
+        "minMeanGray": 122.57
+      }
+    }
+  },
+  "oldBuildOffline": {
+    "scope": "First-stage Android code, app sync link disconnected independently from the video stream. Pad kept 732 s on the device, TV resumed from 8.1 s and saved 39.6 s. Pad reported one conflict; selecting cloud cleared the conflict.",
+    "gridApk": {
+      "mobile": "36179078e97899f3160597cb5eb38636716624fb6cc2f7f700b1e4039d0edd2a",
+      "tv": "1bb57d058e1c41345b386550e19edab6a51e4d71b7cf44f041baf2f0d4d75b75"
+    },
+    "checkpoints": {
+      "before-off": {
+        "rev": 5,
+        "history": [
+          {
+            "season": 1,
+            "episode": "ep-1",
+            "rev": 1
+          },
+          {
+            "season": 2,
+            "episode": "ep-1",
+            "rev": 4
+          }
+        ],
+        "progress": [
+          {
+            "season": 1,
+            "vod": "101",
+            "rev": 3,
+            "episode": "ep-1",
+            "edition": "main",
+            "position": 8100,
+            "completed": false,
+            "duration": 3900220
+          },
+          {
+            "season": 2,
+            "vod": "202",
+            "rev": 5,
+            "episode": "ep-1",
+            "edition": "main",
+            "position": 14991,
+            "completed": false,
+            "duration": 3900220
+          }
+        ]
+      },
+      "exit-off": {
+        "rev": 6,
+        "history": [
+          {
+            "season": 1,
+            "episode": "ep-1",
+            "rev": 1
+          },
+          {
+            "season": 2,
+            "episode": "ep-1",
+            "rev": 4
+          }
+        ],
+        "progress": [
+          {
+            "season": 1,
+            "vod": "101",
+            "rev": 3,
+            "episode": "ep-1",
+            "edition": "main",
+            "position": 8100,
+            "completed": false,
+            "duration": 3900220
+          },
+          {
+            "season": 2,
+            "vod": "202",
+            "rev": 6,
+            "episode": "ep-1",
+            "edition": "main",
+            "position": 731931,
+            "completed": false,
+            "duration": 3900220
+          }
+        ]
+      },
+      "tv-exit": {
+        "rev": 8,
+        "history": [
+          {
+            "season": 1,
+            "episode": "ep-1",
+            "rev": 1
+          },
+          {
+            "season": 2,
+            "episode": "ep-1",
+            "rev": 4
+          }
+        ],
+        "progress": [
+          {
+            "season": 1,
+            "vod": "101",
+            "rev": 8,
+            "episode": "ep-1",
+            "edition": "main",
+            "position": 39600,
+            "completed": false,
+            "duration": 3900220
+          },
+          {
+            "season": 2,
+            "vod": "202",
+            "rev": 6,
+            "episode": "ep-1",
+            "edition": "main",
+            "position": 731931,
+            "completed": false,
+            "duration": 3900220
+          }
+        ]
+      },
+      "late": {
+        "rev": 8,
+        "history": [
+          {
+            "season": 1,
+            "episode": "ep-1",
+            "rev": 1
+          },
+          {
+            "season": 2,
+            "episode": "ep-1",
+            "rev": 4
+          }
+        ],
+        "progress": [
+          {
+            "season": 1,
+            "vod": "101",
+            "rev": 8,
+            "episode": "ep-1",
+            "edition": "main",
+            "position": 39600,
+            "completed": false,
+            "duration": 3900220
+          },
+          {
+            "season": 2,
+            "vod": "202",
+            "rev": 6,
+            "episode": "ep-1",
+            "edition": "main",
+            "position": 731931,
+            "completed": false,
+            "duration": 3900220
+          }
+        ]
+      },
+      "selected": {
+        "rev": 8,
+        "history": [
+          {
+            "season": 1,
+            "episode": "ep-1",
+            "rev": 1
+          },
+          {
+            "season": 2,
+            "episode": "ep-1",
+            "rev": 4
+          }
+        ],
+        "progress": [
+          {
+            "season": 1,
+            "vod": "101",
+            "rev": 8,
+            "episode": "ep-1",
+            "edition": "main",
+            "position": 39600,
+            "completed": false,
+            "duration": 3900220
+          },
+          {
+            "season": 2,
+            "vod": "202",
+            "rev": 6,
+            "episode": "ep-1",
+            "edition": "main",
+            "position": 731931,
+            "completed": false,
+            "duration": 3900220
+          }
+        ]
+      }
+    }
+  },
+  "sampling": {
+    "startUTC": "2026-12-21T06:21:56.087174+00:00",
+    "lastUTC": "2026-12-21T07:21:57.333552+00:00",
+    "method": "Foreground before and after each capture. PID-linked audio started; luma frames 650 ms apart cropped to the central 75% on each axis. Mean >8, standard deviation >5, at least 0.1% of pixels change by >8."
+  },
+  "streams": [
+    {
+      "s": 0.0,
+      "vod": "101",
+      "ep": 1,
+      "route": "sample"
+    },
+    {
+      "s": 0.046,
+      "vod": "202",
+      "ep": 1,
+      "route": "sample"
+    },
+    {
+      "s": 3900.535,
+      "vod": "101",
+      "ep": 2,
+      "route": "sample"
+    },
+    {
+      "s": 3900.77,
+      "vod": "202",
+      "ep": 2,
+      "route": "sample"
+    }
+  ],
+  "quietPeriod": {
+    "fromSecond": 30,
+    "throughSecond": 3613.552,
+    "api": {
+      "auth": {
+        "n": 7,
+        "codes": {
+          "200": 7
+        },
+        "inBytes": 581,
+        "outBytes": 1260
+      },
+      "claim": {
+        "n": 82,
+        "codes": {
+          "200": 79,
+          "401": 3
+        },
+        "inBytes": 164,
+        "outBytes": 1498
+      },
+      "config": {
+        "n": 28,
+        "codes": {
+          "304": 24,
+          "401": 4
+        },
+        "inBytes": 0,
+        "outBytes": 312
+      },
+      "settings": {
+        "n": 28,
+        "codes": {
+          "200": 24,
+          "401": 4
+        },
+        "inBytes": 0,
+        "outBytes": 10608
+      }
+    }
+  },
+  "eventsBefore66m": [
+    {
+      "s": 2.414,
+      "schema": 2,
+      "ops": [
+        [
+          "media.upsert",
+          null,
+          null,
+          null,
+          null,
+          null
+        ],
+        [
+          "source.bind",
+          null,
+          null,
+          null,
+          null,
+          null
+        ],
+        [
+          "history.update",
+          "ep-1",
+          null,
+          null,
+          1,
+          null
+        ],
+        [
+          "progress.update",
+          "ep-1",
+          1948,
+          "tick",
+          1,
+          3900220
+        ]
+      ]
+    },
+    {
+      "s": 3.45,
+      "schema": 2,
+      "ops": [
+        [
+          "progress.update",
+          "ep-1",
+          2983,
+          "tick",
+          null,
+          3900220
+        ]
+      ]
+    },
+    {
+      "s": 15.664,
+      "schema": 2,
+      "ops": [
+        [
+          "media.upsert",
+          null,
+          null,
+          null,
+          null,
+          null
+        ],
+        [
+          "source.bind",
+          null,
+          null,
+          null,
+          null,
+          null
+        ],
+        [
+          "history.update",
+          "ep-1",
+          null,
+          null,
+          1,
+          null
+        ],
+        [
+          "progress.update",
+          "ep-1",
+          14963,
+          "tick",
+          1,
+          3900220
+        ]
+      ]
+    },
+    {
+      "s": 3896.784,
+      "schema": 2,
+      "ops": []
+    },
+    {
+      "s": 3896.796,
+      "schema": 2,
+      "ops": [
+        [
+          "progress.complete",
+          "ep-1",
+          3896251,
+          null,
+          null,
+          3900220
+        ]
+      ]
+    },
+    {
+      "s": 3900.99,
+      "schema": 2,
+      "ops": []
+    },
+    {
+      "s": 3901.001,
+      "schema": 2,
+      "ops": [
+        [
+          "progress.complete",
+          "ep-1",
+          3900220,
+          null,
+          null,
+          3900220
+        ]
+      ]
+    },
+    {
+      "s": 3915.961,
+      "schema": 2,
+      "ops": [
+        [
+          "history.update",
+          "ep-2",
+          null,
+          null,
+          null,
+          null
+        ],
+        [
+          "progress.update",
+          "ep-2",
+          14964,
+          "tick",
+          null,
+          3900220
+        ]
+      ]
+    },
+    {
+      "s": 3916.21,
+      "schema": 2,
+      "ops": [
+        [
+          "history.update",
+          "ep-2",
+          null,
+          null,
+          null,
+          null
+        ],
+        [
+          "progress.update",
+          "ep-2",
+          14969,
+          "tick",
+          null,
+          3900220
+        ]
+      ]
+    }
+  ],
+  "opFields": [
+    "type",
+    "episode",
+    "positionMs",
+    "intent",
+    "sourceOpIndex",
+    "durationMs"
+  ],
+  "snapshots": {
+    "initial": {
+      "rev": 3,
+      "history": [
+        {
+          "season": 1,
+          "episode": "ep-1",
+          "rev": 1
+        },
+        {
+          "season": 2,
+          "episode": "ep-1",
+          "rev": 3
+        }
+      ],
+      "progress": [
+        {
+          "season": 1,
+          "vod": "101",
+          "rev": 2,
+          "episode": "ep-1",
+          "edition": "main",
+          "position": 2983,
+          "completed": false,
+          "duration": 3900220
+        },
+        {
+          "season": 2,
+          "vod": "202",
+          "rev": 3,
+          "episode": "ep-1",
+          "edition": "main",
+          "position": 14963,
+          "completed": false,
+          "duration": 3900220
+        }
+      ]
+    },
+    "hour": {
+      "rev": 3,
+      "history": [
+        {
+          "season": 1,
+          "episode": "ep-1",
+          "rev": 1
+        },
+        {
+          "season": 2,
+          "episode": "ep-1",
+          "rev": 3
+        }
+      ],
+      "progress": [
+        {
+          "season": 1,
+          "vod": "101",
+          "rev": 2,
+          "episode": "ep-1",
+          "edition": "main",
+          "position": 2983,
+          "completed": false,
+          "duration": 3900220
+        },
+        {
+          "season": 2,
+          "vod": "202",
+          "rev": 3,
+          "episode": "ep-1",
+          "edition": "main",
+          "position": 14963,
+          "completed": false,
+          "duration": 3900220
+        }
+      ]
+    },
+    "next": {
+      "rev": 7,
+      "history": [
+        {
+          "season": 1,
+          "episode": "ep-2",
+          "rev": 6
+        },
+        {
+          "season": 2,
+          "episode": "ep-2",
+          "rev": 7
+        }
+      ],
+      "progress": [
+        {
+          "season": 1,
+          "vod": "101",
+          "rev": 4,
+          "episode": "ep-1",
+          "edition": "main",
+          "position": 3896251,
+          "completed": true,
+          "duration": 3900220
+        },
+        {
+          "season": 1,
+          "vod": "101",
+          "rev": 6,
+          "episode": "ep-2",
+          "edition": "main",
+          "position": 14964,
+          "completed": false,
+          "duration": 3900220
+        },
+        {
+          "season": 2,
+          "vod": "202",
+          "rev": 5,
+          "episode": "ep-1",
+          "edition": "main",
+          "position": 3900220,
+          "completed": true,
+          "duration": 3900220
+        },
+        {
+          "season": 2,
+          "vod": "202",
+          "rev": 7,
+          "episode": "ep-2",
+          "edition": "main",
+          "position": 14969,
+          "completed": false,
+          "duration": 3900220
+        }
+      ]
+    },
+    "exit": {
+      "rev": 26,
+      "history": [
+        {
+          "season": 1,
+          "episode": "ep-2",
+          "rev": 6
+        },
+        {
+          "season": 2,
+          "episode": "ep-2",
+          "rev": 7
+        }
+      ],
+      "progress": [
+        {
+          "season": 1,
+          "vod": "101",
+          "rev": 4,
+          "episode": "ep-1",
+          "edition": "main",
+          "position": 3896251,
+          "completed": true,
+          "duration": 3900220
+        },
+        {
+          "season": 1,
+          "vod": "101",
+          "rev": 19,
+          "episode": "ep-2",
+          "edition": "main",
+          "position": 60023,
+          "completed": false,
+          "duration": 3900220
+        },
+        {
+          "season": 2,
+          "vod": "202",
+          "rev": 5,
+          "episode": "ep-1",
+          "edition": "main",
+          "position": 3900220,
+          "completed": true,
+          "duration": 3900220
+        },
+        {
+          "season": 2,
+          "vod": "202",
+          "rev": 26,
+          "episode": "ep-2",
+          "edition": "main",
+          "position": 40767,
+          "completed": false,
+          "duration": 3900220
+        }
+      ]
+    },
+    "before-off": {
+      "rev": 7,
+      "history": [
+        {
+          "season": 1,
+          "episode": "ep-2",
+          "rev": 6
+        },
+        {
+          "season": 2,
+          "episode": "ep-2",
+          "rev": 7
+        }
+      ],
+      "progress": [
+        {
+          "season": 1,
+          "vod": "101",
+          "rev": 4,
+          "episode": "ep-1",
+          "edition": "main",
+          "position": 3896251,
+          "completed": true,
+          "duration": 3900220
+        },
+        {
+          "season": 1,
+          "vod": "101",
+          "rev": 6,
+          "episode": "ep-2",
+          "edition": "main",
+          "position": 14964,
+          "completed": false,
+          "duration": 3900220
+        },
+        {
+          "season": 2,
+          "vod": "202",
+          "rev": 5,
+          "episode": "ep-1",
+          "edition": "main",
+          "position": 3900220,
+          "completed": true,
+          "duration": 3900220
+        },
+        {
+          "season": 2,
+          "vod": "202",
+          "rev": 7,
+          "episode": "ep-2",
+          "edition": "main",
+          "position": 14969,
+          "completed": false,
+          "duration": 3900220
+        }
+      ]
+    },
+    "offline": {
+      "rev": 8,
+      "history": [
+        {
+          "season": 1,
+          "episode": "ep-2",
+          "rev": 6
+        },
+        {
+          "season": 2,
+          "episode": "ep-2",
+          "rev": 7
+        }
+      ],
+      "progress": [
+        {
+          "season": 1,
+          "vod": "101",
+          "rev": 4,
+          "episode": "ep-1",
+          "edition": "main",
+          "position": 3896251,
+          "completed": true,
+          "duration": 3900220
+        },
+        {
+          "season": 1,
+          "vod": "101",
+          "rev": 6,
+          "episode": "ep-2",
+          "edition": "main",
+          "position": 14964,
+          "completed": false,
+          "duration": 3900220
+        },
+        {
+          "season": 2,
+          "vod": "202",
+          "rev": 5,
+          "episode": "ep-1",
+          "edition": "main",
+          "position": 3900220,
+          "completed": true,
+          "duration": 3900220
+        },
+        {
+          "season": 2,
+          "vod": "202",
+          "rev": 8,
+          "episode": "ep-2",
+          "edition": "main",
+          "position": 74140,
+          "completed": false,
+          "duration": 3900220
+        }
+      ]
+    },
+    "restored": {
+      "rev": 10,
+      "history": [
+        {
+          "season": 1,
+          "episode": "ep-2",
+          "rev": 6
+        },
+        {
+          "season": 2,
+          "episode": "ep-2",
+          "rev": 7
+        }
+      ],
+      "progress": [
+        {
+          "season": 1,
+          "vod": "101",
+          "rev": 4,
+          "episode": "ep-1",
+          "edition": "main",
+          "position": 3896251,
+          "completed": true,
+          "duration": 3900220
+        },
+        {
+          "season": 1,
+          "vod": "101",
+          "rev": 10,
+          "episode": "ep-2",
+          "edition": "main",
+          "position": 74429,
+          "completed": false,
+          "duration": 3900220
+        },
+        {
+          "season": 2,
+          "vod": "202",
+          "rev": 5,
+          "episode": "ep-1",
+          "edition": "main",
+          "position": 3900220,
+          "completed": true,
+          "duration": 3900220
+        },
+        {
+          "season": 2,
+          "vod": "202",
+          "rev": 8,
+          "episode": "ep-2",
+          "edition": "main",
+          "position": 74140,
+          "completed": false,
+          "duration": 3900220
+        }
+      ]
+    },
+    "tv-owner": {
+      "rev": 12,
+      "history": [
+        {
+          "season": 1,
+          "episode": "ep-2",
+          "rev": 6
+        },
+        {
+          "season": 2,
+          "episode": "ep-2",
+          "rev": 7
+        }
+      ],
+      "progress": [
+        {
+          "season": 1,
+          "vod": "101",
+          "rev": 4,
+          "episode": "ep-1",
+          "edition": "main",
+          "position": 3896251,
+          "completed": true,
+          "duration": 3900220
+        },
+        {
+          "season": 1,
+          "vod": "101",
+          "rev": 12,
+          "episode": "ep-2",
+          "edition": "main",
+          "position": 84478,
+          "completed": false,
+          "duration": 3900220
+        },
+        {
+          "season": 2,
+          "vod": "202",
+          "rev": 5,
+          "episode": "ep-1",
+          "edition": "main",
+          "position": 3900220,
+          "completed": true,
+          "duration": 3900220
+        },
+        {
+          "season": 2,
+          "vod": "202",
+          "rev": 8,
+          "episode": "ep-2",
+          "edition": "main",
+          "position": 74140,
+          "completed": false,
+          "duration": 3900220
+        }
+      ]
+    },
+    "stale": {
+      "rev": 12,
+      "history": [
+        {
+          "season": 1,
+          "episode": "ep-2",
+          "rev": 6
+        },
+        {
+          "season": 2,
+          "episode": "ep-2",
+          "rev": 7
+        }
+      ],
+      "progress": [
+        {
+          "season": 1,
+          "vod": "101",
+          "rev": 4,
+          "episode": "ep-1",
+          "edition": "main",
+          "position": 3896251,
+          "completed": true,
+          "duration": 3900220
+        },
+        {
+          "season": 1,
+          "vod": "101",
+          "rev": 12,
+          "episode": "ep-2",
+          "edition": "main",
+          "position": 84478,
+          "completed": false,
+          "duration": 3900220
+        },
+        {
+          "season": 2,
+          "vod": "202",
+          "rev": 5,
+          "episode": "ep-1",
+          "edition": "main",
+          "position": 3900220,
+          "completed": true,
+          "duration": 3900220
+        },
+        {
+          "season": 2,
+          "vod": "202",
+          "rev": 8,
+          "episode": "ep-2",
+          "edition": "main",
+          "position": 74140,
+          "completed": false,
+          "duration": 3900220
+        }
+      ]
+    },
+    "resolved": {
+      "rev": 14,
+      "history": [
+        {
+          "season": 1,
+          "episode": "ep-2",
+          "rev": 6
+        },
+        {
+          "season": 2,
+          "episode": "ep-2",
+          "rev": 7
+        }
+      ],
+      "progress": [
+        {
+          "season": 1,
+          "vod": "101",
+          "rev": 4,
+          "episode": "ep-1",
+          "edition": "main",
+          "position": 3896251,
+          "completed": true,
+          "duration": 3900220
+        },
+        {
+          "season": 1,
+          "vod": "101",
+          "rev": 14,
+          "episode": "ep-2",
+          "edition": "main",
+          "position": 94832,
+          "completed": false,
+          "duration": 3900220
+        },
+        {
+          "season": 2,
+          "vod": "202",
+          "rev": 5,
+          "episode": "ep-1",
+          "edition": "main",
+          "position": 3900220,
+          "completed": true,
+          "duration": 3900220
+        },
+        {
+          "season": 2,
+          "vod": "202",
+          "rev": 8,
+          "episode": "ep-2",
+          "edition": "main",
+          "position": 74140,
+          "completed": false,
+          "duration": 3900220
+        }
+      ]
+    },
+    "recovered": {
+      "rev": 16,
+      "history": [
+        {
+          "season": 1,
+          "episode": "ep-2",
+          "rev": 6
+        },
+        {
+          "season": 2,
+          "episode": "ep-2",
+          "rev": 7
+        }
+      ],
+      "progress": [
+        {
+          "season": 1,
+          "vod": "101",
+          "rev": 4,
+          "episode": "ep-1",
+          "edition": "main",
+          "position": 3896251,
+          "completed": true,
+          "duration": 3900220
+        },
+        {
+          "season": 1,
+          "vod": "101",
+          "rev": 16,
+          "episode": "ep-2",
+          "edition": "main",
+          "position": 104117,
+          "completed": false,
+          "duration": 3900220
+        },
+        {
+          "season": 2,
+          "vod": "202",
+          "rev": 5,
+          "episode": "ep-1",
+          "edition": "main",
+          "position": 3900220,
+          "completed": true,
+          "duration": 3900220
+        },
+        {
+          "season": 2,
+          "vod": "202",
+          "rev": 8,
+          "episode": "ep-2",
+          "edition": "main",
+          "position": 74140,
+          "completed": false,
+          "duration": 3900220
+        }
+      ]
+    },
+    "post-seek": {
+      "rev": 19,
+      "history": [
+        {
+          "season": 1,
+          "episode": "ep-2",
+          "rev": 6
+        },
+        {
+          "season": 2,
+          "episode": "ep-2",
+          "rev": 7
+        }
+      ],
+      "progress": [
+        {
+          "season": 1,
+          "vod": "101",
+          "rev": 4,
+          "episode": "ep-1",
+          "edition": "main",
+          "position": 3896251,
+          "completed": true,
+          "duration": 3900220
+        },
+        {
+          "season": 1,
+          "vod": "101",
+          "rev": 19,
+          "episode": "ep-2",
+          "edition": "main",
+          "position": 60023,
+          "completed": false,
+          "duration": 3900220
+        },
+        {
+          "season": 2,
+          "vod": "202",
+          "rev": 5,
+          "episode": "ep-1",
+          "edition": "main",
+          "position": 3900220,
+          "completed": true,
+          "duration": 3900220
+        },
+        {
+          "season": 2,
+          "vod": "202",
+          "rev": 8,
+          "episode": "ep-2",
+          "edition": "main",
+          "position": 74140,
+          "completed": false,
+          "duration": 3900220
+        }
+      ]
+    },
+    "dual": {
+      "rev": 10,
+      "history": [
+        {
+          "season": 1,
+          "episode": "ep-2",
+          "rev": 6
+        },
+        {
+          "season": 2,
+          "episode": "ep-2",
+          "rev": 7
+        }
+      ],
+      "progress": [
+        {
+          "season": 1,
+          "vod": "101",
+          "rev": 4,
+          "episode": "ep-1",
+          "edition": "main",
+          "position": 3896251,
+          "completed": true,
+          "duration": 3900220
+        },
+        {
+          "season": 1,
+          "vod": "101",
+          "rev": 10,
+          "episode": "ep-2",
+          "edition": "main",
+          "position": 74429,
+          "completed": false,
+          "duration": 3900220
+        },
+        {
+          "season": 2,
+          "vod": "202",
+          "rev": 5,
+          "episode": "ep-1",
+          "edition": "main",
+          "position": 3900220,
+          "completed": true,
+          "duration": 3900220
+        },
+        {
+          "season": 2,
+          "vod": "202",
+          "rev": 8,
+          "episode": "ep-2",
+          "edition": "main",
+          "position": 74140,
+          "completed": false,
+          "duration": 3900220
+        }
+      ]
+    },
+    "late-buffer": {
+      "rev": 12,
+      "history": [
+        {
+          "season": 1,
+          "episode": "ep-2",
+          "rev": 6
+        },
+        {
+          "season": 2,
+          "episode": "ep-2",
+          "rev": 7
+        }
+      ],
+      "progress": [
+        {
+          "season": 1,
+          "vod": "101",
+          "rev": 4,
+          "episode": "ep-1",
+          "edition": "main",
+          "position": 3896251,
+          "completed": true,
+          "duration": 3900220
+        },
+        {
+          "season": 1,
+          "vod": "101",
+          "rev": 12,
+          "episode": "ep-2",
+          "edition": "main",
+          "position": 84478,
+          "completed": false,
+          "duration": 3900220
+        },
+        {
+          "season": 2,
+          "vod": "202",
+          "rev": 5,
+          "episode": "ep-1",
+          "edition": "main",
+          "position": 3900220,
+          "completed": true,
+          "duration": 3900220
+        },
+        {
+          "season": 2,
+          "vod": "202",
+          "rev": 8,
+          "episode": "ep-2",
+          "edition": "main",
+          "position": 74140,
+          "completed": false,
+          "duration": 3900220
+        }
+      ]
+    },
+    "quick": {
+      "rev": 16,
+      "history": [
+        {
+          "season": 1,
+          "episode": "ep-2",
+          "rev": 6
+        },
+        {
+          "season": 2,
+          "episode": "ep-2",
+          "rev": 7
+        }
+      ],
+      "progress": [
+        {
+          "season": 1,
+          "vod": "101",
+          "rev": 4,
+          "episode": "ep-1",
+          "edition": "main",
+          "position": 3896251,
+          "completed": true,
+          "duration": 3900220
+        },
+        {
+          "season": 1,
+          "vod": "101",
+          "rev": 16,
+          "episode": "ep-2",
+          "edition": "main",
+          "position": 104117,
+          "completed": false,
+          "duration": 3900220
+        },
+        {
+          "season": 2,
+          "vod": "202",
+          "rev": 5,
+          "episode": "ep-1",
+          "edition": "main",
+          "position": 3900220,
+          "completed": true,
+          "duration": 3900220
+        },
+        {
+          "season": 2,
+          "vod": "202",
+          "rev": 8,
+          "episode": "ep-2",
+          "edition": "main",
+          "position": 74140,
+          "completed": false,
+          "duration": 3900220
+        }
+      ]
+    },
+    "drag": {
+      "rev": 19,
+      "history": [
+        {
+          "season": 1,
+          "episode": "ep-2",
+          "rev": 6
+        },
+        {
+          "season": 2,
+          "episode": "ep-2",
+          "rev": 7
+        }
+      ],
+      "progress": [
+        {
+          "season": 1,
+          "vod": "101",
+          "rev": 4,
+          "episode": "ep-1",
+          "edition": "main",
+          "position": 3896251,
+          "completed": true,
+          "duration": 3900220
+        },
+        {
+          "season": 1,
+          "vod": "101",
+          "rev": 19,
+          "episode": "ep-2",
+          "edition": "main",
+          "position": 60023,
+          "completed": false,
+          "duration": 3900220
+        },
+        {
+          "season": 2,
+          "vod": "202",
+          "rev": 5,
+          "episode": "ep-1",
+          "edition": "main",
+          "position": 3900220,
+          "completed": true,
+          "duration": 3900220
+        },
+        {
+          "season": 2,
+          "vod": "202",
+          "rev": 8,
+          "episode": "ep-2",
+          "edition": "main",
+          "position": 74140,
+          "completed": false,
+          "duration": 3900220
+        }
+      ]
+    },
+    "tv-drag": {
+      "rev": 25,
+      "history": [
+        {
+          "season": 1,
+          "episode": "ep-2",
+          "rev": 6
+        },
+        {
+          "season": 2,
+          "episode": "ep-2",
+          "rev": 7
+        }
+      ],
+      "progress": [
+        {
+          "season": 1,
+          "vod": "101",
+          "rev": 4,
+          "episode": "ep-1",
+          "edition": "main",
+          "position": 3896251,
+          "completed": true,
+          "duration": 3900220
+        },
+        {
+          "season": 1,
+          "vod": "101",
+          "rev": 19,
+          "episode": "ep-2",
+          "edition": "main",
+          "position": 60023,
+          "completed": false,
+          "duration": 3900220
+        },
+        {
+          "season": 2,
+          "vod": "202",
+          "rev": 5,
+          "episode": "ep-1",
+          "edition": "main",
+          "position": 3900220,
+          "completed": true,
+          "duration": 3900220
+        },
+        {
+          "season": 2,
+          "vod": "202",
+          "rev": 25,
+          "episode": "ep-2",
+          "edition": "main",
+          "position": 28769,
+          "completed": false,
+          "duration": 3900220
+        }
+      ]
+    },
+    "tv-last": {
+      "rev": 27,
+      "history": [
+        {
+          "season": 1,
+          "episode": "ep-2",
+          "rev": 6
+        },
+        {
+          "season": 2,
+          "episode": "ep-2",
+          "rev": 7
+        }
+      ],
+      "progress": [
+        {
+          "season": 1,
+          "vod": "101",
+          "rev": 4,
+          "episode": "ep-1",
+          "edition": "main",
+          "position": 3896251,
+          "completed": true,
+          "duration": 3900220
+        },
+        {
+          "season": 1,
+          "vod": "101",
+          "rev": 27,
+          "episode": "ep-2",
+          "edition": "main",
+          "position": 60023,
+          "completed": false,
+          "duration": 3900220
+        },
+        {
+          "season": 2,
+          "vod": "202",
+          "rev": 5,
+          "episode": "ep-1",
+          "edition": "main",
+          "position": 3900220,
+          "completed": true,
+          "duration": 3900220
+        },
+        {
+          "season": 2,
+          "vod": "202",
+          "rev": 26,
+          "episode": "ep-2",
+          "edition": "main",
+          "position": 40767,
+          "completed": false,
+          "duration": 3900220
+        }
+      ]
+    },
+    "returned": {
+      "rev": 27,
+      "history": [
+        {
+          "season": 1,
+          "episode": "ep-2",
+          "rev": 6
+        },
+        {
+          "season": 2,
+          "episode": "ep-2",
+          "rev": 7
+        }
+      ],
+      "progress": [
+        {
+          "season": 1,
+          "vod": "101",
+          "rev": 4,
+          "episode": "ep-1",
+          "edition": "main",
+          "position": 3896251,
+          "completed": true,
+          "duration": 3900220
+        },
+        {
+          "season": 1,
+          "vod": "101",
+          "rev": 27,
+          "episode": "ep-2",
+          "edition": "main",
+          "position": 60023,
+          "completed": false,
+          "duration": 3900220
+        },
+        {
+          "season": 2,
+          "vod": "202",
+          "rev": 5,
+          "episode": "ep-1",
+          "edition": "main",
+          "position": 3900220,
+          "completed": true,
+          "duration": 3900220
+        },
+        {
+          "season": 2,
+          "vod": "202",
+          "rev": 26,
+          "episode": "ep-2",
+          "edition": "main",
+          "position": 40767,
+          "completed": false,
+          "duration": 3900220
+        }
+      ]
+    }
+  },
+  "nearEnd": [
+    {
+      "relative": 3897.053,
+      "revision": 4,
+      "rows": [
+        {
+          "season": 1,
+          "kind": "history",
+          "rev": 1,
+          "episode": "ep-1"
+        },
+        {
+          "season": 2,
+          "kind": "history",
+          "rev": 3,
+          "episode": "ep-1"
+        },
+        {
+          "season": 2,
+          "kind": "progress",
+          "rev": 3,
+          "episode": "ep-1",
+          "position": 14963,
+          "completed": false,
+          "duration": 3900220
+        },
+        {
+          "season": 1,
+          "kind": "progress",
+          "rev": 4,
+          "episode": "ep-1",
+          "position": 3896251,
+          "completed": true,
+          "duration": 3900220
+        }
+      ],
+      "source": {
+        "primary.catalogue": 4,
+        "primary.search": 6,
+        "sample.requests": 2,
+        "vod.101.ep.1.requests": 1,
+        "sample.bytes": 243042242,
+        "vod.202.ep.1.requests": 1
+      }
+    },
+    {
+      "relative": 3900.666,
+      "revision": 4,
+      "rows": [
+        {
+          "season": 1,
+          "kind": "history",
+          "rev": 1,
+          "episode": "ep-1"
+        },
+        {
+          "season": 2,
+          "kind": "history",
+          "rev": 3,
+          "episode": "ep-1"
+        },
+        {
+          "season": 2,
+          "kind": "progress",
+          "rev": 3,
+          "episode": "ep-1",
+          "position": 14963,
+          "completed": false,
+          "duration": 3900220
+        },
+        {
+          "season": 1,
+          "kind": "progress",
+          "rev": 4,
+          "episode": "ep-1",
+          "position": 3896251,
+          "completed": true,
+          "duration": 3900220
+        }
+      ],
+      "source": {
+        "primary.catalogue": 4,
+        "primary.search": 6,
+        "sample.requests": 3,
+        "vod.101.ep.1.requests": 1,
+        "sample.bytes": 250316738,
+        "vod.202.ep.1.requests": 1,
+        "vod.101.ep.2.requests": 1
+      }
+    },
+    {
+      "relative": 3900.99,
+      "revision": 4,
+      "rows": [
+        {
+          "season": 1,
+          "kind": "history",
+          "rev": 1,
+          "episode": "ep-1"
+        },
+        {
+          "season": 2,
+          "kind": "history",
+          "rev": 3,
+          "episode": "ep-1"
+        },
+        {
+          "season": 2,
+          "kind": "progress",
+          "rev": 3,
+          "episode": "ep-1",
+          "position": 14963,
+          "completed": false,
+          "duration": 3900220
+        },
+        {
+          "season": 1,
+          "kind": "progress",
+          "rev": 4,
+          "episode": "ep-1",
+          "position": 3896251,
+          "completed": true,
+          "duration": 3900220
+        }
+      ],
+      "source": {
+        "primary.catalogue": 4,
+        "primary.search": 6,
+        "sample.requests": 4,
+        "vod.101.ep.1.requests": 1,
+        "sample.bytes": 257198018,
+        "vod.202.ep.1.requests": 1,
+        "vod.101.ep.2.requests": 1,
+        "vod.202.ep.2.requests": 1
+      }
+    },
+    {
+      "relative": 3901.314,
+      "revision": 5,
+      "rows": [
+        {
+          "season": 1,
+          "kind": "history",
+          "rev": 1,
+          "episode": "ep-1"
+        },
+        {
+          "season": 2,
+          "kind": "history",
+          "rev": 3,
+          "episode": "ep-1"
+        },
+        {
+          "season": 1,
+          "kind": "progress",
+          "rev": 4,
+          "episode": "ep-1",
+          "position": 3896251,
+          "completed": true,
+          "duration": 3900220
+        },
+        {
+          "season": 2,
+          "kind": "progress",
+          "rev": 5,
+          "episode": "ep-1",
+          "position": 3900220,
+          "completed": true,
+          "duration": 3900220
+        }
+      ],
+      "source": {
+        "primary.catalogue": 4,
+        "primary.search": 6,
+        "sample.requests": 4,
+        "vod.101.ep.1.requests": 1,
+        "sample.bytes": 257198018,
+        "vod.202.ep.1.requests": 1,
+        "vod.101.ep.2.requests": 1,
+        "vod.202.ep.2.requests": 1
+      }
+    },
+    {
+      "relative": 3916.074,
+      "revision": 6,
+      "rows": [
+        {
+          "season": 2,
+          "kind": "history",
+          "rev": 3,
+          "episode": "ep-1"
+        },
+        {
+          "season": 1,
+          "kind": "progress",
+          "rev": 4,
+          "episode": "ep-1",
+          "position": 3896251,
+          "completed": true,
+          "duration": 3900220
+        },
+        {
+          "season": 2,
+          "kind": "progress",
+          "rev": 5,
+          "episode": "ep-1",
+          "position": 3900220,
+          "completed": true,
+          "duration": 3900220
+        },
+        {
+          "season": 1,
+          "kind": "history",
+          "rev": 6,
+          "episode": "ep-2"
+        },
+        {
+          "season": 1,
+          "kind": "progress",
+          "rev": 6,
+          "episode": "ep-2",
+          "position": 14964,
+          "completed": false,
+          "duration": 3900220
+        }
+      ],
+      "source": {
+        "primary.catalogue": 4,
+        "primary.search": 6,
+        "sample.requests": 4,
+        "vod.101.ep.1.requests": 1,
+        "sample.bytes": 257198018,
+        "vod.202.ep.1.requests": 1,
+        "vod.101.ep.2.requests": 1,
+        "vod.202.ep.2.requests": 1
+      }
+    },
+    {
+      "relative": 3916.401,
+      "revision": 7,
+      "rows": [
+        {
+          "season": 1,
+          "kind": "progress",
+          "rev": 4,
+          "episode": "ep-1",
+          "position": 3896251,
+          "completed": true,
+          "duration": 3900220
+        },
+        {
+          "season": 2,
+          "kind": "progress",
+          "rev": 5,
+          "episode": "ep-1",
+          "position": 3900220,
+          "completed": true,
+          "duration": 3900220
+        },
+        {
+          "season": 1,
+          "kind": "history",
+          "rev": 6,
+          "episode": "ep-2"
+        },
+        {
+          "season": 1,
+          "kind": "progress",
+          "rev": 6,
+          "episode": "ep-2",
+          "position": 14964,
+          "completed": false,
+          "duration": 3900220
+        },
+        {
+          "season": 2,
+          "kind": "history",
+          "rev": 7,
+          "episode": "ep-2"
+        },
+        {
+          "season": 2,
+          "kind": "progress",
+          "rev": 7,
+          "episode": "ep-2",
+          "position": 14969,
+          "completed": false,
+          "duration": 3900220
+        }
+      ],
+      "source": {
+        "primary.catalogue": 4,
+        "primary.search": 6,
+        "sample.requests": 4,
+        "vod.101.ep.1.requests": 1,
+        "sample.bytes": 257198018,
+        "vod.202.ep.1.requests": 1,
+        "vod.101.ep.2.requests": 1,
+        "vod.202.ep.2.requests": 1
+      }
+    },
+    {
+      "relative": 3960.359,
+      "revision": 7,
+      "rows": [
+        {
+          "season": 1,
+          "kind": "progress",
+          "rev": 4,
+          "episode": "ep-1",
+          "position": 3896251,
+          "completed": true,
+          "duration": 3900220
+        },
+        {
+          "season": 2,
+          "kind": "progress",
+          "rev": 5,
+          "episode": "ep-1",
+          "position": 3900220,
+          "completed": true,
+          "duration": 3900220
+        },
+        {
+          "season": 1,
+          "kind": "history",
+          "rev": 6,
+          "episode": "ep-2"
+        },
+        {
+          "season": 1,
+          "kind": "progress",
+          "rev": 6,
+          "episode": "ep-2",
+          "position": 14964,
+          "completed": false,
+          "duration": 3900220
+        },
+        {
+          "season": 2,
+          "kind": "history",
+          "rev": 7,
+          "episode": "ep-2"
+        },
+        {
+          "season": 2,
+          "kind": "progress",
+          "rev": 7,
+          "episode": "ep-2",
+          "position": 14969,
+          "completed": false,
+          "duration": 3900220
+        }
+      ],
+      "source": {
+        "primary.catalogue": 4,
+        "primary.search": 6,
+        "sample.requests": 4,
+        "vod.101.ep.1.requests": 1,
+        "sample.bytes": 261326786,
+        "vod.202.ep.1.requests": 1,
+        "vod.101.ep.2.requests": 1,
+        "vod.202.ep.2.requests": 1
+      }
+    }
+  ],
+  "nextEpisodeChecks": [
+    {
+      "relative": 3924.748,
+      "mobile": true,
+      "tv": true
+    },
+    {
+      "relative": 3943.738,
+      "mobile": true,
+      "tv": true
+    },
+    {
+      "relative": 3958.317,
+      "mobile": true,
+      "tv": true
+    }
+  ],
+  "afterLongRun": {
+    "events": [
+      {
+        "s": 3975.389,
+        "ops": [
+          [
+            "progress.update",
+            "ep-2",
+            74140,
+            "tick",
+            null,
+            3900220
+          ]
+        ]
+      },
+      {
+        "s": 3996.338,
+        "ops": [
+          [
+            "progress.update",
+            "ep-2",
+            67845,
+            "tick",
+            null,
+            3900220
+          ]
+        ]
+      },
+      {
+        "s": 3996.36,
+        "ops": [
+          [
+            "progress.update",
+            "ep-2",
+            74429,
+            "tick",
+            null,
+            3900220
+          ]
+        ]
+      },
+      {
+        "s": 4053.921,
+        "ops": [
+          [
+            "progress.update",
+            "ep-2",
+            74429,
+            "takeover",
+            null,
+            3900220
+          ]
+        ]
+      },
+      {
+        "s": 4054.446,
+        "ops": [
+          [
+            "progress.update",
+            "ep-2",
+            84478,
+            "tick",
+            null,
+            3900220
+          ]
+        ]
+      },
+      {
+        "s": 4075.665,
+        "ops": [
+          [
+            "progress.update",
+            "ep-2",
+            94832,
+            "tick",
+            null,
+            3900220
+          ]
+        ]
+      },
+      {
+        "s": 4098.379,
+        "ops": [
+          [
+            "progress.update",
+            "ep-2",
+            84478,
+            "takeover",
+            null,
+            3900220
+          ]
+        ]
+      },
+      {
+        "s": 4098.897,
+        "ops": [
+          [
+            "progress.update",
+            "ep-2",
+            94832,
+            "seek",
+            null,
+            3900220
+          ]
+        ]
+      },
+      {
+        "s": 4191.724,
+        "ops": [
+          [
+            "progress.update",
+            "ep-2",
+            94832,
+            "takeover",
+            null,
+            3900220
+          ]
+        ]
+      },
+      {
+        "s": 4192.25,
+        "ops": [
+          [
+            "progress.update",
+            "ep-2",
+            104117,
+            "tick",
+            null,
+            3900220
+          ]
+        ]
+      },
+      {
+        "s": 4261.308,
+        "ops": [
+          [
+            "progress.update",
+            "ep-2",
+            104117,
+            "takeover",
+            null,
+            3900220
+          ]
+        ]
+      },
+      {
+        "s": 4261.836,
+        "ops": [
+          [
+            "progress.update",
+            "ep-2",
+            112452,
+            "tick",
+            null,
+            3900220
+          ]
+        ]
+      },
+      {
+        "s": 4262.56,
+        "ops": [
+          [
+            "progress.update",
+            "ep-2",
+            60023,
+            "seek",
+            null,
+            3900220
+          ]
+        ]
+      },
+      {
+        "s": 4351.746,
+        "ops": [
+          [
+            "progress.update",
+            "ep-2",
+            103747,
+            "seek",
+            null,
+            3900220
+          ]
+        ]
+      },
+      {
+        "s": 4352.166,
+        "ops": [
+          [
+            "progress.update",
+            "ep-2",
+            88769,
+            "seek",
+            null,
+            3900220
+          ]
+        ]
+      },
+      {
+        "s": 4352.546,
+        "ops": [
+          [
+            "progress.update",
+            "ep-2",
+            73769,
+            "seek",
+            null,
+            3900220
+          ]
+        ]
+      },
+      {
+        "s": 4352.843,
+        "ops": [
+          [
+            "progress.update",
+            "ep-2",
+            58769,
+            "seek",
+            null,
+            3900220
+          ]
+        ]
+      },
+      {
+        "s": 4353.115,
+        "ops": [
+          [
+            "progress.update",
+            "ep-2",
+            43769,
+            "seek",
+            null,
+            3900220
+          ]
+        ]
+      },
+      {
+        "s": 4353.426,
+        "ops": [
+          [
+            "progress.update",
+            "ep-2",
+            28769,
+            "seek",
+            null,
+            3900220
+          ]
+        ]
+      },
+      {
+        "s": 4365.812,
+        "ops": [
+          [
+            "progress.update",
+            "ep-2",
+            40767,
+            "tick",
+            null,
+            3900220
+          ]
+        ]
+      },
+      {
+        "s": 4447.454,
+        "ops": [
+          [
+            "progress.update",
+            "ep-2",
+            60023,
+            "takeover",
+            null,
+            3900220
+          ]
+        ]
+      }
+    ],
+    "libraryResponses": {
+      "library": {
+        "n": 33,
+        "codes": {
+          "200": 32,
+          "409": 1
+        },
+        "inBytes": 9994,
+        "outBytes": 20688
+      }
+    },
+    "streams": [
+      {
+        "s": 4042.953,
+        "vod": "101",
+        "ep": 2,
+        "route": "sample"
+      },
+      {
+        "s": 4043.153,
+        "vod": "101",
+        "ep": 2,
+        "route": "sample"
+      },
+      {
+        "s": 4043.159,
+        "vod": "101",
+        "ep": 2,
+        "route": "sample"
+      },
+      {
+        "s": 4043.367,
+        "vod": "101",
+        "ep": 2,
+        "route": "sample"
+      },
+      {
+        "s": 4178.353,
+        "vod": "101",
+        "ep": 2,
+        "route": "sample"
+      },
+      {
+        "s": 4178.648,
+        "vod": "101",
+        "ep": 2,
+        "route": "backup1"
+      },
+      {
+        "s": 4178.927,
+        "vod": "101",
+        "ep": 2,
+        "route": "backup1"
+      },
+      {
+        "s": 4230.604,
+        "vod": "101",
+        "ep": 2,
+        "route": "sample"
+      },
+      {
+        "s": 4230.644,
+        "vod": "101",
+        "ep": 2,
+        "route": "backup1"
+      },
+      {
+        "s": 4230.838,
+        "vod": "101",
+        "ep": 2,
+        "route": "backup1"
+      },
+      {
+        "s": 4252.237,
+        "vod": "101",
+        "ep": 2,
+        "route": "backup1"
+      },
+      {
+        "s": 4252.442,
+        "vod": "101",
+        "ep": 2,
+        "route": "backup1"
+      },
+      {
+        "s": 4262.121,
+        "vod": "101",
+        "ep": 2,
+        "route": "backup1"
+      },
+      {
+        "s": 4303.236,
+        "vod": "202",
+        "ep": 2,
+        "route": "sample"
+      },
+      {
+        "s": 4303.3,
+        "vod": "202",
+        "ep": 2,
+        "route": "backup1"
+      },
+      {
+        "s": 4303.638,
+        "vod": "202",
+        "ep": 2,
+        "route": "backup1"
+      },
+      {
+        "s": 4351.457,
+        "vod": "202",
+        "ep": 2,
+        "route": "backup1"
+      },
+      {
+        "s": 4351.508,
+        "vod": "202",
+        "ep": 2,
+        "route": "backup1"
+      },
+      {
+        "s": 4351.554,
+        "vod": "202",
+        "ep": 2,
+        "route": "backup1"
+      },
+      {
+        "s": 4351.557,
+        "vod": "202",
+        "ep": 2,
+        "route": "backup1"
+      },
+      {
+        "s": 4351.574,
+        "vod": "202",
+        "ep": 2,
+        "route": "backup1"
+      },
+      {
+        "s": 4351.634,
+        "vod": "202",
+        "ep": 2,
+        "route": "backup1"
+      },
+      {
+        "s": 4351.647,
+        "vod": "202",
+        "ep": 2,
+        "route": "backup1"
+      },
+      {
+        "s": 4351.658,
+        "vod": "202",
+        "ep": 2,
+        "route": "backup1"
+      },
+      {
+        "s": 4351.664,
+        "vod": "202",
+        "ep": 2,
+        "route": "backup1"
+      },
+      {
+        "s": 4351.707,
+        "vod": "202",
+        "ep": 2,
+        "route": "backup1"
+      },
+      {
+        "s": 4351.958,
+        "vod": "202",
+        "ep": 2,
+        "route": "backup1"
+      },
+      {
+        "s": 4352.36,
+        "vod": "202",
+        "ep": 2,
+        "route": "backup1"
+      },
+      {
+        "s": 4352.395,
+        "vod": "202",
+        "ep": 2,
+        "route": "backup1"
+      },
+      {
+        "s": 4352.604,
+        "vod": "202",
+        "ep": 2,
+        "route": "backup1"
+      },
+      {
+        "s": 4352.786,
+        "vod": "202",
+        "ep": 2,
+        "route": "backup1"
+      },
+      {
+        "s": 4352.872,
+        "vod": "202",
+        "ep": 2,
+        "route": "backup1"
+      },
+      {
+        "s": 4353.004,
+        "vod": "202",
+        "ep": 2,
+        "route": "backup1"
+      },
+      {
+        "s": 4353.326,
+        "vod": "202",
+        "ep": 2,
+        "route": "backup1"
+      },
+      {
+        "s": 4445.441,
+        "vod": "101",
+        "ep": 2,
+        "route": "sample"
+      },
+      {
+        "s": 4445.501,
+        "vod": "101",
+        "ep": 2,
+        "route": "backup1"
+      },
+      {
+        "s": 4445.798,
+        "vod": "101",
+        "ep": 2,
+        "route": "backup1"
+      }
+    ],
+    "originCounterSteps": {
+      "before": {
+        "primary.catalogue": 7,
+        "primary.search": 12,
+        "sample.requests": 8,
+        "vod.101.ep.1.requests": 1,
+        "sample.bytes": 321554370,
+        "vod.202.ep.1.requests": 1,
+        "vod.101.ep.2.requests": 5,
+        "vod.202.ep.2.requests": 1,
+        "primary.details": 4
+      },
+      "tv": {
+        "primary.catalogue": 10,
+        "primary.search": 13,
+        "sample.requests": 9,
+        "vod.101.ep.1.requests": 1,
+        "sample.bytes": 321554370,
+        "vod.202.ep.1.requests": 1,
+        "vod.101.ep.2.requests": 8,
+        "vod.202.ep.2.requests": 1,
+        "primary.details": 4,
+        "sample.status404": 1,
+        "backup1.requests": 2,
+        "backup1.bytes": 18808832
+      },
+      "quick": {
+        "primary.catalogue": 13,
+        "primary.search": 14,
+        "sample.requests": 10,
+        "vod.101.ep.1.requests": 1,
+        "sample.bytes": 321554370,
+        "vod.202.ep.1.requests": 1,
+        "vod.101.ep.2.requests": 11,
+        "vod.202.ep.2.requests": 1,
+        "primary.details": 4,
+        "sample.status404": 2,
+        "backup1.requests": 4,
+        "backup1.bytes": 50987008
+      },
+      "tv-quick": {
+        "primary.catalogue": 13,
+        "primary.search": 16,
+        "sample.requests": 11,
+        "vod.101.ep.1.requests": 1,
+        "sample.bytes": 321554370,
+        "vod.202.ep.1.requests": 1,
+        "vod.101.ep.2.requests": 14,
+        "vod.202.ep.2.requests": 4,
+        "primary.details": 5,
+        "sample.status404": 3,
+        "backup1.requests": 9,
+        "backup1.bytes": 118095872
+      },
+      "tv-last": {
+        "primary.catalogue": 16,
+        "primary.search": 18,
+        "sample.requests": 12,
+        "vod.101.ep.1.requests": 1,
+        "sample.bytes": 321554370,
+        "vod.202.ep.1.requests": 1,
+        "vod.101.ep.2.requests": 17,
+        "vod.202.ep.2.requests": 22,
+        "primary.details": 6,
+        "sample.status404": 4,
+        "backup1.requests": 29,
+        "backup1.bytes": 182648832
+      }
+    },
+    "offlineReplay": "Pad 67,845 ms (leave fullscreen) and 74,429 ms (exit) recovered in order when the transport was restored. No manual sync.",
+    "staleSession": "Both played S01E02 at 74,429 ms, TV took over and saved 84,478 ms. Incoming pad 94,832 ms received HTTP 409. Manual local choice then allowed seek.",
+    "separateSeasonReadbacks": "Pad viewed S01E02 at 01:00 and S02E02 at 00:40 after pulling r27."
+  }
+}

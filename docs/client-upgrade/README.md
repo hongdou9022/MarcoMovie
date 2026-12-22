@@ -1,5 +1,9 @@
 # CloudTV 客户端升级档案
 
+> **2026-12-22 · [CT-10 至 CT-15 实施与复测](android-library/ct10-15.md)**　[确认稿](design/cloudtv-review.html)已在安卓端实现。可播放卡片直达播放器。Web 增加直播及按账号配置的影视元数据。联调继续使用已有 8787 及用户的采集来源。现行包和测试范围以本条为准。
+
+> [AL14 第二阶段](android-library/al14-phase2.md)　当前 Android 产物与设备结果使用 phase2 标签。双端长播通过，存储候选仅在隔离副本测试。
+
 > [AL14 新会话交接](android-library/al14-handoff.md)　从已提交的 AL14 进度继续，S1 本地通过，S2～S6 分项接续。
 
 > [AL10 多集连播、跨线路续播、下架恢复与封面](android-library/al10-series-recovery.md)　按集独立保存，跨站关联需先确认同版和集号，来源不可用时保留原记录。封面在客户端按需补全。

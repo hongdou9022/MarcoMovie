@@ -1,0 +1,1117 @@
+{
+  "date": "2026-12-21",
+  "timeZone": "Asia/Shanghai",
+  "device": "MuMu #3 Android 12 (API 32)",
+  "layout": "1920x1080 TV, armeabi-v7a APK",
+  "video": "Local 65-minute synthetic playback fixture. Network catalogues and comment segments from real providers.",
+  "clock": "Milliseconds from CloudTvDanmu phase=start. Frame is first reported video frame. Visible is first on-screen comment. Absent events were not observed. Each median is computed independently.",
+  "counts": "First 30-second window before display filters, at most 600 per window. No account, playback address, response content or credential data.",
+  "groups": "Process cold samples resume the specified title and episode after restarting the app. Next samples switch episodes with an in-memory catalogue. Searches and retries during a running video have no new video frame.",
+  "notes": [
+    "Build labels identify separate temporary application versions. Never combine build medians.",
+    "The three ordinal cold-ep6 samples were identified visually as Tencent episode 6 and excluded from Youku.",
+    "The ordinal Bilibili retry occurred in the same process after waiting over ten minutes. No changes to the network or account."
+  ],
+  "gridApkSha256": {
+    "preview": "da75995161cd3d95317bdb970a3b294d14f9ebbfb69d7e1b44041f3e10363550",
+    "manual": "080388388c5a9b3c1993773b633348512ac1961ecfa6b48ee64cce5fc66fe148",
+    "groups": "c67ce605d128ce9ae5a11d64b4394ce743ce4b3fa0214b5e8d36b863a3a21a76",
+    "menu": "c69e3e1c789c926062f145e755956027ce8a46ba043912f4a715e6e437e63030",
+    "rowFocus": "097556e281ab1ac2da05aa1e8b26cb52dee434e163fe282187cd2906c77bb008",
+    "fixedFocus": "e89a43c055a483a16009a03ef42accba375ff2a455d875593385d76b82a820e1",
+    "ordinal": "d541c0c93c37c22e2ad284ac2360831ffc35f4a76337a0211aa2fb0f22397d3d",
+    "final": "a1abc8280f98311cb65e3513bc6d2bd549b067e514879d331afd91d6725c7039"
+  },
+  "developmentApkSha256": "83c68e7a79a7d093cb8e045cfd183e4eae73b2b7c795d76b43e1e57dc0d7e0a3",
+  "isolatedApkSha256": "4b7dc933d0eeb0eb3ea2299c0f94b1442911f5f5bebce4695a619ffeb731cb4a",
+  "scriptSha256": "f15294ef386f91f0b63db08bd61b74885646f6dba71b282d8e6cfc5bc612ecf4",
+  "temporaryApplicationsRemoved": true,
+  "mediansMs": {
+    "tencent-bound-cold": {
+      "frameMs": 442,
+      "windowMs": 1320,
+      "visibleMs": 1333,
+      "afterFrameMs": 854
+    },
+    "tencent-auto-cold": {
+      "frameMs": 412,
+      "windowMs": 1054,
+      "visibleMs": 1076,
+      "afterFrameMs": 658
+    },
+    "tencent-next-4-to-8": {
+      "frameMs": 225,
+      "windowMs": 259,
+      "visibleMs": 276,
+      "afterFrameMs": 48
+    },
+    "iqiyi-auto-cold": {
+      "frameMs": 508,
+      "windowMs": 2489,
+      "visibleMs": 2508,
+      "afterFrameMs": 1950
+    },
+    "youku-auto-cold": {
+      "frameMs": 427,
+      "windowMs": 1629,
+      "visibleMs": 1646,
+      "afterFrameMs": 1280
+    },
+    "tencent-cold-ep1": {
+      "frameMs": 522,
+      "windowMs": 1175,
+      "visibleMs": 1197,
+      "afterFrameMs": 675
+    },
+    "tencent-next-2-to-6": {
+      "frameMs": 211,
+      "windowMs": 183,
+      "visibleMs": 246,
+      "afterFrameMs": 33
+    },
+    "tencent-cold-ep6": {
+      "frameMs": 412,
+      "windowMs": 1040,
+      "visibleMs": 1050,
+      "afterFrameMs": 627
+    },
+    "youku-cold-ep1": {
+      "frameMs": 431,
+      "windowMs": 1710,
+      "visibleMs": 1722,
+      "afterFrameMs": 1300
+    },
+    "iqiyi-cold-ep1": {
+      "frameMs": 482,
+      "windowMs": 2368,
+      "visibleMs": 2377,
+      "afterFrameMs": 1895
+    },
+    "iqiyi-resume-ep1": {
+      "frameMs": 424,
+      "windowMs": 2740,
+      "visibleMs": 2748,
+      "afterFrameMs": 2251
+    },
+    "youku-resume-ep1": {
+      "frameMs": 425,
+      "windowMs": 1657,
+      "visibleMs": 1675,
+      "afterFrameMs": 1200
+    },
+    "tencent-resume-ep1": {
+      "frameMs": 474,
+      "windowMs": 1037,
+      "visibleMs": 1056,
+      "afterFrameMs": 591
+    },
+    "tencent-next-final": {
+      "frameMs": 291,
+      "windowMs": 204,
+      "visibleMs": 358,
+      "afterFrameMs": 34
+    }
+  },
+  "samples": [
+    {
+      "build": "preview",
+      "source": "tencent",
+      "mode": "enable",
+      "measurements": [
+        {
+          "startLocal": "18:02:59.157",
+          "firstGroupMs": 896,
+          "windowMs": 1223,
+          "windowCount": 596,
+          "byGroup": true,
+          "visibleMs": 1236,
+          "catalogMs": 1757
+        }
+      ]
+    },
+    {
+      "build": "preview",
+      "source": "tencent",
+      "mode": "next",
+      "measurements": [
+        {
+          "startLocal": "18:03:17.154",
+          "catalogMs": 13,
+          "windowMs": 188,
+          "windowCount": 600,
+          "byGroup": false,
+          "frameMs": 241,
+          "visibleMs": 267,
+          "afterFrameMs": 26
+        }
+      ]
+    },
+    {
+      "build": "manual",
+      "source": "tencent",
+      "mode": "bound-before-group",
+      "measurements": [
+        {
+          "startLocal": "18:11:53.836",
+          "frameMs": 519,
+          "catalogMs": 2376,
+          "windowMs": 2560,
+          "windowCount": 598,
+          "byGroup": false,
+          "visibleMs": 2579,
+          "afterFrameMs": 2060
+        }
+      ]
+    },
+    {
+      "build": "manual",
+      "source": "bilibili",
+      "mode": "manual",
+      "measurements": [
+        {
+          "startLocal": "18:12:34.250",
+          "catalogMs": 0,
+          "windowMs": 1053,
+          "windowCount": 37,
+          "byGroup": false,
+          "visibleMs": 1055
+        }
+      ]
+    },
+    {
+      "build": "groups",
+      "source": "bilibili",
+      "mode": "bound-cold",
+      "measurements": [
+        {
+          "startLocal": "18:17:19.231",
+          "frameMs": 507,
+          "firstGroupMs": 849,
+          "windowMs": 2176,
+          "windowCount": 29,
+          "byGroup": true,
+          "visibleMs": 2192,
+          "catalogMs": 2230,
+          "afterFrameMs": 1685
+        }
+      ]
+    },
+    {
+      "build": "groups",
+      "source": "tencent",
+      "mode": "bound-cold",
+      "measurements": [
+        {
+          "startLocal": "18:18:08.779",
+          "frameMs": 479,
+          "firstGroupMs": 804,
+          "windowMs": 1320,
+          "windowCount": 600,
+          "byGroup": true,
+          "visibleMs": 1333,
+          "catalogMs": 2106,
+          "afterFrameMs": 854
+        },
+        {
+          "startLocal": "18:18:47.272",
+          "frameMs": 442,
+          "firstGroupMs": 756,
+          "windowMs": 1098,
+          "windowCount": 598,
+          "byGroup": true,
+          "visibleMs": 1122,
+          "catalogMs": 1395,
+          "afterFrameMs": 680
+        },
+        {
+          "startLocal": "18:19:10.525",
+          "frameMs": 413,
+          "firstGroupMs": 777,
+          "windowMs": 1608,
+          "windowCount": 600,
+          "byGroup": true,
+          "visibleMs": 1618,
+          "catalogMs": 2477,
+          "afterFrameMs": 1205
+        }
+      ]
+    },
+    {
+      "build": "groups",
+      "source": "tencent",
+      "mode": "after-custom-cleared",
+      "measurements": [
+        {
+          "startLocal": "18:21:43.031",
+          "catalogMs": 12,
+          "windowMs": 218,
+          "windowCount": 600,
+          "byGroup": false,
+          "visibleMs": 225
+        }
+      ]
+    },
+    {
+      "build": "groups",
+      "source": "tencent",
+      "mode": "auto-cold",
+      "measurements": [
+        {
+          "startLocal": "18:22:14.826",
+          "frameMs": 412,
+          "firstGroupMs": 775,
+          "windowMs": 1210,
+          "windowCount": 600,
+          "byGroup": true,
+          "visibleMs": 1216,
+          "catalogMs": 1718,
+          "afterFrameMs": 804
+        },
+        {
+          "startLocal": "18:22:38.668",
+          "frameMs": 399,
+          "firstGroupMs": 771,
+          "windowMs": 1046,
+          "windowCount": 599,
+          "byGroup": true,
+          "visibleMs": 1057,
+          "catalogMs": 2088,
+          "afterFrameMs": 658
+        },
+        {
+          "startLocal": "18:23:03.899",
+          "frameMs": 489,
+          "firstGroupMs": 734,
+          "windowMs": 1054,
+          "windowCount": 599,
+          "byGroup": true,
+          "visibleMs": 1076,
+          "catalogMs": 2026,
+          "afterFrameMs": 587
+        }
+      ]
+    },
+    {
+      "build": "groups",
+      "source": "tencent",
+      "mode": "next-4-to-8",
+      "measurements": [
+        {
+          "startLocal": "18:23:22.419",
+          "catalogMs": 17,
+          "frameMs": 225,
+          "windowMs": 314,
+          "windowCount": 600,
+          "byGroup": false,
+          "visibleMs": 318,
+          "afterFrameMs": 93
+        },
+        {
+          "startLocal": "18:23:23.168",
+          "catalogMs": 50,
+          "frameMs": 244,
+          "windowMs": 282,
+          "windowCount": 600,
+          "byGroup": false,
+          "visibleMs": 286,
+          "afterFrameMs": 42
+        },
+        {
+          "startLocal": "18:23:23.862",
+          "catalogMs": 17,
+          "frameMs": 244,
+          "windowMs": 257,
+          "windowCount": 600,
+          "byGroup": false,
+          "visibleMs": 276,
+          "afterFrameMs": 32
+        },
+        {
+          "startLocal": "18:23:24.516",
+          "catalogMs": 13,
+          "frameMs": 173,
+          "windowMs": 206,
+          "windowCount": 599,
+          "byGroup": false,
+          "visibleMs": 221,
+          "afterFrameMs": 48
+        },
+        {
+          "startLocal": "18:23:25.184",
+          "catalogMs": 19,
+          "frameMs": 221,
+          "windowMs": 259,
+          "windowCount": 598,
+          "byGroup": false,
+          "visibleMs": 271,
+          "afterFrameMs": 50
+        }
+      ]
+    },
+    {
+      "build": "groups",
+      "source": "tencent",
+      "mode": "retry-cancel-next",
+      "measurements": [
+        {
+          "startLocal": "18:23:39.441"
+        },
+        {
+          "startLocal": "18:23:39.862",
+          "frameMs": 160,
+          "firstGroupMs": 605,
+          "windowMs": 991,
+          "windowCount": 599,
+          "byGroup": true,
+          "visibleMs": 993,
+          "catalogMs": 1524,
+          "afterFrameMs": 833
+        }
+      ]
+    },
+    {
+      "build": "groups",
+      "source": "tencent",
+      "mode": "retry-disable",
+      "measurements": [
+        {
+          "startLocal": "18:24:19.394"
+        }
+      ]
+    },
+    {
+      "build": "menu",
+      "source": "tencent",
+      "mode": "in-place-header",
+      "measurements": [
+        {
+          "startLocal": "18:29:52.283",
+          "firstGroupMs": 800,
+          "windowMs": 1207,
+          "windowCount": 600,
+          "byGroup": true,
+          "visibleMs": 1232,
+          "catalogMs": 2330
+        }
+      ]
+    },
+    {
+      "build": "menu",
+      "source": "iqiyi",
+      "mode": "enable",
+      "measurements": [
+        {
+          "startLocal": "18:31:08.253",
+          "firstGroupMs": 957,
+          "catalogMs": 2033,
+          "windowMs": 2717,
+          "windowCount": 95,
+          "byGroup": true,
+          "visibleMs": 2735
+        }
+      ]
+    },
+    {
+      "build": "menu",
+      "source": "iqiyi",
+      "mode": "auto-cold",
+      "measurements": [
+        {
+          "startLocal": "18:32:15.599",
+          "frameMs": 558,
+          "firstGroupMs": 1174,
+          "catalogMs": 1670,
+          "windowMs": 2489,
+          "windowCount": 96,
+          "byGroup": true,
+          "visibleMs": 2508,
+          "afterFrameMs": 1950
+        },
+        {
+          "startLocal": "18:32:28.041",
+          "frameMs": 508,
+          "firstGroupMs": 1111,
+          "catalogMs": 2182,
+          "windowMs": 2986,
+          "windowCount": 96,
+          "byGroup": true,
+          "visibleMs": 2999,
+          "afterFrameMs": 2491
+        },
+        {
+          "startLocal": "18:32:40.159",
+          "frameMs": 473,
+          "firstGroupMs": 1108,
+          "catalogMs": 1583,
+          "windowMs": 2357,
+          "windowCount": 96,
+          "byGroup": true,
+          "visibleMs": 2363,
+          "afterFrameMs": 1890
+        }
+      ]
+    },
+    {
+      "build": "menu",
+      "source": "iqiyi",
+      "mode": "next",
+      "measurements": [
+        {
+          "startLocal": "18:34:15.918",
+          "catalogMs": 19,
+          "frameMs": 298,
+          "windowMs": 957,
+          "windowCount": 122,
+          "byGroup": false,
+          "visibleMs": 1270,
+          "afterFrameMs": 972
+        }
+      ]
+    },
+    {
+      "build": "menu",
+      "source": "youku",
+      "mode": "enable",
+      "measurements": [
+        {
+          "startLocal": "18:37:30.303",
+          "firstGroupMs": 764,
+          "windowMs": 1733,
+          "windowCount": 221,
+          "byGroup": true,
+          "visibleMs": 1737,
+          "catalogMs": 2016
+        }
+      ]
+    },
+    {
+      "build": "menu",
+      "source": "youku",
+      "mode": "auto-cold",
+      "measurements": [
+        {
+          "startLocal": "18:37:54.976",
+          "frameMs": 354,
+          "firstGroupMs": 723,
+          "catalogMs": 1099,
+          "windowMs": 1629,
+          "windowCount": 44,
+          "byGroup": true,
+          "visibleMs": 1646,
+          "afterFrameMs": 1292
+        },
+        {
+          "startLocal": "18:38:07.211",
+          "frameMs": 427,
+          "firstGroupMs": 679,
+          "windowMs": 1621,
+          "windowCount": 45,
+          "byGroup": true,
+          "visibleMs": 1627,
+          "catalogMs": 1971,
+          "afterFrameMs": 1200
+        },
+        {
+          "startLocal": "18:38:19.475",
+          "frameMs": 433,
+          "firstGroupMs": 750,
+          "catalogMs": 1102,
+          "windowMs": 1696,
+          "windowCount": 41,
+          "byGroup": true,
+          "visibleMs": 1713,
+          "afterFrameMs": 1280
+        }
+      ]
+    },
+    {
+      "build": "fixedFocus",
+      "source": "360",
+      "mode": "missing-ordinals",
+      "measurements": [
+        {
+          "startLocal": "18:48:21.774",
+          "frameMs": 441,
+          "firstGroupMs": 2353,
+          "catalogMs": 4526
+        }
+      ]
+    },
+    {
+      "build": "fixedFocus",
+      "source": "360",
+      "mode": "manual-unnumbered",
+      "measurements": [
+        {
+          "startLocal": "18:49:20.792",
+          "catalogMs": 1,
+          "windowMs": 230,
+          "windowCount": 376,
+          "byGroup": false,
+          "visibleMs": 254
+        }
+      ]
+    },
+    {
+      "build": "ordinal",
+      "source": "360",
+      "mode": "restore-manual",
+      "measurements": [
+        {
+          "startLocal": "18:56:41.157",
+          "frameMs": 438,
+          "firstGroupMs": 2534,
+          "catalogMs": 4560,
+          "windowMs": 4656,
+          "windowCount": 353,
+          "byGroup": false,
+          "visibleMs": 4671,
+          "afterFrameMs": 4233
+        }
+      ]
+    },
+    {
+      "build": "ordinal",
+      "source": "360",
+      "mode": "auto-after-unbind",
+      "measurements": [
+        {
+          "startLocal": "18:57:02.236",
+          "firstGroupMs": 2115,
+          "catalogMs": 4353,
+          "windowMs": 4365,
+          "windowCount": 395,
+          "byGroup": false,
+          "visibleMs": 4371
+        }
+      ]
+    },
+    {
+      "build": "ordinal",
+      "source": "tencent",
+      "mode": "from-search",
+      "measurements": [
+        {
+          "startLocal": "19:00:23.523",
+          "frameMs": 445,
+          "firstGroupMs": 711,
+          "windowMs": 1139,
+          "windowCount": 600,
+          "byGroup": true,
+          "visibleMs": 1148,
+          "catalogMs": 2106,
+          "afterFrameMs": 703
+        }
+      ]
+    },
+    {
+      "build": "ordinal",
+      "source": "tencent",
+      "mode": "cold-ep1",
+      "measurements": [
+        {
+          "startLocal": "19:00:39.599",
+          "frameMs": 608,
+          "firstGroupMs": 913,
+          "windowMs": 1276,
+          "windowCount": 600,
+          "byGroup": true,
+          "visibleMs": 1295,
+          "catalogMs": 1696,
+          "afterFrameMs": 687
+        },
+        {
+          "startLocal": "19:00:52.345",
+          "frameMs": 522,
+          "firstGroupMs": 922,
+          "windowMs": 1175,
+          "windowCount": 600,
+          "byGroup": true,
+          "visibleMs": 1197,
+          "catalogMs": 2283,
+          "afterFrameMs": 675
+        },
+        {
+          "startLocal": "19:01:04.650",
+          "frameMs": 410,
+          "firstGroupMs": 768,
+          "windowMs": 1007,
+          "windowCount": 600,
+          "byGroup": true,
+          "visibleMs": 1026,
+          "catalogMs": 2124,
+          "afterFrameMs": 616
+        }
+      ]
+    },
+    {
+      "build": "ordinal",
+      "source": "tencent",
+      "mode": "next-2-to-6",
+      "measurements": [
+        {
+          "startLocal": "19:01:24.090",
+          "catalogMs": 12,
+          "windowMs": 183,
+          "windowCount": 600,
+          "byGroup": false,
+          "frameMs": 269,
+          "visibleMs": 298,
+          "afterFrameMs": 29
+        },
+        {
+          "startLocal": "19:01:32.263",
+          "catalogMs": 12,
+          "frameMs": 142,
+          "windowMs": 179,
+          "windowCount": 599,
+          "byGroup": false,
+          "visibleMs": 192,
+          "afterFrameMs": 50
+        },
+        {
+          "startLocal": "19:01:33.024",
+          "catalogMs": 12,
+          "frameMs": 211,
+          "windowMs": 231,
+          "windowCount": 600,
+          "byGroup": false,
+          "visibleMs": 264,
+          "afterFrameMs": 53
+        },
+        {
+          "startLocal": "19:01:33.883",
+          "catalogMs": 15,
+          "frameMs": 206,
+          "windowMs": 212,
+          "windowCount": 600,
+          "byGroup": false,
+          "visibleMs": 238,
+          "afterFrameMs": 32
+        },
+        {
+          "startLocal": "19:01:34.708",
+          "catalogMs": 18,
+          "windowMs": 136,
+          "windowCount": 600,
+          "byGroup": false,
+          "frameMs": 213,
+          "visibleMs": 246,
+          "afterFrameMs": 33
+        }
+      ]
+    },
+    {
+      "build": "ordinal",
+      "source": "tencent",
+      "mode": "cold-ep6",
+      "measurements": [
+        {
+          "startLocal": "19:02:20.675",
+          "frameMs": 380,
+          "firstGroupMs": 776,
+          "windowMs": 1040,
+          "windowCount": 600,
+          "byGroup": true,
+          "visibleMs": 1050,
+          "catalogMs": 2074,
+          "afterFrameMs": 670
+        },
+        {
+          "startLocal": "19:02:32.896",
+          "frameMs": 471,
+          "firstGroupMs": 839,
+          "windowMs": 1079,
+          "windowCount": 600,
+          "byGroup": true,
+          "visibleMs": 1098,
+          "catalogMs": 2172,
+          "afterFrameMs": 627
+        },
+        {
+          "startLocal": "19:02:45.279",
+          "frameMs": 412,
+          "firstGroupMs": 719,
+          "windowMs": 1008,
+          "windowCount": 600,
+          "byGroup": true,
+          "visibleMs": 1030,
+          "catalogMs": 2201,
+          "afterFrameMs": 618
+        }
+      ]
+    },
+    {
+      "build": "ordinal",
+      "source": "youku",
+      "mode": "cold-ep1",
+      "measurements": [
+        {
+          "startLocal": "19:04:36.875",
+          "frameMs": 431,
+          "firstGroupMs": 748,
+          "windowMs": 1751,
+          "windowCount": 193,
+          "byGroup": true,
+          "visibleMs": 1765,
+          "catalogMs": 2060,
+          "afterFrameMs": 1334
+        },
+        {
+          "startLocal": "19:04:53.916",
+          "frameMs": 373,
+          "firstGroupMs": 676,
+          "windowMs": 1662,
+          "windowCount": 195,
+          "byGroup": true,
+          "visibleMs": 1673,
+          "catalogMs": 2025,
+          "afterFrameMs": 1300
+        },
+        {
+          "startLocal": "19:05:11.083",
+          "frameMs": 438,
+          "firstGroupMs": 706,
+          "windowMs": 1710,
+          "windowCount": 127,
+          "byGroup": true,
+          "visibleMs": 1722,
+          "catalogMs": 2029,
+          "afterFrameMs": 1284
+        }
+      ]
+    },
+    {
+      "build": "ordinal",
+      "source": "iqiyi",
+      "mode": "enable-series",
+      "measurements": [
+        {
+          "startLocal": "19:07:01.586",
+          "firstGroupMs": 1053,
+          "catalogMs": 1590,
+          "windowMs": 2442,
+          "windowCount": 95,
+          "byGroup": true,
+          "visibleMs": 2452
+        }
+      ]
+    },
+    {
+      "build": "ordinal",
+      "source": "iqiyi",
+      "mode": "cold-ep1",
+      "measurements": [
+        {
+          "startLocal": "19:07:25.556",
+          "frameMs": 506,
+          "firstGroupMs": 1196,
+          "catalogMs": 2161,
+          "windowMs": 2893,
+          "windowCount": 68,
+          "byGroup": true,
+          "visibleMs": 2899,
+          "afterFrameMs": 2393
+        },
+        {
+          "startLocal": "19:07:42.329",
+          "frameMs": 482,
+          "firstGroupMs": 1246,
+          "catalogMs": 2047,
+          "windowMs": 2368,
+          "windowCount": 68,
+          "byGroup": true,
+          "visibleMs": 2377,
+          "afterFrameMs": 1895
+        },
+        {
+          "startLocal": "19:07:58.986",
+          "frameMs": 442,
+          "firstGroupMs": 1082,
+          "catalogMs": 2008,
+          "windowMs": 2287,
+          "windowCount": 68,
+          "byGroup": true,
+          "visibleMs": 2303,
+          "afterFrameMs": 1861
+        }
+      ]
+    },
+    {
+      "build": "ordinal",
+      "source": "bilibili",
+      "mode": "enable-series",
+      "measurements": [
+        {
+          "startLocal": "19:08:54.050",
+          "firstGroupMs": 596,
+          "sourceStatus": "source-paused",
+          "catalogMs": 1940
+        }
+      ]
+    },
+    {
+      "build": "ordinal",
+      "source": "bilibili",
+      "mode": "retry-same-process",
+      "measurements": [
+        {
+          "startLocal": "19:19:32.859",
+          "firstGroupMs": 629,
+          "catalogMs": 965,
+          "windowMs": 3896,
+          "windowCount": 91,
+          "byGroup": true,
+          "visibleMs": 3932
+        }
+      ]
+    },
+    {
+      "build": "final",
+      "source": "bilibili",
+      "mode": "resume-ep1",
+      "measurements": [
+        {
+          "startLocal": "19:22:53.658",
+          "frameMs": 612,
+          "firstGroupMs": 956,
+          "catalogMs": 1285,
+          "windowMs": 4296,
+          "windowCount": 119,
+          "byGroup": true,
+          "visibleMs": 4321,
+          "afterFrameMs": 3709
+        }
+      ]
+    },
+    {
+      "build": "final",
+      "source": "iqiyi",
+      "mode": "resume-ep1",
+      "measurements": [
+        {
+          "startLocal": "19:24:35.624",
+          "frameMs": 497,
+          "firstGroupMs": 1049,
+          "catalogMs": 1943,
+          "windowMs": 2740,
+          "windowCount": 96,
+          "byGroup": true,
+          "visibleMs": 2748,
+          "afterFrameMs": 2251
+        },
+        {
+          "startLocal": "19:24:52.391",
+          "frameMs": 418,
+          "firstGroupMs": 1072,
+          "catalogMs": 2038,
+          "windowMs": 2763,
+          "windowCount": 96,
+          "byGroup": true,
+          "visibleMs": 2781,
+          "afterFrameMs": 2363
+        },
+        {
+          "startLocal": "19:25:09.183",
+          "frameMs": 424,
+          "firstGroupMs": 1097,
+          "catalogMs": 1801,
+          "windowMs": 2650,
+          "windowCount": 96,
+          "byGroup": true,
+          "visibleMs": 2657,
+          "afterFrameMs": 2233
+        }
+      ]
+    },
+    {
+      "build": "final",
+      "source": "360",
+      "mode": "enable-ep1",
+      "measurements": [
+        {
+          "startLocal": "19:26:32.086",
+          "firstGroupMs": 2139,
+          "catalogMs": 4351,
+          "windowMs": 4565,
+          "windowCount": 600,
+          "byGroup": false,
+          "visibleMs": 4571
+        }
+      ]
+    },
+    {
+      "build": "final",
+      "source": "youku",
+      "mode": "from-search",
+      "measurements": [
+        {
+          "startLocal": "19:28:31.185",
+          "frameMs": 478,
+          "firstGroupMs": 717,
+          "windowMs": 1895,
+          "windowCount": 221,
+          "byGroup": true,
+          "visibleMs": 1903,
+          "catalogMs": 2033,
+          "afterFrameMs": 1425
+        }
+      ]
+    },
+    {
+      "build": "final",
+      "source": "youku",
+      "mode": "resume-ep1",
+      "measurements": [
+        {
+          "startLocal": "19:28:55.275",
+          "frameMs": 425,
+          "firstGroupMs": 819,
+          "windowMs": 1587,
+          "windowCount": 219,
+          "byGroup": true,
+          "visibleMs": 1599,
+          "catalogMs": 2000,
+          "afterFrameMs": 1174
+        },
+        {
+          "startLocal": "19:29:11.932",
+          "frameMs": 475,
+          "firstGroupMs": 798,
+          "catalogMs": 1134,
+          "windowMs": 1657,
+          "windowCount": 219,
+          "byGroup": true,
+          "visibleMs": 1675,
+          "afterFrameMs": 1200
+        },
+        {
+          "startLocal": "19:29:28.526",
+          "frameMs": 374,
+          "firstGroupMs": 763,
+          "catalogMs": 1212,
+          "windowMs": 1686,
+          "windowCount": 221,
+          "byGroup": true,
+          "visibleMs": 1696,
+          "afterFrameMs": 1322
+        }
+      ]
+    },
+    {
+      "build": "final",
+      "source": "tencent",
+      "mode": "from-search-final",
+      "measurements": [
+        {
+          "startLocal": "19:31:09.267",
+          "frameMs": 490,
+          "firstGroupMs": 819,
+          "windowMs": 1137,
+          "windowCount": 600,
+          "byGroup": true,
+          "visibleMs": 1157,
+          "catalogMs": 2328,
+          "afterFrameMs": 667
+        }
+      ]
+    },
+    {
+      "build": "final",
+      "source": "tencent",
+      "mode": "resume-ep1",
+      "measurements": [
+        {
+          "startLocal": "19:31:33.397",
+          "frameMs": 434,
+          "firstGroupMs": 758,
+          "windowMs": 1016,
+          "windowCount": 600,
+          "byGroup": true,
+          "visibleMs": 1027,
+          "catalogMs": 1399,
+          "afterFrameMs": 593
+        },
+        {
+          "startLocal": "19:31:49.943",
+          "frameMs": 474,
+          "firstGroupMs": 779,
+          "windowMs": 1055,
+          "windowCount": 600,
+          "byGroup": true,
+          "visibleMs": 1065,
+          "catalogMs": 1412,
+          "afterFrameMs": 591
+        },
+        {
+          "startLocal": "19:32:06.518",
+          "frameMs": 478,
+          "firstGroupMs": 777,
+          "windowMs": 1037,
+          "windowCount": 600,
+          "byGroup": true,
+          "visibleMs": 1056,
+          "catalogMs": 1447,
+          "afterFrameMs": 578
+        }
+      ]
+    },
+    {
+      "build": "final",
+      "source": "tencent",
+      "mode": "next-final",
+      "measurements": [
+        {
+          "startLocal": "19:32:17.198",
+          "catalogMs": 21,
+          "windowMs": 163,
+          "windowCount": 600,
+          "byGroup": false,
+          "frameMs": 356,
+          "visibleMs": 377,
+          "afterFrameMs": 21
+        },
+        {
+          "startLocal": "19:32:18.129",
+          "catalogMs": 18,
+          "frameMs": 316,
+          "windowMs": 355,
+          "windowCount": 599,
+          "byGroup": false,
+          "visibleMs": 358,
+          "afterFrameMs": 42
+        },
+        {
+          "startLocal": "19:32:19.032",
+          "catalogMs": 12,
+          "windowMs": 204,
+          "windowCount": 600,
+          "byGroup": false,
+          "frameMs": 206,
+          "visibleMs": 240,
+          "afterFrameMs": 34
+        },
+        {
+          "startLocal": "19:32:19.998",
+          "catalogMs": 16,
+          "frameMs": 291,
+          "windowMs": 382,
+          "windowCount": 600,
+          "byGroup": false,
+          "visibleMs": 390,
+          "afterFrameMs": 99
+        },
+        {
+          "startLocal": "19:32:20.871",
+          "catalogMs": 12,
+          "windowMs": 81,
+          "windowCount": 600,
+          "byGroup": false,
+          "frameMs": 261,
+          "visibleMs": 283,
+          "afterFrameMs": 22
+        }
+      ]
+    }
+  ]
+}

@@ -1,0 +1,9 @@
+{
+  "basis": "fresh per-run real local Worker/D1; synthetic account, phone+TV native session types, no physical UI or original site writes",
+  "mainPositionBefore": 37000,
+  "mainPositionAfter": 37000,
+  "alternateBeforeMs": 82000,
+  "alternateProgressAfter": 0,
+  "activeSourcesAfter": 2,
+  "replayed": true
+}

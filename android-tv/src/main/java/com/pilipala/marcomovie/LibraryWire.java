@@ -70,6 +70,20 @@ final class LibraryWire {
         return !saved.isNull("sourceId")&&saved.optString("sourceId").equals(bound.optString("sourceId"))&&
                 bound.optLong("_rev",0)>0&&bound.optLong("_rev") == saved.optLong("sourceRevision",-1);
     }
+    // A TV resume can supersede a previous local session only at the checkpoint
+    // selected for that bookmark, never after another writer moves it.
+    static String tvCheckpoint(String scope,JSONObject saved,long rev) {
+        if(rev<1 || saved.optLong("positionMs")<=0 || saved.optBoolean("completed"))return "";
+        String progress=saved.optString("progressId"),session=saved.optString("playSessionId");
+        if(progress.isEmpty()||session.isEmpty())return "";
+        return label(scope+"\n"+progress+"\n"+session+"\n"+rev+"\n"+saved.optLong("positionMs"));
+    }
+
+    static boolean tvCanResume(String scope, JSONObject saved, JSONObject request) {
+        if(request.has("conflict") || request.optBoolean("local"))return false;
+        String expected=tvCheckpoint(scope,saved,saved.optLong("_rev"));
+        return !expected.isEmpty() && expected.equals(request.optString("tvCheckpoint"));
+    }
     static int seconds(int advertised) { return advertised==60 ? 60 : 90; }
     static JSONObject play(String media,String edition,String episode,JSONObject row,
                            JSONObject previous,long base,String session,String intent) throws JSONException {

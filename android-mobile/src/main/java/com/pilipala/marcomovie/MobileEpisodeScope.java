@@ -14,21 +14,157 @@ final class MobileEpisodeScope{
   Matcher se=S.matcher(a);if(se.matches()){int s=num(se.group(1)!=null?se.group(1):se.group(3)),n=num(se.group(2)!=null?se.group(2):se.group(4));return s>0&&n>0?String.format(Locale.ROOT,"s%02d-e%03d",s,n):fallback;}
   return fallback;}
  static int num(String n){try{return Integer.parseInt(n);}catch(Exception e){return -1;}}
- static String coordinate(JSONObject row){String label=text(row.optString("episode"));if(label.matches("(?:第|ep\\s*)?\\d{1,6}[集话期]?"))return ""+num(label.replaceAll("[^0-9]",""));return nice(label,label);}
- static String target(JSONObject src,String upstream,String fallback){
-  if("disputed".equals(src.optString("status")))return "";JSONObject sc=src.optJSONObject("scope"),m=src.optJSONObject("mapping");String k=sc==null?"whole":sc.optString("kind");int n=num(upstream);
-  if("absolute".equals(k)&&(n<sc.optInt("from")||n>sc.optInt("to")))return "";
-  if("date".equals(k)){
-   // Worker examples use original YYYYMMDD[-part]; the local projector prefixes canonical dates with d.
-   String coord=upstream.replaceFirst("^d(?=[0-9]{8}(?:-|$))","");
-   if(!coord.matches("[0-9]{8}(?:-[A-Za-z0-9._-]+)?"))return "";
-   String day=coord.substring(0,8);if(day.compareTo(sc.optString("from"))<0||day.compareTo(sc.optString("to"))>0)return "";
-   try{java.util.GregorianCalendar cal=new java.util.GregorianCalendar();cal.clear();cal.setLenient(false);cal.set(num(day.substring(0,4)),num(day.substring(4,6))-1,num(day.substring(6)));cal.getTimeInMillis();}catch(IllegalArgumentException impossible){return "";}
-   upstream=coord;
+ private static final Pattern NUMBER = Pattern.compile("(?:第|ep(?:isode)?\\s*)?([0-9]{1,7})[集话話期]?");
+ private static final Pattern SEASON_KEY = Pattern.compile("s([0-9]+)-?e([0-9]+)");
+ private static final Pattern ABSOLUTE_KEY = Pattern.compile("(?:e|ep-)?([0-9]+)");
+ private static final Pattern DAY_KEY = Pattern.compile("d([0-9]{8})(?:-(?:a|b|full|extra|pure))?");
+
+ static String coordinate(JSONObject row) { return coordinate(row.optString("episode")); }
+ private static String coordinate(String label) {
+  String value = text(label);
+  Matcher number = NUMBER.matcher(value);
+  return number.matches() ? String.valueOf(num(number.group(1))) : nice(value, value);
+ }
+
+ private static boolean contains(JSONObject scope, int n) {
+  return n > 0 && n >= scope.optInt("from") && n <= scope.optInt("to");
+ }
+
+ private static boolean validDay(JSONObject scope, String day) {
+  if (day.compareTo(scope.optString("from")) < 0 || day.compareTo(scope.optString("to")) > 0) return false;
+  try {
+   java.util.GregorianCalendar cal = new java.util.GregorianCalendar();
+   cal.clear();
+   cal.setLenient(false);
+   cal.set(num(day.substring(0,4)), num(day.substring(4,6))-1, num(day.substring(6)));
+   cal.getTimeInMillis();
+   return true;
+  } catch (IllegalArgumentException impossible) { return false; }
+ }
+
+ /** A canonical episode from a snapshot is already on the output side of the rule. */
+ static boolean covers(JSONObject src, String episodeId) {
+  if (src == null || "disputed".equals(src.optString("status")) || episodeId == null || episodeId.isEmpty()) return false;
+  JSONObject mapping = src.optJSONObject("mapping"), scope = src.optJSONObject("scope");
+  if (mapping != null) {
+   JSONArray exceptions = mapping.optJSONArray("exceptions");
+   for (int i = 0; exceptions != null && i < exceptions.length(); i++) {
+    JSONObject e = exceptions.optJSONObject(i);
+    if (e != null && episodeId.equals(e.optString("to"))) return true;
+   }
+   String mode = mapping.optString("mode");
+   if ("explicit".equals(mode)) return false;
+   if ("linear".equals(mode)) {
+    Matcher id = SEASON_KEY.matcher(episodeId);
+    if (!id.matches() || !episodeId.contains("-e")) return false;
+    int season = num(id.group(1)), episode = num(id.group(2));
+    JSONArray segments = mapping.optJSONArray("segments");
+    for (int i = 0; segments != null && i < segments.length(); i++) {
+     JSONObject segment = segments.optJSONObject(i);
+     if (segment == null || season != segment.optInt("season")) continue;
+     int offset = episode - segment.optInt("first");
+     if (offset >= 0 && offset <= segment.optInt("to") - segment.optInt("from")) return true;
+    }
+    return false;
+   }
   }
-  if("season".equals(k)){Matcher z=Pattern.compile("^s(\\d+)-?e(\\d+)$").matcher(upstream);if(!z.matches()||num(z.group(1))!=sc.optInt("season"))return "";}
-  if(m==null)return fallback;JSONArray x=m.optJSONArray("exceptions");for(int i=0;x!=null&&i<x.length();i++){JSONObject v=x.optJSONObject(i);if(v!=null&&v.optString("from").equals(upstream))return v.optString("to");}
-  if("explicit".equals(m.optString("mode")))return "";if(!"linear".equals(m.optString("mode")))return fallback;
-  JSONArray ranges=m.optJSONArray("segments");for(int i=0;ranges!=null&&i<ranges.length();i++){JSONObject v=ranges.optJSONObject(i);if(v!=null&&n>=v.optInt("from")&&n<=v.optInt("to"))return String.format(Locale.ROOT,"s%02d-e%03d",v.optInt("season"),v.optInt("first")+n-v.optInt("from"));}return "";
+  return directCoverage(scope, episodeId);
+ }
+
+ private static boolean directCoverage(JSONObject scope, String episodeId) {
+  if (scope == null || "whole".equals(scope.optString("kind"))) return true;
+  switch (scope.optString("kind")) {
+   case "season":
+    Matcher id = SEASON_KEY.matcher(episodeId);
+    return id.matches() && num(id.group(1)) == scope.optInt("season");
+   case "absolute":
+    Matcher n = ABSOLUTE_KEY.matcher(episodeId);
+    return n.matches() && contains(scope, num(n.group(1)));
+   case "date":
+    Matcher day = DAY_KEY.matcher(episodeId);
+    return day.matches() && validDay(scope, day.group(1));
+   default: return false;
+  }
+ }
+
+ /** Only an unchanged identity may borrow the older LibraryWire key. */
+ static boolean allowLegacy(JSONObject src, String label) {
+  if (src == null || label == null || "disputed".equals(src.optString("status"))) return false;
+  JSONObject scope = src.optJSONObject("scope"), mapping = src.optJSONObject("mapping");
+  String kind = scope == null ? "whole" : scope.optString("kind");
+  String old = label.trim().toLowerCase(Locale.ROOT);
+  Matcher numeric = NUMBER.matcher(old);
+  if (numeric.matches() && numeric.group(1).length() <= 5) old = "ep-" + num(numeric.group(1));
+  else if (!"whole".equals(kind) && !old.matches("s[0-9]{1,3}e[0-9]{1,5}")) return false;
+  if (!directCoverage(scope, old)) return false;
+  if (mapping == null) return true;
+  if (!"identity".equals(mapping.optString("mode"))) return false;
+  JSONArray exceptions = mapping.optJSONArray("exceptions");
+  if (exceptions == null || exceptions.length() == 0) return true;
+  String key = coordinate(label);
+  for (int i = 0; i < exceptions.length(); i++) {
+   JSONObject e = exceptions.optJSONObject(i);
+   if (e == null || key.equals(coordinate(e.optString("from"))) || old.equals(e.optString("to"))) return false;
+  }
+  return true;
+ }
+
+ static String target(JSONObject src, String upstream, String fallback) {
+  if (src == null || "disputed".equals(src.optString("status"))) return "";
+  JSONObject scope = src.optJSONObject("scope"), mapping = src.optJSONObject("mapping");
+  String kind = scope == null ? "whole" : scope.optString("kind");
+  int n = num(upstream);
+  switch (kind) {
+   case "absolute":
+    if (!contains(scope, n) || !upstream.matches("[0-9]+")) return "";
+    upstream = String.valueOf(n);
+    fallback = "ep-" + n;
+    break;
+   case "season":
+    Matcher season = SEASON_KEY.matcher(upstream);
+    if (!season.matches() || num(season.group(1)) != scope.optInt("season")) return "";
+    // Check the season before using its episode number as a segment coordinate.
+    n = num(season.group(2));
+    if (n < 1) return "";
+    upstream = fallback = String.format(Locale.ROOT, "s%02d-e%03d", scope.optInt("season"), n);
+    break;
+   case "date":
+    // The wire key has no 'd' prefix. Its canonical projection does.
+    if (upstream.startsWith("d")) upstream = upstream.substring(1);
+    if (!upstream.matches("[0-9]{8}(?:-[A-Za-z0-9._-]+)?") || !validDay(scope, upstream.substring(0,8))) return "";
+    fallback = DAY_KEY.matcher("d" + upstream).matches() ? "d" + upstream : "";
+    break;
+   case "whole": break;
+   default: return "";
+  }
+  if (mapping == null) return fallback;
+  JSONArray exceptions = mapping.optJSONArray("exceptions");
+  String explicit = null;
+  boolean reserved = false;
+  for (int i = 0; exceptions != null && i < exceptions.length(); i++) {
+   JSONObject e = exceptions.optJSONObject(i);
+   if (e == null) return "";
+   String from = e.optString("from");
+   if (!"date".equals(kind)) from = coordinate(from);
+   if (upstream.equals(from)) {
+    if (explicit != null) return ""; // Distinct wire labels normalized to the same input.
+    explicit = e.optString("to");
+   }
+   if (fallback.equals(e.optString("to"))) reserved = true;
+  }
+  String mode = mapping.optString("mode");
+  if (!"linear".equals(mode)) {
+   if (explicit != null) return explicit;
+   return "explicit".equals(mode) || reserved ? "" : fallback;
+  }
+  JSONArray ranges = mapping.optJSONArray("segments");
+  for (int i = 0; ranges != null && i < ranges.length(); i++) {
+   JSONObject segment = ranges.optJSONObject(i);
+   if (segment == null || !contains(segment, n)) continue;
+   if (explicit != null || ("season".equals(kind) && segment.optInt("season") != scope.optInt("season"))) return "";
+   explicit = String.format(Locale.ROOT, "s%02d-e%03d", segment.optInt("season"),
+           segment.optInt("first") + n - segment.optInt("from"));
+  }
+  return explicit == null ? "" : explicit;
  }
 }

@@ -157,6 +157,12 @@ public class Context {
     public static final String WINDOW_SERVICE = "window";
     public static final int MODE_PRIVATE = 0;
 
+    public Context getApplicationContext() { return this; }
+
+    public SharedPreferences getSharedPreferences(String name, int mode) {
+        return null; // This fixture has no persisted startup notices.
+    }
+
     public File getFilesDir() {
         return new File(".");
     }

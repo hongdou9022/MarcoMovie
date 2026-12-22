@@ -5,6 +5,10 @@ final class MobileTransferClock{
   int anchor=current;
   if(previousPoint>=0&&current>=Math.max(0,previousPoint-delay)&&current<=previousPoint)anchor=previousPoint;
   return Math.max(0,anchor-delay);}
+ static int resumeFloor(int position,int previous){
+  if(previous<=0 || position<0 || position>=previous)return 0;
+  return position==start(previous,-1,true,false,-1)?previous:0;
+ }
  static boolean comparable(long original,long replacement,boolean knownCut){
   if(original<=0||replacement<=0)return knownCut;
   long delta=Math.abs(original-replacement);double ratio=(double)delta/original;

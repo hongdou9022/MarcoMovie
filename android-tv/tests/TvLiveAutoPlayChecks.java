@@ -969,21 +969,26 @@ public final class TvLiveAutoPlayChecks {
                 !recCancelled.trigger(42, 9) && restoreCount[0] == 1,
                 "L6 cancelled PrePlayerRecovery (after player opens or Back) never restores late");
 
-        // 4. Source contracts across HomeDock, WelcomeHome, MainActivity, LiveController, PlaybackController, TvV17LiveScreen
+        // 4. Source contracts across HomeDock, TvAccountPage, MainActivity, LiveController, PlaybackController, TvV17LiveScreen
         String dockSrc = readTvSrc("HomeDock.java");
-        String welcomeSrc = readTvSrc("TvV17WelcomeHomeScreen.java");
+        String accountSrc = readTvSrc("TvAccountPage.java");
         String mainSrc = readTvSrc("MainActivity.java");
         String liveCtrlSrc = readTvSrc("LiveController.java");
         String playCtrlSrc = readTvSrc("PlaybackController.java");
         String liveScreenSrc = readTvSrc("TvV17LiveScreen.java");
         check(
                 dockSrc.contains("a::openLiveFromEntryClick")
-                        && welcomeSrc.contains("a::openLiveFromEntryClick")
+                        && dockSrc.contains("actions[i] = liveAction;")
+                        && accountSrc.contains("a.openWebsiteLive(live.optString(\"url\"))")
+                        && mainSrc.contains("target.websiteLiveUrl=url;")
+                        && liveScreenSrc.contains("a.current.websiteLiveUrl=null;")
+                        && liveScreenSrc.contains("websiteUrl==null?LiveController.sourcesFor(a):LiveController.rawSourcesFor(a)")
+                        && liveScreenSrc.contains("websiteUrl!=null ? websiteUrl")
                         && mainSrc.contains("void openLiveFromEntryClick()")
                         && mainSrc.contains("new Screen(this::liveSources)")
                         && mainSrc.contains("invalidateLiveAutoPlayIntents()")
                         && mainSrc.contains("consumeLiveAutoPlayIntent()"),
-                "L6 HomeDock and WelcomeHome mint one-shot intent via openLiveFromEntryClick without capturing permanent true in Screen lambda");
+                "L6 HomeDock auto-play and explicit account source are separate one-shot intents");
         check(
                 liveCtrlSrc.contains("commitConfirmedLiveSuccess(")
                         && liveCtrlSrc.contains("onLiveFailoverAdvanced(")

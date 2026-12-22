@@ -48,7 +48,7 @@ async function password(raw: string, salt: string) {
   );
 }
 async function newHash(p: unknown) {
-  if (typeof p !== "string" || p.length < 12 || p.length > 256)
+  if (typeof p !== "string" || p.length < 7 || p.length > 256)
     fail(400, "password_policy");
   return password(p, token());
 }

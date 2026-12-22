@@ -82,7 +82,13 @@ export function browserSession({ storage = localStorage, locks = navigator.locks
       if (first.result.status !== 401) return checked(first.result);
       await lock("exclusive", async () => {
         const state = current(expected);
-        if (state.csrf === first.state.csrf) await rotate(state, expected);
+        if (state.csrf !== first.state.csrf) return;
+        // A different renderer may have released the lock after updating the
+        // shared cookies, before its localStorage change is visible here.
+        const probe = await call("me", "GET", undefined, state);
+        const latest = current(expected);
+        if (probe.status !== 401) checked(probe);
+        else if (latest.csrf === state.csrf) await rotate(latest, expected);
       });
       return checked((await attempt()).result);
     },

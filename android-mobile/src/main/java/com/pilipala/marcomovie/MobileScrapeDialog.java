@@ -438,7 +438,7 @@ final class MobileScrapeDialog {
                         if ("tmdb".equals(provider)) {
                             int tmdbId = Integer.parseInt(id);
                             boolean isTv = !"movie".equals(c.optString("kind"));
-                            String lang = a.mobilePrefs().getString(Prefs.TMDB_LANGUAGE, "zh-CN");
+                            String lang = TmdbService.language(a);
                             JSONObject detail = TmdbService.fetchDetailSync(a, tmdbId, isTv, lang);
                             if (detail != null) {
                                 String overview = detail.optString("overview", "").trim();

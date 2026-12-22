@@ -13,6 +13,21 @@ final class PlaybackLineSelection {
     private static final Pattern CN_EP = Pattern.compile("^第[一二三四五六七八九十百零〇]+[集话話期]$");
     private PlaybackLineSelection() {}
 
+    private static final Pattern HEAVY_TRACK = Pattern.compile(
+            "(?i)(?<!\\d)(?:[48]\\s*k|2160p?|4320p?|uhd|hevc|[hx][. ]?265|av1\\b|hdr|dolby[ -]?vision)|杜比视界|原盘");
+
+    /** Stable partition of already ranked alternatives after an actual decoder failure. */
+    static java.util.List<Cms.Line> decoderOrder(java.util.List<Cms.Line> ranked,boolean failed) {
+        if (!failed || ranked==null || ranked.size()<2) return ranked;
+        java.util.List<Cms.Line> first=new java.util.ArrayList<>(), later=new java.util.ArrayList<>();
+        for (Cms.Line line : ranked) {
+            boolean heavy=line!=null && line.name!=null && HEAVY_TRACK.matcher(line.name).find();
+            (heavy ? later : first).add(line);
+        }
+        first.addAll(later);
+        return first;
+    }
+
     static String episodeKey(String name) {
         if (name == null) return "";
         String s = name.trim().toLowerCase(Locale.ROOT);
@@ -50,6 +65,7 @@ final class PlaybackLineSelection {
         return result;
     }
 
+
     static boolean managedCrossSource(String oldSite, String newSite) {
         if (oldSite == null || newSite == null || oldSite.equals(newSite)) return false;
         return oldSite.startsWith("ct@") || newSite.startsWith("ct@");
@@ -72,6 +88,35 @@ final class PlaybackLineSelection {
         if (line == null) return "";
         String key = line.name;
         return key == null ? "" : key.trim();
+    }
+
+    // TV-only sibling recovery. These labels never qualify as global episode IDs.
+    private static final Pattern FEATURE_STREAM = Pattern.compile(
+            "(?:hd|bd|dvd|4k|720p|1080p|2160p|蓝光|超清|高清|正片)(?:国语|普通话|粤语|英语|中字|双语|中英双字)?");
+    private static final Pattern SPECIAL_LINE = Pattern.compile(
+            "(?i)花絮|预告|片段|片花|先导|特辑|解说|彩蛋|删减|加长|导演剪辑|teaser|preview|trailer");
+
+    private static String streamLabel(Cms.Line line) {
+        if (line == null || line.episodes == null || line.episodes.size() != 1
+                || lineKey(line).isEmpty() || SPECIAL_LINE.matcher(line.name).find()) return "";
+        Cms.Episode only = line.episodes.get(0);
+        if (only == null || only.name == null || only.url == null || only.url.trim().isEmpty()
+                || "待补链".equals(only.url.trim())) return "";
+        String descriptor = only.name.trim().toLowerCase(Locale.ROOT).replace(" ", "");
+        if (descriptor.endsWith("版")) descriptor = descriptor.substring(0, descriptor.length() - 1);
+        return FEATURE_STREAM.matcher(descriptor).matches() ? descriptor : "";
+    }
+
+    static Cms.Episode matchBackup(Cms.Video video, Cms.Line current, Cms.Episode original,
+            Cms.Line backup) {
+        if (video == null || current == null || backup == null || backup == current
+                || !video.lines.contains(backup) || !video.lines.contains(current)) return null;
+        Cms.Episode exact = matching(backup, original);
+        if (exact != null) return exact;
+        String label = streamLabel(current);
+        if (label.isEmpty() || lineKey(current).equals(lineKey(backup))
+                || current.episodes.get(0) != original || !label.equals(streamLabel(backup))) return null;
+        return backup.episodes.get(0);
     }
 
     static Set<String> tried(Cms.Episode episode, Cms.Line active) {

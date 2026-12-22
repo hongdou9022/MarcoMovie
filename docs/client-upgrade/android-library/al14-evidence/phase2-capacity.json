@@ -1,0 +1,621 @@
+{
+  "scope": "Local Worker + synthetic D1. No cloud CPU, billing or observed client ratios.",
+  "serviceSha256": "526171dfce8599ea10a0d1573f7c6f39118bfdf59c10def3fa931c35b08f1cd0",
+  "coldStart": [
+    {
+      "combined": false,
+      "requests": {
+        "open": {
+          "requests": 10,
+          "rows_read": 2746,
+          "rows_written": 220,
+          "responseBytes": 12530,
+          "maxStatements": 24
+        },
+        "replay": {
+          "requests": 10,
+          "rows_read": 209,
+          "rows_written": 0,
+          "responseBytes": 12520,
+          "maxStatements": 7
+        },
+        "begin": {
+          "requests": 10,
+          "rows_read": 588,
+          "rows_written": 90,
+          "responseBytes": 6820,
+          "maxStatements": 21
+        },
+        "unchanged": {
+          "requests": 10,
+          "rows_read": 578,
+          "rows_written": 40,
+          "responseBytes": 2220,
+          "maxStatements": 20
+        },
+        "pause": {
+          "requests": 10,
+          "rows_read": 568,
+          "rows_written": 60,
+          "responseBytes": 6840,
+          "maxStatements": 21
+        }
+      },
+      "db": {
+        "allocatedBytes": 491520,
+        "receipts": 40,
+        "orphans": 0,
+        "history": 10,
+        "progress": 10,
+        "entities": 40,
+        "tombs": 0,
+        "bodyBytes": 10890,
+        "extensions": 3000,
+        "charged": 3000
+      }
+    },
+    {
+      "combined": true,
+      "requests": {
+        "open": {
+          "requests": 10,
+          "rows_read": 2807,
+          "rows_written": 270,
+          "responseBytes": 17140,
+          "maxStatements": 25
+        },
+        "replay": {
+          "requests": 10,
+          "rows_read": 219,
+          "rows_written": 0,
+          "responseBytes": 17130,
+          "maxStatements": 7
+        },
+        "unchanged": {
+          "requests": 10,
+          "rows_read": 578,
+          "rows_written": 40,
+          "responseBytes": 2220,
+          "maxStatements": 20
+        },
+        "pause": {
+          "requests": 10,
+          "rows_read": 568,
+          "rows_written": 60,
+          "responseBytes": 6840,
+          "maxStatements": 21
+        }
+      },
+      "db": {
+        "allocatedBytes": 483328,
+        "receipts": 30,
+        "orphans": 0,
+        "history": 10,
+        "progress": 10,
+        "entities": 40,
+        "tombs": 0,
+        "bodyBytes": 10890,
+        "extensions": 3000,
+        "charged": 3000
+      }
+    }
+  ],
+  "history": {
+    "samples": {
+      "1": {
+        "allocatedBytes": 425984,
+        "receipts": 1,
+        "orphans": 0,
+        "history": 1,
+        "progress": 1,
+        "entities": 4,
+        "tombs": 0,
+        "bodyBytes": 1090,
+        "extensions": 300,
+        "charged": 300
+      },
+      "100": {
+        "allocatedBytes": 860160,
+        "receipts": 100,
+        "orphans": 0,
+        "history": 100,
+        "progress": 100,
+        "entities": 400,
+        "tombs": 0,
+        "bodyBytes": 109368,
+        "extensions": 30184,
+        "charged": 30184
+      },
+      "200": {
+        "allocatedBytes": 1306624,
+        "receipts": 200,
+        "orphans": 0,
+        "history": 200,
+        "progress": 200,
+        "entities": 800,
+        "tombs": 0,
+        "bodyBytes": 219168,
+        "extensions": 60584,
+        "charged": 60584
+      },
+      "201": {
+        "allocatedBytes": 1310720,
+        "receipts": 201,
+        "orphans": 1,
+        "history": 200,
+        "progress": 201,
+        "entities": 804,
+        "tombs": 1,
+        "bodyBytes": 220045,
+        "extensions": 60818,
+        "charged": 60818
+      },
+      "220": {
+        "allocatedBytes": 1404928,
+        "receipts": 220,
+        "orphans": 20,
+        "history": 200,
+        "progress": 220,
+        "entities": 880,
+        "tombs": 20,
+        "bodyBytes": 236697,
+        "extensions": 65253,
+        "charged": 65253
+      },
+      "initial": {
+        "allocatedBytes": 425984,
+        "receipts": 0,
+        "orphans": 0,
+        "history": 0,
+        "progress": 0,
+        "entities": 0,
+        "tombs": 0,
+        "bodyBytes": 0,
+        "extensions": 0,
+        "charged": 0
+      },
+      "gc1": {
+        "allocatedBytes": 1376256,
+        "receipts": 120,
+        "orphans": 19,
+        "history": 200,
+        "progress": 220,
+        "entities": 860,
+        "tombs": 0,
+        "bodyBytes": 236697,
+        "extensions": 65253,
+        "charged": 65253
+      },
+      "gc2": {
+        "allocatedBytes": 1335296,
+        "receipts": 20,
+        "orphans": 18,
+        "history": 200,
+        "progress": 220,
+        "entities": 860,
+        "tombs": 0,
+        "bodyBytes": 236697,
+        "extensions": 65253,
+        "charged": 65253
+      },
+      "gc3": {
+        "allocatedBytes": 1327104,
+        "receipts": 0,
+        "orphans": 17,
+        "history": 200,
+        "progress": 220,
+        "entities": 860,
+        "tombs": 0,
+        "bodyBytes": 236697,
+        "extensions": 65253,
+        "charged": 65253
+      },
+      "gc20": {
+        "allocatedBytes": 1327104,
+        "receipts": 0,
+        "orphans": 0,
+        "history": 200,
+        "progress": 220,
+        "entities": 860,
+        "tombs": 0,
+        "bodyBytes": 236697,
+        "extensions": 65253,
+        "charged": 65253
+      }
+    },
+    "requests": {
+      "promote": {
+        "requests": 1,
+        "rows_read": 280,
+        "rows_written": 27,
+        "responseBytes": 1717,
+        "maxStatements": 25
+      },
+      "replay": {
+        "requests": 5,
+        "rows_read": 105,
+        "rows_written": 0,
+        "responseBytes": 8661,
+        "maxStatements": 7
+      },
+      "create": {
+        "requests": 199,
+        "rows_read": 13128,
+        "rows_written": 4776,
+        "responseBytes": 345068,
+        "maxStatements": 22
+      },
+      "evict": {
+        "requests": 20,
+        "rows_read": 1760,
+        "rows_written": 620,
+        "responseBytes": 36940,
+        "maxStatements": 25
+      },
+      "maintenance": {
+        "requests": 20,
+        "rows_read": 3352,
+        "rows_written": 261,
+        "responseBytes": 40,
+        "maxStatements": 8
+      }
+    },
+    "afterGcSnapshot": {
+      "entities": 860,
+      "requests": 9,
+      "rows_read": 958,
+      "rows_written": 0,
+      "responseBytes": 328825,
+      "maxStatements": 4
+    }
+  },
+  "modes": [
+    {
+      "mode": "separate",
+      "measured": {
+        "requests": 2240,
+        "rows_read": 129432,
+        "rows_written": 17070,
+        "responseBytes": 1448630,
+        "maxStatements": 21
+      },
+      "requests": {
+        "setup": {
+          "requests": 10,
+          "rows_read": 2738,
+          "rows_written": 200,
+          "responseBytes": 11230,
+          "maxStatements": 24
+        },
+        "replay": {
+          "requests": 50,
+          "rows_read": 965,
+          "rows_written": 0,
+          "responseBytes": 38890,
+          "maxStatements": 7
+        },
+        "history": {
+          "requests": 720,
+          "rows_read": 40136,
+          "rows_written": 5070,
+          "responseBytes": 398110,
+          "maxStatements": 20
+        },
+        "begin": {
+          "requests": 720,
+          "rows_read": 43056,
+          "rows_written": 6480,
+          "responseBytes": 497120,
+          "maxStatements": 21
+        },
+        "complete": {
+          "requests": 720,
+          "rows_read": 41616,
+          "rows_written": 5040,
+          "responseBytes": 497960,
+          "maxStatements": 21
+        },
+        "pause": {
+          "requests": 80,
+          "rows_read": 4624,
+          "rows_written": 480,
+          "responseBytes": 55440,
+          "maxStatements": 21
+        }
+      },
+      "control": {
+        "capabilities": {
+          "requests": 30,
+          "rows_read": 120,
+          "rows_written": 0,
+          "responseBytes": 14430,
+          "maxStatements": 2
+        },
+        "state": {
+          "requests": 30,
+          "rows_read": 230,
+          "rows_written": 0,
+          "responseBytes": 8980,
+          "maxStatements": 3
+        },
+        "snapshot": {
+          "requests": 30,
+          "rows_read": 1117,
+          "rows_written": 0,
+          "responseBytes": 371170,
+          "maxStatements": 4
+        },
+        "empty": {
+          "requests": 30,
+          "rows_read": 287,
+          "rows_written": 0,
+          "responseBytes": 3270,
+          "maxStatements": 4
+        },
+        "settings": {
+          "requests": 30,
+          "rows_read": 120,
+          "rows_written": 0,
+          "responseBytes": 12510,
+          "maxStatements": 2
+        },
+        "claim": {
+          "requests": 10,
+          "rows_read": 160,
+          "rows_written": 0,
+          "responseBytes": 160,
+          "maxStatements": 7
+        }
+      },
+      "db": {
+        "allocatedBytes": 2322432,
+        "receipts": 2250,
+        "orphans": 0,
+        "history": 10,
+        "progress": 720,
+        "entities": 760,
+        "tombs": 0,
+        "bodyBytes": 267800,
+        "extensions": 52700,
+        "charged": 52700
+      },
+      "modeled": {
+        "auxiliaryWrites": 1120,
+        "acceptedBatches": 2360,
+        "libraryRequests": 2788,
+        "siteRequests": 7605,
+        "libraryWrites": 22930,
+        "deltaTo20000": 2930
+      }
+    },
+    {
+      "mode": "pair",
+      "measured": {
+        "requests": 1520,
+        "rows_read": 91416,
+        "rows_written": 14190,
+        "responseBytes": 1283610,
+        "maxStatements": 22
+      },
+      "requests": {
+        "setup": {
+          "requests": 10,
+          "rows_read": 2738,
+          "rows_written": 200,
+          "responseBytes": 11230,
+          "maxStatements": 24
+        },
+        "replay": {
+          "requests": 40,
+          "rows_read": 786,
+          "rows_written": 0,
+          "responseBytes": 35210,
+          "maxStatements": 7
+        },
+        "pair": {
+          "requests": 720,
+          "rows_read": 45176,
+          "rows_written": 8670,
+          "responseBytes": 731210,
+          "maxStatements": 22
+        },
+        "complete": {
+          "requests": 720,
+          "rows_read": 41616,
+          "rows_written": 5040,
+          "responseBytes": 497060,
+          "maxStatements": 21
+        },
+        "pause": {
+          "requests": 80,
+          "rows_read": 4624,
+          "rows_written": 480,
+          "responseBytes": 55340,
+          "maxStatements": 21
+        }
+      },
+      "control": {
+        "capabilities": {
+          "requests": 30,
+          "rows_read": 120,
+          "rows_written": 0,
+          "responseBytes": 14430,
+          "maxStatements": 2
+        },
+        "state": {
+          "requests": 30,
+          "rows_read": 230,
+          "rows_written": 0,
+          "responseBytes": 8980,
+          "maxStatements": 3
+        },
+        "snapshot": {
+          "requests": 30,
+          "rows_read": 1117,
+          "rows_written": 0,
+          "responseBytes": 370790,
+          "maxStatements": 4
+        },
+        "empty": {
+          "requests": 30,
+          "rows_read": 287,
+          "rows_written": 0,
+          "responseBytes": 3270,
+          "maxStatements": 4
+        },
+        "settings": {
+          "requests": 30,
+          "rows_read": 120,
+          "rows_written": 0,
+          "responseBytes": 12510,
+          "maxStatements": 2
+        },
+        "claim": {
+          "requests": 10,
+          "rows_read": 160,
+          "rows_written": 0,
+          "responseBytes": 160,
+          "maxStatements": 7
+        }
+      },
+      "db": {
+        "allocatedBytes": 2052096,
+        "receipts": 1530,
+        "orphans": 0,
+        "history": 10,
+        "progress": 720,
+        "entities": 760,
+        "tombs": 0,
+        "bodyBytes": 267630,
+        "extensions": 52700,
+        "charged": 52700
+      },
+      "modeled": {
+        "auxiliaryWrites": 1120,
+        "acceptedBatches": 1640,
+        "libraryRequests": 2053,
+        "siteRequests": 6870,
+        "libraryWrites": 18610,
+        "deltaTo20000": -1390
+      }
+    },
+    {
+      "mode": "transition",
+      "measured": {
+        "requests": 830,
+        "rows_read": 54984,
+        "rows_written": 11430,
+        "responseBytes": 1125230,
+        "maxStatements": 23
+      },
+      "requests": {
+        "setup": {
+          "requests": 10,
+          "rows_read": 2736,
+          "rows_written": 200,
+          "responseBytes": 11230,
+          "maxStatements": 24
+        },
+        "replay": {
+          "requests": 20,
+          "rows_read": 418,
+          "rows_written": 0,
+          "responseBytes": 25990,
+          "maxStatements": 7
+        },
+        "pair": {
+          "requests": 30,
+          "rows_read": 1844,
+          "rows_written": 390,
+          "responseBytes": 30330,
+          "maxStatements": 22
+        },
+        "transition": {
+          "requests": 690,
+          "rows_read": 46782,
+          "rows_written": 10350,
+          "responseBytes": 1019050,
+          "maxStatements": 23
+        },
+        "pause": {
+          "requests": 80,
+          "rows_read": 4624,
+          "rows_written": 480,
+          "responseBytes": 55180,
+          "maxStatements": 21
+        },
+        "complete": {
+          "requests": 30,
+          "rows_read": 1734,
+          "rows_written": 210,
+          "responseBytes": 20670,
+          "maxStatements": 21
+        }
+      },
+      "control": {
+        "capabilities": {
+          "requests": 30,
+          "rows_read": 120,
+          "rows_written": 0,
+          "responseBytes": 14430,
+          "maxStatements": 2
+        },
+        "state": {
+          "requests": 30,
+          "rows_read": 230,
+          "rows_written": 0,
+          "responseBytes": 8970,
+          "maxStatements": 3
+        },
+        "snapshot": {
+          "requests": 30,
+          "rows_read": 1117,
+          "rows_written": 0,
+          "responseBytes": 370600,
+          "maxStatements": 4
+        },
+        "empty": {
+          "requests": 30,
+          "rows_read": 287,
+          "rows_written": 0,
+          "responseBytes": 3250,
+          "maxStatements": 4
+        },
+        "settings": {
+          "requests": 30,
+          "rows_read": 120,
+          "rows_written": 0,
+          "responseBytes": 12510,
+          "maxStatements": 2
+        },
+        "claim": {
+          "requests": 10,
+          "rows_read": 160,
+          "rows_written": 0,
+          "responseBytes": 160,
+          "maxStatements": 7
+        }
+      },
+      "db": {
+        "allocatedBytes": 1773568,
+        "receipts": 840,
+        "orphans": 0,
+        "history": 10,
+        "progress": 720,
+        "entities": 760,
+        "tombs": 0,
+        "bodyBytes": 267340,
+        "extensions": 52700,
+        "charged": 52700
+      },
+      "modeled": {
+        "auxiliaryWrites": 1120,
+        "acceptedBatches": 950,
+        "libraryRequests": 1349,
+        "siteRequests": 6166,
+        "libraryWrites": 14470,
+        "deltaTo20000": -5530
+      }
+    }
+  ]
+}

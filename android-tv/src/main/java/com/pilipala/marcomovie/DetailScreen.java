@@ -38,7 +38,7 @@ final class DetailScreen {
         if (a.isTvDevice()) {
             PlaybackControls.TV_DRAMA_SPEED_SESSION.onEnterDetailPage(
                     s, ready != null ? ready : listing);
-            TvDetailHost.show(a, s, listing, ready);
+            TvDetailHost.watch(a, s, listing, ready);
             return;
         }
         a.renderPage("", "", false);
@@ -95,8 +95,7 @@ final class DetailScreen {
         View topSpacer = new View(a);
         topBar.addView(topSpacer, new LinearLayout.LayoutParams(0, 1, 1f));
 
-        final boolean initialFav =
-                Favorites.contains(a.prefs.getString(Prefs.FAVORITES, "[]"), s.key, listing.id);
+        final boolean initialFav = TvScopedFavorite.selected(a, s, listing.id);
         final Button favorite =
                 glassNavButton(
                         a,
@@ -397,12 +396,16 @@ final class DetailScreen {
         return false;
     }
 
-    static boolean toggleFavorite(MainActivity a, Cms.Site site, Cms.Video video) {
+    static void toggleFavorite(MainActivity a, Cms.Site site, Cms.Video video, TvScopedFavorite.Changed changed) {
+        try {
+            TvScopedFavorite scope = ViewingLibrary.favoriteScope(a, site.key);
+            if (scope != null && scope.choose(site, video, changed)) return;
+        } catch (Exception stale) { a.toast("账号或来源已变化，请重新选择"); return; }
         String current = a.prefs.getString(Prefs.FAVORITES, "[]");
         if (!Favorites.contains(current, site.key, video.id)
                 && Favorites.read(current).size() >= Favorites.LIMIT) {
             a.toast("收藏已满 " + Favorites.LIMIT + " 部，请先取消部分收藏");
-            return false;
+            return;
         }
         a.prefs
                 .edit()
@@ -413,24 +416,21 @@ final class DetailScreen {
         boolean selected =
                 Favorites.contains(a.prefs.getString(Prefs.FAVORITES, "[]"), site.key, video.id);
         CloudSyncDialog.onFavoriteToggled(a, site.key, video.id, selected);
-        return selected;
+        changed.refresh(selected);
     }
 
     static void bindFavoriteAction(MainActivity a, Cms.Site s, Cms.Video v, Button favorite) {
-        boolean isFav = Favorites.contains(a.prefs.getString(Prefs.FAVORITES, "[]"), s.key, v.id);
+        boolean isFav = TvScopedFavorite.selected(a, s, v.id);
         favorite.setText(isFav ? "♥ 已收藏" : "♡ 加入收藏");
         styleGlassButton(a, favorite, favorite.hasFocus(), isFav);
         favorite.setOnClickListener(
-                view -> {
-                    boolean nowFav = toggleFavorite(a, s, v);
+                view -> toggleFavorite(a, s, v, nowFav -> {
                     favorite.setText(nowFav ? "♥ 已收藏" : "♡ 加入收藏");
                     styleGlassButton(a, favorite, favorite.hasFocus(), nowFav);
-                });
+                }));
         favorite.setOnFocusChangeListener(
                 (view, focus) -> {
-                    boolean nowFav =
-                            Favorites.contains(
-                                    a.prefs.getString(Prefs.FAVORITES, "[]"), s.key, v.id);
+                    boolean nowFav = TvScopedFavorite.selected(a, s, v.id);
                     styleGlassButton(a, favorite, focus, nowFav);
                 });
     }

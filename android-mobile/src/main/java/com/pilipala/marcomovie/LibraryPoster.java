@@ -14,16 +14,21 @@ final class LibraryPoster {
     private static final Map<String, Long> active = new HashMap<>();
     private static final Map<String, Long> failed = new HashMap<>();
 
+    // The mobile artwork fallback also runs on API 23.
+    interface PosterSlot {
+        boolean isEmpty();
+    }
+
     // A source can return a non-empty but expired artwork URL. Only visible cards
     // without a decoded image use the existing title artwork resolver.
     static void fallback(MainActivity a, String site, String id, android.view.View target,
-                         java.util.function.BooleanSupplier empty, MainActivity.Done<android.graphics.Bitmap> show) {
+                         PosterSlot slot, MainActivity.Done<android.graphics.Bitmap> show) {
         if (!managed(a,site,id)) return;
         final long generation;
         try { generation=accountGeneration(a); } catch(Exception changed) { return; }
         target.postDelayed(() -> {
             try {
-                if (!visible(target) || !empty.getAsBoolean() || !managed(a,site,id)
+                if (!visible(target) || !slot.isEmpty() || !managed(a,site,id)
                         || generation!=accountGeneration(a)) return;
                 SharedPreferences prefs=a.getSharedPreferences(Prefs.FILE,0);
                 for(String field:new String[]{Prefs.WATCH_HISTORY,Prefs.FAVORITES}){
@@ -34,7 +39,7 @@ final class LibraryPoster {
                         String title=row.optString("title").trim();
                         if(title.isEmpty())return;
                         ImmersivePoster.resolveHdPortraitPoster(a,title,row.optString("mediaYear"),"","","",bitmap -> {
-                            if(bitmap!=null && !bitmap.isRecycled() && visible(target) && empty.getAsBoolean()
+                            if(bitmap!=null && !bitmap.isRecycled() && visible(target) && slot.isEmpty()
                                     && managed(a,site,id) && generation==accountGeneration(a))show.accept(bitmap);
                         });
                         return;

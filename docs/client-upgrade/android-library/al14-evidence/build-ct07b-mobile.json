@@ -1,0 +1,24 @@
+{
+  "mobile": {
+    "package": "com.pilipala.marcomovie",
+    "edition": "mobile",
+    "version": "0.7.35",
+    "versionCode": 135,
+    "abis": [
+      "arm64-v8a",
+      "armeabi-v7a"
+    ],
+    "path": "dist\\MarcoMovie-0.7.35-android-mobile.apk",
+    "sha256": "3133244bcf4444fcf74336d7684765a03fa180e9f8b481b5e629a5c0a93c3d26",
+    "bytes": 104346506,
+    "signature": {
+      "v1": "true",
+      "v2": "true",
+      "v3": "true"
+    },
+    "certificateSha256": "458ec78e871e38b42cd1572cae4b00c8305e29e748a47940661b3de2b86e8750",
+    "localDevelopment": true,
+    "zipCrc": true,
+    "zipalign4": true
+  }
+}

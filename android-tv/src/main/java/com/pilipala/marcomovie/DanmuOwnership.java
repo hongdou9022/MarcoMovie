@@ -32,7 +32,8 @@ final class DanmuOwnership {
         SOURCE_BUNDLED,
         PLUGIN_PUSH,
         LOCAL_FILE,
-        CUSTOM_SERVICE
+        CUSTOM_SERVICE,
+        BUILTIN
     }
 
     static final class RequestContext {
@@ -408,7 +409,7 @@ final class DanmuOwnership {
             this.commentId = cid == null ? "" : cid.trim();
             this.httpStatus = 0;
             this.retryAfterMs = 0L;
-            this.reasonDetail = "本集暂无弹幕";
+            this.reasonDetail = source == SourceKind.BUILTIN ? "当前时段暂无弹幕" : "本集暂无弹幕";
         }
 
         void markFailure(SourceKind source, DanmuProvider.FailureInfo info) {
@@ -482,6 +483,8 @@ final class DanmuOwnership {
                     return "本地文件";
                 case CUSTOM_SERVICE:
                     return "自定义服务";
+                case BUILTIN:
+                    return matchedLabel.isEmpty() || state == State.LOADING ? "内置平台" : matchedLabel;
                 default:
                     return "";
             }
@@ -499,7 +502,8 @@ final class DanmuOwnership {
                 case EMPTY_NO_MATCH:
                     return ep + " · 尚未匹配";
                 case EMPTY_NO_COMMENTS:
-                    return ep + (src.isEmpty() ? "" : " · " + src) + " · 本集暂无弹幕";
+                    return ep + (src.isEmpty() ? "" : " · " + src)
+                            + (sourceKind == SourceKind.BUILTIN ? " · 当前时段暂无弹幕" : " · 本集暂无弹幕");
                 case DISABLED:
                     return ep + " · 弹幕已关闭";
                 case ERROR_AUTH:

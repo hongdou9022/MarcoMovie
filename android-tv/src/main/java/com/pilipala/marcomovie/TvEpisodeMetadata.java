@@ -309,10 +309,12 @@ final class TvEpisodeMetadata {
                     new TvPublicEpisodeCache(
                             a.getCacheDir(), access, video, names, identity[0], identity[1]);
             boolean tmdbEnabled = TvTmdbArtworkClient.hasValidApiKey(a);
+            TvWebsiteMetadata website = TvTmdbArtworkClient.website(a);
             TvPublicEpisodeCache tmdbDisk =
                     tmdbEnabled
-                                    && TvTmdbArtworkClient.getApiProxy(a).isEmpty()
-                                    && TvTmdbArtworkClient.getImageProxy(a).isEmpty()
+                            && (website.managed
+                              ? website.apiProxy.isEmpty() && website.imageProxy.isEmpty() && "zh-CN".equals(website.language)
+                              : TvTmdbArtworkClient.getApiProxy(a).isEmpty() && TvTmdbArtworkClient.getImageProxy(a).isEmpty())
                             ? disk
                             : null;
             // Retrieve verified rows before a fresh search/cross-provider lookup can time out.
@@ -566,15 +568,16 @@ final class TvEpisodeMetadata {
             TvPublicEpisodeCache disk)
             throws Exception {
         String id = video.tmdbSeriesId == null ? "" : video.tmdbSeriesId;
+        String language = TvTmdbArtworkClient.website(ctx).language;
         int seasonNumber = identity[0];
         if (id.isEmpty()) {
             String videoYear = yearOf(video.year);
             for (String name : names) {
                 JSONObject hits =
-                        tmdb(ctx, tmdbSearchPath(name, seasonNumber, video.year), "zh-CN");
+                        tmdb(ctx, tmdbSearchPath(name, seasonNumber, video.year), language);
                 id = exactSeries(hits, name, seasonNumber > 1 ? "" : videoYear);
                 if (id.isEmpty() && !videoYear.isEmpty()) {
-                    JSONObject broad = tmdb(ctx, tmdbSearchPath(name, seasonNumber, ""), "zh-CN");
+                    JSONObject broad = tmdb(ctx, tmdbSearchPath(name, seasonNumber, ""), language);
                     id = exactSeries(broad, name, "");
                 }
                 if (!id.isEmpty()) break;
@@ -582,17 +585,18 @@ final class TvEpisodeMetadata {
         }
         if (!id.matches("[1-9][0-9]{0,9}")) return source;
         if (seasonNumber < 0) {
-            JSONObject series = tmdb(ctx, "/tv/" + id, "zh-CN");
+            JSONObject series = tmdb(ctx, "/tv/" + id, language);
             seasonNumber = resolveImplicitTmdbSeason(series, video.year, identity[1]);
             if (seasonNumber < 0) return source;
         }
         String path = "/tv/" + id + "/season/" + seasonNumber;
         String images = TvTmdbArtworkClient.getImageBaseUrl(ctx);
         TvEpisodeMetadata zhRow =
-                fromSeason(EMPTY, tmdb(ctx, path, "zh-CN"), id, seasonNumber, identity[1], images);
+                fromSeason(EMPTY, tmdb(ctx, path, language), id, seasonNumber, identity[1], images);
         if (zhRow == EMPTY) return source;
-        if (disk != null) disk.save("tmdb", "zh-CN", id, seasonNumber, zhRow);
+        if (disk != null) disk.save("tmdb", language, id, seasonNumber, zhRow);
         TvEpisodeMetadata zh = source.withFallback(zhRow);
+        if ("en-US".equals(language)) return zh;
         if (!zh.overview.isEmpty() && !zh.stillUrl.isEmpty() && !zh.title.isEmpty()) return zh;
         try {
             TvEpisodeMetadata raw =

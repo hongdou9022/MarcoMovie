@@ -80,6 +80,8 @@ public final class DanmuSegmentCache implements AutoCloseable {
     private final LinkedHashMap<Integer, WindowEntry> windowCache =
             new LinkedHashMap<>(32, 0.75f, true);
     private final Map<Integer, CancellationToken> inFlightWindows = new HashMap<>();
+    // A failed segment must not be requested again on every rendered frame.
+    private final LinkedHashMap<Integer, Long> retryAtNanos = new LinkedHashMap<>();
     private final Set<Integer> retried410Windows = new HashSet<>();
     private final AtomicInteger activeTasks = new AtomicInteger(0);
 
@@ -255,6 +257,7 @@ public final class DanmuSegmentCache implements AutoCloseable {
             this.session410RefreshCount = 0;
             this.activeRefreshFlight = null;
             this.retried410Windows.clear();
+            this.retryAtNanos.clear();
             this.windowCache.clear();
             invalidateFastWindowLocked();
             this.totalCachedItems = 0;
@@ -489,6 +492,9 @@ public final class DanmuSegmentCache implements AutoCloseable {
         if (activeSession == null || windowIndex < 0) return;
         if (windowCache.containsKey(windowIndex) || inFlightWindows.containsKey(windowIndex))
             return;
+        Long retryAt = retryAtNanos.get(windowIndex);
+        if (retryAt != null && System.nanoTime() - retryAt < 0) return;
+        retryAtNanos.remove(windowIndex);
         final EpisodeSession sessionSnapshot = activeSession;
         final int epochSnapshot = sessionEpoch;
         final CancellationToken token = new CancellationToken();
@@ -535,7 +541,14 @@ public final class DanmuSegmentCache implements AutoCloseable {
                         } catch (Exception e) {
                             Listener l;
                             synchronized (lock) {
-                                l = (closed || token.isCancelled()) ? null : listener;
+                                if (closed || gen != bindGeneration || token.isCancelled()) return;
+                                long retry = e instanceof HttpStatusException
+                                        ? ((HttpStatusException) e).retryAfterMs : 0L;
+                                long delay = Math.max(5000L, Math.min(300000L, retry));
+                                retryAtNanos.put(windowIndex, System.nanoTime() + TimeUnit.MILLISECONDS.toNanos(delay));
+                                if (retryAtNanos.size() > 16)
+                                    retryAtNanos.remove(retryAtNanos.keySet().iterator().next());
+                                l = currentPinnedWindow == windowIndex ? listener : null;
                             }
                             if (l != null) {
                                 lastError = e;
@@ -771,6 +784,19 @@ public final class DanmuSegmentCache implements AutoCloseable {
     public int getTotalCachedItemCount() {
         synchronized (lock) {
             return totalCachedItems;
+        }
+    }
+
+    int currentWindowCount() {
+        synchronized (lock) {
+            WindowEntry entry = windowCache.get(currentPinnedWindow);
+            return closed || entry == null ? -1 : entry.rawItems.size();
+        }
+    }
+
+    boolean isCurrentWindow(int windowIndex) {
+        synchronized (lock) {
+            return !closed && currentPinnedWindow == windowIndex;
         }
     }
 

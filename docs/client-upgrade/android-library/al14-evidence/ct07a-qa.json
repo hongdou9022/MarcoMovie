@@ -1,0 +1,22 @@
+{
+  "mobile": {
+    "package": "local.al14.mobile",
+    "baseSha256": "d99c617719d7d5c8ebfea870ecb1c9128cd5b9130738533c89006ba7004aa702",
+    "isolatedSha256": "8fd264fa10073634e9e40bc560c6bf1e7744e613302072f9ce2e4320ef07f0fa",
+    "verifiedDexSoAndEngineFiles": 53,
+    "sameSigner": true,
+    "verifiedSignatures": [
+      "v1",
+      "v2",
+      "v3"
+    ],
+    "zipCrc": true,
+    "zipalign4": true,
+    "separateProvider": true,
+    "testCAOnlyInFixture": true,
+    "installed": true,
+    "devicePlayback": false,
+    "readbackMatches": true,
+    "homeResumeUnchanged": true
+  }
+}

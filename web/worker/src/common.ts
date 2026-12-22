@@ -12,6 +12,7 @@ export type Environ = {
   LIBRARY_IDENTITY_ACCOUNTS?: string;
   BOOTSTRAP_SECRET?: string;
   CATALOG_KEY?: string;
+  METADATA_KEY?: string;
 };
 export type Job = { kind: "fetch" | "publish"; id: string; revision: number };
 export type Actor = {

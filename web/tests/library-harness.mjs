@@ -10,7 +10,13 @@ export {PublishCoordinator};
 export default {queue:worker.queue,scheduled:worker.scheduled, async fetch(req,env,ctx){
  let reads=0,writes=0,queries=0;const per=[]; const orig=env.DB;
  function count(r){if(r?.meta){reads+=r.meta.rows_read??0;writes+=r.meta.rows_written??0;queries++;per.push([r.meta.rows_read,r.meta.rows_written])}return r}
- const db={prepare(s){const wrap=(p)=>({inner:p,bind(...args){return wrap(p.bind(...args))},async first(column){const r=count(await p.all());return column?(r.results[0]?.[column]??null):r.results[0]??null},async all(){return count(await p.all())},async run(){return count(await p.run())}});return wrap(orig.prepare(s))},async batch(ps){const result=await orig.batch(ps.map(p=>p.inner));result.forEach(count);return result}};
+ const db={prepare(s){const wrap=(p)=>({inner:p,sql:s,bind(...args){return wrap(p.bind(...args))},async first(column){const r=count(await p.all());return column?(r.results[0]?.[column]??null):r.results[0]??null},async all(){return count(await p.all())},async run(){return count(await p.run())}});return wrap(orig.prepare(s))},async batch(ps){
+  const result=await orig.batch(ps.map(p=>p.inner));result.forEach(count);
+  // Opt-in barrier after the actual D1 read, before the Worker can plan its operations.
+  if(env.AFTER_RECEIPT_READ && ps.some(p=>p.sql.includes('FROM library_operations ')))
+    await env.AFTER_RECEIPT_READ.fetch('https://fixture.invalid/');
+  return result
+ }};
  const e={...env,DB:db,JOBS:env.JOBS??{send:async()=>{}},PUBLISHER:env.PUBLISHER??{idFromName:x=>x,get:()=>({fetch:async()=>new Response(null,{status:204})})}};let r; const path=new URL(req.url).pathname;
  if(path.startsWith('/_fixture_background/')){
    let queue=0,doCalls=0,r2puts=0,r2gets=0;
@@ -24,9 +30,11 @@ export default {queue:worker.queue,scheduled:worker.scheduled, async fetch(req,e
  if(new URL(req.url).pathname==='/_fixture_tick'){await maintainLibrary(e,Date.now());r=new Response('{}')}else r=await worker.fetch(req,e,ctx);
  let response=new Response(r.body,r);response.headers.set('x-fixture-d1',[queries,reads,writes].join(','));response.headers.set('x-fixture-statements',JSON.stringify(per));return response
 }};`;
-export async function fixture({on=true,upgrade=false,deferIdentity=false,reopen=false,persist,identityAccounts=[],identityMode="1",pageSecret=randomBytes(32).toString('hex')}={}){
+export async function fixture({on=true,upgrade=false,deferIdentity=false,reopen=false,persist,identityAccounts=[],identityMode="1",pageSecret=randomBytes(32).toString('hex'),afterReceiptRead}={}){
  const b=(await build({stdin:{contents:wrapper,resolveDir:process.cwd(),sourcefile:'fixture.ts',loader:'ts'},write:false,bundle:true,format:'esm',platform:'browser',external:['cloudflare:workers']})).outputFiles[0].text;
- const mf=new Miniflare({modules:true,script:b,compatibilityDate:'2025-11-01',d1Databases:['DB'],...(persist?{d1Persist:persist}:{}),r2Buckets:['SNAPSHOTS'],serviceBindings:{ASSETS:()=>new Response('')},bindings:{STAGE:'local',CATALOG_KEY:randomBytes(32).toString('base64'),LIBRARY_SYNC_ENABLED:on?'1':'0',LIBRARY_IDENTITY_ENABLED:identityMode,LIBRARY_IDENTITY_ACCOUNTS:identityAccounts.join(','),LIBRARY_PAGE_SECRET:pageSecret},outboundService:req=>new URL(req.url).hostname==='example.test'?Response.json({sites:Array.from({length:100},(_,i)=>({key:'demo_'+i,name:'Demo '+i,type:1,api:'https://media.example.invalid/api/'+i}))}):new Response(null,{status:403})});
+ const serviceBindings={ASSETS:()=>new Response('')};
+ if(afterReceiptRead)serviceBindings.AFTER_RECEIPT_READ=afterReceiptRead;
+ const mf=new Miniflare({modules:true,script:b,compatibilityDate:'2025-11-01',d1Databases:['DB'],...(persist?{d1Persist:persist}:{}),r2Buckets:['SNAPSHOTS'],serviceBindings,bindings:{STAGE:'local',CATALOG_KEY:randomBytes(32).toString('base64'),LIBRARY_SYNC_ENABLED:on?'1':'0',LIBRARY_IDENTITY_ENABLED:identityMode,LIBRARY_IDENTITY_ACCOUNTS:identityAccounts.join(','),LIBRARY_PAGE_SECRET:pageSecret},outboundService:req=>new URL(req.url).hostname==='example.test'?Response.json({sites:Array.from({length:100},(_,i)=>({key:'demo_'+i,name:'Demo '+i,type:1,api:'https://media.example.invalid/api/'+i}))}):new Response(null,{status:403})});
  await mf.ready;const db=await mf.getD1Database('DB');
  const migrations=(await readdir('migrations')).filter(f=>/^\d{4}_.+\.sql$/.test(f)).sort();
  for(const f of reopen?[]:migrations){if(deferIdentity&&f.startsWith('0008'))continue;if(f.startsWith('0007')&&upgrade)await db.prepare("INSERT INTO users(id,username,role,password_hash,created_at) VALUES('prior','prior','vip','synthetic-unused',0)").run();await db.exec((await readFile('migrations/'+f,'utf8')).split(/\r?\n/).filter(x=>x.trim()&&!x.trim().startsWith('--')).join('\n'))}

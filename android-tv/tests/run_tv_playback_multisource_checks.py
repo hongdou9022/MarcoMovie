@@ -107,7 +107,9 @@ public class LruCache<K, V> {
 """,
 }
 
-with tempfile.TemporaryDirectory(prefix="tv-playback-ms-checks-") as tmp:
+# Some subscription fixtures use two SHA-256 values in one filename. Keep
+# their Windows paths short enough for TemporaryDirectory's final cleanup.
+with tempfile.TemporaryDirectory(prefix="tv-" if os.name == "nt" else "tv-playback-ms-checks-") as tmp:
     work_dir = Path(tmp)
     classes_dir = work_dir / "classes"
     stub_src_dir = work_dir / "stub-src"
@@ -157,7 +159,7 @@ with tempfile.TemporaryDirectory(prefix="tv-playback-ms-checks-") as tmp:
     )
     # Run normal playback and source behavior against the production classes.
     subprocess.run(
-        [java, "-Dfile.encoding=UTF-8", "-cp", run_cp, main, str(work_dir / "current-store")],
+        [java, "-Dfile.encoding=UTF-8", "-cp", run_cp, main, str(work_dir / "main")],
         cwd=ROOT, check=True,
     )
     # Run the original archive transaction/fault checks against the isolated
@@ -166,6 +168,6 @@ with tempfile.TemporaryDirectory(prefix="tv-playback-ms-checks-") as tmp:
     legacy_cp = os.pathsep.join([str(legacy), run_cp])
     subprocess.run(
         [java, "-Dfile.encoding=UTF-8", "-cp", legacy_cp, main,
-         str(work_dir / "legacy-store"), "--legacy-archive"],
+         str(work_dir / "old"), "--legacy-archive"],
         cwd=ROOT, check=True,
     )

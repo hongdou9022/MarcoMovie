@@ -23,6 +23,8 @@ sources = [
         'MediaOptions.java',
         'DanmakuData.java',
         'PhoneticSearchIndex.java',
+        'TvSourceEdition.java',
+        'LibraryWire.java',
         'WatchHistory.java',
         'HomeKeyTracker.java',
     ]

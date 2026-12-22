@@ -1,0 +1,178 @@
+{
+  "date": "2026-12-21",
+  "branch": "cloudtv",
+  "source": "2cb96653 + working tree",
+  "scope": "MuMu emulator runs only",
+  "devices": {
+    "pad": {
+      "instance": "CloudTV-AL14",
+      "android": 15,
+      "abi": "arm64-v8a",
+      "package": "local.al14.mobile",
+      "versionCode": 135,
+      "apkSha256": "241c3cd8ebd4e88cf1b98d4cde76c520cc1738ba61f5803c32e253fc008a9330",
+      "coldStartMs": [
+        298,
+        372
+      ]
+    },
+    "tv": {
+      "instance": "CloudTV-AL14-TV",
+      "android": 12,
+      "abi": "armeabi-v7a",
+      "package": "local.al14.tv",
+      "versionCode": 138,
+      "apkSha256": "716f12b672355f973f85e51acdcf0309b30c8c0473ba0c7a516551c187d9a4bc",
+      "coldStartMs": [
+        684,
+        423
+      ]
+    }
+  },
+  "fixture": {
+    "schema": 2,
+    "isolated": true,
+    "sourceVod": "101",
+    "favorites": 2,
+    "splitBy": "tv",
+    "splitRevision": 3,
+    "scopes": [
+      {
+        "from": 1,
+        "to": 12,
+        "season": 1
+      },
+      {
+        "from": 13,
+        "to": 24,
+        "season": 2
+      }
+    ],
+    "mappingBy": "pad",
+    "mappingRevision": 6,
+    "segments": [
+      {
+        "from": 13,
+        "to": 23,
+        "season": 2,
+        "first": 1
+      }
+    ],
+    "exceptions": [
+      {
+        "from": "24",
+        "to": "s02-e015"
+      }
+    ],
+    "otherVod": "202",
+    "otherMapping": "identity",
+    "observed": {
+      "upstreamEpisode": 17,
+      "season": 2,
+      "episodeId": "s02-e005",
+      "editionId": "main",
+      "durationMs": 3900220,
+      "progress": [
+        {
+          "client": "pad",
+          "rev": 10,
+          "positionMs": 22069
+        },
+        {
+          "client": "tv",
+          "rev": 13,
+          "positionMs": 38294
+        },
+        {
+          "client": "pad",
+          "rev": 15,
+          "positionMs": 48254,
+          "explicitTakeover": true
+        }
+      ],
+      "historyCount": 1,
+      "progressCount": 1,
+      "firstTvHistoryCardVisible": false,
+      "tvHistoryCardVisibleAfterPlayback": true
+    }
+  },
+  "userConfigured": {
+    "schema": 1,
+    "revision": 2,
+    "siteCount": 20,
+    "distinctSiteKeys": 20,
+    "siteType": 3,
+    "sharedJarCount": 1,
+    "pluginTrustConfirmed": true,
+    "configStatus": {
+      "pad": [
+        200,
+        304,
+        304
+      ],
+      "tv": [
+        200,
+        304,
+        304
+      ]
+    },
+    "title": "1921",
+    "year": 2021,
+    "search": {
+      "pad": {
+        "finished": 20,
+        "hits": 55,
+        "unit": "results"
+      },
+      "tv": {
+        "finished": 20,
+        "hits": 12,
+        "failed": 3,
+        "unit": "sources"
+      }
+    },
+    "failedRoute": "蓝光-2",
+    "playedRoute": "蓝光-1",
+    "durationMs": 8262185,
+    "progress": [
+      {
+        "client": "pad",
+        "rev": 3,
+        "positionMs": 17660
+      },
+      {
+        "client": "tv",
+        "rev": 5,
+        "positionMs": 36542
+      },
+      {
+        "client": "pad",
+        "rev": 7,
+        "positionMs": 46705,
+        "explicitTakeover": true
+      }
+    ],
+    "tvPlayerResumeSec": 17,
+    "tvRunningSec": [
+      19,
+      29
+    ],
+    "padReturnRunningSec": 37,
+    "historyCount": 1,
+    "progressCount": 1,
+    "coldStartDisplayedSec": {
+      "pad": 46,
+      "tv": 46
+    },
+    "stalePadFooterSec": 17,
+    "updatedPadHomeSec": 36
+  },
+  "web": {
+    "unitPassed": 10,
+    "unitTotal": 10,
+    "browserChecksPerRun": 106,
+    "consecutiveSuccessfulRuns": 3,
+    "preFixDuplicateRefreshReproduced": true
+  },
+  "stageAccepted": false
+}

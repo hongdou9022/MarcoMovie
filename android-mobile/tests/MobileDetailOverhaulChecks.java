@@ -87,6 +87,45 @@ public final class MobileDetailOverhaulChecks {
         return v;
     }
 
+    // The fallback without an active route session passes these sites directly to find().
+    private static void checkExcludedFallbackRequests(List<Cms.Site> sites) throws Exception {
+        List<String> requests = Collections.synchronizedList(new ArrayList<>());
+        HttpServer server = HttpServer.create(new InetSocketAddress("127.0.0.1", 0), 0);
+        server.createContext("/", exchange -> {
+            requests.add(exchange.getRequestURI().getPath());
+            exchange.sendResponseHeaders(204, -1);
+            exchange.close();
+        });
+        ExecutorService pool = Executors.newFixedThreadPool(3);
+        server.start();
+        try {
+            String origin = "http://127.0.0.1:" + server.getAddress().getPort() + "/";
+            List<Cms.Site> candidates = MobileDetailRoutePicker.collectSearchableCandidates(
+                    sites, "site_1", Collections.singleton("site_1"), "site_1");
+            CuratedSourceRace.find(candidates, pool, site -> {
+                HttpURLConnection connection =
+                        (HttpURLConnection) new URL(origin + site.key).openConnection(java.net.Proxy.NO_PROXY);
+                connection.setConnectTimeout(2000);
+                connection.setReadTimeout(2000);
+                try {
+                    connection.getResponseCode();
+                } finally {
+                    connection.disconnect();
+                }
+                return null;
+            }, 5000L);
+            Collections.sort(requests);
+            check(requests.equals(Arrays.asList("/site_0", "/site_2")),
+                    "#1A: fallback HTTP requests skip the failed site: " + requests);
+            check(MobileDetailRoutePicker.collectSearchableCandidates(
+                            sites, "site_1", Collections.emptySet(), null).size() == 3,
+                    "#1A: normal lookup can still reach all sites");
+        } finally {
+            pool.shutdownNow();
+            server.stop(0);
+        }
+    }
+
     private static void test1_StreamingMultiSourceAndCascadingRoutePicker(File srcRoot)
             throws Exception {
         // 1A. Candidate collection retains non-changeable searchable sites AND >16 sites
@@ -111,8 +150,10 @@ public final class MobileDetailOverhaulChecks {
         check(
                 collected.size() == 23
                         && "site_2".equals(collected.get(0).key)
+                        && collected.stream().noneMatch(s -> "site_23".equals(s.key))
                         && collected.stream().anyMatch(s -> "site_20".equals(s.key)),
                 "#1A: collectSearchableCandidates keeps all non-changeable sites & >16 sites (23/23) with preferred site first");
+        checkExcludedFallbackRequests(allSites.subList(0, 3));
 
         // 1B. Title match scoring handles sequels, Roman numerals, year suffixes, and filters spam
         Cms.Video vExact = makePlayable("1", "泥面人 (2026)", "L1");
@@ -293,6 +334,43 @@ public final class MobileDetailOverhaulChecks {
                         && dm2.genres.contains("动画")
                         && "动漫".equals(dm2.category),
                 "#2C: ImmersivePoster falls back to Douban card_subtitle for year/country/genre/anime category");
+
+        check(ImmersivePoster.DoubanMeta.matchesRelease("2018", "2018-01-01")
+                        && !ImmersivePoster.DoubanMeta.matchesRelease("2018", "2021")
+                        && !ImmersivePoster.DoubanMeta.matchesRelease("2018", "2019")
+                        && !ImmersivePoster.DoubanMeta.matchesRelease("2018", "")
+                        && ImmersivePoster.DoubanMeta.matchesRelease("", "2018"),
+                "A dated search requires the same release year, including for remakes a year apart");
+        check(ImmersivePoster.DoubanMeta.searchCardYear(
+                        "<img src='2018.jpg'><span class='subject-title'>2018</span>").isEmpty()
+                        && "2021".equals(ImmersivePoster.DoubanMeta.searchCardYear(
+                            "<img src='2018.jpg'><span class=\"subject-info\">2021 / 剧集</span>")),
+                "An image filename or a title is not release evidence");
+        Cms.Video original = new Cms.Video();
+        original.title = "同名故事";
+        original.id = "404";
+        original.year = "2018";
+        original.doubanId = "12345678";
+        String originalKey = MobileDetailScreen.ratingLookupKey(original);
+        ImmersivePoster.Ratings expectedRatings = new ImmersivePoster.Ratings(
+                8.6, -1, 1, "2018", "中国大陆", "动画", "动漫", "12345678");
+        check(MobileDetailScreen.acceptsRatings(original, originalKey, expectedRatings)
+                        && !MobileDetailScreen.acceptsRatings(original, originalKey,
+                                new ImmersivePoster.Ratings(6.4, -1, 1, "2021", "", "", "电影", "12345678"))
+                        && !MobileDetailScreen.acceptsRatings(original, originalKey,
+                                new ImmersivePoster.Ratings(6.4, -1, 1, "2018", "", "", "电影", "12345679")),
+                "Only compatible year and external subject ID can update the mobile detail");
+        MobileDetailScreen.DetailMetadata differentVersion =
+                MobileDetailScreen.resolveDetailMetadata(original, "", "", "", false, false,
+                        "2021", "韩国", "古装", "电影", 263);
+        check("2018".equals(differentVersion.year) && !"韩国".equals(differentVersion.country)
+                        && !differentVersion.genres.contains("古装") && !"电影".equals(differentVersion.category),
+                "A conflicting same-title release cannot replace the year, country, category or genres");
+        original.year = "2021";
+        check(!MobileDetailScreen.acceptsRatings(original, originalKey, expectedRatings)
+                        && !MobileDetailScreen.acceptsRatings(original, originalKey,
+                                new ImmersivePoster.Ratings(6.4, -1, 1)),
+                "Delayed callbacks from the previous listing cannot modify the resolved detail");
 
         // 2D. Unified DetailMetadata suppresses "未知" and fills Country, Category, and Genres
         Cms.Video cmsUnknown = new Cms.Video();
@@ -1433,7 +1511,8 @@ public final class MobileDetailOverhaulChecks {
                         os.write(transcodedPayload);
                     }
                 });
-        mockQuark.setExecutor(Executors.newCachedThreadPool());
+        ExecutorService mockWorkers = Executors.newCachedThreadPool();
+        mockQuark.setExecutor(mockWorkers);
         mockQuark.start();
 
         try (CloudMediaProxy proxy = new CloudMediaProxy()) {
@@ -1541,6 +1620,7 @@ public final class MobileDetailOverhaulChecks {
                     "#7D: probeUrlHttpStatus detects 412 and CspEngine/FtyQuarkSession/BlurayIsoProxy wiring intact");
         } finally {
             mockQuark.stop(0);
+            mockWorkers.shutdownNow();
         }
     }
 }

@@ -96,6 +96,26 @@ public final class CompatChecks {
                 new JSONObject(
                         "{\"url\":\"https://media.test/movie.mp4\",\"UA\":\"source-agent\",\"header\":{\"Referer\":\"https://catalog.test/\"},\"subt\":[{\"url\":\"subtitle.vtt\",\"name\":\"中文\"}],\"drm\":{\"scheme\":\"widevine\",\"licenseUrl\":\"https://license.test/\"}}");
         Cms.Episode normalized = MediaOptions.episode(site, ep, response);
+        Cms.Episode secondRoute = new Cms.Episode();
+        secondRoute.media.put("_lineHopCount", 1)
+                .put("_triedLines", new org.json.JSONArray().put("蓝光-2"))
+                .put("_al14LastSwitch", 123456L)
+                .put("_al14TransferAnchorMs", 47000)
+                .put("_al14OriginDurationMs", 8262185);
+        Cms.Episode parsedRoute = MediaOptions.episode(site, secondRoute, response);
+        check(parsedRoute.media.getInt("_lineHopCount") == 1
+                        && parsedRoute.media.getJSONArray("_triedLines").getString(0).equals("蓝光-2")
+                        && parsedRoute.media.getLong("_al14LastSwitch") == 123456L
+                        && parsedRoute.media.getInt("_al14TransferAnchorMs") == 47000
+                        && parsedRoute.media.getInt("_al14OriginDurationMs") == 8262185,
+                "inline and fullscreen playback keep the same route budget and resume anchor after parsing");
+        MediaOptions.carryLineState(null, secondRoute);
+        Cms.Episode replay = MediaOptions.episode(site, secondRoute, parsedRoute.media);
+        check(!replay.media.has("_triedLines") && !replay.media.has("_lineHopCount")
+                        && !replay.media.has("_al14LastSwitch")
+                        && !replay.media.has("_al14TransferAnchorMs")
+                        && !replay.media.has("_al14OriginDurationMs"),
+                "user replay starts fresh even if player metadata repeats prior route markers");
         check(
                 normalized.headers.get("User-Agent").equals("source-agent")
                         && !normalized.headers.containsKey("user-agent"),
@@ -301,7 +321,7 @@ public final class CompatChecks {
                 keptRaw.url.startsWith("http://127.0.0.1:9978/proxy"),
                 "4K original stream via proxy is not downgraded to lower transcode tier");
         String history = "[]";
-        for (int n = 0; n < 65; n++) {
+        for (int n = 0; n < 205; n++) {
             WatchHistory.Entry e = new WatchHistory.Entry();
             e.site = "source";
             e.id = "id" + n;
@@ -315,14 +335,15 @@ public final class CompatChecks {
         }
         List<WatchHistory.Entry> entries = WatchHistory.read(history);
         check(
-                entries.size() == 60 && entries.get(0).id.equals("id64"),
-                "history keeps latest 60 distinct titles");
+                entries.size() == 200 && entries.get(0).id.equals("id204")
+                        && entries.get(199).id.equals("id5"),
+                "mobile library retains the most recent 200 distinct entries");
         WatchHistory.Entry e = entries.get(12);
         e.position = 45000;
         history = WatchHistory.upsert(history, e);
         entries = WatchHistory.read(history);
         check(
-                entries.size() == 60
+                entries.size() == 200
                         && entries.get(0).id.equals(e.id)
                         && entries.get(0).resume() == 45000,
                 "updating a title moves it to front and retains progress");
@@ -330,7 +351,7 @@ public final class CompatChecks {
                 !new JSONObject(history.substring(1, history.indexOf("}") + 1)).has("url"),
                 "history does not store expiring playback URL");
         check(
-                WatchHistory.read(WatchHistory.remove(history, e.key())).size() == 59,
+                WatchHistory.read(WatchHistory.remove(history, e.key())).size() == 199,
                 "history item removal");
         check(WatchHistory.read("bad JSON").isEmpty(), "invalid history recovers safely");
         WatchHistory.setCorrupted(false);
@@ -528,33 +549,7 @@ public final class CompatChecks {
             Path tempRoot = Files.createTempDirectory("mm-compat-modb-");
             try {
                 Path classesDir = Files.createDirectories(tempRoot.resolve("classes"));
-                Path stubPkg =
-                        Files.createDirectories(tempRoot.resolve("stubs/com/pilipala/marcomovie"));
-                Path stubMain = stubPkg.resolve("MainActivity.java");
-                Files.write(
-                        stubMain,
-                        ("package com.pilipala.marcomovie;\n"
-                                        + "import android.app.Activity;\n"
-                                        + "import android.os.Handler;\n"
-                                        + "public class MainActivity extends Activity {\n"
-                                        + "    public static volatile MainActivity activeActivity;\n"
-                                        + "    public Handler ui;\n"
-                                        + "    public PlaybackControlsStub playbackControls;\n"
-                                        + "    public static class PlaybackControlsStub {\n"
-                                        + "        public void applyExternalDanmaku(String url) {}\n"
-                                        + "    }\n"
-                                        + "}\n")
-                                .getBytes(StandardCharsets.UTF_8));
-                Path stubSourceController = stubPkg.resolve("SourceController.java");
-                Files.write(
-                        stubSourceController,
-                        ("package com.pilipala.marcomovie;\n"
-                                        + "public final class SourceController {\n"
-                                        + "    public static boolean isConfigOrNetdiskSite(Cms.Site s) {\n"
-                                        + "        return s != null && s.isNetdiskSite();\n"
-                                        + "    }\n"
-                                        + "}\n")
-                                .getBytes(StandardCharsets.UTF_8));
+                // Compile against the built activity and source controller so API changes are checked.
                 Path aarClasses = tempRoot.resolve("wrapper-android-classes.jar");
                 try (ZipFile aar =
                         new ZipFile(
@@ -586,7 +581,8 @@ public final class CompatChecks {
                                 deps.resolve("jsoup-1.18.3.jar"),
                                 deps.resolve("jlibtorrent-2.0.12.9.jar"),
                                 deps.resolve("wrapper-java-3.2.3.jar"),
-                                aarClasses);
+                                aarClasses,
+                                root.resolve("android-mobile/build/classes"));
                 StringBuilder cp = new StringBuilder();
                 for (Path entry : cpEntries) {
                     if (cp.length() > 0) cp.append(File.pathSeparator);
@@ -614,8 +610,6 @@ public final class CompatChecks {
                                         .toString(),
                                 root.resolve("shared/java/com/pilipala/catpaw/NodeRuntime.java")
                                         .toString(),
-                                stubMain.toString(),
-                                stubSourceController.toString(),
                                 pkg.resolve("TvLayoutPolicy.java").toString(),
                                 pkg.resolve("Prefs.java").toString(),
                                 pkg.resolve("AppLog.java").toString(),

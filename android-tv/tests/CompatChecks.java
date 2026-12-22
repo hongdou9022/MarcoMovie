@@ -346,7 +346,8 @@ public final class CompatChecks {
                 keptRaw.url.startsWith("http://127.0.0.1:9978/proxy"),
                 "4K original stream via proxy is not downgraded to lower transcode tier");
         String history = "[]";
-        for (int n = 0; n < 65; n++) {
+        check(WatchHistory.LIMIT == 200, "TV history quota matches the library");
+        for (int n = 0; n <= WatchHistory.LIMIT; n++) {
             WatchHistory.Entry e = new WatchHistory.Entry();
             e.site = "source";
             e.id = "id" + n;
@@ -360,14 +361,15 @@ public final class CompatChecks {
         }
         List<WatchHistory.Entry> entries = WatchHistory.read(history);
         check(
-                entries.size() == 60 && entries.get(0).id.equals("id64"),
-                "history keeps latest 60 distinct titles");
+                entries.size() == WatchHistory.LIMIT && entries.get(0).id.equals("id200")
+                        && entries.get(entries.size() - 1).id.equals("id1"),
+                "TV evicts the oldest entry after the 201st distinct title");
         WatchHistory.Entry e = entries.get(12);
         e.position = 45000;
         history = WatchHistory.upsert(history, e);
         entries = WatchHistory.read(history);
         check(
-                entries.size() == 60
+                entries.size() == WatchHistory.LIMIT
                         && entries.get(0).id.equals(e.id)
                         && entries.get(0).resume() == 45000,
                 "updating a title moves it to front and retains progress");
@@ -375,7 +377,7 @@ public final class CompatChecks {
                 !new JSONObject(history.substring(1, history.indexOf("}") + 1)).has("url"),
                 "history does not store expiring playback URL");
         check(
-                WatchHistory.read(WatchHistory.remove(history, e.key())).size() == 59,
+                WatchHistory.read(WatchHistory.remove(history, e.key())).size() == WatchHistory.LIMIT - 1,
                 "history item removal");
         check(WatchHistory.read("bad JSON").isEmpty(), "invalid history recovers safely");
         WatchHistory.setCorrupted(false);

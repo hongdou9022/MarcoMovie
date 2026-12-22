@@ -543,7 +543,7 @@ final class MobileClearLogoResolver {
                             req.title, origTitle, origLang, originCountries, req.areaTag);
             String prefLang =
                     req.preferredLanguage.isEmpty()
-                            ? a.mobilePrefs().getString(Prefs.TMDB_LANGUAGE, "zh-CN")
+                            ? TmdbService.language(a)
                             : req.preferredLanguage;
 
             JSONArray rawLogos = imagesJson.optJSONArray("logos");

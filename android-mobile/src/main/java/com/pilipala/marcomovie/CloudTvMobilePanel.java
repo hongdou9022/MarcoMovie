@@ -23,10 +23,28 @@ final class CloudTvMobilePanel {
         CloudTvSession s=CloudTvSession.get(a);if(a.privateMode||s.username().isEmpty())return;
         long now=android.os.SystemClock.elapsedRealtime();if(!force&&lastCheck!=0&&now-lastCheck<30000)return;lastCheck=now;
         long gen=s.generation(),order=refreshOrder.incrementAndGet();
+        PREFS.execute(() -> {
+            if (a.privateMode || s.generation()!=gen || refreshOrder.get()!=order) return;
+            try {
+                boolean updated=s.syncMetadata(gen);
+                if (updated && s.generation()==gen && !a.privateMode) {
+                    a.runOnUiThread(() -> {
+                        if (!a.isDestroyed() && !a.isFinishing() && !a.privateMode && s.generation()==gen
+                                && a.current!=null && a.current.home && s.metadata().revision>0) a.refresh();
+                    });
+                }
+            } catch (Exception unavailable) {
+                if (force) a.runOnUiThread(() -> {
+                    if (!a.isDestroyed() && !a.privateMode && s.generation()==gen)
+                        a.toast("影视元数据设置未更新，继续使用已有配置");
+                });
+            }
+        });
         PREFS.execute(()->{try{s.assertGeneration(gen);if(!a.privateMode){try{if(s.deviceId().isEmpty())s.verifyIdentity(a);}catch(Exception retry){}s.assertGeneration(gen);new CloudTvPortablePrefs(a).sync();}}catch(Exception ignored){/* independently retried */}});
         IO.execute(()->{try{
             s.assertGeneration(gen);if(a.privateMode)return;CloudTvManagedCatalog.Snapshot snap=new CloudTvManagedCatalog(a).available();
-            Cms.Config cfg=snap.count==0?null:Cms.parseConfig(snap.raw,"");String label=snap.fromCache?(snap.count==0?"此账号暂无已启用线路 · ":"")+snap.data.cacheLabel():(snap.count==0?"此账号暂无启用线路":"已更新");
+            Cms.Config cfg=snap.config;
+            String label=snap.fromCache?(snap.data.empty()?"此账号暂无已启用线路 · ":"")+snap.data.cacheLabel():snap.data.summary();
             a.runOnUiThread(()->{if(a.isDestroyed()||a.isFinishing()||a.privateMode||s.generation()!=gen||refreshOrder.get()!=order)return;
                 boolean same=(cfg==null&&a.config==null)||(cfg!=null&&a.config!=null&&cfg.raw.equals(a.config.raw));
                 if(!same||a.cloudCatalogLabel.isEmpty())MobileWebsiteSources.install(a,snap.owner,gen,cfg,label);else a.cloudCatalogLabel=label;
@@ -37,31 +55,24 @@ final class CloudTvMobilePanel {
             if(s.username().isEmpty()){new MobileAccountSettings(a).detach();a.recreate();return;}if(s.generation()==gen&&denied){a.cloudCatalogLabel="网站未授权读取订阅";if(a.player!=null&&a.cloudPlayingManaged)a.releasePlayer();a.config=null;a.closeEngines();a.back.clear();if(a.current!=null)a.open(new MainActivity.Screen(a::home),false);}
             if(failed instanceof CloudTvSnapshot.Unavailable)a.cloudCatalogLabel=failed.getMessage();if(force)a.toast(denied?"网站未授权读取订阅":failed instanceof CloudTvSnapshot.Unavailable?failed.getMessage():"暂时无法获取订阅，请稍后重试");});}});
     }
-    private static EditText field(MainActivity a,LinearLayout l,String hint,boolean secret){EditText e=new EditText(a);e.setSingleLine(true);e.setHint(hint);
-        if(secret)e.setInputType(InputType.TYPE_CLASS_TEXT|InputType.TYPE_TEXT_VARIATION_PASSWORD);
-        l.addView(e);return e;}
-    static void openLibrary(MainActivity a){
-        MobileWebsiteSources.choose(a);
+    static void openLibrary(MainActivity a) { MobileWebsiteSources.choose(a); }
+
+    static void show(MainActivity a) {
+        if (a.privateMode) { a.toast("请先退出隐私空间"); return; }
+        MobileAccountPage.open(a);
     }
-    static void show(MainActivity a){
-        if(a.privateMode){a.toast("请先退出隐私空间");return;}CloudTvSession s=CloudTvSession.get(a);
-        if(s.username().isEmpty()){LinearLayout l=new LinearLayout(a);l.setOrientation(LinearLayout.VERTICAL);
-            EditText url=field(a,l,"HTTPS 服务地址",false),name=field(a,l,"用户名",false),pass=field(a,l,"密码",true);
-            new MobileWebsiteDialog(a).setTitle("登录 CloudTV").setView(l).setNegativeButton("取消",null).setPositiveButton("登录",(q,i)->{
-                String u=url.getText().toString(),n=name.getText().toString(),p=pass.getText().toString();pass.setText("");
-                job(a,()->{s.login(u,n,p);return true;},v->{lastCheck=0;a.recreate();});}).show();return;}
-        String[] choices={"浏览托管线路","刷新订阅和设置","配对电视（输入配对码）","退出此账号","处理设置冲突","登录设备","观影同步"};
-        new MobileWebsiteDialog(a).setTitle("CloudTV · "+s.username()+(s.persisted()?"":"（仅本次登录，重启需重登）")).setItems(choices,(dialog,i)->{
-            if(i==6)ViewingLibrary.show(a,null);
-            if(i==5)MobileCloudDevices.show(a);
-            if(i==0)MobileWebsiteSources.choose(a);
-            if(i==1)refresh(a,true);
-            if(i==4)MobileSettingsActions.conflicts(a);
-            if(i==2){EditText e=new EditText(a);e.setSingleLine(true);new MobileWebsiteDialog(a).setTitle("电视配对码").setView(e).setNegativeButton("取消",null)
-                .setPositiveButton("配对",(x,y)->{String code=e.getText().toString().trim();job(a,()->{CloudTvSession.Reply r=s.call("POST","/api/v2/pairs",new JSONObject().put("code",code),null,null);r.ok();return true;},ok->a.toast("请在电视上确认"));}).show();}
-            if(i==3)MobileSettingsActions.logout(a);
-        }).setNegativeButton("关闭",null).show();
+
+    static void refreshAccount(MainActivity a, Runnable updated) {
+        refresh(a, true);
+        // Join the two existing serial queues without blocking the UI or starting a second fetch.
+        java.util.concurrent.atomic.AtomicInteger pending = new java.util.concurrent.atomic.AtomicInteger(2);
+        Runnable barrier = () -> {
+            if (pending.decrementAndGet() == 0) a.runOnUiThread(updated);
+        };
+        PREFS.execute(barrier);
+        IO.execute(barrier);
     }
+
     static void sendPlaying(MainActivity a,Cms.Site site,Cms.Video video,Cms.Line line,Cms.Episode ep,int position){
         if(a.privateMode||site==null||video==null||line==null||ep==null||!CloudTvManagedSites.managed(a,site)){a.toast("仅支持当前账号的托管剧集");return;}
         CloudTvSession s=CloudTvSession.get(a);job(a,()->{CloudTvSession.Reply r=s.call("GET","/api/v2/pairs",null,null,null);r.ok();return new JSONArray(r.body);},pairs->{
@@ -86,19 +97,5 @@ final class CloudTvMobilePanel {
                 if("queued".equals(state)||"claimed".equals(state)){if(attempt==0&&"claimed".equals(state))a.toast("电视已领取");watch(a,s,id,attempt+1);}
                 else a.toast("played".equals(state)?"电视已开始播放":"rejected".equals(state)?"电视选择继续原片":"expired".equals(state)?"接播请求已过期":"电视无法播放此集");
             });},attempt<5?2000:8000);
-    }
-    private static void browse(MainActivity a,CloudTvManagedCatalog.Snapshot v){
-        String suffix=v.fromCache?" · "+v.data.cacheLabel():"";
-        try{CloudTvSession s=CloudTvSession.get(a);if(!v.owner.equals(s.owner()))return;
-            if(v.count==0){a.toast("此账号当前没有启用的线路"+suffix);return;}
-            Cms.Config cfg=Cms.parseConfig(v.raw,"");String[] labels=new String[cfg.sites.size()];for(int i=0;i<labels.length;i++)labels[i]=cfg.sites.get(i).name;
-            new MobileWebsiteDialog(a).setTitle("托管线路"+suffix).setItems(labels,(q,i)->{
-                Cms.Site site=cfg.sites.get(i);CloudTvManagedSites.remember(v.owner,site,s.generation());if(!SourceController.available(a,cfg,site)){a.toast("当前客户端不支持此线路所需的运行时");return;}
-                EditText term=new EditText(a);term.setSingleLine(true);term.setHint("节目名称");new MobileWebsiteDialog(a).setTitle(site.name).setView(term)
-                  .setNegativeButton("取消",null).setPositiveButton("搜索",(x,y)->{String query=term.getText().toString().trim();if(query.isEmpty())return;
-                    job(a,()->{if(!v.owner.equals(s.owner()))throw new java.io.IOException();return Cms.listing(SourceController.engine(a,site).search(query,1)).videos;},rows->{
-                        if(rows.isEmpty()){a.toast("没有匹配的节目");return;}String[] titles=new String[rows.size()];for(int j=0;j<titles.length;j++)titles[j]=rows.get(j).title;
-                        new MobileWebsiteDialog(a).setTitle("搜索结果").setItems(titles,(w,j)->{try{if(v.owner.equals(s.owner()))a.detail(site,rows.get(j));}catch(Exception ignored){}}).show();});}).show();
-            }).setNegativeButton("关闭",null).show();}catch(Exception e){a.toast("托管订阅不可用");}
     }
 }

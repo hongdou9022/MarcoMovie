@@ -4309,7 +4309,7 @@ public final class TvPlaybackMultiSourceChecks {
     }
 
     private static void testNinthRecheckReworkContracts(File tmpRoot) throws Exception {
-        File r9Dir = new File(tmpRoot, "r9-rework-" + System.nanoTime());
+        File r9Dir = new File(tmpRoot, "r9-" + Long.toString(System.nanoTime(), 36));
         r9Dir.mkdirs();
 
         // Build source backup archive with 2 new sources, HOME_COLUMNS=5, EP02@720000ms
@@ -5063,7 +5063,10 @@ public final class TvPlaybackMultiSourceChecks {
                 .put("_triedLines", new org.json.JSONArray().put(first.name))
                 .put("_freshReResolve", true)
                 .put("_ioReconnectCount", 2)
-                .put("_eofReconnectCount", 3);
+                .put("_eofReconnectCount", 3)
+                .put("_al14LastSwitch", 4100L)
+                .put("_al14TransferAnchorMs", 58000)
+                .put("_al14OriginDurationMs", 8262185);
         // A real detail refresh returns new episodes and player() returns another new episode.
         Cms.Episode fresh = new Cms.Episode();
         MediaOptions.copyRecoveryState(original, fresh);
@@ -5077,7 +5080,10 @@ public final class TvPlaybackMultiSourceChecks {
                         && first.name.equals(
                                 resolved.media.getJSONArray("_triedLines").getString(0))
                         && resolved.media.getInt("_ioReconnectCount") == 2
-                        && resolved.media.getInt("_eofReconnectCount") == 3,
+                        && resolved.media.getInt("_eofReconnectCount") == 3
+                        && resolved.media.getLong("_al14LastSwitch") == 4100L
+                        && resolved.media.getInt("_al14TransferAnchorMs") == 58000
+                        && resolved.media.getInt("_al14OriginDurationMs") == 8262185,
                 "fresh detail + player response preserves attempted lines and exhausted"
                         + " reconnects");
         MediaOptions.copyRecoveryState(null, fresh);
@@ -5087,7 +5093,10 @@ public final class TvPlaybackMultiSourceChecks {
                         && !resolved.media.has("_triedLines")
                         && !resolved.media.has("_lineHopCount")
                         && !resolved.media.has("_ioReconnectCount")
-                        && !resolved.media.has("_eofReconnectCount"),
+                        && !resolved.media.has("_eofReconnectCount")
+                        && !resolved.media.has("_al14LastSwitch")
+                        && !resolved.media.has("_al14TransferAnchorMs")
+                        && !resolved.media.has("_al14OriginDurationMs"),
                 "explicit replay with a cached episode gets a new retry budget");
         org.json.JSONObject auth = new org.json.JSONObject().put("tip", "请扫码登录");
         try {
@@ -5131,6 +5140,11 @@ public final class TvPlaybackMultiSourceChecks {
             line.episodes.add(episode);
             video.lines.add(line);
         }
+        PlaybackController.PlayerProbeBudget remaining = new PlaybackController.PlayerProbeBudget(2);
+        check(remaining.takeBackup(site, "backup3", "movie", false)
+                        && !remaining.hasBackup(false),
+                "TV parser and decoder failures share the same three-backup limit");
+
         Cms.Line line = video.lines.get(0);
         Cms.Episode catalog = line.episodes.get(0);
         for (int hop = 0; hop < 3; hop++) {

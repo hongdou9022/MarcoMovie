@@ -406,11 +406,13 @@ final class WatchHistory {
     static Entry cloneEntry(Entry src) {
         if (src == null) return null;
         Entry e = new Entry();
+        e.tvCheckpoint = src.tvCheckpoint;
         e.site = src.site;
         e.id = src.id;
         e.title = src.title;
         e.poster = src.poster;
         e.line = src.line;
+        e.cloudMedia = src.cloudMedia;
         e.cloudEpisode = src.cloudEpisode;
         e.cloudEdition=src.cloudEdition;e.cloudMapping=src.cloudMapping;
         e.episode = src.episode;
@@ -448,6 +450,8 @@ final class WatchHistory {
 
     // The event travels with the exact snapshot on STORAGE_EXECUTOR, not a delayed time window.
     private static final ThreadLocal<Boolean> playbackBoundary = new ThreadLocal<>();
+    private static final ThreadLocal<String> activeCheckpoint = new ThreadLocal<>();
+    static String currentCheckpoint() { return activeCheckpoint.get(); }
     static boolean atPlaybackBoundary() { return Boolean.TRUE.equals(playbackBoundary.get()); }
     static Future<String> enqueueUpsert(final Persistence persistence, final Entry entry, final boolean boundary) {
         final Entry snapshot = cloneEntry(entry);
@@ -481,8 +485,9 @@ final class WatchHistory {
                             }
                             if (updated != null && !updated.equals(current)) {
                                 if (boundary) playbackBoundary.set(Boolean.TRUE);
-                            try { persistence.writeState(updated, historyCorrupted); }
-                            finally { playbackBoundary.remove(); }
+                                activeCheckpoint.set(snapshot.tvCheckpoint);
+                                try { persistence.writeState(updated, historyCorrupted); }
+                                finally { activeCheckpoint.remove(); playbackBoundary.remove(); }
                             }
                             return updated;
                         }
@@ -726,6 +731,9 @@ final class WatchHistory {
     }
 
     static final class Entry {
+        String tvCheckpoint; // Only on snapshots originating from the running player.
+        int prerollEnd; // Only read by the active player, cleared on seek or normal advancement.
+        String cloudMedia = "";
         String cloudEpisode = "";
         String cloudEdition = "main", cloudMapping = ""; // Account-private, bounded origin scope.
         String site, id, title, poster, line, episode;
@@ -737,7 +745,12 @@ final class WatchHistory {
         long updated;
 
         String key() {
+            if (hasMappedOwner()) return site + "\n" + id + "\n" + cloudMedia;
             return site + "\n" + id;
+        }
+
+        boolean hasMappedOwner() {
+            return !cloudMedia.isEmpty() && !cloudMapping.isEmpty();
         }
 
         boolean complete() {
@@ -756,6 +769,7 @@ final class WatchHistory {
                             .put("title", title)
                             .put("poster", poster)
                             .put("line", line)
+                            .put("cloudMedia", cloudMedia.isEmpty() ? null : cloudMedia)
                             .put("cloudEpisode", cloudEpisode.isEmpty() ? null : cloudEpisode)
                         .put("cloudEdition",cloudEdition).put("cloudMapping",cloudMapping.isEmpty()?null:cloudMapping)
                             .put("episode", episode)
@@ -804,6 +818,7 @@ final class WatchHistory {
                 e.poster = Cms.optSafeString(o, "poster");
                 e.line = Cms.optSafeString(o, "line");
                 e.cloudEpisode = o.optString("cloudEpisode", "");
+                e.cloudMedia = o.optString("cloudMedia");
             e.cloudEdition=o.optString("cloudEdition","main");e.cloudMapping=o.optString("cloudMapping","");
                 e.episode = Cms.optSafeString(o, "episode");
                 e.shareUrl = Cms.optSafeString(o, "shareUrl");
@@ -841,6 +856,36 @@ final class WatchHistory {
         return out;
     }
 
+    /** Keep remote-control episode switches on their exact projected card. No title matching. */
+    private static Entry resolveCard(Entry input, List<Entry> current) {
+        if (input == null || !input.cloudMedia.isEmpty() || input.site == null || !input.site.startsWith("ct@")) return input;
+        Entry selected = null;
+        String canonical = "";
+        try {
+            for (Entry e : current) {
+                if (!e.hasMappedOwner() || !e.site.equals(input.site) || !e.id.equals(input.id)
+                        || !e.cloudEdition.equals(input.cloudEdition)) continue;
+                JSONObject source = new JSONObject(e.cloudMapping);
+                if (!input.id.equals(source.optString("vodId"))
+                        || !input.cloudEdition.equals(source.optString("editionId","main"))) continue;
+                JSONObject row = new JSONObject().put("episode",input.episode).put("index",input.index).put("id",input.id);
+                String old = LibraryWire.episode(row);
+                String target = TvSourceEdition.resolve(source,TvSourceEdition.sourceKey(row),
+                        TvSourceEdition.canonical(input.episode,old));
+                if (target.isEmpty()) continue;
+                if (selected != null) return input;
+                selected = e;
+                canonical = old.equals(e.cloudEpisode) && TvSourceEdition.allowLegacy(source,input.episode) ? old : target;
+            }
+        } catch (JSONException malformed) { return input; }
+        if (selected == null) return input;
+        Entry resolved = cloneEntry(input);
+        resolved.cloudMedia = selected.cloudMedia;
+        resolved.cloudMapping = selected.cloudMapping;
+        resolved.cloudEpisode = canonical;
+        return resolved;
+    }
+
     static String upsert(String text, Entry entry) {
         if (historyCorrupted || isMalformed(text)) {
             historyCorrupted = true;
@@ -851,6 +896,7 @@ final class WatchHistory {
             return text;
         }
         List<Entry> entries = read(text);
+        entry = resolveCard(entry, entries);
         Entry prev = null;
         for (Iterator<Entry> it = entries.iterator(); it.hasNext(); ) {
             Entry existing = it.next();
@@ -893,16 +939,17 @@ final class WatchHistory {
         if (!isValidEntry(newEntry)) {
             return text;
         }
-        newEntry = cloneEntry(newEntry);
+        List<Entry> entries = read(text);
+        newEntry = resolveCard(cloneEntry(newEntry), entries);
         String newKey = newEntry.key();
         String removeKey = oldKey == null ? "" : oldKey;
-        List<Entry> entries = read(text);
         Entry prev = null;
         for (Iterator<Entry> it = entries.iterator(); it.hasNext(); ) {
             Entry existing = it.next();
             String existingKey = existing.key();
             if (newKey.equals(existingKey)
-                    || (!removeKey.isEmpty() && removeKey.equals(existingKey))) {
+                    || (!removeKey.isEmpty() && removeKey.equals(existingKey)
+                        && (!existing.hasMappedOwner() || existing.cloudMedia.equals(newEntry.cloudMedia)))) {
                 if (prev == null) prev = existing;
                 else {
                     if (sanitizeTmdbKey(prev.tmdbKey).isEmpty()) prev.tmdbKey = existing.tmdbKey;
@@ -1139,6 +1186,7 @@ final class WatchHistory {
 
     private static String crossDeviceDisplayGroupKey(Entry entry, Cms.Site matched) {
         if (entry == null) return "";
+        if (entry.hasMappedOwner()) return "mapped:" + entry.key();
         String rawSite = entry.site == null ? "" : entry.site.trim();
         String rawId = entry.id == null ? "" : entry.id.trim();
         String canonicalSite = "";

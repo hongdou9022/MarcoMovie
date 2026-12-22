@@ -9,4 +9,11 @@ for kept in ("renderContinueWatchingStrip(a, historyWrap)", "ViewingLibrary.cont
              "MobileRootShell.openTab(a, MobileRootShell.TAB_LIBRARY)", "FavoritesScreen.posterWhenVisible"):
     assert kept in home, kept
 assert home.index("body.addView(heroHolder") < home.index("body.addView(historyWrap")
-print("PASS original mobile discovery layout, filtered history, all-history action and lazy art")
+for guard in ("observeContinueWatching(a, historyWrap, true)", "observeContinueWatching(a, historyWrap, false)",
+              "Prefs.WATCH_HISTORY.equals(key)", "Prefs.HISTORY_CROSS_SOURCE_MERGE.equals(key)",
+              "observed.registerOnSharedPreferenceChangeListener(listener)",
+              "observed.unregisterOnSharedPreferenceChangeListener(listener)",
+              "if (strip.isAttachedToWindow()) observer.onViewAttachedToWindow(strip);",
+              "strip.removeCallbacks(refresh)", "current.key().equals(e.key())", "a.resumeHistory(current)"):
+    assert guard in home, guard
+print("PASS original mobile discovery layout, live history updates, exact card resume and lazy art")

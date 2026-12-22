@@ -1,0 +1,21 @@
+{
+  "basis": "Production history classes on the host JVM and independent compatibility suites. No installation or playback.",
+  "mobile": {
+    "compatibilityChecksPassed": 86,
+    "history": {
+      "visible": 2,
+      "rewoundMs": 22000,
+      "assertions": 69,
+      "keptMs": 93000
+    }
+  },
+  "tv": {
+    "compatibilityChecksPassed": 93,
+    "history": {
+      "visible": 2,
+      "rewoundMs": 22000,
+      "assertions": 69,
+      "keptMs": 93000
+    }
+  }
+}

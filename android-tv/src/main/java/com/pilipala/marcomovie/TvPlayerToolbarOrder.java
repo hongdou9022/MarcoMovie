@@ -20,6 +20,8 @@ import java.util.Set;
  */
 final class TvPlayerToolbarOrder {
     static final String KEY_PLAY_PAUSE = "play-pause";
+    static final String KEY_PREV_EPISODE = "previous-episode";
+    static final String KEY_QUALITY = "quality";
     static final String KEY_NEXT_EPISODE = "next-episode";
     static final String KEY_EPISODES = "episodes";
     static final String KEY_SUBTITLES = "subtitles";
@@ -43,20 +45,10 @@ final class TvPlayerToolbarOrder {
      * Tracks · Danmu · Speed · Aspect · SkipIntro · Decoder · SleepTimer · More.
      */
     private static final List<String> DEFAULT_MODERN_ORDER =
-            Collections.unmodifiableList(
-                    Arrays.asList(
-                            KEY_PLAY_PAUSE,
-                            KEY_NEXT_EPISODE,
-                            KEY_EPISODES,
-                            KEY_LINES,
-                            KEY_TRACKS,
-                            KEY_DANMAKU,
-                            KEY_SPEED,
-                            KEY_ASPECT,
-                            KEY_SKIP_INTRO,
-                            KEY_DECODER,
-                            KEY_SLEEP_TIMER,
-                            KEY_MORE));
+            Collections.unmodifiableList(Arrays.asList(
+                    KEY_PREV_EPISODE, KEY_PLAY_PAUSE, KEY_NEXT_EPISODE,
+                    KEY_DANMAKU, KEY_SUBTITLES, KEY_AUDIO_TRACKS,
+                    KEY_LINES, KEY_QUALITY, KEY_SPEED, KEY_EPISODES, KEY_MORE));
 
     /**
      * Classic TV VOD default (7 items), grouped visually as:
@@ -100,7 +92,9 @@ final class TvPlayerToolbarOrder {
             Collections.unmodifiableList(
                     Arrays.asList(
                             KEY_PLAY_PAUSE,
+                            KEY_PREV_EPISODE,
                             KEY_NEXT_EPISODE,
+                            KEY_QUALITY,
                             KEY_EPISODES,
                             KEY_LINES,
                             KEY_TRACKS,
@@ -296,12 +290,12 @@ final class TvPlayerToolbarOrder {
             }
             return 2;
         }
-        if (KEY_PLAY_PAUSE.equals(key)
+        if (KEY_PLAY_PAUSE.equals(key) || KEY_PREV_EPISODE.equals(key)
                 || KEY_EPISODES.equals(key)
                 || KEY_NEXT_EPISODE.equals(key)) {
             return 0;
         }
-        if (KEY_LINES.equals(key)) {
+        if (KEY_LINES.equals(key) || KEY_QUALITY.equals(key)) {
             return 1;
         }
         if (KEY_DANMAKU.equals(key)
@@ -394,6 +388,10 @@ final class TvPlayerToolbarOrder {
         switch (key) {
             case KEY_PLAY_PAUSE:
                 return "播放 / 暂停";
+            case KEY_PREV_EPISODE:
+                return "上一集";
+            case KEY_QUALITY:
+                return "画质";
             case KEY_NEXT_EPISODE:
                 return "下一集 / 下台";
             case KEY_EPISODES:
@@ -434,6 +432,10 @@ final class TvPlayerToolbarOrder {
         switch (key) {
             case KEY_PLAY_PAUSE:
                 return "播放";
+            case KEY_PREV_EPISODE:
+                return "上一集";
+            case KEY_QUALITY:
+                return "画质";
             case KEY_NEXT_EPISODE:
                 return "下集";
             case KEY_EPISODES:
@@ -498,6 +500,10 @@ final class TvPlayerToolbarOrder {
         switch (key) {
             case KEY_PLAY_PAUSE:
                 return playing ? "暂停" : "播放";
+            case KEY_PREV_EPISODE:
+                return "上一集";
+            case KEY_QUALITY:
+                return "画质";
             case KEY_NEXT_EPISODE:
                 return live ? "下一频道" : "下一集";
             case KEY_EPISODES:
@@ -547,6 +553,10 @@ final class TvPlayerToolbarOrder {
         switch (key) {
             case KEY_PLAY_PAUSE:
                 return playing ? "暂停" : "播放";
+            case KEY_PREV_EPISODE:
+                return "上一集";
+            case KEY_QUALITY:
+                return "画质";
             case KEY_NEXT_EPISODE:
                 return live ? "下台" : "下集";
             case KEY_EPISODES:

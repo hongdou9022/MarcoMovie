@@ -1,5 +1,6 @@
 import { DurableObject } from "cloudflare:workers";
 import { type C, type Environ, one, rows, sql, digest, fail } from "./common";
+import { isLivePayload } from "./live.mjs";
 import { effective } from "./domain.mjs";
 export const adminTarget = "default";
 export const personal = (id: string) => "user:" + id;
@@ -117,14 +118,12 @@ export async function publish(e: Environ, t: string, immediate = false) {
       a.ordinal - b.ordinal ||
       a.id.localeCompare(b.id),
   );
-  const body = JSON.stringify({
-    sites: selected.map((i: any) => ({
-      ...JSON.parse(i.payload),
-      key: "ct_" + i.id,
-    })),
-    lives: [],
-    parses: [],
-  });
+  const sites: Record<string, unknown>[] = [], lives: Record<string, unknown>[] = [];
+  for (const item of selected) {
+    const entry = { ...JSON.parse(item.payload), key: "ct_" + item.id };
+    (isLivePayload(entry) ? lives : sites).push(entry);
+  }
+  const body = JSON.stringify({ sites, lives, parses: [] });
   const hash = await digest(body),
     key =
       "snapshots/" +

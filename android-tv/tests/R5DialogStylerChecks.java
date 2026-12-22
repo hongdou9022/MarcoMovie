@@ -955,12 +955,17 @@ public final class R5DialogStylerChecks {
                         && scrapeSrc.contains("scrape-opt:")
                         && !scrapeSrc.contains(".setItems(\n                        items,"),
                 "R5.3d TvSeriesScrapeDialog wraps all 3 EditTexts & toggles in-place without closing");
+        // CloudTV replaced the upstream WebDAV toggle dialog. Assert the current guarded
+        // handoff and the TV dialog it opens, so the remaining focus checks also run.
+        String librarySrc = new String(Files.readAllBytes(tvSrc.resolve("ViewingLibrary.java")),
+                java.nio.charset.StandardCharsets.UTF_8);
         check(
-                cloudSrc.contains(".setWide(true)")
-                        && !cloudSrc.contains("new CheckBox")
-                        && cloudSrc.contains("cloud-sync-subs-toggle")
-                        && cloudSrc.contains("AppDialog.TAG_BUTTON_OPT_OUT"),
-                "R5.3e CloudSyncDialog uses .setWide(true), TvToggleRow, and syncNowBtn focus fix");
+                cloudSrc.contains("if (a.privateMode)")
+                        && cloudSrc.contains("ViewingLibrary.show(a, onUpdated);")
+                        && !cloudSrc.contains("cloud-sync-subs-toggle")
+                        && librarySrc.contains("new TvWebsiteDialog(a).setTitle(\"观影同步")
+                        && librarySrc.contains("s.manualProgressSync(updated)"),
+                "R5.3e CloudTV opens the account-scoped TV sync dialog without the legacy WebDAV form");
         check(
                 filterSrc.contains(".setWide(true)")
                         && filterSrc.contains("video-filter-clear-all")

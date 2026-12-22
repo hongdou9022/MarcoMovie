@@ -30,6 +30,18 @@ public final class LibraryWireChecks {
         JSONObject tick=LibraryWire.play(id,"main",ep,row,null,0,session,"tick");
         JSONObject take=LibraryWire.play(id,"main",ep,row.put("position",0),tick,2,LibraryWire.uuid(),"takeover");
         check(take.getLong("positionMs")==120000);
+        JSONObject synced=new JSONObject(take.toString()).put("progressId",LibraryWire.uuid()).put("_rev",3);
+        JSONObject fromCard=new JSONObject().put("tvCheckpoint",LibraryWire.tvCheckpoint("tv-card",synced,3));
+        check(LibraryWire.tvCanResume("tv-card",synced,fromCard));
+        check(!LibraryWire.tvCanResume("other-card",synced,fromCard));
+        check(!LibraryWire.tvCanResume("tv-card",synced,new JSONObject()));
+        check(!LibraryWire.tvCanResume("tv-card",synced,new JSONObject(fromCard.toString()).put("conflict","previous")));
+        check(!LibraryWire.tvCanResume("tv-card",synced,new JSONObject(fromCard.toString()).put("local",true)));
+        check(!LibraryWire.tvCanResume("tv-card",new JSONObject(synced.toString()).put("_rev",4),fromCard));
+        check(!LibraryWire.tvCanResume("tv-card",new JSONObject(synced.toString()).put("positionMs",120001),fromCard));
+        check(!LibraryWire.tvCanResume("tv-card",new JSONObject(synced.toString()).put("completed",true),fromCard));
+        check(!LibraryWire.tvCanResume("tv-card",new JSONObject(synced.toString()).put("playSessionId",LibraryWire.uuid()),fromCard));
+        check(!LibraryWire.tvCanResume("tv-card",new JSONObject(synced.toString()).put("progressId",LibraryWire.uuid()),fromCard));
         JSONObject seek=LibraryWire.play(id,"main",ep,row.put("position",90000),take,3,take.getString("playSessionId"),"seek");
         JSONObject done=LibraryWire.play(id,"main",ep,row.put("position",2399500),seek,4,take.getString("playSessionId"),"tick");
         check(done.getString("type").equals("progress.complete"));

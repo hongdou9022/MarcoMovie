@@ -19,6 +19,14 @@ const bundle = (
   })
 ).outputFiles[0].text;
 let revalidationHits = 0;
+const tvDraft = "http://仓库.example.invalid:25252/测试路径";
+const tvChain = [new URL(tvDraft).href, "https://cms.example.invalid/nested/list", "https://cms.example.invalid/nested/sites"];
+const tvHits = [], fallbackHits = [];
+const mixedFeedUrl = "https://cms.example.invalid/mixed-rules";
+const downloadPage = () => new Response('<html><script>{"sites":[]}</script>fixture-download</html>', {
+  headers: { "content-type": "text/html" },
+});
+let catalogIsHtml = false;
 let fixtureSites = [
   {
     key: "stable-A",
@@ -35,6 +43,55 @@ let fixtureSites = [
 ];
 const makeFixture = () => new Miniflare({
   outboundService: async (req) => {
+    const tvbox = req.headers.get("user-agent") === "okhttp/3.15";
+    if (req.url === mixedFeedUrl) {
+      const etag = '"mixed-rules-v1"';
+      if (req.headers.get("if-none-match") === etag) {
+        revalidationHits++;
+        return new Response(null, { status: 304, headers: { etag } });
+      }
+      const sites = ["电影", "禁Ａ", "禁Ａ 高清", "禁Ｂ", "私密点播"].map((name, i) =>
+        ({ name, type: 1, api: "./vod/" + i }));
+      sites[4].headers = { Authorization: "fixture-private" };
+      const lives = ["新闻", "禁Ｂ", "禁Ｂ 高清", "禁Ａ"].map((name, i) =>
+        ({ name, url: "./tv/" + i + ".m3u" }));
+      lives.push({ name: "私密直播", url: "./private.m3u?token=fixture-private" });
+      return Response.json({ sites, lives }, { headers: { etag } });
+    }
+    if (new URL(req.url).hostname === new URL(tvDraft).hostname && new URL(req.url).pathname.startsWith("/portal-")) {
+      const button = (url) => '<div data-category="空壳接口" data-type="copy" data-badge="主用" data-url="' + url + '"></div>';
+      const other = "http://cms.example.invalid/secondary";
+      const scenario = new URL(req.url).pathname.slice("/portal-".length);
+      const markup = {
+        good: button(tvDraft),
+        ambiguous: button(tvDraft) + button(other),
+        foreign: button(other),
+        script: "<script>" + button(tvDraft) + "</script>",
+      }[scenario];
+      return new Response("<html><body>" + markup + "</body></html>");
+    }
+    if (tvChain.includes(req.url)) {
+      tvHits.push(req.url);
+      if (!tvbox || req.headers.get("accept") !== "application/json") return downloadPage();
+      if (req.url === tvChain[0]) return Response.redirect(tvChain[1], 302);
+      if (req.url === tvChain[1]) return Response.json({ urls: [{ url: "./sites" }] });
+      return new Response(JSON.stringify({ sites: fixtureSites }), {
+        headers: { "content-type": "text/html", etag: '"draft-only"' },
+      });
+    }
+    if (req.url === "https://cms.example.invalid/batch") {
+      const sites = Array.from({ length: 155 }, (_, i) => ({
+        key: "item-" + i, type: "3", api: "csp_Demo", ext: "./item-" + i,
+      }));
+      return new Response("data**" + Buffer.from(JSON.stringify({ video: { sites } })).toString("base64url"));
+    }
+    if (req.url === "https://cms.example.invalid/download" ||
+        (catalogIsHtml && req.url === "http://192.0.2.10:8080/catalog")) return downloadPage();
+    if (req.url === "https://cms.example.invalid/json-only" || req.url === "https://cms.example.invalid/web-first") {
+      fallbackHits.push(tvbox);
+      if (tvbox) return req.url.endsWith("json-only") ? new Response(null, { status: 406 }) : downloadPage();
+      return Response.json({ sites: fixtureSites });
+    }
     if (req.url === "https://cms.example.invalid:8443/draft")
       return Response.json({ urls: [{ url: "http://192.0.2.1:8081/child" }] });
     if (req.url === "http://192.0.2.1:8081/child")
@@ -500,6 +557,41 @@ try {
       .payload === null,
     "terminal payload erased",
   );
+  const trial = (url, token = admin.accessToken) => call("/api/v2/admin/feeds/preview", "POST",
+    { url, denylist: "Blocked" }, token);
+  check((await trial(tvDraft, null)).status === 401 && (await trial(tvDraft, b.accessToken)).status === 403 &&
+    tvHits.length === 0, "only administrators can request a draft feed preview");
+  const tvTrial = await trial(tvDraft);
+  assert.deepEqual(tvHits, tvChain);
+  check(tvTrial.status === 200 && tvTrial.b.counts?.blacklist === 1 && tvTrial.b.kept.join() === "Allowed Alpha",
+    "TVBox preview canonicalizes an IDN and path, retains headers across redirects and nested feeds, and reads mislabeled JSON");
+  const portal = (scenario) => trial("http://仓库.example.invalid/portal-" + scenario);
+  tvHits.length = 0;
+  const primary = await portal("good");
+  assert.deepEqual(tvHits, tvChain);
+  check(primary.status === 200 && primary.b.kept.join() === "Allowed Alpha",
+    "a unique same-host primary copy button resolves the full TVBox URL, including port and path");
+  tvHits.length = 0;
+  for (const scenario of ["ambiguous", "foreign", "script"]) {
+    const rejected = await portal(scenario);
+    check(rejected.status === 422 && rejected.b.error === "feed_html" && tvHits.length === 0,
+      "do not follow " + scenario + " directory entries");
+  }
+  for (const path of ["json-only", "web-first"]) {
+    const ordinary = await trial("https://cms.example.invalid/" + path);
+    assert.deepEqual(fallbackHits.splice(0), [true, false]);
+    check(ordinary.status === 200 && ordinary.b.kept.join() === "Allowed Alpha",
+      "ordinary JSON fallback after " + (path === "json-only" ? "HTTP 406" : "an HTML response"));
+  }
+  const batch = await trial("https://cms.example.invalid/batch");
+  check(batch.status === 200 && batch.b.counts?.raw === 155 && batch.b.counts.keep === 155 &&
+    batch.b.kept[154] === "item-154", "synthetic 155-site Base64 feed retains keys, string types and order");
+  const page = await trial("https://cms.example.invalid/download");
+  check(page.status === 422 && page.b.error === "feed_html" && !JSON.stringify(page.b).includes("fixture-download"),
+    "HTML with embedded JSON is rejected without disclosing upstream content");
+  check((await db.prepare("SELECT (SELECT COUNT(*) FROM feeds) + (SELECT COUNT(*) FROM runs) AS n").first()).n === 0 &&
+    !(await (await mf.getR2Bucket("SNAPSHOTS")).list({ prefix: "feed-cache/" })).objects.length,
+    "previewing a draft creates no feed, job or cached body");
   const feed = (
     await call(
       "/api/v2/admin/feeds",
@@ -572,27 +664,30 @@ try {
       ),
     "preview does not mutate managed lines",
   );
-  const refresh = async () => {
-    const run = await call(
-      "/api/v2/admin/feeds/" + feed + "/refresh",
-      "POST",
-      {},
-      admin.accessToken,
-    );
-    check(run.status === 202, "refresh handed to real Queue");
+  const awaitRun = async (runId, expectedError) => {
+    assert.ok(runId);
     for (let i = 0; i < 140; i++) {
       const state = (
         await call(
-          "/api/v2/admin/runs/" + run.b.runId,
+          "/api/v2/admin/runs/" + runId,
           "GET",
           undefined,
           admin.accessToken,
         )
       ).b;
-      if (state.status === "success") return;
+      if (state.status === "success") {
+        assert.ok(!expectedError, "a failed feed must not be accepted as an empty configuration");
+        return JSON.parse(state.counts);
+      }
+      if (expectedError && state.error === expectedError) return;
       await new Promise((r) => setTimeout(r, 150));
     }
     throw Error("fixture refresh timeout");
+  };
+  const refresh = async (expectedError, path = feedPath) => {
+    const run = await call(path + "/refresh", "POST", {}, admin.accessToken);
+    check(run.status === 202, "refresh handed to real Queue");
+    return awaitRun(run.b.runId, expectedError);
   };
   await refresh();
   const original = await db
@@ -648,6 +743,11 @@ try {
       !JSON.stringify(sensitivePreview.b).includes("test-placeholder"),
     "a private source is isolated, not silently copied or allowed to block public entries",
   );
+  catalogIsHtml = true;
+  await refresh("feed_html");
+  check((await db.prepare("SELECT name FROM lines WHERE feed_id=?").bind(feed).first())?.name === "Blocked Beta",
+    "a download page during queued refresh preserves the previous managed line");
+  catalogIsHtml = false;
   fixtureSites = [];
   await refresh();
   check(
@@ -659,6 +759,51 @@ try {
     ).n === 0,
     "source removal reconciled without deleting custom lines",
   );
+  {
+    const feeds = "/api/v2/admin/feeds";
+    const request = async (path, method, data) => (await call(path, method, data, admin.accessToken)).b;
+    const legacy = { url: mixedFeedUrl, allowlist: "电影", denylist: "禁,新闻" };
+    const defaults = await request(feeds + "/preview", "POST", legacy);
+    check(defaults.vod.kept.join() === "电影" && defaults.live.kept.join() === "新闻,禁Ｂ,禁Ｂ 高清,禁Ａ" &&
+      defaults.live.counts.pinned === 0, "old VOD lists leave safe live sources unfiltered by default");
+    const rules = { ...legacy, includeList: "禁a", liveAllowlist: "新闻", liveDenylist: "禁,电影", liveIncludeList: "禁b" };
+    const pinned = await request(feeds + "/preview", "POST", {
+      ...rules, includeList: "禁a，私密点播", liveIncludeList: "禁b\n私密直播",
+    });
+    check(pinned.vod.kept.join() === "电影,禁Ａ" && pinned.live.kept.join() === "新闻,禁Ｂ" &&
+      pinned.vod.counts.pinned === 1 && pinned.live.counts.pinned === 1 &&
+      pinned.vod.excluded.some(x => x.name === "禁Ａ 高清" && x.reason === "blacklist") &&
+      pinned.live.excluded.some(x => x.name === "禁Ｂ 高清" && x.reason === "blacklist"),
+      "exact normalized pins override both lists without matching substrings or crossing categories");
+    check(pinned.counts.raw === 10 && pinned.counts.keep === 4 && pinned.counts.pinned === 2 &&
+      pinned.kept.length === 4 && pinned.excluded.length === 6 && pinned.counts.sensitive === 2 &&
+      !JSON.stringify(pinned).includes("fixture-private"),
+      "pins are part of kept counts and cannot expose a header or a private playlist address");
+    const saved = await request(feeds, "POST", { ...rules, name: "Mixed feed rules" });
+    const path = feeds + "/" + saved.id;
+    const created = await awaitRun(saved.runId);
+    const stored = await request(path, "GET");
+    check(Object.entries(rules).every(([k,v]) => stored[k] === v) &&
+      created.after === 4 && created.vod.pinned === 1 && created.live.pinned === 1,
+      "create and edit detail preserve both rule sets and expose separate queued counts");
+    const savedPreview = await request(path + "/preview", "POST", {});
+    assert.deepEqual(savedPreview.vod.kept, pinned.vod.kept);
+    assert.deepEqual(savedPreview.live.kept, pinned.live.kept);
+    const override = await request(path + "/preview", "POST", { liveAllowlist: "其他" });
+    check(override.live.kept.join() === "禁Ｂ" && override.live.counts.not_whitelisted === 1 &&
+      override.vod.kept.join() === "电影,禁Ａ", "a draft live whitelist affects only unpinned live rows");
+    const replayHits = revalidationHits;
+    const patched = await request(path, "PATCH", { includeList: "", liveIncludeList: "禁a" });
+    const edited = await awaitRun(patched.runId);
+    const again = await refresh(undefined, path);
+    const rows = (await db.prepare("SELECT name,payload FROM lines WHERE feed_id=? ORDER BY ordinal")
+      .bind(saved.id).all()).results;
+    check(revalidationHits > replayHits && edited.vod.pinned === 0 && edited.live.pinned === 1 &&
+      again.after === 3 && again.added === 0 && again.changed === 0 && again.removed === 0 &&
+      rows.map(x => x.name).join() === "电影,新闻,禁Ａ" && JSON.parse(rows[2].payload).url.endsWith("/3.m3u"),
+      "clearing a VOD pin and switching a live pin refilters cached input and survives manual refresh");
+    await request(path, "DELETE");
+  }
   for (const path of ["/api/v2/admin/danmu", "/api/v2/me/danmu-provider", "/api/v2/danmu/search?title=Fixture", "/api/v2/danmu/comments/3"])
     check((await call(path, "GET", undefined, admin.accessToken)).status === 404, "danmu route removed: " + path);
   check((await call("/api/v2/danmu/match", "POST", {}, admin.accessToken)).status === 404, "danmu match removed");

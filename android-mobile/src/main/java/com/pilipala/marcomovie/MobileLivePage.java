@@ -962,7 +962,10 @@ final class MobileLivePage {
         page.setTag(LIVE_CATALOG_READY_TAG);
 
         final boolean classicStyle = shell.isClassicChromeStyle();
-        final List<LiveCatalog.Source> sources = LiveController.sourcesFor(a);
+        String websiteUrl=a.current==null?null:a.current.websiteLiveUrl;
+        if (a.current!=null) a.current.websiteLiveUrl=null;
+        final List<LiveCatalog.Source> sources = websiteUrl==null
+                ? LiveController.sourcesFor(a) : LiveController.rawSourcesFor(a);
         if (sources.isEmpty()) {
             a.syncAutoPip();
             releasePendingReturnHandoff();
@@ -2730,13 +2733,16 @@ final class MobileLivePage {
         chanSv.addView(chanCol);
         dualPane.addView(chanSv, new LinearLayout.LayoutParams(0, -1, 1f));
 
-        final LiveRelayoutState restoredState = consumeRelayoutState();
+        LiveRelayoutState prior = consumeRelayoutState();
+        final LiveRelayoutState restoredState = websiteUrl==null ? prior : null;
         List<String> sourceUrls = new ArrayList<>(sources.size());
         for (LiveCatalog.Source s : sources) {
             sourceUrls.add(s != null && s.url != null ? s.url : "");
         }
         int initialSrcIdx = resolveRestoredSourceIndex(restoredState, sourceUrls);
-        if (restoredState == null && a.prefs != null) {
+        if (websiteUrl!=null && sourceUrls.contains(websiteUrl)) {
+            initialSrcIdx=sourceUrls.indexOf(websiteUrl);
+        } else if (restoredState == null && a.prefs != null) {
             String rememberedUrl = a.prefs.getString(Prefs.LIVE_LAST_SOURCE_URL, "");
             if (rememberedUrl != null && !rememberedUrl.isEmpty()) {
                 int hit = sourceUrls.indexOf(rememberedUrl);

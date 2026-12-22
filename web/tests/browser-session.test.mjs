@@ -42,3 +42,35 @@ test("two tabs share one rotation; non-idempotent operations run once; account s
   await assert.rejects(a.request("admin/feeds", "POST", {}), /会话已在其他页面更改/);
   assert.equal(writes, 2);
 });
+
+test("a refreshed cookie visible before storage does not trigger a second rotation", async () => {
+  let csrf = "initial", probes = 0, writes = 0;
+  const requests = [];
+  const session = browserSession({
+    storage: {getItem: () => JSON.stringify({identity: "tab", csrf})},
+    locks: {request: async (_, opts, work) => {
+      const result = await work();
+      // The other tab's storage change arrives only after the probe lock.
+      if (opts.mode === "exclusive" && probes === 2) csrf = "updated";
+      return result;
+    }},
+    send: async (path, init) => {
+      requests.push(path);
+      const reply = status => ({status, ok: status === 200, json: async () => ({})});
+      if (path === "/api/v2/me") {
+        probes++;
+        return reply(200);
+      }
+      assert.equal(path, "/api/v2/admin/feeds");
+      if (requests.length === 2) return reply(401);
+      assert.equal(init.headers["X-CSRF-Token"], "updated");
+      writes++;
+      return reply(200);
+    },
+  });
+  await session.startup();
+  await session.request("admin/feeds", "POST", {});
+  assert.equal(probes, 2);
+  assert.equal(writes, 1);
+  assert.equal(requests.length, 4);
+});

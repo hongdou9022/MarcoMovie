@@ -637,6 +637,7 @@ public final class MainActivity extends Activity {
             "本产品仅为播放工具，不内置、不提供、不托管任何影视资源或配置地址。请自行合法获取内容与配置，并确保拥有相应使用权。";
     MobileRootShell mobileShell;
     MobileInlinePlayer inlinePlayer;
+    final MobileDanmuPlayback mobileDanmu = new MobileDanmuPlayback(this);
     MobilePlayerOverlay mobilePlayerOverlay;
     FoldableTabletopController foldableTabletop;
     private android.content.SharedPreferences cachedMobilePrefs;
@@ -1034,6 +1035,8 @@ public final class MainActivity extends Activity {
         String episodeFocusLine = "";
         final EpisodeSelection selection = new EpisodeSelection();
         volatile boolean player, home, mobileDetail;
+        boolean directWatch;
+        String websiteLiveUrl;
         HomeScreen.State homeState;
         HomeScreen retainedHome;
 
@@ -1757,7 +1760,7 @@ public final class MainActivity extends Activity {
         if(!privateMode)try{
           CloudTvSession session=CloudTvSession.get(this);long g=session.generation();
           CloudTvManagedCatalog.Snapshot cached=new CloudTvManagedCatalog(this).current();
-          if(cached!=null)MobileWebsiteSources.install(this,cached.owner,g,cached.count==0?null:Cms.parseConfig(cached.raw,""),(cached.count==0?"此账号暂无已启用线路 · ":"")+cached.data.cacheLabel());
+          if(cached!=null)MobileWebsiteSources.install(this,cached.owner,g,cached.config,(cached.data.empty()?"此账号暂无已启用线路 · ":"")+cached.data.cacheLabel());
         }catch(Exception unavailable){/* A fresh install starts without a catalogue. */}
         // Phone / tablet only: restore the offline download queue (never started on TV).
         if (!isTvDevice()) {
@@ -2735,6 +2738,12 @@ public final class MainActivity extends Activity {
         if (!history && !isTvDevice()) {
             MobilePosterTransition.clearSavedState(this);
         }
+        if (s != null && s.player && current != null && current.directWatch
+                && fullscreenInlineReturn == null && pendingLiveHandoff == null) {
+            // The landscape loading stage and the live player are a single navigation entry.
+            openScreenNow(s, false);
+            return;
+        }
         boolean detailToPlayer =
                 s != null
                         && s.player
@@ -3103,14 +3112,21 @@ public final class MainActivity extends Activity {
                 && current.mobileDetail
                 && inlinePlayer != null
                 && !inlinePlayer.isClosed()) {
+            boolean direct = current.directWatch;
             inlinePlayer.closeAndNotify();
-            return;
+            if (!direct) return;
         }
         if (playbackLoading != null) {
             changingMiniEpisode = false;
             clearPlaybackLoading();
             cancelPageRequests();
             stopWeb();
+            if (current != null && current.directWatch && !back.isEmpty()) {
+                current = back.pop();
+                renderReturn(current);
+                restore(current);
+                return;
+            }
             if (current != null && current.player && !prepared) {
                 if (playerChrome != null) playerChrome.setLoading(false);
                 if (playStatus != null) playStatus.setText("已取消加载");
@@ -3796,6 +3812,8 @@ public final class MainActivity extends Activity {
         ImageLoader.poster(this, address, image, detail);
     }
 
+    boolean restoringWatchPlayer;
+
     void detail(Cms.Site s, Cms.Video listing) {
         detail(s, listing, null);
     }
@@ -3816,6 +3834,22 @@ public final class MainActivity extends Activity {
     void renderEpisodes(
             Cms.Site site, Cms.Video video, int lineIndex, int page, LinearLayout panel) {
         DetailScreen.renderEpisodes(this, site, video, lineIndex, page, panel, null);
+    }
+
+    void openWebsiteLive(String url) {
+        if (privateMode || config==null || url==null || url.trim().isEmpty()) return;
+        boolean found=false;
+        for (LiveCatalog.Source source : LiveController.rawSourcesFor(this)) {
+            if (source!=null && url.equals(source.url)) { found=true;break; }
+        }
+        if (!found) {
+            toast("该直播源已停用或已更新，请刷新网站线路");
+            return;
+        }
+        MobileShell.activeTab=2;
+        Screen target=new Screen(this::home);
+        target.websiteLiveUrl=url;
+        open(target,false);
     }
 
     void liveSources() {
@@ -5163,6 +5197,7 @@ public final class MainActivity extends Activity {
 
     @Override
     protected void onDestroy() {
+        mobileDanmu.reset();
         destroying = true;
         RemoteNoticeManager.get(this).onActivityDestroyed(this);
         resumePlayerAfterSubtitlePick = false;

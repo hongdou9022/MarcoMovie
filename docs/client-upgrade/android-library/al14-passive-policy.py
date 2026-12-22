@@ -4,6 +4,16 @@ import os,tempfile,subprocess,json,sys
 root=Path(__file__).resolve().parents[3];sdk=Path(os.environ['ANDROID_HOME'])/'platforms/android-36/android.jar';out={}
 for kind,stats,recovery,clock in [('mobile','MobileLineJournal','MobileVodRecovery','MobileTransferClock'),('tv','TvRouteHistory','TvPlaybackRecovery','TvHandoffClock')]:
  proj=root/('android-'+kind)
+ src = proj/'src/main/java/com/pilipala/marcomovie'
+ controls = (src/'PlaybackControls.java').read_text('utf8')
+ action = 'trackPlayerSeek' if kind == 'mobile' else 'updateSeekDisplay'
+ manual = controls.split('void recordUserSeek(int targetMs) {',1)[1].split('}',1)[0]
+ assert 'ViewingLibrary.userSeek(a,targetMs)' in manual and action+'(targetMs)' in manual
+ display = controls.split('private void '+action+'(int targetMs) {',1)[1].split('}',1)[0]
+ assert 'ViewingLibrary.userSeek' not in display
+ assert 'if (historyResume) '+action+'(seek)' in controls
+ delayed = controls.split('if (pendingResumeMs > 0 && duration > 0)',1)[1]
+ assert action+'(target)' in delayed.split('int actualPosition',1)[0]
  rows=[
  ('weights',f'Math.abs({stats}.score(1,1,1,1,1,1)-1)<0.00001'),
  ('reliability-weight',f'Math.abs({stats}.score(1,0,0,0,0,0)-.30)<0.00001'),
@@ -27,6 +37,13 @@ for kind,stats,recovery,clock in [('mobile','MobileLineJournal','MobileVodRecove
  ('large-duration-contrast',f'!{clock}.comparable(100000,111000,true)'),
  ('no-cumulative-rewind',f'{clock}.start(47000,50000,true,false,-1)==47000'),
  ]
+ floor = 'MobileTransferClock.resumeFloor' if kind == 'mobile' else 'TvHandoffClock.prerollEnd'
+ rows.extend([
+  ('preroll-keeps-cloud-time', f'{floor}(80943,83943)==83943'),
+  ('short-preroll', f'{floor}(0,2000)==2000'),
+  ('no-floor-without-hop', f'{floor}(80943,-1)==0'),
+  ('no-floor-after-manual-seek', f'{floor}(44000,83943)==0'),
+ ])
  with tempfile.TemporaryDirectory() as tmp:
   p=Path(tmp)/'PolicyProbe.java';checks=''.join('test("'+a+'",'+b+');' for a,b in rows)
   p.write_text('package com.pilipala.marcomovie; class PolicyProbe {static void test(String s,boolean v){if(!v)throw new AssertionError(s);System.out.println(s);} public static void main(String[] a){'+checks+'}}','utf8')

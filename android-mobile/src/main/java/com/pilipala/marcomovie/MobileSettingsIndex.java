@@ -277,7 +277,7 @@ final class MobileSettingsIndex {
                 "ai python 安全 审计 扫描");
 
         // Cluster 3: 互联与系统 — 云同步与隐私互联 (subPage = 6)
-        add(SUB_SYNC, "ms-cloudtv-account", "云同步与隐私互联", "CloudTV 账号与托管线路", "cloudtv 账户 登录 设置 同步 电视 配对");
+        add(SUB_SYNC, "ms-cloudtv-sync-account", "云同步与隐私互联", "CloudTV 账号与托管线路", "cloudtv 账户 登录 设置 同步 电视 配对");
         add(SUB_SYNC, "ms-cloud-sync", "云同步与隐私互联", "网站观影同步", "网站 云同步 历史 收藏 播放进度");
         add(SUB_SYNC, "ms-lan-sync", "云同步与隐私互联", "局域网互传同步", "局域网 lan 同步 互传 设备");
         add(SUB_SYNC, "ms-lan-scan-bind", "云同步与隐私互联", "扫码连接局域网", "扫码 电视 电脑 qr 局域网");

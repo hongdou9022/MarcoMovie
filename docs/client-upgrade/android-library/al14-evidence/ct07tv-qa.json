@@ -1,0 +1,25 @@
+{
+  "tv": {
+    "package": "local.al14.tv",
+    "baseSha256": "83c68e7a79a7d093cb8e045cfd183e4eae73b2b7c795d76b43e1e57dc0d7e0a3",
+    "isolatedSha256": "4b7dc933d0eeb0eb3ea2299c0f94b1442911f5f5bebce4695a619ffeb731cb4a",
+    "verifiedDexSoAndEngineFiles": 33,
+    "sameSigner": true,
+    "verifiedSignatures": [
+      "v1",
+      "v2",
+      "v3"
+    ],
+    "zipCrc": true,
+    "zipalign4": true,
+    "separateProvider": true,
+    "testCAOnlyInFixture": true,
+    "installed": true,
+    "devicePlayback": false,
+    "readbackMatches": true,
+    "homeResumeUnchanged": true,
+    "accountRetained": true,
+    "sourceCount": 20,
+    "sameSourceNames": true
+  }
+}

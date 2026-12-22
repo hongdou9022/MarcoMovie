@@ -69,6 +69,19 @@ final class LibraryWire {
         return source==null?previous.isNull("sourceId"):source.optString("sourceId").equals(previous.optString("sourceId"))&&
                 source.optLong("_rev",-1)>0&&source.optLong("_rev",-1)==previous.optLong("sourceRevision",-2);
     }
+    // Only the playback that actually resumed this cloud checkpoint may reclaim it.
+    static String resumeAnchor(String key, long revision, JSONObject progress) {
+        if (revision <= 0 || progress.optBoolean("completed") || progress.optLong("positionMs") <= 0
+                || progress.optString("progressId").isEmpty() || progress.optString("playSessionId").isEmpty()) return "";
+        return label(key + "\n" + progress.optString("progressId") + "\n" + revision + "\n"
+                + progress.optString("playSessionId") + "\n" + progress.optLong("positionMs"));
+    }
+
+    static boolean resumedByPlayer(String key, JSONObject progress, JSONObject edit) {
+        String anchor = edit.optString("resumeAnchor");
+        return !anchor.isEmpty() && !edit.optBoolean("local") && !edit.has("conflict")
+                && anchor.equals(resumeAnchor(key, progress.optLong("_rev"), progress));
+    }
     static int seconds(int advertised) { return advertised==60 ? 60 : 90; }
     static JSONObject play(String media,String edition,String episode,JSONObject row,
                            JSONObject previous,long base,String session,String intent) throws JSONException {

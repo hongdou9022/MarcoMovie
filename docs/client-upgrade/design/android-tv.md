@@ -1,5 +1,7 @@
 # Android TV 账号与订阅交接设计
 
+> **CT-10、CT-11**　[确认稿](cloudtv-review.html)优先。账号导航适配方向键。可播放卡进入解析和播放状态，顶部显示标题、集数与实测规格，底栏可选集、换线和设置。解析失败提供重试或换源，不能卡在海报中间页。
+
 ## 目标和范围
 
 对应 CT-01、CT-02、CT-03、CT-04、CT-08、CT-09。TV 仅使用当前 CloudTV 网站账号发布的订阅。首次登录必须联网，成功获取并校验订阅后保存在本机。已有同账号有效副本时，网络不可达仍可浏览和使用其线路。退出、换号或明确撤销后停止该会话使用。旧手工订阅和原始配置原样保留，TV 业务入口不再读取它们。设备类别固定为 android_tv，保留原包名、签名、更新通道、遥控和播放器。
@@ -19,7 +21,7 @@
 | SourceController | addressImportDialog、fetchAndMergeImportSpecs、saveConfig、mergeOrSaveConfig、showLiveImportDialog、onActivityResult | 在 UI 和写入边界阻止旧订阅导入、地址刷新和文件选择结果；保留受控的托管解析与引擎调用。检查直接调用、旧返回结果及后台任务。 |
 | TvLocalSourceImporter、LocalConfigBrowser、PhoneConfigDialog | 文件、扫码、二维码上传服务与本地包 | 关闭配置导入入口和启动路径。拒绝配置文件导入；本地视频文件播放作为独立功能保留，不能借此加载订阅。 |
 | TvRemoteConfigDialog、TvRemoteConfigServer、TvLanConfigBridge、ConfigTransferServer | 局域网配置控制台、import 请求、临时传输和代理 | 不启动能写入或导入订阅的服务，关闭已运行监听并撤销临时授权；服务端处理入口同时拒绝配置写入。保留独立的遥控、接播和局域网播放控制，不能借其导入订阅。 |
-| TvMediaLibraryPicker、LiveController、TvV17LiveScreen、TvV17WelcomeHomeScreen | 媒体库和直播入口，部分可进入订阅管理或直播导入 | 保留独立本地媒体播放。隐藏本地或非网站订阅、直播源配置入口。当前发布仅含 sites，lives/parses 为空，不自行启用旧直播配置。Emby/AList 独立账号数据与订阅分开，禁止混入托管站点。 |
+| TvMediaLibraryPicker、LiveController、TvV17LiveScreen、TvV17WelcomeHomeScreen | 媒体库和直播入口，部分可进入订阅管理或直播导入 | 保留独立本地媒体播放。隐藏本地或非网站订阅、直播源配置入口。网站将点播与直播分别放在 sites 和 lives 中。parses 仍为空，保留旧直播配置但不启用。Emby/AList 独立账号数据与订阅分开，禁止混入托管站点。 |
 | CloudTvTvStation、CloudTvSnapshot、CloudTvManagedSites、CloudTvTvReceiver | 已有登录、令牌刷新、原子缓存、托管来源身份、配对与接播 | 扩展为启动可恢复的唯一订阅数据源。保持服务地址和账号 ID 分区，保留来源身份，所有入口遵循会话代次校验。 |
 | CloudTvTvPreferences、CloudTvDanmuPrefs | 当前偏好快照及服务端同步 | 按下文处理首次登录、字段差异、离线修改、冲突与换号。 |
 
@@ -27,7 +29,7 @@
 
 1. 首次启动没有有效会话时显示登录入口。登录输入 HTTPS 根地址、账号、密码，调用 auth/login，持久化安装标识、设备类型及加密令牌。不能将密码写入日志。登录成功后并行逻辑上独立调度订阅和设置，任一失败可单独重试。
 2. 以服务地址和用户 ID 的散列定位 noBackupFilesDir/cloudtv-tv 下的 AtomicFile。冷启动先恢复该账号缓存，校验 JSON、唯一 ct_ key、ETag、正整数版本和可解析站点。没有合法副本时显示无订阅，不能读取旧 config.json。
-3. 登录、回前台、手动刷新及定期前台检查调用 me/subscription/config，带该账号的 If-None-Match。200 先完整校验、解析并原子写盘，再将快照发布给主线程。304 仅接受匹配的缓存和响应版本，版本可能降低。合法空 sites 清空当前账号展示，503 或普通断网保留最近有效快照并显示缓存时间、离线状态。离线不设过期上限。损坏响应不能覆盖旧副本。
+3. 登录、回前台、手动刷新及定期前台检查调用 me/subscription/config，带该账号的 If-None-Match。200 先完整校验、解析并原子写盘，再将快照发布给主线程。304 仅接受匹配的缓存和响应版本，版本可能降低。合法空 sites 只清理点播，若 lives 非空则保留直播入口。503 或普通断网保留最近有效快照并显示缓存时间、离线状态。离线不设过期上限。损坏响应不能覆盖旧副本。
 4. 主线程以账号代次和快照版本确认结果仍有效，更新 config、站点选择和首页、搜索、详情的缓存。选择仅从当前快照解析；清除失效选择，保持网站顺序。清理 SourcePicker、GlobalSearchScreen、HomeScreen 中可能混入旧源的缓存。播放期间可保留已授权播放会话，换号和明确撤销时停止托管播放及领取。
 5. 401 尝试串行刷新一次。刷新明确返回 401/403 或已确认会话失效时清除该会话、该账号托管缓存和待同步偏好，关闭旧托管页面及接播轮询，返回登录。配置单项 403 仅锁定订阅，按[账号设计](account.md)复核身份。网络超时、DNS 失败不视为撤销。无法联网时不能即时获知远端撤销，恢复网络后首次校验立即执行撤销处理。
 6. 每次登录和退出递增会话代次。后台响应、UI 回调、播放器选择、搜索、接播都核对账号与代次；切换到 B 后 A 的迟到结果不得更新内存或写入 B。主动退出有待同步设置时显示同步后退出、放弃未同步并退出、取消。同步失败保留选择；退出调用 auth/logout，离线时也清本地令牌和本会话数据。只清 CloudTV 数据，旧本地资料、历史收藏保留。

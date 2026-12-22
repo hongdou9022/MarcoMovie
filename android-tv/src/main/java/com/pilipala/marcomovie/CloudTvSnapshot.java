@@ -9,7 +9,7 @@ import org.json.JSONObject;
 final class CloudTvSnapshot {
     final String raw, etag;
     final long revision, savedAt;
-    final int count;
+    final int count, liveCount;
 
     CloudTvSnapshot(JSONObject saved) throws Exception {
         raw = saved.getString("raw");
@@ -17,7 +17,10 @@ final class CloudTvSnapshot {
         revision = saved.getLong("revision");
         savedAt = saved.optLong("savedAt", saved.optLong("checked"));
         if (etag.isEmpty() || revision <= 0) throw new IOException("无效订阅版本");
-        JSONArray sites = new JSONObject(raw).getJSONArray("sites");
+        JSONObject root = new JSONObject(raw);
+        JSONArray sites = root.getJSONArray("sites");
+        JSONArray lives = root.has("lives") ? root.getJSONArray("lives") : new JSONArray();
+        liveCount = lives.length();
         count = sites.length();
         HashSet<String> keys = new HashSet<>();
         for (int i = 0; i < count; i++) {
@@ -25,6 +28,25 @@ final class CloudTvSnapshot {
             if (!key.startsWith("ct_") || key.length() == 3 || !keys.add(key))
                 throw new IOException("托管线路身份无效");
         }
+        for (int i = 0; i < liveCount; i++) {
+            JSONObject live = lives.getJSONObject(i);
+            String key = live.getString("key");
+            java.net.URI url = new java.net.URI(live.getString("url"));
+            if (!key.startsWith("ct_") || key.length() == 3 || !keys.add(key)
+                    || live.getString("name").trim().isEmpty() || url.getHost() == null
+                    || !("https".equalsIgnoreCase(url.getScheme()) || "http".equalsIgnoreCase(url.getScheme()))
+                    || url.getUserInfo() != null || url.getRawQuery() != null || url.getFragment() != null
+                    || live.has("api") || live.has("jar") || live.has("header") || live.has("headers")
+                    || live.has("channels") || live.has("groups"))
+                throw new IOException("托管直播源无效");
+        }
+    }
+
+    boolean empty() { return count == 0 && liveCount == 0; }
+
+    String summary() {
+        if (empty()) return "此账号暂无已启用线路";
+        return liveCount == 0 ? "已更新" : "点播 " + count + " 条 · 直播 " + liveCount + " 个源";
     }
 
     String cacheLabel() {

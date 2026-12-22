@@ -1,5 +1,36 @@
 # Web 服务端接口与客户端接入
 
+## CT-17　分组采集规则（2026-12-22）
+
+管理员采集详情、创建、编辑、试算共用下列字符串字段。PATCH 和已存来源试算省略字段时沿用原值，空字符串清除。升级数据库需要 `0010_feed_rules.sql`。
+
+| 类别 | 白名单关键词 | 黑名单关键词 | 指定采集的完整名称 |
+| --- | --- | --- | --- |
+| 点播 | `allowlist` | `denylist` | `includeList` |
+| 直播 | `liveAllowlist` | `liveDenylist` | `liveIncludeList` |
+
+多项用逗号、中文逗号、顿号或换行分隔，指定名称内的分隔符和反斜杠用反斜杠转义。试算保留汇总 `counts/kept/excluded`，另返回 `vod` 和 `live` 两组同结构结果。任务记录的 `counts.vod` 与 `counts.live` 各有分组统计。`pinned` 是 `keep` 中命中指定采集的数量。公开订阅格式不变。
+
+## CT-16　管理员采集试算（2026-12-22）
+
+- `POST /api/v2/admin/feeds/preview` 要求 `url`，可填 `allowlist` 和 `denylist`。编辑使用 `POST /api/v2/admin/feeds/{id}/preview`，省略的参数取自已保存来源。试算不保存来源、任务、缓存或线路。
+- 两者返回 `counts`、保留名称 `kept` 和排除项 `excluded`。无效入口返回 400，网页或格式错误返回 422，获取失败返回 502，超时返回 504。只报告错误代码和请求编号。响应中不回显上游正文、地址或请求头。
+
+## CT-12、CT-13　直播订阅与账号私有设置（2026-12-22）
+
+[OpenAPI](../../web/contracts/openapi.json) 由 `web/scripts/generate_contracts.py` 生成。直播可随订阅分享，影视服务密钥只经账号私有接口到达已绑定设备。
+
+| 操作 | 约定 |
+| --- | --- |
+| 管理员 `POST /api/v2/admin/custom-lines`、`PATCH /api/v2/admin/custom-lines/{id}` | 请求选用 `site` 或 `live`，可带 `enabled`、`ordinal`。返回 `{id}`。禁止把已有点播记录原地改为直播或反向改型，冲突返回 409。 |
+| `GET /api/v2/catalog` | 直播条目标记 `live: true`。采集直播归所属订阅线路，手工直播归自定义线路，沿用分类、跟随、启用与优先级。 |
+| `GET /api/v2/me/subscription/config` 和令牌下载 | 直播位于 `lives`，每项含稳定的 `key`、`name` 和 `url`。可带 `epg`、`logo`、`ua`、`referer`、`origin`、`type` 和 `timeout`。上游相对路径按所在订阅解析。只接收 HTTP(S) 播放列表，过滤用户信息、查询串、片段、私密请求头和不可发布字段。 |
+| 浏览器 `GET /api/v2/me/media-settings` | 自己的 Web 会话。返回 `revision`、`updatedAt`、`tmdb`、`mdblist` 与 `ratings`。用 `configured` 表示已保存密钥，响应不回显密钥。 |
+| 浏览器 `PATCH /api/v2/me/media-settings` | 同源会话、CSRF 头和当前 `revision`。至少提交一个分组。过期写入返回 409，重读后由用户决定。设置密钥时传 `apiKey`，省略保留，传 null 清除。切换到非空的新 TMDB API 代理并继续用旧密钥时须重新提供密钥。 |
+| 设备 `GET /api/v2/me/media-settings/device` | 仅已绑定 Android Bearer，按账号、设备种类和修订缓存。支持 `If-None-Match` 与 304。响应含 `schemaVersion: 1`、修订和 TMDB。手机、平板另收 MDBList 与评分开关。只有启用服务才发出其密钥。 |
+
+服务模式 `local` 回到设备原配置并清除该服务网站密钥，`disabled` 停用并可保留网站密钥，`enabled` 要求有效格式的密钥。TMDB 语言支持 `zh-CN`、`zh-TW`、`en-US`。API 和图片代理接受空值或无用户信息、查询、片段的 HTTPS 地址。评分按 `managed`、`douban`、`tmdb`、`mdblist`、`rotten` 整组提交。私有接口使用 HTTPS，仅本地阶段允许回环 HTTP。表或密钥不可用时返回 503，保留用户配置，不自动清空。
+
 > [AL14 新会话交接](android-library/al14-handoff.md)　library v2 已在隔离环境验证，默认关闭。详见 [v2 契约](../../web/contracts/library-v2.json) 和 [Web 实测](android-library/al14-web-verification.md)。
 
 > [AL09 本地网站真实订阅双端联调](android-library/al09-local-sync.md) 记录 0007 迁移、观影同步开启、双向播放、冲突及修复验证。
@@ -41,7 +72,7 @@
 | POST /api/v2/admin/users/:id/password | newPassword，重置 vip 密码 |
 | DELETE /api/v2/admin/users/:id | 删除 vip，管理员账号不可通过这些接口修改或删除 |
 
-密码新建和重设长度 12 至 256。原生客户端没有内置账号。登录接口对登录名做非空校验，安装标识最长 128 字符。
+首次创建管理员、新增会员、重置会员密码和本人改密时，新密码长度为 7 至 256 个字符。超出范围返回 HTTP 400 和 `password_policy`。登录与本人改密时验证的当前密码保留既有凭据兼容性。原生客户端没有内置账号。登录接口对登录名做非空校验，安装标识最长 128 字符。
 
 ## 托管订阅与目录
 
@@ -59,7 +90,7 @@
 
 category 为 feeds、subscription_lines、custom_lines、sites。目录项目包含 id、name、category、feedId、tags、following、enabled、effective。跟随管理员时不保存独立标记，解除跟随冻结当时值。订阅子线路须同时满足自身和父 feed 启用。全局及分类统计含 following、total、mode，分类另含 newItemsFollow。使用 modeRevision 进行乐观并发控制，冲突重新获取目录。写入后发布可能延迟，检查 publishedRevision。
 
-下载成功响应包含 ETag 和 X-CloudTV-Revision，304 无正文。先完成鉴权，再使用对应账号的 ETag。JSON 包含 sites、lives、parses；当前后两项为空数组。每个站点带稳定 key（ct_ 加线路 ID）。合法空 sites 表示清除该账号托管条目，手动导入数据独立保存。503 pending 时保留上次有效托管快照。删除目录项目时旧快照可能被禁用，等待新版本。
+下载成功响应包含 ETag 和 X-CloudTV-Revision，304 无正文。先完成鉴权，再使用对应账号的 ETag。JSON 包含 sites、lives 和 parses。点播与直播可以分别为空，parses 目前为空。每个条目带稳定 key（ct_ 加线路 ID）。空 sites 只清理托管点播，保留 lives 中的直播。两者都空才清除当前账号的托管目录。历史手工数据独立保存。503 pending 时保留上次有效托管快照。删除目录项目时旧快照可能被禁用，等待新版本。
 
 ## 设备配对与推送
 

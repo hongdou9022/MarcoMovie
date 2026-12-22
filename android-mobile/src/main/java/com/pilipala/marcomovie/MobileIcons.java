@@ -104,6 +104,8 @@ final class MobileIcons {
     static final int IC_LAYOUT_GRID = 94;
     static final int IC_LAYOUT_CARDS = 95;
     static final int IC_LAYOUT_TIMELINE = 96;
+    static final int IC_PLAYER_SETTINGS = 97;
+    static final int IC_PLAYER_DANMU = 98;
 
     private MobileIcons() {}
 
@@ -494,6 +496,29 @@ final class MobileIcons {
                 c.drawLine(6.4f, 15.2f, 9.6f, 15.2f, sp);
                 c.drawLine(12.2f, 15.2f, 17.6f, 15.2f, sp);
                 break;
+            case IC_PLAYER_SETTINGS: {
+                android.graphics.Path gear=new android.graphics.Path();
+                for (int i=0;i<32;i++) {
+                    double angle=Math.PI*2*i/32-Math.PI/8;
+                    float r=i%4==1 || i%4==2 ? 10.2f : 8.0f;
+                    float xx=12+(float)Math.cos(angle)*r;
+                    float yy=12+(float)Math.sin(angle)*r;
+                    if (i==0) gear.moveTo(xx,yy); else gear.lineTo(xx,yy);
+                }
+                gear.close();
+                c.drawPath(gear,sp);
+                c.drawCircle(12,12,3.3f,sp);
+                break;
+            }
+            case IC_PLAYER_DANMU: {
+                c.drawRoundRect(new RectF(1.8f,3.4f,22.2f,20.6f),3f,3f,sp);
+                Paint caption=new Paint(fp);
+                caption.setTextSize(14f);
+                caption.setTextAlign(Paint.Align.CENTER);
+                caption.setTypeface(Typeface.create(Typeface.SANS_SERIF,Typeface.BOLD));
+                c.drawText("弹",12f,12f-(caption.ascent()+caption.descent())/2f,caption);
+                break;
+            }
             case IC_DANMAKU:
                 c.drawRoundRect(new RectF(3f, 5f, 21f, 19f), 2.6f, 2.6f, sp);
                 c.drawLine(6f, 9.2f, 13.2f, 9.2f, sp);

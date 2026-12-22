@@ -116,6 +116,10 @@ final class MediaOptions {
     private static final String[] RECOVERY_KEYS = {
         "_lineHopCount",
         "_triedLines",
+        "_watchDecoderFailed",
+        "_al14LastSwitch",
+        "_al14OriginDurationMs",
+        "_al14TransferAnchorMs",
         "_freshReResolve",
         "_fastPlayerReResolve",
         "_ioReconnectCount",

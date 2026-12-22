@@ -367,7 +367,14 @@
         ],
         "responses": {
           "200": {
-            "description": "Success"
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/FeedDetail"
+                }
+              }
+            }
           },
           "default": {
             "description": "CloudTV error",
@@ -405,7 +412,14 @@
         ],
         "responses": {
           "200": {
-            "description": "Success"
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SavedFeed"
+                }
+              }
+            }
           },
           "default": {
             "description": "CloudTV error",
@@ -418,50 +432,21 @@
             }
           }
         },
-        "x-authorization": "admin"
+        "x-authorization": "admin",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/FeedPatch"
+              }
+            }
+          }
+        },
+        "description": "Save the feed and queue a refresh. VOD and live sources have separate filters. Live filters start empty. Omitted fields retain their saved values on update."
       },
       "delete": {
         "operationId": "delete_api_v2_admin_feeds_id",
-        "security": [
-          {
-            "bearer": []
-          },
-          {
-            "webCookie": []
-          }
-        ],
-        "parameters": [
-          {
-            "name": "id",
-            "schema": {
-              "type": "string",
-              "minLength": 1
-            },
-            "required": true,
-            "in": "path"
-          }
-        ],
-        "responses": {
-          "200": {
-            "description": "Success"
-          },
-          "default": {
-            "description": "CloudTV error",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/Error"
-                }
-              }
-            }
-          }
-        },
-        "x-authorization": "admin"
-      }
-    },
-    "/api/v2/admin/feeds/{id}/preview": {
-      "post": {
-        "operationId": "post_api_v2_admin_feeds_id_preview",
         "security": [
           {
             "bearer": []
@@ -1858,7 +1843,14 @@
         "parameters": [],
         "responses": {
           "200": {
-            "description": "Success"
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SavedLine"
+                }
+              }
+            }
           },
           "default": {
             "description": "CloudTV error",
@@ -1871,7 +1863,17 @@
             }
           }
         },
-        "x-authorization": "admin"
+        "x-authorization": "admin",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CustomLineWrite"
+              }
+            }
+          }
+        }
       }
     },
     "/api/v2/admin/custom-lines/{id}": {
@@ -1898,7 +1900,14 @@
         ],
         "responses": {
           "200": {
-            "description": "Success"
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SavedLine"
+                }
+              }
+            }
           },
           "default": {
             "description": "CloudTV error",
@@ -1909,9 +1918,29 @@
                 }
               }
             }
+          },
+          "409": {
+            "description": "A saved line cannot switch between live and on-demand.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
           }
         },
-        "x-authorization": "admin"
+        "x-authorization": "admin",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CustomLineWrite"
+              }
+            }
+          }
+        }
       },
       "delete": {
         "operationId": "delete_api_v2_admin_custom_lines_id",
@@ -1994,7 +2023,14 @@
         "parameters": [],
         "responses": {
           "200": {
-            "description": "Success"
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SavedFeed"
+                }
+              }
+            }
           },
           "default": {
             "description": "CloudTV error",
@@ -2007,7 +2043,18 @@
             }
           }
         },
-        "x-authorization": "admin"
+        "x-authorization": "admin",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/FeedCreate"
+              }
+            }
+          }
+        },
+        "description": "Save the feed and queue a refresh. VOD and live sources have separate filters. Live filters start empty. Omitted fields retain their saved values on update."
       }
     },
     "/api/v2/admin/tags": {
@@ -2457,6 +2504,112 @@
         "description": "Delete selected records from the sites category only; report a conflict rather than partially committing a stale or mixed-category selection."
       }
     },
+    "/api/v2/admin/feeds/preview": {
+      "post": {
+        "operationId": "post_api_v2_admin_feeds_preview",
+        "security": [
+          {
+            "bearer": []
+          },
+          {
+            "webCookie": []
+          }
+        ],
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/FeedPreviewResult"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "CloudTV error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        },
+        "x-authorization": "admin",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/FeedDraftPreview"
+              }
+            }
+          }
+        },
+        "description": "Preview the combined result and separate VOD and live results. No feed, job, cache or line changes. A saved feed supplies omitted fields."
+      }
+    },
+    "/api/v2/admin/feeds/{id}/preview": {
+      "post": {
+        "operationId": "post_api_v2_admin_feeds_id_preview",
+        "security": [
+          {
+            "bearer": []
+          },
+          {
+            "webCookie": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "id",
+            "schema": {
+              "type": "string",
+              "minLength": 1
+            },
+            "required": true,
+            "in": "path"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/FeedPreviewResult"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "CloudTV error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        },
+        "x-authorization": "admin",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/FeedSavedPreview"
+              }
+            }
+          }
+        },
+        "description": "Preview the combined result and separate VOD and live results. No feed, job, cache or line changes. A saved feed supplies omitted fields."
+      }
+    },
     "/s/{token}/tvbox.json": {
       "get": {
         "operationId": "get_s_token_tvbox_json",
@@ -2521,6 +2674,161 @@
           }
         },
         "x-authorization": "public"
+      }
+    },
+    "/api/v2/me/media-settings": {
+      "get": {
+        "operationId": "get_api_v2_me_media_settings",
+        "security": [
+          {
+            "webCookie": []
+          }
+        ],
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/MediaSettings"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "CloudTV error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        },
+        "x-authorization": "web-only",
+        "description": "Private account settings. Browser responses only report whether each key exists."
+      },
+      "patch": {
+        "operationId": "patch_api_v2_me_media_settings",
+        "security": [
+          {
+            "webCookie": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "X-CSRF-Token",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "minLength": 1
+            },
+            "in": "header"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/MediaSettings"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "CloudTV error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Stale account revision. Reload before retrying.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        },
+        "x-authorization": "web-only",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/MediaSettingsPatch"
+              }
+            }
+          }
+        },
+        "description": "Private account settings. Browser responses only report whether each key exists."
+      }
+    },
+    "/api/v2/me/media-settings/device": {
+      "get": {
+        "operationId": "get_api_v2_me_media_settings_device",
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "If-None-Match",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "minLength": 1
+            },
+            "in": "header"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DeviceMediaSettings"
+                }
+              }
+            },
+            "headers": {
+              "ETag": {
+                "schema": {
+                  "type": "string",
+                  "minLength": 1
+                },
+                "description": "Schema, client kind and account settings revision"
+              }
+            }
+          },
+          "default": {
+            "description": "CloudTV error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "304": {
+            "description": "The authorized device already has the current settings."
+          }
+        },
+        "x-authorization": "bound-android",
+        "description": "Bound Android devices only, no shared caching. TV receives TMDB only. Phone and tablet also receive MDBList and rating visibility. Only enabled providers include a key."
       }
     },
     "/api/v2/pushes/{id}/renew": {
@@ -3197,7 +3505,10 @@
           },
           "password": {
             "type": "string",
-            "format": "password"
+            "format": "password",
+            "maxLength": 256,
+            "writeOnly": true,
+            "minLength": 7
           }
         },
         "required": [
@@ -3215,7 +3526,9 @@
           },
           "password": {
             "type": "string",
-            "format": "password"
+            "format": "password",
+            "maxLength": 256,
+            "writeOnly": true
           },
           "clientKind": {
             "$ref": "#/components/schemas/ClientKind"
@@ -3415,7 +3728,10 @@
             }
           },
           "lives": {
-            "type": "array"
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/PublishedLive"
+            }
           },
           "parses": {
             "type": "array"
@@ -3427,6 +3743,622 @@
           "parses"
         ],
         "additionalProperties": false
+      },
+      "Live": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 128
+          },
+          "url": {
+            "type": "string",
+            "format": "uri",
+            "maxLength": 2048,
+            "pattern": "^https?:/{2}[^\\s?#]+$",
+            "description": "Public HTTP(S) address without userinfo, signed parameters or fragments."
+          },
+          "epg": {
+            "type": "string",
+            "format": "uri",
+            "maxLength": 2048,
+            "pattern": "^https?:/{2}[^\\s?#]+$",
+            "description": "Public HTTP(S) address without userinfo, signed parameters or fragments."
+          },
+          "logo": {
+            "type": "string",
+            "format": "uri",
+            "maxLength": 2048,
+            "pattern": "^https?:/{2}[^\\s?#]+$",
+            "description": "Public HTTP(S) address without userinfo, signed parameters or fragments."
+          },
+          "referer": {
+            "type": "string",
+            "format": "uri",
+            "maxLength": 2048,
+            "pattern": "^https?:/{2}[^\\s?#]+$",
+            "description": "Public HTTP(S) address without userinfo, signed parameters or fragments."
+          },
+          "origin": {
+            "type": "string",
+            "format": "uri",
+            "maxLength": 2048,
+            "pattern": "^https?:/{2}[^\\s?#]+$",
+            "description": "Public HTTP(S) address without userinfo, signed parameters or fragments."
+          },
+          "ua": {
+            "type": "string",
+            "maxLength": 512
+          },
+          "timeout": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 30
+          },
+          "type": {
+            "type": "integer",
+            "enum": [
+              0,
+              1
+            ]
+          }
+        },
+        "required": [
+          "name",
+          "url"
+        ],
+        "additionalProperties": false
+      },
+      "PublishedLive": {
+        "type": "object",
+        "properties": {
+          "key": {
+            "type": "string",
+            "minLength": 1,
+            "pattern": "^ct_"
+          },
+          "name": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 128
+          },
+          "url": {
+            "type": "string",
+            "format": "uri",
+            "maxLength": 2048,
+            "pattern": "^https?:/{2}[^\\s?#]+$",
+            "description": "Public HTTP(S) address without userinfo, signed parameters or fragments."
+          },
+          "epg": {
+            "type": "string",
+            "format": "uri",
+            "maxLength": 2048,
+            "pattern": "^https?:/{2}[^\\s?#]+$",
+            "description": "Public HTTP(S) address without userinfo, signed parameters or fragments."
+          },
+          "logo": {
+            "type": "string",
+            "format": "uri",
+            "maxLength": 2048,
+            "pattern": "^https?:/{2}[^\\s?#]+$",
+            "description": "Public HTTP(S) address without userinfo, signed parameters or fragments."
+          },
+          "referer": {
+            "type": "string",
+            "format": "uri",
+            "maxLength": 2048,
+            "pattern": "^https?:/{2}[^\\s?#]+$",
+            "description": "Public HTTP(S) address without userinfo, signed parameters or fragments."
+          },
+          "origin": {
+            "type": "string",
+            "format": "uri",
+            "maxLength": 2048,
+            "pattern": "^https?:/{2}[^\\s?#]+$",
+            "description": "Public HTTP(S) address without userinfo, signed parameters or fragments."
+          },
+          "ua": {
+            "type": "string",
+            "maxLength": 512
+          },
+          "timeout": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 30
+          },
+          "type": {
+            "type": "integer",
+            "enum": [
+              0,
+              1
+            ]
+          }
+        },
+        "required": [
+          "key",
+          "name",
+          "url"
+        ],
+        "additionalProperties": false
+      },
+      "CustomLineWrite": {
+        "oneOf": [
+          {
+            "type": "object",
+            "properties": {
+              "enabled": {
+                "type": "boolean"
+              },
+              "ordinal": {
+                "type": "integer",
+                "minimum": 0
+              },
+              "site": {
+                "type": "object"
+              }
+            },
+            "required": [
+              "site"
+            ],
+            "additionalProperties": false
+          },
+          {
+            "type": "object",
+            "properties": {
+              "enabled": {
+                "type": "boolean"
+              },
+              "ordinal": {
+                "type": "integer",
+                "minimum": 0
+              },
+              "live": {
+                "$ref": "#/components/schemas/Live"
+              }
+            },
+            "required": [
+              "live"
+            ],
+            "additionalProperties": false
+          }
+        ]
+      },
+      "SavedLine": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string",
+            "minLength": 1
+          }
+        },
+        "required": [
+          "id"
+        ],
+        "additionalProperties": false
+      },
+      "MediaRatings": {
+        "type": "object",
+        "properties": {
+          "managed": {
+            "type": "boolean"
+          },
+          "douban": {
+            "type": "boolean"
+          },
+          "tmdb": {
+            "type": "boolean"
+          },
+          "mdblist": {
+            "type": "boolean"
+          },
+          "rotten": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "managed",
+          "douban",
+          "tmdb",
+          "mdblist",
+          "rotten"
+        ],
+        "additionalProperties": false
+      },
+      "MediaSettings": {
+        "type": "object",
+        "properties": {
+          "revision": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "updatedAt": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "tmdb": {
+            "type": "object",
+            "properties": {
+              "mode": {
+                "type": "string",
+                "enum": [
+                  "local",
+                  "enabled",
+                  "disabled"
+                ]
+              },
+              "configured": {
+                "type": "boolean"
+              },
+              "language": {
+                "type": "string",
+                "enum": [
+                  "zh-CN",
+                  "zh-TW",
+                  "en-US"
+                ]
+              },
+              "apiProxy": {
+                "type": "string",
+                "maxLength": 1024,
+                "pattern": "^(?:https:/{2}[^\\s\\\\?#@]+)?$"
+              },
+              "imageProxy": {
+                "type": "string",
+                "maxLength": 1024,
+                "pattern": "^(?:https:/{2}[^\\s\\\\?#@]+)?$"
+              }
+            },
+            "required": [
+              "mode",
+              "configured",
+              "language",
+              "apiProxy",
+              "imageProxy"
+            ],
+            "additionalProperties": false
+          },
+          "mdblist": {
+            "type": "object",
+            "properties": {
+              "mode": {
+                "type": "string",
+                "enum": [
+                  "local",
+                  "enabled",
+                  "disabled"
+                ]
+              },
+              "configured": {
+                "type": "boolean"
+              }
+            },
+            "required": [
+              "mode",
+              "configured"
+            ],
+            "additionalProperties": false
+          },
+          "ratings": {
+            "$ref": "#/components/schemas/MediaRatings"
+          }
+        },
+        "required": [
+          "revision",
+          "updatedAt",
+          "tmdb",
+          "mdblist",
+          "ratings"
+        ],
+        "additionalProperties": false
+      },
+      "MediaSettingsPatch": {
+        "type": "object",
+        "properties": {
+          "revision": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "tmdb": {
+            "type": "object",
+            "properties": {
+              "mode": {
+                "type": "string",
+                "enum": [
+                  "local",
+                  "enabled",
+                  "disabled"
+                ]
+              },
+              "apiKey": {
+                "oneOf": [
+                  {
+                    "type": "string",
+                    "minLength": 16,
+                    "maxLength": 2048,
+                    "pattern": "^[A-Za-z0-9._~-]+$",
+                    "format": "password"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ],
+                "writeOnly": true,
+                "description": "Omit to keep the saved key. Null clears it. Local mode removes server storage. Enabled mode requires a key."
+              },
+              "language": {
+                "type": "string",
+                "enum": [
+                  "zh-CN",
+                  "zh-TW",
+                  "en-US"
+                ]
+              },
+              "apiProxy": {
+                "type": "string",
+                "maxLength": 1024,
+                "pattern": "^(?:https:/{2}[^\\s\\\\?#@]+)?$"
+              },
+              "imageProxy": {
+                "type": "string",
+                "maxLength": 1024,
+                "pattern": "^(?:https:/{2}[^\\s\\\\?#@]+)?$"
+              }
+            },
+            "required": [
+              "mode"
+            ],
+            "additionalProperties": false
+          },
+          "mdblist": {
+            "type": "object",
+            "properties": {
+              "mode": {
+                "type": "string",
+                "enum": [
+                  "local",
+                  "enabled",
+                  "disabled"
+                ]
+              },
+              "apiKey": {
+                "oneOf": [
+                  {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 2048,
+                    "pattern": "^[A-Za-z0-9._~-]+$",
+                    "format": "password"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ],
+                "writeOnly": true,
+                "description": "Omit to keep the saved key. Null clears it. Local mode removes server storage. Enabled mode requires a key."
+              }
+            },
+            "required": [
+              "mode"
+            ],
+            "additionalProperties": false
+          },
+          "ratings": {
+            "$ref": "#/components/schemas/MediaRatings"
+          }
+        },
+        "required": [
+          "revision"
+        ],
+        "additionalProperties": false,
+        "minProperties": 2
+      },
+      "DeviceMediaSettings": {
+        "oneOf": [
+          {
+            "type": "object",
+            "properties": {
+              "schemaVersion": {
+                "const": 1
+              },
+              "revision": {
+                "type": "integer",
+                "minimum": 0
+              },
+              "tmdb": {
+                "oneOf": [
+                  {
+                    "type": "object",
+                    "properties": {
+                      "mode": {
+                        "type": "string",
+                        "enum": [
+                          "local",
+                          "disabled"
+                        ]
+                      }
+                    },
+                    "required": [
+                      "mode"
+                    ],
+                    "additionalProperties": false
+                  },
+                  {
+                    "type": "object",
+                    "properties": {
+                      "mode": {
+                        "const": "enabled"
+                      },
+                      "apiKey": {
+                        "type": "string",
+                        "minLength": 16,
+                        "maxLength": 2048,
+                        "pattern": "^[A-Za-z0-9._~-]+$",
+                        "format": "password"
+                      },
+                      "language": {
+                        "type": "string",
+                        "enum": [
+                          "zh-CN",
+                          "zh-TW",
+                          "en-US"
+                        ]
+                      },
+                      "apiProxy": {
+                        "type": "string",
+                        "maxLength": 1024,
+                        "pattern": "^(?:https:/{2}[^\\s\\\\?#@]+)?$"
+                      },
+                      "imageProxy": {
+                        "type": "string",
+                        "maxLength": 1024,
+                        "pattern": "^(?:https:/{2}[^\\s\\\\?#@]+)?$"
+                      }
+                    },
+                    "required": [
+                      "mode",
+                      "apiKey",
+                      "language",
+                      "apiProxy",
+                      "imageProxy"
+                    ],
+                    "additionalProperties": false
+                  }
+                ]
+              }
+            },
+            "required": [
+              "schemaVersion",
+              "revision",
+              "tmdb"
+            ],
+            "additionalProperties": false
+          },
+          {
+            "type": "object",
+            "properties": {
+              "schemaVersion": {
+                "const": 1
+              },
+              "revision": {
+                "type": "integer",
+                "minimum": 0
+              },
+              "tmdb": {
+                "oneOf": [
+                  {
+                    "type": "object",
+                    "properties": {
+                      "mode": {
+                        "type": "string",
+                        "enum": [
+                          "local",
+                          "disabled"
+                        ]
+                      }
+                    },
+                    "required": [
+                      "mode"
+                    ],
+                    "additionalProperties": false
+                  },
+                  {
+                    "type": "object",
+                    "properties": {
+                      "mode": {
+                        "const": "enabled"
+                      },
+                      "apiKey": {
+                        "type": "string",
+                        "minLength": 16,
+                        "maxLength": 2048,
+                        "pattern": "^[A-Za-z0-9._~-]+$",
+                        "format": "password"
+                      },
+                      "language": {
+                        "type": "string",
+                        "enum": [
+                          "zh-CN",
+                          "zh-TW",
+                          "en-US"
+                        ]
+                      },
+                      "apiProxy": {
+                        "type": "string",
+                        "maxLength": 1024,
+                        "pattern": "^(?:https:/{2}[^\\s\\\\?#@]+)?$"
+                      },
+                      "imageProxy": {
+                        "type": "string",
+                        "maxLength": 1024,
+                        "pattern": "^(?:https:/{2}[^\\s\\\\?#@]+)?$"
+                      }
+                    },
+                    "required": [
+                      "mode",
+                      "apiKey",
+                      "language",
+                      "apiProxy",
+                      "imageProxy"
+                    ],
+                    "additionalProperties": false
+                  }
+                ]
+              },
+              "mdblist": {
+                "oneOf": [
+                  {
+                    "type": "object",
+                    "properties": {
+                      "mode": {
+                        "type": "string",
+                        "enum": [
+                          "local",
+                          "disabled"
+                        ]
+                      }
+                    },
+                    "required": [
+                      "mode"
+                    ],
+                    "additionalProperties": false
+                  },
+                  {
+                    "type": "object",
+                    "properties": {
+                      "mode": {
+                        "const": "enabled"
+                      },
+                      "apiKey": {
+                        "type": "string",
+                        "minLength": 1,
+                        "maxLength": 2048,
+                        "pattern": "^[A-Za-z0-9._~-]+$",
+                        "format": "password"
+                      }
+                    },
+                    "required": [
+                      "mode",
+                      "apiKey"
+                    ],
+                    "additionalProperties": false
+                  }
+                ]
+              },
+              "ratings": {
+                "$ref": "#/components/schemas/MediaRatings"
+              }
+            },
+            "required": [
+              "schemaVersion",
+              "revision",
+              "tmdb",
+              "mdblist",
+              "ratings"
+            ],
+            "additionalProperties": false
+          }
+        ]
       },
       "SiteImport": {
         "type": "object",
@@ -3542,6 +4474,385 @@
         ],
         "additionalProperties": false
       },
+      "FeedDetail": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string",
+            "minLength": 1
+          },
+          "name": {
+            "type": "string",
+            "minLength": 1
+          },
+          "enabled": {
+            "type": "integer",
+            "enum": [
+              0,
+              1
+            ]
+          },
+          "url": {
+            "type": "string",
+            "minLength": 1
+          },
+          "allowlist": {
+            "type": "string",
+            "description": "Allow VOD names containing any listed keyword. Empty allows all names."
+          },
+          "denylist": {
+            "type": "string",
+            "description": "Exclude VOD names containing any listed keyword. Takes precedence over the allowlist."
+          },
+          "includeList": {
+            "type": "string",
+            "description": "Keep exact normalized VOD names regardless of either keyword list. Address and sensitive-field checks still apply."
+          },
+          "liveAllowlist": {
+            "type": "string",
+            "description": "Allow live source names containing any listed keyword. Empty allows all names."
+          },
+          "liveDenylist": {
+            "type": "string",
+            "description": "Exclude live source names containing any listed keyword. Takes precedence over the allowlist."
+          },
+          "liveIncludeList": {
+            "type": "string",
+            "description": "Keep exact normalized live source names regardless of either keyword list. Address and sensitive-field checks still apply."
+          }
+        },
+        "required": [
+          "id",
+          "name",
+          "enabled",
+          "url",
+          "allowlist",
+          "denylist",
+          "includeList",
+          "liveAllowlist",
+          "liveDenylist",
+          "liveIncludeList"
+        ],
+        "additionalProperties": false
+      },
+      "FeedCreate": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 128
+          },
+          "enabled": {
+            "type": "boolean"
+          },
+          "url": {
+            "type": "string",
+            "minLength": 1
+          },
+          "allowlist": {
+            "type": "string",
+            "description": "Allow VOD names containing any listed keyword. Empty allows all names."
+          },
+          "denylist": {
+            "type": "string",
+            "description": "Exclude VOD names containing any listed keyword. Takes precedence over the allowlist."
+          },
+          "includeList": {
+            "type": "string",
+            "description": "Keep exact normalized VOD names regardless of either keyword list. Address and sensitive-field checks still apply."
+          },
+          "liveAllowlist": {
+            "type": "string",
+            "description": "Allow live source names containing any listed keyword. Empty allows all names."
+          },
+          "liveDenylist": {
+            "type": "string",
+            "description": "Exclude live source names containing any listed keyword. Takes precedence over the allowlist."
+          },
+          "liveIncludeList": {
+            "type": "string",
+            "description": "Keep exact normalized live source names regardless of either keyword list. Address and sensitive-field checks still apply."
+          }
+        },
+        "required": [
+          "name",
+          "url"
+        ],
+        "additionalProperties": false
+      },
+      "FeedPatch": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 128
+          },
+          "enabled": {
+            "type": "boolean"
+          },
+          "url": {
+            "type": "string",
+            "minLength": 1
+          },
+          "allowlist": {
+            "type": "string",
+            "description": "Allow VOD names containing any listed keyword. Empty allows all names."
+          },
+          "denylist": {
+            "type": "string",
+            "description": "Exclude VOD names containing any listed keyword. Takes precedence over the allowlist."
+          },
+          "includeList": {
+            "type": "string",
+            "description": "Keep exact normalized VOD names regardless of either keyword list. Address and sensitive-field checks still apply."
+          },
+          "liveAllowlist": {
+            "type": "string",
+            "description": "Allow live source names containing any listed keyword. Empty allows all names."
+          },
+          "liveDenylist": {
+            "type": "string",
+            "description": "Exclude live source names containing any listed keyword. Takes precedence over the allowlist."
+          },
+          "liveIncludeList": {
+            "type": "string",
+            "description": "Keep exact normalized live source names regardless of either keyword list. Address and sensitive-field checks still apply."
+          }
+        },
+        "required": [],
+        "additionalProperties": false
+      },
+      "SavedFeed": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string",
+            "minLength": 1
+          },
+          "runId": {
+            "type": "string",
+            "minLength": 1
+          }
+        },
+        "required": [
+          "id",
+          "runId"
+        ],
+        "additionalProperties": false
+      },
+      "FeedDraftPreview": {
+        "type": "object",
+        "properties": {
+          "url": {
+            "type": "string",
+            "minLength": 1
+          },
+          "allowlist": {
+            "type": "string",
+            "description": "Allow VOD names containing any listed keyword. Empty allows all names."
+          },
+          "denylist": {
+            "type": "string",
+            "description": "Exclude VOD names containing any listed keyword. Takes precedence over the allowlist."
+          },
+          "includeList": {
+            "type": "string",
+            "description": "Keep exact normalized VOD names regardless of either keyword list. Address and sensitive-field checks still apply."
+          },
+          "liveAllowlist": {
+            "type": "string",
+            "description": "Allow live source names containing any listed keyword. Empty allows all names."
+          },
+          "liveDenylist": {
+            "type": "string",
+            "description": "Exclude live source names containing any listed keyword. Takes precedence over the allowlist."
+          },
+          "liveIncludeList": {
+            "type": "string",
+            "description": "Keep exact normalized live source names regardless of either keyword list. Address and sensitive-field checks still apply."
+          }
+        },
+        "required": [
+          "url"
+        ],
+        "additionalProperties": false
+      },
+      "FeedSavedPreview": {
+        "type": "object",
+        "properties": {
+          "url": {
+            "type": "string",
+            "minLength": 1
+          },
+          "allowlist": {
+            "type": "string",
+            "description": "Allow VOD names containing any listed keyword. Empty allows all names."
+          },
+          "denylist": {
+            "type": "string",
+            "description": "Exclude VOD names containing any listed keyword. Takes precedence over the allowlist."
+          },
+          "includeList": {
+            "type": "string",
+            "description": "Keep exact normalized VOD names regardless of either keyword list. Address and sensitive-field checks still apply."
+          },
+          "liveAllowlist": {
+            "type": "string",
+            "description": "Allow live source names containing any listed keyword. Empty allows all names."
+          },
+          "liveDenylist": {
+            "type": "string",
+            "description": "Exclude live source names containing any listed keyword. Takes precedence over the allowlist."
+          },
+          "liveIncludeList": {
+            "type": "string",
+            "description": "Keep exact normalized live source names regardless of either keyword list. Address and sensitive-field checks still apply."
+          }
+        },
+        "required": [],
+        "additionalProperties": false
+      },
+      "FeedCounts": {
+        "type": "object",
+        "properties": {
+          "raw": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "keep": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "blacklist": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "not_whitelisted": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "sensitive": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "pinned": {
+            "type": "integer",
+            "minimum": 0,
+            "description": "Kept by exact name, included in keep."
+          }
+        },
+        "required": [
+          "raw",
+          "keep",
+          "blacklist",
+          "not_whitelisted",
+          "sensitive",
+          "pinned"
+        ],
+        "additionalProperties": false
+      },
+      "FeedPreviewPart": {
+        "type": "object",
+        "properties": {
+          "counts": {
+            "$ref": "#/components/schemas/FeedCounts"
+          },
+          "kept": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "minLength": 1
+            }
+          },
+          "excluded": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "name": {
+                  "type": "string",
+                  "minLength": 1
+                },
+                "reason": {
+                  "type": "string",
+                  "enum": [
+                    "blacklist",
+                    "not_whitelisted",
+                    "sensitive"
+                  ]
+                }
+              },
+              "required": [
+                "name",
+                "reason"
+              ],
+              "additionalProperties": false
+            }
+          }
+        },
+        "required": [
+          "counts",
+          "kept",
+          "excluded"
+        ],
+        "additionalProperties": false
+      },
+      "FeedPreviewResult": {
+        "type": "object",
+        "properties": {
+          "counts": {
+            "$ref": "#/components/schemas/FeedCounts"
+          },
+          "kept": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "minLength": 1
+            }
+          },
+          "excluded": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "name": {
+                  "type": "string",
+                  "minLength": 1
+                },
+                "reason": {
+                  "type": "string",
+                  "enum": [
+                    "blacklist",
+                    "not_whitelisted",
+                    "sensitive"
+                  ]
+                }
+              },
+              "required": [
+                "name",
+                "reason"
+              ],
+              "additionalProperties": false
+            }
+          },
+          "vod": {
+            "$ref": "#/components/schemas/FeedPreviewPart"
+          },
+          "live": {
+            "$ref": "#/components/schemas/FeedPreviewPart"
+          }
+        },
+        "required": [
+          "counts",
+          "kept",
+          "excluded",
+          "vod",
+          "live"
+        ],
+        "additionalProperties": false
+      },
       "BootstrapStatus": {
         "type": "object",
         "properties": {
@@ -3565,7 +4876,8 @@
             "type": "string",
             "format": "password",
             "maxLength": 256,
-            "writeOnly": true
+            "writeOnly": true,
+            "minLength": 7
           },
           "role": {
             "const": "vip"
@@ -3584,7 +4896,8 @@
             "type": "string",
             "format": "password",
             "maxLength": 256,
-            "writeOnly": true
+            "writeOnly": true,
+            "minLength": 7
           }
         },
         "required": [
@@ -3605,7 +4918,8 @@
             "type": "string",
             "format": "password",
             "maxLength": 256,
-            "writeOnly": true
+            "writeOnly": true,
+            "minLength": 7
           }
         },
         "required": [

@@ -1,0 +1,636 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>CloudTV · 账号与播放设计稿</title>
+<style>
+body{margin:0;background:#eef1f5;color:#172230;font-family:system-ui,"Microsoft YaHei",sans-serif}
+.review{display:flex;align-items:center;gap:18px;max-width:1180px;margin:auto;padding:18px 24px;flex-wrap:wrap}
+.review strong{font-size:17px;letter-spacing:-.5px;margin-right:auto}
+.review strong span{font-weight:400;font-size:14px;color:#566278;margin-left:12px}
+.review nav[hidden]{display:none}.review nav{display:flex;gap:3px;padding:4px;background:#dfe5ed;border-radius:14px}
+.review button{border:0;color:#4c5b70;background:transparent;font:inherit;font-weight:550;font-size:14px;border-radius:10px;padding:8px 15px;cursor:pointer}
+.review button[aria-pressed=true]{background:#fff;color:#192335;box-shadow:0 1px 4px #142a451a}
+.review button:focus-visible{outline:2px solid #007aff}
+#stage{max-width:calc(100vw - 24px);margin:6px auto;position:relative}
+#stage #cloudtv-product{border-radius:22px;box-shadow:0 15px 45px #0f25412e;transform-origin:0 0;position:absolute;inset:0}
+#stage #cloudtv-product.phone{border-radius:34px}
+footer{display:flex;justify-content:center;align-items:center;gap:12px;margin:15px 12px 24px;color:#576375;font-size:13px;flex-wrap:wrap}
+footer a{color:#28415f;text-decoration:none;border-bottom:1px solid #91a3b2;line-height:24px}
+@media(max-width:610px){.review{padding:13px 12px;gap:9px}.review strong{width:100%}.review nav{flex:1}.review button{flex:1;padding:7px 9px;white-space:nowrap}footer{line-height:22px}}
+</style>
+</head>
+<body>
+<header class="review">
+ <strong>CloudTV<span>界面设计预览</span></strong>
+ <nav aria-label="设计稿"><button data-page="account">账号与设备</button><button data-page="player">播放界面</button></nav>
+ <nav aria-label="设备"><button data-ed="phone">手机</button><button data-ed="pad">平板</button><button data-ed="tv">电视</button></nav>
+ <nav aria-label="外观"><button data-theme="dark">深色</button><button data-theme="light">浅色</button></nav>
+</header>
+<main id="stage">
+<div id="cloudtv-product" lang="zh-CN" aria-label="CloudTV 设计稿"></div>
+<style id="ct-style">
+#cloudtv-product{--back:#0a0b0e;--surface:#15171e;--chip:#20232d;--fill:#161922;--title:#f3f5f9;--sub:#a5acba;--hint:#919bac;--line:#ffffff14;--accent:#0a84ff;--link:#54a6ff;--mint:#24ceb9;--red:#ff716c;--orange:#ffad4d;--violet:#ab8bff;--shade:rgba(0,0,0,.6);--s:16px;background:var(--back);color:var(--title);font:15px/1.4 "Noto Sans SC","Microsoft YaHei",sans-serif;font-variant-numeric:tabular-nums;position:relative;isolation:isolate;overflow:hidden;user-select:none;text-align:left;letter-spacing:0}
+#cloudtv-product.light{--back:#f3f5f9;--surface:#fff;--chip:#e7ebf2;--fill:#fff;--title:#11141a;--sub:#596574;--hint:#687583;--line:#11141a16;--link:#0365d5;--mint:#008578;--red:#c62624;--orange:#ac6000;--violet:#7243cd;--shade:rgba(0,0,0,.34)}
+#cloudtv-product.tv{--back:#0d0f14;--surface:#1b222e;--chip:#242d3c;--fill:#1b222e;--title:#f5f5f7;--sub:#a9b2be;--hint:#a9b2be;--s:22px;font-size:20px}
+#cloudtv-product *{box-sizing:border-box}
+#cloudtv-product :where(p,h1,h2,h3,h4,ul){margin:0;padding:0;letter-spacing:0;color:inherit;line-height:inherit}
+#cloudtv-product button{border:0;background:transparent;font:inherit;display:inline-flex;align-items:center;justify-content:center;gap:7px;color:inherit;cursor:pointer;padding:0;white-space:nowrap;outline-offset:-2px;-webkit-tap-highlight-color:transparent}
+#cloudtv-product button:hover{filter:brightness(1.12)}
+#cloudtv-product button:active{opacity:.78}
+#cloudtv-product button:focus-visible{outline:2px solid var(--link)}
+#cloudtv-product svg{flex:none;vertical-align:middle}
+#cloudtv-product .bar{display:flex;align-items:center;gap:10px}
+#cloudtv-product .expand{flex:1;min-width:0}
+#cloudtv-product .end{margin-left:auto}
+#cloudtv-product .muted{color:var(--sub)}
+#cloudtv-product .primary{color:var(--link)}
+#cloudtv-product .muted small,#cloudtv-product small{font-size:13px}
+#cloudtv-product .status{height:37px;padding:0 21px;font:600 15px/1 system-ui;gap:6px}
+#cloudtv-product .status svg{stroke-width:2}
+#cloudtv-product .top{height:53px;padding:0 var(--s);gap:12px}
+#cloudtv-product h1{font-weight:690;font-size:22px}
+#cloudtv-product h2{font-weight:650;font-size:19px}
+#cloudtv-product .round{background:var(--chip);width:36px;height:36px;border-radius:50%}
+#cloudtv-product .main-action{width:100%;height:48px;border-radius:15px;background:var(--accent);color:#fff;font-weight:600}
+#cloudtv-product .gesture{position:absolute;width:116px;height:4px;bottom:9px;left:50%;transform:translateX(-50%);background:currentColor;opacity:.63;border-radius:5px;z-index:8}
+#cloudtv-product .section-label{color:var(--sub);font-size:13px;font-weight:560;margin:20px 10px 8px;display:flex;align-items:center;justify-content:space-between;line-height:20px}
+#cloudtv-product .group{background:var(--surface);border-radius:17px;overflow:hidden}
+#cloudtv-product .acct-body{padding:6px var(--s) 20px}
+#cloudtv-product .row{display:flex;align-items:center;text-align:left;width:100%;padding:0 14px;gap:12px;min-height:54px;border-radius:0;white-space:normal}
+#cloudtv-product .row+.row:before{content:"";position:absolute;left:54px;top:0;right:0;height:1px;background:var(--line)}
+#cloudtv-product .row{position:relative}
+#cloudtv-product .row:hover{background:var(--line)}
+#cloudtv-product .row .value{color:var(--sub);font-size:13px;display:inline-flex;gap:4px;align-items:center;max-width:48%}
+#cloudtv-product .row .value svg{color:var(--hint)}
+#cloudtv-product .row .mark{flex:none;width:29px;height:29px;display:grid;place-items:center;color:var(--c);border-radius:9px;background:color-mix(in srgb,var(--c) 16%,transparent)}
+#cloudtv-product .row .value.done{color:var(--mint)}
+#cloudtv-product .row .value.warn{color:var(--orange)}
+#cloudtv-product .row small{color:var(--sub);display:block;margin-top:4px;line-height:1.4}
+#cloudtv-product .hero{padding:17px;gap:15px;min-height:90px;margin-top:5px}
+#cloudtv-product .avatar{width:54px;height:54px;border-radius:50%;display:grid;place-items:center;color:#fff;background:linear-gradient(140deg,#47c7f8 0%,#0870eb 49%,#2748af);box-shadow:inset 0 1px 1px #ffffff60;font-size:25px;font-weight:650}
+#cloudtv-product .hero h2{font-family:system-ui;font-size:21px;letter-spacing:-.3px}
+#cloudtv-product .hero .domain{display:flex;gap:5px;align-items:center;font-size:13px;color:var(--sub);margin-top:4px}
+#cloudtv-product .positive{color:var(--mint);display:flex;gap:5px;font-size:13px;align-items:center}
+#cloudtv-product .exit{display:flex;width:100%;height:49px;color:var(--red);background:var(--surface);border-radius:16px;margin-top:23px}
+#cloudtv-product .paircode{font-size:33px;font-family:system-ui;font-weight:600;letter-spacing:9px;padding:17px;background:var(--chip);border-radius:15px;text-align:center}
+#cloudtv-product .hint{font-size:13px;color:var(--sub);line-height:1.65;margin:10px 4px}
+#cloudtv-product .form{margin-top:22px}
+#cloudtv-product .field{font-size:14px;display:flex;align-items:center;min-height:57px;gap:12px;padding:0 16px}
+#cloudtv-product .field span{width:74px}
+#cloudtv-product .field b{font-weight:420;color:var(--sub)}
+#cloudtv-product .field+.field{border-top:1px solid var(--line)}
+#cloudtv-product .loginhead{display:flex;align-items:center;justify-content:center;flex-direction:column;gap:12px;margin:50px 0 28px}
+#cloudtv-product .cloudbox{background:linear-gradient(140deg,#339cff,#025bd1);width:64px;height:64px;color:white;border-radius:20px;display:grid;place-items:center}
+#cloudtv-product .loginhead h1{font-size:25px}
+#cloudtv-product .loginhead .hint{margin:0}
+#cloudtv-product .split{display:grid;height:calc(100% - 37px);grid-template-columns:318px 1fr;gap:0}
+#cloudtv-product .side{padding:12px 20px;border-right:1px solid var(--line)}
+#cloudtv-product .side .top{padding:0 0 18px}
+#cloudtv-product .side .row{margin-top:6px;border-radius:13px}
+#cloudtv-product .side .row:before{display:none}
+#cloudtv-product .side .row.chosen{background:color-mix(in srgb,var(--accent) 19%,transparent);color:var(--link);font-weight:620}
+#cloudtv-product .detail{padding:20px 34px 24px}
+#cloudtv-product .detail .acct-body{padding:8px 0}
+#cloudtv-product .detail>.top{padding:0 2px;height:39px}
+#cloudtv-product .detail h1{font-size:24px}
+#cloudtv-product.pad .detail .row{min-height:52px}
+#cloudtv-product.pad .detail .section-label{margin-top:15px}
+#cloudtv-product.pad .detail{padding-top:12px}
+#cloudtv-product .detail .row .value{font-size:14px}
+#cloudtv-product .detail .exit{width:auto;background:none;margin:14px auto 0}
+#cloudtv-product .detail .loginhead{margin:28px 0}
+#cloudtv-product .detail .form{max-width:490px;margin:20px auto}
+#cloudtv-product.tv .split{height:100%;grid-template-columns:395px 1fr;padding:41px 64px 40px;gap:40px;background:radial-gradient(ellipse at 10% 10%,#172337,#0d0f14 68%)}
+#cloudtv-product.tv .side,#cloudtv-product.tv .detail{border:0;padding:0}
+#cloudtv-product.tv .side .top{height:64px}
+#cloudtv-product.tv .side .top h1{font-size:32px}
+#cloudtv-product.tv .hero{background:#1b222e;margin:0 0 20px;min-height:104px}
+#cloudtv-product.tv .hero h2{font-size:25px}
+#cloudtv-product.tv .hero .domain,#cloudtv-product.tv .positive,#cloudtv-product.tv .value,#cloudtv-product.tv .row small,#cloudtv-product.tv .hint{font-size:16px}
+#cloudtv-product.tv .row{min-height:60px;border-radius:12px;padding:0 18px}
+#cloudtv-product.tv .row .mark{width:36px;height:36px}
+#cloudtv-product.tv .detail .row+.row:before{left:68px}
+#cloudtv-product.tv .section-label{font-size:16px;margin:18px 6px 10px}
+#cloudtv-product.tv .detail .top{height:48px}
+#cloudtv-product.tv .detail h1{font-size:28px}
+#cloudtv-product.tv .side .row.chosen{background:var(--chip);color:var(--title)}
+#cloudtv-product.tv .exit{height:48px;margin-top:7px}
+#cloudtv-product.tv .detail .acct-body{padding:0}
+#cloudtv-product .login-page{max-width:500px;margin:7% auto}
+#cloudtv-product .login-page .field{font-size:17px;min-height:65px}
+#cloudtv-product .login-page .field span{width:92px}
+#cloudtv-product .login-page .main-action{height:57px;font-size:18px}
+#cloudtv-product.tv .login-page{margin-top:75px}
+#cloudtv-product .landscape .sheet .pick button{min-height:42px}
+#cloudtv-product.phone .landscape .sheet{justify-content:flex-start;padding:15px 20px}
+#cloudtv-product.phone .landscape .sheet .episodes button{min-height:39px}
+#cloudtv-product.phone .landscape .sheet .row{min-height:48px}
+#cloudtv-product .sheet .row+.row:before{left:54px}
+#cloudtv-product.tv button:focus{background:#f5f5f7!important;color:#0d0f14!important;outline:0;border-radius:12px;box-shadow:0 0 0 2px #f5f5f7}
+#cloudtv-product.tv button:focus *{color:#0d0f14!important}
+#cloudtv-product.tv .navhint{position:absolute;bottom:27px;left:66px;color:#a9b2be;font-size:16px}
+#cloudtv-product .dialog-bg{position:absolute;inset:0;z-index:6;background:var(--shade);display:grid;place-items:center}
+#cloudtv-product .dialog{background:var(--fill);width:min(92%,440px);border-radius:21px;padding:21px;max-height:96%;overflow:auto}
+#cloudtv-product .dialog h2{margin-bottom:12px}
+#cloudtv-product .dialog .actions{display:flex;gap:8px;margin-top:20px}
+#cloudtv-product .actions button{height:45px;background:var(--chip);border-radius:12px;flex:1}
+#cloudtv-product .actions .bad{color:var(--red)}
+#cloudtv-product .actions .confirm{color:#fff;background:var(--accent)}
+#cloudtv-product .notice{position:absolute;z-index:12;bottom:35px;left:50%;transform:translateX(-50%);background:#313844;color:#fff;border-radius:25px;pointer-events:none;padding:11px 18px;max-width:92%;width:max-content;font-size:14px;box-shadow:0 8px 28px #0003}
+</style>
+<style>
+#cloudtv-product:has(.landscape) .notice{bottom:34%}
+#cloudtv-product .movie{position:relative;color:#fff;isolation:isolate;background:#071422;overflow:hidden}
+#cloudtv-product .movie canvas,#cloudtv-product .movie .film{position:absolute;inset:0;width:100%;height:100%}
+#cloudtv-product .movie canvas{object-fit:cover;pointer-events:none}
+#cloudtv-product .movie .film{background:linear-gradient(to bottom,rgba(0,6,18,.62),transparent 34%,transparent 56%,rgba(1,5,12,.84));border:0;outline-offset:-5px}
+#cloudtv-product .movie .hiddenfilm{background:transparent}
+#cloudtv-product .movie-bar{display:flex;align-items:center;position:absolute;left:0;right:0;gap:4px;padding:0 6px}
+#cloudtv-product .movie-bar button,#cloudtv-product .side-lock{min-width:36px;min-height:40px;padding:0 5px;color:#fff;position:relative}
+#cloudtv-product .movie-bar button:after{content:"";position:absolute;inset:-2px}
+#cloudtv-product .movie-top{top:6px}
+#cloudtv-product .movie-bottom{bottom:2px;gap:2px;font-size:11.5px;font-family:system-ui,'Microsoft YaHei',sans-serif;font-weight:510}
+#cloudtv-product .movie-bottom .seek,#cloudtv-product .movie-bar .seek{height:26px;min-width:55px;position:relative;display:flex;align-items:center;padding:0 7px;margin:0;border:0;background:none;flex:1}
+#cloudtv-product .track{height:3px;flex:1;background:#ffffff54;border-radius:9px;position:relative}
+#cloudtv-product .track:before{content:"";display:block;width:67%;height:100%;background:#ffffff60;border-radius:inherit}
+#cloudtv-product .progressed{position:absolute;top:0;bottom:0;left:0;background:var(--accent);border-radius:9px}
+#cloudtv-product .progressed:after{content:"";position:absolute;width:10px;height:10px;top:50%;right:0;transform:translate(50%,-50%);background:#fff;border-radius:50%;box-shadow:0 1px 5px #0005}
+#cloudtv-product .dan{font-size:13px;font-weight:570;border-radius:5px;border:1.6px solid currentColor;display:grid;place-items:center;width:23px;height:19px;line-height:1}
+#cloudtv-product .dan.on{background:#edf6ff;color:#112135;border-color:#edf6ff}
+#cloudtv-product .mov-title{font-size:14px;font-weight:600;letter-spacing:.1px}
+#cloudtv-product .comment{position:absolute;pointer-events:none;font-size:13px;font-weight:500;text-shadow:0 1px 3px #18233b,0 1px 1px #172745}
+#cloudtv-product .film-info{font-size:12px;color:#e4eaf2;letter-spacing:0;display:flex;gap:10px;align-items:center}
+#cloudtv-product .portrait .movie{aspect-ratio:16/9}
+#cloudtv-product .portrait .status{background:#030406;color:white}
+#cloudtv-product .movie .quality{font-size:12px;font-weight:590}
+#cloudtv-product .showdata{padding:14px 16px 0}
+#cloudtv-product .showdata h1{font-size:21px;margin-right:1px;line-height:31px}
+#cloudtv-product .showdata .subtitle{font-size:13px;color:var(--sub);margin-top:5px}
+#cloudtv-product .showdata .ratings{font-size:12px;gap:13px;margin:10px 0 11px}
+#cloudtv-product .showdata .ratings b{font-weight:660;color:var(--title);margin-left:3px}
+#cloudtv-product .showdata .ratings span{font-weight:600;color:var(--c)}
+#cloudtv-product .showdata .ratings i{font-size:11px;background:var(--c);color:#13151a;padding:0 3px;border-radius:3px;font-weight:800;font-style:normal}
+#cloudtv-product .tiny{font-size:13px;color:var(--sub);min-height:32px;gap:1px}
+#cloudtv-product .shortcut{display:grid;grid-template-columns:repeat(5,1fr);border-block:1px solid var(--line);gap:5px;margin:0}
+#cloudtv-product .shortcut button{flex-direction:column;gap:4px;font-size:12px;font-weight:470;min-height:62px;color:var(--title)}
+#cloudtv-product .shortcut button.selected{color:var(--link)}
+#cloudtv-product .striplabel{height:48px;display:flex;align-items:center;gap:10px;font-weight:630;font-size:16px}
+#cloudtv-product .striplabel .muted{font-size:12px;font-weight:430}
+#cloudtv-product .striplabel button{font-weight:450}
+#cloudtv-product .lines{display:grid;grid-template-columns:repeat(4,1fr);gap:7px}
+#cloudtv-product .lines button,#cloudtv-product .episodes button{color:var(--title);background:var(--surface);min-height:42px;font-size:13px;border-radius:12px;font-weight:500}
+#cloudtv-product .lines button.current,#cloudtv-product .episodes button.current,#cloudtv-product .pick button.current{color:var(--link);background:color-mix(in srgb,var(--accent) 17%,var(--surface));font-weight:620}
+#cloudtv-product .episodes{display:grid;grid-template-columns:repeat(6,1fr);gap:8px}
+#cloudtv-product .episodes button{font:540 15px/1 system-ui;font-variant-numeric:tabular-nums;min-height:41px;position:relative}
+#cloudtv-product .episodes .playingmark{display:inline-flex;align-items:center;gap:2px;width:10px}
+#cloudtv-product .playingmark i{width:2px;height:7px;background:currentColor;border-radius:2px}
+#cloudtv-product .playingmark i:nth-child(2){height:13px}
+#cloudtv-product .playingmark i:nth-child(3){height:9px}
+#cloudtv-product .ep-note{margin-top:16px;background:var(--surface);padding:12px 14px;border-radius:14px}
+#cloudtv-product .ep-note b{font-size:14px;font-weight:550}
+#cloudtv-product .ep-note p{font-size:13px;line-height:1.65;margin:5px 0 0;color:var(--sub)}
+#cloudtv-product .landscape .movie{height:100%;width:100%;position:absolute;inset:0}
+#cloudtv-product .landscape .movie-top{left:22px;right:22px;top:20px;gap:12px}
+#cloudtv-product .landscape .mov-title{font-size:21px;line-height:32px}
+#cloudtv-product .landscape .mov-title span{font-size:17px;font-weight:480;margin-left:16px;border-left:1px solid #ffffff70;padding-left:16px}
+#cloudtv-product .landscape .film-info{font-size:13px;color:#dce5f1;gap:14px}
+#cloudtv-product .landscape .movie-bar button,#cloudtv-product .side-lock{border-radius:14px;min-width:44px;min-height:44px}
+#cloudtv-product .landscape .comment{font-size:18px;letter-spacing:.4px}
+#cloudtv-product .landscape .seekbar{bottom:79px;left:29px;right:29px;gap:12px;font-family:system-ui;font-weight:520}
+#cloudtv-product .landscape .track{height:5px}
+#cloudtv-product .landscape .progressed:after{width:14px;height:14px}
+#cloudtv-product .landscape .movie-bottom{bottom:19px;left:23px;right:23px;gap:14px;font-size:16px;font-weight:540}
+#cloudtv-product .landscape .movie-bottom button{padding:0 9px}
+#cloudtv-product .landscape .movie-bottom .chosen{background:#f1f7ff;color:#111820}
+#cloudtv-product .landscape .movie-bottom .dan{font-size:15px;height:22px;width:26px}
+#cloudtv-product .side-lock{position:absolute;left:25px;top:47%;background:#0a101866!important;border:1px solid #ffffff22}
+#cloudtv-product.tv .landscape .movie-top{left:49px;right:49px;top:40px;align-items:flex-start}
+#cloudtv-product.tv .landscape .mov-title{font-size:30px;line-height:46px}
+#cloudtv-product.tv .landscape .mov-title span{font-size:23px}
+#cloudtv-product.tv .landscape .film-info{font-size:17px;margin-top:6px}
+#cloudtv-product.tv .landscape .seekbar{left:50px;right:50px;bottom:112px}
+#cloudtv-product.tv .landscape .movie-bottom{left:45px;right:45px;bottom:42px;font-size:20px;gap:14px}
+#cloudtv-product.tv .landscape .movie-bottom button{min-width:54px;height:55px;padding:0 15px}
+#cloudtv-product .sheet-bg{position:absolute;inset:0;z-index:4;background:#03060c55;display:flex;align-items:flex-end}
+#cloudtv-product .sheet{background:var(--fill);border-radius:24px 24px 0 0;padding:19px 18px 32px;width:100%;max-height:79%;overflow:auto;box-shadow:0 0 40px #0004}
+#cloudtv-product .sheet .bar h2{font-size:19px;font-weight:600}
+#cloudtv-product .sheet .bar{margin-bottom:12px}
+#cloudtv-product .sheet .row{background:var(--surface)}
+#cloudtv-product .sheet .pick{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:10px;margin-bottom:16px}
+#cloudtv-product .sheet .pick button{height:46px;background:var(--chip);border-radius:12px}
+#cloudtv-product .sheet .hint{font-size:14px}
+#cloudtv-product .landscape .sheet-bg{align-items:stretch;justify-content:flex-end}
+#cloudtv-product .landscape .sheet{width:37%;max-height:100%;border-radius:22px 0 0 22px;display:flex;flex-direction:column;justify-content:center;padding:26px}
+#cloudtv-product .landscape .sheet .episodes{grid-template-columns:repeat(5,1fr)}
+#cloudtv-product.tv .sheet .bar h2{font-size:24px}
+#cloudtv-product.tv .sheet .episodes button{height:52px;font-size:20px}
+#cloudtv-product.tv .sheet .hint{font-size:17px}
+#cloudtv-product .sheet .current-check{color:var(--mint)}
+#cloudtv-product .sheet .episodes button:not(.current){background:var(--chip)}
+#cloudtv-product .landscape .sheet-back{position:absolute;inset:0 37% 0 0}
+</style>
+</main>
+<footer id="statebar"></footer>
+<script id="ct-render">
+(()=>{
+const root=document.getElementById('cloudtv-product'), q=sel=>root.querySelector(sel);
+const paths={
+ back:"M15 5l-7 7 7 7",right:"M9 5l7 7-7 7",x:"M6 6l12 12M18 6L6 18",check:"M4 12l5 5L20 6",done:"M22 12a10 10 0 1 1-20 0 10 10 0 0 1 20 0M7 12l3.5 3.5L17 9",
+ cloud:"M6 18H5a4 4 0 0 1-.5-7.96A7.5 7.5 0 0 1 19 8.8a4.7 4.7 0 0 1 .5 9.2H18M12 21V11m-4 4 4-4 4 4",
+ key:"M14 4a5.5 5.5 0 1 1-3 9l-7 7H2v-4l7-7a5 5 0 0 1 5-5M16 8h.1",shield:"M12 2l9 4v6c0 5-4 8-9 10-5-2-9-5-9-10V6zM8 12l3 3 5-6",
+ bell:"M5 16V9a7 7 0 0 1 14 0v7l2 2H3l2-2M10 21h4",tv:"M4 4h16q2 0 2 2v10q0 2-2 2H4q-2 0-2-2V6q0-2 2-2M8 21h8M12 18v3",
+ phone:"M7 2h10q2 0 2 2v16q0 2-2 2H7q-2 0-2-2V4q0-2 2-2M10 18h4",devices:"M10 15H4q-2 0-2-2V5q0-2 2-2h14q2 0 2 2v1M5 19h6m-3-4v4M15 9h6q1 0 1 1v10q0 1-1 1h-6q-1 0-1-1V10q0-1 1-1M18 18h.1",
+ wifi:"M2 8q10-8 20 0M5 12q7-6 14 0M8 16q4-3 8 0M12 20h.1",
+ bat:"M3 6h15q2 0 2 2v8q0 2-2 2H3q-2 0-2-2V8q0-2 2-2M23 10v4M5 10h8v4H5zM5 12h8",
+ sync:"M21 5v6h-6M3 19v-6h6M4.5 8A8.4 8.4 0 0 1 20 9M4 15a8.4 8.4 0 0 0 15.5 1",
+ hist:"M3 4v6h6M4 9a9 9 0 1 1 0 7m8-9v6l3 2",box:"M12 2L2 8l10 6 10-6zM2 12l10 6 10-6M2 16l10 6 10-6",
+ cast:"M3 8V5a1 1 0 0 1 1-1h16q1 0 1 1v13q0 1-1 1h-5M2 11a10 10 0 0 1 10 10M2 15a6 6 0 0 1 6 6M2 19a2 2 0 0 1 2 2",
+ pip:"M3 17V5a1 1 0 0 1 1-1h16q1 0 1 1v5M10 13h11v7H10zM5 7l3 3M5 10h3V7",
+ tune:"M3 6h4m4 0h10M3 12h11m4 0h3M3 18h4m4 0h10M11 6a2 2 0 1 1-4 0 2 2 0 0 1 4 0M18 12a2 2 0 1 1-4 0 2 2 0 0 1 4 0M11 18a2 2 0 1 1-4 0 2 2 0 0 1 4 0",
+ meta:"M4 2h12l4 4v16H4zM15 2v5h5M8 11h8M8 15h8M8 19h4",
+ user:"M16 7a4 4 0 1 1-8 0 4 4 0 0 1 8 0M4 21v-2a8 6 0 0 1 16 0v2",
+ warning:"M12 3L2 21h20zM12 10v4m0 3h.1",film:"M2 5h20v14H2zM7 5v14m10-14v14M2 10h5m10 0h5M2 14h5m10 0h5M11 10v4l3-2z",
+ gear:"M9 5l1-3h4l1 3 3 1 2-.5 2 3.5-2 2v2l2 2-2 3.5-2-.5-3 1-1 3h-4l-1-3-3-1-2 .5L2 15l2-2v-2L2 9l2-3.5L6 6zM15.5 12a3.5 3.5 0 1 1-7 0 3.5 3.5 0 0 1 7 0",
+ expand:"M3 9V4h6M15 4h6v5M21 15v5h-6M9 20H3v-5",lock:"M5 11h14v10H5zM8 11V7a4 4 0 0 1 8 0v4m-4 4v2",
+ play:"M6 3l14 9-14 9z",pause:"M6 4h3v16H6zM15 4h3v16h-3z",next:"M4 4l12 8-12 8zM19 4v16",prev:"M20 4L8 12l12 8zM5 4v16",
+ star:"M12 2l3.1 6.5 7 .9-5 5 1.1 7-6.2-3.3-6.2 3.3 1.1-7-5-5 7-.9z",download:"M12 3v12m-5-5 5 5 5-5M4 15v5h16v-5",
+ sort:"M7 3v18l-4-4M7 21l4-4m6 4V3l-4 4m4-4 4 4",grid:"M3 3h7v7H3zM14 3h7v7h-7zM3 14h7v7H3zM14 14h7v7h-7z",
+ subtitle:"M2 5h20v14H2zM5 12h3m3 0h8M5 15h8m3 0h3",audio:"M2 10h5l5-5v14l-5-5H2zM16 8q4 4 0 8M19 5q7 7 0 14",
+ radio:"M4 5h16v15H4zM9 5L6 2M15 5l3-3M8 9h8v7H8z",more:"M4 12h.1M12 12h.1M20 12h.1"
+};
+function icon(key,size=20,filled=false){
+ return '<svg width="'+size+'" height="'+size+'" viewBox="0 0 24 24" fill="'+(filled?'currentColor':'none')+'" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" stroke-width="'+(key==='more'?3.8:1.8)+'" aria-hidden="true"><path d="'+paths[key]+'"/></svg>';
+}
+const b=(id,label,content,cl='')=>'<button type="button" class="'+cl+'" data-act="'+id+'" aria-label="'+label+'">'+content+'</button>';
+const ib=(id,key,label,size=22,cl='')=>b(id,label,icon(key,size,['play','next','prev','pause'].includes(key)),cl);
+const bar=(s,cl='')=>'<div class="bar '+cl+'">'+s+'</div>';
+const group=s=>'<div class="group">'+s+'</div>';
+const section=s=>'<div class="section-label">'+s+'</div>';
+const status=()=>bar('21:08<span class="end"></span>'+icon('wifi',17)+icon('bat',20),'status');
+const row=(id,mark,label,value='',tone='link',valueClass='',desc='',cl='')=>b(id,label,
+ '<span class="mark" style="--c:var(--'+tone+')">'+icon(mark,isTV()?21:17)+'</span><span class="expand">'+label+
+ (desc?'<small>'+desc+'</small>':'')+'</span><span class="value '+valueClass+'">'+value+(cl.includes('navrow')?'':icon('right',15))+'</span>','row '+cl);
+const top=(name,action='')=>bar((!phone()&&!s.detail?'':ib('back','back','返回',21,'round'))+'<h1>'+name+'</h1><span class="end"></span>'+action,'top');
+const homebar='<div class="gesture"></div>';
+const defaults={page:'account',ed:'phone',theme:'dark',detail:'',sheet:'',source:0,episode:7,speed:1,danmu:true,playing:true,quality:'1080P',favorite:false,reverse:false,time:1122,overlay:false,locked:false,conflict:true,revoked:false,paired:false,updated:false,notice:'',subtitles:'简中',audio:'国语',range:0};
+let s={...defaults},timer;
+const phone=()=>s.ed==='phone',isTV=()=>s.ed==='tv';
+const names={login:'登录',devices:'登录设备',pair:'配对电视',sync:'观影同步',conflict:'设置冲突',routes:'网站线路',metadata:'影视元数据',settings:'片源与直播',account:'账号与设备'};
+function avatar(){
+ return bar('<div class="avatar">云</div><div class="expand"><h2>admin</h2>'+bar(icon('shield',14)+'tv.example.com','domain')+
+ '</div><div class="positive">'+icon('done',15)+'已登录</div>','group hero');
+}
+function sidebar(){
+ const entries=isTV()?[['','user','账号概览'],['routes','box','网站线路'],['devices','devices','登录设备'],['pair','cast','配对手机'],['sync','hist','观影同步'],['conflict','tune','同步设置']]:
+ [['','user','账号与设备'],['routes','box','网站线路'],['sync','hist','观影同步'],['devices','devices','登录设备'],['pair','cast','配对电视'],['metadata','meta','影视元数据']];
+ return '<div class="side">'+bar('<h1>'+(isTV()?'账号与设备':'网站设置')+'</h1>','top')+(isTV()?avatar():'')+
+ entries.map(([id,key,name])=>row('go-'+id,key,name,'',s.detail===id?'link':'sub','','','navrow '+(s.detail===id?'chosen':''))).join('')+'</div>';
+}
+function overview(){
+ const tv=isTV();
+ return (tv?'':avatar())+
+ section('网站服务')+group(
+ row('go-routes','box','网站线路','点播 20 · 直播 2','link')+
+ row('go-metadata','meta','影视元数据',tv?'TMDB':'TMDB · MDBList','violet')+
+ row('refresh','sync','刷新订阅和设置',s.updated?'刚刚更新':'21:06 更新','mint','done'))+
+ section('同步与设备')+group(
+ row('go-sync','hist','观影同步','已同步','mint','done')+
+ row('go-devices','devices','登录设备',(3-Number(!!s.revoked)-Number(!!s.revokedMain))+' 台','link')+
+ row('go-pair','cast',tv?'配对手机':'配对电视',s.paired?'已配对':'','link')+
+ (s.conflict?row('go-conflict','warning','设置冲突','1 项待处理','orange','warn'):'')
+ )+b('logout','退出登录','退出登录','exit');
+}
+function subview(){
+ if(s.detail==='login')return '<div class="loginhead"><span class="cloudbox">'+icon('cloud',38)+'</span><h1>登录 CloudTV</h1><p class="hint">在其他设备继续观看</p></div><div class="form">'+
+ group([['网站地址','https://tv.example.com'],['用户名','admin'],['密码','••••••••••••']].map(([k,v])=>'<div class="field"><span>'+k+'</span><b>'+v+'</b></div>').join(''))+
+ '<p class="hint">请使用你的 CloudTV 网站地址。</p>'+b('login','登录','登录','main-action')+'</div>';
+ if(s.detail==='devices')return section('当前设备')+group(row('stay',isTV()?'tv':'phone',isTV()?'客厅电视':phone()?'我的手机':'我的平板','在线','mint','done','当前登录'))+section('其他设备')+group(
+ (s.revokedMain?'':row('revoke',isTV()?'phone':'tv',isTV()?'我的手机':'客厅电视','管理','link','','今天 20:51'))+
+ (!s.revoked?row('revoke2','devices',s.ed==='pad'?'我的手机':'书房平板','管理','violet','','昨天 18:24'):'')
+ )+'<p class="hint">撤销登录后，这台设备需要重新获得授权。</p>';
+ if(s.detail==='routes')return section('当前点播线路')+group(lines.map((v,i)=>row('line-'+i,'film',v,i===s.source?'使用中':'',i===s.source?'mint':'link','done')).join(''))+
+ section('直播源')+group(row('share-live','radio','城市频道','已启用','mint')+row('share-live','tv','纪录片频道','已启用','link'))+'<p class="hint">在网站上维护订阅和直播源。这里展示已启用的线路。</p>';
+ if(s.detail==='conflict')return section('冲突详情')+group(row('stay','tune','播放倍速','本机 1.25×','orange','','网站 1.00×'))+
+ '<p class="hint">请确认要保留的设置。未处理前仍使用当前设备设置。</p>'+group(row('resolve-local','devices','保留本机设置','1.25×')+row('resolve-web','cloud','使用网站设置','1.00×','mint'));
+ if(s.detail==='pair')return section(isTV()?'在手机或平板上输入此码':'输入电视屏幕上的配对码')+
+ '<div class="paircode">386 204</div><p class="hint">'+(isTV()?'在手机的账号与设备页选择配对电视。':'配对请求发送后，请在电视上确认。')+'</p>'+b('pair','配对',isTV()?'确认配对':'发送配对请求','main-action');
+ if(s.detail==='sync')return section('网站观影记录')+group(row('refresh','hist','最近同步',s.updated?'刚刚':'今天 21:06','mint','done')+row('refresh','sync','立即同步',''))+section('继续观看')+group(row('watch','film','远星来信 · 第 7 集','18:42','link','','来自客厅电视'));
+ if(s.detail==='metadata')return section('由网站管理')+group(row('managed','film','TMDB','已配置','mint','done','海报、剧照与资料')+
+ (isTV()?'':row('managed','star','MDBList','已配置','violet','done','多平台评分')))+
+ '<p class="hint">在网站的「影视元数据」页修改。这里不会显示密钥。</p>';
+ if(s.detail==='settings')return section('CloudTV')+group(row('go-','user','账号与设备','admin')+row('go-routes','box','选择网站线路',lines[s.source])+row('refresh','sync','刷新网站订阅','刚刚','mint'));
+ return overview();
+}
+function account(){
+ if(s.detail==='login'&&!phone())return (isTV()?'':status())+'<div class="login-page">'+subview()+'</div>';
+ const title=names[s.detail]||(isTV()?'账号概览':'账号与设备');
+ const page=top(s.detail==='login'?'':s.detail==='pair'&&isTV()?'配对手机':title,isTV()?'<span class="muted">21:08</span>':'')+'<div class="acct-body">'+subview()+'</div>';
+ return (isTV()?'':status())+(phone()?page+homebar:
+   '<div class="split">'+sidebar()+'<div class="detail">'+page+'</div></div>'+(isTV()?'<div class="navhint">方向键移动　 确定选择　 返回上一级</div>':homebar));
+}
+function dialog(){
+ const id=s.sheet;
+ const title=id==='logout'?'退出当前账号？':id.startsWith('revoke')?'撤销此设备的登录？':'确认同步设置？';
+ const msg=id==='logout'?'此设备会停止使用网站线路和同步服务，网站上的观影记录仍会保留。':id.startsWith('revoke')?'该设备将无法继续从网站获取订阅和同步更新。':'将采用'+(id==='resolve-web'?'网站':'本机')+'的播放设置。';
+ return '<div class="dialog-bg"><div class="dialog" role="dialog" aria-label="'+title+'"><h2>'+title+'</h2><p class="hint">'+msg+'</p><div class="actions">'+
+ b('cancel','取消','取消')+b('confirm','确认',id==='logout'?'退出登录':id.startsWith('revoke')?'撤销登录':'确认',id.startsWith('resolve')?'confirm':'bad')+'</div></div></div>';
+}
+const lines=['星河影视','蓝光专线','极光视频','云端影院'];
+const titles=['出发','沉寂','寻星者','初遇','回声','信使','潮汐之外','暗夜微光','潮汐锁定','远航','最后的信','星辰之海'];
+// Original procedural still. The preview works offline and makes no account or video requests.
+let frame;
+function backdrop(){
+ const el=q('canvas');if(!el)return;
+ const g=el.getContext('2d');
+ if(frame){g.drawImage(frame,0,0);return}
+ const W=1600,H=900;
+ let seed=8936;
+ const rnd=()=>{seed=(seed*1664525+1013904223)>>>0;return seed/4294967296};
+ function gradient(y1,y2,colors){
+   const f=g.createLinearGradient(0,y1,0,y2);colors.forEach(([t,c])=>f.addColorStop(t,c));return f;
+ }
+ function disc(x,y,r,color){g.fillStyle=color;g.beginPath();g.arc(x,y,r,0,Math.PI*2);g.fill()}
+ function glow(x,y,r,c){let f=g.createRadialGradient(x,y,0,x,y,r);f.addColorStop(0,c);f.addColorStop(1,'#00000000');disc(x,y,r,f)}
+ function line(x,y,x2,y2,w,c){g.strokeStyle=c;g.lineWidth=w;g.beginPath();g.moveTo(x,y);g.lineTo(x2,y2);g.stroke()}
+ function shape(xys,c){g.fillStyle=c;g.beginPath();for(const [x,y] of xys)g.lineTo(x,y);g.closePath();g.fill()}
+ g.fillStyle=gradient(0,650,[[0,'#071630'],[.23,'#12405c'],[.57,'#337384'],[.76,'#b4bbaa'],[.9,'#ffc388'],[1,'#e37950']]);
+ g.fillRect(0,0,W,H);
+ g.globalCompositeOperation='screen';
+ glow(1110,520,640,'#ffbc7d88');glow(750,130,380,'#7adfe422');
+ for(let i=0;i<2400;i++){const x=rnd()*W,y=rnd()*515,a=(1-y/515)*rnd();disc(x,y,.2+rnd()**4*1.5,'rgba(255,255,231,'+a+')')}
+ g.globalCompositeOperation='source-over';
+ // Sunlit crescent of a ringed world above a distant sea.
+ const x=998,y=326,r=234;
+ const haze=g.createRadialGradient(x,y,r*.75,x,y,r*1.31);
+ haze.addColorStop(.6,'#affffe42');haze.addColorStop(1,'#bde8ff00');disc(x,y,r*1.31,haze);
+ g.save();g.translate(x,y);g.rotate(-.32);
+ function rings(front){
+  for(let i=0;i<115;i++){
+    const n=343+rnd()*157;
+    if(n>431&&n<446)continue;
+    g.strokeStyle='rgba(255,235,195,'+(.026+rnd()*(n>393&&n<428?.30:.12))+')';
+    g.lineWidth=.5+rnd()*2.8;g.beginPath();g.ellipse(0,0,n,n*.118,0,front?0:Math.PI,front?Math.PI:Math.PI*2);g.stroke()
+  }
+ }
+ rings(false);
+ const face=g.createRadialGradient(-106,-92,18,-102,-85,383);
+ [[0,'#10263f'],[.53,'#1c4561'],[.75,'#4f8188'],[.857,'#ddba8b'],[.95,'#ffeed0']].forEach(([f,c])=>face.addColorStop(f,c));
+ disc(0,0,r,face);
+ g.save();g.clip();
+ for(let i=0;i<950;i++){let a=rnd()*r*2-r;line(-270,a,270,a+7,.5+rnd()**4*7,'rgba(222,226,201,'+rnd()*.049+')')}
+ g.restore();rings(true);g.restore();
+ for(let i=0;i<400;i++){
+   const a=rnd()*W,b=370+rnd()*210;
+   g.fillStyle='rgba(255,216,170,'+(.014+rnd()*.042)+')';g.beginPath();g.ellipse(a,b,12+rnd()*222,1+rnd()**3*10,-.02,0,Math.PI*2);g.fill()
+ }
+ glow(1130,543,185,'#ffda90bc');disc(1130,543,15,'#fff8cc');
+ function ridge(base,amp,freq,tint,phase){
+   let pts=[[0,700]],w=0;
+   for(let i=0;i<=1600;i+=2){
+    w=w*.97+(rnd()-.5)*5;
+    const h=base+amp*(Math.sin(i/freq+phase)*.53+Math.sin(i/54+phase)*.23+Math.cos(i/26)*.12+Math.cos(i/13)*.05)+w;
+    pts.push([i,h]);
+   }
+   shape([...pts,[W,700]],tint)
+ }
+ ridge(555,68,198,'#a97c68',2);
+ ridge(581,50,136,'#74666a',1.8);
+ ridge(606,64,202,'#385461',2);
+ const ocean=gradient(599,900,[[0,'#ae9686'],[.36,'#446371'],[1,'#142c41']]);
+ g.fillStyle=ocean;g.fillRect(0,614,W,286);
+ for(let i=0;i<3500;i++){let a=rnd()*W,b=614+rnd()*287;
+   line(a,b,a+2+rnd()*55,b,.3+rnd()*2,Math.abs(a-1120)<(b-480)*rnd()*.65?'#ffcf9655':rnd()>.5?'#d6f3fa20':'#0e253527')}
+ shape([[0,435],[94,453],[225,519],[389,567],[544,593],[631,632],[698,674],[742,686],[888,719],[0,732]],'#1c3743');
+ shape([[1600,495],[1531,538],[1412,560],[1330,600],[1236,616],[1205,639],[1600,632]],'#263d48');
+ shape([[0,522],[67,572],[181,598],[360,656],[458,677],[619,668],[693,689],[901,723],[1056,760],[1184,900],[0,900]],'#102634');
+ const dark='#0b1c29';
+ for(let i=0;i<900;i++){let a=rnd()*825,b=706+(a-621)**2*.00039+rnd()*111;line(a,b,a+rnd()*16-8,b-rnd()*31,1+rnd()*4,dark)}
+ shape([[0,703],[249,743],[433,707],[511,681],[633,675],[702,703],[814,715],[922,783],[1144,900],[0,900]],dark);
+ // A solitary observer and a small survey instrument.
+ g.save();g.translate(570,680);g.scale(1.17,1.17);disc(0,-112,13,dark);
+ shape([[-13,-102],[13,-102],[23,-57],[19,-43],[12,-45],[13,-4],[19,0],[16,4],[2,4],[0,-43],[-9,2],[-24,3],[-23,-1],[-17,-6],[-14,-65],[-19,-42],[-26,-47],[-21,-88]],dark);
+ shape([[10,-100],[16,-91],[24,-60],[13,-73]],'#e0a97b');
+ shape([[-13,-99],[12,-103],[14,-93],[-17,-90],[-50,-82],[-67,-90],[-42,-89]],'#cc5b31');
+ line(-18,-80,-13,-61,3,'#33424a');g.restore();
+ line(682,675,700,611,4,dark);line(718,680,700,611,4,dark);line(701,679,700,612,5,dark);
+ line(678,621,736,587,14,dark);line(726,592,740,584,19,dark);
+ for(let i=0;i<42000;i++){g.fillStyle=rnd()<.5?'#07193111':'#fffdeb12';g.fillRect(rnd()*W,rnd()*H,1+rnd(),1.2)}
+ frame=el;
+}
+function mm(v){return String(Math.floor(v/60)).padStart(2,'0')+':'+String(v%60).padStart(2,'0')}
+function seek(){
+ return '<span>'+mm(s.time)+'</span>'+b('seek','跳转播放位置','<span class="track"><span class="progressed" style="width:'+s.time/27+'%"></span></span>','seek')+'<span>45:00</span>'
+}
+function dan(){
+ return b('danmu',s.danmu?'关闭弹幕':'开启弹幕','<span class="dan '+(s.danmu?'on':'')+'">弹</span>');
+}
+function paused(){return ib('play',s.playing?'pause':'play',s.playing?'暂停':'播放',phone()&&!s.overlay?17:isTV()?31:26)}
+function movie(wide){
+ const tv=isTV(),title='第 '+s.episode+' 集',size=wide?24:20;
+ const sub=wide?'<span>'+title+'　'+titles[(s.episode-1)%12]+'</span>':'';
+ const detail=wide?'<div class="film-info"><span>'+lines[s.source]+'</span><span>'+s.quality+'</span><span>H.265</span><span>24 fps</span><span>'+s.audio+' · 立体声</span></div>':'';
+ const h='<div class="expand"><div class="mov-title">'+(wide?'远星来信':title)+sub+'</div>'+detail+'</div>';
+ const time=wide?'<span style="font-size:'+(tv?25:16)+'px;line-height:1.8;font-weight:550">21:08</span>':'';
+ const heading=bar((tv?'':ib('back','back','返回',size))+h+time+
+  (tv?'':ib('pip','pip','小窗',size)+ib('cast','cast','投屏',size)+ib('gear','gear','播放设置',size)),'movie-bar movie-top');
+ const common=paused()+ib('next','next','下一集',tv?26:23)+dan();
+ const ctl=wide?
+   bar(seek(),'movie-bar seekbar')+bar((tv?ib('prev','prev','上一集',26):'')+common+
+    ib('subtitle','subtitle','字幕',size)+ib('audio','audio','音轨',size)+
+    '<span class="expand"></span>'+b('source','切换线路',lines[s.source]+icon('right',15))+
+    b('quality','画质',s.quality)+b('speed','倍速',s.speed.toFixed(2).replace(/0$/,'')+'×')+
+    b('episodes','选集',icon('grid',19)+'选集')+(tv?ib('gear','gear','播放设置',25):''),'movie-bar movie-bottom'):
+   bar(paused()+seek()+b('quality','画质',s.quality,'quality')+dan()+ib('full','expand','全屏',18),'movie-bar movie-bottom');
+ return '<div class="movie"><canvas width="1600" height="900" aria-hidden="true"></canvas>'+
+ b('hide','显示或隐藏控制栏','',s.hidden?'film hiddenfilm':'film')+
+ (s.danmu?'<span class="comment" style="top:23%;left:13%">这颗星好美</span><span class="comment" style="top:32%;left:72%">终于等到了</span>':'')+
+ (s.hidden||s.locked?'':heading+ctl)+(wide&&!tv&&(!s.hidden||s.locked)?ib('lock','lock',s.locked?'解锁':'锁屏',22,'side-lock'):'')+'</div>';
+}
+function episodes(all){
+ let nums=Array.from({length:24},(_,i)=>i+1);
+ if(!all)nums=nums.slice(s.episode<=12?0:12,s.episode<=12?12:24);
+ if(s.reverse)nums.reverse();
+ return '<div class="episodes">'+nums.map(n=>b('episode-'+n,'第 '+n+' 集',(n===s.episode?'<span class="playingmark"><i></i><i></i><i></i></span>':'')+n,n===s.episode?'current':'')).join('')+'</div>';
+}
+function portrait(){
+ const shortcuts=[['favorite','star',s.favorite?'已收藏':'收藏'],['download','download','缓存'],['speed','tune','倍速'],['danmu','subtitle','弹幕'],['more','more','更多']];
+ return status()+movie(false)+'<div class="showdata">'+
+ bar('<h1>远星来信</h1>'+b('description','剧情介绍','简介'+icon('right',14),'tiny end'))+
+ '<div class="subtitle">2026　·　中国大陆　·　科幻 / 悬疑　·　24 集全</div>'+
+ bar('<span style="--c:var(--mint)">豆瓣 <b>8.7</b></span><span style="--c:var(--link)">TMDB <b>8.5</b></span><span style="--c:#f1ca54"><i>IMDb</i> <b>8.3</b></span>','ratings')+
+ '<div class="shortcut">'+shortcuts.map(([id,key,n])=>b(id,n,icon(key,21,(id==='favorite'&&s.favorite))+
+ n,((id==='favorite'&&s.favorite)||(id==='danmu'&&s.danmu))?'selected':'')).join('')+'</div>'+
+ '<div class="striplabel">线路 <span class="muted">4 条</span>'+b('source','所有线路','切换线路'+icon('right',14),'tiny end')+'</div>'+
+ '<div class="lines">'+lines.map((x,i)=>b('line-'+i,x,x,s.source===i?'current':'')).join('')+'</div>'+
+ '<div class="striplabel">选集 <span class="muted">更新至 24 集</span>'+ib('reverse','sort','倒序',17,'tiny end')+b('episodes','选集','全部 24 集'+icon('right',14),'tiny')+'</div>'+episodes(false)+
+ '<div class="ep-note">'+bar('<b>第 '+s.episode+' 集　'+titles[(s.episode-1)%12]+'</b>'+b('next','下一集','下一集 '+icon('next',13,true),'tiny end primary'))+
+ '<p>海岸观测站收到一段来自远方的信号，时间戳却指向十一年前的同一天。</p></div></div>'+homebar;
+}
+const speeds=[.75,1,1.25,1.5,1.75,2];
+function playerSheet(){
+ const key=s.sheet;
+ const headings={source:'切换线路',episodes:'选集',speed:'播放倍速',quality:'画质',subtitle:'字幕',audio:'音轨',more:'更多',gear:'播放设置',description:'远星来信',cast:'投屏',download:'选择缓存集数',danprefs:'弹幕设置'};
+ let content='';
+ const intro=t=>'<p class="hint">'+t+'</p>';
+ const opts=(values,selected)=>'<div class="pick">'+values.map((v,i)=>b('set-'+i,String(v),v+(key==='speed'?'×':''),v===selected?'current':'')).join('')+'</div>';
+ switch(key){
+  case 'source': content=intro('第 '+s.episode+' 集 · 从 '+mm(s.time)+' 继续播放')+
+    group(lines.map((v,i)=>row('line-'+i,'film',v,i===s.source?'正在播放':'24 集',i===s.source?'mint':'link',i===s.source?'done':'')).join(''));break;
+  case 'episodes':content=bar('<span class="muted">共 24 集</span>'+b('reverse','切换顺序',icon('sort',17)+(s.reverse?'倒序':'正序'),'tiny end'))+episodes(true);break;
+  case 'download':content=intro('选取单集，保留当前播放位置。')+'<div class="episodes">'+Array.from({length:24},(_,i)=>b('cache-'+(i+1),'缓存第 '+(i+1)+' 集',i+1)).join('')+'</div>';break;
+  case 'description':content=intro('2026　·　科幻 / 悬疑　·　24 集全')+intro('一封迟到的信，改变了海边小镇的星空。年轻的研究员回到废弃的观测站，试图确认那段跨越星际的信号究竟来自何方。')+intro('导演　林遥<br>主演　沈宁　陈舟　周予');break;
+  case 'speed':content=opts(speeds,s.speed);break;
+  case 'quality':content=opts(['自动','1080P','720P'],s.quality)+intro('按当前线路实际支持的画质选择。');break;
+  case 'subtitle':content=opts(['关闭','简中','繁中'],s.subtitles);break;
+  case 'audio':content=opts(['国语','原声'],s.audio);break;
+  case 'cast':content=group(row('to-tv','tv','客厅电视','可用','mint','done'))+intro('投屏后可在电视上继续观看。');break;
+  case 'danprefs':content=group(row('danmu','subtitle','显示弹幕',s.danmu?'开':'关','mint')+row('bind','box','匹配本集弹幕','自动')+row('opacity','tune','不透明度',s.opacity?'60%':'85%'));break;
+  default:content=group(row('subtitle','subtitle','字幕',s.subtitles,'mint')+row('audio','audio','音轨',s.audio)+row('danprefs','tune','弹幕设置',s.danmu?'已开启':'已关闭','violet')+row('engine','gear','播放器',s.engine?'MPV':'系统内核')+row('retry','sync','重新加载',''));
+ }
+ return '<div class="sheet-bg" data-act="close-sheet"><div class="sheet" role="dialog" aria-label="'+headings[key]+'">'+bar('<h2>'+headings[key]+'</h2>'+ib('cancel','x','关闭',20,'end round'))+content+'</div></div>';
+}
+function player(){
+ const wide=!phone()||s.overlay;
+ return '<div class="'+(wide?'landscape':'portrait')+'">'+(wide?movie(true):portrait())+(s.sheet?playerSheet():'')+'</div>';
+}
+function toast(t){s.notice=t;clearTimeout(timer);timer=setTimeout(()=>{s.notice='';q('.notice')?.remove()},1900)}
+function act(id,e){
+ s.notice='';clearTimeout(timer);
+ if(!id||s.locked&&id!=='lock')return;
+ const [what,v]=id.split('-');
+ const sheet=s.sheet;
+ if(what==='seek'){
+   const rect=e.currentTarget===root?e.target.closest('button').getBoundingClientRect():null;
+   s.time=rect&&e.detail?Math.round(2700*Math.max(0,Math.min(1,(e.clientX-rect.left)/rect.width))):(s.time+15)%2700;
+ }else if(what==='go'){s.detail=v}
+ else if(what==='episode'||what==='next'||what==='prev'){
+   s.episode=what==='episode'?Number(v):what==='next'?s.episode%24+1:(s.episode+22)%24+1;
+   s.time=0;s.playing=true;s.sheet='';
+ }else if(what==='line'){s.source=Number(v);s.sheet='';if(s.page==='player')toast('已切到'+lines[s.source]+' · '+mm(s.time))}
+ else if(what==='cache'){toast('第 '+v+' 集已加入缓存队列');s.sheet=''}
+ else if(what==='set'){
+   if(sheet==='speed')s.speed=speeds[v];
+   if(sheet==='quality')s.quality=['自动','1080P','720P'][v];
+   if(sheet==='subtitle')s.subtitles=['关闭','简中','繁中'][v];
+   if(sheet==='audio')s.audio=['国语','原声'][v];
+   s.sheet='';
+ }else switch(id){
+  case 'cancel':s.sheet='';break;
+  case 'back':if(s.sheet)s.sheet='';else if(s.overlay)s.overlay=false;else if(s.page==='player')navigate('account',s.ed,'sync');else if(s.detail)s.detail='';else s.detail='settings';break;
+  case 'login':s.detail='';toast('已登录');break;
+  case 'logout':case 'resolve-local':case 'resolve-web':case 'revoke':case 'revoke2':s.sheet=id;break;
+  case 'confirm':
+   if(sheet==='logout')s.detail='login';
+   if(sheet.startsWith('resolve')){s.detail='';s.conflict=false;toast('设置已同步')}
+   if(sheet==='revoke2'){s.revoked=true;toast('已撤销登录')}
+   if(sheet==='revoke'){s.revokedMain=true;toast('已撤销登录')}
+   s.sheet='';break;
+  case 'refresh':s.updated=true;toast('同步完成');break;
+  case 'pair':s.paired=true;s.detail='';toast(isTV()?'已配对':'请求已发送，请在电视上确认');break;
+  case 'stay':toast('当前设备');break;
+  case 'managed':toast('请在网站的影视元数据页修改');break;
+  case 'share-live':toast('请在直播页选择频道');break;
+  case 'watch':navigate('player',s.ed,'');break;
+  case 'full':s.overlay=true;break;
+  case 'hide':s.hidden=!s.hidden;break;
+  case 'play':s.playing=!s.playing;break;
+  case 'favorite':s.favorite=!s.favorite;toast(s.favorite?'已收藏':'已取消收藏');break;
+  case 'reverse':s.reverse=!s.reverse;break;
+  case 'danmu':s.danmu=!s.danmu;toast(s.danmu?'弹幕已开启':'弹幕已关闭');break;
+  case 'lock':s.locked=!s.locked;toast(s.locked?'已锁定':'已解锁');break;
+  case 'to-tv':s.sheet='';toast('等待客厅电视确认');break;
+  case 'retry':s.sheet='';toast('正在重新加载');break;
+  case 'bind':s.sheet='';toast('已匹配本集');break;
+  case 'opacity':s.opacity=!s.opacity;break;
+  case 'engine':s.engine=!s.engine;break;
+  case 'pip':toast('进入画中画');break;
+  default:s.sheet=id;
+ }
+ render(id)
+}
+const host=root.parentElement, review=document.querySelector('header.review'), switches=document.getElementById('statebar');
+let dims;
+function size(){
+ if(!dims||!review)return;
+ const [w,h]=dims;
+ const scale=Math.min(1,(document.documentElement.clientWidth-26)/w,Math.max(545,window.innerHeight-158)/h);
+ host.style.width=w*scale+'px';host.style.height=h*scale+'px';root.style.transform='scale('+scale+')';
+}
+function render(focusId){
+ const keyboard=root.contains(document.activeElement)&&document.activeElement.matches(':focus-visible');
+ dims=isTV()?[1280,720]:!phone()?[1024,760]:s.overlay?[868,406]:[390,844];
+ root.style.width=dims[0]+'px';root.style.height=dims[1]+'px';
+ root.className=s.ed+' '+(isTV()?'dark':s.theme);
+ root.innerHTML=(s.page==='account'?account()+(s.sheet?dialog():''):player())+
+   (s.notice?'<div class="notice" role="status">'+s.notice+'</div>':'');
+ backdrop();
+ if(review){
+   review.querySelectorAll('button').forEach(el=>{
+     const [k,v]=Object.entries(el.dataset)[0];el.setAttribute('aria-pressed',s[k]===v);
+     if(k==='theme')el.parentElement.hidden=isTV();
+   });
+   switches.innerHTML=s.page==='account'?
+   [['','概览'],['login','登录'],['devices','设备'],['pair','配对'],['conflict','冲突处理']].map(([id,t])=>'<a href="#account/'+s.ed+'/'+id+'" data-detail="'+id+'">'+t+'</a>').join(''):
+   '<span>可切换线路、倍速和集数</span>'+ (phone()?'<a href="#player/phone/full" data-full="true">'+(s.overlay?'回到竖屏':'横屏全屏')+'</a>':'');
+   switches.innerHTML+='<span>·　示例数据'+(isTV()?'　方向键 / Enter / Esc':'')+'</span>';
+   size()
+ }
+ if(isTV()||keyboard){
+   const prev=focusId?root.querySelector('.detail [data-act="'+focusId+'"]')||q('[data-act="'+focusId+'"]'):null;
+   const target=s.sheet?(q('.dialog button')||q('.sheet .current')||q('.sheet .row')||q('.sheet .pick button')||q('.sheet button')):prev||
+     (s.page==='player'?q('[data-act="play"]'):q('.detail .row'))||q('button');
+   target?.focus({preventScroll:true});
+ }
+}
+function navigate(page,ed,detail){
+ const theme=s.theme;
+ s={...defaults,theme,page,ed,detail:page==='account'?detail:'',overlay:page==='player'&&ed==='phone'&&detail==='full',danmu:ed!=='tv'};
+ render()
+}
+root.addEventListener('click',e=>{
+ const hit=e.target.closest('button');
+ if(hit)act(hit.dataset.act,e);
+ else if(e.target.classList.contains('sheet-bg'))act('cancel',e)
+});
+root.addEventListener('keydown',e=>{
+ if(e.key==='Escape'||e.key==='Backspace'){e.preventDefault();act(s.locked?'lock':'back',e);return}
+ if(!e.key.startsWith('Arrow'))return;
+ e.preventDefault();
+ const el=document.activeElement;
+ if(el.dataset.act==='seek'&&/Left|Right/.test(e.key)){
+  s.time=Math.max(0,Math.min(2700,s.time+(e.key==='ArrowLeft'?-15:15)));render('seek');return
+ }
+ const center=el=>{const r=el.getBoundingClientRect();return [(r.left+r.right)/2,(r.top+r.bottom)/2]};
+ const [x,y]=center(el);
+ const [dx,dy]={ArrowRight:[1,0],ArrowLeft:[-1,0],ArrowDown:[0,1],ArrowUp:[0,-1]}[e.key];
+ let best,weight=Infinity;
+ const scope=q('.dialog')||q('.sheet')||root;
+ scope.querySelectorAll('button:not(.film)').forEach(other=>{
+  if(other===el)return;
+  const [ox,oy]=center(other),along=(ox-x)*dx+(oy-y)*dy,cross=Math.abs((ox-x)*dy+(oy-y)*dx);
+  if(along>3&&cross<along*1.9&&along+cross*3<weight){best=other;weight=along+cross*3}
+ });
+ best?.focus({preventScroll:true})
+});
+if(review){
+ review.addEventListener('click',e=>{
+   const btn=e.target.closest('button');if(!btn)return;
+   if(btn.dataset.theme){s.theme=btn.dataset.theme;render()}
+   else navigate(btn.dataset.page||s.page,btn.dataset.ed||s.ed,'')
+ });
+ switches.addEventListener('click',e=>{
+   const target=e.target.closest('a');if(!target)return;e.preventDefault();
+   if(target.dataset.full){s.sheet='';s.overlay=!s.overlay;s.hidden=false;s.locked=false;render()}
+   else navigate(s.page,s.ed,target.dataset.detail||'');
+ });
+ window.addEventListener('resize',size);
+ const [pg,ed,detail]=location.hash.slice(1).split('/');
+ navigate(pg==='player'?'player':'account',['tv','pad','phone'].includes(ed)?ed:'phone',detail==='full'||Object.hasOwn(names,detail)?detail:'');
+}else render();
+})();
+
+</script>
+</body>
+</html>

@@ -8,6 +8,7 @@ src=(base/'ViewingLibrary.java').read_text('utf8')
 def methods(a,b):
  return src[src.index(a):src.index(b,src.index(a)+len(a))].replace("SharedPreferences.Editor","Store")
 methods_java=methods("    private static JSONObject sampleRow","    private void schedule(")+methods("    private boolean hasWork(","    static void flush(")+methods("    private void submitCurrentSample(","    private void manualProgressSync(")+methods("    private void retireLegacyTicks(","    private void run(")
+methods_java+=methods("    private boolean ownsSample(","    private void stampSource(")+methods("    private static String cardKey(","    // Save the intent")
 # Regression: when two episodes settle within the same 250 ms debounce, the network writer
 # must finish the previous episode before publishing the next (history, first progress).
 if "    private static void orderPlaybackBoundaries(" in src:
@@ -25,6 +26,10 @@ class ProbeQueue {
   boolean commit(){return true;} void apply(){} Store edit(){return this;}Store remove(String k){m.remove(k);return this;}
  }
  Store raw=new Store();String owner="qa",setting="scope.",pending=setting+"edit.";static final String PROCESS="process";long generation=10;
+ // These existing migration cases have no v2 snapshot, player anchor or stored credits.
+ static class WatchHistory {static String writingAnchor(){return "";}}
+ Object a=null;static class MobileOriginCredits {static JSONObject get(Object a,String site,String id){return new JSONObject();}}
+ void recordEdition(JSONObject row){}void stampSource(JSONObject event,JSONObject row){}
  boolean on=true,authorized=true;Map<String,Long> seeks=new HashMap<>();boolean enabled(){return on;}long cursor(){return 19;}
  void check()throws IOException{if(!authorized)throw new IOException("revoked");}String key(String k,String site,String id){return k+"."+id;}
  String sampleKey(String site,String id){return setting+"sample."+key("history",site,id);}

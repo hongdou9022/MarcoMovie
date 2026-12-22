@@ -6,7 +6,7 @@ assert v in ("tv","mobile")
 root=Path("android-"+v)
 b=root/"build"
 a=D/v
-a.mkdir(exist_ok=True)
+a.mkdir(exist_ok=True, parents=True)
 tool=Path(os.environ["ANDROID_HOME"])/"build-tools/35.0.0"
 def run(*args):
  subprocess.run([str(t) for t in args],check=True)
@@ -18,7 +18,10 @@ s=s.replace('com.pilipala.marcomovie.updates','local.al14.'+v+'.updates')
 overlays=[]
 for f in sorted(b.glob("dep-res-*.zip"),key=lambda x:int(x.stem.rsplit("-",1)[1])):
  overlays+=["-R",f]
-run(tool/"aapt2.exe","link","-o",a/"res.apk","--manifest",a/"AndroidManifest.xml","--rename-manifest-package","local.al14."+v,"-I",Path(os.environ["ANDROID_HOME"])/"platforms/android-36/android.jar","--auto-add-overlay",*overlays,"-R",b/"resources.zip")
+platform = "MARCOMOVIE_TV_ANDROID_JAR" if v=="tv" else "MARCOMOVIE_ANDROID_JAR"
+api = "android-36" if v=="tv" else "android-35"
+android_jar = Path(os.environ.get(platform) or Path(os.environ["ANDROID_HOME"])/"platforms"/api/"android.jar")
+run(tool/"aapt2.exe","link","-o",a/"res.apk","--manifest",a/"AndroidManifest.xml","--rename-manifest-package","local.al14."+v,"-I",android_jar,"--auto-add-overlay",*overlays,"-R",b/"resources.zip")
 with zipfile.ZipFile(b/("unsigned-mobile.apk" if v=="mobile" else "unsigned.apk")) as z,zipfile.ZipFile(a/"res.apk") as res,zipfile.ZipFile(a/"unsigned.apk","w") as out:
  assert res.read("resources.arsc")==z.read("resources.arsc")
  for entry in z.infolist():

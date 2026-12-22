@@ -727,7 +727,9 @@ public final class DanmuSettingsPanel {
                         prefs.contains(KEY_ENABLED),
                         prefs.getBoolean(KEY_ENABLED, def.enabled),
                         isTv,
-                        unifiedOrigins != null && !unifiedOrigins.trim().isEmpty(),
+                        (unifiedOrigins != null && !unifiedOrigins.trim().isEmpty())
+                                || (!isTv && context instanceof MainActivity
+                                        && !((MainActivity) context).privateMode),
                         prefs.getBoolean(KEY_LEGACY_MOBILE_DANMU_DEFAULT, true));
         return new DanmuConfig(
                 effectiveEnabled,
@@ -1562,7 +1564,8 @@ public final class DanmuSettingsPanel {
 
         final TextView serverBadge = makeValueBadge(context, d, th);
         serverCard.addView(makeCardHeader(context, "自定义兼容弹幕服务", serverBadge, d, th));
-        serverCard.addView(makeCardCaption(context, "每行填写一个 HTTP / HTTPS 地址（最多 8 个），默认留空", d, th));
+        serverCard.addView(makeCardCaption(context,
+                "留空时，网站点播按片名搜索内置平台。可填写自定义服务，每行一个 HTTP / HTTPS 地址，最多 8 个。", d, th));
 
         final EditText serverUrlsInput =
                 makeInput(context, state[0].serverUrls, "https://danmu.example", true, d, th);
@@ -2099,7 +2102,7 @@ public final class DanmuSettingsPanel {
                         stylePill(offsetReset, offsetReset.hasFocus(), d, isTv, reducedMotion, th);
 
                         // Advanced tab badges & rules summary
-                        serverBadge.setText(originCount > 0 ? "已配置 " + originCount + " 个" : "未配置");
+                        serverBadge.setText(originCount > 0 ? "已配置 " + originCount + " 个" : "可选");
                         rulesBadge.setText(cfg.blockRules.size() + " / " + BlockFilter.MAX_RULES);
                         rulesSummary.setText(formatRulesSummary(cfg.blockRules));
                     }
@@ -2517,7 +2520,7 @@ public final class DanmuSettingsPanel {
                         persistAndNotify(context, state[0], listener);
                         int origins = state[0].createProvider().getConfiguredOrigins().size();
                         serverFeedback.setText(
-                                origins > 0 ? "✓ 已保存，生效 " + origins + " 个服务源" : "已保存（当前未配置服务源）");
+                                origins > 0 ? "✓ 已保存，生效 " + origins + " 个服务源" : "已保存，未使用自定义服务");
                         serverFeedback.setTextColor(origins > 0 ? th.green : th.textSecondary);
                         serverFeedback.setVisibility(View.VISIBLE);
                         refreshAll.run();
