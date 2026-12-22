@@ -81,16 +81,28 @@ def main(args):
         raise ValueError('Native build evidence does not match this candidate and bridge source')
     outputs = json.loads(args.build_report.read_text(encoding='utf-8'))
     reports = []
-    for field in ('apk', 'mobile_apk'):
-        name = outputs[field]
+    if isinstance(outputs.get('split_apks'), list):
+        entries = []
+        for item in outputs['split_apks']:
+            if 'mobile_apk' in item:
+                entries.append((item['mobile_apk'], item['mobile_sha256'], {item['abi']}))
+            elif 'apk' in item:
+                entries.append((item['apk'], item['sha256'], {item['abi']}))
+        if not entries:
+            raise ValueError('Empty split APK build report')
+    else:
+        entries = []
+        for field in ('apk', 'mobile_apk'):
+            name = outputs[field]
+            expected_abis = {'armeabi-v7a'} if field == 'apk' else {'armeabi-v7a', 'arm64-v8a'}
+            entries.append((name, outputs['sha256' if field == 'apk' else 'mobile_sha256'], expected_abis))
+    for name, expected_apk, expected_abis in entries:
         if not isinstance(name, str) or Path(name).name != name or not name.endswith('.apk'):
             raise ValueError('Invalid APK filename in build report')
         path = args.dist / name
-        expected_apk = outputs['sha256' if field == 'apk' else 'mobile_sha256']
         if digest(path.read_bytes()) != expected_apk:
             raise ValueError('APK changed after the Android build: ' + name)
         report = verify_apk(path, runtime, build)
-        expected_abis = {'armeabi-v7a'} if field == 'apk' else {'armeabi-v7a', 'arm64-v8a'}
         if set(report['node_abis']) != expected_abis:
             raise ValueError('Candidate lost a required Android ABI: ' + name)
         reports.append(report)

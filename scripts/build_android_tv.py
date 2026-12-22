@@ -5,6 +5,7 @@ import json
 import os
 import re
 import subprocess
+import sys
 import urllib.request
 import xml.etree.ElementTree as ET
 import zipfile
@@ -19,6 +20,7 @@ from android_build_common import (
     exe,
     resolve_signing_key,
     run,
+    signing_key_alias,
 )
 from prepare_android_tv_platform import prepare as tv_compile_sdk
 from android_package_names import compatibility_alias, package_name
@@ -29,7 +31,36 @@ from build_quickjs_deadline import build as build_quickjs_deadline
 MODULE = ROOT / 'android-tv'
 SRC = MODULE / 'src/main'
 BUILD = MODULE / 'build'
-ABIS = ('armeabi-v7a',)
+ALL_ABIS = ('armeabi-v7a', 'arm64-v8a')
+ABIS = ALL_ABIS
+
+
+def requested_abi():
+    argv = sys.argv[1:]
+    for i, arg in enumerate(argv):
+        if arg == '--abi' and i + 1 < len(argv):
+            return argv[i + 1].strip()
+        if arg.startswith('--abi='):
+            return arg.split('=', 1)[1].strip()
+    return os.environ.get('MARCOMOVIE_ABI', '').strip()
+
+
+def build_selected_abis():
+    abi = requested_abi()
+    if not abi:
+        results = []
+        for item in ALL_ABIS:
+            subprocess.run(
+                [sys.executable, '-X', 'utf8', str(Path(__file__).resolve()), '--abi', item],
+                cwd=ROOT,
+                check=True,
+            )
+            results.append(json.loads((BUILD / f'build-validation-{item}.json').read_text(encoding='utf-8')))
+        (BUILD / 'build-validation.json').write_text(json.dumps({'edition': 'tv', 'split_apks': results}, indent=2) + '\n', encoding='utf-8')
+        return results
+    if abi not in ALL_ABIS:
+        raise ValueError(f'Unsupported TV ABI: {abi}')
+    return [build_one_abi(abi)]
 
 
 TV_PYTHON_STAMP = 'assets/python-native/runtime-version.txt'
@@ -75,7 +106,9 @@ def build_tv_python_runtime():
     return native_libs, assets
 
 
-def main():
+def build_one_abi(abi):
+    global ABIS
+    ABIS = (abi,)
     from prepare_python_html import verify as verify_python_html
     verify_python_html()
     from prepare_python_modules import verify as verify_python_modules
@@ -117,7 +150,7 @@ def main():
                 if pkg:
                     packages.append(pkg)
                 for name in z.namelist():
-                    if name.startswith('jni/armeabi-v7a/') and name.endswith('.so'):
+                    if any(name.startswith(f'jni/{selected}/') and name.endswith('.so') for selected in ABIS):
                         native_files['lib/' + name[4:]] = z.read(name)
                     if name.startswith('res/') and not name.endswith('/'):
                         target = (unpack / name).resolve()
@@ -148,13 +181,12 @@ def main():
                     for name in item['native_members']:
                         if not (name.startswith('lib/armeabi-v7a/') or name.startswith('lib/arm64-v8a/')) or not name.endswith('.so'):
                             raise RuntimeError('Unexpected native dependency member')
-                        if name.startswith('lib/armeabi-v7a/'):
+                        if any(name.startswith(f'lib/{selected}/') for selected in ABIS):
                             native_files[name] = z.read(name)
 
-    import sys
     sys.path.insert(0, str(MODULE))
     from build_media3_video_jni import build as build_video_jni
-    native_files.update(build_video_jni(toolchain(), native_files))
+    native_files.update(build_video_jni(toolchain(), native_files, abis=ABIS))
 
     deadline_files = build_quickjs_deadline(module_dir=MODULE, abis=ABIS)
     native_files.update(deadline_files)
@@ -269,10 +301,12 @@ def main():
     run(exe(SDK, 'zipalign'), '-f', '4', BUILD / 'unsigned.apk', BUILD / 'aligned.apk')
 
     key = resolve_signing_key(MODULE)
-    apk = DIST / package_name(version, 'tv')
+    apk = DIST / package_name(version, 'tv', abi)
     run(
         exe(JDK / 'bin', 'java'), '-jar', SDK / 'lib/apksigner.jar', 'sign',
-        '--ks', key, '--ks-key-alias', 'marcomovie', '--ks-pass', 'env:MARCOMOVIE_KEY_PASSWORD',
+        '--ks', key, '--ks-key-alias', signing_key_alias(),
+        '--ks-pass', 'env:MARCOMOVIE_STORE_PASSWORD',
+        '--key-pass', 'env:MARCOMOVIE_KEY_PASSWORD',
         '--out', apk, BUILD / 'aligned.apk',
     )
     signature = run(exe(JDK / 'bin', 'java'), '-jar', SDK / 'lib/apksigner.jar', 'verify', '--verbose', '--print-certs', apk, capture=True)
@@ -302,20 +336,20 @@ def main():
             pass
 
     (DIST / (apk.name + '.sha256')).write_text(digest + '  ' + apk.name + '\n', encoding='ascii')
-    compatibility_alias(apk, version, 'tv')
     (BUILD / 'apk-signature.txt').write_text(signature, encoding='utf-8')
     (BUILD / 'apk-badging.txt').write_text(badging, encoding='utf-8')
 
     result = {
         'edition': 'tv',
         'module': 'android-tv',
+        'abi': abi,
         'apk': apk.name,
         'sha256': digest,
         'bytes': apk.stat().st_size,
         'signature_verified': True,
         'signer_sha256': signer_sha256,
         'zipalign_verified': True,
-        'package': 'com.pilipala.marcomovie',
+        'package': 'com.cloud.movie.tv',
         'version': version,
         'version_code': version_code,
         'git_commit': git_commit,
@@ -326,9 +360,14 @@ def main():
         'device_playback_tested': False,
         'signing': 'release-verified signing key' if expected_signer else 'independent local development key; not a store release',
     }
-    (BUILD / 'build-validation.json').write_text(json.dumps(result, indent=2), encoding='utf-8')
+    (BUILD / f'build-validation-{abi}.json').write_text(json.dumps(result, indent=2) + '\n', encoding='utf-8')
+    (BUILD / 'build-validation.json').write_text(json.dumps(result, indent=2) + '\n', encoding='utf-8')
     print(json.dumps(result, indent=2))
     return result
+
+
+def main():
+    return build_selected_abis()
 
 
 if __name__ == '__main__':

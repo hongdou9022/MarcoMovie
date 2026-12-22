@@ -48,20 +48,20 @@ jobs:
               )
           jar = str(formatter())
           targets = [
-              'android-tv/src/main/java/com/pilipala/marcomovie/MarcoRemoteCodec.java',
-              'android-tv/src/main/java/com/pilipala/marcomovie/MarcoRemoteCert.java',
-              'android-tv/src/main/java/com/pilipala/marcomovie/MarcoRemoteServer.java',
-              'android-tv/src/main/java/com/pilipala/marcomovie/MarcoRemoteMovieModel.java',
-              'android-tv/src/main/java/com/pilipala/marcomovie/MarcoRemoteMovieAdapter.java',
-              'android-tv/src/main/java/com/pilipala/marcomovie/MarcoRemotePairingDialog.java',
-              'android-tv/src/main/java/com/pilipala/marcomovie/MarcoRemoteManager.java',
-              'android-tv/src/main/java/com/pilipala/marcomovie/MainActivity.java',
-              'android-tv/src/main/java/com/pilipala/marcomovie/SettingsScreen.java',
-              'android-tv/src/main/java/com/pilipala/marcomovie/TvSettingsRegistry.java',
-              'android-tv/src/main/java/com/pilipala/marcomovie/PrivacySpace.java',
-              'android-tv/src/main/java/com/pilipala/marcomovie/GlobalSearchScreen.java',
-              'android-tv/src/main/java/com/pilipala/marcomovie/TvQrInputHelper.java',
-              'android-tv/src/main/java/com/pilipala/marcomovie/AppDialog.java',
+              'android-tv/src/main/java/com/cloud/movie/tv/MarcoRemoteCodec.java',
+              'android-tv/src/main/java/com/cloud/movie/tv/MarcoRemoteCert.java',
+              'android-tv/src/main/java/com/cloud/movie/tv/MarcoRemoteServer.java',
+              'android-tv/src/main/java/com/cloud/movie/tv/MarcoRemoteMovieModel.java',
+              'android-tv/src/main/java/com/cloud/movie/tv/MarcoRemoteMovieAdapter.java',
+              'android-tv/src/main/java/com/cloud/movie/tv/MarcoRemotePairingDialog.java',
+              'android-tv/src/main/java/com/cloud/movie/tv/MarcoRemoteManager.java',
+              'android-tv/src/main/java/com/cloud/movie/tv/MainActivity.java',
+              'android-tv/src/main/java/com/cloud/movie/tv/SettingsScreen.java',
+              'android-tv/src/main/java/com/cloud/movie/tv/TvSettingsRegistry.java',
+              'android-tv/src/main/java/com/cloud/movie/tv/PrivacySpace.java',
+              'android-tv/src/main/java/com/cloud/movie/tv/GlobalSearchScreen.java',
+              'android-tv/src/main/java/com/cloud/movie/tv/TvQrInputHelper.java',
+              'android-tv/src/main/java/com/cloud/movie/tv/AppDialog.java',
               'android-tv/tests/MarcoRemoteProtocolV1Checks.java',
           ]
           subprocess.run(
@@ -94,7 +94,8 @@ jobs:
           name: MarcoMovie-Android-TV-RemoteTest-APK
           retention-days: 14
           path: |
-            dist/*-android-tv.apk
-            dist/*-android-tv.apk.sha256
+            dist/*-android-tv-*.apk
+            dist/*-android-tv-*.apk.sha256
+            dist/*-android-tv-*.apk.idsig
             android-tv/build/build-validation.json
           if-no-files-found: error

@@ -23,14 +23,14 @@
 `android-tv/` 与 `android-mobile/` 是两个**完全独立、互不同步、各自演进**的原生 Android 工程，严禁再合并回单一 `android/` 目录：
 
 1. **目录边界（各做各的，绝不互同步）**：
-   - **Android 电视端（TV / 盒子）**：仅修改 `android-tv/`，版本清单位于 `android-tv/edition-versions.json`，构建脚本为 `scripts/build_android_tv.py`（仅编打 32 位 `armeabi-v7a`），测试位于 `android-tv/tests/`。
-   - **Android 手机 / 平板端**：仅修改 `android-mobile/`，版本清单位于 `android-mobile/edition-versions.json`，构建脚本为 `scripts/build_android_mobile.py`（编打 `armeabi-v7a` + `arm64-v8a`），测试位于 `android-mobile/tests/`。
-   - **Android Lite（API 14+）**：位于 `lite/`，版本清单位于 `lite/edition-versions.json`，构建脚本为 `scripts/build_lite.py`。
+   - **Android 电视端（TV / 盒子）**：仅修改 `android-tv/`，版本清单位于 `android-tv/edition-versions.json`，构建脚本为 `scripts/build_android_tv.py`（默认拆分编打 32 位 `armeabi-v7a` 与 64 位 `arm64-v8a`，可用 `--abi` 单独构建），测试位于 `android-tv/tests/`。
+   - **Android 手机 / 平板端**：仅修改 `android-mobile/`，版本清单位于 `android-mobile/edition-versions.json`，构建脚本为 `scripts/build_android_mobile.py`（默认拆分编打 `armeabi-v7a` 与 `arm64-v8a`，可用 `--abi` 单独构建），测试位于 `android-mobile/tests/`。
+   - **Android Lite（API 14+）**：位于 `lite/`，版本清单位于 `lite/edition-versions.json`，构建脚本为 `scripts/build_lite.py`（默认拆分编打 32 位与 64 位，可用 `--abi` 单独构建）。
    - **禁止跨端同步**：除非用户明确提出「同时改两端」，否则修改 `android-tv/` 时不得顺带改动 `android-mobile/`，修改 `android-mobile/` 时也不得顺带改动 `android-tv/`。两端 UI、交互、设置项、功能节奏与版本号完全各自独立。
 
 2. **包名、签名与更新隔离**：
-   - 电视端与手机端**保持包名 `com.pilipala.marcomovie` 与原正式签名不变**（保证现有电视与手机老用户可无缝覆盖升级且不丢失本地配置与收藏）。
-   - 两端通过 `AndroidManifest.xml` 中的 `com.pilipala.marcomovie.EDITION`（`tv` / `mobile`）与独立更新通道（`updates/android-tv.json` / `updates/android-mobile.json`）严格隔离，严禁混发或跨通道覆盖。
+   - 电视端包名为 `com.cloud.movie.tv`，手机 / 平板端包名为 `com.cloud.movie`，Android Lite 包名为 `com.cloud.movie.lite`；电视端与手机端**保持原正式签名不变**。
+   - 电视端与手机端通过 `AndroidManifest.xml` 中的 `com.cloud.movie.tv.EDITION` / `com.cloud.movie.EDITION`（`tv` / `mobile`）与独立更新通道（`updates/android-tv.json` / `updates/android-mobile.json`）严格隔离，严禁混发或跨通道覆盖。
 
 3. **跨平台公共层约束**：
    - `shared/script-host/`（`python-host` / `js-host` / `python-native`）服务于 Flutter / iOS 与跨平台单测；`android-tv/src/main/assets/` 与 `android-mobile/src/main/assets/` 各自保留独立副本，互不耦合。
@@ -47,7 +47,7 @@
 
 1. **目录与版本边界**：
    - **macOS 桌面端**：仅修改 `macos/`，版本清单位于 `macos/edition-versions.json`，CI 构建由 `.github/workflows/build-multiplatform.yml` 的 `build-macos` 任务驱动（`working-directory: macos`），更新通道为 `updates/macos.json`。
-   - **其他 Flutter 端（Windows / HarmonyOS）**：位于 `flutter/`，版本清单位于 `flutter/edition-versions.json`。
+   - **其他 Flutter 端（Windows / HarmonyOS）**：位于 `flutter/`，版本清单位于 `flutter/edition-versions.json`。其中 Windows 桌面端主程序可执行文件名为 `cloud_tv.exe`（Flutter/Dart 工程名仍为 `marco_movie`）。
    - **禁止跨端同步**：除非用户明确要求「同时改动 macOS 与其他 Flutter 端」，否则修改 `flutter/` 时不得顺带修改 `macos/`，修改 `macos/` 时也不得顺带修改 `flutter/`。
 
 2. **独立验证命令**：
@@ -61,7 +61,7 @@
 `ios/` 是**完全独立于 `flutter/`、`macos/`、`tvos/`、`android-tv/`、`android-mobile/` 与 `lite/` 的原生 Swift / UIKit + C/ObjC++ iOS / iPadOS 客户端工程目录**，各自演进、严禁互同步：
 
 1. **目录、包名与版本边界**：
-   - **iOS / iPadOS 原生端**：仅修改 `ios/`，保持包名 `com.pilipala.marcoMovie` 不变（保证老用户可无缝覆盖升级且保留本地配置与收藏），版本清单位于 `ios/edition-versions.json`，更新通道为 `updates/ios.json`。
+   - **iOS / iPadOS 原生端**：仅修改 `ios/`，保持包名 `com.cloud.movie` 不变，版本清单位于 `ios/edition-versions.json`，更新通道为 `updates/ios.json`。
    - **禁止跨端同步**：除非用户明确要求「同时改动 iOS 与其他端」，否则修改 `ios/` 时不得顺带改动 `flutter/`、`macos/`、`tvos/`、`android-tv/`、`android-mobile/` 或 `lite/`。
 
 2. **构建脚本与双模式 / 双工具链约束**：

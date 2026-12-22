@@ -18,7 +18,7 @@ python -X utf8 scripts/build_lite.py            # 仅构建独立 Android Lite �
 
 如果已有 `JAVA_HOME`，可省略 `MARCOMOVIE_JDK`。编译库默认由 `scripts/prepare_android_platform.py` 从 Android 官方地址下载 Android 35 平台包（核对归档 SHA-1 与提取的 android.jar 的 SHA-256）；也可用 `MARCOMOVIE_ANDROID_JAR` 指定自己的 `android.jar`。SDK 工具与平台的许可由其提供方规定。
 
-依赖来自各模块目录内的 JSON 清单，每项固定版本与 SHA-256。首次构建需要联网获取软件依赖，缓存位于 `tools/`。电视端仅编打 ARM 32 位（`armeabi-v7a`），手机端编打 `armeabi-v7a` + `arm64-v8a`，再对齐、签名和校验。
+依赖来自各模块目录内的 JSON 清单，每项固定版本与 SHA-256。首次构建需要联网获取软件依赖，缓存位于 `tools/`。电视端、手机端和 Lite 均按 ABI 拆分编打 `armeabi-v7a`（32 位）与 `arm64-v8a`（64 位）独立 APK，再对齐、签名和校验；也可用 `--abi` 只构建指定架构。
 
 输出：`dist/MarcoMovie-<version>-android-tv.apk`、`dist/MarcoMovie-<version>-android-mobile.apk` 及 `.sha256`；构建记录分别位于 `android-tv/build/build-validation.json` 与 `android-mobile/build/build-validation.json`。生成记录中的“设备测试”字段不会因编译成功而自动改为通过。
 
@@ -33,7 +33,7 @@ flutter create --platforms=windows,macos,ios --org com.pilipala --project-name=m
 python prepare_platform.py
 flutter pub get
 flutter test
-flutter build windows --release   # Windows x64
+flutter build windows --release   # Windows x64，主程序输出为 cloud_tv.exe
 # macOS 上可执行：flutter build macos --release
 # macOS 上构建 iOS 无签名包：flutter build ios --release --no-codesign
 ```
@@ -94,7 +94,7 @@ python -X utf8 scripts/format_java.py          # 原地格式化
 python -X utf8 scripts/format_java.py --check  # 只检查，CI 使用
 ```
 
-范围为 `shared/java`、`android-tv/src/main/java/com/pilipala`、`android-tv/tests`、`android-mobile/src/main/java/com/pilipala` 与 `android-mobile/tests`；`androidx.media3` 解码扩展与 catvod `Spider` 接口保持与参照源码一致，不参与格式化。脚本不调整 import 顺序、不删除 import、不拆分长字符串、不重排 Javadoc，因此格式化只改变空白，用 `javac -g:none` 编译前后的 class 文件逐字节一致。
+范围为 `shared/java`、`android-tv/src/main/java/com/cloud`、`android-tv/tests`、`android-mobile/src/main/java/com/cloud` 与 `android-mobile/tests`；`androidx.media3` 解码扩展与 catvod `Spider` 接口保持与参照源码一致，不参与格式化。脚本不调整 import 顺序、不删除 import、不拆分长字符串、不重排 Javadoc，因此格式化只改变空白，用 `javac -g:none` 编译前后的 class 文件逐字节一致。
 
 格式化提交记录在 `.git-blame-ignore-revs`，本地可执行 `git config blame.ignoreRevsFile .git-blame-ignore-revs` 让 `git blame` 跳过这些提交。
 
@@ -111,8 +111,8 @@ python -X utf8 scripts/format_java.py --check  # 只检查，CI 使用
 在开发机用 `python -m http.server 18765 --bind 127.0.0.1 --directory decoder-fixtures` 提供样本，通过已授权测试设备的 `adb reverse tcp:18765 tcp:18765` 转发，安装主包与测试包后运行：
 
 ```sh
-adb shell am instrument -w -e base http://127.0.0.1:18765/ com.pilipala.marcomovie.test/com.pilipala.marcomovie.DecoderProbe
-adb shell am instrument -w -e base http://127.0.0.1:18765/ com.pilipala.marcomovie.test/com.pilipala.marcomovie.InteractionProbe
+adb shell am instrument -w -e base http://127.0.0.1:18765/ com.cloud.movie.tv.test/com.cloud.movie.tv.DecoderProbe
+adb shell am instrument -w -e base http://127.0.0.1:18765/ com.cloud.movie.tv.test/com.cloud.movie.tv.InteractionProbe
 ```
 
 后者会临时替换收藏测试内容，并在 finally 恢复原收藏和观看历史；仅在专用测试设备上运行。不要中断恢复过程。测试后关闭测试应用并移除 adb reverse。`run_decoder_checks.py` 和 `run_favorites_checks.py` 分别检查错误分类和收藏持久化；收藏检查先准备基础检查使用的 JSON 依赖。

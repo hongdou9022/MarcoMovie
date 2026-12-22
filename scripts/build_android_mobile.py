@@ -5,6 +5,7 @@ import json
 import os
 import re
 import subprocess
+import sys
 import urllib.request
 import xml.etree.ElementTree as ET
 import zipfile
@@ -20,6 +21,7 @@ from android_build_common import (
     exe,
     resolve_signing_key,
     run,
+    signing_key_alias,
 )
 from android_package_names import compatibility_alias, package_name
 from build_catpaw_android import assets_for_package, build as build_catpaw, toolchain
@@ -32,7 +34,36 @@ import io
 MODULE = ROOT / 'android-mobile'
 SRC = MODULE / 'src/main'
 BUILD = MODULE / 'build'
-ABIS = ('armeabi-v7a', 'arm64-v8a')
+ALL_ABIS = ('armeabi-v7a', 'arm64-v8a')
+ABIS = ALL_ABIS
+
+
+def requested_abi():
+    argv = sys.argv[1:]
+    for i, arg in enumerate(argv):
+        if arg == '--abi' and i + 1 < len(argv):
+            return argv[i + 1].strip()
+        if arg.startswith('--abi='):
+            return arg.split('=', 1)[1].strip()
+    return os.environ.get('MARCOMOVIE_ABI', '').strip()
+
+
+def build_selected_abis():
+    abi = requested_abi()
+    if not abi:
+        results = []
+        for item in ALL_ABIS:
+            subprocess.run(
+                [sys.executable, '-X', 'utf8', str(Path(__file__).resolve()), '--abi', item],
+                cwd=ROOT,
+                check=True,
+            )
+            results.append(json.loads((BUILD / f'build-validation-{item}.json').read_text(encoding='utf-8')))
+        (BUILD / 'build-validation.json').write_text(json.dumps({'edition': 'mobile', 'split_apks': results}, indent=2) + '\n', encoding='utf-8')
+        return results
+    if abi not in ALL_ABIS:
+        raise ValueError(f'Unsupported Mobile ABI: {abi}')
+    return [build_one_abi(abi)]
 
 REQUIRED_PYTHON_DYNLOAD_MODULES = (
     '_ssl.cpython-311.so',
@@ -135,12 +166,14 @@ def build_mobile_python_runtime(module_dir: Path, abis=ABIS):
     return native_libs, assets_root
 
 
-def verify_mobile_python_apk(apk: Path):
-    """Verify both ABI CPython bridges (bare DT_NEEDED) and all lib-dynload extension assets."""
-    expected_specs = {
+def verify_mobile_python_apk(apk: Path, abis=None):
+    """Verify selected ABI CPython bridges (bare DT_NEEDED) and all lib-dynload extension assets."""
+    selected = tuple(abis) if abis is not None else tuple(ABIS)
+    expected_specs_all = {
         'armeabi-v7a': (32, 40, False),  # ELF32, EM_ARM
         'arm64-v8a': (64, 183, True),    # ELF64, EM_AARCH64, 16 KB aligned
     }
+    expected_specs = {abi: expected_specs_all[abi] for abi in selected}
     readelf = toolchain() / 'bin' / ('llvm-readelf.exe' if os.name == 'nt' else 'llvm-readelf')
     with zipfile.ZipFile(apk) as archive:
         members = archive.namelist()
@@ -260,44 +293,47 @@ def verify_mobile_apk_signature(apk: Path, idsig: Path | None = None, *, expecte
 
 def verify_mobile_delivery_bundle(
     mobile_apk: Path,
-    alias_apk: Path,
+    alias_apk: Path | None = None,
     *,
     idsig: Path | None = None,
     expected_signer: str = '',
 ):
-    """Read back and verify single-build coherence for primary APK, alias, .sha256 files, and .idsig."""
+    """Read back and verify single-build coherence for primary APK, optional alias, .sha256 files, and .idsig."""
     mobile_apk = Path(mobile_apk)
-    alias_apk = Path(alias_apk)
     mobile_sha_file = mobile_apk.with_name(mobile_apk.name + '.sha256')
-    alias_sha_file = alias_apk.with_name(alias_apk.name + '.sha256')
     if not mobile_apk.is_file():
         raise RuntimeError(f'Missing primary APK: {mobile_apk}')
-    if not alias_apk.is_file():
-        raise RuntimeError(f'Missing compatibility alias APK: {alias_apk}')
     if not mobile_sha_file.is_file():
         raise RuntimeError(f'Missing primary .sha256 file: {mobile_sha_file}')
-    if not alias_sha_file.is_file():
-        raise RuntimeError(f'Missing alias .sha256 file: {alias_sha_file}')
 
     main_disk_bytes = mobile_apk.read_bytes()
-    alias_disk_bytes = alias_apk.read_bytes()
-    if main_disk_bytes != alias_disk_bytes:
-        raise RuntimeError('Primary APK and compatibility alias differ on disk')
     mobile_digest = hashlib.sha256(main_disk_bytes).hexdigest()
     if mobile_sha_file.read_text(encoding='ascii').strip() != f'{mobile_digest}  {mobile_apk.name}':
         raise RuntimeError('Primary .sha256 mismatch on disk')
-    if alias_sha_file.read_text(encoding='ascii').strip() != f'{mobile_digest}  {alias_apk.name}':
-        raise RuntimeError('Alias .sha256 mismatch on disk')
+    if alias_apk is not None:
+        alias_apk = Path(alias_apk)
+        alias_sha_file = alias_apk.with_name(alias_apk.name + '.sha256')
+        if not alias_apk.is_file():
+            raise RuntimeError(f'Missing compatibility alias APK: {alias_apk}')
+        if not alias_sha_file.is_file():
+            raise RuntimeError(f'Missing alias .sha256 file: {alias_sha_file}')
+        if alias_apk.read_bytes() != main_disk_bytes:
+            raise RuntimeError('Primary APK and compatibility alias differ on disk')
+        if alias_sha_file.read_text(encoding='ascii').strip() != f'{mobile_digest}  {alias_apk.name}':
+            raise RuntimeError('Alias .sha256 mismatch on disk')
 
     run(exe(SDK, 'zipalign'), '-c', '-P', '16', '4', mobile_apk, capture=True)
-    run(exe(SDK, 'zipalign'), '-c', '-P', '16', '4', alias_apk, capture=True)
+    if alias_apk is not None:
+        run(exe(SDK, 'zipalign'), '-c', '-P', '16', '4', alias_apk, capture=True)
     signature, signer_sha256 = verify_mobile_apk_signature(
         mobile_apk, idsig=idsig, expected_signer=expected_signer
     )
     return signature, signer_sha256, mobile_digest
 
 
-def main():
+def build_one_abi(abi):
+    global ABIS
+    ABIS = (abi,)
     from prepare_python_html import verify as verify_python_html
     verify_python_html()
     from prepare_python_modules import verify as verify_python_modules
@@ -335,11 +371,8 @@ def main():
                 pkg = manifest.get('package')
                 if pkg:
                     packages.append(pkg)
-                has_arm64 = any(n.startswith('jni/arm64-v8a/') and n.endswith('.so') for n in z.namelist())
                 for name in z.namelist():
-                    if name.startswith('jni/armeabi-v7a/') and name.endswith('.so') and has_arm64:
-                        native_files['lib/' + name[4:]] = z.read(name)
-                    if name.startswith('jni/arm64-v8a/') and name.endswith('.so'):
+                    if any(name.startswith(f'jni/{selected}/') and name.endswith('.so') for selected in ABIS):
                         native_files['lib/' + name[4:]] = z.read(name)
                     if name.startswith('res/') and not name.endswith('/'):
                         target = (unpack / name).resolve()
@@ -357,7 +390,8 @@ def main():
                     for name in item['native_members']:
                         if not (name.startswith('lib/armeabi-v7a/') or name.startswith('lib/arm64-v8a/')) or not name.endswith('.so'):
                             raise RuntimeError('Unexpected native dependency member')
-                        native_files[name] = z.read(name)
+                        if any(name.startswith(f'lib/{selected}/') for selected in ABIS):
+                            native_files[name] = z.read(name)
 
     deadline_files = build_quickjs_deadline(module_dir=MODULE, abis=ABIS)
     native_files.update(deadline_files)
@@ -468,10 +502,12 @@ def main():
     run(exe(SDK, 'zipalign'), '-f', '4', BUILD / 'unsigned-mobile.apk', BUILD / 'aligned-mobile.apk')
 
     key = resolve_signing_key(MODULE)
-    mobile_apk = DIST / package_name(mobile_version, 'mobile')
+    mobile_apk = DIST / package_name(mobile_version, 'mobile', abi)
     run(
         exe(JDK / 'bin', 'java'), '-jar', SDK / 'lib/apksigner.jar', 'sign',
-        '--ks', key, '--ks-key-alias', 'marcomovie', '--ks-pass', 'env:MARCOMOVIE_KEY_PASSWORD',
+        '--ks', key, '--ks-key-alias', signing_key_alias(),
+        '--ks-pass', 'env:MARCOMOVIE_STORE_PASSWORD',
+        '--key-pass', 'env:MARCOMOVIE_KEY_PASSWORD',
         '--out', mobile_apk, BUILD / 'aligned-mobile.apk',
     )
     expected_signer = os.environ.get(
@@ -479,7 +515,7 @@ def main():
         RELEASE_SIGNER_SHA256 if os.environ.get('MARCOMOVIE_RELEASE', '') == '1' else '',
     ).strip().lower()
 
-    verify_mobile_python_apk(mobile_apk)
+    verify_mobile_python_apk(mobile_apk, abis=ABIS)
     badging = run(exe(SDK, 'aapt'), 'dump', 'badging', mobile_apk, capture=True)
     mobile_digest = hashlib.sha256(mobile_apk.read_bytes()).hexdigest()
 
@@ -494,11 +530,10 @@ def main():
 
     mobile_sha_file = DIST / (mobile_apk.name + '.sha256')
     mobile_sha_file.write_text(mobile_digest + '  ' + mobile_apk.name + '\n', encoding='ascii')
-    alias_apk = compatibility_alias(mobile_apk, mobile_version, 'mobile')
 
     # Read back all emitted artifacts and require explicit v1/v2/v3/v4 (.idsig) verification.
     signature, signer_sha256, mobile_digest = verify_mobile_delivery_bundle(
-        mobile_apk, alias_apk, expected_signer=expected_signer
+        mobile_apk, expected_signer=expected_signer
     )
 
     (BUILD / 'apk-signature.txt').write_text(signature, encoding='utf-8')
@@ -507,6 +542,7 @@ def main():
     result = {
         'edition': 'mobile',
         'module': 'android-mobile',
+        'abi': abi,
         'mobile_apk': mobile_apk.name,
         'mobile_sha256': mobile_digest,
         'mobile_bytes': mobile_apk.stat().st_size,
@@ -514,7 +550,7 @@ def main():
         'python_bridge_dependency_verified': True,
         'signer_sha256': signer_sha256,
         'zipalign_verified': True,
-        'package': 'com.pilipala.marcomovie',
+        'package': 'com.cloud.movie',
         'mobile_version': mobile_version,
         'mobile_version_code': mobile_version_code,
         'git_commit': git_commit,
@@ -525,9 +561,14 @@ def main():
         'device_playback_tested': False,
         'signing': 'release-verified signing key' if expected_signer else 'independent local development key; not a store release',
     }
-    (BUILD / 'build-validation.json').write_text(json.dumps(result, indent=2), encoding='utf-8')
+    (BUILD / f'build-validation-{abi}.json').write_text(json.dumps(result, indent=2) + '\n', encoding='utf-8')
+    (BUILD / 'build-validation.json').write_text(json.dumps(result, indent=2) + '\n', encoding='utf-8')
     print(json.dumps(result, indent=2))
     return result
+
+
+def main():
+    return build_selected_abis()
 
 
 if __name__ == '__main__':

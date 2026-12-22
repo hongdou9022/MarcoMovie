@@ -1,4 +1,4 @@
-"""Build the TV's v7a video JNI adapters against its pinned libgav1 and libvpx engines."""
+"""Build the TV's video JNI adapters against its pinned libgav1 and libvpx engines."""
 
 from io import BytesIO
 from pathlib import Path
@@ -15,7 +15,10 @@ SOURCE_URL = (
     "decoders-1.5.1-armv7-v1/" + SOURCE_NAME
 )
 SOURCE_SHA256 = "b77e7958fa98a930a324517c9a93fdff04a328ebaedb1c288972f3e468d17dca"
-ABI = "armeabi-v7a"
+TARGETS = {
+    "armeabi-v7a": "armv7a-linux-androideabi23",
+    "arm64-v8a": "aarch64-linux-android23",
+}
 JNI_PREFIX = "libraries/decoder_"
 
 
@@ -80,30 +83,33 @@ def adapt_private_handle(path, field):
     path.write_text(source, encoding="utf-8")
 
 
-def build(ndk, packaged):
-    work = MODULE / "build/media3-video-jni"
-    work.mkdir(parents=True, exist_ok=True)
-    copy_jni_inputs(source_archive(), work)
+def build(ndk, packaged, abis=("armeabi-v7a", "arm64-v8a")):
     compiler = ndk / "bin" / ("clang++.exe" if os.name == "nt" else "clang++")
-    common = [str(compiler), "--target=armv7a-linux-androideabi23", "--sysroot=" + str(ndk / "sysroot"),
-              "-std=c++17", "-fPIC", "-shared", "-O2", "-static-libstdc++",
-              "-ffile-prefix-map=" + str(work.resolve()) + "=.",
-              "-Wl,--no-undefined,-Bsymbolic,-z,max-page-size=16384", "-Wl,--strip-all"]
     result = {}
-    for group, name, engine, field in [
-        ("vp9", "vpx", "vpxV2", "decoderPrivateField"),
-        ("av1", "gav1", "gav1", "context->decoder_private_field"),
-    ]:
-        engine_file = f"lib{engine}JNI.so"
-        (work / engine_file).write_bytes(packaged[f"lib/{ABI}/{engine_file}"])
-        source = work / "media" / (JNI_PREFIX + group) / "src/main/jni" / (name + "_jni.cc")
-        adapt_private_handle(source, field)
-        soname = f"libmarco_{name}_media3.so"
-        out = work / soname
-        includes = [work / "libvpx", work / "libgav1/src", work / "cpu_features/include",
-                    work / "cpu_features/ndk_compat"]
-        subprocess.run([*common, *["-I" + str(p) for p in includes], str(source),
-                        "-L" + str(work), "-l:" + engine_file, "-llog", "-landroid", "-lz", "-lm",
-                        "-Wl,-soname," + soname, "-o", str(out)], check=True)
-        result[f"lib/{ABI}/{soname}"] = out.read_bytes()
+    for abi in abis:
+        if abi not in TARGETS:
+            raise ValueError("Unsupported TV decoder JNI ABI: " + abi)
+        work = MODULE / "build/media3-video-jni" / abi
+        work.mkdir(parents=True, exist_ok=True)
+        copy_jni_inputs(source_archive(), work)
+        common = [str(compiler), "--target=" + TARGETS[abi], "--sysroot=" + str(ndk / "sysroot"),
+                  "-std=c++17", "-fPIC", "-shared", "-O2", "-static-libstdc++",
+                  "-ffile-prefix-map=" + str(work.resolve()) + "=.",
+                  "-Wl,--no-undefined,-Bsymbolic,-z,max-page-size=16384", "-Wl,--strip-all"]
+        for group, name, engine, field in [
+            ("vp9", "vpx", "vpxV2", "decoderPrivateField"),
+            ("av1", "gav1", "gav1", "context->decoder_private_field"),
+        ]:
+            engine_file = f"lib{engine}JNI.so"
+            (work / engine_file).write_bytes(packaged[f"lib/{abi}/{engine_file}"])
+            source = work / "media" / (JNI_PREFIX + group) / "src/main/jni" / (name + "_jni.cc")
+            adapt_private_handle(source, field)
+            soname = f"libmarco_{name}_media3.so"
+            out = work / soname
+            includes = [work / "libvpx", work / "libgav1/src", work / "cpu_features/include",
+                        work / "cpu_features/ndk_compat"]
+            subprocess.run([*common, *["-I" + str(p) for p in includes], str(source),
+                            "-L" + str(work), "-l:" + engine_file, "-llog", "-landroid", "-lz", "-lm",
+                            "-Wl,-soname," + soname, "-o", str(out)], check=True)
+            result[f"lib/{abi}/{soname}"] = out.read_bytes()
     return result

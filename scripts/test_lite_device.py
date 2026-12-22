@@ -21,8 +21,8 @@ from build_lite import API14, BUILD, JDK, ROOT, SDK, exe, run
 sys.path.insert(0, str(ROOT / 'tools/lite-test'))
 
 ADB = os.environ.get('MARCOMOVIE_ADB', 'adb')
-PACKAGE = 'com.pilipala.marcomovie.lite'
-TEST_PACKAGE = 'com.pilipala.marcomovie.lite.test'
+PACKAGE = 'com.cloud.movie.lite'
+TEST_PACKAGE = 'com.cloud.movie.lite.test'
 
 SERVER_STOP_EVENT = threading.Event()
 REQUEST_LOG_LOCK = threading.Lock()
@@ -53,7 +53,7 @@ def default_apk_path(candidate: bool) -> Path:
     ver = meta['android-lite']['versionName']
     from android_package_names import package_name
     folder = ROOT / ('verification/private/lite-candidate' if candidate else 'dist/lite')
-    return folder / package_name(ver, 'lite')
+    return folder / package_name(ver, 'lite', 'armeabi-v7a')
 
 
 def verify_installed_apk(serial: str, expected_apk: Path) -> dict:
@@ -1168,8 +1168,8 @@ def build_probe_apk(build_dir: Path, candidate: bool):
         f'package="{TEST_PACKAGE}">'
         '<uses-sdk android:minSdkVersion="14" android:targetSdkVersion="28"/>'
         '<application/>'
-        f'<instrumentation android:name="com.pilipala.marcomovie.lite.LiteProbe" android:targetPackage="{PACKAGE}"/>'
-        f'<instrumentation android:name="com.pilipala.marcomovie.lite.LiteUpgradeProbe" android:targetPackage="{PACKAGE}"/>'
+        f'<instrumentation android:name="com.cloud.movie.lite.LiteProbe" android:targetPackage="{PACKAGE}"/>'
+        f'<instrumentation android:name="com.cloud.movie.lite.LiteUpgradeProbe" android:targetPackage="{PACKAGE}"/>'
         '</manifest>',
         encoding='utf-8',
     )
@@ -1329,7 +1329,7 @@ def main():
 
             seed_out = adb_cmd(
                 args.serial, 'shell', 'am', 'instrument', '-w',
-                f'{TEST_PACKAGE}/com.pilipala.marcomovie.lite.LiteUpgradeProbe',
+                f'{TEST_PACKAGE}/com.cloud.movie.lite.LiteUpgradeProbe',
                 timeout=180,
             )
             (evidence_dir / 'upgrade-seed058.txt').write_text(seed_out, encoding='utf-8')
@@ -1346,7 +1346,7 @@ def main():
             verify_out = adb_cmd(
                 args.serial, 'shell', 'am', 'instrument', '-w',
                 '-e', 'mode', 'verify059',
-                f'{TEST_PACKAGE}/com.pilipala.marcomovie.lite.LiteProbe',
+                f'{TEST_PACKAGE}/com.cloud.movie.lite.LiteProbe',
                 timeout=180,
             )
             (evidence_dir / 'upgrade-verify059.txt').write_text(verify_out, encoding='utf-8')
@@ -1384,7 +1384,7 @@ def main():
             args.serial, 'shell', 'am', 'instrument', '-w',
             '-e', 'candidate', str(args.candidate).lower(),
             '-e', 'extended', extended_flag,
-            f'{TEST_PACKAGE}/com.pilipala.marcomovie.lite.LiteProbe',
+            f'{TEST_PACKAGE}/com.cloud.movie.lite.LiteProbe',
             timeout=600,
         )
         (out / 'result.txt').write_text(result, encoding='utf-8')

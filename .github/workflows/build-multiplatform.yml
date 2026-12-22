@@ -249,12 +249,14 @@ jobs:
         with:
           name: MarcoMovie-Android-TV-APK
           path: |
-            dist/*-android-tv.apk
-            dist/*-android-tv.apk.sha256
+            dist/*-android-tv-*.apk
+            dist/*-android-tv-*.apk.sha256
+            dist/*-android-tv-*.apk.idsig
             dist/*-preview.apk
             dist/*-preview.apk.sha256
-            dist/*-android-lite.apk
-            dist/*-android-lite.apk.sha256
+            dist/*-android-lite-*.apk
+            dist/*-android-lite-*.apk.sha256
+            dist/*-android-lite-*.apk.idsig
             dist/*-lite.apk
             dist/*-lite.apk.sha256
             android-tv/build/build-validation.json
@@ -291,8 +293,9 @@ jobs:
         with:
           name: MarcoMovie-Android-Mobile-APK
           path: |
-            dist/*-android-mobile.apk
-            dist/*-android-mobile.apk.sha256
+            dist/*-android-mobile-*.apk
+            dist/*-android-mobile-*.apk.sha256
+            dist/*-android-mobile-*.apk.idsig
             dist/*-mobile.apk
             dist/*-mobile.apk.sha256
             android-mobile/build/build-validation.json

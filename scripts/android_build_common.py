@@ -13,6 +13,50 @@ ENV = dict(os.environ, JAVA_HOME=str(JDK), PATH=str(JDK / 'bin') + os.pathsep + 
 # MARCOMOVIE_KEY_PASSWORD; an externally provided value is never overridden.
 ENV.setdefault('MARCOMOVIE_KEY_PASSWORD', 'android')
 
+
+def _apply_signing_properties():
+    """Load optional Gradle-style signing.properties via MARCOMOVIE_SIGNING_PROPERTIES."""
+    props_path = os.environ.get('MARCOMOVIE_SIGNING_PROPERTIES')
+    if props_path:
+        path = Path(props_path)
+        if not path.is_file():
+            raise RuntimeError(f'Signing properties not found: {path}')
+        props = {}
+        for raw in path.read_text(encoding='utf-8-sig').splitlines():
+            line = raw.strip()
+            if not line or line.startswith(('#', '!')) or '=' not in line:
+                continue
+            key, value = line.split('=', 1)
+            props[key.strip()] = value.strip()
+        store_file = props.get('storeFile')
+        if store_file:
+            key_path = Path(store_file)
+            if not key_path.is_absolute():
+                key_path = (path.parent / key_path).resolve()
+            os.environ['MARCOMOVIE_SIGNING_KEY'] = str(key_path)
+            ENV['MARCOMOVIE_SIGNING_KEY'] = str(key_path)
+        if props.get('keyAlias'):
+            os.environ['MARCOMOVIE_KEY_ALIAS'] = props['keyAlias']
+            ENV['MARCOMOVIE_KEY_ALIAS'] = props['keyAlias']
+        if props.get('storePassword') is not None:
+            os.environ['MARCOMOVIE_STORE_PASSWORD'] = props['storePassword']
+            ENV['MARCOMOVIE_STORE_PASSWORD'] = props['storePassword']
+        if props.get('keyPassword') is not None:
+            os.environ['MARCOMOVIE_KEY_PASSWORD'] = props['keyPassword']
+            ENV['MARCOMOVIE_KEY_PASSWORD'] = props['keyPassword']
+    ENV.setdefault('MARCOMOVIE_KEY_ALIAS', 'marcomovie')
+    if 'MARCOMOVIE_STORE_PASSWORD' not in ENV:
+        ENV['MARCOMOVIE_STORE_PASSWORD'] = ENV['MARCOMOVIE_KEY_PASSWORD']
+        os.environ['MARCOMOVIE_STORE_PASSWORD'] = ENV['MARCOMOVIE_STORE_PASSWORD']
+
+
+_apply_signing_properties()
+
+
+def signing_key_alias():
+    return ENV.get('MARCOMOVIE_KEY_ALIAS') or 'marcomovie'
+
+
 RELEASE_SIGNER_SHA256 = '2549f01e89c41201ea171847048228c6df79a7c57fff2ec9a439195c757a80de'
 
 

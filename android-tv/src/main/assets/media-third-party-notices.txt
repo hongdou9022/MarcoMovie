@@ -3,7 +3,7 @@ Marco Movie - Media playback dependency licenses and notices
 Pinned Media3 runtime dependencies, updated 2026-12-06.
 These libraries are distributed unmodified; the Marco Movie adapter is independent.
 
-Video decoder JNI adapters (TV, armeabi-v7a)
+Video decoder JNI adapters (TV, armeabi-v7a / arm64-v8a)
 - libmarco_vpx_media3.so and libmarco_gav1_media3.so are built from the Apache-2.0 AndroidX Media3 1.5.1 VP9 and AV1 JNI sources. Marco Movie changes the decoderPrivate field descriptor and JNI accessors from int to long for the Media3 1.10.0 output buffer.
 - The adapters link to the pinned libvpx 1.15.2 and libgav1 0.19.0 decoding engines. The FFmpeg 6.1.6 audio engine and its TrueHD patch are retained. Source revisions, library licenses and original engine hashes are in assets/decoder-licenses.
 - Corresponding native sources: https://github.com/Pilipala9919/MarcoMovie/releases/download/decoders-1.5.1-armv7-v1/marco-decoder-sources.tar.xz

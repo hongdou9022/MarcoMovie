@@ -1,8 +1,10 @@
 """Build the Android 4.0+ (API 14+) Lite APK independently from lite/."""
 from pathlib import Path
-import os,sys,re,hashlib,json,shutil,zipfile,urllib.request,xml.etree.ElementTree as ET
-from android_build_common import ROOT,JDK,SDK,ENV,RELEASE_SIGNER_SHA256,run,exe,resolve_signing_key
+import os,sys,re,hashlib,json,shutil,zipfile,urllib.request,subprocess,xml.etree.ElementTree as ET
+from android_build_common import ROOT,JDK,SDK,ENV,RELEASE_SIGNER_SHA256,signing_key_alias,run,exe,resolve_signing_key
 SRC=ROOT/'lite/src/main';BUILD=ROOT/'lite/build';DIST=ROOT/'dist/lite'
+ALL_ABIS=('armeabi-v7a','arm64-v8a')
+ABI='armeabi-v7a'
 API14_URL='https://dl.google.com/android/repository/android-14_r04.zip'
 API14_ARCHIVE_SHA1='d4f1d8fbca25225b5f0e7a0adf0d39c3d6e60b3c'
 API14_JAR_SHA256='1fbb4b4e493389f99e27dff98dbfed1b134855f204948229f4f31cb66908205f'
@@ -47,8 +49,25 @@ def prepare_lite_runtime_jars():
   out.append(p)
  return out
 
+def requested_abi():
+ argv=sys.argv[1:]
+ for i,arg in enumerate(argv):
+  if arg=='--abi' and i+1<len(argv):return argv[i+1].strip()
+  if arg.startswith('--abi='):return arg.split('=',1)[1].strip()
+ return os.environ.get('MARCOMOVIE_ABI','').strip()
+
 def build():
+ global ABI
  candidate='--candidate' in sys.argv
+ abi=requested_abi()
+ if not abi:
+  for item in ALL_ABIS:
+   cmd=[sys.executable,'-X','utf8',str(Path(__file__).resolve()),'--abi',item]
+   if candidate:cmd.append('--candidate')
+   subprocess.run(cmd,cwd=ROOT,check=True)
+  return
+ if abi not in ALL_ABIS:raise ValueError(f'Unsupported Lite ABI: {abi}')
+ ABI=abi
  global BUILD,DIST
  if candidate:BUILD=ROOT/'lite/build-candidate';DIST=ROOT/'verification/private/lite-candidate'
  for d in (BUILD/'classes',BUILD/'dex',BUILD/'generated',DIST,ROOT/'dist'):d.mkdir(parents=True,exist_ok=True)
@@ -71,7 +90,7 @@ def build():
   if 'classes.jar' in z.namelist():
    jar=BUILD/(conscrypt_item['name']+'.jar');jar.write_bytes(z.read('classes.jar'));dependencies.append(jar)
   for n in z.namelist():
-   if n.startswith('jni/armeabi-v7a/') and n.endswith('.so'):native['lib/'+n[4:]]=z.read(n)
+   if n.startswith(f'jni/{ABI}/') and n.endswith('.so'):native['lib/'+n[4:]]=z.read(n)
  if candidate:
   for item in json.loads((ROOT/'lite/candidate-dependencies.json').read_text()):
    if item['name'] == 'conscrypt-android': continue
@@ -82,7 +101,7 @@ def build():
     if 'classes.jar' in z.namelist():
      jar=BUILD/(item['name']+'.jar');jar.write_bytes(z.read('classes.jar'));dependencies.append(jar)
     for n in z.namelist():
-     if n.startswith('jni/armeabi-v7a/') and n.endswith('.so'):native['lib/'+n[4:]]=z.read(n)
+     if n.startswith(f'jni/{ABI}/') and n.endswith('.so'):native['lib/'+n[4:]]=z.read(n)
  run(exe(SDK,'aapt2'),'compile','--dir',SRC/'res','-o',BUILD/'res.zip')
  run(exe(SDK,'aapt2'),'link','-o',BUILD/'res.apk','--manifest',SRC/'AndroidManifest.xml','-I',API14,'--java',BUILD/'generated',BUILD/'res.zip')
  # Lite has no embedded CatPaw runtime; its API 14 build must not link API 21+ hosts.
@@ -107,10 +126,10 @@ def build():
  manifest_root=ET.parse(SRC/'AndroidManifest.xml').getroot()
  manifest_version=manifest_root.get('{http://schemas.android.com/apk/res/android}versionName','0.5.4')
  version=lite_meta.get('versionName',manifest_version)
- from android_package_names import package_name, compatibility_alias
- apk=DIST/package_name(version,'lite')
+ from android_package_names import package_name
+ apk=DIST/package_name(version,'lite',ABI)
  key=resolve_signing_key(ROOT/'lite', fallback_dirs=(ROOT/'android-tv', ROOT/'android-mobile'))
- run(exe(JDK/'bin','java'),'-jar',SDK/'lib/apksigner.jar','sign','--min-sdk-version','14','--ks',key,'--ks-key-alias','marcomovie','--ks-pass','env:MARCOMOVIE_KEY_PASSWORD','--out',apk,BUILD/'aligned.apk')
+ run(exe(JDK/'bin','java'),'-jar',SDK/'lib/apksigner.jar','sign','--min-sdk-version','14','--ks',key,'--ks-key-alias',signing_key_alias(),'--ks-pass','env:MARCOMOVIE_STORE_PASSWORD','--key-pass','env:MARCOMOVIE_KEY_PASSWORD','--out',apk,BUILD/'aligned.apk')
  signature=run(exe(JDK/'bin','java'),'-jar',SDK/'lib/apksigner.jar','verify','--min-sdk-version','14','--verbose','--print-certs',apk,capture=True)
  cert=re.search(r'Signer #1 certificate SHA-256 digest:\s*([0-9a-fA-F]+)',signature)
  signer=cert.group(1).lower() if cert else ''
@@ -119,14 +138,15 @@ def build():
  run(exe(SDK,'zipalign'),'-c','4',apk)
  sha=hashlib.sha256(apk.read_bytes()).hexdigest()
  apk.with_suffix('.apk.sha256').write_text(sha+'  '+apk.name+'\n')
- legacy_alpha=DIST/'MarcoMovie-Lite-0.1.1-alpha.apk'
- shutil.copy2(apk,legacy_alpha)
+ if ABI=='armeabi-v7a':
+  legacy_alpha=DIST/'MarcoMovie-Lite-0.1.1-alpha.apk'
+  shutil.copy2(apk,legacy_alpha)
  if not candidate:
-  release_apk=ROOT/'dist'/package_name(version, 'lite')
+  release_apk=ROOT/'dist'/package_name(version, 'lite', ABI)
   if release_apk!=apk:
    shutil.copy2(apk,release_apk)
    release_apk.with_suffix('.apk.sha256').write_text(sha+'  '+release_apk.name+'\n',encoding='utf8')
-  compatibility_alias(release_apk, version, 'lite')
- result=dict(package='com.pilipala.marcomovie.lite',experimental_candidate=candidate,compile_api=14,min_api=14,bytes=apk.stat().st_size,sha256=sha,signature=signature,signer_sha256=signer,release_signer_verified=bool(expected),physical_tv_tested=False)
+ result=dict(package='com.cloud.movie.lite',abi=ABI,experimental_candidate=candidate,compile_api=14,min_api=14,bytes=apk.stat().st_size,sha256=sha,signature=signature,signer_sha256=signer,release_signer_verified=bool(expected),physical_tv_tested=False)
+ (BUILD/f'build-report-{ABI}.json').write_text(json.dumps(result,indent=2),encoding='utf8')
  (BUILD/'build-report.json').write_text(json.dumps(result,indent=2),encoding='utf8');print(json.dumps(result,indent=2))
 if __name__=='__main__':build()
