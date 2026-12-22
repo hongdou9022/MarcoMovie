@@ -1,4 +1,4 @@
-name: Deploy yunmu web
+name: Deploy tvmgr web
 
 on:
   schedule:
@@ -16,12 +16,12 @@ permissions:
   contents: read
 
 concurrency:
-  group: deploy-yunmu-production
+  group: deploy-tvmgr-production
   cancel-in-progress: false
 
 env:
   DEPLOY_BRANCH: cloudtv
-  SMOKE_HOST: yunmu.se7ez.qzz.io
+  SMOKE_HOST: tvmgr.se7ez.qzz.io
 
 jobs:
   deploy:
@@ -43,7 +43,7 @@ jobs:
         uses: actions/cache/restore@v4
         with:
           path: .deploy-state
-          key: yunmu-web-production-${{ steps.rev.outputs.sha }}
+          key: tvmgr-web-production-${{ steps.rev.outputs.sha }}
 
       - name: Decide whether to deploy
         id: decide
@@ -92,7 +92,7 @@ jobs:
         env:
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
           CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
-        run: npx wrangler deploy --env production --message "yunmu-web@${{ steps.rev.outputs.sha }} (run ${{ github.run_id }})"
+        run: npx wrangler deploy --env production --message "tvmgr-web@${{ steps.rev.outputs.sha }} (run ${{ github.run_id }})"
 
       - name: Smoke check
         if: steps.decide.outputs.deploy == 'true'
@@ -111,11 +111,11 @@ jobs:
         if: steps.decide.outputs.deploy == 'true'
         run: |
           mkdir -p .deploy-state
-          echo "${{ steps.rev.outputs.sha }}" > .deploy-state/yunmu-web
+          echo "${{ steps.rev.outputs.sha }}" > .deploy-state/tvmgr-web
 
       - name: Save deployed revision marker
         if: steps.decide.outputs.deploy == 'true'
         uses: actions/cache/save@v4
         with:
           path: .deploy-state
-          key: yunmu-web-production-${{ steps.rev.outputs.sha }}
+          key: tvmgr-web-production-${{ steps.rev.outputs.sha }}
