@@ -108,16 +108,23 @@
       }
     },
     "production": {
-      "name": "cloudtv-production",
+      "name": "yunmu",
+      "workers_dev": true,
+      "preview_urls": false,
+      // 当前可用域名；yunmu.tv 购买并接入 Cloudflare 后追加 { "pattern": "yunmu.tv", "custom_domain": true }
+      "routes": [
+        { "pattern": "yunmu.se7ez.qzz.io", "custom_domain": true }
+      ],
       "vars": {
         "STAGE": "production",
-        "CATALOG_STORAGE": "d1"
+        "CATALOG_STORAGE": "d1",
+        "LIBRARY_SYNC_ENABLED": "1"
       },
       "d1_databases": [
         {
           "binding": "DB",
-          "database_name": "cloudtv-production",
-          "database_id": "00000000-0000-4000-8000-000000000003",
+          "database_name": "yunmu-production",
+          "database_id": "2f69bc8c-2dfb-448f-9bbb-475c5360c882",
           "migrations_dir": "migrations"
         }
       ],
@@ -125,14 +132,14 @@
         "producers": [
           {
             "binding": "JOBS",
-            "queue": "cloudtv-production-jobs"
+            "queue": "yunmu-production-jobs"
           }
         ],
         "consumers": [
           {
-            "queue": "cloudtv-production-jobs",
+            "queue": "yunmu-production-jobs",
             "max_retries": 3,
-            "dead_letter_queue": "cloudtv-production-dead"
+            "dead_letter_queue": "yunmu-production-dead"
           }
         ]
       },
