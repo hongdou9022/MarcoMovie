@@ -1,0 +1,121 @@
+name: Deploy yunmu web
+
+on:
+  schedule:
+    # 每天北京时间 04:00（UTC 20:00）检查 cloudtv 分支是否有尚未部署的新提交
+    - cron: "0 20 * * *"
+  workflow_dispatch:
+    inputs:
+      force:
+        description: "跳过已部署检查，强制重新部署"
+        required: false
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+
+concurrency:
+  group: deploy-yunmu-production
+  cancel-in-progress: false
+
+env:
+  DEPLOY_BRANCH: cloudtv
+  SMOKE_HOST: yunmu.se7ez.qzz.io
+
+jobs:
+  deploy:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - name: Checkout cloudtv branch
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ env.DEPLOY_BRANCH }}
+          persist-credentials: false
+
+      - name: Resolve source revision
+        id: rev
+        run: echo "sha=$(git rev-parse HEAD)" >> "$GITHUB_OUTPUT"
+
+      - name: Restore deployed revision marker
+        id: state
+        uses: actions/cache/restore@v4
+        with:
+          path: .deploy-state
+          key: yunmu-web-production-${{ steps.rev.outputs.sha }}
+
+      - name: Decide whether to deploy
+        id: decide
+        env:
+          FORCE: ${{ inputs.force }}
+        run: |
+          if [ "${FORCE}" = "true" ] || [ "${{ steps.state.outputs.cache-hit }}" != "true" ]; then
+            echo "deploy=true" >> "$GITHUB_OUTPUT"
+            echo "检测到尚未部署的提交 ${{ steps.rev.outputs.sha }}，开始部署。"
+          else
+            echo "deploy=false" >> "$GITHUB_OUTPUT"
+            echo "提交 ${{ steps.rev.outputs.sha }} 已部署，跳过。"
+          fi
+
+      - name: Set up Node
+        if: steps.decide.outputs.deploy == 'true'
+        uses: actions/setup-node@v4
+        with:
+          node-version: "22.22.3"
+          cache: npm
+          cache-dependency-path: web/package-lock.json
+
+      - name: Install dependencies
+        if: steps.decide.outputs.deploy == 'true'
+        working-directory: web
+        run: npm ci
+
+      - name: Build and test
+        if: steps.decide.outputs.deploy == 'true'
+        working-directory: web
+        run: |
+          npm run build
+          npm test
+
+      - name: Apply D1 migrations
+        if: steps.decide.outputs.deploy == 'true'
+        working-directory: web
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+        run: npx wrangler d1 migrations apply DB --env production --remote --force
+
+      - name: Deploy Worker
+        if: steps.decide.outputs.deploy == 'true'
+        working-directory: web
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+        run: npx wrangler deploy --env production --message "yunmu-web@${{ steps.rev.outputs.sha }} (run ${{ github.run_id }})"
+
+      - name: Smoke check
+        if: steps.decide.outputs.deploy == 'true'
+        run: |
+          for attempt in 1 2 3 4 5; do
+            if curl -fsS --max-time 15 "https://${SMOKE_HOST}/health" | grep -q '"service":"cloudtv"'; then
+              echo "健康检查通过。"
+              exit 0
+            fi
+            sleep 5
+          done
+          echo "健康检查失败。" >&2
+          exit 1
+
+      - name: Record deployed revision
+        if: steps.decide.outputs.deploy == 'true'
+        run: |
+          mkdir -p .deploy-state
+          echo "${{ steps.rev.outputs.sha }}" > .deploy-state/yunmu-web
+
+      - name: Save deployed revision marker
+        if: steps.decide.outputs.deploy == 'true'
+        uses: actions/cache/save@v4
+        with:
+          path: .deploy-state
+          key: yunmu-web-production-${{ steps.rev.outputs.sha }}
