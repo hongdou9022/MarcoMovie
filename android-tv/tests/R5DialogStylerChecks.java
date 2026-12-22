@@ -1,6 +1,6 @@
 // Copyright (C) 2026 Pilipala
 // SPDX-License-Identifier: GPL-3.0-only
-package com.pilipala.marcomovie;
+package com.cloud.movie.tv;
 
 import android.content.Context;
 import android.graphics.Canvas;
@@ -893,7 +893,7 @@ public final class R5DialogStylerChecks {
     }
 
     private static void testSourceInvariants(Path root) throws Exception {
-        Path tvSrc = root.resolve("android-tv/src/main/java/com/pilipala/marcomovie");
+        Path tvSrc = root.resolve("android-tv/src/main/java/com/cloud/movie/tv");
         String accountSrc =
                 new String(
                         Files.readAllBytes(tvSrc.resolve("AccountPanel.java")),

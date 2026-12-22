@@ -10,7 +10,7 @@ from java_dependencies import ensure_json_jar
 
 root = Path(__file__).resolve().parents[2]
 jdk = Path(os.environ.get("MARCOMOVIE_JDK") or os.environ["JAVA_HOME"]) / "bin"
-src = root / "android-mobile/src/main/java/com/pilipala/marcomovie"
+src = root / "android-mobile/src/main/java/com/cloud/movie"
 parser = ensure_json_jar()
 with tempfile.TemporaryDirectory() as output, tempfile.TemporaryDirectory() as imports:
     shim = Path(output) / 'android/util/Base64.java'
@@ -28,9 +28,9 @@ with tempfile.TemporaryDirectory() as output, tempfile.TemporaryDirectory() as i
                     root / "shared/java/com/pilipala/source/MediaRequestHeaders.java",
                     root / "shared/java/com/pilipala/source/Warehouse.java", src / "Cms.java", src / "LocalSourcePackage.java", src / "RequestScope.java", src / "LiveQualityPolicy.java", src / "LiveCatalog.java", src / "ProxyAddress.java",
                     root / "android-mobile/tests/LocalPackageChecks.java", shim, xml_shim, log_shim, xpp_shim,
-                    root / 'lite/src/main/java/com/pilipala/marcomovie/lite/LiteCatalog.java',
-                    root / 'lite/src/main/java/com/pilipala/marcomovie/lite/NetworkTls.java',
+                    root / 'lite/src/main/java/com/cloud/movie/lite/LiteCatalog.java',
+                    root / 'lite/src/main/java/com/cloud/movie/lite/NetworkTls.java',
                     root / 'android-mobile/tests/LiteFormatChecks.java'], check=True)
     subprocess.run([jdk / "java", "-cp", output + os.pathsep + str(parser),
-                    "com.pilipala.marcomovie.LocalPackageChecks", imports], check=True)
+                    "com.cloud.movie.LocalPackageChecks", imports], check=True)
     subprocess.run([jdk / "java", "-cp", output + os.pathsep + str(parser), "LiteFormatChecks"], check=True)

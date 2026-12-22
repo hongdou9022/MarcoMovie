@@ -1239,7 +1239,7 @@ public actor CatpawSourceHost {
 
     /// Returns candidate legacy CatPaw bundle roots under Application Support for transparent sandbox migration:
     /// 1. `<Application Support>/catpaw`
-    /// 2. `<Application Support>/<bundleId>/catpaw` (and canonical `com.pilipala.marcoMovie/catpaw`)
+    /// 2. `<Application Support>/<bundleId>/catpaw` (and canonical `com.cloud.movie/catpaw`)
     /// 3. `<Application Support>/data/catpaw`
     public static func defaultLegacyBundleRoots(
         applicationSupportDirectory: URL? = nil,
@@ -1262,7 +1262,7 @@ public actor CatpawSourceHost {
         }
         candidates.append(
             appSupport
-                .appendingPathComponent("com.pilipala.marcoMovie", isDirectory: true)
+                .appendingPathComponent("com.cloud.movie", isDirectory: true)
                 .appendingPathComponent("catpaw", isDirectory: true)
         )
         candidates.append(

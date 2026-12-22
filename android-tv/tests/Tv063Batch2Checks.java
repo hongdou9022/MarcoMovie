@@ -1,4 +1,4 @@
-package com.pilipala.marcomovie;
+package com.cloud.movie.tv;
 
 import androidx.media3.common.text.Cue;
 import java.io.ByteArrayOutputStream;
@@ -62,7 +62,7 @@ public final class Tv063Batch2Checks {
                 "Item1 resolveMaxDialogHeightPx clamps 540dp TV viewport to 86% (464px)");
         check(
                 PluginDialogStyler.isInjectedHelperClass(
-                        "com.pilipala.marcomovie.TvQrInputHelper$1", null),
+                        "com.cloud.movie.tv.TvQrInputHelper$1", null),
                 "Item1 PluginDialogStyler ignores injected TvQrInputHelper class so plugin styling is never abandoned");
         check(
                 PluginDialogStyler.isInjectedHelperClass(
@@ -70,7 +70,7 @@ public final class Tv063Batch2Checks {
                 "Item1 PluginDialogStyler ignores TAG_WRAPPED_INPUT wrapper");
         check(
                 !PluginDialogStyler.isInjectedHelperClass(
-                        "com.pilipala.marcomovie.AppDialog", "app-dialog"),
+                        "com.cloud.movie.tv.AppDialog", "app-dialog"),
                 "Item1 real app-owned dialogs remain excluded from plugin restyling");
         check(
                 PluginDialogStyler.isLikelyQrDimensions(220, 260, 0, 0, 100),
@@ -100,9 +100,9 @@ public final class Tv063Batch2Checks {
                 "Item1 SourceController detects TVBox/OK structured JSON actions (input/menu/qrcode)");
 
         String stylerSrc =
-                readSrc("android-tv/src/main/java/com/pilipala/marcomovie/PluginDialogStyler.java");
+                readSrc("android-tv/src/main/java/com/cloud/movie/tv/PluginDialogStyler.java");
         String focusSrc =
-                readSrc("android-tv/src/main/java/com/pilipala/marcomovie/FocusMotion.java");
+                readSrc("android-tv/src/main/java/com/cloud/movie/tv/FocusMotion.java");
         check(
                 stylerSrc.contains("enforceVerticalBounds(")
                         && stylerSrc.contains("wrapChildrenInScrollView(")
@@ -138,7 +138,7 @@ public final class Tv063Batch2Checks {
         String refreshSrc =
                 readSrc("android-tv/src/main/java/com/fongmi/android/tv/event/RefreshEvent.java");
         String accountSrc =
-                readSrc("android-tv/src/main/java/com/pilipala/marcomovie/AccountPanel.java");
+                readSrc("android-tv/src/main/java/com/cloud/movie/tv/AccountPanel.java");
         check(
                 refreshSrc.contains("CspEngine.onPluginConfigRefreshed()")
                         && accountSrc.contains("markDriveLoggedIn(")
@@ -257,7 +257,7 @@ public final class Tv063Batch2Checks {
                 "A delayed repeat from an older press cannot move the current focus");
 
         String dockSrc =
-                readSrc("android-tv/src/main/java/com/pilipala/marcomovie/HomeDock.java")
+                readSrc("android-tv/src/main/java/com/cloud/movie/tv/HomeDock.java")
                         .replaceAll("\\s+", "");
         check(
                 dockSrc.contains("wrapHorizontalIndex(i,items.length,true)")
@@ -345,9 +345,9 @@ public final class Tv063Batch2Checks {
         }
 
         String settingsSrc =
-                readSrc("android-tv/src/main/java/com/pilipala/marcomovie/SettingsScreen.java");
+                readSrc("android-tv/src/main/java/com/cloud/movie/tv/SettingsScreen.java");
         String homeSrc =
-                readSrc("android-tv/src/main/java/com/pilipala/marcomovie/HomeScreen.java");
+                readSrc("android-tv/src/main/java/com/cloud/movie/tv/HomeScreen.java");
         check(
                 settingsSrc.contains("自定义导航栏顺序与名称")
                         && settingsSrc.contains("TvNavCustomizeDialog.show(")
@@ -427,11 +427,11 @@ public final class Tv063Batch2Checks {
                 "Item6 Cms.video parses rating aliases and vod_douban_id");
 
         String homeSrc =
-                readSrc("android-tv/src/main/java/com/pilipala/marcomovie/HomeScreen.java");
+                readSrc("android-tv/src/main/java/com/cloud/movie/tv/HomeScreen.java");
         String catSrc =
-                readSrc("android-tv/src/main/java/com/pilipala/marcomovie/CatalogScreen.java");
+                readSrc("android-tv/src/main/java/com/cloud/movie/tv/CatalogScreen.java");
         String searchSrc =
-                readSrc("android-tv/src/main/java/com/pilipala/marcomovie/GlobalSearchScreen.java");
+                readSrc("android-tv/src/main/java/com/cloud/movie/tv/GlobalSearchScreen.java");
         check(
                 homeSrc.contains("TvV17PosterCard.attachDoubanBadge(a, artWrap, item)")
                         && homeSrc.contains(
@@ -445,7 +445,7 @@ public final class Tv063Batch2Checks {
 
     private static void checkItem7ConfigCenterAutoCompat() throws Exception {
         String accountSrc =
-                readSrc("android-tv/src/main/java/com/pilipala/marcomovie/AccountPanel.java");
+                readSrc("android-tv/src/main/java/com/cloud/movie/tv/AccountPanel.java");
         check(
                 accountSrc.contains("account-config-center-embed")
                         && accountSrc.contains("eng.home()")
@@ -492,9 +492,9 @@ public final class Tv063Batch2Checks {
                 "Item8 QR bubble status classifier accurately distinguishes scan success from errors/expiry");
 
         String bubbleSrc =
-                readSrc("android-tv/src/main/java/com/pilipala/marcomovie/NetdiskQrBubble.java");
+                readSrc("android-tv/src/main/java/com/cloud/movie/tv/NetdiskQrBubble.java");
         String accountSrc =
-                readSrc("android-tv/src/main/java/com/pilipala/marcomovie/AccountPanel.java");
+                readSrc("android-tv/src/main/java/com/cloud/movie/tv/AccountPanel.java");
         check(
                 bubbleSrc.contains("tryCapturePluginQrWindow(")
                         && bubbleSrc.contains("扫码成功")

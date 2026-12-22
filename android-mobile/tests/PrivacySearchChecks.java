@@ -1,4 +1,4 @@
-package com.pilipala.marcomovie;
+package com.cloud.movie;
 
 /** Runs against compiled production classes; does not simulate Activity lifecycle. */
 public final class PrivacySearchChecks {

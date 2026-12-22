@@ -3,7 +3,7 @@
     python scripts/format_java.py           # rewrite files in place
     python scripts/format_java.py --check   # exit 1 if any file needs formatting
 
-Scope: first-party sources under android-tv/ and android-mobile/ (com/pilipala)
+Scope: first-party sources under android-tv/ and android-mobile/ (com/cloud)
 and offline/device checks under their tests/ directories. Vendored Media3 decoder
 sources and the catvod Spider ABI stay byte-identical to their references.
 
@@ -21,10 +21,10 @@ URL = f'https://github.com/google/google-java-format/releases/download/v{VERSION
 JAR = ROOT / 'tools/format' / f'google-java-format-{VERSION}-all-deps.jar'
 SCOPES = (
     ('shared/java', '**/*.java'),
-    ('android-tv/src/main/java/com/pilipala', '**/*.java'),
+    ('android-tv/src/main/java/com/cloud', '**/*.java'),
     ('android-tv/tests', '*.java'),
     ('android-tv/tests/device', '*.java'),
-    ('android-mobile/src/main/java/com/pilipala', '**/*.java'),
+    ('android-mobile/src/main/java/com/cloud', '**/*.java'),
     ('android-mobile/tests', '*.java'),
     ('android-mobile/tests/device', '*.java'),
 )

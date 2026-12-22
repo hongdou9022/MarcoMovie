@@ -99,12 +99,12 @@ def prepare(stage, frameworks, cache, target="device", arch="arm64"):
         bundle = stage / "bundle"
         bundle.mkdir(parents=True)
         report = native.stage(bundle, target, arch, cache, include_fixture=False,
-                              identifier="com.pilipala.marcomovie.python")
+                              identifier="com.cloud.movie.python")
         report["crypto"] = crypto.stage(bundle, cache, target=target, arch=arch,
-                                        identifier="com.pilipala.marcomovie.crypto",
+                                        identifier="com.cloud.movie.crypto",
                                         log_dir=stage / "crypto-logs")
         report["lxml"] = lxml.stage(bundle, cache, target=target, arch=arch,
-                                    identifier="com.pilipala.marcomovie.lxml",
+                                    identifier="com.cloud.movie.lxml",
                                     log_dir=stage / "lxml-logs")
         report["lxml"]["product_enabled"] = True
         report["pure_dependencies"] = locked_pure

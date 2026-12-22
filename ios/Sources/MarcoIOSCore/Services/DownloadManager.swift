@@ -758,7 +758,7 @@ public actor DownloadManager {
         }
         let streamQueue = OperationQueue()
         streamQueue.maxConcurrentOperationCount = 1
-        streamQueue.name = "com.pilipala.marcoMovie.ios.download-stream"
+        streamQueue.name = "com.cloud.movie.ios.download-stream"
         let streamSession = URLSession(configuration: streamCfg, delegate: delegate, delegateQueue: streamQueue)
         defer {
             streamSession.invalidateAndCancel()

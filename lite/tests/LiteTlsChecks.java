@@ -1,4 +1,4 @@
-package com.pilipala.marcomovie.lite;
+package com.cloud.movie.lite;
 
 import javax.net.ssl.*;
 import java.io.IOException;

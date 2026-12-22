@@ -28,7 +28,7 @@ DOWN的判定针对内容连续性：尚未到**逻辑窗口最后一行**时不
 ## 构建与包需求（A接入，不由F发布）
 
 1. 产品仍固定current=f194405e5890aef922b9a11af8be9558fedc9d75，baseline=55799fd3c829075547c26b1e76e0de95cc833e5c。分别使用各自真实完整应用classpath编译新测试，不混用新版业务类做旧基线。
-2. 新最小probe需要`PartialRenderKeyProbe.java`和`PartialKeyContract.java`及所有生成的内部/匿名类；manifest新增instrumentation `com.pilipala.marcomovie.PartialRenderKeyProbe`，targetPackage仍com.pilipala.marcomovie。这两个类无HomeRenderDiagnostics/旧GridRenderCompareProbe运行依赖。旧入口及其原包/结果全部保留。
+2. 新最小probe需要`PartialRenderKeyProbe.java`和`PartialKeyContract.java`及所有生成的内部/匿名类；manifest新增instrumentation `com.cloud.movie.PartialRenderKeyProbe`，targetPackage仍com.cloud.movie。这两个类无HomeRenderDiagnostics/旧GridRenderCompareProbe运行依赖。旧入口及其原包/结果全部保留。
 3. 本次不改HomeScreen观察覆盖层。若重用上一轮诊断fixture，current SHA=69c8b3a2a6c1006f94935154cc481fa06a30c7faad30f3d426dfa3fa60a3727e，baseline SHA=8b80f95dc1d6bd83f99b578945cf62567aaebe399c3130107fbb95ce5246d0f0。它们的HomeGridTrace本实验不调用begin，保持未启用；不能描述为无插桩正式包。A若重建了fixture必须给出新哈希/来源，不能沿用旧身份。
 4. 两个新probe必须各自重新签名/计算哈希，使用与fixture相同的开发证书，记录F提交/A接入/产品SHA、APK/DEX/资源与证书哈希、0.5.25/87和API23/ABI范围。包名版本不代表正式发布或与已装正式版可覆盖。禁止导入用户账号、配置、缓存、ADB私钥和签名私钥到分发证据。
 5. runner新增显式partial入口/参数白名单；不复用旧render_waits分析器强行判通过。`cloud_run=true`只是测试参数，app另拒绝非API23/x86/ranchu/1920×1080/density320，不能证明宿主是云端；host runner必须核实云主机身份、实例是新建专用空AVD、精确包对及安装后拉回哈希。没有自动安装/清理用户设备的代码。

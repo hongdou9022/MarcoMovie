@@ -7,9 +7,10 @@ or physical-device checks.
 
 ## Edition and channel
 
-The installed APK's `com.pilipala.marcomovie.EDITION` metadata chooses the update
-edition. Screen size, orientation, touch input and TV mode do not change it.
-Only `mobile` and `tv` are accepted; absent or unknown values stop the update.
+The installed APK's `com.cloud.movie.tv.EDITION` (TV) or `com.cloud.movie.EDITION`
+(mobile) metadata chooses the update edition. Screen size, orientation, touch
+input and TV mode do not change it. Only `tv` / `mobile` matching the installed
+package are accepted; absent or unknown values stop the update.
 
 - Phone/tablet: `updates/android-mobile.json` (stable) or
   `updates/android-mobile-preview.json` (preview).

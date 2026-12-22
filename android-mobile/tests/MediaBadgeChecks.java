@@ -1,5 +1,5 @@
-import com.pilipala.marcomovie.MediaBadges;
-import com.pilipala.marcomovie.lite.LiteBadges;
+import com.cloud.movie.MediaBadges;
+import com.cloud.movie.lite.LiteBadges;
 import java.io.File;
 import java.io.FileInputStream;
 import java.nio.charset.Charset;

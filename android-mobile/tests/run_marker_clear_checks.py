@@ -24,5 +24,5 @@ with tempfile.TemporaryDirectory(prefix='lane-e-checks-') as tmp:
         str(JDK / ('java' + SUFFIX)),
         '-Dfile.encoding=UTF-8',
         '-cp', run_cp,
-        'com.pilipala.marcomovie.MarkerClearChecks',
+        'com.cloud.movie.MarkerClearChecks',
     ], cwd=ROOT, check=True)

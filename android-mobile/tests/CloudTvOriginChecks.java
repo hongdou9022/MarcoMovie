@@ -1,4 +1,4 @@
-package com.pilipala.marcomovie;
+package com.cloud.movie;
 public final class CloudTvOriginChecks {
  public static void main(String[] args)throws Exception{
    String[][] ok={{" https://EXAMPLE.test:443/ ","https://example.test"},{"https://Example.test:8443","https://example.test:8443"},{"https://[::1]:443","https://[::1]"}};

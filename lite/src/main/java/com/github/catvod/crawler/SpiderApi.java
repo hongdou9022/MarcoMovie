@@ -3,7 +3,7 @@ package com.github.catvod.crawler;
 import com.google.gson.JsonArray;
 import com.google.gson.JsonElement;
 import com.google.gson.JsonObject;
-import com.pilipala.marcomovie.lite.LiteCspEngine;
+import com.cloud.movie.lite.LiteCspEngine;
 import java.io.InputStream;
 import java.net.URLEncoder;
 import java.nio.charset.Charset;

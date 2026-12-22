@@ -1,4 +1,4 @@
-package com.pilipala.marcomovie;
+package com.cloud.movie.tv;
 
 import android.content.DialogInterface;
 import com.pilipala.glass.GlassworkSurface;
@@ -93,7 +93,7 @@ public final class Tv063OptimizationChecks {
                 "Item1 TV primary button label switches to '取消下载' while busy");
 
         String updateSrc =
-                readSrc("android-tv/src/main/java/com/pilipala/marcomovie/UpdateScreen.java");
+                readSrc("android-tv/src/main/java/com/cloud/movie/tv/UpdateScreen.java");
         check(
                 updateSrc.contains("showTvLayout()")
                         && updateSrc.contains("showFullReleaseNotesDialog")
@@ -104,9 +104,9 @@ public final class Tv063OptimizationChecks {
 
     private static void checkItem2SettingsFocus() throws Exception {
         String settingsSrc =
-                readSrc("android-tv/src/main/java/com/pilipala/marcomovie/SettingsScreen.java");
+                readSrc("android-tv/src/main/java/com/cloud/movie/tv/SettingsScreen.java");
         String mainSrc =
-                readSrc("android-tv/src/main/java/com/pilipala/marcomovie/MainActivity.java");
+                readSrc("android-tv/src/main/java/com/cloud/movie/tv/MainActivity.java");
         check(
                 settingsSrc.contains("a.tvInitialFocus = tvActiveCategoryButton"),
                 "Item2 SettingsScreen declares left primary category button as tvInitialFocus");
@@ -129,7 +129,7 @@ public final class Tv063OptimizationChecks {
                 "Item3 AppDialog defaults focus to BUTTON_POSITIVE when message is non-scrollable");
 
         String updateSrc =
-                readSrc("android-tv/src/main/java/com/pilipala/marcomovie/UpdateScreen.java");
+                readSrc("android-tv/src/main/java/com/cloud/movie/tv/UpdateScreen.java");
         check(
                 updateSrc.contains(".setPositiveButton(\"确认安装\"")
                         && updateSrc.contains(
@@ -293,7 +293,7 @@ public final class Tv063OptimizationChecks {
                 "Item4 ImageLoader supports file:// and content:// local artwork URIs");
 
         String mineSrc =
-                readSrc("android-tv/src/main/java/com/pilipala/marcomovie/TvV17MineScreen.java");
+                readSrc("android-tv/src/main/java/com/cloud/movie/tv/TvV17MineScreen.java");
         check(
                 !mineSrc.contains("mine-profile-hero")
                         && !mineSrc.contains("renderProfileHero")
@@ -315,9 +315,9 @@ public final class Tv063OptimizationChecks {
                 "Item6 Mobile touch pause preserves touch overlay behavior");
 
         String controlsSrc =
-                readSrc("android-tv/src/main/java/com/pilipala/marcomovie/PlaybackControls.java");
+                readSrc("android-tv/src/main/java/com/cloud/movie/tv/PlaybackControls.java");
         String chromeSrc =
-                readSrc("android-tv/src/main/java/com/pilipala/marcomovie/PlayerChrome.java");
+                readSrc("android-tv/src/main/java/com/cloud/movie/tv/PlayerChrome.java");
         check(
                 controlsSrc.contains("ICON_DECODER = 11")
                         && (controlsSrc.contains("addClassicToolbarAction")
@@ -479,9 +479,9 @@ public final class Tv063OptimizationChecks {
                 "Item8 GlassworkSurface retry count is strictly bounded (max 24)");
 
         String mainSrc =
-                readSrc("android-tv/src/main/java/com/pilipala/marcomovie/MainActivity.java");
+                readSrc("android-tv/src/main/java/com/cloud/movie/tv/MainActivity.java");
         String dialogSrc =
-                readSrc("android-tv/src/main/java/com/pilipala/marcomovie/AppDialog.java");
+                readSrc("android-tv/src/main/java/com/cloud/movie/tv/AppDialog.java");
         check(
                 mainSrc.contains("if (exitBtn != null) {\n            exitBtn.requestFocus();")
                         || mainSrc.contains("exitBtn.requestFocus();"),
@@ -516,12 +516,12 @@ public final class Tv063OptimizationChecks {
                 "Item9 guards zero/negative elapsed intervals");
 
         String loadingSrc =
-                readSrc("android-tv/src/main/java/com/pilipala/marcomovie/PlaybackLoading.java");
+                readSrc("android-tv/src/main/java/com/cloud/movie/tv/PlaybackLoading.java");
         String chromeSrc =
-                readSrc("android-tv/src/main/java/com/pilipala/marcomovie/PlayerChrome.java");
-        String mpvSrc = readSrc("android-tv/src/main/java/com/pilipala/marcomovie/MpvPlayer.java");
+                readSrc("android-tv/src/main/java/com/cloud/movie/tv/PlayerChrome.java");
+        String mpvSrc = readSrc("android-tv/src/main/java/com/cloud/movie/tv/MpvPlayer.java");
         String exoSrc =
-                readSrc("android-tv/src/main/java/com/pilipala/marcomovie/MoviePlayer.java");
+                readSrc("android-tv/src/main/java/com/cloud/movie/tv/MoviePlayer.java");
         check(
                 loadingSrc.contains("NetworkSpeedMonitor")
                         && chromeSrc.contains("loadingSpeedMonitor")

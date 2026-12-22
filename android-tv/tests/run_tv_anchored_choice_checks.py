@@ -4,12 +4,12 @@ import subprocess
 import tempfile
 from android_compile_support import resolve_jdk_bin, SUFFIX
 
-base = Path(__file__).resolve().parents[1] / "src/main/java/com/pilipala/marcomovie"
+base = Path(__file__).resolve().parents[1] / "src/main/java/com/cloud/movie/tv"
 java = resolve_jdk_bin()
 with tempfile.TemporaryDirectory() as tmp:
     p = Path(tmp) / "PlacementChecks.java"
     p.write_text("""
-package com.pilipala.marcomovie;
+package com.cloud.movie.tv;
 class PlacementChecks {
     static void check(boolean ok) { if (!ok) throw new AssertionError(); }
     public static void main(String[] args) {
@@ -35,7 +35,7 @@ class PlacementChecks {
     subprocess.run([str(java / ("javac" + SUFFIX)), "-d", tmp,
                     str(base / "TvChoicePlacement.java"), str(p)], check=True)
     subprocess.run([str(java / ("java" + SUFFIX)), "-cp", tmp,
-                    "com.pilipala.marcomovie.PlacementChecks"], check=True)
+                    "com.cloud.movie.tv.PlacementChecks"], check=True)
 src = (base / "TvAnchoredChoice.java").read_text()
 settings = (base / "SettingsScreen.java").read_text()
 navigation = (base / "HomeDock.java").read_text()

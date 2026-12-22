@@ -17,13 +17,13 @@ with tempfile.TemporaryDirectory() as tmp:
     )
     subprocess.run(
         [str(resolve_jdk_bin() / ("java" + SUFFIX)), "-Dfile.encoding=UTF-8", "-cp",
-         os.pathsep.join(map(str, runtime)), "com.pilipala.marcomovie.TvEpisodeMetadataChecks", *sys.argv[1:]],
+         os.pathsep.join(map(str, runtime)), "com.cloud.movie.tv.TvEpisodeMetadataChecks", *sys.argv[1:]],
         cwd=ROOT,
         check=True,
     )
     for mode in ("--seed", "--recall"):
         subprocess.run(
             [str(resolve_jdk_bin() / ("java" + SUFFIX)), "-Dfile.encoding=UTF-8", "-cp",
-             os.pathsep.join(map(str, runtime)), "com.pilipala.marcomovie.TvEpisodeMetadataChecks",
+             os.pathsep.join(map(str, runtime)), "com.cloud.movie.tv.TvEpisodeMetadataChecks",
              mode, str(work)], cwd=ROOT, check=True)
     print("Public TV episode metadata survives a fresh JVM and a facts-only response.")

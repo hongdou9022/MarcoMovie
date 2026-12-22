@@ -62,7 +62,7 @@ with tempfile.TemporaryDirectory(prefix="mm-download-bench-") as tmp:
                 if profile:
                     java += [f"-Xlog:gc:file={gc}"]
                 cmd = [*java, "-cp", str(classes),
-                       "com.pilipala.marcomovie.DownloadTransferChecks", data, "bench"]
+                       "com.cloud.movie.DownloadTransferChecks", data, "bench"]
                 with subprocess.Popen(cmd, env=env, stdout=subprocess.PIPE, text=True) as proc:
                     output = proc.stdout.read()
                     _, status, usage = os.wait4(proc.pid, 0)

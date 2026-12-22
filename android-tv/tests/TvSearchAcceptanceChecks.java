@@ -1,4 +1,4 @@
-package com.pilipala.marcomovie;
+package com.cloud.movie.tv;
 
 import org.json.JSONArray;
 import org.json.JSONObject;
@@ -1783,7 +1783,7 @@ public final class TvSearchAcceptanceChecks {
         // collapsible left search sidebar + reminder bubble + Menu/left-edge recall, and library
         // triple-UP category shortcut.
         {
-            Path tvSrcDir = repoRoot.resolve("android-tv/src/main/java/com/pilipala/marcomovie");
+            Path tvSrcDir = repoRoot.resolve("android-tv/src/main/java/com/cloud/movie/tv");
             String searchSrc =
                     new String(
                             Files.readAllBytes(tvSrcDir.resolve("GlobalSearchScreen.java")),

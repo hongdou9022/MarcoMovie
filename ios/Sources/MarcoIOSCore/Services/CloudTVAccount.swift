@@ -40,7 +40,7 @@ private final class CloudTVRequest: NSObject, URLSessionDataDelegate, @unchecked
 }
 public enum CloudTVError: Error { case invalid, offline, unauthorized, accountChanged, status(Int) }
 private enum CloudTVVault {
-    static func query(_ slot:String)->[String:Any] {[kSecClass as String:kSecClassGenericPassword,kSecAttrService as String:"com.pilipala.marcoMovie.cloudtv.v2", kSecAttrAccount as String:slot]}
+    static func query(_ slot:String)->[String:Any] {[kSecClass as String:kSecClassGenericPassword,kSecAttrService as String:"com.cloud.movie.cloudtv.v2", kSecAttrAccount as String:slot]}
     static func read(_ slot:String)->Data? {var q=query(slot);q[kSecReturnData as String]=true;q[kSecMatchLimit as String]=kSecMatchLimitOne;var r:CFTypeRef?
         return SecItemCopyMatching(q as CFDictionary,&r)==errSecSuccess ? r as? Data : nil}
     static func erase(_ slot:String){SecItemDelete(query(slot) as CFDictionary)}

@@ -1,4 +1,4 @@
-package com.pilipala.marcomovie;
+package com.cloud.movie;
 
 import com.sun.net.httpserver.HttpServer;
 import java.io.ByteArrayOutputStream;
@@ -375,19 +375,19 @@ public final class MobileMediaBadgePackChecks {
         String settingsSrc =
                 readUtf8(
                         root,
-                        "android-mobile/src/main/java/com/pilipala/marcomovie/MobileSettingsScreen.java");
+                        "android-mobile/src/main/java/com/cloud/movie/MobileSettingsScreen.java");
         String detailSrc =
                 readUtf8(
                         root,
-                        "android-mobile/src/main/java/com/pilipala/marcomovie/MobileDetailScreen.java");
+                        "android-mobile/src/main/java/com/cloud/movie/MobileDetailScreen.java");
         String chromeSrc =
                 readUtf8(
                         root,
-                        "android-mobile/src/main/java/com/pilipala/marcomovie/PlayerChrome.java");
+                        "android-mobile/src/main/java/com/cloud/movie/PlayerChrome.java");
         String mainSrc =
                 readUtf8(
                         root,
-                        "android-mobile/src/main/java/com/pilipala/marcomovie/MainActivity.java");
+                        "android-mobile/src/main/java/com/cloud/movie/MainActivity.java");
         check(
                 MobileSettingsIndex.search("媒体徽章").stream()
                                 .anyMatch(e -> "ms-media-badges".equals(e.key))

@@ -1,6 +1,6 @@
-package com.pilipala.marcomovie;
+package com.cloud.movie.tv;
 
-import com.pilipala.marcomovie.hud.FastForwardScrubCapsule;
+import com.cloud.movie.tv.hud.FastForwardScrubCapsule;
 import java.io.ByteArrayInputStream;
 import java.io.File;
 import java.io.IOException;
@@ -1197,7 +1197,7 @@ public final class TvPlaybackMultiSourceChecks {
     }
 
     private static void testSourceCodeStructuralGuards() throws Exception {
-        Path tvSrc = Paths.get("android-tv/src/main/java/com/pilipala/marcomovie");
+        Path tvSrc = Paths.get("android-tv/src/main/java/com/cloud/movie/tv");
         String loadingSrc =
                 new String(
                         Files.readAllBytes(tvSrc.resolve("PlaybackLoading.java")),

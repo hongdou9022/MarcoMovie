@@ -17,7 +17,7 @@ with tempfile.TemporaryDirectory(prefix="tv-public-logo-") as tmp:
     )
     subprocess.run(
         [str(resolve_jdk_bin() / ("java" + SUFFIX)), "-Dfile.encoding=UTF-8", "-cp",
-         os.pathsep.join(map(str, runtime)), "com.pilipala.marcomovie.TvPublicLogoGalleryChecks",
+         os.pathsep.join(map(str, runtime)), "com.cloud.movie.tv.TvPublicLogoGalleryChecks",
          *sys.argv[1:]],
         cwd=ROOT, check=True,
     )

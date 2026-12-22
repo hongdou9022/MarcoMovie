@@ -1,7 +1,7 @@
 """Exercise the production TV chunk builder; the Android network observation is recorded in AL11."""
 import pathlib, subprocess, tempfile
 root=pathlib.Path(__file__).resolve().parents[1]
-src=(root/'src/main/java/com/pilipala/marcomovie/MoviePlayer.java').read_text('utf8')
+src=(root/'src/main/java/com/cloud/movie/tv/MoviePlayer.java').read_text('utf8')
 start=src.index('private static androidx.media3.datasource.DataSpec buildChunkSpec(')
 end=src.index('static long[] parseResponseContentRange', start)
 method=src[start:end].replace('androidx.media3.datasource.DataSpec','Spec')

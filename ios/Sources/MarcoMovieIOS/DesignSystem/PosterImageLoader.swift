@@ -813,9 +813,9 @@ public final class PosterImageLoader: @unchecked Sendable {
         let preferPortrait: Bool
     }
 
-    private let stateQueue = DispatchQueue(label: "com.pilipala.marcomovie.ios.poster-loader.state")
-    private let diskQueue = DispatchQueue(label: "com.pilipala.marcomovie.ios.poster-loader.disk", qos: .utility)
-    private let diskReadQueue = DispatchQueue(label: "com.pilipala.marcomovie.ios.poster-loader.diskread", qos: .userInitiated)
+    private let stateQueue = DispatchQueue(label: "com.cloud.movie.ios.poster-loader.state")
+    private let diskQueue = DispatchQueue(label: "com.cloud.movie.ios.poster-loader.disk", qos: .utility)
+    private let diskReadQueue = DispatchQueue(label: "com.cloud.movie.ios.poster-loader.diskread", qos: .userInitiated)
     private let diskIndexLock = NSLock()
     private var diskFilenameIndex: Set<String>?
     private let priorityScheduler = PosterPriorityScheduler()

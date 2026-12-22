@@ -107,10 +107,10 @@ public class KeyPermanentlyInvalidatedException extends InvalidKeyException {
 
 def verify_source_invariants() -> None:
     secure_src = (
-        ROOT / "android-tv/src/main/java/com/pilipala/marcomovie/SecureStorage.java"
+        ROOT / "android-tv/src/main/java/com/cloud/movie/tv/SecureStorage.java"
     ).read_text(encoding="utf-8")
     dialog_src = (
-        ROOT / "android-tv/src/main/java/com/pilipala/marcomovie/CloudSyncDialog.java"
+        ROOT / "android-tv/src/main/java/com/cloud/movie/tv/CloudSyncDialog.java"
     ).read_text(encoding="utf-8")
 
     if "SecretKeySpec" in secure_src or "FALLBACK_KEY" in secure_src:
@@ -157,7 +157,7 @@ def run_jvm_checks() -> None:
             path.write_text(content, encoding="utf-8")
 
         prod_sources = [
-            ROOT / "android-tv/src/main/java/com/pilipala/marcomovie" / name
+            ROOT / "android-tv/src/main/java/com/cloud/movie/tv" / name
             for name in ("TvLayoutPolicy.java", "Prefs.java", "AppLog.java", "SecureStorage.java")
         ]
         sources = [
@@ -182,7 +182,7 @@ def run_jvm_checks() -> None:
             check=True,
         )
         res = subprocess.run(
-            [java, "-cp", str(class_dir), "com.pilipala.marcomovie.SecureStorageChecks"],
+            [java, "-cp", str(class_dir), "com.cloud.movie.tv.SecureStorageChecks"],
             text=True,
             encoding="utf-8",
             capture_output=True,
@@ -206,7 +206,7 @@ def run_jvm_checks() -> None:
             b"java/util/function/",
             b"java/util/stream/",
         )
-        for cls_file in sorted((class_dir / "com/pilipala/marcomovie").glob("SecureStorage*.class")):
+        for cls_file in sorted((class_dir / "com/cloud/movie/tv").glob("SecureStorage*.class")):
             if cls_file.name.startswith("SecureStorageChecks"):
                 continue
             raw_cls = cls_file.read_bytes()

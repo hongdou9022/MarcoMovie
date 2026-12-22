@@ -375,7 +375,7 @@ def verify_apk_dex_no_put_if_absent(apk: Path):
                 dump = subprocess.check_output(
                     [str(dexdump), '-d', str(dex_path)], text=True, errors='replace'
                 )
-                marker = "Class descriptor  : 'Lcom/pilipala/marcomovie/Cms;'"
+                marker = "Class descriptor  : 'Lcom/cloud/movie/Cms;'"
                 idx = dump.find(marker)
                 if idx >= 0:
                     found_cms = True
@@ -385,11 +385,11 @@ def verify_apk_dex_no_put_if_absent(apk: Path):
                         raise AssertionError(
                             f'Found API 24+ putIfAbsent call inside Cms in {dex_name}!'
                         )
-                # Scan every com/pilipala/marcomovie/* class for API 24+ getContentLengthLong
+                # Scan every com/cloud/movie/* class for API 24+ getContentLengthLong
                 # and API 26+ java/util/Base64 direct calls.
                 pos = 0
                 while True:
-                    c_idx = dump.find("Class descriptor  : 'Lcom/pilipala/marcomovie/", pos)
+                    c_idx = dump.find("Class descriptor  : 'Lcom/cloud/movie/", pos)
                     if c_idx < 0:
                         break
                     end_cls = dump.find('Class descriptor  :', c_idx + 20)
@@ -405,7 +405,7 @@ def verify_apk_dex_no_put_if_absent(apk: Path):
                         )
                     pos = c_idx + 20
             if not found_cms:
-                raise AssertionError('Did not find Lcom/pilipala/marcomovie/Cms; in APK DEX files')
+                raise AssertionError('Did not find Lcom/cloud/movie/Cms; in APK DEX files')
     print(
         'PASS #1/P1-7 final APK DEX API 23 safety (zero putIfAbsent in Cms, zero getContentLengthLong, zero java.util.Base64)'
     )
@@ -541,7 +541,7 @@ def main():
                 f'-Dtest.plugin.fixture.dir={fixture_dir}',
                 '-cp',
                 run_cp,
-                'com.pilipala.marcomovie.MobileCodexReviewChecks',
+                'com.cloud.movie.MobileCodexReviewChecks',
             ],
             cwd=ROOT,
             check=True,

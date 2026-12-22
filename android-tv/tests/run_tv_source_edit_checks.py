@@ -6,13 +6,13 @@ from tempfile import TemporaryDirectory
 from java_dependencies import ensure_json_jar
 
 tests = Path(__file__).resolve().parent
-src = tests.parent / 'src/main/java/com/pilipala/marcomovie'
+src = tests.parent / 'src/main/java/com/cloud/movie/tv'
 library = (src/'ViewingLibrary.java').read_text('utf8')
 batch = library[library.index('    private JSONObject sourceEditBatch('):library.index('    private JSONObject manageBatch(')]
 envelope = next(line for line in library.splitlines() if 'private JSONObject envelope(' in line)
 assert 'if(action.equals("editSource"))return sourceEditBatch(name,edit,row,base);' in library
 queue = """
-package com.pilipala.marcomovie;
+package com.cloud.movie.tv;
 import org.json.*;
 class ViewingLibrary {
     static class IdentityHold extends Exception{IdentityHold(String text){super(text);}}
@@ -51,4 +51,4 @@ with TemporaryDirectory(prefix='tv-source-edit-') as td:
                src/'LibraryWire.java', src/'Favorites.java']
     subprocess.run(['javac', '-encoding', 'UTF-8', '-cp', jar, '-d', td, *sources], check=True)
     subprocess.run(['java', '-Dtv.test.dir='+td, '-cp', td+os.pathsep+jar,
-                    'com.pilipala.marcomovie.TvSourceEditChecks'], check=True)
+                    'com.cloud.movie.tv.TvSourceEditChecks'], check=True)

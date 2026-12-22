@@ -1,14 +1,14 @@
-package com.pilipala.marcomovie;
+package com.cloud.movie;
 
 import android.app.Activity;
 import android.content.Context;
-import com.pilipala.marcomovie.MobilePostureLayout.HeroLayoutMode;
-import com.pilipala.marcomovie.MobilePostureLayout.Posture;
-import com.pilipala.marcomovie.MobilePostureLayout.Spec;
-import com.pilipala.marcomovie.MobileWindowState.FoldFeatureInfo;
-import com.pilipala.marcomovie.MobileWindowState.InsetsPx;
-import com.pilipala.marcomovie.MobileWindowState.RectPx;
-import com.pilipala.marcomovie.MobileWindowState.WindowSnapshot;
+import com.cloud.movie.MobilePostureLayout.HeroLayoutMode;
+import com.cloud.movie.MobilePostureLayout.Posture;
+import com.cloud.movie.MobilePostureLayout.Spec;
+import com.cloud.movie.MobileWindowState.FoldFeatureInfo;
+import com.cloud.movie.MobileWindowState.InsetsPx;
+import com.cloud.movie.MobileWindowState.RectPx;
+import com.cloud.movie.MobileWindowState.WindowSnapshot;
 import java.lang.reflect.Method;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
@@ -861,7 +861,7 @@ public final class MobilePostureLayoutChecks {
                 new String(
                         Files.readAllBytes(
                                 root.resolve(
-                                        "android-mobile/src/main/java/com/pilipala/marcomovie/FoldableTabletopController.java")),
+                                        "android-mobile/src/main/java/com/cloud/movie/FoldableTabletopController.java")),
                         StandardCharsets.UTF_8);
         check(
                 tabletopSrc.contains("pts[0].isAssignableFrom(Activity.class)")

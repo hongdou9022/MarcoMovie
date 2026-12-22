@@ -29,7 +29,7 @@ def main():
                 '-Dfile.encoding=UTF-8',
                 '-cp',
                 run_cp,
-                'com.pilipala.marcomovie.MobileConfigCenterUiChecks',
+                'com.cloud.movie.MobileConfigCenterUiChecks',
                 str(ROOT),
             ],
             cwd=ROOT,

@@ -1,4 +1,4 @@
-package com.pilipala.marcomovie;
+package com.cloud.movie.tv;
 
 public final class TvMineActionMetricsChecks {
     public static void main(String[] args) {

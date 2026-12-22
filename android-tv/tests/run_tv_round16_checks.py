@@ -49,7 +49,7 @@ public class LruCache<K, V> {
                 "-Dfile.encoding=UTF-8",
                 "-cp",
                 run_cp,
-                "com.pilipala.marcomovie.TvRound16Checks",
+                "com.cloud.movie.tv.TvRound16Checks",
             ],
             cwd=str(ROOT),
             check=True,

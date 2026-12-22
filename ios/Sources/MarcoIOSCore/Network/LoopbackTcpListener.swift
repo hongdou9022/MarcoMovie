@@ -89,7 +89,7 @@ private final class BsdSocketConnection: @unchecked Sendable {
 
     let peerHost: String?
 
-    private let ioQueue = DispatchQueue(label: "com.pilipala.marcoMovie.ios.loopback-bsd-conn")
+    private let ioQueue = DispatchQueue(label: "com.cloud.movie.ios.loopback-bsd-conn")
     private let stateLock = NSLock()
     private let disconnectOnce = MarcoOnceFlag()
     private let fdCoord: BsdFdCloseCoordinator

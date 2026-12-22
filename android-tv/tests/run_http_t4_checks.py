@@ -8,9 +8,9 @@ JDK = Path(os.environ.get('MARCOMOVIE_JDK', os.environ.get('JAVA_HOME', 'missing
 OUT = ROOT / 'android-tv/tests/t4-classes'
 OUT.mkdir(exist_ok=True)
 JSON = ROOT / 'android-tv/tests/lib/json-20240303.jar'
-APP = ROOT / 'android-tv/src/main/java/com/pilipala/marcomovie'
+APP = ROOT / 'android-tv/src/main/java/com/cloud/movie/tv'
 FILES = [APP / name for name in ('Cms.java', 'RequestScope.java', 'SourceEngine.java', 'HttpT4Engine.java')]
 FILES += [ROOT / 'shared/java/com/pilipala/source/Json.java', ROOT / 'shared/java/com/pilipala/source/Warehouse.java', ROOT / 'android-tv/tests/device/HttpT4Checks.java']
 SUFFIX = '.exe' if os.name == 'nt' else ''
 subprocess.run([str(JDK / 'bin' / ('javac' + SUFFIX)), '-encoding', 'UTF-8', '-cp', str(JSON), '-d', str(OUT), *map(str, FILES)], check=True)
-subprocess.run([str(JDK / 'bin' / ('java' + SUFFIX)), '-cp', str(OUT) + os.pathsep + str(JSON), 'com.pilipala.marcomovie.HttpT4Checks'], check=True)
+subprocess.run([str(JDK / 'bin' / ('java' + SUFFIX)), '-cp', str(OUT) + os.pathsep + str(JSON), 'com.cloud.movie.tv.HttpT4Checks'], check=True)

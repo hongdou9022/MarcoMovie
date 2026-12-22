@@ -43,7 +43,7 @@
 
 | 客户端 | 验签实现 | 目标 `targetPlatform` | 当前实证状态 |
 | --- | --- | --- | --- |
-| **Android 移动端** | `android-mobile/src/main/java/com/pilipala/marcomovie/AiBetaGate.java` | `"android"` | 已落库并通过本轮 0.7.3 单测实证（支持折行提取与 `min_vc`） |
+| **Android 移动端** | `android-mobile/src/main/java/com/cloud/movie/AiBetaGate.java` | `"android"` | 已落库并通过本轮 0.7.3 单测实证（支持折行提取与 `min_vc`） |
 | **Windows** | `flutter/lib/core/ai_lab_passcode.dart`（已发布 0.7.3 `a11deb29`） | `"windows"` | 已对照 `a11deb29` 源码实证（单值 `plat`、无 `min_vc`、需单行无签名段折行） |
 | **iOS** | 规划复用 `flutter/lib/core/ai_lab_passcode.dart` | `"ios"` | **设计约定范围**（本仓库尚无已发布 iOS 验签构建，落地后需独立复测） |
 

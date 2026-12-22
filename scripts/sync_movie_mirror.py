@@ -29,7 +29,7 @@ PLATFORMS = (
     ('MarcoMovie-{version}-tvos-appletv-unsigned.ipa', 'Apple TV 版 (IPA)', 'tvOS 16.0+ · Siri Remote 大屏遥控 UI · 支持自签工具或巨魔安装'),
     ('MarcoMovie-{version}-harmonyos-universal.hap', 'HarmonyOS NEXT 通用版 (HAP)', 'HarmonyOS NEXT API 12+ · 手机 / 平板 / 智慧屏单包自适应 · 需签名后安装'),
     ('MarcoMovie-{version}-windows-setup.exe', 'Windows 安装版 (推荐)', 'Windows 10 / 11 · 64 位安装向导 · 内置运行库与快捷方式，支持后续一键更新'),
-    ('MarcoMovie-{version}-windows-x64.zip', 'Windows 绿色版 (ZIP)', 'Windows 10 / 11 · 64 位便携压缩包 · 完整解压后运行 marco_movie.exe'),
+    ('MarcoMovie-{version}-windows-x64.zip', 'Windows 绿色版 (ZIP)', 'Windows 10 / 11 · 64 位便携压缩包 · 完整解压后运行 cloud_tv.exe'),
     ('MarcoMovie-{version}-macos.zip', 'macOS 版', 'macOS · 解压后拖入“应用程序”；未公证，首次打开请右键选择“打开”'),
     ('MarcoMovie-{version}-lite.apk', 'Android 4.0+ 轻量版', 'Android 4.0+ (API 14+) · 适配老旧电视/盒子/老手机 · 独立包名可共存'),
 )
@@ -55,7 +55,7 @@ def apk_identity(apk):
         data = z.read(entry)
     if struct.unpack_from('<H', data)[0] != 3:
         raise ValueError('Expected binary Android manifest')
-    strings, values, editions, elements = [], {}, [], []
+    strings, values, metadata, elements = [], {}, {}, []
     offset = 8
     while offset < len(data):
         kind, header, size = struct.unpack_from('<HHI', data, offset)
@@ -91,8 +91,8 @@ def apk_identity(apk):
                     _, key, raw, _, _, value_type, value = struct.unpack_from('<IIIHBBI', data, pos)
                     attributes[strings[key]] = strings[raw] if raw != 0xffffffff else strings[value] if value_type == 3 else value
                     values[(name, strings[key])] = attributes[strings[key]]
-                if name == 'meta-data' and elements == ['manifest', 'application'] and attributes.get('name') == 'com.pilipala.marcomovie.EDITION':
-                    editions.append(attributes.get('value'))
+                if name == 'meta-data' and elements == ['manifest', 'application']:
+                    metadata[attributes.get('name')] = attributes.get('value')
             elements.append(name)
         elif kind == 0x103:
             name = strings[struct.unpack_from('<I', data, offset + 20)[0]]
@@ -101,12 +101,18 @@ def apk_identity(apk):
         offset += size
     result = {'package': values[('manifest', 'package')], 'versionName': values[('manifest', 'versionName')],
               'versionCode': int(values[('manifest', 'versionCode')]), 'minSdk': int(values[('uses-sdk', 'minSdkVersion')])}
-    if result['package'] != 'com.pilipala.marcomovie' or result['minSdk'] < 23 or result['versionCode'] <= 0:
+    identities = {
+        'com.cloud.movie.tv': ('tv', 'com.cloud.movie.tv.EDITION'),
+        'com.cloud.movie': ('mobile', 'com.cloud.movie.EDITION'),
+    }
+    identity = identities.get(result['package'])
+    if identity is None or result['minSdk'] < 23 or result['versionCode'] <= 0:
         raise ValueError('Wrong application identity')
-    if editions:
-        if len(editions) != 1 or editions[0] not in ('tv', 'mobile'):
-            raise ValueError('Invalid application edition')
-        result['edition'] = editions[0]
+    expected_edition, edition_key = identity
+    edition = metadata.get(edition_key)
+    if edition != expected_edition:
+        raise ValueError('Invalid application edition')
+    result['edition'] = edition
     return result
 
 

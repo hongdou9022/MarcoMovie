@@ -30,9 +30,9 @@ MOBILE_DANMU_HOSTS = {
         'pcw-api.iqiyi.com', 'mesh.if.iqiyi.com', 'cmts.iqiyi.com', 'app.bilibili.com',
         'www.youku.com', 'openapi.youku.com', 'search.youku.com', 'v.youku.com', 'acs.youku.com',
     },
-    'android-mobile/src/main/java/com/pilipala/marcomovie/MobileDanmuTencent.java': {'dm.video.qq.com'},
+    'android-mobile/src/main/java/com/cloud/movie/MobileDanmuTencent.java': {'dm.video.qq.com'},
     # The provider accepts a catalogue ID only with a matching HTTPS iQIYI episode page.
-    'android-mobile/src/main/java/com/pilipala/marcomovie/MobileDanmuProvider.java': {'www.iqiyi.com'},
+    'android-mobile/src/main/java/com/cloud/movie/MobileDanmuProvider.java': {'www.iqiyi.com'},
 }
 
 # The TV archive is reviewed independently. Its 32-bit window limits change the digest.
@@ -45,9 +45,9 @@ TV_DANMU_HOSTS = {
         'pcw-api.iqiyi.com', 'mesh.if.iqiyi.com', 'cmts.iqiyi.com', 'app.bilibili.com',
         'www.youku.com', 'openapi.youku.com', 'search.youku.com', 'v.youku.com', 'acs.youku.com',
     },
-    'android-tv/src/main/java/com/pilipala/marcomovie/TvDanmuTencent.java': {'dm.video.qq.com'},
+    'android-tv/src/main/java/com/cloud/movie/tv/TvDanmuTencent.java': {'dm.video.qq.com'},
     # The provider accepts a catalogue ID only with a matching HTTPS iQIYI episode page.
-    'android-tv/src/main/java/com/pilipala/marcomovie/TvDanmuProvider.java': {'www.iqiyi.com'},
+    'android-tv/src/main/java/com/cloud/movie/tv/TvDanmuProvider.java': {'www.iqiyi.com'},
 }
 
 # Exact synthetic authorities used to test URL authentication/IPv6 and a second
@@ -124,7 +124,7 @@ TEST_AUTHORITIES = {
         'service.localhost', 'service.local', 'service.internal', 'service.lan', 'intranet',
     },
     # Placeholder in the Lite source engine's multi-quality array example.
-    'lite/src/main/java/com/pilipala/marcomovie/lite/LiteSourceEngine.java': {'...'},
+    'lite/src/main/java/com/cloud/movie/lite/LiteSourceEngine.java': {'...'},
     'flutter/test/fixtures/harmony_art/README.md': {'mango.blender.org'},
     'android-tv/tests/DrpyChecks.java': {'new:login@127.0.0.1:', 'user:p%2Bss@', 'user:pass@', 'user:p%2Bss@source.test', 'user:pass@source.test'},
     'android-tv/tests/GuardChecks.java': {'user:pass@media.test'},
@@ -289,23 +289,23 @@ EXPERIMENT_HOSTS = {
 # hosts in arbitrary public files. Synthetic media URLs stay test-scoped above.
 CLOUD_SHARE_HOSTS = {
     # Android TV's optional public episode metadata, official image host and attribution.
-    'android-tv/src/main/java/com/pilipala/marcomovie/TvEpisodeMaze.java': {'api.tvmaze.com', 'static.tvmaze.com'},
-    'android-mobile/src/main/java/com/pilipala/marcomovie/MobileScrapeDialog.java': {'api.tvmaze.com'},
-    'android-tv/src/main/java/com/pilipala/marcomovie/TvOnlineSuggest.java': {'suggest.video.iqiyi.com'},
-    'android-tv/src/main/java/com/pilipala/marcomovie/SettingsScreen.java': {'www.tvmaze.com'},
+    'android-tv/src/main/java/com/cloud/movie/tv/TvEpisodeMaze.java': {'api.tvmaze.com', 'static.tvmaze.com'},
+    'android-mobile/src/main/java/com/cloud/movie/MobileScrapeDialog.java': {'api.tvmaze.com'},
+    'android-tv/src/main/java/com/cloud/movie/tv/TvOnlineSuggest.java': {'suggest.video.iqiyi.com'},
+    'android-tv/src/main/java/com/cloud/movie/tv/SettingsScreen.java': {'www.tvmaze.com'},
     'android-tv/tests/TvEpisodeMetadataChecks.java': {'api.tvmaze.com', 'static.tvmaze.com'},
     # Public Bilibili login, watch and short links selected in the mobile player.
-    'android-mobile/src/main/java/com/pilipala/marcomovie/BiliPlayback.java': {'b23.tv', 'passport.bilibili.com', 'player.bilibili.com'},
+    'android-mobile/src/main/java/com/cloud/movie/BiliPlayback.java': {'b23.tv', 'passport.bilibili.com', 'player.bilibili.com'},
     'android-tv/src/main/java/com/github/catvod/crawler/Spider.java': {'223.5.5.5', '1.12.12.12'},
     'lite/src/main/java/com/github/catvod/crawler/Spider.java': {'223.5.5.5', '1.12.12.12'},
-    'android-tv/src/main/java/com/pilipala/marcomovie/Cms.java': {'223.5.5.5', '1.12.12.12'},
+    'android-tv/src/main/java/com/cloud/movie/tv/Cms.java': {'223.5.5.5', '1.12.12.12'},
     'android-mobile/src/main/java/com/github/catvod/crawler/Spider.java': {'223.5.5.5', '1.12.12.12'},
-    'android-mobile/src/main/java/com/pilipala/marcomovie/Cms.java': {'223.5.5.5', '1.12.12.12', '1.0.0.1', 'doh.dns.sb', 'mozilla.cloudflare-dns.com'},
-    'android-mobile/src/main/java/com/pilipala/marcomovie/NetdiskAuthService.java': {'auth.aliyundrive.com', 'login.123pan.com', 'passport.bilibili.com', 'qrcodeapi.115.com', 'pc-api.uc.cn', 'open-api-drive.uc.cn', 'api.extscreen.com'},
-    'android-mobile/src/main/java/com/pilipala/marcomovie/ExtendedQrLogin.java': {'www.123pan.com'},
-    'android-tv/src/main/java/com/pilipala/marcomovie/TvCloudShareResolver.java': {'pc-api.uc.cn'},
-    'android-tv/src/main/java/com/pilipala/marcomovie/TvUcTvOpenApi.java': {'open-api-drive.uc.cn', 'api.extscreen.com'},
-    'android-mobile/src/main/java/com/pilipala/marcomovie/PersonalNetdiskLibrary.java': {'pc-api.uc.cn', 'open-api-drive.uc.cn', 'api.extscreen.com', 'd.pcs.baidu.com', 'c.pcs.baidu.com', 'api.aliyundrive.com', 'auth.aliyundrive.com', 'bj29.api.aliyunpds.com'},
+    'android-mobile/src/main/java/com/cloud/movie/Cms.java': {'223.5.5.5', '1.12.12.12', '1.0.0.1', 'doh.dns.sb', 'mozilla.cloudflare-dns.com'},
+    'android-mobile/src/main/java/com/cloud/movie/NetdiskAuthService.java': {'auth.aliyundrive.com', 'login.123pan.com', 'passport.bilibili.com', 'qrcodeapi.115.com', 'pc-api.uc.cn', 'open-api-drive.uc.cn', 'api.extscreen.com'},
+    'android-mobile/src/main/java/com/cloud/movie/ExtendedQrLogin.java': {'www.123pan.com'},
+    'android-tv/src/main/java/com/cloud/movie/tv/TvCloudShareResolver.java': {'pc-api.uc.cn'},
+    'android-tv/src/main/java/com/cloud/movie/tv/TvUcTvOpenApi.java': {'open-api-drive.uc.cn', 'api.extscreen.com'},
+    'android-mobile/src/main/java/com/cloud/movie/PersonalNetdiskLibrary.java': {'pc-api.uc.cn', 'open-api-drive.uc.cn', 'api.extscreen.com', 'd.pcs.baidu.com', 'c.pcs.baidu.com', 'api.aliyundrive.com', 'auth.aliyundrive.com', 'bj29.api.aliyunpds.com'},
     'flutter/lib/core/ali_share.dart': {'api.aliyundrive.com', 'auth.aliyundrive.com', 'bj29.api.aliyunpds.com'},
     'flutter/lib/core/ai_service.dart': {
         'auth.openai.com',
@@ -454,7 +454,7 @@ for p in files:
         else:
             host=authority.split(':')[0].lower().rstrip('.,;')
         # TMDB TV failover uses only the fixed HTTPS endpoint in the artwork client.
-        if (relative.as_posix() == 'android-tv/src/main/java/com/pilipala/marcomovie/TmdbArtwork.java'
+        if (relative.as_posix() == 'android-tv/src/main/java/com/cloud/movie/tv/TmdbArtwork.java'
                 and authority == 'api.tmdb.org' and match.group(0).startswith('https://')):continue
         if host in EXPERIMENT_HOSTS.get(relative.as_posix(), set()):continue
         if host in CLOUD_SHARE_HOSTS.get(relative.as_posix(), set()):continue
@@ -468,7 +468,9 @@ for p in files:
             issues.append(f'{relative}: review network domain {host}')
 
 for edition_dir in ('android-tv', 'android-mobile'):
-    main_path = ROOT / edition_dir / 'src/main/java/com/pilipala/marcomovie/MainActivity.java'
+    main_rel = ('src/main/java/com/cloud/movie/tv/MainActivity.java' if edition_dir == 'android-tv'
+                else 'src/main/java/com/cloud/movie/MainActivity.java')
+    main_path = ROOT / edition_dir / main_rel
     if not main_path.exists():
         issues.append(f'{edition_dir}: missing MainActivity.java')
         continue

@@ -4,10 +4,10 @@ import subprocess
 import tempfile
 
 root = Path(__file__).resolve().parents[1]
-source = root / "src/main/java/com/pilipala/marcomovie/PlaybackLineSelection.java"
+source = root / "src/main/java/com/cloud/movie/tv/PlaybackLineSelection.java"
 with tempfile.TemporaryDirectory() as tmp:
     folder = Path(tmp)
-    pkg = folder / "com/pilipala/marcomovie"
+    pkg = folder / "com/cloud/movie/tv"
     pkg.mkdir(parents=True)
     json = folder / "org/json"
     json.mkdir(parents=True)
@@ -27,7 +27,7 @@ public class JSONObject {
     public void put(String k,Object v) throws JSONException {}
 }
 """)
-    (pkg / "Cms.java").write_text("""package com.pilipala.marcomovie;
+    (pkg / "Cms.java").write_text("""package com.cloud.movie.tv;
 class Cms {
     static class Video { java.util.List<Line> lines = new java.util.ArrayList<>(); }
     static class Line {
@@ -38,16 +38,16 @@ class Cms {
     static class Episode { String name, url; org.json.JSONObject media = new org.json.JSONObject(); }
 }
 """)
-    (pkg / "HistoryResumeMatcher.java").write_text("""package com.pilipala.marcomovie;
+    (pkg / "HistoryResumeMatcher.java").write_text("""package com.cloud.movie.tv;
 class HistoryResumeMatcher { static int extractEpisodeNumber(String s) { return -1; } }
 """)
-    (pkg / "ViewingLibrary.java").write_text("""package com.pilipala.marcomovie;
+    (pkg / "ViewingLibrary.java").write_text("""package com.cloud.movie.tv;
 class MainActivity {}
 class ViewingLibrary {
     static boolean sameMedia(MainActivity a,String os,String ov,String ns,String nv) { return "confirmed".equals(nv); }
 }
 """)
-    (pkg / "SelectionCheck.java").write_text("""package com.pilipala.marcomovie;
+    (pkg / "SelectionCheck.java").write_text("""package com.cloud.movie.tv;
 class SelectionCheck {
     static void check(boolean ok) { if (!ok) throw new AssertionError(); }
     static Cms.Episode ep(String name) {
@@ -106,4 +106,4 @@ class SelectionCheck {
 """)
     subprocess.run(["javac", "-encoding", "UTF-8", "-d", tmp, str(source),
                     *map(str, folder.rglob("*.java"))], check=True)
-    subprocess.run(["java", "-cp", tmp, "com.pilipala.marcomovie.SelectionCheck"], check=True)
+    subprocess.run(["java", "-cp", tmp, "com.cloud.movie.tv.SelectionCheck"], check=True)

@@ -13,5 +13,5 @@ with tempfile.TemporaryDirectory(prefix="tv-v17-safety-") as tmp:
         test_sources=[ROOT / "android-tv/tests" / (name + ".java") for name in names])
     for name in names:
         subprocess.run([str(resolve_jdk_bin() / ("java" + SUFFIX)), "-Dfile.encoding=UTF-8",
-            "-cp", os.pathsep.join(map(str, cp)), "com.pilipala.marcomovie." + name],
+            "-cp", os.pathsep.join(map(str, cp)), "com.cloud.movie.tv." + name],
             cwd=ROOT, check=True)

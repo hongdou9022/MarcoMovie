@@ -4,7 +4,7 @@ JVM verification of production ImageLoader.loadPosterBitmap / cancelScope / unbi
 for R17 P2 (search poster task cancellation, same-URL/same-spec coalescing, shared-scope survival,
 scroll reuse unbinding, slow-return stale drop, and cancel-before-enqueue ordering).
 
-Extracts the real production methods directly from android-tv/src/main/java/com/pilipala/marcomovie/ImageLoader.java
+Extracts the real production methods directly from android-tv/src/main/java/com/cloud/movie/tv/ImageLoader.java
 and compiles them with real RequestScope.java + ImageDecodePolicy.java against minimal Android/IO fakes.
 """
 import argparse
@@ -17,9 +17,9 @@ import sys
 import tempfile
 
 REPO = Path(__file__).resolve().parents[2]
-SRC_DIR = REPO / "android-tv/src/main/java/com/pilipala/marcomovie"
+SRC_DIR = REPO / "android-tv/src/main/java/com/cloud/movie/tv"
 
-FIXTURE_TEMPLATE = r'''package com.pilipala.marcomovie;
+FIXTURE_TEMPLATE = r'''package com.cloud.movie.tv;
 
 import java.lang.ref.WeakReference;
 import java.util.*;
@@ -429,7 +429,7 @@ def main():
             check=True,
         )
         out_raw = subprocess.check_output(
-            [java, "-cp", str(folder), "com.pilipala.marcomovie.TvArtworkLoaderChecks"],
+            [java, "-cp", str(folder), "com.cloud.movie.tv.TvArtworkLoaderChecks"],
             text=True, encoding="utf-8",
         ).strip()
     data = json.loads(out_raw)

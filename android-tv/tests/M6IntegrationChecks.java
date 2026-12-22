@@ -1,4 +1,4 @@
-package com.pilipala.marcomovie;
+package com.cloud.movie.tv;
 
 import android.content.Context;
 import android.content.SharedPreferences;
@@ -283,7 +283,7 @@ final class M6IntegrationChecks {
 
     public static void main(String[] args) throws Exception {
         Path root = Paths.get(".").toAbsolutePath().normalize();
-        String tvDir = "android-tv/src/main/java/com/pilipala/marcomovie/";
+        String tvDir = "android-tv/src/main/java/com/cloud/movie/tv/";
 
         String mainSrc = readSrc(root, tvDir + "MainActivity.java");
         String regSrc = readSrc(root, tvDir + "TvSettingsRegistry.java");

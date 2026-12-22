@@ -1,6 +1,6 @@
-package com.pilipala.marcomovie;
+package com.cloud.movie;
 
-import com.pilipala.marcomovie.MobileEmbyLibrary;
+import com.cloud.movie.MobileEmbyLibrary;
 import com.sun.net.httpserver.Headers;
 import com.sun.net.httpserver.HttpExchange;
 import com.sun.net.httpserver.HttpHandler;
@@ -3875,15 +3875,15 @@ public final class MobileIos077ParityChecks {
         // 1. Legacy slim-progress pref reconciliation eliminates Settings-ON vs Player-hidden
         // mismatch
         check(
-                !com.pilipala.marcomovie.hud.PlayerHudPrefs.resolveEffectiveSlimProgress(
+                !com.cloud.movie.hud.PlayerHudPrefs.resolveEffectiveSlimProgress(
                         false, true, true, false),
                 "R2-12: Legacy HUD=false with unset mobile key resolves consistently to OFF");
         check(
-                !com.pilipala.marcomovie.hud.PlayerHudPrefs.resolveEffectiveSlimProgress(
+                !com.cloud.movie.hud.PlayerHudPrefs.resolveEffectiveSlimProgress(
                         true, true, true, false),
                 "R2-12: Split-brain mobile=true & HUD=false resolves consistently to OFF");
         check(
-                com.pilipala.marcomovie.hud.PlayerHudPrefs.resolveEffectiveSlimProgress(
+                com.cloud.movie.hud.PlayerHudPrefs.resolveEffectiveSlimProgress(
                         true, true, true, true),
                 "R2-12: Both ON resolves to ON");
 
@@ -4210,7 +4210,7 @@ public final class MobileIos077ParityChecks {
         File acctFile =
                 new File(
                         repoRoot,
-                        "android-mobile/src/main/java/com/pilipala/marcomovie/AccountPanel.java");
+                        "android-mobile/src/main/java/com/cloud/movie/AccountPanel.java");
         if (acctFile.isFile()) {
             String acctSrc =
                     new String(
@@ -4409,10 +4409,10 @@ public final class MobileIos077ParityChecks {
         // DetailScreen
         if (repoRoot.isDirectory()) {
             String[] resumeFiles = {
-                "android-mobile/src/main/java/com/pilipala/marcomovie/PlaybackController.java",
-                "android-mobile/src/main/java/com/pilipala/marcomovie/MobileInlinePlayer.java",
-                "android-mobile/src/main/java/com/pilipala/marcomovie/MobileDetailScreen.java",
-                "android-mobile/src/main/java/com/pilipala/marcomovie/DetailScreen.java"
+                "android-mobile/src/main/java/com/cloud/movie/PlaybackController.java",
+                "android-mobile/src/main/java/com/cloud/movie/MobileInlinePlayer.java",
+                "android-mobile/src/main/java/com/cloud/movie/MobileDetailScreen.java",
+                "android-mobile/src/main/java/com/cloud/movie/DetailScreen.java"
             };
             for (String rel : resumeFiles) {
                 String src =

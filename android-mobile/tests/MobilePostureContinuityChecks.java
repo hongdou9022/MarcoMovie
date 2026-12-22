@@ -1,4 +1,4 @@
-package com.pilipala.marcomovie;
+package com.cloud.movie;
 
 import java.io.File;
 import java.nio.charset.StandardCharsets;
@@ -204,7 +204,7 @@ public final class MobilePostureContinuityChecks {
     }
 
     private static void verifyStructuralContinuityContracts(File root) throws Exception {
-        String javaBase = "android-mobile/src/main/java/com/pilipala/marcomovie/";
+        String javaBase = "android-mobile/src/main/java/com/cloud/movie/";
         String mainSrc = readUtf8(root, javaBase + "MainActivity.java");
         String shellSrc = readUtf8(root, javaBase + "MobileRootShell.java");
         String homeSrc = readUtf8(root, javaBase + "MobileHomePage.java");

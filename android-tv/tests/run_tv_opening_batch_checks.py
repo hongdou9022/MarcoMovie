@@ -6,12 +6,12 @@ import tempfile
 
 from java_dependencies import ensure_json_jar
 
-src = Path(__file__).resolve().parents[1] / "src/main/java/com/pilipala/marcomovie"
+src = Path(__file__).resolve().parents[1] / "src/main/java/com/cloud/movie/tv"
 library = (src / "ViewingLibrary.java").read_text("utf8")
 methods = library[library.index("    private JSONObject combineOpening("):library.index("    private JSONObject combineTransition(")]
 methods += library[library.index("    private boolean transitionStillPending("):library.index("    private void send(JSONObject f)")]
 probe = r'''
-package com.pilipala.marcomovie;
+package com.cloud.movie.tv;
 import org.json.*;
 class TvBatchProbe {
     String pending="user/", saved;
@@ -114,4 +114,4 @@ with tempfile.TemporaryDirectory() as tmp:
     jar = str(ensure_json_jar())
     subprocess.run(["javac","-encoding","UTF-8","-cp",jar,"-d",tmp,str(src/"LibraryWire.java"),
                     str(src/"TvOpeningBatch.java"),str(test)], check=True)
-    subprocess.run(["java","-cp",os.pathsep.join([tmp,jar]),"com.pilipala.marcomovie.TvBatchProbe",*cases], check=True)
+    subprocess.run(["java","-cp",os.pathsep.join([tmp,jar]),"com.cloud.movie.tv.TvBatchProbe",*cases], check=True)

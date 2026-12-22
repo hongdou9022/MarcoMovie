@@ -4,22 +4,22 @@ import subprocess
 import tempfile
 
 root = Path(__file__).resolve().parents[1]
-source = root / "src/main/java/com/pilipala/marcomovie/SearchResultIdentity.java"
+source = root / "src/main/java/com/cloud/movie/tv/SearchResultIdentity.java"
 with tempfile.TemporaryDirectory() as tmp:
     folder = Path(tmp)
-    pkg = folder / "com/pilipala/marcomovie"
+    pkg = folder / "com/cloud/movie/tv"
     pkg.mkdir(parents=True)
-    (pkg / "Cms.java").write_text("""package com.pilipala.marcomovie;
+    (pkg / "Cms.java").write_text("""package com.cloud.movie.tv;
 class Cms { static class Video { String title, year, doubanId, tmdbSeriesId, tmdbMovieId, actor, director, tag; } }
 """, encoding="utf8")
-    (pkg / "HistoryResumeMatcher.java").write_text("""package com.pilipala.marcomovie;
+    (pkg / "HistoryResumeMatcher.java").write_text("""package com.cloud.movie.tv;
 class HistoryResumeMatcher {
     static int extractSeasonNumber(String s) {
         return s != null && s.contains("第2季") ? 2 : s != null && s.contains("第3季") ? 3 : -1;
     }
 }
 """, encoding="utf8")
-    (pkg / "IdentityCheck.java").write_text("""package com.pilipala.marcomovie;
+    (pkg / "IdentityCheck.java").write_text("""package com.cloud.movie.tv;
 import java.util.Arrays;
 class IdentityCheck {
     static Cms.Video video(String title, String year, String id) {
@@ -46,4 +46,4 @@ class IdentityCheck {
 """, encoding="utf8")
     subprocess.run(["javac", "-encoding", "UTF-8", "-d", tmp, str(source),
                     *map(str, pkg.glob("*.java"))], check=True)
-    subprocess.run(["java", "-cp", tmp, "com.pilipala.marcomovie.IdentityCheck"], check=True)
+    subprocess.run(["java", "-cp", tmp, "com.cloud.movie.tv.IdentityCheck"], check=True)

@@ -8,12 +8,12 @@ from run_danmu_checks import tool
 
 
 ROOT = Path(__file__).resolve().parents[1]
-SOURCE = ROOT / "src/main/java/com/pilipala/marcomovie/MobileInlineDanmu.java"
+SOURCE = ROOT / "src/main/java/com/cloud/movie/MobileInlineDanmu.java"
 
 # The UI, preference and request doubles below control delivery order. The lifecycle,
 # episode checks, button description and feedback decisions all run from the app source.
 HARNESS = r"""
-package com.pilipala.marcomovie;
+package com.cloud.movie;
 import java.util.*;
 import java.io.IOException;
 import java.util.concurrent.Executor;
@@ -220,7 +220,7 @@ def main():
         src = Path(temp) / "InlineFeedbackChecks.java"
         src.write_text(HARNESS + "\nfinal class MobileInlineDanmu {" + body, encoding="utf8")
         subprocess.run([tool("javac"), "-encoding", "UTF-8", "-d", temp, str(src)], check=True)
-        subprocess.run([tool("java"), "-cp", temp, "com.pilipala.marcomovie.InlineFeedbackChecks"], check=True)
+        subprocess.run([tool("java"), "-cp", temp, "com.cloud.movie.InlineFeedbackChecks"], check=True)
 
 
 if __name__ == "__main__":

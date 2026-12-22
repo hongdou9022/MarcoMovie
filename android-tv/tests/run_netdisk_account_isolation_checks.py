@@ -11,7 +11,7 @@ from android_compile_support import SUFFIX, resolve_jdk_bin
 from java_dependencies import ensure_json_jar
 
 ROOT = Path(__file__).resolve().parents[2]
-SOURCES = ROOT / "android-tv/src/main/java/com/pilipala/marcomovie"
+SOURCES = ROOT / "android-tv/src/main/java/com/cloud/movie/tv"
 ORIGINAL = len(sys.argv) == 3 and sys.argv[1] == "--original"
 
 STUBS = {
@@ -85,8 +85,8 @@ public class Environment {
     }
 }
 """,
-    "com/pilipala/marcomovie/FixtureDependencies.java": """
-package com.pilipala.marcomovie;
+    "com/cloud/movie/tv/FixtureDependencies.java": """
+package com.cloud.movie.tv;
 import android.content.*;
 import java.util.*;
 import java.util.concurrent.Executor;
@@ -195,7 +195,7 @@ def main():
         subprocess.run(
             [str(jdk / ("java" + SUFFIX)), f"-Dfixture.root={work / 'data'}",
              "-classpath", os.pathsep.join((str(work), str(json_jar))),
-             "com.pilipala.marcomovie.NetdiskAccountIsolationChecks",
+             "com.cloud.movie.tv.NetdiskAccountIsolationChecks",
              *(["original"] if ORIGINAL else [])],
             check=True,
         )

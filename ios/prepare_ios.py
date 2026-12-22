@@ -24,7 +24,7 @@ IOS_DIR = Path(__file__).resolve().parent
 REPO_ROOT = IOS_DIR.parent
 
 EDITION_VERSIONS_PATH = IOS_DIR / "edition-versions.json"
-BUNDLE_IDENTIFIER = "com.pilipala.marcoMovie"
+BUNDLE_IDENTIFIER = "com.cloud.movie"
 DEFAULT_MIN_IOS = "15.0"
 
 QUICKJS_SRC_DIR = REPO_ROOT / "flutter" / "packages" / "quickjs_engine" / "native" / "cxx" / "quickjs"

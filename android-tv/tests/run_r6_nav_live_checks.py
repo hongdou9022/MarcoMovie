@@ -213,7 +213,7 @@ with tempfile.TemporaryDirectory(prefix="r6-nav-live-checks-") as tmp:
             "-Dfile.encoding=UTF-8",
             "-cp",
             run_cp,
-            "com.pilipala.marcomovie.R6NavLiveChecks",
+            "com.cloud.movie.tv.R6NavLiveChecks",
         ],
         cwd=ROOT,
         check=True,

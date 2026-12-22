@@ -50,6 +50,8 @@ module_name = args.module or ('android-mobile' if probe_name == 'MobilePlayerPro
 if module_name == 'android-tv':
     from prepare_android_tv_platform import prepare as tv_compile_sdk
     ANDROID = tv_compile_sdk()
+PACKAGE = 'com.cloud.movie' if module_name == 'android-mobile' else 'com.cloud.movie.tv'
+TEST_PACKAGE = PACKAGE + '.test'
 MODULE = ROOT / module_name
 BUILD = MODULE / 'build'
 app_classes = BUILD / 'classes.jar'
@@ -67,10 +69,10 @@ for d in ('classes', 'dex'):
 
 manifest = out / 'AndroidManifest.xml'
 manifest.write_text(
-    '<manifest xmlns:android="http://schemas.android.com/apk/res/android" package="com.pilipala.marcomovie.test">'
+    f'<manifest xmlns:android="http://schemas.android.com/apk/res/android" package="{TEST_PACKAGE}">'
     '<uses-sdk android:minSdkVersion="23" android:targetSdkVersion="28"/>'
     '<application android:label="Marco Movie local test"/>'
-    f'<instrumentation android:name="com.pilipala.marcomovie.{probe_name}" android:targetPackage="com.pilipala.marcomovie"/>'
+    f'<instrumentation android:name="{PACKAGE}.{probe_name}" android:targetPackage="{PACKAGE}"/>'
     '</manifest>',
     encoding='utf-8',
 )

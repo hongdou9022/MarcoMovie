@@ -1,6 +1,6 @@
-package com.pilipala.marcomovie;
+package com.cloud.movie;
 
-import com.pilipala.marcomovie.hud.SpeedLockCapsule;
+import com.cloud.movie.hud.SpeedLockCapsule;
 import java.io.File;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
@@ -169,7 +169,7 @@ public final class MobilePerfSyncUxChecks {
         CuratedSourceRace.clearCache();
 
         // Static wiring checks
-        String javaBase = "android-mobile/src/main/java/com/pilipala/marcomovie/";
+        String javaBase = "android-mobile/src/main/java/com/cloud/movie/";
         String detailSrc = readUtf8(root, javaBase + "MobileDetailScreen.java");
         String wallSrc = readUtf8(root, javaBase + "MobileCuratedWallScreen.java");
         check(
@@ -181,7 +181,7 @@ public final class MobilePerfSyncUxChecks {
     }
 
     private static void test2_BottomSheetAndStatusBarResponsiveness(Path root) throws Exception {
-        String javaBase = "android-mobile/src/main/java/com/pilipala/marcomovie/";
+        String javaBase = "android-mobile/src/main/java/com/cloud/movie/";
         String sheetSrc = readUtf8(root, javaBase + "MobileBottomSheet.java");
         String dialogSrc = readUtf8(root, javaBase + "AppDialog.java");
         String danmuSrc = readUtf8(root, javaBase + "DanmuSettingsPanel.java");
@@ -221,7 +221,7 @@ public final class MobilePerfSyncUxChecks {
                 !hasPrivacyQuickAction && settingsActions.size() >= 2,
                 "#3: MobileRootShell.quickActionsForTab(TAB_SETTINGS) removes long-press privacy_space entry");
 
-        String javaBase = "android-mobile/src/main/java/com/pilipala/marcomovie/";
+        String javaBase = "android-mobile/src/main/java/com/cloud/movie/";
         String homeSrc = readUtf8(root, javaBase + "MobileHomePage.java");
         check(
                 homeSrc.contains("PrivacySpace.logoTap(a)")
@@ -299,7 +299,7 @@ public final class MobilePerfSyncUxChecks {
             tmpFile.delete();
         }
 
-        String javaBase = "android-mobile/src/main/java/com/pilipala/marcomovie/";
+        String javaBase = "android-mobile/src/main/java/com/cloud/movie/";
         String dlSrc = readUtf8(root, javaBase + "DownloadManager.java");
         String catSrc = readUtf8(root, javaBase + "CatalogScreen.java");
         String playCtrlSrc = readUtf8(root, javaBase + "PlaybackController.java");
@@ -380,7 +380,7 @@ public final class MobilePerfSyncUxChecks {
                         && "我的自定义脚本".equals(renamedCfg.sites.get(0).name),
                 "#6: SourceController.withCustomScriptName applies custom display name to script imports");
 
-        String javaBase = "android-mobile/src/main/java/com/pilipala/marcomovie/";
+        String javaBase = "android-mobile/src/main/java/com/cloud/movie/";
         String ctrlSrc = readUtf8(root, javaBase + "SourceController.java");
         String uiSrc = readUtf8(root, javaBase + "UiWidgets.java");
         String pickerSrc = readUtf8(root, javaBase + "SourcePicker.java");
@@ -398,7 +398,7 @@ public final class MobilePerfSyncUxChecks {
     }
 
     private static void test6_SmoothTransitionsAndDeadCodeCleanup(Path root) throws Exception {
-        String javaBase = "android-mobile/src/main/java/com/pilipala/marcomovie/";
+        String javaBase = "android-mobile/src/main/java/com/cloud/movie/";
         String motionSrc = readUtf8(root, javaBase + "MobileMotion.java");
         String shellSrc = readUtf8(root, javaBase + "MobileRootShell.java");
         String mainSrc = readUtf8(root, javaBase + "MainActivity.java");
@@ -510,7 +510,7 @@ public final class MobilePerfSyncUxChecks {
                 revAfter > revBefore,
                 "#8: WatchHistory.revision() increments on overwrite so UI shells auto-refresh");
 
-        String javaBase = "android-mobile/src/main/java/com/pilipala/marcomovie/";
+        String javaBase = "android-mobile/src/main/java/com/cloud/movie/";
         String syncDlgSrc = readUtf8(root, javaBase + "CloudSyncDialog.java");
         String shellSrc = readUtf8(root, javaBase + "MobileRootShell.java");
         check(
@@ -536,7 +536,7 @@ public final class MobilePerfSyncUxChecks {
         WatchHistory.bumpRevision();
         check(MobileDynamicPill.Controller.needsResumeUpdate(before, WatchHistory.revision(), false),
                 "Resume card catches a change that occurred offscreen without a playback return");
-        String pill = readUtf8(root, "android-mobile/src/main/java/com/pilipala/marcomovie/MobileDynamicPill.java");
+        String pill = readUtf8(root, "android-mobile/src/main/java/com/cloud/movie/MobileDynamicPill.java");
         check(pill.contains("observed.registerOnSharedPreferenceChangeListener(listener)")
                         && pill.contains("observed.unregisterOnSharedPreferenceChangeListener(listener)")
                         && pill.contains("Prefs.WATCH_HISTORY.equals(key)")
@@ -548,7 +548,7 @@ public final class MobilePerfSyncUxChecks {
     }
 
     private static void test8_PlainTextLongPressSpeedHud(Path root) throws Exception {
-        String javaBase = "android-mobile/src/main/java/com/pilipala/marcomovie/";
+        String javaBase = "android-mobile/src/main/java/com/cloud/movie/";
         String capsuleSrc = readUtf8(root, javaBase + "hud/SpeedLockCapsule.java");
         check(
                 capsuleSrc.contains("setBackground(null)")
@@ -639,7 +639,7 @@ public final class MobilePerfSyncUxChecks {
                 "#10: Single-source live merge keeps canonical channel names and preserves all unique stream lines");
 
         // 4. Static wiring verification across CatalogScreen, MobileDetailScreen, LiveController, MobileSettingsScreen, MobileLivePage
-        String javaBase = "android-mobile/src/main/java/com/pilipala/marcomovie/";
+        String javaBase = "android-mobile/src/main/java/com/cloud/movie/";
         String catSrc = readUtf8(root, javaBase + "CatalogScreen.java");
         String detSrc = readUtf8(root, javaBase + "MobileDetailScreen.java");
         String liveCtrlSrc = readUtf8(root, javaBase + "LiveController.java");

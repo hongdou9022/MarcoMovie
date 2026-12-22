@@ -195,7 +195,7 @@ jobs:
               with zipfile.ZipFile(ipa, "r") as zf:
                   bundle = "Payload/MarcoMovieIOS.app"
                   plist_data = plistlib.loads(zf.read(f"{bundle}/Info.plist"))
-                  assert plist_data["CFBundleIdentifier"] == "com.pilipala.marcoMovie"
+                  assert plist_data["CFBundleIdentifier"] == "com.cloud.movie"
                   assert plist_data["CFBundleShortVersionString"] == version
                   assert plist_data["CFBundleVersion"] == expected_build
                   assert plist_data.get("MinimumOSVersion") == expected_min_os[ipa.name]

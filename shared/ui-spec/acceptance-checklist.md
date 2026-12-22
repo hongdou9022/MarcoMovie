@@ -81,8 +81,8 @@ python -X utf8 scripts/build_lite.py
 python -X utf8 scripts/test_lite_jvm.py
 
 # 4) Android TV / 手机真机帧耗时采集与遥控器探针
-adb shell dumpsys gfxinfo com.pilipala.marcomovie reset
-adb shell dumpsys gfxinfo com.pilipala.marcomovie framestats
+adb shell dumpsys gfxinfo com.cloud.movie.tv reset
+adb shell dumpsys gfxinfo com.cloud.movie.tv framestats
 
 # 5) Flutter 单元测试（注：已知 history_shelf / home_loading / dock_notice / detail_loading 4 个遗留测试会卡死，跳过并如实注明）
 cd flutter

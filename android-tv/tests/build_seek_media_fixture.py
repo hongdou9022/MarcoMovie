@@ -24,7 +24,7 @@ with tempfile.TemporaryDirectory(dir=out) as tmp:
     for name in ["ridge.mp4","ridge.m3u8",*(f"ridge-{n:02d}.ts" for n in range(16))]:
         shutil.copyfile(media/name,assets/name)
     manifest=work/"AndroidManifest.xml"
-    manifest.write_text('<manifest xmlns:android="http://schemas.android.com/apk/res/android" package="com.pilipala.marcomovie.seekfixture"><uses-sdk android:minSdkVersion="23" android:targetSdkVersion="28"/><application android:label="Marco Movie 快进验收" /><instrumentation android:name="com.pilipala.marcomovie.SeekMediaFixtureProbe" android:targetPackage="com.pilipala.marcomovie"/></manifest>',encoding="utf8")
+    manifest.write_text('<manifest xmlns:android="http://schemas.android.com/apk/res/android" package="com.cloud.movie.tv.seekfixture"><uses-sdk android:minSdkVersion="23" android:targetSdkVersion="28"/><application android:label="Marco Movie 快进验收" /><instrumentation android:name="com.cloud.movie.tv.SeekMediaFixtureProbe" android:targetPackage="com.cloud.movie.tv"/></manifest>',encoding="utf8")
     classes=module/"build/classes.jar"
     run(exe(SDK,"aapt2"),"link","-o",work/"resources.apk","--manifest",manifest,"-I",ANDROID,"-A",assets)
     run(exe(JDK/"bin","javac"),"-encoding","UTF-8","-source","8","-target","8","-classpath",os.pathsep.join([str(ANDROID),str(classes)]),"-d",work/"classes",module/"tests/device/SeekMediaFixtureProbe.java")

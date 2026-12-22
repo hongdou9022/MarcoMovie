@@ -27,7 +27,7 @@ def main() -> int:
                 "-Dfile.encoding=UTF-8",
                 "-cp",
                 os.pathsep.join([str(classes_dir), *(str(p) for p in runtime_cp)]),
-                "com.pilipala.marcomovie.Tv063Batch2Checks",
+                "com.cloud.movie.tv.Tv063Batch2Checks",
             ],
             cwd=str(ROOT),
             text=True,

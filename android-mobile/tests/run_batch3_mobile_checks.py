@@ -12,7 +12,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 from android_compile_support import SUFFIX, compile_real_android_sources, resolve_jdk_bin
 
 ROOT = Path(__file__).resolve().parents[2]
-MOBILE_SRC = ROOT / "android-mobile/src/main/java/com/pilipala/marcomovie"
+MOBILE_SRC = ROOT / "android-mobile/src/main/java/com/cloud/movie"
 JDK = resolve_jdk_bin()
 
 
@@ -158,7 +158,7 @@ public class ApplicationInfo {
 """,
         "android/content/pm/PackageInfo.java": """package android.content.pm;
 public class PackageInfo {
-    public String packageName = "com.pilipala.marcomovie";
+    public String packageName = "com.cloud.movie";
     public int versionCode = 100;
     public String versionName = "0.7.0";
     public ApplicationInfo applicationInfo = new ApplicationInfo();
@@ -171,12 +171,12 @@ public class PackageManager {
     public PackageInfo getPackageInfo(String pkg, int flags) throws NameNotFoundException {
         PackageInfo p = new PackageInfo();
         p.packageName = pkg;
-        p.applicationInfo.metaData.putString("com.pilipala.marcomovie.EDITION", "mobile");
+        p.applicationInfo.metaData.putString("com.cloud.movie.EDITION", "mobile");
         return p;
     }
     public ApplicationInfo getApplicationInfo(String pkg, int flags) throws NameNotFoundException {
         ApplicationInfo a = new ApplicationInfo();
-        a.metaData.putString("com.pilipala.marcomovie.EDITION", "mobile");
+        a.metaData.putString("com.cloud.movie.EDITION", "mobile");
         return a;
     }
 }
@@ -189,7 +189,7 @@ public abstract class Context {
     public File getFilesDir() { return null; }
     public File getCacheDir() { return null; }
     public File getExternalFilesDir(String type) { return null; }
-    public String getPackageName() { return "com.pilipala.marcomovie"; }
+    public String getPackageName() { return "com.cloud.movie"; }
     public PackageManager getPackageManager() { return new PackageManager(); }
 }
 """,
@@ -211,7 +211,7 @@ public class ContextWrapper extends Context {
             "-Dfile.encoding=UTF-8",
             "-cp",
             os.pathsep.join(str(p) for p in runtime_cp),
-            "com.pilipala.marcomovie.Batch3MobileChecks",
+            "com.cloud.movie.Batch3MobileChecks",
             str(media_dir),
             str(data_dir),
             str(MOBILE_SRC),

@@ -25,7 +25,7 @@ def main():
             "-Dfile.encoding=UTF-8",
             "-cp",
             os.pathsep.join(map(str, cp)),
-            "com.pilipala.marcomovie.TvOfficialNoticeChecks",
+            "com.cloud.movie.tv.TvOfficialNoticeChecks",
         ]
         subprocess.run(java, cwd=ROOT, check=True)
 

@@ -1,5 +1,5 @@
 // Copyright (C) 2026 Pilipala. SPDX-License-Identifier: GPL-3.0-only
-package com.pilipala.marcomovie.lite;
+package com.cloud.movie.lite;
 
 import android.content.Context;
 import android.view.SurfaceHolder;

@@ -26,7 +26,7 @@ with tempfile.TemporaryDirectory(prefix="cloud-sync-checks-") as tmp:
             "-Dfile.encoding=UTF-8",
             "-cp",
             os.pathsep.join(str(p) for p in runtime_cp),
-            "com.pilipala.marcomovie.CloudSyncChecks",
+            "com.cloud.movie.CloudSyncChecks",
         ],
         cwd=ROOT,
         check=True,

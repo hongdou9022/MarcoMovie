@@ -1,9 +1,9 @@
 // Copyright (C) 2026 Pilipala. SPDX-License-Identifier: GPL-3.0-only
-package com.pilipala.marcomovie;
+package com.cloud.movie.tv;
 
 import android.view.KeyEvent;
-import com.pilipala.marcomovie.TvSetupGuide.WelcomeKeys;
-import com.pilipala.marcomovie.TvSetupGuide.WelcomeKeys.Decision;
+import com.cloud.movie.tv.TvSetupGuide.WelcomeKeys;
+import com.cloud.movie.tv.TvSetupGuide.WelcomeKeys.Decision;
 
 import java.nio.charset.Charset;
 import java.nio.file.Files;

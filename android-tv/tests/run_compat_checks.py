@@ -14,7 +14,7 @@ JDK = Path(os.environ.get('MARCOMOVIE_JDK', os.environ.get('JAVA_HOME', 'missing
 folder = ROOT / 'android-tv/build/compat-check'
 folder.mkdir(exist_ok=True, parents=True)
 sources = [
-    ROOT / 'android-tv/src/main/java/com/pilipala/marcomovie' / name
+    ROOT / 'android-tv/src/main/java/com/cloud/movie/tv' / name
     for name in [
         'AppLog.java',
         'Cms.java',
@@ -52,7 +52,7 @@ result = subprocess.run(
         '-Dmarco.compat.classpath=' + os.pathsep.join(map(str, deps)),
         '-cp',
         str(folder) + os.pathsep + str(jar),
-        'com.pilipala.marcomovie.CompatChecks',
+        'com.cloud.movie.tv.CompatChecks',
         str(ROOT),
     ],
     capture_output=True,

@@ -1212,7 +1212,7 @@ public final class LiveStreamProber: @unchecked Sendable {
         }
         let startNs = DispatchTime.now().uptimeNanoseconds
         let connection = NWConnection(host: NWEndpoint.Host(host), port: nwPort, using: .tcp)
-        let queue = DispatchQueue(label: "com.pilipala.marcomovie.live.tcpprobe")
+        let queue = DispatchQueue(label: "com.cloud.movie.live.tcpprobe")
         let once = MarcoOnceFlag()
 
         return await withTaskCancellationHandler {

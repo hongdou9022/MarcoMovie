@@ -1,4 +1,4 @@
-package com.pilipala.marcomovie;
+package com.cloud.movie;
 
 import java.io.ByteArrayOutputStream;
 import java.io.File;
@@ -41,7 +41,7 @@ public final class MobilePlaybackBugfixChecks {
 
     public static void main(String[] args) throws Exception {
         File repoRoot = args.length > 0 ? new File(args[0]) : new File(".");
-        File srcRoot = new File(repoRoot, "android-mobile/src/main/java/com/pilipala/marcomovie");
+        File srcRoot = new File(repoRoot, "android-mobile/src/main/java/com/cloud/movie");
 
         testBug1DolbyVisionColorAndRouting(srcRoot);
         testBug2EpisodeNumberBounceClipping(srcRoot);

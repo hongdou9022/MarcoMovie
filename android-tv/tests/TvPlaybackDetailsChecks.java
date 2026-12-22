@@ -1,4 +1,4 @@
-package com.pilipala.marcomovie;
+package com.cloud.movie.tv;
 
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
@@ -31,7 +31,7 @@ public final class TvPlaybackDetailsChecks {
     private static String readTvSource(String filename) throws Exception {
         return new String(
                 Files.readAllBytes(
-                        Paths.get("android-tv/src/main/java/com/pilipala/marcomovie/" + filename)),
+                        Paths.get("android-tv/src/main/java/com/cloud/movie/tv/" + filename)),
                 StandardCharsets.UTF_8);
     }
 

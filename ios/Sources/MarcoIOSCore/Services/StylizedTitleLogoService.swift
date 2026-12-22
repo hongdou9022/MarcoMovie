@@ -4119,11 +4119,11 @@ public final class StylizedTitleLogoService: @unchecked Sendable {
 
     private let lock = NSLock()
     private let diskReadQueue = DispatchQueue(
-        label: "com.pilipala.marcomovie.clearlogo.diskread",
+        label: "com.cloud.movie.clearlogo.diskread",
         qos: .userInitiated
     )
     private let diskWriteQueue = DispatchQueue(
-        label: "com.pilipala.marcomovie.clearlogo.diskwrite",
+        label: "com.cloud.movie.clearlogo.diskwrite",
         qos: .utility
     )
     private let publicMemoryCache: NSCache<NSString, CachedLogoBox> = {
@@ -9693,12 +9693,12 @@ public final class StylizedTitleLogoService: @unchecked Sendable {
     public static let totalVisionMaxConcurrency: Int = 4
 
     private let visionValidationQueue = DispatchQueue(
-        label: "com.pilipala.marcomovie.clearlogo.vision",
+        label: "com.cloud.movie.clearlogo.vision",
         qos: .userInitiated,
         attributes: .concurrent
     )
     private let pixelValidationQueue = DispatchQueue(
-        label: "com.pilipala.marcomovie.clearlogo.pixel",
+        label: "com.cloud.movie.clearlogo.pixel",
         qos: .userInitiated,
         attributes: .concurrent
     )

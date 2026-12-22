@@ -61,7 +61,7 @@ static Deadline *find(jlong handle) {
 }
 
 JNIEXPORT jlong JNICALL
-Java_com_pilipala_marcomovie_QuickJsDeadline_attach0(JNIEnv *env, jclass type, jobject context) {
+Java_com_cloud_movie_tv_QuickJsDeadline_attach0(JNIEnv *env, jclass type, jobject context) {
     (void) type;
     jclass expected = (*env)->FindClass(env, "com/whl/quickjs/wrapper/QuickJSContext");
     jclass actual = context ? (*env)->GetObjectClass(env, context) : NULL;
@@ -107,7 +107,7 @@ Java_com_pilipala_marcomovie_QuickJsDeadline_attach0(JNIEnv *env, jclass type, j
 }
 
 JNIEXPORT void JNICALL
-Java_com_pilipala_marcomovie_QuickJsDeadline_arm0(JNIEnv *env, jclass type, jlong handle,
+Java_com_cloud_movie_tv_QuickJsDeadline_arm0(JNIEnv *env, jclass type, jlong handle,
         jlong generation, jlong timeout_ms) {
     (void) type;
     pthread_mutex_lock(&registry_lock);
@@ -127,7 +127,7 @@ Java_com_pilipala_marcomovie_QuickJsDeadline_arm0(JNIEnv *env, jclass type, jlon
 }
 
 JNIEXPORT void JNICALL
-Java_com_pilipala_marcomovie_QuickJsDeadline_cancel0(JNIEnv *env, jclass type, jlong handle,
+Java_com_cloud_movie_tv_QuickJsDeadline_cancel0(JNIEnv *env, jclass type, jlong handle,
         jlong generation) {
     (void) env; (void) type;
     pthread_mutex_lock(&registry_lock);
@@ -138,7 +138,7 @@ Java_com_pilipala_marcomovie_QuickJsDeadline_cancel0(JNIEnv *env, jclass type, j
 }
 
 JNIEXPORT jint JNICALL
-Java_com_pilipala_marcomovie_QuickJsDeadline_finish0(JNIEnv *env, jclass type, jlong handle,
+Java_com_cloud_movie_tv_QuickJsDeadline_finish0(JNIEnv *env, jclass type, jlong handle,
         jlong generation) {
     (void) type;
     pthread_mutex_lock(&registry_lock);
@@ -159,7 +159,7 @@ Java_com_pilipala_marcomovie_QuickJsDeadline_finish0(JNIEnv *env, jclass type, j
 }
 
 JNIEXPORT void JNICALL
-Java_com_pilipala_marcomovie_QuickJsDeadline_detach0(JNIEnv *env, jclass type, jlong handle) {
+Java_com_cloud_movie_tv_QuickJsDeadline_detach0(JNIEnv *env, jclass type, jlong handle) {
     (void) env; (void) type;
     pthread_mutex_lock(&registry_lock);
     Deadline **item = &registry;

@@ -5,7 +5,7 @@ import tempfile
 from pathlib import Path
 
 tests = Path(__file__).resolve().parent
-src = tests.parent / "src/main/java/com/pilipala/marcomovie"
+src = tests.parent / "src/main/java/com/cloud/movie"
 jar = tests / "lib/json-20240303.jar"
 
 with tempfile.TemporaryDirectory(prefix="mobile-source-editor-") as out:
@@ -13,4 +13,4 @@ with tempfile.TemporaryDirectory(prefix="mobile-source-editor-") as out:
                     str(src / "LibraryWire.java"), str(src / "MobileEpisodeScope.java"),
                     str(src / "MobileSourceRules.java"), str(tests / "MobileSourceEditorChecks.java")], check=True)
     subprocess.run(["java", "-Dfile.encoding=UTF-8", "-cp", out + os.pathsep + str(jar),
-                    "com.pilipala.marcomovie.MobileSourceEditorChecks"], check=True)
+                    "com.cloud.movie.MobileSourceEditorChecks"], check=True)

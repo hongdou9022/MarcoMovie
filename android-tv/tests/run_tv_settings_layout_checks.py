@@ -4,7 +4,7 @@ import re
 import sys
 
 path = Path(__file__).resolve().parents[1] / (
-    "src/main/java/com/pilipala/marcomovie/SettingsScreen.java"
+    "src/main/java/com/cloud/movie/tv/SettingsScreen.java"
 )
 source = Path(sys.argv[1]).read_text() if len(sys.argv) == 2 else path.read_text()
 studio = source.split("private void addTvBackgroundStudioInline", 1)[1].split(

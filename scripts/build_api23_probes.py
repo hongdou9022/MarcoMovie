@@ -66,6 +66,7 @@ def main(phone=False):
     OUT = BUILD / ('phone-source-probe' if phone else 'api23-probes')
     tests_dir = MODULE / 'tests/device'
     PROBES = ('SourceHostProbe',) if phone else ('SubtitleProbe', 'HomeProbe', 'LoadingProbe', 'SourceHostProbe')
+    PACKAGE = 'com.cloud.movie' if phone else 'com.cloud.movie.tv'
     abi = 'x86_64' if phone else 'x86'
     source = BUILD / ('unsigned-mobile.apk' if phone else 'unsigned.apk')
     app_classes = BUILD / "classes.jar"
@@ -81,11 +82,11 @@ def main(phone=False):
             old.unlink()
     manifest = OUT / "AndroidManifest.xml"
     entries = "".join(
-        '<instrumentation android:name="com.pilipala.marcomovie.' + name
-        + '" android:targetPackage="com.pilipala.marcomovie"/>' for name in PROBES
+        f'<instrumentation android:name="{PACKAGE}.{name}" android:targetPackage="{PACKAGE}"/>'
+        for name in PROBES
     )
     manifest.write_text(
-        '<manifest xmlns:android="http://schemas.android.com/apk/res/android" package="com.pilipala.marcomovie.test">'
+        f'<manifest xmlns:android="http://schemas.android.com/apk/res/android" package="{PACKAGE}.test">'
         '<uses-sdk android:minSdkVersion="23" android:targetSdkVersion="28"/>'
         '<application android:label="Local source regression"/>' + entries + '</manifest>', encoding="utf-8",
     )

@@ -1,4 +1,4 @@
-package com.pilipala.marcomovie;
+package com.cloud.movie;
 
 import java.io.ByteArrayOutputStream;
 import java.io.IOException;
@@ -1815,13 +1815,13 @@ public final class CastSearchAndPickerChecks {
                     new String(
                             java.nio.file.Files.readAllBytes(
                                     java.nio.file.Paths.get(
-                                            "android-mobile/src/main/java/com/pilipala/marcomovie/PrivacySpace.java")),
+                                            "android-mobile/src/main/java/com/cloud/movie/PrivacySpace.java")),
                             StandardCharsets.UTF_8);
             String mainSrc =
                     new String(
                             java.nio.file.Files.readAllBytes(
                                     java.nio.file.Paths.get(
-                                            "android-mobile/src/main/java/com/pilipala/marcomovie/MainActivity.java")),
+                                            "android-mobile/src/main/java/com/cloud/movie/MainActivity.java")),
                             StandardCharsets.UTF_8);
             check(
                     privacySrc.contains("LanCastMediaRelay.revokeActive();")

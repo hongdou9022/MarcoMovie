@@ -4,7 +4,7 @@ import os, subprocess, tempfile
 from android_compile_support import SUFFIX, compile_real_android_sources, resolve_jdk_bin
 
 ROOT = Path(__file__).resolve().parents[2]
-SRC = ROOT / 'android-tv/src/main/java/com/pilipala/marcomovie'
+SRC = ROOT / 'android-tv/src/main/java/com/cloud/movie/tv'
 
 def method(file, signature):
     source = (SRC / file).read_text('utf8')
@@ -16,7 +16,7 @@ def method(file, signature):
         end += 1
     return source[start:end]
 
-IME = '''package com.pilipala.marcomovie;
+IME = '''package com.cloud.movie.tv;
 class ImeHostSlice {
  final PinyinKeyboardModel keyboard; final TvSearchImeState imeDraft=new TvSearchImeState();
  boolean imeActive=true,syncingInput; int imeConnectionDepth,candidatePage,searches;
@@ -37,8 +37,8 @@ class ImeHostSlice {
  void changed(){updateAfterImeInput(true);}
  void updateAfterImeInput(){updateAfterImeInput(true);}
 '''
-TAIL = '''package com.pilipala.marcomovie;
-import com.pilipala.marcomovie.hud.SleepTimerSheet;
+TAIL = '''package com.cloud.movie.tv;
+import com.cloud.movie.tv.hud.SleepTimerSheet;
 class TailHostSlice {
  final Host a=new Host(); final Cms.Site site=new Cms.Site(); final Timeline timeline=new Timeline();
  boolean pendingResumeIsIntro,outroSkipCancelledForEpisode; int pendingIntroSkipMs;
@@ -85,4 +85,4 @@ with tempfile.TemporaryDirectory(prefix='tv-v17-r3-') as tmp:
     cp=compile_real_android_sources(classes_dir=work/'classes',work_dir=work,
         test_sources=[ime,tail,ROOT/'android-tv/tests/TvV17ReviewFixChecks.java'])
     subprocess.run([str(resolve_jdk_bin()/('java'+SUFFIX)),'-Dfile.encoding=UTF-8','-cp',
-        os.pathsep.join(map(str,cp)),'com.pilipala.marcomovie.TvV17ReviewFixChecks'],cwd=ROOT,check=True)
+        os.pathsep.join(map(str,cp)),'com.cloud.movie.tv.TvV17ReviewFixChecks'],cwd=ROOT,check=True)

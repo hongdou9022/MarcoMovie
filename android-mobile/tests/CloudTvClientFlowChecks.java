@@ -1,4 +1,4 @@
-package com.pilipala.marcomovie;
+package com.cloud.movie;
 import android.content.Context;import java.io.*;import java.nio.charset.StandardCharsets;import java.nio.file.*;import java.util.*;import java.util.concurrent.*;import java.security.KeyStore;import javax.net.ssl.*;import com.sun.net.httpserver.*;import org.json.*;
 /** Real production session and snapshot I/O over localhost HTTPS. No Android UI, Worker or device Keystore claim. */
 public class CloudTvClientFlowChecks {

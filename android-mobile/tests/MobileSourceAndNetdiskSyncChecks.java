@@ -1,4 +1,4 @@
-package com.pilipala.marcomovie;
+package com.cloud.movie;
 
 import java.io.File;
 import java.io.IOException;
@@ -125,8 +125,8 @@ public final class MobileSourceAndNetdiskSyncChecks {
                         && "s3".equals(srcCfg.sites.get(1).key),
                 "SourcePicker.applyEditsToConfig removes deleted source routes deterministically");
 
-        String settingsSrc = readUtf8(root, "android-mobile/src/main/java/com/pilipala/marcomovie/MobileSettingsScreen.java");
-        String pickerSrc = readUtf8(root, "android-mobile/src/main/java/com/pilipala/marcomovie/SourcePicker.java");
+        String settingsSrc = readUtf8(root, "android-mobile/src/main/java/com/cloud/movie/MobileSettingsScreen.java");
+        String pickerSrc = readUtf8(root, "android-mobile/src/main/java/com/cloud/movie/SourcePicker.java");
         boolean indexedAccount = false, indexedRefresh = false;
         for (MobileSettingsIndex.Entry e : MobileSettingsIndex.all()) {
             check(!"ms-manage-sources".equals(e.key), "manual depot import stays out of the website-only index");
@@ -148,15 +148,15 @@ public final class MobileSourceAndNetdiskSyncChecks {
         // 3. Mobile Netdisk -> Source Config Center Sync Fixes (TV 0.7.22 parity)
         // -----------------------------------------------------------------
         check(
-                !NetdiskCookieSync.isExcludedAppPrefName("com.pilipala.marcomovie_preferences.xml")
-                        && !NetdiskCookieSync.isExcludedAppPrefName("com.pilipala.marcomovie_preferences")
+                !NetdiskCookieSync.isExcludedAppPrefName("com.cloud.movie_preferences.xml")
+                        && !NetdiskCookieSync.isExcludedAppPrefName("com.cloud.movie_preferences")
                         && !NetdiskCookieSync.isExcludedAppPrefName("NewWexFnw_preferences.xml")
                         && !NetdiskCookieSync.isExcludedAppPrefName("AiWex_preferences.xml")
                         && NetdiskCookieSync.isExcludedAppPrefName("movie.xml")
                         && NetdiskCookieSync.isExcludedAppPrefName("movie_mobile.xml")
                         && NetdiskCookieSync.isExcludedAppPrefName("spUtils.xml")
                         && NetdiskCookieSync.isExcludedAppPrefName("marco_netdisk_vault.xml"),
-                "isExcludedAppPrefName allows com.pilipala.marcomovie_preferences & Wex prefs while keeping app/encrypted prefs excluded");
+                "isExcludedAppPrefName allows com.cloud.movie_preferences & Wex prefs while keeping app/encrypted prefs excluded");
 
         check(
                 NetdiskCookieSync.recordObservedPluginPref("CustomConfigCenter_prefs")
@@ -275,8 +275,8 @@ public final class MobileSourceAndNetdiskSyncChecks {
         }
 
         // Verify CspEngine, SourceController & AndroidManifest wiring
-        String cspSrc = readUtf8(root, "android-mobile/src/main/java/com/pilipala/marcomovie/CspEngine.java");
-        String scSrc = readUtf8(root, "android-mobile/src/main/java/com/pilipala/marcomovie/SourceController.java");
+        String cspSrc = readUtf8(root, "android-mobile/src/main/java/com/cloud/movie/CspEngine.java");
+        String scSrc = readUtf8(root, "android-mobile/src/main/java/com/cloud/movie/SourceController.java");
         String manifestSrc = readUtf8(root, "android-mobile/src/main/AndroidManifest.xml");
         check(
                 cspSrc.contains("ObservingSharedPreferences")

@@ -1,7 +1,7 @@
 from pathlib import Path
 import subprocess
 from android_compile_support import resolve_jdk_bin,SUFFIX
-ROOT=Path(__file__).resolve().parents[2];SRC=ROOT/'android-tv/src/main/java/com/pilipala/marcomovie'
+ROOT=Path(__file__).resolve().parents[2];SRC=ROOT/'android-tv/src/main/java/com/cloud/movie/tv'
 out=ROOT/'android-tv/build/media-probe-boundaries';out.mkdir(parents=True,exist_ok=True)
 subprocess.run([str(resolve_jdk_bin()/('javac'+SUFFIX)),'-encoding','UTF-8','-d',str(out),*[str(SRC/n) for n in ['MediaContentProbe.java','ProxyAddress.java','RequestScope.java']],str(ROOT/'android-tv/tests/MediaProbeBoundaryChecks.java')],check=True)
-subprocess.run([str(resolve_jdk_bin()/('java'+SUFFIX)),'-cp',str(out),'com.pilipala.marcomovie.MediaProbeBoundaryChecks'],check=True)
+subprocess.run([str(resolve_jdk_bin()/('java'+SUFFIX)),'-cp',str(out),'com.cloud.movie.tv.MediaProbeBoundaryChecks'],check=True)

@@ -109,7 +109,7 @@ public final class NetworkPathTransitionCoordinator: @unchecked Sendable {
     private let enableSystemMonitor: Bool
     private let customSnapshotProvider: (@Sendable () -> NetworkEnvironmentSnapshot)?
     private let monitorQueue = DispatchQueue(
-        label: "com.pilipala.marcoMovie.network-transition",
+        label: "com.cloud.movie.network-transition",
         qos: .userInitiated
     )
 

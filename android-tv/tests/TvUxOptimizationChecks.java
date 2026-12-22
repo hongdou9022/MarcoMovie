@@ -1,4 +1,4 @@
-package com.pilipala.marcomovie;
+package com.cloud.movie.tv;
 
 import java.io.ByteArrayInputStream;
 import java.nio.charset.StandardCharsets;
@@ -800,7 +800,7 @@ public final class TvUxOptimizationChecks {
     private static String readJavaSource(String fileName) throws Exception {
         java.nio.file.Path path =
                 java.nio.file.Paths.get(
-                        "android-tv/src/main/java/com/pilipala/marcomovie", fileName);
+                        "android-tv/src/main/java/com/cloud/movie/tv", fileName);
         return new String(java.nio.file.Files.readAllBytes(path), StandardCharsets.UTF_8)
                 .replace("\r\n", "\n");
     }
@@ -1109,7 +1109,7 @@ public final class TvUxOptimizationChecks {
     private static void testApi23MiTvCrashFixes() throws Exception {
         // 1. Zero unguarded API 24+/26+ String.join / Map.getOrDefault in main Java sources
         java.nio.file.Path srcRoot =
-                java.nio.file.Paths.get("android-tv/src/main/java/com/pilipala/marcomovie");
+                java.nio.file.Paths.get("android-tv/src/main/java/com/cloud/movie/tv");
         List<String> offending = new java.util.ArrayList<>();
         try (java.util.stream.Stream<java.nio.file.Path> walk = java.nio.file.Files.walk(srcRoot)) {
             for (java.nio.file.Path p :
@@ -1182,18 +1182,18 @@ public final class TvUxOptimizationChecks {
     }
 
     private static void testEpisodeHoldSwitchController() {
-        com.pilipala.marcomovie.hud.EpisodeHoldSwitchOverlay.Controller ctl =
-                new com.pilipala.marcomovie.hud.EpisodeHoldSwitchOverlay.Controller();
+        com.cloud.movie.tv.hud.EpisodeHoldSwitchOverlay.Controller ctl =
+                new com.cloud.movie.tv.hud.EpisodeHoldSwitchOverlay.Controller();
 
         // 1. Key direction mapping: UP -> previous (-1), DOWN -> next (+1)
         check(
-                com.pilipala.marcomovie.hud.EpisodeHoldSwitchOverlay.Controller.directionForKeyCode(
+                com.cloud.movie.tv.hud.EpisodeHoldSwitchOverlay.Controller.directionForKeyCode(
                                         19)
                                 == -1
-                        && com.pilipala.marcomovie.hud.EpisodeHoldSwitchOverlay.Controller
+                        && com.cloud.movie.tv.hud.EpisodeHoldSwitchOverlay.Controller
                                         .directionForKeyCode(20)
                                 == 1
-                        && com.pilipala.marcomovie.hud.EpisodeHoldSwitchOverlay.Controller
+                        && com.cloud.movie.tv.hud.EpisodeHoldSwitchOverlay.Controller
                                         .directionForKeyCode(21)
                                 == 0,
                 "EpisodeHoldSwitchOverlay maps DPAD_UP to previous (-1) and DPAD_DOWN to next"
@@ -1203,11 +1203,11 @@ public final class TvUxOptimizationChecks {
         check(
                 ctl.begin(19, 1000L, 1000L, true, "第01集")
                         && ctl.onTick(1200L)
-                                == com.pilipala.marcomovie.hud.EpisodeHoldSwitchOverlay.Controller
+                                == com.cloud.movie.tv.hud.EpisodeHoldSwitchOverlay.Controller
                                         .TICK_NONE
                         && !ctl.isOverlayVisible()
                         && ctl.onKeyUp(19, false, 1220L)
-                                == com.pilipala.marcomovie.hud.EpisodeHoldSwitchOverlay.Controller
+                                == com.cloud.movie.tv.hud.EpisodeHoldSwitchOverlay.Controller
                                         .UP_SHORT_PRESS
                         && !ctl.isTracking(),
                 "Short tap (<320ms) returns UP_SHORT_PRESS without showing countdown overlay");
@@ -1216,7 +1216,7 @@ public final class TvUxOptimizationChecks {
         ctl.begin(20, 2000L, 2000L, true, "第03集");
         check(
                 ctl.onTick(2350L)
-                                == com.pilipala.marcomovie.hud.EpisodeHoldSwitchOverlay.Controller
+                                == com.cloud.movie.tv.hud.EpisodeHoldSwitchOverlay.Controller
                                         .TICK_SHOWING
                         && ctl.isOverlayVisible()
                         && ctl.countdownSeconds() == 3,
@@ -1227,7 +1227,7 @@ public final class TvUxOptimizationChecks {
         check(ctl.countdownSeconds() == 1, "Hold at 2500ms transitions countdown to 1");
         check(
                 ctl.onKeyUp(20, false, 4600L)
-                                == com.pilipala.marcomovie.hud.EpisodeHoldSwitchOverlay.Controller
+                                == com.cloud.movie.tv.hud.EpisodeHoldSwitchOverlay.Controller
                                         .UP_CANCELLED
                         && !ctl.isTracking(),
                 "Releasing before 3000ms cancels switch cleanly");
@@ -1236,13 +1236,13 @@ public final class TvUxOptimizationChecks {
         ctl.begin(20, 6000L, 6000L, true, "第04集");
         check(
                 ctl.onTick(9000L)
-                                == com.pilipala.marcomovie.hud.EpisodeHoldSwitchOverlay.Controller
+                                == com.cloud.movie.tv.hud.EpisodeHoldSwitchOverlay.Controller
                                         .TICK_COMMIT
                         && ctl.onTick(9100L)
-                                == com.pilipala.marcomovie.hud.EpisodeHoldSwitchOverlay.Controller
+                                == com.cloud.movie.tv.hud.EpisodeHoldSwitchOverlay.Controller
                                         .TICK_NONE
                         && ctl.onKeyUp(20, false, 9200L)
-                                == com.pilipala.marcomovie.hud.EpisodeHoldSwitchOverlay.Controller
+                                == com.cloud.movie.tv.hud.EpisodeHoldSwitchOverlay.Controller
                                         .UP_ALREADY_COMMITTED
                         && !ctl.isTracking(),
                 "Holding full 3000ms commits exactly once and swallows final key release");
@@ -1300,7 +1300,7 @@ public final class TvUxOptimizationChecks {
         String trace =
                 "\"main\" prio=5 tid=1 Native\n"
                         + "  at android.media.MediaPlayer._release(Native method)\n"
-                        + "  at com.pilipala.marcomovie.SystemPlayer.release(SystemPlayer.java:24)\n"
+                        + "  at com.cloud.movie.tv.SystemPlayer.release(SystemPlayer.java:24)\n"
                         + "\"worker\" tid=2\n  at org.example.Worker.run(Worker.java:1)\n";
         String frames =
                 CrashReportStore.mainThreadFrames(
@@ -1347,7 +1347,7 @@ public final class TvUxOptimizationChecks {
                 r.memoryClassMb = 96;
                 r.stackTrace =
                         "java.lang.RuntimeException: boom\n"
-                                + "\tat com.pilipala.marcomovie.DetailScreen.show(DetailScreen.java:42)";
+                                + "\tat com.cloud.movie.tv.DetailScreen.show(DetailScreen.java:42)";
                 r.fingerprint =
                         CrashReportStore.computeFingerprint(
                                 r.kind, "RuntimeException", r.stackTrace);
@@ -1556,8 +1556,8 @@ public final class TvUxOptimizationChecks {
         // of silently dropping it for the entire episode
         String bannerSrc = readJavaSource("hud/StartSpecBanner.java");
         check(
-                com.pilipala.marcomovie.hud.StartSpecBanner.shouldDeferReveal(true)
-                        && !com.pilipala.marcomovie.hud.StartSpecBanner.shouldDeferReveal(false)
+                com.cloud.movie.tv.hud.StartSpecBanner.shouldDeferReveal(true)
+                        && !com.cloud.movie.tv.hud.StartSpecBanner.shouldDeferReveal(false)
                         && bannerSrc.contains("pendingReveal = true")
                         && bannerSrc.contains("!controlsVisible && pendingReveal"),
                 "StartSpecBanner defers reveal until initial playback controls hide so TV spec"
@@ -3879,7 +3879,7 @@ public final class TvUxOptimizationChecks {
                 "UiCompat.safeShadowRadius disables TextView shadows on API <= 23 and clamps radius"
                         + " <= 25f");
         java.nio.file.Path javaDir =
-                java.nio.file.Paths.get("android-tv/src/main/java/com/pilipala/marcomovie");
+                java.nio.file.Paths.get("android-tv/src/main/java/com/cloud/movie/tv");
         try (java.util.stream.Stream<java.nio.file.Path> files =
                 java.nio.file.Files.list(javaDir)) {
             java.util.List<java.nio.file.Path> paths =

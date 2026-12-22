@@ -254,15 +254,15 @@ def main():
             ROOT / 'lite/tests/LiteTlsChecks.java',
         )
         run_cp = sep.join([str(jvm_classes), str(BUILD / 'classes.jar'), *runtime_jars, str(json_jar), str(API14)])
-        out = run(exe(JDK / 'bin', 'java'), '-cp', run_cp, 'com.pilipala.marcomovie.lite.LiteJvmChecks', capture=True)
+        out = run(exe(JDK / 'bin', 'java'), '-cp', run_cp, 'com.cloud.movie.lite.LiteJvmChecks', capture=True)
         print(out.strip())
         # Pin the exact check count so accidentally skipped or deleted checks fail CI;
         # update this number in lockstep whenever checks are added to or removed from LiteJvmChecks.java.
         assert 'PASS 298 TV Lite JVM checks (194 baseline + 104 new regressions [37 R1-stage + 25 R2-rework + 12 R3-rework + 10 R4-rework + 2 v0.5.10 + 18 compat-backport]; 0 failed, 0 skipped)' in out, (
             f'Expected 298 TV Lite JVM checks (194 baseline + 104 new), got: {out.strip()}'
         )
-        print(run(exe(JDK / 'bin', 'java'), '-cp', run_cp, 'com.pilipala.marcomovie.lite.LiteCredentialProbe', capture=True).strip())
-        print(run(exe(JDK / 'bin', 'java'), '-cp', run_cp, 'com.pilipala.marcomovie.lite.LiteTlsChecks', capture=True).strip())
+        print(run(exe(JDK / 'bin', 'java'), '-cp', run_cp, 'com.cloud.movie.lite.LiteCredentialProbe', capture=True).strip())
+        print(run(exe(JDK / 'bin', 'java'), '-cp', run_cp, 'com.cloud.movie.lite.LiteTlsChecks', capture=True).strip())
 
 
 if __name__ == '__main__':

@@ -1,6 +1,6 @@
 // Copyright (C) 2026 Pilipala
 // SPDX-License-Identifier: GPL-3.0-only
-package com.pilipala.marcomovie;
+package com.cloud.movie;
 
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
@@ -824,7 +824,7 @@ public final class MotionTokenChecks {
                 new String(
                         Files.readAllBytes(
                                 root.resolve(
-                                        "android-mobile/src/main/java/com/pilipala/marcomovie/PlayerTransitionHelper.java")),
+                                        "android-mobile/src/main/java/com/cloud/movie/PlayerTransitionHelper.java")),
                         StandardCharsets.UTF_8);
         check(
                 !helperSrc.contains("android.graphics.Camera"),

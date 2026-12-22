@@ -40,12 +40,12 @@ MAIN_JAVA_ROOT = ROOT / "android-tv/src/main/java"
 GENERATED_ROOT = ROOT / "android-tv/build/generated"
 if not GENERATED_ROOT.exists():
     GENERATED_ROOT = BUILD_DIR / "generated-stub"
-    r_java = GENERATED_ROOT / "com/pilipala/marcomovie/R.java"
+    r_java = GENERATED_ROOT / "com/cloud/movie/tv/R.java"
     r_java.parent.mkdir(parents=True, exist_ok=True)
     r_java.write_text(
         textwrap.dedent(
             """\
-            package com.pilipala.marcomovie;
+            package com.cloud.movie.tv;
             public final class R {
                 public static final class color {
                     public static final int window_background = 1;
@@ -86,13 +86,13 @@ SOURCE_PATHS = [MAIN_JAVA_ROOT, ROOT / "shared/java", GENERATED_ROOT]
 SOURCEPATH_ARG = os.pathsep.join(str(p) for p in SOURCE_PATHS if p.exists())
 
 TARGET_SOURCES = [
-    MAIN_JAVA_ROOT / "com/pilipala/marcomovie/ProxyAddress.java",
-    MAIN_JAVA_ROOT / "com/pilipala/marcomovie/BlurayIsoProxy.java",
-    MAIN_JAVA_ROOT / "com/pilipala/marcomovie/BdavM2tsExtractor.java",
-    MAIN_JAVA_ROOT / "com/pilipala/marcomovie/MediaDiskCache.java",
-    MAIN_JAVA_ROOT / "com/pilipala/marcomovie/MoviePlayer.java",
-    MAIN_JAVA_ROOT / "com/pilipala/marcomovie/PlaybackController.java",
-    MAIN_JAVA_ROOT / "com/pilipala/marcomovie/MainActivity.java",
+    MAIN_JAVA_ROOT / "com/cloud/movie/tv/ProxyAddress.java",
+    MAIN_JAVA_ROOT / "com/cloud/movie/tv/BlurayIsoProxy.java",
+    MAIN_JAVA_ROOT / "com/cloud/movie/tv/BdavM2tsExtractor.java",
+    MAIN_JAVA_ROOT / "com/cloud/movie/tv/MediaDiskCache.java",
+    MAIN_JAVA_ROOT / "com/cloud/movie/tv/MoviePlayer.java",
+    MAIN_JAVA_ROOT / "com/cloud/movie/tv/PlaybackController.java",
+    MAIN_JAVA_ROOT / "com/cloud/movie/tv/MainActivity.java",
     ROOT / "android-tv/tests/TvBlurayIsoChecks.java",
 ]
 
@@ -342,6 +342,6 @@ RUNTIME_CP = os.pathsep.join(
     str(p) for p in [SHIM_CLASSES_DIR, CLASSES_DIR, *DEPS, ANDROID_JAR] if p.exists()
 )
 subprocess.run(
-    [java_tool("java"), "-cp", RUNTIME_CP, "com.pilipala.marcomovie.TvBlurayIsoChecks"],
+    [java_tool("java"), "-cp", RUNTIME_CP, "com.cloud.movie.tv.TvBlurayIsoChecks"],
     check=True,
 )

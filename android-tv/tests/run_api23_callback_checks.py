@@ -48,10 +48,10 @@ def check_jar(path):
     inspected = 0
     with zipfile.ZipFile(path) as jar:
         names = jar.namelist()
-        if "com/pilipala/marcomovie/PlaybackControls.class" not in names:
+        if "com/cloud/movie/tv/PlaybackControls.class" not in names:
             raise ValueError("Build does not include PlaybackControls")
         for name in names:
-            if not name.startswith(("com/pilipala/marcomovie/",
+            if not name.startswith(("com/cloud/movie/tv/",
                                     "androidx/media3/exoplayer/source/TvSubtitleSource")) or not name.endswith(".class"):
                 continue
             inspected += 1

@@ -1,4 +1,4 @@
-package com.pilipala.marcomovie;
+package com.cloud.movie.tv;
 
 import android.view.KeyEvent;
 import java.io.ByteArrayOutputStream;
@@ -38,7 +38,7 @@ public final class R6NavLiveChecks {
     }
 
     private static String readSrc(String name) throws Exception {
-        Path p = Paths.get("android-tv/src/main/java/com/pilipala/marcomovie").resolve(name);
+        Path p = Paths.get("android-tv/src/main/java/com/cloud/movie/tv").resolve(name);
         return new String(Files.readAllBytes(p), StandardCharsets.UTF_8);
     }
 

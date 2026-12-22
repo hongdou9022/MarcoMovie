@@ -294,6 +294,7 @@ class PackageTests(unittest.TestCase):
         self.assertIn('UsePreviousAppDir=yes', iss)
         self.assertIn('UsePreviousTasks=yes', iss)
         self.assertIn('UsePreviousPrivileges=yes', iss)
+        self.assertIn('Filename: "{app}\\cloud_tv.exe"', iss)
         self.assertIn('ShowLanguageDialog=no', iss)
         self.assertIn('创建桌面快捷方式(&D)', iss)
         self.assertIn('Check: RefreshExistingDesktopShortcut', iss)

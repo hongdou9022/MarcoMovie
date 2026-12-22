@@ -163,7 +163,7 @@ private final class V6MockURLProtocol: URLProtocol {
 private final class V6LoopbackHttpServer: @unchecked Sendable {
     typealias Handler = (_ method: String, _ path: String, _ headers: [String: String]) -> (status: Int, headers: [String: String], body: Data)
 
-    private let queue = DispatchQueue(label: "com.pilipala.marcomovie.test.v6loopback")
+    private let queue = DispatchQueue(label: "com.cloud.movie.test.v6loopback")
     private var listener: NWListener?
     private let handler: Handler
     private(set) var port: UInt16 = 0

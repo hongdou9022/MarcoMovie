@@ -1,7 +1,7 @@
 import com.pilipala.emby.EmbyLibrary;
-import com.pilipala.marcomovie.LiveCatalog;
-import com.pilipala.marcomovie.LiveEpgService;
-import com.pilipala.marcomovie.LiveQualityPolicy;
+import com.cloud.movie.tv.LiveCatalog;
+import com.cloud.movie.tv.LiveEpgService;
+import com.cloud.movie.tv.LiveQualityPolicy;
 import java.io.*;
 import java.net.URL;
 import java.nio.file.*;

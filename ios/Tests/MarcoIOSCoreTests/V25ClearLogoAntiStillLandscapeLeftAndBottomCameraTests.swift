@@ -2183,7 +2183,7 @@ final class V25ClearLogoAntiStillLandscapeLeftAndBottomCameraTests: XCTestCase {
             XCTAssertEqual(version, "0.8.19", "CLI/SwiftPM fallback clientAppVersion must be 0.8.19")
         } else {
             XCTAssertEqual(version, bundled, "clientAppVersion must match host Bundle.main CFBundleShortVersionString")
-            if Bundle.main.bundleIdentifier == "com.pilipala.marcoMovie" {
+            if Bundle.main.bundleIdentifier == "com.cloud.movie" {
                 XCTAssertEqual(version, "0.8.19", "Hosted MarcoMovieIOS Info.plist version must be 0.8.19")
             }
         }
@@ -2193,7 +2193,7 @@ final class V25ClearLogoAntiStillLandscapeLeftAndBottomCameraTests: XCTestCase {
             token: "v25-emby-tok"
         )
         XCTAssertTrue(authHeader.contains("Version=\"\(version)\""))
-        if bundled.isEmpty || Bundle.main.bundleIdentifier == "com.pilipala.marcoMovie" {
+        if bundled.isEmpty || Bundle.main.bundleIdentifier == "com.cloud.movie" {
             XCTAssertTrue(authHeader.contains("Version=\"0.8.19\""))
             XCTAssertFalse(authHeader.contains("Version=\"0.8.9\""))
         }

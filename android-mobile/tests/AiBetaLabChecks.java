@@ -1,4 +1,4 @@
-package com.pilipala.marcomovie;
+package com.cloud.movie;
 
 import com.sun.net.httpserver.HttpExchange;
 import com.sun.net.httpserver.HttpServer;
@@ -2894,7 +2894,7 @@ public final class AiBetaLabChecks {
         String authSrc =
                 Files.readString(
                         root.resolve(
-                                "android-mobile/src/main/java/com/pilipala/marcomovie/AiAuthManager.java"),
+                                "android-mobile/src/main/java/com/cloud/movie/AiAuthManager.java"),
                         StandardCharsets.UTF_8);
         check(
                 !authSrc.contains("17e5f671-d194-4dfb-9706-5516cb48c098")
@@ -2904,22 +2904,22 @@ public final class AiBetaLabChecks {
         String controlsSrc =
                 Files.readString(
                         root.resolve(
-                                "android-mobile/src/main/java/com/pilipala/marcomovie/PlaybackControls.java"),
+                                "android-mobile/src/main/java/com/cloud/movie/PlaybackControls.java"),
                         StandardCharsets.UTF_8);
         String settingsSrc =
                 Files.readString(
                         root.resolve(
-                                "android-mobile/src/main/java/com/pilipala/marcomovie/MobileSettingsScreen.java"),
+                                "android-mobile/src/main/java/com/cloud/movie/MobileSettingsScreen.java"),
                         StandardCharsets.UTF_8);
         String mpvSrc =
                 Files.readString(
                         root.resolve(
-                                "android-mobile/src/main/java/com/pilipala/marcomovie/MpvPlayer.java"),
+                                "android-mobile/src/main/java/com/cloud/movie/MpvPlayer.java"),
                         StandardCharsets.UTF_8);
         String sysPlayerSrc =
                 Files.readString(
                         root.resolve(
-                                "android-mobile/src/main/java/com/pilipala/marcomovie/SystemPlayer.java"),
+                                "android-mobile/src/main/java/com/cloud/movie/SystemPlayer.java"),
                         StandardCharsets.UTF_8);
         check(
                 controlsSrc.contains("final boolean aiUnlocked = AiBetaGate.isUnlocked(a);")
@@ -2936,11 +2936,11 @@ public final class AiBetaLabChecks {
                 "P1-4/P1-5/P2-1: PlaybackControls, Settings button order, Detail clean, MPV & SystemPlayer overrides all wired");
 
         String[] emojiFreeFiles = {
-            "android-mobile/src/main/java/com/pilipala/marcomovie/AiBetaGate.java",
-            "android-mobile/src/main/java/com/pilipala/marcomovie/AiAuthManager.java",
-            "android-mobile/src/main/java/com/pilipala/marcomovie/AiAssistantService.java",
-            "android-mobile/src/main/java/com/pilipala/marcomovie/AiSubtitleTranslator.java",
-            "android-mobile/src/main/java/com/pilipala/marcomovie/AiCinemaCopilot.java"
+            "android-mobile/src/main/java/com/cloud/movie/AiBetaGate.java",
+            "android-mobile/src/main/java/com/cloud/movie/AiAuthManager.java",
+            "android-mobile/src/main/java/com/cloud/movie/AiAssistantService.java",
+            "android-mobile/src/main/java/com/cloud/movie/AiSubtitleTranslator.java",
+            "android-mobile/src/main/java/com/cloud/movie/AiCinemaCopilot.java"
         };
         for (String rel : emojiFreeFiles) {
             String src = Files.readString(root.resolve(rel), StandardCharsets.UTF_8);
@@ -3011,7 +3011,7 @@ public final class AiBetaLabChecks {
         String detailSrc =
                 Files.readString(
                         root.resolve(
-                                "android-mobile/src/main/java/com/pilipala/marcomovie/MobileDetailScreen.java"),
+                                "android-mobile/src/main/java/com/cloud/movie/MobileDetailScreen.java"),
                         StandardCharsets.UTF_8);
         check(
                 disp50.size() == 50
@@ -3036,22 +3036,22 @@ public final class AiBetaLabChecks {
         String settingsIndexSrc =
                 Files.readString(
                         root.resolve(
-                                "android-mobile/src/main/java/com/pilipala/marcomovie/MobileSettingsIndex.java"),
+                                "android-mobile/src/main/java/com/cloud/movie/MobileSettingsIndex.java"),
                         StandardCharsets.UTF_8);
         String gateSrc =
                 Files.readString(
                         root.resolve(
-                                "android-mobile/src/main/java/com/pilipala/marcomovie/AiBetaGate.java"),
+                                "android-mobile/src/main/java/com/cloud/movie/AiBetaGate.java"),
                         StandardCharsets.UTF_8);
         String copilotSrc =
                 Files.readString(
                         root.resolve(
-                                "android-mobile/src/main/java/com/pilipala/marcomovie/AiCinemaCopilot.java"),
+                                "android-mobile/src/main/java/com/cloud/movie/AiCinemaCopilot.java"),
                         StandardCharsets.UTF_8);
         String sheetSrc =
                 Files.readString(
                         root.resolve(
-                                "android-mobile/src/main/java/com/pilipala/marcomovie/MobileBottomSheet.java"),
+                                "android-mobile/src/main/java/com/cloud/movie/MobileBottomSheet.java"),
                         StandardCharsets.UTF_8);
         check(
                 !settingsSrc.contains("OpenRouter / Kimi Code")

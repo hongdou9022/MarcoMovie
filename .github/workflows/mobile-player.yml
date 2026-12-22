@@ -8,8 +8,8 @@ on:
       - 'android-mobile/tests/device/MobilePlayerProbe.java'
       - 'scripts/run_mobile_player_probe.py'
       - 'scripts/build_device_probe.py'
-      - 'android-mobile/src/main/java/com/pilipala/marcomovie/PlayerChrome.java'
-      - 'android-mobile/src/main/java/com/pilipala/marcomovie/PlaybackController.java'
+      - 'android-mobile/src/main/java/com/cloud/movie/PlayerChrome.java'
+      - 'android-mobile/src/main/java/com/cloud/movie/PlaybackController.java'
 permissions:
   contents: read
 jobs:

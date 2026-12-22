@@ -33,6 +33,7 @@ Type: filesandordirs; Name: "{app}\data\flutter_assets"
 Type: filesandordirs; Name: "{app}\data\python"
 Type: files; Name: "{app}\data\app.so"
 Type: files; Name: "{app}\*.dll"
+Type: files; Name: "{app}\cloud_tv.exe"
 Type: files; Name: "{app}\marco_movie.exe"
 
 [Tasks]
@@ -42,13 +43,13 @@ Name: "desktopicon"; Description: "创建桌面快捷方式(&D)"; GroupDescripti
 Source: "{#ReleaseDir}\*"; DestDir: "{app}"; Flags: ignoreversion recursesubdirs createallsubdirs
 
 [Icons]
-Name: "{group}\Marco Movie"; Filename: "{app}\marco_movie.exe"; WorkingDir: "{app}"; IconFilename: "{app}\MarcoMovie-{#AppVersion}.ico"
-Name: "{autodesktop}\Marco Movie"; Filename: "{app}\marco_movie.exe"; WorkingDir: "{app}"; IconFilename: "{app}\MarcoMovie-{#AppVersion}.ico"; Tasks: desktopicon
+Name: "{group}\Marco Movie"; Filename: "{app}\cloud_tv.exe"; WorkingDir: "{app}"; IconFilename: "{app}\MarcoMovie-{#AppVersion}.ico"
+Name: "{autodesktop}\Marco Movie"; Filename: "{app}\cloud_tv.exe"; WorkingDir: "{app}"; IconFilename: "{app}\MarcoMovie-{#AppVersion}.ico"; Tasks: desktopicon
 ; Retain and refresh an existing shortcut even when an old install did not save task selection.
-Name: "{autodesktop}\Marco Movie"; Filename: "{app}\marco_movie.exe"; WorkingDir: "{app}"; IconFilename: "{app}\MarcoMovie-{#AppVersion}.ico"; Check: RefreshExistingDesktopShortcut
+Name: "{autodesktop}\Marco Movie"; Filename: "{app}\cloud_tv.exe"; WorkingDir: "{app}"; IconFilename: "{app}\MarcoMovie-{#AppVersion}.ico"; Check: RefreshExistingDesktopShortcut
 
 [Run]
-Filename: "{app}\marco_movie.exe"; Description: "立即启动 Marco Movie"; WorkingDir: "{app}"; Flags: nowait postinstall
+Filename: "{app}\cloud_tv.exe"; Description: "立即启动 Marco Movie"; WorkingDir: "{app}"; Flags: nowait postinstall
 
 [Code]
 function RefreshExistingDesktopShortcut: Boolean;

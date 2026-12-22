@@ -10,7 +10,7 @@ from run_danmu_checks import tool
 
 TESTS = Path(__file__).resolve().parent
 MOBILE = TESTS.parent
-SRC = MOBILE / "src/main/java/com/pilipala/marcomovie"
+SRC = MOBILE / "src/main/java/com/cloud/movie"
 
 
 def main() -> None:
@@ -35,7 +35,7 @@ def main() -> None:
         subprocess.run(
             [
                 tool("java"), "-Dfile.encoding=UTF-8", "-cp", output + os.pathsep + str(json_jar),
-                "com.pilipala.marcomovie.MobileDanmuProviderChecks",
+                "com.cloud.movie.MobileDanmuProviderChecks",
             ],
             check=True,
             timeout=60,

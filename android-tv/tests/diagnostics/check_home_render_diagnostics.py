@@ -102,11 +102,11 @@ def main():
                 public boolean isAttachedToWindow(){if(broken)throw new IllegalStateException("observer read failed");return true;}
                 public boolean isShown(){return true;}}
             ''',
-            "MainActivity.java": '''package com.pilipala.marcomovie; class MainActivity {
+            "MainActivity.java": '''package com.cloud.movie.tv; class MainActivity {
                 int generation=7; java.io.File output; boolean isFinishing(){return false;}
                 java.io.File getExternalFilesDir(String ignored){return output;}}
             ''',
-            "HomeScreen.java": '''package com.pilipala.marcomovie; class HomeScreen {
+            "HomeScreen.java": '''package com.cloud.movie.tv; class HomeScreen {
                 MainActivity a; int ticket=7,gridEpoch=4; boolean busy; Runnable pendingGrid;
                 android.view.View content=new android.view.View(); State state=new State();
                 java.util.List<java.util.List<android.view.View>> rows=new java.util.ArrayList<>();
@@ -117,7 +117,7 @@ def main():
         (runtime / "HomeGridTrace.java").write_text((out / "current/HomeGridTrace.java").read_text(encoding="utf-8"), encoding="utf-8")
         original_await = method(old, "void await(Callable<Boolean> condition)")
         original_ui = method(old, "boolean ui(Callable<Boolean> call)")
-        harness = '''package com.pilipala.marcomovie;
+        harness = '''package com.cloud.movie.tv;
 import java.util.concurrent.Callable; import org.json.*; import android.os.SystemClock;
 public class RenderDiagnosticContract extends android.app.Instrumentation {
 static int checks; static void require(boolean ok,String name){if(!ok)throw new AssertionError(name);checks++;System.out.println("PASS "+name);}
@@ -162,7 +162,7 @@ public static void main(String[] args)throws Exception{
         json_sources = list((ROOT / "android-tv/tests/lib/aosp-json").rglob("*.java"))
         run("runtime-javac", javac, "-encoding", "UTF-8", "-d", runtime / "classes",
             *runtime.glob("*.java"), ROOT / "android-tv/tests/device/HomeRenderDiagnostics.java", *json_sources)
-        run("runtime-contract", java, "-cp", runtime / "classes", "com.pilipala.marcomovie.RenderDiagnosticContract", runtime)
+        run("runtime-contract", java, "-cp", runtime / "classes", "com.cloud.movie.tv.RenderDiagnosticContract", runtime)
         report["checks"]["runtime_contract"] = (out / "runtime-contract.log").read_text(encoding="utf-8").strip().splitlines()[-1]
         spec = importlib.util.spec_from_file_location("analysis", HERE / "analyze_home_render_trace.py")
         analysis = importlib.util.module_from_spec(spec); spec.loader.exec_module(analysis)

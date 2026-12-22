@@ -29,7 +29,7 @@ def main():
                 '-Dfile.encoding=UTF-8',
                 '-cp',
                 run_cp,
-                'com.pilipala.marcomovie.MobileBugfixWave2Checks',
+                'com.cloud.movie.MobileBugfixWave2Checks',
                 str(ROOT),
             ],
             cwd=ROOT,

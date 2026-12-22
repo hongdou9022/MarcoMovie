@@ -14,7 +14,7 @@ function run(cmd, args, input) {
   return r.stdout;
 }
 function compile(platform) {
-  const phone = platform === 'mobile', pkg = 'com.pilipala.marcomovie';
+  const phone = platform === 'mobile', pkg = 'com.cloud.movie';
   const base = resolve('../android-' + platform), dir = join(work, platform);
   const src = join(base, 'src/main/java/com/pilipala/marcomovie');
   const jar = join(base, 'tests/lib/json-20240303.jar');

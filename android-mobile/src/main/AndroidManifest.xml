@@ -1,5 +1,5 @@
 <?xml version="1.0" encoding="utf-8"?>
-<manifest xmlns:android="http://schemas.android.com/apk/res/android" package="com.pilipala.marcomovie" android:versionCode="120" android:versionName="0.7.20">
+<manifest xmlns:android="http://schemas.android.com/apk/res/android" package="com.cloud.movie" android:versionCode="120" android:versionName="0.7.20">
   <uses-sdk android:minSdkVersion="23" android:targetSdkVersion="28" />
   <uses-permission android:name="android.permission.INTERNET" />
   <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
@@ -42,8 +42,8 @@
   <application android:label="Marco Movie" android:theme="@style/AppTheme" android:icon="@mipmap/mm_launcher" android:allowBackup="false" android:requestLegacyExternalStorage="true" android:usesCleartextTraffic="true" android:hardwareAccelerated="true" android:largeHeap="true">
     <uses-library android:name="androidx.window.extensions" android:required="false" />
     <uses-library android:name="androidx.window.sidecar" android:required="false" />
-    <meta-data android:name="com.pilipala.marcomovie.EDITION" android:value="mobile" />
-    <provider android:name=".UpdateApkProvider" android:authorities="com.pilipala.marcomovie.updates" android:exported="false" android:grantUriPermissions="true" />
+    <meta-data android:name="com.cloud.movie.EDITION" android:value="mobile" />
+    <provider android:name=".UpdateApkProvider" android:authorities="com.cloud.movie.updates" android:exported="false" android:grantUriPermissions="true" />
     <activity android:name=".MainActivity" android:exported="true" android:launchMode="singleTask" android:screenOrientation="unspecified" android:supportsPictureInPicture="true" android:resizeableActivity="true" android:configChanges="keyboardHidden|orientation|screenSize|smallestScreenSize|screenLayout|uiMode">
       <intent-filter>
         <action android:name="android.intent.action.MAIN" />

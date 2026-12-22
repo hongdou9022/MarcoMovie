@@ -20,7 +20,7 @@ import time
 
 IOS_DIR = Path(__file__).resolve().parent
 REPO_ROOT = IOS_DIR.parent
-BUNDLE_ID = "com.pilipala.marcoMovie"
+BUNDLE_ID = "com.cloud.movie"
 DIAG_DIR = Path.home() / "Library" / "Logs" / "DiagnosticReports"
 
 CAPTURED_SCREENS = (

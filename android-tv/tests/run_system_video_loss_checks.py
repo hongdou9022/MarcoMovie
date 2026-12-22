@@ -3,7 +3,7 @@ from pathlib import Path
 import subprocess
 import tempfile
 
-source = (Path(__file__).resolve().parents[1] / "src/main/java/com/pilipala/marcomovie/SystemPlayer.java").read_text("utf8")
+source = (Path(__file__).resolve().parents[1] / "src/main/java/com/cloud/movie/tv/SystemPlayer.java").read_text("utf8")
 assert "INFO_VIDEO_NOT_PLAYING = 805;" in source
 assert "if (released || videoFailed) return true;" in source
 start = source.index("if (what == INFO_VIDEO_NOT_PLAYING")

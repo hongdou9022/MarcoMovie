@@ -1,4 +1,4 @@
-package com.pilipala.marcomovie;
+package com.cloud.movie.tv;
 
 import com.google.zxing.BinaryBitmap;
 import com.google.zxing.DecodeHintType;
@@ -163,7 +163,7 @@ public final class TvOfficialNoticeChecks {
                         && TvOfficialNotice.DONATE_SECTION_BODY.contains("捐赠全凭自愿")
                         && TvOfficialNotice.NOTICE_DONATE_BODY.contains("感谢相遇"),
                 "restore original full donation explanations on pages and post-update notice");
-        String sourceRoot = "android-tv/src/main/java/com/pilipala/marcomovie/";
+        String sourceRoot = "android-tv/src/main/java/com/cloud/movie/tv/";
         String settings =
                 java.nio.file.Files.readString(
                         java.nio.file.Path.of(sourceRoot + "SettingsScreen.java"));

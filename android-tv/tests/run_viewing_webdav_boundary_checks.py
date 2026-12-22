@@ -3,7 +3,7 @@ from pathlib import Path
 import re
 
 ROOT = Path(__file__).resolve().parents[1]
-SRC = ROOT / "src/main/java/com/pilipala/marcomovie"
+SRC = ROOT / "src/main/java/com/cloud/movie/tv"
 dialog = (SRC / "CloudSyncDialog.java").read_text(encoding="utf8")
 
 def method(name):

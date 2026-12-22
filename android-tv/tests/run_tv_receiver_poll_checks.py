@@ -6,7 +6,7 @@ import subprocess
 import tempfile
 
 root = Path(__file__).resolve().parents[2]
-source = (root / 'android-tv/src/main/java/com/pilipala/marcomovie/CloudTvTvReceiver.java').read_text('utf-8')
+source = (root / 'android-tv/src/main/java/com/cloud/movie/tv/CloudTvTvReceiver.java').read_text('utf-8')
 start = source.index('    static final class PollPolicy {')
 opening = source.index('{', start)
 depth = 1
@@ -29,7 +29,7 @@ assert 'scheduled.cancel(false)' in source and 'if(active==a)return;' in source
 assert 'if(!valid(a,gen))return;' in poll and 'if(valid(a,gen))later(a,gen,delay)' in poll
 assert '"pairs","GET"' in source[source.index('    private static void unpair('):]
 assert 'wake(a);return "配对成功"' in source
-activity = (root / 'android-tv/src/main/java/com/pilipala/marcomovie/MainActivity.java').read_text('utf-8')
+activity = (root / 'android-tv/src/main/java/com/cloud/movie/tv/MainActivity.java').read_text('utf-8')
 assert 'CloudTvTvReceiver.resume(this)' in activity and 'CloudTvTvReceiver.pause(this)' in activity
 test = '''
 public class PollChecks {

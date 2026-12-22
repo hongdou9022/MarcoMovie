@@ -5,9 +5,9 @@ on:
     branches: ['main']
     paths:
       - '.github/workflows/android-update-isolation.yml'
-      - 'android-tv/src/main/java/com/pilipala/marcomovie/Update*.java'
+      - 'android-tv/src/main/java/com/cloud/movie/tv/Update*.java'
       - 'android-tv/tests/device/UpdateIsolationProbe.java'
-      - 'android-mobile/src/main/java/com/pilipala/marcomovie/Update*.java'
+      - 'android-mobile/src/main/java/com/cloud/movie/Update*.java'
       - 'android-mobile/tests/device/UpdateIsolationProbe.java'
       - 'scripts/build_update_isolation_probe.py'
       - 'scripts/run_update_isolation_probe.py'

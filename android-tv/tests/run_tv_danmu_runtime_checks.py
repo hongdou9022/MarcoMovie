@@ -11,7 +11,7 @@ from android_compile_support import ROOT, SUFFIX, ensure_android_jar, resolve_jd
 from java_dependencies import JAVA_DEPENDENCIES_DIR, ensure_java_dependencies, ensure_json_jar, verified_file
 
 tests = Path(__file__).resolve().parent
-src = tests.parent / "src/main/java/com/pilipala/marcomovie"
+src = tests.parent / "src/main/java/com/cloud/movie/tv"
 jdk = resolve_jdk_bin()
 android = ensure_android_jar()
 http, io, js, aar = ensure_java_dependencies("OkHttp", "Okio", "wrapper-java", "wrapper-android")
@@ -44,5 +44,5 @@ with TemporaryDirectory(dir=build) as folder:
         subprocess.run([*javac, "-d", output, "-cp", cp, *sources,
                         tests / "TvDanmuRuntimeChecks.java"], check=True)
         subprocess.run([jdk / ("java" + SUFFIX), "-cp", runtime_cp,
-                        "com.pilipala.marcomovie.TvDanmuRuntimeChecks"], check=True, timeout=15)
+                        "com.cloud.movie.tv.TvDanmuRuntimeChecks"], check=True, timeout=15)
 subprocess.run(["node", tests / "tv_danmu_engine.cjs"], check=True, timeout=15)

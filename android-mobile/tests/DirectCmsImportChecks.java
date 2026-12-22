@@ -1,5 +1,5 @@
-import com.pilipala.marcomovie.Cms;
-import com.pilipala.marcomovie.JsonCmsEngine;
+import com.cloud.movie.Cms;
+import com.cloud.movie.JsonCmsEngine;
 import org.json.JSONArray;
 import org.json.JSONObject;
 import java.io.ByteArrayInputStream;

@@ -26,7 +26,7 @@ with tempfile.TemporaryDirectory(prefix="tv-apple-overhaul-") as tmp:
             "-Dfile.encoding=UTF-8",
             "-cp",
             os.pathsep.join(map(str, cp)),
-            "com.pilipala.marcomovie.TvAppleOverhaulChecks",
+            "com.cloud.movie.tv.TvAppleOverhaulChecks",
         ],
         check=True,
         cwd=ROOT,

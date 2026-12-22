@@ -224,7 +224,7 @@ def main() -> None:
                 "-Dfile.encoding=UTF-8",
                 "-cp",
                 run_cp,
-                "com.pilipala.marcomovie.TvRound18Checks",
+                "com.cloud.movie.tv.TvRound18Checks",
             ],
             cwd=str(ROOT),
             check=True,

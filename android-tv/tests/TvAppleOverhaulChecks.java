@@ -1,6 +1,6 @@
 // Copyright (C) 2026 Pilipala
 // SPDX-License-Identifier: GPL-3.0-only
-package com.pilipala.marcomovie;
+package com.cloud.movie.tv;
 
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
@@ -220,7 +220,7 @@ public final class TvAppleOverhaulChecks {
                         .equals(TvSettingsRegistry.CAT_APPEARANCE_REMOTE),
                 "TV_FOCUS_SOUND registered under Appearance & Remote");
 
-        Path tvSrc = Paths.get("android-tv/src/main/java/com/pilipala/marcomovie");
+        Path tvSrc = Paths.get("android-tv/src/main/java/com/cloud/movie/tv");
         String loadingSrc =
                 new String(
                         Files.readAllBytes(tvSrc.resolve("PlaybackLoading.java")),

@@ -7,7 +7,7 @@ ROOT = Path(__file__).resolve().parents[2]
 JDK = Path(os.environ.get('MARCOMOVIE_JDK', os.environ.get('JAVA_HOME', 'missing-jdk')))
 OUT = ROOT / 'android-tv/build/marco-remote-v1-checks'
 OUT.mkdir(parents=True, exist_ok=True)
-SRC = ROOT / 'android-tv/src/main/java/com/pilipala/marcomovie'
+SRC = ROOT / 'android-tv/src/main/java/com/cloud/movie/tv'
 SUFFIX = '.exe' if os.name == 'nt' else ''
 
 SOURCES = [
@@ -34,7 +34,7 @@ subprocess.run(
         str(JDK / 'bin' / ('java' + SUFFIX)),
         '-Dfile.encoding=UTF-8',
         '-cp', str(OUT),
-        'com.pilipala.marcomovie.MarcoRemoteProtocolV1Checks',
+        'com.cloud.movie.tv.MarcoRemoteProtocolV1Checks',
     ],
     cwd=ROOT,
     check=True,

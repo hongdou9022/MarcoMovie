@@ -1,4 +1,4 @@
-package com.pilipala.marcomovie;
+package com.cloud.movie;
 
 import android.app.Activity;
 import android.app.Instrumentation;

@@ -88,7 +88,7 @@ public actor Smb2Client {
     private static let statusObjectNameNotFound: UInt32 = 0xC000_0034
 
     private let connection: NWConnection
-    private let queue = DispatchQueue(label: "com.pilipala.marcoMovie.ios.smb2")
+    private let queue = DispatchQueue(label: "com.cloud.movie.ios.smb2")
     private var readBuffer = Data()
     private var messageId: UInt64 = 0
     private var sessionId: UInt64 = 0
@@ -893,7 +893,7 @@ public final class SmbMediaStreamProxy: @unchecked Sendable {
         }
     }
 
-    private let queue = DispatchQueue(label: "com.pilipala.marcoMovie.ios.smb-stream-proxy")
+    private let queue = DispatchQueue(label: "com.cloud.movie.ios.smb-stream-proxy")
     private let lock = NSLock()
     private var listener: LoopbackTcpListener?
     private var port: UInt16 = 0

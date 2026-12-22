@@ -3,7 +3,7 @@ import os, subprocess, tempfile
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
-HOME = 'android-tv/src/main/java/com/pilipala/marcomovie/HomeScreen.java'
+HOME = 'android-tv/src/main/java/com/cloud/movie/tv/HomeScreen.java'
 OLD_HOME = 'android/src/main/java/com/pilipala/marcomovie/HomeScreen.java'
 JAVA = Path(os.environ['MARCOMOVIE_JDK']) / 'bin'
 SUFFIX = '.exe' if os.name == 'nt' else ''

@@ -569,7 +569,7 @@ public final class TmdbNetworkCoordinator: @unchecked Sendable {
     private var pathMonitorStarted = false
     private var lastPathFingerprint: String?
     private let pathMonitorQueue = DispatchQueue(
-        label: "com.pilipala.marcomovie.tmdb.pathmonitor",
+        label: "com.cloud.movie.tmdb.pathmonitor",
         qos: .utility
     )
 

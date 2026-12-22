@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-only
-package com.pilipala.marcomovie;
+package com.cloud.movie.tv;
 
-import com.pilipala.marcomovie.DanmuProvider.CancellationToken;
+import com.cloud.movie.tv.DanmuProvider.CancellationToken;
 import java.io.IOException;
 import java.util.Arrays;
 import java.util.concurrent.CountDownLatch;

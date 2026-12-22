@@ -1,7 +1,7 @@
 """Guard the Android callback ordering exercised by the AL11 last-provider withdrawal UI case."""
 from pathlib import Path
 
-p = Path(__file__).resolve().parents[1] / "src/main/java/com/pilipala/marcomovie/CatalogScreen.java"
+p = Path(__file__).resolve().parents[1] / "src/main/java/com/cloud/movie/CatalogScreen.java"
 s = p.read_text(encoding="utf8")
 b = s.index("finishedCount[0]++;", s.index("final boolean[] allDone"))
 e = s.index("coordRef[0] = coordinator;", b)

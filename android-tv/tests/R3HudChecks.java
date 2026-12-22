@@ -1,7 +1,7 @@
-package com.pilipala.marcomovie;
+package com.cloud.movie.tv;
 
 import android.content.SharedPreferences;
-import com.pilipala.marcomovie.hud.StartSpecBanner;
+import com.cloud.movie.tv.hud.StartSpecBanner;
 import java.lang.reflect.Proxy;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
@@ -25,7 +25,7 @@ public final class R3HudChecks {
     }
 
     private static String readJava(String rel) throws Exception {
-        Path path = Paths.get("android-tv/src/main/java/com/pilipala/marcomovie", rel);
+        Path path = Paths.get("android-tv/src/main/java/com/cloud/movie/tv", rel);
         return new String(Files.readAllBytes(path), StandardCharsets.UTF_8).replace("\r\n", "\n");
     }
 

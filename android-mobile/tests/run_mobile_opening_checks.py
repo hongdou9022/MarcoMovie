@@ -5,7 +5,7 @@ import subprocess
 import tempfile
 from java_dependencies import ensure_json_jar
 
-base = Path(__file__).resolve().parents[1] / 'src/main/java/com/pilipala/marcomovie'
+base = Path(__file__).resolve().parents[1] / 'src/main/java/com/cloud/movie'
 src = (base / 'ViewingLibrary.java').read_text('utf8')
 jar = ensure_json_jar()
 
@@ -28,7 +28,7 @@ writer = ''.join([
     methods('    private long seq;', '    private void project('),
 ])
 fixture = r'''
-package com.pilipala.marcomovie;
+package com.cloud.movie;
 import java.io.*;
 import java.util.*;
 import org.json.*;
@@ -205,4 +205,4 @@ with tempfile.TemporaryDirectory() as temp:
     path.write_text(fixture+writer+'}\n', encoding='utf8')
     deps = [base / (name+'.java') for name in ('MobileEpisodeBatch','LibraryWire','MobileEpisodeScope','MobileHistorySelection')]
     subprocess.run(['javac','-encoding','UTF-8','-cp',str(jar),'-d',temp,str(path),*map(str,deps)], check=True)
-    subprocess.run(['java','-cp',os.pathsep.join([temp,str(jar)]),'com.pilipala.marcomovie.OpeningProbe'], check=True)
+    subprocess.run(['java','-cp',os.pathsep.join([temp,str(jar)]),'com.cloud.movie.OpeningProbe'], check=True)

@@ -1524,9 +1524,9 @@ public final class AiOAuthLoopbackCallbackServer: @unchecked Sendable {
     private let requestedPort: UInt16
     private let redirectToAppScheme: String
     private let onCallback: @Sendable (URL) -> Void
-    private let queue = DispatchQueue(label: "com.pilipala.marcoMovie.ios.oauth-loopback", qos: .userInitiated)
+    private let queue = DispatchQueue(label: "com.cloud.movie.ios.oauth-loopback", qos: .userInitiated)
     private let clientQueue = DispatchQueue(
-        label: "com.pilipala.marcoMovie.ios.oauth-loopback.client",
+        label: "com.cloud.movie.ios.oauth-loopback.client",
         qos: .userInitiated,
         attributes: .concurrent
     )

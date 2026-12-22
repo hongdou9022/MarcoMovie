@@ -202,7 +202,7 @@ with tempfile.TemporaryDirectory(prefix="tv-r2-artwork-checks-") as tmp:
             "-Dfile.encoding=UTF-8",
             "-cp",
             run_cp,
-            "com.pilipala.marcomovie.TvR2ArtworkChecks",
+            "com.cloud.movie.tv.TvR2ArtworkChecks",
         ],
         cwd=ROOT,
         capture_output=True,

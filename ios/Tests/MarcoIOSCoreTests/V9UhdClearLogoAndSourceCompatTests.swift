@@ -167,7 +167,7 @@ final class V9UhdClearLogoAndSourceCompatTests: XCTestCase {
 
     private func makeIsolatedStorage(name: String) -> IOSStorageManager {
         let dir = tempRoot.appendingPathComponent(name, isDirectory: true)
-        let suiteName = "com.pilipala.marcoMovie.v9.\(name).\(UUID().uuidString)"
+        let suiteName = "com.cloud.movie.v9.\(name).\(UUID().uuidString)"
         let defaults = UserDefaults(suiteName: suiteName) ?? .standard
         return IOSStorageManager(
             storageDirectory: dir,

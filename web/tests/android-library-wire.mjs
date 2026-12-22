@@ -10,7 +10,7 @@ const out=mkdtempSync(resolve(tmpdir(),'cloudtv-wire-'));
 function requests(edition,id){
   const root=resolve('../android-'+edition),jar=root+'/tests/lib/json-20240303.jar';
   execFileSync('javac',['-encoding','UTF-8','-cp',jar,'-d',out,root+'/src/main/java/com/pilipala/marcomovie/LibraryWire.java',root+'/tests/LibraryWireChecks.java']);
-  return JSON.parse(execFileSync('java',['-cp',out+delimiter+jar,'com.pilipala.marcomovie.LibraryWireChecks',id],{encoding:'utf8'}));
+  return JSON.parse(execFileSync('java',['-cp',out+delimiter+jar,'com.cloud.movie.LibraryWireChecks',id],{encoding:'utf8'}));
 }
 try {
   await sqlLine(x.db,'test-library');

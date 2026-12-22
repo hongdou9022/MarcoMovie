@@ -12,5 +12,5 @@ with tempfile.TemporaryDirectory(prefix="tv-search-host-") as tmp:
         test_sources=[ROOT / "android-tv/tests/TvSearchHostChecks.java", ROOT / "android-tv/tests/TvRouteHostChecks.java"])
     for name in ["TvSearchHostChecks", "TvRouteHostChecks"]:
         subprocess.run([str(resolve_jdk_bin() / ("java" + SUFFIX)), "-Dfile.encoding=UTF-8",
-            "-cp", os.pathsep.join(map(str, cp)), "com.pilipala.marcomovie." + name],
+            "-cp", os.pathsep.join(map(str, cp)), "com.cloud.movie.tv." + name],
             cwd=ROOT, check=True)

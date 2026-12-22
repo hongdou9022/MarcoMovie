@@ -103,7 +103,7 @@ class PackagingTests(unittest.TestCase):
             self.assertIs(first["runtime"]["lxml"]["physical_device_tested"], False)
             self.assertEqual(package.prepare(stage, frameworks, cache, "simulator", "arm64"), first)
             build.assert_called_once_with(stage / "bundle", cache, target="simulator", arch="arm64",
-                                          identifier="com.pilipala.marcomovie.lxml", log_dir=stage / "lxml-logs")
+                                          identifier="com.cloud.movie.lxml", log_dir=stage / "lxml-logs")
 
     def test_missing_or_changed_lxml_files_cannot_produce_a_partial_package(self):
         for name, data in self.lxml_files.items():

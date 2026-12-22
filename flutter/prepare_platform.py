@@ -4568,7 +4568,7 @@ def main() -> None:
             if not any('marcomovie' in (entry.get('CFBundleURLSchemes') or []) for entry in url_types if isinstance(entry, dict)):
                 url_types.append({
                     'CFBundleTypeRole': 'Editor',
-                    'CFBundleURLName': 'com.pilipala.marcoMovie',
+                    'CFBundleURLName': 'com.cloud.movie',
                     'CFBundleURLSchemes': ['marcomovie'],
                 })
             info['CFBundleURLTypes'] = url_types
@@ -4797,6 +4797,19 @@ def main() -> None:
     # Windows icon, working directory, immediate window show, and title
     win_runner = ROOT / "windows" / "runner"
     win_native_dir = ROOT / "windows_native"
+    # Keep the Flutter/Dart project name (marco_movie) but emit cloud_tv.exe.
+    win_cmake = ROOT / "windows" / "CMakeLists.txt"
+    if win_cmake.exists():
+        text = win_cmake.read_text(encoding="utf-8")
+        text = text.replace("project(marco_movie LANGUAGES CXX)", "project(cloud_tv LANGUAGES CXX)")
+        text = text.replace('set(BINARY_NAME "marco_movie")', 'set(BINARY_NAME "cloud_tv")')
+        win_cmake.write_text(text, encoding="utf-8")
+    win_rc = win_runner / "Runner.rc"
+    if win_rc.exists():
+        text = win_rc.read_text(encoding="utf-8")
+        text = text.replace('"marco_movie.exe"', '"cloud_tv.exe"')
+        text = text.replace('"marco_movie"', '"cloud_tv"')
+        win_rc.write_text(text, encoding="utf-8")
     if win_runner.exists() and win_native_dir.exists():
         for fname in (
             "marco_webview2_plugin.h",

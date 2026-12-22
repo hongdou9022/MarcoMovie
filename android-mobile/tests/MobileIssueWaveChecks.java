@@ -1,4 +1,4 @@
-package com.pilipala.marcomovie;
+package com.cloud.movie;
 
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
@@ -404,7 +404,7 @@ public final class MobileIssueWaveChecks {
         String searchSrc =
                 readUtf8(
                         root,
-                        "android-mobile/src/main/java/com/pilipala/marcomovie/MobileSearchPage.java");
+                        "android-mobile/src/main/java/com/cloud/movie/MobileSearchPage.java");
         check(
                 searchSrc.contains("TruncateAt.MARQUEE")
                         && searchSrc.contains("c.danmakuUrl = src.danmakuUrl;")
@@ -414,7 +414,7 @@ public final class MobileIssueWaveChecks {
         String homeSrc =
                 readUtf8(
                         root,
-                        "android-mobile/src/main/java/com/pilipala/marcomovie/MobileHomePage.java");
+                        "android-mobile/src/main/java/com/cloud/movie/MobileHomePage.java");
         check(
                 homeSrc.contains("heroHolder.setClipChildren(true);")
                         && homeSrc.contains("billboard.setClipChildren(true);")
@@ -424,11 +424,11 @@ public final class MobileIssueWaveChecks {
         String sysPlayerSrc =
                 readUtf8(
                         root,
-                        "android-mobile/src/main/java/com/pilipala/marcomovie/SystemPlayer.java");
+                        "android-mobile/src/main/java/com/cloud/movie/SystemPlayer.java");
         String mainSrc =
                 readUtf8(
                         root,
-                        "android-mobile/src/main/java/com/pilipala/marcomovie/MainActivity.java");
+                        "android-mobile/src/main/java/com/cloud/movie/MainActivity.java");
         check(
                 sysPlayerSrc.contains("sys-player-release")
                         && mainSrc.contains("SourceController.trimIdleSearchEngines(this);"),
@@ -437,7 +437,7 @@ public final class MobileIssueWaveChecks {
         String proxySrc =
                 readUtf8(
                         root,
-                        "android-mobile/src/main/java/com/pilipala/marcomovie/LocalProxy.java");
+                        "android-mobile/src/main/java/com/cloud/movie/LocalProxy.java");
         check(
                 proxySrc.contains("com.github.catvod.Proxy.set(ProxyAddress.port);")
                         && proxySrc.contains("!isProxyRoute"),

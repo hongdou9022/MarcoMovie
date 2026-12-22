@@ -1,4 +1,4 @@
-package com.pilipala.marcomovie;
+package com.cloud.movie;
 
 import android.content.Context;
 import android.content.SharedPreferences;
@@ -1242,7 +1242,7 @@ public final class Batch3MobileChecks {
 
                     @Override
                     public String getPackageName() {
-                        return "com.pilipala.marcomovie";
+                        return "com.cloud.movie";
                     }
                 };
         final java.util.List<Long> seenOffsets = new java.util.ArrayList<>();
@@ -1506,7 +1506,7 @@ public final class Batch3MobileChecks {
 
                     @Override
                     public String getPackageName() {
-                        return "com.pilipala.marcomovie";
+                        return "com.cloud.movie";
                     }
                 };
         MapPrefs prefsA = new MapPrefs();
@@ -1576,7 +1576,7 @@ public final class Batch3MobileChecks {
 
                     @Override
                     public String getPackageName() {
-                        return "com.pilipala.marcomovie";
+                        return "com.cloud.movie";
                     }
                 };
         MapPrefs prefsA2 = new MapPrefs();
@@ -1635,7 +1635,7 @@ public final class Batch3MobileChecks {
 
                     @Override
                     public String getPackageName() {
-                        return "com.pilipala.marcomovie";
+                        return "com.cloud.movie";
                     }
                 };
         UpdateManager mgrA3 =
@@ -1674,7 +1674,7 @@ public final class Batch3MobileChecks {
 
                     @Override
                     public String getPackageName() {
-                        return "com.pilipala.marcomovie";
+                        return "com.cloud.movie";
                     }
                 };
         byte[] sameVerBytes =
@@ -1747,7 +1747,7 @@ public final class Batch3MobileChecks {
 
                     @Override
                     public String getPackageName() {
-                        return "com.pilipala.marcomovie";
+                        return "com.cloud.movie";
                     }
                 };
         UpdateManager mgrC =
@@ -1789,7 +1789,7 @@ public final class Batch3MobileChecks {
 
                     @Override
                     public String getPackageName() {
-                        return "com.pilipala.marcomovie";
+                        return "com.cloud.movie";
                     }
                 };
         byte[] highSdkBytes =
@@ -1828,7 +1828,7 @@ public final class Batch3MobileChecks {
 
                     @Override
                     public String getPackageName() {
-                        return "com.pilipala.marcomovie";
+                        return "com.cloud.movie";
                     }
                 };
         JSONObject offerJson = makeDedicatedMobileFeed("0.7.32", 132, 23);

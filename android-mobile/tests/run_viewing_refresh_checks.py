@@ -1,7 +1,7 @@
 """Guard ordering of explicit sync and conflict UI refreshes."""
 from pathlib import Path
 
-src = Path(__file__).resolve().parents[1] / "src/main/java/com/pilipala/marcomovie"
+src = Path(__file__).resolve().parents[1] / "src/main/java/com/cloud/movie"
 library = (src / "ViewingLibrary.java").read_text("utf-8")
 notify = library.split("private void runAndNotify(", 1)[1].split("static void show(", 1)[0]
 assert notify.index('setting+"retry"') < notify.index("IO.execute(")

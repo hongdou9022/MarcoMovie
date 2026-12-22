@@ -12,6 +12,8 @@ from prepare_android_tv_platform import prepare as tv_compile_sdk
 from android_build_common import ANDROID, JDK, ROOT, SDK, exe, resolve_signing_key, run
 from sync_movie_mirror import apk_identity
 
+PACKAGES = {'tv': 'com.cloud.movie.tv', 'mobile': 'com.cloud.movie'}
+
 
 def next_version(ver):
     parts = ver.split('.')
@@ -29,6 +31,7 @@ def edition_meta(edition, root: Path = ROOT):
     meta = versions.get('android-' + edition, {})
     return {
         'module': module,
+        'package': PACKAGES[edition],
         'versionName': meta.get('versionName', default_version),
         'versionCode': int(meta.get('versionCode', default_code)),
         'unsigned_apk': module / 'build' / ('unsigned-mobile.apk' if edition == 'mobile' else 'unsigned.apk'),
@@ -142,14 +145,15 @@ def build_for_single_edition(edition: str, root: Path = ROOT) -> Path:
             ('unknown-' + target, 'unknown', False),
         ]
         for name, cand_edition, wrong in variants:
+            candidate_pkg = PACKAGES.get(cand_edition, PACKAGES[target])
             metadata = (
                 ''
                 if cand_edition is None
-                else f'<meta-data android:name="com.pilipala.marcomovie.EDITION" android:value="{cand_edition}"/>'
+                else f'<meta-data android:name="{candidate_pkg}.EDITION" android:value="{cand_edition}"/>'
             )
             manifest = out / (name + '.xml')
             manifest.write_text(
-                f'<manifest xmlns:android="http://schemas.android.com/apk/res/android" package="com.pilipala.marcomovie" android:versionCode="{code}" android:versionName="{version}">'
+                f'<manifest xmlns:android="http://schemas.android.com/apk/res/android" package="{candidate_pkg}" android:versionCode="{code}" android:versionName="{version}">'
                 f'<uses-sdk android:minSdkVersion="23" android:targetSdkVersion="28"/>'
                 f'<application android:label="Never install">{metadata}</application></manifest>',
                 encoding='utf-8',
@@ -171,10 +175,11 @@ def build_for_single_edition(edition: str, root: Path = ROOT) -> Path:
         )
 
     manifest = out / 'AndroidManifest.xml'
+    probe_package = PACKAGES[edition]
     manifest.write_text(
-        '<manifest xmlns:android="http://schemas.android.com/apk/res/android" package="com.pilipala.marcomovie.test">'
+        f'<manifest xmlns:android="http://schemas.android.com/apk/res/android" package="{probe_package}.test">'
         '<uses-sdk android:minSdkVersion="23" android:targetSdkVersion="28"/>'
-        '<application/><instrumentation android:name="com.pilipala.marcomovie.UpdateIsolationProbe" android:targetPackage="com.pilipala.marcomovie"/></manifest>',
+        f'<application/><instrumentation android:name="{probe_package}.UpdateIsolationProbe" android:targetPackage="{probe_package}"/></manifest>',
         encoding='utf-8',
     )
     run(

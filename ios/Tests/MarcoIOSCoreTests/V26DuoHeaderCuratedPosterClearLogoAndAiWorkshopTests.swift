@@ -1779,7 +1779,7 @@ final class V26DuoHeaderCuratedPosterClearLogoAndAiWorkshopTests: XCTestCase {
 
         func makeIsolatedSuite() -> (suiteName: String, defaults: UserDefaults, rootDir: URL, storageDir: URL) {
             let id = UUID().uuidString
-            let suiteName = "com.pilipala.marcoMovie.test.reinstall.\(id)"
+            let suiteName = "com.cloud.movie.test.reinstall.\(id)"
             let defaults = UserDefaults(suiteName: suiteName)!
             defaults.removePersistentDomain(forName: suiteName)
             let rootDir = fm.temporaryDirectory.appendingPathComponent("marco_reinstall_\(id)", isDirectory: true)
@@ -1916,7 +1916,7 @@ final class V26DuoHeaderCuratedPosterClearLogoAndAiWorkshopTests: XCTestCase {
             let fallbackDir = fm.temporaryDirectory.appendingPathComponent("marco_kc_fallback_\(UUID().uuidString)", isDirectory: true)
             defer { try? fm.removeItem(at: fallbackDir) }
             let store = SystemKeychainStore(
-                service: "com.pilipala.marcoMovie.test.fallback",
+                service: "com.cloud.movie.test.fallback",
                 fallbackDirectory: fallbackDir,
                 forceEncryptedFallback: true
             )

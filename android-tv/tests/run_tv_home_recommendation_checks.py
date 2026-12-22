@@ -5,12 +5,12 @@ import tempfile
 from android_compile_support import resolve_jdk_bin, SUFFIX
 
 root = Path(__file__).resolve().parents[1]
-src = root / "src/main/java/com/pilipala/marcomovie"
+src = root / "src/main/java/com/cloud/movie/tv"
 jdk = resolve_jdk_bin()
 with tempfile.TemporaryDirectory() as tmp:
     path = Path(tmp) / "PolicyChecks.java"
     path.write_text("""
-package com.pilipala.marcomovie;
+package com.cloud.movie.tv;
 class PolicyChecks {
   static void expect(boolean v) { if(!v) throw new AssertionError(); }
   public static void main(String[] args) {
@@ -35,7 +35,7 @@ class PolicyChecks {
     subprocess.run([str(jdk / ("javac" + SUFFIX)), "-encoding", "UTF-8", "-d", tmp,
                     str(src / "TvHomeRecommendationPolicy.java"), str(path)], check=True)
     subprocess.run([str(jdk / ("java" + SUFFIX)), "-cp", tmp,
-                    "com.pilipala.marcomovie.PolicyChecks"], check=True)
+                    "com.cloud.movie.tv.PolicyChecks"], check=True)
 home = (src / "HomeScreen.java").read_text()
 settings = (src / "SettingsScreen.java").read_text()
 for needle in ("recommendationHero(catalog, heroCategory)",

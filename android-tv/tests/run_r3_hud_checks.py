@@ -76,7 +76,7 @@ with tempfile.TemporaryDirectory(prefix="r3-hud-checks-") as tmp:
             "-Dfile.encoding=UTF-8",
             "-cp",
             os.pathsep.join(str(p) for p in [extra_cls_dir, *runtime_cp]),
-            "com.pilipala.marcomovie.R3HudChecks",
+            "com.cloud.movie.tv.R3HudChecks",
         ],
         cwd=ROOT,
         check=True,

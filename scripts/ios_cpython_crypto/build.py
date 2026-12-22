@@ -174,5 +174,5 @@ if __name__ == "__main__":
     parser.add_argument("--logs", type=Path, required=True)
     args = parser.parse_args()
     result = stage(args.app.resolve(), args.cache.resolve(), target=args.target, arch=args.arch,
-                   identifier="com.pilipala.marcomovie.crypto", log_dir=args.logs.resolve())
+                   identifier="com.cloud.movie.crypto", log_dir=args.logs.resolve())
     print(json.dumps({"modules": len(result["frameworks"]), "architecture": args.arch}))

@@ -343,7 +343,7 @@ final class NativeRefactorCoreTests: XCTestCase {
         defer { try? FileManager.default.removeItem(at: tempDir) }
 
         let storeA = SystemKeychainStore(
-            service: "com.pilipala.marcoMovie.macFallbackTest",
+            service: "com.cloud.movie.macFallbackTest",
             fallbackDirectory: tempDir,
             forceEncryptedFallback: true
         )
@@ -353,7 +353,7 @@ final class NativeRefactorCoreTests: XCTestCase {
 
         // Verify persistence across a fresh store instance (app relaunch on Mac)
         let storeB = SystemKeychainStore(
-            service: "com.pilipala.marcoMovie.macFallbackTest",
+            service: "com.cloud.movie.macFallbackTest",
             fallbackDirectory: tempDir,
             forceEncryptedFallback: true
         )
@@ -361,7 +361,7 @@ final class NativeRefactorCoreTests: XCTestCase {
         XCTAssertEqual(loaded.flatMap { String(data: $0, encoding: .utf8) }, secret)
 
         // Verify encrypted vault on disk never stores plaintext secret
-        let vaultFile = tempDir.appendingPathComponent(".keychain-fallback-com.pilipala.marcoMovie.macFallbackTest.enc")
+        let vaultFile = tempDir.appendingPathComponent(".keychain-fallback-com.cloud.movie.macFallbackTest.enc")
         let rawVaultBytes = try Data(contentsOf: vaultFile)
         XCTAssertFalse(rawVaultBytes.isEmpty)
         XCTAssertNil(String(data: rawVaultBytes, encoding: .utf8)?.range(of: "apple_silicon_mac_9981"))

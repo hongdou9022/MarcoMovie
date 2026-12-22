@@ -71,7 +71,7 @@ def generate_r_java(gen_dir: Path, source_files: list[Path]) -> Path:
         for kind, name in R_REF_PATTERN.findall(text):
             r_refs.setdefault(kind, set()).add(name)
 
-    lines = ["package com.pilipala.marcomovie;", "", "public final class R {"]
+    lines = ["package com.cloud.movie.tv;", "", "public final class R {"]
     next_id = 0x7F010001
     for kind, names in sorted(r_refs.items()):
         lines.append(f"    public static final class {kind} {{")
@@ -81,7 +81,7 @@ def generate_r_java(gen_dir: Path, source_files: list[Path]) -> Path:
         lines.append("    }")
     lines.append("}")
 
-    r_file = gen_dir / "com/pilipala/marcomovie/R.java"
+    r_file = gen_dir / "com/cloud/movie/tv/R.java"
     r_file.parent.mkdir(parents=True, exist_ok=True)
     r_file.write_text("\n".join(lines) + "\n", encoding="utf-8")
     return r_file

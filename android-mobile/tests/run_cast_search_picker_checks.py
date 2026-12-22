@@ -24,5 +24,5 @@ with tempfile.TemporaryDirectory(prefix='cast-search-picker-checks-') as tmp:
         str(JDK / ('java' + SUFFIX)),
         '-Dfile.encoding=UTF-8',
         '-cp', run_cp,
-        'com.pilipala.marcomovie.CastSearchAndPickerChecks',
+        'com.cloud.movie.CastSearchAndPickerChecks',
     ], cwd=ROOT, check=True)

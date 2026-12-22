@@ -1088,7 +1088,7 @@ public final class BlurayIsoLease: @unchecked Sendable {
     private let segments: [VirtualSegment]
     private let capability: String
     private let contentType: String
-    private let queue = DispatchQueue(label: "com.pilipala.marcoMovie.ios.bluray-iso")
+    private let queue = DispatchQueue(label: "com.cloud.movie.ios.bluray-iso")
     private let lock = NSLock()
     private var closed = false
 
@@ -1257,7 +1257,7 @@ public final class BlurayIsoLease: @unchecked Sendable {
         }
 
         let leaseBox = BlurayLeaseBox()
-        let startQueue = DispatchQueue(label: "com.pilipala.marcoMovie.ios.bluray-iso.start")
+        let startQueue = DispatchQueue(label: "com.cloud.movie.ios.bluray-iso.start")
         let tcpListener = try await LoopbackTcpListener.start(
             queue: startQueue,
             loopbackOnly: true

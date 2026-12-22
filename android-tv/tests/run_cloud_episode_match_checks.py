@@ -3,7 +3,7 @@ from pathlib import Path
 import subprocess
 import tempfile
 
-root = Path(__file__).resolve().parents[1] / "src/main/java/com/pilipala/marcomovie"
+root = Path(__file__).resolve().parents[1] / "src/main/java/com/cloud/movie/tv"
 library = (root / "ViewingLibrary.java").read_text("utf8")
 matcher = (root / "HistoryResumeMatcher.java").read_text("utf8")
 selection = (root / "PlaybackLineSelection.java").read_text("utf8")

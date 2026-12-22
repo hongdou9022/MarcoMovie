@@ -24,7 +24,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 from android_compile_support import SUFFIX, compile_real_android_sources, resolve_jdk_bin
 
 ROOT = Path(__file__).resolve().parents[2]
-HOME_AMBIENT_PATH = ROOT / "android-tv/src/main/java/com/pilipala/marcomovie/HomeAmbient.java"
+HOME_AMBIENT_PATH = ROOT / "android-tv/src/main/java/com/cloud/movie/tv/HomeAmbient.java"
 
 
 def extract_method(source: str, signature_prefix: str) -> str:
@@ -721,7 +721,7 @@ def main() -> None:
                 "-Dfile.encoding=UTF-8",
                 "-cp",
                 run_cp,
-                "com.pilipala.marcomovie.TvRound17Checks",
+                "com.cloud.movie.tv.TvRound17Checks",
             ],
             cwd=str(ROOT),
             check=True,

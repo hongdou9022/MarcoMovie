@@ -12,7 +12,7 @@ import subprocess
 
 BASE = "55799fd3c829075547c26b1e76e0de95cc833e5c"
 CURRENT = "f194405e5890aef922b9a11af8be9558fedc9d75"
-SOURCE = "android-tv/src/main/java/com/pilipala/marcomovie/HomeScreen.java"
+SOURCE = "android-tv/src/main/java/com/cloud/movie/tv/HomeScreen.java"
 HERE = Path(__file__).resolve().parent
 REPO = HERE.parents[2]
 

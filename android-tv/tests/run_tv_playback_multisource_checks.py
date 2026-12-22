@@ -150,7 +150,7 @@ with tempfile.TemporaryDirectory(prefix="tv-" if os.name == "nt" else "tv-playba
     )
     run_cp = os.pathsep.join([str(stub_classes_dir)] + [str(p) for p in runtime_cp])
     java = str(JDK / ("java" + SUFFIX))
-    main = "com.pilipala.marcomovie.TvPlaybackMultiSourceChecks"
+    main = "com.cloud.movie.tv.TvPlaybackMultiSourceChecks"
     # Verify the current production policy against the unmodified classes.
     subprocess.run(
         [java, "-Dfile.encoding=UTF-8", "-cp", run_cp, main,

@@ -26,7 +26,7 @@ def main() -> int:
     for old in out_dir.rglob("*.class"):
         old.unlink()
 
-    src_dir = ROOT / "android-tv/src/main/java/com/pilipala/marcomovie"
+    src_dir = ROOT / "android-tv/src/main/java/com/cloud/movie/tv"
     sources = [
         src_dir / "DanmakuData.java",
         src_dir / "DanmuProvider.java",
@@ -59,7 +59,7 @@ def main() -> int:
             "-Dfile.encoding=UTF-8",
             "-cp",
             str(out_dir) + os.pathsep + str(json_jar),
-            "com.pilipala.marcomovie.DanmuEngineChecks",
+            "com.cloud.movie.tv.DanmuEngineChecks",
         ],
         text=True,
         encoding="utf-8",

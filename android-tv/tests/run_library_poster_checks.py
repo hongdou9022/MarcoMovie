@@ -1,6 +1,6 @@
 from pathlib import Path
 root=Path(__file__).resolve().parents[1]
-src=root/"src/main/java/com/pilipala/marcomovie"
+src=root/"src/main/java/com/cloud/movie/tv"
 helper=(src/"LibraryPoster.java").read_text("utf8")
 library=(src/"ViewingLibrary.java").read_text("utf8")
 binding=(src/"FavoritesScreen.java").read_text("utf8")

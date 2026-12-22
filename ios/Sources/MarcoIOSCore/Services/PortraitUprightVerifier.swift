@@ -224,7 +224,7 @@ public enum PortraitUprightVerifier {
     }
 
     private static let visionQueue = DispatchQueue(
-        label: "com.pilipala.marcomovie.portrait.vision",
+        label: "com.cloud.movie.portrait.vision",
         qos: .utility
     )
 

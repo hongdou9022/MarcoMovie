@@ -9,7 +9,7 @@ on:
       - 'tvos/Tests/MarcoMovieTVSimulatorTests/JNIReplayTests.swift'
       - 'tvos/Sources/MarcoTVCore/Network/SpiderGatewayClient.swift'
       - 'tvos/Sources/MarcoTVCore/Network/CmsClient.swift'
-      - 'android-mobile/src/main/java/com/pilipala/marcomovie/SpiderGatewayServer.java'
+      - 'android-mobile/src/main/java/com/cloud/movie/SpiderGatewayServer.java'
       - '.github/workflows/appletv-jni*.yml'
 permissions:
   contents: read

@@ -29,7 +29,7 @@ def main():
                 '-Dfile.encoding=UTF-8',
                 '-cp',
                 run_cp,
-                'com.pilipala.marcomovie.MobileSourceAndNetdiskSyncChecks',
+                'com.cloud.movie.MobileSourceAndNetdiskSyncChecks',
                 str(ROOT),
             ],
             cwd=ROOT,

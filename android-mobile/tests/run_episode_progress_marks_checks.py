@@ -10,7 +10,7 @@ import tempfile
 import unittest
 
 ROOT = Path(__file__).resolve().parents[1]
-JAVA = ROOT / "src/main/java/com/pilipala/marcomovie"
+JAVA = ROOT / "src/main/java/com/cloud/movie"
 SOURCE = (JAVA / "EpisodeProgressMarks.java").read_text(encoding="utf-8")
 
 

@@ -84,7 +84,7 @@ def main() -> int:
                 "-Dfile.encoding=UTF-8",
                 "-cp",
                 run_cp,
-                "com.pilipala.marcomovie.TvHistoryCacheAndSpeedChecks",
+                "com.cloud.movie.tv.TvHistoryCacheAndSpeedChecks",
                 str(ROOT),
             ],
             cwd=str(ROOT),

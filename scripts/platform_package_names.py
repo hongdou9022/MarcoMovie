@@ -98,7 +98,7 @@ def rebuild_windows_setup_if_runner_present(folder, version, iscc_path=None):
     """Rebuild Windows Setup with UTF-8-BOM Simplified Chinese UI & upgrade shortcut guard."""
     folder = Path(folder).resolve()
     flutter_dir = folder.parent
-    release_exe = flutter_dir / 'build' / 'windows' / 'x64' / 'runner' / 'Release' / 'marco_movie.exe'
+    release_exe = flutter_dir / 'build' / 'windows' / 'x64' / 'runner' / 'Release' / 'cloud_tv.exe'
     isl_src = flutter_dir / 'installer' / 'ChineseSimplified.isl'
     iscc = Path(iscc_path) if iscc_path else find_inno_setup_compiler()
     if not (release_exe.is_file() and isl_src.is_file() and iscc and iscc.is_file()):

@@ -17,7 +17,7 @@ import androidx.media3.extractor.PositionHolder;
 import androidx.media3.extractor.text.CuesWithTiming;
 import androidx.media3.extractor.text.SubtitleExtractor;
 import androidx.media3.extractor.text.SubtitleParser;
-import com.pilipala.marcomovie.MultiObjectPgsParser;
+import com.cloud.movie.MultiObjectPgsParser;
 import java.io.IOException;
 import java.util.ArrayList;
 import java.util.List;

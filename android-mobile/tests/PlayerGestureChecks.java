@@ -1,15 +1,15 @@
-package com.pilipala.marcomovie;
+package com.cloud.movie;
 
 import android.view.KeyEvent;
-import com.pilipala.marcomovie.PlayerGestureStateMachine.Env;
-import com.pilipala.marcomovie.PlayerGestureStateMachine.InterruptReason;
-import com.pilipala.marcomovie.PlayerGestureStateMachine.State;
-import com.pilipala.marcomovie.hud.FastForwardScrubCapsule;
-import com.pilipala.marcomovie.hud.PlaybackStateProbe;
-import com.pilipala.marcomovie.hud.PlayerHudPrefs;
-import com.pilipala.marcomovie.hud.SkipCountdownPill;
-import com.pilipala.marcomovie.hud.SleepTimerSheet;
-import com.pilipala.marcomovie.hud.StartSpecBanner;
+import com.cloud.movie.PlayerGestureStateMachine.Env;
+import com.cloud.movie.PlayerGestureStateMachine.InterruptReason;
+import com.cloud.movie.PlayerGestureStateMachine.State;
+import com.cloud.movie.hud.FastForwardScrubCapsule;
+import com.cloud.movie.hud.PlaybackStateProbe;
+import com.cloud.movie.hud.PlayerHudPrefs;
+import com.cloud.movie.hud.SkipCountdownPill;
+import com.cloud.movie.hud.SleepTimerSheet;
+import com.cloud.movie.hud.StartSpecBanner;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Paths;
@@ -928,13 +928,13 @@ public final class PlayerGestureChecks {
         // 3. Verify motion event splitting is disabled and child controls proactively cancel
         String touchSrc =
                 readSourceFile(
-                        "android-mobile/src/main/java/com/pilipala/marcomovie/TouchPlayerGesture.java");
+                        "android-mobile/src/main/java/com/cloud/movie/TouchPlayerGesture.java");
         String chromeSrc =
                 readSourceFile(
-                        "android-mobile/src/main/java/com/pilipala/marcomovie/PlayerChrome.java");
+                        "android-mobile/src/main/java/com/cloud/movie/PlayerChrome.java");
         String controlsSrc =
                 readSourceFile(
-                        "android-mobile/src/main/java/com/pilipala/marcomovie/PlaybackControls.java");
+                        "android-mobile/src/main/java/com/cloud/movie/PlaybackControls.java");
         check(
                 touchSrc.contains("setMotionEventSplittingEnabled(false)")
                         && touchSrc.contains("disableMotionEventSplitting(activity.root)")
@@ -1290,7 +1290,7 @@ public final class PlayerGestureChecks {
         // Verify TouchPlayerGesture uses event.getX()/getY() for FSM & Window-space HUD hit tests
         String touchSrc =
                 readSourceFile(
-                        "android-mobile/src/main/java/com/pilipala/marcomovie/TouchPlayerGesture.java");
+                        "android-mobile/src/main/java/com/cloud/movie/TouchPlayerGesture.java");
         check(
                 touchSrc.contains("event.getX()")
                         && touchSrc.contains("event.getY()")
@@ -1394,7 +1394,7 @@ public final class PlayerGestureChecks {
 
         String touchSrc =
                 readSourceFile(
-                        "android-mobile/src/main/java/com/pilipala/marcomovie/TouchPlayerGesture.java");
+                        "android-mobile/src/main/java/com/cloud/movie/TouchPlayerGesture.java");
         check(
                 touchSrc.contains("a.touchPlayerGesture == TouchPlayerGesture.this")
                         && touchSrc.contains("if (a.touchPlayerGesture != this) return;"),

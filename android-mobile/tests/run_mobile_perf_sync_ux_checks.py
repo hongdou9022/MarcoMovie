@@ -26,7 +26,7 @@ def main():
         run_cp = os.pathsep.join(str(p) for p in runtime_cp)
         subprocess.run(
             [str(JDK / ('java' + SUFFIX)), '-Dfile.encoding=UTF-8', '-cp', run_cp,
-             'com.pilipala.marcomovie.OfflineSeriesChecks'],
+             'com.cloud.movie.OfflineSeriesChecks'],
             cwd=ROOT, check=True,
         )
         subprocess.run(
@@ -35,7 +35,7 @@ def main():
                 '-Dfile.encoding=UTF-8',
                 '-cp',
                 run_cp,
-                'com.pilipala.marcomovie.MobilePerfSyncUxChecks',
+                'com.cloud.movie.MobilePerfSyncUxChecks',
                 str(ROOT),
             ],
             cwd=ROOT,

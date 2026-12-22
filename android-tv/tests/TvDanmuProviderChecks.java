@@ -1,11 +1,11 @@
-package com.pilipala.marcomovie;
+package com.cloud.movie.tv;
 
-import com.pilipala.marcomovie.DanmuProvider.CancelledException;
-import com.pilipala.marcomovie.DanmuProvider.CancellationToken;
-import com.pilipala.marcomovie.DanmuProvider.Candidate;
-import com.pilipala.marcomovie.DanmuProvider.DanmuItem;
-import com.pilipala.marcomovie.DanmuProvider.EpisodeSession;
-import com.pilipala.marcomovie.DanmuProvider.MatchQuery;
+import com.cloud.movie.tv.DanmuProvider.CancelledException;
+import com.cloud.movie.tv.DanmuProvider.CancellationToken;
+import com.cloud.movie.tv.DanmuProvider.Candidate;
+import com.cloud.movie.tv.DanmuProvider.DanmuItem;
+import com.cloud.movie.tv.DanmuProvider.EpisodeSession;
+import com.cloud.movie.tv.DanmuProvider.MatchQuery;
 import java.io.IOException;
 import java.util.Arrays;
 import java.util.List;

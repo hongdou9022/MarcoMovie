@@ -154,7 +154,7 @@ with tempfile.TemporaryDirectory(prefix="tv-ux-opt-checks-") as tmp:
             "-Dfile.encoding=UTF-8",
             "-cp",
             run_cp,
-            "com.pilipala.marcomovie.TvUxOptimizationChecks",
+            "com.cloud.movie.tv.TvUxOptimizationChecks",
         ],
         cwd=ROOT,
         check=True,

@@ -1,6 +1,6 @@
-package com.pilipala.marcomovie;
+package com.cloud.movie;
 
-import com.pilipala.marcomovie.hud.SpeedLockCapsule;
+import com.cloud.movie.hud.SpeedLockCapsule;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
@@ -179,7 +179,7 @@ public final class MobileUiRedesignChecks {
         String themeSrc =
                 readUtf8(
                         root,
-                        "android-mobile/src/main/java/com/pilipala/marcomovie/MobileTheme.java");
+                        "android-mobile/src/main/java/com/cloud/movie/MobileTheme.java");
         check(
                 !themeSrc.toLowerCase(java.util.Locale.ROOT).contains("0b1311"),
                 "Pillar 1 static: MobileTheme.java contains zero #0b1311 swamp green");
@@ -227,7 +227,7 @@ public final class MobileUiRedesignChecks {
         String sheetSrc =
                 readUtf8(
                         root,
-                        "android-mobile/src/main/java/com/pilipala/marcomovie/MobileBottomSheet.java");
+                        "android-mobile/src/main/java/com/cloud/movie/MobileBottomSheet.java");
         check(
                 sheetSrc.contains("decor.setTag(DRAWER_TAG);")
                         && sheetSrc.contains("backdrop.setTag(DRAWER_TAG);")
@@ -237,7 +237,7 @@ public final class MobileUiRedesignChecks {
         String widgetsSrc =
                 readUtf8(
                         root,
-                        "android-mobile/src/main/java/com/pilipala/marcomovie/UiWidgets.java");
+                        "android-mobile/src/main/java/com/cloud/movie/UiWidgets.java");
         int pickerIdx = widgetsSrc.indexOf("static void showDrawerPicker(");
         String pickerBody =
                 pickerIdx >= 0
@@ -354,7 +354,7 @@ public final class MobileUiRedesignChecks {
         String filterDlgSrc =
                 readUtf8(
                         root,
-                        "android-mobile/src/main/java/com/pilipala/marcomovie/VideoFilterDialog.java");
+                        "android-mobile/src/main/java/com/cloud/movie/VideoFilterDialog.java");
         check(
                 filterDlgSrc.contains("if (!a.isTvDevice())")
                         && filterDlgSrc.contains("MobileFilterSheet.show("),
@@ -464,19 +464,19 @@ public final class MobileUiRedesignChecks {
         String settingsSrc =
                 readUtf8(
                         root,
-                        "android-mobile/src/main/java/com/pilipala/marcomovie/MobileSettingsScreen.java");
+                        "android-mobile/src/main/java/com/cloud/movie/MobileSettingsScreen.java");
         String searchSrc =
                 readUtf8(
                         root,
-                        "android-mobile/src/main/java/com/pilipala/marcomovie/MobileSearchPage.java");
+                        "android-mobile/src/main/java/com/cloud/movie/MobileSearchPage.java");
         String librarySrc =
                 readUtf8(
                         root,
-                        "android-mobile/src/main/java/com/pilipala/marcomovie/MobileLibraryPage.java");
+                        "android-mobile/src/main/java/com/cloud/movie/MobileLibraryPage.java");
         String shellSrc =
                 readUtf8(
                         root,
-                        "android-mobile/src/main/java/com/pilipala/marcomovie/MobileRootShell.java");
+                        "android-mobile/src/main/java/com/cloud/movie/MobileRootShell.java");
 
         check(
                 !settingsSrc.contains("\uD83D\uDD0D") && !searchSrc.contains("\uD83D\uDD0D"),
@@ -693,15 +693,15 @@ public final class MobileUiRedesignChecks {
         String chromeCode =
                 readUtf8(
                         root,
-                        "android-mobile/src/main/java/com/pilipala/marcomovie/PlayerChrome.java");
+                        "android-mobile/src/main/java/com/cloud/movie/PlayerChrome.java");
         String controlsCode =
                 readUtf8(
                         root,
-                        "android-mobile/src/main/java/com/pilipala/marcomovie/PlaybackControls.java");
+                        "android-mobile/src/main/java/com/cloud/movie/PlaybackControls.java");
         String overlayCode =
                 readUtf8(
                         root,
-                        "android-mobile/src/main/java/com/pilipala/marcomovie/MobilePlayerOverlay.java");
+                        "android-mobile/src/main/java/com/cloud/movie/MobilePlayerOverlay.java");
         check(
                 !chromeCode.contains("resolveActiveEpisodeTitle(\n                                                    a, site, video, episode, 0)")
                         && chromeCode.contains(
@@ -743,15 +743,15 @@ public final class MobileUiRedesignChecks {
         String overlaySrc =
                 readUtf8(
                         root,
-                        "android-mobile/src/main/java/com/pilipala/marcomovie/MobilePlayerOverlay.java");
+                        "android-mobile/src/main/java/com/cloud/movie/MobilePlayerOverlay.java");
         String chromeSrc =
                 readUtf8(
                         root,
-                        "android-mobile/src/main/java/com/pilipala/marcomovie/PlayerChrome.java");
+                        "android-mobile/src/main/java/com/cloud/movie/PlayerChrome.java");
         String inlineSrc =
                 readUtf8(
                         root,
-                        "android-mobile/src/main/java/com/pilipala/marcomovie/MobileInlinePlayer.java");
+                        "android-mobile/src/main/java/com/cloud/movie/MobileInlinePlayer.java");
 
         check(
                 !overlaySrc.contains("60fps")
@@ -1100,7 +1100,7 @@ public final class MobileUiRedesignChecks {
     }
 
     private static void test8_StaticUxHygieneAndReviewerGuards(Path root) throws Exception {
-        String javaBase = "android-mobile/src/main/java/com/pilipala/marcomovie/";
+        String javaBase = "android-mobile/src/main/java/com/cloud/movie/";
 
         // 1. Unified MobileBottomSheet.showConfirm across all destructive-action surfaces
         String[] confirmFiles = {
@@ -2215,7 +2215,7 @@ public final class MobileUiRedesignChecks {
                 "Pillar 9 settings contact: search index resolves social handles, official channel, donation, and website while preserving Prefs.KEYS=46");
 
         // 6. Source wiring checks across MainActivity, CrashReportDialog, and MobileSettingsScreen
-        String javaBase = "android-mobile/src/main/java/com/pilipala/marcomovie/";
+        String javaBase = "android-mobile/src/main/java/com/cloud/movie/";
         String mainSrc = readUtf8(root, javaBase + "MainActivity.java");
         String crashSrc = readUtf8(root, javaBase + "CrashReportDialog.java");
         String settingsSrc = readUtf8(root, javaBase + "MobileSettingsScreen.java");
@@ -2661,39 +2661,39 @@ public final class MobileUiRedesignChecks {
         String livePageSrc =
                 readUtf8(
                         root,
-                        "android-mobile/src/main/java/com/pilipala/marcomovie/MobileLivePage.java");
+                        "android-mobile/src/main/java/com/cloud/movie/MobileLivePage.java");
         String settingsSrc =
                 readUtf8(
                         root,
-                        "android-mobile/src/main/java/com/pilipala/marcomovie/MobileSettingsScreen.java");
+                        "android-mobile/src/main/java/com/cloud/movie/MobileSettingsScreen.java");
         String shellSrc =
                 readUtf8(
                         root,
-                        "android-mobile/src/main/java/com/pilipala/marcomovie/MobileRootShell.java");
+                        "android-mobile/src/main/java/com/cloud/movie/MobileRootShell.java");
         String homeSrc =
                 readUtf8(
                         root,
-                        "android-mobile/src/main/java/com/pilipala/marcomovie/MobileHomePage.java");
+                        "android-mobile/src/main/java/com/cloud/movie/MobileHomePage.java");
         String sourceCtrlSrc =
                 readUtf8(
                         root,
-                        "android-mobile/src/main/java/com/pilipala/marcomovie/SourceController.java");
+                        "android-mobile/src/main/java/com/cloud/movie/SourceController.java");
         String dlnaSrc =
                 readUtf8(
                         root,
-                        "android-mobile/src/main/java/com/pilipala/marcomovie/DlnaCastClient.java");
+                        "android-mobile/src/main/java/com/cloud/movie/DlnaCastClient.java");
         String liveCtrlSrc =
                 readUtf8(
                         root,
-                        "android-mobile/src/main/java/com/pilipala/marcomovie/LiveController.java");
+                        "android-mobile/src/main/java/com/cloud/movie/LiveController.java");
         String sourcePickerSrc =
                 readUtf8(
                         root,
-                        "android-mobile/src/main/java/com/pilipala/marcomovie/SourcePicker.java");
+                        "android-mobile/src/main/java/com/cloud/movie/SourcePicker.java");
         String liveQualitySrc =
                 readUtf8(
                         root,
-                        "android-mobile/src/main/java/com/pilipala/marcomovie/LiveQualityPolicy.java");
+                        "android-mobile/src/main/java/com/cloud/movie/LiveQualityPolicy.java");
         check(
                 !settingsSrc.contains("\"ms-glass-toggle\"")
                         && !settingsSrc.contains("\"ms-cover-ambient\"")
@@ -3217,7 +3217,7 @@ public final class MobileUiRedesignChecks {
                         && "庆余年".equals(SeasonParser.stripSeriesEditionSuffix("庆余年（未删减版）"))
                         && readUtf8(
                                         root,
-                                        "android-mobile/src/main/java/com/pilipala/marcomovie/ImmersivePoster.java")
+                                        "android-mobile/src/main/java/com/cloud/movie/ImmersivePoster.java")
                                 .contains("stripSeriesEditionSuffix("),
                 "SeasonParser.stripSeriesEditionSuffix + ImmersivePoster normalizes TV series season/edition suffixes");
         check(
@@ -3240,7 +3240,7 @@ public final class MobileUiRedesignChecks {
     }
 
     private static void test12_TenPointMobileUxOverhaul(Path root) throws Exception {
-        String javaBase = "android-mobile/src/main/java/com/pilipala/marcomovie/";
+        String javaBase = "android-mobile/src/main/java/com/cloud/movie/";
 
         check(
                 !MobileActionRow.needsStack(320, 3, 96, 8)
@@ -3508,14 +3508,14 @@ public final class MobileUiRedesignChecks {
         byte[] crashFrame0 =
                 buildProtoBacktraceFrame(
                         0x4a20L,
-                        "/data/app/~~abc/com.pilipala.marcomovie--1/lib/arm64/libmarco_python.so",
-                        "Java_com_pilipala_marcomovie_NativePythonEngine_nativeCall",
+                        "/data/app/~~abc/com.cloud.movie--1/lib/arm64/libmarco_python.so",
+                        "Java_com_cloud_movie_NativePythonEngine_nativeCall",
                         24L,
                         "deadbeef1234");
         byte[] crashFrame1 =
                 buildProtoBacktraceFrame(
                         0x8b10L,
-                        "/data/app/~~abc/com.pilipala.marcomovie--1/lib/arm64/libpython3.11.so",
+                        "/data/app/~~abc/com.cloud.movie--1/lib/arm64/libpython3.11.so",
                         "PyObject_Vectorcall",
                         8L,
                         "23d76ada");
@@ -3618,19 +3618,19 @@ public final class MobileUiRedesignChecks {
         String inlineSrc =
                 readUtf8(
                         root,
-                        "android-mobile/src/main/java/com/pilipala/marcomovie/MobileInlinePlayer.java");
+                        "android-mobile/src/main/java/com/cloud/movie/MobileInlinePlayer.java");
         String ctrlSrc =
                 readUtf8(
                         root,
-                        "android-mobile/src/main/java/com/pilipala/marcomovie/PlaybackController.java");
+                        "android-mobile/src/main/java/com/cloud/movie/PlaybackController.java");
         String chromeSrc =
                 readUtf8(
                         root,
-                        "android-mobile/src/main/java/com/pilipala/marcomovie/PlayerChrome.java");
+                        "android-mobile/src/main/java/com/cloud/movie/PlayerChrome.java");
         String gestureSrc =
                 readUtf8(
                         root,
-                        "android-mobile/src/main/java/com/pilipala/marcomovie/TouchPlayerGesture.java");
+                        "android-mobile/src/main/java/com/cloud/movie/TouchPlayerGesture.java");
         check(
                 inlineSrc.contains("\"inline-short-drama\"")
                         && ctrlSrc.contains("setShortDramaMode(")
@@ -3702,11 +3702,11 @@ public final class MobileUiRedesignChecks {
         String accountSrc =
                 readUtf8(
                         root,
-                        "android-mobile/src/main/java/com/pilipala/marcomovie/AccountPanel.java");
+                        "android-mobile/src/main/java/com/cloud/movie/AccountPanel.java");
         String settingsSrc =
                 readUtf8(
                         root,
-                        "android-mobile/src/main/java/com/pilipala/marcomovie/MobileSettingsScreen.java");
+                        "android-mobile/src/main/java/com/cloud/movie/MobileSettingsScreen.java");
         check(
                 accountSrc.contains("\"netdisk-sync-all-sources\"")
                         && !accountSrc.contains("LoginShow.show(")
@@ -3756,11 +3756,11 @@ public final class MobileUiRedesignChecks {
         String mobileHomeSrc =
                 readUtf8(
                         root,
-                        "android-mobile/src/main/java/com/pilipala/marcomovie/MobileHomePage.java");
+                        "android-mobile/src/main/java/com/cloud/movie/MobileHomePage.java");
         String mobileCuratedSecSrc =
                 readUtf8(
                         root,
-                        "android-mobile/src/main/java/com/pilipala/marcomovie/MobileCuratedSection.java");
+                        "android-mobile/src/main/java/com/cloud/movie/MobileCuratedSection.java");
         check(
                 MobileCuratedDiscovery.MODULES.size() == 8
                         && MobileCuratedDiscovery.ALL_MODULES.size() == 9
@@ -3784,31 +3784,31 @@ public final class MobileUiRedesignChecks {
         String syncSrc =
                 readUtf8(
                         root,
-                        "android-mobile/src/main/java/com/pilipala/marcomovie/NetdiskCookieSync.java");
+                        "android-mobile/src/main/java/com/cloud/movie/NetdiskCookieSync.java");
         String playerChromeSrc =
                 readUtf8(
                         root,
-                        "android-mobile/src/main/java/com/pilipala/marcomovie/PlayerChrome.java");
+                        "android-mobile/src/main/java/com/cloud/movie/PlayerChrome.java");
         String overlaySrc =
                 readUtf8(
                         root,
-                        "android-mobile/src/main/java/com/pilipala/marcomovie/MobilePlayerOverlay.java");
+                        "android-mobile/src/main/java/com/cloud/movie/MobilePlayerOverlay.java");
         String shellSrc =
                 readUtf8(
                         root,
-                        "android-mobile/src/main/java/com/pilipala/marcomovie/MobileRootShell.java");
+                        "android-mobile/src/main/java/com/cloud/movie/MobileRootShell.java");
         String liveSrc =
                 readUtf8(
                         root,
-                        "android-mobile/src/main/java/com/pilipala/marcomovie/MobileLivePage.java");
+                        "android-mobile/src/main/java/com/cloud/movie/MobileLivePage.java");
         String imgSrc =
                 readUtf8(
                         root,
-                        "android-mobile/src/main/java/com/pilipala/marcomovie/ImageLoader.java");
+                        "android-mobile/src/main/java/com/cloud/movie/ImageLoader.java");
         String wallSrc =
                 readUtf8(
                         root,
-                        "android-mobile/src/main/java/com/pilipala/marcomovie/MobileCuratedWallScreen.java");
+                        "android-mobile/src/main/java/com/cloud/movie/MobileCuratedWallScreen.java");
         check(
                 syncSrc.contains("isGuardCloudDriveSite(")
                         && syncSrc.contains("rewriteJsonPointersRecursive(")
@@ -4035,7 +4035,7 @@ public final class MobileUiRedesignChecks {
                         && MobileDynamicPill.computeBrandHintAlpha(4.5f) == 0f,
                 "Pillar 16: Brand card top-hint fades in cleanly, holds, and dissolves gracefully to 0");
 
-        String javaBase = "android-mobile/src/main/java/com/pilipala/marcomovie/";
+        String javaBase = "android-mobile/src/main/java/com/cloud/movie/";
         String mainSrc = readUtf8(root, javaBase + "MainActivity.java");
         String shellSrc = readUtf8(root, javaBase + "MobileRootShell.java");
         String homeSrc = readUtf8(root, javaBase + "MobileHomePage.java");
@@ -4603,19 +4603,19 @@ public final class MobileUiRedesignChecks {
         String detailSrc =
                 readUtf8(
                         root,
-                        "android-mobile/src/main/java/com/pilipala/marcomovie/MobileDetailScreen.java");
+                        "android-mobile/src/main/java/com/cloud/movie/MobileDetailScreen.java");
         String badgesSrc =
                 readUtf8(
                         root,
-                        "android-mobile/src/main/java/com/pilipala/marcomovie/MobileRatingBadges.java");
+                        "android-mobile/src/main/java/com/cloud/movie/MobileRatingBadges.java");
         String acctSrc =
                 readUtf8(
                         root,
-                        "android-mobile/src/main/java/com/pilipala/marcomovie/AccountPanel.java");
+                        "android-mobile/src/main/java/com/cloud/movie/AccountPanel.java");
         String syncSrc =
                 readUtf8(
                         root,
-                        "android-mobile/src/main/java/com/pilipala/marcomovie/NetdiskCookieSync.java");
+                        "android-mobile/src/main/java/com/cloud/movie/NetdiskCookieSync.java");
         check(
                 detailSrc.contains("MobileRatingBadges.renderDetailBar(")
                         && detailSrc.contains("TrackingRatingService.lookupMdblistAsync(")

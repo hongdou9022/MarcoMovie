@@ -240,7 +240,7 @@ public final class MarcoMpvMetalView: UIView {
 
     // Metal pipeline state (zero external .metallib required).
     private let metalRenderQueue = DispatchQueue(
-        label: "com.pilipala.marcomovie.ios.mpv.metal.render",
+        label: "com.cloud.movie.ios.mpv.metal.render",
         qos: .userInteractive
     )
     private let stateLock = NSLock()

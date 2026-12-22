@@ -1,4 +1,4 @@
-package com.pilipala.marcomovie;
+package com.cloud.movie.tv;
 
 /** Test-only outcome oracle. No Android, scheduler, rendering or product mutations. */
 final class PartialKeyContract {

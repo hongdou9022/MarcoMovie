@@ -323,7 +323,7 @@ def main():
                 "-Dfile.encoding=UTF-8",
                 "-cp",
                 run_cp,
-                "com.pilipala.marcomovie.TvP0FluencyChecks",
+                "com.cloud.movie.tv.TvP0FluencyChecks",
             ],
             cwd=ROOT,
             check=True,

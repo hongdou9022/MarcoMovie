@@ -1,9 +1,9 @@
 """Execute bounded, expiry and isolation behaviour for definitive public artwork failures."""
 from pathlib import Path
 import subprocess,tempfile
-src=Path(__file__).resolve().parents[1]/'src/main/java/com/pilipala/marcomovie'
+src=Path(__file__).resolve().parents[1]/'src/main/java/com/cloud/movie'
 with tempfile.TemporaryDirectory() as t:
-    p=Path(t)/'Test.java';p.write_text('''package com.pilipala.marcomovie;
+    p=Path(t)/'Test.java';p.write_text('''package com.cloud.movie;
 class Test {
   static void ok(boolean x){if(!x) throw new AssertionError();}
   public static void main(String[] args){
@@ -18,7 +18,7 @@ class Test {
   }
 }''','utf8')
     subprocess.run(['javac','-encoding','UTF-8','-d',t,str(src/'PosterFailureCooldown.java'),str(p)],check=True)
-    subprocess.run(['java','-cp',t,'com.pilipala.marcomovie.Test'],check=True)
+    subprocess.run(['java','-cp',t,'com.cloud.movie.Test'],check=True)
 app=(src/'ImageLoader.java').read_text('utf8')
 assert 'source.headers.isEmpty()' in app and 'if (!a.privateMode' in app
 assert 'missingAgents == userAgents.length' in app

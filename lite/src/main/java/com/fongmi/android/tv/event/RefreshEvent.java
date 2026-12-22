@@ -3,11 +3,11 @@ package com.fongmi.android.tv.event;
 /** Minimal Fongmi RefreshEvent shim forwarding plugin danmaku/subtitle pushes into Lite. */
 public final class RefreshEvent {
     public static void danmaku(String path) {
-        com.pilipala.marcomovie.lite.LiteCspEngine.onPluginDanmaku(path);
+        com.cloud.movie.lite.LiteCspEngine.onPluginDanmaku(path);
     }
 
     public static void subtitle(String path) {
-        com.pilipala.marcomovie.lite.LiteCspEngine.onPluginSubtitle(path);
+        com.cloud.movie.lite.LiteCspEngine.onPluginSubtitle(path);
     }
 
     public static void config() {}

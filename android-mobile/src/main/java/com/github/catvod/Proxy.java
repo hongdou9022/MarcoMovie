@@ -42,7 +42,7 @@ public final class Proxy {
     public static String getHostUrl(boolean local) {
         if (!local) {
             try {
-                Class<?> cls = Class.forName("com.pilipala.marcomovie.CspEngine");
+                Class<?> cls = Class.forName("com.cloud.movie.CspEngine");
                 Object res = cls.getMethod("detectLanAddress").invoke(null);
                 if (res instanceof String) {
                     String lan = ((String) res).trim();

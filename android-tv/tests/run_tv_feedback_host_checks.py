@@ -2,13 +2,13 @@
 from pathlib import Path
 import subprocess,tempfile
 from android_compile_support import resolve_jdk_bin,SUFFIX
-ROOT=Path(__file__).resolve().parents[2]; SRC=ROOT/'android-tv/src/main/java/com/pilipala/marcomovie'
+ROOT=Path(__file__).resolve().parents[2]; SRC=ROOT/'android-tv/src/main/java/com/cloud/movie/tv'
 def method(file,signature):
     s=(SRC/file).read_text('utf8');start=s.index('    '+signature);pos=s.index('{',start)+1;depth=1
     while depth:
         depth+=(s[pos]=='{')-(s[pos]=='}');pos+=1
     return s[start:pos]
-prefix='''package com.pilipala.marcomovie;
+prefix='''package com.cloud.movie.tv;
 class FocusSlice {
  static final int FOCUS_UP=33,FOCUS_DOWN=130;
  static class KeyEvent {int repeat;long time=1000;int getRepeatCount(){return repeat;}long getEventTime(){return time;}}
@@ -32,7 +32,7 @@ body='\n'.join([
     method('TvScrollView.java','private boolean revealEpisodeCard('),
     method('TvScrollView.java','boolean readingKey(').replace('android.widget.TextView','TextView').replace('next != this && ',''),
 ])
-gate='''package com.pilipala.marcomovie;
+gate='''package com.cloud.movie.tv;
 class SuggestionSlice {
  int suggestionSerial=7;boolean valid=true;
  static class Host{boolean privateMode;}final Host a=new Host();
@@ -40,7 +40,7 @@ class SuggestionSlice {
  static class Keyboard{String query="dldl";String query(){return query;}}Keyboard keyboard=new Keyboard();
  boolean current(){return valid;}
 '''+method('GlobalSearchScreen.java','boolean acceptsTitleSuggestions(')+'\n}'
-test='''package com.pilipala.marcomovie;
+test='''package com.cloud.movie.tv;
 class FeedbackHostChecks {
  static int n;static void check(boolean b,String label){if(!b)throw new AssertionError(label);n++;System.out.println("PASS "+label);}
  public static void main(String[] args){
@@ -77,4 +77,4 @@ with tempfile.TemporaryDirectory(prefix='tv-feedback-host-') as tmp:
     for name,data in [('FocusSlice.java',prefix+body+'\n}'),('SuggestionSlice.java',gate),('FeedbackHostChecks.java',test)]:
         p=d/name;p.write_text(data,'utf8');files.append(p)
     subprocess.run([str(resolve_jdk_bin()/('javac'+SUFFIX)),'-encoding','UTF-8','-d',str(d),str(SRC/'TvReadingScrollPolicy.java'),*map(str,files)],check=True)
-    subprocess.run([str(resolve_jdk_bin()/('java'+SUFFIX)),'-cp',str(d),'com.pilipala.marcomovie.FeedbackHostChecks'],check=True)
+    subprocess.run([str(resolve_jdk_bin()/('java'+SUFFIX)),'-cp',str(d),'com.cloud.movie.tv.FeedbackHostChecks'],check=True)

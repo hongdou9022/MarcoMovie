@@ -1,4 +1,4 @@
-package com.pilipala.marcomovie;
+package com.cloud.movie.tv;
 
 import android.content.DialogInterface;
 import android.content.SharedPreferences;

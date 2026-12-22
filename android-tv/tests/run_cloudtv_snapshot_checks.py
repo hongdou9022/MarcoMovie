@@ -6,7 +6,7 @@ import subprocess
 import tempfile
 
 tests = Path(__file__).resolve().parent
-source = tests.parent / "src/main/java/com/pilipala/marcomovie"
+source = tests.parent / "src/main/java/com/cloud/movie/tv"
 jar = tests / "lib/json-20240303.jar"
 if hashlib.sha256(jar.read_bytes()).hexdigest() != "3cf6cd6892e32e2b4c1c39e0f52f5248a2f5b37646fdfbb79a66b46b618414ed":
     raise RuntimeError("JSON dependency digest mismatch")
@@ -16,5 +16,5 @@ with tempfile.TemporaryDirectory() as out:
     subprocess.run([java + "c", "-encoding", "UTF-8", "--release", "8", "-cp", jar,
                     "-d", out, source / "CloudTvSnapshot.java", tests / "CloudTvSnapshotChecks.java"], check=True)
     subprocess.run([java, "-cp", out + os.pathsep + str(jar),
-                    "com.pilipala.marcomovie.CloudTvSnapshotChecks",
+                    "com.cloud.movie.tv.CloudTvSnapshotChecks",
                     tests.parents[1] / "web/contracts/fixtures"], check=True)

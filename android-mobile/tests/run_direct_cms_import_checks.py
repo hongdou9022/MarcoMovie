@@ -17,7 +17,7 @@ def main():
         raise RuntimeError('Test JSON library digest mismatch')
     classes = ROOT / 'android-mobile/build/direct-cms-import-checks'
     classes.mkdir(parents=True, exist_ok=True)
-    source = ROOT / 'android-mobile/src/main/java/com/pilipala/marcomovie'
+    source = ROOT / 'android-mobile/src/main/java/com/cloud/movie'
     files = [source / name for name in (
         'Cms.java', 'RequestScope.java', 'SourceEngine.java', 'JsonCmsEngine.java', 'VideoFilters.java', 'ProxyAddress.java')]
     files += [

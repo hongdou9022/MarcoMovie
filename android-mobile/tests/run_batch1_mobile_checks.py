@@ -55,7 +55,7 @@ def main():
                 '-Dfile.encoding=UTF-8',
                 '-cp',
                 run_cp,
-                'com.pilipala.marcomovie.Batch1MobileChecks',
+                'com.cloud.movie.Batch1MobileChecks',
                 str(ROOT),
             ],
             cwd=ROOT,

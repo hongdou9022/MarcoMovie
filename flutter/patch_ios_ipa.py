@@ -113,7 +113,7 @@ def codesign_bundle(app_dir: Path) -> None:
     entitlements.write_bytes(
         plistlib.dumps(
             {
-                "application-identifier": "TROLLSTORE.com.pilipala.marcoMovie",
+                "application-identifier": "TROLLSTORE.com.cloud.movie",
                 "com.apple.developer.team-identifier": "TROLLSTORE",
                 "get-task-allow": True,
                 "com.apple.developer.networking.multicast": True,

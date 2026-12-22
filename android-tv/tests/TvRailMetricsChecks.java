@@ -1,4 +1,4 @@
-package com.pilipala.marcomovie;
+package com.cloud.movie.tv;
 
 /** Exercises the real pixel budget against supported UI/nav scales and rounding edges. */
 public final class TvRailMetricsChecks {

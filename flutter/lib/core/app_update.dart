@@ -129,6 +129,7 @@ class WindowsInstallDetector {
       final bytes = datFile.readAsBytesSync();
       const markers = <String>[
         '{8e9a5d2b-4f31-4c19-9a62-7b8d1e3f4a50}',
+        'cloud_tv.exe',
         'marco_movie.exe',
         'marco movie',
       ];

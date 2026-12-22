@@ -1470,7 +1470,7 @@ def main() -> int:
                 "-Dfile.encoding=UTF-8",
                 "-cp",
                 os.pathsep.join(str(p) for p in [test_cls_dir, extra_cls_dir, *runtime_cp]),
-                "com.pilipala.marcomovie.Wave2AndroidWireChecks",
+                "com.cloud.movie.tv.Wave2AndroidWireChecks",
                 str(ROOT),
             ],
             cwd=ROOT,

@@ -1,6 +1,6 @@
 // Copyright (C) 2026 Pilipala
 // SPDX-License-Identifier: GPL-3.0-only
-package com.pilipala.marcomovie;
+package com.cloud.movie.tv;
 
 import com.sun.net.httpserver.HttpServer;
 import java.io.IOException;

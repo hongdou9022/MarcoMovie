@@ -53,7 +53,7 @@ public final class DeviceTiltParallaxDriver {
         }()
         private let motionQueue: OperationQueue = {
             let queue = OperationQueue()
-            queue.name = "com.pilipala.marcomovie.ios.device-tilt"
+            queue.name = "com.cloud.movie.ios.device-tilt"
             queue.maxConcurrentOperationCount = 1
             queue.qualityOfService = .userInteractive
             return queue

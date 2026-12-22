@@ -1,4 +1,4 @@
-package com.pilipala.marcomovie;
+package com.cloud.movie;
 
 import java.io.File;
 import java.io.FileOutputStream;
@@ -60,7 +60,7 @@ public final class MobileBugfixWave2Checks {
 
     public static void main(String[] args) throws Exception {
         File repoRoot = args != null && args.length > 0 ? new File(args[0]) : new File(".");
-        File srcRoot = new File(repoRoot, "android-mobile/src/main/java/com/pilipala/marcomovie");
+        File srcRoot = new File(repoRoot, "android-mobile/src/main/java/com/cloud/movie");
 
         checkBug1MpvAndDiskCache(srcRoot);
         checkBug2HomeFlicker(srcRoot);

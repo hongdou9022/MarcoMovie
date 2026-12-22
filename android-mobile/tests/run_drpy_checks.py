@@ -12,7 +12,7 @@ import tempfile
 ROOT = Path(__file__).resolve().parents[2]
 JDK = Path(os.environ.get('MARCOMOVIE_JDK', os.environ.get('JAVA_HOME', 'missing-jdk')))
 PARSER = ROOT / 'android-mobile/tests/lib/json-20240303.jar'
-SRC = ROOT / 'android-mobile/src/main/java/com/pilipala/marcomovie'
+SRC = ROOT / 'android-mobile/src/main/java/com/cloud/movie'
 
 with tempfile.TemporaryDirectory(prefix='drpy-native-check-') as folder:
     work = Path(folder)
@@ -54,4 +54,4 @@ public final class NodeRuntime { public static void start(android.content.Contex
                                                'DrpyEngine.java', 'MediaOptions.java', 'ProxyAddress.java')),
                     ROOT / 'android-mobile/tests/DrpyChecks.java'], check=True)
     subprocess.run([JDK / 'bin/java', '-Dfile.encoding=UTF-8', '-cp', str(classes) + os.pathsep + str(PARSER),
-                    'com.pilipala.marcomovie.DrpyChecks', work], check=True)
+                    'com.cloud.movie.DrpyChecks', work], check=True)

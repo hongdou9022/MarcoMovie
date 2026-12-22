@@ -89,7 +89,7 @@ public class LruCache<K, V> {
                 "-Dfile.encoding=UTF-8",
                 "-cp",
                 run_cp,
-                "com.pilipala.marcomovie.TvDualStackTlsChecks",
+                "com.cloud.movie.tv.TvDualStackTlsChecks",
                 str(p12_a),
                 str(p12_b),
             ],

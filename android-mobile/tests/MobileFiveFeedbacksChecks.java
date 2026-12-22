@@ -1,4 +1,4 @@
-package com.pilipala.marcomovie;
+package com.cloud.movie;
 
 import com.sun.net.httpserver.HttpExchange;
 import com.sun.net.httpserver.HttpServer;
@@ -1928,7 +1928,7 @@ public final class MobileFiveFeedbacksChecks {
             "socket:[1003]",
             "anon_inode:dmabuf",
             "anon_inode:dmabuf",
-            "/data/user/0/com.pilipala.marcomovie/files/private_secret_token.json",
+            "/data/user/0/com.cloud.movie/files/private_secret_token.json",
             "/system/lib64/libinput.so"
         };
         for (int i = 0; i < fdPaths.length; i++) {

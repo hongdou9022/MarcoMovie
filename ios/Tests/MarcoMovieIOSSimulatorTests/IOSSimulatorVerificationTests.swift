@@ -492,7 +492,7 @@ final class IOSSimulatorVerificationTests: XCTestCase {
     // MARK: - Sim Test 1: Real iOS App Bundle, Assets.car, QuickJS-NG & Keychain
 
     func testSim01_BundleAssetsQuickJSAndKeychainOnIOS() throws {
-        XCTAssertEqual(Bundle.main.bundleIdentifier, "com.pilipala.marcoMovie")
+        XCTAssertEqual(Bundle.main.bundleIdentifier, "com.cloud.movie")
 
         let resourceRoot = try XCTUnwrap(Bundle.main.resourceURL, "MarcoMovieIOS.app resourceURL missing")
 
@@ -580,7 +580,7 @@ final class IOSSimulatorVerificationTests: XCTestCase {
         XCTAssertTrue(encoded.contains("quickjs-ng"), "Unexpected QuickJS JSON output: \(encoded)")
 
         // SystemKeychainStore write / read / delete roundtrip on iOS Simulator
-        let keychain = SystemKeychainStore(service: "com.pilipala.marcoMovie.simverify")
+        let keychain = SystemKeychainStore(service: "com.cloud.movie.simverify")
         let account = "sim_verify_\(UUID().uuidString)"
         let secretPayload = Data("marco-ios-keychain-roundtrip-\(UUID().uuidString)".utf8)
         defer { try? keychain.removeData(forAccount: account) }

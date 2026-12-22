@@ -37,7 +37,7 @@ def run_suite_a(jdk, json_jar):
             "public void apply() {\n            Runnable h = SharedPreferences.onApplyHook;\n            if (h != null) h.run();",
         )
     )
-    deps_key = "com/pilipala/marcomovie/FixtureDependencies.java"
+    deps_key = "com/cloud/movie/tv/FixtureDependencies.java"
     stubs[deps_key] = (
         stubs[deps_key]
         .replace(
@@ -61,7 +61,7 @@ def run_suite_a(jdk, json_jar):
     stubs["com/github/catvod/spider/Pan.java"] = (
         "package com.github.catvod.spider; public class Pan { public Cloud_quark cloud; }"
     )
-    stubs["com/pilipala/marcomovie/RealHarvesterFixtures.java"] = """package com.pilipala.marcomovie;
+    stubs["com/cloud/movie/tv/RealHarvesterFixtures.java"] = """package com.cloud.movie.tv;
 
 import java.io.File;
 import java.util.HashSet;
@@ -139,7 +139,7 @@ class TvNetdiskDirectQr {
                 "-Dfixture.root=" + str(work / "data"),
                 "-cp",
                 os.pathsep.join([str(work), str(json_jar)]),
-                "com.pilipala.marcomovie.TvQuarkSessionChecks",
+                "com.cloud.movie.tv.TvQuarkSessionChecks",
             ],
             check=True,
         )
@@ -162,7 +162,7 @@ def run_suite_b(jdk):
                 "-Dfile.encoding=UTF-8",
                 "-cp",
                 run_cp,
-                "com.pilipala.marcomovie.TvQuarkPlaybackErrorChecks",
+                "com.cloud.movie.tv.TvQuarkPlaybackErrorChecks",
             ],
             cwd=str(ROOT),
             check=True,

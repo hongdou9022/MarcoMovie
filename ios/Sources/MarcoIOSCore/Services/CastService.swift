@@ -30,7 +30,7 @@ public struct CastPositionInfo: Equatable, Sendable {
 /// netdisk/range/local media proxies) and header-protected streams (`Referer` / `Cookie` / `User-Agent`)
 /// can be played by LAN smart TVs / DLNA renderers without exposing local proxies permanently on `0.0.0.0`.
 public final class CastMediaRelayServer: @unchecked Sendable {
-    private let queue = DispatchQueue(label: "com.pilipala.marcoMovie.ios.cast-relay")
+    private let queue = DispatchQueue(label: "com.cloud.movie.ios.cast-relay")
     private let lock = NSLock()
     private var listener: NWListener?
     private var port: UInt16 = 0
@@ -326,7 +326,7 @@ public final class CastMediaRelayServer: @unchecked Sendable {
         )
         let delegateQueue = OperationQueue()
         delegateQueue.maxConcurrentOperationCount = 1
-        delegateQueue.name = "com.pilipala.marcoMovie.ios.cast-relay.stream"
+        delegateQueue.name = "com.cloud.movie.ios.cast-relay.stream"
 
         let streamSession = URLSession(configuration: streamCfg, delegate: delegate, delegateQueue: delegateQueue)
         lock.lock()
@@ -987,7 +987,7 @@ public final class CastService: @unchecked Sendable {
 
     private func runBonjourDiscovery(timeoutSeconds: TimeInterval) async -> [String] {
         let endpointBag = ThreadSafeEndpointBag()
-        let browseQueue = DispatchQueue(label: "com.pilipala.marcoMovie.ios.cast-bonjour")
+        let browseQueue = DispatchQueue(label: "com.cloud.movie.ios.cast-bonjour")
         let browsers: [NWBrowser] = Self.bonjourServiceTypes.map { serviceType in
             let descriptor = NWBrowser.Descriptor.bonjour(type: serviceType, domain: "local.")
             let browser = NWBrowser(for: descriptor, using: .tcp)
@@ -1057,7 +1057,7 @@ public final class CastService: @unchecked Sendable {
         _ endpoint: NWEndpoint,
         timeoutSeconds: TimeInterval
     ) async -> (ip: String, port: UInt16)? {
-        let resolveQueue = DispatchQueue(label: "com.pilipala.marcoMovie.ios.cast-bonjour-resolve")
+        let resolveQueue = DispatchQueue(label: "com.cloud.movie.ios.cast-bonjour-resolve")
         let conn = NWConnection(to: endpoint, using: .tcp)
         return await withCheckedContinuation { continuation in
             let once = MarcoOnceFlag()
@@ -1135,7 +1135,7 @@ public final class CastService: @unchecked Sendable {
     private static func tcpProbe(host: String, port: UInt16, timeoutSeconds: TimeInterval) async -> Bool {
         guard let nwPort = NWEndpoint.Port(rawValue: port) else { return false }
         let conn = NWConnection(host: NWEndpoint.Host(host), port: nwPort, using: .tcp)
-        let probeQueue = DispatchQueue(label: "com.pilipala.marcoMovie.ios.cast-probe")
+        let probeQueue = DispatchQueue(label: "com.cloud.movie.ios.cast-probe")
         return await withCheckedContinuation { continuation in
             let once = MarcoOnceFlag()
             conn.stateUpdateHandler = { state in

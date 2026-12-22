@@ -814,7 +814,7 @@ public final class LocalHeaderProxyServer: @unchecked Sendable {
         let cancel: @Sendable () -> Void
     }
 
-    private let queue = DispatchQueue(label: "com.pilipala.marcoMovie.ios.header-proxy")
+    private let queue = DispatchQueue(label: "com.cloud.movie.ios.header-proxy")
     private let lock = NSLock()
     private var sessions: [String: StreamSession] = [:]
     private var activeRequestsBySession: [String: [UUID: ActiveRequestHandle]] = [:]
@@ -3089,7 +3089,7 @@ private final class OfflineHlsLeaseBox: @unchecked Sendable {
 /// within their canonical parent directory (path-traversal protected, zero network egress).
 public final class OfflineHlsLease: @unchecked Sendable {
     public let url: URL
-    private let queue = DispatchQueue(label: "com.pilipala.marcoMovie.ios.offline-hls")
+    private let queue = DispatchQueue(label: "com.cloud.movie.ios.offline-hls")
     private let listener: LoopbackTcpListener
     private let capability: String
     private let masterFile: URL
@@ -3146,7 +3146,7 @@ public final class OfflineHlsLease: @unchecked Sendable {
         for i in 0..<capBytes.count { capBytes[i] = UInt8.random(in: 0...255) }
         let capability = capBytes.map { String(format: "%02x", $0) }.joined()
 
-        let startQueue = DispatchQueue(label: "com.pilipala.marcoMovie.ios.offline-hls.start")
+        let startQueue = DispatchQueue(label: "com.cloud.movie.ios.offline-hls.start")
         let leaseBox = OfflineHlsLeaseBox()
         let startedListener = try await LoopbackTcpListener.start(
             queue: startQueue,

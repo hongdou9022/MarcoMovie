@@ -27,7 +27,7 @@ with tempfile.TemporaryDirectory(prefix="tv-061-feedback-checks-") as tmp:
             "-Dsun.net.http.allowRestrictedHeaders=true",
             "-cp",
             os.pathsep.join(str(p) for p in runtime_cp),
-            "com.pilipala.marcomovie.Tv061FeedbackChecks",
+            "com.cloud.movie.tv.Tv061FeedbackChecks",
         ],
         cwd=ROOT,
         check=True,

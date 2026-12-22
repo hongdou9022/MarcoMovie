@@ -350,7 +350,7 @@ with tempfile.TemporaryDirectory(prefix="player-lock-checks-") as tmp:
             "-Dfile.encoding=UTF-8",
             "-cp",
             os.pathsep.join(str(p) for p in [extra_cls_dir, *runtime_cp]),
-            "com.pilipala.marcomovie.PlayerLockChecks",
+            "com.cloud.movie.tv.PlayerLockChecks",
         ],
         cwd=ROOT,
         check=True,

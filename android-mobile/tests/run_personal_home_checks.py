@@ -1,6 +1,6 @@
 """AL13: keep the original home layout and the cloud-aware data paths separately."""
 from pathlib import Path
-root=Path(__file__).resolve().parents[1]/"src/main/java/com/pilipala/marcomovie"
+root=Path(__file__).resolve().parents[1]/"src/main/java/com/cloud/movie"
 home=(root/"MobileHomePage.java").read_text("utf8")
 for added in ("renderPersonalLinks", "personalLinks", "showPersonal"):
     assert added not in home, added

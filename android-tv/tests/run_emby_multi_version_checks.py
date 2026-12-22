@@ -475,7 +475,7 @@ def main() -> None:
                     "-Dfile.encoding=UTF-8",
                     "-cp",
                     run_cp,
-                    "com.pilipala.marcomovie.EmbyMultiVersionChecks",
+                    "com.cloud.movie.tv.EmbyMultiVersionChecks",
                     f"http://127.0.0.1:{server.server_port}/media",
                 ],
                 cwd=str(ROOT),

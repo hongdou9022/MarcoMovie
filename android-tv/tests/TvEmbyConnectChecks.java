@@ -1,4 +1,4 @@
-package com.pilipala.marcomovie;
+package com.cloud.movie.tv;
 
 import com.pilipala.emby.EmbyLibrary;
 import com.sun.net.httpserver.HttpServer;
@@ -513,7 +513,7 @@ public final class TvEmbyConnectChecks {
                 new String(
                         Files.readAllBytes(
                                 root.resolve(
-                                        "android-tv/src/main/java/com/pilipala/marcomovie/TvEmbyConnectDialog.java")),
+                                        "android-tv/src/main/java/com/cloud/movie/tv/TvEmbyConnectDialog.java")),
                         StandardCharsets.UTF_8);
         check(
                 !dialogSrc.contains("TvQrInputHelper.wrap")
@@ -525,13 +525,13 @@ public final class TvEmbyConnectChecks {
                 new String(
                         Files.readAllBytes(
                                 root.resolve(
-                                        "android-tv/src/main/java/com/pilipala/marcomovie/EmbyEngine.java")),
+                                        "android-tv/src/main/java/com/cloud/movie/tv/EmbyEngine.java")),
                         StandardCharsets.UTF_8);
         String pickerSrc =
                 new String(
                         Files.readAllBytes(
                                 root.resolve(
-                                        "android-tv/src/main/java/com/pilipala/marcomovie/TvMediaLibraryPicker.java")),
+                                        "android-tv/src/main/java/com/cloud/movie/tv/TvMediaLibraryPicker.java")),
                         StandardCharsets.UTF_8);
         check(
                 engineSrc.contains("TvEmbyConnectDialog.show(a, null, null)")
@@ -545,7 +545,7 @@ public final class TvEmbyConnectChecks {
                 new String(
                         Files.readAllBytes(
                                 root.resolve(
-                                        "android-tv/src/main/java/com/pilipala/marcomovie/AlistAccounts.java")),
+                                        "android-tv/src/main/java/com/cloud/movie/tv/AlistAccounts.java")),
                         StandardCharsets.UTF_8);
         check(
                 alistSrc.contains("TvQrInputHelper.wrap("),

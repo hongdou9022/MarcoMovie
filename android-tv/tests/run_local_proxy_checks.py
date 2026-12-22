@@ -46,12 +46,12 @@ MAIN_JAVA_ROOT = ROOT / 'android-tv/src/main/java'
 GENERATED_ROOT = ROOT / 'android-tv/build/generated'
 if not GENERATED_ROOT.exists():
     GENERATED_ROOT = BUILD_DIR / 'generated-stub'
-    r_java = GENERATED_ROOT / 'com/pilipala/marcomovie/R.java'
+    r_java = GENERATED_ROOT / 'com/cloud/movie/tv/R.java'
     r_java.parent.mkdir(parents=True, exist_ok=True)
     r_java.write_text(
         textwrap.dedent(
             """\
-            package com.pilipala.marcomovie;
+            package com.cloud.movie.tv;
             public final class R {
                 public static final class drawable { public static final int logo_mark = 1; }
                 public static final class id { public static final int focus_motion = 2; }
@@ -68,11 +68,11 @@ SOURCE_PATHS = [
 ]
 SOURCEPATH_ARG = os.pathsep.join(str(p) for p in SOURCE_PATHS if p.exists())
 TARGET_SOURCES = [
-    MAIN_JAVA_ROOT / 'com/pilipala/marcomovie/LocalProxy.java',
-    MAIN_JAVA_ROOT / 'com/pilipala/marcomovie/TvLanConfigBridge.java',
-    MAIN_JAVA_ROOT / 'com/pilipala/marcomovie/MediaOptions.java',
-    MAIN_JAVA_ROOT / 'com/pilipala/marcomovie/MoviePlayer.java',
-    MAIN_JAVA_ROOT / 'com/pilipala/marcomovie/DecoderRenderersFactory.java',
+    MAIN_JAVA_ROOT / 'com/cloud/movie/tv/LocalProxy.java',
+    MAIN_JAVA_ROOT / 'com/cloud/movie/tv/TvLanConfigBridge.java',
+    MAIN_JAVA_ROOT / 'com/cloud/movie/tv/MediaOptions.java',
+    MAIN_JAVA_ROOT / 'com/cloud/movie/tv/MoviePlayer.java',
+    MAIN_JAVA_ROOT / 'com/cloud/movie/tv/DecoderRenderersFactory.java',
     ROOT / 'android-tv/tests/LocalProxyRangeChecks.java',
 ]
 
@@ -212,7 +212,7 @@ result = subprocess.run(
         '-Dfile.encoding=UTF-8',
         '-cp',
         RUN_CP,
-        'com.pilipala.marcomovie.LocalProxyRangeChecks',
+        'com.cloud.movie.tv.LocalProxyRangeChecks',
     ],
     text=True,
     encoding='utf-8',

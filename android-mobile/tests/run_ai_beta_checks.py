@@ -725,7 +725,7 @@ def main() -> int:
             "-Dfile.encoding=UTF-8",
             "-cp",
             os.pathsep.join(str(p) for p in runtime_cp),
-            "com.pilipala.marcomovie.AiBetaLabChecks",
+            "com.cloud.movie.AiBetaLabChecks",
             str(ROOT),
             pub_hex,
             shared_code,

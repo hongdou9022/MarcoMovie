@@ -2,7 +2,7 @@
 from pathlib import Path
 
 source = (Path(__file__).resolve().parents[1] /
-          "src/main/java/com/pilipala/marcomovie/MobileInlinePlayer.java").read_text(encoding="utf8")
+          "src/main/java/com/cloud/movie/MobileInlinePlayer.java").read_text(encoding="utf8")
 listener = source.split("public void onStopTrackingTouch(SeekBar b)", 1)[1].split(
     "bottomBar.addView(seekBar", 1
 )[0]

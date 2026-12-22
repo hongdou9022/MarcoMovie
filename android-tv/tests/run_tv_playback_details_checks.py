@@ -29,7 +29,7 @@ def main() -> None:
                 "-Dfile.encoding=UTF-8",
                 "-cp",
                 run_cp,
-                "com.pilipala.marcomovie.TvPlaybackDetailsChecks",
+                "com.cloud.movie.tv.TvPlaybackDetailsChecks",
             ],
             cwd=str(ROOT),
             check=True,

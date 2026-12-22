@@ -3,7 +3,7 @@ from pathlib import Path
 import subprocess, tempfile, os
 from java_dependencies import ensure_json_jar
 root=Path(__file__).resolve().parents[1]
-base=root/'src/main/java/com/pilipala/marcomovie'
+base=root/'src/main/java/com/cloud/movie'
 src=(base/'ViewingLibrary.java').read_text('utf8')
 def methods(a,b):
  return src[src.index(a):src.index(b,src.index(a)+len(a))].replace("SharedPreferences.Editor","Store")
@@ -67,7 +67,7 @@ tail="""
  public static void main(String[] args)throws Exception{new ProbeQueue().checkAll();}
 }
 """
-wire=(base/'LibraryWire.java').read_text('utf8').replace('package com.pilipala.marcomovie;','')
+wire=(base/'LibraryWire.java').read_text('utf8').replace('package com.cloud.movie;','')
 jar=ensure_json_jar()
 with tempfile.TemporaryDirectory() as wd:
  p=Path(wd);(p/'ProbeQueue.java').write_text(head+methods_java+tail,'utf8');(p/'LibraryWire.java').write_text(wire,'utf8')

@@ -3,7 +3,7 @@ Device focus behavior and actual playback require device verification.
 """
 from pathlib import Path
 root = Path(__file__).resolve().parents[1]
-source = (root / "src/main/java/com/pilipala/marcomovie/HomeScreen.java").read_text("utf8")
+source = (root / "src/main/java/com/cloud/movie/tv/HomeScreen.java").read_text("utf8")
 section = source.split("if (!a.privateMode && site != null && CloudTvManagedSites.tagged(site))", 1)[1].split("historyHost = a.vertical()", 1)[0]
 assert "a.displayWatchHistory()" in section and "a.resumeHistory(resume)" in section
 assert "new FavoritesScreen(a).show()" in section

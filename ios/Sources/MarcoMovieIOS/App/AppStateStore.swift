@@ -9,13 +9,13 @@ import UIKit
 // MARK: - State Broadcast Notifications
 
 public extension Notification.Name {
-    static let marcoStateDidChange = Notification.Name("com.pilipala.marcoMovie.stateDidChange")
-    static let marcoSiteDidChange = Notification.Name("com.pilipala.marcoMovie.siteDidChange")
-    static let marcoPrivacyDidChange = Notification.Name("com.pilipala.marcoMovie.privacyDidChange")
-    static let marcoThemeDidChange = Notification.Name("com.pilipala.marcoMovie.themeDidChange")
-    static let marcoDownloadsDidChange = Notification.Name("com.pilipala.marcoMovie.downloadsDidChange")
-    static let marcoDockVisibilityDidChange = Notification.Name("com.pilipala.marcoMovie.dockVisibilityDidChange")
-    static let marcoAppDidRecoverFromBackground = Notification.Name("com.pilipala.marcoMovie.appDidRecoverFromBackground")
+    static let marcoStateDidChange = Notification.Name("com.cloud.movie.stateDidChange")
+    static let marcoSiteDidChange = Notification.Name("com.cloud.movie.siteDidChange")
+    static let marcoPrivacyDidChange = Notification.Name("com.cloud.movie.privacyDidChange")
+    static let marcoThemeDidChange = Notification.Name("com.cloud.movie.themeDidChange")
+    static let marcoDownloadsDidChange = Notification.Name("com.cloud.movie.downloadsDidChange")
+    static let marcoDockVisibilityDidChange = Notification.Name("com.cloud.movie.dockVisibilityDidChange")
+    static let marcoAppDidRecoverFromBackground = Notification.Name("com.cloud.movie.appDidRecoverFromBackground")
 }
 
 // MARK: - Shared Mounted Media Library Model (Home / Mine / Settings)

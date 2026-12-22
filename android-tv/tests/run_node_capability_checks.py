@@ -15,7 +15,7 @@ with tempfile.TemporaryDirectory(prefix='node-capability-') as folder:
 public class Context { private final java.io.File root;
 public Context(java.io.File r){root=r;} public android.content.res.AssetManager getAssets(){return new android.content.res.AssetManager(root);}
 public java.io.File getFilesDir(){return new java.io.File(root,"files");}
-public String getPackageName(){return "com.pilipala.marcomovie.test";}
+public String getPackageName(){return "com.cloud.movie.tv.test";}
 public android.content.pm.PackageManager getPackageManager(){return new android.content.pm.PackageManager();}
 public android.content.pm.ApplicationInfo getApplicationInfo(){android.content.pm.ApplicationInfo a=new android.content.pm.ApplicationInfo();a.nativeLibraryDir=new java.io.File(root,"lib").getPath();a.sourceDir=new java.io.File(root,"app.apk").getPath();return a;} }''',
         'android/content/pm/ApplicationInfo.java': '''package android.content.pm; public class ApplicationInfo { public String nativeLibraryDir,sourceDir; }''',

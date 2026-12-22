@@ -1,4 +1,4 @@
-package com.pilipala.marcomovie.lite;
+package com.cloud.movie.lite;
 
 import java.io.ByteArrayOutputStream;
 import java.io.InputStream;

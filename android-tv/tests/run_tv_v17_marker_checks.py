@@ -22,7 +22,7 @@ with tempfile.TemporaryDirectory(prefix="tv-v17-marker-checks-") as tmp:
             "-Dfile.encoding=UTF-8",
             "-cp",
             os.pathsep.join(str(path) for path in runtime_cp),
-            "com.pilipala.marcomovie.TvV17MarkerChecks",
+            "com.cloud.movie.tv.TvV17MarkerChecks",
         ],
         cwd=ROOT,
         check=True,

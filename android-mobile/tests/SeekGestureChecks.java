@@ -1,4 +1,4 @@
-package com.pilipala.marcomovie;
+package com.cloud.movie;
 
 public final class SeekGestureChecks {
     static int checks;

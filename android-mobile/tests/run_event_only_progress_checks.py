@@ -2,8 +2,8 @@
 from pathlib import Path
 import subprocess,tempfile,os
 root=Path(__file__).resolve().parents[1]
-src=(root/"src/main/java/com/pilipala/marcomovie/ViewingLibrary.java").read_text("utf8")
-wire=(root/"src/main/java/com/pilipala/marcomovie/LibraryWire.java").read_text("utf8")
+src=(root/"src/main/java/com/cloud/movie/ViewingLibrary.java").read_text("utf8")
+wire=(root/"src/main/java/com/cloud/movie/LibraryWire.java").read_text("utf8")
 branch=src[src.index("boolean first=old==null"):src.index("for(Map.Entry<String,JSONObject> old:prior.entrySet())")]
 branch=branch[:branch.rfind("}")].replace("continue;","return;")
 stub="""import org.json.*;import java.util.*;
@@ -61,7 +61,7 @@ tail="""
  }
 }
 """
-wire=wire.replace("package com.pilipala.marcomovie;","")
+wire=wire.replace("package com.cloud.movie;","")
 from java_dependencies import ensure_json_jar
 jar=ensure_json_jar()
 with tempfile.TemporaryDirectory() as td:

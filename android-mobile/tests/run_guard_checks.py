@@ -10,7 +10,7 @@ JDK = Path(os.environ.get('MARCOMOVIE_JDK', os.environ.get('JAVA_HOME', 'missing
 PARSER = ROOT / 'android-mobile/tests/lib/json-20240303.jar'
 ANDROID = Path(os.environ.get('MARCOMOVIE_ANDROID_JAR', ROOT / 'tools/android-35/android.jar'))
 PRODUCTION = ROOT / 'android-mobile/build/classes.jar'
-SRC = ROOT / 'android-mobile/src/main/java/com/pilipala/marcomovie'
+SRC = ROOT / 'android-mobile/src/main/java/com/cloud/movie'
 
 with tempfile.TemporaryDirectory(prefix='guard-native-check-') as folder:
     work = Path(folder)
@@ -70,4 +70,4 @@ public static void start(android.content.Context c,String a,String b,String d)th
                                                'Prefs.java', 'AppLog.java')),
                     ROOT / 'android-mobile/tests/GuardChecks.java'], check=True)
     subprocess.run([JDK / 'bin/java', '-Dfile.encoding=UTF-8', '-cp', str(classes) + os.pathsep + dependencies,
-                    'com.pilipala.marcomovie.GuardChecks', work], check=True)
+                    'com.cloud.movie.GuardChecks', work], check=True)

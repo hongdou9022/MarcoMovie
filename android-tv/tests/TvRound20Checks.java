@@ -1,4 +1,4 @@
-package com.pilipala.marcomovie;
+package com.cloud.movie.tv;
 
 import android.content.Context;
 import android.graphics.Bitmap;
@@ -254,7 +254,7 @@ public final class TvRound20Checks {
     }
 
     private static void testProductionSourceWiring() throws Exception {
-        Path srcDir = Paths.get("android-tv/src/main/java/com/pilipala/marcomovie");
+        Path srcDir = Paths.get("android-tv/src/main/java/com/cloud/movie/tv");
         String homeSrc =
                 new String(
                         Files.readAllBytes(srcDir.resolve("HomeScreen.java")),

@@ -230,7 +230,7 @@ def _make_mock_ios_app(
 
     info = {
         "CFBundleExecutable": "MarcoMovieIOS",
-        "CFBundleIdentifier": "com.pilipala.marcoMovie",
+        "CFBundleIdentifier": "com.cloud.movie",
         "CFBundleShortVersionString": version,
         "CFBundleVersion": build,
         "LSApplicationCategoryType": "public.app-category.entertainment",
@@ -378,7 +378,7 @@ class IOSWorkspaceAndPackagingTests(unittest.TestCase):
 
         # 6. Info.plist required keys
         info = plistlib.loads((IOS_DIR / "RunnerProject" / "Info.plist").read_bytes())
-        self.assertEqual(info["CFBundleIdentifier"], "com.pilipala.marcoMovie")
+        self.assertEqual(info["CFBundleIdentifier"], "com.cloud.movie")
         self.assertEqual(info["UIDeviceFamily"], [1, 2])
         self.assertIs(info["CADisableMinimumFrameDurationOnPhone"], True)
         self.assertIs(info["UIApplicationSupportsIndirectInputEvents"], True)
@@ -725,7 +725,7 @@ class IOSWorkspaceAndPackagingTests(unittest.TestCase):
         # 2. Universal sideload entitlements must NOT contain Apple-restricted multicast entitlement
         entitlements = patch_ios_ipa.build_trollstore_entitlements()
         self.assertNotIn("com.apple.developer.networking.multicast", entitlements)
-        self.assertEqual(entitlements["application-identifier"], "TROLLSTORE.com.pilipala.marcoMovie")
+        self.assertEqual(entitlements["application-identifier"], "TROLLSTORE.com.cloud.movie")
         self.assertTrue(entitlements["get-task-allow"])
 
         # 3. IPA archive must include explicit Payload/ directory entries for strict Mac/iOS installers
@@ -2193,7 +2193,7 @@ class IOSWorkspaceAndPackagingTests(unittest.TestCase):
         info_plist_path = IOS_DIR / "RunnerProject" / "Info.plist"
         self.assertTrue(info_plist_path.is_file(), "RunnerProject/Info.plist must exist")
         info_plist = plistlib.loads(info_plist_path.read_bytes())
-        self.assertEqual(info_plist.get("CFBundleIdentifier"), "com.pilipala.marcoMovie")
+        self.assertEqual(info_plist.get("CFBundleIdentifier"), "com.cloud.movie")
         ats = info_plist.get("NSAppTransportSecurity") or {}
         exc_domains = ats.get("NSExceptionDomains") or {}
         extscreen_exc = exc_domains.get("api.extscreen.com") or {}
@@ -2573,7 +2573,7 @@ class IOSWorkspaceAndPackagingTests(unittest.TestCase):
         prep_src = (IOS_DIR / "prepare_ios.py").read_text(encoding="utf-8")
         self.assertIn('version = "0.8.19"', prep_src, "prepare_ios.py fallback version must match 0.8.19")
         self.assertIn('build = "126"', prep_src, "prepare_ios.py fallback build must match 126")
-        self.assertIn('BUNDLE_IDENTIFIER = "com.pilipala.marcoMovie"', prep_src)
+        self.assertIn('BUNDLE_IDENTIFIER = "com.cloud.movie"', prep_src)
 
         settings_detail_src = (
             IOS_DIR / "Sources" / "MarcoMovieIOS" / "Features" / "Settings" / "SettingsDetailViewControllers.swift"
@@ -2609,7 +2609,7 @@ class IOSWorkspaceAndPackagingTests(unittest.TestCase):
             )
 
         info_plist = plistlib.loads((IOS_DIR / "RunnerProject" / "Info.plist").read_bytes())
-        self.assertEqual(info_plist.get("CFBundleIdentifier"), "com.pilipala.marcoMovie")
+        self.assertEqual(info_plist.get("CFBundleIdentifier"), "com.cloud.movie")
 
         pbx_path = IOS_DIR / "RunnerProject" / "MarcoMovieIOS.xcodeproj" / "project.pbxproj"
         pbx = plistlib.loads(pbx_path.read_bytes())
@@ -3244,7 +3244,7 @@ class IOSWorkspaceAndPackagingTests(unittest.TestCase):
         self.assertEqual(ed["ios"]["versionName"], "0.8.19")
         self.assertEqual(ed["ios"]["buildNumber"], 126)
         info_plist = plistlib.loads((IOS_DIR / "RunnerProject" / "Info.plist").read_bytes())
-        self.assertEqual(info_plist.get("CFBundleIdentifier"), "com.pilipala.marcoMovie")
+        self.assertEqual(info_plist.get("CFBundleIdentifier"), "com.cloud.movie")
         ai_oauth_src = (
             IOS_DIR / "Sources" / "MarcoIOSCore" / "Services" / "AiOAuthCoordinator.swift"
         ).read_text(encoding="utf-8")
@@ -3456,7 +3456,7 @@ class IOSWorkspaceAndPackagingTests(unittest.TestCase):
         self.assertEqual(ed["ios"]["versionName"], "0.8.19")
         self.assertEqual(ed["ios"]["buildNumber"], 126)
         info_plist = plistlib.loads((IOS_DIR / "RunnerProject" / "Info.plist").read_bytes())
-        self.assertEqual(info_plist.get("CFBundleIdentifier"), "com.pilipala.marcoMovie")
+        self.assertEqual(info_plist.get("CFBundleIdentifier"), "com.cloud.movie")
 
         # 2. Deliverable 1 & 2 & 3 core geometry in DuoPostureLayoutMath
         duo_math_src = (
@@ -3601,7 +3601,7 @@ class IOSWorkspaceAndPackagingTests(unittest.TestCase):
         self.assertEqual(ed["ios"]["versionName"], "0.8.19")
         self.assertEqual(ed["ios"]["buildNumber"], 126)
         info_plist = plistlib.loads((IOS_DIR / "RunnerProject" / "Info.plist").read_bytes())
-        self.assertEqual(info_plist.get("CFBundleIdentifier"), "com.pilipala.marcoMovie")
+        self.assertEqual(info_plist.get("CFBundleIdentifier"), "com.cloud.movie")
 
         # 2. Item 1: TMDB ClearLogo repair across TmdbNetworkCoordinator, StylizedTitleLogoService, IOSStorageManager, CinemaDepthTitleView, Settings & Home
         tmdb_src = (
@@ -3918,7 +3918,7 @@ class IOSWorkspaceAndPackagingTests(unittest.TestCase):
         self.assertEqual(ed["ios"]["versionName"], "0.8.19")
         self.assertEqual(ed["ios"]["buildNumber"], 126)
         info_plist = plistlib.loads((IOS_DIR / "RunnerProject" / "Info.plist").read_bytes())
-        self.assertEqual(info_plist.get("CFBundleIdentifier"), "com.pilipala.marcoMovie")
+        self.assertEqual(info_plist.get("CFBundleIdentifier"), "com.cloud.movie")
 
         # 1. Deliverable 1: Home scroll indicator cleanup + dirty folder/dir/directory remark sanitization
         home_src = (

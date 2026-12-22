@@ -6,21 +6,21 @@ stubs={
 'android/content/Context.java':'''package android.content; public abstract class Context {public abstract Context getApplicationContext();public abstract java.io.File getFilesDir();public abstract java.io.File getExternalFilesDir(String type);}''',
 'android/os/Environment.java':'''package android.os; public final class Environment {public static final String DIRECTORY_MOVIES="Movies";}''',
 'android/os/SystemClock.java':'''package android.os; public final class SystemClock {public static long elapsedRealtime(){return System.nanoTime()/1000000;}}''',
-'com/pilipala/marcomovie/MainActivity.java':'''package com.pilipala.marcomovie; final class MainActivity {static MainActivity activeActivity;Cms.Config config;SourceEngine engine(Cms.Site site){throw new UnsupportedOperationException("unused plugin resolver");}}''',
-'com/pilipala/marcomovie/SourceController.java':'''package com.pilipala.marcomovie; final class SourceController {static String message(Exception e){return e.toString();}static Cms.Site findSiteForDownload(MainActivity a,String key,String origin,Cms.Site cached){if(cached!=null)return cached;if(a!=null&&a.config!=null)for(Cms.Site s:a.config.sites)if(s.key.equals(key))return s;return null;}static String resolvePlayerForDownload(MainActivity a,Cms.Site s,String line,String src)throws Exception{return a.engine(s).player(line,src);}}''',
-'com/pilipala/marcomovie/LocalProxy.java':'''package com.pilipala.marcomovie; final class LocalProxy {static String rewrite(String value){return ProxyAddress.rewrite(value,ProxyAddress.port,ProxyAddress.token);}}'''
+'com/cloud/movie/MainActivity.java':'''package com.cloud.movie; final class MainActivity {static MainActivity activeActivity;Cms.Config config;SourceEngine engine(Cms.Site site){throw new UnsupportedOperationException("unused plugin resolver");}}''',
+'com/cloud/movie/SourceController.java':'''package com.cloud.movie; final class SourceController {static String message(Exception e){return e.toString();}static Cms.Site findSiteForDownload(MainActivity a,String key,String origin,Cms.Site cached){if(cached!=null)return cached;if(a!=null&&a.config!=null)for(Cms.Site s:a.config.sites)if(s.key.equals(key))return s;return null;}static String resolvePlayerForDownload(MainActivity a,Cms.Site s,String line,String src)throws Exception{return a.engine(s).player(line,src);}}''',
+'com/cloud/movie/LocalProxy.java':'''package com.cloud.movie; final class LocalProxy {static String rewrite(String value){return ProxyAddress.rewrite(value,ProxyAddress.port,ProxyAddress.token);}}'''
 }
 for name,content in stubs.items():
  p=build/'stubs'/name;p.parent.mkdir(parents=True,exist_ok=True);p.write_text(content,encoding='utf8')
 jdk=Path(os.environ.get('MARCOMOVIE_JDK', os.environ.get('JAVA_HOME', 'missing-jdk')))
 json_sources=sorted((root/'android-mobile/tests/lib/aosp-json').rglob('*.java'))
-sources=[root/'android-mobile/src/main/java/com/pilipala/marcomovie'/name for name in ['DownloadManager.java','Cms.java','RequestScope.java','SourceEngine.java','MediaOptions.java','ProxyAddress.java','AppLog.java']]
+sources=[root/'android-mobile/src/main/java/com/cloud/movie'/name for name in ['DownloadManager.java','Cms.java','RequestScope.java','SourceEngine.java','MediaOptions.java','ProxyAddress.java','AppLog.java']]
 sources += [root/'shared/java/com/pilipala/source/Json.java', root/'shared/java/com/pilipala/source/MediaRequestHeaders.java', root/'shared/java/com/pilipala/source/Warehouse.java',root/'android-mobile/tests/NativeDownloadProbe.java',root/'android-mobile/tests/DownloadTransferChecks.java',*(build/'stubs').rglob('*.java')]
 classes=build/'classes';classes.mkdir(parents=True,exist_ok=True)
 suffix = '.exe' if os.name == 'nt' else ''
 subprocess.run([str(jdk/'bin'/('javac'+suffix)),'-encoding','UTF-8','-d',str(classes),*map(str,json_sources),*map(str,sources)],check=True)
 with tempfile.TemporaryDirectory(prefix='fixture-',dir=build) as data, (build/'result.log').open('w',encoding='utf8') as log:
- p=subprocess.run([str(jdk/'bin'/('java'+suffix)),'-cp',str(classes),'com.pilipala.marcomovie.NativeDownloadProbe',data],stdout=log,stderr=subprocess.STDOUT)
+ p=subprocess.run([str(jdk/'bin'/('java'+suffix)),'-cp',str(classes),'com.cloud.movie.NativeDownloadProbe',data],stdout=log,stderr=subprocess.STDOUT)
 print(json.dumps({'probe_exit_code':p.returncode,'production_java_files':8,'android_environment_stubs':6}))
 
 if p.returncode:
@@ -28,4 +28,4 @@ if p.returncode:
  raise SystemExit(p.returncode)
 with tempfile.TemporaryDirectory(prefix='transfer-',dir=build) as data:
  flags=['bench'] if os.environ.get('MM_DOWNLOAD_BENCH')=='1' else []
- subprocess.run([str(jdk/'bin'/('java'+suffix)),'-Xmx192m','-XX:ActiveProcessorCount=2','-cp',str(classes),'com.pilipala.marcomovie.DownloadTransferChecks',data,*flags],check=True)
+ subprocess.run([str(jdk/'bin'/('java'+suffix)),'-Xmx192m','-XX:ActiveProcessorCount=2','-cp',str(classes),'com.cloud.movie.DownloadTransferChecks',data,*flags],check=True)

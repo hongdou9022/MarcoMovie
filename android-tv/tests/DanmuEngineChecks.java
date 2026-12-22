@@ -1,18 +1,18 @@
 // SPDX-License-Identifier: GPL-3.0-only
-package com.pilipala.marcomovie;
+package com.cloud.movie.tv;
 
-import com.pilipala.marcomovie.DanmuProvider.BlockFilter;
-import com.pilipala.marcomovie.DanmuProvider.Candidate;
-import com.pilipala.marcomovie.DanmuProvider.CancellationToken;
-import com.pilipala.marcomovie.DanmuProvider.DanmuItem;
-import com.pilipala.marcomovie.DanmuProvider.EpisodeSession;
-import com.pilipala.marcomovie.DanmuProvider.HttpStatusException;
-import com.pilipala.marcomovie.DanmuProvider.MatchQuery;
-import com.pilipala.marcomovie.DanmuSegmentCache.ActiveSlot;
-import com.pilipala.marcomovie.DanmuSegmentCache.FramePacingMonitor;
-import com.pilipala.marcomovie.DanmuSegmentCache.LayoutEngine;
-import com.pilipala.marcomovie.DanmuSegmentCache.SmoothClock;
-import com.pilipala.marcomovie.DanmuSegmentCache.TextWidthMeasurer;
+import com.cloud.movie.tv.DanmuProvider.BlockFilter;
+import com.cloud.movie.tv.DanmuProvider.Candidate;
+import com.cloud.movie.tv.DanmuProvider.CancellationToken;
+import com.cloud.movie.tv.DanmuProvider.DanmuItem;
+import com.cloud.movie.tv.DanmuProvider.EpisodeSession;
+import com.cloud.movie.tv.DanmuProvider.HttpStatusException;
+import com.cloud.movie.tv.DanmuProvider.MatchQuery;
+import com.cloud.movie.tv.DanmuSegmentCache.ActiveSlot;
+import com.cloud.movie.tv.DanmuSegmentCache.FramePacingMonitor;
+import com.cloud.movie.tv.DanmuSegmentCache.LayoutEngine;
+import com.cloud.movie.tv.DanmuSegmentCache.SmoothClock;
+import com.cloud.movie.tv.DanmuSegmentCache.TextWidthMeasurer;
 import com.sun.net.httpserver.HttpExchange;
 import com.sun.net.httpserver.HttpHandler;
 import com.sun.net.httpserver.HttpServer;

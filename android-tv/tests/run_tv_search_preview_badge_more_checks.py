@@ -29,7 +29,7 @@ def main() -> None:
                 "-Dfile.encoding=UTF-8",
                 "-cp",
                 run_cp,
-                "com.pilipala.marcomovie.TvSearchPreviewBadgeMoreChecks",
+                "com.cloud.movie.tv.TvSearchPreviewBadgeMoreChecks",
                 str(ROOT),
             ],
             cwd=str(ROOT),

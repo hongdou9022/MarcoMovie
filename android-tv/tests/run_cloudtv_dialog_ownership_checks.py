@@ -1,6 +1,6 @@
 """Regression for first-party UI misclassified as unsolicited playback-plugin windows."""
 from pathlib import Path
-root=Path(__file__).resolve().parents[1]/"src/main/java/com/pilipala/marcomovie"
+root=Path(__file__).resolve().parents[1]/"src/main/java/com/cloud/movie/tv"
 files=['ViewingLibrary', 'CloudTvTvReceiver', 'TvWebsiteSources',  'TvSettingsActions']
 builder='TvWebsiteDialog'
 for name in files:

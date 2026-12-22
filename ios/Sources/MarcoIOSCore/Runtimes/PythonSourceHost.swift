@@ -359,7 +359,7 @@ public final class PythonLocalProxyServer: @unchecked Sendable {
         pattern: #"^[!#$%&'*+.^_`|~0-9A-Za-z-]+/[!#$%&'*+.^_`|~0-9A-Za-z-]+(?: *;[^\r\n]*)?$"#
     )
 
-    private let queue = DispatchQueue(label: "com.pilipala.marcoMovie.ios.python-proxy")
+    private let queue = DispatchQueue(label: "com.cloud.movie.ios.python-proxy")
     private let lock = NSLock()
     private var listener: LoopbackTcpListener?
     private var port: UInt16 = 0

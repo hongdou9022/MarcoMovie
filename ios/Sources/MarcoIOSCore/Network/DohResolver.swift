@@ -151,7 +151,7 @@ public final class DohResolver: @unchecked Sendable {
     private var badIpsByHost: [String: [String: Date]] = [:]
     private let inFlightLock = NSLock()
     private var inFlightLookups: [String: (token: UUID, task: Task<[String], Never>)] = [:]
-    private let networkQueue = DispatchQueue(label: "com.pilipala.marcomovie.doh", qos: .utility, attributes: .concurrent)
+    private let networkQueue = DispatchQueue(label: "com.cloud.movie.doh", qos: .utility, attributes: .concurrent)
 
     public init(
         systemLookup: SystemLookupHandler? = nil,
@@ -1651,7 +1651,7 @@ public final class DohResolver: @unchecked Sendable {
         ) {
             self.connection = connection
             let serialQueue = DispatchQueue(
-                label: "com.pilipala.marcomovie.doh.transfer",
+                label: "com.cloud.movie.doh.transfer",
                 qos: .utility,
                 target: queue
             )

@@ -1,4 +1,4 @@
-package com.pilipala.marcomovie;
+package com.cloud.movie;
 
 import com.sun.net.httpserver.HttpServer;
 import java.io.ByteArrayOutputStream;
@@ -95,17 +95,17 @@ public final class Batch1MobileChecks {
         String mpvSrc =
                 Files.readString(
                         root.resolve(
-                                "android-mobile/src/main/java/com/pilipala/marcomovie/MpvPlayer.java"),
+                                "android-mobile/src/main/java/com/cloud/movie/MpvPlayer.java"),
                         StandardCharsets.UTF_8);
         String movieSrc =
                 Files.readString(
                         root.resolve(
-                                "android-mobile/src/main/java/com/pilipala/marcomovie/MoviePlayer.java"),
+                                "android-mobile/src/main/java/com/cloud/movie/MoviePlayer.java"),
                         StandardCharsets.UTF_8);
         String ctrlSrc =
                 Files.readString(
                         root.resolve(
-                                "android-mobile/src/main/java/com/pilipala/marcomovie/PlaybackController.java"),
+                                "android-mobile/src/main/java/com/cloud/movie/PlaybackController.java"),
                         StandardCharsets.UTF_8);
 
         check(
@@ -135,7 +135,7 @@ public final class Batch1MobileChecks {
 
         // 3. CrashReportStore sanitized native tombstone / trace extraction
         String textTrace =
-                "Cmdline: com.pilipala.marcomovie\n"
+                "Cmdline: com.cloud.movie\n"
                         + "signal 6 (SIGABRT), code -1 (SI_QUEUE) from pid 1234\n"
                         + "Abort message: 'FORTIFY: pthread_join called with invalid pthread_t'\n"
                         + "  #00 pc 000000000002598 /data/app/lib/arm64/libplayer.so (Java_dev_jdtech_mpv_MPVLib_destroy+76) (BuildId: 0123456789abcdef0123456789abcdef)\n"
@@ -349,12 +349,12 @@ public final class Batch1MobileChecks {
             String imgLoaderSrc =
                     Files.readString(
                             root.resolve(
-                                    "android-mobile/src/main/java/com/pilipala/marcomovie/ImageLoader.java"),
+                                    "android-mobile/src/main/java/com/cloud/movie/ImageLoader.java"),
                             StandardCharsets.UTF_8);
             String shellSrc =
                     Files.readString(
                             root.resolve(
-                                    "android-mobile/src/main/java/com/pilipala/marcomovie/MobileRootShell.java"),
+                                    "android-mobile/src/main/java/com/cloud/movie/MobileRootShell.java"),
                             StandardCharsets.UTF_8);
             check(
                     imgLoaderSrc.contains("final String flightKey = ticket + \"|\" + key;")
@@ -485,17 +485,17 @@ public final class Batch1MobileChecks {
         String homeSrc =
                 Files.readString(
                         root.resolve(
-                                "android-mobile/src/main/java/com/pilipala/marcomovie/MobileHomePage.java"),
+                                "android-mobile/src/main/java/com/cloud/movie/MobileHomePage.java"),
                         StandardCharsets.UTF_8);
         String mainSrc =
                 Files.readString(
                         root.resolve(
-                                "android-mobile/src/main/java/com/pilipala/marcomovie/MainActivity.java"),
+                                "android-mobile/src/main/java/com/cloud/movie/MainActivity.java"),
                         StandardCharsets.UTF_8);
         String inlineSrc =
                 Files.readString(
                         root.resolve(
-                                "android-mobile/src/main/java/com/pilipala/marcomovie/MobileInlinePlayer.java"),
+                                "android-mobile/src/main/java/com/cloud/movie/MobileInlinePlayer.java"),
                         StandardCharsets.UTF_8);
         check(
                 homeSrc.contains("catch (Throwable e)")

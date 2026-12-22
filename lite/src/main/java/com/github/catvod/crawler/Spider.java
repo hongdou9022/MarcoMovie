@@ -1,7 +1,7 @@
 package com.github.catvod.crawler;
 
 import android.content.Context;
-import com.pilipala.marcomovie.lite.NetworkTls;
+import com.cloud.movie.lite.NetworkTls;
 import java.io.ByteArrayOutputStream;
 import java.io.IOException;
 import java.io.InputStream;

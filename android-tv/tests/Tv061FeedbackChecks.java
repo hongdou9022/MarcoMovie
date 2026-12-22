@@ -1,4 +1,4 @@
-package com.pilipala.marcomovie;
+package com.cloud.movie.tv;
 
 import com.sun.net.httpserver.HttpServer;
 import java.io.File;
@@ -36,7 +36,7 @@ public final class Tv061FeedbackChecks {
     }
 
     private static String readSource(String fileName) throws Exception {
-        File f = new File("android-tv/src/main/java/com/pilipala/marcomovie", fileName);
+        File f = new File("android-tv/src/main/java/com/cloud/movie/tv", fileName);
         return new String(Files.readAllBytes(f.toPath()), StandardCharsets.UTF_8);
     }
 

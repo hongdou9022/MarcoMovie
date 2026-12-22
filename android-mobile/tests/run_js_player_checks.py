@@ -6,7 +6,7 @@ JDK=Path(os.environ.get('MARCOMOVIE_JDK',os.environ.get('JAVA_HOME', 'missing-jd
 test=ROOT/'android-mobile/tests';out=test/'js-player-classes';out.mkdir(exist_ok=True)
 deps=prepare()
 classpath=os.pathsep.join(map(str,deps))
-sources=[ROOT/'android-mobile/src/main/java/com/pilipala/marcomovie'/f for f in ('Cms.java','RequestScope.java','SourceEngine.java','JsEngine.java','QuickJsDeadline.java','LocalSourcePackage.java','LiveQualityPolicy.java','LiveCatalog.java','ProxyAddress.java')]
+sources=[ROOT/'android-mobile/src/main/java/com/cloud/movie'/f for f in ('Cms.java','RequestScope.java','SourceEngine.java','JsEngine.java','QuickJsDeadline.java','LocalSourcePackage.java','LiveQualityPolicy.java','LiveCatalog.java','ProxyAddress.java')]
 with tempfile.TemporaryDirectory(prefix='js-http-shims-') as tmp:
     shim=Path(tmp)
     base64=shim/'android/util/Base64.java';base64.parent.mkdir(parents=True)
@@ -16,7 +16,7 @@ with tempfile.TemporaryDirectory(prefix='js-http-shims-') as tmp:
     subprocess.run([str(JDK/'bin'/('javac.exe' if os.name=='nt' else 'javac')),'-encoding','UTF-8','-source','8','-target','8','-Xlint:-options','-cp',classpath,'-d',str(out),str(base64),str(text),str(ROOT/'shared/java/com/pilipala/source/Json.java'),str(ROOT/'shared/java/com/pilipala/source/Warehouse.java'),*map(str,sources),str(test/'JsPlayerChecks.java'),str(test/'JsHttpChecks.java')],check=True)
 results=[]
 for check in ('JsPlayerChecks','JsHttpChecks'):
-    result=subprocess.run([str(JDK/'bin'/('java.exe' if os.name=='nt' else 'java')),'-Dfile.encoding=UTF-8','-cp',str(out)+os.pathsep+classpath,'com.pilipala.marcomovie.'+check,str(ROOT)],capture_output=True,text=True,encoding='utf-8')
+    result=subprocess.run([str(JDK/'bin'/('java.exe' if os.name=='nt' else 'java')),'-Dfile.encoding=UTF-8','-cp',str(out)+os.pathsep+classpath,'com.cloud.movie.'+check,str(ROOT)],capture_output=True,text=True,encoding='utf-8')
     print(result.stdout);results.append(result.stdout)
     if result.returncode:
         print(result.stderr)

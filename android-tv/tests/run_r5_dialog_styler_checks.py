@@ -607,7 +607,7 @@ public class Context {
     }
 
     public String getPackageName() {
-        return "com.pilipala.marcomovie";
+        return "com.cloud.movie.tv";
     }
 
     public Object getSystemService(String name) {
@@ -1727,7 +1727,7 @@ def main() -> int:
                 f"-Djava.io.tmpdir={work_dir}",
                 "-cp",
                 os.pathsep.join(str(p) for p in [test_cls_dir, extra_cls_dir, *runtime_cp]),
-                "com.pilipala.marcomovie.R5DialogStylerChecks",
+                "com.cloud.movie.tv.R5DialogStylerChecks",
                 str(ROOT),
             ],
             cwd=ROOT,

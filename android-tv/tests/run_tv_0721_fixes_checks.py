@@ -205,7 +205,7 @@ def main():
                 "-Dfile.encoding=UTF-8",
                 "-cp",
                 run_cp,
-                "com.pilipala.marcomovie.Tv0721FixesChecks",
+                "com.cloud.movie.tv.Tv0721FixesChecks",
                 str(run_root),
             ],
             cwd=ROOT,

@@ -13,7 +13,7 @@ import tempfile
 root = Path(__file__).resolve().parents[2]
 jdk = Path(os.environ.get('MARCOMOVIE_JDK') or os.environ['JAVA_HOME']) / 'bin'
 node = os.environ.get('NODE', 'node')
-src = root / 'android-tv/src/main/java/com/pilipala/marcomovie'
+src = root / 'android-tv/src/main/java/com/cloud/movie/tv'
 parser = root / 'android-tv/tests/lib/json-20240303.jar'
 fixtures = root / 'scripts/fixtures'
 with tempfile.TemporaryDirectory(prefix='python-package-native-') as temporary:
@@ -30,7 +30,7 @@ with tempfile.TemporaryDirectory(prefix='python-package-native-') as temporary:
                     root / 'android-tv/tests/PythonPackageChecks.java', shim], check=True)
     extracted = work / 'extracted.json'
     subprocess.run([jdk / 'java', '-Dfile.encoding=UTF-8', '-cp', str(classes) + os.pathsep + str(parser),
-                    'com.pilipala.marcomovie.PythonPackageChecks', imports, fixtures / 'python_package_fixture.json', extracted], check=True)
+                    'com.cloud.movie.tv.PythonPackageChecks', imports, fixtures / 'python_package_fixture.json', extracted], check=True)
     subprocess.run([node, '--jitless', root / 'android-tv/tests/python_package_bridge.cjs', extracted, fixtures / 'python_package_expected.json'], check=True)
 
 

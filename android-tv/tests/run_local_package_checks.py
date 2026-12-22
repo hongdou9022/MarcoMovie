@@ -10,7 +10,7 @@ from java_dependencies import ensure_json_jar
 
 root = Path(__file__).resolve().parents[2]
 jdk = Path(os.environ.get("MARCOMOVIE_JDK") or os.environ["JAVA_HOME"]) / "bin"
-src = root / "android-tv/src/main/java/com/pilipala/marcomovie"
+src = root / "android-tv/src/main/java/com/cloud/movie/tv"
 parser = ensure_json_jar()
 with tempfile.TemporaryDirectory() as output, tempfile.TemporaryDirectory() as imports:
     shim = Path(output) / 'android/util/Base64.java'
@@ -23,25 +23,25 @@ with tempfile.TemporaryDirectory() as output, tempfile.TemporaryDirectory() as i
     xpp_shim = Path(output) / 'org/xmlpull/v1/XmlPullParser.java'
     xpp_shim.parent.mkdir(parents=True)
     xpp_shim.write_text('package org.xmlpull.v1; public interface XmlPullParser { int END_DOCUMENT=1; int START_TAG=2; int END_TAG=3; void setInput(java.io.Reader in) throws Exception; int getEventType() throws Exception; String getName(); String getAttributeValue(String ns, String name); String nextText() throws Exception; int next() throws Exception; }', encoding='utf-8')
-    lite_pkg = Path(output) / 'com/pilipala/marcomovie/lite'
+    lite_pkg = Path(output) / 'com/cloud/movie/lite'
     lite_pkg.mkdir(parents=True)
     lite_t4 = lite_pkg / 'LiteT4Engine.java'
-    lite_t4.write_text('package com.pilipala.marcomovie.lite; final class LiteT4Engine { static boolean isEligible(LiteCatalog.Site s) { return false; } }', encoding='utf-8')
+    lite_t4.write_text('package com.cloud.movie.lite; final class LiteT4Engine { static boolean isEligible(LiteCatalog.Site s) { return false; } }', encoding='utf-8')
     lite_decl = lite_pkg / 'LiteDeclarativeEngine.java'
-    lite_decl.write_text('package com.pilipala.marcomovie.lite; final class LiteDeclarativeEngine { static boolean isNativeSupported(LiteCatalog.Site s) { return false; } }', encoding='utf-8')
+    lite_decl.write_text('package com.cloud.movie.lite; final class LiteDeclarativeEngine { static boolean isNativeSupported(LiteCatalog.Site s) { return false; } }', encoding='utf-8')
     lite_csp = lite_pkg / 'LiteCspEngine.java'
-    lite_csp.write_text('package com.pilipala.marcomovie.lite; final class LiteCspEngine { static boolean isEligible(LiteCatalog.Site s) { return false; } static String unwrapDeadLoopbackUrl(String u) { return u; } }', encoding='utf-8')
+    lite_csp.write_text('package com.cloud.movie.lite; final class LiteCspEngine { static boolean isEligible(LiteCatalog.Site s) { return false; } static String unwrapDeadLoopbackUrl(String u) { return u; } }', encoding='utf-8')
     lite_src_eng = lite_pkg / 'LiteSourceEngine.java'
-    lite_src_eng.write_text('package com.pilipala.marcomovie.lite; final class LiteSourceEngine { static boolean isNonHttpMediaScheme(String u) { return u != null && (u.startsWith("rtmp://") || u.startsWith("rtsp://") || u.startsWith("mms://") || u.startsWith("udp://") || u.startsWith("rtp://") || u.startsWith("magnet:")); } }', encoding='utf-8')
+    lite_src_eng.write_text('package com.cloud.movie.lite; final class LiteSourceEngine { static boolean isNonHttpMediaScheme(String u) { return u != null && (u.startsWith("rtmp://") || u.startsWith("rtsp://") || u.startsWith("mms://") || u.startsWith("udp://") || u.startsWith("rtp://") || u.startsWith("magnet:")); } }', encoding='utf-8')
     subprocess.run([jdk / "javac", "-encoding", "UTF-8", "-cp", parser, "-d", output,
                     root / "shared/java/com/pilipala/source/Json.java",
                     root / "shared/java/com/pilipala/source/MediaRequestHeaders.java",
                     root / "shared/java/com/pilipala/source/Warehouse.java", src / "Cms.java", src / "LocalSourcePackage.java", src / "RequestScope.java", src / "LiveQualityPolicy.java", src / "LiveCatalog.java", src / "ProxyAddress.java",
                     root / "android-tv/tests/LocalPackageChecks.java", shim, xml_shim, log_shim, xpp_shim,
                     lite_t4, lite_decl, lite_csp, lite_src_eng,
-                    root / 'lite/src/main/java/com/pilipala/marcomovie/lite/LiteCatalog.java',
-                    root / 'lite/src/main/java/com/pilipala/marcomovie/lite/NetworkTls.java',
+                    root / 'lite/src/main/java/com/cloud/movie/lite/LiteCatalog.java',
+                    root / 'lite/src/main/java/com/cloud/movie/lite/NetworkTls.java',
                     root / 'android-tv/tests/LiteFormatChecks.java'], check=True)
     subprocess.run([jdk / "java", "-cp", output + os.pathsep + str(parser),
-                    "com.pilipala.marcomovie.LocalPackageChecks", imports], check=True)
+                    "com.cloud.movie.tv.LocalPackageChecks", imports], check=True)
     subprocess.run([jdk / "java", "-cp", output + os.pathsep + str(parser), "LiteFormatChecks"], check=True)

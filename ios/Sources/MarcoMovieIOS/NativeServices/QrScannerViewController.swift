@@ -305,7 +305,7 @@ public final class QrScannerViewController: UIViewController,
     private let completionBox: QrScannerCompletionBox
     private let promptSubtitle: String
     private let captureSession = AVCaptureSession()
-    private let sessionQueue = DispatchQueue(label: "com.pilipala.marcomovie.ios.qr-scanner.session")
+    private let sessionQueue = DispatchQueue(label: "com.cloud.movie.ios.qr-scanner.session")
     private var captureDevice: AVCaptureDevice?
     private var previewLayer: AVCaptureVideoPreviewLayer?
     private var isTorchOn = false

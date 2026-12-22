@@ -1,4 +1,4 @@
-package com.pilipala.marcomovie;
+package com.cloud.movie.tv;
 
 import java.io.IOException;
 import java.nio.charset.StandardCharsets;
@@ -335,7 +335,7 @@ public final class TvStabilityBehaviorChecks {
                 continue;
             }
             String name = cls.getName();
-            if (!name.startsWith("com.pilipala.marcomovie.")) continue;
+            if (!name.startsWith("com.cloud.movie.tv.")) continue;
             for (Class<?> c = cls; c != null && c != Object.class; c = c.getSuperclass()) {
                 for (java.lang.reflect.Field f : c.getDeclaredFields()) {
                     if (java.lang.reflect.Modifier.isStatic(f.getModifiers())) continue;
@@ -1210,18 +1210,18 @@ public final class TvStabilityBehaviorChecks {
 
     private static void testSourceWiringContracts() throws Exception {
         String searchSrc =
-                readSrc("android-tv/src/main/java/com/pilipala/marcomovie/GlobalSearchScreen.java");
+                readSrc("android-tv/src/main/java/com/cloud/movie/tv/GlobalSearchScreen.java");
         String cardSrc =
-                readSrc("android-tv/src/main/java/com/pilipala/marcomovie/TvV17PosterCard.java");
-        String mpvSrc = readSrc("android-tv/src/main/java/com/pilipala/marcomovie/MpvPlayer.java");
+                readSrc("android-tv/src/main/java/com/cloud/movie/tv/TvV17PosterCard.java");
+        String mpvSrc = readSrc("android-tv/src/main/java/com/cloud/movie/tv/MpvPlayer.java");
         String sysSrc =
-                readSrc("android-tv/src/main/java/com/pilipala/marcomovie/SystemPlayer.java");
+                readSrc("android-tv/src/main/java/com/cloud/movie/tv/SystemPlayer.java");
         String ctrlSrc =
-                readSrc("android-tv/src/main/java/com/pilipala/marcomovie/PlaybackController.java");
+                readSrc("android-tv/src/main/java/com/cloud/movie/tv/PlaybackController.java");
         String chromeSrc =
-                readSrc("android-tv/src/main/java/com/pilipala/marcomovie/PlayerChrome.java");
+                readSrc("android-tv/src/main/java/com/cloud/movie/tv/PlayerChrome.java");
         String mainSrc =
-                readSrc("android-tv/src/main/java/com/pilipala/marcomovie/MainActivity.java");
+                readSrc("android-tv/src/main/java/com/cloud/movie/tv/MainActivity.java");
 
         check(
                 "GlobalSearchScreen unbinds real nested ImageView & badge via"
@@ -1261,7 +1261,7 @@ public final class TvStabilityBehaviorChecks {
         check("Prefs.KEYS remains strictly 46 keys", Prefs.KEYS.length == 46);
         String doubanSrc =
                 readSrc(
-                        "android-tv/src/main/java/com/pilipala/marcomovie/DoubanScoreRepository.java");
+                        "android-tv/src/main/java/com/cloud/movie/tv/DoubanScoreRepository.java");
         String ciYml = readSrc(".github/workflows/build-multiplatform.yml");
 
         check(
@@ -1298,9 +1298,9 @@ public final class TvStabilityBehaviorChecks {
                                 "python android-tv/tests/run_tv_ux_optimization_checks.py"));
 
         String catalogSrc =
-                readSrc("android-tv/src/main/java/com/pilipala/marcomovie/CatalogScreen.java");
+                readSrc("android-tv/src/main/java/com/cloud/movie/tv/CatalogScreen.java");
         String controlsSrc =
-                readSrc("android-tv/src/main/java/com/pilipala/marcomovie/PlaybackControls.java");
+                readSrc("android-tv/src/main/java/com/cloud/movie/tv/PlaybackControls.java");
         int histStart = catalogSrc.indexOf("static void historyPage(MainActivity a)");
         String histBody = histStart >= 0 ? catalogSrc.substring(histStart) : "";
         check(
@@ -1870,7 +1870,7 @@ public final class TvStabilityBehaviorChecks {
 
         // 3. Production source wiring verification for BOTH TvDetailHost branches.
         String detailHostSrc =
-                readSrc("android-tv/src/main/java/com/pilipala/marcomovie/TvDetailHost.java");
+                readSrc("android-tv/src/main/java/com/cloud/movie/tv/TvDetailHost.java");
         int noPlayableIdx = detailHostSrc.indexOf("if (!playable)");
         int onErrorIdx = detailHostSrc.indexOf("MainActivity.Done<Throwable> onDetailError");
         String noPlayableSection =
@@ -1976,9 +1976,9 @@ public final class TvStabilityBehaviorChecks {
                         && !TvDetailHost.shouldPreserveFreshSessionDetailCache(myPanSite, true));
 
         String detailHostSrc =
-                readSrc("android-tv/src/main/java/com/pilipala/marcomovie/TvDetailHost.java");
+                readSrc("android-tv/src/main/java/com/cloud/movie/tv/TvDetailHost.java");
         String catalogSrc =
-                readSrc("android-tv/src/main/java/com/pilipala/marcomovie/CatalogScreen.java");
+                readSrc("android-tv/src/main/java/com/cloud/movie/tv/CatalogScreen.java");
         check(
                 "TvDetailHost wires deferred history pre-search, detach cancellation, and fresh"
                         + " session cache preservation",
@@ -2102,13 +2102,13 @@ public final class TvStabilityBehaviorChecks {
         // Production source wiring checks across MainActivity, CatalogScreen, TvDetailHost,
         // PlaybackController
         String mainSrc =
-                readSrc("android-tv/src/main/java/com/pilipala/marcomovie/MainActivity.java");
+                readSrc("android-tv/src/main/java/com/cloud/movie/tv/MainActivity.java");
         String catSrc =
-                readSrc("android-tv/src/main/java/com/pilipala/marcomovie/CatalogScreen.java");
+                readSrc("android-tv/src/main/java/com/cloud/movie/tv/CatalogScreen.java");
         String detailSrc =
-                readSrc("android-tv/src/main/java/com/pilipala/marcomovie/TvDetailHost.java");
+                readSrc("android-tv/src/main/java/com/cloud/movie/tv/TvDetailHost.java");
         String ctrlSrc =
-                readSrc("android-tv/src/main/java/com/pilipala/marcomovie/PlaybackController.java");
+                readSrc("android-tv/src/main/java/com/cloud/movie/tv/PlaybackController.java");
         check(
                 "Production code replaces bare migratingHistoryOldKey with scoped"
                         + " PendingMigration and commits atomically via"
@@ -2271,7 +2271,7 @@ public final class TvStabilityBehaviorChecks {
                         && dupList.get(0).position == 77777);
 
         String whSrc =
-                readSrc("android-tv/src/main/java/com/pilipala/marcomovie/WatchHistory.java");
+                readSrc("android-tv/src/main/java/com/cloud/movie/tv/WatchHistory.java");
         int migIdx = whSrc.indexOf("static String upsertAndMigrate(");
         String migBody =
                 migIdx >= 0 ? whSrc.substring(migIdx, whSrc.indexOf("static String remove(")) : "";
@@ -2349,9 +2349,9 @@ public final class TvStabilityBehaviorChecks {
         // 6. Production wiring: releasePlayer runs before clearing pendingHistoryMigration and
         //    deferPlayingBookmarkUntilMigrationCommit blocks unplayed bookmark writes.
         String ctrlSrc =
-                readSrc("android-tv/src/main/java/com/pilipala/marcomovie/PlaybackController.java");
+                readSrc("android-tv/src/main/java/com/cloud/movie/tv/PlaybackController.java");
         String mainSrc =
-                readSrc("android-tv/src/main/java/com/pilipala/marcomovie/MainActivity.java");
+                readSrc("android-tv/src/main/java/com/cloud/movie/tv/MainActivity.java");
         int leaveIdx = ctrlSrc.indexOf("static void leavePlayback(");
         String leaveBody =
                 leaveIdx >= 0
@@ -2907,14 +2907,14 @@ public final class TvStabilityBehaviorChecks {
 
         // Production seek-reset and kernel seek-completion wiring checks
         String ctrlSrc =
-                readSrc("android-tv/src/main/java/com/pilipala/marcomovie/PlaybackController.java");
+                readSrc("android-tv/src/main/java/com/cloud/movie/tv/PlaybackController.java");
         String controlsSrc =
-                readSrc("android-tv/src/main/java/com/pilipala/marcomovie/PlaybackControls.java");
+                readSrc("android-tv/src/main/java/com/cloud/movie/tv/PlaybackControls.java");
         String movieSrc =
-                readSrc("android-tv/src/main/java/com/pilipala/marcomovie/MoviePlayer.java");
+                readSrc("android-tv/src/main/java/com/cloud/movie/tv/MoviePlayer.java");
         String sysSrc =
-                readSrc("android-tv/src/main/java/com/pilipala/marcomovie/SystemPlayer.java");
-        String mpvSrc = readSrc("android-tv/src/main/java/com/pilipala/marcomovie/MpvPlayer.java");
+                readSrc("android-tv/src/main/java/com/cloud/movie/tv/SystemPlayer.java");
+        String mpvSrc = readSrc("android-tv/src/main/java/com/cloud/movie/tv/MpvPlayer.java");
         int finishIdx = ctrlSrc.indexOf("private static void finishSeek(");
         int finishEnd = ctrlSrc.indexOf("\n    }", finishIdx);
         String finishBody =

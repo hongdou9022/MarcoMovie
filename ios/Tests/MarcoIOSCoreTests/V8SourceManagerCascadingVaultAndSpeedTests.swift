@@ -131,7 +131,7 @@ private final class V8MockURLProtocol: URLProtocol {
 /// keeps the TCP socket open WITHOUT sending FIN to verify immediate HTTP frame completion.
 private final class V8KeepAliveLoopbackServer: @unchecked Sendable {
     private let listener: NWListener
-    private let queue = DispatchQueue(label: "com.pilipala.marcomovie.v8.keepalive.server")
+    private let queue = DispatchQueue(label: "com.cloud.movie.v8.keepalive.server")
     private let responseProvider: @Sendable (String) -> Data
     private let lock = NSLock()
     private var openConnections: [NWConnection] = []
@@ -233,7 +233,7 @@ final class V8SourceManagerCascadingVaultAndSpeedTests: XCTestCase {
     private func makeIsolatedStorage(name: String) -> IOSStorageManager {
         let dir = tempRoot.appendingPathComponent(name, isDirectory: true)
         try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
-        let suiteName = "com.pilipala.marcoMovie.v8test.\(name).\(UUID().uuidString)"
+        let suiteName = "com.cloud.movie.v8test.\(name).\(UUID().uuidString)"
         let defaults = UserDefaults(suiteName: suiteName) ?? .standard
         return IOSStorageManager(
             storageDirectory: dir,

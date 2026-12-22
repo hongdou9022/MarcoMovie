@@ -10,7 +10,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 from android_compile_support import SUFFIX, compile_real_android_sources, resolve_jdk_bin
 
 ROOT = Path(__file__).resolve().parents[2]
-MOBILE_SRC = ROOT / "android-mobile/src/main/java/com/pilipala/marcomovie"
+MOBILE_SRC = ROOT / "android-mobile/src/main/java/com/cloud/movie"
 JDK = resolve_jdk_bin()
 
 with tempfile.TemporaryDirectory(prefix="mobile-search-tmdb-detail-") as tmp:
@@ -31,7 +31,7 @@ with tempfile.TemporaryDirectory(prefix="mobile-search-tmdb-detail-") as tmp:
             "-Dfile.encoding=UTF-8",
             "-cp",
             os.pathsep.join(str(p) for p in runtime_cp),
-            "com.pilipala.marcomovie.MobileSearchTmdbDetailOverhaulChecks",
+            "com.cloud.movie.MobileSearchTmdbDetailOverhaulChecks",
             str(MOBILE_SRC),
         ],
         cwd=ROOT,
@@ -39,7 +39,7 @@ with tempfile.TemporaryDirectory(prefix="mobile-search-tmdb-detail-") as tmp:
     )
     subprocess.run(
         [str(JDK / ("java" + SUFFIX)), "-cp", os.pathsep.join(map(str, runtime_cp)),
-         "com.pilipala.marcomovie.MobileStrictTmdbChecks"],
+         "com.cloud.movie.MobileStrictTmdbChecks"],
         cwd=ROOT,
         check=True,
     )

@@ -11,7 +11,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 from android_compile_support import SUFFIX, compile_real_android_sources, resolve_jdk_bin
 
 ROOT = Path(__file__).resolve().parents[2]
-MOBILE_SRC = ROOT / "android-mobile/src/main/java/com/pilipala/marcomovie"
+MOBILE_SRC = ROOT / "android-mobile/src/main/java/com/cloud/movie"
 JDK = resolve_jdk_bin()
 JAVA = str(JDK / ("java" + SUFFIX))
 JAVAC = str(JDK / ("javac" + SUFFIX))
@@ -42,10 +42,10 @@ public class Handler {
         encoding="utf-8",
     )
 
-    player_java = r3_src / "com/pilipala/marcomovie/MoviePlayer.java"
+    player_java = r3_src / "com/cloud/movie/MoviePlayer.java"
     player_java.parent.mkdir(parents=True, exist_ok=True)
     player_java.write_text(
-        """package com.pilipala.marcomovie;
+        """package com.cloud.movie;
 public class MoviePlayer {
     public boolean playWhenReady = true;
     public boolean buffering = true;
@@ -65,9 +65,9 @@ public class MoviePlayer {
         encoding="utf-8",
     )
 
-    test_java = r3_src / "com/pilipala/marcomovie/R3BufferedStopCheck.java"
+    test_java = r3_src / "com/cloud/movie/R3BufferedStopCheck.java"
     test_java.write_text(
-        """package com.pilipala.marcomovie;
+        """package com.cloud.movie;
 import java.lang.reflect.Field;
 import sun.misc.Unsafe;
 
@@ -183,7 +183,7 @@ public final class R3BufferedStopCheck {
     )
     run_cp = os.pathsep.join(str(p) for p in [r3_classes, *base_cp])
     subprocess.run(
-        [JAVA, "-Dfile.encoding=UTF-8", "-cp", run_cp, "com.pilipala.marcomovie.R3BufferedStopCheck"],
+        [JAVA, "-Dfile.encoding=UTF-8", "-cp", run_cp, "com.cloud.movie.R3BufferedStopCheck"],
         cwd=ROOT,
         check=True,
         timeout=40,
@@ -250,10 +250,10 @@ public class Activity extends android.content.Context {
         encoding="utf-8",
     )
 
-    main_activity_java = r24_src / "com/pilipala/marcomovie/MainActivity.java"
+    main_activity_java = r24_src / "com/cloud/movie/MainActivity.java"
     main_activity_java.parent.mkdir(parents=True, exist_ok=True)
     main_activity_java.write_text(
-        """package com.pilipala.marcomovie;
+        """package com.cloud.movie;
 
 import android.content.SharedPreferences;
 import java.util.ArrayDeque;
@@ -326,10 +326,10 @@ public class MainActivity extends android.app.Activity {
         encoding="utf-8",
     )
 
-    test_java = r24_src / "com/pilipala/marcomovie/R2AndR4Round2Check.java"
+    test_java = r24_src / "com/cloud/movie/R2AndR4Round2Check.java"
     test_java.parent.mkdir(parents=True, exist_ok=True)
     test_java.write_text(
-        """package com.pilipala.marcomovie;
+        """package com.cloud.movie;
 
 import android.content.SharedPreferences;
 import java.io.File;
@@ -633,7 +633,7 @@ public final class R2AndR4Round2Check {
         check=True,
     )
     subprocess.run(
-        [JAVA, "-Dfile.encoding=UTF-8", "-cp", cp, "com.pilipala.marcomovie.R2AndR4Round2Check"],
+        [JAVA, "-Dfile.encoding=UTF-8", "-cp", cp, "com.cloud.movie.R2AndR4Round2Check"],
         cwd=ROOT,
         check=True,
         timeout=40,
@@ -714,7 +714,7 @@ public class Handler {
     }
 }
 """,
-        "com/pilipala/marcomovie/PluginDialogStyler.java": """package com.pilipala.marcomovie;
+        "com/cloud/movie/PluginDialogStyler.java": """package com.cloud.movie;
 final class PluginDialogStyler {
     static void watch(MainActivity a) {}
     static void allowInteractivePluginUi() {}
@@ -722,14 +722,14 @@ final class PluginDialogStyler {
     static void clearInteractivePluginUiLeaseIfNoVisibleDialog(MainActivity a) {}
 }
 """,
-        "com/pilipala/marcomovie/PlaybackLoading.java": """package com.pilipala.marcomovie;
+        "com/cloud/movie/PlaybackLoading.java": """package com.cloud.movie;
 final class PlaybackLoading extends android.widget.FrameLayout {
     PlaybackLoading(MainActivity a) {}
     void start() {}
     void stop() {}
 }
 """,
-        "com/pilipala/marcomovie/RequestScope.java": """package com.pilipala.marcomovie;
+        "com/cloud/movie/RequestScope.java": """package com.cloud.movie;
 import java.util.concurrent.*;
 final class RequestScope {
     static Future<?> submit(ExecutorService pool, Runnable task) {
@@ -738,7 +738,7 @@ final class RequestScope {
     }
 }
 """,
-        "com/pilipala/marcomovie/MoviePlayer.java": """package com.pilipala.marcomovie;
+        "com/cloud/movie/MoviePlayer.java": """package com.cloud.movie;
 public class MoviePlayer {
     public int pos = 12_000;
     public int dur = 2_400_000;
@@ -750,7 +750,7 @@ public class MoviePlayer {
     }
 }
 """,
-        "com/pilipala/marcomovie/MainActivity.java": """package com.pilipala.marcomovie;
+        "com/cloud/movie/MainActivity.java": """package com.cloud.movie;
 import android.content.SharedPreferences;
 import android.widget.FrameLayout;
 import android.widget.TextView;
@@ -864,7 +864,7 @@ public class MainActivity extends android.app.Activity {
     }
 }
 """,
-        "com/pilipala/marcomovie/R4ReconnectRound3Check.java": """package com.pilipala.marcomovie;
+        "com/cloud/movie/R4ReconnectRound3Check.java": """package com.cloud.movie;
 
 import java.lang.reflect.*;
 import java.util.*;
@@ -1067,7 +1067,7 @@ public final class R4ReconnectRound3Check {
     }
 }
 """,
-        "com/pilipala/marcomovie/RequestScopeCapture.java": """package com.pilipala.marcomovie;
+        "com/cloud/movie/RequestScopeCapture.java": """package com.cloud.movie;
 import java.util.*;
 final class RequestScopeCapture {
     static final List<Runnable> tasks = new ArrayList<>();
@@ -1075,7 +1075,7 @@ final class RequestScopeCapture {
 }
 """,
     }
-    stubs["com/pilipala/marcomovie/RequestScope.java"] = """package com.pilipala.marcomovie;
+    stubs["com/cloud/movie/RequestScope.java"] = """package com.cloud.movie;
 import java.util.concurrent.*;
 final class RequestScope {
     static Future<?> submit(ExecutorService pool, Runnable task) {
@@ -1103,7 +1103,7 @@ final class RequestScope {
                 "-c",
                 "-classpath",
                 str(base_cp[0]),
-                "com.pilipala.marcomovie.PlaybackController",
+                "com.cloud.movie.PlaybackController",
             ],
             encoding="utf-8",
             errors="replace",
@@ -1123,14 +1123,14 @@ final class RequestScope {
                     continue
                 if cur_bsm is not None:
                     m_ref = re.search(
-                        r"REF_invokeStatic\s+com/pilipala/marcomovie/PlaybackController\.([^:\s]+):",
+                        r"REF_invokeStatic\s+com/cloud/movie/PlaybackController\.([^:\s]+):",
                         line,
                     )
                     if m_ref:
                         bsm_targets[cur_bsm] = m_ref.group(1)
         matched_lambdas: list[str] = []
         for i, line in enumerate(lines):
-            if f"Method com/pilipala/marcomovie/MoviePlayer.{setter_name}:" in line:
+            if f"Method com/cloud/movie/MoviePlayer.{setter_name}:" in line:
                 for back in range(1, 4):
                     if i - back >= 0:
                         m_ind = re.search(r"invokedynamic\s+#\d+,\s*0\s*//\s*InvokeDynamic\s+#(\d+):", lines[i - back])
@@ -1185,7 +1185,7 @@ final class RequestScope {
             f"-Dr4.error.listener={error_lambda}",
             "-cp",
             cp,
-            "com.pilipala.marcomovie.R4ReconnectRound3Check",
+            "com.cloud.movie.R4ReconnectRound3Check",
         ],
         cwd=ROOT,
         check=True,
@@ -1216,7 +1216,7 @@ def main() -> None:
                 "-Dfile.encoding=UTF-8",
                 "-cp",
                 cp_str,
-                "com.pilipala.marcomovie.ReworkR1ToR5Checks",
+                "com.cloud.movie.ReworkR1ToR5Checks",
                 str(data_dir),
                 str(MOBILE_SRC),
             ],
@@ -1232,7 +1232,7 @@ def main() -> None:
                 "-Dfile.encoding=UTF-8",
                 "-cp",
                 cp_str,
-                "com.pilipala.marcomovie.ReworkR1ToR5Checks",
+                "com.cloud.movie.ReworkR1ToR5Checks",
                 "--r2-halt",
                 str(halt_dir),
             ],
@@ -1246,7 +1246,7 @@ def main() -> None:
                 "-Dfile.encoding=UTF-8",
                 "-cp",
                 cp_str,
-                "com.pilipala.marcomovie.ReworkR1ToR5Checks",
+                "com.cloud.movie.ReworkR1ToR5Checks",
                 "--r2-cold",
                 str(halt_dir),
             ],
@@ -1273,7 +1273,7 @@ def main() -> None:
                     "-Dfile.encoding=UTF-8",
                     "-cp",
                     cp_str,
-                    "com.pilipala.marcomovie.ReworkR1ToR5Checks",
+                    "com.cloud.movie.ReworkR1ToR5Checks",
                     "--r2-r3-halt",
                     str(r3_halt_dir),
                     mode,
@@ -1292,7 +1292,7 @@ def main() -> None:
                     "-Dfile.encoding=UTF-8",
                     "-cp",
                     cp_str,
-                    "com.pilipala.marcomovie.ReworkR1ToR5Checks",
+                    "com.cloud.movie.ReworkR1ToR5Checks",
                     "--r2-r3-cold",
                     str(r3_halt_dir),
                     mode,

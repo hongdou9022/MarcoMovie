@@ -9,7 +9,7 @@ import subprocess
 
 
 def compile_legacy_settings(root: Path, work: Path, javac: Path, classpath: str) -> Path:
-    source = root / "android-tv/src/main/java/com/pilipala/marcomovie/SettingsScreen.java"
+    source = root / "android-tv/src/main/java/com/cloud/movie/tv/SettingsScreen.java"
     text = source.read_text(encoding="utf-8")
     gate = "TvWebsiteSources.websiteOnly()"
     factory = "ConfigLibrary.forWebsiteClient("
@@ -25,7 +25,7 @@ def compile_legacy_settings(root: Path, work: Path, javac: Path, classpath: str)
     }
 
 """ + text[end:])
-    target = work / "legacy-src/com/pilipala/marcomovie/SettingsScreen.java"
+    target = work / "legacy-src/com/cloud/movie/tv/SettingsScreen.java"
     target.parent.mkdir(parents=True, exist_ok=True)
     target.write_text(text, encoding="utf-8")
     classes = work / "legacy-classes"

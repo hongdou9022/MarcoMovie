@@ -7,7 +7,7 @@ const path = require("node:path");
 const vm = require("node:vm");
 
 const asset = path.join(__dirname, "../src/main/assets/local_danmaku/engine.js");
-const runtime = path.join(__dirname, "../src/main/java/com/pilipala/marcomovie/MobileDanmuScript.java");
+const runtime = path.join(__dirname, "../src/main/java/com/cloud/movie/MobileDanmuScript.java");
 const script = fs.readFileSync(asset);
 const digest = crypto.createHash("sha256").update(script).digest("hex");
 assert.ok(fs.readFileSync(runtime, "utf8").includes('SHA256 = "' + digest + '"'));

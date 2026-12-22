@@ -66,7 +66,7 @@ def main():
             "-d", oracle, ROOT / "android-tv/tests/device/PartialKeyContract.java",
             ROOT / "android-tv/tests/diagnostics/PartialKeyContractCheck.java")
         if a.cloud_contract:
-            run("oracle-contract", java, "-cp", oracle, "com.pilipala.marcomovie.PartialKeyContractCheck")
+            run("oracle-contract", java, "-cp", oracle, "com.cloud.movie.tv.PartialKeyContractCheck")
         report["prepared"] = True
         report["behavior_validation"] = "cloud JVM only; no native claim" if a.cloud_contract else "NOT RUN; cloud only"
     except Exception as error:

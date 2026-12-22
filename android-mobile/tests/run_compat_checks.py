@@ -28,7 +28,7 @@ compiled = ROOT / 'android-mobile/build/classes'
 sdk_jar = Path(os.environ.get('MARCOMOVIE_ANDROID_JAR') or ROOT / 'tools/android-35/android.jar')
 classpath = os.pathsep.join(map(str, [jar, compiled, sdk_jar]))
 sources = [
-    ROOT / 'android-mobile/src/main/java/com/pilipala/marcomovie' / name
+    ROOT / 'android-mobile/src/main/java/com/cloud/movie' / name
     for name in [
         'AppLog.java',
         'Cms.java',
@@ -65,7 +65,7 @@ result = subprocess.run(
         '-Dfile.encoding=UTF-8',
         '-cp',
         str(folder) + os.pathsep + classpath,
-        'com.pilipala.marcomovie.CompatChecks',
+        'com.cloud.movie.CompatChecks',
         str(ROOT),
     ],
     capture_output=True,

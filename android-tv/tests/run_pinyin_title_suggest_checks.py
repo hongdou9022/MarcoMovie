@@ -24,7 +24,7 @@ def main() -> int:
         if res.returncode != 0:
             sys.stderr.write(res.stdout + res.stderr)
             return res.returncode
-        java = ["java", "-Dfile.encoding=UTF-8", "-cp", str(out_dir), "com.pilipala.marcomovie.PinyinTitleSuggestChecks", str(ROOT)]
+        java = ["java", "-Dfile.encoding=UTF-8", "-cp", str(out_dir), "com.cloud.movie.tv.PinyinTitleSuggestChecks", str(ROOT)]
         run = subprocess.run(java, cwd=str(ROOT), text=True, encoding="utf-8", errors="replace")
         return run.returncode
 

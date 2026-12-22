@@ -1,4 +1,4 @@
-package com.pilipala.marcomovie;
+package com.cloud.movie.tv;
 
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
@@ -257,7 +257,7 @@ public final class TvRound15Checks {
     }
 
     private static void testProductionSourceWiring() throws Exception {
-        Path srcDir = Paths.get("android-tv/src/main/java/com/pilipala/marcomovie");
+        Path srcDir = Paths.get("android-tv/src/main/java/com/cloud/movie/tv");
         String searchSrc =
                 new String(
                         Files.readAllBytes(srcDir.resolve("GlobalSearchScreen.java")),

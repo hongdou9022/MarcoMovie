@@ -1,4 +1,4 @@
-package com.pilipala.marcomovie;
+package com.cloud.movie.tv;
 
 import com.sun.net.httpserver.HttpServer;
 import java.io.*;
@@ -576,18 +576,18 @@ public final class CompatChecks {
             try {
                 Path classesDir = Files.createDirectories(tempRoot.resolve("classes"));
                 Path stubPkg =
-                        Files.createDirectories(tempRoot.resolve("stubs/com/pilipala/marcomovie"));
+                        Files.createDirectories(tempRoot.resolve("stubs/com/cloud/movie/tv"));
                 // This isolated bridge fixture does not initialize the Android crash reporter.
                 Path stubCrashReportStore = stubPkg.resolve("CrashReportStore.java");
                 Files.write(
                         stubCrashReportStore,
-                        ("package com.pilipala.marcomovie; final class CrashReportStore {"
+                        ("package com.cloud.movie.tv; final class CrashReportStore {"
                                         + " static String sanitize(String ignored) { return \"[redacted]\"; } }")
                                 .getBytes(StandardCharsets.UTF_8));
                 Path stubMain = stubPkg.resolve("MainActivity.java");
                 Files.write(
                         stubMain,
-                        ("package com.pilipala.marcomovie;\n"
+                        ("package com.cloud.movie.tv;\n"
                                         + "import android.app.Activity;\n"
                                         + "import android.os.Handler;\n"
                                         + "public class MainActivity extends Activity {\n"
@@ -604,7 +604,7 @@ public final class CompatChecks {
                 Path stubAccountPanel = stubPkg.resolve("AccountPanel.java");
                 Files.write(
                         stubAccountPanel,
-                        ("package com.pilipala.marcomovie;\n"
+                        ("package com.cloud.movie.tv;\n"
                                         + "final class AccountPanel {\n"
                                         + "    static void onPluginConfigRefreshed() {}\n"
                                         + "}\n")
@@ -612,7 +612,7 @@ public final class CompatChecks {
                 Path stubSourceController = stubPkg.resolve("SourceController.java");
                 Files.write(
                         stubSourceController,
-                        ("package com.pilipala.marcomovie;\n"
+                        ("package com.cloud.movie.tv;\n"
                                         + "public final class SourceController {\n"
                                         + "    public static boolean isConfigOrNetdiskSite(Cms.Site s) {\n"
                                         + "        return s != null && s.isNetdiskSite();\n"
@@ -622,7 +622,7 @@ public final class CompatChecks {
                 Path stubNetdiskCookieSync = stubPkg.resolve("NetdiskCookieSync.java");
                 Files.write(
                         stubNetdiskCookieSync,
-                        ("package com.pilipala.marcomovie;\n"
+                        ("package com.cloud.movie.tv;\n"
                                         + "import android.content.Context;\n"
                                         + "import java.util.*;\n"
                                         + "final class NetdiskCookieSync {\n"
@@ -650,7 +650,7 @@ public final class CompatChecks {
                     cp.append(entry.toString());
                 }
 
-                Path pkg = root.resolve("android-tv/src/main/java/com/pilipala/marcomovie");
+                Path pkg = root.resolve("android-tv/src/main/java/com/cloud/movie/tv");
                 List<String> javacArgs =
                         Arrays.asList(
                                 "-encoding",
@@ -892,7 +892,7 @@ public final class CompatChecks {
 
                     // 3c. CspEngine 64 MB cap + 64/32-bit ABI native library extraction & W^X
                     // read-only
-                    Class<?> cspCls = cl.loadClass("com.pilipala.marcomovie.CspEngine");
+                    Class<?> cspCls = cl.loadClass("com.cloud.movie.tv.CspEngine");
                     Field maxPluginField = cspCls.getDeclaredField("MAX_PLUGIN_BYTES");
                     maxPluginField.setAccessible(true);
                     check(
@@ -1003,7 +1003,7 @@ public final class CompatChecks {
 
                     // 3d. JsEngine //bb (CATOP) QuickJS bytecode probe/decode & assets://js/lib/
                     // mapping
-                    Class<?> jsCls = cl.loadClass("com.pilipala.marcomovie.JsEngine");
+                    Class<?> jsCls = cl.loadClass("com.cloud.movie.tv.JsEngine");
                     Method isBb = jsCls.getMethod("isQuickJsBytecode", String.class);
                     Method probeBb = jsCls.getDeclaredMethod("probeQuickJsBytecode", String.class);
                     probeBb.setAccessible(true);

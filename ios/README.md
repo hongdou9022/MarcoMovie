@@ -1,6 +1,6 @@
 # Marco Movie for iOS & iPadOS (Native Swift / UIKit + C/ObjC++)
 
-Native Swift / UIKit + C / Objective-C++ application for iPhone and iPad (`com.pilipala.marcoMovie`), completely independent of `flutter/`, `macos/`, `tvos/`, `android-tv/`, `android-mobile/`, and `lite/`.
+Native Swift / UIKit + C / Objective-C++ application for iPhone and iPad (`com.cloud.movie`), completely independent of `flutter/`, `macos/`, `tvos/`, `android-tv/`, `android-mobile/`, and `lite/`.
 
 ## Architecture Overview
 

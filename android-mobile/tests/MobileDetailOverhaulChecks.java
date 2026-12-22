@@ -1,4 +1,4 @@
-package com.pilipala.marcomovie;
+package com.cloud.movie;
 
 import com.sun.net.httpserver.HttpExchange;
 import com.sun.net.httpserver.HttpServer;
@@ -620,7 +620,7 @@ public final class MobileDetailOverhaulChecks {
         writeProtoVarint(frame, 0x3a20L);
         writeProtoString(frame, 4, "_Z12event_threadPv");
         writeProtoString(
-                frame, 6, "/data/app/~~hash==/com.pilipala.marcomovie/lib/arm64/libplayer.so");
+                frame, 6, "/data/app/~~hash==/com.cloud.movie/lib/arm64/libplayer.so");
 
         ByteArrayOutputStream thr = new ByteArrayOutputStream();
         writeProtoTag(thr, 1, 0);

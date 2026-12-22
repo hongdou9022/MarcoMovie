@@ -31,7 +31,7 @@ public final class LanConfigServer: @unchecked Sendable {
     public var onApplied: (@Sendable (LanConfigAppliedEvent) -> Void)?
     public var onWebDavBound: (@Sendable (WebDavConfig) -> Void)?
 
-    private let queue = DispatchQueue(label: "com.pilipala.marcoMovie.ios.lan-config")
+    private let queue = DispatchQueue(label: "com.cloud.movie.ios.lan-config")
     private let lock = NSLock()
     private var listener: LoopbackTcpListener?
     private(set) public var port: UInt16 = 0

@@ -46,7 +46,7 @@ def main():
         assert work.is_relative_to(Path(tempfile.gettempdir()).resolve())
         source = work / 'flutter/build/windows/x64/runner/Release'
         source.mkdir(parents=True)
-        (source / 'marco_movie.exe').write_text('Compiler validation fixture only; never execute.', encoding='utf-8')
+        (source / 'cloud_tv.exe').write_text('Compiler validation fixture only; never execute.', encoding='utf-8')
         installer = work / 'flutter/installer'
         installer.mkdir()
         shutil.copy2(repo / 'flutter/installer/ChineseSimplified.isl', installer)
@@ -68,7 +68,7 @@ def main():
         shutil.copy2(icon, resources / 'app_icon.ico')
         portable = output / 'MarcoMovie-0.0.0-windows-x64.zip'
         with zipfile.ZipFile(portable, 'w') as package:
-            package.write(source / 'marco_movie.exe', 'marco_movie.exe')
+            package.write(source / 'cloud_tv.exe', 'cloud_tv.exe')
             package.write(icon, icon.name)
         digest = hashlib.sha256(portable.read_bytes()).hexdigest()
         portable.with_suffix('.zip.sha256').write_text(digest + '  ' + portable.name)

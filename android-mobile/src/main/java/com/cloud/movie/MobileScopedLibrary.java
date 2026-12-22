@@ -1,0 +1,60 @@
+package com.cloud.movie;
+import android.content.SharedPreferences;
+import java.util.*;
+import org.json.*;
+
+/** Presents public history/favorites and the current website's rows. Old or foreign rows remain on disk, never silently adopted. */
+final class MobileScopedLibrary implements SharedPreferences {
+    private final SharedPreferences raw;
+    private final String owner;private final MainActivity a;
+    MobileScopedLibrary(MainActivity a,SharedPreferences raw,String owner){this.a=a;this.raw=raw;this.owner=owner==null?"":owner;}
+    private String activeOwner(){if(a.privateMode)return "";try{return owner.equals(CloudTvSession.get(a).owner())?owner:"";}catch(Exception signedOut){return "";}}
+    static SharedPreferences wrap(MainActivity a,SharedPreferences raw){try{return new MobileScopedLibrary(a,raw,a.privateMode?"":CloudTvSession.get(a).owner());}catch(Exception signedOut){return new MobileScopedLibrary(a,raw,"");}}
+    private String selected(){String scope=activeOwner();return scope.isEmpty()?"":a.getSharedPreferences("cloudtv_mobile_selection",0).getString(scope,"");}
+    private void select(String key){String scope=activeOwner();if(key==null||scope.isEmpty()||!key.startsWith("ct@"+scope+"@")||a.config==null)return;
+        for(Cms.Site item:a.config.sites)if(key.equals(item.key)){a.getSharedPreferences("cloudtv_mobile_selection",0).edit().putString(scope,key).apply();return;}}
+    private static boolean list(String k){return Prefs.WATCH_HISTORY.equals(k)||Prefs.FAVORITES.equals(k);}
+    private static String site(JSONObject row){return row.optString("site",row.optString("siteKey",row.optString("site_key","")));}
+    static boolean visible(String site,String owner){
+        if(site.startsWith("ct@"))return owner!=null&&!owner.isEmpty()&&site.startsWith("ct@"+owner+"@");
+        // No historic account attribution can be proved for old ct_ entries; preserve their bytes but never activate.
+        return !site.startsWith("ct_");
+    }
+    private String view(String src){String owner=activeOwner();try{JSONArray rows=new JSONArray(src),out=new JSONArray();
+        for(int i=0;i<rows.length();i++){JSONObject row=rows.optJSONObject(i);if(row!=null&&visible(site(row),owner))out.put(row);}
+        return out.toString();}catch(Exception malformed){return "[]";}}
+    private String replaceVisible(String before,String changed){String owner=activeOwner();try{JSONArray rows=new JSONArray(before==null||before.isEmpty()?"[]":before), next=new JSONArray(changed==null||changed.isEmpty()?"[]":changed),out=new JSONArray();
+        for(int i=0;i<next.length();i++){JSONObject row=next.optJSONObject(i);if(row!=null&&visible(site(row),owner))out.put(row);}
+        for(int i=0;i<rows.length();i++){JSONObject row=rows.optJSONObject(i);if(row!=null&&!visible(site(row),owner))out.put(row);}
+        return out.toString();}catch(Exception malformed){return before;}}
+    public Map<String,?> getAll(){Map<String,Object> r=new HashMap<>(raw.getAll());for(String key:new ArrayList<>(r.keySet()))if(key.startsWith("library."))r.remove(key);r.put(Prefs.SELECTED_SITE,selected());for(String k:new String[]{Prefs.WATCH_HISTORY,Prefs.FAVORITES})if(r.get(k) instanceof String)r.put(k,view((String)r.get(k)));return r;}
+    public String getString(String k,String d){if(Prefs.SELECTED_SITE.equals(k))return selected();String v=raw.getString(k,d);return list(k)&&v!=null?view(v):v;}
+    public Set<String> getStringSet(String k,Set<String>d){return raw.getStringSet(k,d);}
+    public int getInt(String k,int d){return raw.getInt(k,d);} public long getLong(String k,long d){return raw.getLong(k,d);}
+    public boolean getBoolean(String k,boolean d){return raw.getBoolean(k,d);}public float getFloat(String k,float d){return raw.getFloat(k,d);}
+    public boolean contains(String k){return Prefs.SELECTED_SITE.equals(k)?!selected().isEmpty():raw.contains(k);}
+    private final Map<OnSharedPreferenceChangeListener,OnSharedPreferenceChangeListener> listeners=new IdentityHashMap<>();
+    public synchronized void registerOnSharedPreferenceChangeListener(OnSharedPreferenceChangeListener l){if(l==null||listeners.containsKey(l))return;
+        OnSharedPreferenceChangeListener bridge=(p,k)->l.onSharedPreferenceChanged(this,k);listeners.put(l,bridge);raw.registerOnSharedPreferenceChangeListener(bridge);}
+    public synchronized void unregisterOnSharedPreferenceChangeListener(OnSharedPreferenceChangeListener l){OnSharedPreferenceChangeListener bridge=listeners.remove(l);if(bridge!=null)raw.unregisterOnSharedPreferenceChangeListener(bridge);}
+    public Editor edit(){return new Edit();}
+    private final class Edit implements Editor {
+        private final Editor e=raw.edit();private final LinkedHashMap<String,String> changes=new LinkedHashMap<>();private boolean clear;
+        public Editor putString(String k,String v){if(Prefs.SELECTED_SITE.equals(k)){changes.put(k,v);return this;}if(list(k))changes.put(k,v);else e.putString(k,v);return this;}
+        public Editor putStringSet(String k,Set<String>v){e.putStringSet(k,v);return this;}
+        public Editor putFloat(String k,float v){e.putFloat(k,v);return this;}public Editor putInt(String k,int v){e.putInt(k,v);return this;}
+        public Editor putLong(String k,long v){e.putLong(k,v);return this;}public Editor putBoolean(String k,boolean v){e.putBoolean(k,v);return this;}
+        public Editor remove(String k){if(Prefs.SELECTED_SITE.equals(k))return this;if(list(k))changes.put(k,null);else e.remove(k);return this;}
+        public Editor clear(){clear=true;return this;}
+        private void prepare(){if(clear){
+                // A UI preference reset cannot destroy another account's offline work.
+                for(String k:raw.getAll().keySet())if(!list(k)&&!k.startsWith("library."))e.remove(k);
+                // Only explicit list edits may generate remote deletions.
+            }
+            for(Map.Entry<String,String> ent:changes.entrySet()){String k=ent.getKey();if(Prefs.SELECTED_SITE.equals(k)){select(ent.getValue());continue;}String result=replaceVisible(raw.getString(k,"[]"),ent.getValue());if(result!=null){
+                    ViewingLibrary.record(a,activeOwner(),e,k,raw.getString(k,"[]"),result);
+                    e.putString(k,result);
+                }}}
+        public boolean commit(){synchronized(raw){prepare();return e.commit();}}public void apply(){synchronized(raw){prepare();e.apply();}}
+    }
+}

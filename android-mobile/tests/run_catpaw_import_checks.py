@@ -40,7 +40,7 @@ with tempfile.TemporaryDirectory(prefix="mobile-catpaw-import-") as tmp:
             "-Dfixture.files=" + str(work / "files"),
             "-cp",
             os.pathsep.join(map(str, cp)),
-            "com.pilipala.marcomovie.MobileCatPawImportChecks",
+            "com.cloud.movie.MobileCatPawImportChecks",
         ],
         check=True,
         cwd=ROOT,

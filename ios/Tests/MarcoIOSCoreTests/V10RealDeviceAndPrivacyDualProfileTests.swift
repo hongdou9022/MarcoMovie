@@ -379,7 +379,7 @@ final class V10RealDeviceAndPrivacyDualProfileTests: XCTestCase {
         suiteName: String? = nil
     ) -> (storage: IOSStorageManager, directory: URL, keychain: InMemoryKeychainStore, defaults: UserDefaults) {
         let dir = tempRoot.appendingPathComponent(name, isDirectory: true)
-        let resolvedSuite = suiteName ?? "com.pilipala.marcoMovie.v10.\(name).\(UUID().uuidString)"
+        let resolvedSuite = suiteName ?? "com.cloud.movie.v10.\(name).\(UUID().uuidString)"
         let defaults = UserDefaults(suiteName: resolvedSuite) ?? .standard
         let storage = IOSStorageManager(
             storageDirectory: dir,
@@ -1009,7 +1009,7 @@ final class V10RealDeviceAndPrivacyDualProfileTests: XCTestCase {
         try Data("legacy".utf8).write(to: legacyPng)
         try Data("{}".utf8).write(to: legacyMeta)
 
-        let migrationSuiteName = "com.pilipala.marcoMovie.v10.schema.\(UUID().uuidString)"
+        let migrationSuiteName = "com.cloud.movie.v10.schema.\(UUID().uuidString)"
         let migrationDefaults = try XCTUnwrap(UserDefaults(suiteName: migrationSuiteName))
         defer { migrationDefaults.removePersistentDomain(forName: migrationSuiteName) }
         migrationDefaults.set(4, forKey: StylizedTitleLogoService.cacheSchemaVersionKey)
@@ -1403,7 +1403,7 @@ final class V10RealDeviceAndPrivacyDualProfileTests: XCTestCase {
     // MARK: - Module 5: Privacy Space Full Dual-Profile Isolation & One-Click Outer Import
 
     func testV10Module5_PrivacySpaceFullDualProfileIsolationAndOneClickOuterImport() throws {
-        let suiteName = "com.pilipala.marcoMovie.v10.dualprofile.\(UUID().uuidString)"
+        let suiteName = "com.cloud.movie.v10.dualprofile.\(UUID().uuidString)"
         let sharedKeychain = InMemoryKeychainStore()
         let setup = makeIsolatedStorage(name: "v10_dual_profile", keychain: sharedKeychain, suiteName: suiteName)
         let storage = setup.storage

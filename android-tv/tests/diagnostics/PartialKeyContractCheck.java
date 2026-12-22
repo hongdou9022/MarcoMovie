@@ -1,4 +1,4 @@
-package com.pilipala.marcomovie;
+package com.cloud.movie.tv;
 
 /** Run on the cloud host JVM. These checks are an oracle contract, never native acceptance. */
 public final class PartialKeyContractCheck {

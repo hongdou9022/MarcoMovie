@@ -1,5 +1,5 @@
 // Copyright (C) 2026 Pilipala. SPDX-License-Identifier: GPL-3.0-only
-package com.pilipala.marcomovie.lite;
+package com.cloud.movie.lite;
 
 import java.io.ByteArrayOutputStream;
 import java.io.InputStream;
@@ -1913,7 +1913,7 @@ public final class LiteJvmChecks {
 
         @Override
         public String getPackageName() {
-            return "com.pilipala.marcomovie.lite.test";
+            return "com.cloud.movie.lite.test";
         }
 
         @Override

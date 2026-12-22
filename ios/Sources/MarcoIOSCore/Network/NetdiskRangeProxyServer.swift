@@ -1449,7 +1449,7 @@ public final class NetdiskRangeProxyServer: @unchecked Sendable {
     public let memoryLimit: Int
     public let maxNonRangeSkipBytes: Int64
 
-    private let queue = DispatchQueue(label: "com.pilipala.marcoMovie.ios.range-proxy", qos: .userInitiated)
+    private let queue = DispatchQueue(label: "com.cloud.movie.ios.range-proxy", qos: .userInitiated)
     private let stateLock = NSLock()
     private var serverToken: String
     private var resources: [String: ResourceStreamCoordinator] = [:]

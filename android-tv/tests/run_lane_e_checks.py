@@ -24,7 +24,7 @@ with tempfile.TemporaryDirectory(prefix='lane-e-checks-') as tmp:
         str(JDK / ('java' + SUFFIX)),
         '-Dfile.encoding=UTF-8',
         '-cp', run_cp,
-        'com.pilipala.marcomovie.LaneEChecks',
+        'com.cloud.movie.tv.LaneEChecks',
     ], cwd=ROOT, check=True)
 
-    subprocess.run([str(JDK / ("java" + SUFFIX)), "-Dfile.encoding=UTF-8", "-cp", run_cp, "com.pilipala.marcomovie.MarkerClearChecks"], cwd=ROOT, check=True)
+    subprocess.run([str(JDK / ("java" + SUFFIX)), "-Dfile.encoding=UTF-8", "-cp", run_cp, "com.cloud.movie.tv.MarkerClearChecks"], cwd=ROOT, check=True)

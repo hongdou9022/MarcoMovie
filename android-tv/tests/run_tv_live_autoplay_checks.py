@@ -91,7 +91,7 @@ def main():
                 "-Dfile.encoding=UTF-8",
                 "-cp",
                 run_cp,
-                "com.pilipala.marcomovie.TvLiveAutoPlayChecks",
+                "com.cloud.movie.tv.TvLiveAutoPlayChecks",
             ],
             cwd=ROOT,
             check=True,

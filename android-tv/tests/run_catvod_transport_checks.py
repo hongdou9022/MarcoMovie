@@ -10,7 +10,7 @@ JDK = Path(os.environ.get('MARCOMOVIE_JDK', os.environ.get('JAVA_HOME', 'missing
 test = ROOT / 'android-tv/tests'
 deps = prepare()
 classpath = os.pathsep.join(map(str, deps))
-sources = [ROOT / 'android-tv/src/main/java/com/pilipala/marcomovie' / name for name in
+sources = [ROOT / 'android-tv/src/main/java/com/cloud/movie/tv' / name for name in
            ('Cms.java', 'RequestScope.java', 'SourceEngine.java', 'JsEngine.java',
             'QuickJsDeadline.java', 'LocalSourcePackage.java', 'LiveQualityPolicy.java', 'LiveCatalog.java', 'ProxyAddress.java')]
 with tempfile.TemporaryDirectory(prefix='catvod-http-checks-') as tmp:
@@ -21,10 +21,10 @@ with tempfile.TemporaryDirectory(prefix='catvod-http-checks-') as tmp:
     text = folder / 'android/text/TextUtils.java'
     text.parent.mkdir(parents=True)
     text.write_text('package android.text; public final class TextUtils { public static String join(CharSequence d,Iterable<?> values){StringBuilder s=new StringBuilder();for(Object v:values){if(s.length()>0)s.append(d);s.append(v);}return s.toString();} }', encoding='utf-8')
-    nd_shim = folder / 'com/pilipala/marcomovie/NetdiskCookieSync.java'
+    nd_shim = folder / 'com/cloud/movie/tv/NetdiskCookieSync.java'
     nd_shim.parent.mkdir(parents=True)
-    nd_shim.write_text('package com.pilipala.marcomovie; import android.content.Context; import java.util.*; final class NetdiskCookieSync { static Map<String,String> approvedCredentials(Context c,Cms.Config cfg,Cms.Site s){return Collections.emptyMap();} static Object approvedExt(Context c,Cms.Config cfg,Cms.Site s){return s==null?null:s.ext;} static Object panFileExt(Context c,Object o,Map<String,String> a){return o;} static String readScriptCredential(Map<String,String> a,String k,char sep,String local){return local;} }', encoding='utf-8')
+    nd_shim.write_text('package com.cloud.movie.tv; import android.content.Context; import java.util.*; final class NetdiskCookieSync { static Map<String,String> approvedCredentials(Context c,Cms.Config cfg,Cms.Site s){return Collections.emptyMap();} static Object approvedExt(Context c,Cms.Config cfg,Cms.Site s){return s==null?null:s.ext;} static Object panFileExt(Context c,Object o,Map<String,String> a){return o;} static String readScriptCredential(Map<String,String> a,String k,char sep,String local){return local;} }', encoding='utf-8')
     out = folder / 'classes'
     out.mkdir()
     subprocess.run([str(JDK / 'bin' / ('javac.exe' if os.name == 'nt' else 'javac')), '-encoding', 'UTF-8', '-source', '8', '-target', '8', '-Xlint:-options', '-cp', classpath, '-d', str(out), str(base64), str(text), str(nd_shim), str(ROOT / 'shared/java/com/pilipala/source/Json.java'), str(ROOT / 'shared/java/com/pilipala/source/Warehouse.java'), *map(str, sources), str(test / 'JsHttpChecks.java'), str(test / 'CatvodTransportChecks.java')], check=True)
-    subprocess.run([str(JDK / 'bin' / ('java.exe' if os.name == 'nt' else 'java')), '-Dfile.encoding=UTF-8', '-cp', str(out) + os.pathsep + classpath, 'com.pilipala.marcomovie.CatvodTransportChecks'], check=True)
+    subprocess.run([str(JDK / 'bin' / ('java.exe' if os.name == 'nt' else 'java')), '-Dfile.encoding=UTF-8', '-cp', str(out) + os.pathsep + classpath, 'com.cloud.movie.tv.CatvodTransportChecks'], check=True)

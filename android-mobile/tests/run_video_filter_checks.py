@@ -9,8 +9,8 @@ names = ('Cms.java', 'RequestScope.java', 'VideoFilters.java', 'SourceEngine.jav
 with tempfile.TemporaryDirectory() as output:
     files = [root / 'shared/java/com/pilipala/source/Json.java',
              root / 'shared/java/com/pilipala/source/Warehouse.java',
-             *[root / 'android-mobile/src/main/java/com/pilipala/marcomovie' / n for n in names],
+             *[root / 'android-mobile/src/main/java/com/cloud/movie' / n for n in names],
              root / 'android-mobile/tests/VideoFilterChecks.java']
     subprocess.run([jdk / 'javac', '-encoding', 'UTF-8', '-cp', jar, '-d', output, *files], check=True)
     subprocess.run([jdk / 'java', '-cp', output + os.pathsep + str(jar),
-                    'com.pilipala.marcomovie.VideoFilterChecks'], check=True)
+                    'com.cloud.movie.VideoFilterChecks'], check=True)

@@ -29,7 +29,7 @@ def main():
                 '-Dfile.encoding=UTF-8',
                 '-cp',
                 run_cp,
-                'com.pilipala.marcomovie.MobilePostureContinuityChecks',
+                'com.cloud.movie.MobilePostureContinuityChecks',
                 str(ROOT),
             ],
             cwd=ROOT,

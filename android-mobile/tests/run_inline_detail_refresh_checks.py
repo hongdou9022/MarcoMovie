@@ -1,7 +1,7 @@
 """Guard inline close -> committed history -> visible detail controls integration."""
 from pathlib import Path
 
-root = Path(__file__).resolve().parents[1] / "src/main/java/com/pilipala/marcomovie"
+root = Path(__file__).resolve().parents[1] / "src/main/java/com/cloud/movie"
 detail = (root / "MobileDetailScreen.java").read_text(encoding="utf8")
 player = (root / "MobileInlinePlayer.java").read_text(encoding="utf8")
 

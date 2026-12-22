@@ -1,4 +1,4 @@
-package com.pilipala.marcomovie;
+package com.cloud.movie.tv;
 
 import java.io.File;
 import java.util.ArrayList;
@@ -7,7 +7,7 @@ import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 import org.json.JSONObject;
-import static com.pilipala.marcomovie.TvSourceEditChecks.*;
+import static com.cloud.movie.tv.TvSourceEditChecks.*;
 
 /** Memory-only account, dialog and cursor adapters. No Android input or real SQLite assertion. */
 final class TvScopedFavoriteChecks {

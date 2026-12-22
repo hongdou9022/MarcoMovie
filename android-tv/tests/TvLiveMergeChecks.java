@@ -1,4 +1,4 @@
-package com.pilipala.marcomovie;
+package com.cloud.movie.tv;
 
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
@@ -36,7 +36,7 @@ public final class TvLiveMergeChecks {
     }
 
     static String readTvSrc(String fileName) throws Exception {
-        Path p = Paths.get("android-tv/src/main/java/com/pilipala/marcomovie/" + fileName);
+        Path p = Paths.get("android-tv/src/main/java/com/cloud/movie/tv/" + fileName);
         return new String(Files.readAllBytes(p), StandardCharsets.UTF_8);
     }
 

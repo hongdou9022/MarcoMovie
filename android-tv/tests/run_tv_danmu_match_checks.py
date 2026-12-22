@@ -6,13 +6,13 @@ import shutil
 import subprocess
 import tempfile
 
-SOURCE = Path(__file__).resolve().parents[1] / "src/main/java/com/pilipala/marcomovie/TvDanmuMatch.java"
+SOURCE = Path(__file__).resolve().parents[1] / "src/main/java/com/cloud/movie/tv/TvDanmuMatch.java"
 JDK = os.environ.get("MARCOMOVIE_JDK") or os.environ.get("JAVA_HOME")
 
 CHECKS = r"""
-package com.pilipala.marcomovie;
+package com.cloud.movie.tv;
 
-import static com.pilipala.marcomovie.TvDanmuMatch.*;
+import static com.cloud.movie.tv.TvDanmuMatch.*;
 import static java.util.Arrays.asList;
 
 public final class TvDanmuMatchChecks {
@@ -145,7 +145,7 @@ def main() -> None:
         subprocess.run([tool("javac"), "--release", "8", "-encoding", "UTF-8",
                         "-d", directory, str(SOURCE), str(harness)], check=True)
         subprocess.run([tool("java"), "-cp", directory,
-                        "com.pilipala.marcomovie.TvDanmuMatchChecks"], check=True)
+                        "com.cloud.movie.tv.TvDanmuMatchChecks"], check=True)
 
 
 if __name__ == "__main__":

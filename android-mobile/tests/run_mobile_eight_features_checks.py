@@ -10,7 +10,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 from android_compile_support import SUFFIX, compile_real_android_sources, resolve_jdk_bin
 
 ROOT = Path(__file__).resolve().parents[2]
-MOBILE_SRC = ROOT / "android-mobile/src/main/java/com/pilipala/marcomovie"
+MOBILE_SRC = ROOT / "android-mobile/src/main/java/com/cloud/movie"
 JDK = resolve_jdk_bin()
 
 RUNTIME_SHIMS = {
@@ -73,7 +73,7 @@ def main():
                 "-Dfile.encoding=UTF-8",
                 "-cp",
                 os.pathsep.join(full_cp),
-                "com.pilipala.marcomovie.MobileEightFeaturesChecks",
+                "com.cloud.movie.MobileEightFeaturesChecks",
                 str(MOBILE_SRC),
             ],
             cwd=ROOT,

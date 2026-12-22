@@ -501,7 +501,7 @@ final class V17RealDeviceComprehensiveFixesTests: XCTestCase {
     /// Starts a minimal loopback mock SMB2 responder (`NEGOTIATE`, `SESSION_SETUP`, `TREE_CONNECT`,
     /// `CREATE`, `READ`, `CLOSE`) so `SmbMediaStreamProxy.registerFile` boots its real loopback listener.
     private func startMockSmb2Server(filePayload: Data) async throws -> LoopbackTcpListener {
-        let smbQueue = DispatchQueue(label: "com.pilipala.marcoMovie.v17.mock-smb2")
+        let smbQueue = DispatchQueue(label: "com.cloud.movie.v17.mock-smb2")
         let responder = V17MockSmb2Responder(filePayload: filePayload, queue: smbQueue)
         return try await LoopbackTcpListener.start(
             queue: smbQueue,
@@ -657,7 +657,7 @@ final class V17RealDeviceComprehensiveFixesTests: XCTestCase {
         XCTAssertFalse(LoopbackTcpListener.isLoopbackEndpoint(epPubV6))
 
         // 1B. LoopbackTcpListener real HTTP roundtrip over BOTH .nwListenerOnly AND .posixBsdOnly
-        let testQueue = DispatchQueue(label: "com.pilipala.marcoMovie.v17.loopback-test")
+        let testQueue = DispatchQueue(label: "com.cloud.movie.v17.loopback-test")
         for mode in [LoopbackTcpListener.TransportMode.nwListenerOnly, .posixBsdOnly] {
             let expectedBody = Data("v17-loopback-\(mode.rawValue)-payload".utf8)
             let listener = try await LoopbackTcpListener.start(

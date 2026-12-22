@@ -180,7 +180,7 @@ with tempfile.TemporaryDirectory(prefix="m6-integration-") as tmp:
             "-Dfile.encoding=UTF-8",
             "-cp",
             run_cp,
-            "com.pilipala.marcomovie.M6IntegrationChecks",
+            "com.cloud.movie.tv.M6IntegrationChecks",
         ],
         cwd=ROOT,
         check=True,

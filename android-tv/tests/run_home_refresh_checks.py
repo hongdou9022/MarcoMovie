@@ -4,7 +4,7 @@ import os, subprocess, tempfile
 from android_compile_support import compile_real_android_sources, resolve_jdk_bin, SUFFIX
 
 ROOT = Path(__file__).resolve().parents[2]
-HOME = 'android-tv/src/main/java/com/pilipala/marcomovie/HomeScreen.java'
+HOME = 'android-tv/src/main/java/com/cloud/movie/tv/HomeScreen.java'
 
 
 def method(text, name='updateMore'):
@@ -21,7 +21,7 @@ with tempfile.TemporaryDirectory(prefix='home-refresh-') as directory:
         test_sources=[ROOT/'android-tv/tests/HomeRefreshChecks.java'])
     java = str(resolve_jdk_bin()/('java'+SUFFIX)); javac = str(resolve_jdk_bin()/('javac'+SUFFIX))
     subprocess.run([java,'-Dfile.encoding=UTF-8','-cp',os.pathsep.join(map(str,cp)),
-                    'com.pilipala.marcomovie.HomeRefreshChecks'],check=True)
+                    'com.cloud.movie.tv.HomeRefreshChecks'],check=True)
     old = (ROOT/'android-tv/tests/fixtures/home-update-more-before-v17.txt').read_text(encoding='utf8')
     for label, source in [('old',old),('fixed',(ROOT/HOME).read_text(encoding='utf8'))]:
         test = '''public class RetryCheck {

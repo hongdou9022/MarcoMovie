@@ -92,7 +92,7 @@ with tempfile.TemporaryDirectory(prefix="ios077-parity-checks-") as tmp:
             "-Dfile.encoding=UTF-8",
             "-cp",
             os.pathsep.join(str(p) for p in runtime_cp),
-            "com.pilipala.marcomovie.MobileIos077ParityChecks",
+            "com.cloud.movie.MobileIos077ParityChecks",
             str(data_dir),
         ],
         cwd=ROOT,

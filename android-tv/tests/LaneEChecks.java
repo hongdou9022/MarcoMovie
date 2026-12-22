@@ -1,4 +1,4 @@
-package com.pilipala.marcomovie;
+package com.cloud.movie.tv;
 
 import com.sun.net.httpserver.HttpServer;
 import java.io.File;
@@ -461,9 +461,9 @@ public final class LaneEChecks {
     }
 
     private static void testE1CommitAuditZeroOnUIThread() throws IOException {
-        Path root = Paths.get("android-tv/src/main/java/com/pilipala/marcomovie");
+        Path root = Paths.get("android-tv/src/main/java/com/cloud/movie/tv");
         if (!Files.exists(root)) {
-            root = Paths.get("../../android-tv/src/main/java/com/pilipala/marcomovie");
+            root = Paths.get("../../android-tv/src/main/java/com/cloud/movie/tv");
         }
         check(Files.exists(root), "E1: Android source directory located for .commit() audit");
 
@@ -779,11 +779,11 @@ public final class LaneEChecks {
 
     private static void testE2SourceControllerBackgroundDispatch() throws IOException {
         Path scPath =
-                Paths.get("android-tv/src/main/java/com/pilipala/marcomovie/SourceController.java");
+                Paths.get("android-tv/src/main/java/com/cloud/movie/tv/SourceController.java");
         if (!Files.exists(scPath)) {
             scPath =
                     Paths.get(
-                            "../../android-tv/src/main/java/com/pilipala/marcomovie/SourceController.java");
+                            "../../android-tv/src/main/java/com/cloud/movie/tv/SourceController.java");
         }
         check(Files.exists(scPath), "E2: SourceController.java exists");
         String content = Files.readString(scPath, StandardCharsets.UTF_8);
@@ -1142,11 +1142,11 @@ public final class LaneEChecks {
 
     private static void testE5DynamicUserAgentContract() throws IOException {
         Path playerPath =
-                Paths.get("android-tv/src/main/java/com/pilipala/marcomovie/MoviePlayer.java");
+                Paths.get("android-tv/src/main/java/com/cloud/movie/tv/MoviePlayer.java");
         if (!Files.exists(playerPath)) {
             playerPath =
                     Paths.get(
-                            "../../android-tv/src/main/java/com/pilipala/marcomovie/MoviePlayer.java");
+                            "../../android-tv/src/main/java/com/cloud/movie/tv/MoviePlayer.java");
         }
         check(Files.exists(playerPath), "E5: MoviePlayer.java exists");
         String content = Files.readString(playerPath, StandardCharsets.UTF_8);
@@ -1262,9 +1262,9 @@ public final class LaneEChecks {
     }
 
     private static void testE5CmsFileUntouchedBoundary() throws Exception {
-        Path cmsPath = Paths.get("android-tv/src/main/java/com/pilipala/marcomovie/Cms.java");
+        Path cmsPath = Paths.get("android-tv/src/main/java/com/cloud/movie/tv/Cms.java");
         if (!Files.exists(cmsPath)) {
-            cmsPath = Paths.get("../../android-tv/src/main/java/com/pilipala/marcomovie/Cms.java");
+            cmsPath = Paths.get("../../android-tv/src/main/java/com/cloud/movie/tv/Cms.java");
         }
         check(Files.exists(cmsPath), "E5: Cms.java exists");
 

@@ -14,4 +14,4 @@ if __name__ == "__main__":
         ])
         subprocess.run([str(resolve_jdk_bin() / ("java" + SUFFIX)), "-cp",
                         os.pathsep.join(map(str, cp)),
-                        "com.pilipala.marcomovie.MobilePlaybackPolicyChecks"], check=True)
+                        "com.cloud.movie.MobilePlaybackPolicyChecks"], check=True)

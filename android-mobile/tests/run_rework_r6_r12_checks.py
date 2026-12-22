@@ -13,7 +13,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 from android_compile_support import SUFFIX, compile_real_android_sources, resolve_jdk_bin
 
 ROOT = Path(__file__).resolve().parents[2]
-MOBILE_SRC = ROOT / "android-mobile/src/main/java/com/pilipala/marcomovie"
+MOBILE_SRC = ROOT / "android-mobile/src/main/java/com/cloud/movie"
 JDK = resolve_jdk_bin()
 JAVA = str(JDK / ("java" + SUFFIX))
 JAVAC = str(JDK / ("javac" + SUFFIX))
@@ -234,10 +234,10 @@ def run_r10_inline_progress_harness(work_dir: Path, base_cp: list[Path]) -> None
     r10_src.mkdir(parents=True, exist_ok=True)
     r10_classes.mkdir(parents=True, exist_ok=True)
 
-    player_java = r10_src / "com/pilipala/marcomovie/MoviePlayer.java"
+    player_java = r10_src / "com/cloud/movie/MoviePlayer.java"
     player_java.parent.mkdir(parents=True, exist_ok=True)
     player_java.write_text(
-        """package com.pilipala.marcomovie;
+        """package com.cloud.movie;
 public class MoviePlayer {
     public int pos = 1_200_000;
     public int dur = 2_700_000;
@@ -251,9 +251,9 @@ public class MoviePlayer {
         encoding="utf-8",
     )
 
-    test_java = r10_src / "com/pilipala/marcomovie/R10InlineProgressCheck.java"
+    test_java = r10_src / "com/cloud/movie/R10InlineProgressCheck.java"
     test_java.write_text(
-        """package com.pilipala.marcomovie;
+        """package com.cloud.movie;
 import java.lang.reflect.Field;
 import sun.misc.Unsafe;
 
@@ -306,7 +306,7 @@ public final class R10InlineProgressCheck {
         check=True,
     )
     subprocess.run(
-        [JAVA, "-Dfile.encoding=UTF-8", "-cp", cp, "com.pilipala.marcomovie.R10InlineProgressCheck"],
+        [JAVA, "-Dfile.encoding=UTF-8", "-cp", cp, "com.cloud.movie.R10InlineProgressCheck"],
         cwd=ROOT,
         check=True,
         timeout=40,
@@ -330,10 +330,10 @@ public class Activity extends android.content.Context {}
         encoding="utf-8",
     )
 
-    main_java = r10f_src / "com/pilipala/marcomovie/MainActivity.java"
+    main_java = r10f_src / "com/cloud/movie/MainActivity.java"
     main_java.parent.mkdir(parents=True, exist_ok=True)
     main_java.write_text(
-        """package com.pilipala.marcomovie;
+        """package com.cloud.movie;
 import android.content.SharedPreferences;
 public class MainActivity extends android.app.Activity {
     public SharedPreferences mobilePrefsForTest;
@@ -344,9 +344,9 @@ public class MainActivity extends android.app.Activity {
         encoding="utf-8",
     )
 
-    movie_player_java = r10f_src / "com/pilipala/marcomovie/MoviePlayer.java"
+    movie_player_java = r10f_src / "com/cloud/movie/MoviePlayer.java"
     movie_player_java.write_text(
-        """package com.pilipala.marcomovie;
+        """package com.cloud.movie;
 import android.content.Context;
 public class MoviePlayer {
     public static int backupCreations;
@@ -366,9 +366,9 @@ public class MoviePlayer {
         encoding="utf-8",
     )
 
-    mpv_player_java = r10f_src / "com/pilipala/marcomovie/MpvPlayer.java"
+    mpv_player_java = r10f_src / "com/cloud/movie/MpvPlayer.java"
     mpv_player_java.write_text(
-        """package com.pilipala.marcomovie;
+        """package com.cloud.movie;
 import android.content.Context;
 public class MpvPlayer extends MoviePlayer {
     public static int mpvAttempts;
@@ -382,9 +382,9 @@ public class MpvPlayer extends MoviePlayer {
         encoding="utf-8",
     )
 
-    test_java = r10f_src / "com/pilipala/marcomovie/R10InitFallbackCheck.java"
+    test_java = r10f_src / "com/cloud/movie/R10InitFallbackCheck.java"
     test_java.write_text(
-        """package com.pilipala.marcomovie;
+        """package com.cloud.movie;
 
 import android.content.SharedPreferences;
 import java.lang.reflect.Proxy;
@@ -492,7 +492,7 @@ public final class R10InitFallbackCheck {
         check=True,
     )
     subprocess.run(
-        [JAVA, "-Dfile.encoding=UTF-8", "-cp", cp, "com.pilipala.marcomovie.R10InitFallbackCheck"],
+        [JAVA, "-Dfile.encoding=UTF-8", "-cp", cp, "com.cloud.movie.R10InitFallbackCheck"],
         cwd=ROOT,
         check=True,
         timeout=40,
@@ -588,10 +588,10 @@ public class Activity extends android.content.Context {
         encoding="utf-8",
     )
 
-    main_activity_java = r9_src / "com/pilipala/marcomovie/MainActivity.java"
+    main_activity_java = r9_src / "com/cloud/movie/MainActivity.java"
     main_activity_java.parent.mkdir(parents=True, exist_ok=True)
     main_activity_java.write_text(
-        """package com.pilipala.marcomovie;
+        """package com.cloud.movie;
 
 import android.content.ContentResolver;
 import android.content.SharedPreferences;
@@ -653,10 +653,10 @@ public class MainActivity extends android.app.Activity {
         encoding="utf-8",
     )
 
-    test_java = r9_src / "com/pilipala/marcomovie/R9SameNameImportCheck.java"
+    test_java = r9_src / "com/cloud/movie/R9SameNameImportCheck.java"
     test_java.parent.mkdir(parents=True, exist_ok=True)
     test_java.write_text(
-        """package com.pilipala.marcomovie;
+        """package com.cloud.movie;
 
 import android.content.ContentResolver;
 import android.content.SharedPreferences;
@@ -1212,7 +1212,7 @@ public final class R9SameNameImportCheck {
         check=True,
     )
     subprocess.run(
-        [JAVA, "-Dfile.encoding=UTF-8", "-cp", cp, "com.pilipala.marcomovie.R9SameNameImportCheck"],
+        [JAVA, "-Dfile.encoding=UTF-8", "-cp", cp, "com.cloud.movie.R9SameNameImportCheck"],
         cwd=ROOT,
         check=True,
         timeout=40,
@@ -1314,10 +1314,10 @@ public class Activity extends android.content.Context {
         encoding="utf-8",
     )
 
-    main_activity_java = r9d_src / "com/pilipala/marcomovie/MainActivity.java"
+    main_activity_java = r9d_src / "com/cloud/movie/MainActivity.java"
     main_activity_java.parent.mkdir(parents=True, exist_ok=True)
     main_activity_java.write_text(
-        """package com.pilipala.marcomovie;
+        """package com.cloud.movie;
 
 import android.content.ContentResolver;
 import android.content.SharedPreferences;
@@ -1362,10 +1362,10 @@ public class MainActivity extends android.app.Activity {
         encoding="utf-8",
     )
 
-    app_dialog_java = r9d_src / "com/pilipala/marcomovie/AppDialog.java"
+    app_dialog_java = r9d_src / "com/cloud/movie/AppDialog.java"
     app_dialog_java.parent.mkdir(parents=True, exist_ok=True)
     app_dialog_java.write_text(
-        """package com.pilipala.marcomovie;
+        """package com.cloud.movie;
 
 import android.content.DialogInterface;
 import java.util.ArrayList;
@@ -1419,10 +1419,10 @@ final class AppDialog implements DialogInterface {
         encoding="utf-8",
     )
 
-    test_java = r9d_src / "com/pilipala/marcomovie/R9LegacyChoiceDialogCheck.java"
+    test_java = r9d_src / "com/cloud/movie/R9LegacyChoiceDialogCheck.java"
     test_java.parent.mkdir(parents=True, exist_ok=True)
     test_java.write_text(
-        """package com.pilipala.marcomovie;
+        """package com.cloud.movie;
 
 import android.content.ContentResolver;
 import android.content.SharedPreferences;
@@ -1670,7 +1670,7 @@ public final class R9LegacyChoiceDialogCheck {
         check=True,
     )
     subprocess.run(
-        [JAVA, "-Dfile.encoding=UTF-8", "-cp", cp, "com.pilipala.marcomovie.R9LegacyChoiceDialogCheck"],
+        [JAVA, "-Dfile.encoding=UTF-8", "-cp", cp, "com.cloud.movie.R9LegacyChoiceDialogCheck"],
         cwd=ROOT,
         check=True,
         timeout=40,
@@ -1831,7 +1831,7 @@ public abstract class Context {
     public File getFilesDir() { return null; }
     public File getCacheDir() { return null; }
     public File getExternalFilesDir(String type) { return null; }
-    public String getPackageName() { return "com.pilipala.marcomovie"; }
+    public String getPackageName() { return "com.cloud.movie"; }
 }
 """,
             "android/net/Uri.java": """package android.net;
@@ -1870,7 +1870,7 @@ public class ContextWrapper extends Context {
                 "-Dfile.encoding=UTF-8",
                 "-cp",
                 cp_str,
-                "com.pilipala.marcomovie.ReworkR6ToR12Checks",
+                "com.cloud.movie.ReworkR6ToR12Checks",
                 str(media_dir),
                 str(data_dir),
                 str(MOBILE_SRC),

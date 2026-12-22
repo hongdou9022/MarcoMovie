@@ -276,7 +276,7 @@ def main():
         run_cmd = [
             exe('java'), '-Dfile.encoding=UTF-8',
             '-cp', run_cp,
-            'com.pilipala.marcomovie.lite.LiteConformanceChecks',
+            'com.cloud.movie.lite.LiteConformanceChecks',
             str(conformance_dir),
         ]
         res = subprocess.run(run_cmd, check=True, text=True, encoding='utf-8', errors='replace')

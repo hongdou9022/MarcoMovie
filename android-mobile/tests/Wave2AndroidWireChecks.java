@@ -1,6 +1,6 @@
 // Copyright (C) 2026 Pilipala
 // SPDX-License-Identifier: GPL-3.0-only
-package com.pilipala.marcomovie;
+package com.cloud.movie;
 
 import android.animation.ValueAnimator;
 import android.content.Context;
@@ -18,8 +18,8 @@ import android.widget.FrameLayout;
 import android.widget.ImageView;
 import com.pilipala.glass.GlassworkMaterial;
 import com.pilipala.glass.GlassworkSurface;
-import com.pilipala.marcomovie.DanmuProvider.BlockFilter;
-import com.pilipala.marcomovie.DanmuProvider.DanmuItem;
+import com.cloud.movie.DanmuProvider.BlockFilter;
+import com.cloud.movie.DanmuProvider.DanmuItem;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
@@ -757,7 +757,7 @@ public final class Wave2AndroidWireChecks {
     }
 
     private static void testSourceWiringInvariants(Path root) throws Exception {
-        Path src = root.resolve("android-mobile/src/main/java/com/pilipala/marcomovie");
+        Path src = root.resolve("android-mobile/src/main/java/com/cloud/movie");
 
         // Prefs.KEYS length must remain strictly 46.
         checkEq(46, Prefs.KEYS.length, "prefs.keys.length46");

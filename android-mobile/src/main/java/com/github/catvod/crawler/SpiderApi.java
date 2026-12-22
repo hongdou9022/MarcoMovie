@@ -54,9 +54,9 @@ public class SpiderApi {
     public void log(String message) {}
 
     public String getAddress(boolean local) {
-        int port = com.pilipala.marcomovie.CspEngine.proxyPort();
+        int port = com.cloud.movie.CspEngine.proxyPort();
         if (!local) {
-            String lanIp = com.pilipala.marcomovie.CspEngine.detectLanAddress();
+            String lanIp = com.cloud.movie.CspEngine.detectLanAddress();
             if (lanIp != null && !lanIp.isEmpty()) {
                 return "http://" + lanIp + ":" + port + "/";
             }
@@ -65,7 +65,7 @@ public class SpiderApi {
     }
 
     public String getPort() {
-        return String.valueOf(com.pilipala.marcomovie.CspEngine.proxyPort());
+        return String.valueOf(com.cloud.movie.CspEngine.proxyPort());
     }
 
     public String multiReq(JsonArray requests) {

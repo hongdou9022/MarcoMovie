@@ -225,7 +225,7 @@ with tempfile.TemporaryDirectory(prefix="tv-overhaul-acceptance-") as tmp:
             "-Dfile.encoding=UTF-8",
             "-cp",
             run_cp,
-            "com.pilipala.marcomovie.TvOverhaulAcceptanceChecks",
+            "com.cloud.movie.tv.TvOverhaulAcceptanceChecks",
         ],
         cwd=ROOT,
         capture_output=True,

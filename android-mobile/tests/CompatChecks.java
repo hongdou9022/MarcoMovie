@@ -1,4 +1,4 @@
-package com.pilipala.marcomovie;
+package com.cloud.movie;
 
 import com.sun.net.httpserver.HttpServer;
 import java.io.*;
@@ -589,7 +589,7 @@ public final class CompatChecks {
                     cp.append(entry.toString());
                 }
 
-                Path pkg = root.resolve("android-mobile/src/main/java/com/pilipala/marcomovie");
+                Path pkg = root.resolve("android-mobile/src/main/java/com/cloud/movie");
                 List<String> javacArgs =
                         Arrays.asList(
                                 "-encoding",
@@ -816,7 +816,7 @@ public final class CompatChecks {
 
                     // 3c. CspEngine 64 MB cap + 64/32-bit ABI native library extraction & W^X
                     // read-only
-                    Class<?> cspCls = cl.loadClass("com.pilipala.marcomovie.CspEngine");
+                    Class<?> cspCls = cl.loadClass("com.cloud.movie.CspEngine");
                     Field maxPluginField = cspCls.getDeclaredField("MAX_PLUGIN_BYTES");
                     maxPluginField.setAccessible(true);
                     check(
@@ -927,7 +927,7 @@ public final class CompatChecks {
 
                     // 3d. JsEngine //bb (CATOP) QuickJS bytecode probe/decode & assets://js/lib/
                     // mapping
-                    Class<?> jsCls = cl.loadClass("com.pilipala.marcomovie.JsEngine");
+                    Class<?> jsCls = cl.loadClass("com.cloud.movie.JsEngine");
                     Method isBb = jsCls.getMethod("isQuickJsBytecode", String.class);
                     Method probeBb = jsCls.getDeclaredMethod("probeQuickJsBytecode", String.class);
                     probeBb.setAccessible(true);

@@ -378,7 +378,7 @@ public enum BookCoverArtworkFilter {
     )
 
     private static let visionOcrQueue = DispatchQueue(
-        label: "com.pilipala.marcoMovie.book-cover-ocr",
+        label: "com.cloud.movie.book-cover-ocr",
         qos: .utility
     )
 

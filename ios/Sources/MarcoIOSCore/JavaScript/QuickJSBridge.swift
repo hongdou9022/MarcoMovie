@@ -722,8 +722,8 @@ public final class QuickJSBridge: @unchecked Sendable {
     public let isPrivate: Bool
 
     private static let queueKey = DispatchSpecificKey<UInt8>()
-    private let queue = DispatchQueue(label: "com.pilipala.marcoMovie.ios.quickjs")
-    private let httpQueue = DispatchQueue(label: "com.pilipala.marcoMovie.ios.quickjs.http", attributes: .concurrent)
+    private let queue = DispatchQueue(label: "com.cloud.movie.ios.quickjs")
+    private let httpQueue = DispatchQueue(label: "com.cloud.movie.ios.quickjs.http", attributes: .concurrent)
     private var runtime: OpaquePointer?
     private var context: OpaquePointer?
     private let interruptState = QuickJsInterruptState()

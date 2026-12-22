@@ -1,4 +1,4 @@
-package com.pilipala.marcomovie;
+package com.cloud.movie;
 
 import android.content.Context;
 import android.content.ContextWrapper;
@@ -1520,7 +1520,7 @@ public final class ReworkR6ToR12Checks {
             settingsErr.setStackTrace(
                     new StackTraceElement[] {
                         new StackTraceElement(
-                                "com.pilipala.marcomovie.SettingsScreen",
+                                "com.cloud.movie.SettingsScreen",
                                 "draw",
                                 "SettingsScreen.java",
                                 10)
@@ -1627,7 +1627,7 @@ public final class ReworkR6ToR12Checks {
             engineErr.setStackTrace(
                     new StackTraceElement[] {
                         new StackTraceElement(
-                                "com.pilipala.marcomovie.HttpT4Engine",
+                                "com.cloud.movie.HttpT4Engine",
                                 "home",
                                 "HttpT4Engine.java",
                                 42)
@@ -1728,7 +1728,7 @@ public final class ReworkR6ToR12Checks {
                                     lateEngineErr.setStackTrace(
                                             new StackTraceElement[] {
                                                 new StackTraceElement(
-                                                        "com.pilipala.marcomovie.HttpT4Engine",
+                                                        "com.cloud.movie.HttpT4Engine",
                                                         "home",
                                                         "HttpT4Engine.java",
                                                         42)

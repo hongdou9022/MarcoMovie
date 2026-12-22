@@ -193,6 +193,26 @@ LRESULT FlutterWindow::MessageHandler(HWND hwnd, UINT const message,
 SAMPLE_CMAKE = """target_link_libraries(${BINARY_NAME} PRIVATE "dwmapi.lib")
 """
 
+SAMPLE_ROOT_CMAKE = """cmake_minimum_required(VERSION 3.14)
+project(marco_movie LANGUAGES CXX)
+
+set(BINARY_NAME "marco_movie")
+"""
+
+SAMPLE_RC = """#include "winres.h"
+VS_VERSION_INFO VERSIONINFO
+BEGIN
+    BLOCK "StringFileInfo"
+    BEGIN
+        BLOCK "040904e4"
+        BEGIN
+            VALUE "InternalName", "marco_movie" "\\0"
+            VALUE "OriginalFilename", "marco_movie.exe" "\\0"
+        END
+    END
+END
+"""
+
 
 class PrepareWindowsRunnerTests(unittest.TestCase):
     def test_windows_runner_centering_placement_and_safe_shutdown_patch_is_idempotent(self) -> None:
@@ -206,6 +226,8 @@ class PrepareWindowsRunnerTests(unittest.TestCase):
             (win_runner / "flutter_window.h").write_text(SAMPLE_FW_H, encoding="utf-8")
             (win_runner / "flutter_window.cpp").write_text(SAMPLE_FW_CPP, encoding="utf-8")
             (win_runner / "CMakeLists.txt").write_text(SAMPLE_CMAKE, encoding="utf-8")
+            (win_runner / "Runner.rc").write_text(SAMPLE_RC, encoding="utf-8")
+            (fake_root / "windows" / "CMakeLists.txt").write_text(SAMPLE_ROOT_CMAKE, encoding="utf-8")
 
             orig_root = prepare_platform.ROOT
             try:
@@ -217,6 +239,8 @@ class PrepareWindowsRunnerTests(unittest.TestCase):
                 first_h = (win_runner / "flutter_window.h").read_text(encoding="utf-8")
                 first_cpp = (win_runner / "flutter_window.cpp").read_text(encoding="utf-8")
                 first_cmake = (win_runner / "CMakeLists.txt").read_text(encoding="utf-8")
+                first_root_cmake = (fake_root / "windows" / "CMakeLists.txt").read_text(encoding="utf-8")
+                first_rc = (win_runner / "Runner.rc").read_text(encoding="utf-8")
 
                 # Second and third passes must be strictly idempotent
                 self._run_windows_patch(fake_root)
@@ -227,6 +251,16 @@ class PrepareWindowsRunnerTests(unittest.TestCase):
                 self.assertEqual(first_h, (win_runner / "flutter_window.h").read_text(encoding="utf-8"))
                 self.assertEqual(first_cpp, (win_runner / "flutter_window.cpp").read_text(encoding="utf-8"))
                 self.assertEqual(first_cmake, (win_runner / "CMakeLists.txt").read_text(encoding="utf-8"))
+                self.assertEqual(first_root_cmake, (fake_root / "windows" / "CMakeLists.txt").read_text(encoding="utf-8"))
+                self.assertEqual(first_rc, (win_runner / "Runner.rc").read_text(encoding="utf-8"))
+
+                # Windows executable is emitted as cloud_tv.exe
+                self.assertIn('project(cloud_tv LANGUAGES CXX)', first_root_cmake)
+                self.assertIn('set(BINARY_NAME "cloud_tv")', first_root_cmake)
+                self.assertNotIn("marco_movie", first_root_cmake)
+                self.assertIn('"cloud_tv.exe"', first_rc)
+                self.assertIn('"cloud_tv"', first_rc)
+                self.assertNotIn("marco_movie", first_rc)
 
                 # Centering & placement persistence
                 self.assertIn("MONITOR_DEFAULTTOPRIMARY", first_main)

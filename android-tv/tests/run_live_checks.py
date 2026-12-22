@@ -43,11 +43,11 @@ server=ThreadingHTTPServer(('127.0.0.1',0),Handler);threading.Thread(target=serv
 out=ROOT/'android-tv/tests/live-classes';out.mkdir(exist_ok=True)
 jar=ROOT/'android-tv/tests/lib/json-20240303.jar'
 try:
-    subprocess.run([str(JDK/'bin'/('javac.exe' if os.name=='nt' else 'javac')),'-encoding','UTF-8','-source','8','-target','8','-Xlint:-options','-cp',str(jar),'-d',str(out),str(ROOT/'shared/java/com/pilipala/source/Json.java'),str(ROOT/'shared/java/com/pilipala/source/Warehouse.java'),str(ROOT/'shared/java/com/pilipala/emby/EmbyLibrary.java'),str(ROOT/'android-tv/src/main/java/com/pilipala/marcomovie/Cms.java'),str(ROOT/'android-tv/src/main/java/com/pilipala/marcomovie/RequestScope.java'),str(ROOT/'android-tv/src/main/java/com/pilipala/marcomovie/LiveQualityPolicy.java'),str(ROOT/'android-tv/src/main/java/com/pilipala/marcomovie/LiveCatalog.java'),str(ROOT/'android-tv/src/main/java/com/pilipala/marcomovie/LiveEpgService.java'),str(ROOT/'android-tv/src/main/java/com/pilipala/marcomovie/ProxyAddress.java'),str(ROOT/'android-tv/tests/LiveCatalogChecks.java')],check=True)
+    subprocess.run([str(JDK/'bin'/('javac.exe' if os.name=='nt' else 'javac')),'-encoding','UTF-8','-source','8','-target','8','-Xlint:-options','-cp',str(jar),'-d',str(out),str(ROOT/'shared/java/com/pilipala/source/Json.java'),str(ROOT/'shared/java/com/pilipala/source/Warehouse.java'),str(ROOT/'shared/java/com/pilipala/emby/EmbyLibrary.java'),str(ROOT/'android-tv/src/main/java/com/cloud/movie/tv/Cms.java'),str(ROOT/'android-tv/src/main/java/com/cloud/movie/tv/RequestScope.java'),str(ROOT/'android-tv/src/main/java/com/cloud/movie/tv/LiveQualityPolicy.java'),str(ROOT/'android-tv/src/main/java/com/cloud/movie/tv/LiveCatalog.java'),str(ROOT/'android-tv/src/main/java/com/cloud/movie/tv/LiveEpgService.java'),str(ROOT/'android-tv/src/main/java/com/cloud/movie/tv/ProxyAddress.java'),str(ROOT/'android-tv/tests/LiveCatalogChecks.java')],check=True)
     result=subprocess.run([str(JDK/'bin'/('java.exe' if os.name=='nt' else 'java')),'-Dfile.encoding=UTF-8','-cp',str(out)+os.pathsep+str(jar),'LiveCatalogChecks',str(ROOT),f'http://127.0.0.1:{server.server_port}/'],check=True,text=True,encoding='utf-8',capture_output=True)
     print(result.stdout);(ROOT/'android-tv/tests/live-results.txt').write_text(result.stdout,encoding='utf-8')
-    subprocess.run([str(JDK/'bin'/('javac.exe' if os.name=='nt' else 'javac')),'-encoding','UTF-8','-cp',str(out)+os.pathsep+str(jar),'-d',str(out),str(ROOT/'android-tv/tests/LiveNetworkChecks.java'),str(ROOT/'android-tv/tests/PrivacyPinChecks.java'),str(ROOT/'android-tv/src/main/java/com/pilipala/marcomovie/PrivacyPin.java')],check=True)
-    src = ROOT / 'android-tv/src/main/java/com/pilipala/marcomovie'
+    subprocess.run([str(JDK/'bin'/('javac.exe' if os.name=='nt' else 'javac')),'-encoding','UTF-8','-cp',str(out)+os.pathsep+str(jar),'-d',str(out),str(ROOT/'android-tv/tests/LiveNetworkChecks.java'),str(ROOT/'android-tv/tests/PrivacyPinChecks.java'),str(ROOT/'android-tv/src/main/java/com/cloud/movie/tv/PrivacyPin.java')],check=True)
+    src = ROOT / 'android-tv/src/main/java/com/cloud/movie/tv'
     subprocess.run(
         [str(JDK / 'bin' / ('javac.exe' if os.name == 'nt' else 'javac')),
          '-encoding', 'UTF-8', '-source', '8', '-target', '8', '-Xlint:-options',
@@ -59,5 +59,5 @@ try:
         check=True,
     )
     for name,extra in [('LiveNetworkChecks',[f'http://127.0.0.1:{server.server_port}/']),('PrivacyPinChecks',[]),('ChannelVmChecks',[]),('LiveReliabilityChecks',[])]:
-        subprocess.run([str(JDK/'bin'/('java.exe' if os.name=='nt' else 'java')),'-Dfile.encoding=UTF-8','-cp',str(out)+os.pathsep+str(jar),'com.pilipala.marcomovie.'+name,*extra],check=True)
+        subprocess.run([str(JDK/'bin'/('java.exe' if os.name=='nt' else 'java')),'-Dfile.encoding=UTF-8','-cp',str(out)+os.pathsep+str(jar),'com.cloud.movie.tv.'+name,*extra],check=True)
 finally:server.shutdown()

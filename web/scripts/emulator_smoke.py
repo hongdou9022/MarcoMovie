@@ -57,7 +57,7 @@ def main():
             time.sleep(1)
         else:raise RuntimeError('Fresh package manager never became ready')
         # The explicit proxy and DNS are already loopback-only. Install before changing radio; never start the app until isolation is verified.
-        pkg="com.pilipala.marcomovie"  # shared production ID, always isolated AVD
+        pkg="com.cloud.movie"  # shared production ID, always isolated AVD
         try:install=device("install","--no-streaming",str(apk),timeout=120)
         except subprocess.CalledProcessError as exc:
             abis=device('shell','getprop','ro.product.cpu.abilist').decode().strip()

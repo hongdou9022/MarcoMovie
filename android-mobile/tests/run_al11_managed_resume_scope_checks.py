@@ -1,11 +1,11 @@
 """Execute website binding boundary; do not change title heuristics or legacy local playlists."""
 from pathlib import Path
 import subprocess,tempfile
-src=Path(__file__).resolve().parents[1]/'src/main/java/com/pilipala/marcomovie'
+src=Path(__file__).resolve().parents[1]/'src/main/java/com/cloud/movie'
 detail=(src/'MobileDetailScreen.java').read_text('utf8')
 assert detail.count('ViewingLibrary.resumeHistory(a, curSite, v, a.watchHistory())')==3,'All 3 initial/async/late detail paths must use the selected cloud media'
 with tempfile.TemporaryDirectory() as td:
-    p=Path(td)/'Test.java';p.write_text('''package com.pilipala.marcomovie;
+    p=Path(td)/'Test.java';p.write_text('''package com.cloud.movie;
 import java.util.*;
 class Test{static void ck(boolean v){if(!v)throw new AssertionError();}
 public static void main(String[] a){
@@ -16,5 +16,5 @@ public static void main(String[] a){
  ck(!ManagedResumeBindings.allowed(m,"",""));ck(!ManagedResumeBindings.allowed(m,"A",""));
 }}''','utf8')
     subprocess.run(['javac','-encoding','UTF-8','-d',td,str(src/'ManagedResumeBindings.java'),str(p)],check=True)
-    subprocess.run(['java','-cp',td,'com.pilipala.marcomovie.Test'],check=True)
+    subprocess.run(['java','-cp',td,'com.cloud.movie.Test'],check=True)
 print('PASS: a managed detail never uses another cloud media bookmark')

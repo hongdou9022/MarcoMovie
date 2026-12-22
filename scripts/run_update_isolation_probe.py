@@ -8,6 +8,7 @@ import subprocess
 
 ROOT = Path(__file__).resolve().parents[1]
 ADB = os.environ.get('ADB', 'adb')
+PACKAGES = {'tv': 'com.cloud.movie.tv', 'mobile': 'com.cloud.movie'}
 
 
 def adb(*args, check=True):
@@ -74,8 +75,9 @@ def main():
                 f'Missing {edition} update-isolation probe artifacts in {out}; run scripts/build_update_isolation_probe.py --edition {edition}'
             )
         (out / 'device.txt').write_text(device_props, encoding='utf-8')
-        adb('uninstall', 'com.pilipala.marcomovie.test', check=False)
-        adb('uninstall', 'com.pilipala.marcomovie', check=False)
+        package = PACKAGES[edition]
+        adb('uninstall', package + '.test', check=False)
+        adb('uninstall', package, check=False)
         adb('install', '--no-incremental', str(host_apk))
         adb('install', '--no-incremental', str(probe_apk))
         raw = adb(
@@ -86,7 +88,7 @@ def main():
             '-e',
             'edition',
             edition,
-            'com.pilipala.marcomovie.test/com.pilipala.marcomovie.UpdateIsolationProbe',
+            f'{package}.test/{package}.UpdateIsolationProbe',
         )
         (out / (edition + '.log')).write_text(raw, encoding='utf-8')
         match = re.search(r'INSTRUMENTATION_STATUS: result=(\{[^\r\n]+\})', raw)

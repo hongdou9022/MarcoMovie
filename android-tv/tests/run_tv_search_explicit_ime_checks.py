@@ -8,7 +8,7 @@ import subprocess
 import tempfile
 
 ROOT = Path(__file__).resolve().parents[2]
-p = ROOT / "android-tv/src/main/java/com/pilipala/marcomovie/GlobalSearchScreen.java"
+p = ROOT / "android-tv/src/main/java/com/cloud/movie/tv/GlobalSearchScreen.java"
 src = p.read_text(encoding="utf-8")
 
 

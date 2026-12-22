@@ -29,7 +29,7 @@ public final class SystemKeychainStore: KeychainStoreProtocol, @unchecked Sendab
     private static let statusNotAvailable: OSStatus = -25291
 
     public init(
-        service: String = "com.pilipala.marcomovie",
+        service: String = "com.cloud.movie",
         fallbackDirectory: URL? = nil,
         forceEncryptedFallback: Bool = false
     ) {
@@ -843,7 +843,7 @@ public enum PrivacyPinCrypto {
 }
 
 /// Persistent iOS storage manager backed by `Application Support/MarcoMovie/`,
-/// Apple Keychain (`com.pilipala.marcomovie`), and `UserDefaults`.
+/// Apple Keychain (`com.cloud.movie`), and `UserDefaults`.
 public final class IOSStorageManager: @unchecked Sendable {
     public static let shared = IOSStorageManager(purgeOrphanedKeychainIfFreshInstall: true)
     public static let installSentinelDefaultsKey = "marco_ios_install_sentinel_v1"
@@ -982,7 +982,7 @@ public final class IOSStorageManager: @unchecked Sendable {
         if let existingQueue = persistQueuesByDir[dirKey] {
             queue = existingQueue
         } else {
-            let label = "com.pilipala.marcomovie.storage.persist.\(abs(dirKey.hashValue))"
+            let label = "com.cloud.movie.storage.persist.\(abs(dirKey.hashValue))"
             queue = DispatchQueue(label: label, qos: .utility)
             persistQueuesByDir[dirKey] = queue
         }
@@ -1172,7 +1172,7 @@ public final class IOSStorageManager: @unchecked Sendable {
 
     /// Detects a clean fresh install (or reinstall after deleting the app from iOS, where iOS wipes the
     /// sandbox container & `UserDefaults` but leaves Apple Keychain items orphaned) and purges stale
-    /// Keychain credentials across both `com.pilipala.marcomovie` and `flutter_secure_storage_service`.
+    /// Keychain credentials across both `com.cloud.movie` and `flutter_secure_storage_service`.
     ///
     /// Strictly preserves ALL Keychain credentials on every in-place overwrite upgrade (both existing
     /// native `0.8.0+` installs and legacy Flutter `<= 0.7.13` installs) by checking 6 container signals

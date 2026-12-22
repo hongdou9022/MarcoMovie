@@ -233,7 +233,7 @@ with tempfile.TemporaryDirectory(prefix="tv-playback-ratings-checks-") as tmp:
             "-Dfile.encoding=UTF-8",
             "-cp",
             os.pathsep.join(str(p) for p in [extra_cls_dir, *runtime_cp]),
-            "com.pilipala.marcomovie.TvPlaybackAndRatingsChecks",
+            "com.cloud.movie.tv.TvPlaybackAndRatingsChecks",
         ],
         cwd=ROOT,
         check=True,
