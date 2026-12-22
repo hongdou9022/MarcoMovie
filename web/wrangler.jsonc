@@ -108,12 +108,12 @@
       }
     },
     "production": {
-      "name": "yunmu",
+      "name": "tvmgr",
       "workers_dev": true,
       "preview_urls": false,
-      // 当前可用域名；yunmu.tv 购买并接入 Cloudflare 后追加 { "pattern": "yunmu.tv", "custom_domain": true }
+      // 当前可用域名；tvmgr.tv 购买并接入 Cloudflare 后追加 { "pattern": "tvmgr.tv", "custom_domain": true }
       "routes": [
-        { "pattern": "yunmu.se7ez.qzz.io", "custom_domain": true }
+        { "pattern": "tvmgr.se7ez.qzz.io", "custom_domain": true }
       ],
       "vars": {
         "STAGE": "production",
@@ -123,8 +123,8 @@
       "d1_databases": [
         {
           "binding": "DB",
-          "database_name": "yunmu-production",
-          "database_id": "2f69bc8c-2dfb-448f-9bbb-475c5360c882",
+          "database_name": "tvmgr-production",
+          "database_id": "444423c5-7728-4cc7-afab-7a1247e2c763",
           "migrations_dir": "migrations"
         }
       ],
@@ -132,14 +132,14 @@
         "producers": [
           {
             "binding": "JOBS",
-            "queue": "yunmu-production-jobs"
+            "queue": "tvmgr-production-jobs"
           }
         ],
         "consumers": [
           {
-            "queue": "yunmu-production-jobs",
+            "queue": "tvmgr-production-jobs",
             "max_retries": 3,
-            "dead_letter_queue": "yunmu-production-dead"
+            "dead_letter_queue": "tvmgr-production-dead"
           }
         ]
       },
