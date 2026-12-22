@@ -19,7 +19,7 @@ const password=process.env.AL14_SYNTHETIC_PASSWORD, username='play_test';
 const bundle=(await build({stdin:{contents:`import w,{PublishCoordinator} from './worker/src/index.ts';export {PublishCoordinator};export default {...w,async fetch(req,env,ctx){const x=await env.DB.prepare("SELECT id FROM users WHERE username='play_test'").first();return w.fetch(req,{...env,LIBRARY_IDENTITY_ENABLED:"1",LIBRARY_IDENTITY_ACCOUNTS:x?.id??""},ctx)}}`,loader:'ts',resolveDir:web},write:false,
   bundle:true,format:'esm',platform:'browser',external:['cloudflare:workers']})).outputFiles[0].text;
 const mf=new Miniflare({modules:true,script:bundle,compatibilityDate:'2025-11-01',
-  d1Databases:['DB'],r2Buckets:['SNAPSHOTS'],durableObjects:{PUBLISHER:'PublishCoordinator'},
+  d1Databases:['DB'],durableObjects:{PUBLISHER:'PublishCoordinator'},
   serviceBindings:{ASSETS:()=>new Response('local test')},outboundService:()=>new Response(null,{status:403}),
   bindings:{STAGE:'local',BOOTSTRAP_SECRET:secret,CATALOG_KEY:randomBytes(32).toString('base64'),
     LIBRARY_SYNC_ENABLED:'1',LIBRARY_PAGE_SECRET:randomBytes(32).toString('hex')}});

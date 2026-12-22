@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { writeFile, mkdir } from "node:fs/promises";
-// Local synthetic D1/R2/Queues/DO only. No legacy user, secret or remote binding is used.
+// Local synthetic D1/Queues/DO only. No legacy user, secret or remote binding is used.
 export async function capacity({ db, call, login }) {
   const statement = (s, ...params) =>
     db
@@ -130,6 +130,13 @@ export async function capacity({ db, call, login }) {
     prior + 1,
     "burst should create just one snapshot",
   );
+  const stored = await db.prepare(
+    "SELECT count(*) n,max(c.parts) parts,sum(length(CAST(c.body AS BLOB))) bytes " +
+    "FROM snapshots s JOIN catalog_chunks c ON c.object_key=s.object_key WHERE s.target_id=? AND s.revision=?",
+  ).bind(id, last).first();
+  assert.ok(stored.n > 0 && stored.n === stored.parts, "published snapshot must have every D1 part");
+  const downloaded = await api("/api/v2/me/subscription/config", "GET");
+  assert.equal(Buffer.byteLength(JSON.stringify(downloaded)), stored.bytes);
   const doc = {
     environment: "local Miniflare; not staging SLO",
     syntheticFeeds: 20,
@@ -144,6 +151,8 @@ export async function capacity({ db, call, login }) {
     },
     burstMutations: 30,
     automaticSnapshots: 1,
+    snapshotBytes: stored.bytes,
+    snapshotParts: stored.n,
     manualMilliseconds: Math.round(manual),
     p95SaveMs: Math.round(lat.sort((a, b) => a - b)[28]),
     publishMsFromLastChange: stamp - status.dueAt + 10000,

@@ -101,6 +101,30 @@ schemas.update(
     FeedPreviewPart=obj(FEED_PREVIEW),
     FeedPreviewResult=obj(dict(**FEED_PREVIEW,vod=ref('FeedPreviewPart'),live=ref('FeedPreviewPart'))),
 )
+BACKUP_ID=dict(STR,pattern=r'^[A-Za-z0-9_.:-]{1,128}$')
+BACKUP_TAG_IDS=dict(type='array',items=BACKUP_ID,uniqueItems=True)
+BACKUP_COMMON=dict(id=BACKUP_ID,enabled=BOOL,ordinal=REV,remark=dict(type='string',maxLength=400),tags=BACKUP_TAG_IDS)
+BACKUP_GROUPS=['feeds','sites','customLines','managedLines','lives','tags']
+schemas.update(
+    BackupTag=obj(dict(id=BACKUP_ID,name=dict(STR,maxLength=50))),
+    BackupFeed=obj(dict(**BACKUP_COMMON,name=dict(STR,maxLength=128),**FEED_FIELDS)),
+    BackupLine=obj(dict(**BACKUP_COMMON,kind=enum(['sites','custom_lines','subscription_lines']),
+        feedId=dict(BACKUP_ID,type=['string','null'],description='Parent feed ID for managed lines. Null for manual entries.'),
+        identity=STR,payload=dict(type='object'),priorityOverride=dict(type=['integer','null'],minimum=0),
+        settings=dict(type=['object','null'],description='Site metadata. Null for other line types.'))),
+    CatalogBackup=obj(dict(format={'const':'cloudtv.catalog'},version={'const':1},
+        exportedAt=dict(type='string',format='date-time'),
+        feeds=dict(type='array',items=ref('BackupFeed')),lines=dict(type='array',items=ref('BackupLine')),
+        tags=dict(type='array',items=ref('BackupTag')))),
+    BackupImport=obj(dict(backup=ref('CatalogBackup'),mode=enum(['merge','update']),
+        confirm=dict(STR,description='Omit for a preview. Submit the preview token to apply the same selection.')),
+        ['backup','mode']),
+    BackupItemCounts=obj(dict(created=REV,updated=REV,skipped=REV)),
+    BackupChange=obj(dict(category=enum(BACKUP_GROUPS),action=enum(['created','updated']),name=STR,
+        previousName=dict(type=['string','null']))),
+    BackupImportResult=obj(dict(applied=BOOL,token=STR,counts=obj({k:ref('BackupItemCounts') for k in BACKUP_GROUPS}),
+        details=dict(type='array',items=ref('BackupChange')))),
+)
 ID_LIST=dict(type='array',minItems=1,maxItems=1000,uniqueItems=True,items=dict(type='string',minLength=1,maxLength=128))
 BATCH_ITEM=obj(dict(category=ref('Category'),itemId=dict(type='string',minLength=1,maxLength=128)))
 schemas.update(
@@ -151,6 +175,20 @@ route('/api/v2/admin/users/{id}/password','post','admin','MemberReset','Ok')
 route('/api/v2/me/password','post','session','OwnPassword')
 route('/api/v2/me/follow/batch','patch','vip','FollowBatch','FollowResult')
 route('/api/v2/admin/catalog/batch','patch','admin','CatalogBatch','CatalogBatchResult')
+route('/api/v2/admin/backup','get','admin',None,'CatalogBackup')
+route('/api/v2/admin/backup/import','post','admin','BackupImport','BackupImportResult')
+backup_export=paths['/api/v2/admin/backup']['get']
+backup_export['description']=('Export a catalog up to 4 MiB with feed addresses, rules, saved lines, tags, remarks and ordering. '
+    'Treat the response as private. File encryption and decryption take place in the browser.')
+backup_import=paths['/api/v2/admin/backup/import']['post']
+backup_import['description']=('Preview the supplied catalog before confirmation. Merge adds only missing entries. '
+    'Update also changes matching entries. Both modes retain unrelated data and avoid fetching upstream sources.')
+backup_import['parameters'].append(dict(name='X-CSRF-Token',required=False,schema=STR,
+    description='Required for cookie-authenticated requests.',**{'in':'header'}))
+for operation in (backup_export,backup_import):
+    operation['responses']['413']=dict(description='backup_too_large',content={'application/json':{'schema':ref('Error')}})
+for status,desc in [('400','invalid_backup'),('409','backup_conflict or backup_changed. Review a fresh preview before retrying.')]:
+    backup_import['responses'][status]=dict(description=desc,content={'application/json':{'schema':ref('Error')}})
 route('/api/v2/admin/sites/import','post','admin','SiteImport','SiteImportResult')
 route('/api/v2/admin/sites/delete-batch','post','admin','SiteBatchDelete','SiteBatchDeleteResult')
 paths['/api/v2/admin/sites/import']['post']['description'] = 'Only dryRun=false writes. Report invalid/duplicate rows without overwriting existing sites. Input is normalized and validated as a TVBox site; it is not fetched.'

@@ -1,5 +1,18 @@
 # Web 服务端接口与客户端接入
 
+## CT-19　订阅读取（2026-12-22）
+
+切换存储不改变 `GET /api/v2/me/subscription/config` 和订阅链接的响应格式。保留 `X-CloudTV-Revision` 与 `ETag`，匹配 `If-None-Match` 时返回 304。迁移验证需发起不带条件头的完整请求。已发布正文缺失且不能校验恢复时返回 503，不返回部分内容或其他版本。
+
+## CT-18　片源备份（2026-12-22）
+
+| 管理员接口 | 行为 |
+| --- | --- |
+| `GET /api/v2/admin/backup` | 返回 `cloudtv.catalog` v1，包含导出时间、采集源、线路及标签。最大 4 MiB。只返回片源配置，响应禁止缓存。 |
+| `POST /api/v2/admin/backup/import` | 传 `backup`、`mode`，预览返回 `applied: false`、确认用的 `token`、分类 `counts` 和变更 `details`。同一请求加 `confirm` 等于预览令牌后提交，成功返回 `applied: true`。 |
+
+`merge` 跳过已有记录，`update` 同时更新匹配记录，均不删除无关项目。源按 ID 或地址、标签按 ID 或归一化名称、托管线路按所属来源和稳定标识关联。手工线路及影视站支持按播放列表地址或接口配置匹配。错误包含 `invalid_backup`、`backup_too_large`、`backup_conflict`、`backup_changed`。浏览器自行处理加密文件，文件密码不作为 API 参数。详情见 [OpenAPI](../../web/contracts/openapi.json)。
+
 ## CT-17　分组采集规则（2026-12-22）
 
 管理员采集详情、创建、编辑、试算共用下列字符串字段。PATCH 和已存来源试算省略字段时沿用原值，空字符串清除。升级数据库需要 `0010_feed_rules.sql`。

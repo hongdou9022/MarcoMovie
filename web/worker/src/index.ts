@@ -1,5 +1,6 @@
 import { Hono } from "hono";
 import { type AppEnv, type Environ, type Job, Fault, noStore } from "./common";
+import { backupRoutes } from "./backup";
 import { authRoutes } from "./auth";
 import {libraryRoutes} from "./library/routes";
 import {maintainLibrary} from "./library/maintenance";
@@ -9,6 +10,7 @@ import { clientRoutes, expire } from "./clients";
 import { mediaSettingsRoutes } from "./media-settings";
 import { subscriptions } from "./subscriptions";
 import { compensate } from "./publishing";
+import { cleanupObjects } from "./catalog-storage";
 import { daily, feedRoutes, runFetch } from "./feeds";
 export { PublishCoordinator } from "./publishing";
 const app = new Hono<AppEnv>();
@@ -23,6 +25,7 @@ app.get("/health", (c) => c.json({ service: "cloudtv", contract: "2.0.0" }));
 authRoutes(app);
 subscriptions(app);
 feedRoutes(app);
+backupRoutes(app);
 clientRoutes(app);
 mediaSettingsRoutes(app);
 libraryRoutes(app);
@@ -68,7 +71,7 @@ export default {
   ) {
     ctx.waitUntil(
       controller.cron === "0 16 * * *"
-        ? daily(env, controller.scheduledTime)
+        ? Promise.all([daily(env, controller.scheduledTime), cleanupObjects(env, controller.scheduledTime)])
         : Promise.all([
             compensate(env),
             maintainLibrary(env,controller.scheduledTime),

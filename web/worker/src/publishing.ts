@@ -1,6 +1,7 @@
 import { DurableObject } from "cloudflare:workers";
 import { type C, type Environ, one, rows, sql, digest, fail } from "./common";
 import { isLivePayload } from "./live.mjs";
+import { getObject, putObject } from "./catalog-storage";
 import { effective } from "./domain.mjs";
 export const adminTarget = "default";
 export const personal = (id: string) => "user:" + id;
@@ -99,17 +100,7 @@ export async function compensate(e: Environ) {
     await sql(e, "UPDATE outbox SET status='sent' WHERE id=?", p.id).run();
   }
 }
-export async function publish(e: Environ, t: string, immediate = false) {
-  const target = await one(e, "SELECT * FROM targets WHERE id=?", t);
-  if (!target) return;
-  if (!immediate && target.due_at > Date.now()) return;
-  if (target.published === target.revision && target.published > 0) return;
-  const isPersonal = t.startsWith("user:");
-  const uid = isPersonal ? t.slice(5) : "";
-  if (isPersonal) {
-    const u = await one(e, "SELECT id,role,enabled FROM users WHERE id=?", uid);
-    if (!u?.enabled || (await activeTarget(e, u)) !== t) return;
-  }
+async function snapshotBody(e: Environ, uid: string) {
   const c = await catalog(e, uid);
   const idx = new Map(c.items.map((i) => [i.id, i]));
   const selected = effective(c.items, c.flags).sort(
@@ -123,7 +114,21 @@ export async function publish(e: Environ, t: string, immediate = false) {
     const entry = { ...JSON.parse(item.payload), key: "ct_" + item.id };
     (isLivePayload(entry) ? lives : sites).push(entry);
   }
-  const body = JSON.stringify({ sites, lives, parses: [] });
+  return JSON.stringify({ sites, lives, parses: [] });
+}
+
+export async function publish(e: Environ, t: string, immediate = false) {
+  const target = await one(e, "SELECT * FROM targets WHERE id=?", t);
+  if (!target) return;
+  if (!immediate && target.due_at > Date.now()) return;
+  if (target.published === target.revision && target.published > 0) return;
+  const isPersonal = t.startsWith("user:");
+  const uid = isPersonal ? t.slice(5) : "";
+  if (isPersonal) {
+    const u = await one(e, "SELECT id,role,enabled FROM users WHERE id=?", uid);
+    if (!u?.enabled || (await activeTarget(e, u)) !== t) return;
+  }
+  const body = await snapshotBody(e, uid);
   const hash = await digest(body),
     key =
       "snapshots/" +
@@ -133,9 +138,7 @@ export async function publish(e: Environ, t: string, immediate = false) {
       "/" +
       hash +
       ".json";
-  await e.SNAPSHOTS.put(key, body, {
-    httpMetadata: { contentType: "application/json" },
-  });
+  await putObject(e, key, body);
   const guards = isPersonal
     ? " AND EXISTS(SELECT 1 FROM users WHERE id=? AND role='vip' AND enabled=1) AND (EXISTS(SELECT 1 FROM feed_flags WHERE user_id=?) OR EXISTS(SELECT 1 FROM line_flags WHERE user_id=?))"
     : "";
@@ -167,7 +170,7 @@ export async function readConfig(c: C, u: { id: string; role: string }) {
   const select = async (t: string) =>
     one(
       c.env,
-      "SELECT s.etag,s.revision,s.object_key,t.min_valid FROM targets t LEFT JOIN snapshots s ON t.id=s.target_id AND t.published=s.revision AND t.published>=t.min_valid WHERE t.id=?",
+      "SELECT s.etag,s.revision,s.object_key,t.id AS owner,t.revision AS latest,t.min_valid FROM targets t LEFT JOIN snapshots s ON t.id=s.target_id AND t.published=s.revision AND t.published>=t.min_valid WHERE t.id=?",
       t,
     );
   let snap = await select(t);
@@ -178,9 +181,22 @@ export async function readConfig(c: C, u: { id: string; role: string }) {
   c.header("ETag", h);
   c.header("X-CloudTV-Revision", String(snap.revision));
   if (c.req.header("If-None-Match") === h) return c.body(null, 304);
-  const obj = await c.env.SNAPSHOTS.get(snap.object_key);
-  if (!obj) fail(503, "unavailable");
-  return c.body(obj.body, 200, {
+  let body = await getObject(c.env, snap.object_key);
+  if (body !== null && await digest(body) !== snap.etag) body = null;
+  if (body === null && snap.latest === snap.revision) {
+    // A legacy installation may already have detached its bucket. Recover
+    // only the exact published document, never a newer or another user's view.
+    const rebuilt = await snapshotBody(c.env, snap.owner === adminTarget ? "" : u.id);
+    if (await digest(rebuilt) === snap.etag) {
+      const current = await select(snap.owner);
+      if (current?.object_key === snap.object_key && current.latest === snap.revision) {
+        await putObject(c.env, snap.object_key, rebuilt);
+        body = rebuilt;
+      }
+    }
+  }
+  if (body === null) fail(503, "unavailable");
+  return c.body(body, 200, {
     "Content-Type": "application/json; charset=utf-8",
   });
 }

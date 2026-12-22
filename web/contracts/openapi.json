@@ -2398,6 +2398,143 @@
         "description": "Enable, prioritize, and update tags or remarks for selected entries in one category. At least one update field is required; no source URL, payload, or link identity changes."
       }
     },
+    "/api/v2/admin/backup": {
+      "get": {
+        "operationId": "get_api_v2_admin_backup",
+        "security": [
+          {
+            "bearer": []
+          },
+          {
+            "webCookie": []
+          }
+        ],
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CatalogBackup"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "CloudTV error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "413": {
+            "description": "backup_too_large",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        },
+        "x-authorization": "admin",
+        "description": "Export a catalog up to 4 MiB with feed addresses, rules, saved lines, tags, remarks and ordering. Treat the response as private. File encryption and decryption take place in the browser."
+      }
+    },
+    "/api/v2/admin/backup/import": {
+      "post": {
+        "operationId": "post_api_v2_admin_backup_import",
+        "security": [
+          {
+            "bearer": []
+          },
+          {
+            "webCookie": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "X-CSRF-Token",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "minLength": 1
+            },
+            "description": "Required for cookie-authenticated requests.",
+            "in": "header"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/BackupImportResult"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "CloudTV error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "413": {
+            "description": "backup_too_large",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "invalid_backup",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "backup_conflict or backup_changed. Review a fresh preview before retrying.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        },
+        "x-authorization": "admin",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/BackupImport"
+              }
+            }
+          }
+        },
+        "description": "Preview the supplied catalog before confirmation. Merge adds only missing entries. Update also changes matching entries. Both modes retain unrelated data and avoid fetching upstream sources."
+      }
+    },
     "/api/v2/admin/sites/import": {
       "post": {
         "operationId": "post_api_v2_admin_sites_import",
@@ -4850,6 +4987,374 @@
           "excluded",
           "vod",
           "live"
+        ],
+        "additionalProperties": false
+      },
+      "BackupTag": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string",
+            "minLength": 1,
+            "pattern": "^[A-Za-z0-9_.:-]{1,128}$"
+          },
+          "name": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 50
+          }
+        },
+        "required": [
+          "id",
+          "name"
+        ],
+        "additionalProperties": false
+      },
+      "BackupFeed": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string",
+            "minLength": 1,
+            "pattern": "^[A-Za-z0-9_.:-]{1,128}$"
+          },
+          "enabled": {
+            "type": "boolean"
+          },
+          "ordinal": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "remark": {
+            "type": "string",
+            "maxLength": 400
+          },
+          "tags": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "minLength": 1,
+              "pattern": "^[A-Za-z0-9_.:-]{1,128}$"
+            },
+            "uniqueItems": true
+          },
+          "name": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 128
+          },
+          "url": {
+            "type": "string",
+            "minLength": 1
+          },
+          "allowlist": {
+            "type": "string",
+            "description": "Allow VOD names containing any listed keyword. Empty allows all names."
+          },
+          "denylist": {
+            "type": "string",
+            "description": "Exclude VOD names containing any listed keyword. Takes precedence over the allowlist."
+          },
+          "includeList": {
+            "type": "string",
+            "description": "Keep exact normalized VOD names regardless of either keyword list. Address and sensitive-field checks still apply."
+          },
+          "liveAllowlist": {
+            "type": "string",
+            "description": "Allow live source names containing any listed keyword. Empty allows all names."
+          },
+          "liveDenylist": {
+            "type": "string",
+            "description": "Exclude live source names containing any listed keyword. Takes precedence over the allowlist."
+          },
+          "liveIncludeList": {
+            "type": "string",
+            "description": "Keep exact normalized live source names regardless of either keyword list. Address and sensitive-field checks still apply."
+          }
+        },
+        "required": [
+          "id",
+          "enabled",
+          "ordinal",
+          "remark",
+          "tags",
+          "name",
+          "url",
+          "allowlist",
+          "denylist",
+          "includeList",
+          "liveAllowlist",
+          "liveDenylist",
+          "liveIncludeList"
+        ],
+        "additionalProperties": false
+      },
+      "BackupLine": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string",
+            "minLength": 1,
+            "pattern": "^[A-Za-z0-9_.:-]{1,128}$"
+          },
+          "enabled": {
+            "type": "boolean"
+          },
+          "ordinal": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "remark": {
+            "type": "string",
+            "maxLength": 400
+          },
+          "tags": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "minLength": 1,
+              "pattern": "^[A-Za-z0-9_.:-]{1,128}$"
+            },
+            "uniqueItems": true
+          },
+          "kind": {
+            "type": "string",
+            "enum": [
+              "sites",
+              "custom_lines",
+              "subscription_lines"
+            ]
+          },
+          "feedId": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "minLength": 1,
+            "pattern": "^[A-Za-z0-9_.:-]{1,128}$",
+            "description": "Parent feed ID for managed lines. Null for manual entries."
+          },
+          "identity": {
+            "type": "string",
+            "minLength": 1
+          },
+          "payload": {
+            "type": "object"
+          },
+          "priorityOverride": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "minimum": 0
+          },
+          "settings": {
+            "type": [
+              "object",
+              "null"
+            ],
+            "description": "Site metadata. Null for other line types."
+          }
+        },
+        "required": [
+          "id",
+          "enabled",
+          "ordinal",
+          "remark",
+          "tags",
+          "kind",
+          "feedId",
+          "identity",
+          "payload",
+          "priorityOverride",
+          "settings"
+        ],
+        "additionalProperties": false
+      },
+      "CatalogBackup": {
+        "type": "object",
+        "properties": {
+          "format": {
+            "const": "cloudtv.catalog"
+          },
+          "version": {
+            "const": 1
+          },
+          "exportedAt": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "feeds": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/BackupFeed"
+            }
+          },
+          "lines": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/BackupLine"
+            }
+          },
+          "tags": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/BackupTag"
+            }
+          }
+        },
+        "required": [
+          "format",
+          "version",
+          "exportedAt",
+          "feeds",
+          "lines",
+          "tags"
+        ],
+        "additionalProperties": false
+      },
+      "BackupImport": {
+        "type": "object",
+        "properties": {
+          "backup": {
+            "$ref": "#/components/schemas/CatalogBackup"
+          },
+          "mode": {
+            "type": "string",
+            "enum": [
+              "merge",
+              "update"
+            ]
+          },
+          "confirm": {
+            "type": "string",
+            "minLength": 1,
+            "description": "Omit for a preview. Submit the preview token to apply the same selection."
+          }
+        },
+        "required": [
+          "backup",
+          "mode"
+        ],
+        "additionalProperties": false
+      },
+      "BackupItemCounts": {
+        "type": "object",
+        "properties": {
+          "created": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "updated": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "skipped": {
+            "type": "integer",
+            "minimum": 0
+          }
+        },
+        "required": [
+          "created",
+          "updated",
+          "skipped"
+        ],
+        "additionalProperties": false
+      },
+      "BackupChange": {
+        "type": "object",
+        "properties": {
+          "category": {
+            "type": "string",
+            "enum": [
+              "feeds",
+              "sites",
+              "customLines",
+              "managedLines",
+              "lives",
+              "tags"
+            ]
+          },
+          "action": {
+            "type": "string",
+            "enum": [
+              "created",
+              "updated"
+            ]
+          },
+          "name": {
+            "type": "string",
+            "minLength": 1
+          },
+          "previousName": {
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "category",
+          "action",
+          "name",
+          "previousName"
+        ],
+        "additionalProperties": false
+      },
+      "BackupImportResult": {
+        "type": "object",
+        "properties": {
+          "applied": {
+            "type": "boolean"
+          },
+          "token": {
+            "type": "string",
+            "minLength": 1
+          },
+          "counts": {
+            "type": "object",
+            "properties": {
+              "feeds": {
+                "$ref": "#/components/schemas/BackupItemCounts"
+              },
+              "sites": {
+                "$ref": "#/components/schemas/BackupItemCounts"
+              },
+              "customLines": {
+                "$ref": "#/components/schemas/BackupItemCounts"
+              },
+              "managedLines": {
+                "$ref": "#/components/schemas/BackupItemCounts"
+              },
+              "lives": {
+                "$ref": "#/components/schemas/BackupItemCounts"
+              },
+              "tags": {
+                "$ref": "#/components/schemas/BackupItemCounts"
+              }
+            },
+            "required": [
+              "feeds",
+              "sites",
+              "customLines",
+              "managedLines",
+              "lives",
+              "tags"
+            ],
+            "additionalProperties": false
+          },
+          "details": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/BackupChange"
+            }
+          }
+        },
+        "required": [
+          "applied",
+          "token",
+          "counts",
+          "details"
         ],
         "additionalProperties": false
       },

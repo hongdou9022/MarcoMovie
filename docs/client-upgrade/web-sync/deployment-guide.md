@@ -2,14 +2,18 @@
 
 **本轮仅本地验证。没有远程迁移、部署、真实账号压测或 Web Git 推送。** 不要把仓库示例 binding ID 当作真实线上资源。
 
+## 订阅存储（CT-19）
+
+当前 Web 默认只用 D1 存储订阅快照和加密采集缓存。已具备 0010 表结构的站点升级时，先备份并应用 `0011_catalog_storage.sql`。旧桶切换、按账号验证与回退步骤见 [Web 说明](../../../web/README.md#订阅存储与旧站升级)。下方 0007 是观影同步功能的起始迁移。现有站请先核对迁移记录和实际结构，避免重跑已应用的脚本。
+
 ## 本地验证
-在 `web/` 用锁文件执行 `npm ci`，依次执行 `npm test`、`npm run typecheck`、`npm run test:integration`、`npm run test:browser`、`npm run test:capacity`、`npm run preflight`。根目录三项守卫见 [验证报告](verification-report.md)。测试自动创建隔离的本地 D1/模拟 R2、Queue、DO；不要传入生产数据、正式账号或持久化目录。手工演练可用 `npx wrangler d1 migrations apply cloudtv-local --local`。禁止以 `--remote` 代替本地命令。预检使用 dry-run，不代表部署。
+在 `web/` 用锁文件执行 `npm ci`，依次执行 `npm test`、`npm run typecheck`、`npm run test:integration`、`npm run test:browser`、`npm run test:capacity`、`npm run preflight`。根目录三项守卫见 [验证报告](verification-report.md)。测试自动创建隔离的本地 D1、Queue、DO，仅存储切换用例模拟 R2。不要传入生产数据、正式账号或持久化目录。全新隔离库手工演练可用 `npx wrangler d1 migrations apply cloudtv-local --local`。禁止以 `--remote` 代替本地命令。预检使用 dry-run，不代表部署。
 
 ## 需要单独批准的发布顺序
-1. 值班人核实目标账号、环境、D1/私有 R2、Queue/DLQ、SQLite Durable Object、一个 5 分钟 Cron 及绑定；备份并验证恢复点，记录旧版 Worker 标识及现有用量。在数据量相近的预发布库先测索引创建时间和锁占用。
+1. 值班人核实目标账号、环境、D1、Queue/DLQ、SQLite Durable Object 和两个 Cron（每日及每 5 分钟）。仅在使用 R2 或切换存储时核对私有桶绑定。备份并验证恢复点，记录旧版 Worker 标识及现有用量。在数据量相近的预发布库先测索引创建时间和锁占用。
 2. 保持 LIBRARY_SYNC_ENABLED 关闭；先按现有顺序应用迁移至 `0007_library.sql`。它新增带外键的观影表/触发器/索引、及原有轮询与定时查询的索引；不导入旧 WebDAV 或客户端数据，不改旧主体数据。验证旧账号、订阅、轮询、队列和定时业务仍正常。
-3. 将独立、足够熵的随机密钥存入目标环境的 secret 管理器（建议至少 32 随机字节编码成文本），绑定为 `LIBRARY_PAGE_SECRET`，不要复用账号、快照或其他 secret，不要把值提交或打印。发布兼容 Worker 后，只有显式字符串 `LIBRARY_SYNC_ENABLED=1` 且密钥长度至少 32 字符才开放。现有 STAGE/CATALOG_KEY、DB/SNAPSHOTS/JOBS/PUBLISHER 等保持原职责。默认关闭。
-4. 使用两个合成账号、三种原生设备在隔离预发布执行 [验证矩阵](verification.md)，特别是跨账号、回执丢失、撤销、5000 进度、权重/沿用、旧 TV 配对、采集发布和 00:00 时区。校验 D1 dashboard 实际行数、P95/P99、CPU >10ms 错误、limit、R2、DO、Queues/Wakeups、Cron 失败/重试，观察至少一个采集周期及 GC 周期；未达到门槛不要正式开放。
+3. 将独立、足够熵的随机密钥存入目标环境的 secret 管理器（建议至少 32 随机字节编码成文本），绑定为 `LIBRARY_PAGE_SECRET`，不要复用账号、快照或其他 secret，不要把值提交或打印。发布兼容 Worker 后，只有显式字符串 `LIBRARY_SYNC_ENABLED=1` 且密钥长度至少 32 字符才开放。保留 STAGE、CATALOG_KEY、DB、JOBS、PUBLISHER 等现有绑定。SNAPSHOTS 为可选的私有桶。观影同步默认关闭。
+4. 使用两个合成账号、三种原生设备在隔离预发布执行 [验证矩阵](verification.md)，特别是跨账号、回执丢失、撤销、5000 进度、权重/沿用、旧 TV 配对、采集发布和 00:00 时区。校验 D1 dashboard 实际行数、P95/P99、CPU >10ms 错误、limit、R2（如启用）、DO、Queues/Wakeups、Cron 失败/重试，观察至少一个采集周期及 GC 周期；未达到门槛不要正式开放。
 5. 客户端版本必须先识别能力门和错误码。上线后记录告警阈值（全站 50k D1 写/日内部目标、模块 20k、Workers 50k 请求预警），检查剩余免费额度与账号内其他应用，不对真实服务跑负载。
 
 ## 回退

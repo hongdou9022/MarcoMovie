@@ -1,4 +1,5 @@
 import { Hono } from "hono";
+import { getObject, putObject, removeObject } from "./catalog-storage";
 import { pinNames, pinText } from "../../shared/feed-names.mjs";
 import {
   type AppEnv,
@@ -45,7 +46,7 @@ async function key(e: Environ) {
     "decrypt",
   ]);
 }
-async function seal(e: Environ, s: string) {
+export async function seal(e: Environ, s: string) {
   const iv = crypto.getRandomValues(new Uint8Array(12));
   return (
     b64(iv) +
@@ -61,7 +62,7 @@ async function seal(e: Environ, s: string) {
     )
   );
 }
-async function open(e: Environ, s: string) {
+export async function open(e: Environ, s: string) {
   const [iv, enc] = s.split(".");
   return new TextDecoder().decode(
     await crypto.subtle.decrypt(
@@ -115,9 +116,9 @@ async function resourceKey(u: string) {
 type ReplayBody = { etag: string; modified: string; body: string };
 async function previous(e: Environ, k: string): Promise<ReplayBody | null> {
   try {
-    const obj = await e.SNAPSHOTS.get(k);
-    if (!obj || obj.size > 2100000) return null;
-    const v = JSON.parse(await open(e, await obj.text()));
+    const body = await getObject(e, k);
+    if (!body || body.length > 2100000) return null;
+    const v = JSON.parse(await open(e, body));
     if (
       typeof v.body !== "string" ||
       typeof v.etag !== "string" ||
@@ -166,7 +167,7 @@ function feedError(error: unknown) {
 }
 // Read all six filters from the same feed revision, including on 304 replay.
 // Omitted PATCH/preview fields inherit the saved rule. An empty value clears it.
-function feedRules(body: Record<string, unknown>, saved?: Record<string, unknown> | null) {
+export function feedRules(body: Record<string, unknown>, saved?: Record<string, unknown> | null) {
   function read(key: string, column = key) {
     const value = body[key] ?? saved?.[column] ?? "";
     if (typeof value !== "string" && !(Array.isArray(value) && value.every(v => typeof v === "string")))
@@ -289,10 +290,8 @@ export async function collect(
           modified = validator(response.headers.get("Last-Modified"));
         if (etag || modified) {
           const value = JSON.stringify({ etag, modified, body: rawBody });
-          await e.SNAPSHOTS.put(cacheKey, await seal(e, value), {
-            httpMetadata: { cacheControl: "private, no-store" },
-          });
-        } else if (prior) await e.SNAPSHOTS.delete(cacheKey);
+          await putObject(e, cacheKey, await seal(e, value));
+        } else if (prior) await removeObject(e, cacheKey);
       }
       return { data, u };
     }

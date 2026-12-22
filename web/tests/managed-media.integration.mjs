@@ -17,7 +17,7 @@ let upstream = {sites:[site],lives:[{name:"卫视",url:"./public.txt"},{name:"�
 const assets = resolve("dist/admin");
 const mf = new Miniflare({
   modules:true,script:bundle,compatibilityDate:"2025-11-01",
-  d1Databases:["DB"],r2Buckets:["SNAPSHOTS"],
+  d1Databases:["DB"],
   durableObjects:{PUBLISHER:{className:"PublishCoordinator",useSQLite:true}},
   queueProducers:{JOBS:"media-qa"},queueConsumers:{"media-qa":{maxBatchSize:1,maxBatchTimeout:0}},
   bindings:{STAGE:"local",BOOTSTRAP_SECRET:bootstrap,CATALOG_KEY:randomBytes(32).toString("base64"),METADATA_KEY:randomBytes(32).toString("base64")},

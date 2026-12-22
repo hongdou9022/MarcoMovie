@@ -19,13 +19,13 @@ export default {queue:worker.queue,scheduled:worker.scheduled, async fetch(req,e
  }};
  const e={...env,DB:db,JOBS:env.JOBS??{send:async()=>{}},PUBLISHER:env.PUBLISHER??{idFromName:x=>x,get:()=>({fetch:async()=>new Response(null,{status:204})})}};let r; const path=new URL(req.url).pathname;
  if(path.startsWith('/_fixture_background/')){
-   let queue=0,doCalls=0,r2puts=0,r2gets=0;
-   const f={...e,JOBS:{send:async()=>{queue++}},PUBLISHER:{idFromName:x=>x,get:()=>({fetch:async()=>{doCalls++;return new Response(null,{status:204})}})},SNAPSHOTS:{put:async(...a)=>{r2puts++;return env.SNAPSHOTS.put(...a)},get:async(...a)=>{r2gets++;return env.SNAPSHOTS.get(...a)}}};
+   let queue=0,doCalls=0;
+   const f={...e,JOBS:{send:async()=>{queue++}},PUBLISHER:{idFromName:x=>x,get:()=>({fetch:async()=>{doCalls++;return new Response(null,{status:204})}})}};
    if(path.endsWith('/day'))await daily(f,Number(new URL(req.url).searchParams.get('ms')));
    else if(path.endsWith('/publish'))await publish(f,'default',true);
    else if(path.endsWith('/fetch'))await runFetch(f,new URL(req.url).searchParams.get('run'));
    else throw Error('fixture');
-   r=Response.json({queue,doCalls,r2puts,r2gets});
+   r=Response.json({queue,doCalls});
  }else
  if(new URL(req.url).pathname==='/_fixture_tick'){await maintainLibrary(e,Date.now());r=new Response('{}')}else r=await worker.fetch(req,e,ctx);
  let response=new Response(r.body,r);response.headers.set('x-fixture-d1',[queries,reads,writes].join(','));response.headers.set('x-fixture-statements',JSON.stringify(per));return response
@@ -34,7 +34,12 @@ export async function fixture({on=true,upgrade=false,deferIdentity=false,reopen=
  const b=(await build({stdin:{contents:wrapper,resolveDir:process.cwd(),sourcefile:'fixture.ts',loader:'ts'},write:false,bundle:true,format:'esm',platform:'browser',external:['cloudflare:workers']})).outputFiles[0].text;
  const serviceBindings={ASSETS:()=>new Response('')};
  if(afterReceiptRead)serviceBindings.AFTER_RECEIPT_READ=afterReceiptRead;
- const mf=new Miniflare({modules:true,script:b,compatibilityDate:'2025-11-01',d1Databases:['DB'],...(persist?{d1Persist:persist}:{}),r2Buckets:['SNAPSHOTS'],serviceBindings,bindings:{STAGE:'local',CATALOG_KEY:randomBytes(32).toString('base64'),LIBRARY_SYNC_ENABLED:on?'1':'0',LIBRARY_IDENTITY_ENABLED:identityMode,LIBRARY_IDENTITY_ACCOUNTS:identityAccounts.join(','),LIBRARY_PAGE_SECRET:pageSecret},outboundService:req=>new URL(req.url).hostname==='example.test'?Response.json({sites:Array.from({length:100},(_,i)=>({key:'demo_'+i,name:'Demo '+i,type:1,api:'https://media.example.invalid/api/'+i}))}):new Response(null,{status:403})});
+ const mf=new Miniflare({modules:true,script:b,compatibilityDate:'2025-11-01',d1Databases:['DB'],...(persist?{d1Persist:persist}:{}),serviceBindings,bindings:{STAGE:'local',CATALOG_KEY:randomBytes(32).toString('base64'),LIBRARY_SYNC_ENABLED:on?'1':'0',LIBRARY_IDENTITY_ENABLED:identityMode,LIBRARY_IDENTITY_ACCOUNTS:identityAccounts.join(','),LIBRARY_PAGE_SECRET:pageSecret},outboundService:req=>{
+   if(new URL(req.url).hostname!=='example.test')return new Response(null,{status:403});
+   const headers={etag:'"synthetic-catalog-v1"'};
+   if(req.headers.get('if-none-match')===headers.etag)return new Response(null,{status:304,headers});
+   return Response.json({sites:Array.from({length:100},(_,i)=>({key:'demo_'+i,name:'Demo '+i,type:1,api:'https://media.example.invalid/api/'+i}))},{headers});
+ }});
  await mf.ready;const db=await mf.getD1Database('DB');
  const migrations=(await readdir('migrations')).filter(f=>/^\d{4}_.+\.sql$/.test(f)).sort();
  for(const f of reopen?[]:migrations){if(deferIdentity&&f.startsWith('0008'))continue;if(f.startsWith('0007')&&upgrade)await db.prepare("INSERT INTO users(id,username,role,password_hash,created_at) VALUES('prior','prior','vip','synthetic-unused',0)").run();await db.exec((await readFile('migrations/'+f,'utf8')).split(/\r?\n/).filter(x=>x.trim()&&!x.trim().startsWith('--')).join('\n'))}

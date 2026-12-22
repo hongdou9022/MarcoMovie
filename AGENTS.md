@@ -3,6 +3,7 @@
 ## CloudTV 客户端升级项目记忆（2026-12-22）
 
 - 先读 [CT-10 至 CT-15 实施与复测](docs/client-upgrade/android-library/ct10-15.md)。工作目录 CloudTV，New 开发，Old 与 PandaTV 只读。继续复用 New/web 已配置的本机 8787 和同一个持久目录。MuMu 的 18942 只转发 HTTPS，不能另起空站替代，也不要在原库自动应用 0008 或重建管理员。当前构建以 [ct10-13 清单](docs/client-upgrade/android-library/al14-evidence/build-ct10-13.json)及[隔离包核对](docs/client-upgrade/android-library/al14-evidence/ct10-13-qa.json)为准，下方旧构建号与 SHA 是历史记录。
+- [CT-19 订阅存储](web/README.md#订阅存储与旧站升级)已在原 8787 单独应用 0011 并校验 14 份快照，默认 D1，无 R2 绑定。保留原持久目录和密钥，勿重复迁移。CT-18 片源配置可在「系统 → 数据导入导出」备份，范围不含账号与观影数据。
 - 已确认并落地账号和播放器设计。可播放卡片直达播放页，保留特殊入口、选集、分季与资料操作。直播随网站目录同步，TMDB、MDBList 使用账号私有设置。网盘集中授权仅评估，现有凭证留在本机。后续按 [TODO](docs/client-upgrade/android-library/TODO.md) 推进。
 
 - [CT-07A TV 独立移植](docs/client-upgrade/android-library/ct07tv.md)接入 Old 的固定版脚本，保留 TV 默认关闭、单剧设置和自定义服务。MuMu #3 实测腾讯、爱奇艺、优酷、360 分集补号，B 站曾拒绝请求、冷却后上屏。常用隔离包已原位更新，保留账号、20 条线路和原历史。TV 当前开发包与常用隔离包分别核对 build-ct07tv-tv.json 和 ct07tv-qa.json。旧的 phase2 数据只对应当时构建。

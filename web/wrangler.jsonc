@@ -2,7 +2,8 @@
   "$schema": "node_modules/wrangler/config-schema.json",
   "name": "cloudtv-local",
   "vars": {
-    "STAGE": "local"
+    "STAGE": "local",
+    "CATALOG_STORAGE": "d1"
   },
   "d1_databases": [
     {
@@ -10,12 +11,6 @@
       "database_name": "cloudtv-local",
       "database_id": "00000000-0000-4000-8000-000000000001",
       "migrations_dir": "migrations"
-    }
-  ],
-  "r2_buckets": [
-    {
-      "binding": "SNAPSHOTS",
-      "bucket_name": "cloudtv-local-private"
     }
   ],
   "queues": {
@@ -71,7 +66,8 @@
     "staging": {
       "name": "cloudtv-staging",
       "vars": {
-        "STAGE": "staging"
+        "STAGE": "staging",
+        "CATALOG_STORAGE": "d1"
       },
       "d1_databases": [
         {
@@ -79,12 +75,6 @@
           "database_name": "cloudtv-staging",
           "database_id": "00000000-0000-4000-8000-000000000002",
           "migrations_dir": "migrations"
-        }
-      ],
-      "r2_buckets": [
-        {
-          "binding": "SNAPSHOTS",
-          "bucket_name": "cloudtv-staging-private"
         }
       ],
       "queues": {
@@ -120,7 +110,8 @@
     "production": {
       "name": "cloudtv-production",
       "vars": {
-        "STAGE": "production"
+        "STAGE": "production",
+        "CATALOG_STORAGE": "d1"
       },
       "d1_databases": [
         {
@@ -128,12 +119,6 @@
           "database_name": "cloudtv-production",
           "database_id": "00000000-0000-4000-8000-000000000003",
           "migrations_dir": "migrations"
-        }
-      ],
-      "r2_buckets": [
-        {
-          "binding": "SNAPSHOTS",
-          "bucket_name": "cloudtv-production-private"
         }
       ],
       "queues": {

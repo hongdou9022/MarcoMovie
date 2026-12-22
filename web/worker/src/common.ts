@@ -1,7 +1,8 @@
 import type { Context } from "hono";
 export type Environ = {
   DB: D1Database;
-  SNAPSHOTS: R2Bucket;
+  SNAPSHOTS?: R2Bucket;
+  CATALOG_STORAGE?: "d1" | "r2";
   ASSETS: Fetcher;
   JOBS: Queue<Job>;
   PUBLISHER: DurableObjectNamespace;
@@ -65,7 +66,7 @@ export function revision(v: unknown): number {
     fail(400, "invalid");
   return v;
 }
-export async function json(c: C) {
+export async function json(c: C, limit = 262144) {
   if (!c.req.header("content-type")?.startsWith("application/json"))
     fail(415, "invalid_content_type");
   const reader = c.req.raw.body?.getReader();
@@ -76,7 +77,7 @@ export async function json(c: C) {
     const part = await reader.read();
     if (part.done) break;
     size += part.value.length;
-    if (size > 262144) {
+    if (size > limit) {
       await reader.cancel();
       fail(413, "body_too_large");
     }

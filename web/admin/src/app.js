@@ -1,6 +1,7 @@
 
 import {createApp,h,cloneVNode,ref,shallowRef,reactive,computed,onMounted,nextTick} from "vue";
 import {browserSession} from "./browser-session.js";
+import {BackupPage} from "./backup-page.js";
 import {pinNames,pinText} from "../../shared/feed-names.mjs";
 import "./style.css";
 
@@ -14,6 +15,7 @@ const pages = {
  metadata:{name:"影视元数据",icon:"◫",desc:"设置当前账号的剧照、简介与评分。客户端登录或刷新网站订阅后使用。"},
  devices:{name:"设备与设置",icon:"▣",desc:"管理登录设备、密码和客户端同步。"},
  users:{name:"用户管理",icon:"♙",desc:"添加大会员、重置大会员密码或删除账号。"},
+ backup:{name:"数据导入导出",icon:"⇅",desc:"将片源配置备份到本地，或从 CloudTV 备份文件恢复。"},
  jobs:{name:"任务记录",icon:"≡",desc:"追踪采集与发布任务，查看结果及重试。"},
 };
 const newPasswordMinLength=7;
@@ -141,7 +143,7 @@ createApp({
   onMounted(startup);
   function choose(p){
     return run(async()=>{
-      if((p==="users"||p==="jobs")&&!isAdmin.value)return;
+      if(["users","jobs","backup"].includes(p)&&!isAdmin.value)return;
       page.value=p;snapshot.value=null;rawView.value=false;other.value=[];clearTable();profile.value=null;settingsTab.value="devices";await load();
     });
   }
@@ -825,7 +827,7 @@ createApp({
     h("aside",{class:"sidebar"},[
       brand(),h("nav",{"aria-label":"工作台导航"},[
        h("p",{class:"nav-label"},"片源管理"),...categories.map(navItem),navItem("live"),navItem("preview"),
-       h("p",{class:"nav-label"},"系统"),navItem("metadata"),navItem("devices"),...(admin?[navItem("users"),navItem("jobs")]:[])
+       h("p",{class:"nav-label"},"系统"),navItem("metadata"),navItem("devices"),...(admin?[navItem("users"),navItem("backup"),navItem("jobs")]:[])
       ]),
       h("div",{class:"sidebar-foot"},[h("b","● 客户端同步"),h("small","使用同一账号登录即可同步。")])
     ]),
@@ -847,7 +849,7 @@ createApp({
           admin&&id==="users"?button("添加大会员",addMember,{class:"primary","data-action":"new-member"}):null,
         ])
        ]),
-       ...message(),cat?itemTable(id):id==="live"?livePage():id==="metadata"?metadataPage():id==="preview"?subscriptionPreview():id==="users"?people():id==="devices"?devices():jobs()
+       ...message(),admin&&id==="backup"?h(BackupPage,{request:req,reload:load}):cat?itemTable(id):id==="live"?livePage():id==="metadata"?metadataPage():id==="preview"?subscriptionPreview():id==="users"?people():id==="devices"?devices():jobs()
      ])
     ])
    ]);

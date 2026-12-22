@@ -35,7 +35,7 @@ import {
 import { publishable } from "./feeds";
 import { normalizeLive, isLivePayload } from "./live.mjs";
 
-function livePayload(value: unknown) {
+export function livePayload(value: unknown) {
   if (!publishable(value)) fail(400, "invalid_live");
   try {
     const source = normalizeLive(value);
@@ -43,7 +43,7 @@ function livePayload(value: unknown) {
   } catch { /* invalid field or URL */ }
   return fail(400, "invalid_live");
 }
-function sitePayload(site: unknown) {
+export function sitePayload(site: unknown) {
   let payload: { name: string; type: number; api: string; jar?: string };
   try {
     payload = normalizeSite(site, "https://invalid.invalid/");
@@ -57,6 +57,35 @@ function sitePayload(site: unknown) {
       /[?#@]/.test(payload.api) || !publishable(site) || !publishable(payload))
     return fail(400, "unpublishable_site");
   return payload;
+}
+
+export function checkSiteMetadata(metadata: Record<string, unknown>) {
+  const valid = [
+    "legacyKey",
+    "remark",
+    "isHomeSearch",
+    "isDefault",
+    "legacyProxy",
+  ];
+  if (!Object.keys(metadata).every((k) => valid.includes(k)))
+    fail(400, "invalid_site_metadata");
+  for (const [k, max] of [
+    ["legacyKey", 128],
+    ["remark", 400],
+  ] as const)
+    if (
+      metadata[k] !== undefined &&
+      (typeof metadata[k] !== "string" || metadata[k].length > max)
+    )
+      fail(400, "invalid_site_metadata");
+  for (const k of ["isHomeSearch", "isDefault"])
+    if (metadata[k] !== undefined && typeof metadata[k] !== "boolean")
+      fail(400, "invalid_site_metadata");
+  if (
+    metadata.legacyProxy !== undefined &&
+    metadata.legacyProxy !== "off" && metadata.legacyProxy !== "not_carried"
+  )
+    fail(400, "unsupported_proxy");
 }
 
 function selectedIds(x: unknown): x is string[] {
@@ -616,32 +645,7 @@ export function subscriptions(app: Hono<AppEnv>) {
             ...(previous ? JSON.parse(previous.settings) : {}),
             ...(b.metadata ?? {}),
           };
-          const valid = [
-            "legacyKey",
-            "remark",
-            "isHomeSearch",
-            "isDefault",
-            "legacyProxy",
-          ];
-          if (!Object.keys(metadata).every((k) => valid.includes(k)))
-            fail(400, "invalid_site_metadata");
-          for (const [k, max] of [
-            ["legacyKey", 128],
-            ["remark", 400],
-          ] as const)
-            if (
-              metadata[k] !== undefined &&
-              (typeof metadata[k] !== "string" || metadata[k].length > max)
-            )
-              fail(400, "invalid_site_metadata");
-          for (const k of ["isHomeSearch", "isDefault"])
-            if (metadata[k] !== undefined && typeof metadata[k] !== "boolean")
-              fail(400, "invalid_site_metadata");
-          if (
-            metadata.legacyProxy !== undefined &&
-            !["off", "not_carried"].includes(metadata.legacyProxy)
-          )
-            fail(400, "unsupported_proxy");
+          checkSiteMetadata(metadata);
           if (metadata.isDefault)
             batch.push(
               sql(

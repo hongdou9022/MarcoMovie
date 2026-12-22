@@ -41,8 +41,9 @@ let fixtureSites = [
     api: "https://media.example.invalid/b",
   },
 ];
-const makeFixture = () => new Miniflare({
+const makeFixture = (onOutbound) => new Miniflare({
   outboundService: async (req) => {
+    onOutbound?.();
     const tvbox = req.headers.get("user-agent") === "okhttp/3.15";
     if (req.url === mixedFeedUrl) {
       const etag = '"mixed-rules-v1"';
@@ -119,7 +120,6 @@ const makeFixture = () => new Miniflare({
   script: bundle,
   compatibilityDate: "2025-11-01",
   d1Databases: ["DB"],
-  r2Buckets: ["SNAPSHOTS"],
   durableObjects: {
     PUBLISHER: { className: "PublishCoordinator", useSQLite: true },
   },
@@ -169,8 +169,8 @@ function check(ok, desc) {
 const root = await mf.ready;
 const db = await mf.getD1Database("DB");
 const pw = "synthetic-only-" + randomBytes(16).toString("hex");
-async function call(path, method = "GET", body, who, headers = {}) {
-  const r = await mf.dispatchFetch(new URL(path, root), {
+async function call(path, method = "GET", body, who, headers = {}, worker = mf) {
+  const r = await worker.dispatchFetch(new URL(path, await worker.ready), {
     method,
     headers: {
       ...(body === undefined ? {} : { "Content-Type": "application/json" }),
@@ -179,7 +179,7 @@ async function call(path, method = "GET", body, who, headers = {}) {
     },
     ...(body === undefined ? {} : { body: JSON.stringify(body) }),
   });
-  if (measureBaseline && r.status<400) {
+  if (worker === mf && measureBaseline && r.status<400) {
     const stats=r.headers.get("x-fixture-d1");
     if(stats){
       const [queries,reads,writes]=stats.split(",").map(Number);
@@ -199,6 +199,142 @@ async function call(path, method = "GET", body, who, headers = {}) {
     v = t;
   }
   return { status: r.status, b: v, headers: r.headers };
+}
+async function checkCatalogBackup(admin, member, mixedId) {
+  const path = "/api/v2/admin/backup", restore = path + "/import";
+  for (const [who, status] of [[undefined, 401], [member.accessToken, 403]]) {
+    assert.equal((await call(path, "GET", undefined, who)).status, status);
+    assert.equal((await call(restore, "POST", {}, who)).status, status);
+  }
+  check(true, "catalog export and import require an administrator, even for previews");
+
+  // Enrich the existing mixed feed, then round-trip into a new database with another CATALOG_KEY.
+  const source = (url, method, body) => call("/api/v2/admin/" + url, method, body, admin.accessToken);
+  const site = await source("sites", "POST", {
+    site: { name: "Backup site", type: 1, api: "https://media.example.invalid/site" },
+    metadata: { legacyKey: "backup-site", isHomeSearch: true, remark: "site note" },
+  });
+  const live = await source("custom-lines", "POST", {
+    live: { name: "Manual live", url: "https://media.example.invalid/live.m3u" }, enabled: false,
+  });
+  const label = await source("tags", "POST", { name: "Backup tag" });
+  let requests = 0;
+  const target = makeFixture(() => requests++);
+  try {
+    const tags = { operation: "add", tagIds: [label.b.id] };
+    const managed = (await db.prepare("SELECT id FROM lines WHERE feed_id=? ORDER BY ordinal LIMIT 1")
+      .bind(mixedId).first()).id;
+    for (const [category, id] of [["feeds", mixedId], ["subscription_lines", managed]]) {
+      assert.equal((await source("catalog/batch", "PATCH", {
+        category, ids: [id], tags, remark: "backup note", priority: 72,
+      })).status, 200);
+    }
+    const exported = await source("backup", "GET");
+    const backup = exported.b, dump = JSON.stringify(backup);
+    check(exported.status === 200 && exported.headers.get("cache-control")?.includes("no-store") &&
+      backup.format === "cloudtv.catalog" && backup.version === 1 && Number.isFinite(Date.parse(backup.exportedAt)) &&
+      ![pw, bootstrap, admin.accessToken, "admin_test", "A_test", "admin-windows", "url_cipher", "password_hash",
+        "fixture-private"].some(value => dump.includes(value)),
+      "admin backup is versioned, non-cacheable and excludes account, device and session data");
+    const targetDB = await target.getD1Database("DB");
+    await applyMigrations(targetDB);
+    const request = (url, method, body, token) => call(url, method, body, token, {}, target);
+    const account = { username: "restore_admin", password: pw };
+    assert.equal((await request("/api/v2/bootstrap", "POST", account, bootstrap)).status, 201);
+    const token = (await request("/api/v2/auth/login", "POST", {
+      ...account, clientKind: "windows", installationId: "restore-window",
+    })).b.accessToken;
+    const read = async () => (await request(path, "GET", undefined, token)).b;
+    const load = (data, mode = "merge", confirm) =>
+      request(restore, "POST", { backup: data, mode, confirm }, token);
+    const preview = (await load(backup)).b;
+    const categories = ["feeds", "sites", "customLines", "managedLines", "lives", "tags"];
+    const empty = await read();
+    check(preview.applied === false && !!preview.token && categories.every(k => preview.counts[k].created > 0) &&
+      !empty.feeds.length && !empty.lines.length && !empty.tags.length,
+      "preview counts all six categories without writing the destination");
+    const invalid = structuredClone(backup);
+    invalid.lines.at(-1).payload.headers = { Authorization: "fixture-private" };
+    const bad = await load(invalid);
+    check(bad.status === 400 && bad.b.error === "invalid_backup" &&
+      !JSON.stringify(bad.b).includes("fixture-private") && !(await read()).lines.length,
+      "a private payload fails validation without reflecting the value or restoring a partial catalog");
+
+    const imported = await load(backup, "merge", preview.token);
+    assert.equal(imported.status, 200);
+    const restored = await read();
+    const feed = restored.feeds.find(row => row.url === mixedFeedUrl);
+    const tag = restored.tags.find(row => row.name === "Backup tag");
+    const linked = restored.lines.filter(row => row.feedId === feed?.id);
+    const state = await targetDB.prepare("SELECT (SELECT count(*) FROM users) users, (SELECT count(*) FROM runs) runs, (SELECT count(*) FROM outbox WHERE kind='fetch') fetches").first();
+    check(imported.b.applied && requests === 0 && state.users === 1 && !state.runs && !state.fetches &&
+      restored.lines.length === backup.lines.length && restored.feeds.length === backup.feeds.length &&
+      feed?.liveIncludeList === "禁b" && feed.includeList === "禁a" && feed.tags.includes(tag.id) &&
+      linked.length === 4 && linked.filter(row => row.payload.url).length === 2 &&
+      linked.some(row => row.priorityOverride === 72 && row.remark === "backup note" && row.tags.includes(tag.id)) &&
+      restored.lines.some(row => row.settings?.legacyKey === "backup-site" && row.settings.isHomeSearch) &&
+      restored.lines.some(row => row.payload.name === "Manual live" && !row.enabled),
+      "cross-key restore retains rules, managed links, tags, priorities, site metadata and live flags without fetching");
+    const repeat = (await load(backup)).b;
+    check(categories.every(k => repeat.counts[k].created === 0 && repeat.counts[k].updated === 0 &&
+      repeat.counts[k].skipped === preview.counts[k].created), "repeat merge is idempotent");
+
+    const edited = structuredClone(backup);
+    edited.feeds.find(row => row.url === mixedFeedUrl).remark = "changed note";
+    const skipped = (await load(edited)).b;
+    check(skipped.counts.feeds.updated === 0 && skipped.counts.feeds.skipped === backup.feeds.length,
+      "merge preserves matched destination feeds even when the uploaded settings differ");
+    const plan = (await load(edited, "update")).b;
+    const changed = await load(backup, "update", plan.token);
+    check(plan.counts.feeds.updated === 1 && changed.status === 409 && changed.b.error === "backup_changed" &&
+      (await read()).feeds.find(row => row.url === mixedFeedUrl).remark === "backup note",
+      "a preview confirmation cannot be reused for different data");
+    const result = await load(edited, "update", plan.token);
+    const updated = await read();
+    check(result.b.applied && !requests && updated.feeds.find(row => row.id === feed.id).remark === "changed note" &&
+      updated.lines.length === restored.lines.length &&
+      (await source("backup", "GET")).b.feeds.find(row => row.id === mixedId).remark === "backup note",
+      "confirmed update changes the matched entry in the destination only");
+
+    const remapped = structuredClone(updated);
+    const movedFeed = remapped.feeds.find(f=>f.id===mixedId);
+    movedFeed.id = "other-installation-feed";
+    for (const line of remapped.lines.filter(l => l.feedId === mixedId)) {
+      line.feedId = movedFeed.id;
+      line.id = "other-" + line.id;
+    }
+    movedFeed.remark = "new from another installation";
+    const replan = (await load(remapped, "update")).b;
+    check(replan.counts.feeds.updated === 1 && replan.details.length === 1 &&
+      replan.details[0].name === movedFeed.name && !JSON.stringify(replan.details).includes(mixedFeedUrl),
+      "natural feed and child identities match across installations and only names appear in the preview");
+    await targetDB.prepare("UPDATE feeds SET remark='changed during preview' WHERE id=?").bind(mixedId).run();
+    const stale = await load(remapped, "update", replan.token);
+    check(stale.status === 409 && stale.b.error === "backup_changed" &&
+      (await read()).feeds.find(f=>f.id===mixedId).remark === "changed during preview",
+      "in-flight catalog changes invalidate the preview without overwriting newer edits");
+    const orphan = structuredClone(updated);
+    orphan.lines.find(row=>row.feedId===mixedId).feedId = "not-in-backup";
+    check((await load(orphan)).status === 400, "broken feed references reject the whole backup");
+
+    const large = structuredClone(updated);
+    const template = large.lines.find(row=>row.kind==="sites");
+    for(let n=0;n<650;n++) {
+      const key = "restored-site-"+n;
+      large.lines.push({...template,id:key,identity:key,remark:"x".repeat(390),settings:null,
+        payload:{name:key,type:1,api:"https://media.example.invalid/backup/"+n}});
+    }
+    const bulk = (await load(large)).b;
+    const bulkResult = await load(large,"merge",bulk.token);
+    check(JSON.stringify(large).length>262144 && bulkResult.b.applied && bulkResult.b.counts.sites.created===650 &&
+      (await read()).lines.length===large.lines.length, "bulk restore includes snapshots beyond the usual request limit");
+
+  } finally {
+    await target.dispose();
+    await source("tags/" + label.b.id, "DELETE");
+    await source("sites/" + site.b.id, "DELETE");
+    await source("custom-lines/" + live.b.id, "DELETE");
+  }
 }
 try {
   await applyMigrations(db);
@@ -400,6 +536,26 @@ try {
     a.accessToken,
   );
   check(cfg.b.sites?.length === 1, "A has public line");
+  const stored = await db.prepare(
+    "SELECT c.body FROM snapshots s JOIN targets t ON t.id=s.target_id AND t.published=s.revision " +
+    "JOIN catalog_chunks c ON c.object_key=s.object_key WHERE t.id='default' ORDER BY c.part",
+  ).all();
+  check(stored.results.map(r => r.body).join("") === JSON.stringify(cfg.b),
+    "default snapshot bytes are stored in D1 without an object bucket");
+  // Simulate a legacy pointer with no bound bucket and no local body.
+  const orphanKey = await db.prepare(
+    "SELECT object_key FROM snapshots s JOIN targets t ON t.id=s.target_id AND t.published=s.revision WHERE t.id='default'"
+  ).first("object_key");
+  await db.prepare("DELETE FROM catalog_chunks WHERE object_key=?").bind(orphanKey).run();
+  const recovered = await call("/api/v2/me/subscription/config", "GET", undefined, a.accessToken);
+  check(recovered.status===200 && recovered.headers.get("etag")===cfg.headers.get("etag") &&
+    JSON.stringify(recovered.b)===JSON.stringify(cfg.b) &&
+    (await db.prepare("SELECT body FROM catalog_chunks WHERE object_key=? AND part=0").bind(orphanKey).first("body"))===JSON.stringify(cfg.b),
+    "a missing legacy snapshot is repaired with identical ETag and payload without a bucket");
+  await db.prepare("UPDATE catalog_chunks SET body='damaged' WHERE object_key=?").bind(orphanKey).run();
+  const rebuilt = await call("/api/v2/me/subscription/config", "GET", undefined, a.accessToken);
+  check(rebuilt.status===200 && JSON.stringify(rebuilt.b)===JSON.stringify(cfg.b),
+    "damaged chunks cannot be sent under a published ETag");
   check(
     (
       await call(
@@ -589,8 +745,8 @@ try {
   const page = await trial("https://cms.example.invalid/download");
   check(page.status === 422 && page.b.error === "feed_html" && !JSON.stringify(page.b).includes("fixture-download"),
     "HTML with embedded JSON is rejected without disclosing upstream content");
-  check((await db.prepare("SELECT (SELECT COUNT(*) FROM feeds) + (SELECT COUNT(*) FROM runs) AS n").first()).n === 0 &&
-    !(await (await mf.getR2Bucket("SNAPSHOTS")).list({ prefix: "feed-cache/" })).objects.length,
+  check((await db.prepare("SELECT (SELECT COUNT(*) FROM feeds) + (SELECT COUNT(*) FROM runs) + " +
+    "(SELECT COUNT(*) FROM catalog_chunks WHERE object_key LIKE 'feed-cache/%') AS n").first()).n === 0,
     "previewing a draft creates no feed, job or cached body");
   const feed = (
     await call(
@@ -636,6 +792,12 @@ try {
     .prepare("SELECT id,payload FROM lines WHERE feed_id=? ORDER BY id")
     .bind(feed)
     .all();
+  const cached = await db.prepare(
+    "SELECT object_key,body FROM catalog_chunks WHERE object_key LIKE 'feed-cache/%' ORDER BY part",
+  ).all();
+  check(cached.results.length > 0 && !JSON.stringify(cached.results).includes("192.0.2.10") &&
+    !cached.results.map(r => r.body).join("").includes("Allowed Alpha"),
+    "D1 replay cache uses an opaque key and encrypted contents");
   const draft = await call("/api/v2/admin/feeds/" + feed + "/preview", "POST",
     { url: "https://cms.example.invalid:8443/draft", allowlist: "秒播", denylist: "网盘，短剧" }, admin.accessToken);
   check(draft.b.counts?.sensitive === 0 && draft.b.counts.blacklist === 1 &&
@@ -786,6 +948,7 @@ try {
     check(Object.entries(rules).every(([k,v]) => stored[k] === v) &&
       created.after === 4 && created.vod.pinned === 1 && created.live.pinned === 1,
       "create and edit detail preserve both rule sets and expose separate queued counts");
+    if (!measureBaseline) await checkCatalogBackup(admin, b, saved.id);
     const savedPreview = await request(path + "/preview", "POST", {});
     assert.deepEqual(savedPreview.vod.kept, pinned.vod.kept);
     assert.deepEqual(savedPreview.live.kept, pinned.live.kept);

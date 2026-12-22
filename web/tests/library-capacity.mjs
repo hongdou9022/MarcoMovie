@@ -70,6 +70,10 @@ try{
  await sample('base_publish',async()=>{result.backgroundOps.publish=ok(await x.request(bg+'publish'))});
  ok(await x.request(bg+'day?ms='+(day+DAY)));const nr2=(await db.prepare("SELECT id FROM runs WHERE kind='daily' AND feed_id=? ORDER BY day DESC LIMIT 1").bind(feedId).first()).id;
  await sample('base_feed_unchanged100',async()=>{result.backgroundOps.unchanged=ok(await x.request(bg+'fetch?run='+nr2))});
+ const cache=await db.prepare("SELECT count(DISTINCT object_key) n,sum(length(CAST(body AS BLOB))) bytes FROM catalog_chunks WHERE object_key LIKE 'feed-cache/%'").first();
+ assert.equal(cache.n,1,'unchanged refresh must reuse one local replay key');
+ assert.ok(cache.bytes>0);
+ result.catalogStorage={backend:'d1',feedCacheBytes:cache.bytes};
  const oneRun=await db.prepare("SELECT status,counts FROM runs WHERE id=?").bind(nr2).first();assert.equal(oneRun.status,'success');assert.equal(JSON.parse(oneRun.counts).after,100);
  const beforeCount=(await db.prepare("SELECT count(*) n FROM runs WHERE kind='daily'").first()).n;ok(await x.request(bg+'day?ms='+(day+DAY)));assert.equal((await db.prepare("SELECT count(*) n FROM runs WHERE kind='daily'").first()).n,beforeCount);
  // Explicitly age only this synthetic database, to measure normal scheduled cleanup.
