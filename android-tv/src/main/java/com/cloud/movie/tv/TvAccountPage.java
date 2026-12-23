@@ -21,10 +21,10 @@ import org.json.JSONObject;
 /** Native account workspace. All view and network completions belong to the opening session. */
 final class TvAccountPage extends Dialog {
     private static final ExecutorService IO = Executors.newFixedThreadPool(2);
-    private static final int HOME=0, SOURCES=1, HISTORY=2, DEVICES=3, PAIR=4, MEDIA=5, CONFLICT=6,
-            REVOKE=7, CHOICE=8, CONFIRM=9;
-    private static final String[] NAMES = {"账号概览", "网站线路", "观影同步", "登录设备", "配对手机",
-            "影视元数据", "设置冲突", "撤销设备", "处理冲突", "确认配对"};
+    private static final int HOME=0, SOURCES=1, DEVICES=2, LIVE=3, MEDIA=4, CONFLICT=5,
+            REVOKE=6, CHOICE=7;
+    private static final String[] NAMES = {"账号概览", "网站线路", "登录设备", "直播源",
+            "影视元数据", "设置冲突", "撤销设备", "处理冲突"};
     private static final int BLUE=0xff3797ff, TEAL=0xff00c7b7, PURPLE=0xffac8cfa, AMBER=0xffffab42;
     private final MainActivity a;
     private final CloudTvTvStation session;
@@ -36,9 +36,9 @@ final class TvAccountPage extends Dialog {
     private JSONObject conflicts;
     private JSONArray lives = new JSONArray();
     private Cms.Config loaded;
-    private String domain = "", deviceError = "", selected = "", operationStatus = "";
+    private String domain = "", deviceError = "", selected = "";
     private String updated = "";
-    private boolean working, refreshing;
+    private boolean working, refreshing, mediaOnly;
     private int section, attempt;
     private LinearLayout body, group;
     private ScrollView scroll;
@@ -51,6 +51,14 @@ final class TvAccountPage extends Dialog {
     static void open(MainActivity a) {
         if (a.isFinishing() || a.isDestroyed() || a.privateMode) return;
         new TvAccountPage(a).begin();
+    }
+
+    static void openMedia(MainActivity a) {
+        if (a.isFinishing() || a.isDestroyed() || a.privateMode) return;
+        TvAccountPage page = new TvAccountPage(a);
+        page.mediaOnly = true;
+        page.section = MEDIA;
+        page.begin();
     }
 
     private TvAccountPage(MainActivity a) {
@@ -89,7 +97,7 @@ final class TvAccountPage extends Dialog {
             if (secret != null) secret.setText("");
         });
         render();
-        if (signed) { snapshot(); loadDevices(); }
+        if (signed && !mediaOnly) { snapshot(); loadDevices(); }
     }
 
     private boolean valid() {
@@ -123,8 +131,20 @@ final class TvAccountPage extends Dialog {
                 loaded = catalog;
                 lives = liveList;
                 updated = stamp;
+                boolean hadConflict = conflicts != null && conflicts.length() > 0;
                 if (section != CHOICE) conflicts = data;
-                if (section == SOURCES || section == CONFLICT) render();
+                boolean hasConflict = conflicts != null && conflicts.length() > 0;
+                if (!hasConflict && (section == CONFLICT || section == CHOICE)) {
+                    section = HOME;
+                    focusIndex = 0;
+                    render();
+                    return;
+                }
+                if (section == HOME && hadConflict != hasConflict) {
+                    int current = targets.indexOf(getCurrentFocus());
+                    if (current >= 0) focusIndex = current;
+                    render();
+                } else if (section == SOURCES || section == CONFLICT) render();
                 else updateLabels();
             });
         });
@@ -175,15 +195,14 @@ final class TvAccountPage extends Dialog {
         if (section == HOME) homeFocus = Math.max(0, targets.indexOf(getCurrentFocus()));
         focusIndex = next == HOME ? homeFocus : 0;
         section = next;
-        operationStatus = "";
         render();
         if (next == SOURCES && loaded != a.config) snapshot();
     }
 
     @Override public void onBackPressed() {
         if (working && signed) { a.toast("操作中，请稍候"); return; }
-        if (!signed || section == HOME) { dismiss(); return; }
-        go(section == REVOKE ? DEVICES : section == CHOICE ? CONFLICT : section == CONFIRM ? PAIR : HOME);
+        if (!signed || mediaOnly || section == HOME) { dismiss(); return; }
+        go(section == REVOKE ? DEVICES : section == CHOICE ? CONFLICT : HOME);
     }
 
     private void content() {
@@ -191,13 +210,11 @@ final class TvAccountPage extends Dialog {
 
             group("网站服务");
             sourceText = row(SOURCES, "网站线路", "", "", BLUE, () -> go(SOURCES));
-            row(MEDIA, "影视元数据", "", "TMDB", PURPLE, () -> go(MEDIA));
             syncText = row(9, "刷新订阅和设置", "", "", TEAL, this::refresh);
-            group("同步与设备");
-            row(HISTORY, "观影同步", "", ViewingLibrary.accountStatus(a), TEAL, () -> go(HISTORY));
+            group("设备与偏好");
             countText = row(DEVICES, "登录设备", "", "", BLUE, () -> go(DEVICES));
-            row(PAIR, NAMES[PAIR], "", "", BLUE, () -> go(PAIR));
-            conflictText = row(CONFLICT, "设置冲突", "", "", AMBER, () -> go(CONFLICT));
+            if (conflicts != null && conflicts.length() > 0)
+                conflictText = row(CONFLICT, "设置冲突", "", "", AMBER, () -> go(CONFLICT));
             updateLabels();
             if (!session.persisted()) hint("仅本次登录，重启后需重新登录。");
             button("退出登录", true, () -> TvSettingsActions.logout(a));
@@ -208,14 +225,16 @@ final class TvAccountPage extends Dialog {
                 group("直播源");
                 for (int i=0; i<lives.length(); i++) {
                     JSONObject live = lives.optJSONObject(i);
-                    if (live != null) row(PAIR,live.optString("name"),"", "打开直播", BLUE, () -> {
+                    if (live != null) row(LIVE,live.optString("name"),"", "打开直播", BLUE, () -> {
                         if (cfg != a.config) { snapshot();return; }
                         dismiss();
                         a.openWebsiteLive(live.optString("url"));
                     });
                 }
             }
-            if (cfg != null && !cfg.sites.isEmpty()) {
+            if (cfg == null || cfg.sites.isEmpty()) {
+                hint("暂无可用点播线路，请返回账号页刷新订阅和设置。");
+            } else {
                 group("点播线路");
                 String key = TvWebsiteSources.selected(a);
                 for (Cms.Site site : cfg.sites) {
@@ -226,33 +245,16 @@ final class TvAccountPage extends Dialog {
                     });
                 }
             }
-            group("订阅");
-            syncText = row(9,"刷新订阅和设置","","",TEAL,this::refresh);
-            updateLabels();
         } else if (section == MEDIA) {
             TvWebsiteMetadata value = session.metadata();
             group("网站服务");
             row(MEDIA,"TMDB","",!value.managed?"跟随本机设置":value.credential.isEmpty()?"网站已停用":"网站已配置",PURPLE,null);
             if (value.managed && !value.credential.isEmpty()) row(MEDIA,"资料语言","",value.language,PURPLE,null);
             hint("在网站的「影视元数据」中配置。仅对当前账号生效，恢复本机设置后继续使用设备原有配置。");
-            group("同步");
-            syncText = row(9,"刷新订阅和设置","","",TEAL,this::refresh);
-            updateLabels();
-        } else if (section == HISTORY) {
-            group(ViewingLibrary.accountStatus(a));
-            try {
-                String[] actions = ViewingLibrary.accountItems(a);
-                for (int i=0;i<actions.length;i++) {
-                    final int index = i;
-                    row(i==1?9:HISTORY,actions[i],"","",i==3?AMBER:TEAL,() ->
-                        ViewingLibrary.accountAction(a,index,() -> a.runOnUiThread(() -> {
-                            if (valid() && section == HISTORY) render();
-                        })));
-                }
-            } catch (Exception changed) { hint("登录状态已变化，请重新登录。"); }
+            if (mediaOnly) button("返回",false,this::dismiss);
         } else if (section == DEVICES || section == REVOKE) devices();
         else if (section == CONFLICT || section == CHOICE) conflicts();
-        else pair();
+
     }
 
     private void devices() {
@@ -362,97 +364,12 @@ final class TvAccountPage extends Dialog {
                 if (!valid()) return;
                 a.toast(notice);
                 conflicts=null;
-                go(CONFLICT);
+                go(HOME);
                 snapshot();
             });
         });
     }
 
-    private interface PairAction { String run() throws Exception; }
-    private void executePair(PairAction work) {
-        if (working || !valid()) return;
-        working=true;
-        a.toast("正在连接网站…");
-        IO.execute(() -> {
-            String result;
-            try { session.assertGeneration(generation); result=work.run(); }
-            catch(Exception unavailable) { result="操作未完成，请检查网络、配对码及设备登录状态"; }
-            final String notice=result;
-            a.runOnUiThread(() -> {
-                working=false;
-                if (!valid()) return;
-                section=PAIR;
-                operationStatus=notice;
-                render();
-            });
-        });
-    }
-
-    private JSONArray pairs = new JSONArray();
-    private long expires;
-    private String ticket = "";
-    private boolean pending;
-    private void pair() {
-        if (section == CONFIRM) {
-            String id=selected;
-            hint(pending?"允许该移动设备向电视接播？":"取消绑定后，该设备将无法向电视接播。");
-            button("返回",false,() -> go(PAIR));
-            if (pending) {
-                button("允许配对",false,() -> confirm(id,true));
-                button("拒绝",true,() -> confirm(id,false));
-            } else {
-                button("取消绑定",true,() -> executePair(() -> {
-                    session.api(generation,"pairs/"+id,"DELETE",null,null).ok();
-                    pairs = new JSONArray();
-                    return "已取消绑定";
-                }));
-            }
-            return;
-        }
-        group("同一账号的手机或平板");
-        row(PAIR,"显示配对码","","两分钟有效",BLUE,() -> executePair(() -> {
-            JSONObject result=session.api(generation,"pair-tickets","POST",new JSONObject(),null).object();
-            ticket=result.getString("code");
-            expires=result.getLong("expiresAt");
-            pairs = new JSONArray();
-            return "在手机的「账号与设备」中输入下方配对码，再检查配对请求。";
-        }));
-        row(9,"检查配对请求和已绑定设备","","",TEAL,() -> executePair(() -> {
-            pairs=session.api(generation,"pairs","GET",null,null).array();
-            return pairs.length()==0?"暂无配对请求或已绑定设备":"选择下方设备以确认、拒绝或解除配对。";
-        }));
-        if (!operationStatus.isEmpty()) hint(operationStatus);
-        if (!ticket.isEmpty() && expires>System.currentTimeMillis()) {
-            TextView code=label(ticket.substring(0,4)+"   "+ticket.substring(4,8)+"   "+ticket.substring(8),32,ink,true);
-            code.setGravity(Gravity.CENTER);
-            body.addView(code,lp(-1,u(66)));
-            code.postDelayed(() -> { if(valid() && section==PAIR) code.setText("配对码已过期"); },
-                    Math.max(0,expires-System.currentTimeMillis()));
-        }
-        if (pairs.length()>0) group("移动设备");
-        for(int i=0;i<pairs.length();i++) {
-            JSONObject item=pairs.optJSONObject(i);
-            if (item==null) continue;
-            String id=item.optString("id"), mobile=item.optString("mobile_id");
-            boolean waiting="pending".equals(item.optString("status"));
-            if (!waiting && !"active".equals(item.optString("status"))) continue;
-            row(DEVICES,"设备 · "+mobile.substring(Math.max(0,mobile.length()-6)),"",
-                    waiting?"等待确认":"已绑定",waiting?AMBER:TEAL,() -> {
-                        pending=waiting;
-                        selected=id;
-                        go(CONFIRM);
-                    });
-        }
-    }
-    private void confirm(String id,boolean accept) {
-        executePair(() -> {
-            session.api(generation,"pairs/"+id+"/confirm","POST",new JSONObject().put("accept",accept),null).ok();
-            pairs=new JSONArray();
-            ticket="";
-            if (accept) CloudTvTvReceiver.paired(a);
-            return accept?"配对成功":"已拒绝配对";
-        });
-    }
     private EditText field(String title,String example,int type) {
         LinearLayout line=horizontal();
         line.setPadding(u(16),0,u(12),0);
@@ -734,12 +651,12 @@ final class TvAccountPage extends Dialog {
         gap(rail,18);
         profile(rail);
         gap(rail,17);
-        int parent=section==REVOKE?DEVICES:section==CHOICE?CONFLICT:section==CONFIRM?PAIR:section;
-        for (int k:new int[]{HOME,SOURCES,DEVICES,PAIR,HISTORY,CONFLICT}) {
+        int parent=section==REVOKE?DEVICES:section==CHOICE?CONFLICT:section;
+        for (int k:(mediaOnly ? new int[]{MEDIA} : conflicts!=null && conflicts.length()>0 ? new int[]{HOME,SOURCES,DEVICES,CONFLICT} : new int[]{HOME,SOURCES,DEVICES})) {
             LinearLayout nav=horizontal();
             nav.setId(View.generateViewId());
             boolean selected=parent==k;
-            if (selected || k==HOME && parent==MEDIA) activeNav=nav;
+            if (selected) activeNav=nav;
             nav.setPadding(u(18),0,u(14),0);
             Glyph symbol=(Glyph)icon(k,selected?BLUE:muted,21);
             nav.addView(symbol,lp(u(23),u(23)));
@@ -754,7 +671,7 @@ final class TvAccountPage extends Dialog {
                 symbol.tint=on?0xff111722:selected?BLUE:muted;
                 symbol.invalidate();
             });
-            nav.setOnClickListener(v -> go(k));
+            nav.setOnClickListener(v -> { if (mediaOnly) dismiss(); else go(k); });
             rail.addView(nav,lp(-1,u(59)));
             gap(rail,6);
         }
@@ -822,7 +739,7 @@ final class TvAccountPage extends Dialog {
                 case DEVICES:
                     c.drawRoundRect(2,4,19,16,2,2,brush);c.drawLine(6,20,12,20,brush);c.drawLine(9,16,9,20,brush);
                     c.drawRoundRect(14,10,22,22,1,1,brush);break;
-                case PAIR:
+                case LIVE:
                     c.drawRoundRect(4,3,22,17,2,2,brush);
                     c.drawArc(-6,12,10,28,-90,90,false,brush);c.drawCircle(2,20,1,brush);break;
                 case CONFLICT:
@@ -833,8 +750,7 @@ final class TvAccountPage extends Dialog {
                 default:
                     c.drawArc(3,3,21,21,-140,305,false,brush);
                     c.drawLines(new float[]{4,3,4,8,4,8,9,8},brush);
-                    if(type==HISTORY)c.drawLines(new float[]{12,7,12,12,12,12,16,14},brush);
-                    else c.drawLines(new float[]{20,21,20,16,20,16,15,16},brush);
+                    c.drawLines(new float[]{20,21,20,16,20,16,15,16},brush);
             }
             c.restore();
         }

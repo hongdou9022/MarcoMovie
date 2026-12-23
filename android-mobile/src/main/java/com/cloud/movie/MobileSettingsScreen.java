@@ -75,30 +75,14 @@ final class MobileSettingsScreen {
     }
 
     private static final List<RootClusterSpec> ROOT_CLUSTERS =
-            java.util.Collections.unmodifiableList(
-                    Arrays.asList(
-                            new RootClusterSpec(
-                                    "观影与片源",
-                                    new int[] {
-                                        MobileSettingsIndex.SUB_SOURCES,
-                                        MobileSettingsIndex.SUB_PLAYBACK,
-                                        MobileSettingsIndex.SUB_SUBTITLE
-                                    },
-                                    false),
-                            new RootClusterSpec(
-                                    "外观与扩展",
-                                    new int[] {
-                                        MobileSettingsIndex.SUB_APPEARANCE,
-                                        MobileSettingsIndex.SUB_SERVICES
-                                    },
-                                    true),
-                            new RootClusterSpec(
-                                    "互联与系统",
-                                    new int[] {
-                                        MobileSettingsIndex.SUB_SYNC,
-                                        MobileSettingsIndex.SUB_STORAGE
-                                    },
-                                    true)));
+            java.util.Collections.unmodifiableList(Arrays.asList(
+                    new RootClusterSpec("账号", new int[] {MobileSettingsIndex.SUB_ACCOUNT}, false),
+                    new RootClusterSpec("观影偏好", new int[] {MobileSettingsIndex.SUB_PLAYBACK,
+                            MobileSettingsIndex.SUB_SUBTITLE, MobileSettingsIndex.SUB_APPEARANCE}, false),
+                    new RootClusterSpec("内容与服务", new int[] {MobileSettingsIndex.SUB_SOURCES,
+                            MobileSettingsIndex.SUB_SERVICES}, true),
+                    new RootClusterSpec("系统", new int[] {MobileSettingsIndex.SUB_SYNC,
+                            MobileSettingsIndex.SUB_STORAGE}, true)));
 
     static List<RootClusterSpec> rootOverviewClusters() {
         return ROOT_CLUSTERS;
@@ -202,6 +186,10 @@ final class MobileSettingsScreen {
     }
 
     private static void openSubPage(MobileRootShell shell, int subPage, String highlightKey) {
+        if (subPage == MobileSettingsIndex.SUB_ACCOUNT) {
+            MobileAccountPage.open(shell.a);
+            return;
+        }
         shell.a.pendingSettingsScrollY = -1;
         MobileRootShell.settingsSubPage = subPage;
         MobileRootShell.settingsHighlightKey = highlightKey == null ? "" : highlightKey;
@@ -228,7 +216,7 @@ final class MobileSettingsScreen {
 
         // Sub-page top bar with vector back button & spring press feedback
         String[] subTitles = {
-            "", "片源与直播", "外观与导航", "播放与触控手势", "字幕与弹幕", "媒体库、刮削与 AI", "云同步与隐私互联", "存储、备份与关于"
+            "", "搜索与直播", "外观与导航", "播放与手势", "字幕与弹幕", "媒体库与刮削", "局域网", "存储与关于", "账号与设备"
         };
         LinearLayout navRow = a.row();
         navRow.setGravity(Gravity.CENTER_VERTICAL);
@@ -258,6 +246,10 @@ final class MobileSettingsScreen {
         body.addView(navRow, new LinearLayout.LayoutParams(-1, -2));
 
         switch (sub) {
+            case MobileSettingsIndex.SUB_ACCOUNT:
+                MobileAccountPage.open(a);
+                openSubPage(shell, 0, "");
+                break;
             case MobileSettingsIndex.SUB_SOURCES:
                 renderSubSourcesAndLive(shell, body, sv, activeHighlightKey);
                 break;
@@ -271,7 +263,7 @@ final class MobileSettingsScreen {
                 renderSubSubtitleAndDanmaku(shell, body, sv, activeHighlightKey);
                 break;
             case MobileSettingsIndex.SUB_SERVICES:
-                renderSubScrapingAccountsAndAi(shell, body, sv);
+                renderSubMediaServices(shell, body, sv);
                 break;
             case MobileSettingsIndex.SUB_SYNC:
                 renderSubSyncAndTvConnect(shell, body, sv, activeHighlightKey);
@@ -425,8 +417,15 @@ final class MobileSettingsScreen {
                         List<MobileSettingsIndex.Entry> hits =
                                 MobileSettingsIndex.search(
                                         q,
-                                        AiBetaGate.isUnlocked(a),
+                                        false,
                                         MobileRootShell.isTabletOrFoldable(a));
+                        MobileWebsiteMetadata web = TmdbService.website(a);
+                        for (int index = hits.size() - 1; index >= 0; index--) {
+                            String key = hits.get(index).key;
+                            if ((("ms-tmdb-enabled".equals(key) || "ms-tmdb-key".equals(key)) && web.ownsTmdb())
+                                    || ("ms-mdblist-key".equals(key) && web.ownsList())
+                                    || ("ms-detail-ratings".equals(key) && web.ratings)) hits.remove(index);
+                        }
                         if (!inSearchMode[0]) {
                             inSearchMode[0] = true;
                             groupsBox.setVisibility(View.GONE);
@@ -509,22 +508,13 @@ final class MobileSettingsScreen {
             final MobileRootShell shell, MobileTheme.Palette p, final int subPage) {
         final MainActivity a = shell.a;
         switch (subPage) {
+            case MobileSettingsIndex.SUB_ACCOUNT:
+                return tagged(MobileSectionGroup.navRow(a, MobileIcons.IC_LINK, TINT_BLUE,
+                        "账号与设备", CloudTvSession.get(a).username().isEmpty() ? "登录网站账号" :
+                        CloudTvSession.get(a).username(), () -> MobileAccountPage.open(a)), "ms-grp-account");
             case MobileSettingsIndex.SUB_SOURCES:
-                {
-                    String siteVal =
-                            a.config == null ? "暂无网站线路" : (a.config.sites.size() + " 个片源");
-                    return tagged(
-                            MobileSectionGroup.navRow(
-                                    a,
-                                    MobileIcons.IC_SWITCH_SOURCE,
-                                    TINT_GREEN,
-                                    "片源与直播",
-                                    siteVal,
-                                    () ->
-                                            openSubPage(
-                                                    shell, MobileSettingsIndex.SUB_SOURCES, "")),
-                            "ms-grp-1");
-                }
+                return tagged(MobileSectionGroup.navRow(a, MobileIcons.IC_SWITCH_SOURCE, TINT_GREEN,
+                        "搜索与直播", null, () -> openSubPage(shell, MobileSettingsIndex.SUB_SOURCES, "")), "ms-grp-1");
             case MobileSettingsIndex.SUB_APPEARANCE:
                 {
                     String themeLabel = MobileTheme.themeModeLabel(MobileTheme.themeMode(a));
@@ -551,7 +541,7 @@ final class MobileSettingsScreen {
                                     a,
                                     MobileIcons.IC_PLAY,
                                     TINT_BLUE,
-                                    "播放与触控手势",
+                                    "播放与手势",
                                     engineVal,
                                     () ->
                                             openSubPage(
@@ -560,12 +550,8 @@ final class MobileSettingsScreen {
                 }
             case MobileSettingsIndex.SUB_SUBTITLE:
                 {
-                    boolean aiUnlocked = AiBetaGate.isUnlocked(a);
-                    boolean bilingualOn =
-                            a.mobilePrefs().getBoolean(Prefs.SUBTITLE_BILINGUAL, true);
                     boolean danmuOn = a.prefs.getBoolean(Prefs.DANMAKU_DEFAULT, true);
-                    String subDanmuVal =
-                            buildSubtitleDanmuSummary(aiUnlocked, bilingualOn, danmuOn);
+                    String subDanmuVal = "字幕 / " + (danmuOn ? "弹幕" : "关闭弹幕");
                     return tagged(
                             MobileSectionGroup.navRow(
                                     a,
@@ -586,7 +572,7 @@ final class MobileSettingsScreen {
                                     a,
                                     MobileIcons.IC_SPARKLE,
                                     TINT_AMBER,
-                                    "媒体库、刮削与 AI",
+                                    "媒体库与刮削",
                                     serviceVal,
                                     () ->
                                             openSubPage(
@@ -595,13 +581,13 @@ final class MobileSettingsScreen {
                 }
             case MobileSettingsIndex.SUB_SYNC:
                 {
-                    String syncVal = CloudSyncDialog.compactSettingsBadge(a);
+                    String syncVal = a.prefs.getBoolean(Prefs.SPIDER_GATEWAY_ENABLED, false) ? "网关运行中" : "网关已关闭";
                     return tagged(
                             MobileSectionGroup.navRow(
                                     a,
                                     MobileIcons.IC_CLOUD_SYNC,
                                     TINT_TEAL,
-                                    "云同步与隐私互联",
+                                    "局域网",
                                     syncVal,
                                     () -> openSubPage(shell, MobileSettingsIndex.SUB_SYNC, "")),
                             "ms-grp-6");
@@ -615,7 +601,7 @@ final class MobileSettingsScreen {
                                     a,
                                     MobileIcons.IC_STORAGE,
                                     TINT_SLATE,
-                                    "存储、备份与关于",
+                                    "存储与关于",
                                     verVal,
                                     () -> openSubPage(shell, MobileSettingsIndex.SUB_STORAGE, "")),
                             "ms-grp-7");
@@ -861,41 +847,9 @@ final class MobileSettingsScreen {
     // SUB 1: 片源与直播 (Cluster 2 — 内容与观影)
     // =========================================================================
     private static void renderSubSourcesAndLive(
-            MobileRootShell shell,
-            LinearLayout body,
-            final ScrollView sv,
-            String activeHighlightKey) {
+            MobileRootShell shell, LinearLayout body, final ScrollView sv, String activeHighlightKey) {
         final MainActivity a = shell.a;
         final MobileTheme.Palette p = MobileTheme.of(a);
-
-        // Section ①: 订阅与默认片源
-        int activeDepots =
-                (a.config != null && a.config.depots != null) ? a.config.depots.length() : 0;
-        int removedDepots = a.config != null ? SourcePicker.countRemovedDepots(a, a.config) : 0;
-        boolean hasMultiDepots = activeDepots > 1 || (activeDepots > 0 && removedDepots > 0);
-        int activeSites = (a.config != null && a.config.sites != null) ? a.config.sites.size() : 0;
-        int removedSites = a.config != null ? SourcePicker.countRemovedSites(a, a.config) : 0;
-        String routesSummary =
-                a.config == null
-                        ? "暂无网站线路"
-                        : (removedSites > 0
-                                ? (activeSites + " 条 · 已删 " + removedSites)
-                                : (activeSites + " 条线路"));
-        String depotsSummary =
-                hasMultiDepots
-                        ? (removedDepots > 0
-                                ? (activeDepots + " 子仓 · 已删 " + removedDepots)
-                                : (activeDepots + " 个子仓"))
-                        : "历史订阅";
-        String lastAuto = a.prefs.getString(Prefs.SUBSCRIPTION_LAST_AUTO_STATUS, "").trim();
-        List<View> cfgRows = new ArrayList<>();
-        cfgRows.add(tagged(MobileSectionGroup.navRow(a, MobileIcons.IC_LINK,TINT_BLUE,"账号与设备",
-                CloudTvSession.get(a).username().isEmpty()?"登录后获取订阅":CloudTvSession.get(a).username(),()->CloudTvMobilePanel.show(a)),"ms-cloudtv-account"));
-        cfgRows.add(tagged(MobileSectionGroup.navRow(a,MobileIcons.IC_SWITCH_SOURCE,TINT_TEAL,"选择网站线路",
-                a.cloudCatalogLabel,()->MobileWebsiteSources.choose(a)),"ms-switch-site"));
-        cfgRows.add(tagged(MobileSectionGroup.navRow(a,MobileIcons.IC_REFRESH,TINT_BLUE,"刷新网站订阅",
-                "获取当前账号已发布的线路",()->CloudTvMobilePanel.refresh(a,true)),"ms-cloudtv-refresh"));
-        addSection(a, body, "订阅与片源", null, cfgRows);
 
         // Section ②: 电视直播
         List<View> liveRows = new ArrayList<>();
@@ -941,6 +895,8 @@ final class MobileSettingsScreen {
 
         // Section ③: 聚合搜索
         List<View> searchRows = new ArrayList<>();
+        searchRows.add(mobileToggleRow(a, "ms-search-clean-title", MobileIcons.IC_SEARCH,
+                TINT_TEAL, "净化搜索结果标题", Prefs.AI_CLEAN_SEARCH, false, null));
         int searchGroupCount = MobileSearchPage.activeSearchGroupCount(a);
         searchRows.add(
                 tagged(
@@ -1028,7 +984,7 @@ final class MobileSettingsScreen {
                         "ms-ext-csp",
                         MobileIcons.IC_ENGINE,
                         TINT_AMBER,
-                        "第三方 JAR 扩展源",
+                        "启用来源扩展",
                         Prefs.EXPERIMENTAL_CSP,
                         true,
                         a::closeEngines));
@@ -1067,7 +1023,7 @@ final class MobileSettingsScreen {
     }
 
     // =========================================================================
-    // SUB 3: 播放与触控手势 (Cluster 2 — 内容与观影)
+    // SUB 3: 播放与手势 (Cluster 2 — 内容与观影)
     // =========================================================================
     private static void renderSubPlaybackAndGesture(
             MobileRootShell shell,
@@ -1075,6 +1031,10 @@ final class MobileSettingsScreen {
             final ScrollView sv,
             String activeHighlightKey) {
         final MainActivity a = shell.a;
+        addSection(a, body, "续播", null, Arrays.<View>asList(
+                coreToggleRow(a, "ms-cloudtv-resume", MobileIcons.IC_REFRESH, TINT_BLUE,
+                        "自动恢复上次播放位置", "cloudtv.resume", true, null)));
+
 
         // Primary Section ①: 起播与连播
         List<View> startRows = new ArrayList<>();
@@ -1671,23 +1631,11 @@ final class MobileSettingsScreen {
                             com.cloud.movie.hud.PlayerHudPrefs.isUnifiedSlimProgressEnabled(
                                     a, a.mobilePrefs());
                     List<View> extraRows = new ArrayList<>();
-                    boolean aiUnlockedForEp = AiBetaGate.isUnlocked(a);
                     extraRows.add(
-                            mobileIntRow(
-                                    shell,
-                                    sv,
-                                    "ms-ep-clean",
-                                    MobileIcons.IC_SPARKLE,
-                                    TINT_VIOLET,
-                                    "自动整理清晰集名",
-                                    Prefs.EPISODE_CLEAN_MODE,
-                                    aiUnlockedForEp
-                                            ? new String[] {"本地智能净化（毫秒级）", "关闭（显示原名）", "AI 深度净化"}
-                                            : new String[] {"本地智能净化（毫秒级）", "关闭（显示原名）"},
-                                    aiUnlockedForEp
-                                            ? new String[] {"本地净化", "关闭", "AI 净化"}
-                                            : new String[] {"本地净化", "关闭"},
-                                    aiUnlockedForEp ? new int[] {0, 1, 2} : new int[] {0, 1},
+                            mobileIntRow(shell, sv, "ms-ep-clean", MobileIcons.IC_SPARKLE,
+                                    TINT_VIOLET, "自动整理清晰集名", Prefs.EPISODE_CLEAN_MODE,
+                                    new String[] {"本地智能净化（毫秒级）", "关闭（显示原名）"},
+                                    new String[] {"本地净化", "关闭"}, new int[] {0, 1},
                                     0,
                                     false));
                     extraRows.add(
@@ -1946,18 +1894,6 @@ final class MobileSettingsScreen {
                                         PlaybackControls.showSubtitleAdjuster(
                                                 a, null, () -> reloadPreservingScroll(shell, sv))),
                         "ms-sub-adjust"));
-        if (AiBetaGate.isUnlocked(a)) {
-            subRows.add(
-                    mobileToggleRow(
-                            a,
-                            "ms-sub-bilingual",
-                            MobileIcons.IC_SPARKLE,
-                            TINT_BLUE,
-                            "AI 双语对照字幕",
-                            Prefs.SUBTITLE_BILINGUAL,
-                            true,
-                            null));
-        }
         subRows.add(
                 tagged(
                         MobileSectionGroup.navRow(
@@ -2026,16 +1962,16 @@ final class MobileSettingsScreen {
     }
 
     // =========================================================================
-    // SUB 5: 刮削、网盘与 AI 助手 (Cluster 2 — 内容与观影)
+    // SUB 5: 媒体库与刮削
     // =========================================================================
-    private static void renderSubScrapingAccountsAndAi(
+    private static void renderSubMediaServices(
             MobileRootShell shell, LinearLayout body, final ScrollView sv) {
         final MainActivity a = shell.a;
         final MobileTheme.Palette p = MobileTheme.of(a);
 
+
         // Section ①: 云盘与媒体库
         int loggedDrives = AccountPanel.loggedDriveCount(a);
-        int readyVaultDrives = NetdiskCookieSync.countConfiguredDrives(a);
         int alistCount = AlistAccounts.list(a).size();
         int embyCount = MobileEmbyAccounts.listSaved(a).size();
         List<View> driveRows = new ArrayList<>();
@@ -2049,43 +1985,6 @@ final class MobileSettingsScreen {
                                 loggedDrives > 0 ? ("已登 " + loggedDrives + " 项") : "扫码授权",
                                 () -> AccountPanel.show(a, null)),
                         "ms-netdisk"));
-        driveRows.add(
-                tagged(
-                        MobileSectionGroup.actionRow(
-                                a,
-                                MobileIcons.IC_CLOUD_SYNC,
-                                TINT_TEAL,
-                                "一键同步网盘 Cookie",
-                                readyVaultDrives > 0
-                                        ? ("已就绪 " + readyVaultDrives + " 盘")
-                                        : "同步多仓 / 订阅",
-                                p.accent,
-                                () -> {
-                                    a.toast("正在同步网盘 Cookie 到所有订阅源…");
-                                    NetdiskCookieSync.syncAllSourcesAsync(
-                                            a,
-                                            true,
-                                            report -> {
-                                                if (report == null) {
-                                                    a.toast("同步失败，请稍后重试");
-                                                } else if (report.driveCount <= 0) {
-                                                    a.toast("尚未配置可同步的网盘凭据，请先进入我的云盘登录");
-                                                } else {
-                                                    a.toast(
-                                                            "已同步 "
-                                                                    + report.driveCount
-                                                                    + " 个网盘至 "
-                                                                    + Math.max(
-                                                                            1,
-                                                                            report.subscriptionCount)
-                                                                    + " 个订阅 / "
-                                                                    + report.siteCount
-                                                                    + " 个站点");
-                                                }
-                                                reloadPreservingScroll(shell, sv);
-                                            });
-                                }),
-                        "ms-netdisk-sync-all"));
         driveRows.add(
                 tagged(
                         MobileSectionGroup.navRow(
@@ -2121,19 +2020,17 @@ final class MobileSettingsScreen {
         int boundTrackers = (bgmUser.isEmpty() ? 0 : 1) + (traktBound ? 1 : 0);
 
         List<View> trackerRows = new ArrayList<>();
-        if (!TmdbService.website(a).ownsTmdb()) trackerRows.add(
-                mobileToggleRow(
-                        a,
-                        "ms-tmdb-enabled",
-                        MobileIcons.IC_STAR,
-                        TINT_GREEN,
-                        "使用 TMDB 影片资料",
-                        Prefs.TMDB_ENABLED,
-                        true,
-                        null));
-        trackerRows.add(tmdbPersonalApiRow(shell, sv));
-        trackerRows.add(detailRatingsRow(shell, sv));
-        trackerRows.add(mdblistApiRow(shell, sv));
+        trackerRows.add(tagged(MobileSectionGroup.navRow(a, MobileIcons.IC_STAR, TINT_BLUE,
+                "网站影视元数据", "TMDB / MDBList / 评分", () -> MobileAccountPage.openMedia(a)),
+                "ms-web-metadata"));
+        MobileWebsiteMetadata web = TmdbService.website(a);
+        if (!web.ownsTmdb()) {
+            trackerRows.add(mobileToggleRow(a, "ms-tmdb-enabled", MobileIcons.IC_STAR,
+                    TINT_GREEN, "使用 TMDB 影片资料", Prefs.TMDB_ENABLED, true, null));
+            trackerRows.add(tmdbPersonalApiRow(shell, sv));
+        }
+        if (!web.ownsList()) trackerRows.add(mdblistApiRow(shell, sv));
+        if (!web.ratings) trackerRows.add(detailRatingsRow(shell, sv));
         trackerRows.add(mediaBadgesRow(shell, sv));
         trackerRows.add(
                 tagged(
@@ -2147,560 +2044,66 @@ final class MobileSettingsScreen {
                         "ms-bgm-trakt"));
         addSection(a, body, "影片资料、评分与追剧", null, trackerRows);
 
-        // Section ③: AI 观影实验室
-        final AiBetaGate.VerifyResult aiBetaStatus = AiBetaGate.currentStatus(a);
-        List<View> aiRows = new ArrayList<>();
-        if (!aiBetaStatus.coreAiEnabled()) {
-            aiRows.add(
-                    tagged(
-                            MobileSectionGroup.navRow(
-                                    a,
-                                    MobileIcons.IC_SPARKLE,
-                                    TINT_VIOLET,
-                                    "AI 观影实验室",
-                                    "输入内测口令",
-                                    () ->
-                                            AiBetaGate.showUnlockSheet(
-                                                    a, () -> reloadPreservingScroll(shell, sv))),
-                            "ms-ai-lab-gate"));
-            addSection(a, body, "AI 观影实验室", null, aiRows);
-        } else {
-            aiRows.add(
-                    tagged(
-                            MobileSectionGroup.navRow(
-                                    a,
-                                    MobileIcons.IC_SPARKLE,
-                                    TINT_VIOLET,
-                                    "内测通行状态",
-                                    trimCompact(aiBetaStatus.summaryBadge(), 18),
-                                    () -> showAiBetaStatusDialog(shell, sv, aiBetaStatus)),
-                            "ms-ai-lab-gate"));
-            aiRows.add(
-                    mobileToggleRow(
-                            a,
-                            "ms-ai-enable",
-                            MobileIcons.IC_SPARKLE,
-                            TINT_VIOLET,
-                            "启用 AI 观影助手",
-                            Prefs.AI_ENABLED,
-                            false,
-                            null));
-            aiRows.add(
-                    tagged(
-                            MobileSectionGroup.navRow(
-                                    a,
-                                    MobileIcons.IC_SLIDERS,
-                                    TINT_BLUE,
-                                    "AI 模型与认证中心",
-                                    trimCompact(AiAuthManager.activeSummaryLabel(a), 14),
-                                    () -> showAiConfigDialog(shell, sv)),
-                            "ms-ai-cfg"));
-            aiRows.add(
-                    tagged(
-                            MobileSectionGroup.navRow(
-                                    a,
-                                    MobileIcons.IC_SEARCH,
-                                    TINT_CORAL,
-                                    "今晚看什么 · AI 找片",
-                                    "自然语言选片",
-                                    () ->
-                                            AiCinemaCopilot.showDiscoverySheet(
-                                                    a,
-                                                    title -> {
-                                                        if (title != null
-                                                                && !title.trim().isEmpty()) {
-                                                            MobileRootShell.openSearch(
-                                                                    a, title.trim());
-                                                        }
-                                                    })),
-                            "ms-ai-discovery"));
-            aiRows.add(
-                    mobileToggleRow(
-                            a,
-                            "ms-ai-translate-sub",
-                            MobileIcons.IC_SUBTITLE,
-                            TINT_AMBER,
-                            "全片 AI 双语字幕",
-                            Prefs.AI_TRANSLATE_SUB,
-                            false,
-                            null));
-            aiRows.add(
-                    mobileToggleRow(
-                            a,
-                            "ms-ai-clean-search",
-                            MobileIcons.IC_SEARCH,
-                            TINT_TEAL,
-                            "AI 净化搜索片名",
-                            Prefs.AI_CLEAN_SEARCH,
-                            false,
-                            null));
-            aiRows.add(
-                    mobileToggleRow(
-                            a,
-                            "ms-ai-py-audit",
-                            MobileIcons.IC_PRIVACY,
-                            TINT_ROSE,
-                            "Python 脚本安全扫描",
-                            Prefs.AI_PY_SECURITY_CHECK,
-                            true,
-                            null));
-            addSection(a, body, "AI 观影实验室", null, aiRows);
-        }
     }
 
-    // =========================================================================
-    // SUB 6: 云同步与隐私互联 (Cluster 3 — 互联与系统)
-    // =========================================================================
     private static void renderSubSyncAndTvConnect(
-            MobileRootShell shell,
-            LinearLayout body,
-            final ScrollView sv,
-            String activeHighlightKey) {
-        final MainActivity a = shell.a;
-
-        // Section ①: 多端数据同步
-        String syncStatus = CloudSyncDialog.compactSettingsBadge(a);
-        addSection(a,body,"CloudTV",null,Arrays.<View>asList(tagged(MobileSectionGroup.subtitleNavRow(a,MobileIcons.IC_CLOUD_SYNC,TINT_TEAL,"账号与设备","网站线路、影视元数据与配对电视",()->CloudTvMobilePanel.show(a)),"ms-cloudtv-sync-account")));
-        addSection(a,body,"续播",null,Arrays.<View>asList(coreToggleRow(a,"ms-cloudtv-resume",MobileIcons.IC_REFRESH,TINT_BLUE,"自动恢复上次播放位置","cloudtv.resume",true,null)));
-        addSection(
-                a,
-                body,
-                "多端数据同步",
-                null,
-                Arrays.<View>asList(
-                        tagged(
-                                MobileSectionGroup.navRow(
-                                        a,
-                                        MobileIcons.IC_CLOUD_SYNC,
-                                        TINT_TEAL,
-                                        "网站观影同步",
-                                        syncStatus,
-                                        () ->
-                                                CloudSyncDialog.show(
-                                                        a,
-                                                        () -> reloadPreservingScroll(shell, sv))),
-                                "ms-cloud-sync"),
-                        tagged(
-                                MobileSectionGroup.navRow(
-                                        a,
-                                        MobileIcons.IC_SWITCH_SOURCE,
-                                        TINT_BLUE,
-                                        "局域网互传同步",
-                                        "免云盘直传",
-                                        () ->
-                                                CloudSyncDialog.showLanConnectDialog(
-                                                        a,
-                                                        () -> reloadPreservingScroll(shell, sv))),
-                                "ms-lan-sync"),
-                        tagged(
-                                MobileSectionGroup.navRow(
-                                        a,
-                                        MobileIcons.IC_TV_LINK,
-                                        TINT_TEAL,
-                                        "扫码连接局域网",
-                                        "扫描对方局域网接收码",
-                                        () ->
-                                                CloudSyncDialog.startScanToBindPeer(
-                                                        a,
-                                                        () -> reloadPreservingScroll(shell, sv))),
-                                "ms-lan-scan-bind")));
-
-        // Section ②: 投屏与安全隔离
-        addSection(
-                a,
-                body,
-                "投屏与安全隔离",
-                null,
-                Arrays.<View>asList(
-                        tagged(
-                                MobileSectionGroup.navRow(
-                                        a,
-                                        MobileIcons.IC_TV_LINK,
-                                        TINT_BLUE,
-                                        "配对电视",
-                                        "CloudTV 账号接播",
-                                        () -> CloudTvMobilePanel.show(a)),
-                                "ms-push-tv"),
-                        coreToggleRow(
-                                a,
-                                "ms-cast-enable",
-                                MobileIcons.IC_CAST,
-                                TINT_GREEN,
-                                "DLNA 无线投屏",
-                                Prefs.CAST_ENABLED,
-                                true,
-                                a::syncCastService),
-                        tagged(
-                                MobileSectionGroup.navRow(
-                                        a,
-                                        MobileIcons.IC_PRIVACY,
-                                        TINT_ROSE,
-                                        a.privateMode ? "退出隐私空间" : "隐私空间与口令",
-                                        a.privateMode ? "已开启" : "未进入",
-                                        () -> PrivacySpace.openOrExit(a)),
-                                "ms-privacy")));
-
-        // Collapsible Section ③: 高级调试 (progressive disclosure)
-        boolean gwOn = a.prefs.getBoolean(Prefs.SPIDER_GATEWAY_ENABLED, false);
-        boolean expandAdv =
-                shouldAutoExpandAdvanced(
-                        EXPANDED_ADVANCED.contains(MobileSettingsIndex.SUB_SYNC),
-                        gwOn,
-                        activeHighlightKey,
-                        "ms-spider-gw");
-        addCollapsibleAdvancedSection(
-                a,
-                body,
-                MobileSettingsIndex.SUB_SYNC,
-                MobileIcons.IC_LINK,
-                TINT_VIOLET,
-                "高级调试",
-                expandAdv,
-                gwOn,
-                null,
-                Arrays.<View>asList(
-                        tagged(
-                                MobileSectionGroup.navRow(
-                                        a,
-                                        MobileIcons.IC_LINK,
-                                        TINT_VIOLET,
-                                        "局域网爬虫网关 (Spider)",
-                                        gwOn ? "运行中" : "已关闭",
-                                        () ->
-                                                SpiderGatewayDialog.show(
-                                                        a,
-                                                        () -> reloadPreservingScroll(shell, sv))),
-                                "ms-spider-gw")));
+            MobileRootShell shell, LinearLayout body, final ScrollView sv, String activeHighlightKey) {
+        MainActivity a = shell.a;
+        addSection(a, body, "局域网服务", null, Arrays.<View>asList(tagged(
+                MobileSectionGroup.navRow(a, MobileIcons.IC_LINK, TINT_VIOLET,
+                        "局域网爬虫网关 (Spider)", SpiderGatewayDialog.statusSummary(a),
+                        () -> SpiderGatewayDialog.show(a, () -> reloadPreservingScroll(shell, sv))),
+                "ms-spider-gw")));
     }
 
-    // =========================================================================
-    // SUB 7: 存储、备份与关于 (Cluster 3 — 互联与系统)
-    // =========================================================================
     private static void renderSubStorageUpdateAndAbout(
             MobileRootShell shell, LinearLayout body, final ScrollView sv) {
-        final MainActivity a = shell.a;
-        final MobileTheme.Palette p = MobileTheme.of(a);
-
-        // Top Brand Aurora Header Card
-        body.addView(buildAuroraBrandCard(a), sectionLayoutParams(a));
-
-        // Section ①: 备份与恢复
-        addSection(
-                a,
-                body,
-                "备份与恢复",
-                null,
-                Arrays.<View>asList(
-                        tagged(
-                                MobileSectionGroup.navRow(
-                                        a,
-                                        MobileIcons.IC_DOWNLOAD,
-                                        TINT_BLUE,
-                                        "导出配置备份",
-                                        "本地 / 网盘 / WebDAV",
-                                        () -> BackupManager.showBackupDestinationSheet(a)),
-                                "ms-backup-export"),
-                        tagged(
-                                MobileSectionGroup.navRow(
-                                        a,
-                                        MobileIcons.IC_REFRESH,
-                                        TINT_GREEN,
-                                        "从备份恢复配置",
-                                        "本地 / 网盘 / WebDAV",
-                                        () -> BackupManager.showRestoreSourceSheet(a)),
-                                "ms-backup-restore"),
-                        tagged(
-                                MobileSectionGroup.actionRow(
-                                        a,
-                                        MobileIcons.IC_REPEAT,
-                                        TINT_ROSE,
-                                        "恢复默认设置",
-                                        null,
-                                        p.danger,
-                                        () ->
-                                                MobileBottomSheet.showConfirm(
-                                                        a,
-                                                        "恢复手机默认设置？",
-                                                        "将恢复手机端外观与播放偏好为默认，不会删除收藏、历史与片源",
-                                                        "恢复默认",
-                                                        true,
-                                                        () -> {
-                                                            a.mobilePrefs().edit().clear().apply();
-                                                            MobileSearchPage.resetScopeMemory();
-                                                            a.recreate();
-                                                        })),
-                                "ms-reset-mobile")));
-
-        // Section ②: 缓存与空间
+        MainActivity a = shell.a;
         long tmdbKb = TmdbService.cacheBytes(a) / 1024L;
-        long aiKb = AiAssistantService.cacheBytes(a) / 1024L;
-        long mediaBytes = estimateMediaCacheBytes(a);
-        long mediaMb = mediaBytes / (1024L * 1024L);
-        String cacheBadge =
-                mediaMb > 0
-                        ? (mediaMb + " MB")
-                        : ((tmdbKb + aiKb) > 0 ? ((tmdbKb + aiKb) + " KB") : "轻盈");
-        addSection(
-                a,
-                body,
-                "缓存与空间",
-                null,
-                Arrays.<View>asList(
-                        coreIntRow(
-                                shell,
-                                sv,
-                                "ms-disk-cache",
-                                MobileIcons.IC_STORAGE,
-                                TINT_AMBER,
-                                "视频缓存上限",
-                                Prefs.MEDIA_CACHE_MB,
-                                new String[] {
-                                    "关闭磁盘视频缓存", "128 MB", "256 MB · 推荐", "512 MB", "1024 MB"
-                                },
-                                new String[] {"关闭", "128 MB", "256 MB", "512 MB", "1024 MB"},
-                                new int[] {0, 128, 256, 512, 1024},
-                                256,
-                                false),
-                        tagged(
-                                MobileSectionGroup.navRow(
-                                        a,
-                                        MobileIcons.IC_TRASH,
-                                        TINT_ROSE,
-                                        "清理缓存与观看记录",
-                                        cacheBadge,
-                                        () ->
-                                                showCacheCleanupSheet(
-                                                        shell, sv, tmdbKb, aiKb, mediaMb)),
-                                "ms-clear-caches")));
-
-        // Section ③: 联系与官方渠道 (compact 2x2 pill grid)
-        TextView contactHeader = a.text("联系与官方渠道", 12.5f, p.textSecondary);
-        contactHeader.setTypeface(null, Typeface.BOLD);
-        contactHeader.setLetterSpacing(0.03f);
-        contactHeader.setPadding(a.dp(16), 0, a.dp(16), a.dp(9));
-        body.addView(contactHeader, new LinearLayout.LayoutParams(-1, -2));
-        body.addView(buildCompactContactGridCard(a), sectionLayoutParams(a));
-
-        // Section ④: 诊断与关于
-        int crashCount = CrashReportStore.loadReports(a.getFilesDir()).size();
-        String updateBadge = formatUpdateBadge(a);
-        addSection(
-                a,
-                body,
-                "诊断与关于",
-                null,
-                Arrays.<View>asList(
-                        tagged(
-                                MobileSectionGroup.navRow(
-                                        a,
-                                        MobileIcons.IC_CLOUD_SYNC,
-                                        TINT_BLUE,
-                                        "检查软件更新",
-                                        updateBadge,
-                                        () ->
-                                                a.open(
-                                                        new MainActivity.Screen(
-                                                                () -> new UpdateScreen(a).show()),
-                                                        true)),
-                                "ms-updates"),
-                        tagged(
-                                MobileSectionGroup.navRow(
-                                        a,
-                                        MobileIcons.IC_INFO,
-                                        TINT_CORAL,
-                                        "历史异常退出报告",
-                                        crashCount > 0 ? (crashCount + " 条") : "无异常",
-                                        () -> CrashReportDialog.show(a, true)),
-                                "ms-crash-reports"),
-                        tagged(
-                                MobileSectionGroup.navRow(
-                                        a,
-                                        MobileIcons.IC_SLIDERS,
-                                        TINT_SLATE,
-                                        "运行诊断日志",
-                                        "诊断",
-                                        () -> showDiagnosticLogsDialog(a)),
-                                "ms-logs"),
-                        tagged(
-                                MobileSectionGroup.navRow(
-                                        a,
-                                        MobileIcons.IC_SPARKLE,
-                                        TINT_VIOLET,
-                                        "重新查看新手引导",
-                                        "交互导览",
-                                        () -> {
-                                            OnboardingScreen.resetForReplay(a);
-                                            a.showOnboarding(true);
-                                        }),
-                                "ms-replay-onboarding"),
-                        tagged(
-                                MobileSectionGroup.navRow(
-                                        a,
-                                        MobileIcons.IC_INFO,
-                                        TINT_TEAL,
-                                        "开源许可与版本",
-                                        "GPL-3.0",
-                                        () -> showOpenSourceDialog(a)),
-                                "ms-licenses")));
+        long mediaMb = estimateMediaCacheBytes(a) / (1024L * 1024L);
+        addSection(a, body, "存储", null, Arrays.<View>asList(
+                coreIntRow(shell, sv, "ms-disk-cache", MobileIcons.IC_STORAGE, TINT_AMBER,
+                        "视频缓存上限", Prefs.MEDIA_CACHE_MB,
+                        new String[] {"关闭磁盘视频缓存", "128 MB", "256 MB · 推荐", "512 MB", "1024 MB"},
+                        new String[] {"关闭", "128 MB", "256 MB", "512 MB", "1024 MB"},
+                        new int[] {0, 128, 256, 512, 1024}, 256, false),
+                tagged(MobileSectionGroup.navRow(a, MobileIcons.IC_TRASH, TINT_ROSE,
+                        "清理缓存", null, () -> showCacheCleanupSheet(shell, sv, tmdbKb, mediaMb)),
+                        "ms-clear-caches")));
+        addSection(a, body, "记录管理", null, Arrays.<View>asList(
+                tagged(MobileSectionGroup.navRow(a, MobileIcons.IC_HISTORY, TINT_BLUE,
+                        "观看历史", "续播与历史管理", () -> MobileHistorySettings.show(a)), "ms-watch-history"),
+                tagged(MobileSectionGroup.actionRow(a, MobileIcons.IC_SEARCH, TINT_ROSE,
+                        "清空搜索历史", null, MobileTheme.of(a).danger, () ->
+                        MobileBottomSheet.showConfirm(a, "清空全部搜索历史？",
+                                "将永久清除本机搜索关键词记录。", "清空搜索历史", true, () -> {
+                                    a.prefs.edit().remove(Prefs.GLOBAL_SEARCH_HISTORY).apply();
+                                    a.toast("已清空搜索历史");
+                                })), "ms-clear-search")));
+        addSection(a, body, "关于", null, Arrays.<View>asList(
+                tagged(MobileSectionGroup.navRow(a, MobileIcons.IC_CLOUD_SYNC, TINT_BLUE,
+                        "检查软件更新", formatUpdateBadge(a),
+                        () -> a.open(new MainActivity.Screen(() -> new UpdateScreen(a).show()), true)),
+                        "ms-updates"),
+                tagged(versionInfoRow(a), "ms-version")));
     }
 
-    private static View buildCompactContactGridCard(final MainActivity a) {
+    private static View versionInfoRow(MainActivity a) {
         MobileTheme.Palette p = MobileTheme.of(a);
-        LinearLayout card = a.vertical();
-        card.setBackground(MobileTheme.cardBg(a, 16));
-        card.setPadding(a.dp(12), a.dp(12), a.dp(12), a.dp(12));
-
-        LinearLayout r1 = a.row();
-        r1.addView(
-                makeContactGridPill(
-                        a,
-                        p,
-                        "ms-author-social",
-                        MobileIcons.IC_SPARKLE,
-                        TINT_BLUE,
-                        "联系作者",
-                        MobileAuthorNotice.AUTHOR_SOCIAL_NAME,
-                        () -> MobileAuthorNotice.showContactSheet(a)),
+        LinearLayout row = a.row();
+        row.setGravity(Gravity.CENTER_VERTICAL);
+        row.setMinimumHeight(a.dp(56));
+        row.setPadding(a.dp(14), a.dp(13), a.dp(14), a.dp(13));
+        row.addView(a.text("当前版本号", 15f, p.textPrimary),
                 new LinearLayout.LayoutParams(0, -2, 1f));
-        View g1 = new View(a);
-        r1.addView(g1, new LinearLayout.LayoutParams(a.dp(8), 1));
-        r1.addView(
-                makeContactGridPill(
-                        a,
-                        p,
-                        "ms-official-channel",
-                        MobileIcons.IC_LINK,
-                        TINT_TEAL,
-                        "交流频道",
-                        MobileAuthorNotice.OFFICIAL_CHANNEL_NAME,
-                        () ->
-                                MobileAuthorNotice.openOfficialUrl(
-                                        a, MobileAuthorNotice.OFFICIAL_CHANNEL_URL, "官网交流频道")),
-                new LinearLayout.LayoutParams(0, -2, 1f));
-        card.addView(r1, new LinearLayout.LayoutParams(-1, -2));
-
-        a.gap(card, 8);
-        LinearLayout r2 = a.row();
-        r2.addView(
-                makeContactGridPill(
-                        a,
-                        p,
-                        "ms-official-site",
-                        MobileIcons.IC_EXTERNAL,
-                        TINT_GREEN,
-                        "官方网站",
-                        "防伪唯一官网",
-                        () ->
-                                MobileAuthorNotice.openOfficialUrl(
-                                        a, MobileAuthorNotice.OFFICIAL_SITE_URL, "Marco 官网")),
-                new LinearLayout.LayoutParams(0, -2, 1f));
-        View g2 = new View(a);
-        r2.addView(g2, new LinearLayout.LayoutParams(a.dp(8), 1));
-        r2.addView(
-                makeContactGridPill(
-                        a,
-                        p,
-                        "ms-official-donate",
-                        MobileIcons.IC_HEART_FILLED,
-                        TINT_ROSE,
-                        "捐赠支持",
-                        "请作者喝咖啡",
-                        () -> MobileAuthorNotice.showDonationSheet(a)),
-                new LinearLayout.LayoutParams(0, -2, 1f));
-        card.addView(r2, new LinearLayout.LayoutParams(-1, -2));
-        return card;
+        row.addView(a.text("v" + UpdateManager.installedVersion(a), 13f, p.textTertiary));
+        return row;
     }
 
-    private static View makeContactGridPill(
-            MainActivity a,
-            MobileTheme.Palette p,
-            String tagKey,
-            int icon,
-            int tint,
-            String title,
-            String subtitle,
-            Runnable onClick) {
-        LinearLayout pill = a.row();
-        pill.setTag(tagKey);
-        pill.setGravity(Gravity.CENTER_VERTICAL);
-        pill.setBackground(MobileTheme.subtleBg(a, 12));
-        pill.setPadding(a.dp(10), a.dp(10), a.dp(10), a.dp(10));
-        pill.addView(
-                MobileIcons.badge(a, icon, tint, 28, 15),
-                new LinearLayout.LayoutParams(a.dp(28), a.dp(28)));
-
-        LinearLayout textCol = a.vertical();
-        LinearLayout.LayoutParams tlp = new LinearLayout.LayoutParams(0, -2, 1f);
-        tlp.leftMargin = a.dp(8);
-        TextView tvTitle = a.text(title, 13.5f, p.textPrimary);
-        tvTitle.setTypeface(null, Typeface.BOLD);
-        tvTitle.setSingleLine(true);
-        tvTitle.setEllipsize(TextUtils.TruncateAt.END);
-        textCol.addView(tvTitle, new LinearLayout.LayoutParams(-1, -2));
-
-        TextView tvSub = a.text(subtitle, 11f, p.textTertiary);
-        tvSub.setSingleLine(true);
-        tvSub.setEllipsize(TextUtils.TruncateAt.END);
-        textCol.addView(tvSub, new LinearLayout.LayoutParams(-1, -2));
-        pill.addView(textCol, tlp);
-
-        pill.setOnClickListener(v -> onClick.run());
-        return pill;
-    }
-
-    private static FrameLayout buildAuroraBrandCard(MainActivity a) {
-        FrameLayout card = new FrameLayout(a);
-        card.setBackground(a.bg(0xFF0C101B, 18));
-        card.setMinimumHeight(a.dp(88));
-        if (Build.VERSION.SDK_INT >= 21) {
-            card.setOutlineProvider(ViewOutlineProvider.BACKGROUND);
-            UiCompat.setClipToOutline(card, true);
-        }
-
-        AuroraSurfaceView aurora = new AuroraSurfaceView(a);
-        aurora.setReducedMotion(MobileMotion.isReduced(a));
-        card.addView(aurora, new FrameLayout.LayoutParams(-1, -1));
-
-        View scrim = new View(a);
-        scrim.setBackgroundColor(0x42000000);
-        card.addView(scrim, new FrameLayout.LayoutParams(-1, -1));
-
-        LinearLayout content = a.vertical();
-        content.setPadding(a.dp(18), a.dp(16), a.dp(18), a.dp(16));
-
-        LinearLayout titleRow = a.row();
-        titleRow.setGravity(Gravity.CENTER_VERTICAL);
-        TextView name = a.text("Marco Movie", 19f, Color.WHITE);
-        name.setTypeface(null, Typeface.BOLD);
-        titleRow.addView(name, new LinearLayout.LayoutParams(-2, -2));
-
-        TextView badge = a.text("MOBILE · v" + UpdateManager.installedVersion(a), 11f, Color.WHITE);
-        badge.setTypeface(null, Typeface.BOLD);
-        badge.setPadding(a.dp(9), a.dp(3), a.dp(9), a.dp(3));
-        badge.setBackground(a.bg(0x30FFFFFF, 999));
-        LinearLayout.LayoutParams badgeLp = new LinearLayout.LayoutParams(-2, -2);
-        badgeLp.leftMargin = a.dp(10);
-        titleRow.addView(badge, badgeLp);
-        content.addView(titleRow, new LinearLayout.LayoutParams(-1, -2));
-
-        a.gap(content, 6);
-        TextView tagline = a.text("纯净原生移动端影音播放器 · GPL-3.0", 12.5f, 0xE2E8F0FF);
-        content.addView(tagline, new LinearLayout.LayoutParams(-1, -2));
-
-        card.addView(content, new FrameLayout.LayoutParams(-1, -2));
-        return card;
-    }
-
-    /**
-     * Two-tier cache & personal-data cleanup sheet: safe temporary caches execute cleanly in 1 tap,
-     * while every destructive personal-data clear is visually separated in danger red and guarded
-     * behind {@link MobileBottomSheet#showConfirm}.
-     */
     private static void showCacheCleanupSheet(
             final MobileRootShell shell,
             final ScrollView sv,
             long tmdbKb,
-            long aiKb,
             long mediaMb) {
         final MainActivity a = shell.a;
         final MobileTheme.Palette p = MobileTheme.of(a);
@@ -2745,16 +2148,16 @@ final class MobileSettingsScreen {
                         a,
                         MobileIcons.IC_SPARKLE,
                         TINT_VIOLET,
-                        "清理推荐榜单与 AI 临时缓存",
-                        (tmdbKb + aiKb) + " KB",
+                        "清理推荐榜单与评分缓存",
+                        tmdbKb + " KB",
                         p.textPrimary,
                         () -> {
                             MobileCuratedDiscovery.clearCache();
                             TmdbService.clearCache(a);
                             TrackingRatingService.clearMdblistCache(a);
-                            AiAssistantService.clearCache(a);
+
                             if (handleRef[0] != null) handleRef[0].dismiss();
-                            a.toast("已清理推荐榜单与 AI 临时缓存");
+                            a.toast("已清理推荐榜单与评分缓存");
                             reloadPreservingScroll(shell, sv);
                         }));
         safeRows.add(
@@ -2772,672 +2175,15 @@ final class MobileSettingsScreen {
                             a.worker.execute(() -> clearMediaDiskCache(a));
                             TmdbService.clearCache(a);
                             TrackingRatingService.clearMdblistCache(a);
-                            AiAssistantService.clearCache(a);
+
                             if (handleRef[0] != null) handleRef[0].dismiss();
                             a.toast("已清理全部临时缓存");
                             reloadPreservingScroll(shell, sv);
                         }));
         addSection(a, content, "临时缓存（可安全清理）", "仅释放自动生成的图片与分块缓存，不会删除收藏夹、观看进度或离线下载影片。", safeRows);
 
-        // Destructive personal data & diagnostics (spatially separated + guarded by showConfirm)
-        List<View> dangerRows = new ArrayList<>();
-        dangerRows.add(
-                MobileSectionGroup.actionRow(
-                        a,
-                        MobileIcons.IC_SEARCH,
-                        TINT_ROSE,
-                        "清空搜索历史",
-                        null,
-                        p.danger,
-                        () -> {
-                            if (handleRef[0] != null) handleRef[0].dismiss();
-                            MobileBottomSheet.showConfirm(
-                                    a,
-                                    "清空全部搜索历史？",
-                                    "将永久清除本机保存的所有搜索关键词记录，此操作无法撤销。",
-                                    "清空搜索历史",
-                                    true,
-                                    () -> {
-                                        a.prefs.edit().remove(Prefs.GLOBAL_SEARCH_HISTORY).apply();
-                                        a.toast("已清空搜索历史");
-                                        reloadPreservingScroll(shell, sv);
-                                    });
-                        }));
-        dangerRows.add(
-                MobileSectionGroup.actionRow(
-                        a,
-                        MobileIcons.IC_HISTORY,
-                        TINT_ROSE,
-                        "清空观看历史",
-                        null,
-                        p.danger,
-                        () -> {
-                            if (handleRef[0] != null) handleRef[0].dismiss();
-                            MobileBottomSheet.showConfirm(
-                                    a,
-                                    "清空全部观看历史？",
-                                    "将清空全部观看进度并同步记录云端删除标记，不会影响你的收藏夹与片源。",
-                                    "清空观看历史",
-                                    true,
-                                    () ->
-                                            CloudSyncDialog.clearHistoryWithTombstone(
-                                                    a,
-                                                    () -> {
-                                                        a.toast("已清空观看历史记录");
-                                                        reloadPreservingScroll(shell, sv);
-                                                    }));
-                        }));
-        dangerRows.add(
-                MobileSectionGroup.actionRow(
-                        a,
-                        MobileIcons.IC_TRASH,
-                        TINT_ROSE,
-                        "清空诊断日志与崩溃报告",
-                        null,
-                        p.danger,
-                        () -> {
-                            if (handleRef[0] != null) handleRef[0].dismiss();
-                            MobileBottomSheet.showConfirm(
-                                    a,
-                                    "清空诊断日志与崩溃报告？",
-                                    "将删除所有已记录的运行日志与异常退出堆栈，此操作无法撤销。",
-                                    "确认清空",
-                                    true,
-                                    () -> {
-                                        AppLog.clear();
-                                        CrashReportStore.clearAll(a.getFilesDir());
-                                        a.toast("已清空诊断日志与崩溃报告");
-                                        reloadPreservingScroll(shell, sv);
-                                    });
-                        }));
-        addSection(a, content, "个人记录与诊断数据", "以下操作会清除历史或日志记录，点击后将再次确认，防止误碰丢失。", dangerRows);
-
-        handleRef[0] =
-                MobileBottomSheet.showHandle(
-                        a, "清理缓存与记录", "临时缓存可放心一键清理，个人记录需二次确认", null, null, content, true);
-    }
-
-    private static void showDiagnosticLogsDialog(MainActivity a) {
-        MobileTheme.Palette p = MobileTheme.of(a);
-        String dump = AppLog.dump();
-        LinearLayout content = a.vertical();
-        content.setPadding(0, a.dp(4), 0, a.dp(4));
-
-        TextView logBox = a.text(dump.isEmpty() ? "当前运行正常，暂无异常日志。" : dump, 12f, p.textSecondary);
-        logBox.setTypeface(Typeface.MONOSPACE);
-        logBox.setLineSpacing(a.dp(3), 1f);
-        logBox.setTextIsSelectable(true);
-        logBox.setPadding(a.dp(12), a.dp(12), a.dp(12), a.dp(12));
-        logBox.setBackground(MobileTheme.subtleBg(a, 14));
-        content.addView(logBox, new LinearLayout.LayoutParams(-1, -2));
-
-        if (!dump.isEmpty()) {
-            a.gap(content, 10);
-            TextView copyBtn = a.text("复制全部诊断日志", 13.5f, p.accentOnFill);
-            copyBtn.setTypeface(null, Typeface.BOLD);
-            copyBtn.setGravity(Gravity.CENTER);
-            copyBtn.setPadding(a.dp(14), a.dp(10), a.dp(14), a.dp(10));
-            copyBtn.setBackground(MobileTheme.accentPillBg(a, 12));
-            MobileMotion.bindPress(copyBtn, 0.95f);
-            copyBtn.setOnClickListener(
-                    v -> {
-                        android.content.ClipboardManager cm =
-                                (android.content.ClipboardManager)
-                                        a.getSystemService(
-                                                android.content.Context.CLIPBOARD_SERVICE);
-                        if (cm != null) {
-                            cm.setPrimaryClip(
-                                    android.content.ClipData.newPlainText("MarcoMovie Logs", dump));
-                            a.toast("已复制运行诊断日志");
-                        }
-                    });
-            content.addView(copyBtn, new LinearLayout.LayoutParams(-1, -2));
-        }
-
-        final MobileBottomSheet.SheetHandle[] hRef = new MobileBottomSheet.SheetHandle[1];
-        hRef[0] =
-                MobileBottomSheet.showHandle(
-                        a,
-                        "运行诊断日志",
-                        dump.isEmpty() ? "运行状态健康" : "长按文本可复制排查信息",
-                        dump.isEmpty() ? null : "清空日志",
-                        dump.isEmpty()
-                                ? null
-                                : () -> {
-                                    if (hRef[0] != null) hRef[0].dismiss();
-                                    MobileBottomSheet.showConfirm(
-                                            a,
-                                            "清空运行诊断日志？",
-                                            "清空后将无法查看本次会话之前记录的诊断信息。",
-                                            "清空日志",
-                                            true,
-                                            () -> {
-                                                AppLog.clear();
-                                                a.toast("已清空诊断日志");
-                                            });
-                                },
-                        content,
-                        true);
-    }
-
-    private static void showOpenSourceDialog(MainActivity a) {
-        MobileTheme.Palette p = MobileTheme.of(a);
-        LinearLayout content = a.vertical();
-        content.setPadding(0, a.dp(4), 0, a.dp(4));
-
-        LinearLayout infoCard = a.vertical();
-        infoCard.setPadding(a.dp(14), a.dp(14), a.dp(14), a.dp(14));
-        infoCard.setBackground(MobileTheme.subtleBg(a, 16));
-
-        TextView ver =
-                a.text(
-                        "Marco Movie Mobile v" + UpdateManager.installedVersion(a),
-                        15f,
-                        p.textPrimary);
-        ver.setTypeface(null, Typeface.BOLD);
-        infoCard.addView(ver);
-        a.gap(infoCard, 6);
-
-        TextView meta =
-                a.text(
-                        "通道标识：android-mobile（与电视端独立演进）\n"
-                                + "开源协议：GNU General Public License v3.0 (GPL-3.0)\n"
-                                + "核心组件：AndroidX Media3、libmpv、QuickJS、CPython 3.11、ZXing",
-                        12.5f,
-                        p.textSecondary);
-        meta.setLineSpacing(a.dp(3.5f), 1f);
-        infoCard.addView(meta);
-        content.addView(infoCard, new LinearLayout.LayoutParams(-1, -2));
-        a.gap(content, 12);
-
-        TextView decl = a.text(MainActivity.TOOL_DECLARATION, 12f, p.textSecondary);
-        decl.setLineSpacing(a.dp(3f), 1f);
-        decl.setPadding(a.dp(4), 0, a.dp(4), a.dp(4));
-        content.addView(decl, new LinearLayout.LayoutParams(-1, -2));
-
-        MobileBottomSheet.showHandle(a, "开源许可与版本信息", "纯净原生移动端影音播放器", null, null, content, true);
-    }
-
-    // =========================================================================
-    // CONFIGURATION DIALOGS & SHEETS (FULL DAY / NIGHT MOBILETHEME)
-    // =========================================================================
-    private static void showAiBetaStatusDialog(
-            final MobileRootShell shell, final ScrollView sv, AiBetaGate.VerifyResult status) {
-        final MainActivity a = shell.a;
-        String[] options = {"更换新内测口令", "退出 AI 观影实验室测试（重新锁定）"};
-        MobileBottomSheet.showPicker(
-                a,
-                "AI 观影实验室通行证",
-                status.summaryBadge(),
-                options,
-                -1,
-                sel -> {
-                    if (sel == 0) {
-                        AiBetaGate.showUnlockSheet(a, () -> reloadPreservingScroll(shell, sv));
-                    } else if (sel == 1) {
-                        MobileBottomSheet.showConfirm(
-                                a,
-                                "退出 AI 观影实验室？",
-                                "将清除当前内测口令并隐藏搜索页与播放页的 AI 测试入口（你已保存的 API Key 与账号配置可随时重新解锁后恢复）。",
-                                "退出内测",
-                                true,
-                                () -> {
-                                    AiBetaGate.deactivate(a);
-                                    a.toast("已退出 AI 观影实验室测试");
-                                    reloadPreservingScroll(shell, sv);
-                                });
-                    }
-                });
-    }
-
-    private static void showAiConfigDialog(final MobileRootShell shell, final ScrollView sv) {
-        final MainActivity a = shell.a;
-        if (!AiBetaGate.isUnlocked(a)) {
-            AiBetaGate.showUnlockSheet(a, () -> reloadPreservingScroll(shell, sv));
-            return;
-        }
-        final MobileTheme.Palette p = MobileTheme.of(a);
-        final SharedPreferences mp = a.mobilePrefs();
-
-        LinearLayout form = a.vertical();
-        form.setPadding(a.dp(2), a.dp(4), a.dp(2), a.dp(4));
-
-        // Dual-mode segmented switch: API Key (BYOK) vs OpenRouter Official OAuth Sign-In
-        final AiAuthManager.Store secStore = new AiAuthManager.SharedPrefsStore(a.secretsPrefs());
-        final AiAuthManager.Store authStore = AiAuthManager.store(a);
-        final String[] curMode = {AiAuthManager.authMode(a)};
-        LinearLayout segRow = a.row();
-        segRow.setPadding(a.dp(4), a.dp(4), a.dp(4), a.dp(4));
-        segRow.setBackground(a.bg(p.bgSubtle, 14));
-        final TextView apiTabBtn = a.text("API 密钥 (BYOK)", 13f, p.textPrimary);
-        apiTabBtn.setTypeface(null, Typeface.BOLD);
-        apiTabBtn.setGravity(Gravity.CENTER);
-        apiTabBtn.setPadding(a.dp(8), a.dp(9), a.dp(8), a.dp(9));
-        final TextView oauthTabBtn = a.text("账号登录 (OpenRouter)", 13f, p.textPrimary);
-        oauthTabBtn.setTypeface(null, Typeface.BOLD);
-        oauthTabBtn.setGravity(Gravity.CENTER);
-        oauthTabBtn.setPadding(a.dp(8), a.dp(9), a.dp(8), a.dp(9));
-        segRow.addView(apiTabBtn, new LinearLayout.LayoutParams(0, -2, 1f));
-        segRow.addView(oauthTabBtn, new LinearLayout.LayoutParams(0, -2, 1f));
-        form.addView(segRow, new LinearLayout.LayoutParams(-1, -2));
-        a.gap(form, 12);
-
-        // --- Pane A: API Key Mode (Origin-Bound Form State) ---
-        final LinearLayout apiPane = a.vertical();
-        final String initProv = mp.getString(Prefs.AI_PROVIDER, "deepseek");
-        final String initCustomBase = mp.getString(Prefs.AI_BASE_URL, "").trim();
-        final AiAuthManager.ByokFormState byokState =
-                new AiAuthManager.ByokFormState(secStore, initProv, initCustomBase);
-        final TextView[] provTextHolder = new TextView[1];
-        final EditText[] keyHolder = new EditText[1];
-        final EditText[] baseHolder = new EditText[1];
-        final EditText[] modelHolder = new EditText[1];
-        final TextView[] legacyNoticeHolder = new TextView[1];
-        final boolean[] suppressInputSync = {false};
-
-        final Runnable syncLegacyNotice =
-                () -> {
-                    if (legacyNoticeHolder[0] == null) return;
-                    boolean showNotice = byokState.needsLegacyReentryNotice(secStore);
-                    legacyNoticeHolder[0].setVisibility(showNotice ? View.VISIBLE : View.GONE);
-                };
-
-        LinearLayout provBtn =
-                buildDropdownButton(
-                        a,
-                        "服务商：" + AiAssistantService.providerLabel(byokState.provider),
-                        provTextHolder,
-                        () -> {
-                            int idx =
-                                    Arrays.asList(AiAssistantService.PROVIDER_IDS)
-                                            .indexOf(byokState.provider);
-                            MobileBottomSheet.showPicker(
-                                    a,
-                                    "选择 AI 大模型服务商",
-                                    "原生支持 OpenAI 兼容、Anthropic Claude 与 Google Gemini 协议；密钥按服务商与来源域严格隔离",
-                                    AiAssistantService.PROVIDER_LABELS,
-                                    Math.max(0, idx),
-                                    sel -> {
-                                        byokState.onProviderChanged(
-                                                secStore, AiAssistantService.PROVIDER_IDS[sel]);
-                                        provTextHolder[0].setText(
-                                                "服务商："
-                                                        + AiAssistantService.providerLabel(
-                                                                byokState.provider));
-                                        suppressInputSync[0] = true;
-                                        try {
-                                            if (baseHolder[0] != null) {
-                                                baseHolder[0].setHint(
-                                                        AiAssistantService.defaultBaseUrl(
-                                                                byokState.provider));
-                                                baseHolder[0].setText("");
-                                            }
-                                            if (modelHolder[0] != null) {
-                                                modelHolder[0].setHint(
-                                                        AiAssistantService.defaultModel(
-                                                                byokState.provider));
-                                                modelHolder[0].setText("");
-                                            }
-                                            if (keyHolder[0] != null) {
-                                                keyHolder[0].setText(byokState.keyText);
-                                            }
-                                        } finally {
-                                            suppressInputSync[0] = false;
-                                        }
-                                        syncLegacyNotice.run();
-                                    });
-                        });
-        apiPane.addView(provBtn, new LinearLayout.LayoutParams(-1, -2));
-        a.gap(apiPane, 10);
-
-        final TextView legacyNoticeTv =
-                a.text(AiAuthManager.legacyUnboundApiKeyNotice(), 12f, 0xFFF59E0B);
-        legacyNoticeTv.setLineSpacing(a.dp(2f), 1f);
-        legacyNoticeTv.setPadding(a.dp(10), a.dp(8), a.dp(10), a.dp(8));
-        legacyNoticeTv.setBackground(
-                a.bg(MobileTheme.withAlpha(0xFFF59E0B, p.isDark ? 0x24 : 0x18), 10));
-        legacyNoticeHolder[0] = legacyNoticeTv;
-        LinearLayout.LayoutParams lnLp = new LinearLayout.LayoutParams(-1, -2);
-        lnLp.bottomMargin = a.dp(10);
-        apiPane.addView(legacyNoticeTv, lnLp);
-
-        final EditText keyInput =
-                formField(
-                        a,
-                        apiPane,
-                        "API Key（按当前服务商与接口域名独立绑定；更改网关地址将立即切换或清空对应 Key）",
-                        "sk-…",
-                        byokState.keyText,
-                        true);
-        final EditText baseInput =
-                formField(
-                        a,
-                        apiPane,
-                        "接口地址 Base URL（留空使用官方默认 HTTPS 端点；修改来源域后需确认或重填该域名 Key）",
-                        AiAssistantService.defaultBaseUrl(byokState.provider),
-                        byokState.customBaseUrl,
-                        false);
-        final EditText modelInput =
-                formField(
-                        a,
-                        apiPane,
-                        "模型名称 Model（留空使用推荐默认模型）",
-                        AiAssistantService.defaultModel(byokState.provider),
-                        mp.getString(Prefs.AI_MODEL, ""),
-                        false);
-        keyHolder[0] = keyInput;
-        baseHolder[0] = baseInput;
-        modelHolder[0] = modelInput;
-
-        keyInput.addTextChangedListener(
-                new TextWatcher() {
-                    @Override
-                    public void beforeTextChanged(
-                            CharSequence s, int start, int count, int after) {}
-
-                    @Override
-                    public void onTextChanged(CharSequence s, int start, int before, int count) {}
-
-                    @Override
-                    public void afterTextChanged(Editable s) {
-                        if (suppressInputSync[0]) return;
-                        byokState.onKeyEdited(s == null ? "" : s.toString());
-                        syncLegacyNotice.run();
-                    }
-                });
-        baseInput.addTextChangedListener(
-                new TextWatcher() {
-                    @Override
-                    public void beforeTextChanged(
-                            CharSequence s, int start, int count, int after) {}
-
-                    @Override
-                    public void onTextChanged(CharSequence s, int start, int before, int count) {}
-
-                    @Override
-                    public void afterTextChanged(Editable s) {
-                        if (suppressInputSync[0]) return;
-                        boolean originChanged =
-                                byokState.onBaseUrlChanged(secStore, s == null ? "" : s.toString());
-                        if (originChanged && keyHolder[0] != null) {
-                            suppressInputSync[0] = true;
-                            try {
-                                keyHolder[0].setText(byokState.keyText);
-                                keyHolder[0].setSelection(byokState.keyText.length());
-                            } finally {
-                                suppressInputSync[0] = false;
-                            }
-                        }
-                        syncLegacyNotice.run();
-                    }
-                });
-        syncLegacyNotice.run();
-        form.addView(apiPane, new LinearLayout.LayoutParams(-1, -2));
-
-        // --- Pane B: Shipped 0.7.3 OAuth Mode (OpenRouter Official PKCE only) ---
-        final LinearLayout oauthPane = a.vertical();
-        final String[] curOAuthProv = {AiAuthManager.OAUTH_OPENROUTER};
-        final EditText[] oauthModelHolder = new EditText[1];
-        final MobileBottomSheet.SheetHandle[] hRef = new MobileBottomSheet.SheetHandle[1];
-
-        final Runnable[] rebuildOAuthCards = new Runnable[1];
-        final LinearLayout oauthCardsBox = a.vertical();
-        oauthPane.addView(oauthCardsBox, new LinearLayout.LayoutParams(-1, -2));
-        a.gap(oauthPane, 10);
-
-        final EditText oauthModelInput =
-                formField(
-                        a,
-                        oauthPane,
-                        "OpenRouter 使用的模型名（留空使用推荐默认模型）",
-                        AiAuthManager.defaultOAuthModel(AiAuthManager.OAUTH_OPENROUTER),
-                        AiAuthManager.resolveOAuthModel(a, AiAuthManager.OAUTH_OPENROUTER),
-                        false);
-        oauthModelHolder[0] = oauthModelInput;
-
-        TextView oauthScopeNote =
-                a.text(
-                        "当前版本仅开放已实证标准的 OpenRouter 官方 PKCE 登录（无需自备 Client ID）。如需使用 OpenAI / Claude / Gemini / DeepSeek / Moonshot Kimi，请切换上方「API 密钥 (BYOK)」标签接入。",
-                        11.5f,
-                        p.textSecondary);
-        oauthScopeNote.setLineSpacing(a.dp(2f), 1f);
-        oauthPane.addView(oauthScopeNote, new LinearLayout.LayoutParams(-1, -2));
-
-        rebuildOAuthCards[0] =
-                () -> {
-                    oauthCardsBox.removeAllViews();
-                    for (int i = 0; i < AiAuthManager.SHIPPED_OAUTH_PROVIDER_IDS.length; i++) {
-                        final String provId = AiAuthManager.SHIPPED_OAUTH_PROVIDER_IDS[i];
-                        final String label = AiAuthManager.SHIPPED_OAUTH_PROVIDER_LABELS[i];
-                        final boolean selected = provId.equals(curOAuthProv[0]);
-                        final AiAuthManager.OAuthBundle bundle =
-                                AiAuthManager.loadBundle(a, provId);
-
-                        LinearLayout card = a.vertical();
-                        card.setPadding(a.dp(12), a.dp(10), a.dp(12), a.dp(10));
-                        card.setBackground(
-                                a.bg(
-                                        selected
-                                                ? MobileTheme.withAlpha(
-                                                        p.accent, p.isDark ? 0x28 : 0x16)
-                                                : p.bgSubtle,
-                                        14));
-                        LinearLayout.LayoutParams clp = new LinearLayout.LayoutParams(-1, -2);
-                        if (i > 0) clp.topMargin = a.dp(8);
-
-                        LinearLayout top = a.row();
-                        top.setGravity(Gravity.CENTER_VERTICAL);
-                        TextView titleTv = a.text(label, 13.5f, p.textPrimary);
-                        titleTv.setTypeface(null, Typeface.BOLD);
-                        top.addView(titleTv, new LinearLayout.LayoutParams(0, -2, 1f));
-                        if (selected) {
-                            TextView selTag = a.text("当前选用", 11f, p.accent);
-                            selTag.setTypeface(null, Typeface.BOLD);
-                            top.addView(selTag);
-                        }
-                        card.addView(top, new LinearLayout.LayoutParams(-1, -2));
-                        a.gap(card, 4);
-
-                        String subStr;
-                        int subColor = p.textSecondary;
-                        if (bundle != null && bundle.hasCredential()) {
-                            subStr = bundle.statusSummary();
-                            if (bundle.needsReauth) subColor = p.danger;
-                        } else {
-                            subStr = "未登录 · 官方 PKCE 浏览器一键授权，无需 Client ID，授权后直接获得个人密钥";
-                        }
-                        TextView stTv = a.text(subStr, 12f, subColor);
-                        stTv.setLineSpacing(a.dp(2f), 1f);
-                        card.addView(stTv);
-
-                        a.gap(card, 8);
-                        LinearLayout btnRow = a.row();
-                        TextView loginBtn =
-                                a.text(
-                                        bundle != null && bundle.hasCredential()
-                                                ? (bundle.needsReauth ? "重新登录" : "切换为当前")
-                                                : "立即登录",
-                                        12f,
-                                        p.accentOnFill);
-                        loginBtn.setTypeface(null, Typeface.BOLD);
-                        loginBtn.setGravity(Gravity.CENTER);
-                        loginBtn.setPadding(a.dp(12), a.dp(7), a.dp(12), a.dp(7));
-                        loginBtn.setBackground(MobileTheme.accentPillBg(a, 10));
-                        MobileMotion.bindPress(loginBtn, 0.94f);
-                        loginBtn.setOnClickListener(
-                                v -> {
-                                    curOAuthProv[0] = provId;
-                                    AiAuthManager.setActiveOAuthProvider(a, provId);
-                                    if (oauthModelHolder[0] != null) {
-                                        oauthModelHolder[0].setHint(
-                                                AiAuthManager.defaultOAuthModel(provId));
-                                        oauthModelHolder[0].setText(
-                                                AiAuthManager.resolveOAuthModel(a, provId));
-                                    }
-                                    if (bundle != null
-                                            && bundle.hasCredential()
-                                            && !bundle.needsReauth) {
-                                        AiAuthManager.setAuthMode(a, AiAuthManager.AUTH_MODE_OAUTH);
-                                        rebuildOAuthCards[0].run();
-                                        a.toast("已切换为：" + label);
-                                        return;
-                                    }
-                                    AiAssistantService.ResultCallback<AiAuthManager.OAuthBundle>
-                                            doneCb =
-                                                    b -> {
-                                                        curOAuthProv[0] = provId;
-                                                        curMode[0] = AiAuthManager.AUTH_MODE_OAUTH;
-                                                        rebuildOAuthCards[0].run();
-                                                        reloadPreservingScroll(shell, sv);
-                                                    };
-                                    AiAuthManager.startOpenRouterSignIn(a, doneCb);
-                                });
-                        btnRow.addView(loginBtn, new LinearLayout.LayoutParams(-2, -2));
-
-                        if (bundle != null && bundle.hasCredential()) {
-                            TextView signOutBtn = a.text("退出登录", 12f, p.danger);
-                            signOutBtn.setTypeface(null, Typeface.BOLD);
-                            signOutBtn.setPadding(a.dp(12), a.dp(7), a.dp(12), a.dp(7));
-                            MobileMotion.bindPress(signOutBtn, 0.94f);
-                            signOutBtn.setOnClickListener(
-                                    v -> {
-                                        AiAuthManager.signOutOAuth(a, provId);
-                                        a.toast("已退出 " + label);
-                                        rebuildOAuthCards[0].run();
-                                        reloadPreservingScroll(shell, sv);
-                                    });
-                            LinearLayout.LayoutParams soLp = new LinearLayout.LayoutParams(-2, -2);
-                            soLp.leftMargin = a.dp(8);
-                            btnRow.addView(signOutBtn, soLp);
-                        }
-                        card.addView(btnRow);
-                        oauthCardsBox.addView(card, clp);
-                    }
-                };
-        rebuildOAuthCards[0].run();
-        form.addView(oauthPane, new LinearLayout.LayoutParams(-1, -2));
-
-        final Runnable syncModeUi =
-                () -> {
-                    boolean isOAuth = AiAuthManager.AUTH_MODE_OAUTH.equals(curMode[0]);
-                    apiTabBtn.setBackground(!isOAuth ? MobileTheme.accentPillBg(a, 10) : null);
-                    apiTabBtn.setTextColor(!isOAuth ? p.accentOnFill : p.textSecondary);
-                    oauthTabBtn.setBackground(isOAuth ? MobileTheme.accentPillBg(a, 10) : null);
-                    oauthTabBtn.setTextColor(isOAuth ? p.accentOnFill : p.textSecondary);
-                    apiPane.setVisibility(isOAuth ? View.GONE : View.VISIBLE);
-                    oauthPane.setVisibility(isOAuth ? View.VISIBLE : View.GONE);
-                };
-        apiTabBtn.setOnClickListener(
-                v -> {
-                    curMode[0] = AiAuthManager.AUTH_MODE_API_KEY;
-                    AiAuthManager.setAuthMode(a, AiAuthManager.AUTH_MODE_API_KEY);
-                    syncModeUi.run();
-                    syncLegacyNotice.run();
-                });
-        oauthTabBtn.setOnClickListener(
-                v -> {
-                    curMode[0] = AiAuthManager.AUTH_MODE_OAUTH;
-                    rebuildOAuthCards[0].run();
-                    syncModeUi.run();
-                });
-        syncModeUi.run();
-
-        final java.util.concurrent.atomic.AtomicBoolean persistOk =
-                new java.util.concurrent.atomic.AtomicBoolean(false);
-        final Runnable persist =
-                () -> {
-                    persistOk.set(false);
-                    if (AiAuthManager.AUTH_MODE_OAUTH.equals(curMode[0])) {
-                        AiAuthManager.setAuthMode(a, AiAuthManager.AUTH_MODE_OAUTH);
-                        AiAuthManager.setActiveOAuthProvider(a, curOAuthProv[0]);
-                        AiAuthManager.saveOAuthModel(
-                                a, curOAuthProv[0], oauthModelInput.getText().toString().trim());
-                        AiAuthManager.OAuthBundle b = AiAuthManager.loadBundle(a, curOAuthProv[0]);
-                        mp.edit()
-                                .putBoolean(
-                                        Prefs.AI_ENABLED,
-                                        b != null && b.hasCredential() && !b.needsReauth)
-                                .apply();
-                        persistOk.set(true);
-                    } else {
-                        String rawBase = baseInput.getText().toString().trim();
-                        if (byokState.onBaseUrlChanged(secStore, rawBase)) {
-                            suppressInputSync[0] = true;
-                            try {
-                                keyInput.setText(byokState.keyText);
-                            } finally {
-                                suppressInputSync[0] = false;
-                            }
-                        } else {
-                            byokState.onKeyEdited(keyInput.getText().toString().trim());
-                        }
-                        try {
-                            String safeCustomBase = byokState.commitToStore(secStore, authStore);
-                            String effBase = byokState.effectiveBaseUrl();
-                            String keyVal =
-                                    byokState.keyText == null ? "" : byokState.keyText.trim();
-                            mp.edit()
-                                    .putBoolean(
-                                            Prefs.AI_ENABLED,
-                                            !keyVal.isEmpty()
-                                                    || ("ollama".equals(byokState.provider)
-                                                            && !effBase.isEmpty()))
-                                    .putString(Prefs.AI_PROVIDER, byokState.provider)
-                                    .putString(Prefs.AI_BASE_URL, safeCustomBase)
-                                    .putString(
-                                            Prefs.AI_MODEL, modelInput.getText().toString().trim())
-                                    .apply();
-                            syncLegacyNotice.run();
-                            persistOk.set(true);
-                        } catch (Exception ex) {
-                            a.toast(AiAuthManager.sanitizeLogBody(a.message(ex)));
-                        }
-                    }
-                };
-
-        LinearLayout footerRow = a.row();
-        footerRow.setGravity(Gravity.CENTER_VERTICAL);
-        TextView testBtn =
-                buildSheetActionPill(
-                        a,
-                        p,
-                        "测试连接",
-                        false,
-                        () -> {
-                            persist.run();
-                            if (!persistOk.get()) return;
-                            a.toast("正在测试 AI 模型连通性…");
-                            AiAssistantService.testConnectionAsync(a, a::toast);
-                        });
-        TextView saveBtn =
-                buildSheetActionPill(
-                        a,
-                        p,
-                        "保存启用",
-                        true,
-                        () -> {
-                            persist.run();
-                            if (!persistOk.get()) return;
-                            if (hRef[0] != null) hRef[0].dismiss();
-                            a.toast("AI 认证中心配置已保存");
-                            reloadPreservingScroll(shell, sv);
-                        });
-        LinearLayout.LayoutParams tlp = new LinearLayout.LayoutParams(0, a.dp(44), 1f);
-        tlp.rightMargin = a.dp(8);
-        footerRow.addView(testBtn, tlp);
-        footerRow.addView(saveBtn, new LinearLayout.LayoutParams(0, a.dp(44), 1.3f));
-        a.gap(form, 12);
-        form.addView(footerRow, new LinearLayout.LayoutParams(-1, -2));
-
-        hRef[0] =
-                MobileBottomSheet.showHandle(
-                        a,
-                        "AI 认证中心",
-                        "支持 BYOK API Key 与 OpenRouter 官方账号登录 (PKCE)",
-                        null,
-                        null,
-                        form,
-                        true);
+        handleRef[0] = MobileBottomSheet.showHandle(
+                a, "清理缓存", "仅清理临时缓存", null, null, content, true);
     }
 
     private static void editFullscreenGestures(MainActivity a) {
@@ -3630,7 +2376,7 @@ final class MobileSettingsScreen {
         box.setPadding(a.dp(2), a.dp(4), a.dp(2), a.dp(4));
 
         if (list.isEmpty()) {
-            box.addView(a.text("未添加自定义服务。开启弹幕后，网站点播会使用片名搜索内置平台。隐私空间不自动搜索。", 12.5f, p.textSecondary));
+            box.addView(a.text("未添加自定义服务。开启弹幕后，网站点播会使用片名搜索内置平台。", 12.5f, p.textSecondary));
         } else {
             for (int i = 0; i < list.size(); i++) {
                 final int idx = i;
@@ -4276,7 +3022,7 @@ final class MobileSettingsScreen {
     private static void showPlayerButtonOrderDialog(
             final MobileRootShell shell, final ScrollView sv) {
         final MainActivity a = shell.a;
-        final boolean aiUnlocked = AiBetaGate.isUnlocked(a);
+        final boolean aiUnlocked = false;
         final String customCsv = a.mobilePrefs().getString(Prefs.MOBILE_HUD_BUTTONS, "");
         final String savedRaw =
                 a.mobilePrefs()
@@ -5178,13 +3924,7 @@ final class MobileSettingsScreen {
     }
 
     private static String buildServiceSummary(MainActivity a) {
-        boolean unlocked = AiBetaGate.isUnlocked(a);
-        boolean hasAi = AiAssistantService.isConfigured(a);
-        int drives = AccountPanel.loggedDriveCount(a);
-        if (hasAi && drives > 0) return "AI / " + drives + " 网盘";
-        if (hasAi) return "AI / 网盘";
-        if (drives > 0) return "已登 " + drives + " 网盘";
-        return unlocked ? "网盘 / AI" : "网盘 / 追剧";
+        return "影视资料与本机媒体服务";
     }
 
     private static String describeHudMaskCompact(int mask) {

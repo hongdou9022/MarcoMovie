@@ -817,7 +817,7 @@ final class MobileRootShell {
                 out.add(new DockQuickAction("lib_history", "观看历史", MobileIcons.IC_HISTORY));
                 out.add(new DockQuickAction("lib_favorites", "我的收藏", MobileIcons.IC_HEART_FILLED));
                 out.add(new DockQuickAction("lib_downloads", "离线下载", MobileIcons.IC_DOWNLOAD));
-                out.add(new DockQuickAction("lib_sync", "云同步", MobileIcons.IC_CLOUD_SYNC));
+                out.add(new DockQuickAction("lib_manage", "记录管理", MobileIcons.IC_HISTORY));
                 break;
             case TAB_SETTINGS:
                 out.add(new DockQuickAction("toggle_theme", "切换日夜模式", MobileIcons.IC_MOON));
@@ -825,7 +825,6 @@ final class MobileRootShell {
                         new DockQuickAction(
                                 "toggle_shell_style", "切换顶栏与底栏样式", MobileIcons.IC_SLIDERS));
                 out.add(new DockQuickAction("settings_playback", "播放与画质", MobileIcons.IC_PLAY));
-                out.add(new DockQuickAction("replay_onboarding", "新手引导", MobileIcons.IC_SPARKLE));
                 break;
             case TAB_SEARCH:
                 out.add(new DockQuickAction("clipboard_search", "剪贴板搜索", MobileIcons.IC_CLIPBOARD));
@@ -2712,8 +2711,8 @@ final class MobileRootShell {
                 librarySubTab = 3;
                 switchTab(TAB_LIBRARY);
                 break;
-            case "lib_sync":
-                CloudSyncDialog.show(a, () -> switchTab(activeTab, true));
+            case "lib_manage":
+                MobileHistorySettings.show(a, () -> switchTab(activeTab, true));
                 break;
             case "toggle_theme":
                 boolean currentlyDark = MobileTheme.isDark(a);
@@ -2727,10 +2726,6 @@ final class MobileRootShell {
             case "settings_playback":
                 settingsSubPage = MobileSettingsIndex.SUB_PLAYBACK;
                 switchTab(TAB_SETTINGS);
-                break;
-            case "replay_onboarding":
-                OnboardingScreen.resetForReplay(a);
-                a.showOnboarding(true);
                 break;
             case "clipboard_search":
                 try {

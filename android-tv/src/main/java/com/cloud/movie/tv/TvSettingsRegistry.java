@@ -58,20 +58,26 @@ import java.util.Map;
  * </ul>
  */
 final class TvSettingsRegistry {
+    static final String CAT_ACCOUNT = "account";
     static final String CAT_SOURCES = "sources";
     static final String CAT_PLAYBACK = "playback";
     static final String CAT_SUBTITLE_DANMU = "subtitle_danmu";
     static final String CAT_APPEARANCE_REMOTE = "appearance_remote";
+    static final String CAT_MEDIA = "media";
+    static final String CAT_LAN = "lan";
     static final String CAT_DATA_SYNC = "data_sync";
-    static final String CAT_UPDATES_DIAG = "updates_diag";
+    static final String CAT_UPDATES_DIAG = CAT_DATA_SYNC;
 
-    static final int IDX_SOURCES = 0;
+    static final int IDX_ACCOUNT = 0;
     static final int IDX_PLAYBACK = 1;
     static final int IDX_SUBTITLE_DANMU = 2;
     static final int IDX_APPEARANCE_REMOTE = 3;
-    static final int IDX_DATA_SYNC = 4;
-    static final int IDX_UPDATES_DIAG = 5;
-    static final int CATEGORY_COUNT = 6;
+    static final int IDX_SOURCES = 4;
+    static final int IDX_MEDIA = 5;
+    static final int IDX_LAN = 6;
+    static final int IDX_DATA_SYNC = 7;
+    static final int IDX_UPDATES_DIAG = IDX_DATA_SYNC;
+    static final int CATEGORY_COUNT = 8;
 
     static final class CategorySpec {
         final int index;
@@ -89,51 +95,41 @@ final class TvSettingsRegistry {
         }
     }
 
-    static final List<CategorySpec> CATEGORIES =
-            Collections.unmodifiableList(
-                    Arrays.asList(
-                            new CategorySpec(
-                                    IDX_SOURCES,
-                                    CAT_SOURCES,
-                                    "片源与直播",
-                                    "settings-sources",
-                                    "导入或管理订阅源、刷新片库与配置直播节目单；搜索并发与脚本引擎位于下方「高级」。"),
-                            new CategorySpec(
-                                    IDX_PLAYBACK,
-                                    CAT_PLAYBACK,
-                                    "播放",
-                                    "settings-playback",
-                                    "以下为全局默认播放参数（以后播放沿用）；播放中仍可随时调整。"),
-                            new CategorySpec(
-                                    IDX_SUBTITLE_DANMU,
-                                    CAT_SUBTITLE_DANMU,
-                                    "字幕与弹幕",
-                                    "settings-subtitle-danmu",
-                                    "片源自带弹幕可独立使用，无需配置自定义服务；样式与音轨偏好以后播放沿用。"),
-                            new CategorySpec(
-                                    IDX_APPEARANCE_REMOTE,
-                                    CAT_APPEARANCE_REMOTE,
-                                    "外观与遥控",
-                                    "settings-appearance",
-                                    "管理首页导航、柔光与壁纸、播放界面样式、工具栏按钮排序与界面显示。"),
-                            new CategorySpec(
-                                    IDX_DATA_SYNC,
-                                    CAT_DATA_SYNC,
-                                    "数据与同步",
-                                    "settings-data-sync",
-                                    "查看观看历史、多端同步与配置备份；清理缓存和恢复默认位于底部。"),
-                            new CategorySpec(
-                                    IDX_UPDATES_DIAG,
-                                    CAT_UPDATES_DIAG,
-                                    "更新与诊断",
-                                    "settings-updates",
-                                    "检查应用版本更新、运行日志与问题反馈（刷新片源请前往「片源与直播」）。")));
+    static final List<CategorySpec> CATEGORIES = Collections.unmodifiableList(Arrays.asList(
+            new CategorySpec(IDX_ACCOUNT, CAT_ACCOUNT, "账号与设备", "settings-account",
+                    "管理网站账号、线路和登录设备。"),
+            new CategorySpec(IDX_PLAYBACK, CAT_PLAYBACK, "播放与遥控", "settings-playback",
+                    "管理默认播放参数，播放中仍可临时调整。"),
+            new CategorySpec(IDX_SUBTITLE_DANMU, CAT_SUBTITLE_DANMU, "字幕与弹幕",
+                    "settings-subtitle-danmu", "管理字幕样式、音轨和弹幕偏好。"),
+            new CategorySpec(IDX_APPEARANCE_REMOTE, CAT_APPEARANCE_REMOTE, "外观与遥控",
+                    "settings-appearance", "管理首页导航、柔光与壁纸、播放界面和工具栏。"),
+            new CategorySpec(IDX_SOURCES, CAT_SOURCES, "搜索与直播", "settings-sources",
+                    "管理直播节目单、搜索和来源扩展。"),
+            new CategorySpec(IDX_MEDIA, CAT_MEDIA, "媒体库与刮削", "settings-media",
+                    "管理本机媒体服务，查看网站下发的影视资料配置。"),
+            new CategorySpec(IDX_LAN, CAT_LAN, "局域网", "settings-lan",
+                    "按需启用局域网蜘蛛网关。投屏可直接在播放器中使用。"),
+            new CategorySpec(IDX_DATA_SYNC, CAT_DATA_SYNC, "存储与关于", "settings-storage",
+                    "管理缓存、观看记录和软件更新。")));
 
     private static final Map<String, String> LEGACY_TO_CATEGORY_ID;
     private static final Map<String, String> ROW_TAG_TO_CATEGORY_ID;
 
     static {
         Map<String, String> m = new HashMap<>();
+        m.put(CAT_ACCOUNT, CAT_ACCOUNT);
+        m.put("账号与设备", CAT_ACCOUNT);
+        m.put("settings-account", CAT_ACCOUNT);
+        m.put(CAT_MEDIA, CAT_MEDIA);
+        m.put("媒体库与刮削", CAT_MEDIA);
+        m.put("settings-media", CAT_MEDIA);
+        m.put(CAT_LAN, CAT_LAN);
+        m.put("局域网", CAT_LAN);
+        m.put("settings-lan", CAT_LAN);
+        m.put("搜索与直播", CAT_SOURCES);
+        m.put("存储与关于", CAT_DATA_SYNC);
+        m.put("settings-storage", CAT_DATA_SYNC);
         m.put(CAT_SOURCES, CAT_SOURCES);
         m.put("片源与直播", CAT_SOURCES);
         m.put("内容与连接", CAT_SOURCES);
@@ -167,7 +163,7 @@ final class TvSettingsRegistry {
         m.put("更新与诊断", CAT_UPDATES_DIAG);
         m.put("软件更新", CAT_UPDATES_DIAG);
         m.put("运行日志", CAT_UPDATES_DIAG);
-        m.put("settings-updates", CAT_UPDATES_DIAG);
+        m.put("settings-updates", CAT_DATA_SYNC);
         LEGACY_TO_CATEGORY_ID = Collections.unmodifiableMap(m);
 
         Map<String, String> r = new HashMap<>();
@@ -321,18 +317,29 @@ final class TvSettingsRegistry {
                 }) {
             r.put(tag, CAT_UPDATES_DIAG);
         }
+        r.put("setting-cloudtv.resume", CAT_PLAYBACK);
+        r.put(TvCrossSourceHistoryMerger.SETTING_ROW_TAG, CAT_PLAYBACK);
+        r.put("settings-cloudtv-account", CAT_ACCOUNT);
+        r.put("settings-cloudtv-media", CAT_MEDIA);
+        r.put("settings-tmdb-artwork", CAT_MEDIA);
+        r.put("settings-depots", CAT_ACCOUNT);
+        r.put("settings-spider-gateway", CAT_LAN);
+        r.put("settings-accounts", CAT_MEDIA);
+        r.put("settings-alist-mount", CAT_MEDIA);
+        r.put("settings-library-view", CAT_MEDIA);
+        r.put("settings-storage-permission", CAT_MEDIA);
         ROW_TAG_TO_CATEGORY_ID = Collections.unmodifiableMap(r);
     }
 
     private TvSettingsRegistry() {}
 
     static String resolveCategoryId(String idOrLegacyTitle) {
-        if (idOrLegacyTitle == null) return CAT_SOURCES;
+        if (idOrLegacyTitle == null) return CAT_ACCOUNT;
         String trimmed = idOrLegacyTitle.trim();
         String mapped = LEGACY_TO_CATEGORY_ID.get(trimmed);
         if (mapped != null) return mapped;
         String byRow = ROW_TAG_TO_CATEGORY_ID.get(trimmed);
-        return byRow != null ? byRow : CAT_SOURCES;
+        return byRow != null ? byRow : CAT_ACCOUNT;
     }
 
     static int resolveCategoryIndex(String idOrLegacyTitle) {
@@ -340,11 +347,11 @@ final class TvSettingsRegistry {
         for (CategorySpec spec : CATEGORIES) {
             if (spec.id.equals(id)) return spec.index;
         }
-        return IDX_SOURCES;
+        return IDX_ACCOUNT;
     }
 
     static CategorySpec specAt(int index) {
-        if (index < 0 || index >= CATEGORIES.size()) return CATEGORIES.get(IDX_SOURCES);
+        if (index < 0 || index >= CATEGORIES.size()) return CATEGORIES.get(IDX_ACCOUNT);
         return CATEGORIES.get(index);
     }
 
@@ -359,7 +366,7 @@ final class TvSettingsRegistry {
      */
     static String resolveInitialHomeEntryCategory(String savedLastCategoryId) {
         if (savedLastCategoryId == null || savedLastCategoryId.trim().isEmpty()) {
-            return CAT_SOURCES;
+            return CAT_ACCOUNT;
         }
         return resolveCategoryId(savedLastCategoryId);
     }

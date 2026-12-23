@@ -21,7 +21,7 @@ import java.util.Set;
  *     styles.xml / AndroidManifest.xml configuration contracts.
  *  2. MobileBottomSheet height policy and PluginDialogStyler anti-hijack exemption contracts.
  *  3. MobileFilterSheet pure-JVM multi-dimensional capsule helpers and VideoFilterDialog wiring.
- *  4. MobileSettingsIndex search coverage across all 7 sub-pages and icon/emoji hygiene.
+ *  4. MobileSettingsIndex search coverage across all 8 sub-pages and icon/emoji hygiene.
  *  5. Player Touch HUD pure-JVM visibility/telemetry/order contracts and static hygiene.
  *  6. MobileMotion physics, reduced-motion policy, interruptible spring continuity, and 120fps
  *     spring frame-budget microbenchmark.
@@ -378,7 +378,7 @@ public final class MobileUiRedesignChecks {
             subPages.add(e.subPage);
         }
         check(
-                subPages.size() == 7
+                subPages.size() == 8 && subPages.contains(MobileSettingsIndex.SUB_ACCOUNT)
                         && subPages.contains(MobileSettingsIndex.SUB_SOURCES)
                         && subPages.contains(MobileSettingsIndex.SUB_APPEARANCE)
                         && subPages.contains(MobileSettingsIndex.SUB_PLAYBACK)
@@ -386,7 +386,7 @@ public final class MobileUiRedesignChecks {
                         && subPages.contains(MobileSettingsIndex.SUB_SERVICES)
                         && subPages.contains(MobileSettingsIndex.SUB_SYNC)
                         && subPages.contains(MobileSettingsIndex.SUB_STORAGE),
-                "Pillar 4: MobileSettingsIndex covers all 7 settings sub-pages");
+                "Pillar 4: MobileSettingsIndex covers all 8 settings sub-pages");
 
         check(
                 MobileSettingsIndex.search(null).isEmpty()
@@ -437,27 +437,24 @@ public final class MobileUiRedesignChecks {
                         "ms-danmaku-def"),
                 "Pillar 4: MobileSettingsIndex.search(\"弹幕\") matches danmaku sub-page");
         check(
-                hasHit(
-                        MobileSettingsIndex.search("网站观影同步"),
-                        MobileSettingsIndex.SUB_SYNC,
-                        "ms-cloud-sync"),
-                "Pillar 4: Website viewing sync is discoverable on the sync sub-page");
+                hasHit(MobileSettingsIndex.search("账号与设备"), MobileSettingsIndex.SUB_ACCOUNT, "ms-account"),
+                "Pillar 4: Account is independent");
+        for (String retired : new String[]{"网站观影同步", "配对电视", "隐私空间", "备份与恢复", "新手引导", "DLNA", "AI 实验室"}) {
+            check(MobileSettingsIndex.search(retired).isEmpty(), "Pillar 4: retired entry " + retired);
+        }
         List<MobileSettingsIndex.Entry> webDavHits = MobileSettingsIndex.search("WebDAV");
         check(
                 !hasHit(webDavHits, MobileSettingsIndex.SUB_SYNC, null)
                         && hasHit(webDavHits, MobileSettingsIndex.SUB_SERVICES, "ms-alist"),
                 "Pillar 4: WebDAV search hides retired viewing sync and retains independent AList mounts");
         check(
-                hasHit(
-                        MobileSettingsIndex.search("新手引导"),
-                        MobileSettingsIndex.SUB_STORAGE,
-                        "ms-replay-onboarding"),
-                "Pillar 4: MobileSettingsIndex.search(\"新手引导\") matches replay onboarding in storage sub-page");
+                hasHit(MobileSettingsIndex.search("检查软件更新"), MobileSettingsIndex.SUB_STORAGE, "ms-updates"),
+                "Pillar 4: About includes software updates");
         check(
                 hasHit(
                         MobileSettingsIndex.search("片源"),
                         MobileSettingsIndex.SUB_SOURCES,
-                        "ms-switch-site"),
+                        "ms-search-groups"),
                 "Pillar 4: MobileSettingsIndex.search(\"片源\") matches sources sub-page");
 
         // Static icon/emoji hygiene
@@ -3717,7 +3714,7 @@ public final class MobileUiRedesignChecks {
                         && settingsSrc.contains("showPlaybackAvSheet(")
                         && settingsSrc.contains("showPlaybackExtraSheet(")
                         && settingsSrc.contains("buildCompactContactGridCard(")
-                        && settingsSrc.contains("\"ms-netdisk-sync-all\""),
+                        && !settingsSrc.contains("\"ms-netdisk-sync-all\""),
                 "Pillar 14: MobileSettingsScreen uses compact status badge, focused playback sheets, 2x2 contact grid & cookie sync row");
 
         // 4. Global 4-category curated Hero (decoupled from active CMS site) & dynamic curated

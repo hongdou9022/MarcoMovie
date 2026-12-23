@@ -21,10 +21,10 @@ import org.json.JSONObject;
 /** Native account workspace. All view and network completions belong to the opening session. */
 final class MobileAccountPage extends Dialog {
     private static final ExecutorService IO = Executors.newFixedThreadPool(2);
-    private static final int HOME=0, SOURCES=1, HISTORY=2, DEVICES=3, PAIR=4, MEDIA=5, CONFLICT=6,
-            REVOKE=7, CHOICE=8, CONFIRM=9;
-    private static final String[] NAMES = {"账号与设备", "网站线路", "观影同步", "登录设备", "配对电视",
-            "影视元数据", "设置冲突", "撤销设备", "处理冲突", "确认配对"};
+    private static final int HOME=0, SOURCES=1, DEVICES=2, LIVE=3, MEDIA=4, CONFLICT=5,
+            REVOKE=6, CHOICE=7;
+    private static final String[] NAMES = {"账号与设备", "网站线路", "登录设备", "直播源",
+            "影视元数据", "设置冲突", "撤销设备", "处理冲突"};
     private static final int BLUE=0xff3797ff, TEAL=0xff00c7b7, PURPLE=0xffac8cfa, AMBER=0xffffab42;
     private final MainActivity a;
     private final CloudTvSession session;
@@ -36,9 +36,9 @@ final class MobileAccountPage extends Dialog {
     private JSONObject conflicts;
     private JSONArray lives = new JSONArray();
     private Cms.Config loaded;
-    private String domain = "", deviceError = "", selected = "", operationStatus = "";
+    private String domain = "", deviceError = "", selected = "";
     private String updated = "";
-    private boolean working, refreshing;
+    private boolean working, refreshing, mediaOnly;
     private int section, attempt;
     private LinearLayout body, group;
     private ScrollView scroll;
@@ -51,6 +51,14 @@ final class MobileAccountPage extends Dialog {
     static void open(MainActivity a) {
         if (a.isFinishing() || a.isDestroyed() || a.privateMode) return;
         new MobileAccountPage(a).begin();
+    }
+
+    static void openMedia(MainActivity a) {
+        if (a.isFinishing() || a.isDestroyed() || a.privateMode) return;
+        MobileAccountPage page = new MobileAccountPage(a);
+        page.mediaOnly = true;
+        page.section = MEDIA;
+        page.begin();
     }
 
     private MobileAccountPage(MainActivity a) {
@@ -90,7 +98,7 @@ final class MobileAccountPage extends Dialog {
             if (secret != null) secret.setText("");
         });
         render();
-        if (signed) { snapshot(); loadDevices(); }
+        if (signed && !mediaOnly) { snapshot(); loadDevices(); }
     }
 
     private boolean valid() {
@@ -125,8 +133,20 @@ final class MobileAccountPage extends Dialog {
                 loaded = catalog;
                 lives = liveList;
                 updated = stamp;
+                boolean hadConflict = conflicts != null && conflicts.length() > 0;
                 if (section != CHOICE) conflicts = data;
-                if (section == SOURCES || section == CONFLICT) render();
+                boolean hasConflict = conflicts != null && conflicts.length() > 0;
+                if (!hasConflict && (section == CONFLICT || section == CHOICE)) {
+                    section = HOME;
+                    focusIndex = 0;
+                    render();
+                    return;
+                }
+                if (section == HOME && hadConflict != hasConflict) {
+                    int current = targets.indexOf(getCurrentFocus());
+                    if (current >= 0) focusIndex = current;
+                    render();
+                } else if (section == SOURCES || section == CONFLICT) render();
                 else updateLabels();
             });
         });
@@ -177,15 +197,14 @@ final class MobileAccountPage extends Dialog {
         if (section == HOME) homeFocus = Math.max(0, targets.indexOf(getCurrentFocus()));
         focusIndex = next == HOME ? homeFocus : 0;
         section = next;
-        operationStatus = "";
         render();
         if (next == SOURCES && loaded != a.config) snapshot();
     }
 
     @Override public void onBackPressed() {
         if (working && signed) { a.toast("操作中，请稍候"); return; }
-        if (!signed || section == HOME) { dismiss(); return; }
-        go(section == REVOKE ? DEVICES : section == CHOICE ? CONFLICT : section == CONFIRM ? PAIR : HOME);
+        if (!signed || mediaOnly || section == HOME) { dismiss(); return; }
+        go(section == REVOKE ? DEVICES : section == CHOICE ? CONFLICT : HOME);
     }
 
     private void content() {
@@ -193,13 +212,11 @@ final class MobileAccountPage extends Dialog {
             profile(body);
             group("网站服务");
             sourceText = row(SOURCES, "网站线路", "", "", BLUE, () -> go(SOURCES));
-            row(MEDIA, "影视元数据", "", "TMDB  ·  MDBList", PURPLE, () -> go(MEDIA));
             syncText = row(9, "刷新订阅和设置", "", "", TEAL, this::refresh);
-            group("同步与设备");
-            row(HISTORY, "观影同步", "", ViewingLibrary.accountStatus(a), TEAL, () -> go(HISTORY));
+            group("设备与偏好");
             countText = row(DEVICES, "登录设备", "", "", BLUE, () -> go(DEVICES));
-            row(PAIR, NAMES[PAIR], "", "", BLUE, () -> go(PAIR));
-            conflictText = row(CONFLICT, "设置冲突", "", "", AMBER, () -> go(CONFLICT));
+            if (conflicts != null && conflicts.length() > 0)
+                conflictText = row(CONFLICT, "设置冲突", "", "", AMBER, () -> go(CONFLICT));
             updateLabels();
             if (!session.persisted()) hint("仅本次登录，重启后需重新登录。");
             button("退出登录", true, () -> MobileSettingsActions.logout(a));
@@ -210,14 +227,16 @@ final class MobileAccountPage extends Dialog {
                 group("直播源");
                 for (int i=0; i<lives.length(); i++) {
                     JSONObject live = lives.optJSONObject(i);
-                    if (live != null) row(PAIR,live.optString("name"),"", "打开直播", BLUE, () -> {
+                    if (live != null) row(LIVE,live.optString("name"),"", "打开直播", BLUE, () -> {
                         if (cfg != a.config) { snapshot();return; }
                         dismiss();
                         a.openWebsiteLive(live.optString("url"));
                     });
                 }
             }
-            if (cfg != null && !cfg.sites.isEmpty()) {
+            if (cfg == null || cfg.sites.isEmpty()) {
+                hint("暂无可用点播线路，请返回账号页刷新订阅和设置。");
+            } else {
                 group("点播线路");
                 String key = MobileWebsiteSources.selected(a);
                 for (Cms.Site site : cfg.sites) {
@@ -228,9 +247,6 @@ final class MobileAccountPage extends Dialog {
                     });
                 }
             }
-            group("订阅");
-            syncText = row(9,"刷新订阅和设置","","",TEAL,this::refresh);
-            updateLabels();
         } else if (section == MEDIA) {
             MobileWebsiteMetadata value = session.metadata();
             group("网站服务");
@@ -239,24 +255,10 @@ final class MobileAccountPage extends Dialog {
             row(MEDIA,"MDBList","",mode(value.listMode),PURPLE,null);
             row(10,"详情页评分","",value.ratings?"使用网站配置":"跟随本机设置",BLUE,null);
             hint("在网站的「影视元数据」中配置。仅对当前账号生效，恢复本机设置后继续使用设备原有配置。");
-            group("同步");
-            syncText = row(9,"刷新订阅和设置","","",TEAL,this::refresh);
-            updateLabels();
-        } else if (section == HISTORY) {
-            group(ViewingLibrary.accountStatus(a));
-            try {
-                String[] actions = ViewingLibrary.accountItems(a);
-                for (int i=0;i<actions.length;i++) {
-                    final int index = i;
-                    row(i==1?9:HISTORY,actions[i],"","",i==3?AMBER:TEAL,() ->
-                        ViewingLibrary.accountAction(a,index,() -> a.runOnUiThread(() -> {
-                            if (valid() && section == HISTORY) render();
-                        })));
-                }
-            } catch (Exception changed) { hint("登录状态已变化，请重新登录。"); }
+            if (mediaOnly) button("返回",false,this::dismiss);
         } else if (section == DEVICES || section == REVOKE) devices();
         else if (section == CONFLICT || section == CHOICE) conflicts();
-        else pair();
+
     }
 
     private String mode(String mode) {
@@ -370,46 +372,12 @@ final class MobileAccountPage extends Dialog {
                 if (!valid()) return;
                 a.toast(notice);
                 conflicts=null;
-                go(CONFLICT);
+                go(HOME);
                 snapshot();
             });
         });
     }
 
-    private interface PairAction { String run() throws Exception; }
-    private void executePair(PairAction work) {
-        if (working || !valid()) return;
-        working=true;
-        a.toast("正在连接网站…");
-        IO.execute(() -> {
-            String result;
-            try { session.assertGeneration(generation); result=work.run(); }
-            catch(Exception unavailable) { result="操作未完成，请检查网络、配对码及设备登录状态"; }
-            final String notice=result;
-            a.runOnUiThread(() -> {
-                working=false;
-                if (!valid()) return;
-                section=PAIR;
-                operationStatus=notice;
-                render();
-            });
-        });
-    }
-
-    private void pair() {
-        hint("在电视的「账号与设备」中选择配对手机，输入电视显示的 12 位配对码。");
-        group("");
-        EditText code = field("配对码","12 位配对码",InputType.TYPE_CLASS_TEXT|InputType.TYPE_TEXT_FLAG_CAP_CHARACTERS);
-        button("请求配对",false,() -> {
-            String value=code.getText().toString().trim().replace(" ","");
-            if (value.length()!=12) {code.setError("请输入 12 位配对码");return;}
-            executePair(() -> {
-                session.call(generation,"POST","/api/v2/pairs",new JSONObject().put("code",value),null,null).ok();
-                return "请求已发送，请在电视上检查并确认配对。";
-            });
-        });
-        if (!operationStatus.isEmpty()) hint(operationStatus);
-    }
     private EditText field(String title,String example,int type) {
         LinearLayout line=horizontal();
         line.setPadding(u(16),0,u(12),0);
@@ -674,8 +642,7 @@ final class MobileAccountPage extends Dialog {
         switch (kind) {
             case HOME: id=MobileIcons.IC_LIBRARY;break;
             case SOURCES: id=MobileIcons.IC_SWITCH_SOURCE;break;
-            case PAIR: id=MobileIcons.IC_CAST;break;
-            case HISTORY: id=MobileIcons.IC_HISTORY;break;
+            case LIVE: id=MobileIcons.IC_CAST;break;
             case DEVICES: id=MobileIcons.IC_TV_LINK;break;
             case MEDIA: id=MobileIcons.IC_CLIPBOARD;break;
             case CONFLICT: id=MobileIcons.IC_WARNING;break;
@@ -715,15 +682,15 @@ final class MobileAccountPage extends Dialog {
         LinearLayout shell=horizontal();
         shell.setGravity(Gravity.TOP);
         shell.setBackgroundColor(bg);
-        if (tablet) {
+        if (tablet && !mediaOnly) {
             LinearLayout rail=column();
             rail.setPadding(u(20),u(8),u(20),u(16));
             LinearLayout labelRow=horizontal();
             labelRow.addView(back(),lp(u(44),u(48)));
-            labelRow.addView(label("网站设置",22,ink,true),weight());
+            labelRow.addView(label("账号与设备",22,ink,true),weight());
             rail.addView(labelRow,lp(-1,u(52)));
             gap(rail,10);
-            for (int k:new int[]{HOME,SOURCES,HISTORY,DEVICES,PAIR,MEDIA,CONFLICT}) {
+            for (int k:(mediaOnly ? new int[]{MEDIA} : conflicts!=null && conflicts.length()>0 ? new int[]{HOME,SOURCES,DEVICES,CONFLICT} : new int[]{HOME,SOURCES,DEVICES})) {
                 boolean sel=k==section || (section==CHOICE && k==CONFLICT) || (section==REVOKE && k==DEVICES);
                 LinearLayout nav=horizontal();
                 nav.setPadding(u(15),0,u(14),0);

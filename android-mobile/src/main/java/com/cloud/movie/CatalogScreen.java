@@ -1285,7 +1285,7 @@ final class CatalogScreen {
                 a.addButton(
                         a.body,
                         a.navButton(
-                                "多端云同步",
+                                "记录管理",
                                 "history-cloud-sync",
                                 () -> CloudSyncDialog.show(a, a::refresh)));
             }
@@ -1302,7 +1302,7 @@ final class CatalogScreen {
             if (!a.privateMode) {
                 Button syncBtn =
                         a.navButton(
-                                "多端云同步",
+                                "记录管理",
                                 "history-cloud-sync",
                                 () -> CloudSyncDialog.show(a, a::refresh));
                 LinearLayout.LayoutParams syncLp = new LinearLayout.LayoutParams(-2, a.dp(36));
@@ -1485,7 +1485,7 @@ final class CatalogScreen {
             a.addButton(
                     topActions,
                     a.navButton(
-                            "多端云同步",
+                            "记录管理",
                             "history-cloud-sync",
                             () -> CloudSyncDialog.show(a, a::refresh)));
         }

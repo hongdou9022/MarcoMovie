@@ -960,8 +960,6 @@ final class MobileDynamicPill {
                         if (!didScroll) {
                             if (MobileRootShell.activeTab != MobileRootShell.TAB_HOME) {
                                 shell.switchTab(MobileRootShell.TAB_HOME);
-                            } else {
-                                PrivacySpace.logoTap(a);
                             }
                         }
                     };

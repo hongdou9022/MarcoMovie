@@ -65,6 +65,9 @@ final class SettingsScreen {
      * Apple tvOS-style 6-category split-view settings shell backed by stable IDs in {@link
      * TvSettingsRegistry}.
      */
+    static final int TV_CAT_ACCOUNT = TvSettingsRegistry.IDX_ACCOUNT;
+    static final int TV_CAT_MEDIA = TvSettingsRegistry.IDX_MEDIA;
+    static final int TV_CAT_LAN = TvSettingsRegistry.IDX_LAN;
     static final int TV_CAT_SOURCES = TvSettingsRegistry.IDX_SOURCES;
 
     static final int TV_CAT_PLAYBACK = TvSettingsRegistry.IDX_PLAYBACK;
@@ -107,7 +110,7 @@ final class SettingsScreen {
     private View tvFirstRightControl;
     private FrameLayout tvRightHost;
     private TvScrollView tvActiveScroll;
-    private int tvSelectedCategory = TV_CAT_SOURCES;
+    private int tvSelectedCategory = TV_CAT_ACCOUNT;
     private int tvBuildingCategory = -1;
     private boolean tvDirectEntryMode = false;
     private final TvScrollView[] tvCategoryScrolls = new TvScrollView[TV_CAT_COUNT];
@@ -410,6 +413,25 @@ final class SettingsScreen {
 
     private void renderTvCategoryRows(int catIndex) {
         switch (catIndex) {
+            case TV_CAT_ACCOUNT:
+                if (!a.privateMode) {
+                    link("账号与设备", "网站线路、登录设备与设置冲突", "settings-cloudtv-account",
+                            () -> CloudTvTvReceiver.show(a));
+                } else {
+                    a.paragraph("请退出隐私空间后管理网站账号。");
+                }
+                break;
+            case TV_CAT_MEDIA:
+                tvMediaRows();
+                break;
+            case TV_CAT_LAN:
+                if (!a.privateMode) {
+                    link("局域网蜘蛛网关", SpiderGatewayDialog.statusSummary(a),
+                            "settings-spider-gateway", () -> SpiderGatewayDialog.show(a));
+                } else {
+                    a.paragraph("隐私空间不提供局域网网关。");
+                }
+                break;
             case TV_CAT_SOURCES:
                 tvSourcesRows();
                 break;
@@ -424,9 +446,6 @@ final class SettingsScreen {
                 break;
             case TV_CAT_DATA_SYNC:
                 tvDataSyncRows();
-                break;
-            case TV_CAT_UPDATES:
-                tvUpdatesDiagRows();
                 break;
             default:
                 tvSourcesRows();
@@ -524,7 +543,7 @@ final class SettingsScreen {
 
     private void switchTvCategoryInPlace(int catIndex, boolean moveFocusToRight) {
         if (tvRightHost == null || a.isFinishing()) return;
-        if (catIndex < 0 || catIndex >= TV_CAT_COUNT) catIndex = TV_CAT_SOURCES;
+        if (catIndex < 0 || catIndex >= TV_CAT_COUNT) catIndex = TV_CAT_ACCOUNT;
         TvScrollView targetScroll = ensureTvCategoryScroll(catIndex, true);
         boolean changed = (catIndex != tvSelectedCategory) || tvActiveScroll != targetScroll;
         if (changed) {
@@ -674,15 +693,6 @@ final class SettingsScreen {
         openTvCategoryById(TvSettingsRegistry.CAT_UPDATES_DIAG, null, false);
     }
 
-    private void tvUpdatesDiagRows() {
-        tvUpdateControls();
-        link(
-                "赞助支持",
-                "查看微信及支付宝赞助二维码",
-                TvOfficialNotice.DONATE_ROW_TAG,
-                () -> TvOfficialNotice.openDonatePage(a));
-    }
-
     private void tvUpdateControls() {
         final UpdateManager updates = UpdateManager.get(a);
         String installed = UpdateManager.installedVersion(a);
@@ -697,7 +707,7 @@ final class SettingsScreen {
                                         + installed
                                         + " · "
                                         + updates.message
-                                        + "（刷新片源请去「片源与直播」）"));
+                                        + ""));
         link(
                 rel != null
                         ? (updates.ready() ? "立即安装新版 " + rel.version : "下载并更新至 " + rel.version)
@@ -716,55 +726,7 @@ final class SettingsScreen {
                         open(() -> new UpdateScreen(a).show());
                     }
                 });
-        link(
-                "自动更新策略",
-                UpdateScreen.modeName(updates.mode()),
-                "settings-update-mode",
-                () -> {
-                    String[] modes = {"notify", "download", "off"};
-                    new AppDialog.Builder(a)
-                            .setTitle("软件更新方式")
-                            .setMessage("自动检查至少间隔六小时，仅在应用首页运行时发起。播放过程中不弹出更新窗口；安装始终由你确认。")
-                            .setSingleChoiceItems(
-                                    new String[] {"自动检查并提醒", "自动下载后提醒", "仅手动检查"},
-                                    java.util.Arrays.asList(modes).indexOf(updates.mode()),
-                                    (d, n) -> {
-                                        updates.setMode(modes[n]);
-                                        a.refresh();
-                                    })
-                            .setNegativeButton("返回", null)
-                            .show();
-                });
-        link("运行日志", "查看本机最近异常与诊断记录", "settings-logs", this::diagnostics);
-        addCrashFeedbackLink();
-        link(
-                TvOfficialNotice.SETTINGS_ROW_TITLE,
-                TvOfficialNotice.SETTINGS_ROW_DETAIL,
-                TvOfficialNotice.SETTINGS_ROW_TAG,
-                () -> TvOfficialNotice.showContactAndGroupDialog(a));
-        link(
-                "打开完整软件更新中心",
-                "查看更新通道、版本信息、下载进度与安装包校验",
-                "settings-update-full",
-                () -> open(() -> new UpdateScreen(a).show()));
-        link(
-                "重新查看新手引导",
-                "重温功能导览并重新启用首播手势提示",
-                "settings-replay-onboarding",
-                () -> {
-                    OnboardingScreen.resetForReplay(a);
-                    a.showOnboarding(true);
-                });
-        a.paragraph(
-                "Marco Movie "
-                        + installed
-                        + " · 作者 Pilipala · 各社媒同名「"
-                        + TvOfficialNotice.AUTHOR_SOCIAL_NAME
-                        + "」（小红书/B站/抖音/公众号/视频号）· 唯一官网 "
-                        + TvOfficialNotice.OFFICIAL_SITE_DISPLAY
-                        + " · 交流群 "
-                        + TvOfficialNotice.OFFICIAL_GROUP_URL
-                        + " · github.com/Pilipala9919/MarcoMovie。本产品仅为工具，不含任何影视资源；内容与配置请自行合法获取。播放能力取决于服务授权和设备支持。");
+
     }
 
     private void addCrashFeedbackLink() {
@@ -990,42 +952,7 @@ final class SettingsScreen {
     }
 
     private void tvSourcesRows() {
-        toggle("自动恢复上次播放位置","cloudtv.resume",true,null);
-        boolean configured = hasConfiguredSites();
-        if (configured) {
-            link("管理订阅", "切换订阅、多源合并自动分组或管理线路", "settings-source-manager", a::chooseOrImport);
-            link("导入订阅", "手机扫码、遥控输入或本地包（支持多行地址自动分组）", "settings-import", a::importDialog);
-        } else {
-            link("导入订阅", "手机扫码、遥控输入或本地包（首次使用请先导入配置源）", "settings-import", a::importDialog);
-            link("管理订阅", "切换订阅、多源合并自动分组或管理线路", "settings-source-manager", a::chooseOrImport);
-        }
-        if (!a.privateMode) {
-            link(
-                    "片库视图",
-                    "浏览已连接的媒体库，或切换到订阅片源",
-                    "settings-library-view",
-                    () -> TvMediaLibraryPicker.chooseView(a));
-        }
-        link(
-                "搜索源核验",
-                "一键核验全部可搜索源，自动跳过异常和重复项",
-                "settings-source-check",
-                () -> TvSourceCheckDialog.show(a));
-        link(
-                "手机扫码全能配置（导航 / 多仓 / 源管理 / 核验清理 / 全部设置）",
-                "同一 Wi-Fi 下手机扫码打开控制台，一站配置电视端全部板块与设置",
-                "settings-qr-remote-console",
-                () -> TvRemoteConfigDialog.show(a, a::refresh));
-        link(
-                "立即刷新全部订阅源",
-                SourceController.subscriptionAutoUpdateSummary(a) + "（刷新片源列表，非软件升级）",
-                "settings-refresh-subs",
-                () -> SourceController.runDailyAutoUpdateIfNeeded(a, true));
-        link(
-                "电视直播源",
-                "导入或管理多份 M3U / TXT / JSON 直播源",
-                "settings-live-import",
-                () -> SourceController.showLiveImportDialog(a));
+        tvSectionHeader("电视直播");
         String epgAddr = a.prefs.getString(Prefs.LIVE_EPG_URL, "");
         link(
                 "节目单 (EPG)",
@@ -1034,40 +961,6 @@ final class SettingsScreen {
                         : "当前：" + epgAddr,
                 "settings-live-epg",
                 () -> SourceController.showEpgDialog(a));
-        if (a.config != null && a.config.depots.length() > 1) {
-            link(
-                    "切换影视仓线路",
-                    "当前订阅包含 " + a.config.depots.length() + " 个子仓库，点击切换",
-                    "settings-depots",
-                    () -> SourcePicker.showWarehouses(a));
-        }
-        link(
-                "网盘与账号",
-                "网盘扫码登录、凭据与网盘顺序（由配置提供）",
-                "settings-accounts",
-                () -> AccountPanel.show(a, null));
-        link(
-                "挂载 AList 网盘 / 媒体库",
-                AlistAccounts.statusSummary(a),
-                "settings-alist-mount",
-                () -> AlistAccounts.openManager(a, a::refresh));
-        link(
-                "存储权限（网盘扫码 Cookie 保存）",
-                a.storagePermissionStatusText(),
-                "settings-storage-permission",
-                () -> {
-                    if (android.os.Build.VERSION.SDK_INT >= 30) {
-                        a.openTvStoragePermissionSettings();
-                    } else {
-                        a.requestRuntimeStoragePermission(a::refresh);
-                    }
-                });
-        link(
-                "TMDB 高清剧照与官方艺术字",
-                TvTmdbArtworkClient.statusSummary(a),
-                "settings-tmdb-artwork",
-                () -> TvTmdbArtworkClient.showSettingsDialog(a, a::refresh));
-
         Runnable buildAdvancedRows =
                 () -> {
                     tvSectionHeader("高级");
@@ -1113,13 +1006,6 @@ final class SettingsScreen {
                             });
                     toggle("启用来源扩展", Prefs.EXPERIMENTAL_CSP, true, a::closeEngines);
                     toggle("仅允许 HTTPS 插件", Prefs.ONLY_ALLOW_HTTPS_PLUGINS, false, a::closeEngines);
-                    if (!a.privateMode) {
-                        link(
-                                "局域网蜘蛛网关",
-                                SpiderGatewayDialog.statusSummary(a),
-                                "settings-spider-gateway",
-                                () -> SpiderGatewayDialog.show(a));
-                    }
                     String udpxyAddr = a.prefs.getString(Prefs.LIVE_UDPXY_URL, "");
                     link(
                             "组播转单播网关 (udpxy)",
@@ -1182,7 +1068,28 @@ final class SettingsScreen {
         }
     }
 
+    private void tvMediaRows() {
+        if (!a.privateMode) {
+            link("网站影视元数据", "查看当前账号的网站配置", "settings-cloudtv-media",
+                    () -> TvAccountPage.openMedia(a));
+            link("片库视图", "浏览已连接的媒体库或订阅片源", "settings-library-view",
+                    () -> TvMediaLibraryPicker.chooseView(a));
+        }
+        if (!TvTmdbArtworkClient.website(a).managed) link("TMDB 高清剧照与官方艺术字", TvTmdbArtworkClient.statusSummary(a),
+                "settings-tmdb-artwork", () -> TvTmdbArtworkClient.showSettingsDialog(a, a::refresh));
+        link("网盘与账号", "管理本机网盘授权与顺序", "settings-accounts",
+                () -> AccountPanel.show(a, null));
+        link("挂载 AList 网盘 / 媒体库", AlistAccounts.statusSummary(a),
+                "settings-alist-mount", () -> AlistAccounts.openManager(a, a::refresh));
+        link("存储权限（网盘扫码 Cookie 保存）", a.storagePermissionStatusText(),
+                "settings-storage-permission", () -> {
+                    if (android.os.Build.VERSION.SDK_INT >= 30) a.openTvStoragePermissionSettings();
+                    else a.requestRuntimeStoragePermission(a::refresh);
+                });
+    }
+
     private void tvPlaybackRows() {
+        toggle("自动恢复上次播放位置", "cloudtv.resume", true, null);
         TvHardwareCapability.syncDisabledPrefsIfNeeded(a, a.prefs);
         TvHardwareCapability.Report hwReport = TvHardwareCapability.probe(a);
         a.paragraph("本机硬件探测：" + hwReport.snapshot.summaryLabel() + "。不满足从容使用条件的高负载项已自动关闭并置灰。");
@@ -1216,6 +1123,12 @@ final class SettingsScreen {
                             .setPositiveButton("知道了", null)
                             .show();
                 });
+        toggle(
+                "历史记录多源同步",
+                "按已确认的同版来源合并观看记录并续播",
+                TvCrossSourceHistoryMerger.PREF_HISTORY_CROSS_SOURCE_MERGE,
+                true,
+                a::invalidateWatchHistoryCache);
         toggle("自动播放下一集", Prefs.AUTO_NEXT, true, null);
         toggle("常显片名艺术字", "点播时在画面角落显示本片已有的艺术字", Prefs.TV_PLAYBACK_TITLE_LOGO_ENABLED, false, null);
         ints(
@@ -1514,7 +1427,11 @@ final class SettingsScreen {
         if (appHwReport.disabledFeatureCount() > 0) {
             a.paragraph("硬件自动适配：" + appHwReport.snapshot.summaryLabel() + " · 不满足条件的高负载项已自动关闭并置灰。");
         }
-        link("TMDB 高清横版海报", "配置海报来源与致谢", "setting-tmdb-artwork", this::tmdbArtworkDialog);
+        if (TvTmdbArtworkClient.website(a).managed) {
+            link("TMDB 高清横版海报", "由网站管理", "setting-tmdb-artwork", () -> TvAccountPage.openMedia(a));
+        } else {
+            link("TMDB 高清横版海报", "配置海报来源与致谢", "setting-tmdb-artwork", this::tmdbArtworkDialog);
+        }
         toggle(
                 "在线补充分集资料",
                 "公开剧集缺少资料时，查询 TMDB 或 TVmaze；个人媒体库沿用自身资料",
@@ -1704,64 +1621,41 @@ final class SettingsScreen {
                 });
     }
 
-    private void tvDataSyncRows() {
-        link("观看历史", "查看、继续播放或删除本机观看记录", "settings-history", () -> open(a::historyPage));
-        toggle(
-                "历史记录多源同步",
-                "按 TMDB / 豆瓣 / 片名自动合并不同片源的观看记录，换源自动续播进度，删除时联动清理",
-                TvCrossSourceHistoryMerger.PREF_HISTORY_CROSS_SOURCE_MERGE,
-                true,
-                a::invalidateWatchHistoryCache);
-        if (!a.privateMode) {
-            link("账号与设备","网站线路、影视元数据、登录设备和配对手机","settings-cloudtv-account",()->CloudTvTvReceiver.show(a));
-            link(
-                    "多端网络同步",
-                    CloudSyncDialog.statusSummary(a),
-                    "settings-cloud-sync",
-                    () -> CloudSyncDialog.show(a, a::refresh));
-        }
-        link(
-                "备份配置与偏好",
-                "导出配置与偏好，请妥善保管；不含插件单独保存的登录状态",
-                "settings-backup",
-                () -> pick(45, "application/json", true));
-        link(
-                "还原配置与偏好",
-                "从 Marco Movie 备份文件还原",
-                "settings-restore",
-                () -> pick(46, "application/json", false));
-        File localSafe = lastSafeBackupFile(a);
-        if (!a.privateMode && localSafe != null && localSafe.isFile() && localSafe.length() > 0) {
-            link(
-                    "从本机安全备份副本还原",
-                    "读取上次有效导出的保护副本（" + formatBackupSize(localSafe.length()) + "），防止覆盖写坏后丢数据",
-                    "settings-restore-safe-copy",
-                    () -> restoreFromLocalSafeCopy(a));
-        }
+    private static final String[] TV_PLAYBACK_APPEARANCE_RESET_KEYS = {
+            Prefs.UI_SCALE_PERCENT, Prefs.NAV_SCALE_PERCENT, Prefs.TV_DOCK_POSITION,
+            Prefs.TV_NAVIGATION_MODE, Prefs.TV_AMBIENT_PERCENT, Prefs.TV_BG_MODE,
+            Prefs.TV_GLOW_PRESET, Prefs.TV_GLOW_COLOR_LEFT, Prefs.TV_GLOW_COLOR_RIGHT,
+            Prefs.TV_PLAYER_STYLE, Prefs.STARTUP_ANIMATION, Prefs.SHOW_HERO_BANNER,
+            Prefs.HOME_AMBIENT, Prefs.HOME_COLUMNS, Prefs.HOME_ROWS, Prefs.HOME_SECTIONS,
+            Prefs.WALLPAPER_ENABLED, Prefs.WALLPAPER_DIM, Prefs.REDUCED,
+            Prefs.REDUCED_TRANSPARENCY, Prefs.PLAYER_ENGINE, Prefs.VIDEO_OUTPUT,
+            Prefs.DECODER_MODE, Prefs.SOFTWARE_AUDIO, Prefs.PREFER_AAC,
+            Prefs.TUNNELED_PLAYBACK, Prefs.ASPECT, Prefs.BUFFER_SECONDS,
+            Prefs.PLAY_SPEED, Prefs.AUTO_NEXT, Prefs.REPEAT_MODE, Prefs.SKIP_INTRO,
+            Prefs.SKIP_OUTRO, Prefs.PICTURE_EFFECT, Prefs.AUDIO_EFFECT,
+            Prefs.LOUDNESS_BOOST, Prefs.ANIME4K_ENABLED, Prefs.HDR_TONE_MAPPING,
+            Prefs.HLS_PROXY_ENABLED, Prefs.HLS_AD_STRIP, Prefs.MEDIA_CACHE_MB,
+            Prefs.TV_PAUSE_SCREENSAVER, Prefs.TV_PLAYBACK_TITLE_LOGO_ENABLED,
+            Prefs.TV_PLAYBACK_TITLE_LOGO_POSITION, Prefs.TV_PLAYBACK_TITLE_LOGO_SIZE,
+            Prefs.TV_EPISODE_CARDS, Prefs.TV_SEEK_PREVIEW, Prefs.TV_EPISODE_METADATA,
+            Prefs.TV_DETAIL_ARTWORK, Prefs.TV_MPV_PASSTHROUGH, Prefs.TV_GLASS_TIER,
+            Prefs.TV_MEDIA_BADGE_PACK, Prefs.TV_FOCUS_SOUND, Prefs.TV_PLAYER_TOP_RIGHT_HUD
+    };
 
+    private void tvDataSyncRows() {
+        link("观看历史", "查看本机记录、续播冲突与网站历史", "settings-history",
+                () -> TvHistorySettings.show(a));
+        if (WatchHistory.isCorrupted() || a.prefs.getBoolean(WatchHistory.CORRUPTED_PREF, false)) {
+            link("重置损坏的观看历史", "清空本机损坏记录并保留损坏备份", "settings-reset-history",
+                    () -> confirm("重置本机观看历史并保留损坏备份？",
+                            () -> a.clearWatchHistory(a::refresh)));
+        }
         tvSectionHeader("缓存与重置");
         link(
                 "缓存管理（自动清理 / 上限 / 手动清理）",
                 TvCacheManager.summaryText(a),
                 "settings-cache-manager",
                 () -> TvCacheManager.showDialog(a, a::refresh));
-        link(
-                "一键清理全部缓存",
-                "立即释放封面、高清剧照、艺术字、片单快照与播放临时缓存",
-                "settings-clear-images",
-                () ->
-                        a.worker.execute(
-                                () -> {
-                                    TvCacheManager.CleanOutcome res =
-                                            TvCacheManager.cleanManual(
-                                                    a, TvCacheManager.CATEGORY_ALL);
-                                    a.ui.post(
-                                            () -> {
-                                                if (a.isFinishing()) return;
-                                                a.toast(res.message);
-                                                a.refresh();
-                                            });
-                                }));
         link(
                 "清除搜索记录",
                 "清除最近搜索，保留网盘登录",
@@ -1774,31 +1668,6 @@ final class SettingsScreen {
                                     a.refresh();
                                 }));
         link(
-                "重置观看历史（保留损坏备份）",
-                "清空本机观看记录并解除损坏锁定，已生成的本地备份继续保留",
-                "settings-reset-history",
-                () ->
-                        confirm(
-                                "重置观看历史（保留损坏备份）？",
-                                () -> {
-                                    final boolean wasCorrupted =
-                                            WatchHistory.isCorrupted()
-                                                    || a.prefs.getBoolean(
-                                                            WatchHistory.CORRUPTED_PREF, false);
-                                    final java.util.List<WatchHistory.Entry> prev =
-                                            wasCorrupted
-                                                    ? java.util.Collections.emptyList()
-                                                    : a.watchHistory();
-                                    a.clearWatchHistory(
-                                            () -> {
-                                                if (!wasCorrupted) {
-                                                    CloudSyncDialog.onHistoryCleared(a, prev);
-                                                }
-                                                a.toast("已重置观看历史");
-                                                a.refresh();
-                                            });
-                                }));
-        link(
                 "恢复播放与外观默认设置",
                 "保留来源配置和网盘登录",
                 "settings-reset",
@@ -1807,7 +1676,15 @@ final class SettingsScreen {
                                 "恢复默认设置？",
                                 () -> {
                                     android.content.SharedPreferences.Editor edit = a.prefs.edit();
-                                    for (String key : KEYS) edit.remove(key);
+                                    for (String key : TV_PLAYBACK_APPEARANCE_RESET_KEYS) edit.remove(key);
+                                    edit.remove("cloudtv.resume");
+                                    edit.remove(TvCrossSourceHistoryMerger.PREF_HISTORY_CROSS_SOURCE_MERGE);
+                                    android.content.SharedPreferences hud = PlayerHudPrefs.open(a);
+                                    if (hud != null) {
+                                        hud.edit().remove(PlayerHudPrefs.KEY_SKIP_COUNTDOWN)
+                                                .remove(PlayerHudPrefs.KEY_SLIM_PROGRESS)
+                                                .remove(PlayerHudPrefs.KEY_START_SPEC_HUD).apply();
+                                    }
                                     edit.remove(Prefs.TV_PLAYER_TOOLBAR_ORDER);
                                     edit.remove(Prefs.TV_SETTINGS_LAST_CATEGORY);
                                     edit.apply();
@@ -1817,6 +1694,9 @@ final class SettingsScreen {
                                     a.reduced = false;
                                     a.recreate();
                                 }));
+        tvSectionHeader("关于");
+        a.paragraph("当前版本号 · " + UpdateManager.installedVersion(a));
+        tvUpdateControls();
     }
 
     void decoders() {

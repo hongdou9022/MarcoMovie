@@ -64,14 +64,6 @@ final class FavoritesScreen {
         a.paragraph(entries.size() + " / " + Favorites.LIMIT + " 部收藏");
         if (entries.isEmpty()) {
             a.paragraph("把喜欢的内容留在这里。打开影片详情，选择“加入收藏”。");
-            if (!a.privateMode) {
-                a.addButton(
-                        a.body,
-                        a.navButton(
-                                "观影同步",
-                                "favorites-cloud-sync",
-                                () -> ViewingLibrary.show(a, a::refresh)));
-            }
             return;
         }
         if (a.isTvDevice()) {
@@ -82,26 +74,10 @@ final class FavoritesScreen {
             TextView summary =
                     a.text(entries.size() + " 部收藏 · 确认打开详情，长按确认或按菜单键管理", 13, MainActivity.MUTED);
             topBar.addView(summary, new LinearLayout.LayoutParams(0, -2, 1));
-            if (!a.privateMode) {
-                Button syncBtn =
-                        a.navButton(
-                                "观影同步",
-                                "favorites-cloud-sync",
-                                () -> ViewingLibrary.show(a, a::refresh));
-                topBar.addView(syncBtn, new LinearLayout.LayoutParams(-2, a.dp(36)));
-            }
             a.body.addView(topBar, new LinearLayout.LayoutParams(-1, -2));
             a.gap(a.body, 10);
         } else {
             a.paragraph(entries.size() + " 部收藏 · 确认打开详情，长按确认或按菜单键管理");
-            if (!a.privateMode) {
-                a.addButton(
-                        a.body,
-                        a.navButton(
-                                "观影同步",
-                                "favorites-cloud-sync",
-                                () -> ViewingLibrary.show(a, a::refresh)));
-            }
         }
         float screen = a.windowWidth() / a.getResources().getDisplayMetrics().density;
         int columns = Math.max(4, Math.min(6, a.prefs.getInt(Prefs.HOME_COLUMNS, 6)));

@@ -538,7 +538,8 @@ final class AiBetaGate {
     }
 
     static boolean isUnlocked(Context ctx) {
-        return currentStatus(ctx).coreAiEnabled();
+        // Retired on this client, including installations with a previously saved pass.
+        return false;
     }
 
     static boolean isExperimentalOAuthAllowed(Context ctx) {

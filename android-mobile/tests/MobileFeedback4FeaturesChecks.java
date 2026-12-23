@@ -185,7 +185,7 @@ public final class MobileFeedback4FeaturesChecks {
                                 == null,
                 "F2: Prefs.sanitizeMobileSetting validates HISTORY_CROSS_SOURCE_MERGE and MOBILE_SEARCH_PINNED_SITES");
 
-        // Verify root overview clusters cover all 7 sub-pages with zero duplicates.
+        // Verify root overview clusters cover all 8 sub-pages with zero duplicates.
         List<MobileSettingsScreen.RootClusterSpec> clusters =
                 MobileSettingsScreen.rootOverviewClusters();
         Set<Integer> seenSubs = new HashSet<>();
@@ -197,8 +197,8 @@ public final class MobileFeedback4FeaturesChecks {
             }
         }
         check(
-                clusters.size() == 3 && totalEntries == 7 && seenSubs.size() == 7,
-                "F2: MobileSettingsScreen root overview has 3 clusters covering all 7 sub-pages with zero duplication");
+                clusters.size() == 4 && totalEntries == 8 && seenSubs.size() == 8 && seenSubs.contains(MobileSettingsIndex.SUB_ACCOUNT),
+                "F2: MobileSettingsScreen root overview has 4 clusters covering all 8 sub-pages with zero duplication");
         check(
                 MobileSettingsIndex.hasUniqueKeys(),
                 "F2: MobileSettingsIndex has globally unique setting keys");
@@ -237,7 +237,7 @@ public final class MobileFeedback4FeaturesChecks {
                         && !settingsSrc.contains("\"ms-grp-contact\"")
                         && settingsSrc.contains("showTmdbPersonalApiSheet(shell.a, saved, false,")
                         && settingsSrc.contains("showTmdbPersonalApiSheet(a, saved, true,")
-                        && settingsSrc.contains("showRatingSettingsSheet(\n                                        a, () -> reloadPreservingScroll(shell, sv), false)")
+                        && settingsSrc.replace("\r", "").contains("showRatingSettingsSheet(\n                                        a, () -> reloadPreservingScroll(shell, sv), false)")
                         && ratingsSrc.contains("final boolean showApiShortcuts"),
                 "F2 wiring: root overview and settings sub-sheets eliminate duplicate entries to the same pages");
     }

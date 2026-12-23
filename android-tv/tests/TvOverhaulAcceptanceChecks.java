@@ -46,8 +46,9 @@ public final class TvOverhaulAcceptanceChecks {
                         "main",
                         "java",
                         "com",
-                        "pilipala",
-                        "marcomovie",
+                        "cloud",
+                        "movie",
+                        "tv",
                         fileName);
         return new String(Files.readAllBytes(p), StandardCharsets.UTF_8);
     }
@@ -1341,7 +1342,7 @@ public final class TvOverhaulAcceptanceChecks {
                         && TvHomeSections.canHide(emptyHidden, TvHomeSections.ID_HOT_DRAMAS)
                         && !TvHomeSections.canHide(
                                 almostAllHidden, TvHomeSections.ID_CONTINUE_WATCHING)
-                        && TvSettingsRegistry.CATEGORY_COUNT == 6
+                        && TvSettingsRegistry.CATEGORY_COUNT == 8
                         && Prefs.KEYS.length == 46,
                 "TvHomeSections enforces 7 toggleable sections, safety floor >= 1, and expands Continue Watching to full row (14 cards) when Hot Dramas is hidden");
 

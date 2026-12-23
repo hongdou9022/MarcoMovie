@@ -1,0 +1,297 @@
+<!doctype html>
+<html lang="zh-CN">
+<meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>CloudTV · 设置预览</title>
+<style>
+*{box-sizing:border-box}body{margin:0;background:#edf0f7;color:#20243a;font:15px/1.5 "Segoe UI","Microsoft YaHei",sans-serif;--p:#6254df;--line:#e9ebf3;--muted:#717990;--bg:#fff;--soft:#f7f8fc;--active:#edeaff}
+button,input{font:inherit;color:inherit;background:none;border:0}button{cursor:pointer;padding:0}button:hover{color:var(--p);background:var(--soft)}:focus-visible{outline:3px solid #9489ff;outline-offset:-3px}svg{height:21px;width:21px;fill:none;stroke:currentColor;stroke-linecap:round;stroke-linejoin:round;stroke-width:1.75;flex:none}
+header,nav,button,.line,.hero,.brand,.tabs,.search,.heading{display:flex;align-items:center}header,main,footer{max-width:1136px;margin:auto}header{height:94px;justify-content:space-between;gap:14px}.brand{font-size:22px;letter-spacing:-.7px;font-weight:700;gap:10px}.logo{background:linear-gradient(145deg,#9387ff,#5344dc);display:grid;place-items:center;width:38px;height:38px;border-radius:12px;color:white}.logo svg{width:28px;height:28px}.brand small{border-left:1px solid #ccd0df;padding-left:15px;margin-left:6px;font-size:14px;color:#646d86;font-weight:500;letter-spacing:1px}.tabs{background:#e1e5f0;padding:4px;border-radius:13px;gap:3px}.tabs button,#reset{font-size:14px;gap:7px;padding:8px 17px;border-radius:10px;color:#606980}.tabs button[aria-pressed=true]{background:white;color:#5648d6;box-shadow:0 2px 6px #23235414;font-weight:600}header svg{width:17px;height:17px}#reset{padding-right:8px}
+main{display:grid;grid-template-columns:285px 1fr;min-height:700px;border-radius:26px;background:var(--bg);overflow:hidden;box-shadow:0 18px 55px #37427110,0 2px 5px #37427108;border:1px solid #fff9}aside{background:var(--soft);padding:31px 18px;border-right:1px solid var(--line)}h1,h2,h3,p{margin:0}h1,h2{font-size:26px;letter-spacing:.4px}h1{padding-left:14px}.search{background:var(--bg);border:1px solid var(--line);border-radius:12px;padding:10px 12px;gap:8px;color:var(--muted);margin:20px 6px 24px}.search input{width:100%;min-width:0;outline:none;color:inherit;font-size:14px}.search:focus-within{border-color:var(--p)}nav{flex-direction:column;align-items:stretch;gap:5px}nav button{padding:14px;gap:14px;border-radius:13px;text-align:left;font-weight:500}nav button svg{color:var(--muted)}nav button.on,nav button:hover{color:var(--p);background:var(--active);font-weight:600}nav button.on svg{color:inherit}nav button.on:after{content:"";margin-left:auto;border-radius:50%;width:6px;height:6px;background:currentColor}nav small,h3{font-size:13px;color:var(--muted);font-weight:500}nav small{margin:17px 14px 4px}article{padding:31px 44px 36px;min-width:0}.heading{gap:10px;margin-bottom:23px}.hero{position:relative;isolation:isolate;overflow:hidden;background:linear-gradient(105deg,#eae7ff 10%,#d6d6ff 64%,#ffdec9);border-radius:19px;padding:27px;gap:17px;color:#252550;min-height:136px}.hero>svg{width:100%;height:100%;position:absolute;inset:0;stroke:none;z-index:-1}.avatar{width:72px;height:72px;background:linear-gradient(145deg,#ac9cff,#6351e2);border:3px solid white;border-radius:50%;display:grid;place-items:center;box-shadow:0 4px 10px #43369820;color:white}.avatar svg{width:44px;height:44px}.hero b{font-size:21px}.hero p{color:#595686;font-size:14px;margin-top:4px}.badge{background:#ffffffb8;color:#237769;font-size:12px;margin-left:12px;border-radius:30px;padding:4px 9px;vertical-align:3px}.badge:before{content:"";display:inline-block;width:7px;height:7px;background:#23b58b;border-radius:50%;margin-right:5px}h3{margin:24px 3px 10px;font-weight:600;letter-spacing:.7px}.group{border:1px solid var(--line);border-radius:17px;overflow:hidden}.line{width:100%;padding:16px 20px;gap:14px;min-height:70px;text-align:left}.line+.line{border-top:1px solid var(--line)}.icon{display:grid;place-items:center;background:#efedff;color:#6757dd;width:37px;height:37px;border-radius:11px;flex:none}.i1{background:#e5f2ff;color:#3578d0}.i2{background:#def7f2;color:#189583}.i3{background:#fff0e3;color:#df8537}.i4{background:#ffebf0;color:#d65776}.label{flex:1;font-weight:500}.label small,.note{display:block;font-size:13px;color:var(--muted);font-weight:400;margin-top:3px}.value{font-size:14px;color:var(--muted)}.line>svg{color:#a4abc0;width:17px}.switch{width:42px;border-radius:18px;background:#cbd0df;padding:3px}.switch:after{content:"";display:block;width:18px;height:18px;background:white;border-radius:50%}.yes{background:var(--p)}.yes:after{margin-left:auto}.note{margin:15px 3px;line-height:1.8}.banner{display:flex;align-items:center;gap:12px;background:var(--active);padding:17px;color:var(--p);border-radius:14px;font-size:14px}footer{text-align:center;font-size:13px;color:#747d95;padding:21px}dialog{width:min(390px,92vw);padding:24px;background:var(--bg);color:inherit;border:0;border-radius:22px}dialog::backdrop{background:#17192f55}dialog h2{font-size:20px;margin-bottom:16px}dialog button{justify-content:space-between;width:100%;padding:13px;border-radius:10px}dialog .primary{background:var(--p);color:white;justify-content:center;margin-top:16px}#toast{position:fixed;bottom:36px;left:50%;transform:translateX(-50%);background:#24263e;color:white;padding:11px 20px;border-radius:14px;width:max-content;max-width:90vw}#toast:empty,[hidden]{display:none!important}
+body{padding:0 24px}.phone main{display:block;max-width:404px;min-height:715px}.phone article,.phone aside{padding:23px 16px;min-height:715px}.phone .line{padding:14px 12px;gap:9px}.phone .hero{padding:18px;gap:10px;min-height:120px}.phone .avatar{width:54px;height:54px}.phone .hero b{font-size:17px}.phone .hero p{font-size:12px}.phone .value{max-width:40%;text-align:right;font-size:13px}.phone nav button:after{content:"›";margin-left:auto;color:#959db1}.phone h2{font-size:22px}.phone .hero>svg{left:20%}.dark{background:#101324;color:#f0f1ff;--bg:#1d2136;--soft:#181c30;--muted:#b2b9d3;--line:#323752;--active:#33305b;--p:#ac9fff}.dark main{border-color:#33364e}.dark header small,.dark #reset,.dark footer{color:#b2b9d3}.tv main{max-width:1230px;font-size:17px}.tv .line{min-height:78px}.tv button:focus{outline:3px solid var(--p);outline-offset:-3px}
+@media(max-width:860px){body{padding:0 10px}header{height:72px}.brand small,.tabs,#reset span{display:none}main{border-radius:20px}.phone main{max-width:530px}#reset{padding:10px}.brand{font-size:19px}}
+
+.pick{display:flex;align-items:center}.pick button+button{width:72px;color:var(--p);font-size:13px}.pick svg{color:var(--p)}.cancel{justify-content:center}textarea{width:100%;height:100px;background:var(--soft);border:1px solid var(--line);border-radius:10px;font:inherit;color:inherit;padding:10px}
+aside{position:sticky;top:0;align-self:start;max-height:100vh;overflow:auto}main{overflow:clip;background:linear-gradient(90deg,var(--soft) 285px,var(--bg) 285px)}.phone main{background:var(--bg)}.phone aside{max-height:none;position:static}
+.fold{width:100%;margin-top:13px;border:1px solid var(--line);border-radius:14px;padding:16px;gap:10px;text-align:left}.fold span{flex:1}.fold small{font-size:12px;color:var(--muted)}.fold[aria-expanded=true]{background:var(--soft);color:var(--p);border-radius:14px 14px 0 0}.fold[aria-expanded=true] svg{transform:rotate(90deg)}.fold+.group{border-top:none;border-radius:0 0 14px 14px}.match{background:var(--active)}.sample{background:linear-gradient(125deg,#253455,#716797);display:flex;align-items:end;justify-content:center;border-radius:16px;height:118px;margin-bottom:14px}.sample span{padding:1px 8px}.phone .label{min-width:0;overflow-wrap:anywhere}.phone .value{flex-shrink:0}.phone .line{font-size:14px}.phone .label small{font-size:12px}.line{font-size:var(--scale,1em)}.line .label small{line-height:1.6}.phone .fold{font-size:14px}
+
+.inline{width:100%}.inline .value{float:right}.segments,.swatches,.topic,.topicBar{display:flex;align-items:center;gap:5px;margin-top:10px}.segments{padding:4px;background:var(--soft);border-radius:13px}.segments button,.channels button,.topicBar button{flex:1;justify-content:center;padding:8px 1px;border-radius:10px;font-size:14px}.segments [aria-pressed=true]{color:var(--p);background:var(--bg);box-shadow:0 2px 5px #26386820;font-weight:600}.swatches{justify-content:space-between;max-width:380px;padding:3px}.swatches button{background:var(--color);border-radius:50%;width:32px;height:32px;justify-content:center;color:white}.swatches [aria-pressed=true]{outline:2px solid var(--color);outline-offset:3px}.channels{display:grid;grid-template-columns:1fr 1fr;gap:8px;margin-top:12px}.channels button,.topic button:first-child{background:var(--soft);border-radius:24px}.channels [aria-pressed=true],.topic button[aria-pressed=true]{background:var(--active);color:var(--p)}.topic button{width:auto;padding:7px 12px}.topic button:first-child{flex:1}.topic button:disabled{opacity:.3}.topic{margin-top:5px}.phone .inline .value{font-size:12px}.phone .segments button{font-size:13px}.phone .inline{font-size:13px}.tv .line>.value{max-width:45%;text-align:right}.phone .line{font-size:var(--scale)}
+
+.entry,.choice{display:flex;width:100%;align-items:center;gap:12px;padding:12px 10px}.entry{min-width:0;background:var(--soft);border-radius:10px;border:1px solid var(--line)}.choice input{width:18px;height:18px;accent-color:var(--p)}.wall{height:132px;border-radius:14px}.pair{display:flex;gap:14px;margin:12px 0}.pair input{width:50%;height:36px;cursor:pointer}.adjust{display:grid;grid-template-columns:minmax(118px,1fr) 45% 90px}.adjust input{min-width:0;width:100%;accent-color:var(--p);cursor:pointer}.adjust output{text-align:right;color:var(--p);font-variant-numeric:tabular-nums}.sample{margin:14px;overflow:hidden;height:144px}.sample span{white-space:nowrap}.phone .adjust{grid-template-columns:1fr auto}.phone .adjust input{grid-row:2;grid-column:1/3}.phone .line{overflow-wrap:anywhere}.phone .label{min-width:0}.phone .line .value{max-width:43%}.tv .line .value{overflow-wrap:anywhere}.line>.value{max-width:48%;overflow-wrap:anywhere}.phone .line>.value{font-size:12px}.phone .hero b{white-space:nowrap}.phone .badge{margin-left:6px}.phone .hero{padding:14px}.entry:focus-visible{outline:2px solid var(--p)}dialog{max-height:85vh;overflow:auto}dialog button{overflow-wrap:anywhere}.phone .line.adjust{font-size:14px}.phone .segments{flex-wrap:wrap}.phone .segments button{min-width:68px}.phone .inline .value{max-width:none}.phone .line:has(.inline){padding:15px 10px}
+@media(max-width:860px){header{height:auto;flex-wrap:wrap;padding:12px 5px}.tabs{display:flex;order:3;width:100%;justify-content:center}.tabs button{flex:1;justify-content:center;padding:7px 4px}#reset span{display:inline}.phone .hero .avatar{width:44px;height:44px}.phone .hero .avatar svg{width:30px}.phone article{padding:20px 12px}.phone .line{font-size:14px}.phone h2{font-size:21px}}
+.gradient{width:38px;height:24px;border-radius:7px;margin-right:12px}.preset{justify-content:flex-start;padding:8px}.topic input[type=checkbox]{accent-color:var(--p)}dialog .topic .entry{padding:8px}.phone .label small{line-height:1.4}.phone .line .value{word-break:normal}.phone .hero p{white-space:nowrap}.phone .line{gap:8px}.phone .icon{width:33px;height:33px}.phone .hero p{margin-top:2px}#toast{pointer-events:none}dialog .primary{background:var(--p)}.phone .inline .value{margin-left:4px}
+</style>
+<header><div class="brand"><span class="logo"></span>CloudTV<small>设置预览</small></div><div class="tabs"></div><button id="reset" aria-label="重置演示"></button></header>
+<main><aside><h1>设置</h1><label class="search"><input type="search" placeholder="搜索设置" aria-label="搜索设置"></label><nav></nav></aside><article></article></main>
+<footer></footer><dialog></dialog><div id="toast" role="status"></div>
+<script>
+const $=s=>document.querySelector(s),paths={
+cloud:'M6 18a5 5 0 0 1-1-9.9A7 7 0 0 1 18.5 9 4.5 4.5 0 0 1 18 18Z M10 9.5v5l4-2.5Z',
+phone:'M7 2h10q1 0 1 2v16q0 2-1 2H7q-1 0-1-2V4q0-2 1-2M11 19h2',
+pad:'M4 4h16q2 0 2 2v12q0 2-2 2H4q-2 0-2-2V6q0-2 2-2M11 17h2',
+tv:'M3 4h18v13H3ZM8 21h8M12 17v4',
+user:'M16 7a4 4 0 1 1-8 0 4 4 0 0 1 8 0M4 21v-2a8 6 0 0 1 16 0v2Z',
+play:'M22 12a10 10 0 1 1-20 0 10 10 0 1 1 20 0M10 8v8l6-4Z',
+sub:'M3 5h18v14H3ZM6 12h3m3 0h6M6 15h7m3 0h2',
+sun:'M17 12a5 5 0 1 1-10 0 5 5 0 0 1 10 0M12 2v2m0 16v2M2 12h2m16 0h2M5 5l1 1m12 12 1 1M5 19l1-1M18 6l1-1',
+search:'M17 10a7 7 0 1 1-14 0 7 7 0 0 1 14 0M15 15l6 6',
+lib:'M3 4v16M7 4v16m4-16v16m4-15 5 14',
+cast:'M3 8V4h18v15h-7M3 12a8 8 0 0 1 8 8M3 16a4 4 0 0 1 4 4M3 20h.1',
+disk:'M3 14 6 5h12l3 9v5H3ZM3 14h18m-4 2.5h1',
+refresh:'M3 10a9 9 0 0 1 16-4l2 3m0-6v6h-6m6 5a9 9 0 0 1-16 4l-2-3m0 6v-6h6',
+route:'M6 9a3 3 0 1 0 0-6 3 3 0 1 0 0 6M18 21a3 3 0 1 0 0-6 3 3 0 1 0 0 6M9 6h7a3 3 0 0 1 0 6H8a3 3 0 0 0 0 6h7',
+devices:'M10 17H2V4h17v4M6 21h4m-2-4v4m6-10h8v11h-8Z',
+exit:'M10 4H4v16h6m-1-8h12m-4-4 4 4-4 4',
+next:'M9 5l7 7-7 7',back:'M15 5l-7 7 7 7',check:'M4 12l5 5L20 6'}
+const icon=k=>'<svg aria-hidden="true" viewBox="0 0 24 24"><path d="'+paths[k]+'"/></svg>'
+$('.logo').innerHTML=icon('cloud');$('.search').insertAdjacentHTML('afterbegin',icon('search'));$('#reset').innerHTML=icon('refresh')+'<span>重置演示</span>'
+const art=`<svg viewBox="0 0 720 150" preserveAspectRatio="none"><defs><linearGradient id="hill"><stop stop-color="#eae7ff"/><stop offset="1" stop-color="#8a83e4"/></linearGradient><g id="fir" fill="#5652ad"><path d="M0 0l-5 13h2l-5 10h3l-6 11h22L5 23h3L3 13h2Z"/></g></defs><circle cx="573" cy="56" r="30" fill="#fff5de"/><path fill="#b8b1f2" d="M315 150L445 75 480 87 525 60 584 91 649 45 720 71V150Z"/><path fill="url(#hill)" d="M180 150L395 83 435 93 480 76 546 110 614 80 659 89 720 48V150Z"/><path fill="#7772ce" d="M359 150Q432 107 476 119T583 111L720 74V150"/><path fill="#5652ad" d="M470 150Q583 132 630 113T720 92V150"/>${Array.from({length:27},(_,i)=>'<use href="#fir" transform="translate('+(520+8*i)+' '+(139-i*1.84)+') scale('+(0.28+(i*7%11)*.065+i*.012)+') translate(0 -31)"/>').join('')}<path stroke="#8079c5" stroke-width="2" d="M453 38q6-2 10 4 4-7 11-7m15 18q5-2 8 3 3-5 8-6"/></svg>`
+</script>
+<script>
+let modes=[{},{},{}],mode=window.innerWidth<=860?0:1,page=0,detail=false,state=modes[mode],timer
+const narrow=matchMedia('(max-width:860px)'),phone=()=>narrow.matches||mode===0,tv=()=>mode===2
+const names=()=>['账号与设备',tv()?'播放与遥控':'播放与手势','字幕与弹幕',tv()?'外观与遥控':'外观与导航','搜索与直播','媒体库与刮削','局域网','存储与关于'],icons=['user','play','sub','sun','search','lib','cast','disk']
+const dialog=$('dialog'),query=$('input'),current=()=>tv()?'客厅电视':mode===0?'我的手机':'我的平板'
+function toast(t){clearTimeout(timer);$('#toast').textContent=t;timer=setTimeout(()=>$('#toast').textContent='',2400)}
+function pop(title,body,choices=[]){
+dialog.innerHTML='<h2>'+title+'</h2>'+body+choices.map(([n])=>'<button>'+n+'</button>').join('')+'<button class="primary">'+(choices.length?'取消':'知道了')+'</button>'
+dialog.querySelectorAll('button').forEach((b,i)=>b.onclick=()=>{dialog.close();choices[i]?.[1]()});dialog.showModal();dialog.querySelector('button').focus()}
+function commit(k,v,msg){state[k]=v;render();if(msg)toast(msg)}
+const colors={'经典蔚蓝':'#007aff','绯红玫粉':'#ff2d55','翡翠青绿':'#10b981','鸢尾霓紫':'#8b5cf6','琥珀流金':'#f59e0b','石墨雅灰':'#64748b'}
+const topics=['精选大图横幅','继续观看','光影风向标','月度策划 · 藤蔓特辑','热播剧影榜','灵感片单','影业档案室','口碑典藏馆','片源片单']
+const tvTopics=['顶部海报推荐','未完待续','近期热剧','热门电影','热门动漫','热门综艺','片源片库']
+const inlineKeys=['外观模式','主题强调色','首页顶栏与底部导航样式']
+function appearance(){
+if(!tv())return [
+['主题与显示',['外观模式',['跟随系统','浅色日间','深色夜间']],['主题强调色',Object.keys(colors)],['界面整体缩放',['紧凑 · 90%','标准 · 100%','舒展 · 110%','大字 · 120%']],['减弱界面动态效果',false]],
+['首页与布局',['首页顶栏与底部导航样式',['灵动胶囊','经典悬浮']],['首页栏目与展示',editHome,'','lib',(9-(state.hiddenHome||[]).length)+' / 9 项'],['海报墙排布密度',['紧凑（同屏更多影片）','标准（均衡推荐）','宽敞（更大海报封面）']],['海报下方信息',['片名与角标','仅更新角标','仅片名']]]]
+return [
+['外观与遥控',['手机遥控（MarcoRemote）',()=>pop('手机遥控（MarcoRemote）','手机可在同一局域网内控制电视。演示不启动遥控服务。',[[state.remote===false?'开启遥控':'关闭遥控',()=>commit('remote',state.remote===false)]]),'仅支持遥控服务的设备显示','',state.remote===false?'关闭':'已开启'],['沉浸推荐类别',['全部','电影','电视剧','综艺','动漫']],['首页绿色模式',false],['首页展示板块',tvTopics],['选集详情卡',true],['快进预览小窗',true,'受设备性能限制'],['TMDB 高清横版海报',()=>pop('TMDB 高清横版海报','海报由 TMDB 提供，影片资料沿用网站账号配置。')],['在线补充分集资料',true],['分集资料来源',()=>pop('分集资料来源','分集原文及剧照由 TVmaze 等来源提供。')],['详情页海报背景',true],['首页导航栏位置',['顶部极简顶栏（推荐）','左侧悬浮图标轨']],['自定义导航栏顺序与名称',editNav],['首页壁纸与柔光主题',wallpaper,'','',state.wallpaper?.label||'剧集封面色调自适应'],['播放界面样式',['极简无框影院（默认）','专业双层无大框仪表面板']],toolbar(),['界面大小',['标准 · 自动适配','放大 · 110%','更大 · 120%']],['导航栏字体与按钮大小',['紧凑 · 85%','标准 · 100%','偏大 · 115%','大号 · 130%','特大 · 140%']],['每行海报',['最多 5 张 · 舒展','最多 6 张','最多 7 张','最多 8 张']],['媒体徽章样式',['默认','自定义徽章包']],['界面毛玻璃质感',['自动推荐','影院通透玻璃','平衡柔光玻璃','极简高对比']],['遥控焦点轻触音效',true],['减少透明效果',false],['开屏动画',true],['减少动态效果',false]],
+['播放页界面与提示',['播放中右上角显示进度与时间',true],['播放中底部细进度条',true],['起播画质规格提示',true]]]}
+function editHome(){
+let order=[...(state.homeOrder||topics)],hidden=new Set(state.hiddenHome||[]),from
+function draw(){
+dialog.innerHTML='<h2>首页专题显示与排序</h2><p class="note">轻点切换显示，拖动或用箭头调整顺序。</p>'
+function button(parent,text,fn,label){const el=document.createElement('button');el.textContent=text;el.onclick=fn;el.setAttribute('aria-label',label||text);parent.append(el);return el}
+function move(i,j){if(j<0||j>=order.length)return;order.splice(j,0,order.splice(i,1)[0]);draw()}
+order.forEach((x,i)=>{
+const box=document.createElement('div');box.className='topic';box.draggable=true;box.ondragstart=()=>from=i;box.ondragover=e=>e.preventDefault();box.ondrop=e=>{e.preventDefault();move(from,i)}
+button(box,x,()=>{if(hidden.has(x))hidden.delete(x);else hidden.add(x);draw()}).setAttribute('aria-pressed',!hidden.has(x))
+button(box,'↑',()=>move(i,i-1),'上移'+x).disabled=i===0
+button(box,'↓',()=>move(i,i+1),'下移'+x).disabled=i===order.length-1
+dialog.append(box)})
+const bar=document.createElement('div');bar.className='topicBar';dialog.append(bar)
+button(bar,'全部开启',()=>{hidden.clear();draw()});button(bar,'全部关闭',()=>{hidden=new Set(topics);draw()});button(bar,'恢复默认',()=>{order=topics.slice();hidden.clear();draw()})
+finish(()=>{state.homeOrder=order;commit('hiddenHome',[...hidden])})}
+draw();dialog.showModal()}
+function inlineRow(key,list,value){
+const swatch=key==='主题强调色',channels=key==='首页展示板块'
+const options=list.map(x=>{
+const selected=channels?state[x]!==false:value===x
+return '<button aria-label="'+x+'" title="'+x+'" aria-pressed="'+selected+'" data-act="'+(actions.push(()=>channels?commit(x,!selected):commit(key,x))-1)+'"'+(swatch?' style="--color:'+colors[x]+'"':'')+'>'+(swatch?(selected?icon('check'):''):x)+'</button>'}).join('')
+return '<div class="line"><div class="inline"><div>'+key+'<span class="value">'+(channels?'已开启 '+list.filter(x=>state[x]!==false).length+'/7 个板块':value)+'</span></div><div class="'+(swatch?'swatches':channels?'channels':'segments')+'">'+options+'</div></div></div>'}
+const routes=['综合影视','高清电影','追剧专线','动漫专区']
+const styles=['纯白黑边 · 透明底','暖黄黑边 · 透明底','天青黑边 · 透明底','翠绿黑边 · 透明底','珊瑚粉边 · 透明底','纯白字幕 · 毛玻璃黑底','暖黄字幕 · 毛玻璃黑底','纯白极简 · 柔和阴影']
+const safe=x=>String(x).replaceAll('&','&amp;').replaceAll('<','&lt;').replaceAll('>','&gt;').replaceAll('"','&quot;')
+const range=(k,n,min,max,unit='',step=1)=>[k,{min,max,n,step,unit}]
+function data(){
+const tele=(...args)=>tv()?args:[],touch=(...args)=>tv()?[]:args
+const ver=tv()?'0.7.26 (138)':'0.7.35 (135)'
+const gesture=['播放或暂停','后退 10 秒','前进 10 秒','显示控制栏','切换横竖屏','关闭']
+const play=[
+['起播与续播',['自动恢复上次播放位置',true],['自动连播下一集',true],...touch(['默认播放倍速',['1.0×','0.5×','0.75×','1.25×','1.5×','2.0×']],['自动跳过片头',true,'匹配到片头资料时生效']),...tele(['默认倍速','1.0×','播放中调速仅在同一部剧连续选集时保留']),['历史记录跨源合并',true]],
+['剧集与跳过',...touch(['点选剧集起播方式',['内嵌小窗','直接全屏','仅选中']],['自动整理清晰集名',['本地净化','显示原名']]),['循环播放',['关闭','单集循环','列表循环']],...touch(range('全局跳过片头',0,0,300,' 秒'),range('全局跳过片尾',0,0,300,' 秒'),['清零全局片头片尾',()=>{state['全局跳过片头']=0;commit('全局跳过片尾',0,'已清零全局规则，保留单片记录')}]),[tv()?'片头片尾管理':'单部影片独立记录',skipRules,'按剧设置，查看单集打点','play',state.noSkip?'0 条':'1 条'],...tele(['跳过片头片尾 3 秒可取消倒计时',true])],
+...touch(['全屏分区手势',...['左侧','中央','右侧'].map((zone,i)=>[zone+'双击',['使用默认',...gesture],['默认后退 10 秒','默认播放或暂停','默认前进 10 秒'][i]]),...['左侧','中央','右侧'].map(zone=>[zone+'长按',['按住加速',...gesture]]),['长按加速倍速',['2.0×','1.5×','2.5×','3.0×','4.0×']],['互换左右滑动手势',false],['按片源记忆亮度',false],['上下滑动切换上下集',['双指','关闭','中区单指']]],
+['多任务与后台',['返回桌面自动画中画',true,'需系统支持并授予画中画权限'],['后台与锁屏继续听剧',false],['折叠屏半折分屏',true,'仅支持半折姿态的设备生效']],
+['播放界面',multi('自定义 HUD 按钮',['选集 / 频道','换源 / 线路','播放倍速','字幕中心','内核与解码','画质 / 视频轨','画面比例','音轨选择','在线字幕搜索','画面色彩','片头片尾设置','睡眠定时','单集 / 列表循环','外部播放器打开'],5,true),multi('播放状态与角落信息',['时间','电量','网速','分辨率','帧率','进度'],3),['状态信息位置',['右上角','左上角','顶部居中','右下角','左下角']],range('状态信息水平偏移',0,-1000,1000,' dp'),range('状态信息垂直偏移',0,-1000,1000,' dp'),['随播放控件隐藏',false],['播放页透明艺术字',['常显','渐隐','关闭']],['艺术字位置',['左上角','左下角','右下角']],range('艺术字大小',100,50,180,'%'),['隐藏按钮时保留进度线',true]]),
+...tele(['播放界面',['常显片名艺术字',false],['艺术字位置',['左上角','左下角','右下角']],['艺术字大小',['中','小','大']],['暂停时允许屏保',true]]),
+['内核与缓冲',['默认播放内核',tv()?['Media3','MPV','IJK','系统原生']:['Media3','系统原生','IJK','MPV']],...touch(['起播失败自动切核',true]),['视频解码方式',['自动','硬解优先','软解优先']],['网络预缓冲时长',['30 秒','15 秒','50 秒']]],
+['画面与音效',['默认画面比例',['自适应','铺满','16:9','4:3','裁切']],['画面色彩风格',['原始色彩','明亮鲜活','影院质感','柔和护眼']],['HDR 亮暗自适应',true,'仅 MPV 生效'],['动漫超分增强（Anime4K）',false,'仅 MPV 生效，需设备支持'],...touch(['上下黑边柔光填充',false]),['音量响度增益',tv()?['关闭','+4 dB','+8 dB','+12 dB']:['关闭','+3 dB','+6 dB','+10 dB','+15 dB']],['音频均衡音效',['原声输出','影院环绕','人声清晰','柔和低音']]],
+['高级 · 解码与兼容',['4K HDR 隧道模式',false,'需设备和解码器支持'],['兼容音频软解码',false,'仅 Media3 生效'],['优先选择 AAC 音轨',false,'仅 Media3 且有可选 AAC 音轨时生效'],['画面渲染输出模式',['画质保真','兼容调色']],['HLS 分片修复',true],['HLS 点播广告过滤',false],...tele(['解码组件',()=>pop('解码组件','演示设备已加载 Media3、FFmpeg 音频扩展与 MPV。组件由安装包提供。'),'查看已加载的音视频扩展'],['HDMI 音频直通',false,'仅 MPV 与支持透传的 HDMI 设备生效'])]]
+const groups=state.groups||[]
+const account=state.out?[['网站账号',['登录演示账号',()=>commit('out',false,'已登录演示账号'),'','user']]]:[
+['网站订阅',['网站线路',selectRoute,'当前 · '+(state.route||routes[0]),'route','点播 4 · 直播 2'],['刷新订阅和设置',()=>commit('time','刚刚','已更新线路、账号偏好和影视资料'),'含影视元数据','refresh',state.time||'10 分钟前']],
+['设备与偏好',['登录设备',devices,'查看设备或移除其他登录','devices',(state.removed?1:2)+' 台'],...(state.resolved?[]:[['设置冲突',()=>pop('设置冲突','本机和网站同时修改了自动连播，请选择保留的版本。',['本机 · 开启','网站 · 关闭'].map((x,i)=>[x,()=>{state['自动连播下一集']=!i;commit('resolved',true,'已处理自动连播设置冲突')}])),'选择保留的版本','refresh','1 项待处理']])],
+['账号操作',['退出登录',()=>pop('退出登录','退出后，本机将停止接收账号配置。',[['确认退出',()=>commit('out',true,'已退出演示账号')]]),'','exit']]]
+const subtitles=[
+['字幕样式与预览',['字幕样式',styles],range('字幕字号',45,25,65),range('字幕底距',24,0,180,' dp'),range('字幕字重',50,0,100),range('字幕水平偏移',0,-100,100,'%'),['恢复字幕默认值',()=>{for(const key of ['字幕样式','字幕字号','字幕底距','字幕字重','字幕水平偏移'])delete state[key];render();toast('已恢复字幕样式')}]],
+...(tv()?[['音轨',['默认音轨偏好',['智能默认（避开解说）','优先中文 / 国语','优先原声 / 片源默认']]]]:[['在线字幕',...['ASSRT','OpenSubtitles'].map(x=>mockAuth(x+' 凭据'))]]),
+['弹幕',[tv()?'自动加载片源弹幕':'默认显示弹幕',true],['弹幕源管理与测速',testSources,'片源自带弹幕可独立使用','route',state.source||'自动'],range('弹幕透明度',85,10,100,'%'),range('显示区域',50,10,100,'%'),range('弹幕时间偏移',0,-30000,30000,' ms',500)],
+['弹幕样式与屏蔽',['滚动弹幕',true],['顶部弹幕',true],['底部弹幕',true],range('弹幕字号',tv()?24:20,tv()?12:10,tv()?38:30),...touch(range('弹幕字重',70,0,100),['弹幕配色',['原色','纯白','渐变']]),range('弹幕行数',tv()?6:14,1,tv()?12:14,' 行'),range('滚动速度',1,tv()?0.3:0.5,tv()?2.5:2,'×',0.05),editable('弹幕屏蔽词','每行输入一个词，仅在本页演示。')]]
+const search=[
+['聚合搜索',...touch(['搜索片源分组',manageGroups,'新建、编辑或切换当前目录的分组','search',safe(groups.find(g=>g.active)?.name||'全部片源')],['搜索页左侧片源筛选栏',true],['聚合搜索并发片源数',['10 个','4 个','6 个','14 个']]),...tele(['搜索源核验',()=>pop('搜索源核验','仅演示当前网站目录的核验结果。<p class="note">综合影视、高清电影、追剧专线可用。动漫专区暂不支持。</p>'),'仅检查当前目录的可用来源'],['同时搜索的来源数',['6 个','2 个','4 个']],['单个来源等待时间',['20 秒','10 秒','30 秒']])],
+['电视直播',editable('直播节目单（EPG）','填写节目单地址，清空后取消自定义配置。演示不会联网。'),['直播优先高画质与 IPv6',true],['同名频道多线路合并',true],...tele(['跨源同名频道智能聚合',true],['点击直播自动播放上次频道',false]),...touch(['直播卡顿自动换源超时',stallPicker,'可自定义 2 至 60 秒','',state.stall===0?'关闭':(state.stall??5)+' 秒'])],
+['高级 · 直播与扩展源',editable('组播转单播（udpxy）','填写局域网代理地址，留空关闭。'),['启用来源扩展',true,'用于支持网站下发的 CSP 等扩展线路'],...(state['启用来源扩展']===false?[]:[['WebView JS 兼容兜底',true,'仅在匹配的脚本引擎失败时尝试'],['内置 Python 运行引擎',true,'依赖可用运行时和兼容片源'],...tele(['CatPaw 扩展引擎',true,'依赖设备能力和对应来源']),['仅允许 HTTPS 插件',false]])]]
+const media=[
+...(state.out?[]:[['网站影视元数据',['TMDB 影片资料','网站启用'],['资料语言','简体中文'],['API 代理','默认'],['图片代理','默认'],...touch(['MDBList 评分','跟随本机'],['详情页评分铭牌','网站管理'])]]),
+['本机媒体服务',...tele(['片库视图',['订阅片源','已连接的媒体库']]),mockAuth('我的云盘'),mockAuth('AList 网盘挂载'),...touch(mockAuth('Emby 私有媒体库'),mockAuth('Bangumi / Trakt 追剧'),mockAuth('MDBList 本机配置'),['媒体徽章',['默认样式','自定义徽章包']])]]
+const lan=[['局域网服务',['局域网爬虫网关',false,'供同一网络内的其他客户端发现和使用','route'],...(state['局域网爬虫网关']?[['设备名称',()=>textBox('设备名称',state.device||current(),v=>commit('device',v||current())),'','',safe(state.device||current())],['网关地址','192.0.2.8:9978','示例地址，未启动网络服务'],['访问令牌',()=>pop('访问令牌','演示令牌 DEMO-ONLY，未连接真实设备。'),'仅限受信任的局域网设备使用']]:[])]]
+const cache=tv()?['封面与高清剧照','首页与详情片单','播放临时缓存']:['图片与首页快照','边播边存视频','推荐榜单与评分']
+const sum=cache.reduce((n,x,i)=>n+(state[x]?0:[120,68,198][i]),0)
+const storage=[['缓存与空间',['直链视频缓存上限',['256 MB','关闭','128 MB','512 MB','1024 MB'],'仅缓存支持的点播直链','disk'],...tele(['自动清理',['超限时自动清理','关闭自动清理','每次启动自动清理','每 3 天自动清理','每 7 天自动清理']],['总缓存清理阈值',['256 MB','64 MB','128 MB','512 MB','1024 MB','不限容量']]),['分类清理缓存',()=>cleanCache(cache),'保留下载、收藏和观看记录','refresh',sum+' MB']],
+['记录管理',['清除搜索记录',()=>pop('清除搜索记录','只清除本机演示搜索词。',[['确认清除',()=>commit('clearedSearch',true,'已清除演示搜索记录')]]),'','search',state.clearedSearch?'0 条':'8 条'],['观看历史',historyMenu,'续播冲突、离线记录与历史管理','play'],...tele(['恢复播放与外观默认设置',resetTv,'保留来源和本机授权'])],
+['关于',['当前版本号',ver,'','lib'],['检查软件更新',()=>pop('已是最新版本','CloudTV '+ver+'<p class="note">演示结果，未连接更新服务器。</p>'),'','cloud']]]
+return [account,play,subtitles,appearance(),search,media,lan,storage]}
+function multi(key,options,count,sort=false,storeKey=key){
+const saved=state[storeKey]??options.slice(0,count)
+return [key,()=>{
+let selected=saved.slice()
+const draw=()=>{dialog.innerHTML='<h2>'+key+'</h2><p class="note">选择要显示的项目'+(sort?'，使用上移按钮调整顺序。':'。')+'</p>'
+for(const x of [...selected,...options.filter(x=>!selected.includes(x))]){
+const wrap=document.createElement('div'),idx=selected.indexOf(x),btn=document.createElement('button')
+wrap.className='pick';btn.innerHTML=x+(idx>=0?icon('check'):'');btn.onclick=()=>{if(idx<0)selected.push(x);else selected.splice(idx,1);draw()};wrap.append(btn)
+if(sort&&idx>0){const up=document.createElement('button');up.textContent='上移';up.onclick=()=>{selected.splice(idx,1);selected.splice(idx-1,0,x);draw()};wrap.append(up)}
+dialog.append(wrap)}
+finish(()=>commit(storeKey,selected))}
+draw();dialog.showModal()},options.join(' · '),'',saved.length+' 项']}
+function finish(fn){
+for(const label of ['保存','取消']){const btn=document.createElement('button');btn.textContent=label;btn.className=label==='保存'?'primary':'cancel';btn.onclick=()=>{dialog.close();if(label==='保存')fn()};dialog.append(btn)}}
+function editable(key,desc){return [key,()=>{dialog.innerHTML='<h2>'+key+'</h2><p class="note">'+desc+'</p><textarea maxlength="500" aria-label="'+key+'"></textarea>'
+const input=dialog.querySelector('textarea');input.value=state[key]||'';finish(()=>commit(key,input.value.trim()));dialog.showModal()},'','',state[key]?'已设置':'未设置']}
+function selectRoute(){
+pop('网站线路','选择点播线路，或直接打开网站直播。',[
+...routes.slice(0,3).map(x=>[x+((state.route||routes[0])===x?' · 当前':''),()=>commit('route',x,'已切换点播线路')]),
+...['城市频道','纪录片频道'].map(x=>['直播 · '+x,()=>toast('模拟打开直播 · '+x)])])
+const note=document.createElement('p');note.className='note';note.textContent='动漫专区 · 本设备暂不支持';dialog.insertBefore(note,dialog.querySelectorAll('button')[3])}
+function textBox(title,value,save,type='text',min=0,max=60){
+dialog.innerHTML='<h2>'+title+'</h2><input class="entry" aria-label="'+title+'" maxlength="28">'
+const input=dialog.querySelector('input');input.type=type;input.value=value
+if(type==='number'){input.min=min;input.max=max;input.step=1}
+finish(()=>save(type==='number'?Math.max(min,Math.min(max,Math.round(+input.value||min))):input.value.trim()))
+dialog.showModal();input.focus()}
+function mockAuth(key){return [key,()=>pop(key,'使用示例授权，不收集密码、Cookie 或密钥。',[[state[key]?'解除示例授权':'模拟本机授权',()=>commit(key,!state[key])]]),'仅保存在当前设备','',state[key]?'已授权':'未配置']}
+function skipRules(){
+pop(tv()?'片头片尾管理':'单部影片独立记录',state.noSkip?'没有独立规则。':'《山海之间》 · 本剧规则优先于全局设置。',state.noSkip?[['添加示例规则',()=>commit('noSkip',false)]]:[
+...['片头','片尾'].map((x,i)=>[x+' · '+(state[x]??[60,90][i])+' 秒',()=>textBox(x+'秒数',state[x]??[60,90][i],v=>{commit(x,v);skipRules()},'number',0,300)]),
+['第 3 集打点 · 01:12',()=>pop('第 3 集打点','本集片头结束于 01:12，播放时优先使用单集打点。')],
+['清除本剧规则',()=>{delete state['片头'];delete state['片尾'];commit('noSkip',true,'演示规则已清除')}]])}
+function manageGroups(){
+if(state.out)return pop('搜索片源分组','请先登录网站账号获取目录。')
+const groups=state.groups||[]
+function activate(i){commit('groups',groups.map((g,j)=>({...g,active:j===i})))}
+pop('搜索片源分组','每次可启用一个分组，未分组时搜索全部片源。',[
+['全部片源',()=>activate(-1)],...groups.map((g,i)=>[safe(g.name)+' · '+g.items.length+' 个'+(g.active?' · 当前':''),()=>pop('管理分组',safe(g.name),[['启用此分组',()=>activate(i)],['编辑',()=>edit(i)],['删除此分组',()=>commit('groups',groups.filter((_,j)=>j!==i))]])]),['新建分组',()=>edit(-1)]])
+function edit(i){const draft=groups[i]||{name:'',items:routes.slice(0,3)}
+dialog.innerHTML='<h2>编辑搜索分组</h2><input class="entry" aria-label="分组名称" maxlength="18" placeholder="分组名称">'+routes.slice(0,3).map(x=>'<label class="choice"><input type="checkbox" '+(draft.items.includes(x)?'checked':'')+'>'+x+'</label>').join('')
+const field=dialog.querySelector('.entry');field.value=draft.name
+finish(()=>{const items=routes.slice(0,3).filter((x,j)=>dialog.querySelectorAll('input[type=checkbox]')[j].checked)
+if(!items.length||!field.value.trim()){toast('请填写名称并选择至少一个片源');dialog.showModal();return}
+const next=groups.map(g=>({...g,active:false}));next[i<0?next.length:i]={name:field.value.trim(),items,active:true};commit('groups',next,'已保存并启用分组')})
+dialog.showModal();field.focus()}}
+function stallPicker(){pop('直播卡顿自动换源超时','连续卡顿达到指定时间后，尝试同一频道的下一条线路。',[...[0,3,5,8,10,15].map(v=>[v?v+' 秒':'关闭',()=>commit('stall',v)]),['自定义秒数',()=>textBox('自定义秒数（2–60）',state.stall||5,v=>commit('stall',v),'number',2,60)]])}
+function cleanCache(keys){pop('分类清理缓存','仅模拟释放临时缓存。',[
+...keys.map((x,i)=>[x+' · '+(state[x]?0:[120,68,198][i])+' MB',()=>{commit(x,true);cleanCache(keys)}]),
+['一键清理全部临时缓存',()=>{keys.forEach(x=>state[x]=true);render();toast('已清理演示缓存')} ]])}
+function historyMenu(){
+const choices=[]
+if(!state.out){
+if(!state.merged)choices.push(['合并本机离线记录',()=>commit('merged',true,'已合并示例离线记录')])
+if(!state.progress&&!state.clearHistory)choices.push(['处理单集续播冲突',()=>pop('山海之间 · 第 3 集','选择下次续播的位置。',['本机 08:35','网站 12:46'].map(x=>[x,()=>commit('progress',x,'已选择 '+x)]))])
+choices.push(['管理网站观看记录',()=>pop('管理网站观看记录','仅影响网站演示记录。',['清空历史，保留分集进度','清空历史及全部分集进度'].map((x,i)=>[x,()=>pop('确认清空？',x,[['确认清空',()=>{if(i)state.progress='已清除';commit('clearHistory',true,'已清空演示历史')} ]])]))])
+}
+choices.push(['清空本机观看记录',()=>pop('清空本机观看记录？','保留网站历史和收藏。',[['确认清空',()=>commit('localClear',true,'已清空本机演示记录')]])])
+pop('观看历史',(state.localClear?'本机暂无记录':'山海之间 · 第 3 集 · '+(state.progress||'08:35'))+(state.clearHistory?' · 网站历史已清空':''),choices)}
+function resetTv(){pop('恢复播放与外观默认设置','只重置电视的播放与外观偏好。',[['确认恢复',()=>{const all=data();for(const p of [1,3])for(const group of all[p])for(const [k] of group.slice(1))delete state[k];for(const key of [...tvTopics,'navOrder','navNames','navHidden','remote','wallpaper','toolModern','toolClassic'])delete state[key];render();toast('电视播放与外观已重置')} ]])}
+function testSources(){pop('弹幕源管理与测速','模拟延迟，不发起网络请求。',[...['自动','片源自带',...(state.customDanmu?['自定义服务']:[])].map((x,i)=>[x+['',' · 38 ms',' · 86 ms'][i],()=>commit('source',x)]),['配置自定义服务',()=>textBox('自定义服务地址',state.customDanmu||'',v=>{if(!v)state.source='自动';commit('customDanmu',v,v?'已保存示例地址':'已清除地址')})]])}
+function editNav(){
+const order=(state.navOrder||['首页','片源','搜索','历史','直播','我的','网盘','投屏','设置']).slice(),labels={...state.navNames},hidden=new Set(state.navHidden||[])
+function draw(){dialog.innerHTML='<h2>导航栏顺序与名称</h2><p class="note">修改显示名称，使用箭头调整顺序。</p>'
+order.forEach((x,i)=>{const box=document.createElement('div');box.className='topic';box.innerHTML='<input class="entry" maxlength="10" aria-label="'+x+'"><button aria-label="上移">↑</button><button aria-label="下移">↓</button>'
+const field=box.querySelector('input');field.value=labels[x]||x;
+const toggle=document.createElement('input');toggle.type='checkbox';toggle.setAttribute('aria-label','显示'+x);toggle.checked=!hidden.has(x);toggle.disabled=x==='首页'||x==='设置';toggle.onchange=()=>toggle.checked?hidden.delete(x):hidden.add(x);box.prepend(toggle);field.oninput=()=>labels[x]=field.value.trim()
+box.querySelectorAll('button').forEach((b,j)=>{const to=i+(j?1:-1);b.disabled=to<0||to>=order.length;b.onclick=()=>{order.splice(to,0,order.splice(i,1)[0]);draw()}})
+dialog.append(box)})
+finish(()=>{state.navNames=labels;state.navHidden=[...hidden];commit('navOrder',order,'已保存导航栏')})}
+draw();dialog.showModal()}
+function wallpaper(){
+dialog.innerHTML='<h2>首页壁纸与柔光主题</h2><div class="wall"></div><div class="pair"><input type="color" aria-label="起始颜色"><input type="color" aria-label="结束颜色"></div>'
+const pickers=[...dialog.querySelectorAll('input')],selected=state.wallpaper||{label:'剧集封面色调自适应',colors:['#2f5057','#ddb081']}
+let label=selected.label
+function show(colors){pickers.forEach((p,i)=>p.value=colors[i]);dialog.querySelector('.wall').style.background='linear-gradient(135deg,'+colors.join(',')+')'}
+show(selected.colors)
+for(const p of pickers)p.oninput=()=>{label='自定义双色';show(pickers.map(x=>x.value))}
+for(const [name,palette] of [['极光青翠',['#0ea88d','#2474d6']],['暮色流光',['#7c4dff','#d13d82']],['深海晨雾',['#1685d8','#0fa6b5']],['暖金影院',['#c87d20','#b83b42']],['星云紫夜',['#813cf0','#1b85cf']],['冰川银雾',['#4f7396','#35689c']],['剧集封面色调自适应',['#2f5057','#ddb081']],['扫码上传壁纸（模拟）',['#9d6577','#39507b']]]){
+const btn=document.createElement('button');btn.innerHTML='<span class="gradient" style="background:linear-gradient(120deg,'+palette.join(',')+')"></span>'+name;btn.className='preset';btn.onclick=()=>{label=name;show(palette);dialog.scrollTop=0};dialog.append(btn)}
+finish(()=>commit('wallpaper',{label,colors:pickers.map(x=>x.value)}));dialog.showModal()}
+function toolbar(){
+const modern=state['播放界面样式']!=='专业双层无大框仪表面板'
+const options=modern?['上一集','播放暂停','下一集','弹幕','字幕','音轨','线路','画质','倍速','选集','更多']:['选集','下一集','线路','弹幕','音轨与字幕','倍速','更多']
+return multi('播放工具条按钮顺序',options,options.length,true,modern?'toolModern':'toolClassic')}
+function slider(key,v){
+const n=state[key]??v.n
+return '<label class="line adjust"><span>'+key+'</span><input type="range" data-key="'+key+'" aria-label="'+key+'" data-unit="'+v.unit+'" min="'+v.min+'" max="'+v.max+'" step="'+v.step+'" value="'+n+'"><output>'+n+v.unit+'</output></label>'}
+function subtitlePreview(){
+const i=Math.max(0,styles.indexOf(state['字幕样式'])),color=['white','#ffe066','#8be9fd','#69f0ae','#ff9ebb','white','#ffe066','white'][i]
+return '<div class="sample" style="padding-bottom:'+((state['字幕底距']??24)*.48+5)+'px"><span style="color:'+color+';font-size:'+((state['字幕字号']??45)*.42)+'px;background:'+(i===5||i===6?'#0009':'transparent')+';font-weight:'+((state['字幕字重']??50)*6+250)+';transform:translateX('+((state['字幕水平偏移']??0)*.42)+'%);text-shadow:'+(i===7?'0 2px 5px #333':'0 1px 3px black,1px 0 2px black')+'">云散了，星星就出来了。</span></div>'}
+document.addEventListener('input',e=>{
+const f=e.target;if(!f.dataset.key)return
+state[f.dataset.key]=+f.value;f.nextElementSibling.textContent=f.value+f.dataset.unit
+if($('.sample'))$('.sample').outerHTML=subtitlePreview()})
+function devices(){const other=tv()?'我的手机':'客厅电视';pop('登录设备','<p>'+current()+' · 当前设备</p>'+(state.removed?'':'<p class="note">'+other+' · 昨天 21:30</p>'),state.removed?[]:[['移除'+other,()=>pop('移除'+other+'？','该设备需要重新登录才能使用账号。',[['确认移除',()=>commit('removed',true,'设备已移除')]])]])}
+let actions=[]
+function row([key,v,desc='',ic,val],i){
+if(v?.unit!==undefined)return slider(key,v)
+const toggle=typeof v==='boolean',list=Array.isArray(v),read=typeof v==='string',value=state[key]??(list?v[['界面整体缩放','海报墙排布密度','导航栏字体与按钮大小'].includes(key)?1:0]:v)
+if(inlineKeys.includes(key)||key==='首页展示板块')return inlineRow(key,v,value)
+if(key==='界面整体缩放')val=value.split(' · ')[1]
+if(key==='海报墙排布密度')val=value.split('（')[0]
+if(key==='海报下方信息')val=['全部','仅角标','纯片名'][v.indexOf(value)]
+const action=()=>{if(toggle)commit(key,!value);else if(list)pop(key,'',v.map(x=>[x+(value===x?icon('check'):''),()=>commit(key,x)]));else v()}
+const tag=read?'div':'button',attrs=read?'':' data-act="'+(actions.push(action)-1)+'"'+(toggle?' role="switch" aria-checked="'+value+'"':'')
+return '<'+tag+attrs+' class="line">'+(ic?'<span class="icon i'+({route:1,refresh:2,devices:3,exit:4}[ic]||0)+'">'+icon(ic)+'</span>':'')+'<span class="label">'+key+(desc?'<small>'+desc+'</small>':'')+'</span>'+(toggle?'<span class="switch '+(value?'yes':'')+'"></span>':'<span class="value">'+(val??(read||list?value:''))+'</span>'+(read?'':icon('next')))+'</'+tag+'>'}
+let target='',opened=new Set()
+function matches(item,q,title){return q&&[title,item[0],item[2]||''].join(' ').toLowerCase().includes(q)}
+function go(i){page=i;detail=true;target=query.value.trim().toLowerCase();query.value='';render()
+if(target&&$('.match'))$('.match').scrollIntoView({block:'center'});else window.scrollTo(0,0)
+if(tv()&&!phone())$("nav .on")?.focus({preventScroll:true});else if(tv()&&detail)$('article button')?.focus({preventScroll:true})}
+function render(){
+const focus=document.activeElement?.dataset.act,theme=state['外观模式']||'跟随系统',mobile=phone()
+document.body.className=(mobile?'phone':tv()?'tv':'pad')+((theme==='深色夜间'||theme==='跟随系统'&&matchMedia('(prefers-color-scheme: dark)').matches)?' dark':'')
+const scale=(state[tv()?'界面大小':'界面整体缩放']||'').match(/[0-9]+%/)
+document.body.style.setProperty('--scale',scale?scale[0]:'100%')
+document.body.style.setProperty('--p',tv()?'':colors[state['主题强调色']||'经典蔚蓝'])
+$('.tabs').innerHTML=['手机','平板','电视'].map((x,i)=>'<button aria-pressed="'+(mode===i)+'" data-mode="'+i+'">'+icon(['phone','pad','tv'][i])+x+'</button>').join('')
+$('aside').hidden=mobile&&detail;$('article').hidden=mobile&&!detail
+const q=query.value.trim().toLowerCase(),all=data()
+$('nav').innerHTML=names().map((n,i)=>{
+const hits=all[i].flatMap(g=>g.slice(1).filter(r=>matches(r,q,g[0])))
+if(q&&!n.toLowerCase().includes(q)&&!hits.length)return ''
+return (!q&&i===1?'<small>观看偏好</small>':!q&&i===4?'<small>内容与服务</small>':!q&&i===6?'<small>系统</small>':'')+'<button data-page="'+i+'" class="'+(!mobile&&i===page?'on':'')+'">'+icon(icons[i])+'<span>'+n+(q&&hits.length?'<small style="display:block;margin:3px 0">'+hits.slice(0,4).map(r=>r[0]).join(' · ')+(hits.length>4?' …':'')+'</small>':'')+'</span></button>'}).join('')||'<small>没有匹配的设置</small>'
+actions=[]
+$('article').innerHTML='<div class="heading">'+(mobile?'<button id="back" aria-label="返回设置">'+icon('back')+'</button>':'')+'<h2>'+names()[page]+'</h2></div>'+
+(page===0&&!state.out?'<div class="hero">'+art+'<span class="avatar">'+icon('cloud')+'</span><div><b>云上旅人</b><span class="badge">已登录</span><p>yun@example.com</p></div></div>':'')+
+(page===5?'<div class="banner">'+icon('cloud')+(state.out?'登录后可获取网站影视资料配置。本机服务仍独立可用。':'网站管理的影视资料在此只读。尚未接入网站的服务保留本机配置。')+'</div>':'')+
+(page===6?'<div class="banner">'+icon('cast')+(tv()?'电视默认接收 DLNA 投屏。在同一网络下，从手机播放器选择这台电视。':'在播放器点「投屏」，选择同一局域网内的电视。DLNA 投屏无需开启下方网关。')+'</div>':'')+
+all[page].map(([title,...items],idx)=>{
+const fold=(page===1&&idx>0)||(page===2&&idx===3)||(page===3&&idx>1)||title.startsWith('高级')
+const id=page+'-'+idx,expanded=!fold||opened.has(id)||items.some(r=>matches(r,target,title))
+const head=fold?'<button class="fold" data-fold="'+id+'" aria-expanded="'+expanded+'"><span>'+title+'</span><small>'+items.length+' 项</small>'+icon('next')+'</button>':'<h3>'+title+'</h3>'
+if(!expanded)return head;const content=items.map(r=>matches(r,target,title)?row(r).replace('class="line"','class="line match"'):row(r)).join('')
+return head+(expanded?'<div class="group">'+(page===2&&idx===0?subtitlePreview():'')+content+'</div>':'')}).join('')+
+(page===3&&!tv()?'<p class="note">灵动胶囊使用常驻顶栏和胶囊底栏。经典悬浮使用首页顶部三键和悬浮底栏。长按底部「设置」图标也可切换。</p>':'')+
+(page===5&&!state.out?'<p class="note">演示仅模拟本机授权。网盘凭证不会上传网站。</p>':'')
+$('footer').textContent='交互演示 · 使用示例数据，所有操作仅在本页生效'+(tv()?'　方向键移动，回车选择':'')
+if(focus!=null)$('[data-act="'+focus+'"]')?.focus({preventScroll:true})
+}
+document.addEventListener('click',e=>{const b=e.target.closest('button');if(!b)return
+const d=b.dataset
+if(d.mode!=null||d.page!=null||b.id==="back"||b.id==="reset")toast("");if(d.fold){const open=b.getAttribute('aria-expanded')==='true';if(open)opened.delete(d.fold);else opened.add(d.fold);target='';render();document.querySelector('[data-fold="'+d.fold+'"]').focus({preventScroll:true})}
+else if(d.mode!=null){target='';opened.clear();mode=+d.mode;state=modes[mode];detail=phone()&&page!==0;window.scrollTo(0,0);query.value="";render();if(tv()&&!phone())$("nav .on")?.focus({preventScroll:true});else if(tv()&&detail)$('article button')?.focus({preventScroll:true})}
+else if(d.page!=null)go(+d.page)
+else if(d.act!=null)actions[d.act]()
+else if(b.id==='back'){detail=false;render();window.scrollTo(0,0)}
+else if(b.id==='reset'){modes=[{},{},{}];state=modes[mode];opened.clear();target='';page=0;detail=false;query.value='';render();toast('演示已重置')}})
+query.oninput=render
+document.addEventListener('keydown',e=>{
+if(dialog.open){if(e.target.matches('textarea,input')&&!tv())return;if(['ArrowDown','ArrowUp'].includes(e.key)){e.preventDefault();const btns=[...dialog.querySelectorAll('button:not(:disabled),input:not(:disabled),textarea')];btns[btns.indexOf(document.activeElement)+(e.key==='ArrowDown'?1:-1)]?.focus()}return}
+if(e.key==='Escape'&&tv()&&!phone()){$('nav .on')?.focus();return}
+if(e.key==='Escape'&&phone()){detail=false;render();window.scrollTo(0,0);return}
+if(e.target.type==='range'&&['ArrowLeft','ArrowRight'].includes(e.key))return
+if(!tv()||!e.key.startsWith('Arrow')||e.target===query)return
+e.preventDefault()
+const n=$('nav .on')||$('nav button'),b=document.activeElement
+if(e.key==='ArrowLeft'){if(phone()&&detail){detail=false;render();window.scrollTo(0,0)}else n?.focus()}
+else if(e.key==='ArrowRight'){if(b.dataset.page!=null)go(+b.dataset.page);$("article button")?.focus()}
+else {const buttons=[...document.querySelectorAll(b.closest('article')?'article button,article input':'nav button')];(buttons[buttons.indexOf(b)+(e.key==='ArrowDown'?1:-1)]||(!b.closest('nav,article')&&n))?.focus()}
+})
+narrow.onchange=render;render()
+</script></html>

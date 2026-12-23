@@ -51,7 +51,7 @@ final class CastScreen {
 
         TextView statusPill =
                 a.text(
-                        a.privateMode ? "● 隐私空间隔离" : (enabled ? "● 接收在线" : "● 已关闭"),
+                        a.privateMode ? "● 隐私空间隔离" : (enabled ? "● 已启用" : "● 已关闭"),
                         12,
                         a.privateMode ? 0xfffbbf24 : (enabled ? 0xff66d4cf : TvV17Theme.MUTED));
         statusPill.setTypeface(null, Typeface.BOLD);
@@ -82,18 +82,6 @@ final class CastScreen {
         if (deviceName == null || deviceName.trim().isEmpty()) {
             deviceName = "Marco Movie 电视端";
         }
-
-        Button toggleBtn =
-                a.button(
-                        enabled ? "本机接收：已开启" : "本机接收：已关闭",
-                        "primary",
-                        () -> {
-                            boolean next = !a.prefs.getBoolean(Prefs.CAST_ENABLED, true);
-                            a.prefs.edit().putBoolean(Prefs.CAST_ENABLED, next).apply();
-                            a.syncCastService();
-                            a.toast(next ? "已开启本机投屏接收" : "已关闭本机投屏接收");
-                            show();
-                        });
 
         final String currentName = deviceName;
         Button renameBtn = a.navButton("更改设备名称", "cast-rename", () -> promptRename(currentName));
@@ -146,7 +134,18 @@ final class CastScreen {
         infoCard.addView(liveStatusView);
 
         a.gap(infoCard, 16);
-        Button[] controls = {toggleBtn, renameBtn, refreshBtn, manualBtn};
+        Button[] controls;
+        if (enabled) {
+            controls = new Button[] {renameBtn, refreshBtn, manualBtn};
+        } else {
+            // Respect devices that explicitly disabled discovery before the settings redesign.
+            Button resume = a.button("恢复投屏接收", "primary", () -> {
+                a.prefs.edit().remove(Prefs.CAST_ENABLED).apply();
+                a.syncCastService();
+                show();
+            });
+            controls = new Button[] {resume, renameBtn, manualBtn};
+        }
         int outerWidth = Math.max(1, a.windowWidth() - a.dp(96));
         int cardWidth = stacked ? outerWidth : Math.round((outerWidth - a.dp(18)) * 0.575f);
         int innerWidth = Math.max(1, cardWidth - a.dp(48));
@@ -279,7 +278,7 @@ final class CastScreen {
         } else {
             TextView offHint =
                     a.text(
-                            enabled ? "连接局域网后自动显示扫码直投入口" : "开启本机接收后可用手机选择本机投屏",
+                            enabled ? "连接局域网后自动显示扫码直投入口" : "恢复投屏接收后可用手机选择本机投屏",
                             12.5f,
                             MainActivity.MUTED);
             offHint.setGravity(Gravity.CENTER);

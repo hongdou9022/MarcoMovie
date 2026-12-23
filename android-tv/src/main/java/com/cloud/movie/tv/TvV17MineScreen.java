@@ -205,20 +205,6 @@ final class TvV17MineScreen {
                     "mine-spider-gateway",
                     () -> SpiderGatewayDialog.show(a)),
             buildActionTile(
-                    ICON_SYNC,
-                    0xff2dd4bf,
-                    "多端同步",
-                    "云端/局域网",
-                    "mine-sync",
-                    () -> CloudSyncDialog.show(a, null)),
-            buildActionTile(
-                    ICON_PRIVACY,
-                    0xfff472b6,
-                    a.privateMode ? "退出隐私" : "隐私空间",
-                    a.privateMode ? "已锁定" : "独立加密",
-                    "mine-private",
-                    () -> PrivacySpace.openTv(a)),
-            buildActionTile(
                     ICON_SETTINGS,
                     0xffcbd5e1,
                     "系统设置",

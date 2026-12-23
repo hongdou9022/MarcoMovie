@@ -4336,22 +4336,6 @@ final class PlaybackControls {
                                 if (dlgRef[0] != null) dlgRef[0].dismiss();
                                 openManualDanmuMatch();
                             }));
-            if (AiBetaGate.isUnlocked(a)) {
-                assistRows.add(
-                        buildMobileMoreToolRow(
-                                MobileIcons.IC_SPARKLE,
-                                "AI 剧情与台词助手",
-                                "防剧透 · 问答",
-                                () -> {
-                                    if (dlgRef[0] != null) dlgRef[0].dismiss();
-                                    long curPos =
-                                            a.player != null && a.prepared
-                                                    ? Math.max(0L, a.player.getCurrentPosition())
-                                                    : 0L;
-                                    AiCinemaCopilot.showPlayerCopilotSheet(
-                                            a, video, a.activeEpisode, curPos, activeSubtitleFile);
-                                }));
-            }
             addMoreGroupCard(body, assistRows);
         }
 
@@ -4712,11 +4696,6 @@ final class PlaybackControls {
                                 if (dlgRef[0] != null) dlgRef[0].dismiss();
                                 a.togglePlayerOrientation();
                             }));
-        }
-        if (!live && !a.privateMode && site!=null && CloudTvManagedSites.managed(a,site)) {
-            rows.add(buildMobileMoreToolRow(MobileIcons.IC_CAST,"CloudTV 接播","保留本集和进度",()->{
-                if(dlgRef[0]!=null)dlgRef[0].dismiss();CloudTvMobilePanel.sendPlaying(a,site,video,a.activeLine,a.activeEpisode,a.player==null?0:a.player.getCurrentPosition());
-            }));
         }
         if (!a.privateMode && !a.isCast()) {
             rows.add(

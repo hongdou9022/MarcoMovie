@@ -10,72 +10,50 @@ final class TvSetupGuide {
 
     enum Page {
         SUBSCRIPTION(
-                "订阅源",
-                "导入订阅源",
-                "用自己的订阅链接或本地配置，应用不内置片源。",
-                new String[] {"我的 → 系统设置 → 片源与直播", "选择「导入订阅」，打开手机扫码配置", "手机与电视同 Wi-Fi，再扫描实际二维码"},
-                "SUBSCRIPTIONS",
-                "Import a subscription",
-                "Use your own subscription or configuration. No sources are included.",
-                new String[] {
-                    "My → Settings → Sources & Live",
-                    "Open Import Subscription",
-                    "Join the same Wi-Fi and scan the TV’s real code"
-                }),
+                "网站订阅", "登录网站账号", "使用网站为当前账号分配的订阅线路。",
+                new String[] {"打开「设置 → 账号与设备」", "输入网站地址并登录", "选择网站线路，返回首页浏览"},
+                "SUBSCRIPTIONS", "Sign in to your website", "Use the catalog assigned to your account.",
+                new String[] {"Settings → Account & Devices", "Enter your website address and sign in", "Choose a catalog and return Home"}),
         EMBY(
                 "个人媒体库",
                 "连接 Emby",
                 "让你已有的 Emby 媒体库出现在电视上。",
                 new String[] {
-                    "设置 → 片源与直播 → 片库视图", "选择「媒体库」→「连接 Emby（在此电视登录）」", "回到该页面后用自己的服务器信息登录"
+                    "设置 → 媒体库与刮削 → 片库视图", "选择「媒体库」→「连接 Emby（在此电视登录）」", "回到该页面后用自己的服务器信息登录"
                 },
                 "YOUR MEDIA LIBRARY",
                 "Connect Emby",
                 "Bring an existing Emby server’s library to your TV.",
                 new String[] {
-                    "Settings → Sources & Live → Library View",
+                    "Settings → Media & Metadata → Library View",
                     "Media Libraries → Connect Emby",
                     "Use your own server details there"
                 }),
         LIVE(
-                "电视频道",
-                "添加直播源",
-                "用你有权使用的 M3U、TXT 或 JSON 频道列表。",
-                new String[] {"打开「直播」，选择右上角「更多」", "选择「导入直播源」", "添加列表后，回直播页选择频道"},
-                "LIVE CHANNELS",
-                "Add live channels",
-                "Use an M3U, TXT or JSON channel list you have permission to watch.",
-                new String[] {
-                    "Live → More", "Open Import Live Source", "Add a list, then choose a channel"
-                }),
+                "电视频道", "观看直播", "直播频道随网站订阅更新。",
+                new String[] {"登录网站账号", "在「账号与设备」刷新订阅", "打开「直播」选择可用频道"},
+                "LIVE CHANNELS", "Watch live TV", "Channels come from your website subscription.",
+                new String[] {"Sign in to your website", "Refresh your subscription in Account & Devices", "Open Live and choose a channel"}),
         NETDISK(
                 "网盘与账号",
                 "配置网盘",
                 "登录入口由订阅源提供；已有 AList 则可单独挂载。",
                 new String[] {
-                    "设置 → 片源与直播 → 网盘与账号", "若订阅提供登录入口，选择对应网盘", "已有 AList：选择「挂载 AList 网盘 / 媒体库」"
+                    "设置 → 媒体库与刮削 → 网盘与账号", "若订阅提供登录入口，选择对应网盘", "已有 AList：选择「挂载 AList 网盘 / 媒体库」"
                 },
                 "CLOUD DRIVES",
                 "Set up a cloud drive",
                 "Sign-in options depend on your subscription. AList is a separate mount.",
                 new String[] {
-                    "Settings → Sources & Live → Cloud Drives & Accounts",
+                    "Settings → Media & Metadata → Cloud Drives & Accounts",
                     "Choose a provider if your subscription supports it",
                     "For AList, use Mount AList Drive"
                 }),
         WEBDAV(
-                "多端同步",
-                "网站观影同步",
-                "登录网站后同步收藏、观看历史与播放进度。",
-                new String[] {"设置 → 数据与同步", "打开网站观影同步", "登录同一网站账号并开启同步"},
-                "SYNC YOUR DEVICES",
-                "Website viewing sync",
-                "Sync favorites, watch history and progress with your website account.",
-                new String[] {
-                    "Settings → Data & Sync",
-                    "Open Website Viewing Sync",
-                    "Sign in to the same website account and enable sync"
-                });
+                "观看历史", "跨设备续播", "登录同一网站账号后，可同步收藏、历史与播放进度。",
+                new String[] {"打开「设置 → 账号与设备」", "使用与手机相同的账号登录", "打开「我的 → 观看历史」继续播放"},
+                "WATCH HISTORY", "Continue watching", "Your website account keeps favorites, history and progress in sync.",
+                new String[] {"Settings → Account & Devices", "Sign in with the same account as on your phone", "Open My → Watch History to resume"});
 
         private final String eyebrowZh;
         private final String titleZh;

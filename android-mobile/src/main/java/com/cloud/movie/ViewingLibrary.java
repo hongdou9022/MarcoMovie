@@ -429,15 +429,37 @@ final class ViewingLibrary {
         }catch(Exception ex){a.toast("登录状态已变化");}
     }
 
-    static void show(MainActivity a,Runnable updated){
-        try {
-            final long generation = CloudTvSession.get(a).generation();
-            new MobileWebsiteDialog(a).setTitle("观影同步 · "+accountStatus(a))
-                    .setItems(accountItems(a),(dialog,i)->{
-                        if (!a.privateMode && generation==CloudTvSession.get(a).generation()) accountAction(a,i,updated);
-                    }).show();
-        } catch(Exception ex) {a.toast("登录网站后使用观影同步");}
+    static void addHistoryActions(MainActivity a, Runnable updated, List<String> labels,
+            List<Runnable> actions) {
+        final ViewingLibrary library;
+        try { library = new ViewingLibrary(a); }
+        catch (Exception noSession) { return; }
+        if (!library.enabled()) {
+            // Preserve a previous opt-out. Only an explicit user action may resume a paused account.
+            labels.add("恢复已暂停的网站记录");
+            actions.add(() -> accountAction(a, 0, updated));
+            return;
+        }
+        labels.add("合并本机离线记录");
+        actions.add(() -> accountAction(a, 2, updated));
+        labels.add("处理单集续播冲突");
+        actions.add(() -> accountAction(a, 4, updated));
+        labels.add("管理网站观看记录");
+        actions.add(() -> accountAction(a, 5, updated));
+        if (library.raw.getInt(library.setting + "wire", 1) == 2) {
+            labels.add("来源绑定与纠错");
+            actions.add(() -> accountAction(a, 6, updated));
+            labels.add("卡顿自动换线");
+            actions.add(() -> accountAction(a, 7, updated));
+            labels.add("上次换源的进度检查点");
+            actions.add(() -> accountAction(a, 8, updated));
+        }
     }
+
+    static void show(MainActivity a, Runnable updated) {
+        MobileHistorySettings.show(a, updated);
+    }
+
     static List<WatchHistory.Entry> continuing(MainActivity a, List<WatchHistory.Entry> entries) {
         if (entries == null || entries.isEmpty() || a.privateMode) return entries;
         try {
@@ -1869,8 +1891,12 @@ final class ViewingLibrary {
                     if(!keep.contains(ref))visible.add(row);
                 }
                 long now=System.currentTimeMillis();
-                Collections.sort(visible,(x,y)->Long.compare(order.getOrDefault(kind+"."+LibraryWire.label(cardKey(y)),y.optLong("updated",now)),
-                        order.getOrDefault(kind+"."+LibraryWire.label(cardKey(x)),x.optLong("updated",now))));
+                Collections.sort(visible, (x, y) -> {
+                    Long first = order.get(kind+"."+LibraryWire.label(cardKey(x)));
+                    Long second = order.get(kind+"."+LibraryWire.label(cardKey(y)));
+                    return Long.compare(second == null ? y.optLong("updated", now) : second,
+                            first == null ? x.optLong("updated", now) : first);
+                });
                 for(JSONObject row:visible)out.put(row);
                 ed.putString(field,out.toString());
             }

@@ -118,25 +118,25 @@ public final class TvUxOptimizationChecks {
 
     private static void testSettingsCategoryAndTopDockShrink() throws Exception {
         check(
-                TvSettingsRegistry.CATEGORY_COUNT == 6
-                        && SettingsScreen.resolveTvCategoryIndex("片源与直播") == 0
-                        && SettingsScreen.resolveTvCategoryIndex("内容与连接") == 0
+                TvSettingsRegistry.CATEGORY_COUNT == 8
+                        && SettingsScreen.resolveTvCategoryIndex("片源与直播") == 4
+                        && SettingsScreen.resolveTvCategoryIndex("内容与连接") == 4
                         && SettingsScreen.resolveTvCategoryIndex("播放") == 1
                         && SettingsScreen.resolveTvCategoryIndex("播放与字幕") == 1
                         && SettingsScreen.resolveTvCategoryIndex("解码组件") == 1
                         && SettingsScreen.resolveTvCategoryIndex("字幕与弹幕") == 2
                         && SettingsScreen.resolveTvCategoryIndex("外观与遥控") == 3
                         && SettingsScreen.resolveTvCategoryIndex("外观与壁纸") == 3
-                        && SettingsScreen.resolveTvCategoryIndex("数据与同步") == 4
-                        && SettingsScreen.resolveTvCategoryIndex("数据与备份") == 4
-                        && SettingsScreen.resolveTvCategoryIndex("更新与诊断") == 5
-                        && SettingsScreen.resolveTvCategoryIndex("软件更新") == 5
-                        && SettingsScreen.resolveTvCategoryIndex("运行日志") == 5
+                        && SettingsScreen.resolveTvCategoryIndex("数据与同步") == 7
+                        && SettingsScreen.resolveTvCategoryIndex("数据与备份") == 7
+                        && SettingsScreen.resolveTvCategoryIndex("更新与诊断") == 7
+                        && SettingsScreen.resolveTvCategoryIndex("软件更新") == 7
+                        && SettingsScreen.resolveTvCategoryIndex("运行日志") == 7
                         && SettingsScreen.resolveTvCategoryIndex("未知分类") == 0,
-                "SettingsScreen resolves all 6 stable TV categories plus legacy Chinese titles");
+                "SettingsScreen resolves all 8 stable TV categories plus legacy Chinese titles");
 
         check(
-                TvSettingsRegistry.CAT_SOURCES.equals(
+                TvSettingsRegistry.CAT_ACCOUNT.equals(
                                 TvSettingsRegistry.resolveInitialHomeEntryCategory(""))
                         && TvSettingsRegistry.CAT_PLAYBACK.equals(
                                 TvSettingsRegistry.resolveInitialHomeEntryCategory("playback"))
@@ -145,7 +145,7 @@ public final class TvUxOptimizationChecks {
                         && "settings-import".equals(TvSettingsRegistry.firstRowTagForSources(false))
                         && "settings-source-manager"
                                 .equals(TvSettingsRegistry.firstRowTagForSources(true)),
-                "TvSettingsRegistry enforces first-entry Sources, return memory, and"
+                "TvSettingsRegistry enforces first-entry Account, return memory, and"
                         + " empty/configured Row-1 policy");
 
         List<String> visibleTags =

@@ -24,7 +24,7 @@ import java.util.Map;
 /**
  * Redesigned Mobile Library Page ({@code 片库}, Day/Night {@link MobileTheme} + {@link MobileIcons} +
  * {@link MobileMotion}): - Spring-sliding 4-way {@link MobileSectionGroup#segmentedControl}: {@code
- * 历史 · 收藏 · 追剧 · 离线} - Top-right 1-tap vector Cloud Sync status capsule (WebDAV & LAN sync) - Clean
+ * 历史 · 收藏 · 追剧 · 离线} - History management actions - Clean
  * borderless Inset Grouped {@code bgCard} lists with {@code 0.5dp} inset hairline dividers, {@link
  * MobileBottomSheet#showConfirm} destructive guards, and 1-tap empty-state CTAs.
  */
@@ -110,11 +110,11 @@ final class MobileLibraryPage {
                 new MobileEditorialChrome.TopActionSpec(
                         "library-cloud-sync",
                         null,
-                        "云同步",
-                        MobileIcons.IC_CLOUD_SYNC,
-                        "同步",
+                        "记录管理",
+                        MobileIcons.IC_HISTORY,
+                        "管理",
                         true,
-                        () -> ViewingLibrary.show(a, onSyncDone)));
+                        () -> MobileHistorySettings.show(a, onSyncDone)));
         return specs;
     }
 
@@ -221,15 +221,15 @@ final class MobileLibraryPage {
             syncPill.setBackground(MobileTheme.cardBg(a, 999));
             if (!p.isDark) UiCompat.setElevation(syncPill, a.dp(2f));
             MobileIcons.IconView cloudIcon =
-                    MobileIcons.create(a, MobileIcons.IC_CLOUD_SYNC, 15f, p.accent);
+                    MobileIcons.create(a, MobileIcons.IC_HISTORY, 15f, p.accent);
             LinearLayout.LayoutParams ciLp = new LinearLayout.LayoutParams(a.dp(15), a.dp(15));
             ciLp.rightMargin = a.dp(6);
             syncPill.addView(cloudIcon, ciLp);
-            TextView syncLbl = a.text("云同步", 12.5f, p.accent);
+            TextView syncLbl = a.text("记录管理", 12.5f, p.accent);
             syncLbl.setTypeface(null, Typeface.BOLD);
             syncPill.addView(syncLbl);
             MobileMotion.bindPress(syncPill, 0.94f);
-            syncPill.setOnClickListener(v -> ViewingLibrary.show(a, refreshSubTab));
+            syncPill.setOnClickListener(v -> MobileHistorySettings.show(a, refreshSubTab));
             topRow.addView(syncPill);
 
             page.addView(topRow, new LinearLayout.LayoutParams(-1, -2));

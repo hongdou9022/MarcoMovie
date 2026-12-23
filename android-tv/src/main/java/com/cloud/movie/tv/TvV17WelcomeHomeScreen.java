@@ -148,24 +148,14 @@ final class TvV17WelcomeHomeScreen {
         utilityRow.setGravity(Gravity.CENTER_VERTICAL);
         utilityRow.setClipChildren(false);
         utilityRow.setClipToPadding(false);
-        View firstUtility = null;
-        if (!a.privateMode) {
-            firstUtility =
-                    buildActionPill(
-                            "多端同步",
-                            "cloud-sync-open",
-                            false,
-                            () -> CloudSyncDialog.show(a, a::refresh));
-            addPill(utilityRow, firstUtility, false);
-        }
         View histPill =
                 buildActionPill(
                         "观看历史",
                         "history-open",
                         false,
                         () -> a.open(new MainActivity.Screen(a::historyPage), true));
-        if (firstUtility == null) firstUtility = histPill;
-        addPill(utilityRow, histPill, !a.privateMode);
+
+        addPill(utilityRow, histPill, false);
         addPill(
                 utilityRow,
                 buildActionPill(
@@ -178,7 +168,7 @@ final class TvV17WelcomeHomeScreen {
 
         if (a.homeDock != null && a.homeDock.tvLeft) {
             a.homeDock.leftEdge(firstPrimary, false);
-            a.homeDock.leftEdge(firstUtility, false);
+            a.homeDock.leftEdge(histPill, false);
         }
 
         LinearLayout.LayoutParams heroLp = new LinearLayout.LayoutParams(0, -2, 1.24f);
@@ -208,7 +198,7 @@ final class TvV17WelcomeHomeScreen {
                 GLYPH_SYNC,
                 0xfffbbf24,
                 "多端协同与局域网互联",
-                "内置无线投屏接收、云端配置同步与蜘蛛网关，与手机/iOS 端无缝配合。",
+                "在同一局域网内接收投屏。登录网站账号后，可在其他设备继续观看。",
                 true);
         stage.addView(rightCol, new LinearLayout.LayoutParams(0, -2, 0.92f));
 

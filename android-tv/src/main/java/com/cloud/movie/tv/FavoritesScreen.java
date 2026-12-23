@@ -134,20 +134,6 @@ final class FavoritesScreen {
         pillLp.leftMargin = a.dp(14);
         header.addView(countPill, pillLp);
 
-        if (!a.privateMode) {
-            Button syncBtn =
-                    a.navButton(
-                            "观影同步",
-                            "favorites-cloud-sync",
-                            () -> ViewingLibrary.show(a, a::refresh));
-            syncBtn.setMinHeight(a.dp(44));
-            syncBtn.setMinimumHeight(a.dp(44));
-            syncBtn.setPadding(a.dp(16), 0, a.dp(16), 0);
-            LinearLayout.LayoutParams slp = new LinearLayout.LayoutParams(-2, -2);
-            slp.leftMargin = a.dp(10);
-            slp.rightMargin = a.dp(10);
-            header.addView(syncBtn, slp);
-        }
         Button backBtn = a.navButton("‹ 返回", "favorites-back", a::onBackPressed);
         backBtn.setMinHeight(a.dp(44));
         backBtn.setMinimumHeight(a.dp(44));

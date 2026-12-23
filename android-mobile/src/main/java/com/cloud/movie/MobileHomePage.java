@@ -1090,7 +1090,7 @@ final class MobileHomePage {
         logo.setSoundEffectsEnabled(false);
         logo.setHapticFeedbackEnabled(false);
         UiCompat.setElevation(logo, 0f);
-        logo.setOnClickListener(v -> PrivacySpace.logoTap(a));
+        logo.setOnClickListener(v -> { if (a.mobileShell != null) a.mobileShell.scrollActivePageToTop(); });
         return new BrandHeaderViews(logo);
     }
 

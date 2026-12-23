@@ -316,9 +316,9 @@ final class M6IntegrationChecks {
         // 2. TvSettingsRegistry + SettingsScreen hooks (R2, R3, R6)
         check(
                 regSrc.contains("\"settings-tmdb-artwork\"")
-                        && TvSettingsRegistry.CAT_SOURCES.equals(
+                        && TvSettingsRegistry.CAT_MEDIA.equals(
                                 TvSettingsRegistry.categoryIdForRowTag("settings-tmdb-artwork")),
-                "TvSettingsRegistry registers settings-tmdb-artwork under CAT_SOURCES");
+                "TvSettingsRegistry registers settings-tmdb-artwork under CAT_MEDIA");
         check(
                 setSrc.contains("TvTmdbArtworkClient.showSettingsDialog(a, a::refresh)")
                         && setSrc.contains("\"极简无框影院（默认）\"")

@@ -430,14 +430,34 @@ final class ViewingLibrary {
         }catch(Exception ex){a.toast("登录状态已变化");}
     }
 
-    static void show(MainActivity a,Runnable updated){
-        try {
-            final long generation = CloudTvTvStation.of(a).generation();
-            new TvWebsiteDialog(a).setTitle("观影同步 · "+accountStatus(a))
-                    .setItems(accountItems(a),(dialog,i)->{
-                        if (!a.privateMode && generation==CloudTvTvStation.of(a).generation()) accountAction(a,i,updated);
-                    }).show();
-        } catch(Exception ex) {a.toast("登录网站后使用观影同步");}
+    static void addHistoryActions(MainActivity a, Runnable updated, List<String> names,
+            List<Runnable> choices) {
+        final ViewingLibrary current;
+        try { current = new ViewingLibrary(a); }
+        catch (Exception unavailable) { return; }
+        if (!current.enabled()) {
+            names.add("恢复已暂停的网站记录");
+            choices.add(() -> accountAction(a, 0, updated));
+            return;
+        }
+        names.add("处理单集续播冲突");
+        choices.add(() -> accountAction(a, 4, updated));
+        names.add("合并本机离线记录");
+        choices.add(() -> accountAction(a, 2, updated));
+        names.add("管理网站观看记录");
+        choices.add(() -> accountAction(a, 5, updated));
+        if (current.raw.getInt(current.setting + "wire", 1) == 2) {
+            names.add("来源绑定与纠错");
+            choices.add(() -> accountAction(a, 6, updated));
+            names.add("卡顿自动换线");
+            choices.add(() -> accountAction(a, 7, updated));
+            names.add("上次换源的进度检查点");
+            choices.add(() -> accountAction(a, 8, updated));
+        }
+    }
+
+    static void show(MainActivity a, Runnable updated) {
+        TvHistorySettings.show(a);
     }
     static List<WatchHistory.Entry> continuing(MainActivity a, List<WatchHistory.Entry> entries) {
         if (entries == null || entries.isEmpty() || a.privateMode) return entries;
@@ -1850,8 +1870,12 @@ final class ViewingLibrary {
                     if(!keep.contains(ref))visible.add(row);
                 }
                 long now=System.currentTimeMillis();
-                Collections.sort(visible,(x,y)->Long.compare(order.getOrDefault(cardRef(kind,y),y.optLong("updated",now)),
-                        order.getOrDefault(cardRef(kind,x),x.optLong("updated",now))));
+                Collections.sort(visible, (x, y) -> {
+                    Long left = order.get(cardRef(kind, x));
+                    Long right = order.get(cardRef(kind, y));
+                    return Long.compare(right != null ? right : y.optLong("updated", now),
+                            left != null ? left : x.optLong("updated", now));
+                });
                 for(JSONObject row:visible)out.put(row);
                 ed.putString(field,out.toString());
             }

@@ -1,5 +1,7 @@
 # CloudTV 客户端升级档案
 
+> **2026-12-23 · [Android 设置重排](android-library/settings-native.md)**　手机、平板与电视的设置候选包、平台差异及未验范围见本条。网站接口不变。
+
 > **2026-12-22 · [CT-10 至 CT-15 实施与复测](android-library/ct10-15.md)**　[确认稿](design/cloudtv-review.html)已在安卓端实现。可播放卡片直达播放器。Web 增加直播及按账号配置的影视元数据。联调继续使用已有 8787 及用户的采集来源。现行包和测试范围以本条为准。
 
 > [AL14 第二阶段](android-library/al14-phase2.md)　当前 Android 产物与设备结果使用 phase2 标签。双端长播通过，存储候选仅在隔离副本测试。

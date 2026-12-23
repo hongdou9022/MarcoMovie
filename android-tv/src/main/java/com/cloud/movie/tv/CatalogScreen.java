@@ -2068,12 +2068,12 @@ final class CatalogScreen {
         final Runnable attachHeaderActions =
                 () -> {
                     if (actionsRow.getChildCount() > 0) return;
-                    if (!a.privateMode) {
+                    if (!a.privateMode && !CloudTvTvStation.of(a).name().isEmpty()) {
                         Button syncBtn =
                                 a.navButton(
-                                        "多端云同步",
+                                        "记录管理",
                                         "history-cloud-sync",
-                                        () -> CloudSyncDialog.show(a, a::refresh));
+                                        () -> TvHistorySettings.manage(a));
                         LinearLayout.LayoutParams syncLp =
                                 new LinearLayout.LayoutParams(-2, a.dp(36));
                         syncLp.rightMargin = a.dp(8);
@@ -2507,13 +2507,13 @@ final class CatalogScreen {
                                 "history-reset-corrupted",
                                 () -> confirmClearHistory(a)));
             }
-            if (!a.privateMode) {
+            if (!a.privateMode && !CloudTvTvStation.of(a).name().isEmpty()) {
                 a.addButton(
                         a.body,
                         a.navButton(
-                                "多端云同步",
+                                "记录管理",
                                 "history-cloud-sync",
-                                () -> CloudSyncDialog.show(a, a::refresh)));
+                                () -> TvHistorySettings.manage(a)));
             }
             return;
         }
@@ -2714,13 +2714,13 @@ final class CatalogScreen {
         a.renderPage("", "");
         addModernHeader(a, "观看历史", entries.size() + " 条记录");
         LinearLayout topActions = a.row();
-        if (!a.privateMode) {
+        if (!a.privateMode && !CloudTvTvStation.of(a).name().isEmpty()) {
             a.addButton(
                     topActions,
                     a.navButton(
-                            "多端云同步",
+                            "记录管理",
                             "history-cloud-sync",
-                            () -> CloudSyncDialog.show(a, a::refresh)));
+                            () -> TvHistorySettings.manage(a)));
         }
         a.addButton(
                 topActions, a.navButton("清空观看历史", "history-clear", () -> confirmClearHistory(a)));

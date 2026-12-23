@@ -2798,7 +2798,7 @@ public final class AiBetaLabChecks {
         check(Prefs.KEYS.length == 46, "Invariant: Prefs.KEYS remains strictly length 46");
 
         // P1-5: Settings search in locked state MUST exclude ALL 7 locked AI-only entries across
-        // queries ("ai", "双语", "oauth", "找片", "api") while keeping ONLY ms-ai-lab-gate!
+        // queries ("ai", "双语", "oauth", "找片", "api") including the retired gate
         String[] hiddenAiKeys = {
             "ms-ai-enable",
             "ms-ai-cfg",
@@ -2822,14 +2822,14 @@ public final class AiBetaLabChecks {
         for (MobileSettingsIndex.Entry e : MobileSettingsIndex.search("ai", false, false)) {
             if ("ms-ai-lab-gate".equals(e.key)) hasGateHit = true;
         }
-        check(hasGateHit, "P1-5: locked search 'ai' preserves passcode entry ms-ai-lab-gate");
+        check(!hasGateHit, "P1-5: retired passcode entry stays hidden");
 
-        // Unlocked state exposes full AI entries
+        // Previously unlocked devices must also hide the retired UI
         List<MobileSettingsIndex.Entry> unlockedAiHits =
                 MobileSettingsIndex.search("ai", true, true);
         check(
-                unlockedAiHits.size() >= 7,
-                "P1-5: Settings search for 'ai' when unlocked returns full AI Lab entries");
+                unlockedAiHits.stream().noneMatch(entry -> entry.key.startsWith("ms-ai-") || entry.key.equals("ms-sub-bilingual")),
+                "P1-5: Settings search for 'ai' also hides retired entries when unlocked");
 
         // P2-2: Legacy Dock position & frosted-glass settings removed cleanly from Settings search
         List<MobileSettingsIndex.Entry> phoneDockHits =
@@ -2923,14 +2923,13 @@ public final class AiBetaLabChecks {
                         StandardCharsets.UTF_8);
         check(
                 controlsSrc.contains("final boolean aiUnlocked = AiBetaGate.isUnlocked(a);")
-                        && controlsSrc.contains(
+                        && controlsSrc.replace("\r", "").contains(
                                 "if (!AiBetaGate.isUnlocked(a)) {\n            return;")
-                        && settingsSrc.contains(
-                                "boolean aiUnlockedForEp = AiBetaGate.isUnlocked(a);")
-                        && settingsSrc.contains(
-                                "visiblePlayerButtonOrderTokens(savedRaw, aiUnlocked)")
-                        && settingsSrc.contains(
-                                "MobileSettingsIndex.search(\n                                        q,\n                                        AiBetaGate.isUnlocked(a),")
+                        && !settingsSrc.contains("AiBetaGate.isUnlocked")
+                        && settingsSrc.contains("final boolean aiUnlocked = false;")
+                        && settingsSrc.contains("visiblePlayerButtonOrderTokens(savedRaw, aiUnlocked)")
+                        && settingsSrc.contains("MobileSettingsIndex.search(")
+                        && !settingsSrc.contains("ms-ai-lab-gate")
                         && mpvSrc.contains("public boolean upsertExternalSubtitle(")
                         && sysPlayerSrc.contains("public boolean upsertExternalSubtitle("),
                 "P1-4/P1-5/P2-1: PlaybackControls, Settings button order, Detail clean, MPV & SystemPlayer overrides all wired");
@@ -3019,7 +3018,7 @@ public final class AiBetaLabChecks {
                         && calls50 == 1L
                         && calls200 == 1L
                         && realReqGateChecks.get() == 1
-                        && authSrc.contains(
+                        && authSrc.replace("\r", "").contains(
                                 "if (!AiBetaGate.isUnlocked(a)) {\n            throw new IOException")
                         && detailSrc.contains(
                                 "final boolean presentAiUnlocked = !a.isTvDevice() && AiBetaGate.isUnlocked(a);")
