@@ -111,10 +111,8 @@
       "name": "tvmgr",
       "workers_dev": true,
       "preview_urls": false,
-      // 当前可用域名；tvmgr.tv 购买并接入 Cloudflare 后追加 { "pattern": "tvmgr.tv", "custom_domain": true }
-      "routes": [
-        { "pattern": "tvmgr.se7ez.qzz.io", "custom_domain": true }
-      ],
+      // tvmgr.se7ez.qzz.io 目前由外部 CNAME 记录接入，不声明 Workers custom_domain，避免部署时 DNS 冲突；
+      // tvmgr.tv 购买并接入 Cloudflare 后可在此追加 { "pattern": "tvmgr.tv", "custom_domain": true }
       "vars": {
         "STAGE": "production",
         "CATALOG_STORAGE": "d1",

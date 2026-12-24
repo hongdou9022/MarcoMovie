@@ -51,7 +51,7 @@
 
 ## Cloudflare 部署
 
-生产 Worker 名为 `tvmgr`，使用 `wrangler.jsonc` 的 `production` 环境：D1 `tvmgr-production`、队列 `tvmgr-production-jobs` / 死信队列 `tvmgr-production-dead`、SQLite Durable Object `PublishCoordinator`、两个 Cron。`CATALOG_STORAGE=d1`，不需要 R2。当前入口为 `tvmgr.se7ez.qzz.io`；域名 `tvmgr.tv` 接入 Cloudflare 后追加到 `production.routes` 部署即可。
+生产 Worker 名为 `tvmgr`，使用 `wrangler.jsonc` 的 `production` 环境：D1 `tvmgr-production`、队列 `tvmgr-production-jobs` / 死信队列 `tvmgr-production-dead`、SQLite Durable Object `PublishCoordinator`、两个 Cron。`CATALOG_STORAGE=d1`，不需要 R2。当前入口为 `tvmgr.se7ez.qzz.io`，该主机名的 DNS 由外部 CNAME 托管，因此 `production` 不声明 Workers custom_domain（避免部署报 DNS 冲突）；域名 `tvmgr.tv` 接入 Cloudflare 后在 `production.routes` 追加 custom_domain 即可。
 
 - 生产 Secret（`BOOTSTRAP_SECRET`、`CATALOG_KEY`、`METADATA_KEY`、`LIBRARY_PAGE_SECRET`）只写入 Cloudflare，不要提交到仓库。首次打开站点用 `BOOTSTRAP_SECRET` 作为部署密钥初始化管理员（本机留存于已忽略的 `private-exports/tvmgr-production-secrets.json`）。
 - 每日自动部署见 `.github/workflows/deploy-tvmgr-web.yml`。它在默认分支 `main` 上（GitHub 的 schedule 只在默认分支运行），实际检出并部署 `cloudtv` 分支；仓库 Actions secrets 需要 `CLOUDFLARE_API_TOKEN` 与 `CLOUDFLARE_ACCOUNT_ID`。每天北京时间 04:00 检查 `cloudtv` 最新提交是否已部署，有更新时构建、测试、应用 D1 迁移并执行 `wrangler deploy --env production`。
