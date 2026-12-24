@@ -52,7 +52,46 @@ public final class SourceCompatMultiRepoChecks {
         return target;
     }
 
+    // Include malformed authorities as raw test data. No fixture makes a network request.
+    private static String jarAt(String authority) {
+        return "https://" + authority + "/p.jar";
+    }
+
+    private static void checkWebsiteJars() throws Exception {
+        String md5 = ";md5;0123456789ABCDEF0123456789ABCDEF";
+        String host = "cdn.测试域.example";
+        String endpoint = "https://" + host + ":8443/插件/main.jar?rev=1";
+        String unicodeJar = endpoint + md5;
+        for (String api : Arrays.asList("csp_JPJGuard", "csp_JpysGuard", "csp_T4Guard")) {
+            JSONObject entry = new JSONObject().put("key", "ct_anon").put("name", "测试线路")
+                    .put("type", 3).put("api", api).put("jar", unicodeJar);
+            if ("csp_T4Guard".equals(api)) entry.put("ext", "fixture");
+            String raw = new JSONObject().put("sites", new org.json.JSONArray().put(entry)).toString();
+            Cms.Site site = Cms.parseConfig(raw, "").sites.get(0);
+            check(MobileWebsiteSources.allowed(site) && CloudTvManagedSites.csp(site)
+                    && unicodeJar.equals(site.jar), "IDN plug-in admitted without rewriting " + api);
+        }
+        Cms.Site site = new Cms.Site();
+        site.type = 3;
+        site.api = "csp_JPJGuard";
+        for (String jar : Arrays.asList(endpoint, Cms.normalizeHttp(endpoint),
+                "http://" + host + "/p.jar" + md5, jarAt("[2001:db8::1]"))) {
+            site.jar = jar;
+            check(MobileWebsiteSources.allowed(site), "valid remote plug-in remains selectable");
+        }
+        for (String jar : Arrays.asList("", "file:///private/p.jar", "https:///p.jar",
+                "http://" + host + "/p.jar", endpoint + ";md5;123", unicodeJar + md5,
+                jarAt("name@" + host), jarAt("name@cdn.example"),
+                jarAt("bad_name." + host), jarAt(host + ":-1"), jarAt(host + ":65536"))) {
+            site.jar = jar;
+            String reason = MobileWebsiteSources.unavailableReason(site);
+            check(!CloudTvManagedSites.csp(site) && !reason.isEmpty() && !reason.contains(host),
+                    "invalid plug-in rejected with a non-sensitive reason");
+        }
+    }
+
     public static void main(String[] args) throws Exception {
+        checkWebsiteJars();
         // 1. Host Proxy ABI
         Proxy.set(9988);
         check(Proxy.getPort() == 9988, "Proxy.set/getPort updates port");

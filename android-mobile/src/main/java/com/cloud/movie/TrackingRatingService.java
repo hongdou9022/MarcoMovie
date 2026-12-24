@@ -456,11 +456,22 @@ final class TrackingRatingService {
     }
 
     private static final String MDBLIST_CACHE_DIR = "mdblist_ratings_v2";
+    private static final String[] RATING_CACHE_DIRS = {MDBLIST_CACHE_DIR, "mdblist_ratings_v1"};
+
+    static long mdblistCacheBytes(File cacheDir) {
+        long bytes = 0;
+        for (String name : RATING_CACHE_DIRS) {
+            File[] files = new File(cacheDir, name).listFiles();
+            if (files == null) continue;
+            for (File file : files) if (file.isFile()) bytes += file.length();
+        }
+        return bytes;
+    }
 
     static void clearMdblistCache(Context ctx) {
         MDBLIST_MEM_CACHE.clear();
         if (ctx == null) return;
-        for (String name : new String[] {MDBLIST_CACHE_DIR, "mdblist_ratings_v1"}) {
+        for (String name : RATING_CACHE_DIRS) {
             try {
                 File dir = new File(ctx.getCacheDir(), name);
                 File[] files = dir.isDirectory() ? dir.listFiles() : null;

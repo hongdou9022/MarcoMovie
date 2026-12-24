@@ -23,6 +23,7 @@ final class CloudTvMobilePanel {
         CloudTvSession s=CloudTvSession.get(a);if(a.privateMode||s.username().isEmpty())return;
         long now=android.os.SystemClock.elapsedRealtime();if(!force&&lastCheck!=0&&now-lastCheck<30000)return;lastCheck=now;
         long gen=s.generation(),order=refreshOrder.incrementAndGet();
+        new MobileSeries(a).synchronize();
         PREFS.execute(() -> {
             if (a.privateMode || s.generation()!=gen || refreshOrder.get()!=order) return;
             try {

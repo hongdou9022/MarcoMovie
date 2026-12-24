@@ -456,11 +456,10 @@ public final class MobileEightFeaturesChecks {
                 BackupManager.parseAndValidateBackupJson(sampleBackupJson);
         check(
                 "mobile".equals(parsed.deviceScope)
-                        && parsed.config != null
-                        && parsed.config.sites.size() == 1
-                        && parsed.savedSubscriptions != null
-                        && parsed.savedSubscriptions.length() == 1,
-                "#5 BackupManager.parseAndValidateBackupJson restores config, deviceScope, and saved_subscriptions");
+                        && parsed.config == null && parsed.origin.isEmpty()
+                        && parsed.savedSubscriptions == null
+                        && parsed.settings != null && !parsed.settings.has("saved_subscriptions"),
+                "#5 Restoring settings preserves the device scope and excludes legacy subscriptions");
 
         String srcCtrl = readSrc(mobileSrc, "SourceController.java");
         check(
@@ -468,9 +467,9 @@ public final class MobileEightFeaturesChecks {
                 "#5 SourceController routes SAF backup results to BackupManager.handleActivityResult");
         String settingsSrc = readSrc(mobileSrc, "MobileSettingsScreen.java");
         check(
-                settingsSrc.contains("BackupManager.showBackupDestinationSheet")
-                        && settingsSrc.contains("BackupManager.showRestoreSourceSheet"),
-                "#5 MobileSettingsScreen opens destination/source sheets for WebDAV/Netdisk/AList backup & restore");
+                !settingsSrc.contains("BackupManager.showBackupDestinationSheet")
+                        && !settingsSrc.contains("BackupManager.showRestoreSourceSheet"),
+                "#5 Mobile settings keep retired WebDAV backup and restore actions hidden");
     }
 
     private static void testDanmuTypographyAndColors() {

@@ -4,6 +4,7 @@ package com.cloud.movie;
 
 import android.animation.ValueAnimator;
 import android.content.Context;
+import android.content.SharedPreferences;
 import android.graphics.Bitmap;
 import android.graphics.BitmapShader;
 import android.graphics.Canvas;
@@ -530,6 +531,14 @@ public final class Wave2AndroidWireChecks {
         checkEq("", mobileDef.serverUrls, "danmu.mobile.defaultServerEmpty");
         checkEq("", tvDef.serverUrls, "danmu.tv.defaultServerEmpty");
         checkEq(false, mobileDef.enabled, "danmu.mobile.defaultDisabled");
+        check(mobileDef.displayArea == 1f && mobileDef.fontSizeSp == 12f
+                        && mobileDef.fontWeight == 40 && mobileDef.speedMultiplier == 1.5f
+                        && mobileDef.maxRows == 14,
+                "danmu.mobile.denseProfile");
+        checkEq("常规", DanmuSettingsPanel.formatFontWeightLabel(mobileDef.fontWeight),
+                "danmu.mobile.normalFont");
+        checkEq("14行 · 12sp · 1.5x · 全屏", DanmuSettingsPanel.formatCompactStatus(mobileDef),
+                "danmu.mobile.denseProfileSummary");
         checkEq(false, tvDef.enabled, "danmu.tv.defaultDisabled");
         checkEq(
                 true,
@@ -825,7 +834,7 @@ public final class Wave2AndroidWireChecks {
                 playbackLoading.contains("new BrandLogoLoaderView("),
                 "playbackLoading.mountsBrandLogoLoader");
 
-        // Settings entries in both TV/Legacy SettingsScreen and MobileIosSettings.
+        // The legacy screen retains replay. SET-01 removed this shortcut from the mobile UI.
         String settingsScreen = readUtf8(src.resolve("SettingsScreen.java"));
         check(
                 settingsScreen.contains("DanmuSettingsPanel.showDialog("),
@@ -847,13 +856,30 @@ public final class Wave2AndroidWireChecks {
                 mobileSettings.contains("a.isFinishing()")
                         && mobileSettings.contains("a.isDestroyed()"),
                 "mobileSettings.guardsDanmuDismissListener");
+        String settingsIndex = readUtf8(src.resolve("MobileSettingsIndex.java"));
         check(
-                mobileSettings.contains("重新查看新手引导")
-                        && mobileSettings.contains("OnboardingScreen.resetForReplay("),
-                "mobileSettings.wiresReplayOnboarding");
+                !mobileSettings.contains("重新查看新手引导")
+                        && !mobileSettings.contains("OnboardingScreen.resetForReplay(")
+                        && !settingsIndex.contains("新手引导")
+                        && mobileSettings.contains("MobileAccountPage.open(a)")
+                        && settingsIndex.contains("SUB_ACCOUNT, \"ms-account\""),
+                "mobileSettings.accountReplacesOnboardingReplay");
+        String accountPage = readUtf8(src.resolve("MobileAccountPage.java"));
+        check(accountPage.contains("登录 CloudTV") && accountPage.contains("网站线路")
+                        && accountPage.contains("MobileWebsiteSources.activate(")
+                        && accountPage.contains("CloudTvMobilePanel.refreshAccount(")
+                        && accountPage.contains("登录设备") && !accountPage.contains("配对电视"),
+                "mobileSettings.accountOffersLoginSourceSelectionRefreshAndDevices");
+        int aboutStart = mobileSettings.indexOf("addSection(a, body, \"关于\"");
+        int aboutEnd = mobileSettings.indexOf("private static void showCacheCleanupSheet", aboutStart);
+        String about = aboutStart >= 0 && aboutEnd > aboutStart
+                ? mobileSettings.substring(aboutStart, aboutEnd) : "";
         check(
-                mobileSettings.contains("new AuroraSurfaceView("),
-                "mobileSettings.wiresAuroraInAbout");
+                !mobileSettings.contains("new AuroraSurfaceView(")
+                        && about.contains("检查软件更新") && about.contains("new UpdateScreen(a).show()")
+                        && about.contains("当前版本号") && about.contains("UpdateManager.installedVersion(a)")
+                        && !about.contains("诊断") && !about.contains("备份") && !about.contains("联系"),
+                "mobileSettings.aboutShowsVersionAndUpdateWithoutRetiredTools");
 
         // MainActivity wiring: Onboarding, GlassFreezeController, graded transitions, TV page fade,
         // mobile-only Aurora.
@@ -880,7 +906,9 @@ public final class Wave2AndroidWireChecks {
                 mainActivity.contains("PlayerTransitionHelper.animateTvPageFade("),
                 "mainActivity.wiresTvDetailFade");
         check(
-                mainActivity.contains("OnboardingScreen.shouldShow("),
+                mainActivity.contains("OnboardingScreen.shouldShow(")
+                        && mainActivity.contains("new AuroraSurfaceView(")
+                        && mainActivity.contains("onboardingAurora = aurora"),
                 "mainActivity.wiresFirstLaunchOnboarding");
         check(
                 mainActivity.contains("activeOnboarding.handleBackPressed()"),
@@ -1604,6 +1632,12 @@ public final class Wave2AndroidWireChecks {
             view.setBlockFilter(regexFilter);
             view.setLegacyItems(items);
 
+            float inlineInset = DanmakuView.bottomInsetPx(405, 1.84375f, 0f);
+            checkEq(11, DanmuSegmentCache.LayoutEngine.computeMaxRows(
+                    405, 0f, inlineInset, 1f, 12f * 1.84375f, 14), "inline.compactPhoneRows");
+            checkEq(104, (int) DanmakuView.bottomInsetPx(405, 2f, 52f), "inline.externalSubtitleInsetWins");
+            checkEq(items.size(), view.directWindowCount(29999), "direct.currentWindowCountsBeforeBlock");
+            checkEq(0, view.directWindowCount(30000), "direct.noPreviousWindowLeak");
             long evalAfterLoad = regexFilter.getEvaluationCount();
             checkEq(items.size(), (int) evalAfterLoad, "m01.legacy.evaluatedOnceOnIngest");
 
@@ -1901,7 +1935,75 @@ public final class Wave2AndroidWireChecks {
                 "switching back to original clears the gradient");
     }
 
+    private static void testDanmuPreferenceUpgrade() throws Exception {
+        SharedPreferences main = new Batch2DataSafetyChecks.MapPrefs();
+        SharedPreferences mobile = new Batch2DataSafetyChecks.MapPrefs();
+        Context ctx = new Context() {
+            @Override public SharedPreferences getSharedPreferences(String name, int mode) {
+                if (name.equals(DanmuSettingsPanel.PREFS_FILE)) return main;
+                if (name.equals(Prefs.MOBILE_FILE)) return mobile;
+                throw new AssertionError(name);
+            }
+        };
+        org.json.JSONObject legacy = new org.json.JSONObject()
+                .put("danmuEnabled", true).put("danmuSize", 1)
+                .put("danmuArea", 0.5).put("danmuOpacity", 0.85);
+        CloudTvDanmuPrefs.apply(ctx, false, legacy);
+        main.edit().putString(DanmuSettingsPanel.KEY_BLOCK_RULES, "剧透").apply();
+        java.util.Map<String, ?> before = main.getAll();
+        DanmuSettingsPanel.DanmuConfig adjusted = DanmuSettingsPanel.loadConfig(ctx, false);
+        check(adjusted.enabled && adjusted.displayArea == 1f && adjusted.fontSizeSp == 12f
+                        && adjusted.fontWeight == 40 && adjusted.speedMultiplier == 1.5f
+                        && adjusted.blockRules.equals(Collections.singletonList("剧透")),
+                "danmu.cloud.legacyDefaultsUseDenseProfile");
+        check(main.getAll().equals(before) && mobile.getAll().isEmpty(), "danmu.cloud.readOnly");
+        DanmuSettingsPanel.DanmuConfig tv = DanmuSettingsPanel.loadConfig(ctx, true);
+        check(tv.displayArea == .5f && tv.fontSizeSp == 20f && tv.fontWeight == 70,
+                "danmu.cloud.mobileUpgradeDoesNotAffectTv");
+
+        main.edit().remove(DanmuSettingsPanel.KEY_OPACITY).apply();
+        check(DanmuSettingsPanel.loadConfig(ctx, false).fontSizeSp == 20f,
+                "danmu.cloud.partialProfileUnchanged");
+        CloudTvDanmuPrefs.apply(ctx, false, legacy);
+        for (String key : Arrays.asList(DanmuSettingsPanel.KEY_MAX_ROWS,
+                DanmuSettingsPanel.KEY_FONT_WEIGHT, DanmuSettingsPanel.KEY_SPEED_MULTIPLIER)) {
+            if (key.equals(DanmuSettingsPanel.KEY_SPEED_MULTIPLIER))
+                main.edit().putFloat(key, 1f).apply();
+            else main.edit().putInt(key, 6).apply();
+            DanmuSettingsPanel.DanmuConfig explicit = DanmuSettingsPanel.loadConfig(ctx, false);
+            check(explicit.fontSizeSp == 20f && explicit.displayArea == .5f,
+                    "danmu.cloud.preserveMarkedDisplay." + key);
+            main.edit().remove(key).apply();
+        }
+        for (String key : Arrays.asList(DanmuSettingsPanel.KEY_FONT_SIZE,
+                DanmuSettingsPanel.KEY_DISPLAY_AREA, DanmuSettingsPanel.KEY_OPACITY)) {
+            boolean font = key.equals(DanmuSettingsPanel.KEY_FONT_SIZE);
+            boolean area = key.equals(DanmuSettingsPanel.KEY_DISPLAY_AREA);
+            main.edit().putFloat(key, font ? 18f : .75f).apply();
+            DanmuSettingsPanel.DanmuConfig custom = DanmuSettingsPanel.loadConfig(ctx, false);
+            check(custom.fontSizeSp == (font ? 18f : 20f) && custom.displayArea == (area ? .75f : .5f)
+                            && custom.opacity == (font || area ? .85f : .75f),
+                    "danmu.cloud.preserveCustom." + key);
+            CloudTvDanmuPrefs.apply(ctx, false, legacy);
+        }
+
+        DanmuSettingsPanel.DanmuConfig.Builder b = adjusted.toBuilder();
+        b.fontSizeSp = 20f;
+        b.displayArea = .5f;
+        DanmuSettingsPanel.saveConfig(ctx, b.build());
+        CloudTvDanmuPrefs.apply(ctx, false, legacy);
+        DanmuSettingsPanel.DanmuConfig saved = DanmuSettingsPanel.loadConfig(ctx, false);
+        check(saved.fontSizeSp == 20f && saved.displayArea == .5f,
+                "danmu.cloud.reselectOldValuesAndResync");
+        DanmuSettingsPanel.saveConfig(ctx, DanmuSettingsPanel.resetDisplayDefaults(saved));
+        DanmuSettingsPanel.DanmuConfig reset = DanmuSettingsPanel.loadConfig(ctx, false);
+        check(reset.fontSizeSp == 12f && reset.displayArea == 1f && reset.fontWeight == 40
+                        && reset.speedMultiplier == 1.5f && reset.enabled && reset.blockRules.equals(adjusted.blockRules),
+                "danmu.cloud.resetDisplayKeepsEnabledAndBlocklist");
+    }
+
     public static void main(String[] args) throws Exception {
+        testDanmuPreferenceUpgrade();
         testDanmuColorRendering();
         Path root = args.length > 0 ? Paths.get(args[0]) : Paths.get(".");
         testPlaybackControlsZOrder();

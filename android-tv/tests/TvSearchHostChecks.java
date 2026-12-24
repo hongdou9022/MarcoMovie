@@ -47,9 +47,7 @@ public final class TvSearchHostChecks {
                             "src",
                             "main",
                             "java",
-                            "com",
-                            "pilipala",
-                            "marcomovie",
+                            TvSearchHostChecks.class.getPackage().getName().replace('.', java.io.File.separatorChar),
                             owner + ".java");
             String source =
                     new String(java.nio.file.Files.readAllBytes(ownerFile), StandardCharsets.UTF_8);

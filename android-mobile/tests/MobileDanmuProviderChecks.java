@@ -456,15 +456,15 @@ public final class MobileDanmuProviderChecks {
     private static void denseWindows() throws IOException {
         Fixture f = new Fixture();
         JSONArray rows = new JSONArray();
-        for (int i = 1599; i >= 0; i--) rows.put(json("time", i / 100.0, "text", "row " + i));
+        for (int i = 2999; i >= 0; i--) rows.put(json("time", i / 100.0, "text", "row " + i));
         f.firstWindow = f.fullResponse = json("success", true, "comments", rows);
         CancellationToken t = new CancellationToken();
         for (Candidate option : f.matches(FIRST)) {
             EpisodeSession session = f.provider.openSession(option.boundEpisodeId, t);
             List<DanmuItem> window = f.provider.fetchWindow(session, 0, t);
             check(window.size() == DanmuSegmentCache.MAX_WINDOW_ITEMS && window.get(0).timeMs == 0
-                            && window.get(window.size() - 1).timeMs == 14990,
-                    "Dense window keeps the earliest 1500 rows after sorting: " + option.sourceOrigin);
+                            && window.get(750).timeMs >= 15000 && window.get(window.size() - 1).timeMs == 29990,
+                    "Dense window covers the full interval after sorting: " + option.sourceOrigin);
         }
     }
 

@@ -39,6 +39,8 @@ public final class SystemPlayer extends MoviePlayer {
     private SubtitleListener subtitleListener;
     private CueListener cueListener;
     private boolean prepared, focusHeld;
+    private long prepareStarted;
+    private volatile long firstVideoFrameMs = -1;
     private volatile boolean released;
     // Android reports video decoder loss as an info event while audio keeps running.
     private static final int INFO_VIDEO_NOT_PLAYING = 805;
@@ -83,6 +85,10 @@ public final class SystemPlayer extends MoviePlayer {
                     nativePlayer.setOnInfoListener(
                             (player, what, extra) -> {
                                 if (released || player != nativePlayer) return false;
+                                if (what == MediaPlayer.MEDIA_INFO_VIDEO_RENDERING_START
+                                        && firstVideoFrameMs < 0 && prepareStarted > 0) {
+                                    firstVideoFrameMs = android.os.SystemClock.elapsedRealtime() - prepareStarted;
+                                }
                                 if (what == INFO_VIDEO_NOT_PLAYING && player == nativePlayer) {
                                     if (videoFailed) return true;
                                     videoFailed = true;
@@ -324,9 +330,16 @@ public final class SystemPlayer extends MoviePlayer {
                 () -> {
                     check();
                     bufferedPercent = 0;
+                    prepareStarted = android.os.SystemClock.elapsedRealtime();
+                    firstVideoFrameMs = -1;
                     nativePlayer.prepareAsync();
                     return null;
                 });
+    }
+
+    @Override
+    public long getFirstFrameMs() {
+        return firstVideoFrameMs;
     }
 
     @Override

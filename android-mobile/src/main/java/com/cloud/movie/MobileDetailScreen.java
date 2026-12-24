@@ -6653,7 +6653,7 @@ final class MobileDetailScreen {
         MainActivity.pruneExpiredQuarantinedFinishSites();
         // Instant 0ms fast-path: return cached or background-prefetched curated match immediately.
         CuratedSourceRace.Match cachedHit =
-                CuratedSourceRace.getCached(a.engineEpoch, targetVideo.title, a.config);
+                MobileDetailRoutePicker.preferredCached(a, targetVideo.title, excludeSiteKey);
         if (cachedHit != null
                 && cachedHit.site != null
                 && cachedHit.video != null
@@ -6734,7 +6734,7 @@ final class MobileDetailScreen {
                                                                 candidate,
                                                                 queries,
                                                                 targetVideo),
-                                                14_000);
+                                                14_000, new MobileLineJournal.Sites(a)::priority);
                             } finally {
                                 a.endBackgroundRace();
                             }
@@ -6873,7 +6873,7 @@ final class MobileDetailScreen {
                                             topSites,
                                             a.details,
                                             cand -> matchPlayable(a, context, cand, queries, item),
-                                            4500);
+                                            4500, new MobileLineJournal.Sites(a)::priority);
                             if (hit != null
                                     && context.matchesSession(a.config, a.privateMode)) {
                                 CuratedSourceRace.putCached(context.engineEpoch, item.title, hit);

@@ -59,7 +59,9 @@ public final class DanmuSettingsPanel {
 
     public static final float DEFAULT_OPACITY = 0.85f;
     public static final float DEFAULT_DISPLAY_AREA = 0.50f;
-    public static final float DEFAULT_MOBILE_FONT_SIZE = 20f;
+    public static final float DEFAULT_MOBILE_FONT_SIZE = 12f;
+    public static final float DEFAULT_MOBILE_DISPLAY_AREA = 1.0f;
+    public static final float DEFAULT_MOBILE_SPEED = 1.5f;
     public static final float DEFAULT_TV_FONT_SIZE = 24f;
     public static final float DEFAULT_SPEED_MULTIPLIER = 1.0f;
     public static final long DEFAULT_TIME_OFFSET_MS = 0L;
@@ -71,7 +73,7 @@ public final class DanmuSettingsPanel {
     public static final int[] TV_ROW_PRESETS = new int[] {3, 5, 6, 8};
     public static final int[] MOBILE_ROW_PRESETS = new int[] {4, 6, 10, 14};
     public static final float[] TV_FONT_PRESETS = new float[] {20f, 24f, 28f, 32f};
-    public static final float[] MOBILE_FONT_PRESETS = new float[] {16f, 20f, 24f, 28f};
+    public static final float[] MOBILE_FONT_PRESETS = new float[] {10f, 12f, 20f, 24f};
     public static final float[] OPACITY_PRESETS = new float[] {0.40f, 0.65f, 0.85f, 1.00f};
     public static final String[] FONT_PRESET_LABELS = new String[] {"小", "标准", "大", "特大"};
     public static final String[] SPEED_PRESET_LABELS = new String[] {"慢", "标准", "较快", "快"};
@@ -82,7 +84,8 @@ public final class DanmuSettingsPanel {
     public static final int FONT_STYLE_CONDENSED = 2;
     public static final int FONT_STYLE_MONO = 3;
     public static final int FONT_STYLE_ITALIC = 4;
-    public static final int DEFAULT_FONT_WEIGHT = 70;
+    public static final int DEFAULT_FONT_WEIGHT = 40;
+    private static final int DEFAULT_TV_FONT_WEIGHT = 70;
     public static final String[] FONT_STYLE_LABELS =
             new String[] {"黑体", "宋体", "紧凑", "等宽", "斜体"};
     public static final int[] FONT_WEIGHT_PRESETS = new int[] {15, 40, 60, 75, 95};
@@ -346,7 +349,7 @@ public final class DanmuSettingsPanel {
                     tvProfile,
                     DanmuColors.DEFAULT,
                     FONT_STYLE_SANS,
-                    DEFAULT_FONT_WEIGHT);
+                    tvProfile ? DEFAULT_TV_FONT_WEIGHT : DEFAULT_FONT_WEIGHT);
         }
 
         private DanmuConfig(
@@ -396,9 +399,9 @@ public final class DanmuSettingsPanel {
                     "",
                     "",
                     DEFAULT_OPACITY,
-                    DEFAULT_DISPLAY_AREA,
+                    isTv ? DEFAULT_DISPLAY_AREA : DEFAULT_MOBILE_DISPLAY_AREA,
                     isTv ? DEFAULT_TV_FONT_SIZE : DEFAULT_MOBILE_FONT_SIZE,
-                    DEFAULT_SPEED_MULTIPLIER,
+                    isTv ? DEFAULT_SPEED_MULTIPLIER : DEFAULT_MOBILE_SPEED,
                     DEFAULT_TIME_OFFSET_MS,
                     true,
                     true,
@@ -705,6 +708,24 @@ public final class DanmuSettingsPanel {
 
     private static final String KEY_LEGACY_MOBILE_DANMU_DEFAULT = "danmaku_default";
 
+    // Older account sync materialized the previous defaults even for untouched devices.
+    // A local panel save includes the other display fields, even when set back to 20sp / 50%.
+    private static boolean hasLegacyCloudDefaults(SharedPreferences prefs) {
+        return prefs.getFloat(KEY_FONT_SIZE, Float.NaN) == 20f
+                && prefs.getFloat(KEY_DISPLAY_AREA, Float.NaN) == 0.50f
+                && prefs.getFloat(KEY_OPACITY, Float.NaN) == 0.85f
+                && !prefs.contains(KEY_MAX_ROWS)
+                && !prefs.contains(KEY_SPEED_MULTIPLIER)
+                && !prefs.contains(KEY_FONT_WEIGHT)
+                && !prefs.contains(KEY_FONT_STYLE)
+                && !prefs.contains(KEY_COLOR_MODE)
+                && !prefs.contains(KEY_COLORS)
+                && !prefs.contains(KEY_TIME_OFFSET_MS)
+                && !prefs.contains(KEY_SHOW_SCROLL)
+                && !prefs.contains(KEY_SHOW_TOP)
+                && !prefs.contains(KEY_SHOW_BOTTOM);
+    }
+
     public static DanmuConfig loadConfig(Context context, boolean isTv) {
         if (context == null) return DanmuConfig.defaults(isTv);
         SharedPreferences prefs = context.getSharedPreferences(PREFS_FILE, Context.MODE_PRIVATE);
@@ -731,14 +752,15 @@ public final class DanmuSettingsPanel {
                                 || (!isTv && context instanceof MainActivity
                                         && !((MainActivity) context).privateMode),
                         prefs.getBoolean(KEY_LEGACY_MOBILE_DANMU_DEFAULT, true));
+        boolean useMobileDefaults = !isTv && hasLegacyCloudDefaults(prefs);
         return new DanmuConfig(
                 effectiveEnabled,
                 unifiedOrigins,
                 prefs.getString(KEY_APP_ID, def.appId),
                 prefs.getString(KEY_APP_SECRET, def.appSecret),
                 prefs.getFloat(KEY_OPACITY, def.opacity),
-                prefs.getFloat(KEY_DISPLAY_AREA, def.displayArea),
-                prefs.getFloat(KEY_FONT_SIZE, def.fontSizeSp),
+                useMobileDefaults ? def.displayArea : prefs.getFloat(KEY_DISPLAY_AREA, def.displayArea),
+                useMobileDefaults ? def.fontSizeSp : prefs.getFloat(KEY_FONT_SIZE, def.fontSizeSp),
                 prefs.getFloat(KEY_SPEED_MULTIPLIER, def.speedMultiplier),
                 prefs.getLong(KEY_TIME_OFFSET_MS, def.timeOffsetMs),
                 prefs.getBoolean(KEY_SHOW_SCROLL, def.showScroll),

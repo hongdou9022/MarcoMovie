@@ -174,6 +174,13 @@ final class TvV17MineScreen {
                     "mine-favorites",
                     this::openFavorites),
             buildActionTile(
+                    ICON_FAVORITE,
+                    0xff5ad6b1,
+                    "我的追剧",
+                    "更新与每周排期",
+                    "mine-series",
+                    () -> a.open(new MainActivity.Screen(() -> new TvSeriesPage(a).show()), true)),
+            buildActionTile(
                     ICON_USB,
                     0xff818cf8,
                     "移动硬盘",

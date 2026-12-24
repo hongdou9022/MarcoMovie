@@ -147,9 +147,7 @@ final class SourcePreferences {
     }
 
     static int lineIndex(MainActivity a, Cms.Site site, Cms.Video video) {
-        if (video == null || video.lines == null || video.lines.isEmpty()) return 0;
-        int recent = recentLineIndex(a, site, video.lines);
-        if (recent >= 0 && !isUnconfiguredNetdiskLine(a, video.lines.get(recent))) return recent;
+        if (video == null || video.lines == null || video.lines.size() <= 1) return 0;
         org.json.JSONObject siteRule =
                 (a != null && site != null) ? PlaybackLineRules.loadRuleForSite(a, site) : null;
         String globalPref =
@@ -158,17 +156,16 @@ final class SourcePreferences {
         if (a == null || PlaybackLineRules.preferredLineIndex(video.lines, siteRule) >= 0) {
             return resolved;
         }
-        if (resolved >= 0 && resolved < video.lines.size()) {
-            Cms.Line chosen = video.lines.get(resolved);
-            if (!isUnconfiguredNetdiskLine(a, chosen)) {
-                return resolved;
-            }
-        }
-        for (int i = 0; i < video.lines.size(); i++) {
-            Cms.Line cand = video.lines.get(i);
-            if (cand != null && !cand.episodes.isEmpty() && !isUnconfiguredNetdiskLine(a, cand)) {
-                return i;
-            }
+        Cms.Line chosen = video.lines.get(resolved);
+        if (!globalPref.trim().isEmpty() && chosen != null
+                && PlaybackLineRules.matchesLine(chosen, globalPref)
+                && !isUnconfiguredNetdiskLine(a, chosen)) return resolved;
+        // Rank only automatic starts. Do not shuffle the episode picker or change manual choices.
+        int recent = recentLineIndex(a, site, video.lines);
+        List<Cms.Line> candidates = new ArrayList<>(video.lines);
+        if (recent > 0) candidates.add(0, candidates.remove(recent));
+        for (Cms.Line cand : MobileLineJournal.ranked(a, site, video, null, null, candidates)) {
+            if (!isUnconfiguredNetdiskLine(a, cand)) return video.lines.indexOf(cand);
         }
         return resolved;
     }

@@ -137,6 +137,14 @@ final class MobileInlinePlayer {
     private final TextView totalLabel;
     private final SeekBar seekBar;
 
+    // Idle chrome belongs to the video, not the metadata, subtitles, comments or retry card.
+    private View[] chrome;
+    private FrameLayout lockShield;
+    private boolean chromeShown = true, chromeLocked, chromePlaying, touchingVideo;
+    private final Runnable fadeChrome = () -> {
+        if (mayHideChrome()) showChrome(false, true);
+    };
+
     private boolean centerPlayShown;
     private boolean loadingCardShown;
     private boolean nextEpShown;
@@ -271,7 +279,22 @@ final class MobileInlinePlayer {
         hostSlot.addView(container, slotLp);
         hostSlot.setVisibility(View.VISIBLE);
 
-        videoArea = new FrameLayout(activity);
+        videoArea = new FrameLayout(activity) {
+            @Override public boolean dispatchTouchEvent(android.view.MotionEvent event) {
+                int action = event.getActionMasked();
+                if (action == android.view.MotionEvent.ACTION_DOWN) {
+                    touchingVideo = true;
+                    a.ui.removeCallbacks(fadeChrome);
+                }
+                boolean handled = super.dispatchTouchEvent(event);
+                if (action == android.view.MotionEvent.ACTION_UP
+                        || action == android.view.MotionEvent.ACTION_CANCEL || !handled) {
+                    touchingVideo = false;
+                    scheduleChrome();
+                }
+                return handled;
+            }
+        };
         vLp = new FrameLayout.LayoutParams(-1, stageH, Gravity.BOTTOM);
         container.addView(videoArea, vLp);
         videoArea.addOnLayoutChangeListener(
@@ -685,9 +708,10 @@ final class MobileInlinePlayer {
 
         videoArea.addView(bottomBar, new FrameLayout.LayoutParams(-1, -2, Gravity.BOTTOM));
 
+        chrome = new View[] {topScrim, bottomScrim, topBar, bottomBar};
         if (MobilePlayerHudButtons.isToggleEnabled(
                 toggles, MobilePlayerHudButtons.TOGGLE_LEFT_LOCK)) {
-            FrameLayout shield = new FrameLayout(activity);
+            FrameLayout shield = lockShield = new FrameLayout(activity);
             shield.setClickable(true);
             shield.setVisibility(View.GONE);
             videoArea.addView(shield, new FrameLayout.LayoutParams(-1, -1));
@@ -705,12 +729,13 @@ final class MobileInlinePlayer {
                             "锁定屏幕",
                             0x99000000,
                             () -> {
-                                topBar.setVisibility(View.INVISIBLE);
-                                bottomBar.setVisibility(View.INVISIBLE);
+                                chromeLocked = true;
+                                showChrome(false, false);
                                 shield.setVisibility(View.VISIBLE);
                                 shield.bringToFront();
                             });
             videoArea.addView(lock, lockParams);
+            chrome = new View[] {topScrim, bottomScrim, topBar, bottomBar, lock};
             FrameLayout unlock =
                     buildInlineIconButton(
                             activity,
@@ -720,14 +745,17 @@ final class MobileInlinePlayer {
                             0xDD151820,
                             () -> {
                                 shield.setVisibility(View.GONE);
-                                topBar.setVisibility(View.VISIBLE);
-                                bottomBar.setVisibility(View.VISIBLE);
+                                chromeLocked = false;
+                                showChrome(true, true);
                             });
             shield.addView(unlock, new FrameLayout.LayoutParams(lockParams));
         }
 
-        // Tap video center to toggle play/pause
-        videoArea.setOnClickListener(v -> togglePlayPause());
+        videoArea.setOnClickListener(v -> {
+            if (closed || chromeLocked || inSystemPip) return;
+            if (!chromeShown || (chromePlaying && !loadingCardShown)) showChrome(!chromeShown, true);
+            else togglePlayPause();
+        });
 
         bindSurfaceListener(surfaceView);
     }
@@ -1258,6 +1286,8 @@ final class MobileInlinePlayer {
         this.inSystemPip = inPip;
         danmu.setPip(inPip);
         if (inPip) {
+            a.ui.removeCallbacks(fadeChrome);
+            for (View v : chrome) v.animate().withEndAction(null).cancel();
             pipHiddenViews.clear();
             pipHiddenVisibilities.clear();
             container.setLayoutParams(new FrameLayout.LayoutParams(-1, -1));
@@ -1328,7 +1358,43 @@ final class MobileInlinePlayer {
         if (isActiveForPip()) setSystemPipMode(true);
     }
 
+    private boolean mayHideChrome() {
+        return !closed && prepared && chromePlaying && !loadingCardShown && !playbackErrored
+                && !userSeeking && !touchingVideo && !chromeLocked && !inSystemPip;
+    }
+
+    private void scheduleChrome() {
+        a.ui.removeCallbacks(fadeChrome);
+        if (chromeShown && mayHideChrome()) a.ui.postDelayed(fadeChrome, 3200L);
+    }
+
+    private void showChrome(boolean show, boolean animate) {
+        a.ui.removeCallbacks(fadeChrome);
+        if (closed || inSystemPip || chrome == null || (show && chromeLocked)) return;
+        chromeShown = show;
+        for (View v : chrome) {
+            v.animate().withEndAction(null).cancel();
+            if (!animate || !UiCompat.isAttached(v)) {
+                v.setAlpha(1f);
+                v.setVisibility(show ? View.VISIBLE : View.INVISIBLE);
+                continue;
+            }
+            if (show) {
+                if (v.getVisibility() != View.VISIBLE) v.setAlpha(0f);
+                v.setVisibility(View.VISIBLE);
+                v.animate().alpha(1f).setDuration(150).start();
+            } else {
+                v.animate().alpha(0f).setDuration(220).withEndAction(() -> {
+                    if (!chromeShown && !inSystemPip) v.setVisibility(View.INVISIBLE);
+                }).start();
+            }
+        }
+        if (show) scheduleChrome();
+    }
+
     private void syncPlayPauseVisual(boolean playing) {
+        chromePlaying = playing;
+        showChrome(true, false);
         if (a != null && a.inlinePlayer == this) a.syncAutoPip();
         if (playPauseIcon != null) {
             playPauseIcon.setIcon(playing ? MobileIcons.IC_PAUSE : MobileIcons.IC_PLAY);
@@ -1338,6 +1404,8 @@ final class MobileInlinePlayer {
     }
 
     private void showInlineLoading(String message) {
+        chromePlaying = false;
+        showChrome(true, false);
         ucSharePage = "";
         if (statusLabel != null) {
             statusLabel.setText(message == null ? "" : message);
@@ -1353,6 +1421,10 @@ final class MobileInlinePlayer {
     }
 
     private void showInlineFailure(String message) {
+        chromePlaying = false;
+        chromeLocked = false;
+        if (lockShield != null) lockShield.setVisibility(View.GONE);
+        showChrome(true, false);
         danmu.cancel(site, video, rawEpisode);
         playbackErrored = true;
         ucSharePage = "";
@@ -2083,6 +2155,11 @@ final class MobileInlinePlayer {
             }
             target.media.put("danmakuList", next);
             if (prepared && player != null && !a.mobileDanmu.bound(site, video, rawEpisode)) {
+                if (danmu.playingAutomatic(site, video, rawEpisode)) {
+                    MobileDanmuPlayback.trace("phase=late-direct kept=segment");
+                    return;
+                }
+                MobileDanmuPlayback.trace("phase=late-direct");
                 attachInlineDanmu(player.getCurrentPosition());
             }
         } catch (Exception ignored) {
@@ -2719,6 +2796,9 @@ final class MobileInlinePlayer {
                                     startResolvedStream();
                                     return;
                                 }
+                                if (site != null && video != null && rawEpisode != null) {
+                                    MobileLineJournal.observe(a, mp, site.key, video.id, activeLine, rawEpisode.name, 0);
+                                }
                                 if (autoSwitch && MobileVodRecovery.allowLineChange(a, site)
                                         && video != null
                                         && video.lines != null
@@ -2735,7 +2815,6 @@ final class MobileInlinePlayer {
                                         Cms.Line nextLine = null;
                                         Cms.Episode nextEp = null;
                                         java.util.Set<String> triedLines=PlaybackLineSelection.tried(rawEpisode,activeLine);
-                                        MobileLineJournal.observe(a,mp,site.key,video.id,activeLine,rawEpisode.name,0);
                                         for (Cms.Line candLine : MobileLineJournal.ranked(a,site,video,activeLine,rawEpisode,video.lines)) {
                                             if (candLine == null || candLine == activeLine || triedLines.contains(PlaybackLineSelection.lineKey(candLine)))
                                                 continue;
@@ -3326,6 +3405,8 @@ final class MobileInlinePlayer {
     }
 
     private void releaseInternalPlayer(boolean preserveLeasesForHandoff) {
+        chromePlaying = false;
+        a.ui.removeCallbacks(fadeChrome);
         danmu.release();
         isoProbeInFlight = false;
         loadSerial++;

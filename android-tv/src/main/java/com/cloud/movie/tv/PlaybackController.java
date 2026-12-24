@@ -1649,7 +1649,7 @@ final class PlaybackController {
             }
             if (v != null && v.lines != null) {
                 java.util.Set<String> triedLines = readTriedLineNames(ep, line);
-                for (Cms.Line sibling : v.lines) {
+                for (Cms.Line sibling : TvRouteHistory.prioritize(a, s, v, ep, v.lines)) {
                     if (sibling == null
                             || sibling == line
                             || (sibling.name != null && triedLines.contains(sibling.name.trim())))
@@ -1970,7 +1970,8 @@ final class PlaybackController {
                                     }
                                     List<Cms.Line> rankedSibs =
                                             PlaybackLineSelection.decoderOrder(
-                                                    rankSiblingFallbackLines(s, line, v.lines),
+                                                    TvRouteHistory.prioritize(a, s, v, ep,
+                                                            rankSiblingFallbackLines(s, line, v.lines)),
                                                     ep.media.optBoolean("_watchDecoderFailed"));
                                     for (int tier = 0; tier < 2 && !primaryPlayable; tier++) {
                                         for (Cms.Line altLine : rankedSibs) {
@@ -2225,6 +2226,9 @@ final class PlaybackController {
                                             try {
                                                 MediaOptions.copyRecoveryState(ep, finalEp);
                                                 if (switchedLine) {
+                                                    if (ep != null && !looksLikeNetdiskLine(s, line, ep.url)) {
+                                                        TvRouteHistory.unresolved(a, s, v, line, ep);
+                                                    }
                                                     finalEp.media.put("_lineHopCount",
                                                             Math.max(1, probes.backups));
                                                 }
@@ -2283,6 +2287,9 @@ final class PlaybackController {
                                                 clearPlaybackLoading(a);
                                                 if (url.isEmpty()) {
                                                     a.changingMiniEpisode = false;
+                                                    if (!requiresLogin && !netdisk) {
+                                                        TvRouteHistory.unresolved(a, s, v, finalLine, finalEp);
+                                                    }
                                                     if (!requiresLogin
                                                             && tryHistoryCrossSourceFailover(
                                                                     a,
@@ -2342,6 +2349,11 @@ final class PlaybackController {
                                             if (error instanceof LoginRequired) {
                                                 failInPlaceSwitch(a, error.getMessage());
                                                 return;
+                                            }
+                                            if (ep != null && !looksLikeNetdiskLine(s, line, ep.url)
+                                                    && !(error instanceof java.util.concurrent.CancellationException)
+                                                    && !(error instanceof InterruptedException)) {
+                                                TvRouteHistory.unresolved(a, s, v, line, ep);
                                             }
                                             if (tryHistoryCrossSourceFailover(
                                                     a, s, v, a.resumeAt, "原片源解析失败")) {

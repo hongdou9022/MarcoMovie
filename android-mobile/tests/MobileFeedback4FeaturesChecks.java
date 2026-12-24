@@ -202,6 +202,40 @@ public final class MobileFeedback4FeaturesChecks {
         check(
                 MobileSettingsIndex.hasUniqueKeys(),
                 "F2: MobileSettingsIndex has globally unique setting keys");
+        for (String term : Arrays.asList("网站线路", "登录设备", "刷新订阅", "退出登录")) {
+            List<MobileSettingsIndex.Entry> hits = MobileSettingsIndex.search(term, false, false);
+            check(hits.size() == 1 && hits.get(0).subPage == MobileSettingsIndex.SUB_ACCOUNT,
+                    "F2: account search routes to the one account page: " + term);
+        }
+        for (String term : Arrays.asList("ai缓存", "崩溃", "日志", "多仓")) {
+            check(MobileSettingsIndex.search(term, false, true).isEmpty(),
+                    "F2: removed tools do not match unrelated settings: " + term);
+        }
+        for (String term : Arrays.asList("搜索历史", "观看历史", "观看记录", "清理缓存")) {
+            List<MobileSettingsIndex.Entry> hits = MobileSettingsIndex.search(term, false, true);
+            String key = term.equals("清理缓存") ? "ms-clear-caches"
+                    : term.equals("搜索历史") ? "ms-clear-search" : "ms-watch-history";
+            check(hits.size() == 1 && key.equals(hits.get(0).key), "F2: separate destination for " + term);
+        }
+        check("1 B".equals(MobileSettingsScreen.cacheSizeLabel(1))
+                        && "100 KB".equals(MobileSettingsScreen.cacheSizeLabel(102400))
+                        && "1.5 MB".equals(MobileSettingsScreen.cacheSizeLabel(1572864)),
+                "F2: non-empty caches smaller than one MB do not appear empty");
+
+        java.nio.file.Path folder = Files.createTempDirectory("settings-cache-");
+        String[] files = {"curated_discovery_v1.json", "curated_discovery_v2.json",
+                "studio_posters_v1.json", "untouched.json"};
+        try {
+            for (String file : files) Files.write(folder.resolve(file), new byte[31]);
+            check(MobileCuratedDiscovery.cacheBytes(folder.toFile()) == 93, "F2: counts curated snapshots only");
+            MobileCuratedDiscovery.clearCache(folder.toFile());
+            check(MobileCuratedDiscovery.cacheBytes(folder.toFile()) == 0
+                            && Files.size(folder.resolve("untouched.json")) == 31,
+                    "F2: clearing cached posters and charts preserves unrelated app data");
+        } finally {
+            for (String file : files) Files.deleteIfExists(folder.resolve(file));
+            Files.deleteIfExists(folder);
+        }
 
         boolean foundCrossSource = false;
         for (MobileSettingsIndex.Entry e : MobileSettingsIndex.search("跨源")) {
@@ -222,6 +256,10 @@ public final class MobileFeedback4FeaturesChecks {
                 "F2: MobileSettingsIndex indexes ms-history-cross-source and ms-tmdb-enabled");
 
         String settingsSrc = readUtf8(new File(srcRoot, "MobileSettingsScreen.java"));
+        check(settingsSrc.split("revealSheetSetting\\(a, container, highlightKey\\);", -1).length == 3
+                        && settingsSrc.contains("row.requestRectangleOnScreen(")
+                        && settingsSrc.contains("row.getOverlay().remove(tint)"),
+                "F2: both settings sheets scroll to offscreen search targets and retain row backgrounds");
         String ratingsSrc = readUtf8(new File(srcRoot, "MobileRatingBadges.java"));
         int rootStart = settingsSrc.indexOf("private static void renderRootOverview(");
         int rootEnd = settingsSrc.indexOf("private static View buildRootSubPageEntryRow(");

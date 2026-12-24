@@ -563,6 +563,7 @@ final class MobileInlinePlayer {
     }
 
     void detach() {}
+    int captureResumePosition() { return 36000; }
     boolean isClosed() { return false; }
     void rebindHostSlot(FrameLayout slot, int width, int height, int inset) {}
 
@@ -1248,6 +1249,21 @@ public final class MobileDetailPrimaryButtonChecks {
         // Real watch surface, using an independent local library source in the offline fixture.
         Cms.Site local = new Cms.Site();
         local.key = site.key; local.name = site.name; local.api = "cloudlib://fixture";
+        MainActivity film = new MainActivity();
+        film.exerciseLegacyControls=false;
+        film.setupForTest(local, Collections.<WatchHistory.Entry>emptyList(),
+                video("one", "单片", line("蓝光",ep("正片","https://fixture.invalid/a.mp4")),
+                        line("备用",ep("国语高清","https://fixture.invalid/b.mp4"))),0);
+        film.detail(local,film.readyDetailVideo);
+        android.os.Handler.flushPending();
+        check(film.root.findViewWithTag("detail-episodes").getVisibility()==View.GONE
+                        && film.root.findViewWithTag("watch-episode-0")==null
+                        && film.root.findViewWithTag("watch-line-1")!=null,
+                "Watch: single movie exposes both lines without a redundant one-episode grid");
+        film.root.findViewWithTag("watch-line-1").performClick();
+        android.os.Handler.flushPending();
+        check(film.playCalls.size()==2, "Watch: switching the movie line starts it exactly once");
+
         MainActivity direct = new MainActivity();
         direct.exerciseLegacyControls = false;
         direct.setupForTest(local, Collections.singletonList(bmQuarkEp2), video("vod_xt", "星途 第二季", qkS2, bdS2), 0);

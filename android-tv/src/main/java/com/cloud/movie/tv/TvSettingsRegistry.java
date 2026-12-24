@@ -159,11 +159,17 @@ final class TvSettingsRegistry {
         m.put("settings-backup-page", CAT_DATA_SYNC);
         m.put("settings-data-sync", CAT_DATA_SYNC);
 
-        m.put(CAT_UPDATES_DIAG, CAT_UPDATES_DIAG);
+        m.put("updates_diag", CAT_DATA_SYNC);
         m.put("更新与诊断", CAT_UPDATES_DIAG);
         m.put("软件更新", CAT_UPDATES_DIAG);
         m.put("运行日志", CAT_UPDATES_DIAG);
         m.put("settings-updates", CAT_DATA_SYNC);
+        // Current rail titles and tags can also be passed back as page destinations.
+        for (CategorySpec spec : CATEGORIES) {
+            m.put(spec.id, spec.id);
+            m.put(spec.title, spec.id);
+            m.put(spec.navTag, spec.id);
+        }
         LEGACY_TO_CATEGORY_ID = Collections.unmodifiableMap(m);
 
         Map<String, String> r = new HashMap<>();
@@ -362,7 +368,7 @@ final class TvSettingsRegistry {
 
     /**
      * Resolves initial category when entering Settings from Home: first entry starts on {@link
-     * #CAT_SOURCES}; subsequent visits restore the last visited category.
+     * #CAT_ACCOUNT}; subsequent visits restore the last visited category.
      */
     static String resolveInitialHomeEntryCategory(String savedLastCategoryId) {
         if (savedLastCategoryId == null || savedLastCategoryId.trim().isEmpty()) {

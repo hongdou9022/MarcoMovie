@@ -1,0 +1,293 @@
+"""Exercise production mobile danmu selection and callback delivery with deterministic queues."""
+
+import os
+from pathlib import Path
+import subprocess
+import tempfile
+
+from java_dependencies import ensure_json_jar
+from run_danmu_checks import tool
+
+
+SRC = Path(__file__).resolve().parents[1] / "src/main/java/com/cloud/movie"
+
+# Compile the app sources unchanged. Only Android, the surrounding activity and the
+# packaged runtime are doubles. The match, window parsing and job state are real.
+STUBS = {
+    "Context.java": """
+package android.content;
+public class Context { public static final int MODE_PRIVATE = 0; }
+""",
+    "SharedPreferences.java": """
+package android.content;
+public class SharedPreferences {
+    private final java.util.Map<String,String> values = new java.util.HashMap<>();
+    public boolean contains(String k) { return values.containsKey(k); }
+    public String getString(String k, String fallback) { return values.getOrDefault(k, fallback); }
+    public SharedPreferences edit() { return this; }
+    public SharedPreferences remove(String k) { values.remove(k); return this; }
+    public SharedPreferences putString(String k, String v) { values.put(k, v); return this; }
+    public void apply() {}
+}
+""",
+    "Log.java": """
+package android.util;
+public class Log {
+    public static final int DEBUG = 3;
+    public static boolean isLoggable(String key, int level) { return false; }
+    public static int d(String key, String message) { return 0; }
+}
+""",
+}
+
+HARNESS = r"""
+package com.cloud.movie;
+import android.content.*;
+import com.cloud.movie.DanmuProvider.CancellationToken;
+import com.cloud.movie.DanmuProvider.Candidate;
+import java.io.IOException;
+import java.util.*;
+import java.util.concurrent.Executor;
+import org.json.*;
+
+class Cms {
+    static class Site { String key = "fixture"; }
+    static class Video {
+        String id = "42", title = "星海实验室", year = "2026", tmdbMovieId, genre;
+        List<Line> lines = new ArrayList<>();
+    }
+    static class Line {
+        List<Episode> episodes = new ArrayList<>();
+        String lineId() { return "line"; }
+    }
+    static class Episode {
+        String name, url;
+        Episode(int n) { name = "第" + n + "集"; url = "fixture/" + n; }
+    }
+}
+class LibraryWire { static String label(String value) { return value; } }
+class CloudTvManagedSites { static boolean managed(MainActivity a, Cms.Site site) { return true; } }
+class CloudTvSession {
+    long epoch;
+    static CloudTvSession get(MainActivity a) { return a.session; }
+    long generation() { return epoch; }
+}
+class DanmuSettingsPanel {
+    static class DanmuConfig {
+        boolean enabled = true;
+        List<String> serverUrls = new ArrayList<>();
+    }
+    static DanmuConfig loadConfig(MainActivity a, boolean tv) { return a.config; }
+}
+class PlaybackControls {
+    static DanmuSettingsPanel.DanmuConfig withSubscriptionDanmuServers(
+            MainActivity a, Cms.Site s, DanmuSettingsPanel.DanmuConfig c) { return c; }
+    static List<String> collectResolvedDanmakuUrls(Object... args) { return Collections.emptyList(); }
+}
+class Tasks implements Executor {
+    final Deque<Runnable> pending = new ArrayDeque<>();
+    public void execute(Runnable r) { pending.addLast(r); }
+    void post(Runnable r) { execute(r); }
+    void drain() { while (!pending.isEmpty()) pending.removeFirst().run(); }
+}
+class MainActivity extends Context {
+    boolean privateMode, switchingPrivacy, previewFirst = true, deliveredEarly, failCatalog;
+    int firstCount, secondCount;
+    final Tasks worker = new Tasks(), ui = new Tasks();
+    final SharedPreferences prefs = new SharedPreferences();
+    final CloudTvSession session = new CloudTvSession();
+    final DanmuSettingsPanel.DanmuConfig config = new DanmuSettingsPanel.DanmuConfig();
+    final List<String> requests = new ArrayList<>(), replies = new ArrayList<>();
+    Context getApplicationContext() { return this; }
+    SharedPreferences getSharedPreferences(String key, int mode) { return prefs; }
+    boolean isFinishing() { return false; }
+    boolean isDestroyed() { return false; }
+    boolean isTvDevice() { return false; }
+    boolean isLive() { return false; }
+    boolean isCast() { return false; }
+}
+class MobileDanmuHttp { static class Unavailable extends IOException {} }
+class MobileDanmuRuntime {
+    static boolean supportsWindow(String url) { return true; }
+    static JSONObject json(Object... args) {
+        JSONObject obj = new JSONObject();
+        for (int i=0; i<args.length; i+=2) obj.put((String) args[i], args[i+1]);
+        return obj;
+    }
+    static JSONObject show(String source, int id) {
+        return json("animeTitle", "星海实验室", "animeId", id, "source", source, "year", "2026");
+    }
+    static JSONObject call(Context context, String method, JSONObject args, long timeout,
+            CancellationToken token, MobileDanmuProvider.Progress progress) throws IOException {
+        if (!"search".equals(method)) throw new AssertionError(method);
+        MainActivity a = (MainActivity) context;
+        if (progress != null) {
+            progress.group(json("success", true, "animes", new JSONArray().put(show("qq", 1))));
+            if (a.previewFirst) {
+                // Complete the preview worker and UI before returning the catalog.
+                a.worker.pending.removeLast().run();
+                a.ui.drain();
+                a.deliveredEarly = !a.replies.isEmpty();
+            }
+        }
+        if (a.failCatalog) throw new IOException("catalog timed out after progress");
+        return json("success", true, "animes", new JSONArray().put(show("qq", 1)).put(show("youku", 2)));
+    }
+    static JSONObject call(Context context, String method, JSONObject args, long timeout,
+            CancellationToken token) throws IOException {
+        MainActivity a = (MainActivity) context;
+        if ("detail".equals(method)) {
+            String source = args.getInt("animeId") == 1 ? "qq" : "youku";
+            JSONArray episodes = new JSONArray();
+            for (int n=1; n<=2; n++) episodes.put(json("episodeTitle", "第" + n + "集",
+                    "url", "https://" + source + ".invalid/" + n));
+            return json("success", true, "bangumi", json("animeTitle", "星海实验室", "episodes", episodes));
+        }
+        if (!"window".equals(method)) throw new AssertionError(method);
+        String url = args.getString("url");
+        boolean first = url.startsWith("https://qq.invalid/");
+        int start = args.getInt("startMs"), count = first ? a.firstCount : a.secondCount;
+        a.requests.add((first ? "qq" : "youku") + "@" + start);
+        if (count < 0) throw new IOException("fixture unavailable");
+        JSONArray comments = new JSONArray();
+        // A large neighboring slice must not inflate the active 30-second count.
+        for (int i=0; i<50; i++) comments.put(json("time", 1 + i/10.0, "text", "earlier" + i));
+        for (int i=0; i<count; i++) comments.put(json("time", start/1000.0 + i/10.0, "text", "row" + i));
+        return json("success", true, "comments", comments);
+    }
+}
+
+public final class MobileDanmuPlaybackChecks {
+    final MainActivity a = new MainActivity();
+    final MobileDanmuPlayback playback = new MobileDanmuPlayback(a);
+    final Cms.Site site = new Cms.Site();
+    final Cms.Video video = new Cms.Video();
+    final Cms.Line line = new Cms.Line();
+    final Cms.Episode one = new Cms.Episode(1), two = new Cms.Episode(2);
+
+    MobileDanmuPlaybackChecks(int first, int second) {
+        a.firstCount = first;
+        a.secondCount = second;
+        video.lines.add(line);
+        line.episodes.addAll(Arrays.asList(one, two));
+    }
+    static void check(boolean value, String label) {
+        if (!value) throw new AssertionError(label);
+        System.out.println("PASS " + label);
+    }
+    CancellationToken attach(Cms.Episode ep) {
+        return playback.attach(site, video, line, ep, 61234, (provider, item, failed) ->
+                a.replies.add(item == null ? "missing:" + failed : item.sourceOrigin + "/" + item.episodeTitle));
+    }
+    boolean pinned() { return playback.keepAutomatic(site, video, one); }
+    void finish() { a.worker.drain(); a.ui.drain(); }
+    static MobileDanmuPlaybackChecks run(int first, int second) {
+        MobileDanmuPlaybackChecks f = new MobileDanmuPlaybackChecks(first, second);
+        f.attach(f.one);
+        f.finish();
+        return f;
+    }
+    static void selection() {
+        MobileDanmuPlaybackChecks rich = run(5, 122);
+        check(!rich.a.deliveredEarly && rich.a.replies.equals(Arrays.asList("builtin:youku/第1集"))
+                        && rich.a.requests.equals(Arrays.asList("qq@60000", "youku@60000")),
+                "Sparse preview waits for the dense alternative in the same playback window");
+        check(rich.pinned() && rich.playback.richerThanDirect(61) && !rich.playback.richerThanDirect(62),
+                "Built-in must at least double the direct count to replace it");
+        MobileDanmuPlaybackChecks fast = run(30, 122);
+        check(fast.a.deliveredEarly && fast.pinned() && fast.a.requests.equals(Arrays.asList("qq@60000"))
+                        && fast.a.replies.equals(Arrays.asList("builtin:qq/第1集")),
+                "A dense preview delivers before catalog completion and never delivers twice");
+        MobileDanmuPlaybackChecks sparse = run(3, 7);
+        check(!sparse.a.deliveredEarly && !sparse.pinned()
+                        && sparse.a.replies.equals(Arrays.asList("builtin:youku/第1集")),
+                "All-sparse catalog keeps its best available window without pinning");
+        MobileDanmuPlaybackChecks fallback = run(3, -1);
+        check(fallback.a.replies.equals(Arrays.asList("builtin:qq/第1集"))
+                        && !fallback.playback.richerThanDirect(1) && run(4, -1).playback.richerThanDirect(1),
+                "Sparse survives a failed alternative and direct replacement requires at least four");
+        check(run(-1, 40).a.replies.equals(Arrays.asList("builtin:youku/第1集"))
+                        && run(-1, -1).a.replies.equals(Arrays.asList("missing:true")),
+                "Failed preview allows a second source and all failures report unavailability");
+        MobileDanmuPlaybackChecks timeout = new MobileDanmuPlaybackChecks(5, 122);
+        timeout.a.failCatalog = true;
+        timeout.attach(timeout.one);
+        timeout.finish();
+        check(!timeout.a.deliveredEarly && !timeout.pinned() && timeout.playback.richerThanDirect(2)
+                        && timeout.a.replies.equals(Arrays.asList("builtin:qq/第1集")),
+                "Catalog I/O failure preserves the sparse preview and its comparison count");
+        MobileDanmuPlaybackChecks late = new MobileDanmuPlaybackChecks(3, 40);
+        late.a.previewFirst = false;
+        late.attach(late.one);
+        late.finish();
+        check(late.a.replies.equals(Arrays.asList("builtin:youku/第1集")),
+                "Preview worker finishing after catalog selection cannot replace the result");
+    }
+    static void lifecycle() throws IOException {
+        for (String action : Arrays.asList("cancel", "reset", "disable", "account", "episode")) {
+            MobileDanmuPlaybackChecks f = new MobileDanmuPlaybackChecks(3, 40);
+            CancellationToken first = f.attach(f.one);
+            f.a.worker.drain();
+            if (f.a.ui.pending.size() != 1 || !f.a.replies.isEmpty())
+                throw new AssertionError("Expected a single pending UI callback");
+            switch (action) {
+                case "cancel": f.playback.cancel(f.site, f.video, f.one); break;
+                case "reset": f.playback.reset(); break;
+                case "disable": f.a.config.enabled = false; break;
+                case "account": f.a.session.epoch++; break;
+                case "episode":
+                    Runnable stale = f.a.ui.pending.removeFirst();
+                    f.attach(f.two);
+                    f.finish();
+                    stale.run();
+                    break;
+            }
+            f.finish();
+            boolean change = "episode".equals(action);
+            check(change ? first.isCancelled() && f.a.replies.equals(Arrays.asList("builtin:youku/第2集"))
+                            : f.a.replies.isEmpty(),
+                    "Queued callback cannot overwrite after " + action);
+        }
+        MobileDanmuPlaybackChecks manual = new MobileDanmuPlaybackChecks(3, 40);
+        CancellationToken auto = manual.attach(manual.one);
+        manual.a.worker.drain();
+        Candidate picked = manual.playback.provider().listEpisodes("builtin:qq", "1", auto).get(0);
+        manual.playback.bind(manual.site, manual.video, manual.one, manual.video.title, picked);
+        manual.playback.attach(manual.site, manual.video, manual.line, manual.one, 61234,
+                (p, item, failed) -> manual.a.replies.add(item.boundEpisodeId));
+        manual.finish();
+        check(auto.isCancelled() && manual.a.replies.equals(Arrays.asList(picked.boundEpisodeId)),
+                "Explicit sparse selection supersedes the pending dense automatic result");
+    }
+    public static void main(String[] args) throws IOException {
+        selection();
+        lifecycle();
+        System.out.println("ALL MOBILE DANMU PLAYBACK CHECKS PASSED");
+    }
+}
+"""
+
+
+def main() -> None:
+    jar = str(ensure_json_jar())
+    sources = [SRC / name for name in (
+        "DanmuProvider.java", "DanmuSegmentCache.java", "MobileDanmuMatch.java",
+        "MobileDanmuProvider.java", "MobileDanmuPlayback.java",
+    )]
+    with tempfile.TemporaryDirectory(prefix="mobile-danmu-playback-") as output:
+        for name, body in {**STUBS, "MobileDanmuPlaybackChecks.java": HARNESS}.items():
+            path = Path(output) / name
+            path.write_text(body, encoding="utf8")
+            sources.append(path)
+        subprocess.run([
+            tool("javac"), "-encoding", "UTF-8", "-source", "8", "-target", "8", "-Xlint:-options",
+            "-cp", jar, "-d", output, *map(str, sources),
+        ], check=True, timeout=60)
+        subprocess.run([
+            tool("java"), "-Dfile.encoding=UTF-8", "-cp", output + os.pathsep + jar,
+            "com.cloud.movie.MobileDanmuPlaybackChecks",
+        ], check=True, timeout=30)
+
+
+if __name__ == "__main__":
+    main()

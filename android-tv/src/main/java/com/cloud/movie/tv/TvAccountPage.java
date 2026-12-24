@@ -238,8 +238,8 @@ final class TvAccountPage extends Dialog {
                 group("点播线路");
                 String key = TvWebsiteSources.selected(a);
                 for (Cms.Site site : cfg.sites) {
-                    boolean usable = TvWebsiteSources.allowed(site);
-                    row(SOURCES,site.name,"",!usable?"暂不支持":site.key.equals(key)?"当前":"", BLUE, !usable?null:() -> {
+                    String issue = TvWebsiteSources.unavailableReason(site);
+                    row(SOURCES,site.name,issue,issue.isEmpty() && site.key.equals(key)?"当前":"", BLUE, !issue.isEmpty()?null:() -> {
                         dismiss();
                         TvWebsiteSources.activate(a,cfg,site,generation);
                     });

@@ -13,7 +13,11 @@ def run(*args):
 s=(b/("AndroidManifest."+v+".xml")).read_text("utf8")
 if 'android:networkSecurityConfig=' not in s:
  s=s.replace('<application ', '<application android:networkSecurityConfig="@xml/network_security_config" ')
-s=s.replace('com.pilipala.marcomovie.updates','local.al14.'+v+'.updates')
+from xml.etree import ElementTree
+authority=ElementTree.fromstring(s).attrib["package"]+".updates"
+if authority not in s:
+    raise ValueError("missing updates provider")
+s=s.replace(authority,'local.al14.'+v+'.updates')
 (a/"AndroidManifest.xml").write_text(s,"utf8")
 overlays=[]
 for f in sorted(b.glob("dep-res-*.zip"),key=lambda x:int(x.stem.rsplit("-",1)[1])):

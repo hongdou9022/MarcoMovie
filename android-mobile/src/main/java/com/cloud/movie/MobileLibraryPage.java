@@ -1,5 +1,7 @@
 package com.cloud.movie;
 
+import com.cloud.movie.schedule.SeriesSchedule;
+import com.cloud.movie.schedule.SeriesSchedule.Entry;
 import android.graphics.Color;
 import android.graphics.Typeface;
 import android.graphics.drawable.GradientDrawable;
@@ -123,7 +125,7 @@ final class MobileLibraryPage {
         ViewingLibrary.foreground(a);
         final MobileTheme.Palette p = MobileTheme.of(a);
         final MobilePostureLayout.AdaptiveShellSpec adaptive = shell.currentAdaptiveSpec();
-        if (selectedWeekday <= 0) selectedWeekday = TrackingRatingService.todayWeekday();
+        // Day zero is the account watch list, independent of the public weekly schedule.
 
         int stageW = shell.getContentStageWidthPx();
         int padH = a.dp(adaptive.horizontalPaddingDp);
@@ -1117,7 +1119,12 @@ final class MobileLibraryPage {
 
     private static void renderFollowCalendar(final MainActivity a, final LinearLayout parent) {
         final MobileTheme.Palette p = MobileTheme.of(a);
-        final String[] dayLabels = {"周一", "周二", "周三", "周四", "周五", "周六", "周日"};
+        if (a.privateMode) {
+            parent.addView(a.text("退出隐私空间后可查看追剧",14,p.textSecondary));
+            return;
+        }
+        final MobileSeries series=new MobileSeries(a);
+        final String[] dayLabels = SeriesSchedule.DAYS;
         HorizontalScrollView dayHsv = new HorizontalScrollView(a);
         dayHsv.setHorizontalScrollBarEnabled(false);
         final LinearLayout dayRow = a.row();
@@ -1132,19 +1139,32 @@ final class MobileLibraryPage {
         final TextView status = a.text("正在获取本周放送排期…", 12, p.textSecondary);
         final TextView add = a.text("＋ 添加我的追剧排期", 14, p.accent);
         add.setGravity(Gravity.CENTER);
-        parent.addView(add, 0, new LinearLayout.LayoutParams(-1, a.dp(42)));
+        LinearLayout toolbar=a.row();
+        toolbar.addView(add,new LinearLayout.LayoutParams(0,a.dp(44),1));
+        TextView check=a.text("检查更新",14,p.accent);
+        check.setGravity(Gravity.CENTER);
+        toolbar.addView(check,new LinearLayout.LayoutParams(a.dp(96),a.dp(44)));
+        parent.addView(toolbar, 0, new LinearLayout.LayoutParams(-1, -2));
+        TextView progress=a.text("",12,p.textSecondary);
+        progress.setPadding(0,0,0,a.dp(10));
+        parent.addView(progress,1,new LinearLayout.LayoutParams(-1,-2));
         parent.addView(status, new LinearLayout.LayoutParams(-1, -2));
+        final Runnable[] loadOnline=new Runnable[1];
+        final boolean[] loaded={false};
         final Runnable renderDay =
                 new Runnable() {
                     @Override
                     public void run() {
                         dayRow.removeAllViews();
-                        for (int d = 1; d <= 7; d++) {
+                        if (!series.valid()) return;
+                        progress.setText(series.state()+"  ·  长按编辑");
+                        status.setVisibility(selectedWeekday==0?View.GONE:View.VISIBLE);
+                        for (int d = 0; d <= 7; d++) {
                             final int dayNum = d;
                             boolean sel = (d == selectedWeekday);
                             TextView pill =
                                     a.text(
-                                            dayLabels[d - 1],
+                                            d==0?"我的追剧":dayLabels[d - 1],
                                             12.5f,
                                             sel ? p.accent : p.textSecondary);
                             pill.setTypeface(null, sel ? Typeface.BOLD : Typeface.NORMAL);
@@ -1154,6 +1174,7 @@ final class MobileLibraryPage {
                             pill.setOnClickListener(
                                     v -> {
                                         selectedWeekday = dayNum;
+                                        if (dayNum!=0 && !loaded[0]) loadOnline[0].run();
                                         run();
                                     });
                             LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(-2, -2);
@@ -1165,14 +1186,13 @@ final class MobileLibraryPage {
                         LinearLayout groupCard = createGroupedListCard(a, p);
                         int shown = 0;
                         List<TrackingRatingService.CalendarEntry> all = new java.util.ArrayList<>();
-                        org.json.JSONObject saved = savedSchedule(a);
-                        for (java.util.Iterator<String> it = saved.keys(); it.hasNext(); ) {
-                            String title = it.next();
-                            all.add(
-                                    new TrackingRatingService.CalendarEntry(
-                                            saved.optInt(title), title, "长按编辑排期", "", 0, "我的追剧"));
+                        Map<String,Entry> personal=new LinkedHashMap<>();
+                        for (Entry e:series.store.list()) if (e.on(selectedWeekday)) {
+                            personal.put(e.title,e);
+                            all.add(new TrackingRatingService.CalendarEntry(selectedWeekday, e.title,
+                                    e.when()+" · "+series.status(e),series.artwork(e),0,"我的追剧"));
                         }
-                        all.addAll(entries);
+                        if (selectedWeekday!=0) all.addAll(entries);
                         for (final TrackingRatingService.CalendarEntry ce : all) {
                             if (ce.weekday != selectedWeekday) continue;
                             if (shown > 0) addInsetDivider(a, groupCard, p, 74);
@@ -1182,15 +1202,14 @@ final class MobileLibraryPage {
                             row.setGravity(Gravity.CENTER_VERTICAL);
                             row.setPadding(a.dp(12), a.dp(11), a.dp(12), a.dp(11));
                             MobileSectionGroup.bindPressHighlight(row, p.bgPressed);
-                            row.setOnClickListener(v -> MobileRootShell.openSearch(a, ce.title));
-
-                            if ("我的追剧".equals(ce.sourceBadge)) {
-                                row.setOnLongClickListener(
-                                        v -> {
-                                            editSchedule(a, ce.title, ce.weekday, dayLabels, this);
-                                            return true;
-                                        });
-                            }
+                            Entry local="我的追剧".equals(ce.sourceBadge)?personal.get(ce.title):null;
+                            if (local!=null) {
+                                row.setOnClickListener(v -> series.open(local));
+                                row.setOnLongClickListener(v -> {
+                                    editSchedule(a,series,local,null,null,this);
+                                    return true;
+                                });
+                            } else row.setOnClickListener(v -> MobileRootShell.openSearch(a, ce.title));
                             ImageView pic = new ImageView(a);
                             pic.setScaleType(ImageView.ScaleType.CENTER_CROP);
                             pic.setBackground(MobileTheme.subtleBg(a, 10));
@@ -1201,7 +1220,13 @@ final class MobileLibraryPage {
                             LinearLayout.LayoutParams pLp =
                                     new LinearLayout.LayoutParams(a.dp(50), a.dp(70));
                             pLp.rightMargin = a.dp(12);
-                            row.addView(pic, pLp);
+                            if (ce.posterUrl!=null && !ce.posterUrl.isEmpty()) row.addView(pic,pLp);
+                            else {
+                                TextView initial=a.text(ce.title.isEmpty()?"剧":ce.title.substring(0,ce.title.offsetByCodePoints(0,1)),22,p.accent);
+                                initial.setGravity(Gravity.CENTER);
+                                initial.setBackground(a.bg(p.accentSoft,10));
+                                row.addView(initial,pLp);
+                            }
 
                             LinearLayout info = a.vertical();
                             TextView t = a.text(ce.title, 14.5f, p.textPrimary);
@@ -1224,7 +1249,7 @@ final class MobileLibraryPage {
                             info.addView(sub);
                             row.addView(info, new LinearLayout.LayoutParams(0, -2, 1f));
 
-                            TextView searchTag = a.text("搜源", 12f, p.textSecondary);
+                            TextView searchTag = a.text(local!=null && series.canPlay(local)?"播放":"搜源", 12f, p.textSecondary);
                             LinearLayout.LayoutParams stLp = new LinearLayout.LayoutParams(-2, -2);
                             stLp.leftMargin = a.dp(8);
                             stLp.rightMargin = a.dp(4);
@@ -1243,7 +1268,7 @@ final class MobileLibraryPage {
                                     itemsBox,
                                     MobileIcons.IC_STAR,
                                     p.accent,
-                                    "当天暂无追剧排期",
+                                    selectedWeekday==0?"还没有在追的剧":"当天暂无追剧排期",
                                     "可以添加自己追的剧，或切换星期查看放送安排",
                                     null,
                                     null);
@@ -1252,16 +1277,23 @@ final class MobileLibraryPage {
                         }
                     }
                 };
-        add.setOnClickListener(v -> editSchedule(a, "", selectedWeekday, dayLabels, renderDay));
-        renderDay.run();
-        Runnable fetch =
+        add.setOnClickListener(v -> editSchedule(a,series,null,null,null,renderDay));
+        check.setOnClickListener(v -> series.refresh(true,renderDay));
+        series.offerLegacyImport(parent,renderDay);
+        series.refresh(false,renderDay);
+        toolbar.addOnAttachStateChangeListener(new View.OnAttachStateChangeListener(){
+            public void onViewAttachedToWindow(View v){}
+            public void onViewDetachedFromWindow(View v){series.cancel();}
+        });
+        loadOnline[0] =
                 () -> {
+                    loaded[0]=true;
                     status.setText("正在获取本周放送排期…");
                     status.setEnabled(false);
                     TrackingRatingService.fetchFollowCalendarAsync(
                             a,
                             result -> {
-                                if (!UiCompat.isAttached(itemsBox)) return;
+                                if (!series.valid() || !UiCompat.isAttached(itemsBox)) return;
                                 entries.clear();
                                 entries.addAll(result);
                                 status.setText(
@@ -1270,86 +1302,74 @@ final class MobileLibraryPage {
                                 renderDay.run();
                             });
                 };
-        status.setOnClickListener(v -> fetch.run());
-        fetch.run();
+        status.setOnClickListener(v -> loadOnline[0].run());
+        if (selectedWeekday!=0) loadOnline[0].run();
     }
 
-    private static org.json.JSONObject savedSchedule(MainActivity a) {
-        try {
-            return new org.json.JSONObject(a.mobilePrefs().getString("follow_weekly", "{}"));
-        } catch (org.json.JSONException ignored) {
-            return new org.json.JSONObject();
+    static void editSchedule(MainActivity a, MobileSeries series, Entry existing,
+            Cms.Site site, Cms.Video video, Runnable refresh) {
+        if (!series.valid()) return;
+        MobileTheme.Palette p=MobileTheme.of(a);
+        LinearLayout fields=a.vertical();
+        fields.setPadding(a.dp(18),a.dp(10),a.dp(18),a.dp(16));
+        android.widget.AutoCompleteTextView title=new android.widget.AutoCompleteTextView(a);
+        if (video==null) {
+            title.setSingleLine(true);
+            title.setTextColor(p.textPrimary);
+            title.setHintTextColor(p.textSecondary);
+            title.setHint("输入剧名或选择收藏");
+            List<String> favorites=new ArrayList<>();
+            for (Favorites.Entry f:Favorites.read(a.prefs.getString(Prefs.FAVORITES,"[]"))) favorites.add(f.title);
+            title.setAdapter(new android.widget.ArrayAdapter<>(a,android.R.layout.simple_dropdown_item_1line,favorites));
+            title.setOnClickListener(v -> title.showDropDown());
+            title.setText(existing==null?"":existing.title,false);
+            fields.addView(title,new LinearLayout.LayoutParams(-1,a.dp(48)));
         }
-    }
-
-    private static void editSchedule(
-            MainActivity a, String original, int day, String[] labels, Runnable refresh) {
-        LinearLayout fields = a.vertical();
-        fields.setPadding(a.dp(20), 0, a.dp(20), 0);
-        android.widget.AutoCompleteTextView title = new android.widget.AutoCompleteTextView(a);
-        title.setSingleLine(true);
-        title.setHint("输入剧名或选择收藏");
-        java.util.List<String> favorites = new java.util.ArrayList<>();
-        for (Favorites.Entry entry : Favorites.read(a.prefs.getString(Prefs.FAVORITES, "[]")))
-            favorites.add(entry.title);
-        title.setAdapter(
-                new android.widget.ArrayAdapter<>(
-                        a, android.R.layout.simple_dropdown_item_1line, favorites));
-        title.setOnClickListener(v -> title.showDropDown());
-        title.setText(original, false);
-        fields.addView(title);
-        android.widget.Spinner days = new android.widget.Spinner(a);
-        days.setAdapter(
-                new android.widget.ArrayAdapter<>(
-                        a, android.R.layout.simple_spinner_dropdown_item, labels));
-        days.setSelection(day - 1);
-        fields.addView(days);
-        android.app.AlertDialog.Builder editor =
-                new android.app.AlertDialog.Builder(a)
-                        .setTitle(original.isEmpty() ? "添加每周追剧" : "编辑每周追剧")
-                        .setView(fields)
-                        .setNegativeButton("取消", null)
-                        .setPositiveButton("保存", null);
-        if (!original.isEmpty())
-            editor.setNeutralButton(
-                    "移除",
-                    (d, w) -> {
-                        org.json.JSONObject saved = savedSchedule(a);
-                        saved.remove(original);
-                        a.mobilePrefs().edit().putString("follow_weekly", saved.toString()).apply();
-                        refresh.run();
-                    });
-        android.app.AlertDialog dialog = editor.create();
-        if (dialog.getWindow() != null) {
-            dialog.getWindow().getDecorView().setTag("app-dialog");
+        String summary=video==null?"长按片单可编辑，播放时可关联片源":"《"+video.title+"》";
+        fields.addView(a.text(summary,15,p.textPrimary));
+        TextView hint=a.text("每周更新日可多选，留空则只加入片单",13,p.textSecondary);
+        hint.setPadding(0,a.dp(8),0,a.dp(12));
+        fields.addView(hint);
+        int[] mask={existing!=null?existing.days:video==null && selectedWeekday>0?1<<(selectedWeekday-1):0};
+        LinearLayout week=null;
+        for(int i=0;i<7;i++) {
+            if (i%4==0) {week=a.row();fields.addView(week,new LinearLayout.LayoutParams(-1,-2));}
+            int bit=1<<i;
+            TextView day=a.text(SeriesSchedule.DAYS[i],14,p.textPrimary);
+            day.setGravity(Gravity.CENTER);
+            Runnable render=()->{
+                boolean on=(mask[0]&bit)!=0;
+                day.setSelected(on);
+                day.setTextColor(on?p.accentOnFill:p.textPrimary);
+                day.setBackground(a.bg(on?p.accent:p.bgCanvas,11));
+            };
+            render.run();
+            day.setOnClickListener(v->{mask[0]^=bit;render.run();});
+            LinearLayout.LayoutParams lp=new LinearLayout.LayoutParams(0,a.dp(44),1);
+            lp.setMargins(a.dp(3),a.dp(3),a.dp(3),a.dp(3));
+            week.addView(day,lp);
         }
-        dialog.show();
-        if (dialog.getWindow() != null) {
-            dialog.getWindow().getDecorView().setTag("app-dialog");
+        week.addView(new View(a),new LinearLayout.LayoutParams(0,1,1));
+        android.app.Dialog[] sheet=new android.app.Dialog[1];
+        TextView save=a.text(existing==null?"加入追剧":"保存排期",15,p.accentOnFill);
+        save.setGravity(Gravity.CENTER);
+        save.setBackground(a.bg(p.accent,14));
+        save.setOnClickListener(v->{
+            String name=video==null?title.getText().toString().trim():video.title.trim();
+            if (name.isEmpty()) {title.setError("请输入剧名");return;}
+            if (!series.save(existing,name,mask[0],site,video)) return;
+            sheet[0].dismiss();
+            if (video==null) selectedWeekday=0;
+            refresh.run();
+        });
+        a.gap(fields,14);
+        fields.addView(save,new LinearLayout.LayoutParams(-1,a.dp(46)));
+        if (existing!=null) {
+            TextView remove=a.text("取消追剧",14,0xffed5252);
+            remove.setGravity(Gravity.CENTER);
+            remove.setOnClickListener(v->{series.remove(existing);sheet[0].dismiss();refresh.run();});
+            fields.addView(remove,new LinearLayout.LayoutParams(-1,a.dp(46)));
         }
-        dialog.getButton(-1)
-                .setOnClickListener(
-                        v -> {
-                            String value = title.getText().toString().trim();
-                            if (value.isEmpty()) {
-                                title.setError("请输入剧名");
-                                return;
-                            }
-                            int next = days.getSelectedItemPosition() + 1;
-                            org.json.JSONObject saved = savedSchedule(a);
-                            if (!original.isEmpty()) saved.remove(original);
-                            try {
-                                saved.put(value, next);
-                            } catch (org.json.JSONException e) {
-                                return;
-                            }
-                            a.mobilePrefs()
-                                    .edit()
-                                    .putString("follow_weekly", saved.toString())
-                                    .apply();
-                            selectedWeekday = next;
-                            dialog.dismiss();
-                            refresh.run();
-                        });
+        sheet[0]=MobileBottomSheet.show(a,existing==null?"加入追剧":"管理追剧",fields);
     }
 }

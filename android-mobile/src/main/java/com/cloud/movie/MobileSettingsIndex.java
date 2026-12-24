@@ -6,7 +6,7 @@ import java.util.List;
 import java.util.Locale;
 
 /**
- * Searchable catalog of all mobile settings across the 3-cluster / 7-entry mobile setting
+ * Searchable catalog of all mobile settings across the 4-cluster / 8-entry mobile setting
  * sub-pages, powering instant grouped keyword filtering, direct sub-page jump (including
  * auto-expanding collapsed advanced sections), and animated target row highlight flash.
  */
@@ -54,7 +54,7 @@ final class MobileSettingsIndex {
     private static final List<Entry> ALL = new ArrayList<>();
 
     static {
-        add(SUB_ACCOUNT, "ms-account", "账号与设备", "账号与设备", "登录 网站 线路 刷新 设备 设置冲突");
+        add(SUB_ACCOUNT, "ms-account", "账号与设备", "账号与设备", "登录网站账号 网站线路 刷新订阅和设置 登录设备 设置冲突 退出登录");
         add(SUB_SOURCES, "ms-search-clean-title", "搜索与直播", "净化搜索结果标题", "本地 搜索 标题 净化");
         add(SUB_PLAYBACK, "ms-cloudtv-resume", "播放与手势", "自动恢复上次播放位置", "续播 进度 恢复");
         add(SUB_SERVICES, "ms-tmdb-enabled", "媒体库与刮削", "使用 TMDB 影片资料", "本机 跟随网站");
@@ -62,7 +62,7 @@ final class MobileSettingsIndex {
         add(SUB_SERVICES, "ms-mdblist-key", "媒体库与刮削", "MDBList 评分 API", "本机 密钥");
         add(SUB_SERVICES, "ms-detail-ratings", "媒体库与刮削", "详情页评分铭牌", "本机 评分");
         add(SUB_SERVICES, "ms-web-metadata", "媒体库与刮削", "网站影视元数据", "TMDB MDBList 评分 网站 同步");
-        add(SUB_STORAGE, "ms-watch-history", "存储与关于", "观看历史", "历史 续播 冲突 离线");
+        add(SUB_STORAGE, "ms-watch-history", "存储与关于", "观看历史", "观看记录 续播 冲突 离线");
         add(SUB_STORAGE, "ms-clear-search", "存储与关于", "清空搜索历史", "搜索 记录 清理");
         add(SUB_STORAGE, "ms-version", "存储与关于", "当前版本号", "版本 关于");
         add(
@@ -79,7 +79,7 @@ final class MobileSettingsIndex {
                 "ms-shell-chrome-style",
                 "外观与导航",
                 "首页顶栏与底部导航样式",
-                "首页 顶栏 底部 底栏 导航 样式 风格 导航样式 经典悬浮 经典 悬浮 灵动胶囊 灵动 胶囊 切换 三键 多仓 换源 配置 旧版");
+                "首页 顶栏 底部 底栏 导航 样式 风格 导航样式 经典悬浮 经典 悬浮 灵动胶囊 灵动 胶囊 切换 三键 旧版");
         add(
                 SUB_APPEARANCE,
                 "ms-home-sections",
@@ -218,8 +218,8 @@ final class MobileSettingsIndex {
                 SUB_STORAGE,
                 "ms-clear-caches",
                 "存储与关于",
-                "清理缓存与观看记录",
-                "清理 图片缓存 推荐缓存 ai缓存 搜索历史 观看历史 崩溃 日志");
+                "清理缓存",
+                "临时缓存 图片缓存 首页快照 推荐榜单 评分缓存 视频缓存 边播边存");
         add(SUB_STORAGE, "ms-updates", "存储与关于", "检查软件更新", "更新 升级 版本 android-mobile");
     }
 

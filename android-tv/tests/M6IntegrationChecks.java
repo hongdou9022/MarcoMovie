@@ -281,7 +281,43 @@ final class M6IntegrationChecks {
                 "Rebinding even a same-titled work drops the screened fallback and rejects a stale dialog");
     }
 
+    private static void checkWebsitePluginPolicy() throws Exception {
+        String uri = "https://tv.测试域.example:8443/插件.jar";
+        String checksum = ";md5;0123456789abcdef0123456789abcdef";
+        for (String api : new String[]{"csp_JPJGuard", "csp_JpysGuard", "csp_T4Guard"}) {
+            org.json.JSONObject entry = new org.json.JSONObject().put("key", "ct_test")
+                    .put("type", 3).put("api", api).put("jar", uri + checksum);
+            String raw = new org.json.JSONObject().put("sites", new org.json.JSONArray().put(entry)).toString();
+            Cms.Site site = Cms.parseConfig(raw, "").sites.get(0);
+            check(TvWebsiteSources.allowed(site) && CloudTvManagedSites.csp(site)
+                    && site.jar.equals(uri + checksum), "TV IDN site accepted intact " + api);
+        }
+        Cms.Site site = new Cms.Site();
+        site.api = "csp_T4Guard";
+        site.type = 3;
+        String cleartext = uri.replace("https:", "http:");
+        site.jar = cleartext + checksum;
+        check(TvWebsiteSources.allowed(site), "TV HTTP with valid checksum");
+        for (String blocked : new String[]{cleartext, uri + ";md5;bad", uri + checksum + checksum,
+                "file:///test.jar", "https://user@测试域.example/p.jar", "https://测试域.example:-1/p.jar"}) {
+            site.jar = blocked;
+            String issue = TvWebsiteSources.unavailableReason(site);
+            check(!CloudTvManagedSites.csp(site) && !issue.isEmpty() && !issue.contains("测试域"),
+                    "TV blocked plug-in with redacted reason");
+        }
+    }
+
     public static void main(String[] args) throws Exception {
+        checkWebsitePluginPolicy();
+        for (TvSettingsRegistry.CategorySpec category : TvSettingsRegistry.CATEGORIES) {
+            check(TvSettingsRegistry.resolveCategoryIndex(category.id) == category.index
+                            && TvSettingsRegistry.resolveCategoryIndex(category.title) == category.index
+                            && TvSettingsRegistry.resolveCategoryIndex(category.navTag) == category.index,
+                    "TV settings navigation round trip for " + category.id);
+        }
+        check(TvSettingsRegistry.CAT_DATA_SYNC.equals(
+                        TvSettingsRegistry.resolveInitialHomeEntryCategory("updates_diag")),
+                "TV legacy update category opens Storage and About");
         Path root = Paths.get(".").toAbsolutePath().normalize();
         String tvDir = "android-tv/src/main/java/com/cloud/movie/tv/";
 

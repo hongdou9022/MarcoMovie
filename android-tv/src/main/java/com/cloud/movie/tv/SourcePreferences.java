@@ -229,21 +229,26 @@ final class SourcePreferences {
 
     static int lineIndex(MainActivity a, Cms.Site site, Cms.Video video) {
         if (video == null || video.lines == null || video.lines.isEmpty()) return 0;
+        if (video.lines.size() == 1) return 0;
+        String preferred = a.prefs == null ? "" : a.prefs.getString(Prefs.PREFERRED_LINE, "");
+        int explicit = matchPreferredLineIndex(video.lines, preferred);
+        if (explicit >= 0) return explicit;
         int recent = recentLineIndex(a, site, video.lines);
-        String preferred = a.prefs.getString(Prefs.PREFERRED_LINE, "");
         java.util.Set<String> loggedIn = new java.util.HashSet<>();
-        try {
-            loggedIn.addAll(NetdiskCookieSync.readVaultMap(a).keySet());
-        } catch (Throwable ignored) {
+        for (Cms.Line line : video.lines) {
+            if (line == null || detectLineProviderToken(line.name).isEmpty()) continue;
+            try {
+                loggedIn.addAll(NetdiskCookieSync.readVaultMap(a).keySet());
+            } catch (Throwable ignored) {
+            }
+            break;
         }
-        if (recent >= 0) {
-            Cms.Line line = video.lines.get(recent);
-            String provider = detectLineProviderToken(line.name);
-            if ((line.name == null || !line.name.contains("待补链"))
-                    && (provider.isEmpty() || loggedIn.contains(provider)
-                            || ("uc".equals(provider) && loggedIn.contains("uc_tv")))) return recent;
-        }
-        return pickDefaultLineIndex(video.lines, preferred, loggedIn);
+        List<Cms.Line> candidates = new ArrayList<>(video.lines);
+        if (recent > 0) candidates.add(0, candidates.remove(recent));
+        List<Cms.Line> ordered = TvRouteHistory.prioritize(a, site, video, null, candidates);
+        if (ordered.isEmpty()) return 0;
+        int chosen = pickDefaultLineIndex(ordered, "", loggedIn);
+        return video.lines.indexOf(ordered.get(chosen));
     }
 
     static List<Cms.Site> prioritized(MainActivity a, List<Cms.Site> sites) {

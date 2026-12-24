@@ -898,10 +898,10 @@ public final class DanmuSegmentCache implements AutoCloseable {
             int cap = Math.max(MIN_ROWS, Math.min(MAX_SUPPORTED_LANES, platformRowCap));
             if (viewHeightPx <= 0 || fontSizePx <= 0f) return MIN_ROWS;
             float clampedArea = Math.max(0.10f, Math.min(1.0f, area));
-            float bottomReserve = clampedArea >= 0.75f ? Math.max(0f, bottomSafeInsetPx) : 0f;
-            float usableH = Math.max(0f, viewHeightPx - Math.max(0f, topInsetPx) - bottomReserve);
-            int computed =
-                    (int) Math.floor((usableH * clampedArea) / (fontSizePx * LINE_HEIGHT_FACTOR));
+            float available = Math.max(0f, viewHeightPx - Math.max(0f, topInsetPx));
+            // Subtitle protection constrains only rows whose viewport area reaches it.
+            float usableH = Math.min(available * clampedArea, available - Math.max(0f, bottomSafeInsetPx));
+            int computed = (int) Math.floor(usableH / (fontSizePx * LINE_HEIGHT_FACTOR));
             return Math.max(MIN_ROWS, Math.min(cap, computed));
         }
 
@@ -1227,21 +1227,21 @@ public final class DanmuSegmentCache implements AutoCloseable {
     // -------------------------------------------------------------------------
 
     /**
-     * Tracks 30-frame P90 intervals on Android TV to keep low-end ARM32 boxes >= 50fps:
-     * 2 consecutive 30-frame windows with {@code P90 > 20.0ms} drop 2 rows (min 2 rows / 20 items);
-     * 180 consecutive frames (6 windows) with {@code P90 < 15.5ms} recover +1 row up to ceiling.
+     * Two slow 30-frame windows drop two rows. Six smooth windows recover one.
+     * Thresholds follow slower HDMI modes, including 24 Hz film and 50 Hz TV.
      */
     public static final class FramePacingMonitor {
         public static final int WINDOW_FRAMES = 30;
         public static final double DEGRADE_P90_MS = 20.0;
-        public static final double RECOVER_P90_MS = 15.5;
+        public static final double RECOVER_P90_MS = 18.0;
         public static final int DEGRADE_STREAK_WINDOWS = 2;
         public static final int RECOVER_CONSECUTIVE_FRAMES = 180;
         public static final int TV_MIN_ROWS = 1;
-        public static final int TV_DEFAULT_ROWS = 6;
+        public static final int TV_DEFAULT_ROWS = 10;
         public static final int TV_MAX_ROWS = 12;
         public static final int TV_MIN_ITEMS = 20;
-        public static final int TV_DEFAULT_ITEMS = 48;
+        public static final int TV_DEFAULT_ITEMS = 64;
+        private double frameScale = 1.0;
 
         private final double[] samples = new double[WINDOW_FRAMES];
         private final double[] scratch = new double[WINDOW_FRAMES];
@@ -1264,11 +1264,17 @@ public final class DanmuSegmentCache implements AutoCloseable {
         }
 
         public void setCeilingRows(int configuredTvRows) {
-            this.ceilingRows = Math.max(TV_MIN_ROWS, Math.min(TV_MAX_ROWS, configuredTvRows));
-            if (effectiveMaxRows > ceilingRows) {
-                effectiveMaxRows = ceilingRows;
-                effectiveMaxItems = computeItemsForRows(effectiveMaxRows);
-            }
+            int limit = Math.max(TV_MIN_ROWS, Math.min(TV_MAX_ROWS, configuredTvRows));
+            if (ceilingRows == limit) return;
+            ceilingRows = limit;
+            reset();
+        }
+
+        public void setDisplayRefreshRate(float hz) {
+            double scale = hz >= 23f && hz < 60f ? 60.0 / hz : 1.0;
+            if (Math.abs(frameScale - scale) < 0.01) return;
+            frameScale = scale;
+            reset();
         }
 
         public void reset() {
@@ -1302,7 +1308,7 @@ public final class DanmuSegmentCache implements AutoCloseable {
             lastP90Ms = p90;
             int prevRows = effectiveMaxRows;
 
-            if (p90 > DEGRADE_P90_MS) {
+            if (p90 > DEGRADE_P90_MS * frameScale) {
                 highLatencyWindowStreak++;
                 lowLatencyFrameStreak = 0;
                 if (highLatencyWindowStreak >= DEGRADE_STREAK_WINDOWS) {
@@ -1311,7 +1317,7 @@ public final class DanmuSegmentCache implements AutoCloseable {
                     effectiveMaxItems = computeItemsForRows(effectiveMaxRows);
                     highLatencyWindowStreak = 0;
                 }
-            } else if (p90 < RECOVER_P90_MS) {
+            } else if (p90 < RECOVER_P90_MS * frameScale) {
                 highLatencyWindowStreak = 0;
                 lowLatencyFrameStreak += WINDOW_FRAMES;
                 if (lowLatencyFrameStreak >= RECOVER_CONSECUTIVE_FRAMES) {
@@ -1327,9 +1333,7 @@ public final class DanmuSegmentCache implements AutoCloseable {
         }
 
         private static int computeItemsForRows(int rows) {
-            if (rows <= 2) return TV_MIN_ITEMS;
-            if (rows >= TV_DEFAULT_ROWS) return TV_DEFAULT_ITEMS;
-            return Math.max(TV_MIN_ITEMS, (TV_DEFAULT_ITEMS * rows) / TV_DEFAULT_ROWS);
+            return Math.max(TV_MIN_ITEMS, Math.min(TV_DEFAULT_ITEMS, rows * 8));
         }
 
         public int getEffectiveMaxRows() {

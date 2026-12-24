@@ -588,6 +588,27 @@ try {
     ).status === 401,
     "revocation beats cached ETag",
   );
+  {
+    const path = "/api/v2/me/series-schedule";
+    const read = (who, headers) => call(path, "GET", undefined, who.accessToken, headers);
+    const save = (who, items, rev) => call(path, "PATCH", {items}, who.accessToken,
+      rev == null ? {} : {"If-Match": '"' + rev + '"'});
+    const item = {title:"周更测试",days:65,year:"2026",site:"ct_fixture",vod:"8921"};
+    check((await read(b)).b.revision === 0 && (await save(b,[item])).status === 428,
+      "empty account schedule requires an initial revision");
+    check((await save(b,[item],0)).b.revision === 1 &&
+      (await read(tv)).b.items?.[0].days === 65 && (await read(a)).b.items?.length === 0,
+      "phone schedule reaches TV, isolated by owner");
+    check((await read(tv,{"If-None-Match":'"1"'})).status === 304 &&
+      (await save(tv,[],0)).status === 412 && (await read(pad)).status === 403,
+      "cached schedule, stale write and unbound client kind");
+    for (const invalid of [[item,item],[{...item,days:128}],[{...item,watched:3}],
+      [{...item,vod:"https://video.invalid"}],[{...item,history:[]}],[{...item,site:undefined}]]) {
+      check((await save(b, invalid, 1)).status === 400,"reject invalid fields in schedule");
+    }
+    check((await save(tv,[],1)).b.revision === 2 && !(await read(b)).b.items.length,
+      "removing a title on TV reaches the phone");
+  }
   for (const [who, speed] of [
     [b, 1.25],
     [tv, 1.25],

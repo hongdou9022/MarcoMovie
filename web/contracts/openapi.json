@@ -2813,6 +2813,103 @@
         "x-authorization": "public"
       }
     },
+    "/api/v2/me/series-schedule": {
+      "get": {
+        "operationId": "get_api_v2_me_series_schedule",
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SeriesSchedule"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "CloudTV error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "304": {
+            "description": "Schedule has not changed."
+          }
+        },
+        "x-authorization": "bound-android",
+        "description": "Account schedule only. Titles are unique. Public managed site and video identifiers must be provided together. Devices check release status locally."
+      },
+      "patch": {
+        "operationId": "patch_api_v2_me_series_schedule",
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "If-Match",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "minLength": 1
+            },
+            "in": "header"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SeriesSchedule"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "CloudTV error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "412": {
+            "description": "Schedule changed. Read and merge before retrying."
+          },
+          "428": {
+            "description": "A quoted revision is required."
+          }
+        },
+        "x-authorization": "bound-android",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SeriesScheduleWrite"
+              }
+            }
+          }
+        },
+        "description": "Account schedule only. Titles are unique. Public managed site and video identifiers must be provided together. Devices check release status locally."
+      }
+    },
     "/api/v2/me/media-settings": {
       "get": {
         "operationId": "get_api_v2_me_media_settings",
@@ -5647,6 +5744,79 @@
         },
         "required": [
           "changed"
+        ],
+        "additionalProperties": false
+      },
+      "SeriesEntry": {
+        "type": "object",
+        "properties": {
+          "title": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 100
+          },
+          "days": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 127,
+            "description": "Weekday bits, Monday = 1 through Sunday = 64. Zero means unscheduled."
+          },
+          "year": {
+            "type": "string",
+            "minLength": 1,
+            "pattern": "^[0-9]{4}$"
+          },
+          "site": {
+            "type": "string",
+            "minLength": 1,
+            "pattern": "^ct_[A-Za-z0-9_-]{1,100}$"
+          },
+          "vod": {
+            "type": "string",
+            "minLength": 1,
+            "pattern": "^[A-Za-z0-9._-]{1,128}$"
+          }
+        },
+        "required": [
+          "title",
+          "days"
+        ],
+        "additionalProperties": false
+      },
+      "SeriesScheduleWrite": {
+        "type": "object",
+        "properties": {
+          "items": {
+            "type": "array",
+            "maxItems": 200,
+            "items": {
+              "$ref": "#/components/schemas/SeriesEntry"
+            }
+          }
+        },
+        "required": [
+          "items"
+        ],
+        "additionalProperties": false
+      },
+      "SeriesSchedule": {
+        "type": "object",
+        "properties": {
+          "revision": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "items": {
+            "type": "array",
+            "maxItems": 200,
+            "items": {
+              "$ref": "#/components/schemas/SeriesEntry"
+            }
+          }
+        },
+        "required": [
+          "revision",
+          "items"
         ],
         "additionalProperties": false
       },

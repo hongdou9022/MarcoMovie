@@ -330,7 +330,7 @@ final class TvPlayerToolbarOrder {
         if (live || multiEpisode) return base;
         List<String> filtered = new ArrayList<>(base.size());
         for (String key : base) {
-            if (KEY_NEXT_EPISODE.equals(key) || KEY_EPISODES.equals(key)) continue;
+            if (KEY_PREV_EPISODE.equals(key) || KEY_NEXT_EPISODE.equals(key) || KEY_EPISODES.equals(key)) continue;
             filtered.add(key);
         }
         return filtered;

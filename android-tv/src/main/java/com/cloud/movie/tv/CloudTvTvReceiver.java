@@ -58,6 +58,7 @@ final class CloudTvTvReceiver {
     static void refresh(MainActivity a,boolean manual){
         CloudTvTvStation s=service(a);if(a.privateMode||s.name().isEmpty())return;
         final int g=epoch;long gen=s.generation(),order=catalogOrder.incrementAndGet();
+        new TvSeries(a).synchronize();
         prefsIo.execute(() -> {
             if (!valid(a,g) || gen!=s.generation() || order!=catalogOrder.get()) return;
             try {

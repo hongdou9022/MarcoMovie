@@ -23,8 +23,8 @@ final class MobileWatchPage {
     private final FrameLayout stage, slot;
     private final TextView title, facts, status, busy, lineCount, episodeTotal, season, episodeNote;
     private final TextView favoriteText, currentEpisode, nextEpisode, alternative;
-    private final LinearLayout note, noteHeader;
-    private final MobileIcons.IconView star, danmu;
+    private final LinearLayout note, noteHeader, epBar, sources;
+    private final MobileIcons.IconView star, danmu, follow;
     private final Runnable route;
     private final View source, retry, showAll, sort;
     private final HorizontalScrollView lineScroll;
@@ -114,6 +114,9 @@ final class MobileWatchPage {
         LinearLayout actions=row();
         star=tool(actions,MobileIcons.IC_STAR,"收藏",favorite::performClick);
         favoriteText=(TextView)((LinearLayout)star.getParent()).getChildAt(1);
+        follow=tool(actions,MobileIcons.IC_TIMER,"追剧",this::followSeries);
+        ((View)follow.getParent()).setTag("watch-follow");
+        ((View)follow.getParent()).setVisibility(View.GONE);
         MobileIcons.IconView down=tool(actions,MobileIcons.IC_DOWNLOAD,"缓存",this::download);
         ((View)down.getParent()).setTag("episodes-download");
         tool(actions,MobileIcons.IC_SLIDERS,"倍速",this::speeds);
@@ -123,7 +126,7 @@ final class MobileWatchPage {
         ((View)extra.getParent()).setTag("watch-options");
         body.addView(actions,box(-1,-2));
         divider();
-        LinearLayout sources=row();
+        sources=row();
         sources.addView(text("线路",16,colors.textPrimary,true));
         lineCount=text("",12,colors.textSecondary,false);
         lineCount.setPadding(px(8),0,0,0);
@@ -138,7 +141,7 @@ final class MobileWatchPage {
         lineScroll.addView(lines);
         body.addView(lineScroll,box(-1,-2));
 
-        LinearLayout epBar=row();
+        epBar=row();
         season=text("选集",16,colors.textPrimary,true);
         season.setOnClickListener(v -> {if (advanced!=null) advanced.run();});
         epBar.addView(season);
@@ -176,6 +179,9 @@ final class MobileWatchPage {
         note.setOnClickListener(v -> synopsis.run());
         note.addView(episodeNote,box(-1,-2));
         body.addView(note,box(-1,-2));
+        sources.setVisibility(View.GONE);
+        lineScroll.setVisibility(View.GONE);
+        epBar.setVisibility(View.GONE);
         metadata();
     }
 
@@ -286,6 +292,11 @@ final class MobileWatchPage {
         boolean select=line!=null && episode==null;
         alternative.setText(select?"选集":"切换线路");
         alternative.setOnClickListener(v -> { if (select) allEpisodes(); else route.run(); });
+        if (!a.privateMode) {
+            MobileSeries series=new MobileSeries(a);
+            series.observed(site,video);
+            followState(series);
+        }
         redrawLines();
         redrawEpisodes();
     }
@@ -340,6 +351,19 @@ final class MobileWatchPage {
         MobileDetailScreen.playSelection(a,site,video,line,episode,index,position,landscape,switchLine);
     }
 
+    private void followSeries() {
+        MobileSeries series=new MobileSeries(a);
+        MobileLibraryPage.editSchedule(a,series,series.followed(video),site,video,
+                () -> {if (alive()) followState(series);});
+    }
+    private void followState(MobileSeries series) {
+        LinearLayout button=(LinearLayout)follow.getParent();
+        boolean on=series.followed(video)!=null;
+        button.setVisibility(!validLines.isEmpty() && (!singleFeature() || on)?View.VISIBLE:View.GONE);
+        follow.setTint(on?tint:colors.textPrimary);
+        ((TextView)button.getChildAt(1)).setText(on?"在追":"追剧");
+    }
+
     void favorite(boolean on) {
         star.setIcon(on?MobileIcons.IC_HEART_FILLED:MobileIcons.IC_STAR);
         star.setTint(on?0xffff5866:colors.textPrimary);
@@ -356,7 +380,7 @@ final class MobileWatchPage {
         facts.setText(TextUtils.join("   ·   ",info));
         facts.setVisibility(info.isEmpty()?View.GONE:View.VISIBLE);
         String overview="",caption="";
-        if (episode!=null && at>=0) {
+        if (episode!=null && at>=0 && !singleFeature()) {
             caption=MobileDetailScreen.resolveActiveEpisodeTitle(a,site,video,episode,at);
             String label=episode.name==null?"":episode.name.trim();
             if (TextUtils.isEmpty(caption) || caption.equals(label)) caption=WatchSpecs.episode(label);
@@ -386,14 +410,41 @@ final class MobileWatchPage {
         MobileMotion.bindPress(v,.95f);
         return v;
     }
+    // A movie often has a single "正片" on each line. The line chip itself is
+    // the play action. Keep episode controls for a series with a partial line.
+    private boolean singleFeature() {
+        if (validLines.isEmpty() || (!TextUtils.isEmpty(video.tmdbSeriesId) && !"0".equals(video.tmdbSeriesId))) return false;
+        for (int i : validLines) if (video.lines.get(i).episodes.size()!=1) return false;
+        return true;
+    }
+
     private void redrawLines() {
         lines.removeAllViews();
-        lineCount.setText(validLines.size()+" 条");
+        boolean feature=singleFeature();
+        sources.setVisibility(validLines.isEmpty()?View.GONE:View.VISIBLE);
+        lineScroll.setVisibility(validLines.isEmpty()?View.GONE:View.VISIBLE);
+        lineScroll.setPadding(0,0,0,feature?px(14):0);
+        lineCount.setText(feature ? "正片  ·  "+validLines.size()+" 条可选" : validLines.size()+" 条");
         for (int index : validLines) {
             Cms.Line candidate=video.lines.get(index);
             String raw=clean(candidate.name);
             String label=raw.isEmpty()?site.name+" "+(index+1):raw;
-            TextView button=chip(label,candidate==line,() -> {
+            boolean active=candidate==line && episode!=null;
+            String title=label;
+            if (feature) {
+                String version=clean(candidate.episodes.get(0).name);
+                if (version.length()<=12 && !version.isEmpty() && !version.equals(label)
+                        && !version.equals(video.title) && !version.matches("正片|播放正片|0*1|第0*1集"))
+                    title+=" · "+version;
+                if (active) title="▶  "+title;
+            }
+            TextView button=chip(title,candidate==line,() -> {
+                if (feature && (candidate==line || line==null || episode==null)) {
+                    if (active && a.inlinePlayer!=null && !a.inlinePlayer.isClosed())
+                        a.inlinePlayer.watchReplayOrToggle();
+                    else choose(candidate,0,0,candidate!=line);
+                    return;
+                }
                 if (candidate==line && episode!=null) {route.run();return;}
                 int current=MobileDetailScreen.resolveEpisodeIndexInLine(candidate,episode);
                 if (current<0 && candidate.episodes.size()==1 && line!=null && line.episodes.size()==1) current=0;
@@ -402,14 +453,14 @@ final class MobileWatchPage {
                 choose(candidate,current,Math.max(0,position),true);
             });
             button.setTag("watch-line-"+index);
-            button.setContentDescription("线路 "+label);
+            button.setContentDescription((feature?"正片 · ":"")+"线路 "+label);
             button.setPadding(px(13),0,px(13),0);
             button.setMaxWidth(px(200));
             LinearLayout.LayoutParams lp=box(-2,-2);
             if (lines.getChildCount()>0) lp.leftMargin=px(7);
             lines.addView(button,lp);
             if (candidate==line) button.post(() -> {
-                if (button.getParent()==lines) lineScroll.scrollTo(Math.max(0,button.getLeft()-px(8)),0);
+                if (button.getParent()==lines) lineScroll.scrollTo(Math.max(0,button.getLeft()),0);
             });
         }
     }
@@ -417,12 +468,16 @@ final class MobileWatchPage {
     private void redrawEpisodes() {
         episodes.removeAllViews();
         int total=line==null?0:line.episodes.size();
+        boolean display=total>0 && !singleFeature();
+        epBar.setVisibility(display?View.VISIBLE:View.GONE);
+        episodes.setVisibility(display?View.VISIBLE:View.GONE);
+        if (!display) {metadata();return;}
         ((TextView)sort).setText(descending?"⇅  倒序":"⇅  正序");
         sort.setVisibility(total>1?View.VISIBLE:View.GONE);
         showAll.setVisibility(total>1?View.VISIBLE:View.GONE);
         ((TextView)showAll).setText("全部 "+total+" 集  ›");
         episodeTotal.setText(total==0?"":total+" 集");
-        season.setText(total==1?"正片":"选集");
+        season.setText("选集");
         if(total>0){
             int offset=at<0?0:descending?total-1-at:at;
             int start=Math.max(0,Math.min((offset/columns)*columns,Math.max(0,total-2*columns)));
@@ -551,6 +606,9 @@ final class MobileWatchPage {
         List<Runnable> actions=new ArrayList<>();
         names.add("切换线路");actions.add(route);
         if (advanced!=null) {names.add("剧集详情与分季");actions.add(advanced);}
+        if (!a.privateMode && video.title!=null && !validLines.isEmpty()) {
+            names.add("管理追剧排期");actions.add(this::followSeries);
+        }
         if (scrape.getVisibility()==View.VISIBLE && scrape.hasOnClickListeners()) {
             names.add("作品刮削与分集校正");actions.add(scrape::performClick);
         }

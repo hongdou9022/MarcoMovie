@@ -6011,6 +6011,11 @@ final class PlaybackControls {
 
     private void startSegmentedDanmuSession(
             final DanmuSettingsPanel.DanmuConfig cfg, final boolean showFeedback) {
+        startSegmentedDanmuSession(cfg, showFeedback, -1);
+    }
+
+    private void startSegmentedDanmuSession(
+            final DanmuSettingsPanel.DanmuConfig cfg, final boolean showFeedback, int directCount) {
         closeSegmentedDanmuSession();
         if (cfg == null || !cfg.enabled) {
             danmaku.enabled(false);
@@ -6029,6 +6034,10 @@ final class PlaybackControls {
                 DanmuSettingsPanel.DanmuConfig latest = withSubscriptionDanmuServers(
                         DanmuSettingsPanel.loadConfig(a, false));
                 if (!shouldApplyAsyncMatchResult(cfg, latest)) return;
+                if (directCount >= 0 && (best == null || !a.mobileDanmu.richerThanDirect(directCount))) {
+                    danmuMatchToken = null;
+                    return;
+                }
                 if (best == null) {
                     if (showFeedback) a.toast(failed
                             ? "弹幕来源暂不可用，请稍后重试或手动选择其他来源"
@@ -6252,10 +6261,15 @@ final class PlaybackControls {
             danmaku.applyStyleOnly(cfg);
             return;
         }
-        int areaIdx = a.mobilePrefs().getInt(Prefs.DANMAKU_AREA, 1);
+        // The legacy controls predate the unified preferences. With no stored
+        // override the fullscreen player must keep the same profile as inline.
+        android.content.SharedPreferences legacy = a.mobilePrefs();
+        if (!legacy.contains(Prefs.DANMAKU_AREA) && !legacy.contains(Prefs.DANMAKU_OPACITY)
+                && !legacy.contains(Prefs.DANMAKU_SPEED)) return;
+        int areaIdx = legacy.getInt(Prefs.DANMAKU_AREA, 3);
         float[] areas = {0.25f, 0.50f, 0.75f, 0.95f};
-        int opPct = Math.max(0, Math.min(100, a.mobilePrefs().getInt(Prefs.DANMAKU_OPACITY, 85)));
-        int spd = a.mobilePrefs().getInt(Prefs.DANMAKU_SPEED, 1);
+        int opPct = Math.max(0, Math.min(100, legacy.getInt(Prefs.DANMAKU_OPACITY, 85)));
+        int spd = legacy.getInt(Prefs.DANMAKU_SPEED, 1);
         danmaku.setMobileStyle(areas[Math.max(0, Math.min(3, areaIdx))], opPct, spd);
     }
 
@@ -6328,6 +6342,7 @@ final class PlaybackControls {
                         }
                     }
                     if (!dmCandidates.isEmpty()) {
+                        saveDanmuToggle(true);
                         closeSegmentedDanmuSession();
                         loadDanmakuCandidateChain(dmCandidates, 0, true);
                         return;
@@ -8855,29 +8870,12 @@ final class PlaybackControls {
         }
         if (!localDanmuSelected && !hasDanmuBinding() && DanmuSettingsPanel.loadConfig(a, false).enabled
                 && (!danmakuLoaded || !rewritten.equals(previous))) {
-            a.mobileDanmu.cancel(site, video, danmuEpisode());
+            if (danmuSegmentCache != null && a.mobileDanmu.keepAutomatic(site, video, danmuEpisode())) {
+                MobileDanmuPlayback.trace("phase=late-direct kept=segment");
+                return;
+            }
             closeSegmentedDanmuSession();
-            danmaku.enabled(true);
-            danmaku.load(
-                    rewritten,
-                    DanmakuView.sanitizeDanmakuHeaders(rewritten, resolved.url, resolved.headers),
-                    new DanmakuView.Listener() {
-                        public void loaded(int count) {
-                            danmakuLoaded = count > 0;
-                            if (count > 0) a.toast("已加载 " + count + " 条弹幕");
-                        }
-
-                        public void error(String message) {
-                            danmakuLoaded = false;
-                            if (!a.isLive() && !a.isCast()) {
-                                DanmuSettingsPanel.DanmuConfig dmCfg =
-                                        withSubscriptionDanmuServers(DanmuSettingsPanel.loadConfig(a, a.isTvDevice()));
-                                if (dmCfg.enabled && canMatch(dmCfg)) {
-                                    startSegmentedDanmuSession(dmCfg, false);
-                                }
-                            }
-                        }
-                    });
+            loadDanmakuCandidateChain(Collections.singletonList(rewritten), 0, false);
         }
     }
 
@@ -9055,7 +9053,19 @@ final class PlaybackControls {
                     public void loaded(int count) {
                         if (count > 0) {
                             danmakuLoaded = true;
-                            a.toast("已加载 " + count + " 条弹幕");
+                            int position = a.player != null && a.prepared
+                                    ? a.player.getCurrentPosition() : a.resumeAt;
+                            int direct = danmaku.directWindowCount(position);
+                            DanmuSettingsPanel.DanmuConfig cfg = withSubscriptionDanmuServers(
+                                    DanmuSettingsPanel.loadConfig(a, false));
+                            if (cfg.enabled && cfg.serverUrls.isEmpty() && !hasDanmuBinding()
+                                    && !localDanmuSelected && direct < MobileDanmuPlayback.DENSE_WINDOW
+                                    && a.mobileDanmu.available(site, video, danmuEpisode())) {
+                                startSegmentedDanmuSession(cfg, false, direct);
+                            } else {
+                                a.mobileDanmu.cancel(site, video, danmuEpisode());
+                                a.toast("已加载 " + count + " 条弹幕");
+                            }
                         } else {
                             loadDanmakuCandidateChain(candidates, index + 1, showUserError);
                         }
@@ -9370,7 +9380,6 @@ final class PlaybackControls {
         List<String> dmCandidates = collectResolvedDanmakuUrls();
         boolean defaultDanmuOn = DanmuSettingsPanel.loadConfig(a, false).enabled;
         if (defaultDanmuOn && !hasDanmuBinding() && !danmakuLoaded && !dmCandidates.isEmpty()) {
-            a.mobileDanmu.cancel(site, video, danmuEpisode());
             loadDanmakuCandidateChain(dmCandidates, 0, false);
         } else if (!danmakuLoaded && !a.isLive() && !a.isCast()) {
             DanmuSettingsPanel.DanmuConfig dmCfg =

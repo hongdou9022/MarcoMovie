@@ -106,6 +106,7 @@ final class DanmakuView extends View implements AutoCloseable {
     float subtitleBottomClearanceDp = MIN_BOTTOM_SAFE_INSET_DP;
 
     private long lastDrawNanos = 0L;
+    private long displayCheckNanos;
 
     DanmakuView(Context context, Clock clock) {
         super(context);
@@ -366,7 +367,7 @@ final class DanmakuView extends View implements AutoCloseable {
     }
 
     int getEffectiveMaxRows() {
-        return configuredMaxRows;
+        return tvMode ? tvPacingMonitor.getEffectiveMaxRows() : configuredMaxRows;
     }
 
     static String decodeResponseStream(InputStream rawStream, String encoding) throws IOException {
@@ -738,6 +739,11 @@ final class DanmakuView extends View implements AutoCloseable {
         boolean playing = clock.playing();
         if (tvMode && playing) {
             long nowNanos = SystemClock.elapsedRealtimeNanos();
+            if (nowNanos >= displayCheckNanos) {
+                displayCheckNanos = nowNanos + 3_000_000_000L;
+                android.view.Display display = getDisplay();
+                if (display != null) tvPacingMonitor.setDisplayRefreshRate(display.getRefreshRate());
+            }
             if (lastDrawNanos > 0L) {
                 double dtMs = (nowNanos - lastDrawNanos) / 1_000_000.0;
                 tvPacingMonitor.recordFrameIntervalMs(dtMs);
@@ -780,7 +786,7 @@ final class DanmakuView extends View implements AutoCloseable {
         int alpha = Math.max(0, Math.min(255, Math.round(opacity * 255f)));
         strokePaint.setAlpha(Math.min(255, Math.round(alpha * 0.90f)));
 
-        int rowCap = configuredMaxRows;
+        int rowCap = getEffectiveMaxRows();
         int itemCap = tvMode ? tvPacingMonitor.getEffectiveMaxItems() : 120;
         long scrollDurationMs = LayoutEngine.computeScrollDurationMs(tvMode, speedMultiplier);
         float bottomSafeInsetPx =

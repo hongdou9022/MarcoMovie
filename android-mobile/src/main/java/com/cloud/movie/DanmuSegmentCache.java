@@ -89,6 +89,7 @@ public final class DanmuSegmentCache implements AutoCloseable {
     private CancellationToken openSessionToken;
     private boolean openSessionInFlight;
     private int pendingWindowAfterOpen = -1;
+    private int backfillForWindow = -1;
     private int activePrefetchWindow = -1;
     private int bindGeneration = 0;
     private int sessionEpoch = 0;
@@ -271,11 +272,25 @@ public final class DanmuSegmentCache implements AutoCloseable {
                 });
     }
 
+    // A seek or a rebuilt view can land just after a boundary with no cached w-1.
+    // Prioritize w, and request its surviving tail once, even if w opens asynchronously.
+    private void updateBackfillLocked(int w, long effectiveMs, boolean showTail) {
+        if (w <= 0 || effectiveMs - (long) w * WINDOW_DURATION_MS >= MAX_COMMENT_LIFETIME_MS) {
+            backfillForWindow = -1;
+        } else if (backfillForWindow != w) {
+            backfillForWindow = showTail ? w : -1;
+            if (showTail && windowCache.containsKey(w)) {
+                startWindowFetchLocked(w - 1, false, bindGeneration);
+            }
+        }
+    }
+
     public void onPlaybackTick(long rawPositionMs, boolean playing) {
         synchronized (lock) {
             if (closed || boundEpisodeId.isEmpty()) return;
             long effectiveMs = computeEffectiveMs(rawPositionMs, timeOffsetMs);
             int w = computeFetchWindowIndex(effectiveMs);
+            if (!seeking) updateBackfillLocked(w, effectiveMs, playing);
             if (w == currentPinnedWindow
                     && w == fastWindowIndex
                     && fastCurrCached
@@ -342,6 +357,7 @@ public final class DanmuSegmentCache implements AutoCloseable {
                                 long effectiveMs =
                                         computeEffectiveMs(targetRawPositionMs, timeOffsetMs);
                                 int targetW = computeFetchWindowIndex(effectiveMs);
+                                updateBackfillLocked(targetW, effectiveMs, true);
                                 currentPinnedWindow = targetW;
                                 evictIfNeededLocked();
                                 if (activeSession == null) {
@@ -519,6 +535,10 @@ public final class DanmuSegmentCache implements AutoCloseable {
                                     if (isPrefetch && activePrefetchWindow == windowIndex) {
                                         activePrefetchWindow = -1;
                                     }
+                                    if (backfillForWindow == windowIndex
+                                            && windowCache.containsKey(windowIndex)) {
+                                        startWindowFetchLocked(windowIndex - 1, false, gen);
+                                    }
                                 }
                             }
                             finishTask();
@@ -630,13 +650,19 @@ public final class DanmuSegmentCache implements AutoCloseable {
         return null;
     }
 
-    private static List<DanmuItem> boundWindowItems(List<DanmuItem> items) {
+    static List<DanmuItem> boundWindowItems(List<DanmuItem> items) {
         if (items == null || items.isEmpty()) {
             return Collections.emptyList();
         }
         if (items.size() > MAX_WINDOW_ITEMS) {
-            return Collections.unmodifiableList(
-                    new ArrayList<>(items.subList(0, MAX_WINDOW_ITEMS)));
+            // The input is ordered. Keep the first and last comments and sample throughout
+            // the segment, otherwise a burst at the start blanks the rest of the interval.
+            List<DanmuItem> sampled = new ArrayList<>(MAX_WINDOW_ITEMS);
+            for (int i = 0; i < MAX_WINDOW_ITEMS; i++) {
+                int index = (int) ((long) i * (items.size() - 1) / (MAX_WINDOW_ITEMS - 1));
+                sampled.add(items.get(index));
+            }
+            return Collections.unmodifiableList(sampled);
         }
         return Collections.unmodifiableList(new ArrayList<>(items));
     }
@@ -687,6 +713,7 @@ public final class DanmuSegmentCache implements AutoCloseable {
             token.cancel();
         }
         inFlightWindows.clear();
+        backfillForWindow = -1;
         activePrefetchWindow = -1;
         if (cancelOpenSession && openSessionToken != null) {
             openSessionToken.cancel();
@@ -845,10 +872,11 @@ public final class DanmuSegmentCache implements AutoCloseable {
             int cap = Math.max(MIN_ROWS, Math.min(MAX_SUPPORTED_LANES, platformRowCap));
             if (viewHeightPx <= 0 || fontSizePx <= 0f) return MIN_ROWS;
             float clampedArea = Math.max(0.25f, Math.min(1.0f, area));
-            float bottomReserve = clampedArea >= 0.75f ? Math.max(0f, bottomSafeInsetPx) : 0f;
-            float usableH = Math.max(0f, viewHeightPx - Math.max(0f, topInsetPx) - bottomReserve);
-            int computed =
-                    (int) Math.floor((usableH * clampedArea) / (fontSizePx * LINE_HEIGHT_FACTOR));
+            // The area and subtitle inset are both limits measured from the viewport.
+            // Never scale the already-inset height a second time for the 3/4 preset.
+            float height = Math.max(0f, viewHeightPx - Math.max(0f, topInsetPx));
+            float usableH = Math.min(height * clampedArea, height - Math.max(0f, bottomSafeInsetPx));
+            int computed = (int) Math.floor(usableH / (fontSizePx * LINE_HEIGHT_FACTOR));
             return Math.max(MIN_ROWS, Math.min(cap, computed));
         }
 

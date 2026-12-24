@@ -25,19 +25,37 @@ final class CloudTvManagedSites {
     }
     // Only a website-declared remote JAR can enter the native CSP pipeline.
     // Never resolve a missing plug-in from a former local subscription.
-    static boolean csp(Cms.Site site) {
-        if (!CspEngine.eligible(site) || site.isExtTooLarge() || site.jar == null) return false;
+    static String cspIssue(Cms.Site site) {
+        if (!CspEngine.eligible(site)) return "暂不支持此插件类型";
+        if (site.isExtTooLarge()) return "扩展参数过大";
+        if (site.jar == null || site.jar.isEmpty()) return "网站未下发插件地址";
         String[] parts = site.jar.split("(?i);md5;", -1);
-        if (parts.length > 2 || (parts.length == 2 && !parts[1].matches("[0-9a-fA-F]{32}"))) return false;
+        if (parts.length > 2 || (parts.length == 2 && !parts[1].matches("[0-9a-fA-F]{32}")))
+            return "插件 MD5 格式错误";
+        String invalid = "插件地址无效";
         try {
             java.net.URI uri = new java.net.URI(parts[0]);
-            return uri.getHost() != null && uri.getUserInfo() == null
-                    && ("https".equalsIgnoreCase(uri.getScheme())
-                        || ("http".equalsIgnoreCase(uri.getScheme()) && parts.length == 2));
-        } catch (java.net.URISyntaxException malformed) {
-            return false;
+            if (!"https".equalsIgnoreCase(uri.getScheme()) && !"http".equalsIgnoreCase(uri.getScheme()))
+                return "插件需要 HTTP 或 HTTPS 地址";
+            String authority = uri.getRawAuthority();
+            if (authority == null || authority.indexOf('@') >= 0) return invalid;
+            // Match the TV plug-in loader's IDN conversion without changing the original URL.
+            if (uri.getHost() == null) {
+                String[] hostPort = authority.split(":", 2);
+                if (hostPort.length > 1 && !hostPort[1].matches("[0-9]{1,5}")) return invalid;
+                String host = java.net.IDN.toASCII(hostPort[0], java.net.IDN.USE_STD3_ASCII_RULES);
+                uri = new java.net.URI(Cms.normalizeHttp(parts[0]));
+                if (!host.equalsIgnoreCase(uri.getHost())) return invalid;
+            }
+            if (uri.getUserInfo() != null || uri.getPort() == 0 || uri.getPort() > 65535) return invalid;
+            if ("http".equalsIgnoreCase(uri.getScheme()) && parts.length != 2)
+                return "HTTP 插件缺少 MD5 校验";
+            return "";
+        } catch (Exception malformed) {
+            return invalid;
         }
     }
+    static boolean csp(Cms.Site site) { return cspIssue(site).isEmpty(); }
     static SourceEngine managedEngine(MainActivity a,Cms.Site site)throws Exception{
         if(!tagged(site)){if(independent(site))return null;throw new java.io.IOException("此来源不属于当前网站目录");}
         if(!managed(a,site))throw new java.io.IOException("托管来源已退出、下架或账号已切换");

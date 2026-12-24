@@ -314,6 +314,38 @@ final class MobileDetailRoutePicker {
         return false;
     }
 
+    private static CuratedSourceRace.Match bestReady(
+            MainActivity a, List<CuratedSourceRace.Match> matches) {
+        MobileLineJournal.Sites scores = new MobileLineJournal.Sites(a);
+        CuratedSourceRace.Match chosen = null;
+        for (CuratedSourceRace.Match m : matches) {
+            if (m == null || m.site == null || !isPlayableWithoutUnconfiguredNetdisk(a, m.site, m.video)) continue;
+            if (chosen == null || m.score > chosen.score
+                    || (m.score == chosen.score && scores.priority(m.site) > scores.priority(chosen.site))) {
+                chosen = m;
+            }
+        }
+        return chosen;
+    }
+
+    static CuratedSourceRace.Match preferredCached(MainActivity a, String title, String excluded) {
+        CuratedSourceRace.Match single = CuratedSourceRace.getCached(a.engineEpoch, title, a.config);
+        List<CuratedSourceRace.Match> cached = new ArrayList<>();
+        if (single != null) cached.add(single);
+        for (CuratedSourceRace.Match m : CuratedSourceRace.getAllCached(a.engineEpoch, CURRENT_DEPOT_ID, title)) {
+            if (m == null || m.site == null || m.video == null || !a.available(m.site)
+                    || MainActivity.QUARANTINED_FINISH_SITES.contains(m.site.key)
+                    || (excluded != null && excluded.equals(m.site.key))) continue;
+            cached.add(m);
+        }
+        if (cached.size() <= 1) return single;
+        if (single != null && (!a.available(single.site)
+                || MainActivity.QUARANTINED_FINISH_SITES.contains(single.site.key)
+                || (excluded != null && excluded.equals(single.site.key)))) cached.remove(single);
+        CuratedSourceRace.Match best = bestReady(a, cached);
+        return best != null ? best : single;
+    }
+
     static Cms.Video filterPlayableLinesView(MainActivity a, Cms.Site site, Cms.Video video) {
         if (video == null) return null;
         Cms.Video filtered = new Cms.Video();
@@ -1200,15 +1232,7 @@ final class MobileDetailRoutePicker {
                 }
                 List<CuratedSourceRace.Match> cachedSnap = st.snapshotMatchedSources();
                 if (autoApplyFirst && !cachedSnap.isEmpty()) {
-                    CuratedSourceRace.Match chosen = null;
-                    for (CuratedSourceRace.Match candMatch : cachedSnap) {
-                        if (candMatch != null
-                                && isPlayableWithoutUnconfiguredNetdisk(
-                                        a, candMatch.site, candMatch.video)) {
-                            chosen = candMatch;
-                            break;
-                        }
-                    }
+                    CuratedSourceRace.Match chosen = bestReady(a, cachedSnap);
                     if (chosen == null) chosen = cachedSnap.get(0);
                     final CuratedSourceRace.Match first = chosen;
                     hasPresentedPlayable = true;
@@ -1388,6 +1412,7 @@ final class MobileDetailRoutePicker {
             }
             final CuratedSourceRace.StreamHandle launchedHandle;
             try {
+                final MobileLineJournal.Sites scores = new MobileLineJournal.Sites(a);
                 launchedHandle =
                         CuratedSourceRace.streamFind(
                                 toProbe,
@@ -1399,6 +1424,11 @@ final class MobileDetailRoutePicker {
                                 PER_PROBE_TIMEOUT_MS,
                                 DEPOT_STREAM_TIMEOUT_MS,
                                 new CuratedSourceRace.StreamListener() {
+                                    @Override
+                                    public int playbackPriority(Cms.Site site) {
+                                        return autoApplyFirst ? scores.priority(site) : 50;
+                                    }
+
                                     @Override
                                     public void onMatch(
                                             CuratedSourceRace.Match match, boolean isFirst) {
@@ -1698,7 +1728,9 @@ final class MobileDetailRoutePicker {
             avail.add(s);
         }
         String prefKey = a.prefs != null ? a.prefs.getString(Prefs.SELECTED_SITE, "") : "";
-        return collectSearchableCandidates(avail, prefKey, warmKeys, excludeSiteKey);
+        List<Cms.Site> candidates = collectSearchableCandidates(avail, prefKey, warmKeys, excludeSiteKey);
+        new MobileLineJournal.Sites(a).prioritize(candidates);
+        return candidates;
     }
 
     private static Cms.Config loadDepotOptionConfigSync(MainActivity a, DepotOption opt)
@@ -2199,15 +2231,7 @@ final class MobileDetailRoutePicker {
 
                     // Bottom CTA when a sub-depot is selected without a specific source/line
                     if (!snapMatches.isEmpty()) {
-                        CuratedSourceRace.Match preferred = null;
-                        for (CuratedSourceRace.Match cand : snapMatches) {
-                            if (cand != null
-                                    && isPlayableWithoutUnconfiguredNetdisk(
-                                            a, cand.site, cand.video)) {
-                                preferred = cand;
-                                break;
-                            }
-                        }
+                        CuratedSourceRace.Match preferred = bestReady(a, snapMatches);
                         final CuratedSourceRace.Match best =
                                 preferred != null ? preferred : snapMatches.get(0);
                         primaryCta.setText(

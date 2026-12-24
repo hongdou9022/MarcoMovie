@@ -78,6 +78,53 @@ const ident = (val: any) => {
   return val;
 };
 export function clientRoutes(app: Hono<AppEnv>) {
+  // One account-wide schedule. Device profiles have independent revisions and
+  // bootstrap defaults, so this record never participates in profile inheritance.
+  app.get("/api/v2/me/series-schedule", async (c) => {
+    const a = device(c, ["android_phone", "android_pad", "android_tv"]);
+    const row = await one(c.env,
+      "SELECT revision,fields FROM client_settings WHERE user_id=? AND kind='series_schedule'", a.id);
+    const rev = row?.revision ?? 0;
+    const tag = '"' + rev + '"';
+    c.header("ETag", tag);
+    if (c.req.header("If-None-Match") === tag) return c.body(null, 304);
+    return c.json({ revision: rev, items: row ? JSON.parse(row.fields) : [] });
+  });
+  app.patch("/api/v2/me/series-schedule", async (c) => {
+    const a = device(c, ["android_phone", "android_pad", "android_tv"]);
+    const hdr = c.req.header("If-Match") || "";
+    if (!/^"\d+"$/.test(hdr)) fail(428, "if_match_required");
+    const expected = revision(Number(hdr.slice(1, -1)));
+    const b = await json(c, 196608);
+    if (Object.keys(b).length !== 1 || !Array.isArray(b.items) || b.items.length > 200)
+      fail(400, "invalid_schedule");
+    const titles = new Set<string>();
+    for (const item of b.items) {
+      if (!item || typeof item !== "object" || Array.isArray(item) ||
+          Object.keys(item).some(k => !["title", "days", "site", "vod", "year"].includes(k)) ||
+          typeof item.title !== "string" || item.title.trim() !== item.title ||
+          !item.title || item.title.length > 100 || /[\x00-\x1f\x7f]|:\/\//.test(item.title) ||
+          titles.has(item.title) || !Number.isInteger(item.days) || item.days < 0 || item.days > 127 ||
+          ("year" in item && (typeof item.year !== "string" || !/^\d{4}$/.test(item.year))) ||
+          (("site" in item || "vod" in item) &&
+            (typeof item.site !== "string" || !/^ct_[A-Za-z0-9_-]{1,100}$/.test(item.site) ||
+             typeof item.vod !== "string" || !/^[A-Za-z0-9._-]{1,128}$/.test(item.vod))))
+        fail(400, "invalid_schedule");
+      titles.add(item.title);
+    }
+    const serialized = JSON.stringify(b.items);
+    const now = Date.now();
+    const result = expected === 0
+      ? await one(c.env, `INSERT OR IGNORE INTO client_settings
+          (user_id,kind,schema_version,revision,updated_at,fields)
+          VALUES(?,'series_schedule',1,1,?,?) RETURNING revision`, a.id, now, serialized)
+      : await one(c.env, `UPDATE client_settings SET fields=?,revision=revision+1,updated_at=?
+          WHERE user_id=? AND kind='series_schedule' AND revision=? RETURNING revision`,
+          serialized, now, a.id, expected);
+    if (!result) fail(412, "precondition");
+    c.header("ETag", '"' + result.revision + '"');
+    return c.json({ revision: result.revision, items: b.items });
+  });
   app.post("/api/v2/me/settings/bootstrap", async (c) => {
     const a = device(c),
       b = await json(c);

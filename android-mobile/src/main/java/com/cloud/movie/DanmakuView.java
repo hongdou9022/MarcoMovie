@@ -97,7 +97,7 @@ class DanmakuView extends View implements AutoCloseable {
 
     static float resolveStrokeWidthDp(int fontWeight) {
         int w = DanmuSettingsPanel.clampFontWeight(fontWeight);
-        return Math.round((1.2f + (w / 100f) * 2.0f) * 100f) / 100f;
+        return Math.round((1.0f + (w / 100f) * 1.25f) * 100f) / 100f;
     }
 
     static Typeface resolveTypeface(int fontStyle, int fontWeight) {
@@ -177,6 +177,7 @@ class DanmakuView extends View implements AutoCloseable {
 
     boolean closed, enabled;
     private boolean tracedVisible;
+    private long nextLayoutTraceMs;
     boolean tvMode = false;
     boolean showScroll = true;
     boolean showTop = true;
@@ -189,16 +190,16 @@ class DanmakuView extends View implements AutoCloseable {
         if (legacyRequest != null) legacyRequest.cancel();
         legacyRequest = null;
     }
-    float textSize = 20f;
+    float textSize = DanmuSettingsPanel.DEFAULT_MOBILE_FONT_SIZE;
     float opacity = 0.85f;
-    float area = 0.50f;
-    float speedMultiplier = 1.0f;
+    float area = DanmuSettingsPanel.DEFAULT_MOBILE_DISPLAY_AREA;
+    float speedMultiplier = DanmuSettingsPanel.DEFAULT_MOBILE_SPEED;
     float playSpeed = 1.0f;
     long timeOffsetMs = 0L;
     int configuredMaxRows = 14;
     int fontStyle = DanmuSettingsPanel.FONT_STYLE_SANS;
     int fontWeight = DanmuSettingsPanel.DEFAULT_FONT_WEIGHT;
-    float subtitleBottomClearanceDp = MIN_BOTTOM_SAFE_INSET_DP;
+    float subtitleBottomClearanceDp;
     private boolean pipMode = false;
 
     private long lastDrawNanos = 0L;
@@ -284,6 +285,13 @@ class DanmakuView extends View implements AutoCloseable {
         }
         layoutEngine.reset();
         invalidate();
+    }
+
+    static float bottomInsetPx(int viewHeight, float densityScale, float subtitleDp) {
+        // Inline video can be just 200dp high. Leave room for burned-in captions
+        // without reserving a full-size subtitle overlay that is not mounted.
+        float fallback = Math.min(MIN_BOTTOM_SAFE_INSET_DP * densityScale, viewHeight * 0.14f);
+        return Math.max(fallback, subtitleDp * densityScale);
     }
 
     void setSubtitleBottomClearanceDp(float clearanceDp) {
@@ -803,17 +811,27 @@ class DanmakuView extends View implements AutoCloseable {
         return smoothClock.sample(clock.position(), clock.playing(), SystemClock.elapsedRealtime());
     }
 
+    // Compare raw counts in the same 30s interval, before user block rules.
+    int directWindowCount(int position) {
+        long start = Math.max(0, position) / 30000 * 30000L;
+        return firstAtOrAfter(legacyItems, start + 30000L) - firstAtOrAfter(legacyItems, start);
+    }
+
+    private static int firstAtOrAfter(List<DanmuItem> items, long time) {
+        int lo = 0, hi = items.size();
+        while (lo < hi) {
+            int mid = (lo + hi) >>> 1;
+            if (items.get(mid).timeMs < time) lo = mid + 1;
+            else hi = mid;
+        }
+        return lo;
+    }
+
     void populateLegacyFrameItems(long effectiveMs) {
         frameItems.clear();
         if (effectiveMs < 0L || filteredLegacyItems.isEmpty()) return;
         long minTimeMs = effectiveMs - DanmuSegmentCache.MAX_COMMENT_LIFETIME_MS;
-        int lo = 0;
-        int hi = filteredLegacyItems.size();
-        while (lo < hi) {
-            int mid = (lo + hi) >>> 1;
-            if (filteredLegacyItems.get(mid).timeMs < minTimeMs) lo = mid + 1;
-            else hi = mid;
-        }
+        int lo = firstAtOrAfter(filteredLegacyItems, minTimeMs);
         for (int i = lo; i < filteredLegacyItems.size(); i++) {
             DanmuItem item = filteredLegacyItems.get(i);
             if (item.timeMs > effectiveMs) break;
@@ -884,7 +902,8 @@ class DanmakuView extends View implements AutoCloseable {
         paint.setTextSize(effectivePxSize);
         strokePaint.setTextSize(effectivePxSize);
         strokePaint.setStrokeWidth(
-                Math.max(1.0f, resolveStrokeWidthDp(fontWeight) * density * pipScale));
+                Math.max(1.0f, Math.min(effectivePxSize * 0.15f,
+                        resolveStrokeWidthDp(fontWeight) * density * pipScale)));
 
         int alpha = Math.max(0, Math.min(255, Math.round(opacity * 255f)));
         strokePaint.setAlpha(Math.min(255, Math.round(alpha * 0.90f)));
@@ -897,9 +916,7 @@ class DanmakuView extends View implements AutoCloseable {
         int itemCap = tvMode ? tvPacingMonitor.getEffectiveMaxItems() : (pipMode ? 36 : 120);
         long scrollDurationMs = LayoutEngine.computeScrollDurationMs(tvMode, speedMultiplier);
         float bottomSafeInsetPx =
-                Math.max(MIN_BOTTOM_SAFE_INSET_DP, subtitleBottomClearanceDp)
-                        * density
-                        * pipScale;
+                bottomInsetPx(viewH, density * pipScale, subtitleBottomClearanceDp);
 
         layoutEngine.step(
                 effectiveMs,
@@ -943,6 +960,20 @@ class DanmakuView extends View implements AutoCloseable {
                     alpha);
         }
 
+        long traceNow = SystemClock.elapsedRealtime();
+        if (traceNow >= nextLayoutTraceMs) {
+            nextLayoutTraceMs = traceNow + 1000L;
+            if (android.util.Log.isLoggable("CloudDanmu", android.util.Log.DEBUG)) {
+                MobileDanmuPlayback.trace("phase=layout mode=" + (cache == null ? "direct" : "segment")
+                        + " ms=" + effectiveMs
+                        + " size=" + viewW + "x" + viewH + " font=" + textSize + "/" + effectivePxSize
+                        + " area=" + area + " cap=" + rowCap + " inset=" + bottomSafeInsetPx
+                        + " rows=" + LayoutEngine.computeMaxRows(viewH, getPaddingTop(),
+                                bottomSafeInsetPx, area, effectivePxSize, rowCap)
+                        + " scroll=" + scrollDurationMs + " candidates=" + frameItems.size()
+                        + " active=" + activeDrawn);
+            }
+        }
         scheduleNextFrame(playing, activeDrawn == 0 && frameItems.isEmpty());
     }
 

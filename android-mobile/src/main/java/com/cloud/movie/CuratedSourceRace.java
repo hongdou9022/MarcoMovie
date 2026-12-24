@@ -73,11 +73,62 @@ final class CuratedSourceRace {
     }
 
     interface StreamListener {
+        default int playbackPriority(Cms.Site site) { return 50; }
+
         void onMatch(Match match, boolean isFirst);
 
         void onProgress(int completed, int total, int matchedCount);
 
         void onComplete(List<Match> allMatches);
+    }
+
+    /** Only wait when a better known site can still win. No extra network requests. */
+    private static final class FirstMatches {
+        private final StreamListener listener;
+        private final List<Match> ready = new ArrayList<>();
+        private final int best;
+        private long until;
+        private boolean sent;
+
+        FirstMatches(StreamListener listener, List<Cms.Site> sites) {
+            this.listener = listener;
+            int max = 0;
+            if (listener != null) {
+                for (Cms.Site s : sites) max = Math.max(max, listener.playbackPriority(s));
+            }
+            best = max;
+        }
+
+        void add(Match m) {
+            if (listener == null) return;
+            if (sent) {
+                listener.onMatch(m, false);
+                return;
+            }
+            ready.add(m);
+            if (ready.size() == 1) until = System.nanoTime() + TimeUnit.MILLISECONDS.toNanos(180);
+            if (listener.playbackPriority(m.site) >= best) flush();
+        }
+
+        long nextWait(long remaining) {
+            return ready.isEmpty() ? remaining : Math.min(remaining, Math.max(0, until - System.nanoTime()));
+        }
+
+        boolean flush() {
+            if (ready.isEmpty()) return false;
+            // Never let a weak title match beat an already available strong one on playback score.
+            Collections.sort(ready, (x, y) -> {
+                int confidence = Boolean.compare(y.score >= SCORE_HIGH, x.score >= SCORE_HIGH);
+                return confidence != 0 ? confidence : Integer.compare(
+                        listener.playbackPriority(y.site), listener.playbackPriority(x.site));
+            });
+            for (Match m : ready) {
+                listener.onMatch(m, !sent);
+                sent = true;
+            }
+            ready.clear();
+            return true;
+        }
     }
 
     static final class StreamHandle {
@@ -386,7 +437,7 @@ final class CuratedSourceRace {
 
     /**
      * Streaming multi-source resolution modeled after iOS {@code streamPlayableDetailAcrossSites}:
-     * delivers the very first playable source immediately without cancelling slower probes, and
+     * delivers the first playable source with a bounded grace period for preferred sites, and
      * continues discovering alternative playable sources across the full site list so users can
      * switch sources/routes in place.
      */
@@ -414,6 +465,7 @@ final class CuratedSourceRace {
                             ExecutorCompletionService<Match> queue =
                                     new ExecutorCompletionService<>(workerPool);
                             List<Match> collected = new ArrayList<>();
+                            FirstMatches first = new FirstMatches(listener, targetSites);
                             Set<String> seenSiteKeys = new LinkedHashSet<>();
                             int next = 0;
                             int pending = 0;
@@ -444,8 +496,11 @@ final class CuratedSourceRace {
                                     if (pending <= 0) break;
                                     long remNs = deadline - System.nanoTime();
                                     if (remNs <= 0L) break;
-                                    Future<Match> done = queue.poll(remNs, TimeUnit.NANOSECONDS);
-                                    if (done == null) break;
+                                    Future<Match> done = queue.poll(first.nextWait(remNs), TimeUnit.NANOSECONDS);
+                                    if (done == null) {
+                                        if (!handle.isCancelled() && first.flush()) continue;
+                                        break;
+                                    }
                                     pending--;
                                     completed++;
                                     try {
@@ -456,11 +511,8 @@ final class CuratedSourceRace {
                                                 && !handle.isCancelled()) {
                                             String sKey = m.site.key == null ? "" : m.site.key;
                                             if (seenSiteKeys.add(sKey)) {
-                                                boolean isFirst = collected.isEmpty();
                                                 collected.add(m);
-                                                if (listener != null) {
-                                                    listener.onMatch(m, isFirst);
-                                                }
+                                                first.add(m);
                                             }
                                         }
                                     } catch (ExecutionException | CancellationException ignored) {
@@ -469,6 +521,7 @@ final class CuratedSourceRace {
                                         listener.onProgress(completed, total, collected.size());
                                     }
                                 }
+                                if (!handle.isCancelled()) first.flush();
                             } catch (InterruptedException ignored) {
                                 Thread.currentThread().interrupt();
                             } finally {
@@ -493,6 +546,20 @@ final class CuratedSourceRace {
             long timeoutMs,
             long graceHighMs,
             long graceGoodMs) {
+        return find(sites, executor, probe, timeoutMs, graceHighMs, graceGoodMs, null);
+    }
+
+    interface Priority {
+        int of(Cms.Site site);
+    }
+
+    static Match find(List<Cms.Site> sites, ExecutorService executor, Probe probe, long timeoutMs,
+            Priority priority) {
+        return find(sites, executor, probe, timeoutMs, GRACE_HIGH_MS, GRACE_GOOD_MS, priority);
+    }
+
+    private static Match find(List<Cms.Site> sites, ExecutorService executor, Probe probe, long timeoutMs,
+            long graceHighMs, long graceGoodMs, Priority priority) {
         if (sites == null || sites.isEmpty()) return null;
         ExecutorCompletionService<Match> queue = new ExecutorCompletionService<>(executor);
         List<RequestScope> scopes = new ArrayList<>();
@@ -532,7 +599,10 @@ final class CuratedSourceRace {
                                                     < sites.indexOf(best.site)))) {
                         best = result;
                         if (best.score >= SCORE_IMMEDIATE) {
-                            break;
+                            // Pre-fetch uses the same ordered sites as streaming. Do not let a
+                            // quicker low-rated response lock out a preferred source for the cache TTL.
+                            if (priority == null || priority.of(best.site) >= priority.of(sites.get(0))) break;
+                            deadline = Math.min(deadline, System.nanoTime() + TimeUnit.MILLISECONDS.toNanos(180));
                         }
                         long graceMs =
                                 best.score >= SCORE_HIGH

@@ -145,8 +145,19 @@ public final class TvUxOptimizationChecks {
                         && "settings-import".equals(TvSettingsRegistry.firstRowTagForSources(false))
                         && "settings-source-manager"
                                 .equals(TvSettingsRegistry.firstRowTagForSources(true)),
-                "TvSettingsRegistry enforces first-entry Account, return memory, and"
-                        + " empty/configured Row-1 policy");
+                "TvSettingsRegistry retains Account, return memory and legacy source tag compatibility");
+        String settings = readJavaSource("SettingsScreen.java");
+        int categories = settings.indexOf("private void renderTvCategoryRows(");
+        int header = settings.indexOf("private void renderTvRightHeader(", categories);
+        String activeRows = categories >= 0 && header > categories ? settings.substring(categories, header) : "";
+        String accountPage = readJavaSource("TvAccountPage.java");
+        check(activeRows.contains("settings-cloudtv-account") && activeRows.contains("CloudTvTvReceiver.show(a)")
+                        && !activeRows.contains("settings-import") && !activeRows.contains("settings-cloud-sync")
+                        && readJavaSource("CloudTvTvReceiver.java").contains("TvAccountPage.open(a)")
+                        && accountPage.contains("TvWebsiteSources.activate(")
+                        && accountPage.contains("CloudTvTvReceiver.refreshAccount(")
+                        && accountPage.contains("登录设备") && !accountPage.contains("配对手机"),
+                "TV account entry opens subscription selection, refresh and devices without legacy pairing");
 
         List<String> visibleTags =
                 Arrays.asList("settings-history", "settings-backup", "settings-restore");
@@ -2298,7 +2309,14 @@ public final class TvUxOptimizationChecks {
                         && welcomeSrc.contains("WelcomeGlyph")
                         && welcomeSrc.contains("\"primary\"")
                         && welcomeSrc.contains("\"history-open\"")
-                        && welcomeSrc.contains("\"cloud-sync-open\""),
+                        && welcomeSrc.contains("\"welcome-settings\"")
+                        && welcomeSrc.contains("\"welcome-account\"")
+                        && welcomeSrc.contains("登录后获取订阅")
+                        && welcomeSrc.contains("刷新网站订阅")
+                        && welcomeSrc.contains("CloudTvTvReceiver.refresh(a,true)")
+                        && welcomeSrc.contains("CloudTvTvReceiver.show(a)")
+                        && !welcomeSrc.contains("\"cloud-sync-open\"")
+                        && !welcomeSrc.contains("多端同步"),
                 "TvV17WelcomeHomeScreen and adaptive HomeDock eliminate top overlap and match Apple"
                         + " TV visual design");
     }
@@ -2532,10 +2550,10 @@ public final class TvUxOptimizationChecks {
         String summary = DanmuSettingsPanel.formatConfigSummary(reset);
         check(
                 summary.contains("已开启")
-                        && summary.contains("6行")
+                        && summary.contains("10行")
                         && summary.contains("24sp")
-                        && summary.contains("1.0x")
-                        && summary.contains("半屏")
+                        && summary.contains("1.25x")
+                        && summary.contains("3/4屏")
                         && summary.contains("1个源"),
                 "formatConfigSummary summarizes status, rows, font size, speed, area, and server"
                         + " count");
@@ -2955,12 +2973,31 @@ public final class TvUxOptimizationChecks {
     }
 
     private static void testTvPlaybackTooltipAndCustomToolbarOrder() throws Exception {
-        // 1. Default orders match Modern TV (12 quick-access, left-aligned) & Classic TV (7) VOD
-        // defaults, single-episode collapse, and Live TV priority
+        // 1. CT-11 adds previous episode, quality and individual subtitle/audio actions.
+        // The former 12-button layout must still work as a saved preference.
         List<String> defModern = TvPlayerToolbarOrder.resolveOrder("", true);
         List<String> defClassic = TvPlayerToolbarOrder.resolveOrder(null, false);
         check(
                 defModern.equals(
+                        Arrays.asList(
+                                TvPlayerToolbarOrder.KEY_PREV_EPISODE,
+                                TvPlayerToolbarOrder.KEY_PLAY_PAUSE,
+                                TvPlayerToolbarOrder.KEY_NEXT_EPISODE,
+                                TvPlayerToolbarOrder.KEY_DANMAKU,
+                                TvPlayerToolbarOrder.KEY_SUBTITLES,
+                                TvPlayerToolbarOrder.KEY_AUDIO_TRACKS,
+                                TvPlayerToolbarOrder.KEY_LINES,
+                                TvPlayerToolbarOrder.KEY_QUALITY,
+                                TvPlayerToolbarOrder.KEY_SPEED,
+                                TvPlayerToolbarOrder.KEY_EPISODES,
+                                TvPlayerToolbarOrder.KEY_MORE))
+                        && defModern.equals(TvPlayerToolbarOrder.visibleOrderForSession("", true, false, true)),
+                "Modern VOD series shows all 11 CT-11 controls in order");
+        String previousLayout = "play-pause,next-episode,episodes,lines,tracks,danmaku,speed,"
+                + "aspect,skip-intro-tool,decoder,sleep_timer,more";
+        check(
+                previousLayout.equals(Prefs.sanitizeTvToolbarOrder(previousLayout))
+                        && TvPlayerToolbarOrder.resolveOrder(previousLayout, true).equals(
                         Arrays.asList(
                                 TvPlayerToolbarOrder.KEY_PLAY_PAUSE,
                                 TvPlayerToolbarOrder.KEY_NEXT_EPISODE,
@@ -2974,7 +3011,7 @@ public final class TvUxOptimizationChecks {
                                 TvPlayerToolbarOrder.KEY_DECODER,
                                 TvPlayerToolbarOrder.KEY_SLEEP_TIMER,
                                 TvPlayerToolbarOrder.KEY_MORE)),
-                "TvPlayerToolbarOrder provides 12-button Modern TV VOD default order with aspect/skip/decoder/sleep");
+                "Saved 12-button Modern VOD layout keeps aspect/skip/decoder/sleep");
         check(
                 defClassic.equals(
                         Arrays.asList(
@@ -2991,7 +3028,16 @@ public final class TvUxOptimizationChecks {
         List<String> singleClassic =
                 TvPlayerToolbarOrder.visibleOrderForSession("", false, false, false);
         check(
-                singleModern.equals(
+                singleModern.equals(Arrays.asList(
+                                TvPlayerToolbarOrder.KEY_PLAY_PAUSE,
+                                TvPlayerToolbarOrder.KEY_DANMAKU,
+                                TvPlayerToolbarOrder.KEY_SUBTITLES,
+                                TvPlayerToolbarOrder.KEY_AUDIO_TRACKS,
+                                TvPlayerToolbarOrder.KEY_LINES,
+                                TvPlayerToolbarOrder.KEY_QUALITY,
+                                TvPlayerToolbarOrder.KEY_SPEED,
+                                TvPlayerToolbarOrder.KEY_MORE))
+                        && TvPlayerToolbarOrder.visibleOrderForSession(previousLayout, true, false, false).equals(
                                 Arrays.asList(
                                         TvPlayerToolbarOrder.KEY_PLAY_PAUSE,
                                         TvPlayerToolbarOrder.KEY_LINES,
@@ -3010,7 +3056,7 @@ public final class TvUxOptimizationChecks {
                                         TvPlayerToolbarOrder.KEY_TRACKS,
                                         TvPlayerToolbarOrder.KEY_SPEED,
                                         TvPlayerToolbarOrder.KEY_MORE)),
-                "Single-episode VOD collapses next-episode/episodes while keeping remaining order"
+                "Single-episode VOD collapses previous/next/episodes while keeping remaining order"
                         + " stable");
         List<String> liveModern = TvPlayerToolbarOrder.resolveOrder("", true, true);
         List<String> liveClassic = TvPlayerToolbarOrder.resolveOrder("", false, true);
@@ -3056,7 +3102,21 @@ public final class TvUxOptimizationChecks {
                         + " Classic, and backup sanitization");
 
         // 3. Move + merge + cross-style preservation + restore to default
-        List<String> edited = TvPlayerToolbarOrder.defaultOrder(true);
+        List<String> modernEdited = TvPlayerToolbarOrder.defaultOrder(true);
+        check(TvPlayerToolbarOrder.moveItem(modernEdited, 9, -9)
+                        && TvPlayerToolbarOrder.KEY_EPISODES.equals(modernEdited.get(0))
+                        && TvPlayerToolbarOrder.KEY_PREV_EPISODE.equals(modernEdited.get(1)),
+                "CT-11 can move the episode picker ahead of previous episode");
+        String modernSaved = TvPlayerToolbarOrder.mergeEditedOrder("", modernEdited, true);
+        check(modernSaved.equals(Prefs.sanitizeTvToolbarOrder(modernSaved))
+                        && modernEdited.equals(TvPlayerToolbarOrder.resolveOrder(modernSaved, true))
+                        && TvPlayerToolbarOrder.resolveOrder(modernSaved, false).equals(Arrays.asList(
+                                TvPlayerToolbarOrder.KEY_EPISODES, TvPlayerToolbarOrder.KEY_NEXT_EPISODE,
+                                TvPlayerToolbarOrder.KEY_DANMAKU, TvPlayerToolbarOrder.KEY_SUBTITLES,
+                                TvPlayerToolbarOrder.KEY_AUDIO_TRACKS, TvPlayerToolbarOrder.KEY_LINES,
+                                TvPlayerToolbarOrder.KEY_SPEED, TvPlayerToolbarOrder.KEY_MORE)),
+                "CT-11 custom order round-trips and projects to exactly the shared Classic controls");
+        List<String> edited = TvPlayerToolbarOrder.resolveOrder(previousLayout, true);
         check(
                 !TvPlayerToolbarOrder.moveItem(edited, 0, -1)
                         && !TvPlayerToolbarOrder.moveItem(edited, edited.size() - 1, 1),
@@ -3255,7 +3315,7 @@ public final class TvUxOptimizationChecks {
                         && settingsSrc.contains("TvSettingsRegistry.CATEGORIES")
                         && settingsSrc.contains("自动加载片源弹幕")
                         && settingsSrc.contains("默认倍速"),
-                "SettingsScreen wires 6-category TV settings, Row-1 placement, and toolbar"
+                "SettingsScreen wires 8-category TV settings, Row-1 placement, and toolbar"
                         + " reorder/add-remove dialog");
         check(
                 mobileSrc.contains("Prefs.TV_PLAYER_TOOLBAR_ORDER")

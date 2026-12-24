@@ -53,17 +53,17 @@ public final class DanmuSettingsPanel {
     public static final String KEY_BLOCK_RULES = "danmu_block_rules";
 
     public static final float DEFAULT_OPACITY = 0.85f;
-    public static final float DEFAULT_DISPLAY_AREA = 0.50f;
+    public static final float DEFAULT_DISPLAY_AREA = 0.75f;
     public static final float DEFAULT_MOBILE_FONT_SIZE = 20f;
     public static final float DEFAULT_TV_FONT_SIZE = 24f;
-    public static final float DEFAULT_SPEED_MULTIPLIER = 1.0f;
+    public static final float DEFAULT_SPEED_MULTIPLIER = 1.25f;
     public static final long DEFAULT_TIME_OFFSET_MS = 0L;
     public static final int DEFAULT_MOBILE_MAX_ROWS = 14;
-    public static final int DEFAULT_TV_MAX_ROWS = 6;
+    public static final int DEFAULT_TV_MAX_ROWS = 10;
     public static final float[] AREA_OPTIONS = new float[] {0.25f, 0.50f, 0.75f, 1.00f};
     public static final float[] SPEED_OPTIONS = new float[] {0.75f, 1.00f, 1.25f, 1.50f};
 
-    public static final int[] TV_ROW_PRESETS = new int[] {3, 5, 6, 8};
+    public static final int[] TV_ROW_PRESETS = new int[] {3, 6, 8, 10};
     public static final int[] MOBILE_ROW_PRESETS = new int[] {4, 6, 10, 14};
     public static final float[] TV_FONT_PRESETS = new float[] {20f, 24f, 28f, 32f};
     public static final float[] MOBILE_FONT_PRESETS = new float[] {16f, 20f, 24f, 28f};

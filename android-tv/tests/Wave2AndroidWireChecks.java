@@ -531,6 +531,9 @@ public final class Wave2AndroidWireChecks {
         checkEq("", tvDef.serverUrls, "danmu.tv.defaultServerEmpty");
         checkEq(false, mobileDef.enabled, "danmu.mobile.defaultDisabled");
         checkEq(false, tvDef.enabled, "danmu.tv.defaultDisabled");
+        check(tvDef.displayArea == .75f && tvDef.fontSizeSp == 24f
+                        && tvDef.speedMultiplier == 1.25f && tvDef.maxRows == 10,
+                "danmu.tv.denseProfile");
         checkEq(
                 true,
                 mobileDef.createProvider().getConfiguredOrigins().isEmpty(),

@@ -41,6 +41,29 @@ final class MobileDanmuRuntime {
                 || "bilibili".equals(origin) || "youku".equals(origin);
     }
 
+    // 360 escapes the padding in /video?vid=...%3D%3D. Youku's metadata GET decodes it,
+    // but the engine copies the raw VID into the comment JSON, selecting a different feed.
+    // Normalize only at playback so the catalogue URL and existing manual bindings stay stable.
+    static String youkuWindowUrl(String url) throws IOException {
+        URI page = URI.create(url);
+        if (!"v.youku.com".equals(page.getHost())) return url;
+        String path = page.getRawPath();
+        String vid = null;
+        if ("/video".equals(path) && page.getRawQuery() != null) {
+            for (String field : page.getRawQuery().split("&")) {
+                if (!field.startsWith("vid=")) continue;
+                if (vid != null) throw new IOException("优酷视频编号重复");
+                vid = field.substring(4);
+            }
+        } else if (path.startsWith("/v_show/id_") && path.endsWith(".html") && path.contains("%")) {
+            vid = path.substring("/v_show/id_".length(), path.length() - ".html".length());
+        }
+        if (vid == null) return url;
+        vid = vid.replaceAll("(?i)%3d", "=");
+        if (!vid.matches("[A-Za-z0-9_-]{1,128}={0,2}")) throw new IOException("优酷视频编号无效");
+        return "https://v.youku.com/v_show/id_" + vid + ".html";
+    }
+
     static JSONObject call(Context context, String method, JSONObject params, long timeoutMs,
                            DanmuProvider.CancellationToken token) throws IOException {
         return call(context, method, params, timeoutMs, token, null);
@@ -75,6 +98,7 @@ final class MobileDanmuRuntime {
                     String tvId = params.optString("ctTvId", "");
                     if ("www.iqiyi.com".equals(URI.create(url).getHost()) && tvId.matches("[1-9][0-9]{0,17}"))
                         input.put("ctTvId", tvId);
+                    url = youkuWindowUrl(url);
                 }
                 input.put("url", url); // Never resolve process-local episode IDs against another query.
             } else throw new IOException("不支持的弹幕操作");

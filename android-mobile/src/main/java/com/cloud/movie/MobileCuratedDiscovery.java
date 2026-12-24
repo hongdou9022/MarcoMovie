@@ -452,12 +452,34 @@ final class MobileCuratedDiscovery {
         return "豆瓣近期热榜 · " + cat;
     }
 
-    static void clearCache() {
-        CACHE.clear();
-        BACKDROP_BY_ID.clear();
-        GENRE_BY_ID.clear();
-        CATEGORY_BY_ID.clear();
-        diskHydrated = false;
+    private static final String[] CACHE_FILES = {DISK_CACHE_V1, DISK_CACHE_V2, STUDIO_POSTERS_CACHE};
+
+    static long cacheBytes(File cacheDir) {
+        long bytes = 0;
+        synchronized (DISK_LOCK) {
+            for (String name : CACHE_FILES) {
+                File file = new File(cacheDir, name);
+                if (file.isFile()) bytes += file.length();
+            }
+        }
+        return bytes;
+    }
+
+    static void clearCache(File cacheDir) {
+        // Keep disk hydration and scheduled poster writes from restoring the cleared data.
+        synchronized (DISK_LOCK) {
+            CACHE.clear();
+            BACKDROP_BY_ID.clear();
+            GENRE_BY_ID.clear();
+            CATEGORY_BY_ID.clear();
+            RESOLVED_POSTERS_BY_ID.clear();
+            lastStudioPostersSavedMs = 0;
+            for (String name : CACHE_FILES) {
+                File file = new File(cacheDir, name);
+                if (file.isFile()) file.delete();
+            }
+            diskHydrated = true;
+        }
     }
 
     static List<Cms.Video> peekModule(ModuleSpec spec) {

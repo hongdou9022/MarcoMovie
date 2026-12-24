@@ -6,7 +6,15 @@ import android.content.SharedPreferences;
 final class MobileWebsiteSources {
     static boolean websiteOnly(){return true;}
     static void account(MainActivity a){CloudTvMobilePanel.show(a);}
-    static boolean allowed(Cms.Site s){return s!=null&&(CloudTvManagedSites.csp(s)||HttpT4Engine.eligible(s)||((s.type==0||s.type==1)&&s.supported()));}
+    static String unavailableReason(Cms.Site s) {
+        if (s == null) return "线路不存在";
+        if (HttpT4Engine.eligible(s) || s.supported()) return "";
+        if (s.type == 3) return CloudTvManagedSites.cspIssue(s);
+        if (s.isExtTooLarge()) return "扩展参数过大";
+        if (s.type == 0 || s.type == 1 || s.type == 4) return "线路接口无效";
+        return "暂不支持此线路类型";
+    }
+    static boolean allowed(Cms.Site s){return unavailableReason(s).isEmpty();}
     private static String scope(MainActivity a){try{return a.privateMode?"":CloudTvSession.get(a).owner();}catch(Exception noSession){return "";}}
     private static SharedPreferences state(MainActivity a){return a.getSharedPreferences("cloudtv_mobile_selection",0);}
     static String selected(MainActivity a){String k=scope(a);return k.isEmpty()?"":state(a).getString(k,"");}
@@ -22,7 +30,7 @@ final class MobileWebsiteSources {
     static void activate(MainActivity a, Cms.Config cfg, Cms.Site site, long gen){
         String owner=scope(a);
         if(owner.isEmpty() || gen!=CloudTvSession.get(a).generation() || cfg!=a.config || !valid(a,site)){
-            a.toast("此线路已更新或本设备不支持，请重新选择");return;
+            a.toast("此线路已更新，请重新选择");return;
         }
         state(a).edit().putString(owner,site.key).apply();
         a.back.clear();a.open(new MainActivity.Screen(()->a.contentHome(site)),false);
@@ -33,10 +41,10 @@ final class MobileWebsiteSources {
         if(cfg!=null&&cfg.sites.isEmpty()){a.toast("仅有直播源，请打开直播页");return;}
         if(cfg==null){a.toast(a.cloudCatalogLabel.isEmpty()?"尚无可用缓存，连接网站后可重试":a.cloudCatalogLabel);account(a);return;}
         String[] names=new String[cfg.sites.size()];int current=-1;String selected=selected(a);
-        for(int i=0;i<names.length;i++){Cms.Site s=cfg.sites.get(i);names[i]=s.name+(allowed(s)?"":"（本设备不支持）");if(s.key.equals(selected))current=i;}
+        for(int i=0;i<names.length;i++){Cms.Site s=cfg.sites.get(i);String issue=unavailableReason(s);names[i]=s.name+(issue.isEmpty()?"":"（"+issue+"）");if(s.key.equals(selected))current=i;}
         new MobileWebsiteDialog(a).setTitle("网站线路"+(a.cloudCatalogLabel.isEmpty()?"":" · "+a.cloudCatalogLabel))
             .setSingleChoiceItems(names,current,(d,i)->{if(!owner.equals(scope(a))||gen!=CloudTvSession.get(a).generation()||a.config!=cfg){d.dismiss();return;}
-                Cms.Site site=cfg.sites.get(i);if(!allowed(site)){a.toast("本设备不支持此线路");return;}
+                Cms.Site site=cfg.sites.get(i);String issue=unavailableReason(site);if(!issue.isEmpty()){a.toast(issue);return;}
                 d.dismiss();activate(a,cfg,site,gen);
             }).setNegativeButton("关闭",null).show();
     }

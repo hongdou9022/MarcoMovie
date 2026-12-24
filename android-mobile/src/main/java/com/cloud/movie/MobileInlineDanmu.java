@@ -33,7 +33,8 @@ final class MobileInlineDanmu {
         this.owner = owner;
         session = CloudTvSession.get(a);
         layer = new FrameLayout(a);
-        layer.setPadding(0, a.dp(38), 0, 0);
+        // Controls are a transient overlay. Permanently reserving their height costs
+        // up to two scrolling lanes in a phone's 16:9 inline viewport.
         toggle = new FrameLayout(a);
         toggle.setTag("inline-danmaku-toggle");
         icon = MobileIcons.create(a, MobileIcons.IC_PLAYER_DANMU, 19f, 0xffffffff);
@@ -64,7 +65,6 @@ final class MobileInlineDanmu {
 
     void setPip(boolean inPip) {
         pip = inPip;
-        layer.setPadding(0, pip ? 0 : a.dp(38), 0, 0);
         if (view != null) view.setPipMode(pip);
     }
 
@@ -121,7 +121,7 @@ final class MobileInlineDanmu {
             return;
         }
         List<String> urls = PlaybackControls.collectResolvedDanmakuUrls(a, site, video, raw, resolved);
-        if (!urls.isEmpty() || !cfg.serverUrls.isEmpty()) a.mobileDanmu.cancel(site, video, raw);
+        if (!cfg.serverUrls.isEmpty()) a.mobileDanmu.cancel(site, video, raw);
         load(target, player, site, video, line, raw, resolved, cfg, position, urls, 0);
     }
 
@@ -142,7 +142,20 @@ final class MobileInlineDanmu {
                         private void next() {
                             load(target, player, site, video, line, raw, resolved, cfg, position, urls, index + 1);
                         }
-                        @Override public void loaded(int count) { if (count == 0) next(); }
+                        @Override public void loaded(int count) {
+                            if (!active(target, raw)) return;
+                            if (count == 0) {
+                                next();
+                                return;
+                            }
+                            int now = Math.max(0, player.getCurrentPosition());
+                            int direct = target.directWindowCount(now);
+                            if (cfg.serverUrls.isEmpty() && direct < MobileDanmuPlayback.DENSE_WINDOW) {
+                                loadBuiltin(target, player, site, video, line, raw, now, direct);
+                            } else {
+                                a.mobileDanmu.cancel(site, video, raw);
+                            }
+                        }
                         @Override public void error(String message) { next(); }
                     });
             return;
@@ -157,8 +170,16 @@ final class MobileInlineDanmu {
 
     private void loadBuiltin(DanmakuView target, MoviePlayer player, Cms.Site site,
             Cms.Video video, Cms.Line line, Cms.Episode raw, int position) {
+        loadBuiltin(target, player, site, video, line, raw, position, -1);
+    }
+
+    // Keep the direct stream playing during comparison. A failed or poor match
+    // must not clear working comments or generate an unavailable message.
+    private void loadBuiltin(DanmakuView target, MoviePlayer player, Cms.Site site,
+            Cms.Video video, Cms.Line line, Cms.Episode raw, int position, int direct) {
         builtinRequest = a.mobileDanmu.attach(site, video, line, raw, position, (provider, best, failed) -> {
             if (!active(target, raw)) return;
+            if (direct >= 0 && (best == null || !a.mobileDanmu.richerThanDirect(direct))) return;
             if (best == null) {
                 unavailable(target, failed ? "弹幕来源暂不可用，请稍后重试"
                         : "未匹配到本集弹幕，可在全屏下手动匹配");
@@ -166,7 +187,7 @@ final class MobileInlineDanmu {
                 bind(target, player, provider, best);
             }
         });
-        if (builtinRequest == null && active(target, raw)) unavailable(target, "当前片源没有可用弹幕");
+        if (direct < 0 && builtinRequest == null && active(target, raw)) unavailable(target, "当前片源没有可用弹幕");
     }
 
     private void unavailable(DanmakuView target, String message) {
@@ -219,6 +240,10 @@ final class MobileInlineDanmu {
         target.attachSegmentCache(cache);
         cache.bindSession(best.boundEpisodeId);
         cache.onPlaybackTick(Math.max(0, player.getCurrentPosition()), player.isPlaying());
+    }
+
+    boolean playingAutomatic(Cms.Site site, Cms.Video video, Cms.Episode raw) {
+        return cache != null && view != null && a.mobileDanmu.keepAutomatic(site, video, raw);
     }
 
     // Decoder changes and full-screen handoffs may still use the current episode's warm job.

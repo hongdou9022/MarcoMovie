@@ -16,12 +16,18 @@ final class MobileDanmuPlayback {
         void complete(MobileDanmuProvider provider, Candidate candidate, boolean sourceFailed);
     }
 
+    // A 30s segment with less than one comment per second is worth comparing.
+    // Do not swap sources for a marginal gain or for the length of an entire XML file.
+    static final int DENSE_WINDOW = 30;
+
     private static final class Job {
         final String key;
         final long epoch;
         final CancellationToken token = new CancellationToken();
         Ready ready;
         Candidate result;
+        int window, count;
+        Candidate sparsePreview;
         volatile boolean finished;
         // Worker-only handoff between the first exact group and the full catalog.
         boolean triedPreview, settled;
@@ -136,6 +142,18 @@ final class MobileDanmuPlayback {
                 && current.key.equals(key(site, video, ep))) stop();
     }
 
+    boolean keepAutomatic(Cms.Site site, Cms.Video video, Cms.Episode ep) {
+        return current != null && current.finished && current.result != null
+                && !current.token.isCancelled() && current.count >= DENSE_WINDOW
+                && available(site, video, ep) && current.key.equals(key(site, video, ep))
+                && current.epoch == CloudTvSession.get(a).generation();
+    }
+
+    boolean richerThanDirect(int directCount) {
+        return current != null && current.result != null
+                && current.count >= Math.max(4, directCount * 2);
+    }
+
     void warm(Cms.Site site, Cms.Video video, Cms.Line line, Cms.Episode ep, int position) {
         stop();
         if (!available(site, video, ep)) return;
@@ -152,7 +170,10 @@ final class MobileDanmuPlayback {
         if (!available(site, video, ep)) return null;
         MobileDanmuProvider p = provider();
         String key = key(site, video, ep);
-        if (current != null && current.key.equals(key) && !current.token.isCancelled()) {
+        int window = Math.max(0, position) / 30000;
+        if (current != null && current.key.equals(key) && !current.token.isCancelled()
+                && current.window == window && (!current.finished || (current.result != null
+                        && p.canReopen(current.result.boundEpisodeId)))) {
             current.ready = callback;
             if (current.finished) deliver(current, site, video, ep);
             return current == null ? null : current.token;
@@ -168,7 +189,7 @@ final class MobileDanmuPlayback {
         boolean movie = (video.tmdbMovieId != null && !video.tmdbMovieId.isEmpty())
                 || (line != null && line.episodes.size() == 1 && video.genre != null
                         && video.genre.contains("电影"));
-        int window = Math.max(0, position) / 30000;
+        job.window = window;
         trace("phase=start");
         a.worker.execute(() -> {
             Candidate chosen = null;
@@ -198,7 +219,11 @@ final class MobileDanmuPlayback {
                                             job.failure(failed);
                                             return;
                                         }
-                                        if (size == 0) return;
+                                        job.count = size;
+                                        if (size < DENSE_WINDOW) {
+                                            if (size > 0) job.sparsePreview = fast;
+                                            return;
+                                        }
                                         trace("phase=fast-ready count=" + size);
                                         finish(job, site, video, ep, fast);
                                     }
@@ -212,27 +237,29 @@ final class MobileDanmuPlayback {
                     if (job.settled || job.token.isCancelled()) return;
                     job.triedPreview = true;
                 }
-                Candidate sparse = null;
+                chosen = job.sparsePreview;
+                int bestCount = chosen == null ? -1 : job.count;
                 for (Candidate candidate : candidates) {
                     if (candidate == null) break;
                     job.token.throwIfCancelled();
-                    if (candidate.boundEpisodeId.equals(job.failedPreview)) continue;
+                    if (candidate.boundEpisodeId.equals(job.failedPreview)
+                            || (job.sparsePreview != null && candidate.boundEpisodeId.equals(
+                                    job.sparsePreview.boundEpisodeId))) continue;
                     try {
                         DanmuProvider.EpisodeSession session = p.openSession(candidate.boundEpisodeId, job.token);
                         int count = p.fetchWindow(session, window, job.token).size();
-                        if (count == 0 && candidates.size() > 1) {
-                            if (sparse == null) sparse = candidate;
-                            continue;
+                        if (count > bestCount) {
+                            bestCount = count;
+                            job.count = count;
+                            chosen = candidate;
                         }
-                        trace("phase=ready segmented=" + session.segmented + " count=" + count);
-                        chosen = candidate;
-                        break;
+                        if (count >= DENSE_WINDOW) break;
                     } catch (IOException unavailable) {
                         job.token.throwIfCancelled();
                         job.failure(unavailable);
                     }
                 }
-                if (chosen == null) chosen = sparse;
+                if (chosen != null) trace("phase=ready count=" + job.count);
             } catch (IOException | RuntimeException ignored) {
                 job.sourceFailed = true;
                 if (!job.token.isCancelled()) trace("phase=match-failed");
@@ -249,7 +276,8 @@ final class MobileDanmuPlayback {
         }
         a.ui.post(() -> {
             if (current != job || job.finished || job.token.isCancelled()) return;
-            job.result = result;
+            // A catalog timeout must not discard an exact preview already loaded.
+            job.result = result != null ? result : job.sparsePreview;
             job.finished = true;
             deliver(job, site, video, ep);
         });

@@ -229,6 +229,19 @@ for path,method in [('/api/v2/me/follow','put'),('/api/v2/me/selections','patch'
 route('/api/v2/admin/custom-lines','post','admin','CustomLineWrite','SavedLine')
 route('/api/v2/admin/custom-lines/{id}','patch','admin','CustomLineWrite','SavedLine')
 conflict('admin/custom-lines/{id}','patch','A saved line cannot switch between live and on-demand.')
+schedule_path='/api/v2/me/series-schedule'
+schemas['SeriesEntry']=obj(dict(title=dict(STR,maxLength=100),days=dict(type='integer',minimum=0,maximum=127,description='Weekday bits, Monday = 1 through Sunday = 64. Zero means unscheduled.'),year=dict(STR,pattern='^[0-9]{4}$'),site=dict(STR,pattern='^ct_[A-Za-z0-9_-]{1,100}$'),vod=dict(STR,pattern='^[A-Za-z0-9._-]{1,128}$')),['title','days'])
+series_items=dict(type='array',maxItems=200,items=ref('SeriesEntry'))
+schemas['SeriesScheduleWrite']=obj(dict(items=series_items))
+schemas['SeriesSchedule']=obj(dict(revision=REV,items=series_items))
+route(schedule_path,'get patch','bound-android','SeriesScheduleWrite','SeriesSchedule')
+for op in paths[schedule_path].values():
+    op['security']=[{'bearer':[]}]
+    op['description']='Account schedule only. Titles are unique. Public managed site and video identifiers must be provided together. Devices check release status locally.'
+paths[schedule_path]['get']['responses']['304']={'description':'Schedule has not changed.'}
+paths[schedule_path]['patch']['parameters'].append(dict(name='If-Match',required=True,schema=STR,**{'in':'header'}))
+paths[schedule_path]['patch']['responses']['412']={'description':'Schedule changed. Read and merge before retrying.'}
+paths[schedule_path]['patch']['responses']['428']={'description':'A quoted revision is required.'}
 media_path='/api/v2/me/media-settings'
 route(media_path,'get patch','web-only','MediaSettingsPatch','MediaSettings')
 for op in paths[media_path].values():

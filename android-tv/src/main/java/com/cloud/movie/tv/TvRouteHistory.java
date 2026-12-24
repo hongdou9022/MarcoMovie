@@ -1,43 +1,173 @@
 package com.cloud.movie.tv;
 
-import android.content.*;
-import android.net.*;
-import java.util.*;
-import org.json.*;
+import android.content.Context;
+import android.content.SharedPreferences;
+import android.net.ConnectivityManager;
+import android.net.NetworkInfo;
+import com.pilipala.source.PlaybackRouteStats;
+import java.util.ArrayList;
+import java.util.Collections;
+import java.util.HashMap;
+import java.util.Iterator;
+import java.util.List;
+import java.util.Map;
+import java.util.WeakHashMap;
+import org.json.JSONArray;
+import org.json.JSONObject;
 
-/** Local rolling quality journal for real TV playback. Ranking never bypasses episode/identity checks. */
+/** Private, passive VOD observations. No probing, raw identifiers or cloud writes. */
 final class TvRouteHistory {
- private static final long SPAN=14L*86400000;
- private static final WeakHashMap<MoviePlayer,String> lastEvent=new WeakHashMap<>();
- private static String net(MainActivity h){try{ConnectivityManager cm=(ConnectivityManager)h.getSystemService(Context.CONNECTIVITY_SERVICE);NetworkInfo n=cm.getActiveNetworkInfo();return n==null?"offline":n.getTypeName()+":"+cm.isActiveNetworkMetered();}catch(Exception e){return "unavailable";}}
- private static SharedPreferences storage(MainActivity h){return h.getSharedPreferences("tv.al14.route.stats",Context.MODE_PRIVATE);}
- private static String bucket(String site,String line,String network){return LibraryWire.label(site+"|"+network+"|"+line);}
- private static JSONArray data(SharedPreferences p,String key){try{return new JSONArray(p.getString(key,"[]"));}catch(Exception bad){return new JSONArray();}}
- static double score(double reliability,double smooth,double startup,double delivery,double site,double history){double[] a={reliability,smooth,startup,delivery,site,history};int[] w={30,25,15,10,10,10};double s=0;for(int i=0;i<w.length;i++)s+=w[i]*Math.min(1,Math.max(0,a[i]));return s/100.;}
- static void sample(MainActivity h,MoviePlayer p,String site,String vod,Cms.Line line,String episode,int kind){
-  if(h==null||h.privateMode||line==null||p==null||site==null||!site.startsWith("ct@"))return;
-  if(kind==1&&(!p.isPlaying()||p.getFirstFrameMs()<0||p.getCurrentPosition()<1000))return;
-  String session=site+'\t'+vod+'\t'+line.name+'\t'+episode+'#';synchronized(lastEvent){String old=lastEvent.get(p);if(old!=null&&old.startsWith(session)&&(kind==1||old.equals(session+kind)))return;lastEvent.put(p,session+kind);}
-  String id=bucket(site,line.name,net(h)),film=LibraryWire.label(vod),episodeId=LibraryWire.label(vod+"/"+episode);
-  if(!ViewingLibrary.identityReady(h,site))return;
-  try{long now=System.currentTimeMillis();SharedPreferences pref=storage(h);JSONArray records=data(pref,id),clean=new JSONArray();
-   for(int i=Math.max(0,records.length()-23);i<records.length();i++){JSONObject r=records.optJSONObject(i);if(r!=null&&r.optLong("t")>=now-SPAN)clean.put(r);}
-   JSONObject t=p.playbackTelemetry(),r=new JSONObject().put("t",now).put("k",kind).put("f",film).put("e",episodeId).put("startup",p.getFirstFrameMs());
-   long rate=t.optLong("bandwidth_estimate_bps"),bps=t.optLong("video_bitrate");if(rate>0&&bps>0)r.put("delivery",Math.min(1,rate/(bps*Math.max(.25,p.getSpeed()))));clean.put(r);
-   SharedPreferences.Editor ed=pref.edit();Map<String,?> keys=pref.getAll();if(keys.size()>=512&&!keys.containsKey(id)){long min=Long.MAX_VALUE;String drop=null;for(String k:keys.keySet()){JSONArray list=data(pref,k);JSONObject tail=list.optJSONObject(list.length()-1);long tm=tail==null?0:tail.optLong("t");if(tm<min){min=tm;drop=k;}}if(drop!=null)ed.remove(drop);}
-   ed.putString(id,clean.toString()).apply();
-  }catch(Exception ignored){}
- }
- static List<Cms.Line> prioritize(MainActivity host,Cms.Site site,Cms.Video title,Cms.Episode ep,List<Cms.Line> candidates){
-  if(host==null||site==null||title==null||!ViewingLibrary.identityReady(host,site.key))return candidates;
-  List<Cms.Line> ranked=new ArrayList<>();Map<Cms.Line,Double> values=new HashMap<>();long now=System.currentTimeMillis();String network=net(host),film=LibraryWire.label(title.id),episode=LibraryWire.label(title.id+"/"+(ep==null?"":ep.name));SharedPreferences pref=storage(host);
-  for(Cms.Line l:candidates){if(l==null)continue;JSONArray log=data(pref,bucket(site.key,l.name,network));int passes=0,failures=0,stalls=0,startN=2,rateN=2,recent=0;double wait=1,rate=1,seen=.5;boolean skip=false;
-   for(int i=0;i<log.length();i++){JSONObject x=log.optJSONObject(i);if(x==null)continue;long age=now-x.optLong("t");if(age<0||age>SPAN)continue;
-    switch(x.optInt("k")){case 0:failures++;if(age<900000){recent++;if(age<600000&&episode.equals(x.optString("e")))skip=true;}break;
-     case 1:passes++;if(film.equals(x.optString("f")))seen=1;if(x.optLong("startup",-1)>=0){wait+=Math.max(0,1-x.optLong("startup")/12000.);startN++;}if(x.has("delivery")){rate+=x.optDouble("delivery");rateN++;}break;case 2:stalls++;break;default:break;}
-   }
-   if(skip||recent>=2)continue;values.put(l,score((passes+1.)/(2+passes+failures),(passes+1.)/(2+passes+stalls),wait/startN,rate/rateN,.5,seen));ranked.add(l);
-  }
-  ranked.sort((a,b)->Double.compare(values.get(b),values.get(a)));return ranked;
- }
+    private static final Map<MoviePlayer, String> sampled = new WeakHashMap<>();
+
+    private static String network(MainActivity a) {
+        try {
+            ConnectivityManager m = (ConnectivityManager) a.getSystemService(Context.CONNECTIVITY_SERVICE);
+            NetworkInfo n = m == null ? null : m.getActiveNetworkInfo();
+            return n == null ? "offline" : n.getTypeName() + ":" + m.isActiveNetworkMetered();
+        } catch (Exception | LinkageError unavailable) {
+            return "unavailable";
+        }
+    }
+
+    // CloudTV keys already include the account owner. Local observations work with
+    // both library versions and when viewing-history sync is off.
+    private static boolean eligible(MainActivity a, String site) {
+        return a != null && !a.privateMode && site != null && !site.isEmpty()
+                && !"live".equals(site) && !"download".equals(site);
+    }
+
+    private static String key(String site, String line, String net) {
+        return LibraryWire.label(site + "|" + net + "|" + line);
+    }
+
+    private static String siteKey(String site, String net) {
+        return LibraryWire.label("site\n" + site + "\n" + net);
+    }
+
+    private static SharedPreferences prefs(MainActivity a) {
+        return a.getSharedPreferences("tv.al14.route.stats", Context.MODE_PRIVATE);
+    }
+
+    static double score(double success, double fluency, double frame, double bandwidth, double website, double title) {
+        return PlaybackRouteStats.score(success, fluency, frame, bandwidth, website, title);
+    }
+
+    static void unresolved(MainActivity a, Cms.Site site, Cms.Video video, Cms.Line line, Cms.Episode episode) {
+        if (site != null && video != null && episode != null) {
+            sample(a, null, site.key, video.id, line, episode.name, 0);
+        }
+    }
+
+    // 0 = exhausted playback attempt, 1 = playing, 2 = prolonged buffering.
+    static void sample(MainActivity a, MoviePlayer player, String site, String vod,
+            Cms.Line line, String episode, int outcome) {
+        if (!eligible(a, site) || (player == null && outcome != 0) || line == null || vod == null) return;
+        try {
+            String route = line.name == null ? "" : line.name;
+            String mark = site + '\t' + vod + '\t' + route + '\t' + episode + '#';
+            synchronized (sampled) {
+                String state = player == null ? null : sampled.get(player);
+                if (state != null && state.startsWith(mark)
+                        && (outcome == 1 || state.equals(mark + outcome))) return;
+            }
+            long delay = player == null ? -1 : player.getFirstFrameMs();
+            if (outcome == 1 && (delay < 0 || !player.isPlaying()
+                    || player.getCurrentPosition() < 1000)) return;
+            String net = network(a);
+            if ("offline".equals(net) && outcome != 1) return;
+            int pixels = 0;
+            double throughput = -1;
+            if (outcome == 1) {
+                JSONObject d = player.playbackTelemetry();
+                long rate = d.optLong("bandwidth_estimate_bps"), bitrate = d.optLong("video_bitrate");
+                if (rate > 0 && bitrate > 0) {
+                    throughput = Math.min(1, rate / (Math.max(.25, player.getSpeed()) * bitrate));
+                }
+                int width = d.optInt("width"), height = d.optInt("height");
+                if (width <= 0 || height <= 0) {
+                    width = player.getVideoWidth();
+                    height = player.getVideoHeight();
+                }
+                if (width > 0 && height > 0) pixels = Math.min(width, height);
+            }
+            long now = System.currentTimeMillis();
+            JSONObject row = new JSONObject().put("t", now).put("k", outcome)
+                    .put("startup", delay).put("f", LibraryWire.label(vod))
+                    .put("e", LibraryWire.label(vod + "/" + episode)).put("pixels", pixels);
+            if (throughput >= 0) row.put("delivery", throughput);
+            PlaybackRouteStats.save(prefs(a), key(site, route, net), siteKey(site, net), now, row);
+            synchronized (sampled) {
+                if (player != null) sampled.put(player, mark + outcome);
+            }
+        } catch (Exception ignored) {
+            // A released decoder or unavailable preferences cannot break playback.
+        }
+    }
+
+    /** One network lookup and one score per site for the whole automatic selection. */
+    static final class Sites {
+        private final MainActivity host;
+        private final String net;
+        private final long now = System.currentTimeMillis();
+        private final Map<String, Integer> scores = new HashMap<>();
+
+        Sites(MainActivity a) {
+            host = a;
+            net = a == null || a.privateMode ? null : network(a);
+        }
+
+        int priority(Cms.Site site) {
+            if (net == null || site == null || !eligible(host, site.key)) return 50;
+            Integer cached = scores.get(site.key);
+            if (cached != null) return cached;
+            int value = 50;
+            try {
+                if (SourcePreferences.isPreferred(host, site)) {
+                    value = 101;
+                } else {
+                    JSONArray rows = PlaybackRouteStats.load(prefs(host), siteKey(site.key, net));
+                    value = (int) Math.round(100 * PlaybackRouteStats.expected(rows, now, null, null));
+                }
+            } catch (RuntimeException ignored) {
+                // Fall back to the configured source order.
+            }
+            scores.put(site.key, value);
+            return value;
+        }
+
+        void prioritize(List<Cms.Site> sites) {
+            if (sites != null && sites.size() > 1 && net != null) {
+                Collections.sort(sites, (x, y) -> Integer.compare(priority(y), priority(x)));
+            }
+        }
+    }
+
+    /** Keep manual selection and bookmarks outside this automatic route comparator. */
+    static List<Cms.Line> prioritize(MainActivity a, Cms.Site site, Cms.Video vod,
+            Cms.Episode episode, List<Cms.Line> candidates) {
+        if (candidates == null || candidates.isEmpty() || site == null || vod == null
+                || !eligible(a, site.key)) return candidates;
+        List<Cms.Line> order = new ArrayList<>(candidates);
+        try {
+            String net = network(a), film = LibraryWire.label(String.valueOf(vod.id));
+            String ep = episode == null ? null : LibraryWire.label(vod.id + "/" + episode.name);
+            long now = System.currentTimeMillis();
+            Map<Cms.Line, Double> scores = new HashMap<>();
+            for (Iterator<Cms.Line> it = order.iterator(); it.hasNext();) {
+                Cms.Line line = it.next();
+                if (line == null || line.episodes.isEmpty()) {
+                    it.remove();
+                    continue;
+                }
+                JSONArray rows = PlaybackRouteStats.load(prefs(a), key(site.key, line.name == null ? "" : line.name, net));
+                double value = PlaybackRouteStats.expected(rows, now, film, ep);
+                if (value < 0 && episode != null) it.remove();
+                else scores.put(line, value);
+            }
+            Collections.sort(order, (x, y) -> Double.compare(scores.get(y), scores.get(x)));
+        } catch (RuntimeException ignored) {
+            return candidates;
+        }
+        return order;
+    }
 }

@@ -263,6 +263,10 @@ final class MobileDanmuProvider implements DanmuProvider {
         return null;
     }
 
+    boolean canReopen(String ref) {
+        return sessions.get(ref) != null || urls.get(ref) != null;
+    }
+
     @Override public EpisodeSession openSession(String ref,CancellationToken token) throws IOException {
         token.throwIfCancelled();
         EpisodeSession hit=sessions.get(ref);
@@ -325,12 +329,14 @@ final class MobileDanmuProvider implements DanmuProvider {
                 int at=(int)(item.timeMs/WINDOW);
                 if(at>last)break;
                 List<DanmuItem> slice=slices.get(at);
-                if(slice!=null && slice.size()<1500)slice.add(item);
+                if(slice!=null)slice.add(item);
             }
             token.throwIfCancelled();
-            for(Map.Entry<Integer,List<DanmuItem>> entry:slices.entrySet())
-                windows.put(ref+"#"+entry.getKey(),Collections.unmodifiableList(entry.getValue()));
-            return Collections.unmodifiableList(slices.get(index));
+            for(Map.Entry<Integer,List<DanmuItem>> entry:slices.entrySet()) {
+                entry.setValue(DanmuSegmentCache.boundWindowItems(entry.getValue()));
+                windows.put(ref+"#"+entry.getKey(),entry.getValue());
+            }
+            return slices.get(index);
         }finally{
             synchronized(loading){
                 loading.remove(ref);

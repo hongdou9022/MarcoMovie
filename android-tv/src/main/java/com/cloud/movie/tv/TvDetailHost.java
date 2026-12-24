@@ -104,7 +104,7 @@ final class TvDetailHost {
                 return;
             }
             WatchHistory.Entry saved = bookmark[0];
-            int[] selection = initialSelection(video,saved,a.prefs.getString(Prefs.PREFERRED_LINE,""),
+            int[] selection = selectionFor(a, selected, video, saved,
                     screen.selection,a.prefs.getBoolean(Prefs.EPISODES_DESCENDING,false));
             int index = readyLineIndex(video.lines,selection[0]);
             Cms.Line line = index < 0 ? null : video.lines.get(index);
@@ -691,6 +691,15 @@ final class TvDetailHost {
         return false;
     }
 
+    static int[] selectionFor(MainActivity a, Cms.Site site, Cms.Video video,
+            WatchHistory.Entry bookmark, EpisodeSelection saved, boolean descending) {
+        if (bookmark != null || (saved != null && saved.selected) || !hasPlayableLines(video)) {
+            String pref = a.prefs == null ? "" : a.prefs.getString(Prefs.PREFERRED_LINE, "");
+            return initialSelection(video, bookmark, pref, saved, descending);
+        }
+        return new int[]{readyLineIndex(video.lines, SourcePreferences.lineIndex(a, site, video)), 0};
+    }
+
     static int[] initialSelection(
             Cms.Video video,
             WatchHistory.Entry bookmark,
@@ -1192,10 +1201,7 @@ final class TvDetailHost {
             return;
         }
         int[] selection =
-                initialSelection(
-                        video,
-                        bookmark,
-                        a.prefs.getString(Prefs.PREFERRED_LINE, ""),
+                selectionFor(a, site, video, bookmark,
                         screen.selection,
                         a.prefs.getBoolean(Prefs.EPISODES_DESCENDING, false));
         showEpisodesDialog(
@@ -1207,10 +1213,7 @@ final class TvDetailHost {
                 () -> {
                     if (!hasPlayableLines(video)) return;
                     int[] updated =
-                            initialSelection(
-                                    video,
-                                    bookmark,
-                                    a.prefs.getString(Prefs.PREFERRED_LINE, ""),
+                            selectionFor(a, site, video, bookmark,
                                     screen.selection,
                                     a.prefs.getBoolean(Prefs.EPISODES_DESCENDING, false));
                     Cms.Line activeLine = video.lines.get(updated[0]);
@@ -1254,10 +1257,7 @@ final class TvDetailHost {
         final Cms.Video v = activeVideo[0];
         int[] sel =
                 hasPlayableLines(v)
-                        ? initialSelection(
-                                v,
-                                activeBookmark[0],
-                                a.prefs.getString(Prefs.PREFERRED_LINE, ""),
+                        ? selectionFor(a, s, v, activeBookmark[0],
                                 screen.selection,
                                 a.prefs.getBoolean(Prefs.EPISODES_DESCENDING, false))
                         : new int[] {0, 0};
@@ -1421,15 +1421,11 @@ final class TvDetailHost {
                     activeBookmark[0] = bm;
 
                     // Align line + episode cleanly with the previously selected line/episode
-                    String prefLine = a.prefs.getString(Prefs.PREFERRED_LINE, "");
                     int targetLineIdx =
-                            readyLineIndex(
-                                    loaded.lines,
-                                    SourcePreferences.matchPreferredLineIndex(
-                                            loaded.lines, prefLine));
+                            readyLineIndex(loaded.lines, SourcePreferences.lineIndex(a, cand.site, loaded));
                     boolean descending = a.prefs.getBoolean(Prefs.EPISODES_DESCENDING, false);
                     if (bm != null) {
-                        int[] bmSel = initialSelection(loaded, bm, prefLine, null, descending);
+                        int[] bmSel = selectionFor(a, cand.site, loaded, bm, null, descending);
                         targetLineIdx = bmSel[0];
                         Cms.Line bmLine = loaded.lines.get(targetLineIdx);
                         int epCnt =
@@ -1463,7 +1459,7 @@ final class TvDetailHost {
                     }
 
                     int[] sel =
-                            initialSelection(loaded, bm, prefLine, screen.selection, descending);
+                            selectionFor(a, cand.site, loaded, bm, screen.selection, descending);
                     Cms.Line activeLine = loaded.lines.get(sel[0]);
                     Cms.Episode activeEp = resolveActiveEpisode(activeLine, bm);
                     String fileCap =
@@ -1577,6 +1573,10 @@ final class TvDetailHost {
                         primaryKey,
                         excludeKey,
                         bindFirstPlayable ? allSources.size() : INLINE_PRE_SEARCH_MAX_SOURCES);
+        final TvRouteHistory.Sites playScores = new TvRouteHistory.Sites(a);
+        if (bindFirstPlayable) playScores.prioritize(orderedSites);
+        final int bestPriority = orderedSites.isEmpty() ? 50 : playScores.priority(orderedSites.get(0));
+        final boolean[] waitStarted = {false}, waitEnded = {false};
         final int firstBatchSize = Math.min(INLINE_PRE_SEARCH_MAX_SOURCES, orderedSites.size());
         final List<Cms.Site> targetSites = orderedSites.subList(0, firstBatchSize);
         final List<Cms.Site> remainingSites =
@@ -1634,13 +1634,30 @@ final class TvDetailHost {
                     for (SourceCandidate c : snap) {
                         if (c == null || c.site == null || c.site.key == null) continue;
                         if (failedBindKeys.contains(c.key())) continue;
-                        if (Cms.hasReadyLines(c.effectiveVideo())) {
+                        boolean ready = Cms.hasReadyLines(c.effectiveVideo());
+                        boolean currentReady = nextCand != null && Cms.hasReadyLines(nextCand.effectiveVideo());
+                        if (nextCand == null || (ready && !currentReady)
+                                || (ready == currentReady && c.matchScore == nextCand.matchScore
+                                        && playScores.priority(c.site) > playScores.priority(nextCand.site))) {
                             nextCand = c;
-                            break;
                         }
-                        if (nextCand == null) nextCand = c;
                     }
                     if (nextCand != null) {
+                        // Other probes keep running. Never delay an equally good first match,
+                        // or replace a selection made during this short automatic-start window.
+                        if (!waitEnded[0] && playScores.priority(nextCand.site) < bestPriority
+                                && session.completedCount < session.totalPlanned) {
+                            if (!waitStarted[0]) {
+                                waitStarted[0] = true;
+                                int expected = activeSourceRequestSerial[0];
+                                a.ui.postDelayed(() -> {
+                                    waitEnded[0] = true;
+                                    if (expected == activeSourceRequestSerial[0]) tryAutoBindNextRef[0].run();
+                                }, 180L);
+                            }
+                            return;
+                        }
+                        waitEnded[0] = true;
                         final SourceCandidate chosenCand = nextCand;
                         final int expectedAttemptSerial = activeSourceRequestSerial[0] + 1;
                         inFlightAutoBindSerial[0] = expectedAttemptSerial;
@@ -2273,10 +2290,7 @@ final class TvDetailHost {
 
         int[] initSel =
                 initiallyPlayable
-                        ? initialSelection(
-                                initialVideo,
-                                activeBookmark[0],
-                                a.prefs.getString(Prefs.PREFERRED_LINE, ""),
+                        ? selectionFor(a, site, initialVideo, activeBookmark[0],
                                 screen.selection,
                                 a.prefs.getBoolean(Prefs.EPISODES_DESCENDING, false))
                         : new int[] {0, 0};
@@ -2344,10 +2358,7 @@ final class TvDetailHost {
                                 }
                                 WatchHistory.Entry bm = activeBookmark[0];
                                 int[] sel =
-                                        initialSelection(
-                                                v,
-                                                bm,
-                                                a.prefs.getString(Prefs.PREFERRED_LINE, ""),
+                                        selectionFor(a, s, v, bm,
                                                 screen.selection,
                                                 a.prefs.getBoolean(
                                                         Prefs.EPISODES_DESCENDING, false));
@@ -2605,10 +2616,7 @@ final class TvDetailHost {
                     boolean playable = hasPlayableLines(resolved);
                     int[] sel =
                             playable
-                                    ? initialSelection(
-                                            resolved,
-                                            bm,
-                                            a.prefs.getString(Prefs.PREFERRED_LINE, ""),
+                                    ? selectionFor(a, site, resolved, bm,
                                             screen.selection,
                                             a.prefs.getBoolean(Prefs.EPISODES_DESCENDING, false))
                                     : new int[] {0, 0};
@@ -3211,10 +3219,7 @@ final class TvDetailHost {
                                 }
                                 WatchHistory.Entry bm = activeBookmark[0];
                                 int[] sel =
-                                        initialSelection(
-                                                v,
-                                                bm,
-                                                a.prefs.getString(Prefs.PREFERRED_LINE, ""),
+                                        selectionFor(a, s, v, bm,
                                                 screen.selection,
                                                 a.prefs.getBoolean(
                                                         Prefs.EPISODES_DESCENDING, false));

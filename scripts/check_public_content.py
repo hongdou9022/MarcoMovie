@@ -55,6 +55,10 @@ TV_DANMU_HOSTS = {
 # not suppress any of the private-value checks above the URL review below.
 # Public references are exact document URLs, not a general allowlist for a host.
 _REFERENCE_URLS = {
+    # Canonical episode page prefix. MobileDanmuRuntime checks the host and VID before use.
+    'android-mobile/src/main/java/com/cloud/movie/MobileDanmuRuntime.java': {
+        'https://v.youku.com/v_show/id_',
+    },
     'docs/client-upgrade/android-library/al14-build-recovery.md': {
         'https://developer.android.com/reference/java/util/function/BooleanSupplier',
     },
@@ -98,6 +102,11 @@ for edition, prefix in (('android-mobile', 'Mobile'), ('android-tv', 'Tv')):
         'https://v.youku.com/v_show/id_sample.html', 'https://www.iqiyi.com/v_1234.html',
         'https://www.iqiyi.com/v_1234.html@-5',
     }
+
+_REFERENCE_URLS['android-mobile/tests/MobileDanmuRuntimeChecks.java'].update({
+    'https://v.youku.com/video?', 'https://v.youku.com/v_show/id_X1234==.html',
+    'https://www.iqiyi.com/video?vid=X1234%3D%3D',
+})
 
 TEST_AUTHORITIES = {
     # npm tarballs and package funding metadata, scoped to this lockfile.

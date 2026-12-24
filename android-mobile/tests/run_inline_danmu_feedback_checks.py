@@ -74,7 +74,9 @@ class DanmakuView {
     void enabled(boolean b) { enabled = b; }
     void close() { closed = true; }
     static Object sanitizeDanmakuHeaders(String u,String s,Object h) { return h; }
-    void load(String u,Object h,Listener l) { l.error("internal"); }
+    static int direct = -1;
+    int directWindowCount(int pos) { return direct; }
+    void load(String u,Object h,Listener l) { l.loaded(2000); }
 }
 class DanmuSegmentCache {
     static int binds;
@@ -116,9 +118,15 @@ class DanmuSettingsPanel {
 class PlaybackControls {
     static DanmuConfig withSubscriptionDanmuServers(MainActivity a,Cms.Site s,DanmuConfig c) { return c; }
     static boolean shouldApplyAsyncMatchResult(DanmuConfig old,DanmuConfig now) { return now.enabled; }
-    static List<String> collectResolvedDanmakuUrls(Object... args) { return Collections.emptyList(); }
+    static List<String> collectResolvedDanmakuUrls(Object... args) {
+        return DanmakuView.direct < 0 ? Collections.emptyList() : Collections.singletonList("direct");
+    }
 }
+class MobileDanmuPlayback { static final int DENSE_WINDOW = 30; }
 class Requests {
+    int comments;
+    boolean keepAutomatic(Object... args) { return comments >= MobileDanmuPlayback.DENSE_WINDOW; }
+    boolean richerThanDirect(int n) { return comments >= Math.max(4, 2*n); }
     interface Ready { void done(DanmuProvider p,Candidate c,boolean failed); }
     Ready reply;
     boolean disabled;
@@ -207,6 +215,26 @@ public final class InlineFeedbackChecks {
         custom.a.cfg.serverUrls.add("test");
         custom.attach(true);
         check(custom.a.messages.get(1).equals("未取得本集弹幕，请检查自定义服务"));
+        for (int count : new int[]{0, 6, 122}) {
+            InlineFeedbackChecks f = new InlineFeedbackChecks();
+            DanmakuView.direct = 5;
+            f.a.mobileDanmu.comments = count;
+            int before = DanmuSegmentCache.binds;
+            f.attach(true);
+            f.a.mobileDanmu.reply.done(new DanmuProvider(), count == 0 ? null : new Candidate(), count == 0);
+            check(f.a.messages.size() == 1);
+            check((DanmuSegmentCache.binds > before) == (count == 122));
+            check(f.layer.playingAutomatic(f.site, f.video, f.a.activeEpisode) == (count == 122));
+        }
+        DanmakuView.direct = 40;
+        InlineFeedbackChecks dense = new InlineFeedbackChecks();
+        dense.attach(true);
+        check(dense.a.mobileDanmu.reply == null);
+        DanmakuView.direct = 2;
+        InlineFeedbackChecks customDirect = new InlineFeedbackChecks();
+        customDirect.a.cfg.serverUrls.add("user");
+        customDirect.attach(true);
+        check(customDirect.a.mobileDanmu.reply == null);
         System.out.println("PASS inline danmu feedback, silent autoplay, cancellation and account guards");
     }
 }

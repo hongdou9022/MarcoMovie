@@ -82,6 +82,7 @@ public final class DanmuEngineChecks {
         testDefaultEmptyServerAndCrypto();
         testSourceBindingAndSsrfWhitelist();
         testBlockFilterAndReDoS();
+        testMobileInlineDensity();
         testCollisionFreeLinearKinematics();
         testTvP90AdaptiveDegradation();
         testSpeedBoostMonotonicReAnchorAndModePurge();
@@ -436,6 +437,38 @@ public final class DanmuEngineChecks {
         check(
                 BlockFilter.compile(manyRules).ruleCount() == 100,
                 "BlockFilter enforces 100-rule maximum");
+    }
+
+    private static void testMobileInlineDensity() {
+        // 360dp phone, 16:9 video, 3x density, 44dp reserved for captions.
+        int width = 1080, height = 606, safe = 132;
+        check(LayoutEngine.computeMaxRows(height, 0, safe, 0.75f, 60, 14) == 5,
+                "Three-quarter area is measured against the viewport, not the caption inset");
+        check(LayoutEngine.computeMaxRows(height, 0, safe, 0.50f, 60, 14) == 3,
+                "An explicitly selected half-screen profile still caps the scrolling rows");
+        check(LayoutEngine.computeMaxRows(height, 0, safe, 1, 42, 14) == 7
+                        && LayoutEngine.computeMaxRows(height, 0, safe, 1, 42, 4) == 4,
+                "Full mobile area keeps caption safety and respects a lower row limit");
+        List<DanmuItem> rows = new ArrayList<>();
+        for (int i = 0; i < 200; i++) {
+            rows.add(new DanmuItem("burst" + i, i * 150L, 1, 0xffffff,
+                    repeatChar('弹', 4 + (i * 11) % 15)));
+        }
+        LayoutEngine engine = new LayoutEngine();
+        java.util.Set<String> admitted = new java.util.HashSet<>();
+        boolean fits = true;
+        for (long ms = 0; ms < 30000; ms += 40) {
+            engine.step(ms, rows, width, height, 42f, 0, safe, 1, 14, 120,
+                    LayoutEngine.computeScrollDurationMs(false, 1.25f),
+                    true, true, true, text -> text.length() * 42f);
+            for (ActiveSlot slot : engine.getSlots()) {
+                if (!slot.active || slot.x >= width || slot.x + slot.widthPx <= 0) continue;
+                fits &= slot.y > 0 && slot.y + 42f * .22f <= height - safe;
+                admitted.add(slot.id);
+            }
+        }
+        check(fits && admitted.size() >= 75,
+                "Dense 30-second mobile fixture admits at least 75 entries above subtitles");
     }
 
     private static void testCollisionFreeLinearKinematics() {
@@ -1276,6 +1309,31 @@ public final class DanmuEngineChecks {
                         cache.isWindowCached(26) && cache.isWindowCached(27),
                         "3-window pinning preserves w-1 (26) and w (27) under heavy eviction");
             }
+            // A new view after switching players has no history of the preceding window.
+            for (boolean initiallyPaused : new boolean[] {false, true}) {
+                fetchedWindows.clear();
+                try (DanmuSegmentCache cache = new DanmuSegmentCache(
+                        new DandanplayProvider(origin, "", "", 4, 0L), 0L)) {
+                    cache.bindSession(boundId);
+                    cache.setTimeOffsetMs(2000L);
+                    if (initiallyPaused) {
+                        cache.onPlaybackTick(29500L, false);
+                        check(cache.awaitIdle(3000L) && cache.visibleWindowSnapshot(29500L).size() == 1,
+                                "Paused preparation loads only the target and primes the draw cache");
+                    }
+                    cache.onPlaybackTick(29500L, true);
+                    check(cache.awaitIdle(3000L) && fetchedWindows.equals(Arrays.asList(1, 0)),
+                            "Resume prioritizes the effective target then restores its preceding tail");
+                    List<DanmuItem> restored = cache.visibleWindowSnapshot(29500L);
+                    check(restored.size() == 2
+                                    && "crossing-boundary".equals(restored.get(0).text)
+                                    && "after-boundary".equals(restored.get(1).text),
+                            "Rebuilt view at 31.5s shows the same comments as continuous playback");
+                    cache.onPlaybackTick(133000L, true);
+                    check(cache.awaitIdle(3000L) && fetchedWindows.equals(Arrays.asList(1, 0, 4)),
+                            "A preceding window with no surviving comments is never requested");
+                }
+            }
         } finally {
             server.stop(0);
         }
@@ -1495,11 +1553,12 @@ public final class DanmuEngineChecks {
                 check(cache.awaitIdle(3000L), "Final seek target settled after 180ms debounce");
                 check(
                         requestedWindows.contains(10)
+                                && requestedWindows.indexOf(9) > requestedWindows.indexOf(10)
                                 && !requestedWindows.contains(2)
                                 && !requestedWindows.contains(4)
                                 && !requestedWindows.contains(6)
                                 && !requestedWindows.contains(8),
-                        "Only final target window 10 was fetched after seek storm");
+                        "Seek storm loads the settled target first and then its preceding tail");
                 List<DanmuItem> snap = cache.visibleWindowSnapshot(10 * 30000L + 5000L);
                 check(
                         snap.size() == 1 && "seek-win-10".equals(snap.get(0).text),

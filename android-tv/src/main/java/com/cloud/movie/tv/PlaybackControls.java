@@ -859,6 +859,8 @@ final class PlaybackControls {
         modernTv = a.isTvDevice() && a.prefs.getInt(Prefs.TV_PLAYER_STYLE, 0) == 0;
         site = s;
         video = v;
+        if (a.isTvDevice() && !a.privateMode && s!=null && !"live".equals(s.key))
+            new TvSeries(a).observed(s,v);
         resolved = ep;
         danmuOwner =
                 a.activeDanmuContext != null
@@ -2138,9 +2140,9 @@ final class PlaybackControls {
         Button subBtn = buttons.get(TvPlayerToolbarOrder.KEY_SUBTITLES);
         Button audioBtn = buttons.get(TvPlayerToolbarOrder.KEY_AUDIO_TRACKS);
         Button epgBtn = buttons.get(TvPlayerToolbarOrder.KEY_EPG);
-        if (nextBtn instanceof ModernIconButton)
+        if (nextBtn!=null)
             nextBtn.setVisibility(multiOrLive ? View.VISIBLE : View.GONE);
-        if (epBtn instanceof ModernIconButton)
+        if (epBtn!=null)
             epBtn.setVisibility(multiOrLive ? View.VISIBLE : View.GONE);
         if (linesBtn instanceof ModernIconButton)
             linesBtn.setVisibility(hasLinesCapability(live) ? View.VISIBLE : View.GONE);
@@ -3402,6 +3404,11 @@ final class PlaybackControls {
         return labels;
     }
 
+    private void editSeries() {
+        TvSeries series=new TvSeries(a);
+        TvSeriesPage.edit(a,series,series.followed(video),site,video,()->{});
+    }
+
     void chooseEpisodes() {
         int l = lineIndex();
         if (l < 0) {
@@ -3411,6 +3418,10 @@ final class PlaybackControls {
         Cms.Line line = video.lines.get(l);
         int total = line.episodes.size();
         int current = episodeIndex();
+        if (a.isTvDevice() && total==1 && !"live".equals(site.key)) {
+            chooseLine();
+            return;
+        }
         if (modernTv && total>0 && !"live".equals(site.key)
                 && TvHardwareCapability.isEffectiveEnabled(a,a.prefs,Prefs.TV_EPISODE_CARDS,true)) {
             WatchEpisodePanel.open(this,line,current,this::restoreToolbarFocusAfterSubmenu);
@@ -7445,15 +7456,22 @@ final class PlaybackControls {
             int tIdx = 0;
 
             // 1. 剧集与时间
-            final int tvPrevEpIdx = tIdx++;
-            epItems.add(
-                    TvPlayerMoreSheet.Item.action(
-                            tvPrevEpIdx,
-                            "上一集",
-                            "切换至上一集播放",
-                            () -> {
-                                if (!step(-1)) message("已经是第一集。", () -> more(tvPrevEpIdx));
-                            }));
+            if (a.activeLine!=null && a.activeLine.episodes.size()>1) {
+                final int tvPrevEpIdx = tIdx++;
+                epItems.add(
+                        TvPlayerMoreSheet.Item.action(
+                                tvPrevEpIdx,
+                                "上一集",
+                                "切换至上一集播放",
+                                () -> {
+                                    if (!step(-1)) message("已经是第一集。", () -> more(tvPrevEpIdx));
+                                }));
+            }
+            if (!a.privateMode && video!=null && video.title!=null && !"live".equals(site.key)) {
+                boolean following=new TvSeries(a).followed(video)!=null;
+                epItems.add(TvPlayerMoreSheet.Item.action(tIdx++,following?"管理追剧":"加入追剧",
+                        "每周排期与新集检查",this::editSeries));
+            }
             final int tvRestartIdx = tIdx++;
             epItems.add(
                     TvPlayerMoreSheet.Item.action(
@@ -7489,18 +7507,20 @@ final class PlaybackControls {
                             "以后播放沿用",
                             repeatLabels[repIdx],
                             () -> repeat(() -> more(tvRepeatIdx))));
-            final int tvAutoNextIdx = tIdx++;
-            epItems.add(
-                    TvPlayerMoreSheet.Item.toggle(
-                            tvAutoNextIdx,
-                            "自动下一集",
-                            "本集播完后自动连播下一集",
-                            autoNext,
-                            () -> {
-                                boolean nextVal = !a.prefs.getBoolean(Prefs.AUTO_NEXT, true);
-                                a.prefs.edit().putBoolean(Prefs.AUTO_NEXT, nextVal).apply();
-                                a.toast(nextVal ? "已开启自动播放下一集" : "已关闭自动播放下一集");
-                            }));
+            if (a.activeLine!=null && a.activeLine.episodes.size()>1) {
+                final int tvAutoNextIdx = tIdx++;
+                epItems.add(
+                        TvPlayerMoreSheet.Item.toggle(
+                                tvAutoNextIdx,
+                                "自动下一集",
+                                "本集播完后自动连播下一集",
+                                autoNext,
+                                () -> {
+                                    boolean nextVal = !a.prefs.getBoolean(Prefs.AUTO_NEXT, true);
+                                    a.prefs.edit().putBoolean(Prefs.AUTO_NEXT, nextVal).apply();
+                                    a.toast(nextVal ? "已开启自动播放下一集" : "已关闭自动播放下一集");
+                                }));
+            }
             final int tvSleepIdx = tIdx++;
             epItems.add(
                     TvPlayerMoreSheet.Item.nav(
@@ -7737,13 +7757,19 @@ final class PlaybackControls {
 
         // 1. 剧集与时间
         rows.add(PlayerBubble.Row.header("剧集与时间"));
-        final int prevEpIdx = idx++;
-        rows.add(PlayerBubble.Row.item(prevEpIdx, "上一集（本集）", false));
-        actions.add(
-                () -> {
-                    if (!step(-1)) message("已经是第一集。", () -> more(prevEpIdx));
-                });
-
+        if (a.activeLine!=null && a.activeLine.episodes.size()>1) {
+            final int prevEpIdx = idx++;
+            rows.add(PlayerBubble.Row.item(prevEpIdx, "上一集（本集）", false));
+            actions.add(
+                    () -> {
+                        if (!step(-1)) message("已经是第一集。", () -> more(prevEpIdx));
+                    });
+        }
+        if (!a.privateMode && video!=null && video.title!=null && !"live".equals(site.key)) {
+            boolean following=new TvSeries(a).followed(video)!=null;
+            rows.add(PlayerBubble.Row.item(idx++,following?"管理追剧":"加入追剧",false));
+            actions.add(this::editSeries);
+        }
         final int restartIdx = idx++;
         rows.add(PlayerBubble.Row.item(restartIdx, "从头重播（本集）", false));
         actions.add(
@@ -7771,17 +7797,18 @@ final class PlaybackControls {
                         repeatIdx, "循环播放 · " + repeatLabels[repIdx] + "（以后播放沿用）", false));
         actions.add(() -> repeat(() -> more(repeatIdx)));
 
-        final int autoNextIdx = idx++;
-        rows.add(
-                PlayerBubble.Row.item(
-                        autoNextIdx, "自动下一集：" + (autoNext ? "开启" : "关闭") + "（以后播放沿用）", autoNext));
-        actions.add(
-                () -> {
-                    boolean nextVal = !autoNext;
-                    a.prefs.edit().putBoolean(Prefs.AUTO_NEXT, nextVal).apply();
-                    a.toast(nextVal ? "已开启自动播放下一集（以后播放沿用）" : "已关闭自动播放下一集（以后播放沿用）");
-                });
-
+        if (a.activeLine!=null && a.activeLine.episodes.size()>1) {
+            final int autoNextIdx = idx++;
+            rows.add(
+                    PlayerBubble.Row.item(
+                            autoNextIdx, "自动下一集：" + (autoNext ? "开启" : "关闭") + "（以后播放沿用）", autoNext));
+            actions.add(
+                    () -> {
+                        boolean nextVal = !autoNext;
+                        a.prefs.edit().putBoolean(Prefs.AUTO_NEXT, nextVal).apply();
+                        a.toast(nextVal ? "已开启自动播放下一集（以后播放沿用）" : "已关闭自动播放下一集（以后播放沿用）");
+                    });
+        }
         final int sleepIdx = idx++;
         rows.add(PlayerBubble.Row.item(sleepIdx, "定时关闭 · " + sleepSummary, false));
         actions.add(() -> sleepTimerMenu(() -> more(sleepIdx)));

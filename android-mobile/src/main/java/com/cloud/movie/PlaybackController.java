@@ -723,7 +723,7 @@ final class PlaybackController {
                     && !BiliPlayback.matches(s, line, ep)
                     && v != null
                     && v.lines != null) {
-                for (Cms.Line sibling : v.lines) {
+                for (Cms.Line sibling : MobileLineJournal.ranked(a, s, v, line, ep, v.lines)) {
                     if (sibling == line || PlaybackLineSelection.tried(ep, line)
                             .contains(PlaybackLineSelection.lineKey(sibling))) continue;
                     Cms.Episode match = findMatchingEpisode(sibling, line, ep);
@@ -889,7 +889,7 @@ final class PlaybackController {
                                                         explicitUserLineChoice))) {
                                     java.util.Set<String> triedLines = PlaybackLineSelection.tried(ep, line);
                                     int hops = ep.media == null ? 0 : ep.media.optInt("_lineHopCount", 0);
-                                    for (Cms.Line altLine : v.lines) {
+                                    for (Cms.Line altLine : MobileLineJournal.ranked(a, s, v, line, ep, v.lines)) {
                                         if (hops >= 3) break;
                                         String routeKey = PlaybackLineSelection.lineKey(altLine);
                                         if (routeKey.isEmpty() || triedLines.contains(routeKey)) continue;
@@ -978,6 +978,9 @@ final class PlaybackController {
                                             }
                                             try {
                                                 if (switchedLine) {
+                                                    if (ep != null && !looksLikeNetdiskLine(s, line, ep.url)) {
+                                                        MobileLineJournal.unresolved(a, s, v, line, ep);
+                                                    }
                                                     MediaOptions.carryLineState(resolved, finalEp);
                                                     a.activeLine = finalLine;
                                                     a.activeEpisode = finalEp;
@@ -1118,6 +1121,9 @@ final class PlaybackController {
                                                         }
                                                         return;
                                                     }
+                                                    if (!looksLikeNetdiskLine(s, finalLine, finalEp.url)) {
+                                                        MobileLineJournal.unresolved(a, s, v, finalLine, finalEp);
+                                                    }
                                                     if (tryHistoryCrossSourceFailover(
                                                             a, s, a.resumeAt, "原片源未返回有效播放地址")) {
                                                         return;
@@ -1199,6 +1205,12 @@ final class PlaybackController {
                                                     s, line, ep, error.getMessage())) {
                                                 offerBiliPlayback(a, s, v, line, ep, true);
                                                 return;
+                                            }
+                                            if (ep != null && !looksLikeNetdiskLine(s, line, ep.url)
+                                                    && !SourceController.isConfigOrNetdiskSite(s)
+                                                    && !(error instanceof java.util.concurrent.CancellationException)
+                                                    && !(error instanceof InterruptedException)) {
+                                                MobileLineJournal.unresolved(a, s, v, line, ep);
                                             }
                                             if (tryHistoryCrossSourceFailover(
                                                     a, s, a.resumeAt, "原片源解析失败")) {
@@ -4171,6 +4183,10 @@ final class PlaybackController {
                                 if (tryAdvanceQualityOrLiveStream(a, ticket, sessionId, s, v, ep)) {
                                     return;
                                 }
+                                if (v != null && s != null) {
+                                    Cms.Episode failedEpisode = a.activeEpisode != null ? a.activeEpisode : ep;
+                                    MobileLineJournal.observe(a, mp, s.key, v.id, a.activeLine, failedEpisode.name, 0);
+                                }
                                 if (MobileVodRecovery.allowLineChange(a, s) && v != null
                                         && v.lines != null
                                         && v.lines.size() > 1
@@ -4185,7 +4201,6 @@ final class PlaybackController {
                                                 a.activeEpisode != null ? a.activeEpisode : ep;
                                         java.util.Set<String> tried =
                                                 PlaybackLineSelection.tried(ep, a.activeLine);
-                                        MobileLineJournal.observe(a,mp,s.key,v.id,a.activeLine,refEp.name,0);
                                         for (Cms.Line candLine : MobileLineJournal.ranked(a,s,v,a.activeLine,refEp,v.lines)) {
                                             if (candLine == null || candLine == a.activeLine
                                                     || tried.contains(PlaybackLineSelection.lineKey(candLine)))

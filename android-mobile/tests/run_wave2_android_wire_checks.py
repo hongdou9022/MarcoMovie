@@ -579,6 +579,13 @@ public class BitmapDrawable extends Drawable {
     }
 }
 """,
+    "android/util/Log.java": """package android.util;
+public final class Log {
+    public static final int DEBUG = 3;
+    public static boolean isLoggable(String tag, int level) { return false; }
+    public static int d(String tag, String message) { return 0; }
+}
+""",
     "android/util/DisplayMetrics.java": """package android.util;
 
 public class DisplayMetrics {
@@ -607,6 +614,10 @@ import android.content.res.Resources;
 
 public class Context {
     private final Resources resources = new Resources();
+
+    public SharedPreferences getSharedPreferences(String name, int mode) {
+        throw new UnsupportedOperationException(name);
+    }
 
     public Resources getResources() {
         return resources;
@@ -1479,6 +1490,8 @@ def main() -> int:
                 os.pathsep.join(str(p) for p in [extra_cls_dir, *runtime_cp]),
                 "-d",
                 str(test_cls_dir),
+                # Reuse the in-memory SharedPreferences implementation for settings round trips.
+                str(ROOT / "android-mobile/tests/Batch2DataSafetyChecks.java"),
                 str(ROOT / "android-mobile/tests/Wave2AndroidWireChecks.java"),
             ],
             check=True,

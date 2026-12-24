@@ -175,6 +175,36 @@ public final class MobileDanmuRuntimeChecks {
         return new JSONObject().put("success", true).put("animes", new JSONArray().put(row));
     }
 
+    private static void youkuWindow() throws Exception {
+        String query = "https://v.youku.com/video?";
+        String original = query + "vid=X1234%3D%3D&refer=sample";
+        String canonical = "https://v.youku.com/v_show/id_X1234==.html";
+        JSONObject result = group("360", "fixture");
+        result.getJSONArray("animes").getJSONObject(0).getJSONArray("__episodes")
+                .getJSONObject(0).put("url", original);
+        MobileDanmuRuntime.Catalog catalog = new MobileDanmuRuntime.Catalog();
+        long id = catalog.store(result).getJSONArray("animes").getJSONObject(0).getLong("animeId");
+        String stored = catalog.detail(id).getJSONObject("bangumi").getJSONArray("episodes")
+                .getJSONObject(0).getString("url");
+        check(original.equals(stored)); // Part of the user's saved episode ID.
+        check(MobileDanmuRuntime.supportsWindow(stored));
+        for (String page : Arrays.asList(stored, query + "vid=X1234==", canonical,
+                query + "refer=sample&vid=X1234%3d%3D", canonical.replace("==", "%3D%3d")))
+            check(canonical.equals(MobileDanmuRuntime.youkuWindowUrl(page)));
+        check(canonical.replace("==", "=").equals(MobileDanmuRuntime.youkuWindowUrl(query + "vid=X1234%3D")));
+        for (String page : Arrays.asList(URL + "?vid=X1234%3D%3D",
+                "https://www.iqiyi.com/video?vid=X1234%3D%3D", query + "other_vid=X1234%3D%3D"))
+            check(page.equals(MobileDanmuRuntime.youkuWindowUrl(page)));
+        for (String bad : Arrays.asList("vid=", "vid=X1234&vid=X2345", "vid=X%2F1234",
+                "vid=X1234%253D", "vid=X%3D1234", "vid=X1234%3D%3D%3D", "vid=X1234%26other"))
+            try {
+                MobileDanmuRuntime.youkuWindowUrl(query + bad);
+                throw new AssertionError("invalid Youku VID");
+            } catch (IOException expected) {
+                check(!expected.getMessage().contains(bad));
+            }
+    }
+
     private static void progress() throws Exception {
         AtomicInteger callbacks = new AtomicInteger();
         AtomicReference<JSONObject> early = new AtomicReference<>();
@@ -304,6 +334,7 @@ public final class MobileDanmuRuntimeChecks {
 
     public static void main(String[] args) throws Exception {
         windows();
+        youkuWindow();
         concurrent();
         catalog();
         progress();
