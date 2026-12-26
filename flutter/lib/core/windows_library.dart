@@ -1,0 +1,727 @@
+import 'dart:async';
+import 'dart:convert';
+import 'dart:math';
+
+import 'package:crypto/crypto.dart';
+import 'package:flutter/foundation.dart';
+
+import 'cloudtv_windows.dart' show CloudFailure, CloudReply;
+import 'models.dart';
+import 'windows_catalog.dart';
+
+typedef WindowsApi = Future<CloudReply> Function(
+    String method, String path, Map<String, dynamic>? data,
+    {String? ifMatch, int? schema});
+typedef Json = Map<String, dynamic>;
+
+String _uuid([List<int>? hash]) {
+  final rng = Random.secure();
+  final bytes = hash ?? List.generate(16, (_) => rng.nextInt(256));
+  bytes[6] = (bytes[6] & 15) | (hash == null ? 64 : 48);
+  bytes[8] = (bytes[8] & 63) | 128;
+  final s = bytes.map((b) => b.toRadixString(16).padLeft(2, '0')).join();
+  return '${s.substring(0, 8)}-${s.substring(8, 12)}-${s.substring(12, 16)}-${s.substring(16, 20)}-${s.substring(20)}';
+}
+
+/// Keep the Android LibraryWire coordinate. Unknown labels are local to a VOD.
+String windowsEpisode(WatchHistoryEntry h) {
+  final name = h.episode.trim().toLowerCase();
+  if (name == '正片' || name == 'feature') return 'feature';
+  if (RegExp(r'^s\d{1,3}e\d{1,5}$').hasMatch(name)) return name;
+  final n =
+      RegExp(r'^(?:第|ep(?:isode)?\s*)?(\d{1,5})[集话話期]?$').firstMatch(name);
+  if (n != null) return 'ep-${int.parse(n[1]!)}';
+  final bytes = utf8.encode('${h.id}\n${h.episode.trim()}\n${h.index}');
+  return 'local-${_uuid(md5.convert(bytes).bytes.toList())}';
+}
+
+/// The server receives only explicitly constructed operations. Local samples,
+/// interrupted batches and individual unresolved edits have separate lifetimes.
+class WindowsLibrary extends ChangeNotifier {
+  WindowsLibrary(this.catalog, this.write, this.scheduleSync);
+  final WindowsCatalog catalog;
+  final Future<void> Function(Json data) write;
+  final VoidCallback scheduleSync;
+  static const base = '/api/v2/me/library';
+  static const schedulePath = '/api/v2/me/series-schedule';
+  String status = '未同步', scheduleStatus = '未同步';
+  int? cursor;
+  int schema = 1;
+  int deviceSeq = 0;
+  String device = '';
+  Map<String, Json> rows = {};
+  final pending = <String, Json>{};
+  final samples = <String, Json>{};
+  String? _playing;
+  final _observations = <String, int>{};
+  final _sessions = <String, String>{};
+  final _scheduleEdits = <String, dynamic>{};
+  bool get scheduleDirty => _scheduleEdits.isNotEmpty;
+  final shows = <String, Json>{};
+  Json? flight;
+  Future<void> _writes = Future.value();
+  bool active = true;
+  bool readable = true;
+  List<Json> get conflicts =>
+      pending.values.where((p) => p['conflict'] != null).toList();
+  Future<void> persist() {
+    if (!readable) throw StateError('记录文件无法读取，已停止覆盖');
+    final data = <String, dynamic>{
+      'owner': catalog.owner,
+      'device': device,
+      'schema': schema,
+      'cursor': cursor,
+      'deviceSeq': deviceSeq,
+      'rows': rows,
+      'pending': pending,
+      'samples': samples,
+      'flight': flight,
+      'shows': shows,
+      'edits': _scheduleEdits
+    };
+    final snapshot = jsonDecode(jsonEncode(data)) as Json;
+    final result = _writes.then((_) => write(snapshot));
+    _writes = result.catchError((Object _) {
+      status = '本机保存失败';
+    });
+    return result;
+  }
+
+  void restore(Json data) {
+    if (data['owner'] != catalog.owner) throw const FormatException();
+    device = data['device'];
+    cursor = data['cursor'];
+    schema = data['schema'];
+    deviceSeq = data['deviceSeq'];
+    rows = Map<String, Json>.from(data['rows']);
+    pending.addAll(Map<String, Json>.from(data['pending']));
+    samples.addAll(Map<String, Json>.from(data['samples']));
+    flight = data['flight'];
+    shows.addAll(Map<String, Json>.from(data['shows']));
+    _scheduleEdits.addAll(data['edits']);
+    project();
+  }
+
+  List<WatchHistoryEntry> history = [];
+  List<FavoriteEntry> favorites = [];
+  Iterable<Json> _values(String kind) sync* {
+    for (final row in rows.values) {
+      if (row['kind'] == kind && row['deleted'] != true)
+        yield row['value'] as Json;
+    }
+  }
+
+  String _site(Json src) {
+    final key = 'ct_${src['lineId']}';
+    return '${catalog.prefix}${catalog.aliases[key] ?? key}';
+  }
+
+  bool _valid(Json src) =>
+      src['status'] != 'disputed' &&
+      (src['scope']?['kind'] ?? 'whole') == 'whole' &&
+      (src['mapping']?['mode'] ?? 'identity') == 'identity' &&
+      (src['mapping']?['exceptions'] ?? []).isEmpty;
+  final _sources = <String, List<Json>>{};
+  final _progress = <String, Json>{};
+  String _coord(Json v) =>
+      jsonEncode([v['mediaId'], v['editionId'], v['episodeId']]);
+  void project() {
+    _sources.clear();
+    _progress.clear();
+    final byMedia = <String, List<Json>>{};
+    for (final s in _values('source')) {
+      (_sources['${_site(s)}\n${s['vodId']}'] ??= []).add(s);
+      (byMedia[s['mediaId']] ??= []).add(s);
+    }
+    for (final p in _values('progress')) {
+      _progress[_coord(p)] = p;
+    }
+    final hist = <String, WatchHistoryEntry>{};
+    final fav = <String, FavoriteEntry>{};
+    final available = catalog.config.sites.map((s) => s.key).toSet();
+    for (final kind in ['history', 'favorite']) {
+      for (final v in _values(kind)) {
+        final m = v['mediaId'];
+        if (v['hidden'] == true) continue;
+        final title = rows['media:$m']?['value']?['title'];
+        if (title is! String) continue;
+        final sources = (byMedia[m] ?? [])
+            .where((s) =>
+                _valid(s) &&
+                (kind == 'favorite' || s['editionId'] == v['editionId']))
+            .toList();
+        final source = sources
+                .where((s) =>
+                    available.contains(_site(s)) &&
+                    (v['sourceId'] != null
+                        ? v['sourceId'] == s['sourceId']
+                        : v['lineId'] == s['lineId']))
+                .firstOrNull ??
+            sources.where((s) => available.contains(_site(s))).firstOrNull ??
+            sources.firstOrNull;
+        final site =
+            source == null ? '${catalog.prefix}missing' : _site(source);
+        final String id = source?['vodId'] ?? m;
+        final key = '$site\n$id';
+        if (kind == 'favorite') {
+          fav[key] = FavoriteEntry(
+              site: site, id: id, title: title, updated: v['addedAt']);
+        } else {
+          final p = _progress[_coord(v)];
+          final String ep = v['episodeId'];
+          hist[key] = WatchHistoryEntry(
+              site: site,
+              id: id,
+              title: title,
+              episode: ep == 'feature'
+                  ? '正片'
+                  : ep.replaceFirstMapped(
+                      RegExp(r'^ep-(\d+)$'), (x) => '第${x[1]}集'),
+              position: p?['completed'] == true ? 0 : p?['positionMs'] ?? 0,
+              duration: p?['durationMs'] ?? 0,
+              updated: v['watchedAt']);
+        }
+      }
+    }
+    for (final v in samples.values) {
+      final h = WatchHistoryEntry.fromJson(v);
+      hist[h.key] = h;
+    }
+    for (final edit in pending.values) {
+      final key = edit['key'];
+      if (edit['kind'] == 'favorite') {
+        if (edit['remove'] == true) {
+          fav.remove(key);
+        } else {
+          fav[key] = FavoriteEntry.fromJson(edit['row']);
+        }
+      } else if (edit['kind'] == 'remove') {
+        hist.remove(key);
+      } else if (edit['conflict'] != null && !samples.containsKey(key)) {
+        hist[key] = WatchHistoryEntry.fromJson(edit['row']);
+      }
+    }
+    history = hist.values.toList()
+      ..sort((a, b) => b.updated.compareTo(a.updated));
+    favorites = fav.values.toList()
+      ..sort((a, b) => b.updated.compareTo(a.updated));
+    if (active) notifyListeners();
+  }
+
+  bool owns(String site) => active && site.startsWith(catalog.prefix);
+  bool isFavorite(String key) {
+    if (pending['favorite:$key'] case final e?) return e['remove'] != true;
+    return favorites.any((f) => f.key == key) ||
+        (_sources[key] ?? []).any((s) =>
+            _valid(s) && rows['favorite:${s['mediaId']}']?['value'] != null);
+  }
+
+  Future<void> _edit(String target, String key, String kind, Json row,
+      {bool remove = false, bool anchor = false}) async {
+    if (!owns(row['site'])) return;
+    final old = pending[target];
+    final candidates = _sources[key] ?? [];
+    final src = candidates.length == 1 ? candidates.single : null;
+    final media = src?['mediaId'];
+    final stamp = _uuid();
+    final edit = <String, dynamic>{
+      'target': target,
+      'key': key,
+      'stamp': stamp,
+      'kind': kind,
+      'row': row,
+      'remove': remove,
+      'observed': old?['observed'] ?? _observations[target] ?? cursor ?? 0,
+      if (anchor || old?['anchor'] == true) 'anchor': true,
+      'source': src?['sourceId'],
+      'media': media,
+      if (old?['conflict'] != null) 'conflict': old!['conflict']
+    };
+    pending[target] = edit;
+    project();
+    await persist();
+    if (active) scheduleSync();
+  }
+
+  Future<bool> toggle(CmsSite site, CmsVideo video) async {
+    final f = FavoriteEntry(
+        site: site.key,
+        id: video.id,
+        title: video.title,
+        poster: video.poster,
+        remarks: video.remarks,
+        updated: DateTime.now().millisecondsSinceEpoch);
+    final add = !isFavorite(f.key);
+    await _edit('favorite:${f.key}', f.key, 'favorite', f.toJson(),
+        remove: !add);
+    return add;
+  }
+
+  Future<void> record(WatchHistoryEntry h, {required bool event}) async {
+    if (!owns(h.site) || h.position <= 0) return;
+    final key = h.key;
+    final target = 'play:$key\n${windowsEpisode(h)}';
+    final first = _playing != target;
+    _playing = target;
+    _observations.putIfAbsent(target, () => cursor ?? 0);
+    final prev = samples[key];
+    if (!first &&
+        prev != null &&
+        prev['position'] == h.position &&
+        prev['duration'] == h.duration &&
+        prev['episode'] == h.episode &&
+        !event) return;
+    samples[key] = h.toJson();
+    if (first || event) {
+      await _edit(target, key, 'play', h.toJson(), anchor: first);
+    } else {
+      history = [h, ...history.where((e) => e.key != key)];
+      notifyListeners();
+      await persist();
+    }
+  }
+
+  Future<void> remove(String key) async {
+    final h = history.where((e) => e.key == key).firstOrNull;
+    if (h == null) return;
+    samples.remove(key);
+    await _edit('remove:$key', key, 'remove', h.toJson());
+  }
+
+  String describeConflict(Json edit) {
+    if (edit['kind'] != 'play') return '网站与本机的改动不一致，离开此页会保留双方记录。';
+    final h = WatchHistoryEntry.fromJson(edit['row']);
+    final s = _sources[h.key]?.firstOrNull;
+    final remote = _progress[
+        jsonEncode([s?['mediaId'], s?['editionId'], windowsEpisode(h)])];
+    String clock(int ms) =>
+        '${ms ~/ 60000}:${((ms ~/ 1000) % 60).toString().padLeft(2, '0')}';
+    final other = remote == null ? '版本待核对' : clock(remote['positionMs']);
+    return '本机 ${clock(h.position)} · 网站 $other';
+  }
+
+  Future<void> resolve(String stamp, bool local) async {
+    final e = pending.values
+        .where((v) => v['stamp'] == stamp && v['conflict'] != null)
+        .firstOrNull;
+    if (e == null || !active) return;
+    if (local) {
+      e.remove('conflict');
+      e['observed'] = cursor ?? 0;
+      if (e['kind'] == 'play') _observations[e['target']] = e['observed'];
+      e['stamp'] = _uuid();
+    } else {
+      pending.remove(e['target']);
+      if (e['kind'] != 'favorite') samples.remove(e['key']);
+      _observations.remove(e['target']);
+      _playing = null;
+    }
+    project();
+    await persist();
+    if (local) scheduleSync();
+  }
+
+  Future<void> editSchedule(String name, int? days) async {
+    final title = name.trim();
+    if (title.isEmpty ||
+        title.length > 100 ||
+        title.contains('://') ||
+        RegExp(r'[\x00-\x1f\x7f]').hasMatch(title) ||
+        (days != null &&
+            (days < 0 ||
+                days > 127 ||
+                (!shows.containsKey(title) && shows.length >= 200))))
+      throw const FormatException('名称或排期无效');
+    final item = days == null
+        ? null
+        : <String, dynamic>{...?shows[title], 'title': title, 'days': days};
+    _scheduleEdits[title] = item;
+    if (item == null) {
+      shows.remove(title);
+    } else {
+      shows[title] = item;
+    }
+    notifyListeners();
+    await persist();
+    if (active) scheduleSync();
+  }
+
+  Future<void> syncSchedule(WindowsApi call) async {
+    for (var i = 0; i < 2; i++) {
+      final r = await call('GET', schedulePath, null);
+      if (r.status == 403 || r.status == 404) {
+        scheduleStatus = '网站未对 Windows 开放排期，仅保存在本机';
+        return;
+      }
+      final remote = r.checked();
+      final changed = Map.of(_scheduleEdits);
+      final merged = <String, Json>{
+        for (final v in (remote['items'] as List).cast<Json>()) v['title']: v
+      };
+      for (final e in changed.entries) {
+        if (e.value == null) {
+          merged.remove(e.key);
+        } else {
+          merged[e.key] = e.value;
+        }
+      }
+      if (changed.isNotEmpty) {
+        final reply = await call(
+            'PATCH', schedulePath, {'items': merged.values.toList()},
+            ifMatch: '"${remote['revision']}"');
+        if (reply.status == 412) continue;
+        reply.checked();
+        for (final e in changed.entries) {
+          if (_scheduleEdits[e.key] == e.value) _scheduleEdits.remove(e.key);
+        }
+      }
+      for (final e in _scheduleEdits.entries) {
+        if (e.value == null) {
+          merged.remove(e.key);
+        } else {
+          merged[e.key] = e.value;
+        }
+      }
+      shows
+        ..clear()
+        ..addAll(merged);
+      await persist();
+      scheduleStatus = _scheduleEdits.isEmpty ? '排期已同步' : '本机有未同步排期';
+      return;
+    }
+    scheduleStatus = '网站排期已变更，请重试';
+  }
+
+  Future<void> _pages(WindowsApi call,
+      {bool snapshot = false, Json? first}) async {
+    final staged = snapshot ? <String, Json>{} : Map.of(rows);
+    final seen = <String>{};
+    String? page;
+    final start = cursor ?? 0;
+    while (active) {
+      final data = first ??
+          (snapshot
+              ? (await call(
+                      'GET',
+                      '$base/snapshot?${page == null ? 'limit=100' : 'page=${Uri.encodeQueryComponent(page)}'}',
+                      null,
+                      schema: schema))
+                  .checked()
+              : (await call(
+                      'POST',
+                      '$base/sync',
+                      {
+                        'schemaVersion': schema,
+                        'cursor': start,
+                        'operations': [],
+                        'limit': 100,
+                        if (page != null) 'page': page
+                      },
+                      schema: schema))
+                  .checked());
+      first = null;
+      if (data['schemaVersion'] != schema) throw const FormatException();
+      for (final change in (data['changes'] as List).cast<Json>()) {
+        final key = '${change['kind']}:${change['key']}';
+        if ((staged[key]?['revision'] ?? -1) <= change['revision'])
+          staged[key] = change;
+      }
+      if (data['hasMore'] == false) {
+        final end = data['nextCursor'] as int;
+        if (end < start && !snapshot) throw const FormatException();
+        rows = staged;
+        cursor = end;
+        project();
+        return;
+      }
+      page = data['nextPage'] as String;
+      if (page.isEmpty || !seen.add(page)) throw const FormatException('分页无效');
+    }
+  }
+
+  bool completePlayback(WatchHistoryEntry h) =>
+      h.duration > 0 && h.position >= h.duration - min(5000, h.duration ~/ 20);
+  int _rev(String kind, String id) => rows['$kind:$id']?['revision'] ?? 0;
+  List<Json> _plan(Json edit) {
+    final row = edit['row'] as Json;
+    final key = edit['key'];
+    final String vod = row['id'],
+        site = row['site'],
+        title = row['title'].trim();
+    if (!owns(site) ||
+        !WindowsCatalog.isLine(site.substring(catalog.prefix.length)) ||
+        vod.trim() != vod ||
+        vod.isEmpty ||
+        utf8.encode(vod).length > 256 ||
+        RegExp(r'[\x00-\x1f\x7f\\/?#&=:@|]').hasMatch(vod) ||
+        title.isEmpty ||
+        title.length > 160 ||
+        title.contains('://') ||
+        RegExp(r'[\x00-\x1f\x7f]').hasMatch(title)) {
+      throw const CloudFailure(409, '本机记录不含可同步的公开标识');
+    }
+    final candidates = _sources[key] ?? [];
+    final source = candidates.firstOrNull;
+    if (candidates.length > 1 ||
+        source != null && !_valid(source) ||
+        edit['source'] != null && edit['source'] != source?['sourceId']) {
+      throw const CloudFailure(409, '来源已变更或需确认版本');
+    }
+    final String media = source?['mediaId'] ?? _uuid();
+    final line = source?['lineId'] ?? site.substring(catalog.prefix.length + 3);
+    final edition = source?['editionId'] ?? 'main';
+    final int observed = edit['observed'];
+    final ops = <Json>[];
+    Json op(String type, int revision) {
+      if (revision > observed) throw const CloudFailure(409, '网站记录已更新');
+      return {
+        'type': type,
+        'mediaId': media,
+        'baseRevision': revision,
+        'observedRevision': observed
+      };
+    }
+
+    final kind = edit['kind'];
+    if (source == null) {
+      if (edit['remove'] == true || kind == 'remove') return [];
+      ops.add({
+        ...op('media.upsert', 0),
+        'title': title,
+        'year': null,
+        'season': null,
+        'mediaType': 'other',
+        'externalIds': {}
+      });
+      ops.add({
+        ...op('source.bind', 0),
+        'lineId': line,
+        'vodId': vod,
+        'editionId': edition,
+        'matchType': 'confirmed',
+        if (schema == 2) ...{
+          'mediaRevision': 0,
+          'scope': {'kind': 'whole'},
+          'mapping': {
+            'formatVersion': 1,
+            'mode': 'identity',
+            'segments': [],
+            'exceptions': []
+          },
+          'evidence': ['observed_playback'],
+          'ruleVersion': 1
+        }
+      });
+    }
+    if (kind == 'favorite') {
+      if ((rows['favorite:$media']?['value'] == null) ==
+          (edit['remove'] == true)) return [];
+      ops.add(op(edit['remove'] == true ? 'favorite.remove' : 'favorite.add',
+          _rev('favorite', media)));
+      return ops;
+    }
+    final historyRev = _rev('history', media);
+    if (kind == 'remove') {
+      if (rows['history:$media']?['value'] == null) return [];
+      return [
+        {...op('history.remove', historyRev), 'clearProgress': false}
+      ];
+    }
+    final h = WatchHistoryEntry.fromJson(row);
+    final episode = windowsEpisode(h);
+    final pointer = <String, dynamic>{
+      'episodeId': episode,
+      'editionId': edition,
+      if (schema == 2)
+        ...source == null
+            ? {'sourceOpIndex': 1}
+            : {
+                'sourceId': source['sourceId'],
+                'sourceRevision': _rev('source', source['sourceId'])
+              }
+    };
+    final coord = jsonEncode([media, edition, episode]);
+    final previous = _progress[coord];
+    final rev = previous == null ? 0 : _rev('progress', previous['progressId']);
+    if (previous != null &&
+        previous['completed'] == true &&
+        !completePlayback(h)) _sessions.remove(coord);
+    final session = _sessions.putIfAbsent(coord, _uuid);
+    final takeover = previous != null && previous['playSessionId'] != session;
+    final restart = takeover && previous['completed'] == true;
+    final complete = completePlayback(h);
+    if (!takeover && previous?['completed'] == true && complete) return [];
+    final int? duration = takeover
+        ? previous['durationMs']
+        : h.duration > 0
+            ? h.duration
+            : null;
+    final pos = takeover
+        ? (restart ? 0 : previous['positionMs'])
+        : min(h.position, duration ?? 604800000);
+    final type = restart
+        ? 'progress.restart'
+        : !takeover && complete
+            ? 'progress.complete'
+            : 'progress.update';
+    if (!takeover) {
+      final old = rows['history:$media']?['value'];
+      if (old == null ||
+          old['episodeId'] != episode ||
+          old['lineId'] != line ||
+          old['hidden'] == true ||
+          old['editionId'] != edition ||
+          edit['anchor'] == true) {
+        ops.add(
+            {...op('history.update', historyRev), ...pointer, 'lineId': line});
+      }
+    }
+    ops.add({
+      ...op(type, rev),
+      ...pointer,
+      'positionMs': pos,
+      'durationMs': duration,
+      'playSessionId': session,
+      'sessionSeq':
+          takeover || previous == null ? 1 : previous['sessionSeq'] + 1,
+      if (type == 'progress.update')
+        'intent': takeover
+            ? 'takeover'
+            : previous != null && pos < previous['positionMs']
+                ? 'seek'
+                : 'tick'
+    });
+    return ops;
+  }
+
+  Future<void> _send(WindowsApi call) async {
+    final f = flight!;
+    final batch = f['batch'] as Json;
+    final reply = await call('POST', '$base/sync', batch, schema: schema);
+    final payload = reply.status == 409 && reply.body.contains('"receipt"')
+        ? jsonDecode(reply.body) as Json
+        : reply.checked();
+    final receipt = payload['receipt'];
+    if (receipt?['batchId'] != batch['batchId'] ||
+        receipt?['deviceSeq'] != batch['deviceSeq']) {
+      throw const FormatException('回执不匹配');
+    }
+    // A lost response may be replayed verbatim. Keep the original cursor until
+    // its final page and matching receipt are durable together.
+    if (payload['error'] == 'snapshot_required') {
+      await _pages(call, snapshot: true);
+    } else {
+      await _pages(call, first: payload);
+    }
+    deviceSeq = batch['deviceSeq'];
+    final edit = pending[f['target']];
+    final last = batch['operations'].last;
+    final transition =
+        last['intent'] == 'takeover' || last['type'] == 'progress.restart';
+    if (edit?['stamp'] == f['stamp'] && !transition) {
+      pending.remove(f['target']);
+      if (edit!['kind'] == 'play' &&
+          samples[edit['key']]?['updated'] == edit['row']['updated']) {
+        samples.remove(edit['key']);
+      }
+    }
+    if (_observations.containsKey(f['target']))
+      _observations[f['target']] = receipt['appliedRevision'];
+    for (final e in pending.values) {
+      if (e['key'] == f['key'] &&
+          e['conflict'] == null &&
+          e['observed'] <= batch['cursor']) {
+        e['observed'] = receipt['appliedRevision'];
+        if (_observations.containsKey(e['target']))
+          _observations[e['target']] = receipt['appliedRevision'];
+      }
+    }
+    flight = null;
+    project();
+    await persist();
+  }
+
+  Future<void> sync(WindowsApi call, String currentDevice) async {
+    if (!active || !readable) return;
+    status = '正在同步';
+    try {
+      final caps =
+          (await call('GET', '/api/v2/me/capabilities', null)).checked();
+      final identity = caps['libraryIdentity'];
+      final version = identity?['accountSchema'] == 2 ? 2 : 1;
+      if ((version == 2 ? identity : caps['librarySync'])?['enabled'] != true) {
+        status = '网站未开放观影同步，记录保留在本机';
+        return;
+      }
+      if (device.isNotEmpty && device != currentDevice || schema != version) {
+        if (flight != null) {
+          pending[flight!['target']]?['conflict'] = '设备或协议已变更';
+          flight = null;
+        }
+        cursor = null;
+      }
+      device = currentDevice;
+      schema = version;
+      final state =
+          (await call('GET', '$base/state', null, schema: schema)).checked();
+      deviceSeq = state['deviceSeq'];
+      if (flight == null) {
+        if (cursor == null ||
+            cursor! < state['minRevision'] ||
+            cursor! > state['revision']) {
+          await _pages(call, snapshot: true);
+        }
+        await _pages(call);
+        await persist();
+      }
+      while (active) {
+        final edit = flight == null
+            ? pending.values.where((e) => e['conflict'] == null).firstOrNull
+            : pending[flight!['target']];
+        if (edit == null) break;
+        try {
+          if (flight == null) {
+            final ops = _plan(edit);
+            if (ops.isEmpty) {
+              pending.remove(edit['target']);
+              await persist();
+              continue;
+            }
+            flight = {
+              'target': edit['target'],
+              'key': edit['key'],
+              'stamp': edit['stamp'],
+              'batch': {
+                'schemaVersion': schema,
+                'cursor': cursor,
+                'deviceSeq': deviceSeq + 1,
+                'batchId': _uuid(),
+                'operations': ops
+              }
+            };
+            await persist();
+          }
+          await _send(call);
+        } on CloudFailure catch (e) {
+          if (e.status != 409 && e.status != 400) rethrow;
+          edit['conflict'] = e.code;
+          flight = null;
+          await persist();
+          await _pages(call, snapshot: e.code == 'snapshot_required');
+        }
+      }
+      status = conflicts.isEmpty
+          ? '已同步 · 修订 $cursor'
+          : '有 ${conflicts.length} 项冲突待处理';
+    } on CloudFailure catch (e) {
+      status = e.message;
+    } catch (_) {
+      status = '同步未完成，已保留本机记录';
+    } finally {
+      if (active) {
+        project();
+        await persist();
+      }
+    }
+  }
+}

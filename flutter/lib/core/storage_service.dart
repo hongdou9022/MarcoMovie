@@ -1,5 +1,6 @@
 import 'dart:async';
 import 'windows_catalog.dart';
+import 'windows_library.dart';
 import 'dart:convert';
 import 'dart:io';
 import 'dart:isolate';
@@ -131,8 +132,13 @@ class _EpochTrackingPrefs implements SharedPreferences {
 class StorageService {
   WindowsCatalog? _windowsCatalog;
   WindowsCatalog? get windowsCatalog => Platform.isWindows ? _windowsCatalog : null;
-  void useWindowsCatalog(WindowsCatalog? value) {
+  WindowsLibrary? windowsLibrary;
+  void useWindowsCatalog(WindowsCatalog? value, {WindowsLibrary? library}) {
     if (!Platform.isWindows) return;
+    if (_windowsCatalog != value) {
+      windowsLibrary?.active = false;
+      windowsLibrary = library;
+    }
     _windowsCatalog = value;
     _invalidateConfigCache();
     quarkAccounts.invalidate();
@@ -4201,6 +4207,11 @@ class StorageService {
   }
 
   List<WatchHistoryEntry> getWatchHistory({bool forPrivate = false}) {
+    if(!forPrivate && windowsLibrary!=null)return windowsLibrary!.history;
+    return _localHistory(forPrivate:forPrivate);
+  }
+
+  List<WatchHistoryEntry> _localHistory({bool forPrivate = false}) {
     if (!forPrivate && _historyCache != null) return _historyCache!;
     final rawList = _readRawWatchHistory();
     final privKeys = _privateSiteKeySet();
@@ -4337,6 +4348,9 @@ class StorageService {
     bool triggerSync = true,
     bool? syncImmediate,
   }) {
+    if(Platform.isWindows && entry.site.startsWith('ct@')){
+      return windowsLibrary?.record(entry,event:immediate)??Future.value();
+    }
     return _runSequentialMutation(() async {
       if (_historyCorrupted) {
         return;
@@ -4392,6 +4406,7 @@ class StorageService {
   /// while preserving the user's exact playback position, duration, and media
   /// identity so subsequent cross-device sync converges to the restored state.
   Future<void> restoreWatchHistoryEntry(WatchHistoryEntry entry) {
+    if(Platform.isWindows && entry.site.startsWith('ct@'))return windowsLibrary?.record(entry,event:true)??Future.value();
     return _runSequentialMutation(() async {
       if (_historyCorrupted) return;
       final tombs = _readSyncTombstones();
@@ -4464,6 +4479,7 @@ class StorageService {
   }
 
   Future<void> removeWatchHistoryItem(String siteKey, String videoId) {
+    if(Platform.isWindows && siteKey.startsWith('ct@'))return windowsLibrary?.remove('$siteKey\n$videoId')??Future.value();
     return _runSequentialMutation(() async {
       if (_historyCorrupted) return;
       final targetKey = '$siteKey\n$videoId';
@@ -4500,6 +4516,8 @@ class StorageService {
   }
 
   Future<void> clearWatchHistory() {
+    final library=windowsLibrary;
+    if(library!=null)return Future.forEach(library.history.toList(),(WatchHistoryEntry h)=>library.remove(h.key));
     return _runSequentialMutation(() async {
       final existing = _allHistoryCache ?? _readRawWatchHistory();
       final now = DateTime.now().millisecondsSinceEpoch;
@@ -4530,6 +4548,11 @@ class StorageService {
   }
 
   List<FavoriteEntry> getFavorites({bool forPrivate = false}) {
+    if(!forPrivate && windowsLibrary!=null)return windowsLibrary!.favorites;
+    return _localFavorites(forPrivate:forPrivate);
+  }
+
+  List<FavoriteEntry> _localFavorites({bool forPrivate = false}) {
     final storageKey = forPrivate ? keyPrivateFavorites : keyFavorites;
     final raw = _prefs.getString(storageKey) ?? '[]';
     try {
@@ -4552,6 +4575,7 @@ class StorageService {
     String videoId, {
     bool forPrivate = false,
   }) {
+    if(windowsLibrary?.owns(siteKey)==true)return windowsLibrary!.isFavorite('$siteKey\n$videoId');
     final effectivePrivate = forPrivate || _privateSiteKeySet().contains(siteKey);
     final target = '$siteKey\n$videoId';
     return getFavorites(forPrivate: effectivePrivate)
@@ -4559,11 +4583,15 @@ class StorageService {
   }
 
   Future<bool> toggleFavorite(CmsSite site, CmsVideo video) {
+    if(Platform.isWindows && WindowsCatalog.managed(site)){
+      if(windowsLibrary?.owns(site.key)!=true)return Future.value(false);
+      return windowsLibrary!.toggle(site,video);
+    }
     return _runSequentialMutation(() async {
       final forPrivate =
           site.isEffectivelyPrivate || _privateSiteKeySet().contains(site.key);
       final storageKey = forPrivate ? keyPrivateFavorites : keyFavorites;
-      final current = getFavorites(forPrivate: forPrivate).toList();
+      final current = _localFavorites(forPrivate: forPrivate).toList();
       final targetKey = '${site.key}\n${video.id}';
       final existingIdx = current.indexWhere((f) => f.key == targetKey);
       final now = DateTime.now().millisecondsSinceEpoch;
@@ -4905,7 +4933,7 @@ class StorageService {
   ];
 
   List<Map<String, dynamic>> _exportWatchHistory() {
-    final history = getWatchHistory();
+    final history = _localHistory();
     if (!OhosRuntime.isOhos) return history.map((h) => h.toJson()).toList();
     final owners = _historyOwners();
     final sites = {for (final site in loadSavedConfig()?.publicAvailableSites ?? const <CmsSite>[]) site.key: site};
@@ -6152,7 +6180,7 @@ class StorageService {
     final Map<String, int> tombs;
     if (syncHistory) {
       hist = _exportWatchHistory();
-      final localFavEntries = getFavorites(forPrivate: false);
+      final localFavEntries = _localFavorites(forPrivate: false);
       favs = localFavEntries.map((f) => f.toJson()).toList();
       tombs = _readSyncTombstones();
       for (final f in localFavEntries) {
@@ -6265,8 +6293,8 @@ class StorageService {
       }
     }
     final now = nowMs ?? DateTime.now().millisecondsSinceEpoch;
-    final localHist = getWatchHistory();
-    final localFavs = getFavorites(forPrivate: false);
+    final localHist = _localHistory();
+    final localFavs = _localFavorites(forPrivate: false);
     final localTombs = _readSyncTombstones();
     for (final f in localFavs) {
       if (f.updated > 0) {
@@ -6735,7 +6763,7 @@ class StorageService {
           allLocalHist.where((e) => privKeys.contains(e.site)).toList();
       final localPublicHist =
           allLocalHist.where((e) => !privKeys.contains(e.site)).toList();
-      final currentLocalFavs = getFavorites(forPrivate: false);
+      final currentLocalFavs = _localFavorites(forPrivate: false);
 
       final currentLocalTombs = _readSyncTombstones();
       for (final f in currentLocalFavs) {

@@ -53,6 +53,8 @@ import 'windows/windows_nav_rail.dart';
 import 'windows/windows_source_health_panel.dart';
 import 'windows/windows_tmdb_settings_card.dart';
 import 'windows/windows_cloudtv_card.dart';
+import 'windows/windows_records.dart';
+import '../core/cloudtv_windows.dart';
 import 'windows_title_bar.dart';
 import '../core/wogg_source.dart';
 import '../core/work_aggregation.dart';
@@ -1464,6 +1466,9 @@ class _AdaptiveShellState extends State<AdaptiveShell>
       _onCredentialMigrationFailure();
     }
     _reloadSavedConfig();
+    if (widget.storage.windowsCatalog != null) {
+      unawaited(_refreshWindowsAccount());
+    }
     IosLiquidGlassBridge.available.addListener(_onRootChromeDependencyChanged);
     IosLiquidGlassBridge.sceneActiveNotifier.addListener(
       _onSceneActivationChanged,
@@ -2719,6 +2724,16 @@ class _AdaptiveShellState extends State<AdaptiveShell>
       );
       return;
     }
+    if (widget.storage.windowsCatalog!=null){
+      if(pool.isEmpty){
+        _showAppleNotice('网站暂无点播线路','记录已保留，请在账号与设备中刷新网站订阅。');
+      }else{
+        _searchController.text=title;
+        _windowsNavigate('search');
+        _runGlobalSearch(title);
+      }
+      return;
+    }
     final availablePool = pool.where((s) => s.supported).toList();
     if (availablePool.isEmpty) {
       _showAppleNotice(
@@ -2931,6 +2946,7 @@ class _AdaptiveShellState extends State<AdaptiveShell>
       unawaited(widget.storage.flushPendingHistory());
       widget.storage.scheduleAutoWebdavSync(immediate: true);
     } else if (state == AppLifecycleState.resumed) {
+      if(widget.storage.windowsCatalog!=null)unawaited(_refreshWindowsAccount(recordsOnly:true));
       unawaited(CatPawHost.instance.onAppResumed());
       unawaited(CmsClient.onAppResumed());
     }

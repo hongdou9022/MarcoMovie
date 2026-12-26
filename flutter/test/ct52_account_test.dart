@@ -73,7 +73,7 @@ void main() {
         privateAllowed = false;
     Future<CloudReply> request(String base, String method, String path,
         Map<String, dynamic>? data, String? token,
-        {String? etag, String? ifMatch}) async {
+        {String? etag, String? ifMatch,int? schema}) async {
       CloudReply ok(Object value) => CloudReply(200, jsonEncode(value), '"1"');
       if (path.endsWith('/login')) {
         expect(data!['clientKind'], 'windows');

@@ -5,6 +5,7 @@ import 'dart:math';
 
 import 'package:crypto/crypto.dart';
 import 'windows_catalog.dart';
+import 'windows_library.dart';
 
 import 'models.dart';
 import 'danmu/danmu_prefs.dart';
@@ -119,7 +120,52 @@ class CloudTvWindows {
         }
       }
     } catch (_) {/* A malformed cache must force an unconditional GET. */}
-    storage.useWindowsCatalog(profile);
+    final name = 'windows-library-$_owner.json';
+    Timer? timer;
+    final library = WindowsLibrary(
+        profile, (data) => storage.writeWindowsCache(name, data), () {
+      timer?.cancel();
+      timer = Timer(const Duration(milliseconds: 300), () {
+        if (catalog == profile)
+          unawaited(syncRecords(profile,
+                  schedule: storage.windowsLibrary?.scheduleDirty == true)
+              .catchError((Object _) {}));
+      });
+    });
+    final f = File('${storage.dataDirectory.path}/$name');
+    try {
+      if (await f.exists()) library.restore(jsonDecode(await f.readAsString()));
+    } catch (_) {
+      library.readable = false;
+      library.status = '记录文件无法读取，已停止覆盖';
+    }
+    library.addListener(() => storage.watchHistoryRevision.value++);
+    storage.useWindowsCatalog(profile, library: library);
+  }
+
+  Future<void> syncRecords(WindowsCatalog current, {bool schedule = false}) =>
+      _serial(() async {
+        if (catalog != current) return;
+        await _records(schedule: schedule);
+      });
+
+  Future<void> _records({required bool schedule}) async {
+    final library = storage.windowsLibrary;
+    if (library == null || !library.readable) return;
+    if (deviceId.isEmpty) {
+      _active!['deviceId'] =
+          (await _auth('GET', '/api/v2/me', null)).checked()['deviceId'];
+      await _persist();
+    }
+    await library.sync(_auth, deviceId);
+    if (schedule && library.active) {
+      try {
+        await library.syncSchedule(_auth);
+      } catch (_) {
+        library.scheduleStatus = '暂未同步，已保留本机排期';
+      }
+      library.project();
+    }
   }
 
   Future<void> _forget() async {
@@ -229,6 +275,7 @@ class CloudTvWindows {
     Map<String, dynamic>? data, {
     String? etag,
     String? ifMatch,
+    int? schema,
   }) async {
     final a = _active;
     if (a == null) throw StateError('请先登录');
@@ -241,6 +288,7 @@ class CloudTvWindows {
       a['access'] as String,
       etag: etag,
       ifMatch: ifMatch,
+      schema: schema,
     );
     if (r.status == 401) {
       final rotated = await _request(
@@ -267,6 +315,7 @@ class CloudTvWindows {
         a['access'] as String,
         etag: etag,
         ifMatch: ifMatch,
+        schema: schema,
       );
     }
     if (r.status == 401) {
@@ -366,6 +415,7 @@ class CloudTvWindows {
           throw const FormatException('本机没有有效目录');
         }
         await _privateSettings(profile);
+        await _records(schedule: true);
         await _preferences();
         return count;
       });
@@ -488,6 +538,7 @@ class CloudTvWindows {
     String? token, {
     String? etag,
     String? ifMatch,
+    int? schema,
   }) async {
     final client = HttpClient()..connectionTimeout = const Duration(seconds: 8);
     try {
@@ -495,6 +546,8 @@ class CloudTvWindows {
           .openUrl(method, _origin(base).resolve(path))
           .timeout(const Duration(seconds: 10));
       req.followRedirects = false;
+      if (schema != null)
+        req.headers.set('X-Library-Schema', schema.toString());
       if (token != null)
         req.headers.set(HttpHeaders.authorizationHeader, 'Bearer ' + token);
       if (etag != null) req.headers.set(HttpHeaders.ifNoneMatchHeader, etag);
@@ -547,7 +600,7 @@ class CloudReply {
 
 typedef CloudRequest = Future<CloudReply> Function(String base, String method,
     String path, Map<String, dynamic>? body, String? token,
-    {String? etag, String? ifMatch});
+    {String? etag, String? ifMatch, int? schema});
 
 class CloudFailure implements Exception {
   const CloudFailure(this.status, this.code);

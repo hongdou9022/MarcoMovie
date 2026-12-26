@@ -34,7 +34,35 @@ extension _WindowsShell on _AdaptiveShellState {
     );
   }
 
+  Future<void> _refreshWindowsAccount({bool recordsOnly=false})async{
+    final previous=widget.storage.windowsCatalog;
+    if(previous==null)return;
+    final old=previous.body;
+    final service=CloudTvWindows(widget.storage);
+    try{
+      if(recordsOnly){
+        await service.syncRecords(previous,schedule:true);
+      }else{
+        await service.sync();
+      }
+    }catch(_){
+      // Keep the verified offline view and unresolved edits.
+    }
+    if(!mounted)return;
+    if(widget.storage.windowsCatalog!=previous||old!=previous.body){
+      _reloadSavedConfig(bypassHomeSnapshot:true);
+    }else{
+      _updateWindowsState((){});
+    }
+  }
+
+  void _windowsAccount()=>_updateWindowsState((){
+    _windowsSettings='CloudTV 账号';
+    _windowsPage='settings';
+  });
+
   void _windowsNavigate(String page) {
+    if(page=='library'&&widget.storage.windowsCatalog!=null)unawaited(_refreshWindowsAccount(recordsOnly:true));
     WindowsImmersiveFrame.scrollProgress.value = 0.0;
     _updateWindowsState(() => _windowsPage = page);
     if (page == 'live' &&
@@ -347,6 +375,9 @@ extension _WindowsShell on _AdaptiveShellState {
         padding: EdgeInsets.only(top: topBarClearance, left: islandClearance),
         child: _windowsHomeError(),
       );
+    }
+    if (widget.storage.windowsCatalog!=null && _activeSite==null) {
+      return _visibleLives.isEmpty?_windowsWelcome():_windowsEmpty('网站已下发直播','当前网站暂无点播线路。',button:'打开直播',action:()=>_windowsNavigate('live'));
     }
     if (_config == null && !_privateSessionUnlocked) {
       return Padding(
@@ -1770,7 +1801,8 @@ extension _WindowsShell on _AdaptiveShellState {
   }
 
   Widget _windowsLibrary(double pad) {
-    final segment =
+    final cloud=widget.storage.windowsLibrary;
+    final segment = _librarySegment==3 && (cloud==null||_privateSessionUnlocked)?1:
         _privateSessionUnlocked && _librarySegment == 2 ? 0 : _librarySegment;
     final history =
         _privateSessionUnlocked ? <WatchHistoryEntry>[] : _cachedWatchHistory;
@@ -1798,6 +1830,8 @@ extension _WindowsShell on _AdaptiveShellState {
     final pivotItems = <({String id, String label, IconData? icon, int? badge})>[
       (id: '1', label: '继续观看', icon: CupertinoIcons.clock, badge: null),
       (id: '0', label: '收藏', icon: CupertinoIcons.heart, badge: null),
+      if(cloud!=null&&!_privateSessionUnlocked)
+        (id:'3',label:'追剧与同步',icon:CupertinoIcons.calendar,badge:cloud.conflicts.isEmpty?null:cloud.conflicts.length),
       if (!_privateSessionUnlocked)
         (
           id: '2',
@@ -1822,7 +1856,9 @@ extension _WindowsShell on _AdaptiveShellState {
                   key: const ValueKey('windows-ai-picks-btn'),
                   icon: CupertinoIcons.sparkles,
                   onPressed: _openWindowsAiPicksDialog),
-            if (!_privateSessionUnlocked)
+            if (!_privateSessionUnlocked && cloud!=null && segment==1)
+              WinButton('记录与同步',icon:CupertinoIcons.cloud,onPressed:()=>_updateWindowsState(()=>_librarySegment=3)),
+            if (!_privateSessionUnlocked && cloud==null)
               WinButton('多端同步',
                   icon: CupertinoIcons.cloud, onPressed: _openCloudSyncCenter),
             if (segment == 1 && history.isNotEmpty)
@@ -1871,7 +1907,11 @@ extension _WindowsShell on _AdaptiveShellState {
           ),
           const SizedBox(height: 18),
           Expanded(
-              child: segment == 2
+              child: segment==3 ? WindowsRecords(key:ValueKey(cloud),storage:widget.storage,onSearch:(title){
+                _searchController.text=title;
+                _windowsNavigate('search');
+                _runGlobalSearch(title);
+              }) : segment == 2
                   ? _windowsDownloads()
                   : segment == 4
                       ? SingleChildScrollView(
@@ -2621,6 +2661,15 @@ extension _WindowsShell on _AdaptiveShellState {
           ],
         ),
       ]);
+    if (_windowsSettings == '内容来源' && widget.storage.windowsCatalog != null) {
+      return Column(children:[
+        _windowsSettingRow('网站线路','点播和直播由大会员账号的网站统一下发',_windowsAccount),
+        for(final s in _visibleSupportedSites) ListTile(
+          title:Text(s.name),subtitle:Text(s.supported?'可用':s.unsupportedReason),
+          onTap:s.supported?(){_selectSiteDirect(s);_windowsNavigate('discover');}:null,
+        )
+      ]);
+    }
     if (_windowsSettings == '内容来源')
       return Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
         _windowsHeading('内容来源'),
@@ -2682,7 +2731,9 @@ extension _WindowsShell on _AdaptiveShellState {
       return Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
         _windowsHeading('账号'),
         for (final drive in NetdiskService.drives)
-          _windowsSettingRow(
+          if(widget.storage.windowsCatalog?.drives.containsKey(drive.key)==true)
+            ListTile(title:Text(drive.providerName),subtitle:const Text('使用网站个人授权，本机授权已保留'))
+          else _windowsSettingRow(
               drive.providerName,
               widget.storage.isNetdiskLoggedIn(drive.key) ? '已连接' : '尚未连接',
               () => showNetdiskAccountSheet(context, widget.storage,
@@ -2691,6 +2742,11 @@ extension _WindowsShell on _AdaptiveShellState {
                   }),
               bottomGap: rowGap),
       ]);
+    if(widget.storage.windowsCatalog!=null){
+      return _windowsSettingRow('记录与同步','查看账号观影记录、收藏、冲突和追剧排期',(){
+        _librarySegment=3;_windowsNavigate('library');
+      });
+    }
     return Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
       _windowsHeading('同步与备份'),
       _windowsSettingRow('多端网络同步', '同步收藏、观看进度与内容来源', _openCloudSyncCenter,
@@ -2726,9 +2782,9 @@ extension _WindowsShell on _AdaptiveShellState {
                 icon: CupertinoIcons.chevron_right, onPressed: action)
           ])));
 
-  Widget _windowsWelcome() =>
-      _windowsEmpty('从一部影片开始。', '添加内容来源，搜索想看的影片。你的收藏与观看记录会保存在这里。',
-          action: _showImportConfigDialog);
+  Widget _windowsWelcome() =>widget.storage.windowsCatalog==null?
+      _windowsEmpty('从一部影片开始。', '登录大会员账号，获取网站提供的点播和直播。',button:'登录大会员',action:_windowsAccount):
+      _windowsEmpty('网站暂无可用线路', '观影记录仍保存在当前账号中。',button:'账号与设备',action:_windowsAccount);
   Widget _windowsSearch(double pad) {
     final entries = <String, CmsSite>{
       for (final site in _visibleSupportedSites)
@@ -2878,6 +2934,8 @@ extension _WindowsShell on _AdaptiveShellState {
                 ],
               )),
           if (_searching) const LinearProgressIndicator(minHeight: 2),
+          if (!_searching && _searchNotices.isNotEmpty && _searchResults.isNotEmpty)
+            Text('已找到 ${_searchResults.length} 项 · ${_searchNotices.length} 个片源未完成'),
           const SizedBox(height: 16),
           Expanded(
               child: groups.isEmpty
@@ -2887,7 +2945,9 @@ extension _WindowsShell on _AdaptiveShellState {
                               ? '正在搜索已启用的片源…'
                               : !_searchPerformed
                                   ? '输入片名，开始查找想看的内容。'
-                                  : '没有匹配影片，试试其他关键词或片源。',
+                                  : _searchNotices.isNotEmpty
+                                    ? '有 ${_searchNotices.length} 个片源未完成，暂未找到匹配影片。'
+                                    : '没有匹配影片，试试其他关键词或片源。',
                           style: TextStyle(color: winMuted(context))))
                   : LayoutBuilder(
                       builder: (context, box) => isGridLayout
