@@ -109,9 +109,18 @@ final class PlaybackLineSelection {
 
     static Cms.Episode sibling(Cms.Line target, Cms.Line current, Cms.Episode episode) {
         if (target == null || target == current || target.episodes == null) return null;
+        if (current == null || episode == null || EXTRA.matcher(String.valueOf(target.name)).find()
+                || EXTRA.matcher(String.valueOf(current.name)).find()) return null;
+        int fromSeason = HistoryResumeMatcher.extractExplicitLineSeasonNumber(current.name);
+        int toSeason = HistoryResumeMatcher.extractExplicitLineSeasonNumber(target.name);
+        int episodeSeason = HistoryResumeMatcher.extractSeasonNumber(episode.name);
+        if (episodeSeason > 0) {
+            if (fromSeason > 0 && fromSeason != episodeSeason || toSeason > 0 && toSeason != episodeSeason)
+                return null;
+        } else if (fromSeason != toSeason) return null;
         Cms.Episode exact = matching(target, episode);
         if (exact != null) return exact;
-        if (current == null || current.episodes == null || target.episodes.size() != 1
+        if (current.episodes == null || target.episodes.size() != 1
                 || lineKey(current).equals(lineKey(target))) return null;
         String key = featureLabel(current, episode);
         Cms.Episode alternative = target.episodes.get(0);

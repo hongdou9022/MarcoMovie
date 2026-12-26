@@ -25,7 +25,14 @@ if __name__ == "__main__":
                           catalog.index("    static void playBookmark(")]
         failure = controller[controller.index("    static void failInPlaceSwitch("):
                              controller.index("    static void clearPendingHistoryMigration(")]
-        fixture = (tests / "TvHistoryFlow.java.in").read_text("utf8")
+        # Exercise the same CMS renewal, matchers and timeout callback with a controllable source.
+        renewal = "".join(controller[controller.index(start):controller.index(end)] for start, end in [
+            ("    static boolean matchesHistoryFallbackBookmark(", "    private static boolean tryHistoryCrossSourceFailover("),
+            ("    static boolean isQrOrAuthPromptLine(", "    static boolean isGoProxyLineName("),
+            ("    private static boolean directCmsStream(", "    private static void triggerFreshOriginalLineReResolve("),
+            ("    static final class FreshOriginalTarget {", "    private static Cms.Episode findMatchingEpisode("),
+        ])
+        fixture = (tests / "TvHistoryFlow.java.in").read_text("utf8").replace("/* RENEWAL */", renewal)
         flow = work / "TvHistoryFlow.java"
         flow.write_text(fixture.replace("/* HISTORY */", history).replace("/* FAILURE */", failure), "utf8")
         clock = work / "SystemClock.java"

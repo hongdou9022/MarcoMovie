@@ -28,6 +28,107 @@ public final class MobileHistoryStartupChecks {
     }
 
     public static void main(String[] args) {
+        Cms.Line seasonOne = show("old", "第一季", "第04集").lines.get(0);
+        Cms.Line seasonTwo = show("next", "第二季", "EP04").lines.get(0);
+        expect(PlaybackLineSelection.sibling(seasonTwo, seasonOne, seasonOne.episodes.get(0)) == null,
+                "CT53 never hop from S1 to S2 with unqualified EP04");
+        seasonTwo.name = "第一季·备用";
+        expect(PlaybackLineSelection.sibling(seasonTwo, seasonOne, seasonOne.episodes.get(0)) != null, "S1 to S1");
+        seasonTwo.name = "第一季·花絮";
+        expect(PlaybackLineSelection.sibling(seasonTwo, seasonOne, seasonOne.episodes.get(0)) == null, "extras");
+        long[] now = {0};
+        DetailCache cache = new DetailCache(() -> now[0]);
+        cache.restore("entry", "old", 840000);
+        expect(cache.get("entry") == null, "no 14min disk promotion");
+        cache.restore("entry", "disk", 120000);
+        expect("disk".equals(cache.get("entry")) && cache.networkDetail("entry") == null, "browse only");
+        now[0] = 180000;
+        expect(cache.get("entry") == null, "5min from original fetch");
+        cache.put("entry", "live");
+        cache.restore("entry", "late disk", 5);
+        expect("live".equals(cache.networkDetail("entry")), "fresh prefetch stays authoritative");
+        now[0] += DetailCache.TTL_MS;
+        expect(cache.networkDetail("entry") == null, "network expired");
+        WatchHistory.Entry fourthCheckpoint = new WatchHistory.Entry();
+        fourthCheckpoint.title = "嫁金钗";
+        fourthCheckpoint.position = 76000;
+        fourthCheckpoint.duration = 3188000;
+        fourthCheckpoint.episode = "第04集";
+        Cms.Video incomplete = show("slow", "蓝光");
+        Cms.Video inline = show("ready", "蓝光", "EP04");
+        Cms.Site site = new Cms.Site();
+        CatalogScreen.AltHistoryHit slow = new CatalogScreen.AltHistoryHit(site, incomplete, fourthCheckpoint, 0);
+        CatalogScreen.AltHistoryHit fast = new CatalogScreen.AltHistoryHit(site, inline, fourthCheckpoint, 9);
+        CatalogScreen.AltHistoryHit preferredHit = new CatalogScreen.AltHistoryHit(site, inline, fourthCheckpoint, 3);
+        expect(CatalogScreen.AltHistoryHit.compare(fast, slow) < 0
+                && CatalogScreen.AltHistoryHit.compare(preferredHit, fast) < 0, "ready episode, then source rank");
+        fourthCheckpoint.mediaYear = "2026";
+        incomplete.year = "2021";
+        expect(CatalogScreen.historyCandidates(fourthCheckpoint, Arrays.asList(incomplete, inline)).size() == 1,
+                "remake does not spend a detail");
+        Cms.Video dated = new Cms.Video();
+        dated.id = inline.id;
+        dated.title = "嫁金钗（2026）";
+        expect(CatalogScreen.historyCandidates(fourthCheckpoint, Arrays.asList(dated)).size() == 1,
+                "matching year in listing admits detail");
+        expect(!MobileHistoryRecovery.sameWork(fourthCheckpoint, dated), "listing does not prove detail");
+        dated.title = "嫁金钗 (2026)";
+        expect(CatalogScreen.historyCandidates(fourthCheckpoint, Arrays.asList(dated)).size() == 1,
+                "ASCII parentheses");
+        for (String title : new String[]{"嫁金钗（2025）", "嫁金钗2（2026）", "嫁金钗 预告（2026）", "嫁金钗2026"}) {
+            dated.title = title;
+            expect(CatalogScreen.historyCandidates(fourthCheckpoint, Arrays.asList(dated)).isEmpty(),
+                    "no detail for " + title);
+        }
+        dated.title = "嫁金钗（2026）";
+        dated.year = "2025";
+        expect(CatalogScreen.historyCandidates(fourthCheckpoint, Arrays.asList(dated)).isEmpty(), "year field conflict");
+        dated.year = "2025-01-01";
+        expect(CatalogScreen.historyCandidates(fourthCheckpoint, Arrays.asList(dated)).isEmpty(), "date field conflict");
+        dated.year = "2026";
+        expect(MobileDetailRoutePicker.isDetailConsistentWithTarget(fourthCheckpoint.title, dated, inline, "备用")
+                && MobileHistoryRecovery.sameWork(fourthCheckpoint, inline)
+                && HistoryResumeMatcher.matchEpisodeForFailover(inline, fourthCheckpoint) != null,
+                "production detail and E04 check for year listing");
+        WatchHistory.Entry typed = WatchHistory.cloneEntry(fourthCheckpoint);
+        typed.doubanId = "99";
+        typed.tmdbKey = "tv:55";
+        dated.doubanId = "98";
+        expect(CatalogScreen.historyCandidates(typed, Arrays.asList(dated)).isEmpty(), "Douban conflict");
+        dated.doubanId = "99";
+        dated.tmdbSeriesId = "54";
+        expect(CatalogScreen.historyCandidates(typed, Arrays.asList(dated)).isEmpty(), "TMDB conflict");
+        dated.tmdbSeriesId = "55";
+        dated.lines.add(inline.lines.get(0));
+        expect(!new CatalogScreen.AltHistoryHit(site, dated, typed, 0).inline, "decorated listing needs a detail");
+        typed.mediaYear = "";
+        expect(CatalogScreen.historyCandidates(typed, Arrays.asList(dated)).isEmpty(), "year must be known");
+        MobileHistoryRecovery recovery = new MobileHistoryRecovery(fourthCheckpoint, new Object(), false, 2, 4, 6, 0);
+        recovery.observing = true;
+        expect(!recovery.acceptsDuration(3151000) && !recovery.acceptsDuration(-1), "trial 52:31 vs 53:08");
+        expect(recovery.acceptsDuration(3178000) && !recovery.acceptsDuration(3177999), "10s tolerance");
+        recovery.observing = false;
+        expect(recovery.acceptsDuration(3151000) && !recovery.acceptsDuration(2800000), "confirmed version");
+        expect(recovery.outcome(12000, true).contains("详情") && recovery.outcome(30000, true).contains("30"),
+                "request and time limits");
+        Cms.Line active = inline.lines.get(0);
+        for (int i = 0; i < 12; i++) {
+            String source = "site" + i;
+            expect(recovery.arm(source, inline, active, active.episodes.get(0), 6, 73000, 10 + i)
+                    && recovery.alreadyStarted(source, inline.id)
+                    && !recovery.arm(source, inline, active, active.episodes.get(0), 6, 73000, 99),
+                    "once per resolved site and ID " + i);
+        }
+        expect(recovery.atStartLimit() && !recovery.arm("site12", inline, active,
+                active.episodes.get(0), 6, 73000, 101), "bounded starts");
+        expect(!PlaybackFailure.startReason(2004, 0).contains("拒绝")
+                && !PlaybackFailure.rejectedAtStart(2004, 0, false)
+                && !PlaybackFailure.rejectedAtStart(2001, 403, false)
+                && !PlaybackFailure.rejectedAtStart(2004, 403, true), "2004 vs known status, startup only");
+        for (int status : new int[]{401, 403, 404, 410, 429, 502}) {
+            expect(PlaybackFailure.startReason(2004, status).contains("HTTP " + status)
+                    && PlaybackFailure.rejectedAtStart(2004, status, false) == (status < 429), "HTTP " + status);
+        }
         WatchHistory.Entry card = new WatchHistory.Entry();
         card.title = "嫁金钗";
         card.id = "show";
@@ -121,6 +222,6 @@ public final class MobileHistoryStartupChecks {
         card.position = 0;
         expect(run.bookmark.position == 2733000 && run.bookmark.duration == 3255000, "checkpoint");
         expect(run.remaining(29999) == 1 && !run.arm("later", next, route, third, 6, 0, 30000), "deadline");
-        System.out.println("PASS mobile CT44 history startup (" + checks + " checks)");
+        System.out.println("PASS mobile CT44/53 history startup (" + checks + " checks)");
     }
 }

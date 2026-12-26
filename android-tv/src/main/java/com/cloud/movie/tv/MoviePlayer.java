@@ -1603,6 +1603,8 @@ public class MoviePlayer {
                     check();
                     if (uri == null) throw new IllegalStateException("No media item");
                     final int ticket = ++preparation;
+                    lastHttpStatus = 0;
+                    libraryRetryAfterSeconds = 0;
                     RequestScope previousScope = probeScope;
                     if (previousScope != null) previousScope.cancel();
                     final RequestScope scope = new RequestScope();

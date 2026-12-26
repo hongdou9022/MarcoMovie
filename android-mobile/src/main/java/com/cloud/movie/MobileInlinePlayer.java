@@ -112,6 +112,7 @@ final class MobileInlinePlayer {
     private final TextView statusLabel;
     private final LinearLayout retryBtn;
     private final TextView retryLbl;
+    private boolean retryFromSource;
     private String ucSharePage = "";
     private boolean renewedDriveStream;
     private long lastDriveRenewAtMs;
@@ -1196,7 +1197,7 @@ final class MobileInlinePlayer {
             PlaybackController.openUcSharePage(a, ucSharePage);
             return;
         }
-        if (resolvedEpisode != null && !streamDrive().isEmpty()) {
+        if (retryFromSource || (resolvedEpisode != null && !streamDrive().isEmpty())) {
             if (site != null && video != null && activeLine != null && rawEpisode != null) {
                 startEpisode(site, video, activeLine, rawEpisode, tmdbId, isTv, seasonNum, epNum);
                 return;
@@ -1784,6 +1785,7 @@ final class MobileInlinePlayer {
         this.activeLine = line;
         this.rawEpisode = ep;
         this.resolvedEpisode = null;
+        retryFromSource = false;
         renewedDriveStream = false;
         lastDriveRenewAtMs = 0L;
         driveRenewCount = 0;
@@ -2441,9 +2443,8 @@ final class MobileInlinePlayer {
                                                             || player != mp) {
                                                         return;
                                                     }
-                                                    if (a.historyRecovery != null && a.historyRecovery.owns(site.key, video)
-                                                            && !MobileTransferClock.comparable(a.historyRecovery.bookmark.duration, p.getDuration(), true)
-                                                            && CatalogScreen.retryHistoryStartup(a, site)) {
+                                                    if (a.historyRecovery != null && !CatalogScreen.acceptHistoryPreparation(
+                                                            a, site, video, p.getDuration(), android.os.SystemClock.elapsedRealtime())) {
                                                         releaseInternalPlayer();
                                                         return;
                                                     }
@@ -2748,7 +2749,12 @@ final class MobileInlinePlayer {
                                     + " engine="
                                     + actualPlan.engineLabel,
                             null);
-                    final boolean unavailable = MobileVodRecovery.missingStream(site, p);
+                    final boolean rejected = site != null && site.key != null && site.key.startsWith("ct@")
+                            && !site.isNetdiskSite() && streamDrive().isEmpty()
+                            && PlaybackFailure.rejectedAtStart(what, p.libraryHttpStatus(), prepared);
+                    final boolean unavailable = MobileVodRecovery.missingStream(site, p) || rejected;
+                    // A manual retry must re-enter the original resolver, never replay a rejected result.
+                    retryFromSource = rejected;
                     final Runnable continueInlineError =
                             () -> {
                                 if (closed || serial != loadSerial || player != mp) {
@@ -2942,7 +2948,10 @@ final class MobileInlinePlayer {
                                             PlaybackLineSelection.markHop(rawEpisode,activeLine,nextEp);
                                             MobileVodRecovery.mark(nextEp);
                                             int position = captureResumePosition();
-                                            if (unavailable && !prepared) {
+                                            if (!prepared && a.resumeAt > 0
+                                                    && (a.historyRecovery != null || a.historyFallbackBookmark != null)) {
+                                                position = a.resumeAt;
+                                            } else if (unavailable && !prepared) {
                                                 position = PlaybackController.onMissingStream(
                                                         a, site, video, nextLine, nextEp, position);
                                             }
@@ -2957,15 +2966,16 @@ final class MobileInlinePlayer {
                                     }
                                 }
                                 if (!prepared && PlaybackController.tryHistoryCrossSourceFailover(
-                                        a, site, a.resumeAt, "原片源启动失败")) {
+                                        a, site, a.resumeAt, PlaybackFailure.startReason(what, p.libraryHttpStatus()))) {
                                     releaseInternalPlayer();
                                     return;
                                 }
                                 flushHistoryProgress();
                                 playbackErrored = true;
                                 releaseInternalPlayer();
-                                showInlineFailure(
-                                        autoSwitch
+                                showInlineFailure(rejected
+                                        ? PlaybackFailure.startReason(what, p.libraryHttpStatus()) + "，请重试或切换线路"
+                                        : autoSwitch
                                                 ? ("播放失败（"
                                                         + actualPlan.engineLabel
                                                         + "），可点右上角外部播放或右下角全屏重试")

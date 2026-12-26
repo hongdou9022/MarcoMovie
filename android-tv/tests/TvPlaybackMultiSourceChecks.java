@@ -4735,7 +4735,7 @@ public final class TvPlaybackMultiSourceChecks {
 
         PlaybackController.FreshOriginalTarget hit =
                 PlaybackController.resolveFreshOriginalTarget(
-                        reordered, origLine, origEp, origLine.name, origEp.name, 0);
+                        reordered, origLine, origEp, origLine.name, origEp.name, null);
         check(
                 hit.line == freshDudu && hit.episode == freshDuduEp,
                 "R11.1: reordered original line matches by normalized identity instead of index 0 QR line");
@@ -4745,7 +4745,7 @@ public final class TvPlaybackMultiSourceChecks {
         vanished.lines.add(qrLine);
         PlaybackController.FreshOriginalTarget missing =
                 PlaybackController.resolveFreshOriginalTarget(
-                        vanished, origLine, origEp, origLine.name, origEp.name, 0);
+                        vanished, origLine, origEp, origLine.name, origEp.name, null);
         check(
                 missing.line == null && missing.episode == null,
                 "R11.2: vanished original line refuses index fallback onto index 0 QR backup");
@@ -4761,7 +4761,7 @@ public final class TvPlaybackMultiSourceChecks {
         epMissing.lines.add(otherEpLine);
         PlaybackController.FreshOriginalTarget epMiss =
                 PlaybackController.resolveFreshOriginalTarget(
-                        epMissing, origLine, origEp, origLine.name, origEp.name, 0);
+                        epMissing, origLine, origEp, origLine.name, origEp.name, null);
         check(
                 epMiss.line == otherEpLine && epMiss.episode == null,
                 "R11.3: missing original episode does not silently substitute another episode by index");
@@ -4791,7 +4791,7 @@ public final class TvPlaybackMultiSourceChecks {
         exactSeason.lines.add(lExact);
         PlaybackController.FreshOriginalTarget hitExact =
                 PlaybackController.resolveFreshOriginalTarget(
-                        exactSeason, origLine, origS02E01, origLine.name, origS02E01.name, 0);
+                        exactSeason, origLine, origS02E01, origLine.name, origS02E01.name, null);
         check(
                 hitExact.line == lExact
                         && hitExact.episode == e2
@@ -4813,7 +4813,7 @@ public final class TvPlaybackMultiSourceChecks {
         renamedSeason.lines.add(lRenamed);
         PlaybackController.FreshOriginalTarget hitRenamed =
                 PlaybackController.resolveFreshOriginalTarget(
-                        renamedSeason, origLine, origS02E01, origLine.name, origS02E01.name, 0);
+                        renamedSeason, origLine, origS02E01, origLine.name, origS02E01.name, null);
         check(
                 hitRenamed.line == lRenamed
                         && hitRenamed.episode == r2
@@ -4832,7 +4832,7 @@ public final class TvPlaybackMultiSourceChecks {
         s2Removed.lines.add(lOnlyS1);
         PlaybackController.FreshOriginalTarget missS2 =
                 PlaybackController.resolveFreshOriginalTarget(
-                        s2Removed, origLine, origS02E01, origLine.name, origS02E01.name, 0);
+                        s2Removed, origLine, origS02E01, origLine.name, origS02E01.name, null);
         check(
                 missS2.line == lOnlyS1 && missS2.episode == null,
                 "R12.3: removed Season 2 refuses to hop to S01E01");
@@ -4852,7 +4852,7 @@ public final class TvPlaybackMultiSourceChecks {
         ambigS2.lines.add(lAmbig);
         PlaybackController.FreshOriginalTarget missAmbig =
                 PlaybackController.resolveFreshOriginalTarget(
-                        ambigS2, origLine, origS02E01, origLine.name, origS02E01.name, 0);
+                        ambigS2, origLine, origS02E01, origLine.name, origS02E01.name, null);
         check(
                 missAmbig.line == lAmbig && missAmbig.episode == null,
                 "R12.4: ambiguous duplicate Season 2 candidates refuse silent selection");

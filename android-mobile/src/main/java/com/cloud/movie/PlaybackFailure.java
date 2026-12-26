@@ -12,6 +12,18 @@ final class PlaybackFailure {
                 || code == 5002;
     }
 
+    static boolean rejectedAtStart(int code, int status, boolean prepared) {
+        if (prepared || code != 2004) return false;
+        return status == 401 || status == 403 || status == 404 || status == 410;
+    }
+
+    static String startReason(int code, int status) {
+        if (code != 2004) return "原片源启动失败";
+        String reason = status == 401 || status == 403 ? "原线路拒绝访问"
+                : status == 404 || status == 410 ? "原线路资源不可用" : "原线路响应异常";
+        return reason + (status >= 300 && status <= 599 ? "（HTTP " + status + "）" : "（播放器 2004）");
+    }
+
     static String message(int code, int http) {
         if (http == 401 || http == 403) return "服务拒绝访问。可能是登录、权限或临时链接失效，请刷新线路或检查账号。";
         if (http == 404 || http == 410) return "播放链接已失效或内容不存在，请刷新线路。";

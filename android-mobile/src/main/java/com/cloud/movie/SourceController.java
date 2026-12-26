@@ -992,7 +992,13 @@ final class SourceController {
         return new java.io.File(dir, name);
     }
 
-    private static String readDetailDiskCache(MainActivity a, Cms.Site site, String id) {
+    private static final class DiskDetail {
+        final String raw;
+        final long age;
+        DiskDetail(String raw, long age) { this.raw = raw; this.age = age; }
+    }
+
+    private static DiskDetail readDetailDiskCache(MainActivity a, Cms.Site site, String id) {
         java.io.File f = detailDiskFile(a, site, id);
         if (f == null || !f.isFile() || f.length() < 16 || f.length() > 1024 * 1024) return null;
         long age = System.currentTimeMillis() - f.lastModified();
@@ -1003,7 +1009,7 @@ final class SourceController {
             byte[] buf = new byte[4096];
             int n;
             while ((n = in.read(buf)) != -1) out.write(buf, 0, n);
-            return new String(out.toByteArray(), java.nio.charset.StandardCharsets.UTF_8);
+            return new DiskDetail(new String(out.toByteArray(), java.nio.charset.StandardCharsets.UTF_8), age);
         } catch (Throwable ignored) {
             return null;
         }
@@ -1057,18 +1063,18 @@ final class SourceController {
                         () -> {
                             try {
                                 if (a.detailCache.get(key) != null) return;
-                                String disk = readDetailDiskCache(a, site, id);
+                                DiskDetail disk = readDetailDiskCache(a, site, id);
                                 if (disk != null
                                         && epoch == a.engineEpoch
-                                        && !Cms.listing(disk).videos.isEmpty()) {
-                                    a.detailCache.put(key, disk);
+                                        && !Cms.listing(disk.raw).videos.isEmpty()) {
+                                    a.detailCache.restore(key, disk.raw, disk.age);
                                     return;
                                 }
                                 String raw =
                                         a.detailFlights.get(
                                                 key,
                                                 () -> {
-                                                    String cached = a.detailCache.get(key);
+                                                    String cached = a.detailCache.networkDetail(key);
                                                     if (cached != null) return cached;
                                                     long[] phases = new long[2];
                                                     String fetched =
@@ -1116,6 +1122,7 @@ final class SourceController {
         final int ticket = a.generation, epoch = a.engineEpoch;
         final TvSearchContext detailContext =
                 new TvSearchContext(a.config, a.privateMode, a.engineEpoch);
+        final boolean history = a.historyFallbackBookmark != null && !a.historyFallbackInFlight;
         final String key = epoch + ":" + site.key.length() + ":" + site.key + id;
         final DetailRequest timing = new DetailRequest();
         Future<?> request =
@@ -1124,7 +1131,7 @@ final class SourceController {
                         () -> {
                             try {
                                 timing.dispatched = SystemClock.elapsedRealtime();
-                                String raw = a.detailCache.get(key);
+                                String raw = history ? a.detailCache.networkDetail(key) : a.detailCache.get(key);
                                 Cms.Listing parsedListing = null;
                                 if (raw != null) {
                                     Cms.Listing memListing = Cms.listing(raw);
@@ -1135,18 +1142,18 @@ final class SourceController {
                                         raw = null;
                                     }
                                 }
-                                if (raw == null && !site.isNetdiskSite()) {
-                                    String disk = readDetailDiskCache(a, site, id);
+                                if (raw == null && !history && !site.isNetdiskSite()) {
+                                    DiskDetail disk = readDetailDiskCache(a, site, id);
                                     if (disk != null) {
-                                        Cms.Listing diskListing = Cms.listing(disk);
+                                        Cms.Listing diskListing = Cms.listing(disk.raw);
                                         if (!diskListing.videos.isEmpty()
                                                 && hasPlayableDetailLines(
                                                         diskListing.videos.get(0))) {
-                                            raw = disk;
+                                            raw = disk.raw;
                                             parsedListing = diskListing;
                                             if (detailContext.matches(
                                                     a.config, a.privateMode, a.engineEpoch)) {
-                                                a.detailCache.put(key, disk);
+                                                a.detailCache.restore(key, disk.raw, disk.age);
                                             }
                                         }
                                     }
@@ -1158,7 +1165,7 @@ final class SourceController {
                                             a.detailFlights.get(
                                                     key,
                                                     () -> {
-                                                        String cached = a.detailCache.get(key);
+                                                        String cached = a.detailCache.networkDetail(key);
                                                         if (cached != null) return cached;
                                                         SourceEngine source =
                                                                 engine(a, site, detailContext);
