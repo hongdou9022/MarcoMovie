@@ -129,7 +129,8 @@ public final class LiveCatalog {
 
     private static void collectEpgUrls(String raw, String origin, Set<String> out) {
         if (raw == null || raw.trim().isEmpty()) return;
-        for (String part : raw.split("[,\\s]+")) {
+        // A catalogue can also name a relative mirror after a comma.
+        for (String part : raw.split("(?i),\\s*(?=https?://|\\.{0,2}/)|\\s+")) {
             String candidate = part.trim();
             if (candidate.isEmpty()) continue;
             if (!Cms.isHttp(candidate)

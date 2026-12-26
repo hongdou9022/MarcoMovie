@@ -798,10 +798,16 @@ public final class LiveEpgService {
         return urls.isEmpty() ? "" : urls.get(0);
     }
 
+    // Keep literal commas inside paths and query values in storage, HTTP requests and
+    // cache keys. At this stage the catalogue has already resolved relative declarations.
+    static String[] splitEpgUrls(String spec) {
+        return spec.trim().split("(?i),\\s*(?=https?://)|\\s+");
+    }
+
     static List<String> candidateEpgUrls(LiveCatalog.Catalog catalog, String userEpgUrl) {
         if (userEpgUrl != null && !userEpgUrl.trim().isEmpty()) {
             LinkedHashSet<String> out = new LinkedHashSet<>();
-            for (String part : userEpgUrl.trim().split("[,\\s]+")) {
+            for (String part : splitEpgUrls(userEpgUrl)) {
                 String candidate = part.trim();
                 if (Cms.isHttp(candidate)) out.add(candidate);
             }
@@ -829,7 +835,7 @@ public final class LiveEpgService {
     static String normalizeEpgUrlForStorage(String raw) throws Exception {
         if (raw == null || raw.trim().isEmpty()) return "";
         LinkedHashSet<String> normalized = new LinkedHashSet<>();
-        for (String part : raw.trim().split("[,\\s]+")) {
+        for (String part : splitEpgUrls(raw)) {
             String candidate = part.trim();
             if (candidate.isEmpty()) continue;
             if (!Cms.isHttp(candidate)) {
@@ -952,7 +958,7 @@ public final class LiveEpgService {
             LiveCatalog.Channel requested) throws IOException {
         if (urlSpec == null || urlSpec.trim().isEmpty()) throw new IOException("EPG 节目单地址无效");
         List<String> urls = new ArrayList<>();
-        for (String part : urlSpec.trim().split("[,\\s]+")) {
+        for (String part : splitEpgUrls(urlSpec)) {
             String candidate = part.trim();
             if (!candidate.isEmpty() && Cms.isHttp(candidate)) urls.add(candidate);
         }
@@ -1150,7 +1156,7 @@ public final class LiveEpgService {
     // Length prefixes avoid ambiguous separators; header names are case-insensitive on the wire.
     private static String requestCacheKey(String urlSpec, Map<String, String> headers) {
         StringBuilder key = new StringBuilder("epg-request-v2|");
-        for (String url : urlSpec.trim().split("[,\\s]+")) {
+        for (String url : splitEpgUrls(urlSpec)) {
             if (url.isEmpty()) continue;
             String normalized;
             try {
@@ -1190,7 +1196,7 @@ public final class LiveEpgService {
 
     private static File cacheFile(String url, Map<String, String> headers, File cacheDir) {
         if (cacheDir == null || url == null || url.trim().isEmpty()) return null;
-        String first = url.trim().split("[,\\s]+")[0].trim();
+        String first = splitEpgUrls(url)[0].trim();
         if (!Cms.isHttp(first) || isPerChannelEpgUrl(first)) return null;
         try {
             byte[] digest = MessageDigest.getInstance("SHA-1").digest(

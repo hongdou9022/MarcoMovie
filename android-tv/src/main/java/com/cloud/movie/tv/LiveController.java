@@ -836,7 +836,7 @@ final class LiveController {
         if (epgUrl.equals(catalogEpgSpec)) {
             headers.putAll(session.catalog.epgHeaders);
         }
-        String firstUrl = epgUrl.split("[,\\s]+")[0].trim();
+        String firstUrl = LiveEpgService.splitEpgUrls(epgUrl)[0];
         if (LiveEpgService.isPerChannelEpgUrl(firstUrl)) {
             LiveEpgService.Guide guide = session.epgGuide;
             if (guide == null || !guide.isPerChannelOnDemand()) {
@@ -855,7 +855,8 @@ final class LiveController {
         LiveEpgService.Request request = new LiveEpgService.Request(epgUrl, headers, cacheDir);
         long now = System.currentTimeMillis();
         long retryDelay =
-                session.epgGuide == null || session.epgGuide.isEmpty() ? 30_000L : 30 * 60_000L;
+                session.epgGuide == null || session.epgGuide.isEmpty() || session.epgGuide.truncated()
+                        ? 30_000L : 30 * 60_000L;
         if (!retry && (session.epgGuide == null || session.epgGuide.isEmpty())) {
             LiveEpgService.Guide memHit = LiveEpgService.peekMemoryCached(epgUrl, headers, now);
             if (memHit != null && !memHit.isEmpty()) {
@@ -1034,11 +1035,17 @@ final class LiveController {
             if (complete) session.beginEpgRequest(null, null);
             return;
         }
-        if (guide != null
-                && (session.epgGuide == null || guide.isPerChannelOnDemand()
-                        || (!guide.isEmpty() && !guide.truncated()))) {
-            session.epgGuide = guide;
-            LIVE_CACHE.updateGuideIfSameCatalog(cacheKey, session.catalog, guide);
+        if (guide != null) {
+            LiveEpgService.Guide previous = session.epgGuide;
+            if (!guide.truncated() && (!guide.isEmpty() || guide.isPerChannelOnDemand())) {
+                session.epgGuide = guide;
+                LIVE_CACHE.updateGuideIfSameCatalog(cacheKey, session.catalog, guide);
+            } else if (previous == null
+                    || (!guide.isEmpty() && (previous.isEmpty() || previous.truncated()))) {
+                // Empty XMLTV and size-limited previews describe this session only.
+                // A usable preview may supersede an empty result, never a complete guide.
+                session.epgGuide = guide;
+            }
         }
         if (complete) session.completeEpgRequest(guide, System.currentTimeMillis());
         else session.notifyEpgListeners(session.epgGuide, LiveSession.EpgUpdate.SNAPSHOT);

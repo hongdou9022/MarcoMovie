@@ -72,6 +72,11 @@ public final class MobileLiveCatalogRecoveryChecks {
                     : "updated".equals(action) ? GOOD.replace("two.m3u8", "new-two.m3u8") : GOOD;
             if ("/healthy".equals(path))
                 text = text.replace("CCTV-1", "CCTV-3").replace("CCTV-2", "CCTV-4");
+            if ("/guide".equals(path) && request.getRequestURI().getRawQuery() != null
+                    && !"channels=1,2".equals(request.getRequestURI().getRawQuery())) {
+                request.sendResponseHeaders(400, -1);
+                return;
+            }
             if ("/guide".equals(path)) {
                 java.text.SimpleDateFormat date = new java.text.SimpleDateFormat(
                         "yyyyMMddHHmmss Z", java.util.Locale.ROOT);
@@ -248,6 +253,18 @@ public final class MobileLiveCatalogRecoveryChecks {
     private static void mapping(MainActivity a) throws Exception {
         LiveEpgService.clearCache();
         scenario("good");
+        String selected = Cms.normalizeHttp(base + "guide?channels=1,2");
+        List<String> configured = LiveEpgService.guideUrls(null, selected);
+        check(configured.equals(Collections.singletonList(selected)), "user URL keeps comma-separated channel query");
+        check(!LiveEpgService.loadGuide(configured, null, false, false, System.currentTimeMillis()).isEmpty()
+                        && reads.get() == 1, "exact comma query reaches the loopback guide");
+        String backup = base + "a,b.xml";
+        check(LiveEpgService.guideUrls(null, selected + ", " + backup).equals(java.util.Arrays.asList(selected, backup)),
+                "only a comma before another URL separates mirrors");
+        LiveCatalog.Catalog declared = LiveCatalog.parse(GOOD.replace("#EXTM3U",
+                "#EXTM3U url-tvg=\"./guide?channels=1,2,./a,b.xml\""), base, Collections.emptyMap());
+        check(LiveEpgService.guideUrls(declared, "").equals(java.util.Arrays.asList(selected, backup)),
+                "relative guide declarations keep both query and path commas");
         a.config = config("primary", "healthy");
         a.config.raw = a.config.raw.replace("\"lives\"", "\"epg\":\"./empty\",\"lives\"")
                 .replace("\"ct_healthy\"", "\"ct_healthy\",\"epg-url\":\"./second\"");

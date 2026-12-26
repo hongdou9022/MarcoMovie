@@ -85,7 +85,10 @@ public final class LiveEpgService {
     }
 
     private static final Pattern CENTRAL_CHANNEL =
-            Pattern.compile("^(?:中央|央视|央視)(?:第)?([一二三四五六七八九]|[0-9]{1,2})(?![0-9])(?:套|台)?(.*)$");
+            Pattern.compile("^(?:中央|央视|央視)(?:第)?([一二三四五六七八九十]+|[0-9]{1,2})(?![0-9])(?:套|台)?(.*)$");
+    private static final List<String> CENTRAL_NUMBERS = java.util.Arrays.asList(
+            "", "一", "二", "三", "四", "五", "六", "七", "八", "九",
+            "十", "十一", "十二", "十三", "十四", "十五", "十六", "十七");
 
     public static final class Guide {
         private final Map<String, List<Program>> byChannelId = new HashMap<>();
@@ -97,8 +100,9 @@ public final class LiveEpgService {
             Matcher central = CENTRAL_CHANNEL.matcher(name);
             if (central.matches()) {
                 String n = central.group(1);
-                int digit = "一二三四五六七八九".indexOf(n);
-                name = "CCTV-" + (digit < 0 ? n : String.valueOf(digit + 1)) + central.group(2);
+                int number = CENTRAL_NUMBERS.indexOf(n);
+                if (number > 0 || Character.isDigit(n.charAt(0)))
+                    name = "CCTV-" + (number > 0 ? String.valueOf(number) : n) + central.group(2);
             }
             return LiveQualityPolicy.canonicalChannelName(name).toLowerCase(Locale.ROOT);
         }
@@ -238,7 +242,9 @@ public final class LiveEpgService {
         String spec = userEpgUrl == null ? "" : userEpgUrl.trim();
         if (spec.isEmpty() && catalog != null) spec = LiveCatalog.guideSpec(catalog.options, catalog.origin);
         List<String> urls = new ArrayList<>();
-        for (String url : spec.split("[,\\s]+")) {
+        // A literal comma may be part of a path or channel query. Only an absolute
+        // mirror starts a new URL here. Relative catalogue entries were resolved earlier.
+        for (String url : spec.split("(?i),\\s*(?=https?://)|\\s+")) {
             if (!Cms.isHttp(url) || urls.contains(url)) continue;
             // This client reads whole XMLTV files. Never request an unexpanded DIYP template.
             String lower = url.toLowerCase(Locale.ROOT);

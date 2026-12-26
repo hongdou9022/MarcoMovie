@@ -286,7 +286,7 @@ public final class LiveCatalog {
         for (String key : new String[] {"x-tvg-url", "url-tvg", "tvg-url", "epg", "epg-url", "epg_url", "tvg-epg"}) {
             for (Map.Entry<String, String> entry : options.entrySet()) {
                 if (!key.equalsIgnoreCase(entry.getKey()) || entry.getValue() == null) continue;
-                for (String url : entry.getValue().split("[,\\s]+")) {
+                for (String url : entry.getValue().split("(?i),\\s*(?=https?://|\\.{0,2}/)|\\s+")) {
                     if (url.startsWith("/") || url.startsWith("./") || url.startsWith("../"))
                         url = resolve(origin, url);
                     if (Cms.isHttp(url)) urls.add(url);

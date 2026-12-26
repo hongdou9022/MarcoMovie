@@ -77,7 +77,14 @@ public final class TvLiveCatalogRecoveryChecks {
             byte[] bytes = "gzip-gbk".equals(action) ? body.getBytes("GBK") : body.getBytes(StandardCharsets.UTF_8);
             if (action.startsWith("gzip")) {
                 ByteArrayOutputStream zipped = new ByteArrayOutputStream();
-                try (GZIPOutputStream gzip = new GZIPOutputStream(zipped)) { gzip.write(bytes); }
+                try (GZIPOutputStream gzip = new GZIPOutputStream(zipped)) {
+                    gzip.write(bytes);
+                    if ("gzip-preview".equals(action)) {
+                        byte[] spaces = new byte[1024 * 1024];
+                        java.util.Arrays.fill(spaces, (byte) ' ');
+                        for (int i = 0; i < 21; i++) gzip.write(spaces);
+                    }
+                }
                 bytes = zipped.toByteArray();
                 if ("gzip-crc".equals(action)) bytes[bytes.length - 8] ^= 1;
                 if ("gzip-trailer".equals(action)) bytes = java.util.Arrays.copyOf(bytes, bytes.length - 7);
@@ -158,6 +165,7 @@ public final class TvLiveCatalogRecoveryChecks {
                 "remote channel step follows the updated channel list");
         check(session.queueStep(1) && session.takeQueuedStep() == 0 && session.peekQueuedTarget() == -1,
                 "rapid steps wrap at the last channel and settle once");
+        previewAfterEmpty(a, session, snap);
         scenario("ok");
         LiveCatalog.Source aggregate = new LiveCatalog.Source();
         aggregate.url = LiveQualityPolicy.MERGED_SOURCE_URL;
@@ -203,6 +211,50 @@ public final class TvLiveCatalogRecoveryChecks {
         check(LiveController.loadCatalog(a, LiveController.rawSourcesFor(a).get(0), true).channelCount() == 2,
                 "retained source still works");
         listenerRecovery(a);
+    }
+
+    private static void previewAfterEmpty(MainActivity a, LiveSession session,
+            LiveController.CatalogConfigSnapshot snapshot) throws Exception {
+        a.liveSession = session;
+        String url = base + "finance";
+        session.catalog.options.put("x-tvg-url", url);
+        long now = Instant.parse("2026-12-11T11:00:00Z").toEpochMilli();
+        java.lang.reflect.Method publish = LiveController.class.getDeclaredMethod("publishEpg",
+                MainActivity.class, LiveSession.class, String.class, LiveEpgService.Request.class,
+                String.class, LiveEpgService.Guide.class, boolean.class);
+        publish.setAccessible(true);
+        LiveEpgService.Guide[] observed = new LiveEpgService.Guide[1];
+        LiveEpgService.Guide preview = null;
+        for (String state : new String[] {"empty-guide", "gzip-preview", "ok", "later-preview"}) {
+            LiveEpgService.Request request = new LiveEpgService.Request(url, Collections.emptyMap(), null);
+            observed[0] = null;
+            session.beginEpgRequest(request, (guide, update) -> {
+                if (update == LiveSession.EpgUpdate.COMPLETE) observed[0] = guide;
+            });
+            scenario(state);
+            LiveEpgService.Guide fresh = "later-preview".equals(state) ? preview
+                    : LiveEpgService.refresh(url, Collections.emptyMap(), null, now);
+            publish.invoke(null, a, session, session.source.selectionKey(), request, snapshot.cacheKey(), fresh, true);
+            check(observed[0] == session.epgGuide && !session.epgLoading && !session.epgLoadFailed,
+                    "TV callback completes with current guide after " + state);
+            if ("empty-guide".equals(state)) {
+                check(observed[0] == fresh && fresh.isEmpty(), "initial valid empty guide delivered");
+            } else if ("gzip-preview".equals(state)) {
+                preview = fresh;
+                check(fresh.truncated() && observed[0] == fresh
+                                && observed[0].currentProgram("", "", "CCTV-2", now) != null,
+                        "usable preview replaces the empty session guide in the listener");
+                check(LiveController.peekCachedGuide(a, session.source) == null
+                                && LiveEpgService.peekMemoryCached(url, now) == null,
+                        "neither catalogue nor EPG cache stores the preview as a complete guide");
+            } else {
+                check(!observed[0].truncated() && !observed[0].isEmpty()
+                                && LiveController.peekCachedGuide(a, session.source) == observed[0]
+                                && LiveEpgService.peekMemoryCached(url, now) == observed[0],
+                        "complete guide replaces the preview and survives a later preview");
+            }
+        }
+        a.liveSession = null;
     }
 
     private static void listenerRecovery(MainActivity a) throws Exception {
