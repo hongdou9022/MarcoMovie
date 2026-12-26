@@ -288,6 +288,14 @@ final class LiveController {
         LIVE_CACHE.clear();
     }
 
+    static void onWebsiteCatalogChanged(MainActivity a) {
+        if (a == null || a.current == null) return;
+        // The installation path has already released an invalid managed player.
+        if (a.current.liveScreen || (a.current.player && a.player == null && a.liveSession != null))
+            a.clearLiveTransientRefs();
+        if (a.current.liveScreen) a.refresh();
+    }
+
     private static String subscriptionRevision(MainActivity a) {
         if (a == null) return "0";
         int cfgId = System.identityHashCode(a.config);
@@ -626,6 +634,58 @@ final class LiveController {
         return loadCatalog(a, source, snapshotConfig(a, source), forceRefresh);
     }
 
+    private static void requireCurrentSubscription(MainActivity a, CatalogConfigSnapshot snapshot)
+            throws IOException {
+        RequestScope.checkCurrent();
+        if (a.engineEpoch != snapshot.engineEpoch || !snapshot.subRevision.equals(subscriptionRevision(a)))
+            throw new IOException("直播来源已变更");
+    }
+
+    // The chooser may outlive its subscription. A website key identifies the selection,
+    // but the administrator can replace its URL without changing that key.
+    private static boolean enabledSource(LiveCatalog.Source requested, List<LiveCatalog.Source> enabled) {
+        if (requested == null) return false;
+        if (LiveQualityPolicy.MERGED_SOURCE_URL.equals(requested.url)) return enabled.size() > 1;
+        for (LiveCatalog.Source current : enabled) {
+            if (current.selectionKey().equals(requested.selectionKey())
+                    && current.url.equals(requested.url)
+                    && current.origin.equals(requested.origin)
+                    && current.name.equals(requested.name)
+                    && current.owner.equals(requested.owner)
+                    && current.headers.equals(requested.headers)
+                    && current.options.equals(requested.options)
+                    && java.util.Objects.equals(current.plugin == null ? null : current.plugin.key,
+                            requested.plugin == null ? null : requested.plugin.key)
+                    && String.valueOf(current.inline).equals(String.valueOf(requested.inline))) return true;
+        }
+        return false;
+    }
+
+    static final class CatalogRefresh {
+        final LiveCatalog.Catalog catalog;
+        final Exception failure;
+
+        CatalogRefresh(LiveCatalog.Catalog catalog, Exception failure) {
+            this.catalog = catalog;
+            this.failure = failure;
+        }
+    }
+
+    static CatalogRefresh loadCatalogKeepingSnapshot(
+            MainActivity a, LiveCatalog.Source source, CatalogConfigSnapshot snap, boolean force)
+            throws Exception {
+        LiveCatalog.Catalog fallback = peekCachedCatalog(snap);
+        try {
+            return new CatalogRefresh(loadCatalog(a, source, snap, force), null);
+        } catch (Exception failure) {
+            RequestScope.checkCurrent();
+            if (fallback == null || !snap.equals(snapshotConfig(a, source))
+                    || !enabledSource(source, rawSourcesFor(a))) throw failure;
+            // No commit: failed requests never advance the snapshot's cache lifetime.
+            return new CatalogRefresh(fallback, failure);
+        }
+    }
+
     static LiveCatalog.Catalog loadCatalog(
             MainActivity a,
             LiveCatalog.Source source,
@@ -633,6 +693,10 @@ final class LiveController {
             boolean forceRefresh)
             throws Exception {
         final CatalogConfigSnapshot frozen = snap != null ? snap : snapshotConfig(a, source);
+        List<LiveCatalog.Source> all = rawSourcesFor(a);
+        if (!enabledSource(source, all) || !source.selectionKey().equals(frozen.sourceKey))
+            throw new IOException("已停用或变更的直播源");
+        requireCurrentSubscription(a, frozen);
         if (!forceRefresh) {
             LiveCatalog.Catalog cached = peekCachedCatalog(frozen);
             if (cached != null) return cached;
@@ -644,9 +708,7 @@ final class LiveController {
         java.util.Map<String, LiveQualityPolicy.Metrics> metrics =
                 LiveQualityPolicy.parseMetrics(
                         a.prefs != null ? a.prefs.getString(Prefs.LIVE_STREAM_METRICS, "") : "");
-        if (source != null && LiveQualityPolicy.MERGED_SOURCE_URL.equals(source.url)) {
-            List<LiveCatalog.Source> all = rawSourcesFor(a);
-            if (all.isEmpty()) throw new IOException("没有已启用的直播源");
+        if (LiveQualityPolicy.MERGED_SOURCE_URL.equals(source.url)) {
             int concurrency = Math.min(all.size(), 6);
             java.util.concurrent.ExecutorService pool =
                     java.util.concurrent.Executors.newFixedThreadPool(
@@ -693,8 +755,11 @@ final class LiveController {
             }
             LiveCatalog.Catalog merged =
                     LiveQualityPolicy.mergeCatalogs(loaded, udpxy, hasIpv6, metrics, preferHq);
-            LIVE_CACHE.commitDerived(
-                    loadToken, frozen.cacheKey(), merged, null, System.currentTimeMillis());
+            requireCurrentSubscription(a, frozen);
+            // A working sibling can be shown immediately, but cannot replace a complete snapshot.
+            if (loaded.size() == all.size())
+                LIVE_CACHE.commitDerived(
+                        loadToken, frozen.cacheKey(), merged, null, System.currentTimeMillis());
             return merged;
         }
         String rawKey = frozen.rawKey();
@@ -702,6 +767,7 @@ final class LiveController {
                 forceRefresh ? null : LIVE_CACHE.peekRaw(rawKey, System.currentTimeMillis());
         if (raw == null) {
             raw = loadSingleCatalog(a, source);
+            requireCurrentSubscription(a, frozen);
             LIVE_CACHE.commitRaw(loadToken, rawKey, raw, System.currentTimeMillis());
         }
         LiveCatalog.Catalog derived =
@@ -722,6 +788,7 @@ final class LiveController {
                 android.util.Log.d("MarcoLiveMerge", auditLine);
             }
         }
+        requireCurrentSubscription(a, frozen);
         LIVE_CACHE.commitDerived(
                 loadToken, frozen.cacheKey(), derived, null, System.currentTimeMillis());
         return derived;

@@ -821,9 +821,7 @@ final class TvV17LiveScreen {
                 () -> {
                     try {
                         LiveCatalog.Catalog catalog =
-                                cached != null
-                                        ? cached
-                                        : LiveController.loadCatalog(a, source, frozenSnap, false);
+                                LiveController.loadCatalog(a, source, frozenSnap, false);
                         PreparedCatalog prepared = prepareCatalogOffUi(catalog, prepInput);
                         a.ui.post(
                                 () -> {
@@ -841,7 +839,9 @@ final class TvV17LiveScreen {
                                 () -> {
                                     if (serial != loadSerial
                                             || !active()
-                                            || a.generation != expectedGen) {
+                                            || a.generation != expectedGen
+                                            || !frozenSnap.equals(
+                                                    LiveController.snapshotConfig(a, source))) {
                                         return;
                                     }
                                     cancelAutoPlayIntent();
@@ -945,6 +945,7 @@ final class TvV17LiveScreen {
     }
 
     private void loadActiveSource(boolean force) {
+        if (!active()) return;
         cancelAutoPlayIntent();
         LiveCatalog.Source source = activeSource();
         if (source == null) return;
@@ -980,6 +981,7 @@ final class TvV17LiveScreen {
         a.ui.removeCallbacks(bindInspector);
         pendingInspector = null;
         diypRequestedChannel = null;
+        if (a.liveSession == session) a.liveSession = null;
         session = null;
         failure = "";
         loading = true;
@@ -994,11 +996,9 @@ final class TvV17LiveScreen {
         a.submitPage(
                 () -> {
                     try {
-                        LiveCatalog.Catalog catalog =
-                                cached != null
-                                        ? cached
-                                        : LiveController.loadCatalog(a, source, frozenSnap, force);
-                        PreparedCatalog prepared = prepareCatalogOffUi(catalog, prepInput);
+                        LiveController.CatalogRefresh result =
+                                LiveController.loadCatalogKeepingSnapshot(a, source, frozenSnap, force);
+                        PreparedCatalog prepared = prepareCatalogOffUi(result.catalog, prepInput);
                         a.ui.post(
                                 () -> {
                                     if (serial == loadSerial
@@ -1007,6 +1007,11 @@ final class TvV17LiveScreen {
                                             && frozenSnap.equals(
                                                     LiveController.snapshotConfig(a, source))) {
                                         acceptCatalog(source, prepared);
+                                        if (result.failure != null) {
+                                            failure = "刷新失败，已保留上次频道";
+                                            updateHeaderStatus();
+                                            a.toast(liveLoadFailure(result.failure));
+                                        }
                                     }
                                 });
                     } catch (Exception error) {
@@ -1014,7 +1019,9 @@ final class TvV17LiveScreen {
                                 () -> {
                                     if (serial != loadSerial
                                             || !active()
-                                            || a.generation != expectedGen) return;
+                                            || a.generation != expectedGen
+                                            || !frozenSnap.equals(
+                                                    LiveController.snapshotConfig(a, source))) return;
                                     loading = false;
                                     failure = liveLoadFailure(error);
                                     updateHeaderStatus();
@@ -1093,7 +1100,7 @@ final class TvV17LiveScreen {
         searchPill.setVisibility(rawCatalog == null ? View.GONE : View.VISIBLE);
         searchPill.label.setText(searchQuery.isEmpty() ? "搜索" : "清除搜索");
         if (loading) headerStatus.setText("正在读取频道");
-        else if (!failure.isEmpty()) headerStatus.setText("加载失败");
+        else if (!failure.isEmpty()) headerStatus.setText(rawCatalog == null ? "加载失败" : failure);
         else if (rawCatalog == null) headerStatus.setText("暂无直播源");
         else if (searchQuery.isEmpty()) {
             headerStatus.setText(
@@ -1633,6 +1640,7 @@ final class TvV17LiveScreen {
     }
 
     private void selectFeed(int index) {
+        if (!active() || index < 0 || index >= sources.size()) return;
         cancelAutoPlayIntent();
         if (index == activeSourceIdx) return;
         activeSourceIdx = index;
@@ -1645,6 +1653,7 @@ final class TvV17LiveScreen {
         activeGroupName = "";
         rawCatalog = null;
         pendingFocusChannelKey = "";
+        pendingFocusRawKeys = Collections.emptyList();
         loadActiveSource(false);
     }
 

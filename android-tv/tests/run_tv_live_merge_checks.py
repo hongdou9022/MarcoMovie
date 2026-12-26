@@ -12,6 +12,16 @@ from android_compile_support import SUFFIX, compile_real_android_sources, ensure
 ROOT = Path(__file__).resolve().parents[2]
 
 EXTRA_STUBS = {
+    "android/app/Activity.java": """package android.app;
+import android.content.SharedPreferences;
+public class Activity extends android.view.ContextThemeWrapper {
+    @Override public SharedPreferences getSharedPreferences(String name, int mode) {
+        return (SharedPreferences) java.lang.reflect.Proxy.newProxyInstance(
+            getClass().getClassLoader(), new Class<?>[]{SharedPreferences.class},
+            (p, m, args) -> "merge_same_name".equals(args[0]) ? "false" : args[1]);
+    }
+}
+""",
     "android/os/Looper.java": """package android.os;
 public final class Looper {
     private static final Looper MAIN = new Looper();
@@ -81,7 +91,8 @@ def main():
         cp = compile_real_android_sources(
             classes_dir=classes,
             work_dir=work,
-            test_sources=[ROOT / "android-tv/tests/TvLiveMergeChecks.java"],
+            test_sources=[ROOT / "android-tv/tests/TvLiveMergeChecks.java",
+                          ROOT / "android-tv/tests/TvLiveCatalogRecoveryChecks.java"],
         )
         run_cp = os.pathsep.join([str(stub_classes)] + [str(p) for p in cp])
         java = str(jdk / ("java" + SUFFIX))
@@ -95,6 +106,11 @@ def main():
             ],
             cwd=ROOT,
             check=True,
+        )
+        subprocess.run(
+            [java, "-Dfile.encoding=UTF-8", "-cp", run_cp,
+             "com.cloud.movie.tv.TvLiveCatalogRecoveryChecks", str(work)],
+            cwd=ROOT, check=True,
         )
 
 
