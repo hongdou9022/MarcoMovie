@@ -809,6 +809,12 @@ final class LiveController {
 
     static void ensureEpgGuideAsync(
             MainActivity a, LiveSession session, boolean retry, LiveSession.EpgListener onLoaded) {
+        ensureEpgGuideAsync(a, session, retry, null, onLoaded);
+    }
+
+    static void ensureEpgGuideAsync(
+            MainActivity a, LiveSession session, boolean retry, LiveCatalog.Channel requested,
+            LiveSession.EpgListener onLoaded) {
         if (a == null
                 || session == null
                 || session.catalog == null
@@ -830,7 +836,7 @@ final class LiveController {
         if (epgUrl.equals(catalogEpgSpec)) {
             headers.putAll(session.catalog.epgHeaders);
         }
-        String firstUrl = epgUrl.split("[,\\s]+")[0].trim();
+        String firstUrl = LiveEpgService.splitEpgUrls(epgUrl)[0];
         if (LiveEpgService.isPerChannelEpgUrl(firstUrl)) {
             LiveEpgService.Guide guide = session.epgGuide;
             if (guide == null || !guide.isPerChannelOnDemand()) {
@@ -849,7 +855,8 @@ final class LiveController {
         LiveEpgService.Request request = new LiveEpgService.Request(epgUrl, headers, cacheDir);
         long now = System.currentTimeMillis();
         long retryDelay =
-                session.epgGuide == null || session.epgGuide.isEmpty() ? 30_000L : 30 * 60_000L;
+                session.epgGuide == null || session.epgGuide.isEmpty() || session.epgGuide.truncated()
+                        ? 30_000L : 30 * 60_000L;
         if (!retry && (session.epgGuide == null || session.epgGuide.isEmpty())) {
             LiveEpgService.Guide memHit = LiveEpgService.peekMemoryCached(epgUrl, headers, now);
             if (memHit != null && !memHit.isEmpty()) {
@@ -900,7 +907,7 @@ final class LiveController {
                                                 LiveEpgService.readStaleCached(
                                                         epgUrl, headers, cacheDir, now)
                                         : null,
-                                () -> LiveEpgService.refresh(epgUrl, headers, cacheDir, now),
+                                () -> LiveEpgService.refresh(epgUrl, headers, cacheDir, now, requested),
                                 (guide, complete) ->
                                         a.ui.post(
                                                 () ->
@@ -927,7 +934,7 @@ final class LiveController {
             LiveCatalog.Channel channel,
             long dayMidnightMs,
             Runnable onUpdated) {
-        return ensureChannelEpgResultAsync(a, session, channel, dayMidnightMs,
+        return ensureChannelEpgResultAsync(a, session, channel, dayMidnightMs, false,
                 result -> { if (onUpdated != null) onUpdated.run(); });
     }
 
@@ -937,7 +944,7 @@ final class LiveController {
 
     static boolean ensureChannelEpgResultAsync(
             MainActivity a, LiveSession session, LiveCatalog.Channel channel,
-            long dayMidnightMs, ChannelEpgListener onUpdated) {
+            long dayMidnightMs, boolean refresh, ChannelEpgListener onUpdated) {
         if (a == null
                 || session == null
                 || channel == null
@@ -955,6 +962,7 @@ final class LiveController {
         final java.util.Map<String, String> headers = new java.util.LinkedHashMap<>();
         if (session.source != null) headers.putAll(session.source.headers);
         if (session.catalog != null) headers.putAll(session.catalog.epgHeaders);
+        final String revision = subscriptionRevision(a);
         final String tvgId = channel.id;
         final String tvgName = channel.options.get("tvg-name");
         final String channelName = channel.name;
@@ -969,10 +977,12 @@ final class LiveController {
                                         tvgName,
                                         channelName,
                                         targetDayMs,
-                                        headers);
+                                        headers,
+                                        refresh);
                         a.ui.post(() -> {
-                            if (!a.isFinishing()) publishChannelEpgResult(
-                                    session, a.liveSession, channel, targetGuide, result, onUpdated);
+                            if (a.isFinishing() || !revision.equals(subscriptionRevision(a))
+                                    || !template.equals(perChannelEpgTemplate(a, session))) return;
+                            publishChannelEpgResult(session, a.liveSession, channel, targetGuide, result, onUpdated);
                         });
                     });
             return true;
@@ -1025,10 +1035,17 @@ final class LiveController {
             if (complete) session.beginEpgRequest(null, null);
             return;
         }
-        if (guide != null
-                && (!guide.isEmpty() || guide.truncated() || guide.isPerChannelOnDemand())) {
-            session.epgGuide = guide;
-            LIVE_CACHE.updateGuideIfSameCatalog(cacheKey, session.catalog, guide);
+        if (guide != null) {
+            LiveEpgService.Guide previous = session.epgGuide;
+            if (!guide.truncated() && (!guide.isEmpty() || guide.isPerChannelOnDemand())) {
+                session.epgGuide = guide;
+                LIVE_CACHE.updateGuideIfSameCatalog(cacheKey, session.catalog, guide);
+            } else if (previous == null
+                    || (!guide.isEmpty() && (previous.isEmpty() || previous.truncated()))) {
+                // Empty XMLTV and size-limited previews describe this session only.
+                // A usable preview may supersede an empty result, never a complete guide.
+                session.epgGuide = guide;
+            }
         }
         if (complete) session.completeEpgRequest(guide, System.currentTimeMillis());
         else session.notifyEpgListeners(session.epgGuide, LiveSession.EpgUpdate.SNAPSHOT);

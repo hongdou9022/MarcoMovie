@@ -278,8 +278,8 @@ public final class LiveEpgService {
             //    numeric or copy-pasted tvg-id collisions like tvg-id="5" on CCTV-5+).
             if (tvgId != null && !tvgId.trim().isEmpty()) {
                 String trimmedId = tvgId.trim();
-                Set<String> idMatches = collectMatchingIdsForDirectId(trimmedId, tvgName, channelName);
-                List<Program> directBest = pickBestList(idMatches, nowMs);
+                Set<String> idMatches = idsByLowerId.get(trimmedId.toLowerCase(Locale.ROOT));
+                List<Program> directBest = pickBestList(idMatches, nowMs, tvgName, channelName);
                 if (directBest != null) return new ArrayList<>(directBest);
             }
             // 2. Canonical normalized channel name match (CCTV-5+, 东方卫视, etc.)
@@ -287,19 +287,15 @@ public final class LiveEpgService {
                 if (candidate == null || candidate.trim().isEmpty()) continue;
                 String canon =
                         LiveQualityPolicy.canonicalChannelName(candidate).toLowerCase(Locale.ROOT);
-                List<Program> best = pickBestList(idByCanonicalName.get(canon), nowMs);
+                List<Program> best = pickBestList(idByCanonicalName.get(canon), nowMs, tvgName, channelName);
                 if (best != null) return new ArrayList<>(best);
-                List<Program> exact = pickBestList(idsByLowerId.get(canon), nowMs);
-                if (exact != null && anyIdConsistentWithName(idsByLowerId.get(canon), tvgName, channelName)) {
-                    return new ArrayList<>(exact);
-                }
             }
             // 3. Compact alphanumeric/CJK match (traditional->simplified, punctuation stripped)
             for (String candidate : new String[] {tvgName, channelName, tvgId}) {
                 if (candidate == null || candidate.trim().isEmpty()) continue;
                 String compact = compactMatchKey(candidate);
                 if (compact.isEmpty()) continue;
-                List<Program> best = pickBestList(idByCompactName.get(compact), nowMs);
+                List<Program> best = pickBestList(idByCompactName.get(compact), nowMs, tvgName, channelName);
                 if (best != null) return new ArrayList<>(best);
             }
             // 4. Relaxed alias fallback (4K simulcast 东方卫视4K->东方卫视, 重庆都市频道<->重庆都市, CQTV/BTV/SDETV)
@@ -307,37 +303,10 @@ public final class LiveEpgService {
                 if (candidate == null || candidate.trim().isEmpty()) continue;
                 String relaxed = relaxedMatchKey(candidate);
                 if (relaxed.isEmpty()) continue;
-                List<Program> best = pickBestList(idByRelaxedName.get(relaxed), nowMs);
+                List<Program> best = pickBestList(idByRelaxedName.get(relaxed), nowMs, tvgName, channelName);
                 if (best != null) return new ArrayList<>(best);
             }
             return Collections.emptyList();
-        }
-
-        private Set<String> collectMatchingIdsForDirectId(
-                String trimmedId, String tvgName, String channelName) {
-            Set<String> candidates = new LinkedHashSet<>();
-            if (byChannelId.containsKey(trimmedId)) {
-                candidates.add(trimmedId);
-            }
-            Set<String> byLower = idsByLowerId.get(trimmedId.toLowerCase(Locale.ROOT));
-            if (byLower != null) candidates.addAll(byLower);
-            if (candidates.isEmpty()) return Collections.emptySet();
-            Set<String> verified = new LinkedHashSet<>();
-            for (String idKey : candidates) {
-                if (idConsistentWithName(idKey, tvgName, channelName)) {
-                    verified.add(idKey);
-                }
-            }
-            return verified;
-        }
-
-        private boolean anyIdConsistentWithName(
-                Set<String> ids, String tvgName, String channelName) {
-            if (ids == null || ids.isEmpty()) return false;
-            for (String id : ids) {
-                if (idConsistentWithName(id, tvgName, channelName)) return true;
-            }
-            return false;
         }
 
         private boolean idConsistentWithName(String idKey, String tvgName, String channelName) {
@@ -367,11 +336,15 @@ public final class LiveEpgService {
             return false;
         }
 
-        private List<Program> pickBestList(Set<String> ids, long nowMs) {
+        private List<Program> pickBestList(
+                Set<String> ids, long nowMs, String tvgName, String channelName) {
             if (ids == null || ids.isEmpty()) return null;
             List<Program> best = null;
             int bestScore = Integer.MIN_VALUE;
             for (String id : ids) {
+                // A rejected numeric ID is indexed as an alias too. Never let the later
+                // compact or relaxed lookup undo the display-name check.
+                if (!idConsistentWithName(id, tvgName, channelName)) continue;
                 List<Program> list = byChannelId.get(id);
                 if (list == null || list.isEmpty()) continue;
                 if (ids.size() == 1 || nowMs <= 0L) {
@@ -825,10 +798,16 @@ public final class LiveEpgService {
         return urls.isEmpty() ? "" : urls.get(0);
     }
 
+    // Keep literal commas inside paths and query values in storage, HTTP requests and
+    // cache keys. At this stage the catalogue has already resolved relative declarations.
+    static String[] splitEpgUrls(String spec) {
+        return spec.trim().split("(?i),\\s*(?=https?://)|\\s+");
+    }
+
     static List<String> candidateEpgUrls(LiveCatalog.Catalog catalog, String userEpgUrl) {
         if (userEpgUrl != null && !userEpgUrl.trim().isEmpty()) {
             LinkedHashSet<String> out = new LinkedHashSet<>();
-            for (String part : userEpgUrl.trim().split("[,\\s]+")) {
+            for (String part : splitEpgUrls(userEpgUrl)) {
                 String candidate = part.trim();
                 if (Cms.isHttp(candidate)) out.add(candidate);
             }
@@ -856,7 +835,7 @@ public final class LiveEpgService {
     static String normalizeEpgUrlForStorage(String raw) throws Exception {
         if (raw == null || raw.trim().isEmpty()) return "";
         LinkedHashSet<String> normalized = new LinkedHashSet<>();
-        for (String part : raw.trim().split("[,\\s]+")) {
+        for (String part : splitEpgUrls(raw)) {
             String candidate = part.trim();
             if (candidate.isEmpty()) continue;
             if (!Cms.isHttp(candidate)) {
@@ -967,15 +946,25 @@ public final class LiveEpgService {
 
     static Guide refresh(String urlSpec, Map<String, String> headers, File cacheDir, long nowMs)
             throws IOException {
+        return refresh(urlSpec, headers, cacheDir, nowMs, null);
+    }
+
+    private static boolean includesChannel(Guide guide, LiveCatalog.Channel channel, long nowMs) {
+        return channel == null || !guide.programsFor(
+                channel.id, channel.options.get("tvg-name"), channel.name, nowMs).isEmpty();
+    }
+
+    static Guide refresh(String urlSpec, Map<String, String> headers, File cacheDir, long nowMs,
+            LiveCatalog.Channel requested) throws IOException {
         if (urlSpec == null || urlSpec.trim().isEmpty()) throw new IOException("EPG 节目单地址无效");
         List<String> urls = new ArrayList<>();
-        for (String part : urlSpec.trim().split("[,\\s]+")) {
+        for (String part : splitEpgUrls(urlSpec)) {
             String candidate = part.trim();
             if (!candidate.isEmpty() && Cms.isHttp(candidate)) urls.add(candidate);
         }
         if (urls.isEmpty()) throw new IOException("EPG 节目单地址无效");
         if (urls.size() == 1 || isPerChannelEpgUrl(urls.get(0))) {
-            return refreshSequential(urlSpec, urls, headers, cacheDir, nowMs);
+            return refreshSequential(urlSpec, urls, headers, cacheDir, nowMs, requested);
         }
         // Race up to 3 candidate XMLTV URLs concurrently so one blackholed/slow mirror never
         // blocks EPG for 10-30s when another mirror responds in <500ms.
@@ -1011,6 +1000,9 @@ public final class LiveEpgService {
         CompletionService<LoadedGuideBytes> ecs = new ExecutorCompletionService<>(pool);
         List<Future<LoadedGuideBytes>> futures = new ArrayList<>(raceCount);
         IOException lastError = null;
+        Guide preview = null;
+        Guide unmatched = null;
+        Guide empty = null;
         try {
             for (int i = 0; i < raceCount; i++) {
                 final String targetUrl = xmlCandidates.get(i);
@@ -1024,9 +1016,6 @@ public final class LiveEpgService {
                                                     XMLTV_CONNECT_TIMEOUT_MS,
                                                     XMLTV_READ_TIMEOUT_MS);
                                     Guide g = parseXmltv(raw, nowMs);
-                                    if (g.isEmpty() && !g.truncated()) {
-                                        throw new IOException("EPG 节目单为空或格式不受支持");
-                                    }
                                     return new LoadedGuideBytes(g, raw);
                                 }));
             }
@@ -1035,7 +1024,20 @@ public final class LiveEpgService {
                     Future<LoadedGuideBytes> done = ecs.take();
                     LoadedGuideBytes loaded = done.get();
                     if (loaded != null && loaded.guide != null) {
-                        if (loaded.guide.truncated()) return loaded.guide;
+                        if (loaded.guide.truncated()) {
+                            preview = loaded.guide;
+                            continue;
+                        }
+                        if (loaded.guide.isEmpty()) {
+                            empty = loaded.guide;
+                            continue;
+                        }
+                        // For a manual retry from a channel, the first fast mirror may have
+                        // programmes for other feeds only. Wait for a matching complete guide.
+                        if (!includesChannel(loaded.guide, requested, nowMs)) {
+                            if (unmatched == null) unmatched = loaded.guide;
+                            continue;
+                        }
                         writeCache(cacheFile(urlSpec, headers, cacheDir), loaded.raw, nowMs);
                         putMemoryCached(urlSpec, headers, loaded.guide, nowMs);
                         return loaded.guide;
@@ -1057,12 +1059,15 @@ public final class LiveEpgService {
         }
         if (xmlCandidates.size() > raceCount) {
             try {
-                return refreshSequential(
+                Guide remaining = refreshSequential(
                         urlSpec,
                         xmlCandidates.subList(raceCount, xmlCandidates.size()),
                         headers,
                         cacheDir,
-                        nowMs);
+                        nowMs,
+                        requested);
+                if (unmatched == null || (!remaining.isEmpty() && !remaining.truncated()))
+                    return remaining;
             } catch (IOException err) {
                 lastError = err;
             }
@@ -1072,6 +1077,9 @@ public final class LiveEpgService {
             onDemand.markPerChannelOnDemand();
             return onDemand;
         }
+        if (unmatched != null) return unmatched;
+        if (preview != null) return preview;
+        if (empty != null) return empty;
         if (lastError != null) throw lastError;
         throw new IOException("EPG 节目单加载失败");
     }
@@ -1091,9 +1099,13 @@ public final class LiveEpgService {
             List<String> urls,
             Map<String, String> headers,
             File cacheDir,
-            long nowMs)
+            long nowMs,
+            LiveCatalog.Channel requested)
             throws IOException {
         IOException lastError = null;
+        Guide unmatched = null;
+        Guide preview = null;
+        Guide empty = null;
         for (String candidate : urls) {
             if (isPerChannelEpgUrl(candidate)) {
                 Guide onDemand = new Guide();
@@ -1115,17 +1127,27 @@ public final class LiveEpgService {
                                 XMLTV_CONNECT_TIMEOUT_MS,
                                 XMLTV_READ_TIMEOUT_MS);
                 Guide guide = parseXmltv(raw, nowMs);
-                if (guide.truncated()) return guide;
+                if (guide.truncated()) {
+                    preview = guide;
+                    continue;
+                }
                 if (!guide.isEmpty()) {
+                    if (!includesChannel(guide, requested, nowMs)) {
+                        if (unmatched == null) unmatched = guide;
+                        continue;
+                    }
                     writeCache(cacheFile(urlSpec, headers, cacheDir), raw, nowMs);
                     putMemoryCached(urlSpec, headers, guide, nowMs);
                     return guide;
                 }
-                lastError = new IOException("EPG 节目单为空或格式不受支持");
+                empty = guide;
             } catch (IOException err) {
                 lastError = err;
             }
         }
+        if (unmatched != null) return unmatched;
+        if (preview != null) return preview;
+        if (empty != null) return empty;
         if (lastError != null) throw lastError;
         throw new IOException("EPG 节目单加载失败");
     }
@@ -1134,7 +1156,7 @@ public final class LiveEpgService {
     // Length prefixes avoid ambiguous separators; header names are case-insensitive on the wire.
     private static String requestCacheKey(String urlSpec, Map<String, String> headers) {
         StringBuilder key = new StringBuilder("epg-request-v2|");
-        for (String url : urlSpec.trim().split("[,\\s]+")) {
+        for (String url : splitEpgUrls(urlSpec)) {
             if (url.isEmpty()) continue;
             String normalized;
             try {
@@ -1174,7 +1196,7 @@ public final class LiveEpgService {
 
     private static File cacheFile(String url, Map<String, String> headers, File cacheDir) {
         if (cacheDir == null || url == null || url.trim().isEmpty()) return null;
-        String first = url.trim().split("[,\\s]+")[0].trim();
+        String first = splitEpgUrls(url)[0].trim();
         if (!Cms.isHttp(first) || isPerChannelEpgUrl(first)) return null;
         try {
             byte[] digest = MessageDigest.getInstance("SHA-1").digest(
@@ -1363,7 +1385,7 @@ public final class LiveEpgService {
 
     /** Parses plain XMLTV, GZIP-compressed {@code .xml.gz} (including double-gzipped), {@code .zip}, or JSON bytes into a {@link Guide}. */
     public static Guide parseXmltv(byte[] rawBytes, long nowMs) throws IOException {
-        if (rawBytes == null || rawBytes.length == 0) return new Guide();
+        if (rawBytes == null || rawBytes.length == 0) throw new IOException("EPG 响应为空");
         byte[] payload = rawBytes;
         for (int layer = 0; layer < 2 && isGzip(payload); layer++) {
             try (InputStream input = new GZIPInputStream(new ByteArrayInputStream(payload))) {
@@ -1393,6 +1415,7 @@ public final class LiveEpgService {
         Guide guide;
         if (trimmed.startsWith("{") || trimmed.startsWith("[")) {
             guide = parseMultiChannelJson(trimmed, nowMs);
+            if (!truncated && guide.isEmpty()) throw new IOException("EPG JSON 缺少有效节目");
         } else {
             // The size-limited preview has its own visible warning and is never persisted.
             if (!truncated) validateXmltvDocument(text);
@@ -1822,6 +1845,13 @@ public final class LiveEpgService {
     static ChannelProgramsResult fetchChannelProgramsResult(
             String templateUrl, String tvgId, String tvgName, String channelName,
             long dayMidnightMs, Map<String, String> headers) {
+        return fetchChannelProgramsResult(templateUrl, tvgId, tvgName, channelName,
+                dayMidnightMs, headers, false);
+    }
+
+    static ChannelProgramsResult fetchChannelProgramsResult(
+            String templateUrl, String tvgId, String tvgName, String channelName,
+            long dayMidnightMs, Map<String, String> headers, boolean refresh) {
         if (templateUrl == null || templateUrl.trim().isEmpty())
             return ChannelProgramsResult.failure("节目单地址无效");
         TimeZone zone = TimeZone.getDefault();
@@ -1862,7 +1892,7 @@ public final class LiveEpgService {
         String cacheKey = identity.toString();
         long now = System.currentTimeMillis();
         synchronized (CHANNEL_CACHE) {
-            CachedChannelPrograms hit = CHANNEL_CACHE.get(cacheKey);
+            CachedChannelPrograms hit = refresh ? null : CHANNEL_CACHE.get(cacheKey);
             if (hit != null) {
                 long ttl = hit.programs.isEmpty() ? CHANNEL_NEGATIVE_TTL_MS : CHANNEL_CACHE_TTL_MS;
                 if (now - hit.fetchedAt < ttl) return ChannelProgramsResult.success(hit.programs);

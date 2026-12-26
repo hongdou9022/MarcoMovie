@@ -2805,7 +2805,7 @@ final class SourceController {
                                         a.prefs.edit().remove(Prefs.LIVE_EPG_URL).apply();
                                         LiveController.clearCatalogCache();
                                         a.toast("已恢复使用列表自带 EPG");
-                                    } else if (!Cms.isHttp(raw.split("[,\\s]+")[0].trim())) {
+                                    } else if (!Cms.isHttp(LiveEpgService.splitEpgUrls(raw)[0])) {
                                         a.toast("请输入有效的 HTTP(S) 节目单地址");
                                         return;
                                     } else {

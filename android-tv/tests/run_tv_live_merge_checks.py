@@ -15,6 +15,7 @@ EXTRA_STUBS = {
     "android/app/Activity.java": """package android.app;
 import android.content.SharedPreferences;
 public class Activity extends android.view.ContextThemeWrapper {
+    public boolean isFinishing() { return false; }
     @Override public SharedPreferences getSharedPreferences(String name, int mode) {
         return (SharedPreferences) java.lang.reflect.Proxy.newProxyInstance(
             getClass().getClassLoader(), new Class<?>[]{SharedPreferences.class},

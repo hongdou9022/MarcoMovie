@@ -57,6 +57,10 @@ public final class MobileLiveCatalogRecoveryChecks {
                     : "identity".equals(request.getRequestHeaders().getFirst("Accept-Encoding"))
                             ? "good" : "unavailable";
         }
+        if ("retry-tail".equals(action)) action = n == 1 ? "dangling" : "good";
+        if ("retry-zipped".equals(action))
+            action = n == 1 ? "gzip-cut"
+                    : "identity".equals(request.getRequestHeaders().getFirst("Accept-Encoding")) ? "updated" : "unavailable";
         try {
             request.getResponseHeaders().set("Connection", "close");
             if ("unavailable".equals(action)) {
@@ -68,6 +72,11 @@ public final class MobileLiveCatalogRecoveryChecks {
                     : "updated".equals(action) ? GOOD.replace("two.m3u8", "new-two.m3u8") : GOOD;
             if ("/healthy".equals(path))
                 text = text.replace("CCTV-1", "CCTV-3").replace("CCTV-2", "CCTV-4");
+            if ("/guide".equals(path) && request.getRequestURI().getRawQuery() != null
+                    && !"channels=1,2".equals(request.getRequestURI().getRawQuery())) {
+                request.sendResponseHeaders(400, -1);
+                return;
+            }
             if ("/guide".equals(path)) {
                 java.text.SimpleDateFormat date = new java.text.SimpleDateFormat(
                         "yyyyMMddHHmmss Z", java.util.Locale.ROOT);
@@ -76,12 +85,28 @@ public final class MobileLiveCatalogRecoveryChecks {
                         + "\" stop=\"" + date.format(new java.util.Date(now + 60000))
                         + "\"><title>恢复节目</title></programme></tv>";
             }
-            byte[] body = text.getBytes(StandardCharsets.UTF_8);
+            if ("txt-cut".equals(action)) text = "CCTV-1,first.ts\nCCTV-2,";
+            if ("cr".equals(action)) text = text.replace('\n', '\r');
+            if ("bad-charset".equals(action)) request.getResponseHeaders().set("Content-Type", "text/plain; charset=bogus");
+            if ("bad-tail".equals(action)) text = GOOD.replace("two.m3u8", "https://");
+            if ("broken-entry".equals(action)) text = ONE + "#EXTINF:-1,X\n" + GOOD;
+            if ("gzip-file".equals(action)) text = text.replace("CCTV-1", "央视一套");
+            if ("/empty".equals(path)) text = "<tv/>";
+            if ("/second".equals(path)) {
+                java.text.SimpleDateFormat clock = new java.text.SimpleDateFormat(
+                        "yyyyMMddHHmmss Z", java.util.Locale.ROOT);
+                String start = clock.format(new java.util.Date(System.currentTimeMillis() - 5000));
+                text = "<tv><channel id=\"1\"><display-name>中央一套</display-name></channel>"
+                        + "<channel id=\"22\"><display-name>央视二套</display-name></channel>"
+                        + "<programme channel=\"1\" start=\"" + start + "\"><title>综合</title></programme>"
+                        + "<programme channel=\"22\" start=\"" + start + "\"><title>财经</title></programme></tv>";
+            }
+            byte[] body = "gzip-file".equals(action) ? text.getBytes("GB18030") : text.getBytes(StandardCharsets.UTF_8);
             if (action.startsWith("gzip")) {
                 ByteArrayOutputStream out = new ByteArrayOutputStream();
                 try (GZIPOutputStream stream = new GZIPOutputStream(out)) { stream.write(body); }
                 body = out.toByteArray();
-                request.getResponseHeaders().add("Content-Encoding", "gzip");
+                if (!"gzip-file".equals(action)) request.getResponseHeaders().add("Content-Encoding", "gzip");
                 if ("gzip-cut".equals(action)) body = java.util.Arrays.copyOf(body, body.length - 4);
             }
             if ("ranged".equals(action)) request.getResponseHeaders().add("Content-Range", "bytes 0-7/20");
@@ -119,6 +144,17 @@ public final class MobileLiveCatalogRecoveryChecks {
             check(cat.channelCount() == 2 && "CCTV-1".equals(cat.groups.get(0).channels.get(0).name)
                     && reads.get() == ("recover".equals(action) ? 2 : 1), action + " complete GET");
         }
+        scenario("cr");
+        check(LiveCatalog.load(source).channelCount() == 2, "CR-only playlist retains channel boundaries");
+        scenario("gzip-file");
+        check("央视一套".equals(LiveCatalog.load(source).groups.get(0).channels.get(0).name),
+                "gzip file without encoding metadata uses the playlist charset detector");
+        scenario("retry-zipped");
+        check(LiveCatalog.load(source).groups.get(0).channels.get(1).streams.get(0).url.endsWith("new-two.m3u8")
+                        && reads.get() == 2, "failed compressed body discarded before independent identity GET");
+        scenario("retry-tail");
+        check(LiveCatalog.load(source).channelCount() == 2 && reads.get() == 2,
+                "structural short response retries once with an independent complete body");
         scenario("short");
         try {
             LiveController.loadCatalog(a, source, true);
@@ -130,15 +166,20 @@ public final class MobileLiveCatalogRecoveryChecks {
         scenario("good");
         LiveCatalog.Catalog good = LiveController.loadCatalog(a, source, true);
         check(good.channelCount() == 2, "both channels loaded");
+        check(LiveCatalog.toSnapshotJson(good, 1).isEmpty(), "snapshot cap cannot persist a complete-looking prefix");
         long until = System.nanoTime() + 3_000_000_000L;
         while (LiveController.readDiskSnapshot(a, source) == null && System.nanoTime() < until)
             Thread.sleep(10);
         check(LiveController.readDiskSnapshot(a, source) != null, "complete snapshot persisted");
         for (String action : new String[] {"short", "gzip-short", "gzip-cut", "partial",
-                "ranged", "dangling", "unavailable"}) {
+                "ranged", "dangling", "txt-cut", "bad-tail", "broken-entry", "bad-charset", "unavailable"}) {
             scenario(action);
             Waves waves = new Waves();
             LiveCatalog.Catalog kept = LiveController.loadCatalogProgressive(a, source, true, waves);
+            String notice = LiveCatalog.loadFailure(waves.failure);
+            if ("dangling".equals(action)) check(notice.contains("播放地址"), "missing entry distinguished from transport");
+            if ("gzip-cut".equals(action)) check(notice.contains("压缩"), "compressed trailer distinguished from wire EOF");
+            if ("bad-charset".equals(action)) check(notice.contains("编码"), "bad charset distinguished from empty list");
             check(kept == good && waves.finals == 1 && waves.failure != null
                             && waves.seen.size() == 2 && waves.seen.get(0) == good
                             && waves.seen.get(1) == good && reads.get() <= 2,
@@ -209,6 +250,136 @@ public final class MobileLiveCatalogRecoveryChecks {
         }
     }
 
+    private static void mapping(MainActivity a) throws Exception {
+        LiveEpgService.clearCache();
+        scenario("good");
+        String selected = Cms.normalizeHttp(base + "guide?channels=1,2");
+        List<String> configured = LiveEpgService.guideUrls(null, selected);
+        check(configured.equals(Collections.singletonList(selected)), "user URL keeps comma-separated channel query");
+        check(!LiveEpgService.loadGuide(configured, null, false, false, System.currentTimeMillis()).isEmpty()
+                        && reads.get() == 1, "exact comma query reaches the loopback guide");
+        String backup = base + "a,b.xml";
+        check(LiveEpgService.guideUrls(null, selected + ", " + backup).equals(java.util.Arrays.asList(selected, backup)),
+                "only a comma before another URL separates mirrors");
+        LiveCatalog.Catalog declared = LiveCatalog.parse(GOOD.replace("#EXTM3U",
+                "#EXTM3U url-tvg=\"./guide?channels=1,2,./a,b.xml\""), base, Collections.emptyMap());
+        check(LiveEpgService.guideUrls(declared, "").equals(java.util.Arrays.asList(selected, backup)),
+                "relative guide declarations keep both query and path commas");
+        a.config = config("primary", "healthy");
+        a.config.raw = a.config.raw.replace("\"lives\"", "\"epg\":\"./empty\",\"lives\"")
+                .replace("\"ct_healthy\"", "\"ct_healthy\",\"epg-url\":\"./second\"");
+        List<LiveCatalog.Source> feeds = LiveCatalog.sources(a.config.raw, base + "index");
+        LiveCatalog.Catalog first = LiveCatalog.load(feeds.get(0));
+        LiveCatalog.Catalog other = LiveCatalog.load(feeds.get(1));
+        check((base + "empty").equals(LiveEpgService.firstEpgUrl(first, "")),
+                "root XMLTV declaration resolves relative to subscription");
+        check((base + "second").equals(LiveEpgService.firstEpgUrl(other, "")),
+                "local source declaration has priority over the root");
+        LiveCatalog.Catalog merged = LiveQualityPolicy.mergeCatalogs(java.util.Arrays.asList(
+                new LiveQualityPolicy.NamedCatalog("first", first),
+                new LiveQualityPolicy.NamedCatalog("second", other)), "", false, Collections.emptyMap(), true);
+        List<String> urls = LiveEpgService.guideUrls(merged, "");
+        check(urls.equals(java.util.Arrays.asList(base + "empty", base + "second")),
+                "aggregate preserves resolved mirror order");
+        check(LiveEpgService.guideUrls(merged, base + "guide").equals(Collections.singletonList(base + "guide")),
+                "explicit user XMLTV supersedes inherited feeds");
+        LiveCatalog.Catalog m3u = LiveCatalog.parse(GOOD.replace("#EXTM3U", "#EXTM3U URL-TVG=\"/guide,./second\""),
+                base + "list", Collections.emptyMap());
+        check(LiveEpgService.guideUrls(m3u, "").equals(java.util.Arrays.asList(base + "guide", base + "second")),
+                "relative URL-TVG declarations survive M3U parsing");
+        scenario("good");
+        long now = System.currentTimeMillis();
+        LiveEpgService.Guide g = LiveEpgService.loadGuide(urls, null, false, true, now);
+        check(!g.isEmpty() && reads.get() == 2, "complete empty XMLTV falls back to another guide");
+        check("综合".equals(g.currentProgram("", "", "CCTV-1 HD", now).title)
+                        && "财经".equals(g.currentProgram("1", "", "CCTV-2", now).title)
+                        && g.currentProgram("1", "", "CCTV-12", now) == null,
+                "name mapping corrects conflicting numeric IDs and forbids wrong-channel aliases");
+        LiveCatalog.Channel target = m3u.groups.get(0).channels.get(1);
+        scenario("good");
+        check(LiveEpgService.loadGuide(LiveEpgService.guideUrls(m3u, ""), target, false, false, now) == g
+                        && reads.get() == 1, "valid first schedule with no current channel falls back to cached match");
+        check(LiveEpgService.applyGuideToCatalog(m3u, g, now) == 2
+                        && target.options.get("epg").startsWith("财经"),
+                "two matched programme titles reach the correct channel rows");
+        scenario("unavailable");
+        try {
+            LiveEpgService.loadGuide(urls, target, true, false, now + 1);
+            throw new AssertionError("failed explicit refresh reported success");
+        } catch (IOException expected) {
+            check(LiveEpgService.peekCached(base + "second", now + 1) == g && reads.get() == 2,
+                    "offline manual refresh preserves prior complete guide");
+        }
+        scenario("good");
+        check(LiveEpgService.covers(LiveEpgService.loadGuide(urls, target, true, false, now + 2), target)
+                        && reads.get() == 2, "manual guide refresh bypasses both failure cooldowns");
+        LiveEpgService.clearCache();
+        a.config = config("primary", "healthy");
+        LiveCatalog.Source original = LiveController.rawSourcesFor(a).get(0);
+        LiveController.loadCatalog(a, original, true);
+        a.config = config("primary", "healthy");
+        a.config.raw = a.config.raw.replace("\"ct_primary\"", "\"ct_primary\",\"epg\":\"" + base + "second\"");
+        LiveController.onWebsiteSourcesChanged(a);
+        LiveCatalog.Source replaced = LiveController.rawSourcesFor(a).get(0);
+        scenario("good");
+        check(LiveController.peekCachedCatalog(a, replaced) == null
+                        && LiveController.readDiskSnapshot(a, replaced) == null,
+                "same key + URL with changed guide cannot inherit the prior snapshot");
+        try {
+            LiveController.loadCatalog(a, original, false);
+            throw new AssertionError("stale source consumed a new guide");
+        } catch (IOException expected) {
+            check(reads.get() == 0, "stale chooser rejected without a request");
+        }
+        check((base + "second").equals(LiveEpgService.firstEpgUrl(
+                LiveController.loadCatalog(a, replaced, false), "")), "same-key EPG update reaches live catalogue");
+        a.config = config("primary", "healthy");
+        a.config.raw = a.config.raw.replace(base + "primary", base + "different");
+        LiveController.onWebsiteSourcesChanged(a);
+        scenario("good");
+        try {
+            LiveController.loadCatalog(a, original, false);
+            throw new AssertionError("same-key URL change reused prior selection");
+        } catch (IOException expected) {
+            check(reads.get() == 0, "stale address cannot be fetched after same-key update");
+        }
+        LiveCatalog.Source changed = LiveController.rawSourcesFor(a).get(0);
+        check(LiveController.loadCatalog(a, changed, false).origin.endsWith("different") && reads.get() == 1,
+                "new URL fetched under retained source key");
+    }
+
+    private static void disconnected(MainActivity a) throws Exception {
+        HttpServer local = HttpServer.create(new InetSocketAddress("127.0.0.1", 0), 0);
+        InetSocketAddress endpoint = local.getAddress();
+        local.createContext("/", MobileLiveCatalogRecoveryChecks::reply);
+        local.start();
+        a.config = config("isolated");
+        a.config.raw = a.config.raw.replace(base, "http://127.0.0.1:" + endpoint.getPort() + "/");
+        LiveCatalog.Source selected = LiveController.rawSourcesFor(a).get(0);
+        LiveCatalog.Catalog complete;
+        try {
+            scenario("good");
+            complete = LiveController.loadCatalog(a, selected, true);
+        } finally {
+            local.stop(0);
+        }
+        Waves failed = new Waves();
+        check(LiveController.loadCatalogProgressive(a, selected, true, failed) == complete
+                        && failed.failure instanceof java.net.ConnectException,
+                "refused TCP connection preserves the current list");
+        HttpServer again = HttpServer.create(endpoint, 0);
+        again.createContext("/", MobileLiveCatalogRecoveryChecks::reply);
+        again.start();
+        try {
+            scenario("updated");
+            check(LiveController.loadCatalog(a, selected, true).groups.get(0).channels.get(1)
+                            .streams.get(0).url.endsWith("new-two.m3u8"),
+                    "manual refresh reaches the recovered listener");
+        } finally {
+            again.stop(0);
+        }
+    }
+
     private static void refreshGuide(MainActivity a) throws Exception {
         Field ui = MainActivity.class.getDeclaredField("ui");
         ui.setAccessible(true);
@@ -248,6 +419,8 @@ public final class MobileLiveCatalogRecoveryChecks {
         try {
             MainActivity a = activity();
             exercise(a);
+            disconnected(a);
+            mapping(a);
             refreshGuide(a);
             System.out.println("MobileLiveCatalogRecoveryChecks " + passed + " passed");
         } finally {

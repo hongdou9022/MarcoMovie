@@ -16,6 +16,7 @@ public final class LiveCatalog {
 
     private static final Pattern CHARSET_PATTERN =
             Pattern.compile("charset\\s*=\\s*[\"']?([A-Za-z0-9_-]+)", Pattern.CASE_INSENSITIVE);
+    private static final Pattern EMPTY_HTTP = Pattern.compile("(?i)https?:/{0,2}");
     private static final Pattern MULTI_STREAM_SPLIT =
             Pattern.compile("#(?=[A-Za-z][A-Za-z0-9+.-]*://)");
     private static final Pattern INLINE_HEADER_TOKEN =
@@ -160,6 +161,8 @@ public final class LiveCatalog {
                         .nextValue();
         Object value = root instanceof JSONObject ? ((JSONObject) root).opt("lives") : root;
         if (value == null || value == JSONObject.NULL) return Collections.emptyList();
+        String rootGuide = root instanceof JSONObject && ((JSONObject) root).has("lives")
+                ? guideSpec(attributes((JSONObject) root), origin) : "";
         JSONArray list =
                 value instanceof JSONArray ? (JSONArray) value : new JSONArray().put(value);
         List<Source> out = new ArrayList<>();
@@ -222,6 +225,8 @@ public final class LiveCatalog {
                             || (channels != null && channels.length() > 0)) s.inline = j;
                 }
             } else continue;
+            if (!rootGuide.isEmpty() && guideSpec(s.options, s.origin).isEmpty())
+                s.options.put("x-tvg-url", rootGuide);
             if (!s.headers.containsKey("User-Agent")) s.headers.put("User-Agent", Cms.USER_AGENT);
             if (s.inline != null && s.plugin == null)
                 s.inline = separateDirectories(s.inline, s, out, 0);
@@ -250,8 +255,13 @@ public final class LiveCatalog {
             if (failure instanceof java.net.SocketTimeoutException) return "请求直播列表超时，请重试或切换直播源";
             if (failure instanceof javax.net.ssl.SSLException) return "直播源安全连接失败，请检查设备时间和证书";
             if (failure instanceof java.net.ConnectException) return "无法连接直播源，请检查地址和端口";
+            if ("频道缺少播放地址".equals(message)) return "直播列表缺少频道播放地址，请刷新或检查来源";
+            if ("直播列表字符编码不受支持".equals(message)
+                    || failure instanceof java.nio.charset.CharacterCodingException)
+                return "直播列表字符编码无效，请检查来源";
+            if ("直播列表只返回部分内容".equals(message)) return "直播源只返回部分内容，请刷新重试";
             if (earlyEof(failure)) return "直播源返回的列表不完整，请刷新重试";
-            if (failure instanceof java.util.zip.ZipException) return "直播列表解压失败，请检查来源格式";
+            if (failure instanceof java.util.zip.ZipException) return "直播列表压缩数据损坏或格式不受支持，请刷新重试";
             if (failure instanceof java.net.ProtocolException) return "直播源响应协议异常，请检查来源";
             if (failure instanceof java.io.InterruptedIOException) return "读取直播列表中断，请刷新重试";
             if (failure instanceof java.net.SocketException) return "直播源连接中断，请稍后重试";
@@ -269,7 +279,44 @@ public final class LiveCatalog {
         return load(source, null);
     }
 
+    // Resolve each declaration before aggregation changes the base URL. Channel-level
+    // "epg" is a programme title and is never passed to this catalogue-only helper.
+    static String guideSpec(Map<String, String> options, String origin) {
+        Set<String> urls = new LinkedHashSet<>();
+        for (String key : new String[] {"x-tvg-url", "url-tvg", "tvg-url", "epg", "epg-url", "epg_url", "tvg-epg"}) {
+            for (Map.Entry<String, String> entry : options.entrySet()) {
+                if (!key.equalsIgnoreCase(entry.getKey()) || entry.getValue() == null) continue;
+                for (String url : entry.getValue().split("(?i),\\s*(?=https?://|\\.{0,2}/)|\\s+")) {
+                    if (url.startsWith("/") || url.startsWith("./") || url.startsWith("../"))
+                        url = resolve(origin, url);
+                    if (Cms.isHttp(url)) urls.add(url);
+                }
+            }
+        }
+        return joinGuides(urls);
+    }
+
+    static String joinGuides(Collection<String> urls) {
+        StringBuilder joined = new StringBuilder();
+        for (String url : urls) {
+            if (url.isEmpty()) continue;
+            if (joined.length() > 0) joined.append(',');
+            joined.append(url);
+        }
+        return joined.toString();
+    }
+
     public static Catalog load(Source source, PluginLoader loader) throws Exception {
+        Catalog loaded = loadDirectory(source, loader);
+        String inherited = guideSpec(source.options, source.origin);
+        if (!inherited.isEmpty()) {
+            String own = guideSpec(loaded.options, loaded.origin);
+            loaded.options.put("x-tvg-url", own.isEmpty() ? inherited : own + "," + inherited);
+        }
+        return loaded;
+    }
+
+    private static Catalog loadDirectory(Source source, PluginLoader loader) throws Exception {
         if (source.inline != null)
             return parse(source.inline.toString(), source.origin, source.headers);
         if (source.plugin != null) {
@@ -302,8 +349,11 @@ public final class LiveCatalog {
                     ProxyAddress.requestHeaders(next.toString(), requestHeaders).entrySet())
                 connection.setRequestProperty(h.getKey(), h.getValue());
             // One clean GET with the remaining budget. Never resume or concatenate fragments.
-            if (retryingShortBody) connection.setRequestProperty("Accept-Encoding", "identity");
-            boolean receiving = true;
+            if (retryingShortBody) {
+                connection.setUseCaches(false);
+                connection.setRequestProperty("Accept-Encoding", "identity");
+                connection.setRequestProperty("Connection", "close");
+            }
             try {
                 RequestScope.attach(connection);
                 int status;
@@ -346,34 +396,28 @@ public final class LiveCatalog {
                 if (status == 206 || connection.getHeaderField("Content-Range") != null)
                     throw new EOFException("直播列表只返回部分内容");
                 String mime = connection.getContentType();
-                // Count wire bytes before GZIP expansion: Content-Length describes the entity.
-                CatalogInputStream wire = new CatalogInputStream(connection.getInputStream());
-                InputStream input = wire;
-                if ("gzip".equalsIgnoreCase(connection.getContentEncoding()))
-                    input = new GZIPInputStream(input);
+                // Finish HTTP framing first. A valid gzip trailer does not prove that the
+                // final chunk arrived, and a .gz file may have no Content-Encoding at all.
                 byte[] bytes;
-                try (InputStream in = input;
-                        ByteArrayOutputStream out = new ByteArrayOutputStream()) {
-                    byte[] buffer = new byte[8192];
-                    int n;
-                    while ((n = in.read(buffer)) != -1) {
-                        if (System.nanoTime() > deadline)
-                            throw new SocketTimeoutException("直播列表请求超时");
-                        if (out.size() + n > MAX_BYTES) throw new IOException("直播列表超过 8 MB");
-                        out.write(buffer, 0, n);
-                    }
-                    String length = connection.getHeaderField("Content-Length");
-                    if (length != null && connection.getHeaderField("Transfer-Encoding") == null) {
-                        try {
-                            if (wire.count != Long.parseLong(length.trim()))
-                                throw new EOFException("直播列表传输提前结束");
-                        } catch (NumberFormatException invalid) {
-                            throw new ProtocolException("直播列表长度无效");
-                        }
-                    }
-                    bytes = out.toByteArray();
+                try (InputStream wire = connection.getInputStream()) {
+                    bytes = readListBytes(wire, deadline);
                 }
-                receiving = false;
+                String length = connection.getHeaderField("Content-Length");
+                if (length != null && connection.getHeaderField("Transfer-Encoding") == null) {
+                    try {
+                        long expected = Long.parseLong(length.trim());
+                        if (expected < 0) throw new ProtocolException("直播列表长度无效");
+                        if (bytes.length != expected) throw new EOFException("直播列表传输提前结束");
+                    } catch (NumberFormatException invalid) {
+                        throw new ProtocolException("直播列表长度无效");
+                    }
+                }
+                String encoding = connection.getContentEncoding();
+                if (encoding != null && !encoding.trim().isEmpty() && !"identity".equalsIgnoreCase(encoding)) {
+                    if (!"gzip".equalsIgnoreCase(encoding) && !"x-gzip".equalsIgnoreCase(encoding))
+                        throw new java.util.zip.ZipException("直播列表压缩格式不受支持");
+                    bytes = inflateList(bytes, deadline);
+                }
                 String explicitCharset = null;
                 if (mime != null) {
                     Matcher m = CHARSET_PATTERN.matcher(mime);
@@ -384,11 +428,11 @@ public final class LiveCatalog {
                             decodePayloadBytes(bytes, explicitCharset),
                             next.toString(),
                             requestHeaders);
-                } catch (java.nio.charset.UnsupportedCharsetException e) {
+                } catch (java.nio.charset.UnsupportedCharsetException | java.nio.charset.IllegalCharsetNameException e) {
                     throw new IOException("直播列表字符编码不受支持", e);
                 }
             } catch (IOException failure) {
-                if (!receiving || retryingShortBody || !earlyEof(failure)
+                if (retryingShortBody || (!earlyEof(failure) && !(failure instanceof java.util.zip.ZipException))
                         || System.nanoTime() >= deadline) throw failure;
                 RequestScope.checkCurrent();
                 retryingShortBody = true;
@@ -407,26 +451,26 @@ public final class LiveCatalog {
                     && failure.getMessage().toLowerCase(Locale.ROOT).contains("unexpected end"));
     }
 
-    private static final class CatalogInputStream extends FilterInputStream {
-        long count;
-
-        CatalogInputStream(InputStream in) { super(in); }
-
-        @Override public int read() throws IOException {
-            int value = in.read();
-            if (value >= 0) record(1);
-            return value;
+    private static byte[] readListBytes(InputStream in, long deadline) throws IOException {
+        ByteArrayOutputStream out = new ByteArrayOutputStream();
+        byte[] buf = new byte[8192];
+        int n;
+        while ((n = in.read(buf)) != -1) {
+            RequestScope.checkCurrent();
+            if (System.nanoTime() > deadline) throw new SocketTimeoutException("直播列表请求超时");
+            if (out.size() + n > MAX_BYTES) throw new IOException("直播列表超过 8 MB");
+            out.write(buf, 0, n);
         }
+        return out.toByteArray();
+    }
 
-        @Override public int read(byte[] bytes, int offset, int length) throws IOException {
-            int read = in.read(bytes, offset, length);
-            if (read > 0) record(read);
-            return read;
-        }
-
-        private void record(int read) throws IOException {
-            count += read;
-            if (count > MAX_BYTES) throw new IOException("直播列表超过 8 MB");
+    private static byte[] inflateList(byte[] bytes, long deadline) throws IOException {
+        try (InputStream stream = new GZIPInputStream(new ByteArrayInputStream(bytes))) {
+            return readListBytes(stream, deadline);
+        } catch (EOFException truncated) {
+            java.util.zip.ZipException failure = new java.util.zip.ZipException("压缩数据不完整");
+            failure.initCause(truncated);
+            throw failure;
         }
     }
 
@@ -435,6 +479,7 @@ public final class LiveCatalog {
         if (bytes == null || bytes.length == 0) return "";
         boolean gzipMagic =
                 bytes.length >= 2 && (bytes[0] & 0xff) == 0x1f && (bytes[1] & 0xff) == 0x8b;
+        if (gzipMagic) bytes = inflateList(bytes, Long.MAX_VALUE);
         boolean utf16Bom =
                 bytes.length >= 2
                         && (((bytes[0] & 0xff) == 0xff && (bytes[1] & 0xff) == 0xfe)
@@ -451,37 +496,21 @@ public final class LiveCatalog {
                                 && bytes[1] == 'I'
                                 && bytes[2] == 'F'
                                 && bytes[3] == '8');
-        if (gzipMagic || utf16Bom || imageCarrier) {
-            return Cms.document(bytes);
+        if (imageCarrier) return Cms.document(bytes);
+        if (utf16Bom) explicitCharset = "UTF-16";
+        if (bytes.length >= 3 && (bytes[0] & 255) == 239 && (bytes[1] & 255) == 187
+                && (bytes[2] & 255) == 191) explicitCharset = "UTF-8";
+        if (explicitCharset != null && !explicitCharset.trim().isEmpty())
+            return decodeList(bytes, explicitCharset.trim());
+        try {
+            return decodeList(bytes, "UTF-8");
+        } catch (java.nio.charset.CharacterCodingException invalidUtf8) {
+            return decodeList(bytes, Charset.isSupported("GB18030") ? "GB18030" : "GBK");
         }
-        if (explicitCharset != null && !explicitCharset.trim().isEmpty()) {
-            return new String(bytes, Charset.forName(explicitCharset.trim()));
-        }
-        if (isValidUtf8(bytes)) {
-            return new String(bytes, Charset.forName("UTF-8"));
-        }
-        for (String fallback : new String[] {"GB18030", "GBK"}) {
-            try {
-                if (Charset.isSupported(fallback)) {
-                    return new String(bytes, Charset.forName(fallback));
-                }
-            } catch (Exception ignored) {
-            }
-        }
-        return new String(bytes, Charset.forName("UTF-8"));
     }
 
-    private static boolean isValidUtf8(byte[] bytes) {
-        try {
-            Charset.forName("UTF-8")
-                    .newDecoder()
-                    .onMalformedInput(java.nio.charset.CodingErrorAction.REPORT)
-                    .onUnmappableCharacter(java.nio.charset.CodingErrorAction.REPORT)
-                    .decode(java.nio.ByteBuffer.wrap(bytes));
-            return true;
-        } catch (Exception e) {
-            return false;
-        }
+    private static String decodeList(byte[] bytes, String charset) throws IOException {
+        return Charset.forName(charset).newDecoder().decode(java.nio.ByteBuffer.wrap(bytes)).toString();
     }
 
     public static Catalog parse(String text, String origin, Map<String, String> inheritedHeaders)
@@ -592,6 +621,11 @@ public final class LiveCatalog {
         header(headers, "User-Agent", j.optString("ua", ""));
         header(headers, "Referer", j.optString("referer", ""));
         header(headers, "Origin", j.optString("origin", ""));
+        if (j.has("lives") || j.has("groups") || j.has("channels")) {
+            String guides = guideSpec(attributes(j), out.origin);
+            if (!guides.isEmpty() && !out.options.containsKey("x-tvg-url"))
+                out.options.put("x-tvg-url", guides);
+        }
         if (j.has("lives")) {
             parseJson(j.opt("lives"), group, out, headers, depth + 1);
             return;
@@ -637,7 +671,7 @@ public final class LiveCatalog {
 
     private static void parseText(String text, Catalog out, Map<String, String> inherited)
             throws Exception {
-        String[] lines = text.split("\\r?\\n");
+        String[] lines = text.split("\\r\\n?|\\n");
         if (lines.length > MAX_LINES) throw new IOException("直播列表行数过多");
         boolean m3u = text.startsWith("#EXTM3U") || text.contains("#EXTINF:");
         String group = "默认";
@@ -652,6 +686,8 @@ public final class LiveCatalog {
                 continue;
             }
             if (line.startsWith("#EXTINF:")) {
+                // A pre-EXTINF VLC option block may follow a discarded placeholder entry.
+                if (pending != null && opts.isEmpty()) throw new EOFException("频道缺少播放地址");
                 int comma = unquotedComma(line);
                 String metadata = comma < 0 ? line : line.substring(0, comma);
                 Map<String, String> attrs = attrs(metadata);
@@ -711,7 +747,9 @@ public final class LiveCatalog {
                     pending = new Channel();
                     pending.name = "频道 " + (out.channelCount() + 1);
                 }
+                if (EMPTY_HTTP.matcher(line).matches()) throw new EOFException("频道缺少播放地址");
                 pending.streams.addAll(streams(line, out.origin, hs));
+                if (pending.streams.isEmpty()) throw new EOFException("频道缺少播放地址");
                 for (Stream s : pending.streams) s.options.putAll(opts);
                 add(out, group, pending);
                 pending = null;
@@ -722,6 +760,8 @@ public final class LiveCatalog {
                 if (comma <= 0) continue;
                 String name = line.substring(0, comma).trim(),
                         address = line.substring(comma + 1).trim();
+                if (address.isEmpty() || EMPTY_HTTP.matcher(address).matches())
+                    throw new EOFException("频道缺少播放地址");
                 if (address.equalsIgnoreCase("#genre#")) {
                     group = name;
                     continue;
@@ -732,7 +772,7 @@ public final class LiveCatalog {
                 add(out, group, channel);
             }
         }
-        if (pending != null) throw new EOFException("末尾频道缺少播放地址");
+        if (pending != null) throw new EOFException("频道缺少播放地址");
     }
 
     private static List<Stream> streams(
@@ -844,6 +884,7 @@ public final class LiveCatalog {
         if (catalog == null) return "";
         try {
             int cap = Math.max(1, Math.min(MAX_CHANNELS, maxChannels));
+            if (catalog.channelCount() > cap) return ""; // Never persist a bounded prefix.
             JSONObject root = new JSONObject();
             root.put("v", 1);
             root.put("origin", catalog.origin == null ? "" : catalog.origin);

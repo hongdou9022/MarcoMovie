@@ -754,13 +754,12 @@ public final class LiveQualityPolicy {
         Map<String, LiveCatalog.Channel> channelByCanonical = new LinkedHashMap<>();
         Map<String, Set<String>> seenUrlsByCanonical = new LinkedHashMap<>();
 
+        Set<String> guideSpecs = new java.util.LinkedHashSet<>();
         if (inputs != null) {
             for (NamedCatalog named : inputs) {
                 if (named == null || named.catalog == null) continue;
-                if (!merged.options.containsKey("x-tvg-url")
-                        && named.catalog.options.containsKey("x-tvg-url")) {
-                    merged.options.put("x-tvg-url", named.catalog.options.get("x-tvg-url"));
-                }
+                String guide = LiveCatalog.guideSpec(named.catalog.options, named.catalog.origin);
+                if (!guide.isEmpty()) guideSpecs.add(guide);
                 for (LiveCatalog.Group srcGroup : named.catalog.groups) {
                     for (LiveCatalog.Channel srcCh : srcGroup.channels) {
                         if (srcCh.streams.isEmpty()) continue;
@@ -837,6 +836,7 @@ public final class LiveQualityPolicy {
             }
         }
 
+        if (!guideSpecs.isEmpty()) merged.options.put("x-tvg-url", LiveCatalog.joinGuides(guideSpecs));
         for (LiveCatalog.Group g : groupMap.values()) {
             if (g.channels.isEmpty()) continue;
             if ("央视频道".equals(g.name)) {
