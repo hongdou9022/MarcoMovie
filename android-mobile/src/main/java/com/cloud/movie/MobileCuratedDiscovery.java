@@ -146,13 +146,24 @@ final class MobileCuratedDiscovery {
         }
     }
 
-    private static final class CacheEntry {
+    static final class CacheEntry {
         final long fetchedAtMs;
         final List<Cms.Video> items;
+        // Studio titles and synopses follow website language; public charts use the empty tag.
+        final String language;
 
         CacheEntry(long fetchedAtMs, List<Cms.Video> items) {
+            this(fetchedAtMs, items, "");
+        }
+
+        CacheEntry(long fetchedAtMs, List<Cms.Video> items, String language) {
             this.fetchedAtMs = fetchedAtMs;
             this.items = items;
+            this.language = language;
+        }
+
+        boolean inLanguage(String requested) {
+            return language.equals(requested);
         }
     }
 
@@ -817,10 +828,16 @@ final class MobileCuratedDiscovery {
         return false;
     }
 
+    static String studioPath(String resource, String language) {
+        String selected = "zh-TW".equals(language) || "en-US".equals(language) ? language : "zh-CN";
+        return resource + "?language=" + selected;
+    }
+
     private static List<Cms.Video> studioShelf(
             MainActivity a, int ticket, ModuleSpec spec, CacheEntry hit) {
         List<Cms.Video> previous = hit != null ? hit.items : spec.seedItems;
         if (!TmdbService.isAllowedForArtwork(a)) return previous;
+        final MobileWebsiteMetadata metadata = TmdbService.website(a);
         List<Cms.Video> found = new ArrayList<>();
         Set<String> seen = new LinkedHashSet<>();
         try {
@@ -828,7 +845,8 @@ final class MobileCuratedDiscovery {
             JSONObject list =
                     TmdbService.studioJson(
                             a,
-                            "/discover/movie?language=zh-CN&include_adult=false&sort_by=popularity.desc&with_companies="
+                            studioPath("/discover/movie", metadata.language)
+                                    + "&include_adult=false&sort_by=popularity.desc&with_companies="
                                     + studioCompanies(spec.id).replace("|", "%7C"));
             JSONArray results = list == null ? null : list.optJSONArray("results");
             if (results == null) return previous;
@@ -836,6 +854,8 @@ final class MobileCuratedDiscovery {
             for (int i = 0; i < Math.min(results.length(), 16); i++) {
                 if (Thread.currentThread().isInterrupted()
                         || a.isFinishing()
+                        || ticket != a.generation
+                        || metadata != TmdbService.website(a)
                         || System.nanoTime() >= until) break;
                 JSONObject candidate = results.optJSONObject(i);
                 if (candidate == null
@@ -844,7 +864,7 @@ final class MobileCuratedDiscovery {
                 int filmId = candidate.optInt("id", 0);
                 if (filmId <= 0) continue;
                 JSONObject detail =
-                        TmdbService.studioJson(a, "/movie/" + filmId + "?language=zh-CN");
+                        TmdbService.studioJson(a, studioPath("/movie/" + filmId, metadata.language));
                 if (!verifiedStudioFilm(spec.id, filmId, detail)) continue;
                 String date = detail.optString("release_date", "");
                 if (!date.matches("[0-9]{4}-[0-9]{2}-[0-9]{2}")) continue;
@@ -904,7 +924,8 @@ final class MobileCuratedDiscovery {
         } catch (Exception ignored) {
             return previous;
         }
-        if (found.isEmpty() || a.privateMode || Thread.currentThread().isInterrupted())
+        if (found.isEmpty() || a.privateMode || Thread.currentThread().isInterrupted()
+                || ticket != a.generation || metadata != TmdbService.website(a))
             return previous;
         // Only the bundled, hand-picked studio catalog is trusted offline. Never pad from charts.
         for (Cms.Video seed : spec.seedItems) {
@@ -918,7 +939,7 @@ final class MobileCuratedDiscovery {
             }
         }
         List<Cms.Video> safe = Collections.unmodifiableList(found);
-        CACHE.put(spec.id, new CacheEntry(System.currentTimeMillis(), safe));
+        CACHE.put(spec.id, new CacheEntry(System.currentTimeMillis(), safe, metadata.language));
         return safe;
     }
 
@@ -926,13 +947,18 @@ final class MobileCuratedDiscovery {
             MainActivity a, int ticket, ModuleSpec spec, boolean forceRefresh) {
         if (spec == null) return Collections.emptyList();
         CacheEntry hit = CACHE.get(spec.id);
+        boolean studio = studioCompanies(spec.id) != null;
+        if (studio) {
+            if (!TmdbService.isAllowedForArtwork(a)) return spec.seedItems;
+            if (hit != null && !hit.inLanguage(TmdbService.language(a))) hit = null;
+        }
         if (!forceRefresh
                 && hit != null
                 && !hit.items.isEmpty()
                 && (System.currentTimeMillis() - hit.fetchedAtMs) < CACHE_TTL_MS) {
             return hit.items;
         }
-        if (studioCompanies(spec.id) != null) return studioShelf(a, ticket, spec, hit);
+        if (studio) return studioShelf(a, ticket, spec, hit);
         if (spec.endpoints.isEmpty()) {
             return spec.seedItems;
         }

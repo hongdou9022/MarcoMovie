@@ -2286,16 +2286,25 @@ final class ViewingLibrary {
                     }
                     if(list==null||list.isEmpty()){
                         if(wireVersion==2){String site=prefix+"library-only",ref=key(kind,site,media);JSONObject row=cache.get(ref);
+                            // A pending local choice owns this card, including its cached fields.
+                            if(keep.contains(ref)||raw.contains(pending+ref))continue;
                             if(row==null)row=new JSONObject().put("site",site).put("id",media).put("poster",LibraryPoster.cached(raw,owner,site,media));
                             row.put("title",title.getString("title")).put("cloudEdition",v.optString("editionId","main")).put("cloudMedia",media);
+                            if(!title.isNull("year"))row.put("mediaYear",title.optString("year"));else row.remove("mediaYear");
+                            JSONObject ids=title.optJSONObject("externalIds");
+                            if(ids!=null&&ids.has("douban"))row.put("doubanId",ids.getString("douban"));else row.remove("doubanId");
                             if(!fav) {
-                                row.put("cloudEpisode",v.optString("episodeId")).put("episode",v.optString("episodeId")).put("updated",v.optLong("watchedAt"));
+                                String episode=v.getString("episodeId");
+                                JSONObject progress=find("progress",media+"\n"+v.optString("editionId","main")+"\n"+episode);
+                                row.put("cloudEpisode",episode).put("episode",episode).put("updated",v.optLong("watchedAt"))
+                                        .put("position",progress==null?0:progress.optLong("positionMs"))
+                                        .put("duration",progress==null?0:progress.optLong("durationMs"));
                                 ed.putBoolean(setting+key("hidden",site,media),v.optBoolean("hidden"));
                             }
                             int rank=fav?v.optInt("pinnedRank"):0;
                             if(fav)ed.putInt(setting+key("rank",site,media),rank);
                             ed.putBoolean(setting+"seen."+ref,true);
-                            if(!keep.contains(ref)&&!raw.contains(pending+ref))visible.add(row);
+                            visible.add(row);
                             order.put(ref,rank>0?Long.MAX_VALUE-rank:fav?v.optLong("addedAt"):v.optLong("watchedAt"));
                         }continue;
                     }

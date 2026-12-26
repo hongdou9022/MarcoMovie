@@ -62,7 +62,8 @@ final class TvPublicEpisodeCache {
     private File file(String provider, String lang) {
         if (number <= 0 || season < -1 || !access.allowed()) return null;
         String binding;
-        if ("tmdb".equals(provider) && ("zh-CN".equals(lang) || "en-US".equals(lang))) {
+        if ("tmdb".equals(provider)
+                && ("zh-CN".equals(lang) || "zh-TW".equals(lang) || "en-US".equals(lang))) {
             binding = !tmdbId.isEmpty() ? "tmdb:" + tmdbId : matchedTitle;
         } else if ("tvmaze".equals(provider) && "en-US".equals(lang)) {
             binding =
@@ -144,11 +145,13 @@ final class TvPublicEpisodeCache {
         }
     }
 
-    TvEpisodeMetadata remembered(boolean tmdbAllowed, long age) {
+    TvEpisodeMetadata remembered(boolean tmdbAllowed, String language, long age) {
         TvEpisodeMetadata best =
-                tmdbAllowed
-                        ? read("tmdb", "zh-CN", age).withFallback(read("tmdb", "en-US", age))
-                        : TvEpisodeMetadata.EMPTY;
+                tmdbAllowed ? read("tmdb", language, age) : TvEpisodeMetadata.EMPTY;
+        // Match the live TMDB lookup: the selected language first, then English only for gaps.
+        // Never serve a previously selected Chinese script when the website switches language.
+        if (tmdbAllowed && !"en-US".equals(language))
+            best = best.withFallback(read("tmdb", "en-US", age));
         return best.withFallback(read("tvmaze", "en-US", age));
     }
 

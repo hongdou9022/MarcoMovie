@@ -312,16 +312,18 @@ final class TvEpisodeMetadata {
             TvWebsiteMetadata website = TvTmdbArtworkClient.website(a);
             TvPublicEpisodeCache tmdbDisk =
                     tmdbEnabled
-                            && website.apiProxy.isEmpty() && website.imageProxy.isEmpty()
-                            && "zh-CN".equals(website.language)
+                            && website.apiProxy.isEmpty()
+                            && website.imageProxy.isEmpty()
                             ? disk
                             : null;
             // Retrieve verified rows before a fresh search/cross-provider lookup can time out.
             TvEpisodeMetadata fresh =
                     source.withFallback(
-                            disk.remembered(tmdbDisk != null, TvPublicEpisodeCache.FRESH));
+                            disk.remembered(
+                                    tmdbDisk != null, website.language, TvPublicEpisodeCache.FRESH));
             if (fresh.complete()) return access.allowed() ? fresh : fromSource(ep);
-            remembered = disk.remembered(tmdbDisk != null, TvPublicEpisodeCache.RETAIN);
+            remembered =
+                    disk.remembered(tmdbDisk != null, website.language, TvPublicEpisodeCache.RETAIN);
             if (tmdbEnabled) {
                 try {
                     source = fromTmdb(a, source, video, identity, names, tmdbDisk);
@@ -656,14 +658,16 @@ final class TvEpisodeMetadata {
             List<String> names)
             throws Exception {
         String id = video.tmdbSeriesId == null ? "" : video.tmdbSeriesId;
+        String language = TvTmdbArtworkClient.website(ctx).language;
         int seasonNumber = identity[0] < 0 ? 1 : identity[0];
         if (!id.matches("[1-9][0-9]{0,9}")) {
             String wantedYear = yearOf(video.year);
             for (String name : names) {
+                okhttp3.HttpUrl searchUrl = tmdbPublicWebUrl("search/tv", name, language);
                 JSONObject search =
                         cached(
-                                "tmdbweb/search/" + norm(name),
-                                () -> fetchTmdbPublicWebSearch(name));
+                                "tmdbweb/" + searchUrl,
+                                () -> fetchTmdbPublicWebSearch(searchUrl));
                 if (search == null) throw new java.io.IOException("TMDB web search unavailable");
                 id = exactSeries(search, name, identity[0] > 1 ? "" : wantedYear);
                 if (id.isEmpty() && !wantedYear.isEmpty()) {
@@ -676,26 +680,31 @@ final class TvEpisodeMetadata {
         final String seriesId = id;
         final int targetSeason = seasonNumber;
         String imageBase = TvTmdbArtworkClient.getImageBaseUrl(ctx);
+        okhttp3.HttpUrl seasonUrl =
+                tmdbPublicWebUrl("tv/" + seriesId + "/season/" + targetSeason, null, language);
         JSONObject seasonDoc =
                 cached(
-                        "tmdbweb/season/" + seriesId + "/" + targetSeason,
-                        () -> fetchTmdbPublicWebSeason(seriesId, targetSeason));
+                        "tmdbweb/" + seasonUrl,
+                        () -> fetchTmdbPublicWebSeason(seasonUrl, seriesId, targetSeason));
         if (seasonDoc == null) throw new java.io.IOException("TMDB web season unavailable");
         TvEpisodeMetadata parsed =
                 fromSeason(EMPTY, seasonDoc, seriesId, targetSeason, identity[1], imageBase);
         return source.withFallback(parsed);
     }
 
-    private static JSONObject fetchTmdbPublicWebSearch(String query) throws Exception {
-        if (Thread.currentThread().isInterrupted()) throw new InterruptedException();
-        okhttp3.HttpUrl url =
+    static okhttp3.HttpUrl tmdbPublicWebUrl(String path, String query, String language) {
+        okhttp3.HttpUrl.Builder url =
                 new okhttp3.HttpUrl.Builder()
                         .scheme("https")
                         .host("www.themoviedb.org")
-                        .addPathSegments("search/tv")
-                        .addQueryParameter("language", "zh-CN")
-                        .addQueryParameter("query", query)
-                        .build();
+                        .addPathSegments(path)
+                        .addQueryParameter("language", language);
+        if (query != null) url.addQueryParameter("query", query);
+        return url.build();
+    }
+
+    private static JSONObject fetchTmdbPublicWebSearch(okhttp3.HttpUrl url) throws Exception {
+        if (Thread.currentThread().isInterrupted()) throw new InterruptedException();
         String html = fetchPublicWebHtml(url);
         if (html == null) return null;
         return parseTmdbPublicWebSearchHtml(html);
@@ -729,16 +738,9 @@ final class TvEpisodeMetadata {
         return new JSONObject().put("total_pages", 1).put("results", items);
     }
 
-    private static JSONObject fetchTmdbPublicWebSeason(String seriesId, int seasonNumber)
-            throws Exception {
+    private static JSONObject fetchTmdbPublicWebSeason(
+            okhttp3.HttpUrl url, String seriesId, int seasonNumber) throws Exception {
         if (Thread.currentThread().isInterrupted()) throw new InterruptedException();
-        okhttp3.HttpUrl url =
-                new okhttp3.HttpUrl.Builder()
-                        .scheme("https")
-                        .host("www.themoviedb.org")
-                        .addPathSegments("tv/" + seriesId + "/season/" + seasonNumber)
-                        .addQueryParameter("language", "zh-CN")
-                        .build();
         String html = fetchPublicWebHtml(url);
         if (html == null) return null;
         return parseTmdbPublicWebSeasonHtml(html, seriesId, seasonNumber);
@@ -824,6 +826,19 @@ final class TvEpisodeMetadata {
                 || trimmed.contains("help expand our database");
     }
 
+    static okhttp3.Request tmdbPublicWebRequest(okhttp3.HttpUrl url) {
+        String language = url.queryParameter("language");
+        String acceptLanguage =
+                "en-US".equals(language) ? "en-US,en;q=0.9"
+                        : "zh-TW".equals(language) ? "zh-TW,zh;q=0.9" : "zh-CN,zh;q=0.9";
+        return new okhttp3.Request.Builder()
+                .url(url)
+                .header("User-Agent", Cms.USER_AGENT)
+                .header("Accept", "text/html,application/xhtml+xml")
+                .header("Accept-Language", acceptLanguage)
+                .build();
+    }
+
     private static String fetchPublicWebHtml(okhttp3.HttpUrl url) throws Exception {
         long now = System.nanoTime() / 1_000_000L;
         if (now < tmdbWebUnreachableUntilMs) return null;
@@ -833,13 +848,7 @@ final class TvEpisodeMetadata {
                         .connectTimeout(2200, java.util.concurrent.TimeUnit.MILLISECONDS)
                         .readTimeout(2800, java.util.concurrent.TimeUnit.MILLISECONDS)
                         .build();
-        okhttp3.Request req =
-                new okhttp3.Request.Builder()
-                        .url(url)
-                        .header("User-Agent", Cms.USER_AGENT)
-                        .header("Accept", "text/html,application/xhtml+xml")
-                        .header("Accept-Language", "zh-CN,zh;q=0.9")
-                        .build();
+        okhttp3.Request req = tmdbPublicWebRequest(url);
         okhttp3.Call call = client.newCall(req);
         try (okhttp3.Response resp = call.execute()) {
             if (!resp.isSuccessful() || resp.body() == null) return null;
