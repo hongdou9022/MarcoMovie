@@ -25,9 +25,7 @@ class CloudTvWindows {
       (catalog?.config.sites.length ?? 0) + (catalog?.config.lives.length ?? 0);
 
   final StorageService storage;
-  static final Map<String, String> _danmuOrigins = {};
-  static String? danmuOriginFor(String subscriptionId) =>
-      Platform.isWindows ? _danmuOrigins[subscriptionId] : null;
+  static final _cooldowns = <String, DateTime>{};
   String get _profileKey => sha256
       .convert(utf8.encode(storage.dataDirectory.absolute.path.toLowerCase()))
       .toString();
@@ -62,16 +60,12 @@ class CloudTvWindows {
           _memoryOnly = false;
           _active = null;
           _installation = null;
-          _danmuOrigins.clear();
           _currentProfile = _profileKey;
         }
         if (!_memoryOnly) {
-          final priorOwner = _active == null ? null : _owner;
           _loaded = false;
           _active = null;
           await _load();
-          if (priorOwner != (_active == null ? null : _owner))
-            _danmuOrigins.clear();
         }
         await _attach();
         return await fn();
@@ -185,7 +179,6 @@ class CloudTvWindows {
   }
 
   Future<void> _forget() async {
-    _danmuOrigins.clear();
     _active = null;
     storage.useWindowsCatalog(null);
     await _persist();
@@ -202,7 +195,6 @@ class CloudTvWindows {
         _active = data;
       }
     } catch (_) {
-      _danmuOrigins.clear();
       _active = null;
     }
     _loaded = true;
@@ -239,7 +231,7 @@ class CloudTvWindows {
   String get _owner => sha256
       .convert(utf8.encode("${_active!['origin']}\n${_active!['userId']}"))
       .toString();
-  String get _managedId => 'cloudtv-managed:' + _owner;
+  String get _managedId => 'cloudtv-managed:$_owner';
   Future<void> login(String origin, String name, String pass) =>
       _serial(() async {
         await _load();
@@ -248,7 +240,6 @@ class CloudTvWindows {
         try {
           _installation ??= await _readFresh(keyInstall);
         } catch (_) {}
-        ;
         _installation ??= base64Url.encode(
           List<int>.generate(24, (_) => Random.secure().nextInt(256)),
         );
@@ -297,6 +288,12 @@ class CloudTvWindows {
     final a = _active;
     if (a == null) throw StateError('请先登录');
     final base = a['origin'] as String;
+    final bucket = '$_owner/${Uri.parse(path).path}';
+    final wait = _cooldowns[bucket];
+    if (wait != null && wait.isAfter(DateTime.now())) {
+      throw const CloudFailure(429, 'rate_limited');
+    }
+    _cooldowns.remove(bucket);
     var r = await _request(
       base,
       method,
@@ -338,6 +335,10 @@ class CloudTvWindows {
     if (r.status == 401) {
       await _forget();
       throw const CloudFailure(401, 'unauthenticated');
+    }
+    if (r.status == 429) {
+      _cooldowns[bucket] = DateTime.now()
+          .add(Duration(seconds: (r.retryAfter ?? 60).clamp(1, 3600)));
     }
     return r;
   }
@@ -566,7 +567,7 @@ class CloudTvWindows {
       if (schema != null)
         req.headers.set('X-Library-Schema', schema.toString());
       if (token != null)
-        req.headers.set(HttpHeaders.authorizationHeader, 'Bearer ' + token);
+        req.headers.set(HttpHeaders.authorizationHeader, 'Bearer $token');
       if (etag != null) req.headers.set(HttpHeaders.ifNoneMatchHeader, etag);
       if (ifMatch != null) req.headers.set(HttpHeaders.ifMatchHeader, ifMatch);
       if (body != null) {
@@ -584,6 +585,7 @@ class CloudTvWindows {
         resp.statusCode,
         utf8.decode(bytes),
         resp.headers.value('etag'),
+        retryAfter: int.tryParse(resp.headers.value('retry-after') ?? ''),
       );
     } finally {
       client.close(force: true);
@@ -596,7 +598,8 @@ class CloudTvPreferenceConflict implements Exception {
 }
 
 class CloudReply {
-  const CloudReply(this.status, this.body, this.etag);
+  const CloudReply(this.status, this.body, this.etag, {this.retryAfter});
+  final int? retryAfter;
   final int status;
   final String body;
   final String? etag;

@@ -72,15 +72,16 @@ class WindowsLibrary extends ChangeNotifier {
       'schema': schema,
       'cursor': cursor,
       'deviceSeq': deviceSeq,
-      'rows': rows,
-      'pending': pending,
-      'samples': samples,
+      // Rows, samples, batches and individual schedule entries are replaced,
+      // never mutated. Freeze only their indexes and the mutable edit fields.
+      'rows': Map.of(rows),
+      'pending': {for (final e in pending.entries) e.key: Map.of(e.value)},
+      'samples': Map.of(samples),
       'flight': flight,
-      'shows': shows,
-      'edits': _scheduleEdits
+      'shows': Map.of(shows),
+      'edits': Map.of(_scheduleEdits)
     };
-    final snapshot = jsonDecode(jsonEncode(data)) as Json;
-    final result = _writes.then((_) => write(snapshot));
+    final result = _writes.then((_) => write(data));
     _writes = result.catchError((Object _) {
       status = '本机保存失败';
     });
@@ -189,6 +190,7 @@ class WindowsLibrary extends ChangeNotifier {
     }
     for (final edit in pending.values) {
       final key = edit['key'];
+      if (edit['kind'] == 'clearEpisode') continue;
       if (edit['kind'] == 'favorite') {
         if (edit['remove'] == true) {
           fav.remove(key);
@@ -288,7 +290,49 @@ class WindowsLibrary extends ChangeNotifier {
     await _edit('remove:$key', key, 'remove', h.toJson());
   }
 
+  List<Json> get episodes => [
+        for (final p in _progress.values)
+          if (!pending.containsKey('clear:${p['progressId']}'))
+            {
+              ...p,
+              'revision': _rev('progress', p['progressId']),
+              'title':
+                  rows['media:${p['mediaId']}']?['value']?['title'] ?? '未知影片'
+            }
+      ];
+
+  Future<bool> clearEpisode(Json selection) async {
+    if (!active || !readable) return false;
+    final key = _coord(selection);
+    final p = _progress[key];
+    final id = selection['progressId'];
+    final target = 'clear:$id';
+    if (p == null ||
+        p['progressId'] != id ||
+        pending.containsKey(target) ||
+        selection['revision'] != _rev('progress', id)) return false;
+    if (pending.values.any((e) =>
+        e['kind'] == 'play' &&
+        e['media'] == p['mediaId'] &&
+        windowsEpisode(WatchHistoryEntry.fromJson(e['row'])) == p['episodeId']))
+      return false;
+    pending[target] = {
+      'target': target,
+      'stamp': _uuid(),
+      'kind': 'clearEpisode',
+      'key': key,
+      'media': p['mediaId'],
+      'observed': cursor ?? 0,
+      'row': Map.of(selection)
+    };
+    project();
+    await persist();
+    if (active) scheduleSync();
+    return true;
+  }
+
   String describeConflict(Json edit) {
+    if (edit['kind'] == 'clearEpisode') return '进度已变化。请保留网站记录，重新选择要清除的单集。';
     if (edit['kind'] != 'play') return '网站与本机的改动不一致，离开此页会保留双方记录。';
     final h = WatchHistoryEntry.fromJson(edit['row']);
     final s = _sources[h.key]?.firstOrNull;
@@ -305,6 +349,7 @@ class WindowsLibrary extends ChangeNotifier {
         .where((v) => v['stamp'] == stamp && v['conflict'] != null)
         .firstOrNull;
     if (e == null || !active) return;
+    if (local && e['kind'] == 'clearEpisode') return;
     if (local) {
       e.remove('conflict');
       e['observed'] = cursor ?? 0;
@@ -445,6 +490,28 @@ class WindowsLibrary extends ChangeNotifier {
   List<Json> _plan(Json edit) {
     final row = edit['row'] as Json;
     final key = edit['key'];
+    if (edit['kind'] == 'clearEpisode') {
+      final p = _progress[key];
+      if (p == null) return [];
+      final revision = _rev('progress', p['progressId']);
+      if (p['progressId'] != row['progressId'] ||
+          revision != row['revision'] ||
+          _coord(row) != key ||
+          p['mediaId'] != edit['media']) {
+        throw const CloudFailure(409, '单集进度已更新');
+      }
+      return [
+        {
+          'type': 'progress.clear',
+          'scope': 'episode',
+          'mediaId': p['mediaId'],
+          'editionId': p['editionId'],
+          'episodeId': p['episodeId'],
+          'baseRevision': revision,
+          'observedRevision': edit['observed']
+        }
+      ];
+    }
     final String vod = row['id'],
         site = row['site'],
         title = row['title'].trim();
@@ -620,7 +687,8 @@ class WindowsLibrary extends ChangeNotifier {
         last['intent'] == 'takeover' || last['type'] == 'progress.restart';
     if (edit?['stamp'] == f['stamp'] && !transition) {
       pending.remove(f['target']);
-      if (edit!['kind'] == 'play' &&
+      if (edit!['kind'] == 'clearEpisode') _sessions.remove(edit['key']);
+      if (edit['kind'] == 'play' &&
           samples[edit['key']]?['updated'] == edit['row']['updated']) {
         samples.remove(edit['key']);
       }

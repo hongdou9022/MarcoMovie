@@ -167,6 +167,21 @@ void main() {
     await a.sync(api(0), 'a');
     await b.sync(api(1), 'b');
     expect(b.history.single.position, 12000, reason: a.status);
+    final old = a.episodes.single;
+    await a.record(h(21000), event: true);
+    await a.sync(api(0), 'a');
+    expect(await a.clearEpisode(old), false);
+    await a.record(h(17000, episode: '第04集'), event: true);
+    await a.sync(api(0), 'a');
+    expect(a.episodes, hasLength(2));
+    expect(
+        await a.clearEpisode(
+            a.episodes.singleWhere((e) => e['episodeId'] == 'ep-3')),
+        true);
+    await a.sync(api(0), 'a');
+    await b.sync(api(1), 'b');
+    expect(b.episodes.single['episodeId'], 'ep-4', reason: a.status);
+    expect(b.history.single.position, 17000);
     await a.remove(h(0).key);
     await a.sync(api(0), 'a');
     await b.sync(api(1), 'b');
@@ -183,6 +198,12 @@ void main() {
     await reloaded.sync(api(2), 'v2');
     expect(reloaded.history.single.position, 10000);
     expect(reloaded.history.single.episode, 's02e04');
+    expect(await reloaded.clearEpisode(reloaded.episodes.single), true);
+    await reloaded.sync(api(2), 'v2');
+    expect(reloaded.conflicts, isEmpty, reason: reloaded.status);
+    await v2.sync(api(2), 'v2');
+    expect(v2.episodes, isEmpty);
+    expect(v2.history.single.position, 0);
     for (final path in [
       'drive-settings/device',
       'media-settings/device',

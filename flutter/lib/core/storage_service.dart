@@ -132,10 +132,12 @@ class _EpochTrackingPrefs implements SharedPreferences {
 class StorageService {
   WindowsCatalog? _windowsCatalog;
   WindowsCatalog? get windowsCatalog => Platform.isWindows ? _windowsCatalog : null;
+  final windowsAccountChanged = ValueNotifier<int>(0);
   WindowsLibrary? windowsLibrary;
   void useWindowsCatalog(WindowsCatalog? value, {WindowsLibrary? library}) {
     if (!Platform.isWindows) return;
-    if (_windowsCatalog != value) {
+    final changed = _windowsCatalog != value;
+    if (changed) {
       windowsLibrary?.active = false;
       windowsLibrary = library;
     }
@@ -143,10 +145,16 @@ class StorageService {
     _invalidateConfigCache();
     quarkAccounts.invalidate();
     HeroArtworkCoordinator.instance.updateTmdbConfig(tmdbConfig);
+    if (changed) windowsAccountChanged.value++;
   }
 
-  Future<void> writeWindowsCache(String name, Map data) =>
-      _atomicWriteFile(name, jsonEncode(data));
+  Future<void> writeWindowsCache(String name, Map data) async {
+    final large = data['rows'] is Map && data['rows'].length > 200;
+    final text = large ? await compute(_encodeWindowsSnapshot, data) : jsonEncode(data);
+    await _atomicWriteFile(name, text);
+  }
+
+  static String _encodeWindowsSnapshot(Map data) => jsonEncode(data);
 
   static const String syncSchema = 'marco-movie-sync';
   static const int syncVersion = 2;

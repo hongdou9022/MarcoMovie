@@ -15,7 +15,6 @@ import '../core/ai_service.dart';
 import '../core/anime4k_controller.dart';
 import '../core/bluray_iso_proxy.dart';
 import '../core/cast_service.dart';
-import '../core/cloudtv_windows.dart';
 import '../core/windows_routes.dart';
 import '../core/catpaw_host.dart';
 import '../core/cms_client.dart';
@@ -1792,6 +1791,9 @@ class _PlayerScreenState extends State<PlayerScreen>
       WindowsTrayService.registerBeforeExitHook(_prepareForWindowExit);
     }
     _activeSite = widget.site;
+    if (Platform.isWindows && widget.site.subscriptionId.startsWith('cloudtv-managed:')) {
+      widget.storage.windowsAccountChanged.addListener(_leaveExpiredWindowsSession);
+    }
     _activeVideo = WoggSource.normalizeCachedVideoLabels(
       widget.site,
       widget.video,
@@ -5850,6 +5852,15 @@ class _PlayerScreenState extends State<PlayerScreen>
       ? (_desktopWindow?.fullscreen == true ? '退出全屏' : '全屏')
       : (isLandscape ? '竖屏' : '全屏');
 
+  void _leaveExpiredWindowsSession() {
+    if (!mounted) return;
+    final profile = widget.storage.windowsCatalog;
+    if (profile != null &&
+        (_activeSite.subscriptionId == profile.subscription ||
+         _activeSite.subscriptionId.startsWith('${profile.subscription}:'))) return;
+    _exitPlayer();
+  }
+
   void _exitPlayer() {
     _cancelTransientInteractions(GestureInterruptReason.backExit);
     if (widget.embedded) { widget.onEmbeddedClose?.call(); }
@@ -6630,6 +6641,9 @@ class _PlayerScreenState extends State<PlayerScreen>
 
   @override
   void dispose() {
+    if (Platform.isWindows) {
+      widget.storage.windowsAccountChanged.removeListener(_leaveExpiredWindowsSession);
+    }
     _releaseRootTabSuppression?.call();
     _releaseRootTabSuppression = null;
     WindowsTrayService.hideToTrayRevision.removeListener(_onHideToTray);
@@ -7404,13 +7418,10 @@ class _PlayerScreenState extends State<PlayerScreen>
     }
     _danmuBoundForEpisode = false;
     final ownsNextProvider = widget.debugDanmuProvider == null;
-    final cloudDanmu = Platform.isWindows && !_activeSite.isEffectivelyPrivate && !_isPrivateBackdrop
-            && _danmuSettings.serverUrls.trim().isEmpty && _danmuSettings.appId.isEmpty && _danmuSettings.appSecret.isEmpty
-        ? CloudTvWindows.danmuOriginFor(_activeSite.subscriptionId) : null;
     final DanmuProvider provider = widget.debugDanmuProvider ??
         (widget.debugDanmuProviderFactory != null
             ? widget.debugDanmuProviderFactory!(_danmuSettings)
-            : cloudDanmu == null ? _danmuSettings.buildProvider() : DandanplayProvider(multilineServerUrls: cloudDanmu));
+            : _danmuSettings.buildProvider());
     _danmuProvider = provider;
     _ownsDanmuProvider = ownsNextProvider;
     final cache = DanmuSegmentCache(provider: provider)

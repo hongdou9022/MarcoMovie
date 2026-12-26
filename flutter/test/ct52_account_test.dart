@@ -70,6 +70,8 @@ void main() {
         calls = 0,
         loaded = false,
         rotations = 0,
+        throttled = false,
+        deviceRequests = 0,
         privateAllowed = false;
     Future<CloudReply> request(String base, String method, String path,
         Map<String, dynamic>? data, String? token,
@@ -115,11 +117,14 @@ void main() {
           'drives': {'uc': 'synthetic-uc'}
         });
       }
-      if (path.endsWith('/devices'))
+      if (path.endsWith('/devices')) {
+        deviceRequests++;
+        if (throttled) return const CloudReply(429, '{}', null, retryAfter: 30);
         return ok([
           {'id': 'desktop'},
           {'id': 'pad'}
         ]);
+      }
       if (path.endsWith('/pad')) {
         expect(method, 'DELETE');
         calls++;
@@ -157,6 +162,15 @@ void main() {
     await login();
     expect(svc.catalog!.config.lives, hasLength(1));
     expect(svc.catalog!.drives, isEmpty);
+    throttled = true;
+    final count = deviceRequests;
+    for (int i = 0; i < 2; i++) {
+      await expectLater(svc.devices(),
+          throwsA(isA<CloudFailure>().having((e) => e.status, 'status', 429)));
+    }
+    expect(deviceRequests, count + 1);
+    final revision = storage.windowsAccountChanged.value;
     await svc.logout();
+    expect(storage.windowsAccountChanged.value, revision + 1);
   }, skip: !Platform.isWindows);
 }

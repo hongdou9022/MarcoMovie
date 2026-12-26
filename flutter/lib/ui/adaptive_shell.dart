@@ -1453,6 +1453,7 @@ class _AdaptiveShellState extends State<AdaptiveShell>
             widget.storage.glassBlurStrength <= 0.02;
     GlassworkBackdrop.intensity.value = widget.storage.glassBlurStrength;
     widget.storage.watchHistoryRevision.addListener(_onWatchHistoryRevision);
+    if (Platform.isWindows) widget.storage.windowsAccountChanged.addListener(_onWindowsAccountChanged);
     widget.storage.historyCorruptionNotifier.addListener(_onHistoryCorruption);
     widget.storage.subscriptionsCorruptionNotifier.addListener(
       _onSubscriptionsCorruption,
@@ -2958,6 +2959,12 @@ class _AdaptiveShellState extends State<AdaptiveShell>
     }
   }
 
+  void _onWindowsAccountChanged() {
+    if (!mounted) return;
+    _privateSessionUnlocked = false;
+    _reloadSavedConfig(bypassHomeSnapshot: true);
+  }
+
   void _onWatchHistoryRevision() {
     if (mounted) {
       setState(() {
@@ -2972,6 +2979,10 @@ class _AdaptiveShellState extends State<AdaptiveShell>
     super.didUpdateWidget(oldWidget);
     if (widget.storage != oldWidget.storage) {
       oldWidget.storage.watchHistoryRevision.removeListener(_onWatchHistoryRevision);
+      if (Platform.isWindows) {
+        oldWidget.storage.windowsAccountChanged.removeListener(_onWindowsAccountChanged);
+        widget.storage.windowsAccountChanged.addListener(_onWindowsAccountChanged);
+      }
       oldWidget.storage.historyCorruptionNotifier.removeListener(_onHistoryCorruption);
       oldWidget.storage.subscriptionsCorruptionNotifier.removeListener(
         _onSubscriptionsCorruption,
@@ -3034,6 +3045,7 @@ class _AdaptiveShellState extends State<AdaptiveShell>
     );
     widget.storage.historyCorruptionNotifier.removeListener(_onHistoryCorruption);
     widget.storage.watchHistoryRevision.removeListener(_onWatchHistoryRevision);
+    if (Platform.isWindows) widget.storage.windowsAccountChanged.removeListener(_onWindowsAccountChanged);
     unawaited(_flushPendingHistoryForCloseOrDispose());
     widget.storage.cancelPendingAutoSync();
     if (_windowListenerAttached) {

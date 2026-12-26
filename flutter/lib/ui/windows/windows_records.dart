@@ -31,6 +31,86 @@ class _RecordsState extends State<WindowsRecords> {
     }
   }
 
+  Future<void> episodes() async {
+    await showDialog<void>(
+        context: context,
+        builder: (ctx) => AlertDialog(
+                title: const Text('分集进度'),
+                content: SizedBox(
+                    width: 540,
+                    height: 400,
+                    child: ListenableBuilder(
+                        listenable: library,
+                        builder: (context, _) {
+                          final items = library.episodes;
+                          if (!library.active || items.isEmpty)
+                            return const Center(child: Text('暂无已同步的进度'));
+                          return ListView.builder(
+                              itemCount: items.length,
+                              itemBuilder: (context, i) {
+                                final p = items[i];
+                                final int time = p['positionMs'] ~/ 1000;
+                                final label =
+                                    '${p['editionId']} · ${p['episodeId']}';
+                                return ListTile(
+                                    title: Text(p['title']),
+                                    subtitle: Text(
+                                        '$label · ${time ~/ 60}:${(time % 60).toString().padLeft(2, '0')}'),
+                                    trailing: IconButton(
+                                        tooltip: '清除本集进度',
+                                        icon: const Icon(Icons.restart_alt),
+                                        onPressed: () async {
+                                          final confirm = await showDialog<
+                                                  bool>(
+                                              context: ctx,
+                                              builder: (c) => AlertDialog(
+                                                      title:
+                                                          const Text('清除本集进度？'),
+                                                      content: Text(
+                                                          '${p['title']}\n$label\n同步后会清除此集的跨设备进度，保留历史和其他集。'),
+                                                      actions: [
+                                                        TextButton(
+                                                            onPressed: () =>
+                                                                Navigator.pop(
+                                                                    c),
+                                                            child: const Text(
+                                                                '取消')),
+                                                        FilledButton(
+                                                            onPressed: () =>
+                                                                Navigator.pop(
+                                                                    c, true),
+                                                            child: const Text(
+                                                                '清除本集'))
+                                                      ]));
+                                          if (confirm != true || !mounted)
+                                            return;
+                                          final ok =
+                                              await library.clearEpisode(p);
+                                          if (!ok && ctx.mounted) {
+                                            await showDialog<void>(
+                                                context: ctx,
+                                                builder: (c) => AlertDialog(
+                                                        title: const Text(
+                                                            '进度已变化或仍在同步，请刷新后重新选择'),
+                                                        actions: [
+                                                          TextButton(
+                                                              onPressed: () =>
+                                                                  Navigator.pop(
+                                                                      c),
+                                                              child: const Text(
+                                                                  '关闭'))
+                                                        ]));
+                                          }
+                                        }));
+                              });
+                        })),
+                actions: [
+                  TextButton(
+                      onPressed: () => Navigator.pop(ctx),
+                      child: const Text('关闭'))
+                ]));
+  }
+
   Future<void> edit([Map? item]) async {
     String title = item?['title'] ?? '';
     int days = item?['days'] ?? 0;
@@ -110,6 +190,10 @@ class _RecordsState extends State<WindowsRecords> {
                       icon: const Icon(Icons.sync),
                       label: const Text('立即同步')),
                   OutlinedButton.icon(
+                      onPressed: episodes,
+                      icon: const Icon(Icons.history),
+                      label: const Text('分集进度')),
+                  OutlinedButton.icon(
                       onPressed:
                           library.shows.length >= 200 ? null : () => edit(),
                       icon: const Icon(Icons.add),
@@ -127,6 +211,7 @@ class _RecordsState extends State<WindowsRecords> {
                                 '${conflict['row']['title']} · ${switch (conflict['kind']) {
                               'favorite' => '收藏',
                               'remove' => '移除观看记录',
+                              'clearEpisode' => '清除本集进度',
                               _ => conflict['row']['episode']
                             }}'),
                             Text(library.describeConflict(conflict)),
@@ -137,12 +222,13 @@ class _RecordsState extends State<WindowsRecords> {
                                       : () => library.resolve(
                                           conflict['stamp'], false),
                                   child: const Text('采用网站记录')),
-                              TextButton(
-                                  onPressed: busy
-                                      ? null
-                                      : () => library.resolve(
-                                          conflict['stamp'], true),
-                                  child: const Text('保留本机改动')),
+                              if (conflict['kind'] != 'clearEpisode')
+                                TextButton(
+                                    onPressed: busy
+                                        ? null
+                                        : () => library.resolve(
+                                            conflict['stamp'], true),
+                                    child: const Text('保留本机改动')),
                             ])
                           ]))),
             const Divider(height: 28),
