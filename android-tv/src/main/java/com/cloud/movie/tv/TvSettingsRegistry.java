@@ -102,12 +102,12 @@ final class TvSettingsRegistry {
     static final List<CategorySpec> CATEGORIES = Collections.unmodifiableList(Arrays.asList(
             new CategorySpec(IDX_ACCOUNT, CAT_ACCOUNT, "账号与设备", "settings-account",
                     "管理网站账号、线路和登录设备。"),
-            new CategorySpec(IDX_PLAYBACK, CAT_PLAYBACK, "播放与遥控", "settings-playback",
-                    "管理默认播放参数，播放中仍可临时调整。"),
+            new CategorySpec(IDX_PLAYBACK, CAT_PLAYBACK, "播放设置", "settings-playback",
+                    "查看线路评分，设置续播、音画、解码与缓冲。"),
             new CategorySpec(IDX_SUBTITLE_DANMU, CAT_SUBTITLE_DANMU, "字幕与弹幕",
                     "settings-subtitle-danmu", "管理字幕样式、音轨和弹幕偏好。"),
             new CategorySpec(IDX_APPEARANCE_REMOTE, CAT_APPEARANCE_REMOTE, "外观与遥控",
-                    "settings-appearance", "管理首页导航、柔光与壁纸、播放界面和工具栏。"),
+                    "settings-appearance", "设置手机遥控、焦点音效、首页外观和播放提示。"),
             new CategorySpec(IDX_HOME_TABS, CAT_HOME_TABS, "首页页签", "settings-home-tabs",
                     "按确定键切换显示。首页和设置始终保留，顶部与左侧导航共用此设置。"),
             new CategorySpec(IDX_SOURCES, CAT_SOURCES, "搜索与直播", "settings-sources",
@@ -144,6 +144,7 @@ final class TvSettingsRegistry {
 
         m.put(CAT_PLAYBACK, CAT_PLAYBACK);
         m.put("播放", CAT_PLAYBACK);
+        m.put("播放与遥控", CAT_PLAYBACK);
         m.put("播放与字幕", CAT_PLAYBACK);
         m.put("解码组件", CAT_PLAYBACK);
         m.put("settings-playback", CAT_PLAYBACK);
@@ -217,6 +218,7 @@ final class TvSettingsRegistry {
         for (String tag :
                 new String[] {
                     "setting-tv-borderline-playback",
+                    "setting-route-scores",
                     "setting-" + Prefs.PLAY_SPEED,
                     "setting-" + Prefs.AUTO_NEXT,
                     "setting-" + Prefs.TV_PAUSE_SCREENSAVER,

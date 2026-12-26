@@ -2042,9 +2042,10 @@ final class MobileSettingsScreen {
                 tagged(MobileSectionGroup.navRow(a, MobileIcons.IC_TRASH, TINT_ROSE,
                         "清理缓存", null, () -> showCacheCleanupSheet(a)),
                         "ms-clear-caches")));
-        addSection(a, body, "记录管理", null, Arrays.<View>asList(
-                tagged(MobileSectionGroup.navRow(a, MobileIcons.IC_HISTORY, TINT_BLUE,
-                        "观看历史", "续播与历史管理", () -> MobileHistorySettings.show(a)), "ms-watch-history"),
+        addSection(a, body, "观看与搜索记录", null, Arrays.<View>asList(
+                tagged(MobileSectionGroup.subtitleNavRow(a, MobileIcons.IC_HISTORY, TINT_BLUE,
+                        "记录与同步", "本机历史、立即同步与冲突处理",
+                        () -> MobileHistorySettings.show(a, () -> reloadPreservingScroll(shell, sv))), "ms-watch-history"),
                 tagged(MobileSectionGroup.actionRow(a, MobileIcons.IC_SEARCH, TINT_ROSE,
                         "清空搜索历史", null, MobileTheme.of(a).danger, () ->
                         MobileBottomSheet.showConfirm(a, "清空全部搜索历史？",

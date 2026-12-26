@@ -3,45 +3,82 @@ package com.cloud.movie;
 import java.util.ArrayList;
 import java.util.List;
 
-/** Entry point shared by Settings and the history toolbar. */
+/** Shared record actions. History already displays the local list and its clear button. */
 final class MobileHistorySettings {
+    static final String CLEAR_NOTE =
+            "清空当前观看历史，保留收藏和下载。开启观影同步时，当前账号的其他设备也会同步删除。"
+                    + "普通本地记录会在下次局域网同步时移除。";
+
     private MobileHistorySettings() {}
 
-    static void show(MainActivity a) {
-        show(a, a::refresh);
+    static void show(MainActivity a, Runnable updated) {
+        show(a, updated, true);
     }
 
-    static void show(MainActivity a, Runnable updated) {
-        if (a.isFinishing() || a.isDestroyed() || a.privateMode) return;
-        long generation = CloudTvSession.get(a).generation();
+    static void showFromHistory(MainActivity a, Runnable updated) {
+        show(a, updated, false);
+    }
+
+    private static void show(MainActivity a, Runnable updated, boolean includeLocalActions) {
+        if (a.privateMode || a.isFinishing() || a.isDestroyed() || !a.foreground) return;
+        Origin origin = new Origin(a);
+        Runnable refreshed = () -> {
+            if (origin.current(a) && updated != null) updated.run();
+        };
         List<String> labels = new ArrayList<>();
         List<Runnable> actions = new ArrayList<>();
-        labels.add("查看本机观看历史");
-        actions.add(() -> {
-            MobileRootShell.librarySubTab = 0;
-            MobileRootShell.openTab(a, MobileRootShell.TAB_LIBRARY);
-        });
-        ViewingLibrary.addHistoryActions(a, updated, labels, actions, () -> {
-            if (current(a, generation)) display(a, updated, generation, labels, actions);
+        if (includeLocalActions) {
+            labels.add("查看本机观看历史");
+            actions.add(() -> {
+                MobileRootShell.librarySubTab = 0;
+                MobileRootShell.openTab(a, MobileRootShell.TAB_LIBRARY);
+            });
+        }
+        ViewingLibrary.addHistoryActions(a, refreshed, labels, actions, () -> {
+            if (!origin.current(a)) return;
+            if (labels.isEmpty()) {
+                // No website session. Local actions are already on the history page.
+                MobileAccountPage.open(a);
+                return;
+            }
+            if (includeLocalActions) {
+                labels.add("清空观看历史");
+                actions.add(() -> MobileBottomSheet.showConfirm(
+                        a, "清空观看历史？", CLEAR_NOTE, "清空全部", true, () -> {
+                            if (origin.current(a)) CloudSyncDialog.clearHistoryWithTombstone(a, refreshed);
+                        }));
+            }
+            new MobileWebsiteDialog(a).setTitle("记录与同步")
+                    .setItems(labels.toArray(new String[0]), (dialog, which) -> {
+                        if (origin.current(a)) actions.get(which).run();
+                    }).show();
         });
     }
 
-    private static void display(MainActivity a, Runnable updated, long generation,
-            List<String> labels, List<Runnable> actions) {
-        labels.add("清空本机观看记录");
-        actions.add(() -> MobileBottomSheet.showConfirm(
-                a, "清空本机观看记录？", "只清除本机历史，保留网站记录、收藏和下载。网站记录可能会再次显示。",
-                "确认清空", true, () -> {
-                    if (current(a, generation)) CloudSyncDialog.clearHistoryWithTombstone(a, updated);
-                }));
-        new MobileWebsiteDialog(a).setTitle("观看历史")
-                .setItems(labels.toArray(new String[0]), (dialog, which) -> {
-                    if (current(a, generation)) actions.get(which).run();
-                }).show();
-    }
+    /** A tab switch can reuse the same Activity Screen; only refresh the page that opened us. */
+    private static final class Origin {
+        final Object screen, root;
+        final MobileRootShell shell;
+        final long generation;
+        final int tab, librarySub, settingsSub;
 
-    private static boolean current(MainActivity a, long generation) {
-        return !a.privateMode && !a.isFinishing() && !a.isDestroyed()
-                && CloudTvSession.get(a).generation() == generation;
+        Origin(MainActivity a) {
+            screen = a.current;
+            root = a.root;
+            shell = a.mobileShell;
+            generation = CloudTvSession.get(a).generation();
+            tab = MobileRootShell.activeTab;
+            librarySub = MobileRootShell.librarySubTab;
+            settingsSub = MobileRootShell.settingsSubPage;
+        }
+
+        boolean current(MainActivity a) {
+            return !a.privateMode && !a.isFinishing() && !a.isDestroyed() && a.foreground
+                    && CloudTvSession.get(a).generation() == generation
+                    && a.current == screen && a.root == root && a.mobileShell == shell
+                    && MobileRootShell.activeTab == tab
+                    && (tab != MobileRootShell.TAB_LIBRARY || MobileRootShell.librarySubTab == librarySub)
+                    && (tab != MobileRootShell.TAB_SETTINGS || MobileRootShell.settingsSubPage == settingsSub);
+        }
     }
 }

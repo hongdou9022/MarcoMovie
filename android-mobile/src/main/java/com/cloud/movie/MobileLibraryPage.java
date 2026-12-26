@@ -96,27 +96,11 @@ final class MobileLibraryPage {
         return (days / 7L) + " 周前";
     }
 
-    static List<MobileEditorialChrome.TopActionSpec> buildLibraryTopActions(
-            final MainActivity a, final Runnable onSyncDone) {
-        List<MobileEditorialChrome.TopActionSpec> specs = new ArrayList<>(2);
-        specs.add(
-                new MobileEditorialChrome.TopActionSpec(
-                        "library-cloud-drives",
-                        null,
-                        "云盘中心",
-                        MobileIcons.IC_FOLDER,
-                        "云盘",
-                        false,
-                        () -> AccountPanel.show(a)));
-        specs.add(
-                new MobileEditorialChrome.TopActionSpec(
-                        "library-cloud-sync",
-                        null,
-                        "记录管理",
-                        MobileIcons.IC_HISTORY,
-                        "管理",
-                        true,
-                        () -> MobileHistorySettings.show(a, onSyncDone)));
+    static List<MobileEditorialChrome.TopActionSpec> buildLibraryTopActions(final MainActivity a) {
+        List<MobileEditorialChrome.TopActionSpec> specs = new ArrayList<>(1);
+        specs.add(new MobileEditorialChrome.TopActionSpec(
+                "library-cloud-drives", null, "云盘中心", MobileIcons.IC_FOLDER, "云盘", false,
+                () -> AccountPanel.show(a)));
         return specs;
     }
 
@@ -187,7 +171,7 @@ final class MobileLibraryPage {
                     }
                 };
 
-        // Mount unified frosted top-right actions (云盘 | 同步) in persistent Top Bar, OR classic inline row
+        // Keep cloud-drive access handy; record actions belong to the history tab.
         if (classicStyle) {
             LinearLayout topRow = a.row();
             topRow.setTag("library-classic-header");
@@ -212,32 +196,12 @@ final class MobileLibraryPage {
             cloudPill.addView(cloudLbl);
             MobileMotion.bindPress(cloudPill, 0.94f);
             cloudPill.setOnClickListener(v -> AccountPanel.show(a));
-            LinearLayout.LayoutParams cpLp = new LinearLayout.LayoutParams(-2, -2);
-            cpLp.rightMargin = a.dp(8);
-            topRow.addView(cloudPill, cpLp);
-
-            LinearLayout syncPill = a.row();
-            syncPill.setTag("library-cloud-sync");
-            syncPill.setGravity(Gravity.CENTER_VERTICAL);
-            syncPill.setPadding(a.dp(12), a.dp(7), a.dp(13), a.dp(7));
-            syncPill.setBackground(MobileTheme.cardBg(a, 999));
-            if (!p.isDark) UiCompat.setElevation(syncPill, a.dp(2f));
-            MobileIcons.IconView cloudIcon =
-                    MobileIcons.create(a, MobileIcons.IC_HISTORY, 15f, p.accent);
-            LinearLayout.LayoutParams ciLp = new LinearLayout.LayoutParams(a.dp(15), a.dp(15));
-            ciLp.rightMargin = a.dp(6);
-            syncPill.addView(cloudIcon, ciLp);
-            TextView syncLbl = a.text("记录管理", 12.5f, p.accent);
-            syncLbl.setTypeface(null, Typeface.BOLD);
-            syncPill.addView(syncLbl);
-            MobileMotion.bindPress(syncPill, 0.94f);
-            syncPill.setOnClickListener(v -> MobileHistorySettings.show(a, refreshSubTab));
-            topRow.addView(syncPill);
+            topRow.addView(cloudPill);
 
             page.addView(topRow, new LinearLayout.LayoutParams(-1, -2));
             a.gap(page, 10);
         } else {
-            shell.setTopBarActions(buildLibraryTopActions(a, refreshSubTab));
+            shell.setTopBarActions(buildLibraryTopActions(a));
         }
 
         LinearLayout segBar =
@@ -247,7 +211,7 @@ final class MobileLibraryPage {
                         subTags,
                         MobileRootShell.librarySubTab,
                         idx -> {
-                            MobileRootShell.librarySubTab = idx;
+                            shell.selectLibrarySubTab(idx);
                             refreshSubTab.run();
                         });
 
@@ -406,6 +370,19 @@ final class MobileLibraryPage {
         final List<WatchHistory.Entry> items =
                 CrossSourceHistoryMerger.collapseForDisplay(
                         rawItems, availableSites, CrossSourceHistoryMerger.isEnabled(a));
+        // Keep manual sync and conflict resolution reachable even when there is no local history.
+        if (!a.privateMode) {
+            LinearLayout records = createGroupedListCard(a, p);
+            records.setTag("history-records-sync");
+            String note = CloudTvSession.get(a).username().isEmpty()
+                    ? "登录账号后同步观看记录" : "立即同步、处理冲突或查看网站记录";
+            records.addView(MobileSectionGroup.subtitleNavRow(a, MobileIcons.IC_CLOUD_SYNC, p.accent,
+                    "记录与同步", note, () -> MobileHistorySettings.showFromHistory(a, () -> {
+                        if (UiCompat.isAttached(records)) reload.run();
+                    })));
+            parent.addView(records, new LinearLayout.LayoutParams(-1, -2));
+            a.gap(parent, 12);
+        }
         if (items.isEmpty()) {
             renderEmptyState(
                     a,
@@ -488,7 +465,7 @@ final class MobileLibraryPage {
                                 a,
                                 "清空观看历史？",
                                 a.privateMode ? "清空此空间的观看历史，收藏不受影响。"
-                                        : "清空当前观看历史，收藏不受影响。已开启观影同步时，账号下的其他设备也会同步删除。普通本地记录会在下次局域网同步时移除。",
+                                        : MobileHistorySettings.CLEAR_NOTE,
                                 "清空全部",
                                 true,
                                 () -> CloudSyncDialog.clearHistoryWithTombstone(a, reload)));

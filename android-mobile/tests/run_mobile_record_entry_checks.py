@@ -1,0 +1,235 @@
+"""CT-50: exercise the real record menu wrapper with controlled UI/session callbacks."""
+from pathlib import Path
+import subprocess
+import sys
+import tempfile
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+from android_compile_support import SUFFIX, resolve_jdk_bin
+
+ROOT = Path(__file__).resolve().parents[2]
+SRC = ROOT / "android-mobile/src/main/java/com/cloud/movie"
+
+HARNESS = r'''
+package com.cloud.movie;
+import java.util.*;
+
+public final class RecordEntryChecks {
+    static int checks;
+    static void check(boolean value, String label) {
+        checks++;
+        if (!value) throw new AssertionError(label);
+    }
+    static int index(String label) { return Arrays.asList(MobileWebsiteDialog.labels).indexOf(label); }
+    static void choose(String label) {
+        int i = index(label);
+        check(i >= 0, "missing action: " + label);
+        MobileWebsiteDialog.click.choose(null, i);
+    }
+    public static void main(String[] args) {
+        MainActivity a = new MainActivity();
+        int[] refreshes = {0};
+        Runnable updated = () -> refreshes[0]++;
+        MobileHistorySettings.showFromHistory(a, updated);
+        check(MobileWebsiteDialog.shown == 0, "wait for the delegated async menu read");
+        ViewingLibrary.ready.run();
+        check("记录与同步".equals(MobileWebsiteDialog.title), "explicit menu title");
+        check(index("查看本机观看历史") == -1, "no link back to the page already open");
+        check(index("清空观看历史") == -1, "history already has a clear button");
+        check(index("立即同步") == 0, "manual sync is the first action in history");
+        choose("立即同步");
+        check(refreshes[0] == 1 && "立即同步".equals(ViewingLibrary.selected),
+                "sync completion refreshes caller");
+        choose("处理单集续播冲突");
+        check(refreshes[0] == 2 && "处理单集续播冲突".equals(ViewingLibrary.selected),
+                "conflict completion refreshes caller");
+        choose("来源绑定与纠错");
+        check(refreshes[0] == 3 && "来源绑定与纠错".equals(ViewingLibrary.selected),
+                "source correction completion refreshes caller");
+
+        MobileRootShell.activeTab = MobileRootShell.TAB_SETTINGS;
+        MobileRootShell.settingsSubPage = MobileSettingsIndex.SUB_STORAGE;
+        MobileRootShell.librarySubTab = 1;
+        MobileHistorySettings.show(a, updated);
+        ViewingLibrary.ready.run();
+        choose("查看本机观看历史");
+        check(MobileRootShell.librarySubTab == 0 && MobileRootShell.activeTab == MobileRootShell.TAB_LIBRARY,
+                "settings can open history directly");
+
+        int menus = MobileWebsiteDialog.shown;
+        MobileHistorySettings.showFromHistory(a, updated);
+        a.session.generation++;
+        ViewingLibrary.ready.run();
+        check(MobileWebsiteDialog.shown == menus, "suppress delayed menu after account change");
+        MobileRootShell.activeTab = MobileRootShell.TAB_SETTINGS;
+        MobileHistorySettings.show(a, updated);
+        ViewingLibrary.ready.run();
+        choose("清空观看历史");
+        check(MobileBottomSheet.confirm != null && a.clears == 0, "clear requires explicit choice");
+        check(MobileBottomSheet.detail.contains("同步删除"), "clear discloses cross-device effect");
+        a.session.generation++;
+        MobileBottomSheet.confirm.run();
+        check(a.clears == 0, "stale confirmation never clears another account");
+        MobileHistorySettings.show(a, updated);
+        ViewingLibrary.ready.run();
+        choose("清空观看历史");
+        MobileBottomSheet.confirm.run();
+        check(a.clears == 1 && refreshes[0] == 4, "confirmed clear preserves refresh callback");
+
+        MobileHistorySettings.show(a, updated);
+        ViewingLibrary.ready.run();
+        a.session.generation++;
+        choose("查看本机观看历史");
+        check(MobileRootShell.activeTab == MobileRootShell.TAB_SETTINGS,
+                "stale menu selection does not navigate");
+        ViewingLibrary.signedIn = false;
+        MobileHistorySettings.show(a, updated);
+        ViewingLibrary.ready.run();
+        check(index("查看本机观看历史") >= 0 && index("清空观看历史") >= 0 && index("立即同步") < 0,
+                "offline settings retain local actions");
+        menus = MobileWebsiteDialog.shown;
+        MobileRootShell.activeTab = MobileRootShell.TAB_LIBRARY;
+        MobileHistorySettings.showFromHistory(a, updated);
+        ViewingLibrary.ready.run();
+        check(MobileWebsiteDialog.shown == menus && a.accounts == 1, "signed-out history goes to sign-in");
+        ViewingLibrary.signedIn = true;
+        int requests = ViewingLibrary.requests;
+        a.finishing = true; MobileHistorySettings.showFromHistory(a, updated); a.finishing = false;
+        a.destroyed = true; MobileHistorySettings.showFromHistory(a, updated); a.destroyed = false;
+        a.privateMode = true; MobileHistorySettings.showFromHistory(a, updated); a.privateMode = false;
+        check(requests == ViewingLibrary.requests, "closed or inactive space cannot open a record menu");
+
+        for (int change = 0; change < 7; change++) {
+            MobileRootShell.activeTab = MobileRootShell.TAB_LIBRARY;
+            MobileRootShell.librarySubTab = 0;
+            a.foreground = true;
+            MobileHistorySettings.showFromHistory(a, updated);
+            Runnable ready = ViewingLibrary.ready, refreshed = ViewingLibrary.updated;
+            Object screen = a.current, root = a.root;
+            MobileRootShell shell = a.mobileShell;
+            menus = MobileWebsiteDialog.shown;
+            int before = refreshes[0];
+            if (change == 0) MobileRootShell.activeTab = MobileRootShell.TAB_SETTINGS;
+            if (change == 1) MobileRootShell.librarySubTab = 1;
+            if (change == 2) a.mobileShell = new MobileRootShell();
+            if (change == 3) a.root = new Object();
+            if (change == 4) a.current = new Object();
+            if (change == 5) a.foreground = false;
+            if (change == 6) a.session.generation++;
+            ready.run(); refreshed.run();
+            check(MobileWebsiteDialog.shown == menus && refreshes[0] == before,
+                    "late menu and refresh suppressed after page/lifecycle change " + change);
+            a.current = screen; a.root = root; a.mobileShell = shell; a.foreground = true;
+        }
+        MobileRootShell.activeTab = MobileRootShell.TAB_SETTINGS;
+        MobileRootShell.settingsSubPage = MobileSettingsIndex.SUB_STORAGE;
+        MobileHistorySettings.show(a, updated);
+        Runnable settingsReady = ViewingLibrary.ready, settingsRefresh = ViewingLibrary.updated;
+        menus = MobileWebsiteDialog.shown;
+        int before = refreshes[0];
+        MobileRootShell.settingsSubPage = MobileSettingsIndex.SUB_PLAYBACK;
+        settingsReady.run(); settingsRefresh.run();
+        check(menus == MobileWebsiteDialog.shown && before == refreshes[0],
+                "late settings menu and refresh respect the original settings subpage");
+
+        for (boolean tablet : new boolean[]{false, true}) {
+            for (String query : new String[]{"观影历史", "观看历史", "观看记录", "记录与同步", "记录管理",
+                    "立即同步", "冲突处理", "续播冲突", "其他冲突", "合并本机离线记录", "来源绑定"}) {
+                List<MobileSettingsIndex.Entry> hits = MobileSettingsIndex.search(query, tablet);
+                check(hits.size() == 1 && "ms-watch-history".equals(hits.get(0).key)
+                                && hits.get(0).subPage == MobileSettingsIndex.SUB_STORAGE,
+                        "single record destination on " + (tablet ? "tablet: " : "phone: ") + query);
+            }
+        }
+        System.out.println("PASS CT-50 real record menu and phone/tablet index (" + checks + " checks)");
+    }
+}
+class MainActivity {
+    boolean privateMode, finishing, destroyed, foreground = true;
+    int accounts, clears;
+    Object current = new Object(), root = new Object();
+    MobileRootShell mobileShell = new MobileRootShell();
+    CloudTvSession session = new CloudTvSession();
+    boolean isFinishing() { return finishing; }
+    boolean isDestroyed() { return destroyed; }
+}
+class MobileAccountPage {
+    static void open(MainActivity a) { a.accounts++; }
+}
+class CloudTvSession {
+    long generation = 1;
+    static CloudTvSession get(MainActivity a) { return a.session; }
+    long generation() { return generation; }
+}
+class ViewingLibrary {
+    static Runnable ready, updated;
+    static String selected;
+    static int requests;
+    static boolean signedIn = true;
+    static void addHistoryActions(MainActivity a, Runnable callback, List<String> labels,
+            List<Runnable> actions, Runnable done) {
+        requests++; ready = done; updated = callback;
+        if (!signedIn) return;
+        // The wrapper must retain every action provided by the existing viewing subsystem.
+        for (String label : new String[]{"立即同步", "处理单集续播冲突", "来源绑定与纠错"}) {
+            labels.add(label); actions.add(() -> { selected = label; callback.run(); });
+        }
+    }
+}
+class MobileRootShell {
+    static final int TAB_LIBRARY = 2;
+    static final int TAB_SETTINGS = 3;
+    static int librarySubTab = 0;
+    static int activeTab = TAB_LIBRARY, settingsSubPage;
+    static void openTab(MainActivity a, int tab) { activeTab = tab; }
+}
+class MobileBottomSheet {
+    static Runnable confirm;
+    static String detail;
+    static void showConfirm(MainActivity a, String title, String detail, String button,
+            boolean destructive, Runnable action) { MobileBottomSheet.detail = detail; confirm = action; }
+}
+class CloudSyncDialog {
+    static void clearHistoryWithTombstone(MainActivity a, Runnable updated) { a.clears++; updated.run(); }
+}
+class MobileWebsiteDialog {
+    interface Click { void choose(Object dialog, int which); }
+    static int shown;
+    static String title;
+    static String[] labels;
+    static Click click;
+    MobileWebsiteDialog(MainActivity a) {}
+    MobileWebsiteDialog setTitle(String value) { title = value; return this; }
+    MobileWebsiteDialog setItems(String[] values, Click action) { labels = values; click = action; return this; }
+    void show() { shown++; }
+}
+'''
+
+with tempfile.TemporaryDirectory(prefix="mobile-record-entry-") as tmp:
+    folder = Path(tmp)
+    harness = folder / "RecordEntryChecks.java"
+    harness.write_text(HARNESS, encoding="utf-8")
+    classes = folder / "classes"
+    classes.mkdir()
+    jdk = resolve_jdk_bin()
+    subprocess.run([str(jdk / ("javac" + SUFFIX)), "-encoding", "UTF-8", "-d", str(classes),
+                    str(SRC / "MobileHistorySettings.java"), str(SRC / "MobileSettingsIndex.java"),
+                    str(harness)], cwd=ROOT, check=True)
+    subprocess.run([str(jdk / ("java" + SUFFIX)), "-cp", str(classes),
+                    "com.cloud.movie.RecordEntryChecks"], cwd=ROOT, check=True)
+
+page = (SRC / "MobileLibraryPage.java").read_text("utf-8")
+history = page.split("private static void renderHistoryList(", 1)[1]
+assert history.index('"history-records-sync"') < history.index("if (items.isEmpty())")
+assert "MobileHistorySettings.showFromHistory(a," in history
+assert "UiCompat.isAttached(records)" in history
+assert "MobileHistorySettings.CLEAR_NOTE" in history
+assert '"library-cloud-sync"' not in page and '"管理"' not in page
+assert page.count('"library-cloud-drives"') == 2, "retain cloud shortcuts in both chrome styles"
+shell = (SRC / "MobileRootShell.java").read_text("utf-8")
+assert '"lib_manage"' not in shell
+assert "shell.selectLibrarySubTab(idx)" in page
+settings = (SRC / "MobileSettingsScreen.java").read_text("utf-8")
+assert "MobileHistorySettings.show(a, () -> reloadPreservingScroll(shell, sv))" in settings
+assert "MobileAccountPage.open(shell.a)" in settings
+print("PASS CT-50 history empty state, both chrome styles, cloud shortcut and account entry wiring")

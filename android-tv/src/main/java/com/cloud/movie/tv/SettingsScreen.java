@@ -1362,6 +1362,7 @@ final class SettingsScreen {
     }
 
     private void tvAppearanceRemoteRows() {
+        tvSectionHeader("遥控与反馈");
         if (a.marcoRemote != null) {
             link(
                     "手机遥控（MarcoRemote）",
@@ -1369,6 +1370,9 @@ final class SettingsScreen {
                     "settings-marco-remote",
                     () -> a.marcoRemote.show());
         }
+        toggle("遥控焦点轻触音效", "移动焦点或按确定键时播放提示音", Prefs.TV_FOCUS_SOUND, true, null);
+
+        tvSectionHeader("首页与外观");
         ints(
                 "沉浸推荐类别",
                 TvHomeRecommendationPolicy.CATEGORY_KEY,
@@ -1550,7 +1554,6 @@ final class SettingsScreen {
                             .setNegativeButton("返回", null)
                             .show();
                 });
-        toggle("遥控焦点轻触音效", Prefs.TV_FOCUS_SOUND, true, null);
         toggle(
                 "减少透明效果",
                 Prefs.REDUCED_TRANSPARENCY,
@@ -4466,6 +4469,7 @@ final class SettingsScreen {
         row.setTag("setting-" + key);
         if (tv
                 && (tab != null
+                        || Prefs.TV_FOCUS_SOUND.equals(key)
                         || Prefs.TV_EPISODE_CARDS.equals(key)
                         || Prefs.TV_SEEK_PREVIEW.equals(key)
                         || TvHomeRecommendationPolicy.GREEN_KEY.equals(key))) {
