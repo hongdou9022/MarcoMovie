@@ -122,6 +122,8 @@ public final class TvUxOptimizationChecks {
                         && SettingsScreen.resolveTvCategoryIndex("片源与直播") == 5
                         && SettingsScreen.resolveTvCategoryIndex("内容与连接") == 5
                         && SettingsScreen.resolveTvCategoryIndex("播放") == 1
+                        && SettingsScreen.resolveTvCategoryIndex("播放与遥控") == 1
+                        && SettingsScreen.resolveTvCategoryIndex("播放设置") == 1
                         && SettingsScreen.resolveTvCategoryIndex("播放与字幕") == 1
                         && SettingsScreen.resolveTvCategoryIndex("解码组件") == 1
                         && SettingsScreen.resolveTvCategoryIndex("字幕与弹幕") == 2
@@ -156,6 +158,38 @@ public final class TvUxOptimizationChecks {
         int header = settings.indexOf("private void renderTvRightHeader(", categories);
         String activeRows = categories >= 0 && header > categories ? settings.substring(categories, header) : "";
         String accountPage = readJavaSource("TvAccountPage.java");
+        int remoteCategories = 0;
+        for (TvSettingsRegistry.CategorySpec spec : TvSettingsRegistry.CATEGORIES) {
+            if (spec.title.contains("遥控")) remoteCategories++;
+        }
+        check("播放设置".equals(TvSettingsRegistry.specAt(TvSettingsRegistry.IDX_PLAYBACK).title)
+                        && remoteCategories == 1
+                        && "外观与遥控".equals(TvSettingsRegistry.specAt(
+                                TvSettingsRegistry.IDX_APPEARANCE_REMOTE).title),
+                "Only Appearance and Remote claims remote settings in the TV category rail");
+        check(TvSettingsRegistry.CAT_PLAYBACK.equals(
+                                TvSettingsRegistry.categoryIdForRowTag("setting-route-scores"))
+                        && TvSettingsRegistry.CAT_APPEARANCE_REMOTE.equals(
+                                TvSettingsRegistry.categoryIdForRowTag("settings-marco-remote"))
+                        && TvSettingsRegistry.CAT_APPEARANCE_REMOTE.equals(
+                                TvSettingsRegistry.categoryIdForRowTag("setting-" + Prefs.TV_FOCUS_SOUND)),
+                "TV playback and remote direct entries resolve to their sole stable categories");
+        int remoteStart = settings.indexOf("private void tvAppearanceRemoteRows()");
+        int remoteEnd = settings.indexOf("private static final String[] TV_PLAYBACK_APPEARANCE_RESET_KEYS", remoteStart);
+        String appearance = settings.substring(remoteStart, remoteEnd);
+        int feedback = appearance.indexOf("tvSectionHeader(\"遥控与反馈\")");
+        int homeAppearance = appearance.indexOf("tvSectionHeader(\"首页与外观\")");
+        int remote = appearance.indexOf("settings-marco-remote");
+        int sound = appearance.indexOf("Prefs.TV_FOCUS_SOUND");
+        check(feedback >= 0 && remote > feedback && sound > remote && homeAppearance > sound
+                        && remote == appearance.lastIndexOf("settings-marco-remote")
+                        && sound == appearance.lastIndexOf("Prefs.TV_FOCUS_SOUND"),
+                "Phone remote and persistent focus sound share one visible remote section");
+        String playback = settings.substring(settings.indexOf("private void tvPlaybackRows()"),
+                settings.indexOf("private void openDanmuPanelFromSettings()"));
+        check(playback.contains("setting-route-scores") && !playback.contains("settings-marco-remote")
+                        && !playback.contains("Prefs.TV_FOCUS_SOUND"),
+                "Playback contains route scores but no duplicate remote controls");
         check(activeRows.contains("case TV_CAT_HOME_TABS:") && activeRows.contains("tvHomeTabRows();")
                         && settings.contains("TvNavConfig.isAlwaysVisible(tab.key)")
                         && settings.contains("TvNavConfig.setVisible(")
@@ -174,6 +208,16 @@ public final class TvUxOptimizationChecks {
                         && accountPage.contains("登录设备") && !accountPage.contains("配对手机"),
                 "TV account entry opens subscription selection, refresh and devices without legacy pairing");
 
+        List<String> remoteTags = Arrays.asList(
+                "settings-marco-remote", "setting-" + Prefs.TV_FOCUS_SOUND,
+                "setting-" + TvHomeRecommendationPolicy.CATEGORY_KEY);
+        check(TvSettingsRegistry.resolveNearestVisibleRowIndex(
+                                remoteTags, "setting-" + Prefs.TV_FOCUS_SOUND, 24) == 1
+                        && TvSettingsRegistry.resolveNearestVisibleRowIndex(
+                                remoteTags, "settings-marco-remote", 24) == 0
+                        && TvSettingsRegistry.resolveNearestVisibleRowIndex(
+                                remoteTags.subList(1, 3), "settings-marco-remote", 0) == 0,
+                "Remote row focus returns by stable tag after grouping changes its index");
         List<String> visibleTags =
                 Arrays.asList("settings-history", "settings-backup", "settings-restore");
         check(

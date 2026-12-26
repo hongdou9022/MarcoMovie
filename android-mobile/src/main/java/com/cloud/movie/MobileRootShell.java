@@ -817,7 +817,6 @@ final class MobileRootShell {
                 out.add(new DockQuickAction("lib_history", "观看历史", MobileIcons.IC_HISTORY));
                 out.add(new DockQuickAction("lib_favorites", "我的收藏", MobileIcons.IC_HEART_FILLED));
                 out.add(new DockQuickAction("lib_downloads", "离线下载", MobileIcons.IC_DOWNLOAD));
-                out.add(new DockQuickAction("lib_manage", "记录管理", MobileIcons.IC_HISTORY));
                 break;
             case TAB_SETTINGS:
                 out.add(new DockQuickAction("toggle_theme", "切换日夜模式", MobileIcons.IC_MOON));
@@ -2711,9 +2710,6 @@ final class MobileRootShell {
                 librarySubTab = 3;
                 switchTab(TAB_LIBRARY);
                 break;
-            case "lib_manage":
-                MobileHistorySettings.show(a, () -> switchTab(activeTab, true));
-                break;
             case "toggle_theme":
                 boolean currentlyDark = MobileTheme.isDark(a);
                 int nextMode = currentlyDark ? MobileTheme.MODE_LIGHT : MobileTheme.MODE_DARK;
@@ -3079,6 +3075,13 @@ final class MobileRootShell {
             return;
         }
         switchTab(index);
+    }
+
+    // The segmented control updates the visible page in place. Remember what is actually shown
+    // so a later shortcut back to history cannot reuse a cached favorites or downloads page.
+    void selectLibrarySubTab(int index) {
+        librarySubTab = index;
+        cachedLibrarySubTab = index;
     }
 
     private boolean isPrimarySlotDirty(int primaryIdx) {

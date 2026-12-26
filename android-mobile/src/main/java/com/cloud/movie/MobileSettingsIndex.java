@@ -56,7 +56,8 @@ final class MobileSettingsIndex {
         add(SUB_SOURCES, "ms-search-clean-title", "搜索与直播", "净化搜索结果标题", "本地 搜索 标题 净化");
         add(SUB_PLAYBACK, "ms-cloudtv-resume", "播放与手势", "自动恢复上次播放位置", "续播 进度 恢复");
         add(SUB_SERVICES, "ms-web-metadata", "媒体库与刮削", "影视元数据", "网站影视元数据 TMDB MDBList 评分铭牌 网站 同步 反代 代理 密钥 豆瓣 烂番茄 影片资料 API");
-        add(SUB_STORAGE, "ms-watch-history", "存储与关于", "观看历史", "观看记录 续播 冲突 离线");
+        add(SUB_STORAGE, "ms-watch-history", "存储与关于", "记录与同步",
+                "观影历史 观看历史 观看记录 记录管理 立即同步 冲突处理 处理单集续播冲突 其他冲突 合并本机离线记录 网站记录 来源绑定与纠错");
         add(SUB_STORAGE, "ms-clear-search", "存储与关于", "清空搜索历史", "搜索 记录 清理");
         add(SUB_STORAGE, "ms-version", "存储与关于", "当前版本号", "版本 关于");
         add(

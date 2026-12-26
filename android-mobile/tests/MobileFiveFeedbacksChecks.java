@@ -1571,6 +1571,19 @@ public final class MobileFiveFeedbacksChecks {
                 hasToggleStyle && !hasPrivacySpace,
                 "TAB_SETTINGS long-press quick menu includes toggle_shell_style and keeps privacy_space excluded");
 
+        List<MobileEditorialChrome.TopActionSpec> actions = MobileLibraryPage.buildLibraryTopActions(null);
+        check(actions.size() == 1 && "云盘".equals(actions.get(0).label)
+                        && "library-cloud-drives".equals(actions.get(0).rootTag)
+                        && actions.get(0).onClick != null,
+                "Mine keeps the cloud shortcut without a global management button");
+        List<String> libraryActions = new ArrayList<>();
+        for (MobileRootShell.DockQuickAction action :
+                MobileRootShell.quickActionsForTab(MobileRootShell.TAB_LIBRARY)) {
+            libraryActions.add(action.id);
+        }
+        check(libraryActions.equals(Arrays.asList("lib_history", "lib_favorites", "lib_downloads")),
+                "Mine dock shortcuts still open history, favorites and downloads directly");
+
         // 3. MobileSettingsIndex searchability & forbidden legacy keyword invariant
         check(MobileSettingsIndex.hasUniqueKeys(), "MobileSettingsIndex preserves unique keys");
         List<MobileSettingsIndex.Entry> styleHits =
@@ -1631,7 +1644,8 @@ public final class MobileFiveFeedbacksChecks {
                         && liveSrc.contains("shell.getTopDockClearancePx() + a.dp(8)")
                         && libSrc.contains("\"library-classic-header\"")
                         && libSrc.contains("\"library-cloud-drives\"")
-                        && libSrc.contains("\"library-cloud-sync\"")
+                        && !libSrc.contains("\"library-cloud-sync\"")
+                        && libSrc.contains("\"history-records-sync\"")
                         && libSrc.contains("shell.getTopDockClearancePx() + a.dp(10)"),
                 "MobileLivePage and MobileLibraryPage provide inline classic headers with full top-dock clearance");
         check(
