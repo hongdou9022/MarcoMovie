@@ -1,0 +1,251 @@
+import Foundation
+
+/// Only public line and VOD identifiers can cross the account boundary.
+public enum CloudTVEpisode {
+    public static func key(_ raw: String) -> String? {
+        let name = raw.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        if name == "正片" || name == "feature" { return "feature" }
+        if name.range(of: #"^s[0-9]{1,3}e[0-9]{1,5}$"#, options: .regularExpression) != nil { return name }
+        if name.range(of: #"^(第|ep-?|episode\s*)?[0-9]{1,5}[集话話期]?$"#, options: .regularExpression) != nil,
+           let number = Int(name.filter(\.isNumber)) { return "ep-\(number)" }
+        return nil
+    }
+
+    public static func index(_ name: String, in episodes: [CmsEpisode]) -> Int? {
+        guard let key = key(name) else { return nil }
+        let matches = episodes.indices.filter { Self.key(episodes[$0].name) == key }
+        return matches.count == 1 ? matches.first : nil
+    }
+
+    static func safe(_ value: String, limit: Int) -> Bool {
+        !value.isEmpty && value.utf8.count <= limit && value == value.trimmingCharacters(in: .whitespacesAndNewlines)
+            && value.range(of: #"[\x00-\x1F\x7F\\/?#&=:@|]"#, options: .regularExpression) == nil
+    }
+}
+
+struct CloudTVEdit: Codable, Sendable {
+    enum Kind: String, Codable { case play, add, remove, hide }
+    var id = UUID().uuidString.lowercased()
+    var kind: Kind
+    var line: String
+    var vod: String
+    var title: String
+    var episode = ""
+    var position = 0
+    var duration = 0
+    var observed: Int = 0
+    var conflict: String?
+    var target: String { line + "\n" + vod }
+    var slot: String {
+        switch kind {
+        case .play: return target + "\n" + episode
+        case .hide: return target + "\nhide"
+        case .add, .remove: return target + "\nfavorite"
+        }
+    }
+
+    static func make(_ kind: Kind, site: String, vod: String, title: String, owner: String,
+                     item: WatchHistoryItem? = nil) -> CloudTVEdit? {
+        guard let ref = CmsSite.parseScopedKey(site), ref.subscriptionId == CloudTVScope.prefix + owner,
+              ref.rawKey.hasPrefix("ct_"), CloudTVEpisode.safe(vod, limit: 256) else { return nil }
+        let line = String(ref.rawKey.dropFirst(3))
+        guard CloudTVEpisode.safe(line, limit: 128), !title.contains("://"), title.utf16.count <= 160,
+              title.rangeOfCharacter(from: .controlCharacters) == nil else { return nil }
+        var edit = CloudTVEdit(kind: kind, line: line, vod: vod, title: title)
+        if kind == .play {
+            guard let item, item.position > 0, item.position <= 604800000,
+                  let key = CloudTVEpisode.key(item.episode) else { return nil }
+            edit.episode = key
+            edit.duration = (1...604800000).contains(item.duration) ? item.duration : 0
+            edit.position = edit.duration > 0 ? min(item.position, edit.duration) : item.position
+        }
+        return edit
+    }
+}
+
+struct CloudTVEntity: Codable, Sendable {
+    struct Value: Codable, Sendable {
+        var mediaId: String?
+        var title: String?
+        var lineId: String?
+        var vodId: String?
+        var matchType: String?
+        var editionId: String?
+        var episodeId: String?
+        var hidden: Bool?
+        var watchedAt: Int64?
+        var addedAt: Int64?
+        var positionMs: Int?
+        var durationMs: Int?
+        var completed: Bool?
+        var playSessionId: String?
+        var sessionSeq: Int?
+    }
+    let kind: String
+    let key: String
+    let revision: Int
+    let deleted: Bool
+    let value: Value?
+    var identity: String { kind + ":" + key }
+}
+
+struct CloudTVBatch: Codable {
+    let editID: String
+    let batchID: String
+    let deviceSeq: Int
+    let data: Data
+    let session: String?
+    let takeover: Bool
+    var created = Date()
+    init(editID: String, batchID: String, deviceSeq: Int, data: Data, session: String?, takeover: Bool) {
+        self.editID = editID
+        self.batchID = batchID
+        self.deviceSeq = deviceSeq
+        self.data = data
+        self.session = session
+        self.takeover = takeover
+    }
+}
+
+struct CloudTVLedger: Codable {
+    var cursor: Int?
+    var entities = [String:CloudTVEntity]()
+    var queue = [CloudTVEdit]()
+    var frozen: CloudTVBatch?
+    var sessions = [String:String]()
+    var projected = Set<String>()
+    var schedule = CloudTVSchedule()
+
+    mutating func enqueue(_ value: CloudTVEdit) {
+        var edit = value
+        edit.observed = cursor ?? 0
+        if let index = queue.lastIndex(where: { $0.slot == value.slot && $0.id != frozen?.editID }) {
+            guard queue[index].conflict == nil else { return }
+            edit.observed = queue[index].observed
+            queue.remove(at: index)
+        }
+        queue.append(edit)
+    }
+
+    func binding(_ edit: CloudTVEdit) -> CloudTVEntity? {
+        entities.values.first {
+            $0.kind == "source" && $0.value?.lineId == edit.line && $0.value?.vodId == edit.vod
+                && $0.value?.editionId == "main" && !$0.deleted
+        }
+    }
+
+    func progress(_ media: String, _ episode: String) -> CloudTVEntity? {
+        entities.values.first {
+            $0.kind == "progress" && $0.value?.mediaId == media && $0.value?.episodeId == episode
+                && $0.value?.editionId == "main" && !$0.deleted
+        }
+    }
+
+    /// No title-only associations. On an old baseline a changed target needs an explicit decision.
+    func batch(for edit: CloudTVEdit, seq: Int) throws -> CloudTVBatch? {
+        guard let cursor else { throw CloudTVError.invalid }
+        let source = binding(edit)
+        let media = source?.value?.mediaId ?? UUID().uuidString.lowercased()
+        let history = entities["history:" + media]
+        let favorite = entities["favorite:" + media]
+        let prior = progress(media, edit.episode)
+        let targets = edit.kind == .play ? [history, prior] : [edit.kind == .hide ? history : favorite]
+        if targets.contains(where: { ($0?.revision ?? 0) > edit.observed }) {
+            throw CloudTVError.status(409)
+        }
+        var ops = [[String:Any]]()
+        func op(_ type: String, _ base: Int, _ fields: [String:Any] = [:]) -> [String:Any] {
+            var result = fields
+            result["type"] = type
+            result["mediaId"] = media
+            result["baseRevision"] = base
+            result["observedRevision"] = cursor
+            return result
+        }
+        if source == nil {
+            guard edit.kind == .play || edit.kind == .add else { return nil }
+            guard !edit.title.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { throw CloudTVError.invalid }
+            ops.append(op("media.upsert", 0, ["title":edit.title, "mediaType":"other", "season":NSNull(),
+                                              "year":NSNull(), "externalIds":[String:String]()]))
+            ops.append(op("source.bind", 0, ["lineId":edit.line, "vodId":edit.vod, "editionId":"main", "matchType":"confirmed"]))
+        }
+        var session: String?
+        var takeover = false
+        switch edit.kind {
+        case .add, .remove:
+            guard (favorite?.value != nil) != (edit.kind == .add) else { return nil }
+            ops.append(op(edit.kind == .add ? "favorite.add" : "favorite.remove", favorite?.revision ?? 0))
+        case .hide:
+            guard history?.value != nil else { return nil }
+            ops.append(op("history.remove", history?.revision ?? 0, ["clearProgress":false]))
+        case .play:
+            let previous = prior?.value
+            let same = previous?.playSessionId != nil && previous?.playSessionId == sessions[edit.slot]
+            let complete = edit.duration > 0 && edit.position >= edit.duration - min(5000,edit.duration / 20)
+            if previous?.completed == true && complete { return nil }
+            let restart = previous?.completed == true
+            takeover = previous != nil && (!same || restart)
+            let sid = (same && !restart ? previous?.playSessionId : nil) ?? UUID().uuidString.lowercased()
+            session = sid
+            let oldPosition = previous?.positionMs ?? 0
+            let pos = restart ? 0 : (takeover ? oldPosition : edit.position)
+            let duration = takeover ? (previous?.durationMs ?? 0) : edit.duration
+            var fields: [String:Any] = ["editionId":"main", "episodeId":edit.episode, "positionMs":pos,
+                                        "playSessionId":sid, "sessionSeq":takeover ? 1 : (previous?.sessionSeq ?? 0) + 1]
+            fields["durationMs"] = duration > 0 ? duration as Any : NSNull()
+            let type = restart ? "progress.restart" : (complete && !takeover ? "progress.complete" : "progress.update")
+            if type == "progress.update" {
+                fields["intent"] = takeover ? "takeover" : (pos < oldPosition ? "seek" : "tick")
+            }
+            if !takeover && (history?.value?.episodeId != edit.episode || history?.value?.lineId != edit.line
+                             || history?.value?.hidden == true || previous?.positionMs != pos) {
+                ops.append(op("history.update", history?.revision ?? 0, ["lineId":edit.line,"editionId":"main","episodeId":edit.episode]))
+            }
+            ops.append(op(type, prior?.revision ?? 0, fields))
+        }
+        let id = UUID().uuidString.lowercased()
+        let data = try JSONSerialization.data(withJSONObject: ["schemaVersion":1, "cursor":cursor, "batchId":id,
+                                                               "deviceSeq":seq, "operations":ops], options:.sortedKeys)
+        return CloudTVBatch(editID: edit.id, batchID: id, deviceSeq: seq, data: data, session: session, takeover: takeover)
+    }
+}
+
+public struct CloudTVSeries: Codable, Equatable, Sendable {
+    public let title: String
+    public var days: Int
+    public var year: String?
+    public var site: String?
+    public var vod: String?
+
+    public init(title: String, days: Int) {
+        self.title = title.trimmingCharacters(in: .whitespacesAndNewlines)
+        self.days = days
+    }
+
+    var valid: Bool {
+        !title.isEmpty && title.utf16.count <= 100 && !title.contains("://")
+            && title.rangeOfCharacter(from: .controlCharacters) == nil && (0...127).contains(days)
+    }
+}
+
+struct CloudTVSchedule: Codable {
+    var revision = 0
+    var items = [CloudTVSeries]()
+    var dirty = Set<String>()
+    mutating func change(_ item: CloudTVSeries, remove: Bool) throws {
+        guard item.valid else { throw CloudTVError.invalid }
+        var next = items.filter { $0.title != item.title }
+        if !remove { next.append(item) }
+        guard next.count <= 200 else { throw CloudTVError.status(413) }
+        items = next
+        dirty.insert(item.title)
+    }
+    mutating func merge(_ remote: [CloudTVSeries], revision: Int) throws {
+        let result = remote.filter { !dirty.contains($0.title) } + items.filter { dirty.contains($0.title) }
+        guard result.count <= 200, result.allSatisfy(\.valid), Set(result.map(\.title)).count == result.count else {
+            throw CloudTVError.status(413)
+        }
+        items = result
+        self.revision = revision
+    }
+}

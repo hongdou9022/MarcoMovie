@@ -2231,6 +2231,9 @@ public final class IOSStorageManager: @unchecked Sendable {
         let parsedA = CmsSite.parseScopedKey(cleanA)
         let parsedB = CmsSite.parseScopedKey(cleanB)
 
+        if parsedA?.subscriptionId.hasPrefix(CloudTVScope.prefix) == true || parsedB?.subscriptionId.hasPrefix(CloudTVScope.prefix) == true {
+            return false
+        }
         if let pa = parsedA, let pb = parsedB {
             guard pa.subscriptionId == pb.subscriptionId else { return false }
             return pa.rawKey == pb.rawKey
@@ -2256,6 +2259,11 @@ public final class IOSStorageManager: @unchecked Sendable {
     public func matchesSiteKey(_ storedKey: String, site: CmsSite) -> Bool {
         let clean = storedKey.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !clean.isEmpty else { return false }
+        if site.subscriptionId.hasPrefix(CloudTVScope.prefix) {
+            guard let key = CmsSite.parseScopedKey(clean), key.subscriptionId == site.subscriptionId,
+                  let owner = CloudTVScope.shared.owner, CloudTVScope.shared.accepts(site.subscriptionId) else { return false }
+            return site.key == clean || CloudTVScope.shared.currentKey(key.rawKey, owner: owner) == site.rawKey
+        }
         if Self.equivalentSiteKeys(for: site).contains(clean) {
             return true
         }
@@ -2268,6 +2276,9 @@ public final class IOSStorageManager: @unchecked Sendable {
     public func resolveSite(matching key: String, in sites: [CmsSite]) -> CmsSite? {
         let clean = key.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !clean.isEmpty else { return nil }
+        if clean.hasPrefix("sub::cloudtv-managed:") {
+            return sites.first { matchesSiteKey(clean, site: $0) }
+        }
         if let exact = sites.first(where: { $0.key == clean }) {
             return exact
         }
@@ -2797,7 +2808,11 @@ public final class IOSStorageManager: @unchecked Sendable {
         writeCodableAtomically(privateHistoryCache, to: file("private_history.json"))
     }
 
-    public func upsertWatchHistory(_ item: WatchHistoryItem) {
+    public func upsertWatchHistory(_ item: WatchHistoryItem, immediate: Bool = true) {
+        if item.site.hasPrefix("sub::cloudtv-managed:") {
+            guard item.position > 0, CloudTVScope.shared.acceptsSite(item.site), !isPrivateSpaceActive else { return }
+            CloudTVLibrary.record(.play, site: item.site, vod: item.id, title: item.title, item: item, immediate: immediate)
+        }
         let isPrivActive = isPrivateSpaceActive
         lock.lock()
         defer { lock.unlock() }
@@ -2860,7 +2875,14 @@ public final class IOSStorageManager: @unchecked Sendable {
             }
         }
 
-        historyCache = CmsParser.upsertHistory(historyCache, entry: normalized)
+        if normalized.site.hasPrefix("sub::cloudtv-managed:") {
+            historyCache.removeAll { $0.key == normalized.key }
+            historyCache.insert(normalized, at: 0)
+        } else {
+            let managed = historyCache.filter { $0.site.hasPrefix("sub::cloudtv-managed:") }
+            let local = historyCache.filter { !$0.site.hasPrefix("sub::cloudtv-managed:") }
+            historyCache = (CmsParser.upsertHistory(local, entry: normalized) + managed).sorted { $0.updated > $1.updated }
+        }
         tombstonesCache.removeValue(forKey: "hist:\(normalized.key)")
         mutationVersionCounter &+= 1
         writeCodableAtomically(historyCache, to: file("history.json"))
@@ -2892,6 +2914,7 @@ public final class IOSStorageManager: @unchecked Sendable {
             return
         }
 
+        CloudTVLibrary.record(.hide, site: site, vod: id, title: historyCache.first { $0.key == targetKey }?.title ?? "")
         let existingTs = historyCache.first(where: { $0.key == targetKey })?.updated ?? 0
         historyCache.removeAll { $0.key == targetKey }
         recordTombstoneLocked(key: "hist:\(targetKey)", timestampMs: max(nowMs, existingTs + 1))
@@ -2915,11 +2938,12 @@ public final class IOSStorageManager: @unchecked Sendable {
             return
         }
 
-        for item in historyCache {
+        for item in historyCache where CloudTVScope.shared.acceptsSite(item.site) {
+            CloudTVLibrary.record(.hide, site: item.site, vod: item.id, title: item.title)
             tombstonesCache["hist:\(item.key)"] = max(nowMs, item.updated + 1)
         }
         boundTombstonesLocked()
-        historyCache = []
+        historyCache.removeAll { CloudTVScope.shared.acceptsSite($0.site) }
         mutationVersionCounter &+= 1
         writeCodableAtomically(historyCache, to: file("history.json"))
         writeCodableAtomically(tombstonesCache, to: file("tombstones.json"))
@@ -3054,6 +3078,7 @@ public final class IOSStorageManager: @unchecked Sendable {
         boundTombstonesLocked()
         writeCodableAtomically(favoritesCache, to: file("favorites.json"))
         writeCodableAtomically(tombstonesCache, to: file("tombstones.json"))
+        CloudTVLibrary.record(nowFav ? .add : .remove, site: site, vod: video.id, title: video.title)
         return nowFav
     }
 
@@ -3094,6 +3119,7 @@ public final class IOSStorageManager: @unchecked Sendable {
         }
         if !matchingPublic.isEmpty {
             for item in matchingPublic {
+                CloudTVLibrary.record(.remove, site: item.site, vod: item.id, title: item.title)
                 let prevAddTs = tombstonesCache["add:\(item.key)"] ?? 0
                 let effectiveDelTs = max(nowMs, max(item.updated, prevAddTs) + 1)
                 tombstonesCache["fav:\(item.key)"] = effectiveDelTs
@@ -3118,13 +3144,14 @@ public final class IOSStorageManager: @unchecked Sendable {
     public func clearFavorites(nowMs: Int64 = Int64(Date().timeIntervalSince1970 * 1000)) {
         lock.lock()
         defer { lock.unlock() }
-        for fav in favoritesCache {
+        for fav in favoritesCache where CloudTVScope.shared.acceptsSite(fav.site) {
+            CloudTVLibrary.record(.remove, site: fav.site, vod: fav.id, title: fav.title)
             let prevAdd = tombstonesCache["add:\(fav.key)"] ?? 0
             tombstonesCache["fav:\(fav.key)"] = max(nowMs, max(fav.updated, prevAdd) + 1)
             tombstonesCache.removeValue(forKey: "add:\(fav.key)")
         }
         boundTombstonesLocked()
-        favoritesCache = []
+        favoritesCache.removeAll { CloudTVScope.shared.acceptsSite($0.site) }
         mutationVersionCounter &+= 1
         writeCodableAtomically(favoritesCache, to: file("favorites.json"))
         writeCodableAtomically(tombstonesCache, to: file("tombstones.json"))
@@ -6103,5 +6130,83 @@ public final class IOSStorageManager: @unchecked Sendable {
 
     private func scheduleFileRemoval(at url: URL) {
         persistCoordinator.enqueueRemove(url: url)
+    }
+}
+
+extension IOSStorageManager {
+    /// Rebuild only the projected rows. Other accounts, unsent edits and old local-only
+    /// records never participate in a remote replacement, including an empty snapshot.
+    func applyCloudTV(_ book: CloudTVLedger, owner: String) -> Set<String> {
+        let sub = CloudTVScope.prefix + owner
+        let scope = CloudTVScope.shared
+        guard scope.owner == owner else { return book.projected }
+        var sources = [String:[CloudTVEntity.Value]]()
+        var positions = [String:CloudTVEntity.Value]()
+        for row in book.entities.values {
+            guard let value = row.value, let media = value.mediaId, value.editionId == "main" else { continue }
+            if row.kind == "source", let line = value.lineId, let vod = value.vodId,
+               CloudTVEpisode.safe(line, limit: 128), CloudTVEpisode.safe(vod, limit: 256) {
+                sources[media, default: []].append(value)
+            } else if row.kind == "progress", let episode = value.episodeId {
+                positions[media + "\n" + episode] = value
+            }
+        }
+        let protected = Set(book.queue.map(\.target))
+        var claimed = Set<String>()
+        var projectedHistory = [WatchHistoryItem]()
+        var projectedFavorites = [FavoriteItem]()
+        for (media, candidates) in sources {
+            guard let title = book.entities["media:" + media]?.value?.title else { continue }
+            let history = book.entities["history:" + media]?.value
+            let ordered = candidates.sorted { ($0.lineId ?? "") < ($1.lineId ?? "") }
+            guard let source = ordered.first(where: { $0.lineId == history?.lineId }) ?? ordered.first,
+                  let line = source.lineId, let vod = source.vodId else { continue }
+            let target = line + "\n" + vod
+            if protected.contains(target) { continue }
+            let site = CmsSite.canonicalScopedKey(rawKey: "ct_" + line, subscriptionId: sub)
+            claimed.insert(target)
+            if let fav = book.entities["favorite:" + media]?.value {
+                projectedFavorites.append(FavoriteItem(site:site, id:vod, title:title, updated:fav.addedAt ?? 0))
+            }
+            guard let h = history, h.hidden != true, h.editionId == "main", let ep = h.episodeId,
+                  let p = positions[media + "\n" + ep], let pos = p.positionMs else { continue }
+            let label = ep.hasPrefix("ep-") ? "第" + ep.dropFirst(3) + "集" : ep == "feature" ? "正片" : ep
+            projectedHistory.append(WatchHistoryItem(site:site, id:vod, title:title, episode:String(label),
+                subscriptionId:sub, sourceKey:"ct_" + line, position:pos, duration:p.durationMs ?? 0, updated:h.watchedAt ?? 0))
+        }
+        let replace = book.projected.union(claimed).subtracting(protected)
+        func matches(_ site: String, _ id: String) -> Bool {
+            guard let key = CmsSite.parseScopedKey(site), key.subscriptionId == sub, key.rawKey.hasPrefix("ct_") else { return false }
+            return replace.contains(String(key.rawKey.dropFirst(3)) + "\n" + id)
+        }
+        lock.lock()
+        defer { lock.unlock() }
+        guard scope.owner == owner else { return book.projected }
+        let old = Dictionary(historyCache.map { ($0.key,$0) }, uniquingKeysWith: { a,_ in a })
+        let posters = Dictionary(favoritesCache.map { ($0.key,$0.poster) }, uniquingKeysWith: { a,_ in a })
+        historyCache.removeAll { matches($0.site, $0.id) }
+        favoritesCache.removeAll { matches($0.site, $0.id) }
+        for var history in projectedHistory {
+            if let prior = old[history.key] {
+                history.poster = prior.poster
+                if CloudTVEpisode.key(prior.episode) == CloudTVEpisode.key(history.episode) {
+                    history.index = prior.index
+                    history.line = prior.line
+                    history.lineId = prior.lineId
+                    history.episodeMediaId = prior.episodeMediaId
+                }
+            }
+            historyCache.append(history)
+        }
+        for var favorite in projectedFavorites {
+            favorite.poster = posters[favorite.key] ?? old[favorite.key]?.poster ?? ""
+            favoritesCache.append(favorite)
+        }
+        historyCache.sort { $0.updated > $1.updated }
+        favoritesCache.sort { $0.updated > $1.updated }
+        mutationVersionCounter &+= 1
+        writeCodableAtomically(historyCache, to: file("history.json"))
+        writeCodableAtomically(favoritesCache, to: file("favorites.json"))
+        return claimed.union(book.projected.intersection(protected))
     }
 }

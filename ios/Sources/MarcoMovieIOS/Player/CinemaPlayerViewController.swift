@@ -6730,7 +6730,7 @@ public final class CinemaPlayerViewController: UIViewController,
             duration: Int(min(currentDurationMs, Int64(Int.max))),
             updated: Int64(Date().timeIntervalSince1970 * 1000)
         )
-        storage.upsertWatchHistory(item)
+        storage.upsertWatchHistory(item, immediate: force)
     }
 
     private func collectSourceDanmakuCandidates() -> [String] {

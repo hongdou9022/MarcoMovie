@@ -11,7 +11,7 @@ final class CloudTVAccountPanel: UITableViewController {
     private var note = "登录大会员账号后可更新网站线路。手工资源与本机授权独立保留。"
     private var rows: [String] {
         user == nil ? ["登录 CloudTV"] : ["刷新网站线路与设置", "账号设备", "扫码登录电视", "输入电视配对码",
-                                           "修改密码", "处理设置冲突", "退出账号"]
+                                           "记录与同步", "修改密码", "处理设置冲突", "退出账号"]
     }
 
     init(store: AppStateStore) { self.store = store; super.init(style: .insetGrouped) }
@@ -68,6 +68,7 @@ final class CloudTVAccountPanel: UITableViewController {
         do { catalog = try await store.refreshCloudCatalog(owner: key) }
         catch { catalog = "线路刷新失败，保留已有缓存" }
         let services = await account.refreshPrivateSettings(owner: key)
+        Task { await CloudTVLibrary.shared.synchronize(owner: key) }
         guard await account.owner == key else { throw CloudTVError.accountChanged }
         let status = [catalog, services, "未下发的网盘使用本机授权"].joined(separator: "\n")
         do {
@@ -134,6 +135,8 @@ final class CloudTVAccountPanel: UITableViewController {
             confirm("退出当前账号？", "网站线路将隐藏，待同步的记录仅在重新登录同一账号后继续。") {
                 self.perform { await self.account.logout(); return "已退出，手工资源和本机授权未变。" }
             }
+        case "记录与同步":
+            navigationController?.pushViewController(CloudTVRecordsPanel(owner: owner), animated: true)
         case "账号设备":
             perform {
                 let devices = try await self.account.registeredDevices()

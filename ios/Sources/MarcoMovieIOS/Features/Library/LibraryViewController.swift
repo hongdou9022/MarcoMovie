@@ -1474,6 +1474,7 @@ public final class WatchHistoryListViewController: UIViewController,
     public override func viewDidLoad() {
         super.viewDidLoad()
         navigationItem.title = "观影记录"
+        navigationItem.rightBarButtonItem = UIBarButtonItem(title:"记录与同步", style:.plain, target:self, action:#selector(openCloudRecords))
         navigationItem.largeTitleDisplayMode = .never
         view.backgroundColor = MarcoColors.canvasBackground
 
@@ -1715,6 +1716,15 @@ public final class WatchHistoryListViewController: UIViewController,
                 self?.deleteHistoryWithUndo(hist)
             }
             return UIMenu(title: hist.title, children: [resumeAction, detailAction, deleteAction])
+        }
+    }
+
+    @objc private func openCloudRecords() {
+        guard !store.isPrivacySpaceUnlocked else { return }
+        if let owner = CloudTVScope.shared.owner {
+            navigationController?.pushViewController(CloudTVRecordsPanel(owner: owner), animated:true)
+        } else {
+            navigationController?.pushViewController(CloudTVAccountPanel(store: store), animated:true)
         }
     }
 
@@ -3312,7 +3322,18 @@ public final class LibraryViewController: UIViewController,
         ) { [weak self] in
             self?.presentAddResourceLibrary()
         }
-        inlineHeaderView.setTrailingViews([addGlassBtn])
+        let account = MarcoInlinePageHeaderView.makeGlassActionButton(
+            symbol: "person.crop.circle", title: nil, accessibilityLabel: "账号与设备"
+        ) { [weak self] in self?.openCloudAccount() }
+        let accountItem = UIBarButtonItem(image: UIImage(systemName: "person.crop.circle"), style: .plain,
+                                          target: self, action: #selector(openCloudAccount))
+        accountItem.accessibilityLabel = "账号与设备"
+        navigationItem.rightBarButtonItems = [addItem, accountItem]
+        inlineHeaderView.setTrailingViews([account, addGlassBtn])
+    }
+
+    @objc private func openCloudAccount() {
+        pushAssetSubController(CloudTVAccountPanel(store: store))
     }
 
     @objc private func handleAddResourceLibraryTapped() {

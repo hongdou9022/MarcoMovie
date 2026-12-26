@@ -980,6 +980,7 @@ public final class SplitMiniPlayerViewController: UIViewController,
 
     public override func viewWillDisappear(_ animated: Bool) {
         super.viewWillDisappear(animated)
+        persistManagedProgress(force: true)
         if let popGesture = navigationController?.interactivePopGestureRecognizer,
            popGesture.delegate === self
         {
@@ -3811,6 +3812,7 @@ public final class SplitMiniPlayerViewController: UIViewController,
         bypassPrewarmer: Bool = false,
         qualityPreferenceOverride: String? = nil
     ) {
+        persistManagedProgress(force: true)
         miniResolveTask?.cancel()
         isEscalatingSilently = false
         hasTriedAvPlayerForCurrentLoad = false
@@ -4124,6 +4126,8 @@ public final class SplitMiniPlayerViewController: UIViewController,
                     session.currentLineIndex = lineIndex
                     session.currentEpisodeIndex = episodeIndex
                     session.currentPositionMs = startPositionMs
+                    session.currentDurationMs = 0
+                    self.lastManagedSave = 0
                     session.currentResolvedPlayback = adoptedResolved
                     session.currentResolvedURL = adoptedPlayableUrl
                     session.currentOriginalStreamURL = originalUrlStr
@@ -5515,6 +5519,30 @@ public final class SplitMiniPlayerViewController: UIViewController,
         return Array(orderedEpisodeIndices[start..<end])
     }
 
+    private var lastManagedSave: CFTimeInterval = 0
+
+    private func persistManagedProgress(force: Bool) {
+        let session = sharedPlaybackSession
+        let context = session.currentContext
+        guard !isSessionHandedOffToFullscreen, session.isStreamLoaded, !context.isLive, !context.isPrivate,
+              !context.demoPreviewMode, let site = context.site, site.subscriptionId.hasPrefix(CloudTVScope.prefix),
+              CloudTVScope.shared.accepts(site.subscriptionId), session.currentPositionMs > 0,
+              session.currentDurationMs >= 30_000, context.lines.indices.contains(session.currentLineIndex) else { return }
+        let line = context.lines[session.currentLineIndex]
+        let index = session.currentEpisodeIndex
+        guard line.episodes.indices.contains(index), force || CACurrentMediaTime() - lastManagedSave >= 10 else { return }
+        let ep = line.episodes[index]
+        guard session.matchesLoadedStream(siteKey: site.key, lineIndex: session.currentLineIndex,
+                                          episodeIndex: index, episodeUrl: ep.url) else { return }
+        lastManagedSave = CACurrentMediaTime()
+        let item = WatchHistoryItem(site: site.key, id: context.video.id, title: context.video.title,
+            poster: context.video.poster, line: line.name, lineId: line.id, episode: ep.name,
+            subscriptionId: site.subscriptionId, sourceKey: site.sourceKey, index: index,
+            position: Int(session.currentPositionMs), duration: Int(session.currentDurationMs),
+            updated: Int64(Date().timeIntervalSince1970 * 1000))
+        store.storage.upsertWatchHistory(item, immediate: force)
+    }
+
     private func matchingWatchHistory() -> WatchHistoryItem? {
         store.storage.watchHistory().first {
             store.storage.matchesSiteKey($0.site, site: activeSite) && $0.id == video.id
@@ -6012,6 +6040,7 @@ public final class SplitMiniPlayerViewController: UIViewController,
     }
 
     @objc private func handleMiniPlayToggleTapped() {
+        if isMiniPlaying { persistManagedProgress(force: true) }
         MarcoHaptics.light()
         if !sharedPlaybackSession.isStreamLoaded || isShowingPlaybackErrorOverlay {
             hideMiniPlaybackErrorOverlay()
@@ -6954,6 +6983,7 @@ public final class SplitMiniPlayerViewController: UIViewController,
         sharedPlaybackSession.currentPositionMs = positionMs
         if durationMs > 0 { sharedPlaybackSession.currentDurationMs = durationMs }
         sharedPlaybackSession.currentBufferedMs = bufferedMs
+        persistManagedProgress(force: false)
         sharedPlaybackSession.reportEmbyProgress(positionMs: positionMs, isPaused: !isMiniPlaying)
         if isDuoTabletopLayoutActive {
             refreshTabletopControlDeckUI()
@@ -7088,6 +7118,7 @@ public final class SplitMiniPlayerViewController: UIViewController,
         sharedPlaybackSession.currentPositionMs = positionMs
         if durationMs > 0 { sharedPlaybackSession.currentDurationMs = durationMs }
         sharedPlaybackSession.currentBufferedMs = bufferedMs
+        persistManagedProgress(force: false)
         sharedPlaybackSession.reportEmbyProgress(positionMs: positionMs, isPaused: !isMiniPlaying)
         if isDuoTabletopLayoutActive {
             refreshTabletopControlDeckUI()

@@ -288,6 +288,12 @@ public final class AppStateStore {
             self.refreshCloudTVIfNeeded()
         }
 
+        NotificationCenter.default.addObserver(forName: .cloudTVLibraryChanged, object: nil, queue: .main) { [weak self] _ in
+            Task { @MainActor in
+                NotificationCenter.default.post(name: .marcoStateDidChange, object: self)
+            }
+        }
+
         // 7. Load merged CMS config (with site overrides applied) & active site without redundant cold-start broadcast.
         reloadConfig(postNotification: false)
 
@@ -323,6 +329,7 @@ public final class AppStateStore {
             guard let self else { return }
             _ = try? await self.refreshCloudCatalog(owner: owner)
             _ = await CloudTVAccount.shared.refreshPrivateSettings(owner: owner)
+            await CloudTVLibrary.shared.synchronize(owner: owner)
         }
     }
 
@@ -2410,6 +2417,8 @@ public final class AppStateStore {
             castService: castService,
             onPlaybackStateChanged: { [weak self] lineIdx, epIdx, posMs, durMs in
                 guard let self = self, !isLive, !effectiveDemo else { return }
+                // Managed playback is captured from the current engine context, which follows route changes.
+                guard !site.subscriptionId.hasPrefix(CloudTVScope.prefix) else { return }
                 let resolvedLine = (lineIdx >= 0 && lineIdx < safeLines.count) ? safeLines[lineIdx] : nil
                 let resolvedEp = (resolvedLine != nil && epIdx >= 0 && epIdx < resolvedLine!.episodes.count)
                     ? resolvedLine!.episodes[epIdx]
