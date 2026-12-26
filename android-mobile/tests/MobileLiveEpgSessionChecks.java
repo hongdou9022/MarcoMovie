@@ -46,6 +46,15 @@ public final class MobileLiveEpgSessionChecks {
         catalog.groups.add(group);
         LiveSession requested = LiveSession.forChannel(source, catalog, first);
 
+        check(LiveController.isCurrentLiveChoice(requested, first, requested)
+                        && requested.step(1) == 1 && requested.step(-1) == 1,
+                "current channel owns the picker and stepping wraps in catalogue order");
+        requested.index = requested.step(1);
+        check(!LiveController.isCurrentLiveChoice(requested, first, requested)
+                        && LiveController.isCurrentLiveChoice(requested, second, requested)
+                        && requested.step(1) == 0,
+                "switch to CCTV-2 rejects the old line choice and wraps back to CCTV-1");
+        requested.index = 0;
         check(current(requested, first, 7, requested, 7),
                 "current channel accepts its completed EPG request");
         requested.index = 1;

@@ -250,7 +250,7 @@ public final class LiveCatalog {
             if (failure instanceof java.net.SocketTimeoutException) return "请求直播列表超时，请重试或切换直播源";
             if (failure instanceof javax.net.ssl.SSLException) return "直播源安全连接失败，请检查设备时间和证书";
             if (failure instanceof java.net.ConnectException) return "无法连接直播源，请检查地址和端口";
-            if (failure instanceof java.io.EOFException) return "直播源返回的列表不完整，请刷新重试";
+            if (earlyEof(failure)) return "直播源返回的列表不完整，请刷新重试";
             if (failure instanceof java.util.zip.ZipException) return "直播列表解压失败，请检查来源格式";
             if (failure instanceof java.net.ProtocolException) return "直播源响应协议异常，请检查来源";
             if (failure instanceof java.io.InterruptedIOException) return "读取直播列表中断，请刷新重试";
@@ -288,6 +288,7 @@ public final class LiveCatalog {
         long deadline = System.nanoTime() + source.timeoutMs * 1000000L;
         Map<String, String> requestHeaders = new LinkedHashMap<>(source.headers);
         boolean forceDirect = false;
+        boolean retryingShortBody = false;
         for (int hop = 0; hop < 6; hop++) {
             long remaining = (deadline - System.nanoTime()) / 1000000L;
             if (remaining <= 0) throw new SocketTimeoutException("直播列表请求超时");
@@ -300,6 +301,9 @@ public final class LiveCatalog {
             for (Map.Entry<String, String> h :
                     ProxyAddress.requestHeaders(next.toString(), requestHeaders).entrySet())
                 connection.setRequestProperty(h.getKey(), h.getValue());
+            // One clean GET with the remaining budget. Never resume or concatenate fragments.
+            if (retryingShortBody) connection.setRequestProperty("Accept-Encoding", "identity");
+            boolean receiving = true;
             try {
                 RequestScope.attach(connection);
                 int status;
@@ -339,8 +343,12 @@ public final class LiveCatalog {
                     continue;
                 }
                 if (status < 200 || status >= 300) throw new IOException("直播列表返回 HTTP " + status);
+                if (status == 206 || connection.getHeaderField("Content-Range") != null)
+                    throw new EOFException("直播列表只返回部分内容");
                 String mime = connection.getContentType();
-                InputStream input = connection.getInputStream();
+                // Count wire bytes before GZIP expansion: Content-Length describes the entity.
+                CatalogInputStream wire = new CatalogInputStream(connection.getInputStream());
+                InputStream input = wire;
                 if ("gzip".equalsIgnoreCase(connection.getContentEncoding()))
                     input = new GZIPInputStream(input);
                 byte[] bytes;
@@ -354,8 +362,18 @@ public final class LiveCatalog {
                         if (out.size() + n > MAX_BYTES) throw new IOException("直播列表超过 8 MB");
                         out.write(buffer, 0, n);
                     }
+                    String length = connection.getHeaderField("Content-Length");
+                    if (length != null && connection.getHeaderField("Transfer-Encoding") == null) {
+                        try {
+                            if (wire.count != Long.parseLong(length.trim()))
+                                throw new EOFException("直播列表传输提前结束");
+                        } catch (NumberFormatException invalid) {
+                            throw new ProtocolException("直播列表长度无效");
+                        }
+                    }
                     bytes = out.toByteArray();
                 }
+                receiving = false;
                 String explicitCharset = null;
                 if (mime != null) {
                     Matcher m = CHARSET_PATTERN.matcher(mime);
@@ -369,12 +387,47 @@ public final class LiveCatalog {
                 } catch (java.nio.charset.UnsupportedCharsetException e) {
                     throw new IOException("直播列表字符编码不受支持", e);
                 }
+            } catch (IOException failure) {
+                if (!receiving || retryingShortBody || !earlyEof(failure)
+                        || System.nanoTime() >= deadline) throw failure;
+                RequestScope.checkCurrent();
+                retryingShortBody = true;
+                hop--;
             } finally {
                 RequestScope.detach(connection);
                 connection.disconnect();
             }
         }
         throw new IOException("直播列表重定向次数过多");
+    }
+
+    private static boolean earlyEof(Throwable failure) {
+        return failure instanceof EOFException
+                || (failure instanceof ProtocolException && failure.getMessage() != null
+                    && failure.getMessage().toLowerCase(Locale.ROOT).contains("unexpected end"));
+    }
+
+    private static final class CatalogInputStream extends FilterInputStream {
+        long count;
+
+        CatalogInputStream(InputStream in) { super(in); }
+
+        @Override public int read() throws IOException {
+            int value = in.read();
+            if (value >= 0) record(1);
+            return value;
+        }
+
+        @Override public int read(byte[] bytes, int offset, int length) throws IOException {
+            int read = in.read(bytes, offset, length);
+            if (read > 0) record(read);
+            return read;
+        }
+
+        private void record(int read) throws IOException {
+            count += read;
+            if (count > MAX_BYTES) throw new IOException("直播列表超过 8 MB");
+        }
     }
 
     public static String decodePayloadBytes(byte[] bytes, String explicitCharset)
@@ -505,7 +558,9 @@ public final class LiveCatalog {
         if (lower.startsWith("<!doctype html") || lower.startsWith("<html"))
             throw new IOException("直播列表返回网页，未读取到频道");
         if (text.startsWith("{") || text.startsWith("[")) {
-            Object root = new JSONTokener(Cms.withoutComments(text)).nextValue();
+            JSONTokener parser = new JSONTokener(Cms.withoutComments(text));
+            Object root = parser.nextValue();
+            if (parser.nextClean() != 0) throw new JSONException("直播列表包含未解析内容");
             parseJson(root, "默认", out, inheritedHeaders, 0);
         } else {
             if (text.contains("#EXT-X-TARGETDURATION:")
@@ -677,7 +732,7 @@ public final class LiveCatalog {
                 add(out, group, channel);
             }
         }
-        if (pending != null) out.warnings.add("末尾频道缺少播放地址");
+        if (pending != null) throw new EOFException("末尾频道缺少播放地址");
     }
 
     private static List<Stream> streams(

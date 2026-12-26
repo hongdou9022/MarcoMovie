@@ -8,6 +8,7 @@ import java.io.FileInputStream;
 import java.io.FileOutputStream;
 import java.io.IOException;
 import java.io.InputStream;
+import java.io.StringReader;
 import java.net.HttpURLConnection;
 import java.net.InetAddress;
 import java.net.URI;
@@ -44,6 +45,11 @@ import java.util.zip.GZIPInputStream;
 import java.util.zip.GZIPOutputStream;
 import java.util.zip.ZipEntry;
 import java.util.zip.ZipInputStream;
+import javax.xml.parsers.SAXParserFactory;
+import org.xml.sax.Attributes;
+import org.xml.sax.InputSource;
+import org.xml.sax.SAXException;
+import org.xml.sax.helpers.DefaultHandler;
 import org.json.JSONArray;
 import org.json.JSONObject;
 import org.json.JSONTokener;
@@ -906,7 +912,8 @@ public final class LiveEpgService {
 
     static void putMemoryCached(
             String urlSpec, Map<String, String> headers, Guide guide, long nowMs) {
-        if (urlSpec == null || urlSpec.trim().isEmpty() || guide == null || guide.isEmpty()) return;
+        if (urlSpec == null || urlSpec.trim().isEmpty() || guide == null
+                || guide.isEmpty() || guide.truncated()) return;
         synchronized (CACHE) {
             if (CACHE.size() >= 6) CACHE.clear();
             CACHE.put(requestCacheKey(urlSpec, headers), new CachedGuide(guide, nowMs));
@@ -1028,6 +1035,7 @@ public final class LiveEpgService {
                     Future<LoadedGuideBytes> done = ecs.take();
                     LoadedGuideBytes loaded = done.get();
                     if (loaded != null && loaded.guide != null) {
+                        if (loaded.guide.truncated()) return loaded.guide;
                         writeCache(cacheFile(urlSpec, headers, cacheDir), loaded.raw, nowMs);
                         putMemoryCached(urlSpec, headers, loaded.guide, nowMs);
                         return loaded.guide;
@@ -1107,7 +1115,8 @@ public final class LiveEpgService {
                                 XMLTV_CONNECT_TIMEOUT_MS,
                                 XMLTV_READ_TIMEOUT_MS);
                 Guide guide = parseXmltv(raw, nowMs);
-                if (!guide.isEmpty() || guide.truncated()) {
+                if (guide.truncated()) return guide;
+                if (!guide.isEmpty()) {
                     writeCache(cacheFile(urlSpec, headers, cacheDir), raw, nowMs);
                     putMemoryCached(urlSpec, headers, guide, nowMs);
                     return guide;
@@ -1283,7 +1292,8 @@ public final class LiveEpgService {
                             next, "epg", new Cms.HttpStatusException(status));
                     throw new IOException("EPG 请求失败（HTTP " + status + "）");
                 }
-                try (BufferedInputStream input = new BufferedInputStream(conn.getInputStream())) {
+                try (BufferedInputStream input =
+                        new BufferedInputStream(LiveCatalog.responseInput(conn))) {
                     input.mark(4);
                     int b0 = input.read();
                     int b1 = input.read();
@@ -1384,6 +1394,8 @@ public final class LiveEpgService {
         if (trimmed.startsWith("{") || trimmed.startsWith("[")) {
             guide = parseMultiChannelJson(trimmed, nowMs);
         } else {
+            // The size-limited preview has its own visible warning and is never persisted.
+            if (!truncated) validateXmltvDocument(text);
             guide = parseXmltvString(text, nowMs);
         }
         guide.truncated = truncated;
@@ -1391,6 +1403,33 @@ public final class LiveEpgService {
             LOGGER.warning("XMLTV programme guide exceeded 20 MiB and was truncated");
         }
         return guide;
+    }
+
+    // Validate the complete document before the fast programme scanner can accept a prefix.
+    private static void validateXmltvDocument(String text) throws IOException {
+        try {
+            SAXParserFactory factory = SAXParserFactory.newInstance();
+            factory.setNamespaceAware(false);
+            factory.newSAXParser().parse(new InputSource(new StringReader(text)), new DefaultHandler() {
+                private int depth;
+
+                @Override public InputSource resolveEntity(String publicId, String systemId) {
+                    return new InputSource(new StringReader(""));
+                }
+
+                @Override public void startElement(String uri, String local, String tag, Attributes attrs)
+                        throws SAXException {
+                    if (++depth > 64 || (depth == 1 && !"tv".equals(tag)))
+                        throw new SAXException("Invalid XMLTV document");
+                }
+
+                @Override public void endElement(String uri, String local, String tag) {
+                    depth--;
+                }
+            });
+        } catch (Exception invalid) {
+            throw new IOException("EPG 节目单格式错误或不完整", invalid);
+        }
     }
 
     private static String decodeXmlBytes(byte[] bytes, int length) {
@@ -1600,7 +1639,10 @@ public final class LiveEpgService {
         ymdFmt.setTimeZone(zone);
         String todayYmd = ymdFmt.format(new Date(nowMs > 0 ? nowMs : System.currentTimeMillis()));
         try {
-            JSONObject root = new JSONObject(jsonText);
+            JSONTokener tokener = new JSONTokener(jsonText);
+            Object value = tokener.nextValue();
+            if (!(value instanceof JSONObject) || tokener.nextClean() != 0) return guide;
+            JSONObject root = (JSONObject) value;
             String singleCh =
                     root.optString("channel_name", root.optString("channel", "")).trim();
             List<Program> singleProgs = parseDiypJson(jsonText, todayYmd, zone);
@@ -1855,6 +1897,7 @@ public final class LiveEpgService {
                     if (!result.success) throw new IOException(result.error);
                     parsed = result.programs;
                 } else if (body.matches("(?is).*<tv(?:\\s[^>]*)?>.*</tv>\\s*")) {
+                    validateXmltvDocument(body);
                     Guide xmlGuide = parseXmltvString(body, now);
                     parsed = xmlGuide.programsFor(tvgId, tvgName, queryName, now);
                 } else {

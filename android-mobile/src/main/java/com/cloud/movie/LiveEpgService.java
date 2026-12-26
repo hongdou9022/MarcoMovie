@@ -1,16 +1,13 @@
 package com.cloud.movie;
 
-import java.io.BufferedInputStream;
-import java.io.BufferedReader;
 import java.io.ByteArrayInputStream;
 import java.io.ByteArrayOutputStream;
 import java.io.IOException;
 import java.io.InputStream;
-import java.io.InputStreamReader;
+import java.io.StringReader;
 import java.net.HttpURLConnection;
 import java.net.URI;
 import java.net.URL;
-import java.nio.charset.StandardCharsets;
 import java.text.SimpleDateFormat;
 import java.util.ArrayList;
 import java.util.Calendar;
@@ -27,6 +24,12 @@ import java.util.TimeZone;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 import java.util.zip.GZIPInputStream;
+import javax.xml.parsers.SAXParserFactory;
+import org.xml.sax.Attributes;
+import org.xml.sax.InputSource;
+import org.xml.sax.SAXException;
+import org.xml.sax.XMLReader;
+import org.xml.sax.helpers.DefaultHandler;
 
 /**
  * Pure-Java XMLTV EPG loader (supports plain XML and {@code .xml.gz}) and IPTV catchup / timeshift
@@ -49,8 +52,6 @@ public final class LiveEpgService {
     private static final Pattern XMLTV_TIME =
             Pattern.compile(
                     "^(\\d{4})(\\d{2})(\\d{2})(\\d{2})(\\d{2})(\\d{2})?(?:\\s*([+-])(\\d{2})(\\d{2}))?");
-    private static final Pattern ATTR_PATTERN =
-            Pattern.compile("([A-Za-z0-9_:-]+)\\s*=\\s*(?:\"([^\"]*)\"|'([^']*)')");
     private static final Pattern CATCHUP_TOKEN = Pattern.compile("\\$\\{\\(([be])\\)([^}]+)\\}");
 
     public static final class Program {
@@ -295,16 +296,16 @@ public final class LiveEpgService {
     }
 
     public static Guide load(String epgUrl, long nowMs) throws Exception {
+        Guide cached = peekCached(epgUrl, nowMs);
+        return cached != null ? cached : refresh(epgUrl, nowMs);
+    }
+
+    // Explicit catalogue refresh bypasses only this guide's positive/negative cache.
+    static Guide refresh(String epgUrl, long nowMs) throws Exception {
         if (epgUrl == null || !Cms.isHttp(epgUrl.trim())) {
             throw new IOException("EPG 节目单地址无效");
         }
         String normUrl = Cms.normalizeHttp(epgUrl.trim());
-        synchronized (CACHE) {
-            CachedGuide hit = CACHE.get(normUrl);
-            if (hit != null && nowMs - hit.fetchedAt < CACHE_TTL_MS) {
-                return hit.guide;
-            }
-        }
         byte[] rawBytes;
         Guide guide;
         try {
@@ -324,7 +325,8 @@ public final class LiveEpgService {
         }
         synchronized (CACHE) {
             FAILED_AT_MS.remove(normUrl);
-            if (CACHE.size() >= 6) CACHE.clear();
+            if (!CACHE.containsKey(normUrl) && CACHE.size() >= 6)
+                CACHE.remove(CACHE.keySet().iterator().next());
             CACHE.put(normUrl, new CachedGuide(guide, nowMs));
         }
         return guide;
@@ -355,11 +357,21 @@ public final class LiveEpgService {
                 if (status < 200 || status >= 300) {
                     throw new IOException("EPG 请求失败（HTTP " + status + "）");
                 }
-                InputStream in = conn.getInputStream();
-                if ("gzip".equalsIgnoreCase(conn.getContentEncoding())) {
-                    in = new GZIPInputStream(in);
+                if (status == 206 || conn.getHeaderField("Content-Range") != null)
+                    throw new java.io.EOFException("EPG 响应只包含部分内容");
+                // Count the wire body before decoding gzip. A well-formed XML prefix is not a
+                // complete response when the server promised more bytes.
+                long expected = -1;
+                String length = conn.getHeaderField("Content-Length");
+                if (length != null && conn.getHeaderField("Transfer-Encoding") == null) {
+                    try {
+                        expected = Long.parseLong(length.trim());
+                        if (expected < 0) throw new IOException("EPG 响应长度无效");
+                    } catch (NumberFormatException invalid) {
+                        throw new IOException("EPG 响应长度无效", invalid);
+                    }
                 }
-                try (InputStream stream = in;
+                try (InputStream stream = conn.getInputStream();
                         ByteArrayOutputStream out = new ByteArrayOutputStream()) {
                     byte[] buf = new byte[8192];
                     int n;
@@ -369,7 +381,14 @@ public final class LiveEpgService {
                         }
                         out.write(buf, 0, n);
                     }
-                    return out.toByteArray();
+                    if (expected >= 0 && expected != out.size()) {
+                        throw new java.io.EOFException("EPG 响应不完整");
+                    }
+                    byte[] body = out.toByteArray();
+                    if ("gzip".equalsIgnoreCase(conn.getContentEncoding())
+                            && (body.length < 2 || (body[0] & 255) != 31 || (body[1] & 255) != 139))
+                        throw new IOException("EPG 压缩格式错误");
+                    return body;
                 }
             } finally {
                 RequestScope.detach(conn);
@@ -381,86 +400,124 @@ public final class LiveEpgService {
 
     /** Parses plain XMLTV or GZIP-compressed {@code .xml.gz} bytes into a {@link Guide}. */
     public static Guide parseXmltv(byte[] rawBytes, long nowMs) throws IOException {
-        if (rawBytes == null || rawBytes.length == 0) return new Guide();
-        InputStream in = new BufferedInputStream(new ByteArrayInputStream(rawBytes));
-        if (rawBytes.length >= 2 && (rawBytes[0] & 0xFF) == 0x1F && (rawBytes[1] & 0xFF) == 0x8B) {
-            in = new GZIPInputStream(in);
+        if (rawBytes == null || rawBytes.length == 0) throw new IOException("EPG 节目单为空");
+        byte[] payload = rawBytes;
+        for (int layer = 0; layer < 2 && payload.length >= 2
+                && (payload[0] & 255) == 31 && (payload[1] & 255) == 139; layer++) {
+            try (InputStream stream = new GZIPInputStream(new ByteArrayInputStream(payload));
+                    ByteArrayOutputStream xmlOut = new ByteArrayOutputStream()) {
+                byte[] buf = new byte[8192];
+                int n;
+                while ((n = stream.read(buf)) != -1) {
+                    if (xmlOut.size() + n > MAX_XML_BYTES) throw new IOException("EPG XML 超过大小限制");
+                    xmlOut.write(buf, 0, n);
+                }
+                payload = xmlOut.toByteArray();
+            }
         }
-        ByteArrayOutputStream xmlOut = new ByteArrayOutputStream();
-        byte[] buf = new byte[8192];
-        int n;
-        while ((n = in.read(buf)) != -1) {
-            if (xmlOut.size() + n > MAX_XML_BYTES) break;
-            xmlOut.write(buf, 0, n);
-        }
-        in.close();
-        String xml = new String(xmlOut.toByteArray(), StandardCharsets.UTF_8);
-        return parseXmltvString(xml, nowMs);
+        if (payload.length > MAX_XML_BYTES) throw new IOException("EPG XML 超过大小限制");
+        return parseXmltvInput(new InputSource(new ByteArrayInputStream(payload)), nowMs);
     }
 
-    public static Guide parseXmltvString(String xml, long nowMs) {
-        Guide guide = new Guide();
-        if (xml == null || xml.isEmpty()) return guide;
-        long minStart = nowMs - PAST_WINDOW_MS;
-        long maxStart = nowMs + FUTURE_WINDOW_MS;
+    public static Guide parseXmltvString(String xml, long nowMs) throws IOException {
+        if (xml == null || xml.isEmpty()) throw new IOException("EPG 节目单为空");
+        if (xml.length() > MAX_XML_BYTES) throw new IOException("EPG XML 超过大小限制");
+        return parseXmltvInput(new InputSource(new StringReader(xml.replaceFirst("^\\uFEFF", ""))), nowMs);
+    }
 
-        // 1. Parse <channel id="..."> ... <display-name>...</display-name> </channel>
-        int pos = 0;
-        int len = xml.length();
-        while (pos < len) {
-            int chStart = indexOfTag(xml, "<channel", pos);
-            if (chStart < 0) break;
-            int chTagEnd = xml.indexOf('>', chStart);
-            if (chTagEnd < 0) break;
-            int chClose = xml.indexOf("</channel>", chTagEnd);
-            if (chClose < 0) break;
-            String header = xml.substring(chStart, chTagEnd);
-            String id = extractAttr(header, "id");
-            if (!id.isEmpty()) {
-                guide.addAlias(id, id);
-                String inner = xml.substring(chTagEnd + 1, chClose);
-                int dnPos = 0;
-                while (dnPos < inner.length()) {
-                    int dnStart = indexOfTag(inner, "<display-name", dnPos);
-                    if (dnStart < 0) break;
-                    int dnOpenEnd = inner.indexOf('>', dnStart);
-                    int dnClose = inner.indexOf("</display-name>", dnOpenEnd);
-                    if (dnOpenEnd < 0 || dnClose < 0) break;
-                    String display = unescapeXml(inner.substring(dnOpenEnd + 1, dnClose)).trim();
-                    if (!display.isEmpty()) guide.addAlias(id, display);
-                    dnPos = dnClose + 15;
-                }
-            }
-            pos = chClose + 10;
+    private static Guide parseXmltvInput(InputSource input, long nowMs) throws IOException {
+        XmltvHandler handler = new XmltvHandler(nowMs);
+        try {
+            SAXParserFactory factory = SAXParserFactory.newInstance();
+            factory.setNamespaceAware(false);
+            XMLReader reader = factory.newSAXParser().getXMLReader();
+            // XMLTV files commonly declare xmltv.dtd; resolve it locally to an empty document.
+            // Parsing a schedule must never fetch an external DTD or entity.
+            reader.setEntityResolver(handler);
+            reader.setContentHandler(handler);
+            reader.setErrorHandler(handler);
+            reader.parse(input);
+            if (!handler.rootSeen) throw new SAXException("XMLTV root missing");
+        } catch (Exception ex) {
+            throw new IOException("EPG 节目单格式错误或不完整", ex);
+        }
+        handler.guide.finalizeSort();
+        return handler.guide;
+    }
+
+    private static final class XmltvHandler extends DefaultHandler {
+        final Guide guide = new Guide();
+        final long minStart, maxStart;
+        int depth, kept;
+        boolean rootSeen;
+        String channelId = "", programmeChannel = "", title = "", desc = "", textTag = "";
+        long startMs, stopMs;
+        StringBuilder text;
+
+        XmltvHandler(long nowMs) {
+            minStart = nowMs - PAST_WINDOW_MS;
+            maxStart = nowMs + FUTURE_WINDOW_MS;
         }
 
-        // 2. Parse <programme start="..." stop="..." channel="..."> <title>...</title> ...
-        pos = 0;
-        int kept = 0;
-        while (pos < len && kept < MAX_PROGRAMS) {
-            int pStart = indexOfTag(xml, "<programme", pos);
-            if (pStart < 0) break;
-            int pTagEnd = xml.indexOf('>', pStart);
-            if (pTagEnd < 0) break;
-            int pClose = xml.indexOf("</programme>", pTagEnd);
-            if (pClose < 0) break;
-            String header = xml.substring(pStart, pTagEnd);
-            String channelId = extractAttr(header, "channel");
-            long startMs = parseXmltvTime(extractAttr(header, "start"));
-            long stopMs = parseXmltvTime(extractAttr(header, "stop"));
-            if (!channelId.isEmpty() && startMs > 0 && startMs >= minStart && startMs <= maxStart) {
-                String inner = xml.substring(pTagEnd + 1, pClose);
-                String title = extractFirstElementText(inner, "title");
-                if (!title.isEmpty()) {
-                    String desc = extractFirstElementText(inner, "desc");
-                    guide.addProgram(channelId, new Program(title, desc, startMs, stopMs));
+        @Override
+        public InputSource resolveEntity(String publicId, String systemId) {
+            return new InputSource(new StringReader(""));
+        }
+
+        @Override
+        public void startElement(String uri, String localName, String name, Attributes attrs)
+                throws SAXException {
+            depth++;
+            if (depth > 64) throw new SAXException("XMLTV nesting limit");
+            if (depth == 1) {
+                if (!"tv".equals(name)) throw new SAXException("XMLTV root missing");
+                rootSeen = true;
+            } else if (depth == 2 && "channel".equals(name)) {
+                channelId = value(attrs, "id");
+                guide.addAlias(channelId, channelId);
+            } else if (depth == 2 && "programme".equals(name)) {
+                programmeChannel = value(attrs, "channel");
+                startMs = parseXmltvTime(value(attrs, "start"));
+                stopMs = parseXmltvTime(value(attrs, "stop"));
+                title = desc = "";
+            } else if (depth == 3 && ((!channelId.isEmpty() && "display-name".equals(name))
+                    || (!programmeChannel.isEmpty() && ("title".equals(name) || "desc".equals(name))))) {
+                text = new StringBuilder();
+                textTag = name;
+            }
+        }
+
+        @Override
+        public void characters(char[] chars, int offset, int length) {
+            if (text != null) text.append(chars, offset, length);
+        }
+
+        @Override
+        public void endElement(String uri, String localName, String name) {
+            if (depth == 3 && text != null && name.equals(textTag)) {
+                String value = text.toString().trim();
+                if ("display-name".equals(name)) guide.addAlias(channelId, value);
+                else if ("title".equals(name) && title.isEmpty()) title = value;
+                else if ("desc".equals(name) && desc.isEmpty()) desc = value;
+                text = null;
+                textTag = "";
+            } else if (depth == 2 && "channel".equals(name)) {
+                channelId = "";
+            } else if (depth == 2 && "programme".equals(name)) {
+                if (kept < MAX_PROGRAMS && !programmeChannel.isEmpty() && !title.isEmpty()
+                        && startMs > 0 && startMs >= minStart && startMs <= maxStart) {
+                    guide.addProgram(programmeChannel, new Program(title, desc, startMs, stopMs));
                     kept++;
                 }
+                programmeChannel = "";
             }
-            pos = pClose + 12;
+            depth--;
         }
-        guide.finalizeSort();
-        return guide;
+
+        private static String value(Attributes attrs, String key) {
+            String value = attrs.getValue(key);
+            return value == null ? "" : value.trim();
+        }
     }
 
     /** Enriches a parsed catalog's channels with current EPG program names in place. */
@@ -643,53 +700,4 @@ public final class LiveEpgService {
         return "";
     }
 
-    private static int indexOfTag(String xml, String tagPrefix, int from) {
-        int idx = xml.indexOf(tagPrefix, from);
-        while (idx >= 0) {
-            int after = idx + tagPrefix.length();
-            if (after < xml.length()) {
-                char c = xml.charAt(after);
-                if (c == ' ' || c == '>' || c == '\t' || c == '\r' || c == '\n') {
-                    return idx;
-                }
-            }
-            idx = xml.indexOf(tagPrefix, after);
-        }
-        return -1;
-    }
-
-    private static String extractAttr(String tagHeader, String name) {
-        Matcher m = ATTR_PATTERN.matcher(tagHeader);
-        while (m.find()) {
-            if (name.equalsIgnoreCase(m.group(1))) {
-                String v = m.group(2) != null ? m.group(2) : m.group(3);
-                return v == null ? "" : unescapeXml(v).trim();
-            }
-        }
-        return "";
-    }
-
-    private static String extractFirstElementText(String xmlFragment, String tagName) {
-        int start = indexOfTag(xmlFragment, "<" + tagName, 0);
-        if (start < 0) return "";
-        int openEnd = xmlFragment.indexOf('>', start);
-        if (openEnd < 0) return "";
-        int close = xmlFragment.indexOf("</" + tagName + ">", openEnd);
-        if (close < 0) return "";
-        return unescapeXml(xmlFragment.substring(openEnd + 1, close)).trim();
-    }
-
-    private static String unescapeXml(String raw) {
-        if (raw == null || raw.isEmpty()) return "";
-        String s = raw;
-        if (s.startsWith("<![CDATA[") && s.endsWith("]]>")) {
-            s = s.substring(9, s.length() - 3);
-        }
-        return s.replace("&amp;", "&")
-                .replace("&lt;", "<")
-                .replace("&gt;", ">")
-                .replace("&quot;", "\"")
-                .replace("&apos;", "'")
-                .replace("&#39;", "'");
-    }
 }

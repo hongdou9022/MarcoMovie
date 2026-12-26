@@ -664,7 +664,10 @@ public final class MobilePerfSyncUxChecks {
                 liveCtrlSrc.contains("LiveQualityPolicy.mergeChannelsInCatalog(")
                         && liveCtrlSrc.contains("mergeSameName")
                         && settingsSrc.contains("LiveController::clearCatalogCache")
-                        && livePageSrc.contains("LiveController.clearCatalogCache();"),
+                        && livePageSrc.contains("forceNextRefresh[0] = true;")
+                        && livePageSrc.replaceAll("\\s+", "").contains(
+                                "LiveController.enrichCatalogWithEpgAsync(a,selSrc,catalog,forceRefreshNow,")
+                        && !livePageSrc.contains("LiveController.clearCatalogCache();"),
                 "#10 wiring: LiveController single-source same-name merge, cache key, Settings cache clear, and refresh wired");
     }
 }

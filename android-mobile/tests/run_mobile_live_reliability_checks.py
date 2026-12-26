@@ -1,4 +1,4 @@
-"""CT-42 host checks against the real mobile/tablet Android sources; no device or media playback."""
+"""CT-42 / CT-47 host checks against the real mobile/tablet Android sources; no device or media playback."""
 
 from pathlib import Path
 import os
@@ -10,7 +10,13 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 from android_compile_support import SUFFIX, compile_real_android_sources, resolve_jdk_bin
 
 ROOT = Path(__file__).resolve().parents[2]
-CHECKS = ("MobileLiveRefreshChecks", "MobileLiveEpgSessionChecks")
+CHECKS = ("MobileLiveRefreshChecks", "MobileLiveEpgSessionChecks", "MobileLiveCatalogRecoveryChecks")
+CACHE_STUB = """package android.app;
+public class Activity extends android.view.ContextThemeWrapper {
+    public boolean isFinishing() { return false; }
+    public java.io.File getCacheDir() { return new java.io.File(System.getProperty("live.cache")); }
+}
+"""
 
 
 def main():
@@ -20,12 +26,20 @@ def main():
         work_dir = Path(tmp)
         runtime_cp = compile_real_android_sources(
             classes_dir=work_dir / "classes",
+            extra_runtime_stubs={
+                "android/app/Activity.java": CACHE_STUB,
+                "android/os/Handler.java": """package android.os;
+public class Handler {
+    public boolean post(Runnable work) { work.run(); return true; }
+}
+""",
+            },
             work_dir=work_dir,
             test_sources=[ROOT / f"android-mobile/tests/{name}.java" for name in CHECKS],
         )
         for name in CHECKS:
             subprocess.run(
-                [str(resolve_jdk_bin() / ("java" + SUFFIX)), "-Dfile.encoding=UTF-8", "-cp",
+                [str(resolve_jdk_bin() / ("java" + SUFFIX)), "-Dfile.encoding=UTF-8", f"-Dlive.cache={work_dir}", "-cp",
                  os.pathsep.join(str(path) for path in runtime_cp), "com.cloud.movie." + name, str(ROOT)],
                 cwd=ROOT,
                 check=True,

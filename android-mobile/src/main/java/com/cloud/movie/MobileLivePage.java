@@ -544,6 +544,16 @@ final class MobileLivePage {
                 });
     }
 
+    static void onWebsiteSourcesChanged(MainActivity a) {
+        // The subscription observer refreshes the home shell after installation.
+        if (a.current != null && a.current.home && MobileRootShell.activeTab == MobileRootShell.TAB_LIVE) {
+            captureForRelayout();
+            onPageExit();
+            a.liveSession = null;
+        }
+        releasePendingReturnHandoff();
+    }
+
     static void onPageExit() {
         Runnable stop = activeStopPreviewHook;
         if (stop != null) {
@@ -1053,6 +1063,7 @@ final class MobileLivePage {
         ACTIVE_PIP.remove(a);
         page.setTag(LIVE_CATALOG_READY_TAG);
 
+        final int renderedRevision = LiveController.catalogRevision();
         final boolean classicStyle = shell.isClassicChromeStyle();
         String websiteKey = a.current == null ? null : a.current.websiteLiveKey;
         if (a.current != null) a.current.websiteLiveKey = null;
@@ -1333,7 +1344,8 @@ final class MobileLivePage {
 
         final Runnable rememberPreparedPreview =
                 () -> {
-                    if (!previewPrepared[0] || curChannel[0] == null || curStream[0] == null) return;
+                    if (renderedRevision != LiveController.catalogRevision()
+                            || !previewPrepared[0] || curChannel[0] == null || curStream[0] == null) return;
                     int groupIndex =
                             catHolder[0] != null
                                     ? catHolder[0].groups.indexOf(curPreviewGroup[0])
@@ -1602,7 +1614,8 @@ final class MobileLivePage {
 
         final Runnable startPreview =
                 () -> {
-                    if (MobileRootShell.activeTab != MobileRootShell.TAB_LIVE
+                    if (renderedRevision != LiveController.catalogRevision()
+                            || MobileRootShell.activeTab != MobileRootShell.TAB_LIVE
                             || !a.foreground
                             || a.current == null
                             || !a.current.home
@@ -1847,7 +1860,8 @@ final class MobileLivePage {
                                         });
                                 mp.setOnPreparedListener(
                                         player -> {
-                                            if (myPreviewSeq != previewSeq[0]) {
+                                            if (myPreviewSeq != previewSeq[0]
+                                                    || renderedRevision != LiveController.catalogRevision()) {
                                                 return;
                                             }
                                             if (liveStallWatchdogRef[0] != null) {
@@ -2210,7 +2224,7 @@ final class MobileLivePage {
 
         final Runnable adoptReturnHandoff =
                 () -> {
-                    if (!hasPendingReturnHandoff()) return;
+                    if (renderedRevision != LiveController.catalogRevision() || !hasPendingReturnHandoff()) return;
                     if (a.isFinishing()
                             || MobileRootShell.activeTab != MobileRootShell.TAB_LIVE
                             || !a.foreground
@@ -2403,6 +2417,7 @@ final class MobileLivePage {
 
         final Runnable resumePreviewIfIdle =
                 () -> {
+                    if (renderedRevision != LiveController.catalogRevision()) return;
                     ensureLiveSessionHydrated.run();
                     if (hasPendingReturnHandoff()) {
                         adoptReturnHandoff.run();
@@ -2659,7 +2674,8 @@ final class MobileLivePage {
                 enterFullscreenForChannel =
                         (targetCh, targetSt) -> {
                             LiveCatalog.Source activeSrc = curSource[0];
-                            if (activeSrc == null || targetCh == null || targetSt == null) return;
+                            if (renderedRevision != LiveController.catalogRevision()
+                                    || activeSrc == null || targetCh == null || targetSt == null) return;
                             userExplicitlyPickedChannel[0] = true;
                             previewMemory.reset(null);
                             ensureLiveSessionHydrated.run();
@@ -2808,6 +2824,8 @@ final class MobileLivePage {
                             labels,
                             curIdx,
                             idx -> {
+                                if (renderedRevision != LiveController.catalogRevision()
+                                        || ch != curChannel[0] || idx < 0 || idx >= ch.streams.size()) return;
                                 userExplicitlyPickedChannel[0] = true;
                                 previewMemory.reset(null);
                                 failoverAttempts[0] = 0;
@@ -3129,7 +3147,8 @@ final class MobileLivePage {
 
                         row.setOnClickListener(
                                 v -> {
-                                    if (ch.streams.isEmpty()) return;
+                                    if (renderedRevision != LiveController.catalogRevision()
+                                            || ch.streams.isEmpty()) return;
                                     userExplicitlyPickedChannel[0] = true;
                                     previewMemory.reset(null);
                                     failoverAttempts[0] = 0;
@@ -3159,7 +3178,8 @@ final class MobileLivePage {
                                 });
                         row.setOnLongClickListener(
                                 v -> {
-                                    if (ch.streams.isEmpty()) return true;
+                                    if (renderedRevision != LiveController.catalogRevision()
+                                            || ch.streams.isEmpty()) return true;
                                     curSource[0] = sources.get(srcIdx[0]);
                                     LiveCatalog.Stream targetSt =
                                             ch == curChannel[0] && curStream[0] != null
@@ -3389,6 +3409,7 @@ final class MobileLivePage {
 
         loadCatalog[0] =
                 () -> {
+                    if (renderedRevision != LiveController.catalogRevision()) return;
                     final int myReq = ++reqSeq[0];
                     srcRow.removeAllViews();
                     for (int i = 0; i < sources.size(); i++) {
@@ -3434,8 +3455,10 @@ final class MobileLivePage {
                         MobileMotion.bindPress(chipView, 0.94f);
                         chipView.setOnClickListener(
                                 v -> {
-                                    if (idx == srcIdx[0] && catHolder[0] != null) return;
+                                    if (renderedRevision != LiveController.catalogRevision()
+                                            || (idx == srcIdx[0] && catHolder[0] != null)) return;
                                     stopPreview.run();
+                                    a.liveSession = null;
                                     resetStageHud.run();
                                     userExplicitlyPickedChannel[0] = false;
                                     srcIdx[0] = idx;
@@ -3499,6 +3522,7 @@ final class MobileLivePage {
                                 if (a.isFinishing()
                                         || ticket != a.generation
                                         || myReq != reqSeq[0]
+                                        || renderedRevision != LiveController.catalogRevision()
                                         || catalog == null) {
                                     return;
                                 }
@@ -3780,6 +3804,7 @@ final class MobileLivePage {
                                             a,
                                             selSrc,
                                             catalog,
+                                            forceRefreshNow,
                                             () -> {
                                                 if (!a.isFinishing()
                                                         && catHolder[0] == catalog) {
@@ -3834,17 +3859,28 @@ final class MobileLivePage {
                                             a,
                                             selSrc,
                                             forceRefreshNow,
-                                            (waveCat, isFinal) ->
-                                                    a.ui.post(
-                                                            () ->
-                                                                    applyWaveOnUi.onCatalogWave(
-                                                                            waveCat, isFinal)));
+                                            new LiveController.CatalogWaveListener() {
+                                                @Override public void onCatalogWave(
+                                                        LiveCatalog.Catalog wave, boolean last) {
+                                                    a.ui.post(() -> applyWaveOnUi.onCatalogWave(wave, last));
+                                                }
+
+                                                @Override public void onRefreshFailed(Exception error) {
+                                                    a.ui.post(() -> {
+                                                        if (!a.isFinishing() && ticket == a.generation
+                                                                && myReq == reqSeq[0]
+                                                                && renderedRevision == LiveController.catalogRevision())
+                                                            a.toast("已保留上次频道。" + LiveCatalog.loadFailure(error));
+                                                    });
+                                                }
+                                            });
                                 } catch (Exception e) {
                                     a.ui.post(
                                             () -> {
                                                 if (a.isFinishing()
                                                         || ticket != a.generation
-                                                        || myReq != reqSeq[0]) return;
+                                                        || myReq != reqSeq[0]
+                                                        || renderedRevision != LiveController.catalogRevision()) return;
                                                 if (catHolder[0] != null) return;
                                                 stopPreview.run();
                                                 curSource[0] = null;
@@ -3866,7 +3902,6 @@ final class MobileLivePage {
 
         refreshActionRef[0] =
                 () -> {
-                    LiveController.clearCatalogCache();
                     catHolder[0] = null;
                     forceNextRefresh[0] = true;
                     loadCatalog[0].run();
