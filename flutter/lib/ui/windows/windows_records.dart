@@ -222,7 +222,7 @@ class _RecordsState extends State<WindowsRecords> {
                                       : () => library.resolve(
                                           conflict['stamp'], false),
                                   child: const Text('采用网站记录')),
-                              if (conflict['kind'] != 'clearEpisode')
+                              if (!library.lockedConflict(conflict))
                                 TextButton(
                                     onPressed: busy
                                         ? null

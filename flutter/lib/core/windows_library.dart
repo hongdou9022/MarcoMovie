@@ -8,6 +8,7 @@ import 'package:flutter/foundation.dart';
 import 'cloudtv_windows.dart' show CloudFailure, CloudReply;
 import 'models.dart';
 import 'windows_catalog.dart';
+import 'windows_episode_map.dart';
 
 typedef WindowsApi = Future<CloudReply> Function(
     String method, String path, Map<String, dynamic>? data,
@@ -27,7 +28,7 @@ String _uuid([List<int>? hash]) {
 String windowsEpisode(WatchHistoryEntry h) {
   final name = h.episode.trim().toLowerCase();
   if (name == '正片' || name == 'feature') return 'feature';
-  if (RegExp(r'^s\d{1,3}e\d{1,5}$').hasMatch(name)) return name;
+  if (RegExp(r'^s\d{1,3}-?e\d{1,5}$').hasMatch(name)) return name;
   final n =
       RegExp(r'^(?:第|ep(?:isode)?\s*)?(\d{1,5})[集话話期]?$').firstMatch(name);
   if (n != null) return 'ep-${int.parse(n[1]!)}';
@@ -117,11 +118,16 @@ class WindowsLibrary extends ChangeNotifier {
     return '${catalog.prefix}${catalog.aliases[key] ?? key}';
   }
 
-  bool _valid(Json src) =>
-      src['status'] != 'disputed' &&
-      (src['scope']?['kind'] ?? 'whole') == 'whole' &&
-      (src['mapping']?['mode'] ?? 'identity') == 'identity' &&
-      (src['mapping']?['exceptions'] ?? []).isEmpty;
+  bool _valid(Json src) => WindowsEpisodeMap.supported(src);
+  List<Json> _candidates(String key, String kind, Json row) {
+    final list = _sources[key] ?? [];
+    if (kind != 'play' || list.isEmpty) return list;
+    final episode = windowsEpisode(WatchHistoryEntry.fromJson(row));
+    return list
+        .where((source) => WindowsEpisodeMap.canonical(source, episode) != null)
+        .toList();
+  }
+
   final _sources = <String, List<Json>>{};
   final _progress = <String, Json>{};
   String _coord(Json v) =>
@@ -149,7 +155,9 @@ class WindowsLibrary extends ChangeNotifier {
         final sources = (byMedia[m] ?? [])
             .where((s) =>
                 _valid(s) &&
-                (kind == 'favorite' || s['editionId'] == v['editionId']))
+                (kind == 'favorite' ||
+                    s['editionId'] == v['editionId'] &&
+                        WindowsEpisodeMap.local(s, v['episodeId']) != null))
             .toList();
         final source = sources
                 .where((s) =>
@@ -169,7 +177,9 @@ class WindowsLibrary extends ChangeNotifier {
               site: site, id: id, title: title, updated: v['addedAt']);
         } else {
           final p = _progress[_coord(v)];
-          final String ep = v['episodeId'];
+          final String ep = source == null
+              ? v['episodeId']
+              : WindowsEpisodeMap.local(source, v['episodeId'])!;
           hist[key] = WatchHistoryEntry(
               site: site,
               id: id,
@@ -222,7 +232,7 @@ class WindowsLibrary extends ChangeNotifier {
       {bool remove = false, bool anchor = false}) async {
     if (!owns(row['site'])) return;
     final old = pending[target];
-    final candidates = _sources[key] ?? [];
+    final candidates = _candidates(key, kind, row);
     final src = candidates.length == 1 ? candidates.single : null;
     final media = src?['mediaId'];
     final stamp = _uuid();
@@ -314,8 +324,10 @@ class WindowsLibrary extends ChangeNotifier {
     if (pending.values.any((e) =>
         e['kind'] == 'play' &&
         e['media'] == p['mediaId'] &&
-        windowsEpisode(WatchHistoryEntry.fromJson(e['row'])) == p['episodeId']))
-      return false;
+        _candidates(e['key'], 'play', e['row']).any((s) =>
+            WindowsEpisodeMap.canonical(
+                s, windowsEpisode(WatchHistoryEntry.fromJson(e['row']))) ==
+            p['episodeId']))) return false;
     pending[target] = {
       'target': target,
       'stamp': _uuid(),
@@ -331,13 +343,24 @@ class WindowsLibrary extends ChangeNotifier {
     return true;
   }
 
+  bool lockedConflict(Json edit) =>
+      edit['kind'] == 'clearEpisode' ||
+      const {'分集映射超出范围', '影片时长不符，请核对版本', '来源已变更或需确认版本', '本机记录不含可同步的公开标识'}
+          .contains(edit['conflict']);
+
   String describeConflict(Json edit) {
     if (edit['kind'] == 'clearEpisode') return '进度已变化。请保留网站记录，重新选择要清除的单集。';
+    if (lockedConflict(edit)) return edit['conflict'] as String;
     if (edit['kind'] != 'play') return '网站与本机的改动不一致，离开此页会保留双方记录。';
     final h = WatchHistoryEntry.fromJson(edit['row']);
-    final s = _sources[h.key]?.firstOrNull;
-    final remote = _progress[
-        jsonEncode([s?['mediaId'], s?['editionId'], windowsEpisode(h)])];
+    final s = _candidates(h.key, 'play', edit['row']).firstOrNull;
+    final remote = s == null
+        ? null
+        : _progress[jsonEncode([
+            s['mediaId'],
+            s['editionId'],
+            WindowsEpisodeMap.canonical(s, windowsEpisode(h))
+          ])];
     String clock(int ms) =>
         '${ms ~/ 60000}:${((ms ~/ 1000) % 60).toString().padLeft(2, '0')}';
     final other = remote == null ? '版本待核对' : clock(remote['positionMs']);
@@ -349,7 +372,7 @@ class WindowsLibrary extends ChangeNotifier {
         .where((v) => v['stamp'] == stamp && v['conflict'] != null)
         .firstOrNull;
     if (e == null || !active) return;
-    if (local && e['kind'] == 'clearEpisode') return;
+    if (local && lockedConflict(e)) return;
     if (local) {
       e.remove('conflict');
       e['observed'] = cursor ?? 0;
@@ -527,7 +550,10 @@ class WindowsLibrary extends ChangeNotifier {
         RegExp(r'[\x00-\x1f\x7f]').hasMatch(title)) {
       throw const CloudFailure(409, '本机记录不含可同步的公开标识');
     }
-    final candidates = _sources[key] ?? [];
+    final candidates = _candidates(key, edit['kind'], row);
+    if (candidates.isEmpty && (_sources[key]?.isNotEmpty ?? false)) {
+      throw const CloudFailure(409, '分集映射超出范围');
+    }
     final source = candidates.firstOrNull;
     if (candidates.length > 1 ||
         source != null && !_valid(source) ||
@@ -595,7 +621,9 @@ class WindowsLibrary extends ChangeNotifier {
       ];
     }
     final h = WatchHistoryEntry.fromJson(row);
-    final episode = windowsEpisode(h);
+    final local = windowsEpisode(h);
+    final episode =
+        source == null ? local : WindowsEpisodeMap.canonical(source, local)!;
     final pointer = <String, dynamic>{
       'episodeId': episode,
       'editionId': edition,
@@ -609,6 +637,16 @@ class WindowsLibrary extends ChangeNotifier {
     };
     final coord = jsonEncode([media, edition, episode]);
     final previous = _progress[coord];
+    // Check before takeover. A different cut must not take ownership of
+    // another device's playback session and only then fail its first update.
+    final priorDuration = previous?['durationMs'];
+    if (priorDuration is int &&
+        priorDuration > 0 &&
+        h.duration > 0 &&
+        (priorDuration - h.duration).abs() >
+            max(120000, min(priorDuration, h.duration) * 0.05)) {
+      throw const CloudFailure(409, '影片时长不符，请核对版本');
+    }
     final rev = previous == null ? 0 : _rev('progress', previous['progressId']);
     if (previous != null &&
         previous['completed'] == true &&

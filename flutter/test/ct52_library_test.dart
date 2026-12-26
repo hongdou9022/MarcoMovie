@@ -22,14 +22,16 @@ WindowsCatalog profile() => WindowsCatalog('owner')
       }),
       null);
 WatchHistoryEntry h(int position,
-        {String episode = '第03集', String vod = 'sample'}) =>
+        {String episode = '第03集',
+        String vod = 'sample',
+        int duration = 300000}) =>
     WatchHistoryEntry(
         site: 'ct@owner@ct_movie',
         title: '合成剧',
         id: vod,
         episode: episode,
         position: position,
-        duration: 300000,
+        duration: duration,
         updated: position);
 
 void main() {
@@ -204,6 +206,27 @@ void main() {
     await v2.sync(api(2), 'v2');
     expect(v2.episodes, isEmpty);
     expect(v2.history.single.position, 0);
+    final mapped = desktop();
+    await mapped.sync(api(3), 'mapped');
+    expect(mapped.history.single.episode, '第17集', reason: mapped.status);
+    expect(mapped.history.single.position, 33000);
+    await mapped.record(
+        h(44000, episode: '第17集', vod: 'example', duration: 2700000),
+        event: true);
+    await mapped.sync(api(3), 'mapped');
+    expect(mapped.conflicts, isEmpty, reason: mapped.status);
+    expect(mapped.episodes.single['episodeId'], 's02-e005');
+    expect(mapped.episodes.single['positionMs'], 44000);
+    final beforeMismatch = writes;
+    await mapped.record(h(65000, episode: '第17集', vod: 'example'), event: true);
+    await mapped.sync(api(3), 'mapped');
+    expect(mapped.conflicts.single['conflict'], contains('时长'));
+    expect(writes, beforeMismatch);
+    await mapped.resolve(mapped.conflicts.single['stamp'], false);
+    await mapped.record(h(10000, episode: '第25集', vod: 'example'), event: true);
+    await mapped.sync(api(3), 'mapped');
+    expect(mapped.conflicts.single['conflict'], '分集映射超出范围');
+    expect(mapped.episodes, hasLength(1));
     for (final path in [
       'drive-settings/device',
       'media-settings/device',
