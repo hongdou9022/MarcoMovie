@@ -205,13 +205,6 @@ public actor CloudTVAccount {
             let r=try await authorized(path,method:"PATCH",payload:delta,matching:"\"\(v)\"");if r.status==412 && attempt==0{profile=try Self.parse(try await authorized(path));continue};profile=try Self.parse(r);break}}
         guard originGeneration==generation,let fields=profile["fields"] as? [String:Any] else{throw CloudTVError.accountChanged};return try JSONSerialization.data(withJSONObject:fields)
     }
-    /// Returns only the authenticated catalog's allowlisted origin; native playback never copies API credentials there.
-    public func danmuOrigin(for subscription:String) async throws -> String? {
-        guard let o=owner, subscription=="cloudtv-managed:"+o else{return nil}
-        let reply=try Self.parse(try await authorized("/api/v2/me/danmu-provider"))
-        guard owner==o,reply["credentials"] as? String == "none",let raw=reply["origin"] as? String else{return nil}
-        return try Self.base(raw).absoluteString
-    }
     public func devices() async throws -> Data {let r=try await authorized("/api/v2/pairs");guard r.status==200 else{throw CloudTVError.status(r.status)};return r.bytes}
     public func sendPlayback(_ ref:Data) async throws -> String {let r=try Self.parse(try await authorized("/api/v2/pushes",method:"POST",payload:ref));guard let msg=r["messageId"] as? String else{throw CloudTVError.invalid};return msg}
     public func outcome(_ id:String) async throws -> String {guard UUID(uuidString:id) != nil else{throw CloudTVError.invalid};let r=try Self.parse(try await authorized("/api/v2/pushes/"+id));return r["status"] as? String ?? "failed"}

@@ -131,7 +131,14 @@ public final class SplitMiniPlayerViewController: UIViewController,
     private var isSwitchingDepot = false
     private var hasTriggeredInitialMiniAutoPlay = false
 
-    private var isMiniPlaying: Bool = false
+    private var isMiniPlaying: Bool = false {
+        didSet { if oldValue != isMiniPlaying { syncMiniDanmuClock() } }
+    }
+    private let miniDanmu = DanmakuMetalLayerView()
+    private var miniDanmuTask: Task<Void,Never>?
+    private var miniDanmuKey: String?
+    private var miniDanmuWindow: Int?
+    private var miniDanmuSettings = DanmuSettings()
     private var isMiniMuted: Bool = false
     private var miniControlsVisible: Bool = true
     private var isEscalatingSilently: Bool = false
@@ -446,6 +453,7 @@ public final class SplitMiniPlayerViewController: UIViewController,
     }
 
     deinit {
+        miniDanmuTask?.cancel()
         detailTask?.cancel()
         aggregationTask?.cancel()
         metadataScrapeTask?.cancel()
@@ -962,6 +970,7 @@ public final class SplitMiniPlayerViewController: UIViewController,
 
     public override func viewDidAppear(_ animated: Bool) {
         super.viewDidAppear(animated)
+        loadMiniDanmuIfNeeded()
         if let nav = navigationController {
             if nav.topViewController === self && !nav.isNavigationBarHidden {
                 nav.setNavigationBarHidden(true, animated: false)
@@ -980,6 +989,7 @@ public final class SplitMiniPlayerViewController: UIViewController,
 
     public override func viewWillDisappear(_ animated: Bool) {
         super.viewWillDisappear(animated)
+        clearMiniDanmu()
         persistManagedProgress(force: true)
         if let popGesture = navigationController?.interactivePopGestureRecognizer,
            popGesture.delegate === self
@@ -1952,6 +1962,17 @@ public final class SplitMiniPlayerViewController: UIViewController,
         miniPlayerVideoHostView.translatesAutoresizingMaskIntoConstraints = false
         miniPlayerVideoHostView.backgroundColor = .black
         miniStageMediaArea.addSubview(miniPlayerVideoHostView)
+        miniDanmu.translatesAutoresizingMaskIntoConstraints = false
+        miniDanmu.isUserInteractionEnabled = false
+        miniDanmu.isDanmakuEnabled = false
+        miniStageMediaArea.addSubview(miniDanmu)
+        let guide = miniStageMediaArea.safeAreaLayoutGuide
+        NSLayoutConstraint.activate([
+            miniDanmu.topAnchor.constraint(equalTo:guide.topAnchor),
+            miniDanmu.leadingAnchor.constraint(equalTo:guide.leadingAnchor),
+            miniDanmu.trailingAnchor.constraint(equalTo:guide.trailingAnchor),
+            miniDanmu.bottomAnchor.constraint(equalTo:guide.bottomAnchor)
+        ])
 
         // 2. HD backdrop preview until first video frame renders
         miniStagePosterView.translatesAutoresizingMaskIntoConstraints = false
@@ -3142,6 +3163,7 @@ public final class SplitMiniPlayerViewController: UIViewController,
         attemptedLineIndicesForCurrentEpisode.removeAll()
         sharedPlaybackSession.isStreamLoaded = false
         sharedPlaybackSession.loadedStreamKey = ""
+        clearMiniDanmu()
         if sharedPlaybackSession.activeEngineMode == .mpv {
             sharedPlaybackSession.mpvMetalView.resetEngineForRecovery()
         }
@@ -4709,6 +4731,7 @@ public final class SplitMiniPlayerViewController: UIViewController,
         let liveMode = isLiveRoomDetail
         miniResolveTask?.cancel()
         isSessionHandedOffToFullscreen = true
+        clearMiniDanmu()
 
         sharedPlaybackSession.syncedSite = activeSite
         sharedPlaybackSession.syncedVideo = displayVideo
@@ -7008,10 +7031,90 @@ public final class SplitMiniPlayerViewController: UIViewController,
         prewarmFocusedEpisode()
     }
 
+    private func clearMiniDanmu() {
+        miniDanmuTask?.cancel()
+        miniDanmuTask = nil
+        miniDanmuKey = nil
+        miniDanmuWindow = nil
+        miniDanmu.isDanmakuEnabled = false
+        miniDanmu.clear()
+    }
+
+    private func syncMiniDanmuClock() {
+        guard !isSessionHandedOffToFullscreen, miniDanmuKey != nil else { return }
+        let session = sharedPlaybackSession
+        let playing = isMiniPlaying && !session.isBuffering
+        if let window = miniDanmuWindow, window != DanmuTrack.window(session.currentPositionMs,miniDanmuSettings) {
+            miniDanmuKey = nil
+            loadMiniDanmuIfNeeded()
+        }
+        miniDanmu.setPaused(!playing)
+        miniDanmu.updatePlaybackTime(ms:session.currentPositionMs,isPlaying:playing)
+    }
+
+    private func loadMiniDanmuIfNeeded() {
+        let session = sharedPlaybackSession
+        let context = session.currentContext
+        let key = session.loadedStreamKey
+        guard session.isStreamLoaded, !key.isEmpty, key != miniDanmuKey, !isSessionHandedOffToFullscreen,
+              viewIfLoaded?.window != nil, !context.isLive, !context.demoPreviewMode, !context.isPrivate,
+              let site = context.site, CloudTVScope.shared.accepts(site.subscriptionId),
+              context.lines.indices.contains(session.currentLineIndex) else { return }
+        let episodes = context.lines[session.currentLineIndex].episodes
+        guard episodes.indices.contains(session.currentEpisodeIndex) else { return }
+        let episode = episodes[session.currentEpisodeIndex]
+        let settings = store.storage.danmuSettings()
+        guard settings.enabled else { return }
+        miniDanmuSettings = settings
+        miniDanmuKey = key
+        if miniDanmuWindow != nil { miniDanmuWindow = DanmuTrack.window(session.currentPositionMs,settings) }
+        miniDanmu.isDanmakuEnabled = true
+        miniDanmu.applySettings(settings)
+        let config = store.config.effectiveDanmakuUrls(for:site,isPrivate:false)
+        var candidates = session.currentResolvedPlayback?.danmakuUrls ?? []
+        for template in config {
+            if let value = DanmuService.resolveSubscriptionDanmakuCandidate(template:template,
+                episodeUrl:episode.url,videoTitle:context.video.title), !candidates.contains(value) {
+                candidates.append(value)
+            }
+        }
+        let url = session.currentOriginalStreamURL
+        let headers = session.currentResolvedHeaders
+        let position = session.currentPositionMs
+        let state = store
+        miniDanmuTask?.cancel()
+        miniDanmuTask = Task { [weak self] in
+            var track: DanmuTrack?
+            if !candidates.isEmpty {
+                let resolved = await state.cmsClient.resolveDanmakuProxyCandidates(candidates,site:site,storage:state.storage)
+                if !Task.isCancelled, let loaded = await state.danmuService.loadSourceDanmakuChain(
+                    candidates:resolved,videoUrl:url,videoHeaders:headers,settings:settings) {
+                    track = DanmuTrack(comments:loaded.comments)
+                }
+            }
+            if track == nil && !Task.isCancelled {
+                var effective = settings
+                let origins = DanmuService.extractSubscriptionDanmuServerOrigins(from:config)
+                effective.serverUrls = ([settings.serverUrls] + origins).joined(separator:"\n")
+                track = try? await state.danmuService.automaticTrack(title:context.video.title,year:context.video.year,
+                    episode:episode,settings:effective,subscription:site.subscriptionId,positionMs:position,isPrivate:false)
+            }
+            guard let self, let track, !Task.isCancelled, self.miniDanmuKey == key,
+                  self.sharedPlaybackSession.loadedStreamKey == key, !self.isSessionHandedOffToFullscreen,
+                  CloudTVScope.shared.accepts(site.subscriptionId) else { return }
+            self.miniDanmuWindow = track.window
+            if track.window == nil || track.window == DanmuTrack.window(self.sharedPlaybackSession.currentPositionMs,settings) {
+                self.miniDanmu.load(comments:track.comments)
+            }
+            self.syncMiniDanmuClock()
+        }
+    }
+
     private func markMiniStreamLoadedAndRevealVideo() {
         hasPlaybackErroredForCurrentLoad = false
         sharedPlaybackSession.isStreamLoaded = true
         sharedPlaybackSession.isBuffering = false
+        loadMiniDanmuIfNeeded()
         hideNetdiskAuthOverlay()
         hideMiniPlaybackErrorOverlay()
         miniLoadingSpinner.stopAnimating()
@@ -7050,6 +7153,7 @@ public final class SplitMiniPlayerViewController: UIViewController,
         if durationMs > 0 { sharedPlaybackSession.currentDurationMs = durationMs }
         sharedPlaybackSession.currentBufferedMs = bufferedMs
         persistManagedProgress(force: false)
+        syncMiniDanmuClock()
         sharedPlaybackSession.reportEmbyProgress(positionMs: positionMs, isPaused: !isMiniPlaying)
         if isDuoTabletopLayoutActive {
             refreshTabletopControlDeckUI()
@@ -7069,6 +7173,7 @@ public final class SplitMiniPlayerViewController: UIViewController,
         guard !isSessionHandedOffToFullscreen, sharedPlaybackSession.activeEngineMode == .avplayer else { return }
         if isBuffering { routeObservation.event(.stall) }
         sharedPlaybackSession.isBuffering = isBuffering
+        syncMiniDanmuClock()
         if isBuffering {
             miniLoadingSpinner.startAnimating()
         } else {
@@ -7187,6 +7292,7 @@ public final class SplitMiniPlayerViewController: UIViewController,
         if durationMs > 0 { sharedPlaybackSession.currentDurationMs = durationMs }
         sharedPlaybackSession.currentBufferedMs = bufferedMs
         persistManagedProgress(force: false)
+        syncMiniDanmuClock()
         sharedPlaybackSession.reportEmbyProgress(positionMs: positionMs, isPaused: !isMiniPlaying)
         if isDuoTabletopLayoutActive {
             refreshTabletopControlDeckUI()
@@ -7206,6 +7312,7 @@ public final class SplitMiniPlayerViewController: UIViewController,
         guard !isSessionHandedOffToFullscreen, sharedPlaybackSession.activeEngineMode == .mpv else { return }
         if isBuffering { routeObservation.event(.stall) }
         sharedPlaybackSession.isBuffering = isBuffering
+        syncMiniDanmuClock()
         if isBuffering {
             miniLoadingSpinner.startAnimating()
         } else {
@@ -7230,6 +7337,7 @@ public final class SplitMiniPlayerViewController: UIViewController,
         isMiniPlaying = isPlaying
         sharedPlaybackSession.isPlaying = isPlaying
         sharedPlaybackSession.isBuffering = isBuffering
+        syncMiniDanmuClock()
         if wasPlaying != isPlaying {
             sharedPlaybackSession.reportEmbyProgress(
                 positionMs: sharedPlaybackSession.currentPositionMs,

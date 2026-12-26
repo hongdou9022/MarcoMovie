@@ -65,6 +65,9 @@ public final class DanmakuMetalLayerView: UIView {
     }
 
     private var comments: [DanmuComment] = []
+    private var original: [DanmuComment] = []
+    private var measuredSizes = [String:CGSize]()
+    private var lastCanvas = CGSize.zero
     private var nextCommentIndex: Int = 0
     private var blockFilter = DanmuBlockFilter(rules: [])
 
@@ -151,6 +154,13 @@ public final class DanmakuMetalLayerView: UIView {
 
     public override func layoutSubviews() {
         super.layoutSubviews()
+        if lastCanvas != bounds.size {
+            if lastCanvas != .zero {
+                recycleAllActiveNodes()
+                seekCursor(toMs:currentInterpolatedTimeMs())
+            }
+            lastCanvas = bounds.size
+        }
         realignPinnedNodesAfterBoundsChange()
     }
 
@@ -160,9 +170,8 @@ public final class DanmakuMetalLayerView: UIView {
     public func load(comments newComments: [DanmuComment]) {
         recycleAllActiveNodes()
         blockFilter = DanmuBlockFilter(rules: settings.blockRules)
-        comments = newComments
-            .filter { !$0.text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty && !blockFilter.shouldBlock($0.text) }
-            .sorted { $0.timeMs < $1.timeMs }
+        original = DanmuSegmentCache.normalized(newComments)
+        comments = original.filter { !blockFilter.shouldBlock($0.text) }
         seekCursor(toMs: currentInterpolatedTimeMs())
         updateDisplayLinkActivity()
     }
@@ -202,7 +211,9 @@ public final class DanmakuMetalLayerView: UIView {
     }
 
     public func clear() {
+        original.removeAll()
         comments.removeAll()
+        measuredSizes.removeAll()
         nextCommentIndex = 0
         lastSubmittedPlaybackMs = -1
         playbackAnchorMs = 0
@@ -213,6 +224,9 @@ public final class DanmakuMetalLayerView: UIView {
     public func applySettings(_ newSettings: DanmuSettings) {
         let offsetChanged = newSettings.timeOffsetMs != settings.timeOffsetMs
         let blockRulesChanged = newSettings.blockRules != settings.blockRules
+        let geometryChanged = newSettings.fontSize != settings.fontSize || newSettings.maxRows != settings.maxRows
+            || newSettings.displayArea != settings.displayArea
+        if geometryChanged { measuredSizes.removeAll() }
         settings = newSettings
         blockFilter = DanmuBlockFilter(rules: newSettings.blockRules)
 
@@ -232,10 +246,9 @@ public final class DanmakuMetalLayerView: UIView {
         }
         CATransaction.commit()
 
-        if blockRulesChanged && !comments.isEmpty {
-            comments = comments.filter { !blockFilter.shouldBlock($0.text) }
-            seekCursor(toMs: currentInterpolatedTimeMs())
-        } else if offsetChanged {
+        if blockRulesChanged { comments = original.filter { !blockFilter.shouldBlock($0.text) } }
+        if blockRulesChanged || offsetChanged || geometryChanged {
+            recycleAllActiveNodes()
             seekCursor(toMs: currentInterpolatedTimeMs())
         }
         updateDisplayLinkActivity()
@@ -285,7 +298,7 @@ public final class DanmakuMetalLayerView: UIView {
             && !isExternallyPaused
             && !isAppBackgrounded
             && window != nil
-            && (isPlaybackPlaying || !activeNodes.isEmpty)
+            && isPlaybackPlaying && (!comments.isEmpty || !activeNodes.isEmpty)
 
         if shouldRun {
             ensureDisplayLink()
@@ -311,7 +324,7 @@ public final class DanmakuMetalLayerView: UIView {
         }
         lastFrameTimestamp = now
 
-        guard isDanmakuEnabled && !isExternallyPaused && !isAppBackgrounded else {
+        guard isDanmakuEnabled && isPlaybackPlaying && !isExternallyPaused && !isAppBackgrounded else {
             updateDisplayLinkActivity()
             return
         }
@@ -328,8 +341,10 @@ public final class DanmakuMetalLayerView: UIView {
                     timeOffsetMs: settings.timeOffsetMs
                 )
             )
-            var emittedThisFrame = 0
-            while nextCommentIndex < comments.count && emittedThisFrame < 6 {
+            let budget = max(6,min(16,Int(bounds.height / max(16,CGFloat(settings.fontSize) * 2))))
+            var inspected = 0
+            while nextCommentIndex < comments.count && inspected < budget {
+                inspected += 1
                 let candidate = comments[nextCommentIndex]
                 let commentTimeMs = Int64(candidate.timeMs)
                 if commentTimeMs > effectiveMs {
@@ -339,7 +354,6 @@ public final class DanmakuMetalLayerView: UIView {
                 // Skip stale comments older than 1.2s behind the effective playhead.
                 if effectiveMs >= 0 && effectiveMs - commentTimeMs <= 1_200 {
                     spawnCommentIfPossible(candidate, allowOverflowFallback: false)
-                    emittedThisFrame += 1
                 }
             }
         }
@@ -414,11 +428,18 @@ public final class DanmakuMetalLayerView: UIView {
 
         let fontSize = CGFloat(settings.fontSize)
         let attributed = makeAttributedText(for: comment, fontSize: fontSize)
-        let measured = attributed.boundingRect(
-            with: CGSize(width: CGFloat.greatestFiniteMagnitude, height: fontSize * 1.6),
-            options: [.usesLineFragmentOrigin, .usesFontLeading],
-            context: nil
-        )
+        let measured: CGSize
+        if let cached = measuredSizes[comment.text] {
+            measured = cached
+        } else {
+            measured = attributed.boundingRect(
+                with: CGSize(width: CGFloat.greatestFiniteMagnitude, height: fontSize * 1.6),
+                options: [.usesLineFragmentOrigin, .usesFontLeading],
+                context: nil
+            ).size
+            if measuredSizes.count >= 512 { measuredSizes.removeAll(keepingCapacity:true) }
+            measuredSizes[comment.text] = measured
+        }
         let itemWidth = ceil(measured.width) + 12.0
         let itemHeight = ceil(max(measured.height, fontSize * 1.32)) + 4.0
         let laneHeight = ceil(fontSize * 1.42) + 6.0
@@ -693,7 +714,7 @@ public final class DanmakuMetalLayerView: UIView {
         while low < high {
             let mid = (low + high) >> 1
             let commentTimeMs = Int64(comments[mid].timeMs)
-            if commentTimeMs < effectiveTargetMs {
+            if commentTimeMs < effectiveTargetMs - 250 {
                 low = mid + 1
             } else {
                 high = mid

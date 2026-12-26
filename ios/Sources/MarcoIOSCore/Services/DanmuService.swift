@@ -1168,19 +1168,7 @@ public final class DanmuSegmentCache: @unchecked Sendable {
         sessionId: String,
         initialPositionMs: Int = 0
     ) {
-        let sortedInput = items.sorted { lhs, rhs in
-            if lhs.timeMs != rhs.timeMs { return lhs.timeMs < rhs.timeMs }
-            return lhs.id < rhs.id
-        }
-        var seen = Set<String>()
-        var normalized: [DanmuComment] = []
-        normalized.reserveCapacity(min(sortedInput.count, Self.maxTotalItems))
-        for item in sortedInput {
-            let trimmedText = item.text.trimmingCharacters(in: .whitespacesAndNewlines)
-            guard item.timeMs >= 0, !trimmedText.isEmpty, seen.insert(item.id).inserted else { continue }
-            normalized.append(item)
-            if normalized.count >= Self.maxTotalItems { break }
-        }
+        let normalized = Self.normalized(items)
 
         lock.lock()
         windows.removeAll()
@@ -1202,14 +1190,7 @@ public final class DanmuSegmentCache: @unchecked Sendable {
 
     public func putWindow(_ windowIndex: Int, items: [DanmuComment]) {
         guard windowIndex >= 0 else { return }
-        let capped = Array(
-            items
-                .sorted { lhs, rhs in
-                    if lhs.timeMs != rhs.timeMs { return lhs.timeMs < rhs.timeMs }
-                    return lhs.id < rhs.id
-                }
-                .prefix(Self.maxWindowItems)
-        )
+        let capped = Self.normalized(items,limit:Self.maxWindowItems)
         lock.lock()
         putWindowLocked(windowIndex, items: capped)
         lock.unlock()
@@ -1322,7 +1303,7 @@ public final class DanmuSegmentCache: @unchecked Sendable {
         }
         var out: [DanmuComment] = []
         var i = lo
-        while i < sorted.count && out.count < maxWindowItems {
+        while i < sorted.count {
             let item = sorted[i]
             if item.timeMs >= endMs { break }
             if item.timeMs >= startMs {
@@ -1330,7 +1311,7 @@ public final class DanmuSegmentCache: @unchecked Sendable {
             }
             i += 1
         }
-        return out
+        return sample(out,limit:maxWindowItems)
     }
 }
 
@@ -1609,6 +1590,7 @@ public final class DanmuService: @unchecked Sendable {
     )
 
     private let session: URLSession
+    let hotTracks = DanmuHotTracks()
     private let directSession: URLSession
     private let ownsSession: Bool
 
@@ -1754,15 +1736,18 @@ public final class DanmuService: @unchecked Sendable {
     public func searchEpisodes(
         title: String,
         episodeIndex: Int = 0,
-        settings: DanmuSettings
+        settings: DanmuSettings,
+        year: String = "",
+        episodeName: String = ""
     ) async throws -> [DanmuMatchCandidate] {
         let origins = Self.parseConfiguredOrigins(settings.serverUrls)
         guard !origins.isEmpty else { return [] }
-        let cleanTitle = EpisodeScraperService.cleanSeriesTitle(title)
+        let cleanTitle = DanmuIdentity.title(title,year:year)?.0 ?? ""
         guard !cleanTitle.isEmpty else { return [] }
 
         var allCandidates: [DanmuMatchCandidate] = []
         for origin in origins {
+            try Task.checkCancellation()
             let apiPath = "/api/v2/search/episodes"
             var allowed = CharacterSet.urlQueryAllowed
             allowed.remove(charactersIn: "&+=?#/")
@@ -1777,6 +1762,7 @@ public final class DanmuService: @unchecked Sendable {
 
             guard let (data, resp) = try? await session.marcoData(for: req),
                   let http = resp as? HTTPURLResponse, (200...299).contains(http.statusCode),
+                  data.count <= Self.maxPayloadBytes,
                   let obj = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any],
                   let animes = obj["animes"] as? [[String: Any]]
             else { continue }
@@ -1785,11 +1771,16 @@ public final class DanmuService: @unchecked Sendable {
                 let animeId = stringVal(anime["animeId"])
                 let animeTitle = stringVal(anime["animeTitle"])
                 let episodes = (anime["episodes"] as? [[String: Any]]) ?? []
-                for (idx, ep) in episodes.enumerated() {
+                let release = DanmuIdentity.year(stringVal(anime["startDate"]),fallback:stringVal(anime["year"]))
+                for ep in episodes {
                     let epId = stringVal(ep["episodeId"])
                     let epTitle = stringVal(ep["episodeTitle"])
                     guard !epId.isEmpty else { continue }
-                    let score: Double = (episodeIndex > 0 && idx + 1 == episodeIndex) ? 1.0 : 0.7
+                    let score = DanmuIdentity.score(title:title,year:year,
+                        episode:episodeName.isEmpty ? String(episodeIndex) : episodeName,
+                        candidate:animeTitle,release:release,label:epTitle,
+                        declared:stringVal(ep["episodeNumber"] ?? ep["episodeIndex"]))
+                    if !episodeName.isEmpty && score == 0 { continue }
                     allCandidates.append(
                         DanmuMatchCandidate(
                             sourceOrigin: origin,
@@ -1797,12 +1788,12 @@ public final class DanmuService: @unchecked Sendable {
                             animeTitle: animeTitle,
                             episodeId: epId,
                             episodeTitle: epTitle,
-                            confidence: score
+                            confidence: score == 0 ? 0.5 : score
                         )
                     )
                 }
             }
-            if !allCandidates.isEmpty { break }
+            if !allCandidates.isEmpty && episodeName.isEmpty { break }
         }
         return allCandidates.sorted { $0.confidence > $1.confidence }
     }
@@ -1856,9 +1847,16 @@ public final class DanmuService: @unchecked Sendable {
         episodeId: String,
         settings: DanmuSettings
     ) async throws -> [DanmuComment] {
-        guard let normOrigin = Self.normalizeOrigin(origin), !episodeId.isEmpty else { return [] }
+        let track = try await fetchTrack(origin:origin,episodeId:episodeId,settings:settings,window:nil)
+        return track.comments
+    }
+
+    func fetchTrack(origin: String, episodeId: String, settings: DanmuSettings, window: Int?) async throws -> DanmuTrack {
+        guard let normOrigin = Self.normalizeOrigin(origin), CloudTVEpisode.safe(episodeId,limit:256) else {
+            return DanmuTrack(comments:[])
+        }
         let apiPath = "/api/v2/comment/\(episodeId)"
-        guard let url = URL(string: "\(normOrigin)\(apiPath)?withRelated=true&chConvert=1") else { return [] }
+        guard let url = URL(string: "\(normOrigin)\(apiPath)?withRelated=true&chConvert=1") else { return DanmuTrack(comments:[]) }
 
         var req = URLRequest(url: url, cachePolicy: .reloadIgnoringLocalCacheData, timeoutInterval: 15)
         req.httpMethod = "GET"
@@ -1870,6 +1868,7 @@ public final class DanmuService: @unchecked Sendable {
             throw MarcoError.networkFailure("弹幕接口返回 HTTP \(http.statusCode)")
         }
 
+        guard data.count <= Self.maxPayloadBytes else { throw MarcoError.invalidFormat("弹幕数据过大") }
         // Check if response is a segmented manifest pointing to segment URLs on the same origin
         if let obj = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any],
            let segments = obj["segments"] as? [[String: Any]],
@@ -1877,13 +1876,26 @@ public final class DanmuService: @unchecked Sendable {
            obj["comments"] == nil
         {
             var merged: [DanmuComment] = []
-            for seg in segments.prefix(DanmuSegmentCache.maxCachedWindows) {
+            let selected: [Int]
+            if let window {
+                let anchor = segments.lastIndex { segment in
+                    guard let start = (segment["startMs"] as? NSNumber)?.intValue else { return false }
+                    return start <= window * DanmuSegmentCache.windowDurationMs
+                } ?? min(window,segments.count - 1)
+                selected = [anchor,anchor + 1,anchor - 1].filter { segments.indices.contains($0) }
+            } else {
+                selected = Array(segments.indices.prefix(DanmuSegmentCache.maxCachedWindows))
+            }
+            for index in selected {
+                try Task.checkCancellation()
+                let seg = segments[index]
                 let segPath = stringVal(seg["url"])
                 guard !segPath.isEmpty else { continue }
                 let resolved = CmsParser.resolveUrl(base: "\(normOrigin)/", relative: segPath)
                 guard let segUrl = URL(string: resolved),
-                      let segOrigin = Self.normalizeOrigin(resolved),
-                      segOrigin.hasPrefix(normOrigin) || segUrl.host?.lowercased() == URL(string: normOrigin)?.host?.lowercased()
+                      segUrl.user == nil, segUrl.password == nil,
+                      segUrl.scheme?.lowercased() == url.scheme?.lowercased(),
+                      segUrl.host?.lowercased() == url.host?.lowercased(), segUrl.port == url.port
                 else { continue }
                 var segReq = URLRequest(url: segUrl, cachePolicy: .reloadIgnoringLocalCacheData, timeoutInterval: 12)
                 segReq.httpMethod = "GET"
@@ -1892,14 +1904,13 @@ public final class DanmuService: @unchecked Sendable {
                    let segHttp = segResp as? HTTPURLResponse, (200...299).contains(segHttp.statusCode),
                    let segComments = try? Self.parseCommentsPayload(segData, settings: settings)
                 {
-                    merged.append(contentsOf: segComments)
+                    merged.append(contentsOf: DanmuSegmentCache.normalized(segComments,limit:DanmuSegmentCache.maxWindowItems))
                 }
             }
-            merged.sort { $0.timeMs < $1.timeMs }
-            return merged
+            return DanmuTrack(comments:DanmuSegmentCache.normalized(merged),window:window)
         }
 
-        return try Self.parseCommentsPayload(data, settings: settings)
+        return DanmuTrack(comments:try Self.parseCommentsPayload(data,settings:settings))
     }
 
     // MARK: - Source-Provided Danmaku Extraction & Resolution
@@ -2994,6 +3005,7 @@ public final class DanmuService: @unchecked Sendable {
         maxItems: Int = maxFullEpisodeItems,
         contentEncoding: String? = nil
     ) throws -> [DanmuComment] {
+        guard maxItems > 0 else { return [] }
         guard data.count <= maxPayloadBytes else {
             throw MarcoError.invalidFormat("弹幕数据超过 8 MB 大小限制")
         }
@@ -3027,7 +3039,6 @@ public final class DanmuService: @unchecked Sendable {
             let sanitized = stripIllegalXmlControlChars(content)
             let range = NSRange(sanitized.startIndex..., in: sanitized)
             for match in xmlDanmuTagRegex.matches(in: sanitized, range: range) {
-                if parsed.count >= maxItems { break }
                 let pNsRange = match.range(at: 1).location != NSNotFound ? match.range(at: 1) : match.range(at: 2)
                 guard let pRange = Range(pNsRange, in: sanitized),
                       let textRange = Range(match.range(at: 3), in: sanitized)
@@ -3061,7 +3072,6 @@ public final class DanmuService: @unchecked Sendable {
             let batchTupleKind = detectFiveTupleConvention(in: list)
 
             for entry in list {
-                if parsed.count >= maxItems { break }
                 if let tuple = entry as? [Any], tuple.count >= 3 {
                     guard let timeSec = doubleValue(tuple[0]) else { continue }
                     let modeRaw: Int
@@ -3181,7 +3191,7 @@ public final class DanmuService: @unchecked Sendable {
             if lhs.timeMs != rhs.timeMs { return lhs.timeMs < rhs.timeMs }
             return lhs.id < rhs.id
         }
-        return parsed
+        return DanmuSegmentCache.sample(parsed,limit:maxItems)
     }
 
     // MARK: - Private Helpers
@@ -3623,7 +3633,7 @@ public final class DanmuService: @unchecked Sendable {
         settings: DanmuSettings,
         filter: DanmuBlockFilter
     ) {
-        guard timeSec.isFinite, timeSec >= 0 else { return }
+        guard timeSec.isFinite, timeSec >= 0, timeSec <= 604800 else { return }
         let cleaned = text.unicodeScalars.map { scalar -> String in
             CharacterSet.controlCharacters.contains(scalar) ? " " : String(scalar)
         }.joined()

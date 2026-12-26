@@ -291,6 +291,7 @@ public final class CinemaPlayerViewController: UIViewController,
 
     private var resolveTask: Task<Void, Never>?
     private var danmuTask: Task<Void, Never>?
+    private var segmentedDanmuWindow: Int?
     private var lastHistoryPersistTime: CFTimeInterval = 0
     private var isDismissing = false
     private var isReturningToMiniPortrait = false
@@ -4539,6 +4540,7 @@ public final class CinemaPlayerViewController: UIViewController,
         playbackSession.currentResolvedPlayback = nil
         currentOriginalStreamURL = ""
         currentResolvedDanmakuUrls = []
+        segmentedDanmuWindow = nil
         danmakuView.clear()
         currentTrackSpec = MediaTrackSpec()
         audioTracks = []
@@ -6434,6 +6436,10 @@ public final class CinemaPlayerViewController: UIViewController,
             updateScrubberUI(force: false)
         }
         updateAlwaysClockPlaybackTime()
+        if let window = segmentedDanmuWindow, danmakuView.isDanmakuEnabled,
+           window != DanmuTrack.window(currentPositionMs,danmuSettings) {
+            fetchDanmakuForCurrentEpisode()
+        }
         danmakuView.updatePlaybackTime(ms: currentPositionMs, isPlaying: isPlaying)
         renderTimeSyncedExternalOrAiSubtitle(at: currentPositionMs)
         evaluateSkipIntroOutroIfNeeded()
@@ -6837,7 +6843,12 @@ public final class CinemaPlayerViewController: UIViewController,
         let videoUrl = currentOriginalStreamURL
         let videoHeaders = currentResolvedHeaders
         let title = context.video.title
-        let epNum = currentEpisodeIndex + 1
+        let episode = currentEpisode()
+        let year = context.video.year
+        let originalKey = playbackSession.loadedStreamKey
+        let subscription = siteSnapshot?.subscriptionId ?? ""
+        let window = DanmuTrack.window(currentPositionMs,settings)
+        if segmentedDanmuWindow != nil { segmentedDanmuWindow = window }
 
         var effectiveServerOrigins = DanmuService.parseConfiguredOrigins(settings.serverUrls)
         var seenOrigins = Set(effectiveServerOrigins)
@@ -6847,11 +6858,8 @@ public final class CinemaPlayerViewController: UIViewController,
             }
         }
 
-        let managedFallback = !context.isPrivate && siteSnapshot?.isPrivate == false
-            && siteSnapshot?.subscriptionId.hasPrefix("cloudtv-managed:") == true
-            && settings.serverUrls.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
-            && settings.appId.isEmpty && settings.appSecret.isEmpty
-        guard managedFallback || !sourceCandidates.isEmpty || !effectiveServerOrigins.isEmpty else {
+        guard CloudTVScope.shared.accepts(subscription),
+              !sourceCandidates.isEmpty || !effectiveServerOrigins.isEmpty else {
             if userInitiated {
                 showToast("当前源未自带弹幕，可在弹幕设置配置弹幕库或使用 AI 找弹幕")
             }
@@ -6884,6 +6892,9 @@ public final class CinemaPlayerViewController: UIViewController,
                               self.danmuSettings.enabled,
                               self.danmakuView.isDanmakuEnabled
                         else { return }
+                        guard self.playbackSession.loadedStreamKey == originalKey,
+                              CloudTVScope.shared.accepts(subscription) else { return }
+                        self.segmentedDanmuWindow = nil
                         self.danmakuView.load(comments: loaded.comments)
                         self.danmakuView.setPaused(!self.isPlaying)
                         self.danmakuView.updatePlaybackTime(ms: self.currentPositionMs, isPlaying: self.isPlaying)
@@ -6895,53 +6906,27 @@ public final class CinemaPlayerViewController: UIViewController,
 
             if Task.isCancelled { return }
 
-            if managedFallback, effectiveServerOrigins.isEmpty, let site = siteSnapshot,
-               let remote = try? await CloudTVAccount.shared.danmuOrigin(for: site.subscriptionId) {
-                if Task.isCancelled { return }
-                effectiveServerOrigins = DanmuService.parseConfiguredOrigins(remote)
-            }
-            // Priority 2: Configured DandanPlay-compatible servers (plus subscription-declared base origins)
-            if !effectiveServerOrigins.isEmpty {
+            if !effectiveServerOrigins.isEmpty, let episode {
                 var effectiveSettings = settings
-                if managedFallback {
-                    effectiveSettings.authorizedCredentialOrigins = []
-                    effectiveSettings.pendingAuthOrigins = []
-                }
-                effectiveSettings.serverUrls = effectiveServerOrigins.joined(separator: "\n")
+                effectiveSettings.serverUrls = effectiveServerOrigins.joined(separator:"\n")
                 do {
-                    let candidates = try await self.danmuService.searchEpisodes(
-                        title: title,
-                        episodeIndex: epNum,
-                        settings: effectiveSettings
-                    )
-                    if let best = candidates.first {
-                        let comments = try await self.danmuService.fetchComments(
-                            origin: best.sourceOrigin,
-                            episodeId: best.episodeId,
-                            settings: effectiveSettings
-                        )
-                        try Task.checkCancellation()
-                        if !comments.isEmpty {
-                            await MainActor.run { [weak self] in
-                                guard let self = self,
-                                      !Task.isCancelled,
-                                      !self.isDismissing,
-                                      self.danmuSettings.enabled,
-                                      self.danmakuView.isDanmakuEnabled
-                                else { return }
-                                self.danmakuView.load(comments: comments)
-                                self.danmakuView.setPaused(!self.isPlaying)
-                                self.danmakuView.updatePlaybackTime(ms: self.currentPositionMs, isPlaying: self.isPlaying)
-                                self.showToast("已加载 \(comments.count) 条弹幕")
-                            }
-                            return
-                        }
+                    if let track = try await self.danmuService.automaticTrack(title:title,year:year,episode:episode,
+                        settings:effectiveSettings,subscription:subscription,positionMs:self.currentPositionMs,
+                        isPrivate:self.context.isPrivate) {
+                        guard !Task.isCancelled, !self.isDismissing, self.danmakuView.isDanmakuEnabled,
+                              self.danmuSettings.enabled, self.playbackSession.loadedStreamKey == originalKey,
+                              CloudTVScope.shared.accepts(subscription) else { return }
+                        let initial = self.segmentedDanmuWindow == nil
+                        self.segmentedDanmuWindow = track.window
+                        guard track.window == nil || track.window == DanmuTrack.window(self.currentPositionMs,self.danmuSettings) else { return }
+                        self.danmakuView.load(comments:track.comments)
+                        self.danmakuView.setPaused(!self.isPlaying)
+                        self.danmakuView.updatePlaybackTime(ms:self.currentPositionMs,isPlaying:self.isPlaying)
+                        if initial { self.showToast("已加载 \(track.comments.count) 条弹幕") }
+                        return
                     }
-                } catch is CancellationError {
-                    return
-                } catch {
-                    // Fall through to optional user-initiated feedback below
-                }
+                } catch is CancellationError { return }
+                catch { /* Provide feedback only for an explicit request. */ }
             }
 
             if userInitiated && !Task.isCancelled {
