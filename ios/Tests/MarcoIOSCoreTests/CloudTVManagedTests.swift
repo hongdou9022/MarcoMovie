@@ -36,6 +36,29 @@ final class CloudTVManagedTests: XCTestCase {
         XCTAssertFalse(scope.acceptsSite("sub::cloudtv-managed:a::ct_one"))
     }
 
+    func testTVLocalFrameIsBoundToPrivateAddressAndSite() throws {
+        let origin = "https://site.invalid"
+        let nonce = String(repeating:"A",count:43)
+        let prefix = "cloudtv://login?host=192.168.1.3&port=8042&fp=" + String(repeating:"a",count:64) + "&nonce="
+        let raw = prefix + nonce
+        let address = try CloudTVLoginAddress(raw)
+        for bad in ["127.0.0.1","192.168.001.3","169.254.1.1","8.8.8.8","172.32.1.1","localhost"] {
+            XCTAssertThrowsError(try CloudTVLoginAddress(raw.replacingOccurrences(of:"192.168.1.3",with:bad)))
+        }
+        XCTAssertThrowsError(try CloudTVLoginAddress(prefix + nonce.dropLast() + "B"))
+        XCTAssertThrowsError(try CloudTVLoginAddress(raw + "&nonce=" + nonce))
+        let frame = try address.frame(origin:origin)
+        XCTAssertEqual(frame.prefix(4).reduce(0) { ($0 << 8) | Int($1) },frame.count-4)
+        let decoded = try XCTUnwrap(JSONSerialization.jsonObject(with:Data(frame.dropFirst(4))) as? [String:Any])
+        XCTAssertEqual(decoded["payload"] as? [String:String], ["server":origin,"nonce":nonce])
+        let ticket = String(repeating:"b",count:64)
+        let qr = "cloudtv://login?server=https%3A%2F%2Fsite.invalid&ticket=" + ticket
+        let response: [String:Any] = ["v":1, "type":"login.ready", "seq":"1", "payload":["qr":qr]]
+        let data = try JSONSerialization.data(withJSONObject:response)
+        XCTAssertEqual(try CloudTVLoginAddress.ticket(data,origin:origin),ticket)
+        XCTAssertThrowsError(try CloudTVLoginAddress.ticket(data,origin:"https://other.invalid"))
+    }
+
     func testTVApprovalBoundToSite() throws {
         let origin = "https://member.example"
         let ticket = String(repeating: "a", count: 64)

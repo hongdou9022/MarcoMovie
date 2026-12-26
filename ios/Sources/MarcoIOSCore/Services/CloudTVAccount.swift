@@ -150,7 +150,16 @@ public actor CloudTVAccount {
 
     public func approveTV(_ raw: String, owner expected: String) async throws {
         guard let current, owner == expected else { throw CloudTVError.accountChanged }
-        let ticket = try Self.televisionTicket(raw, origin: current.base)
+        let opening = generation
+        let ticket: String
+        if raw.hasPrefix("cloudtv://login?host=") {
+            let address = try CloudTVLoginAddress(raw)
+            ticket = try await CloudTVLoginExchange().read(address, origin:current.base)
+        } else { ticket = try Self.televisionTicket(raw, origin:current.base) }
+        try Task.checkCancellation()
+        guard generation == opening, owner == expected, !IOSStorageManager.shared.isPrivateSpaceActive else {
+            throw CloudTVError.accountChanged
+        }
         let payload = try JSONSerialization.data(withJSONObject: ["ticket":ticket])
         _ = try Self.parse(try await authorized("/api/v2/auth/tv/approve", method:"POST", payload:payload))
     }

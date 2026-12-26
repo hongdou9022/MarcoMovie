@@ -179,11 +179,13 @@ final class CloudTVAccountPanel: UITableViewController {
             })
             present(form, animated: true)
         case "扫码登录电视":
-            QrScannerViewController.present(from: self, title: "扫码登录电视", subtitle: "扫描电视上已填写本站地址的登录码") { [weak self] raw in
+            QrScannerViewController.present(from: self, title: "扫码登录电视", subtitle: "扫描电视登录码，直连登录时请连接同一局域网") { [weak self] raw in
                 guard let self, let raw else { return }
                 self.confirm("授权这台电视登录？", "只会批准当前网站的有效登录码。") {
                     self.perform {
-                        try await self.account.approveTV(raw, owner: owner)
+                        do { try await self.account.approveTV(raw, owner: owner) }
+                        catch CloudTVError.offline { return "无法连接电视，请检查本地网络权限、局域网和登录码。" }
+                        catch CloudTVError.invalid { return "登录码无效，请确认电视使用同一网站并刷新登录码。" }
                         return "已授权，请在电视上查看登录结果。"
                     }
                 }
