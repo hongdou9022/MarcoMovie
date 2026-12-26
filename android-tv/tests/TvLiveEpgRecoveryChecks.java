@@ -71,6 +71,18 @@ public final class TvLiveEpgRecoveryChecks {
         call(dialog, "completePerChannelDay", new Class<?>[] {int.class, LiveEpgService.ChannelProgramsResult.class},
                 2, LiveEpgService.ChannelProgramsResult.failure("failed"));
         check(!fetched.contains(2), "a failed refresh removes completed status so recovery remains possible");
+        LiveEpgService.Guide guide = new LiveEpgService.Guide();
+        check(TvLiveEpgDialog.scheduleStatus(false, false, false, null, null, true).contains("未提供"),
+                "missing declaration is a distinct state");
+        check(TvLiveEpgDialog.scheduleStatus(true, false, false, null, guide, true).contains("没有记录"),
+                "empty XMLTV is distinct from a failed request");
+        guide.addProgram("one", new LiveEpgService.Program("A", "", 1L, 2L));
+        check(TvLiveEpgDialog.scheduleStatus(true, false, false, null, guide, true).contains("匹配"),
+                "unmatched channel is distinct from an empty date");
+        check(TvLiveEpgDialog.scheduleStatus(true, false, false, null, guide, false).contains("日期"),
+                "matched channel communicates selected-day gaps");
+        check(TvLiveEpgDialog.scheduleStatus(false, false, false, "内嵌", null, true).contains("内嵌"),
+                "inline programme survives an absent XMLTV declaration");
         controllerResults();
         System.out.println("PASS " + checks + " TV EPG dialog recovery checks");
     }

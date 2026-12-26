@@ -14,7 +14,7 @@ import java.util.Calendar;
 import java.util.Collections;
 import java.util.Date;
 import java.util.HashMap;
-import java.util.HashSet;
+import java.util.LinkedHashSet;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Locale;
@@ -84,9 +84,36 @@ public final class LiveEpgService {
         }
     }
 
+    private static final Pattern CENTRAL_CHANNEL =
+            Pattern.compile("^(?:中央|央视|央視)(?:第)?([一二三四五六七八九]|[0-9]{1,2})(?![0-9])(?:套|台)?(.*)$");
+
     public static final class Guide {
         private final Map<String, List<Program>> byChannelId = new HashMap<>();
         private final Map<String, Set<String>> idByCanonicalName = new HashMap<>();
+        private final Map<String, Set<String>> namesById = new HashMap<>();
+
+        private static String matchKey(String value) {
+            String name = value.trim().replace('＋', '+');
+            Matcher central = CENTRAL_CHANNEL.matcher(name);
+            if (central.matches()) {
+                String n = central.group(1);
+                int digit = "一二三四五六七八九".indexOf(n);
+                name = "CCTV-" + (digit < 0 ? n : String.valueOf(digit + 1)) + central.group(2);
+            }
+            return LiveQualityPolicy.canonicalChannelName(name).toLowerCase(Locale.ROOT);
+        }
+
+        private boolean matches(String id, String tvgName, String channelName) {
+            Set<String> names = namesById.get(id);
+            if (names == null || names.isEmpty()) return true;
+            boolean hasName = false;
+            for (String value : new String[] {tvgName, channelName}) {
+                if (value == null || value.trim().isEmpty()) continue;
+                if (names.contains(matchKey(value))) return true;
+                hasName = true;
+            }
+            return !hasName;
+        }
 
         public boolean isEmpty() {
             return byChannelId.isEmpty();
@@ -98,22 +125,18 @@ public final class LiveEpgService {
 
         public List<Program> programsFor(String tvgId, String tvgName, String channelName) {
             if (tvgId != null && !tvgId.trim().isEmpty()) {
-                List<Program> direct = byChannelId.get(tvgId.trim().toLowerCase(Locale.ROOT));
-                if (direct != null && !direct.isEmpty()) return direct;
+                String key = tvgId.trim().toLowerCase(Locale.ROOT);
+                List<Program> direct = byChannelId.get(key);
+                if (direct != null && !direct.isEmpty() && matches(key, tvgName, channelName)) return direct;
             }
             for (String candidate : new String[] {tvgName, channelName, tvgId}) {
                 if (candidate == null || candidate.trim().isEmpty()) continue;
-                String canon =
-                        LiveQualityPolicy.canonicalChannelName(candidate).toLowerCase(Locale.ROOT);
-                Set<String> ids = idByCanonicalName.get(canon);
-                if (ids != null) {
-                    for (String id : ids) {
-                        List<Program> list = byChannelId.get(id);
-                        if (list != null && !list.isEmpty()) return list;
-                    }
+                Set<String> ids = idByCanonicalName.get(matchKey(candidate));
+                if (ids == null) continue;
+                for (String id : ids) {
+                    List<Program> list = byChannelId.get(id);
+                    if (list != null && !list.isEmpty() && matches(id, tvgName, channelName)) return list;
                 }
-                List<Program> exact = byChannelId.get(canon);
-                if (exact != null && !exact.isEmpty()) return exact;
             }
             return Collections.emptyList();
         }
@@ -154,28 +177,27 @@ public final class LiveEpgService {
             return out;
         }
 
+        private void index(String id, String name) {
+            String key = matchKey(name);
+            Set<String> ids = idByCanonicalName.get(key);
+            if (ids == null) {
+                ids = new LinkedHashSet<>();
+                idByCanonicalName.put(key, ids);
+            }
+            ids.add(id);
+        }
+
         void addAlias(String channelId, String displayName) {
-            if (channelId == null || channelId.trim().isEmpty()) return;
-            String idKey = channelId.trim().toLowerCase(Locale.ROOT);
-            if (displayName != null && !displayName.trim().isEmpty()) {
-                String canon =
-                        LiveQualityPolicy.canonicalChannelName(displayName)
-                                .toLowerCase(Locale.ROOT);
-                Set<String> nameIds = idByCanonicalName.get(canon);
-                if (nameIds == null) {
-                    nameIds = new HashSet<>();
-                    idByCanonicalName.put(canon, nameIds);
-                }
-                nameIds.add(idKey);
+            if (channelId == null || channelId.trim().isEmpty() || displayName == null
+                    || displayName.trim().isEmpty()) return;
+            String id = channelId.trim().toLowerCase(Locale.ROOT);
+            Set<String> names = namesById.get(id);
+            if (names == null) {
+                names = new LinkedHashSet<>();
+                namesById.put(id, names);
             }
-            String canonId =
-                    LiveQualityPolicy.canonicalChannelName(channelId).toLowerCase(Locale.ROOT);
-            Set<String> canonIds = idByCanonicalName.get(canonId);
-            if (canonIds == null) {
-                canonIds = new HashSet<>();
-                idByCanonicalName.put(canonId, canonIds);
-            }
-            canonIds.add(idKey);
+            names.add(matchKey(displayName));
+            index(id, displayName);
         }
 
         void addProgram(String channelId, Program program) {
@@ -185,14 +207,7 @@ public final class LiveEpgService {
             if (programs == null) {
                 programs = new ArrayList<>();
                 byChannelId.put(idKey, programs);
-                String canonId =
-                        LiveQualityPolicy.canonicalChannelName(channelId).toLowerCase(Locale.ROOT);
-                Set<String> canonIds = idByCanonicalName.get(canonId);
-                if (canonIds == null) {
-                    canonIds = new HashSet<>();
-                    idByCanonicalName.put(canonId, canonIds);
-                }
-                canonIds.add(idKey);
+                index(idKey, channelId);
             }
             programs.add(program);
         }
@@ -215,20 +230,51 @@ public final class LiveEpgService {
     }
 
     public static String firstEpgUrl(LiveCatalog.Catalog catalog, String userEpgUrl) {
-        if (userEpgUrl != null && !userEpgUrl.trim().isEmpty()) {
-            return userEpgUrl.trim();
+        List<String> urls = guideUrls(catalog, userEpgUrl);
+        return urls.isEmpty() ? "" : urls.get(0);
+    }
+
+    static List<String> guideUrls(LiveCatalog.Catalog catalog, String userEpgUrl) {
+        String spec = userEpgUrl == null ? "" : userEpgUrl.trim();
+        if (spec.isEmpty() && catalog != null) spec = LiveCatalog.guideSpec(catalog.options, catalog.origin);
+        List<String> urls = new ArrayList<>();
+        for (String url : spec.split("[,\\s]+")) {
+            if (!Cms.isHttp(url) || urls.contains(url)) continue;
+            // This client reads whole XMLTV files. Never request an unexpanded DIYP template.
+            String lower = url.toLowerCase(Locale.ROOT);
+            if (url.contains("{") || lower.contains("%7b")) continue;
+            urls.add(url);
+            if (urls.size() == 3) break;
         }
-        if (catalog == null) return "";
-        for (String key : new String[] {"x-tvg-url", "url-tvg", "tvg-url"}) {
-            String raw = catalog.options.get(key);
-            if (raw != null && !raw.trim().isEmpty()) {
-                for (String part : raw.split("[,\\s]+")) {
-                    String candidate = part.trim();
-                    if (Cms.isHttp(candidate)) return candidate;
-                }
+        return urls;
+    }
+
+    static boolean covers(Guide guide, LiveCatalog.Channel channel) {
+        return guide != null && !guide.isEmpty() && (channel == null
+                || !guide.programsFor(channel.id, channel.options.get("tvg-name"), channel.name).isEmpty());
+    }
+
+    // A successful but unrelated guide cannot answer the active channel. Try the remaining
+    // declarations in order, keeping each mirror's independent cache and failure cooldown.
+    static Guide loadGuide(List<String> urls, LiveCatalog.Channel channel, boolean refresh,
+            boolean background, long nowMs) throws Exception {
+        Guide first = null;
+        Exception failure = null;
+        for (String url : urls) {
+            RequestScope.checkCurrent();
+            try {
+                Guide guide = refresh ? refresh(url, nowMs)
+                        : background ? loadWithCooldown(url, nowMs) : load(url, nowMs);
+                if (covers(guide, channel)) return guide;
+                if (first == null || first.isEmpty()) first = guide;
+            } catch (Exception ex) {
+                RequestScope.checkCurrent();
+                failure = ex;
             }
         }
-        return "";
+        if (first != null) return first;
+        if (failure != null) throw failure;
+        throw new IOException("EPG 节目单地址无效");
     }
 
     public static void clearCache() {
@@ -474,7 +520,6 @@ public final class LiveEpgService {
                 rootSeen = true;
             } else if (depth == 2 && "channel".equals(name)) {
                 channelId = value(attrs, "id");
-                guide.addAlias(channelId, channelId);
             } else if (depth == 2 && "programme".equals(name)) {
                 programmeChannel = value(attrs, "channel");
                 startMs = parseXmltvTime(value(attrs, "start"));

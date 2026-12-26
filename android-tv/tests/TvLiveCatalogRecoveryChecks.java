@@ -45,11 +45,19 @@ public final class TvLiveCatalogRecoveryChecks {
             if ("retry".equals(action)) action = n == 1 ? "cut"
                     : "identity".equals(request.getRequestHeaders().getFirst("Accept-Encoding"))
                             ? "ok" : "offline";
+            if ("retry-format".equals(action)) action = n == 1 ? "dangling" : "ok";
+            if ("crc-retry".equals(action))
+                action = n == 1 ? "gzip-crc"
+                        : "identity".equals(request.getRequestHeaders().getFirst("Accept-Encoding")) ? "new" : "offline";
             if ("offline".equals(action)) {
                 request.sendResponseHeaders(503, -1);
                 return;
             }
             String body = "/guide".equals(path) ? GUIDE : LIST;
+            if ("/finance".equals(path)) body = GUIDE.replace("news", "CCTV2").replace("完整节目", "财经");
+            if ("/empty".equals(path) || "empty-guide".equals(action)) body = "<tv/>";
+            if ("/daily".equals(path)) body = "empty-day".equals(action) ? "{\"epg_data\":[]}"
+                    : "{\"epg_data\":[{\"start\":\"12:00\",\"end\":\"12:30\",\"title\":\"恢复\"}]}";
             if ("/healthy".equals(path))
                 body = body.replace("CCTV-1", "CCTV-3").replace("CCTV-2", "CCTV-4");
             if ("dangling".equals(action)) body += "#EXTINF:-1,Missing\n";
@@ -60,13 +68,20 @@ public final class TvLiveCatalogRecoveryChecks {
             if ("new".equals(action)) body = body.replace("two.ts", "v2.ts").replace("完整节目", "更新节目");
             if ("cut".equals(action) && !"/guide".equals(path))
                 body = "#EXTM3U\n#EXTINF:-1,Unexpected\nbad.ts\n";
-            byte[] bytes = body.getBytes(StandardCharsets.UTF_8);
+            if ("txt".equals(action)) body = "CCTV-1,one.ts\nCCTV-2,https://";
+            if ("classic".equals(action)) body = body.replace("\n", "\r");
+            if ("missing".equals(action)) body = body.replace("one.ts", "# no address");
+            if ("cut-url".equals(action)) body = body.replace("two.ts", "http:/");
+            if ("charset".equals(action)) request.getResponseHeaders().set("Content-Type", "text/plain;charset=bad-charset");
+            if ("gzip-gbk".equals(action)) body = body.replace("CCTV-2", "财经");
+            byte[] bytes = "gzip-gbk".equals(action) ? body.getBytes("GBK") : body.getBytes(StandardCharsets.UTF_8);
             if (action.startsWith("gzip")) {
                 ByteArrayOutputStream zipped = new ByteArrayOutputStream();
                 try (GZIPOutputStream gzip = new GZIPOutputStream(zipped)) { gzip.write(bytes); }
                 bytes = zipped.toByteArray();
+                if ("gzip-crc".equals(action)) bytes[bytes.length - 8] ^= 1;
                 if ("gzip-trailer".equals(action)) bytes = java.util.Arrays.copyOf(bytes, bytes.length - 7);
-                request.getResponseHeaders().set("Content-Encoding", "gzip");
+                if (!"gzip-gbk".equals(action)) request.getResponseHeaders().set("Content-Encoding", "gzip");
             }
             if ("range".equals(action)) request.getResponseHeaders().set("Content-Range", "bytes 0-10/20");
             int size = bytes.length + ("cut".equals(action) || "gzip-cut".equals(action) ? 100 : 0);
@@ -108,10 +123,25 @@ public final class TvLiveCatalogRecoveryChecks {
             check(result.channelCount() == 2 && requests.get() == ("retry".equals(kind) ? 2 : 1),
                     "TV complete response " + kind);
         }
+        scenario("classic");
+        check(LiveCatalog.load(source).channelCount() == 2, "TV reads CR-separated EXTINF entries");
+        scenario("crc-retry");
+        check(LiveCatalog.load(source).groups.get(0).channels.get(1).streams.get(0).url.endsWith("v2.ts")
+                        && requests.get() == 2, "TV discards CRC failure and uses only the new identity response");
+        scenario("retry-format");
+        check(LiveCatalog.load(source).channelCount() == 2 && requests.get() == 2,
+                "TV drops missing final URL and uses the complete retry");
+        scenario("gzip-gbk");
+        check("财经".equals(LiveCatalog.load(source).groups.get(0).channels.get(1).name),
+                "TV sniffs GBK after decompressing a gzip file");
         LiveCatalog.Catalog before = LiveController.peekCachedCatalog(snap);
-        for (String kind : new String[] {"cut", "gzip-cut", "gzip-trailer", "range", "206", "offline", "dangling"}) {
+        for (String kind : new String[] {"cut", "gzip-cut", "gzip-trailer", "range", "206", "offline", "dangling", "txt", "cut-url", "missing", "charset"}) {
             scenario(kind);
             LiveController.CatalogRefresh kept = LiveController.loadCatalogKeepingSnapshot(a, source, snap, true);
+            String notice = LiveCatalog.loadFailure(kept.failure);
+            if ("gzip-trailer".equals(kind)) check(notice.contains("压缩"), "TV identifies gzip truncation");
+            if ("dangling".equals(kind)) check(notice.contains("播放地址"), "TV identifies missing URL");
+            if ("charset".equals(kind)) check(notice.contains("编码"), "TV identifies charset failure");
             check(kept.catalog == before && kept.failure != null && requests.get() <= 2
                             && LiveController.peekCachedCatalog(snap) == before,
                     "TV keeps previous catalogue for " + kind);
@@ -172,6 +202,40 @@ public final class TvLiveCatalogRecoveryChecks {
         }
         check(LiveController.loadCatalog(a, LiveController.rawSourcesFor(a).get(0), true).channelCount() == 2,
                 "retained source still works");
+        listenerRecovery(a);
+    }
+
+    private static void listenerRecovery(MainActivity a) throws Exception {
+        HttpServer origin = HttpServer.create(new InetSocketAddress("127.0.0.1", 0), 0);
+        InetSocketAddress address = origin.getAddress();
+        origin.createContext("/", TvLiveCatalogRecoveryChecks::serve);
+        a.config = website(true);
+        a.config.raw = a.config.raw.replace(base + "list", "http://127.0.0.1:" + address.getPort() + "/tv");
+        LiveCatalog.Source live = LiveController.rawSourcesFor(a).get(0);
+        LiveController.CatalogConfigSnapshot revision = LiveController.snapshotConfig(a, live);
+        LiveCatalog.Catalog prior;
+        origin.start();
+        try {
+            scenario("ok");
+            prior = LiveController.loadCatalog(a, live, revision, true);
+        } finally {
+            origin.stop(0);
+        }
+        LiveController.CatalogRefresh offline = LiveController.loadCatalogKeepingSnapshot(a, live, revision, true);
+        check(offline.catalog == prior && offline.failure instanceof java.net.ConnectException,
+                "TV retains its last complete snapshot on real TCP refusal");
+        HttpServer recovery = HttpServer.create(address, 0);
+        recovery.createContext("/", TvLiveCatalogRecoveryChecks::serve);
+        recovery.start();
+        try {
+            scenario("new");
+            LiveController.CatalogRefresh reloaded = LiveController.loadCatalogKeepingSnapshot(a, live, revision, true);
+            check(reloaded.failure == null && reloaded.catalog != prior
+                            && reloaded.catalog.groups.get(0).channels.get(1).streams.get(0).url.endsWith("v2.ts"),
+                    "TV explicitly refreshes the updated channel on reconnection");
+        } finally {
+            recovery.stop(0);
+        }
     }
 
     private static void guide(File cache) throws Exception {
@@ -194,6 +258,57 @@ public final class TvLiveCatalogRecoveryChecks {
                         "old EPG survives " + kind);
             }
         }
+        scenario("empty-guide");
+        check(LiveEpgService.refresh(url, Collections.emptyMap(), cache, now + 2).isEmpty()
+                        && LiveEpgService.peekMemoryCached(url, now + 2) == original
+                        && !LiveEpgService.readCached(url, cache, now + 2).isEmpty(),
+                "valid empty XMLTV differs from transport failure and preserves complete EPG caches");
+        scenario("ok");
+        LiveEpgService.Guide fallback = LiveEpgService.refresh(base + "empty," + url,
+                Collections.emptyMap(), cache, now);
+        check(fallback.currentProgram("news", "", "", now) != null,
+                "a valid empty first mirror cannot win over a complete second schedule");
+        LiveCatalog.Channel target = new LiveCatalog.Channel();
+        target.name = "CCTV-2";
+        String mirrors = url + "," + base + "finance";
+        LiveEpgService.Guide channelRetry = LiveEpgService.refresh(
+                mirrors, Collections.emptyMap(), cache, now, target);
+        check("财经".equals(channelRetry.currentProgram("", "", "CCTV-2", now).title)
+                        && LiveEpgService.peekMemoryCached(mirrors, now) == channelRetry,
+                "manual retry selects a full mirror covering the requested channel");
+        target.name = "CCTV-12";
+        check(!LiveEpgService.refresh(mirrors, Collections.emptyMap(), cache, now + 1, target).isEmpty()
+                        && LiveEpgService.peekMemoryCached(mirrors, now + 1) == channelRetry,
+                "no matching mirror preserves the previous cached guide");
+        String pair = "<tv><channel id=\"1\"><display-name>中央一套</display-name></channel>"
+                + "<channel id=\"22\"><display-name>央视二套</display-name></channel>"
+                + GUIDE.substring(4, GUIDE.length() - 5).replace("news", "1").replace("完整节目", "综合")
+                + GUIDE.substring(4).replace("news", "22").replace("完整节目", "财经");
+        LiveEpgService.Guide mapped = LiveEpgService.parseXmltv(pair.getBytes(StandardCharsets.UTF_8), now);
+        check("综合".equals(mapped.currentProgram("", "", "CCTV-1", now).title)
+                        && "财经".equals(mapped.currentProgram("1", "", "CCTV-2", now).title),
+                "CCTV channel names correct a numeric ID pointing to the wrong channel");
+        check(mapped.currentProgram("1", "", "CCTV-12", now) == null,
+                "a conflicting ID cannot re-enter via compact, relaxed or canonical aliases");
+        String daily = base + "daily?ch={name}&date={date}";
+        scenario("empty-day");
+        LiveEpgService.ChannelProgramsResult noRows = LiveEpgService.fetchChannelProgramsResult(
+                daily, "", "", "Station", now, Collections.emptyMap());
+        check(noRows.success && noRows.programs.isEmpty() && requests.get() == 1,
+                "confirmed empty provider response starts a short cooldown");
+        scenario("ok");
+        check(LiveEpgService.fetchChannelProgramsResult(daily, "", "", "Station", now,
+                        Collections.emptyMap()).programs.isEmpty() && requests.get() == 0,
+                "automatic query honours the successful empty cache");
+        check("恢复".equals(LiveEpgService.fetchChannelProgramsResult(daily, "", "", "Station", now,
+                        Collections.emptyMap(), true).programs.get(0).title) && requests.get() == 1,
+                "manual day refresh ignores the old empty cache");
+        scenario("offline");
+        check(!LiveEpgService.fetchChannelProgramsResult(daily, "", "", "Station", now,
+                        Collections.emptyMap(), true).success
+                        && !LiveEpgService.fetchChannelProgramsResult(daily, "", "", "Station", now,
+                                Collections.emptyMap()).programs.isEmpty(),
+                "failed explicit refresh leaves the just recovered day readable");
         scenario("new");
         check("更新节目".equals(LiveEpgService.refresh(url, Collections.emptyMap(), cache, now + 3)
                         .currentProgram("news", "", "", now).title),
