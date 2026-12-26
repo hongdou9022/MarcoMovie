@@ -75,6 +75,7 @@ class CloudTvSession {
 class DanmuSettingsPanel {
     static class DanmuConfig {
         boolean enabled = true;
+        long timeOffsetMs;
         List<String> serverUrls = new ArrayList<>();
     }
     static DanmuConfig loadConfig(MainActivity a, boolean tv) { return a.config; }
@@ -176,7 +177,7 @@ public final class MobileDanmuPlaybackChecks {
         System.out.println("PASS " + label);
     }
     CancellationToken attach(Cms.Episode ep) {
-        return playback.attach(site, video, line, ep, 61234, (provider, item, failed) ->
+        return playback.attach(site, video, line, ep, 61234, a.config.timeOffsetMs, (provider, item, failed) ->
                 a.replies.add(item == null ? "missing:" + failed : item.sourceOrigin + "/" + item.episodeTitle));
     }
     boolean pinned() { return playback.keepAutomatic(site, video, one); }
@@ -192,7 +193,8 @@ public final class MobileDanmuPlaybackChecks {
         check(!rich.a.deliveredEarly && rich.a.replies.equals(Arrays.asList("builtin:youku/第1集"))
                         && rich.a.requests.equals(Arrays.asList("qq@60000", "youku@60000")),
                 "Sparse preview waits for the dense alternative in the same playback window");
-        check(rich.pinned() && rich.playback.richerThanDirect(61) && !rich.playback.richerThanDirect(62),
+        check(rich.pinned() && rich.playback.richerThanDirect(61234, 0, 61)
+                        && !rich.playback.richerThanDirect(61234, 0, 62),
                 "Built-in must at least double the direct count to replace it");
         MobileDanmuPlaybackChecks fast = run(30, 122);
         check(fast.a.deliveredEarly && fast.pinned() && fast.a.requests.equals(Arrays.asList("qq@60000"))
@@ -204,7 +206,8 @@ public final class MobileDanmuPlaybackChecks {
                 "All-sparse catalog keeps its best available window without pinning");
         MobileDanmuPlaybackChecks fallback = run(3, -1);
         check(fallback.a.replies.equals(Arrays.asList("builtin:qq/第1集"))
-                        && !fallback.playback.richerThanDirect(1) && run(4, -1).playback.richerThanDirect(1),
+                        && !fallback.playback.richerThanDirect(61234, 0, 1)
+                        && run(4, -1).playback.richerThanDirect(61234, 0, 1),
                 "Sparse survives a failed alternative and direct replacement requires at least four");
         check(run(-1, 40).a.replies.equals(Arrays.asList("builtin:youku/第1集"))
                         && run(-1, -1).a.replies.equals(Arrays.asList("missing:true")),
@@ -213,7 +216,7 @@ public final class MobileDanmuPlaybackChecks {
         timeout.a.failCatalog = true;
         timeout.attach(timeout.one);
         timeout.finish();
-        check(!timeout.a.deliveredEarly && !timeout.pinned() && timeout.playback.richerThanDirect(2)
+        check(!timeout.a.deliveredEarly && !timeout.pinned() && timeout.playback.richerThanDirect(61234, 0, 2)
                         && timeout.a.replies.equals(Arrays.asList("builtin:qq/第1集")),
                 "Catalog I/O failure preserves the sparse preview and its comparison count");
         MobileDanmuPlaybackChecks late = new MobileDanmuPlaybackChecks(3, 40);
@@ -253,15 +256,43 @@ public final class MobileDanmuPlaybackChecks {
         manual.a.worker.drain();
         Candidate picked = manual.playback.provider().listEpisodes("builtin:qq", "1", auto).get(0);
         manual.playback.bind(manual.site, manual.video, manual.one, manual.video.title, picked);
-        manual.playback.attach(manual.site, manual.video, manual.line, manual.one, 61234,
+        manual.playback.attach(manual.site, manual.video, manual.line, manual.one, 61234, 0,
                 (p, item, failed) -> manual.a.replies.add(item.boundEpisodeId));
         manual.finish();
         check(auto.isCancelled() && manual.a.replies.equals(Arrays.asList(picked.boundEpisodeId)),
                 "Explicit sparse selection supersedes the pending dense automatic result");
     }
+    static void calibratedWindowAndWarmRetry() {
+        for (int offset : new int[]{2000, -2000, -30000}) {
+            MobileDanmuPlaybackChecks f = new MobileDanmuPlaybackChecks(45, 110);
+            f.a.config.timeOffsetMs = offset;
+            int position = offset > 0 ? 29500 : offset == -2000 ? 31000 : 1000;
+            f.playback.warm(f.site, f.video, f.line, f.one, position);
+            f.playback.attach(f.site, f.video, f.line, f.one, position, offset,
+                    (p,item,failed) -> f.a.replies.add(item.episodeTitle));
+            f.finish();
+            check(f.a.requests.equals(Arrays.asList(offset > 0 ? "qq@30000" : "qq@0"))
+                            && f.a.replies.size() == 1 && f.playback.richerThanDirect(position, offset, 5)
+                            && !f.playback.richerThanDirect(position + 60000, offset, 5),
+                    "Warm, attach and direct comparison use calibrated time, offset=" + offset);
+        }
+        MobileDanmuPlaybackChecks f = run(-1, 65);
+        f.playback.cancel(f.site, f.video, f.one);
+        f.a.firstCount = 50;
+        f.attach(f.one);
+        f.finish();
+        check(f.a.requests.equals(Arrays.asList("qq@60000", "youku@60000"))
+                        && f.a.replies.equals(Arrays.asList("builtin:youku/第1集", "builtin:youku/第1集")),
+                "Warm exact window avoids retrying the previously failed origin");
+        f.attach(f.two);
+        f.finish();
+        check(f.a.requests.size() == 3 && f.a.replies.get(2).equals("builtin:qq/第2集"),
+                "A different episode still requests its own window");
+    }
     public static void main(String[] args) throws IOException {
         selection();
         lifecycle();
+        calibratedWindowAndWarmRetry();
         System.out.println("ALL MOBILE DANMU PLAYBACK CHECKS PASSED");
     }
 }

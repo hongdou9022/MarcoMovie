@@ -2,6 +2,7 @@
 package com.cloud.movie;
 
 import com.cloud.movie.DanmuProvider.CancellationToken;
+import android.util.Log;
 import java.io.IOException;
 import java.util.Arrays;
 import java.util.concurrent.CountDownLatch;
@@ -332,6 +333,27 @@ public final class MobileDanmuRuntimeChecks {
         }
     }
 
+    private static void requestMetrics() throws Exception {
+        check(MobileDanmuHttp.metrics(false) == okhttp3.EventListener.NONE);
+        okhttp3.Call call = MobileDanmuHttp.create(URL + "?fixture=hidden", new JSONObject(), 1000);
+        Log.enabled = true;
+        okhttp3.EventListener listener = MobileDanmuHttp.metrics(true);
+        listener.callStart(call);
+        listener.responseHeadersEnd(call, new okhttp3.Response.Builder().request(call.request())
+                .protocol(okhttp3.Protocol.HTTP_1_1).code(200).message("hidden").build());
+        listener.responseBodyEnd(call, 123);
+        listener.callEnd(call);
+        listener = MobileDanmuHttp.metrics(false);
+        listener.callStart(call);
+        listener.callFailed(call, new IOException("hidden"));
+        Log.enabled = false;
+        check(Log.lines.size() == 4);
+        check(Log.lines.get(0).equals("phase=http-start request=1 stage=search"));
+        check(Log.lines.get(1).matches("phase=http-end request=1 completed=1 status=200 bytes=123 elapsedNs=[0-9]+"));
+        check(Log.lines.get(2).equals("phase=http-start request=2 stage=comments"));
+        check(Log.lines.get(3).matches("phase=http-end request=2 completed=0 status=0 bytes=0 elapsedNs=[0-9]+"));
+    }
+
     public static void main(String[] args) throws Exception {
         windows();
         youkuWindow();
@@ -340,6 +362,7 @@ public final class MobileDanmuRuntimeChecks {
         progress();
         segmentErrors();
         networkPolicy();
+        requestMetrics();
         System.out.println("Mobile danmu runtime checks passed");
     }
 }

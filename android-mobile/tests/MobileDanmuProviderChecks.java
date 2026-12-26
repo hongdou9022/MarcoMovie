@@ -242,6 +242,22 @@ public final class MobileDanmuProviderChecks {
                         && partialCatalog.provider.programs(TITLE, t).size() == before + 1
                         && partialCatalog.calls() == 2,
                 "An explicit mobile search replaces an incomplete catalogue without waiting five minutes");
+        Fixture release = new Fixture();
+        release.shows.put(0, show("qq", 1).put("startDate", " ").put("year", "2025"));
+        release.shows.put(1, show("youku", 2).put("startDate", "N/A").put("year", 2026));
+        List<Candidate> dated = release.matches(FIRST);
+        check(dated.size() == 1 && dated.get(0).sourceOrigin.equals("builtin:youku") && release.details == 1,
+                "Blank or unknown start date cannot hide an explicit conflicting release year");
+        Fixture wide = new Fixture();
+        wide.shows.put(0, show("qq", 1).put("startDate", "２０２５年"));
+        wide.shows.put(1, show("youku", 2).put("startDate", "　2025-03-01").put("year", 2026));
+        check(wide.matches(FIRST).isEmpty() && wide.details == 0,
+                "Full-width date and leading ideographic space preserve year rejection before detail");
+        Fixture exactYear = new Fixture();
+        exactYear.shows.put(0, show("qq", 1).put("startDate", "　２０２６年"));
+        exactYear.shows.put(show("qq", 3).put("startDate", "N/A"));
+        check(exactYear.matches(FIRST).size() == 2,
+                "Normalized release still breaks the tie with an undated same-title result");
         Fixture ambiguity = new Fixture();
         ambiguity.shows.put(show("qq", 3));
         List<Candidate> unique = ambiguity.matches(FIRST);
@@ -299,6 +315,34 @@ public final class MobileDanmuProviderChecks {
         check(valid.size() == 1 && valid.get(0).text.equals("valid")
                         && valid.get(0).timeMs == 2125 && valid.get(0).rgbColor == 0xffffff,
                 "Invalid times and empty messages are skipped, bad colour defaults to white");
+    }
+
+    private static void warmPriorityAfterEviction() throws IOException {
+        Fixture f = new Fixture();
+        CancellationToken t = new CancellationToken();
+        List<Candidate> hits = f.matches(FIRST);
+        Candidate segmented = hits.get(0), full = hits.get(1);
+        EpisodeSession saved = f.provider.openSession(full.boundEpisodeId, t);
+        List<DanmuItem> slice = f.provider.fetchWindow(saved, 0, t);
+        check(f.provider.cachedFirst(hits, 0, 30).get(0) == full && hits.get(0) == segmented,
+                "Live full session may be preferred without mutating the catalog");
+        f.provider.openSession(segmented.boundEpisodeId, t);
+        for (Candidate other : f.matches(SECOND)) f.provider.openSession(other.boundEpisodeId, t);
+        check(f.provider.fetchWindow(saved, 0, t) == slice && f.provider.canReopen(full.boundEpisodeId),
+                "Full session evicted while its URL and first slice remain cached");
+        int downloads = f.full;
+        Candidate chosen = f.provider.cachedFirst(hits, 0, 30).get(0);
+        f.provider.fetchWindow(f.provider.openSession(chosen.boundEpisodeId, t), 0, t);
+        check(chosen == segmented && f.full == downloads && f.windows == 1,
+                "An evicted full episode never jumps ahead of the recovered segmented origin");
+        // Evict the segmented session too. A segmented URL can still reopen without any download.
+        for (Candidate other : f.matches(SECOND)) f.provider.openSession(other.boundEpisodeId, t);
+        f.provider.openSession(full.boundEpisodeId, t);
+        int before = f.calls();
+        List<Candidate> reversed = Arrays.asList(f.matches(SECOND).get(0), segmented);
+        Candidate hot = f.provider.cachedFirst(reversed, 0, 30).get(0);
+        f.provider.fetchWindow(f.provider.openSession(hot.boundEpisodeId, t), 0, t);
+        check(hot == segmented && before == f.calls(), "A warm segmented URL survives session eviction");
     }
 
     private static void cancellation() throws IOException {
@@ -565,6 +609,7 @@ public final class MobileDanmuProviderChecks {
         matchAndResume();
         manualAndConservativeMatch();
         fullEpisodeAndParsing();
+        warmPriorityAfterEviction();
         cancellation();
         metadataReuse();
         platformSegments();

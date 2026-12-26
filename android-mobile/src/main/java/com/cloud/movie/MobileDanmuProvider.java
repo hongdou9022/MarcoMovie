@@ -17,6 +17,7 @@ final class MobileDanmuProvider implements DanmuProvider {
         }
         JSONObject call(String method, JSONObject args, long timeout, CancellationToken token) throws IOException;
         boolean supportsWindow(String url);
+        default void trace(String message) {}
     }
 
     private static final int WINDOW = 30_000;
@@ -56,7 +57,7 @@ final class MobileDanmuProvider implements DanmuProvider {
             name=data.optString("animeTitle").trim();
             origin="builtin:"+data.optString("source").trim();
             id=data.optString("animeId");
-            year=data.optString("startDate",data.optString("year",""));
+            year=MobileDanmuMatch.releaseDate(data.optString("startDate",""), data.optString("year",""));
         }
         Candidate summary() { return new Candidate(origin,id,name,"","",0); }
     }
@@ -275,13 +276,45 @@ final class MobileDanmuProvider implements DanmuProvider {
         if(link==null)throw new IOException("弹幕来源已过期，请重新匹配");
         String url=link.url;
         boolean windowed=engine.supportsWindow(url);
-        List<DanmuItem> items=windowed?null:parse(call("comments",args("url",url),22000,token),token);
-        if(!windowed && items.isEmpty())throw new IOException("该来源暂无可用弹幕");
+        List<DanmuItem> items=null;
+        if(!windowed){
+            long called=System.nanoTime();
+            JSONObject full=call("comments",args("url",url),22000,token);
+            long parsing=System.nanoTime();
+            items=parse(full,token);
+            long parsed=System.nanoTime();
+            JSONArray rows=full.optJSONArray("comments");
+            engine.trace("phase=provider-full bridgeRows="+(rows==null?0:rows.length())
+                    +" parsedRows="+items.size()+" engineNs="+(parsing-called)+" parseNs="+(parsed-parsing));
+            if(items.isEmpty())throw new IOException("该来源暂无可用弹幕");
+        }
         EpisodeSession session=new EpisodeSession(ref,windowed,null,items);
         token.throwIfCancelled();
         if(windowed)activeUrls.put(session,link);
         sessions.put(ref,session);
         return session;
+    }
+
+    // Only consider the current exact matches. Reopening a dense window must not wait
+    // for another origin that failed on the first attempt.
+    List<Candidate> cachedFirst(List<Candidate> matches, int index, int minimum) {
+        if (matches.size() < 2) return matches;
+        for (Candidate match : matches) {
+            List<DanmuItem> rows = windows.get(match.boundEpisodeId + "#" + index);
+            if (rows == null || rows.size() < minimum) continue;
+            if (sessions.get(match.boundEpisodeId) == null) {
+                // A slice can outlive its full episode. Reopening that URL would download
+                // the whole file before the already cached slice could be displayed.
+                Link link = urls.get(match.boundEpisodeId);
+                if (link == null || !engine.supportsWindow(link.url)) continue;
+            }
+            if (matches.get(0) == match) break;
+            List<Candidate> preferred = new ArrayList<>(matches);
+            preferred.remove(match);
+            preferred.add(0, match);
+            return preferred;
+        }
+        return matches;
     }
 
     @Override public List<DanmuItem> fetchWindow(EpisodeSession session,int index,CancellationToken token) throws IOException {
@@ -290,7 +323,10 @@ final class MobileDanmuProvider implements DanmuProvider {
         String ref=session.boundEpisodeId;
         String key=ref+"#"+index;
         List<DanmuItem> cached=windows.get(key);
-        if(cached!=null)return cached;
+        if(cached!=null){
+            engine.trace("phase=provider-window cache=hit window="+index+" count="+cached.size());
+            return cached;
+        }
         // The preview, completed search and renderer can ask for different slices of one
         // platform segment. Only its owner does I/O. Cancellation of a waiter is independent.
         synchronized(loading){
@@ -304,19 +340,32 @@ final class MobileDanmuProvider implements DanmuProvider {
             }
             token.throwIfCancelled();
             cached=windows.get(key);
-            if(cached!=null)return cached;
+            if(cached!=null){
+                engine.trace("phase=provider-window cache=joined window="+index+" count="+cached.size());
+                return cached;
+            }
             loading.add(ref);
         }
         try{
             long start=(long)index*WINDOW,end=start+WINDOW;
             int first=index,last=index;
+            long engineNanos=0,parseNanos=0;
+            long nativeValid=-1;
+            int bridgeRows=0;
             List<DanmuItem> source=session.preloadComments;
             if(session.segmented){
                 Link link=activeUrls.get(session);
                 if(link==null)throw new IOException("弹幕分段已过期");
+                long called=System.nanoTime();
                 JSONObject reply=call("window",args("url",link.url,"startMs",start,"endMs",end,
                         "ctTvId",link.tvId),8000,token);
+                engineNanos=System.nanoTime()-called;
+                nativeValid=reply.optLong("nativeValid",-1);
+                JSONArray rows=reply.optJSONArray("comments");
+                bridgeRows=rows==null?0:rows.length();
+                long parsing=System.nanoTime();
                 source=parse(reply,token);
+                parseNanos=System.nanoTime()-parsing;
                 long from=reply.optLong("rangeStartMs",-1),to=reply.optLong("rangeEndMs",-1);
                 if(from>=0 && from<=start && to>start && to<=86400000 && to-from<=360000){
                     first=(int)((from+WINDOW-1)/WINDOW);
@@ -336,7 +385,15 @@ final class MobileDanmuProvider implements DanmuProvider {
                 entry.setValue(DanmuSegmentCache.boundWindowItems(entry.getValue()));
                 windows.put(ref+"#"+entry.getKey(),entry.getValue());
             }
-            return slices.get(index);
+            List<DanmuItem> result=slices.get(index);
+            if(session.segmented) {
+                engine.trace("phase=provider-window cache=miss window="+index+" nativeValid="+nativeValid
+                        +" bridgeRows="+bridgeRows+" parsedRows="+source.size()+" count="+result.size()
+                        +" engineNs="+engineNanos+" parseNs="+parseNanos);
+            } else {
+                engine.trace("phase=provider-window cache=local window="+index+" count="+result.size());
+            }
+            return result;
         }finally{
             synchronized(loading){
                 loading.remove(ref);
