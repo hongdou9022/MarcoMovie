@@ -95,6 +95,8 @@ class OpeningProbe {
     final Store raw=new Store();
     final Map<String,Long> seeks=new HashMap<>();
     final String owner="qa",device="pad",prefix="ct@qa@ct_",site=prefix+"line",setting="qa.",pending=setting+"edit.";
+    final String PROCESS="opening-probe";
+    final long generation=1;
     final String pk=pending+key("progress",site,"v")+".ep-2";
     String hk,edition="main",existing="";
     int wireVersion=2;

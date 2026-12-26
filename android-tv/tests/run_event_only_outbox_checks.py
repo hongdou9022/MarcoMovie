@@ -16,6 +16,7 @@ import java.io.*;import java.util.*;import org.json.*;
 class ProbeQueue {
  static class Store {
   final Map<String,Object> m=new HashMap<>(); Map<String,?> getAll(){return new HashMap<>(m);} boolean contains(String k){return m.containsKey(k);}
+  int getInt(String k,int d){return (int)m.getOrDefault(k,d);}
   String getString(String k,String d){return (String)m.getOrDefault(k,d);} boolean getBoolean(String k,boolean d){return (boolean)m.getOrDefault(k,d);}
   Store putString(String k,String v){m.put(k,v);return this;} Store putBoolean(String k,boolean v){m.put(k,v);return this;}
   boolean commit(){return true;} void apply(){} Store edit(){return this;}Store remove(String k){m.remove(k);return this;}

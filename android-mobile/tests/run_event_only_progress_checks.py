@@ -25,12 +25,13 @@ class Probe {
  void stampSource(JSONObject event,JSONObject row)throws Exception{sourceReads++;event.put("capturedSource","fixture-source").put("capturedSourceRevision",sourceRev);}
  long cursor(){return view;}String key(String kind,String site,String id){return kind+"."+site+"."+id;}
  String sampleKey(String site,String id){return setting+"sample."+key("history",site,id);}
- static JSONObject sampleRow(JSONObject r){return r;}
+ static JSONObject sampleRow(JSONObject r){return new JSONObject(r.toString());}
+ """+src[src.index("    private boolean reservedProgress("):src.index("    private boolean stage(")].replace("SharedPreferences.Editor","Store")+"""
  void stage(Store edit,String kind,JSONObject row,boolean remove){events.add(kind+":"+row.optLong("position"));}
  String historyOpening,progressOpening;
- void stage(Store edit,String kind,JSONObject row,boolean remove,long observed,String opening){
+ boolean stage(Store edit,String kind,JSONObject row,boolean remove,long observed,String opening){
  if(kind.equals("history"))historyOpening=opening;else progressOpening=opening;
- stage(edit,kind,row,remove);}
+ stage(edit,kind,row,remove);return true;}
  void step(JSONObject old,JSONObject row,boolean favorites,boolean event)throws Exception{
  WatchHistory.boundary=event; Probe s=this; Store edit=raw; String kind=favorites?"favorite":"history";long delay=Long.MAX_VALUE;
  """

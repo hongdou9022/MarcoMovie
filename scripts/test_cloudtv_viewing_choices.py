@@ -81,10 +81,12 @@ public class ReviewProbe {
         interface Click{void choose(Object d,int which);}
         Click next;
         static Click current;
+        static String[] labels;
+        static String message,title;
         DIALOG(Host a){require(Thread.currentThread()==MAIN,"worker dialog");}
-        DIALOG setTitle(String text){return this;}
-        DIALOG setMessage(String text){return this;}
-        DIALOG setItems(String[] labels,Click c){next=c;return this;}
+        DIALOG setTitle(String text){title=text;return this;}
+        DIALOG setMessage(String text){message=text;return this;}
+        DIALOG setItems(String[] values,Click c){labels=values;next=c;return this;}
         DIALOG setNegativeButton(String label,Click c){return this;}
         DIALOG setPositiveButton(String label,Click c){next=c;return this;}
         void show(){current=next;}
@@ -112,12 +114,13 @@ public class ReviewProbe {
                 .put("position",pos).put("title","Synthetic")).toString();
     }
     String checkpoint(int episode,int position) throws Exception {
-        return new JSONObject().put("ep","ep-"+episode).put("row",new JSONObject().put("position",position)).toString();
+        return new JSONObject().put("ep","ep-"+episode).put("row",new JSONObject().put("position",position)
+                .put("site","line").put("id","title").put("episode","第"+episode+"集")).toString();
     }
     void reset()throws Exception{
         raw=new SharedPreferences();
         syncs=0;allowed=valid=true;
-        DIALOG.current=null;
+        DIALOG.current=null;DIALOG.labels=null;DIALOG.title=DIALOG.message=null;
         raw.data.put(setting+"wire",2);
         raw.data.put(key,row(24000));raw.data.put(sample,checkpoint(1,24000));
         raw.data.put(setting+"play."+key,"local");raw.data.put("other.account","unrelated");
@@ -180,16 +183,59 @@ public class ReviewProbe {
         reset();String favorite=pending+"favorite.title";
         raw.data.put(favorite,new JSONObject(row(0)).put("type","favorite").toString());
         menu=new Menu();drain();
-        require(menu.index("立即同步 · 2 项冲突待处理")==0&&menu.index("其他冲突 · 保留云端版本（1 项）")>0,
+        require(menu.index("立即同步 · 2 项冲突待处理")==0&&menu.index("其他冲突 · 逐项核对（1 项）")>0,
                 "separate counts for history and other conflicts");
         menu.select("其他冲突");drain();unchanged("bulk choice without confirmation");
-        require(DIALOG.current!=null,"no second confirmation");DIALOG.current=null;
-        menu.select("其他冲突");drain();choose(0);drain();
+        require(DIALOG.current!=null,"no conflict picker");choose(0);
+        require(DIALOG.current!=null&&DIALOG.message.contains("仅放弃这项"),"no per-item confirmation");DIALOG.current=null;
+        menu.select("其他冲突");drain();choose(0);choose(0);drain();
         require(!raw.contains(favorite)&&raw.contains(key)&&raw.contains(sample)&&syncs==1,
                 "non-episode decision removed episode or automatic loop");
     }
+    void individualOthers()throws Exception {
+        String first=pending+"favorite.a",second=pending+"favorite.b";
+        for(int change=0;change<5;change++){
+            reset();
+            String one=new JSONObject(row(0)).put("type","favorite").put("remove",true).toString();
+            String two=new JSONObject(row(0)).put("type","favorite").put("remove",false).toString();
+            raw.data.put(first,one);raw.data.put(second,two);
+            otherChoices(null);require(DIALOG.current==null,"UI read conflicts synchronously");drain();
+            require(DIALOG.labels.length==2&&DIALOG.labels[0].contains("取消收藏")
+                    &&DIALOG.labels[1].contains("添加收藏"),"favorite intents not distinguished");
+            choose(0);unchanged("selecting a record discarded conflict");
+            if(change==0){DIALOG.current=null;unchanged("cancel changed journal");continue;}
+            if(change==1)raw.data.put(first,new JSONObject(one).put("at",2).toString());
+            if(change==2)revision++;
+            if(change==3)valid=false;
+            choose(0);drain();
+            if(change<4)unchanged("stale individual confirmation changed journal");
+            else require(!raw.contains(first)&&two.equals(raw.getString(second,null))
+                    &&raw.contains(key)&&raw.contains(sample)&&syncs==1,"individual choice consumed other conflicts");
+        }
+        reset();otherChoices(null);a.current=new Object();drain();
+        require(DIALOG.current==null,"other picker survived page change");
+        reset();otherChoices(null);allowed=false;drain();
+        require(DIALOG.current==null,"other picker survived sync pause");
+    }
     void run()throws Exception {
         menus();
+        individualOthers();
+        reset();JSONObject labeled=new JSONObject(raw.getString(key,null));
+        labeled.getJSONObject("row").put("cloudEdition","cut");
+        labeled.put("TARGET_FIELD","s02-e1").put("conflict","identity_conflict");
+        raw.data.put(key,labeled.toString());progress();
+        require(DIALOG.labels[0].contains("cut")&&DIALOG.labels[0].contains("s02-e1")
+                &&DIALOG.labels[0].contains("来源归属"),"conflict label omitted edition, canonical episode or reason");
+        for(String field:new String[]{"position","duration","updated","cloudEdition","cloudMedia"}){
+            reset();JSONObject newer=new JSONObject(raw.getString(sample,null)),r=newer.getJSONObject("row");
+            r.put(field,field.startsWith("cloud")?"another":r.optLong(field)+1);
+            raw.data.put(sample,newer.toString());progress();choose(0);choose(0);drain();
+            require(!raw.contains(key)&&!raw.contains(sample)&&raw.data.containsValue(newer.toString()),
+                    "old confirmation erased or reactivated newer sample: "+field);
+            progress();require(DIALOG.labels.length==1&&DIALOG.labels[0].contains("本机暂存"),"retained sample inaccessible");
+            choose(0);require(DIALOG.message.contains("不会自动续播或上传"),"missing local-only notice");
+            choose(0);drain();require(!raw.data.containsValue(newer.toString())&&syncs==1,"cleanup changed sync state");
+        }
         reset();progress();raw.data.put(key,row(73000));choose(0);choose(0);drain();
         unchanged("newer progress removed before selection");
         reset();progress();choose(0);raw.data.remove(key);choose(2);drain();
@@ -221,21 +267,29 @@ public class ReviewProbe {
         String offline=pending+"favorite.title",other=pending+"favorite.other";
         String removed=new JSONObject(row(0)).put("type","favorite").put("local",true).put("remove",true).toString();
         String restored=new JSONObject(removed).put("remove",false).toString();
-        reset();raw.data.put(offline,removed);confirmPending(true,null);drain();
+        reset();raw.data.put(offline,removed);confirmOfflineMerge(null);drain();
         raw.data.put(offline,restored);choose(0);drain();
         unchanged("offline removal overwritten while confirming");
         require(restored.equals(raw.getString(offline,null)),"restored favorite lost");
-        reset();raw.data.put(offline,removed);confirmPending(true,null);drain();
+        reset();raw.data.put(offline,removed);confirmOfflineMerge(null);drain();
         raw.data.put(other,restored);choose(0);drain();
         JSONObject queued=new JSONObject(raw.getString(offline,null));
         require(queued.getBoolean("remove")&&!queued.getBoolean("local")&&queued.has("conflict")
                 &&restored.equals(raw.getString(other,null))&&syncs==1,"wrong merge scope");
-        reset();confirmPending(false,null);drain();choose(0);valid=false;drain();
-        unchanged("bulk resolution crossed account");
-        reset();confirmPending(false,null);drain();choose(0);raw.data.put(key,row(49000));drain();
-        unchanged("bulk resolution replaced a newer edit");
-        reset();raw.data.put(sample,checkpoint(2,45000));confirmPending(false,null);drain();choose(0);drain();
-        require(raw.contains(sample)&&!raw.contains(key)&&syncs==1,"discard removed a different episode");
+        reset();raw.data.put(offline,removed);otherChoices(null);drain();choose(0);choose(0);valid=false;drain();
+        unchanged("individual resolution crossed account after confirmation");
+        reset();raw.data.put(offline,removed);otherChoices(null);drain();choose(0);choose(0);raw.data.put(offline,restored);drain();
+        unchanged("individual resolution replaced a newer edit after confirmation");
+        reset();raw.data.put(offline,removed);otherChoices(null);drain();choose(0);raw.fail=true;choose(0);drain();
+        unchanged("storage failure reported successful resolution");
+        reset();String history=pending+"history.mapped-season";
+        raw.data.put(history,new JSONObject(row(0)).put("type","history").toString());
+        otherChoices(null);drain();choose(0);choose(0);drain();
+        require(raw.getBoolean(setting+"seen.history.mapped-season",false)&&!raw.contains(history)
+                &&raw.contains(sample)&&raw.contains(key),"mapped history marked the wrong season or discarded progress");
+        reset();String pin=pending+"pin.show";raw.data.put(pin,new JSONObject(row(0)).put("type","pin").toString());
+        otherChoices(null);drain();choose(0);choose(0);drain();
+        require(!raw.contains(setting+"seen.history.line.title")&&!raw.contains(pin),"pin changed history ownership");
         reset();review(0);DIALOG.current=null;drain();unchanged("cancel had effects");
         reset();review(0);valid=false;choose(0);drain();unchanged("stale user action");
         reset();review(0);choose(0);revision++;drain();unchanged("source changed after confirm");
@@ -282,10 +336,14 @@ def run(tv):
     menu = between("    private static long historyMenuRequest;", "    static void show(MainActivity")
     menu = menu.replace("new ViewingLibrary(a)", "a.library()")
     menu = menu.replace("ViewingLibrary", "ReviewProbe").replace("MainActivity", "Host")
+    first = "    private static String otherChoiceLabel(" if tv else "    private static String conflictReason("
+    retained = (between("    private void keepCheckpoint(", "    private boolean sameSampleScope(") if tv else
+                between("    private void retainSample(", "    private boolean stage("))
     methods = (menu + worker + between("    private boolean sourceScreen(", stop)
-               + between("    private void progressChoices(", "    private static final class Rejected"))
+               + retained + between(first, "    private static final class Rejected"))
     harness = HARNESS.replace("DIALOG", "TvWebsiteDialog" if tv else "MobileWebsiteDialog")
     harness = harness.replace("EDITOR", "sourceEditor" if tv else "editSource")
+    harness = harness.replace("TARGET_FIELD", "sampleTarget" if tv else "capturedEpisode")
     jar = root / "tests/lib/json-20240303.jar"
     with tempfile.TemporaryDirectory(prefix="viewing-ui-") as tmp:
         path = Path(tmp) / "ReviewProbe.java"

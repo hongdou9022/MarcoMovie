@@ -11,7 +11,8 @@ assert choices.index("WatchHistory.STORAGE_EXECUTOR.execute") < choices.index("r
 for action in ("confirmHistory", "showProgressChoices", "resolve"):
     body = library.split("private void " + action + "(", 1)[1].split("    private ", 1)[0]
     assert "runAndNotify(updated)" in body, action
-assert 'remove(setting+"play."+e.getKey())' in library
+assert 'remove(setting+"play."+k)' in library
+assert 'WorkerPreferences.persist(ed)' in library.split("private void resolve(", 1)[1].split("private void confirmOfflineMerge(", 1)[0]
 projection = library.split("String previousHistory=", 1)[1].split("private void run()", 1)[0]
 assert projection.index("WorkerPreferences.persist(ed)") < projection.index("WatchHistory.bumpRevision()")
 assert "shell.refreshDynamicPill(false)" in (src / "MobileLibraryPage.java").read_text("utf-8")

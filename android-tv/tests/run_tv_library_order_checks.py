@@ -17,6 +17,7 @@ def methods(start, end):
 
 production = (methods("void manualProgressSync(", "private void syncNow(")
               + methods("interface ChoiceWrite ", "private void runAndNotify(")
+              + methods("void keepCheckpoint(", "private boolean sameSampleScope(")
               + methods("void confirmHistory(", "static boolean missing(")
               + methods("void progressChoices(", "private void resolve("))
 
@@ -56,6 +57,10 @@ public class OrderProbe {
         static String uuid(){return Integer.toString(++n);}
         static String episode(JSONObject row){return row.optString("episode");}
     }
+    static class WorkerPreferences {
+        static boolean persist(SharedPreferences.Editor editor){editor.apply();return true;}
+    }
+    String key(String kind,String site,String id){return kind+"."+site+"."+id;}
     static class SharedPreferences {
         Map<String,String> state=new HashMap<>();
         int scans,writes;
