@@ -1,5 +1,6 @@
 package com.cloud.movie.tv;
 
+import android.os.SystemClock;
 import java.util.*;
 import java.util.concurrent.*;
 import java.util.function.*;
@@ -18,6 +19,16 @@ class PlaybackController {
     static String formatTime(int ms) { return String.valueOf(ms); }
     static void clearPendingHistoryMigration(MainActivity a) { a.pendingHistoryMigration = null; }
     static void showControls(MainActivity a, boolean visible) { a.controls = visible; }
+    static final String FRESH_RE_RESOLVE_STATUS_TEXT = "refresh";
+    static void rememberEpisodeOnBackStack(MainActivity a, Cms.Line line, Cms.Episode ep) {}
+    static void resolveWithinPlayRequest(MainActivity a, Cms.Site s, Cms.Video v, Cms.Line line, Cms.Episode ep) {
+        a.resolvePlayer(s, v, line, ep);
+    }
+    static boolean renew(MainActivity a, int code, int http) {
+        return refreshRejectedHistoryCms(a, a.picked, a.video, a.activeEpisode, code, http,
+                73000, () -> a.failures++);
+    }
+    /* RENEWAL */
     /* FAILURE */
 }
 
@@ -32,7 +43,11 @@ class MainActivity {
     TextView tvDanmu = new TextView(), playStatus = new TextView();
     PlayerChrome.OverlayState playerChrome = new PlayerChrome.OverlayState();
     List<Cms.Site> sites = new ArrayList<>();
-    Object config = new Object(), pendingHistoryMigration, player;
+    Object config = new Object(), pendingHistoryMigration;
+    MoviePlayer player;
+    Cms.Video refreshed;
+    int playbackSessionId, playbackResolveSerial, failures;
+    long account = 1;
     int engineEpoch, generation, resumeAt, quietResolveGeneration, launches, requests, searches;
     boolean fourth, holdLink;
     Runnable lateLink;
@@ -103,8 +118,10 @@ class Prefs {
     int getInt(String key, int value) { return value; }
 }
 class CloudTvTvStation {
-    static CloudTvTvStation of(MainActivity a) { return new CloudTvTvStation(); }
-    long generation() { return 1; }
+    final MainActivity host;
+    CloudTvTvStation(MainActivity a) { host = a; }
+    static CloudTvTvStation of(MainActivity a) { return new CloudTvTvStation(a); }
+    long generation() { return host.account; }
 }
 class SearchCoordinator {
     interface Search { List<Cms.Video> find(Cms.Site site, String query); }
@@ -142,6 +159,13 @@ class SourceController {
     static Future<?> loadDetail(MainActivity a, Cms.Site site, String id, Consumer<Cms.Video> ok,
             Consumer<Throwable> error, boolean refresh, boolean fresh) {
         a.requests++;
+        if (a.refreshed != null) {
+            if (!refresh || !fresh || !id.equals(a.video.id) || site != a.picked) throw new AssertionError();
+            a.request = new FutureTask<>(() -> null);
+            a.late = () -> ok.accept(a.refreshed);
+            if (!a.hang) a.post(a.empty ? () -> error.accept(new Exception()) : a.late);
+            return a.request;
+        }
         Cms.Video v = new Cms.Video();
         v.title = "嫁金钗"; v.id = id;
         Cms.Line line = new Cms.Line();
@@ -212,7 +236,81 @@ class TvHistoryFlow {
         CatalogScreen.resumeHistoryFromAlternativeSources(a, e, e.site, "原片源播放失败", true);
         a.drain();
     }
+    static MainActivity cms(int type) {
+        MainActivity a = new MainActivity();
+        a.picked = new Cms.Site();
+        a.picked.type = type;
+        a.picked.api = "https://fixture.test/catalog";
+        a.picked.key = "ct@fixture@ct_origin";
+        WatchHistory.Entry saved = a.historyFallbackBookmark = new WatchHistory.Entry();
+        saved.id = "show"; saved.site = a.picked.key; saved.title = "某剧 第二季";
+        saved.line = "dyttm3u8"; saved.episode = "第04集"; saved.position = 76000;
+        a.video = new Cms.Video(); a.refreshed = new Cms.Video();
+        for (Cms.Video v : new Cms.Video[]{a.video, a.refreshed}) {
+            v.id = saved.id; v.title = saved.title;
+            Cms.Line line = new Cms.Line();
+            line.name = saved.line;
+            Cms.Episode ep = new Cms.Episode();
+            ep.name = v == a.video ? saved.episode : "S02E04";
+            ep.url = "https://fixture.test/stream.m3u8?v=" + (v == a.video ? 1 : 2);
+            line.episodes.add(ep); v.lines.add(line);
+        }
+        a.activeLine = a.video.lines.get(0);
+        a.activeEpisode = a.activeLine.episodes.get(0);
+        return a;
+    }
+
+    static void cmsRenewal() {
+        for (int type : new int[]{0, 1}) {
+            MainActivity a = cms(type);
+            require(PlaybackController.renew(a, 2004, 403));
+            require(!PlaybackController.renew(a, 2004, 403));
+            a.drain(); a.late.run();
+            require(a.requests == 1 && a.launches == 1 && a.failures == 0 && a.delayed.isEmpty());
+            require(a.video == a.refreshed && a.resumeAt == 73000 && a.historyFallbackBookmark.position == 76000);
+            require(!PlaybackController.renew(a, 2004, 403) && a.requests == 1);
+        }
+        for (String problem : new String[]{"unchanged", "fragment", "wrong id", "wrong season", "error", "timeout"}) {
+            MainActivity a = cms(1);
+            Cms.Episode next = a.refreshed.lines.get(0).episodes.get(0);
+            if ("unchanged".equals(problem)) next.url = a.activeEpisode.url;
+            if ("fragment".equals(problem)) next.url = a.activeEpisode.url + "#other";
+            if ("wrong id".equals(problem)) a.refreshed.id = "other";
+            if ("wrong season".equals(problem)) next.name = "S01E04";
+            a.empty = "error".equals(problem);
+            a.hang = "timeout".equals(problem);
+            require(PlaybackController.renew(a, 2004, 403));
+            if (a.hang) { a.fire(4000); require(a.request.isCancelled()); }
+            a.drain(); a.late.run();
+            require(a.requests == 1 && a.launches == 0 && a.failures == 1 && a.historyFallbackBookmark.position == 76000);
+            require(!PlaybackController.renew(a, 2004, 403));
+        }
+        for (int i = 0; i < 5; i++) {
+            MainActivity a = cms(0);
+            require(PlaybackController.renew(a, 2004, 403));
+            if (i == 0) a.playbackSessionId++;
+            if (i == 1) a.playbackResolveSerial++;
+            if (i == 2) a.account++;
+            if (i == 3) a.engineEpoch++;
+            if (i == 4) a.activeEpisode = new Cms.Episode();
+            a.drain();
+            require(a.launches == 0 && a.failures == 0 && a.delayed.isEmpty());
+        }
+        MainActivity b = cms(1);
+        for (int http : new int[]{0, 401, 404, 410, 429, 503}) require(!PlaybackController.renew(b, 2004, http));
+        require(!PlaybackController.renew(b, 2001, 403));
+        b.prepared = true;
+        require(!PlaybackController.renew(b, 2004, 403));
+        b.prepared = false;
+        b.historyFallbackBookmark.episode = "第05集";
+        require(!PlaybackController.renew(b, 2004, 403));
+        b.historyFallbackBookmark = null;
+        require(!PlaybackController.renew(b, 2004, 403) && b.requests == 0);
+        System.out.println("PASS TV CT53 CMS startup (types 0/1, one refresh, changed URL, timeout and stale callbacks)");
+    }
+
     public static void main(String[] args) {
+        cmsRenewal();
         MainActivity a = new MainActivity();
         begin(a);
         require(a.requests == 7 && a.launches == 1 && a.picked.key.equals("source7") && a.resumeAt == 2730000);

@@ -712,7 +712,8 @@ final class CatalogScreen {
             this.video = video;
             this.siteRank = siteRank;
             score = HistoryResumeMatcher.scoreTitleMatch(bookmark, video);
-            inline = HistoryResumeMatcher.matchEpisodeForFailover(video, bookmark) != null;
+            inline = MobileHistoryRecovery.sameWork(bookmark, video)
+                    && HistoryResumeMatcher.matchEpisodeForFailover(video, bookmark) != null;
         }
 
         static int compare(AltHistoryHit x, AltHistoryHit y) {
@@ -771,7 +772,7 @@ final class CatalogScreen {
         if (videos != null) for (Cms.Video video : videos) {
             if (video == null || video.id == null || video.id.trim().isEmpty()
                     || HistoryResumeMatcher.scoreTitleMatch(bookmark, video) <= 54
-                    || !MobileHistoryRecovery.sameWork(bookmark, video)
+                    || !MobileHistoryRecovery.canFetchDetail(bookmark, video)
                     || !ids.add(video.id)) continue;
             matches.add(video);
         }
@@ -1019,6 +1020,7 @@ final class CatalogScreen {
                                 }
                                 if (cancelled.get() || Thread.currentThread().isInterrupted()) return;
                                 final Cms.Video readyVideo = detailVideo != null
+                                        && hit.video.id.equals(detailVideo.id)
                                         && MobileDetailRoutePicker.isDetailConsistentWithTarget(
                                                 bookmark.title, hit.video, detailVideo, hit.site.name)
                                         && MobileHistoryRecovery.sameWork(bookmark, detailVideo) ? detailVideo : null;

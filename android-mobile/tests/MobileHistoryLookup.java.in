@@ -26,7 +26,7 @@ class MainActivity {
     final Object config = new Object();
     int generation, engineEpoch, resumeAt, searches, requests, launches;
     boolean historyFallbackInFlight, privateMode, prepared, stopped;
-    String migratingHistoryOldKey;
+    String migratingHistoryOldKey, datedDetail;
     WatchHistory.Entry historyFallbackBookmark;
     MobileHistoryRecovery historyRecovery;
     MoviePlayer player;
@@ -100,11 +100,22 @@ class SourceEngine {
     SourceEngine(MainActivity a, Cms.Site s) { host = a; site = s; }
     String search(String q, int page, boolean quick) throws Exception {
         host.searches++;
+        if (host.datedDetail != null) return listing("").replace("嫁金钗", "嫁金钗（2026）");
         return listing(site.key.endsWith("_21") || site.key.endsWith("_22") ? "EP04" : "");
     }
-    String detail(String id) throws Exception { host.requests++; return listing("第03集"); }
+    String detail(String id) throws Exception {
+        host.requests++;
+        if (host.datedDetail == null) return listing("第03集");
+        String response = listing("EP04");
+        if ("wrong ID".equals(host.datedDetail)) response = response.replace(id, "other");
+        if ("wrong episode".equals(host.datedDetail)) response = response.replace("EP04", "EP05");
+        if ("wrong title".equals(host.datedDetail)) response = response.replace("嫁金钗", "嫁金钗2");
+        if ("wrong year".equals(host.datedDetail)) response = response.replace("2026", "2025");
+        return response;
+    }
     String listing(String label) throws Exception {
         org.json.JSONObject row = new org.json.JSONObject().put("vod_name", "嫁金钗").put("vod_id", site.key);
+        if (host.datedDetail != null) row.put("vod_year", "2026");
         if (!label.isEmpty()) row.put("vod_play_from", "spare").put("vod_play_url", label + "$sample");
         return new org.json.JSONObject().put("list", new org.json.JSONArray().put(row)).toString();
     }
@@ -133,7 +144,8 @@ class PlaybackLineRules {
 }
 class MobileDetailRoutePicker {
     static boolean isDetailConsistentWithTarget(String title, Cms.Video listing, Cms.Video detail, String name) {
-        return title.equals(detail.title) && listing.id.equals(detail.id);
+        // Exact feature titles pass the production route picker even if the site changed its ID.
+        return title.equals(detail.title);
     }
     static Cms.Video filterPlayableLinesView(MainActivity a, Cms.Site site, Cms.Video v) { return v; }
 }
@@ -181,10 +193,14 @@ class AppDialog {
 }
 class MobileHistoryLookup {
     static void test(boolean ok, String message) { if (!ok) throw new AssertionError(message); }
-    static MainActivity begin() {
+    static MainActivity begin() { return begin(null); }
+    static MainActivity begin(String datedDetail) {
         MainActivity a = new MainActivity();
+        a.datedDetail = datedDetail;
+        if (datedDetail != null) a.sites.subList(0, 21).clear();
         WatchHistory.Entry saved = new WatchHistory.Entry();
         saved.site = "ct@sample@ct_origin"; saved.id = "original"; saved.title = "嫁金钗";
+        saved.mediaYear = "2026";
         saved.episode = "第04集"; saved.line = "dyttm3u8"; saved.position = 76000; saved.duration = 3188000;
         CatalogScreen.resumeHistoryFromAlternativeSources(a, saved, saved.site, "原片源启动失败", true);
         return a;
@@ -215,6 +231,13 @@ class MobileHistoryLookup {
         c.generation++;
         c.drain();
         test(c.launches == 0 && !c.stopped, "replaced page");
+        for (String response : new String[]{"valid", "wrong ID", "wrong episode", "wrong title", "wrong year"}) {
+            MainActivity dated = begin(response);
+            dated.drain();
+            test(dated.requests == 1 && dated.searches == 1, "year suffix admits exactly one detail");
+            test("valid".equals(response) ? dated.launches == 1 && dated.resumeAt == 73000
+                    : dated.launches == 0 && dated.stopped, "matching-year detail " + response);
+        }
         System.out.println("PASS mobile CT53 lookup (22 searches, 12 details, E4 priority, cancellation and late callbacks)");
     }
 }

@@ -47,8 +47,65 @@ public final class TvHistoryStartupChecks {
                 newLine.episodes.get(0).media.put("episodeId", "reused");
             } catch (Exception ex) { throw new AssertionError(ex); }
             check(PlaybackController.resolveFreshOriginalTarget(rotated, originalFourth, fourth,
-                    originalFourth.name, fourth.name, 0).episode == null, "rotated ID " + label);
+                    originalFourth.name, fourth.name, null).episode == null, "rotated ID " + label);
         }
+        Cms.Video originalWork = new Cms.Video(), freshWork = new Cms.Video();
+        originalWork.title = freshWork.title = "某剧 第二季";
+        originalWork.lines.add(originalFourth);
+        Cms.Line relabeled = episodes(originalFourth.name, "S02E04");
+        freshWork.lines.add(relabeled);
+        Cms.Episode renamed = relabeled.episodes.get(0);
+        try { renamed.media.put("episodeId", "reused"); }
+        catch (Exception ex) { throw new AssertionError(ex); }
+        check(PlaybackController.resolveFreshOriginalTarget(freshWork, originalFourth, fourth,
+                originalFourth.name, fourth.name, originalWork.title).episode == renamed,
+                "S2 title supplies season for E04 to S02E04");
+        Cms.Site cms = new Cms.Site();
+        cms.type = 1;
+        cms.api = "https://fixture.test/catalog";
+        cms.key = "ct@fixture@ct_origin";
+        WatchHistory.Entry savedSeason = new WatchHistory.Entry();
+        savedSeason.title = originalWork.title;
+        savedSeason.id = originalWork.id = freshWork.id = "same-video";
+        savedSeason.mediaYear = originalWork.year = freshWork.year = "2026";
+        savedSeason.line = originalFourth.name;
+        savedSeason.episode = fourth.name;
+        savedSeason.tmdbKey = "tv:42";
+        fourth.url = "https://fixture.test/media.m3u8?v=1";
+        renamed.url = "https://fixture.test/media.m3u8?v=2";
+        check(PlaybackController.refreshedCmsTarget(cms, originalWork, freshWork, originalFourth,
+                fourth, savedSeason) != null, "production CMS renewal, same S2E04 with changed query");
+        freshWork.tmdbSeriesId = "23";
+        check(PlaybackController.refreshedCmsTarget(cms, originalWork, freshWork, originalFourth,
+                fourth, savedSeason) == null, "CMS conflict with saved TMDB ID");
+        freshWork.tmdbSeriesId = "42";
+        freshWork.year = "2021";
+        check(PlaybackController.refreshedCmsTarget(cms, originalWork, freshWork, originalFourth,
+                fourth, savedSeason) == null, "CMS conflicting year");
+        freshWork.year = "2026";
+        renamed.url = fourth.url + "#chapter";
+        check(PlaybackController.refreshedCmsTarget(cms, originalWork, freshWork, originalFourth,
+                fourth, savedSeason) == null, "CMS fragment alone never renews a request");
+        renamed.url = "https://fixture.test/share/item.html";
+        check(PlaybackController.refreshedCmsTarget(cms, originalWork, freshWork, originalFourth,
+                fourth, savedSeason) == null, "CMS refresh cannot silently open a parser");
+        renamed.url = "https://fixture.test/media.m3u8?v=2";
+        renamed.name = "第04集";
+        check(PlaybackController.resolveFreshOriginalTarget(freshWork, originalFourth, fourth,
+                originalFourth.name, fourth.name, "某剧 第一季").episode == null, "conflicting work seasons");
+        renamed.name = "S01E04";
+        check(PlaybackController.resolveFreshOriginalTarget(freshWork, originalFourth, fourth,
+                originalFourth.name, fourth.name, originalWork.title).episode == null, "title conflicts with new label");
+        renamed.name = "S02E04";
+        try { renamed.media.put("episodeId", "different"); }
+        catch (Exception ex) { throw new AssertionError(ex); }
+        check(PlaybackController.resolveFreshOriginalTarget(freshWork, originalFourth, fourth,
+                originalFourth.name, fourth.name, originalWork.title).episode == null, "conflicting stable ID");
+        try { renamed.media.put("episodeId", "reused"); }
+        catch (Exception ex) { throw new AssertionError(ex); }
+        relabeled.episodes.add(episodes(originalFourth.name, "EP04").episodes.get(0));
+        check(PlaybackController.resolveFreshOriginalTarget(freshWork, originalFourth, fourth,
+                originalFourth.name, fourth.name, originalWork.title).episode == null, "ambiguous S2E4");
         WatchHistory.Entry checkpoint = new WatchHistory.Entry();
         checkpoint.episode = fourth.name;
         checkpoint.position = 76000;

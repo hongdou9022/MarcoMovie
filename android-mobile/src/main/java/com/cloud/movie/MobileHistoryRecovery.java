@@ -53,9 +53,18 @@ final class MobileHistoryRecovery {
     }
 
     static boolean sameWork(WatchHistory.Entry old, Cms.Video candidate) {
+        return matchesWork(old, candidate, false);
+    }
+
+    static boolean canFetchDetail(WatchHistory.Entry old, Cms.Video candidate) {
+        return matchesWork(old, candidate, true);
+    }
+
+    private static boolean matchesWork(WatchHistory.Entry old, Cms.Video candidate, boolean listing) {
         if (candidate == null || old == null) return false;
-        if (old.mediaYear != null && old.mediaYear.matches("(19|20)[0-9]{2}") && candidate.year != null
-                && candidate.year.matches("(19|20)[0-9]{2}") && !old.mediaYear.equals(candidate.year)) return false;
+        String year = WatchHistory.sanitizeMediaYear(old.mediaYear);
+        String candidateYear = WatchHistory.sanitizeMediaYear(candidate.year);
+        if (!year.isEmpty() && !candidateYear.isEmpty() && !year.equals(candidateYear)) return false;
         if (old.doubanId != null && !old.doubanId.isEmpty() && candidate.doubanId != null
                 && !candidate.doubanId.isEmpty() && !old.doubanId.equals(candidate.doubanId)) return false;
         String typed = old.tmdbKey == null ? "" : old.tmdbKey;
@@ -64,8 +73,13 @@ final class MobileHistoryRecovery {
         if (typed.startsWith("tv:") && (!movie.isEmpty() || !series.isEmpty() && !typed.equals("tv:" + series))) return false;
         if (typed.startsWith("movie:") && (!series.isEmpty() || !movie.isEmpty() && !typed.equals("movie:" + movie))) return false;
         String title = HistoryResumeMatcher.normalizeTitle(HistoryResumeMatcher.cleanSearchTitle(old.title));
-        return !title.isEmpty() && title.equals(HistoryResumeMatcher.normalizeTitle(
-                HistoryResumeMatcher.cleanSearchTitle(candidate.title)));
+        String name = HistoryResumeMatcher.cleanSearchTitle(candidate.title);
+        if (title.isEmpty()) return false;
+        if (title.equals(HistoryResumeMatcher.normalizeTitle(name))) return true;
+        // Only a listing may present the known release year as a parenthesized suffix.
+        if (!listing || year.isEmpty()) return false;
+        if (!name.endsWith("（" + year + "）") && !name.endsWith("(" + year + ")")) return false;
+        return title.equals(HistoryResumeMatcher.normalizeTitle(name.substring(0, name.length() - year.length() - 2)));
     }
 
     boolean visit(String site, String id) {

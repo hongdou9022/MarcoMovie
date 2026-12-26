@@ -66,6 +66,43 @@ public final class MobileHistoryStartupChecks {
         incomplete.year = "2021";
         expect(CatalogScreen.historyCandidates(fourthCheckpoint, Arrays.asList(incomplete, inline)).size() == 1,
                 "remake does not spend a detail");
+        Cms.Video dated = new Cms.Video();
+        dated.id = inline.id;
+        dated.title = "嫁金钗（2026）";
+        expect(CatalogScreen.historyCandidates(fourthCheckpoint, Arrays.asList(dated)).size() == 1,
+                "matching year in listing admits detail");
+        expect(!MobileHistoryRecovery.sameWork(fourthCheckpoint, dated), "listing does not prove detail");
+        dated.title = "嫁金钗 (2026)";
+        expect(CatalogScreen.historyCandidates(fourthCheckpoint, Arrays.asList(dated)).size() == 1,
+                "ASCII parentheses");
+        for (String title : new String[]{"嫁金钗（2025）", "嫁金钗2（2026）", "嫁金钗 预告（2026）", "嫁金钗2026"}) {
+            dated.title = title;
+            expect(CatalogScreen.historyCandidates(fourthCheckpoint, Arrays.asList(dated)).isEmpty(),
+                    "no detail for " + title);
+        }
+        dated.title = "嫁金钗（2026）";
+        dated.year = "2025";
+        expect(CatalogScreen.historyCandidates(fourthCheckpoint, Arrays.asList(dated)).isEmpty(), "year field conflict");
+        dated.year = "2025-01-01";
+        expect(CatalogScreen.historyCandidates(fourthCheckpoint, Arrays.asList(dated)).isEmpty(), "date field conflict");
+        dated.year = "2026";
+        expect(MobileDetailRoutePicker.isDetailConsistentWithTarget(fourthCheckpoint.title, dated, inline, "备用")
+                && MobileHistoryRecovery.sameWork(fourthCheckpoint, inline)
+                && HistoryResumeMatcher.matchEpisodeForFailover(inline, fourthCheckpoint) != null,
+                "production detail and E04 check for year listing");
+        WatchHistory.Entry typed = WatchHistory.cloneEntry(fourthCheckpoint);
+        typed.doubanId = "99";
+        typed.tmdbKey = "tv:55";
+        dated.doubanId = "98";
+        expect(CatalogScreen.historyCandidates(typed, Arrays.asList(dated)).isEmpty(), "Douban conflict");
+        dated.doubanId = "99";
+        dated.tmdbSeriesId = "54";
+        expect(CatalogScreen.historyCandidates(typed, Arrays.asList(dated)).isEmpty(), "TMDB conflict");
+        dated.tmdbSeriesId = "55";
+        dated.lines.add(inline.lines.get(0));
+        expect(!new CatalogScreen.AltHistoryHit(site, dated, typed, 0).inline, "decorated listing needs a detail");
+        typed.mediaYear = "";
+        expect(CatalogScreen.historyCandidates(typed, Arrays.asList(dated)).isEmpty(), "year must be known");
         MobileHistoryRecovery recovery = new MobileHistoryRecovery(fourthCheckpoint, new Object(), false, 2, 4, 6, 0);
         recovery.observing = true;
         expect(!recovery.acceptsDuration(3151000) && !recovery.acceptsDuration(-1), "trial 52:31 vs 53:08");
