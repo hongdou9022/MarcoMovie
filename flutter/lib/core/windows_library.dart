@@ -108,8 +108,9 @@ class WindowsLibrary extends ChangeNotifier {
   List<FavoriteEntry> favorites = [];
   Iterable<Json> _values(String kind) sync* {
     for (final row in rows.values) {
-      if (row['kind'] == kind && row['deleted'] != true)
+      if (row['kind'] == kind && row['deleted'] != true) {
         yield row['value'] as Json;
+      }
     }
   }
 
@@ -282,7 +283,9 @@ class WindowsLibrary extends ChangeNotifier {
         prev['position'] == h.position &&
         prev['duration'] == h.duration &&
         prev['episode'] == h.episode &&
-        !event) return;
+        !event) {
+      return;
+    }
     samples[key] = h.toJson();
     if (first || event) {
       await _edit(target, key, 'play', h.toJson(), anchor: first);
@@ -320,14 +323,18 @@ class WindowsLibrary extends ChangeNotifier {
     if (p == null ||
         p['progressId'] != id ||
         pending.containsKey(target) ||
-        selection['revision'] != _rev('progress', id)) return false;
+        selection['revision'] != _rev('progress', id)) {
+      return false;
+    }
     if (pending.values.any((e) =>
         e['kind'] == 'play' &&
         e['media'] == p['mediaId'] &&
         _candidates(e['key'], 'play', e['row']).any((s) =>
             WindowsEpisodeMap.canonical(
                 s, windowsEpisode(WatchHistoryEntry.fromJson(e['row']))) ==
-            p['episodeId']))) return false;
+            p['episodeId']))) {
+      return false;
+    }
     pending[target] = {
       'target': target,
       'stamp': _uuid(),
@@ -398,8 +405,9 @@ class WindowsLibrary extends ChangeNotifier {
         (days != null &&
             (days < 0 ||
                 days > 127 ||
-                (!shows.containsKey(title) && shows.length >= 200))))
+                (!shows.containsKey(title) && shows.length >= 200)))) {
       throw const FormatException('名称或排期无效');
+    }
     final item = days == null
         ? null
         : <String, dynamic>{...?shows[title], 'title': title, 'days': days};
@@ -491,8 +499,9 @@ class WindowsLibrary extends ChangeNotifier {
       if (data['schemaVersion'] != schema) throw const FormatException();
       for (final change in (data['changes'] as List).cast<Json>()) {
         final key = '${change['kind']}:${change['key']}';
-        if ((staged[key]?['revision'] ?? -1) <= change['revision'])
+        if ((staged[key]?['revision'] ?? -1) <= change['revision']) {
           staged[key] = change;
+        }
       }
       if (data['hasMore'] == false) {
         final end = data['nextCursor'] as int;
@@ -608,7 +617,9 @@ class WindowsLibrary extends ChangeNotifier {
     }
     if (kind == 'favorite') {
       if ((rows['favorite:$media']?['value'] == null) ==
-          (edit['remove'] == true)) return [];
+          (edit['remove'] == true)) {
+        return [];
+      }
       ops.add(op(edit['remove'] == true ? 'favorite.remove' : 'favorite.add',
           _rev('favorite', media)));
       return ops;
@@ -650,7 +661,9 @@ class WindowsLibrary extends ChangeNotifier {
     final rev = previous == null ? 0 : _rev('progress', previous['progressId']);
     if (previous != null &&
         previous['completed'] == true &&
-        !completePlayback(h)) _sessions.remove(coord);
+        !completePlayback(h)) {
+      _sessions.remove(coord);
+    }
     final session = _sessions.putIfAbsent(coord, _uuid);
     final takeover = previous != null && previous['playSessionId'] != session;
     final restart = takeover && previous['completed'] == true;
@@ -731,15 +744,17 @@ class WindowsLibrary extends ChangeNotifier {
         samples.remove(edit['key']);
       }
     }
-    if (_observations.containsKey(f['target']))
+    if (_observations.containsKey(f['target'])) {
       _observations[f['target']] = receipt['appliedRevision'];
+    }
     for (final e in pending.values) {
       if (e['key'] == f['key'] &&
           e['conflict'] == null &&
           e['observed'] <= batch['cursor']) {
         e['observed'] = receipt['appliedRevision'];
-        if (_observations.containsKey(e['target']))
+        if (_observations.containsKey(e['target'])) {
           _observations[e['target']] = receipt['appliedRevision'];
+        }
       }
     }
     flight = null;

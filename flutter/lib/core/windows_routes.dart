@@ -27,15 +27,18 @@ class WindowsEpisodes {
       if (e.url.trim().isEmpty) continue;
       if (mediaId.isNotEmpty &&
           WatchHistoryEntry.mediaIdentityForUrl(e.url) == mediaId) {
-        if (id == null || e.nameIsGenerated || id == coordinate(e.name))
+        if (id == null || e.nameIsGenerated || id == coordinate(e.name)) {
           return i;
+        }
       }
       if (e.nameIsGenerated) continue;
       if (id != null
           ? id == coordinate(e.name)
           : exactLabel &&
               label.trim().isNotEmpty &&
-              label.trim() == e.name.trim()) found.add(i);
+              label.trim() == e.name.trim()) {
+        found.add(i);
+      }
     }
     return found.length == 1 ? found.single : null;
   }
@@ -120,8 +123,9 @@ class WindowsRoutes {
       int height = 0,
       bool failure = false,
       bool stall = false}) {
-    if (started.isEmpty || started != network || !site.startsWith('ct@'))
+    if (started.isEmpty || started != network || !site.startsWith('ct@')) {
       return;
+    }
     final row = <String, dynamic>{
       'network': network,
       'site': site,

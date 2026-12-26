@@ -34,35 +34,37 @@ extension _WindowsShell on _AdaptiveShellState {
     );
   }
 
-  Future<void> _refreshWindowsAccount({bool recordsOnly=false})async{
-    final previous=widget.storage.windowsCatalog;
-    if(previous==null)return;
-    final old=previous.body;
-    final service=CloudTvWindows(widget.storage);
-    try{
-      if(recordsOnly){
-        await service.syncRecords(previous,schedule:true);
-      }else{
+  Future<void> _refreshWindowsAccount({bool recordsOnly = false}) async {
+    final previous = widget.storage.windowsCatalog;
+    if (previous == null) return;
+    final old = previous.body;
+    final service = CloudTvWindows(widget.storage);
+    try {
+      if (recordsOnly) {
+        await service.syncRecords(previous, schedule: true);
+      } else {
         await service.sync();
       }
-    }catch(_){
+    } catch (_) {
       // Keep the verified offline view and unresolved edits.
     }
-    if(!mounted)return;
-    if(widget.storage.windowsCatalog!=previous||old!=previous.body){
-      _reloadSavedConfig(bypassHomeSnapshot:true);
-    }else{
-      _updateWindowsState((){});
+    if (!mounted) return;
+    if (widget.storage.windowsCatalog != previous) return;
+    if (old != previous.body) {
+      _reloadSavedConfig(bypassHomeSnapshot: true);
+    } else {
+      _updateWindowsState(() {});
     }
   }
 
-  void _windowsAccount()=>_updateWindowsState((){
-    _windowsSettings='CloudTV 账号';
-    _windowsPage='settings';
-  });
+  void _windowsAccount() => _updateWindowsState(() {
+        _windowsSettings = 'CloudTV 账号';
+        _windowsPage = 'settings';
+      });
 
   void _windowsNavigate(String page) {
-    if(page=='library'&&widget.storage.windowsCatalog!=null)unawaited(_refreshWindowsAccount(recordsOnly:true));
+    if (page == 'library' && widget.storage.windowsCatalog != null)
+      unawaited(_refreshWindowsAccount(recordsOnly: true));
     WindowsImmersiveFrame.scrollProgress.value = 0.0;
     _updateWindowsState(() => _windowsPage = page);
     if (page == 'live' &&
@@ -72,7 +74,6 @@ extension _WindowsShell on _AdaptiveShellState {
       _loadLivePlaylist(_selectedLiveSource.clamp(0, _visibleLives.length - 1));
     }
   }
-
   void _syncWindowsTitleBarSlot() {
     final overHomeHero = _windowsPage == 'home' &&
         widget.storage.showHeroBanner &&
@@ -2905,9 +2906,11 @@ extension _WindowsShell on _AdaptiveShellState {
                 icon: CupertinoIcons.chevron_right, onPressed: action)
           ])));
 
-  Widget _windowsWelcome() =>widget.storage.windowsCatalog==null?
-      _windowsEmpty('从一部影片开始。', '登录大会员账号，获取网站提供的点播和直播。',button:'登录大会员',action:_windowsAccount):
-      _windowsEmpty('网站暂无可用线路', '观影记录仍保存在当前账号中。',button:'账号与设备',action:_windowsAccount);
+  Widget _windowsWelcome() => widget.storage.windowsCatalog == null
+      ? _windowsEmpty('从一部影片开始。', '登录大会员账号，获取网站提供的点播和直播。',
+          button: '登录大会员', action: _windowsAccount)
+      : _windowsEmpty('网站暂无可用线路', '观影记录仍保存在当前账号中。',
+          button: '账号与设备', action: _windowsAccount);
   Widget _windowsSearch(double pad) {
     final entries = <String, CmsSite>{
       for (final site in _visibleSupportedSites)

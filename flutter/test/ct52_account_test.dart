@@ -147,8 +147,9 @@ void main() {
         });
       }
       if (path.endsWith('/device')) {
-        if (!privateAllowed)
+        if (!privateAllowed) {
           return const CloudReply(403, '{"error":"wrong_device"}', null);
+        }
         return ok({
           'revision': 1,
           'schemaVersion': 1,
@@ -173,8 +174,9 @@ void main() {
         calls++;
         return ok({});
       }
-      if (path.endsWith('/bootstrap'))
+      if (path.endsWith('/bootstrap')) {
         return ok({'fields': data!['fields'], 'revision': 1});
+      }
       if (path.endsWith('/logout')) return ok({});
       throw StateError(path);
     }

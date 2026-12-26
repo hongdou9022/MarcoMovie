@@ -42,8 +42,9 @@ class CloudTvWindows {
   static bool isManaged(SubscriptionEntry e) =>
       e.id.startsWith('cloudtv-managed:') && e.format == 'CloudTV';
   Future<T> _serial<T>(Future<T> Function() fn) {
-    if (!Platform.isWindows)
+    if (!Platform.isWindows) {
       return Future<T>.error(UnsupportedError('Windows only'));
+    }
     final result = _pending.then((_) async {
       final folder = Directory(
         '${storage.dataDirectory.path}/cloudtv',
@@ -125,8 +126,9 @@ class CloudTvWindows {
         // The previous client stored the account snapshot in its public registry.
         // Never fall back to a different account or to a manual subscription.
         for (final sub in storage.getSubscriptions()) {
-          if (sub.id == _managedId && isManaged(sub))
+          if (sub.id == _managedId && isManaged(sub)) {
             profile.replace(sub.rawContent, null);
+          }
         }
       }
     } catch (_) {/* A malformed cache must force an unconditional GET. */}
@@ -136,10 +138,11 @@ class CloudTvWindows {
         profile, (data) => storage.writeWindowsCache(name, data), () {
       timer?.cancel();
       timer = Timer(const Duration(milliseconds: 300), () {
-        if (catalog == profile)
+        if (catalog == profile) {
           unawaited(syncRecords(profile,
                   schedule: storage.windowsLibrary?.scheduleDirty == true)
               .catchError((Object _) {}));
+        }
       });
     });
     final f = File('${storage.dataDirectory.path}/$name');
@@ -207,8 +210,9 @@ class CloudTvWindows {
         u.userInfo.isNotEmpty ||
         u.hasQuery ||
         u.hasFragment ||
-        (u.path != '' && u.path != '/'))
+        (u.path != '' && u.path != '/')) {
       throw const FormatException('请输入 HTTPS 服务地址，不含路径或凭据');
+    }
     return u.replace(path: '');
   }
 
@@ -355,8 +359,9 @@ class CloudTvWindows {
       });
 
   Future<void> revoke(String id, String owner) => _serial(() async {
-        if (!loggedIn || owner != _owner || id.isEmpty || id == deviceId)
+        if (!loggedIn || owner != _owner || id.isEmpty || id == deviceId) {
           throw StateError('请重新选择设备');
+        }
         (await _auth('DELETE', '/api/v2/me/devices/${Uri.encodeComponent(id)}',
                 null))
             .checkStatus();
@@ -465,8 +470,9 @@ class CloudTvWindows {
     final delta = <String, dynamic>{};
     if (baseline is Map)
       for (final e in local.entries) {
-        if (jsonEncode(baseline[e.key]) != jsonEncode(e.value))
+        if (jsonEncode(baseline[e.key]) != jsonEncode(e.value)) {
           delta[e.key] = e.value;
+        }
       }
     var profile = (await _auth('POST', '/api/v2/me/settings/bootstrap', {
       'fields': local,
@@ -511,8 +517,9 @@ class CloudTvWindows {
     await storage.setSkipIntroSec(f['skipIntroSeconds'] as int);
     await storage.setSkipOutroSec(f['skipOutroSeconds'] as int);
     await storage.setAppThemeMode(f['theme'] as String);
-    if (f['videoEngine'] == 'mpv' || f['videoEngine'] == 'mdk')
+    if (f['videoEngine'] == 'mpv' || f['videoEngine'] == 'mdk') {
       await storage.setWindowsPlaybackEngine(f['videoEngine'] as String);
+    }
     final d = await DanmuPrefs.load();
     await DanmuPrefs.saveDisplayPreferences(
       d.copyWith(
@@ -564,10 +571,12 @@ class CloudTvWindows {
           .openUrl(method, _origin(base).resolve(path))
           .timeout(const Duration(seconds: 10));
       req.followRedirects = false;
-      if (schema != null)
+      if (schema != null) {
         req.headers.set('X-Library-Schema', schema.toString());
-      if (token != null)
+      }
+      if (token != null) {
         req.headers.set(HttpHeaders.authorizationHeader, 'Bearer $token');
+      }
       if (etag != null) req.headers.set(HttpHeaders.ifNoneMatchHeader, etag);
       if (ifMatch != null) req.headers.set(HttpHeaders.ifMatchHeader, ifMatch);
       if (body != null) {
@@ -577,8 +586,9 @@ class CloudTvWindows {
       final resp = await req.close().timeout(const Duration(seconds: 12));
       final bytes = <int>[];
       await for (final part in resp.timeout(const Duration(seconds: 12))) {
-        if (bytes.length + part.length > 4 * 1024 * 1024)
+        if (bytes.length + part.length > 4 * 1024 * 1024) {
           throw const FormatException('响应过大');
+        }
         bytes.addAll(part);
       }
       return CloudReply(

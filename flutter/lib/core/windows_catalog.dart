@@ -144,12 +144,14 @@ class WindowsCatalog {
   }
 
   void applyDrives(Map data) {
-    if (data['schemaVersion'] != 1 || data['revision'] is! int)
+    if (data['schemaVersion'] != 1 || data['revision'] is! int) {
       throw const FormatException();
+    }
     final values = Map<String, String>.from(data['drives'] as Map);
     if (values.values
-        .any((v) => !RegExp(r'^[\x20-\x7e]{10,8192}$').hasMatch(v)))
+        .any((v) => !RegExp(r'^[\x20-\x7e]{10,8192}$').hasMatch(v))) {
       throw const FormatException();
+    }
     drives
       ..clear()
       ..addAll(values);
@@ -159,8 +161,9 @@ class WindowsCatalog {
   }
 
   void applyMedia(Map data) {
-    if (data['schemaVersion'] != 1 || data['revision'] is! int)
+    if (data['schemaVersion'] != 1 || data['revision'] is! int) {
       throw const FormatException();
+    }
     final t = data['tmdb'] as Map;
     String proxy(String field, String fallback) {
       final raw = t[field] ?? '';
@@ -170,7 +173,9 @@ class WindowsCatalog {
           u.host.isEmpty ||
           u.userInfo.isNotEmpty ||
           u.hasQuery ||
-          u.hasFragment) throw const FormatException();
+          u.hasFragment) {
+        throw const FormatException();
+      }
       return raw;
     }
 

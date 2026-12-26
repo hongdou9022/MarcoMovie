@@ -42,7 +42,7 @@ void main() {
     await l.editSchedule('示例', 5);
     int patches = 0;
     await l.syncSchedule((method, path, data, {ifMatch, schema}) async {
-      if (method == 'GET')
+      if (method == 'GET') {
         return CloudReply(
             200,
             jsonEncode({
@@ -52,6 +52,7 @@ void main() {
               ]
             }),
             null);
+      }
       if (++patches == 1) return const CloudReply(412, '{}', null);
       expect(ifMatch, '"2"');
       expect(data!['items'], [
@@ -84,15 +85,18 @@ void main() {
     expect(windowsEpisode(h(0)), 'ep-3');
     expect(windowsEpisode(h(1, episode: '第03集 下')), startsWith('local-'));
     await l.sync((m, p, d, {ifMatch, schema}) async {
-      if (p.endsWith('capabilities'))
+      if (p.endsWith('capabilities')) {
         return const CloudReply(200, '{"librarySync":{"enabled":true}}', null);
-      if (p.endsWith('state'))
+      }
+      if (p.endsWith('state')) {
         return const CloudReply(200, '{"deviceSeq":0,"revision":9}', null);
-      if (p.endsWith('limit=100'))
+      }
+      if (p.endsWith('limit=100')) {
         return const CloudReply(
             200,
             '{"schemaVersion":1,"changes":[{"kind":"media","key":"test","revision":3}],"hasMore":true,"nextPage":"b"}',
             null);
+      }
       throw const SocketException('offline');
     }, 'desktop');
     expect(l.cursor, isNull);

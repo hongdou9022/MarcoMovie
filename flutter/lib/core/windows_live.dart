@@ -79,8 +79,9 @@ class WindowsLive {
     final out = BytesBuilder(copy: false);
     await for (final chunk
         in compressed ? chunks.transform(gzip.decoder) : chunks) {
-      if (out.length + chunk.length > 16 * 1024 * 1024)
+      if (out.length + chunk.length > 16 * 1024 * 1024) {
         throw const FormatException('节目单过大');
+      }
       out.add(chunk);
     }
     final body = utf8.decode(out.takeBytes());
@@ -104,8 +105,9 @@ class WindowsLive {
       final id = item.getAttribute('channel'),
           title = item.getElement('title')?.innerText.trim();
       final start = _time(item.getAttribute('start'));
-      if (id == null || title == null || start == null || title.isEmpty)
+      if (id == null || title == null || start == null || title.isEmpty) {
         continue;
+      }
       (shows[id] ??= []).add((start, title));
     }
     for (final e in names.entries) {

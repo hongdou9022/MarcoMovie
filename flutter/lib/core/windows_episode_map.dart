@@ -64,8 +64,9 @@ class WindowsEpisodeMap {
     }
     if (matches.isNotEmpty) return matches.length == 1 ? matches.single : null;
     if (m?['mode'] == 'linear' || m?['mode'] == 'explicit') return null;
-    if ((m?['exceptions'] ?? const []).any((e) => e['to'] == local))
+    if ((m?['exceptions'] ?? const []).any((e) => e['to'] == local)) {
       return null;
+    }
     return _scope(source, local) ? local : null;
   }
 
@@ -82,8 +83,9 @@ class WindowsEpisodeMap {
       for (final row in m['segments']) {
         if (season != row['season']) continue;
         final index = episode - row['first'] + row['from'];
-        if (index >= row['from'] && index <= row['to'])
+        if (index >= row['from'] && index <= row['to']) {
           matches.add(index.toString());
+        }
       }
     }
     if (matches.length > 1) return null;

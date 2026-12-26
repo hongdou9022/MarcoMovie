@@ -19,10 +19,12 @@ class WindowsRatings {
 
   Future<Map<String, String>> lookup(ResolvedMediaIdentity id) {
     final match = RegExp(r'^(tv|movie):([1-9]\d*)$').firstMatch(id.externalId);
-    if (id.source != 'tmdb' || match == null || (match[1] == 'tv') != id.isTv)
+    if (id.source != 'tmdb' || match == null || (match[1] == 'tv') != id.isTv) {
       return Future.value(const {});
-    if (_cache.length >= 100 && !_cache.containsKey(id.externalId))
+    }
+    if (_cache.length >= 100 && !_cache.containsKey(id.externalId)) {
       _cache.remove(_cache.keys.first);
+    }
     return _cache.putIfAbsent(id.externalId, () => _load(id.isTv, match[2]!));
   }
 
@@ -49,13 +51,17 @@ class WindowsRatings {
 
     Future<void> listScore() async {
       if (key.isEmpty ||
-          (flags['mdblist'] == false && flags['rotten'] == false)) return;
+          (flags['mdblist'] == false && flags['rotten'] == false)) {
+        return;
+      }
       final uri = Uri.https('api.mdblist.com',
           '/tmdb/${tv ? "show" : "movie"}/$number', {'apikey': key});
       try {
         final data = await _read(uri, {});
         if (data['ids']?['tmdb'] != null &&
-            data['ids']['tmdb'].toString() != number) return;
+            data['ids']['tmdb'].toString() != number) {
+          return;
+        }
         void add(String label, Object? value) {
           final n = num.tryParse('$value') ?? 0;
           if (n >= 1 && n <= 100) results[label] = '${n.round()}%';
@@ -65,10 +71,13 @@ class WindowsRatings {
         for (final item in (data['ratings'] ?? const []) as List) {
           if (item is! Map) continue;
           final value = item['value'] ?? item['score'];
-          if (item['source'] == 'mdblist' && flags['mdblist'] != false)
+          if (item['source'] == 'mdblist' && flags['mdblist'] != false) {
             add('MDBList', value);
+          }
           if (const {'tomatoes', 'rottentomatoes'}.contains(item['source']) &&
-              flags['rotten'] != false) add('烂番茄', value);
+              flags['rotten'] != false) {
+            add('烂番茄', value);
+          }
         }
       } catch (_) {}
     }

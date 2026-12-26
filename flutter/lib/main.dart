@@ -57,7 +57,11 @@ Future<MarcoAppBootstrapResult> _defaultBootstrapApp() async {
     deferSecureCredentialHydration: !kIsWeb && Platform.isIOS,
   );
   if (!kIsWeb && Platform.isWindows) {
-    await CloudTvWindows(storage).load();
+    try {
+      await CloudTvWindows(storage).load();
+    } on FileSystemException {
+      // A locked or read-only profile must not block local playback.
+    }
   }
   // Let the tiny curated snapshot JSON finish hydrating before Frame 1 builds
   // (bounded tightly so cold launch is never blocked on slow storage).

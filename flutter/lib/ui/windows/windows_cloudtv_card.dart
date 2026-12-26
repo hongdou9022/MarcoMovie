@@ -27,6 +27,8 @@ class _CloudState extends State<WindowsCloudTvCard> {
     super.initState();
     service.load().then((_) {
       if (mounted) setState(() {});
+    }, onError: (Object _) {
+      if (mounted) setState(() => message = '无法读取本机账号，请检查数据目录后重试。');
     });
   }
 
@@ -40,6 +42,7 @@ class _CloudState extends State<WindowsCloudTvCard> {
 
   Future<void> act(Future<String> Function() fn) async {
     if (busy) return;
+    final refresh = widget.onChanged;
     setState(() => busy = true);
     try {
       final result = await fn();
@@ -76,7 +79,7 @@ class _CloudState extends State<WindowsCloudTvCard> {
             setState(() => message = '冲突已处理');
           }
         } catch (_) {
-          if (mounted) setState(() => message = '没有完成同步；本机设置保留。');
+          if (mounted) setState(() => message = '同步未完成，已保留本机设置。');
         }
       }
     } on CloudFailure catch (failure) {
@@ -84,7 +87,7 @@ class _CloudState extends State<WindowsCloudTvCard> {
     } catch (_) {
       if (mounted) setState(() => message = '操作未成功，请检查登录状态、网络和服务地址。');
     } finally {
-      widget.onChanged();
+      refresh();
       if (mounted) setState(() => busy = false);
     }
   }
@@ -145,8 +148,9 @@ class _CloudState extends State<WindowsCloudTvCard> {
           if (service.catalog?.owner != owner) rethrow;
           final verified = await service.devices();
           if (verified.any((d) =>
-              d['id'] == id && d['revoked'] != 1 && d['revoked'] != true))
+              d['id'] == id && d['revoked'] != 1 && d['revoked'] != true)) {
             rethrow;
+          }
         }
         return '设备已移除';
       });

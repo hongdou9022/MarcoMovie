@@ -56,9 +56,10 @@ void main() {
     for (final code in [206, 200]) {
       int count = 0;
       final client = CmsClient(client: MockClient((request) async {
-        if (count++ == 0)
+        if (count++ == 0) {
           return http.Response('#EXTM3U', code,
               headers: {'content-range': 'bytes 0-6/99'});
+        }
         expect(request.headers['accept-encoding'], 'identity');
         return http.Response(
             '#EXTM3U\n#EXTINF:-1,fixture\nhttps://tv.invalid/one', 200);

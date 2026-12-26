@@ -23,9 +23,10 @@ class _RecordsState extends State<WindowsRecords> {
       await CloudTvWindows(widget.storage)
           .syncRecords(library.catalog, schedule: true);
     } catch (_) {
-      if (mounted)
+      if (mounted) {
         ScaffoldMessenger.of(context)
             .showSnackBar(const SnackBar(content: Text('暂未同步，请检查网络与账号')));
+      }
     } finally {
       if (mounted) setState(() => busy = false);
     }
@@ -43,8 +44,9 @@ class _RecordsState extends State<WindowsRecords> {
                         listenable: library,
                         builder: (context, _) {
                           final items = library.episodes;
-                          if (!library.active || items.isEmpty)
+                          if (!library.active || items.isEmpty) {
                             return const Center(child: Text('暂无已同步的进度'));
+                          }
                           return ListView.builder(
                               itemCount: items.length,
                               itemBuilder: (context, i) {
@@ -82,8 +84,9 @@ class _RecordsState extends State<WindowsRecords> {
                                                             child: const Text(
                                                                 '清除本集'))
                                                       ]));
-                                          if (confirm != true || !mounted)
+                                          if (confirm != true || !mounted) {
                                             return;
+                                          }
                                           final ok =
                                               await library.clearEpisode(p);
                                           if (!ok && ctx.mounted) {
@@ -171,8 +174,9 @@ class _RecordsState extends State<WindowsRecords> {
                         child: const Text('保存')),
                   ],
                 )));
-    if (result != null && mounted && library.active)
+    if (result != null && mounted && library.active) {
       await library.editSchedule(title, result < 0 ? null : result);
+    }
   }
 
   @override
