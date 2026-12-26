@@ -67,6 +67,18 @@ final class CloudTVLibraryTests: XCTestCase {
         XCTAssertEqual(ops[0]["intent"] as? String,"takeover")
     }
 
+    func testUnrelatedDeltaDoesNotRaiseObservedWatermark() throws {
+        var book = CloudTVLedger()
+        book.cursor = 1
+        book.enqueue(try play())
+        book.cursor = 5
+        let batch = try XCTUnwrap(book.batch(for:book.queue[0],seq:2))
+        let raw = try XCTUnwrap(JSONSerialization.jsonObject(with:batch.data) as? [String:Any])
+        let ops = try XCTUnwrap(raw["operations"] as? [[String:Any]])
+        XCTAssertEqual(raw["cursor"] as? Int,5)
+        XCTAssertEqual(ops.last?["observedRevision"] as? Int,1)
+    }
+
     func testUpgradeProtectsOldFlightAndUsesV2SourceCoordinates() throws {
         var book = CloudTVLedger()
         book.cursor = 3

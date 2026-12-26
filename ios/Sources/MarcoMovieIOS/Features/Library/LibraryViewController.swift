@@ -1407,7 +1407,13 @@ public final class FavoritesCollectionViewController: UIViewController,
     }
 
     private func openFavorite(_ fav: FavoriteItem, sourceView: UIView?, play: Bool = true) {
-        let site = store.storage.resolveSite(matching: fav.site, in: store.visibleAvailableSites())
+        let resolved = store.storage.resolveSite(matching: fav.site, in: store.visibleAvailableSites())
+        if fav.site.hasPrefix("sub::cloudtv-managed:") && resolved == nil {
+            guard CloudTVScope.shared.acceptsSite(fav.site), !store.isPrivacySpaceUnlocked else { return }
+            offerCloudSourceSearch(store:store,title:fav.title)
+            return
+        }
+        let site = resolved
             ?? AppStateStore.makeSyntheticPlaybackSite(
                 key: fav.site,
                 name: "收藏片源",
@@ -1739,7 +1745,13 @@ public final class WatchHistoryListViewController: UIViewController,
     }
 
     private func openHistory(_ hist: WatchHistoryItem, autoResume: Bool, sourceView: UIView?) {
-        let site = store.storage.resolveSite(matching: hist.site, in: store.visibleAvailableSites())
+        let resolved = store.storage.resolveSite(matching: hist.site, in: store.visibleAvailableSites())
+        if hist.site.hasPrefix("sub::cloudtv-managed:") && resolved == nil {
+            guard CloudTVScope.shared.acceptsSite(hist.site), !store.isPrivacySpaceUnlocked else { return }
+            offerCloudSourceSearch(store:store,title:hist.title)
+            return
+        }
+        let site = resolved
             ?? AppStateStore.makeSyntheticPlaybackSite(
                 key: hist.site,
                 name: "续播片源",
@@ -3738,7 +3750,13 @@ public final class LibraryViewController: UIViewController,
     }
 
     private func openRecentWatch(_ hist: WatchHistoryItem, sourceView: UIView?) {
-        let site = store.storage.resolveSite(matching: hist.site, in: store.visibleAvailableSites())
+        let resolved = store.storage.resolveSite(matching: hist.site, in: store.visibleAvailableSites())
+        if hist.site.hasPrefix("sub::cloudtv-managed:") && resolved == nil {
+            guard CloudTVScope.shared.acceptsSite(hist.site), !store.isPrivacySpaceUnlocked else { return }
+            offerCloudSourceSearch(store:store,title:hist.title)
+            return
+        }
+        let site = resolved
             ?? AppStateStore.makeSyntheticPlaybackSite(
                 key: hist.site,
                 name: "续播片源",

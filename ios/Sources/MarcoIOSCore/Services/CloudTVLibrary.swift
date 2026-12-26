@@ -225,6 +225,14 @@ public actor CloudTVLibrary {
         let cursor = books[owner]?.cursor ?? -1
         if cursor < floor || cursor > current {
             try await pull(owner, snapshot: true)
+            if var book = books[owner] {
+                for i in book.queue.indices where book.queue[i].id != book.frozen?.editID &&
+                    (book.queue[i].observed < floor || book.queue[i].observed > current) {
+                    book.queue[i].conflict = "原同步版本已过期，请核对完整快照。"
+                }
+                books[owner] = book
+                try persist(owner)
+            }
         }
         try await pull(owner, snapshot: false)
         for _ in 0..<16 {

@@ -82,7 +82,7 @@ struct CloudTVMapping: Codable, Sendable {
         }
         if mode == "identity" { return canonical(episode) == episode ? episode : nil }
         guard mode == "linear", episode.first == "s" else { return nil }
-        let parts = episode.dropFirst().components(separatedBy:"-e")
+        let parts = String(episode.dropFirst()).components(separatedBy:"-e")
         guard parts.count == 2, let season = Int(parts[0]), let n = Int(parts[1]) else { return nil }
         let matches = segments.filter {
             $0.valid && $0.season == season && $0.first <= n && n <= $0.first + ($0.to - $0.from)

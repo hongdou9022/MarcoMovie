@@ -46,6 +46,50 @@ class CloudTVContractTests(unittest.TestCase):
         self.assertIn("CloudTVScope.playbackSubscription", store)
         self.assertIn("CloudTVScope.shared.acceptsSite", store)
 
+    @unittest.skipUnless(shutil.which("node"), "requires Node for Worker subscription fixtures")
+    def test_worker_catalog_switch_and_live_only(self):
+        result = subprocess.run(["node", "--input-type=module", "-e", r"""
+import {subscriptionBody} from './domain.mjs';
+import {normalizeLive} from './live.mjs';
+const live = normalizeLive({name:'测试台',url:'https://live.invalid/list',epg:'https://live.invalid/show.xml',
+                          logo:'https://live.invalid/icon',ua:'fixture'},'https://fixture.invalid/');
+const item = (id,ordinal,payload) => ({kind:'custom_lines', enabled:true,id,ordinal,payload});
+const vod = {api:'https://fixture.invalid/api',type:1,name:'测试'};
+const rows = [item('a',0,vod), item('b',1,{...vod,name:'替补'}), item('c',2,live)];
+const read = disabled=>JSON.parse(subscriptionBody(rows,new Map(disabled.map(key=>[key,false]))));
+console.log(JSON.stringify([read([]),read(['a']),read(['a','b']),read(['a','b','c'])]));
+"""], cwd=WORKER, capture_output=True, text=True, encoding="utf-8")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        first, swapped, live_only, empty = json.loads(result.stdout)
+        self.assertEqual(first["sites"][0]["ctAlternates"], ["ct_b"])
+        self.assertEqual(swapped["sites"][0]["key"], "ct_b")
+        self.assertEqual(swapped["sites"][0]["ctAlternates"], ["ct_a"])
+        self.assertEqual(live_only["sites"], [])
+        self.assertEqual(live_only["lives"][0]["key"], "ct_c")
+        self.assertEqual(live_only["lives"][0]["epg"], "https://live.invalid/show.xml")
+        self.assertEqual(empty, {"sites": [], "lives": [], "parses": []})
+
+    def test_native_paths_do_not_cross_account_or_guess_episode(self):
+        panel = (APP / "Features/Settings/CloudTVAccountPanel.swift").read_text("utf-8")
+        self.assertIn("publicDanmuSettings()", panel)
+        self.assertIn("savePublicDanmuSettings(dm)", panel)
+        self.assertNotIn(".danmuSettings()", panel)
+        danmu = (CORE / "Services/DanmuService.swift").read_text("utf-8")
+        self.assertNotIn("idx + 1 == episodeIndex", danmu)
+        self.assertIn("DanmuSegmentCache.sample(parsed,limit:maxItems)", danmu)
+        self.assertIn("segUrl.port == url.port", danmu)
+        mini = (APP / "Features/Detail/SplitMiniPlayerViewController.swift").read_text("utf-8")
+        self.assertIn("miniStageMediaArea.safeAreaLayoutGuide", mini)
+        self.assertIn("self.sharedPlaybackSession.loadedStreamKey == key", mini)
+        self.assertIn("CloudTVEpisode.index(pending.name", mini)
+        account = (CORE / "Services/CloudTVAccount.swift").read_text("utf-8")
+        self.assertNotIn("danmu-provider", account)
+        self.assertIn("X-Library-Schema", account)
+        for path in ("Library/LibraryViewController.swift", "Home/HomeViewController.swift"):
+            source = (APP / "Features" / path).read_text("utf-8")
+            self.assertIn("offerCloudSourceSearch", source)
+            self.assertIn("playManagedOnOpen:", source)
+
     def test_library_wire_fields(self):
         schema = json.loads((ROOT / "web/contracts/library-v1.json").read_text("utf-8"))
         operations = schema["components"]["schemas"]["LibraryOperation"]["oneOf"]

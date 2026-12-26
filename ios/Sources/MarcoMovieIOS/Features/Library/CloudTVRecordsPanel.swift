@@ -234,6 +234,15 @@ final class CloudTVDayPicker: UITableViewController {
 
 @MainActor
 extension UIViewController {
+    func offerCloudSourceSearch(store: AppStateStore, title: String) {
+        let dialog = UIAlertController(title:"原片源暂不可用",message:"已保留原记录。可按剧名搜索，再核对版本和集号。",preferredStyle:.alert)
+        dialog.addAction(UIAlertAction(title:"取消",style:.cancel))
+        dialog.addAction(UIAlertAction(title:"搜索",style:.default) { [weak self] _ in
+            self?.navigationController?.pushViewController(SearchViewController(store:store,initialQuery:title),animated:true)
+        })
+        present(dialog,animated:true)
+    }
+
     func editCloudTVSchedule(store: AppStateStore, title: String, site: String, vod: String, year: String = "") {
         guard !store.isPrivacySpaceUnlocked, CloudTVScope.shared.acceptsSite(site) else { return }
         let owner = CloudTVLibrary.scheduleOwner

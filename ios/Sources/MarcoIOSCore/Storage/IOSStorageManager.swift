@@ -2805,7 +2805,9 @@ public final class IOSStorageManager: @unchecked Sendable {
     public func saveWatchHistoryRaw(_ items: [WatchHistoryItem]) {
         lock.lock()
         defer { lock.unlock() }
-        historyCache = Array(items.prefix(CmsParser.maxHistoryEntries))
+        let personal = items.filter { !$0.site.hasPrefix("sub::cloudtv-managed:") }
+        let managed = historyCache.filter { $0.site.hasPrefix("sub::cloudtv-managed:") }
+        historyCache = (managed + Array(personal.prefix(CmsParser.maxHistoryEntries))).sorted { $0.updated > $1.updated }
         mutationVersionCounter &+= 1
         writeCodableAtomically(historyCache, to: file("history.json"))
     }
@@ -2901,6 +2903,7 @@ public final class IOSStorageManager: @unchecked Sendable {
     }
 
     public func removeWatchHistory(site: String, id: String, nowMs: Int64 = Int64(Date().timeIntervalSince1970 * 1000)) {
+        guard CloudTVScope.shared.acceptsSite(site) else { return }
         let isPrivActive = isPrivateSpaceActive
         lock.lock()
         defer { lock.unlock() }
@@ -2969,7 +2972,9 @@ public final class IOSStorageManager: @unchecked Sendable {
     public func saveFavoritesRaw(_ items: [FavoriteItem]) {
         lock.lock()
         defer { lock.unlock() }
-        favoritesCache = Array(items.prefix(CmsParser.maxFavoriteEntries))
+        let personal = items.filter { !$0.site.hasPrefix("sub::cloudtv-managed:") }
+        let managed = favoritesCache.filter { $0.site.hasPrefix("sub::cloudtv-managed:") }
+        favoritesCache = (managed + Array(personal.prefix(CmsParser.maxFavoriteEntries))).sorted { $0.updated > $1.updated }
         mutationVersionCounter &+= 1
         writeCodableAtomically(favoritesCache, to: file("favorites.json"))
     }
@@ -2991,6 +2996,7 @@ public final class IOSStorageManager: @unchecked Sendable {
         lock.lock()
         defer { lock.unlock() }
         let cleanSite = site.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard CloudTVScope.shared.acceptsSite(cleanSite) else { return false }
         let cleanId = id.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !cleanSite.isEmpty, !cleanId.isEmpty else { return false }
         if favoritesCache.contains(where: { $0.id == cleanId && siteKeysEquivalentLocked($0.site, cleanSite) }) {
@@ -3008,6 +3014,7 @@ public final class IOSStorageManager: @unchecked Sendable {
         let cleanSite = site.trimmingCharacters(in: .whitespacesAndNewlines)
         let cleanId = id.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !cleanSite.isEmpty, !cleanId.isEmpty else { return false }
+        guard CloudTVScope.shared.acceptsSite(cleanSite) else { return false }
         let target = isPrivateSpace ? privateFavoritesCache : favoritesCache
         return target.contains(where: { $0.id == cleanId && siteKeysEquivalentLocked($0.site, cleanSite) })
     }
@@ -3112,6 +3119,7 @@ public final class IOSStorageManager: @unchecked Sendable {
         let cleanId = id.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !cleanSite.isEmpty, !cleanId.isEmpty else { return }
 
+        guard CloudTVScope.shared.acceptsSite(cleanSite) else { return }
         var removedFromPrivate = false
         if isPrivate != false {
             let hadPrivateMatch = privateFavoritesCache.contains {

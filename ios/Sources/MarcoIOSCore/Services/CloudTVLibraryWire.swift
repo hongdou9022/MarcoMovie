@@ -3,7 +3,7 @@ import Foundation
 /// Only public line and VOD identifiers can cross the account boundary.
 public enum CloudTVEpisode {
     public static func key(_ raw: String) -> String? {
-        let name = raw.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        let name = raw.precomposedStringWithCompatibilityMapping.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
         if name == "正片" || name == "feature" { return "feature" }
         if name.range(of: #"^s[0-9]{1,3}e[0-9]{1,5}$"#, options: .regularExpression) != nil { return name }
         if name.range(of: #"^(第|ep-?|episode\s*)?[0-9]{1,5}[集话話期]?$"#, options: .regularExpression) != nil,
@@ -12,7 +12,7 @@ public enum CloudTVEpisode {
     }
 
     public static func index(_ name: String, in episodes: [CmsEpisode]) -> Int? {
-        guard let key = key(name) else { return nil }
+        guard let key = Self.key(name) else { return nil }
         let matches = episodes.indices.filter { !episodes[$0].nameIsGenerated && Self.key(episodes[$0].name) == key }
         return matches.count == 1 ? matches.first : nil
     }
@@ -189,7 +189,7 @@ struct CloudTVLedger: Codable {
             result["type"] = type
             result["mediaId"] = media
             result["baseRevision"] = base
-            result["observedRevision"] = cursor
+            result["observedRevision"] = max(base, min(cursor,edit.observed))
             return result
         }
         if source == nil {
@@ -218,6 +218,12 @@ struct CloudTVLedger: Codable {
             let sid = (same && !restart ? previous?.playSessionId : nil) ?? UUID().uuidString.lowercased()
             session = sid
             let oldPosition = previous?.positionMs ?? 0
+            // A no-op tick advances the server's hidden sequence without changing the visible row.
+            // Suppress it so the next real tick never reuses that sequence.
+            if same && !restart && !complete && edit.position == oldPosition &&
+                (edit.duration == 0 || edit.duration == previous?.durationMs) &&
+                history?.value?.episodeId == episode && history?.value?.lineId == edit.line &&
+                history?.value?.hidden != true { return nil }
             let pos = restart ? 0 : (takeover ? oldPosition : edit.position)
             let duration = takeover ? (previous?.durationMs ?? 0) : edit.duration
             var fields: [String:Any] = ["editionId":"main", "episodeId":episode, "positionMs":pos,

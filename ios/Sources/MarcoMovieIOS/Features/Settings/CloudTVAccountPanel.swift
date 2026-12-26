@@ -10,7 +10,8 @@ final class CloudTVAccountPanel: UITableViewController {
     private var busy = false
     private var note = "登录大会员账号后可更新网站线路。手工资源与本机授权独立保留。"
     private var rows: [String] {
-        user == nil ? ["登录 CloudTV","我的追剧"] : ["刷新网站线路与设置", "账号设备", "扫码登录电视", "输入电视配对码",
+        guard !store.isPrivacySpaceUnlocked else { return [] }
+        return user == nil ? ["登录 CloudTV","我的追剧"] : ["刷新网站线路与设置", "账号设备", "扫码登录电视", "输入电视配对码",
                                            "记录与同步", "线路评分", "修改密码", "处理设置冲突", "退出账号"]
     }
 
@@ -28,10 +29,12 @@ final class CloudTVAccountPanel: UITableViewController {
     private func update() async { user = await account.username; tableView.reloadData() }
     override func tableView(_ tableView: UITableView, numberOfRowsInSection section: Int) -> Int { rows.count }
     override func tableView(_ tableView: UITableView, titleForHeaderInSection section: Int) -> String? {
-        user.map { "大会员 · " + $0 } ?? "尚未登录"
+        if store.isPrivacySpaceUnlocked { return "隐私空间" }
+        return user.map { "大会员 · " + $0 } ?? "尚未登录"
     }
     override func tableView(_ tableView: UITableView, titleForFooterInSection section: Int) -> String? {
-        busy ? "处理中…" : note
+        if store.isPrivacySpaceUnlocked { return "退出隐私空间后可管理网站账号。" }
+        return busy ? "处理中…" : note
     }
     override func tableView(_ tableView: UITableView, cellForRowAt indexPath: IndexPath) -> UITableViewCell {
         let cell = UITableViewCell(style: .default, reuseIdentifier: nil)
@@ -42,7 +45,7 @@ final class CloudTVAccountPanel: UITableViewController {
         return cell
     }
     private func perform(_ block: @escaping () async throws -> String) {
-        guard !busy else { return }
+        guard !busy, !store.isPrivacySpaceUnlocked else { return }
         busy = true
         tableView.reloadData()
         Task {
@@ -57,7 +60,7 @@ final class CloudTVAccountPanel: UITableViewController {
         }
     }
     private func portableValues()->[String:Any] {
-        let prefs=store.storage.publicPreferences(), dm=store.storage.danmuSettings()
+        let prefs=store.storage.publicPreferences(), dm=store.storage.publicDanmuSettings()
         return ["theme":prefs.appThemeMode.rawValue,"videoEngine":prefs.playerKernel == "avkit" ? "avplayer" : "range_proxy","playbackSpeed":prefs.playSpeed,"skipIntroSeconds":prefs.skipIntroSec,"skipOutroSeconds":prefs.skipOutroSec,
             "danmuEnabled":dm.enabled,"danmuSize":max(0.5,min(3,dm.fontSize/20)),"danmuOpacity":max(0,min(1,dm.opacity)),
             "danmuArea":max(0.1,min(1,dm.displayArea)),"danmuBlockedWords":Array(dm.blockRules.prefix(100)).map{String($0.prefix(80))}]
@@ -86,6 +89,10 @@ final class CloudTVAccountPanel: UITableViewController {
         let delta=previous.map { prior in observed.filter{ !NSDictionary(dictionary:["v":prior[$0.key] ?? NSNull()]).isEqual(to:["v":$0.value]) } } ?? [:]
         let fields=try await account.preferences(local:try JSONSerialization.data(withJSONObject:observed),delta:try JSONSerialization.data(withJSONObject:delta),expected:UserDefaults.standard.data(forKey:base+".remote"),resolution:resolution)
         guard await account.owner==key,let fresh=try JSONSerialization.jsonObject(with:fields) as? [String:Any] else{throw CloudTVError.accountChanged}
+        // Do not overwrite settings changed in another scene while this request was in flight.
+        guard !store.isPrivacySpaceUnlocked, NSDictionary(dictionary:observed).isEqual(to:portableValues()) else {
+            throw CloudTVError.status(409)
+        }
         store.storage.updatePublicPreferences { prefs in
             if let x=fresh["theme"] as? String,let mode=AppThemeMode(rawValue:x){prefs.appThemeMode=mode}
             if let engine=fresh["videoEngine"] as? String{if engine=="avplayer"{prefs.playerKernel="avkit"}else if engine=="range_proxy"{prefs.playerKernel="range_proxy"}}
@@ -93,17 +100,18 @@ final class CloudTVAccountPanel: UITableViewController {
             if let x=fresh["skipIntroSeconds"] as? Int{prefs.skipIntroSec=x}
             if let x=fresh["skipOutroSeconds"] as? Int{prefs.skipOutroSec=x}
         }
-        var dm=store.storage.danmuSettings()
+        var dm=store.storage.publicDanmuSettings()
         if let v=fresh["danmuEnabled"] as? Bool{dm.enabled=v}
         if let v=fresh["danmuSize"] as? Double{dm.fontSize=max(10,min(60,v*20))}
         if let v=fresh["danmuOpacity"] as? Double{dm.opacity=max(0,min(1,v))}
         if let v=fresh["danmuArea"] as? Double{dm.displayArea=max(0.1,min(1,v))}
         if let v=fresh["danmuBlockedWords"] as? [String]{dm.blockRules=v}
-        store.storage.saveDanmuSettings(dm)
+        store.storage.savePublicDanmuSettings(dm)
         UserDefaults.standard.set(portableValues(),forKey:base);UserDefaults.standard.set(fields,forKey:base+".remote")
     }
     override func tableView(_ tableView:UITableView,didSelectRowAt indexPath:IndexPath){
         tableView.deselectRow(at:indexPath,animated:true)
+        guard !store.isPrivacySpaceUnlocked, rows.indices.contains(indexPath.row) else { return }
         if user == nil && indexPath.row == 1 {
             navigationController?.pushViewController(CloudTVRecordsPanel(owner:CloudTVLibrary.scheduleOwner,store:store),animated:true)
             return

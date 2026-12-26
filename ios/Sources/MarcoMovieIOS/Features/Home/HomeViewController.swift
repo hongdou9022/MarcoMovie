@@ -11331,7 +11331,13 @@ public final class HomeViewController: UIViewController,
     }
 
     private func resumeHistory(_ item: WatchHistoryItem, autoResume: Bool, sourceView: UIView? = nil) {
-        let site = store.storage.resolveSite(matching: item.site, in: store.visibleAvailableSites())
+        let resolved = store.storage.resolveSite(matching: item.site, in: store.visibleAvailableSites())
+        if item.site.hasPrefix("sub::cloudtv-managed:") && resolved == nil {
+            guard CloudTVScope.shared.acceptsSite(item.site), !store.isPrivacySpaceUnlocked else { return }
+            offerCloudSourceSearch(store:store,title:item.title)
+            return
+        }
+        let site = resolved
             ?? store.activeSite
             ?? AppStateStore.makeSyntheticPlaybackSite(key: item.site, name: "续播片源")
         var video = CmsVideo(id: item.id, title: item.title, poster: item.poster)
@@ -11347,7 +11353,8 @@ public final class HomeViewController: UIViewController,
             site: site,
             video: video,
             initialSources: [],
-            autoResumeHistory: autoResume ? item : nil
+            autoResumeHistory: autoResume ? item : nil,
+            playManagedOnOpen:autoResume
         )
         MarcoZoomTransitionHelper.push(
             detail,
