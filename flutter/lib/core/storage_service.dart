@@ -2690,6 +2690,18 @@ class StorageService {
     _invalidateConfigCache();
   }
 
+  String get windowsLastSource => windowsCatalog == null
+      ? ''
+      : _prefs.getString('windows.live.${windowsCatalog!.owner}') ?? '';
+  String windowsLastChannel(String id) =>
+      _prefs.getString('windows.channel.$id') ?? '';
+  Future<void> rememberWindowsChannel(String id, LiveChannel channel) async {
+    final profile = windowsCatalog;
+    if (profile == null || !profile.liveInfo.containsKey(id)) return;
+    await _prefs.setString('windows.live.${profile.owner}', id);
+    await _prefs.setString(
+        'windows.channel.$id', jsonEncode([channel.group, channel.name]));
+  }
   String _liveSnapshotKey(LiveSource source) {
     final sortedHeaders = source.headers.entries.toList()
       ..sort((a, b) => a.key.compareTo(b.key));
@@ -2719,6 +2731,12 @@ class StorageService {
     try {
       final decoded = jsonDecode(raw);
       if (decoded is! Map) return null;
+      if (windowsCatalog != null && source.subscriptionId.startsWith('cloudtv-managed:')) {
+        final updated = decoded['updatedAt'];
+        if (updated is! int) return null;
+        final age = DateTime.now().millisecondsSinceEpoch - updated;
+        if (age < 0 || age > const Duration(days: 7).inMilliseconds) return null;
+      }
       final groupsRaw = decoded['groups'];
       if (groupsRaw is! List) return null;
       final groups = <LiveGroup>[];

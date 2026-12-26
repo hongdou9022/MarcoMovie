@@ -1,11 +1,12 @@
 import 'dart:async';
 import 'windows_routes.dart';
+import 'windows_live.dart';
 import 'dart:convert';
 import 'dart:io';
 import 'dart:typed_data';
 import 'package:archive/archive.dart';
 import 'package:crypto/crypto.dart';
-import 'package:flutter/foundation.dart' show kIsWeb, visibleForTesting;
+import 'package:flutter/foundation.dart' show kIsWeb, visibleForTesting, compute;
 import 'package:flutter/services.dart' show rootBundle;
 import 'package:http/http.dart' as http;
 import 'package:http/io_client.dart';
@@ -498,6 +499,7 @@ class CmsClient {
     String defaultUa = tvBoxUserAgent,
     int byteLimit = maxResponseBytes,
     Map<String, String>? form,
+    bool requireFullList = false,
     bool allowLocalVirtualFile = false,
     void Function(Uri, Map<String, String>)? onResponse,
   }) async {
@@ -666,6 +668,11 @@ class CmsClient {
           throw FormatException('响应体超过大小上限（${byteLimit ~/ (1024 * 1024)} MB）');
         }
         data.add(bytes);
+      }
+      if (requireFullList && (response.statusCode==206 || response.headers.containsKey('content-range') ||
+          response.contentLength!=null&&response.headers['content-encoding']==null&&
+              response.contentLength!=data.length)){
+        throw const HttpException('直播列表不完整');
       }
       onResponse?.call(current, Map<String, String>.of(requestHeaders));
       return data.takeBytes();
@@ -4294,6 +4301,43 @@ class CmsClient {
       sourceHeaders: site.headers, sourceOrigin: _sourceCredentialOrigin(site)));
   }
 
+  Future<Uint8List> _liveBytes(
+    String url, {
+    Map<String, String> headers = const {},
+    required bool managed,
+    void Function(Uri, Map<String, String>)? onResponse,
+  }) async {
+    if (!managed)
+      return _getBytes(url, headers: headers, onResponse: onResponse);
+    final timer = Stopwatch()..start();
+    try {
+      return await _getBytes(url,
+          headers: headers, onResponse: onResponse, requireFullList: true);
+    } catch (e) {
+      if (e is! http.ClientException && e is! HttpException) rethrow;
+      if (e is HttpException && e.message.startsWith('HTTP ')) rethrow;
+      final remaining = timeout - timer.elapsed;
+      if (remaining <= Duration.zero || _sourceCancelled()) rethrow;
+      return _getBytes(url,
+          headers: {...headers, 'Accept-Encoding': 'identity'},
+          requestTimeout: remaining,
+          requireFullList: true,
+          onResponse: onResponse);
+    }
+  }
+
+  Future<Map<String, List<String>>> windowsProgramGuide(String endpoint) async {
+    final u = Uri.parse(endpoint);
+    if (!Platform.isWindows ||
+        !const {'http', 'https'}.contains(u.scheme) ||
+        u.host.isEmpty ||
+        u.userInfo.isNotEmpty) {
+      throw const FormatException('节目单地址无效');
+    }
+    final bytes = await _liveBytes(endpoint, managed: true);
+    return compute(WindowsLive.guide, bytes);
+  }
+
   Future<List<LiveGroup>> fetchLiveGroups(LiveSource source) async {
     final u = source.url.trim();
     String raw;
@@ -4313,22 +4357,29 @@ class CmsClient {
       final b64Idx = u.indexOf('base64,');
       if (b64Idx < 0) throw const FormatException('内嵌直播列表格式无效');
       final b64 = u.substring(b64Idx + 7).trim();
-      if (b64.length > maxResponseBytes * 4 ~/ 3 + 4) throw const FormatException('直播列表超过 16 MB');
+      if (b64.length > maxResponseBytes * 4 ~/ 3 + 4)
+        throw const FormatException('直播列表超过 16 MB');
       raw = utf8.decode(base64Decode(b64), allowMalformed: true);
     } else {
-      final targetUrl =
-          LiveCatalogParser.directoryUrl(u, origin: origin) ?? u;
+      final targetUrl = LiveCatalogParser.directoryUrl(u, origin: origin) ?? u;
       if (LiveCatalogParser.isLocalPluginProxy(targetUrl)) {
         throw const FormatException('该直播线路依赖本地代理插件，当前设备暂不支持，请切换其他直播源');
       }
-      raw = CmsParser.decodeConfigDocument(await _getBytes(targetUrl, headers: source.headers,
-        onResponse: (uri, headers) {
-          origin = uri.toString();
-          playbackHeaders = headers..removeWhere((key, _) =>
-              key.toLowerCase() == 'accept' && !source.headers.keys.any((k) => k.toLowerCase() == 'accept'));
-        }));
+      raw = CmsParser.decodeConfigDocument(await _liveBytes(targetUrl,
+          headers: source.headers,
+          managed: Platform.isWindows && WindowsLive.managed(source),
+          onResponse: (uri, headers) {
+        origin = uri.toString();
+        playbackHeaders = headers
+          ..removeWhere((key, _) =>
+              key.toLowerCase() == 'accept' &&
+              !source.headers.keys.any((k) => k.toLowerCase() == 'accept'));
+      }));
     }
-    final groups = CmsParser.parseLivePlaylist(raw, origin: origin, headers: playbackHeaders);
+    if (Platform.isWindows && WindowsLive.managed(source))
+      WindowsLive.validate(raw);
+    final groups = CmsParser.parseLivePlaylist(raw,
+        origin: origin, headers: playbackHeaders);
     if (groups.isEmpty) throw const FormatException('来源未返回可播放的直播频道，请重试或切换直播来源');
     return groups;
   }

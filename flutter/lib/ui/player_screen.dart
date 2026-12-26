@@ -2688,6 +2688,11 @@ class _PlayerScreenState extends State<PlayerScreen>
       }
       if (_isLiveStream && pos > Duration.zero && !_liveSessionHasProgress) {
         _liveSessionHasProgress = true;
+        final channel = _activeLiveChannel;
+        if (widget.storage.windowsCatalog != null && channel != null) {
+          unawaited(widget.storage.rememberWindowsChannel(
+              _activeSite.subscriptionId, channel));
+        }
       }
       final liveReady = _liveSessionReadyForDisplay;
       final shouldClearLoading = pos > Duration.zero && _loading && liveReady;

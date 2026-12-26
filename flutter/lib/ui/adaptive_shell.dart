@@ -55,6 +55,7 @@ import 'windows/windows_tmdb_settings_card.dart';
 import 'windows/windows_cloudtv_card.dart';
 import 'windows/windows_records.dart';
 import '../core/cloudtv_windows.dart';
+import '../core/windows_live.dart';
 import 'windows_title_bar.dart';
 import '../core/wogg_source.dart';
 import '../core/work_aggregation.dart';
@@ -829,6 +830,9 @@ class _AdaptiveShellState extends State<AdaptiveShell>
   LiveChannel? _windowsLiveChannel;
   int _windowsLiveLine = 0;
   int _windowsLiveRevision = 0;
+  String? _windowsGuideId;
+  DateTime? _windowsGuideAt;
+  Map<String,List<String>>? _windowsGuide;
   String _windowsSettings = '背景与外观';
   CmsConfig? _config;
   CmsSite? _activeSite;
@@ -1397,6 +1401,8 @@ class _AdaptiveShellState extends State<AdaptiveShell>
   List<LiveSource> get _visibleLives {
     final cfg = _config;
     if (cfg == null) return const [];
+    final aggregate = widget.storage.windowsCatalog?.aggregate;
+    if (aggregate != null) return [aggregate, ...cfg.publicSupportedLives];
     return _privateSessionUnlocked
         ? cfg.privateSupportedLives
         : cfg.publicSupportedLives;
@@ -3119,6 +3125,9 @@ class _AdaptiveShellState extends State<AdaptiveShell>
     _searchPerformed = false;
     _searching = false;
     _windowsLiveChannel = null;
+    _windowsGuideId = null;
+    _windowsGuide = null;
+    _windowsGuideAt = null;
     final saved = widget.storage.loadSavedConfig();
     _config = saved;
     if (widget.storage.windowsCatalog == null && saved != null && saved.sites.isNotEmpty) {
@@ -3188,7 +3197,8 @@ class _AdaptiveShellState extends State<AdaptiveShell>
     }
     final lives = _visibleLives;
     if (lives.isNotEmpty) {
-      _loadLivePlaylist(0);
+      final last=widget.storage.windowsLastSource;
+      _loadLivePlaylist(last.isEmpty?0:math.max(0,lives.indexWhere((s)=>s.subscriptionId==last)));
     } else {
       _liveGroups = const [];
       _liveLoading = false;
@@ -4237,36 +4247,69 @@ class _AdaptiveShellState extends State<AdaptiveShell>
     final epoch = ++_liveEpoch;
     final source = lives[sourceIndex];
     final standalone = widget.storage.findStandaloneLiveSourceForLive(source);
-    final autoCat = standalone?.autoCategorize ?? widget.storage.liveAutoCategorize;
+    final autoCat =
+        standalone?.autoCategorize ?? widget.storage.liveAutoCategorize;
     final logoTemplate = standalone?.logoTemplate ?? '';
 
-    final cached = !forceRefresh ? widget.storage.loadLiveSnapshot(source) : null;
-    if (cached != null && cached.isNotEmpty) {
+    final managed = Platform.isWindows && WindowsLive.managed(source);
+    final catalog = widget.storage.windowsCatalog;
+    final aggregate = source == catalog?.aggregate;
+    final cached = managed || !forceRefresh
+        ? widget.storage.loadLiveSnapshot(source)
+        : null;
+    final lastChannel =
+        managed ? widget.storage.windowsLastChannel(source.subscriptionId) : '';
+    int preferredGroup(List<LiveGroup> groups) {
+      if (lastChannel.isEmpty) return 0;
+      return math.max(
+          0,
+          groups.indexWhere((g) => g.channels
+              .any((c) => jsonEncode([c.group, c.name]) == lastChannel)));
+    }
+
+    final keepPlaying = managed &&
+        forceRefresh &&
+        _selectedLiveSource == sourceIndex &&
+        _windowsLiveChannel != null;
+    if (keepPlaying) {
+      setState(() {
+        _liveLoading = true;
+        _liveError = null;
+      });
+    } else if (cached != null && cached.isNotEmpty) {
+      setState(() {
+        _selectedLiveSource = sourceIndex;
+        _windowsLiveChannel = null;
+        _selectedLiveGroup = preferredGroup(cached);
+        _liveGroups = cached;
+        _liveLoading = managed;
+        _liveError = null;
+      });
+      if (!managed) {
+        if (autoProbeAfterLoad) unawaited(_probeCurrentLiveGroups());
+        return;
+      }
+    } else {
       setState(() {
         _selectedLiveSource = sourceIndex;
         _windowsLiveChannel = null;
         _selectedLiveGroup = 0;
-        _liveGroups = cached;
-        _liveLoading = false;
+        _liveGroups = const [];
+        _liveLoading = true;
         _liveError = null;
       });
-      if (autoProbeAfterLoad) {
-        unawaited(_probeCurrentLiveGroups());
-      }
-      return;
     }
-
-    setState(() {
-      _selectedLiveSource = sourceIndex;
-      _windowsLiveChannel = null;
-      _selectedLiveGroup = 0;
-      _liveGroups = const [];
-      _liveLoading = true;
-      _liveError = null;
-    });
     try {
+      var partial = false;
       final rawGroups = await widget.client.runSourceOperation(
-        () => widget.client.fetchLiveGroups(source),
+        () async {
+          if (!aggregate) return widget.client.fetchLiveGroups(source);
+          final result = await WindowsLive.combine(
+              catalog!.config.publicSupportedLives,
+              widget.client.fetchLiveGroups);
+          partial = result.partial;
+          return result.groups;
+        },
         cancellation: abort,
       );
       if (!mounted ||
@@ -4279,8 +4322,30 @@ class _AdaptiveShellState extends State<AdaptiveShell>
         autoCategorize: autoCat,
         logoTemplate: logoTemplate,
       );
-      unawaited(widget.storage.saveLiveSnapshot(source, organized));
+      if (managed && organized.every((g) => g.channels.isEmpty))
+        throw const FormatException('直播列表不完整');
+      if (!partial)
+        unawaited(widget.storage.saveLiveSnapshot(source, organized));
       setState(() {
+        if (managed) {
+          _selectedLiveGroup = preferredGroup(organized);
+          final playing = _windowsLiveChannel;
+          if (playing != null) {
+            final replacement = organized
+                .expand((g) => g.channels)
+                .where(
+                    (c) => c.name == playing.name && c.group == playing.group)
+                .firstOrNull;
+            _windowsLiveChannel = replacement;
+            if (replacement != null) {
+              _windowsLiveLine = math.min(
+                  _windowsLiveLine, math.max(0, replacement.urls.length - 1));
+              if (jsonEncode(playing.toJson()) !=
+                  jsonEncode(replacement.toJson())) _windowsLiveRevision++;
+            }
+          }
+        }
+        if (partial) _liveError = '部分来源未加载，已保留上次完整缓存';
         _liveGroups = organized;
         _liveLoading = false;
       });
@@ -4295,13 +4360,15 @@ class _AdaptiveShellState extends State<AdaptiveShell>
         return;
       }
       setState(() {
-        _liveGroups = const [];
+        if (!keepPlaying)
+          _liveGroups = managed && cached != null ? cached : const [];
         _liveLoading = false;
-        _liveError = _formatLiveError(source.name, e);
+        _liveError = managed && (keepPlaying || cached != null)
+            ? '更新未完成，正在使用上次列表'
+            : _formatLiveError(source.name, e);
       });
     }
   }
-
   Future<void> _probeCurrentLiveGroups() async {
     final lives = _visibleLives;
     if (_liveGroups.isEmpty ||
@@ -4347,7 +4414,10 @@ class _AdaptiveShellState extends State<AdaptiveShell>
         },
       );
       if (!mounted || epoch != _liveEpoch) return;
-      unawaited(widget.storage.saveLiveSnapshot(source, probed));
+      // Probing must never extend the lifetime of a stale or partial directory.
+      if (!Platform.isWindows || !WindowsLive.managed(source)) {
+        unawaited(widget.storage.saveLiveSnapshot(source, probed));
+      }
       setState(() {
         _liveGroups = probed;
         _liveProbing = false;

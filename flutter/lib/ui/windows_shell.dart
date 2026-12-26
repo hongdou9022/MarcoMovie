@@ -2173,8 +2173,64 @@ extension _WindowsShell on _AdaptiveShellState {
     });
   }
 
+  Future<void> _windowsPrograms(LiveSource source, LiveChannel channel) async {
+    final profile = widget.storage.windowsCatalog;
+    final endpoint = profile?.liveInfo[source.subscriptionId]?['epg'];
+    final epoch = _liveEpoch;
+    if (endpoint is! String || endpoint.isEmpty) return;
+    final key = '${source.subscriptionId}:$endpoint';
+    try {
+      if (_windowsGuideId != key ||
+          _windowsGuideAt == null ||
+          DateTime.now().difference(_windowsGuideAt!).inMinutes >= 30) {
+        final guide = await widget.client.windowsProgramGuide(endpoint);
+        if (!mounted ||
+            epoch != _liveEpoch ||
+            profile != widget.storage.windowsCatalog) return;
+        _windowsGuide = guide;
+        _windowsGuideId = key;
+        _windowsGuideAt = DateTime.now();
+      }
+      final rows = _windowsGuide?[WindowsLive.channelKey(channel.name)] ?? [];
+      if (!mounted || channel != _windowsLiveChannel) return;
+      await showDialog<void>(
+          context: context,
+          builder: (ctx) => AlertDialog(
+                  title: Text('${channel.name} · 节目单'),
+                  content: SizedBox(
+                      width: 520,
+                      height: 380,
+                      child: rows.isEmpty
+                          ? const Center(child: Text('该频道暂无节目单'))
+                          : ListView.builder(
+                              itemCount: rows.length,
+                              itemBuilder: (_, i) =>
+                                  ListTile(title: Text(rows[i])))),
+                  actions: [
+                    TextButton(
+                        onPressed: () => Navigator.pop(ctx),
+                        child: const Text('关闭'))
+                  ]));
+    } catch (_) {
+      if (!mounted || epoch != _liveEpoch || channel != _windowsLiveChannel)
+        return;
+      ScaffoldMessenger.maybeOf(context)?.showSnackBar(SnackBar(
+          content: const Text('节目单加载失败'),
+          action: SnackBarAction(
+              label: '重试',
+              onPressed: () {
+                if (mounted && epoch == _liveEpoch)
+                  _windowsPrograms(source, channel);
+              })));
+    }
+  }
+
   Widget _windowsLive(double pad) {
     final sources = _visibleLives;
+    final profile = widget.storage.windowsCatalog;
+    if (sources.isEmpty && profile != null)
+      return _windowsEmpty('网站暂无直播', '请在账号与设备中刷新订阅。',
+          button: '账号与设备', action: _windowsAccount);
     if (sources.isEmpty)
       return _windowsEmpty('添加你的直播频道', '支持独立导入 M3U / TXT 直播源，自动归类、测速并匹配台标。',
           action: () => _showStandaloneLiveImportSheet());
@@ -2192,58 +2248,74 @@ extension _WindowsShell on _AdaptiveShellState {
               channel,
     ];
     final selected = _windowsLiveChannel;
+    final current = sources[_selectedLiveSource.clamp(0, sources.length - 1)];
+    final last = profile == null
+        ? ''
+        : widget.storage.windowsLastChannel(current.subscriptionId);
+    final remembered = last.isEmpty
+        ? null
+        : channels
+            .where((c) => jsonEncode([c.group, c.name]) == last)
+            .firstOrNull;
     final player = ClipRRect(
         borderRadius: BorderRadius.circular(24),
         child: ColoredBox(
             color: const Color(0xFF172638),
-            child: selected == null
-                ? const Center(
-                    child: Text('选择右侧频道，开始观看',
-                        style: TextStyle(color: Colors.white70)))
-                : LayoutBuilder(
-                    builder: (context, box) => MediaQuery(
-                        data: MediaQuery.of(context).copyWith(
-                            size: box.biggest, padding: EdgeInsets.zero),
-                        child: PlayerScreen(
-                            key: ValueKey('live-$_windowsLiveRevision'),
-                            site: sources[_selectedLiveSource.clamp(
-                                    0, sources.length - 1)]
-                                .playbackSite,
-                            video: CmsVideo(
-                                id: selected.name,
-                                title: selected.name,
-                                lines: [
-                                  CmsLine(
-                                      name: selected.group,
-                                      episodes: selected.episodes)
-                                ]),
-                            initialLineIndex: 0,
-                            initialEpisodeIndex: _windowsLiveLine,
-                            storage: widget.storage,
-                            isLive: true,
-                            liveGroups: displayGroups,
-                            initialLiveChannel: selected,
-                            embedded: true,
-                            debugPlayer: widget.debugPlayerFactoryForTest
-                                ?.call(embedded: true),
-                            debugVideoSurface: widget.debugVideoSurfaceForTest,
-                            onEmbeddedClose: () => _updateWindowsState(
-                                () => _windowsLiveChannel = null),
-                            onEmbeddedExpandWithState: (state) {
-                              final targetChannel =
-                                  state.liveChannel ?? selected;
-                              final maxLine = targetChannel.urls.isEmpty
-                                  ? 0
-                                  : targetChannel.urls.length - 1;
-                              final targetLine =
-                                  state.episodeIndex.clamp(0, maxLine);
-                              _updateWindowsState(() {
-                                _windowsLiveChannel = null;
-                                _windowsLiveLine = targetLine;
-                              });
-                              _openLiveChannelStream(
-                                  sources, targetChannel, targetLine);
-                            })))));
+            child: selected == null && remembered != null
+                ? Center(
+                    child: FilledButton.icon(
+                        icon: const Icon(Icons.play_arrow),
+                        label: Text('继续观看 · ${remembered.name}'),
+                        onPressed: () => _windowsPlayChannel(remembered)))
+                : selected == null
+                    ? const Center(
+                        child: Text('选择右侧频道，开始观看',
+                            style: TextStyle(color: Colors.white70)))
+                    : LayoutBuilder(
+                        builder: (context, box) => MediaQuery(
+                            data: MediaQuery.of(context).copyWith(
+                                size: box.biggest, padding: EdgeInsets.zero),
+                            child: PlayerScreen(
+                                key: ValueKey('live-$_windowsLiveRevision'),
+                                site: sources[_selectedLiveSource.clamp(
+                                        0, sources.length - 1)]
+                                    .playbackSite,
+                                video: CmsVideo(
+                                    id: selected.name,
+                                    title: selected.name,
+                                    lines: [
+                                      CmsLine(
+                                          name: selected.group,
+                                          episodes: selected.episodes)
+                                    ]),
+                                initialLineIndex: 0,
+                                initialEpisodeIndex: _windowsLiveLine,
+                                storage: widget.storage,
+                                isLive: true,
+                                liveGroups: displayGroups,
+                                initialLiveChannel: selected,
+                                embedded: true,
+                                debugPlayer: widget.debugPlayerFactoryForTest
+                                    ?.call(embedded: true),
+                                debugVideoSurface:
+                                    widget.debugVideoSurfaceForTest,
+                                onEmbeddedClose: () => _updateWindowsState(
+                                    () => _windowsLiveChannel = null),
+                                onEmbeddedExpandWithState: (state) {
+                                  final targetChannel =
+                                      state.liveChannel ?? selected;
+                                  final maxLine = targetChannel.urls.isEmpty
+                                      ? 0
+                                      : targetChannel.urls.length - 1;
+                                  final targetLine =
+                                      state.episodeIndex.clamp(0, maxLine);
+                                  _updateWindowsState(() {
+                                    _windowsLiveChannel = null;
+                                    _windowsLiveLine = targetLine;
+                                  });
+                                  _openLiveChannelStream(
+                                      sources, targetChannel, targetLine);
+                                })))));
     final list = WinPanel(
         padding: const EdgeInsets.all(12),
         child: Column(children: [
@@ -2260,6 +2332,8 @@ extension _WindowsShell on _AdaptiveShellState {
                   _updateWindowsState(() => _liveSearchQuery = v)),
           const SizedBox(height: 12),
           if (_liveLoading) const LinearProgressIndicator(minHeight: 2),
+          if (profile != null && _liveError != null && channels.isNotEmpty)
+            Text(_liveError!),
           Expanded(
               child: channels.isEmpty
                   ? Center(
@@ -2330,12 +2404,26 @@ extension _WindowsShell on _AdaptiveShellState {
         padding: EdgeInsets.fromLTRB(pad, 8, pad, 20),
         child: Column(children: [
           _windowsHeading('直播', actions: [
-            WinButton('独立导入', onPressed: () => _showStandaloneLiveImportSheet()),
+            if (profile == null)
+              WinButton('独立导入',
+                  onPressed: () => _showStandaloneLiveImportSheet()),
+            if (profile != null)
+              WinButton('刷新频道',
+                  onPressed: () => _loadLivePlaylist(_selectedLiveSource,
+                      forceRefresh: true)),
+            if (selected != null &&
+                (profile?.liveInfo[current.subscriptionId]?['epg']
+                        ?.toString()
+                        .trim()
+                        .isNotEmpty ??
+                    false))
+              WinButton('节目单',
+                  onPressed: () => _windowsPrograms(current, selected)),
             if (_liveGroups.isNotEmpty)
               WinButton(_liveProbing ? '停止测速' : '测速归类',
-                  selected: _liveProbing,
-                  onPressed: _probeCurrentLiveGroups),
-            WinButton('管理来源', onPressed: _showLiveSourceManagerSheet),
+                  selected: _liveProbing, onPressed: _probeCurrentLiveGroups),
+            if (profile == null)
+              WinButton('管理来源', onPressed: _showLiveSourceManagerSheet),
           ]),
           SizedBox(
               height: 48,
@@ -2355,7 +2443,8 @@ extension _WindowsShell on _AdaptiveShellState {
                     onPressed: () =>
                         _updateWindowsState(() => _selectedLiveGroup = -1)),
                 for (int i = 0; i < displayGroups.length; i++)
-                  WinButton('${displayGroups[i].name} (${displayGroups[i].channels.length})',
+                  WinButton(
+                      '${displayGroups[i].name} (${displayGroups[i].channels.length})',
                       selected: _selectedLiveGroup == i,
                       onPressed: () =>
                           _updateWindowsState(() => _selectedLiveGroup = i)),
@@ -2381,7 +2470,6 @@ extension _WindowsShell on _AdaptiveShellState {
                         ])))),
         ]));
   }
-
   Widget _windowsSettingsPage(double pad) {
     const tabs = <({String label, IconData icon, int group})>[
       (label: '背景与外观', icon: CupertinoIcons.paintbrush, group: 0),

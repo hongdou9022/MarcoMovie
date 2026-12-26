@@ -4,6 +4,7 @@ import 'artwork/hero_artwork_coordinator.dart';
 import 'cms_parser.dart';
 import 'models.dart';
 import 'windows_routes.dart';
+import 'windows_live.dart';
 
 /// The device snapshot is separate from manual imports, backups and LAN sync.
 class WindowsCatalog {
@@ -16,6 +17,7 @@ class WindowsCatalog {
   String? etag, body;
   final seen = <String, String>{};
   final aliases = <String, String>{};
+  LiveSource? aggregate;
   final liveInfo = <String, Map>{};
   final drives = <String, String>{};
   TmdbUserConfig tmdb = const TmdbUserConfig(enabled: false);
@@ -129,6 +131,8 @@ class WindowsCatalog {
     }
     body = raw;
     etag = tag;
+    aggregate = WindowsLive.aggregate(liveSources, subscription);
+    if (aggregate != null) details[aggregate!.subscriptionId] = const {};
     liveInfo
       ..clear()
       ..addAll(details);
