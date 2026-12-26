@@ -6934,7 +6934,7 @@ public final class CinemaPlayerViewController: UIViewController,
                         self.danmakuView.load(comments:track.comments)
                         self.danmakuView.setPaused(!self.isPlaying)
                         self.danmakuView.updatePlaybackTime(ms:self.currentPositionMs,isPlaying:self.isPlaying)
-                        if initial { self.showToast("已加载 \(track.comments.count) 条弹幕") }
+                        if initial && !track.comments.isEmpty { self.showToast("已加载 \(track.comments.count) 条弹幕") }
                         return
                     }
                 } catch is CancellationError { return }

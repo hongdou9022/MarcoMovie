@@ -1872,17 +1872,19 @@ public final class DanmuService: @unchecked Sendable {
         guard data.count <= Self.maxPayloadBytes else { throw MarcoError.invalidFormat("弹幕数据过大") }
         // Check if response is a segmented manifest pointing to segment URLs on the same origin
         if let obj = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any],
-           let segments = obj["segments"] as? [[String: Any]],
+           let segments = (obj["segments"] ?? obj["segmentList"]) as? [[String: Any]],
            !segments.isEmpty,
            obj["comments"] == nil
         {
             var merged: [DanmuComment] = []
             let selected = DanmuSegmentPlan.select(segments,window:window)
             var covered = Set<Int>()
+            var loaded = Set<Int>()
+            let deadline = ProcessInfo.processInfo.systemUptime + 16
             for part in selected {
                 try Task.checkCancellation()
                 let seg = segments[part.index]
-                let segPath = stringVal(seg["url"])
+                let segPath = stringVal(seg["url"] ?? seg["segment_url"])
                 guard !segPath.isEmpty else { continue }
                 let resolved = CmsParser.resolveUrl(base: "\(normOrigin)/", relative: segPath)
                 guard let segUrl = URL(string: resolved),
@@ -1890,7 +1892,9 @@ public final class DanmuService: @unchecked Sendable {
                       segUrl.scheme?.lowercased() == url.scheme?.lowercased(),
                       segUrl.host?.lowercased() == url.host?.lowercased(), segUrl.port == url.port
                 else { continue }
-                var segReq = URLRequest(url: segUrl, cachePolicy: .reloadIgnoringLocalCacheData, timeoutInterval: 12)
+                let remaining = deadline - ProcessInfo.processInfo.systemUptime
+                guard remaining > 0 else { break }
+                var segReq = URLRequest(url: segUrl, cachePolicy: .reloadIgnoringLocalCacheData, timeoutInterval: min(12,remaining))
                 segReq.httpMethod = "GET"
                 applySignatureIfAuthorized(request: &segReq, origin: normOrigin, apiPath: segUrl.path, settings: settings)
                 if let (segData, segResp) = try? await session.marcoData(for: segReq),
@@ -1910,7 +1914,16 @@ public final class DanmuService: @unchecked Sendable {
                     for slice in byWindow.values {
                         merged += DanmuSegmentCache.normalized(slice,limit:DanmuSegmentCache.maxWindowItems)
                     }
+                    loaded.insert(part.index)
                     covered.formUnion(part.windows)
+                }
+            }
+            if let window {
+                guard (0..<2880).contains(window) else { return DanmuTrack(comments:[]) }
+                let start = window * DanmuSegmentCache.windowDurationMs
+                let required = selected.filter { $0.start < start + DanmuSegmentCache.windowDurationMs && $0.end > start }
+                guard !required.isEmpty, required.allSatisfy({ loaded.contains($0.index) }) else {
+                    return DanmuTrack(comments:[])
                 }
             }
             var track = DanmuTrack(comments:DanmuSegmentCache.normalized(merged),window:window)

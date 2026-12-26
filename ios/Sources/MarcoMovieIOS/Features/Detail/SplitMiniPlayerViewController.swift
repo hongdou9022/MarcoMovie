@@ -7095,6 +7095,7 @@ public final class SplitMiniPlayerViewController: UIViewController,
         let headers = session.currentResolvedHeaders
         let position = session.currentPositionMs
         let state = store
+        if miniDanmuWindow != nil { candidates.removeAll() }
         miniDanmuTask?.cancel()
         miniDanmuTask = Task { [weak self] in
             var track: DanmuTrack?

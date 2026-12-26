@@ -56,6 +56,10 @@ final class DanmuPlaybackTests: XCTestCase {
             ["startMs":360_000,"endMs":420_000], ["startMs":0,"durationMs":360_000],
             ["startMs":420_000,"endMs":430_000], ["startMs":-1]
         ]
+        let seconds: [[String:Any]] = [["segment_start":0.0,"segment_end":60.125],
+                                       ["segment_start":60.125,"segment_end":120.0]]
+        XCTAssertEqual(DanmuSegmentPlan.select(seconds,window:2).map(\.start),[0,60_125])
+        XCTAssertEqual(DanmuSegmentPlan.select(seconds,window:0).first?.windows,Set([0,1]))
         let earlier = DanmuSegmentPlan.select(manifest,window:7)
         XCTAssertEqual(earlier.map(\.index),[1,0])
         XCTAssertEqual(earlier.first?.windows,Set(0..<12))

@@ -115,11 +115,20 @@ struct DanmuSegmentPlan {
                   let ms = Int(value.stringValue), (0...86_400_000).contains(ms) else { return nil }
             return ms
         }
+        func seconds(_ raw: Any?) -> Int? {
+            guard let n = raw as? NSNumber, CFGetTypeID(n) != CFBooleanGetTypeID(),
+                  n.doubleValue.isFinite, (0...86_400).contains(n.doubleValue) else { return nil }
+            return Int((n.doubleValue * 1000).rounded())
+        }
         let width = DanmuSegmentCache.windowDurationMs
         let offsets = segments.indices.prefix(4096).compactMap { i -> (index:Int, start:Int)? in
             let row = segments[i]
             if let raw = row["startMs"] ?? row["rangeStartMs"] {
                 guard let start = milliseconds(raw) else { return nil }
+                return (i,start)
+            }
+            if let raw = row["segment_start"] {
+                guard let start = seconds(raw) else { return nil }
                 return (i,start)
             }
             return i < 2880 ? (i,i * width) : nil
@@ -128,7 +137,8 @@ struct DanmuSegmentPlan {
         for (i, offset) in offsets.enumerated() {
             let row = segments[offset.index]
             let next = offsets.indices.contains(i+1) ? offsets[i+1].start : offset.start + width
-            let explicit = milliseconds(row["endMs"] ?? row["rangeEndMs"])
+            let explicit = milliseconds(row["endMs"] ?? row["rangeEndMs"]) ?? seconds(row["segment_end"])
+            if (row["endMs"] != nil || row["rangeEndMs"] != nil || row["segment_end"] != nil), explicit == nil { continue }
             let duration = milliseconds(row["durationMs"]).map { offset.start + $0 }
             let end = explicit ?? duration ?? next
             guard end > offset.start, end <= 86_400_000 else { continue }
@@ -215,7 +225,7 @@ extension DanmuService {
         if !isPrivate, let hit = await hotTracks.find(key,window:window) { return hit }
         let loaded = try await fetchTrack(origin:key.origin,episodeId:key.episode,settings:settings,window:window)
         try Task.checkCancellation()
-        guard CloudTVScope.shared.accepts(subscription), !loaded.comments.isEmpty else { return nil }
+        guard CloudTVScope.shared.accepts(subscription), loaded.window != nil || !loaded.comments.isEmpty else { return nil }
         if !isPrivate { await hotTracks.save(loaded,key:key) }
         return loaded
     }
@@ -245,17 +255,24 @@ extension DanmuService {
             if let hit, hit.comments.lazy.filter({ $0.timeMs / 30_000 == window }).prefix(30).count >= 30 { return hit }
             choices.append((key,hit))
         }
+        var sparse: DanmuTrack?
         for (key,hit) in choices.prefix(3) {
             try Task.checkCancellation()
-            if let hit { return hit }
-            if let loaded = try? await fetchTrack(origin:key.origin,episodeId:key.episode,settings:settings,window:window),
-               !loaded.comments.isEmpty {
+            let loaded: DanmuTrack
+            if let hit { loaded = hit }
+            else {
+                guard let track = try? await fetchTrack(origin:key.origin,episodeId:key.episode,settings:settings,window:window),
+                      track.window != nil || !track.comments.isEmpty else { continue }
                 try Task.checkCancellation()
                 guard CloudTVScope.shared.accepts(subscription) else { return nil }
-                if !isPrivate { await hotTracks.save(loaded,key:key) }
+                if !isPrivate { await hotTracks.save(track,key:key) }
+                loaded = track
+            }
+            if loaded.window == nil || loaded.comments.contains(where: { $0.timeMs / DanmuSegmentCache.windowDurationMs == window }) {
                 return loaded
             }
+            if sparse == nil { sparse = loaded }
         }
-        return nil
+        return sparse
     }
 }
