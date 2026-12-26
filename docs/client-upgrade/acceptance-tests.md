@@ -1,5 +1,15 @@
 # 客户端验收用例
 
+## CT-25 Web 管理台外观
+
+- CT25-01 在 `web/` 运行 `npm run build`、`npm test` 和 `node tests/admin-theme.browser.mjs`。验证主题默认值、切换、刷新、导航、窄屏表格、排序和取消删除。
+- CT25-02 在 `web/` 执行 `npm run test:browser`，在 `web-go/` 执行 `node integration.mjs --browser managed-media.integration worker.integration`。核对管理员与会员权限、长列表批量操作、备份、直播及元数据。
+- CT25-03 用 Docker Compose 保留 Go 站原卷重建。检查健康状态、管理台资源与 Worker 相同。仅在隔离测试库中使用示例片源，检查深浅两种外观和手机布局。
+
+## [CT-24 Go 服务与容器](web-go.md)
+
+CT24-01～05 覆盖临时库建站、账号隔离、订阅与备份、观影回执、扫码推送、浏览器操作、容器重启与离线导入。复验入口为 `web-go/` 下的 `go test ./...`、`node integration.mjs --browser` 和 `node docker-smoke.mjs`。
+
 ## [CT-23 播放器与连续跳转](android-library/ct23.md)
 
 [真机 CT23-01～10](android-library/待验证.md) 覆盖实体键与手机遥控、零秒与切集、内嵌全屏交接、弱网、账号隔离及长播。宿主控制器模拟每组 6 次相对操作，验收为即时更新预览、最终 1 次跳转和 1 次强制保存。设备观感与底层调用计数分开回填。

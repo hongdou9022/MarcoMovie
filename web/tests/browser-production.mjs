@@ -39,6 +39,7 @@ async function logIn(page,name,pass) {
   await heading(page,"影视站").waitFor();
 }
 async function logOut(page) {
+  await btn(page,"账户菜单").click();
   const r=await endpoint(page,"auth/logout","POST",()=>btn(page,/退出/).click());
   assert.equal(r.status(),200);
   await page.locator('[data-action="login"]').waitFor();

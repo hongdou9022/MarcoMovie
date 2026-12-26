@@ -1,5 +1,9 @@
 # Web 服务端接口与客户端接入
 
+## [CT-24 Go 自托管实现](web-go.md)
+
+`/api/v2/`、`/s/{token}/tvbox.json` 与 `/health` 沿用现有路径。外部 HTTPS 入口按 `PUBLIC_ORIGIN` 生成链接并校验浏览器同源。采集在实际拨号时拒绝私网与保留地址。云端绑定、站点密钥和会话不跨实例共享。
+
 ## CT-20　追剧片单和排期（2026-12-24）
 
 仅限已绑定的 Android 手机、平板、TV，以设备身份识别账号。路径为 `/api/v2/me/series-schedule`，与现有线路跟随接口分开。复用 `client_settings` 的独立 `series_schedule` 记录，不参与各端设置继承。
