@@ -74,6 +74,7 @@ with tempfile.TemporaryDirectory(prefix="mobile-five-feedbacks-") as tmp:
             "com.cloud.movie.MobileFiveFeedbacksChecks",
             str(MOBILE_SRC),
         ],
-        cwd=ROOT,
+        # The Android download fixture can write a relative manifest on the host.
+        cwd=work_dir,
         check=True,
     )
