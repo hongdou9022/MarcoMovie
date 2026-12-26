@@ -5907,13 +5907,15 @@ final class PlaybackControls {
             activeDanmuServerSignature = lastObservedDanmuServerSignature = danmuServerSignature(cfg);
             int position = a.player != null && a.prepared ? a.player.getCurrentPosition() : a.resumeAt;
             danmuMatchToken = a.mobileDanmu.attach(site, video, a.activeLine, danmuEpisode(),
-                    position, (builtin, best, failed) -> {
+                    position, cfg.timeOffsetMs, (builtin, best, failed) -> {
                 if (serial != danmuSessionSerial || a.playbackControls != PlaybackControls.this
                         || danmaku.closed) return;
                 DanmuSettingsPanel.DanmuConfig latest = withSubscriptionDanmuServers(
                         DanmuSettingsPanel.loadConfig(a, false));
                 if (!shouldApplyAsyncMatchResult(cfg, latest)) return;
-                if (directCount >= 0 && (best == null || !a.mobileDanmu.richerThanDirect(directCount))) {
+                if (directCount >= 0 && (best == null || !a.mobileDanmu.richerThanDirect(
+                        a.player != null && a.prepared ? a.player.getCurrentPosition() : a.resumeAt,
+                        latest.timeOffsetMs, directCount))) {
                     danmuMatchToken = null;
                     return;
                 }

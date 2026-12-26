@@ -3,10 +3,13 @@ package com.cloud.movie;
 
 import java.io.IOException;
 import java.net.URI;
+import java.util.ArrayList;
+import java.util.Collections;
 import java.util.HashSet;
 import java.util.Iterator;
 import java.util.LinkedHashMap;
 import java.util.Locale;
+import java.util.Random;
 import java.util.Set;
 import java.util.concurrent.TimeUnit;
 import java.util.regex.Matcher;
@@ -19,10 +22,13 @@ import org.json.JSONObject;
 final class MobileDanmuTencent {
     private static final String ROOT = "https://dm.video.qq.com/barrage/";
     private static final Pattern VID = Pattern.compile("[A-Za-z0-9]{11}");
+    private static final Pattern HEX_COLOR = Pattern.compile("(?i)(?:(?:#|0x)(?:[0-9a-f]{2})?)?[0-9a-f]{6}");
     private static final Pattern PAGE = Pattern.compile(
             "/x/(?:cover/[A-Za-z0-9_-]+|page)/([A-Za-z0-9]{11})\\.html");
     private static final Pattern SEGMENT = Pattern.compile("[A-Za-z0-9_-]{1,64}(?:/[A-Za-z0-9_-]{1,64}){0,3}");
     private static final int LIMIT = 4 * 1024 * 1024;
+    // Match the mobile renderer's 30s window budget before allocating bridge/style objects.
+    private static final int WINDOW_ITEMS = 1500;
     private static final long TTL = TimeUnit.MINUTES.toNanos(15);
 
     interface Loader {
@@ -79,7 +85,7 @@ final class MobileDanmuTencent {
         long span = base.optLong("segment_span", 30000);
         if (span <= 0 || span > 3600000) span = 30000;
         long duration = 0;
-        JSONArray comments = new JSONArray();
+        WindowSample sample = new WindowSample(start);
         Set<String> seen = new HashSet<>();
         Iterator<String> it = index.keys();
         while (it.hasNext()) {
@@ -99,28 +105,69 @@ final class MobileDanmuTencent {
             if (to <= start || from >= end || !seen.add(name)) continue;
             JSONArray list = read("segment/" + id + "/" + name, false, deadline, token)
                     .getJSONArray("barrage_list");
-            for (int i = 0; i < list.length() && comments.length() < 20000; i++) {
+            for (int i = 0; i < list.length(); i++) {
                 if ((i & 127) == 0) MobileDanmuRuntime.remaining(deadline, token);
                 JSONObject item = list.optJSONObject(i);
                 if (item == null || !(item.opt("content") instanceof String)) continue;
                 long offset = item.optLong("time_offset", -1);
                 String content = item.optString("content", "").trim();
-                if (offset < start || offset >= end || content.isEmpty()) continue;
-                JSONObject style = item.optJSONObject("content_style");
-                if (style == null && !item.isNull("content_style")) {
-                    try {
-                        style = new JSONObject(item.optString("content_style"));
-                    } catch (JSONException ignored) {
-                        // Broken optional styling does not invalidate the comment.
-                    }
-                }
-                int pos = style == null ? 0 : style.optInt("position");
-                comments.put(new JSONObject().put("time", offset / 1000d).put("text", content)
-                        .put("mode", pos == 2 ? 2 : pos == 3 ? 1 : 0).put("color", color(style)));
+                if (offset < start || offset >= end || content.isEmpty() || content.length() > 500) continue;
+                sample.add(item, offset);
             }
         }
         MobileDanmuRuntime.remaining(deadline, token);
-        return new JSONObject().put("success", true).put("durationMs", duration).put("comments", comments);
+        JSONArray comments = new JSONArray();
+        for (JSONObject item : sample.sorted()) {
+            if ((comments.length() & 127) == 0) MobileDanmuRuntime.remaining(deadline, token);
+            long offset = item.optLong("time_offset");
+            String content = item.optString("content").trim();
+            JSONObject style = item.optJSONObject("content_style");
+            if (style == null && !item.isNull("content_style")) {
+                try {
+                    style = new JSONObject(item.optString("content_style"));
+                } catch (JSONException ignored) {
+                    // Broken optional styling does not invalidate the comment.
+                }
+            }
+            int pos = style == null ? 0 : style.optInt("position");
+            comments.put(new JSONObject().put("time", offset / 1000d).put("text", content)
+                    .put("mode", pos == 2 ? 2 : pos == 3 ? 1 : 0).put("color", color(style)));
+        }
+        MobileDanmuRuntime.remaining(deadline, token);
+        return new JSONObject().put("success", true).put("durationMs", duration)
+                .put("nativeValid", sample.count).put("comments", comments);
+    }
+
+    /** A bounded reservoir scans the whole window, irrespective of wire order or native segments.
+     * Reserve its temporal endpoints so a busy prefix cannot hide a sparse beginning/tail. */
+    private static final class WindowSample {
+        final ArrayList<JSONObject> rows = new ArrayList<>(WINDOW_ITEMS);
+        final Random random;
+        long count, firstMs = Long.MAX_VALUE, lastMs = Long.MIN_VALUE;
+        JSONObject first, last;
+
+        WindowSample(long start) { random = new Random(start); }
+
+        void add(JSONObject row, long ms) {
+            if (ms < firstMs) { firstMs = ms; first = row; }
+            if (ms > lastMs) { lastMs = ms; last = row; }
+            ++count;
+            if (rows.size() < WINDOW_ITEMS) rows.add(row);
+            else {
+                long at = (long) (random.nextDouble() * count);
+                if (at < WINDOW_ITEMS) rows.set((int) at, row);
+            }
+        }
+
+        ArrayList<JSONObject> sorted() {
+            Collections.sort(rows, (a, b) -> Long.compare(a.optLong("time_offset"), b.optLong("time_offset")));
+            if (!rows.isEmpty()) {
+                if (rows.get(0).optLong("time_offset") > firstMs) rows.set(0, first);
+                int end = rows.size() - 1;
+                if (rows.get(end).optLong("time_offset") < lastMs) rows.set(end, last);
+            }
+            return rows;
+        }
     }
 
     private static String color(JSONObject style) {
@@ -129,8 +176,11 @@ final class MobileDanmuTencent {
         Object raw = colors != null && colors.length() > 0 ? colors.opt(0) : style.opt("color");
         if (raw == null) return "#FFFFFF";
         String value = raw.toString().trim();
-        if (!(raw instanceof Number) && value.matches("#?[0-9a-fA-F]{6}"))
-            return "#" + value.replace("#", "").toUpperCase(Locale.ROOT);
+        if (!(raw instanceof Number)) {
+            // The source can include an alpha byte. Opacity belongs to the local style.
+            Matcher hex = HEX_COLOR.matcher(value);
+            if (hex.matches()) return "#" + value.substring(value.length() - 6).toUpperCase(Locale.ROOT);
+        }
         try {
             return String.format(Locale.ROOT, "#%06X", Long.parseLong(value) & 0xffffffL);
         } catch (NumberFormatException badColor) {

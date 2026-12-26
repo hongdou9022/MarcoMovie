@@ -136,6 +136,12 @@ final class MobileDanmuMatch {
         return agree(seasonOf(text(title)), seasonOf(text(label)));
     }
 
+    // Use the same NFKC normalization and date grammar as series(), including full-width years.
+    static String releaseDate(String startDate, String year) {
+        String normalized = text(startDate);
+        return RELEASE.matcher(normalized).find() ? normalized : text(year);
+    }
+
     /** Pass one platform's titles and optional parallel list of years or ISO start dates. */
     static int series(String title, int season, int year, List<String> names, List<String> years) {
         if (names == null || (years != null && years.size() != names.size())) return -1;

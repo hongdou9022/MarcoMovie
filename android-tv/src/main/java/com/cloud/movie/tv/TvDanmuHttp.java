@@ -2,6 +2,7 @@
 package com.cloud.movie.tv;
 
 import android.util.Base64;
+import android.util.Log;
 import java.io.ByteArrayOutputStream;
 import java.io.IOException;
 import java.io.InputStream;
@@ -14,6 +15,7 @@ import java.util.Set;
 import java.util.concurrent.TimeUnit;
 import okhttp3.Call;
 import okhttp3.Dispatcher;
+import okhttp3.EventListener;
 import okhttp3.HttpUrl;
 import okhttp3.MediaType;
 import okhttp3.OkHttpClient;
@@ -26,6 +28,31 @@ import org.json.JSONObject;
 
 /** No shared application interceptors, cookies, DNS overrides, redirects or plugin headers. */
 final class TvDanmuHttp {
+    private static final java.util.concurrent.atomic.AtomicLong METRIC_ID =
+            new java.util.concurrent.atomic.AtomicLong();
+
+    // Per-call numbers only. Never log URLs, headers, response text or exception messages.
+    static EventListener metrics(boolean searching) {
+        if (!Log.isLoggable("CloudTvDanmu", Log.DEBUG)) return EventListener.NONE;
+        return new EventListener() {
+            final long id = METRIC_ID.incrementAndGet();
+            long started, bytes;
+            int status;
+            @Override public void callStart(Call call) {
+                started = System.nanoTime();
+                Log.d("CloudTvDanmu", "phase=http-start request=" + id
+                        + " stage=" + (searching ? "search" : "comments"));
+            }
+            @Override public void responseHeadersEnd(Call call, Response response) { status = response.code(); }
+            @Override public void responseBodyEnd(Call call, long count) { bytes = count; }
+            @Override public void callEnd(Call call) { complete(1); }
+            @Override public void callFailed(Call call, IOException error) { complete(0); }
+            private void complete(int completed) {
+                Log.d("CloudTvDanmu", "phase=http-end request=" + id + " completed=" + completed
+                        + " status=" + status + " bytes=" + bytes + " elapsedNs=" + (System.nanoTime() - started));
+            }
+        };
+    }
     private static final Set<String> HOSTS = new HashSet<>(Arrays.asList(
             "api.so.360kan.com", "api.web.360kan.com",
             "pbaccess.video.qq.com", "v.qq.com", "vv.video.qq.com", "dm.video.qq.com",
@@ -89,6 +116,10 @@ final class TvDanmuHttp {
     }
 
     static Call create(String url, JSONObject options, long remaining) throws IOException {
+        return create(url, options, remaining, false);
+    }
+
+    static Call create(String url, JSONObject options, long remaining, boolean searching) throws IOException {
         if (url.length() > 16384) throw new IOException("弹幕请求过长");
         HttpUrl target = HttpUrl.parse(url);
         if (target == null || !target.isHttps() || target.port() != 443
@@ -133,7 +164,8 @@ final class TvDanmuHttp {
         } else if (!"GET".equals(method)) throw new IOException("不支持的弹幕请求");
         long desired = options.optLong("timeoutMs", 0);
         long ms = Math.min(remaining, desired > 0 ? desired : 8000);
-        return CLIENT.newBuilder().callTimeout(Math.max(1, ms), TimeUnit.MILLISECONDS).build()
+        return CLIENT.newBuilder().eventListener(metrics(searching))
+                .callTimeout(Math.max(1, ms), TimeUnit.MILLISECONDS).build()
                 .newCall(request.build());
     }
 

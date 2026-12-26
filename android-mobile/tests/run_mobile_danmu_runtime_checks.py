@@ -37,11 +37,25 @@ with TemporaryDirectory(dir=build) as folder:
     aosp.mkdir()
     javac = [jdk / ("javac" + SUFFIX), "-encoding", "UTF-8", "-source", "8", "-target", "8",
              "-Xlint:-options"]
+    # android.jar declares native logging methods. Capture DEBUG output in memory on the JVM.
+    log = output / "Log.java"
+    log.write_text("""
+package android.util;
+public class Log {
+    public static final int DEBUG = 3;
+    public static boolean enabled;
+    public static final java.util.List<String> lines = new java.util.ArrayList<>();
+    public static boolean isLoggable(String tag, int level) {
+        return enabled && level == DEBUG && "CloudDanmu".equals(tag);
+    }
+    public static int d(String tag, String line) { lines.add(line); return 0; }
+}
+""", encoding="utf-8")
     subprocess.run([*javac, "-d", aosp, *(tests / "lib/aosp-json").rglob("*.java")], check=True)
     for engine in (aosp, org_json):
         cp = compile_cp if engine == aosp else os.pathsep.join([str(org_json), compile_cp])
         runtime_cp = os.pathsep.join(map(str, [output, engine, compile_cp]))
-        subprocess.run([*javac, "-d", output, "-cp", cp, *sources,
+        subprocess.run([*javac, "-d", output, "-cp", cp, log, *sources,
                         tests / "MobileDanmuRuntimeChecks.java"], check=True)
         subprocess.run([jdk / ("java" + SUFFIX), "-cp", runtime_cp,
                         "com.cloud.movie.MobileDanmuRuntimeChecks"], check=True, timeout=15)

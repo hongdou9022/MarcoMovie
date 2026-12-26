@@ -250,7 +250,8 @@ final class TvDanmuScript {
         try {
             JSONObject options = new JSONObject(optionsJson);
             boolean binary = "base64".equals(options.optString("responseType"));
-            Call call = TvDanmuHttp.create(url, options, Math.min(searching ? 3000 : 8000, remaining()));
+            Call call = TvDanmuHttp.create(url, options,
+                    Math.min(searching ? 3000 : 8000, remaining()), searching);
             calls.put(id, call);
             call.enqueue(new Callback() {
                 public void onFailure(Call ignored, IOException error) {

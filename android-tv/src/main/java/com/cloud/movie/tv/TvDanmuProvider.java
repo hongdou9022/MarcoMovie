@@ -17,6 +17,7 @@ final class TvDanmuProvider implements DanmuProvider {
         }
         JSONObject call(String method, JSONObject args, long timeout, CancellationToken token) throws IOException;
         boolean supportsWindow(String url);
+        default void trace(String message) {}
     }
 
     private static final int WINDOW = 30_000;
@@ -59,7 +60,7 @@ final class TvDanmuProvider implements DanmuProvider {
             name=data.optString("animeTitle").trim();
             origin="builtin:"+data.optString("source").trim();
             id=data.optString("animeId");
-            year=data.optString("startDate",data.optString("year",""));
+            year=TvDanmuMatch.releaseDate(data.optString("startDate",""), data.optString("year",""));
         }
     }
 
@@ -329,13 +330,32 @@ final class TvDanmuProvider implements DanmuProvider {
         return session;
     }
 
+    // Only consider the current exact matches. Reopening a dense window must not wait
+    // for another origin that failed on the first attempt.
+    List<Candidate> cachedFirst(List<Candidate> matches, int index, int minimum) {
+        if (matches.size() < 2) return matches;
+        for (Candidate match : matches) {
+            List<DanmuItem> rows = windows.get(match.boundEpisodeId + "#" + index);
+            if (rows == null || rows.size() < minimum || !canReopen(match.boundEpisodeId)) continue;
+            if (matches.get(0) == match) break;
+            List<Candidate> preferred = new ArrayList<>(matches);
+            preferred.remove(match);
+            preferred.add(0, match);
+            return preferred;
+        }
+        return matches;
+    }
+
     @Override public List<DanmuItem> fetchWindow(EpisodeSession session,int index,CancellationToken token) throws IOException {
         token.throwIfCancelled();
         if(index<0 || index>=86400000/WINDOW)return Collections.emptyList();
         String ref=session.boundEpisodeId;
         String key=ref+"#"+index;
         List<DanmuItem> cached=windows.get(key);
-        if(cached!=null)return cached;
+        if(cached!=null){
+            engine.trace("phase=provider-window cache=hit window="+index+" count="+cached.size());
+            return cached;
+        }
         // The preview, completed search and renderer can ask for different slices of one
         // platform segment. Only its owner does I/O. Cancellation of a waiter is independent.
         synchronized(loading){
@@ -349,7 +369,10 @@ final class TvDanmuProvider implements DanmuProvider {
             }
             token.throwIfCancelled();
             cached=windows.get(key);
-            if(cached!=null)return cached;
+            if(cached!=null){
+                engine.trace("phase=provider-window cache=joined window="+index+" count="+cached.size());
+                return cached;
+            }
             loading.add(ref);
         }
         try{
@@ -357,9 +380,15 @@ final class TvDanmuProvider implements DanmuProvider {
             int first=index,last=index;
             Link link=activeUrls.get(session);
             if(link==null)throw new IOException("弹幕分段已过期");
+            long called=System.nanoTime();
             JSONObject reply=call("window",args("url",link.url,"startMs",start,"endMs",end,
                     "ctTvId",link.tvId),8000,token);
+            long engineNanos=System.nanoTime()-called;
+            JSONArray bridge=reply.optJSONArray("comments");
+            int bridgeRows=bridge==null?0:bridge.length();
+            long parsing=System.nanoTime();
             List<DanmuItem> source=parse(reply,token);
+            long parseNanos=System.nanoTime()-parsing;
             long from=reply.optLong("rangeStartMs",-1),to=reply.optLong("rangeEndMs",-1);
             if(from>=0 && from<=start && to>start && to<=86400000 && to-from<=360000){
                 first=(int)((from+WINDOW-1)/WINDOW);
@@ -386,7 +415,11 @@ final class TvDanmuProvider implements DanmuProvider {
                 entry.setValue(Collections.unmodifiableList(rows));
                 windows.put(ref + "#" + entry.getKey(), entry.getValue());
             }
-            return slices.get(index);
+            List<DanmuItem> result=slices.get(index);
+            engine.trace("phase=provider-window cache=miss window="+index+" nativeValid="+reply.optLong("nativeValid",-1)
+                    +" bridgeRows="+bridgeRows+" parsedRows="+source.size()+" count="+result.size()
+                    +" engineNs="+engineNanos+" parseNs="+parseNanos);
+            return result;
         }finally{
             synchronized(loading){
                 loading.remove(ref);

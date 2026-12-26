@@ -84,6 +84,9 @@ final class MobileDanmuPlayback {
         generation = epoch;
         Context app = a.getApplicationContext();
         catalog = new MobileDanmuProvider(new MobileDanmuProvider.Engine() {
+            @Override public void trace(String message) {
+                MobileDanmuPlayback.trace(message);
+            }
             @Override public JSONObject call(String method, JSONObject args, long timeout,
                     CancellationToken token) throws IOException {
                 trace("phase=engine-call method=" + method);
@@ -151,8 +154,13 @@ final class MobileDanmuPlayback {
                 && current.epoch == CloudTvSession.get(a).generation();
     }
 
-    boolean richerThanDirect(int directCount) {
-        return current != null && current.result != null
+    static int windowAt(int position, long offset) {
+        return DanmuSegmentCache.computeFetchWindowIndex(
+                DanmuSegmentCache.computeEffectiveMs(Math.max(0, position), offset));
+    }
+
+    boolean richerThanDirect(int position, long offset, int directCount) {
+        return current != null && current.window == windowAt(position, offset) && current.result != null
                 && current.count >= Math.max(4, directCount * 2);
     }
 
@@ -164,15 +172,15 @@ final class MobileDanmuPlayback {
         if (!cfg.enabled) return;
         if (!bound(site, video, ep) && (!cfg.serverUrls.isEmpty()
                 || !PlaybackControls.collectResolvedDanmakuUrls(a, site, video, ep, ep).isEmpty())) return;
-        attach(site, video, line, ep, position, null);
+        attach(site, video, line, ep, position, cfg.timeOffsetMs, null);
     }
 
     CancellationToken attach(Cms.Site site, Cms.Video video, Cms.Line line, Cms.Episode ep,
-            int position, Ready callback) {
+            int position, long offset, Ready callback) {
         if (!available(site, video, ep)) return null;
         MobileDanmuProvider p = provider();
         String key = key(site, video, ep);
-        int window = Math.max(0, position) / 30000;
+        int window = windowAt(position, offset);
         if (current != null && current.key.equals(key) && !current.token.isCancelled()
                 && current.window == window && (!current.finished || (current.result != null
                         && p.canReopen(current.result.boundEpisodeId)))) {
@@ -241,7 +249,7 @@ final class MobileDanmuPlayback {
                 }
                 chosen = job.sparsePreview;
                 int bestCount = chosen == null ? -1 : job.count;
-                for (Candidate candidate : candidates) {
+                for (Candidate candidate : p.cachedFirst(candidates, window, DENSE_WINDOW)) {
                     if (candidate == null) break;
                     job.token.throwIfCancelled();
                     if (candidate.boundEpisodeId.equals(job.failedPreview)

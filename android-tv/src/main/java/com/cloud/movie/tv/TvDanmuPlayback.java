@@ -104,6 +104,9 @@ final class TvDanmuPlayback {
         generation = epoch;
         Context app = a.getApplicationContext();
         catalog = new TvDanmuProvider(new TvDanmuProvider.Engine() {
+            @Override public void trace(String message) {
+                TvDanmuPlayback.trace(message);
+            }
             @Override public JSONObject call(String method, JSONObject args, long timeout,
                     CancellationToken token) throws IOException {
                 trace("phase=engine-call method=" + method);
@@ -286,7 +289,7 @@ final class TvDanmuPlayback {
                 chosen = job.preview;
                 int bestCount = chosen == null ? -1 : job.count;
                 int attempts = chosen == null ? 0 : 1;
-                for (Candidate candidate : candidates) {
+                for (Candidate candidate : p.cachedFirst(candidates, window, DENSE_WINDOW)) {
                     if (candidate == null || attempts >= 3) break;
                     job.token.throwIfCancelled();
                     if (candidate.boundEpisodeId.equals(job.failedPreview)

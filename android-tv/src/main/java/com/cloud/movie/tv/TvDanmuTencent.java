@@ -3,10 +3,13 @@ package com.cloud.movie.tv;
 
 import java.io.IOException;
 import java.net.URI;
+import java.util.ArrayList;
+import java.util.Collections;
 import java.util.HashSet;
 import java.util.Iterator;
 import java.util.LinkedHashMap;
 import java.util.Locale;
+import java.util.Random;
 import java.util.Set;
 import java.util.concurrent.TimeUnit;
 import java.util.regex.Matcher;
@@ -19,10 +22,12 @@ import org.json.JSONObject;
 final class TvDanmuTencent {
     private static final String ROOT = "https://dm.video.qq.com/barrage/";
     private static final Pattern VID = Pattern.compile("[A-Za-z0-9]{11}");
+    private static final Pattern HEX_COLOR = Pattern.compile("(?i)(?:(?:#|0x)(?:[0-9a-f]{2})?)?[0-9a-f]{6}");
     private static final Pattern PAGE = Pattern.compile(
             "/x/(?:cover/[A-Za-z0-9_-]+|page)/([A-Za-z0-9]{11})\\.html");
     private static final Pattern SEGMENT = Pattern.compile("[A-Za-z0-9_-]{1,64}(?:/[A-Za-z0-9_-]{1,64}){0,3}");
     private static final int LIMIT = 2 * 1024 * 1024;
+    private static final int WINDOW_LIMIT = 2400;
     private static final long TTL = TimeUnit.MINUTES.toNanos(15);
 
     interface Loader {
@@ -68,6 +73,27 @@ final class TvDanmuTencent {
         }
     }
 
+    private static final class WindowComment {
+        final long offset;
+        final JSONObject source;
+
+        WindowComment(long offset, JSONObject source) {
+            this.offset = offset;
+            this.source = source;
+        }
+    }
+
+    // Algorithm R with a fixed seed: scan the entire requested time range, retaining only
+    // a bounded sample. The first/last media timestamps are protected separately below.
+    private static long sampleSlot(Random random, long bound) {
+        long bits, value;
+        do {
+            bits = random.nextLong() >>> 1;
+            value = bits % bound;
+        } while (bits - value + (bound - 1) < 0L);
+        return value;
+    }
+
     JSONObject window(String url, long start, long end, long deadline,
                       DanmuProvider.CancellationToken token)
             throws IOException, JSONException, InterruptedException {
@@ -79,7 +105,10 @@ final class TvDanmuTencent {
         long span = base.optLong("segment_span", 30000);
         if (span <= 0 || span > 3600000) span = 30000;
         long duration = 0;
-        JSONArray comments = new JSONArray();
+        ArrayList<WindowComment> sample = new ArrayList<>(WINDOW_LIMIT);
+        WindowComment first = null, last = null;
+        long valid = 0L;
+        Random random = new Random(0x43543436L);
         Set<String> seen = new HashSet<>();
         Iterator<String> it = index.keys();
         while (it.hasNext()) {
@@ -99,28 +128,53 @@ final class TvDanmuTencent {
             if (to <= start || from >= end || !seen.add(name)) continue;
             JSONArray list = read("segment/" + id + "/" + name, false, deadline, token)
                     .getJSONArray("barrage_list");
-            for (int i = 0; i < list.length() && comments.length() < 2400; i++) {
+            for (int i = 0; i < list.length(); i++) {
                 if ((i & 127) == 0) TvDanmuRuntime.remaining(deadline, token);
                 JSONObject item = list.optJSONObject(i);
                 if (item == null || !(item.opt("content") instanceof String)) continue;
                 long offset = item.optLong("time_offset", -1);
                 String content = item.optString("content", "").trim();
-                if (offset < start || offset >= end || content.isEmpty()) continue;
-                JSONObject style = item.optJSONObject("content_style");
-                if (style == null && !item.isNull("content_style")) {
-                    try {
-                        style = new JSONObject(item.optString("content_style"));
-                    } catch (JSONException ignored) {
-                        // Broken optional styling does not invalidate the comment.
-                    }
+                if (offset < start || offset >= end || content.isEmpty() || content.length() > 500) continue;
+                long slot = ++valid <= WINDOW_LIMIT ? sample.size() : sampleSlot(random, valid);
+                boolean earliest = first == null || offset < first.offset;
+                boolean latest = last == null || offset > last.offset;
+                if (slot >= WINDOW_LIMIT && !earliest && !latest) continue;
+                WindowComment row = new WindowComment(offset, item);
+                if (slot < WINDOW_LIMIT) {
+                    if (sample.size() < WINDOW_LIMIT) sample.add(row);
+                    else sample.set((int) slot, row);
                 }
-                int pos = style == null ? 0 : style.optInt("position");
-                comments.put(new JSONObject().put("time", offset / 1000d).put("text", content)
-                        .put("mode", pos == 2 ? 2 : pos == 3 ? 1 : 0).put("color", color(style)));
+                if (earliest) first = row;
+                if (latest) last = row;
             }
         }
         TvDanmuRuntime.remaining(deadline, token);
-        return new JSONObject().put("success", true).put("durationMs", duration).put("comments", comments);
+        Collections.sort(sample, (left, right) -> Long.compare(left.offset, right.offset));
+        if (!sample.isEmpty()) {
+            if (first.offset < sample.get(0).offset) sample.set(0, first);
+            if (last.offset > sample.get(sample.size() - 1).offset) sample.set(sample.size() - 1, last);
+        }
+        JSONArray comments = new JSONArray();
+        for (int i = 0; i < sample.size(); i++) {
+            if ((i & 127) == 0) TvDanmuRuntime.remaining(deadline, token);
+            WindowComment row = sample.get(i);
+            JSONObject item = row.source;
+            JSONObject style = item.optJSONObject("content_style");
+            if (style == null && !item.isNull("content_style")) {
+                try {
+                    style = new JSONObject(item.optString("content_style"));
+                } catch (JSONException ignored) {
+                    // Broken optional styling does not invalidate the comment.
+                }
+            }
+            int pos = style == null ? 0 : style.optInt("position");
+            comments.put(new JSONObject().put("time", row.offset / 1000d)
+                    .put("text", item.optString("content").trim())
+                    .put("mode", pos == 2 ? 2 : pos == 3 ? 1 : 0).put("color", color(style)));
+        }
+        TvDanmuRuntime.remaining(deadline, token);
+        return new JSONObject().put("success", true).put("durationMs", duration)
+                .put("nativeValid", valid).put("comments", comments);
     }
 
     private static String color(JSONObject style) {
@@ -129,8 +183,11 @@ final class TvDanmuTencent {
         Object raw = colors != null && colors.length() > 0 ? colors.opt(0) : style.opt("color");
         if (raw == null) return "#FFFFFF";
         String value = raw.toString().trim();
-        if (!(raw instanceof Number) && value.matches("#?[0-9a-fA-F]{6}"))
-            return "#" + value.replace("#", "").toUpperCase(Locale.ROOT);
+        if (!(raw instanceof Number)) {
+            // The source can include an alpha byte. Opacity belongs to the local style.
+            Matcher hex = HEX_COLOR.matcher(value);
+            if (hex.matches()) return "#" + value.substring(value.length() - 6).toUpperCase(Locale.ROOT);
+        }
         try {
             return String.format(Locale.ROOT, "#%06X", Long.parseLong(value) & 0xffffffL);
         } catch (NumberFormatException badColor) {

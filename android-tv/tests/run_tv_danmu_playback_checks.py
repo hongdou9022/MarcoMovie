@@ -124,6 +124,7 @@ class TvDanmuRuntime {
         int index=q.getInt("startMs")/30000;
         f.windows.add((early?"qq":"youku")+index);
         if(early)f.preview.countDown();
+        if(early && f.first<0)throw new IOException("first unavailable");
         if(!early && f.failSecond)throw new IOException("second unavailable");
         JSONArray comments=new JSONArray();
         for(int i=0;i<(early?f.first:f.second);i++)comments.put(new JSONObject()
@@ -177,6 +178,18 @@ public class TvPlaybackProbe implements AutoCloseable {
         compare(2,150,false,false,true);compare(30,150,false,false,false);
         compare(8,5,false,false,false);compare(1,4,false,false,true);
         compare(7,100,true,false,false);compare(5,100,false,true,false);
+        try(TvPlaybackProbe test=new TvPlaybackProbe(-1,86)){
+            test.start(29500);test.waitPreview();test.runtime.catalog.countDown();test.awaitReply().run();
+            test.playback.cancel(test.owner);
+            test.runtime.first=50;
+            test.start(29500);test.awaitReply().run();
+            check(test.deliveries==2 && test.selected.sourceOrigin.contains("youku")
+                    && test.runtime.windows.equals(Arrays.asList("qq1","youku1")),
+                    "Calibrated hot window skips previous failing origin");
+            test.start(62000);test.awaitReply().run();
+            check(test.selected.sourceOrigin.contains("qq") && test.runtime.windows.get(2).equals("qq2"),
+                    "The next window does not inherit another window's density");
+        }
         try(TvPlaybackProbe test=new TvPlaybackProbe(2,150)){
             test.start(0);test.waitPreview();test.runtime.catalog.countDown();test.awaitReply().run();
             test.playback.bind(test.site,test.video,test.ep,test.video.title,test.selected);

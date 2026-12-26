@@ -630,6 +630,7 @@ class DanmakuView extends View implements AutoCloseable {
                     connection.setRequestProperty(k, h.getValue());
                 }
                 token.throwIfCancelled();
+                MobileDanmuPlayback.trace("phase=direct-request redirect=" + redirect);
                 int status = connection.getResponseCode();
 
                 // Track Set-Cookie headers
@@ -742,11 +743,17 @@ class DanmakuView extends View implements AutoCloseable {
         loader.execute(
                 () -> {
                     try {
+                        long loading = System.nanoTime();
                         String body = fetchDanmaku(url, headers, token);
                         token.throwIfCancelled();
+                        long parsing = System.nanoTime();
                         List<Comment> values = DanmakuData.parse(body);
                         BlockFilter filterSnap = blockFilter;
                         List<DanmuItem> converted = convertLegacyComments(values);
+                        long parsed = System.nanoTime();
+                        MobileDanmuPlayback.trace("phase=direct-load fetchNs=" + (parsing - loading)
+                                + " parseNs=" + (parsed - parsing) + " parsedRows=" + converted.size()
+                                + " firstWindowRows=" + firstAtOrAfter(converted, 30000L));
                         List<DanmuItem> prefiltered =
                                 DanmuSegmentCache.filterItems(converted, filterSnap);
                         post(
@@ -829,7 +836,8 @@ class DanmakuView extends View implements AutoCloseable {
 
     // Compare raw counts in the same 30s interval, before user block rules.
     int directWindowCount(int position) {
-        long start = Math.max(0, position) / 30000 * 30000L;
+        long start = (long) MobileDanmuPlayback.windowAt(position, timeOffsetMs)
+                * DanmuSegmentCache.WINDOW_DURATION_MS;
         return firstAtOrAfter(legacyItems, start + 30000L) - firstAtOrAfter(legacyItems, start);
     }
 
@@ -968,7 +976,8 @@ class DanmakuView extends View implements AutoCloseable {
                 if (!tracedVisible) {
                     tracedVisible = true;
                     MobileDanmuPlayback.trace("phase=visible ms=" + effectiveMs
-                            + " mountWaitMs=" + (SystemClock.elapsedRealtime() - visibleTraceStartMs));
+                            + " mountWaitMs=" + (SystemClock.elapsedRealtime() - visibleTraceStartMs)
+                            + " mode=" + (cache == null ? "direct" : "segment"));
                 }
             }
             ink.draw(

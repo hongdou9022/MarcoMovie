@@ -228,6 +228,22 @@ public final class TvDanmuProviderChecks {
                         && f.matches(new MatchQuery(TITLE, "未编号", 1, 240)).isEmpty()
                         && f.provider.match(FIRST, 2025, false, t).isEmpty(),
                 "Preview, unnumbered label and wrong release year cannot auto-bind");
+        Fixture release = new Fixture();
+        release.shows.put(0, show("qq", 1).put("startDate", " ").put("year", "2025"));
+        release.shows.put(1, show("youku", 2).put("startDate", "N/A").put("year", 2026));
+        List<Candidate> dated = release.matches(FIRST);
+        check(dated.size() == 1 && dated.get(0).sourceOrigin.equals("builtin:youku") && release.details == 1,
+                "Blank or unknown start date cannot hide an explicit conflicting release year");
+        Fixture wide = new Fixture();
+        wide.shows.put(0, show("qq", 1).put("startDate", "２０２５年"));
+        wide.shows.put(1, show("youku", 2).put("startDate", "　2025-03-01").put("year", 2026));
+        check(wide.matches(FIRST).isEmpty() && wide.details == 0,
+                "Full-width date and leading ideographic space preserve year rejection before detail");
+        Fixture exactYear = new Fixture();
+        exactYear.shows.put(0, show("qq", 1).put("startDate", "　２０２６年"));
+        exactYear.shows.put(show("qq", 3).put("startDate", "N/A"));
+        check(exactYear.matches(FIRST).size() == 2,
+                "Normalized release still breaks the tie with an undated same-title result");
         Fixture ambiguity = new Fixture();
         ambiguity.shows.put(show("qq", 3));
         List<Candidate> unique = ambiguity.matches(FIRST);

@@ -61,6 +61,7 @@ class MoviePlayer {
 }
 class DanmakuView {
     boolean closed, enabled;
+    long timeOffsetMs;
     interface Clock { int position(); boolean playing(); }
     interface Listener { void loaded(int count); void error(String message); }
     DanmakuView(MainActivity a,Clock clock) {}
@@ -126,13 +127,13 @@ class MobileDanmuPlayback { static final int DENSE_WINDOW = 30; }
 class Requests {
     int comments;
     boolean keepAutomatic(Object... args) { return comments >= MobileDanmuPlayback.DENSE_WINDOW; }
-    boolean richerThanDirect(int n) { return comments >= Math.max(4, 2*n); }
+    boolean richerThanDirect(int position, long offset, int n) { return comments >= Math.max(4, 2*n); }
     interface Ready { void done(DanmuProvider p,Candidate c,boolean failed); }
     Ready reply;
     boolean disabled;
     boolean bound(Object... args) { return false; }
     void cancel(Object... args) {}
-    CancellationToken attach(Cms.Site s,Cms.Video v,Cms.Line l,Cms.Episode e,int pos,Ready done) {
+    CancellationToken attach(Cms.Site s,Cms.Video v,Cms.Line l,Cms.Episode e,int pos,long offset,Ready done) {
         reply = done;
         return disabled ? null : new CancellationToken();
     }

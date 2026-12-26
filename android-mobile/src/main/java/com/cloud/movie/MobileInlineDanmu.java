@@ -177,9 +177,10 @@ final class MobileInlineDanmu {
     // must not clear working comments or generate an unavailable message.
     private void loadBuiltin(DanmakuView target, MoviePlayer player, Cms.Site site,
             Cms.Video video, Cms.Line line, Cms.Episode raw, int position, int direct) {
-        builtinRequest = a.mobileDanmu.attach(site, video, line, raw, position, (provider, best, failed) -> {
+        builtinRequest = a.mobileDanmu.attach(site, video, line, raw, position, target.timeOffsetMs, (provider, best, failed) -> {
             if (!active(target, raw)) return;
-            if (direct >= 0 && (best == null || !a.mobileDanmu.richerThanDirect(direct))) return;
+            if (direct >= 0 && (best == null || !a.mobileDanmu.richerThanDirect(
+                    player.getCurrentPosition(), target.timeOffsetMs, direct))) return;
             if (best == null) {
                 unavailable(target, failed ? "弹幕来源暂不可用，请稍后重试"
                         : "未匹配到本集弹幕，可在全屏下手动匹配");
