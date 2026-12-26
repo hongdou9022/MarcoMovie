@@ -19,8 +19,8 @@ switch = method(controller, "static void prepareInPlaceSwitch(", "static void sh
 release = method(controller, "static void releasePlayer(MainActivity a, boolean", "static final String")
 pause = method(activity, "protected void onPause()", "protected void onStop()")
 toggle = method(controller, "static void togglePlayback(", "static boolean isDedicatedSeekKey(")
-failure = method(controller, "private static void releaseFailedVod(", "private static void safeReleasePlayer(")
-detach = method(controller, "private static void detachPlayer(", "private static void releaseFailedVod(")
+failure = method(controller, "static void releaseFailedVod(", "private static void safeReleasePlayer(")
+detach = method(controller, "private static void detachPlayer(", "static void releaseFailedVod(")
 for boundary in (switch, release, failure):
     assert boundary.index("finishAndFlushSeek(a)") < boundary.index("a.playbackSessionId++") < boundary.index("detachPlayer(a)")
 assert detach.index("a.player = null") < detach.index("TvPlaybackRecovery.forget(old)") < detach.index("safeReleasePlayer(old)")

@@ -6027,8 +6027,13 @@ final class MobileDetailScreen {
                             && Objects.equals(curSite.key, openingBookmark.site)
                             && Objects.equals(v.id, openingBookmark.id)) {
                         a.historyFallbackBookmark = null;
-                        CatalogScreen.resumeHistoryFromAlternativeSources(
-                                a, openingBookmark, curSite.key, "原线路未找到上次观看的剧集", true);
+                        // With no other site, keep the current episode picker usable.
+                        if (CatalogScreen.hasAlternativeHistorySources(a, curSite.key)) {
+                            CatalogScreen.resumeHistoryFromAlternativeSources(
+                                    a, openingBookmark, curSite.key, "原线路未找到上次观看的剧集", true);
+                        } else {
+                            watch.failure("原线路已变更，请重新选集");
+                        }
                     } else if (initialPlayAction.requiresReselection) {
                         watch.failure("未匹配到上次观看的剧集，请重新选集");
                     } else watch.playWhenReady(initialPlayAction);

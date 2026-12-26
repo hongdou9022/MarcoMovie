@@ -734,6 +734,7 @@ public final class MainActivity extends Activity {
     Cms.Episode activeEpisode;
     int resumeAt;
     WatchHistory.Entry historyFallbackBookmark;
+    MobileHistoryRecovery historyRecovery;
     boolean historyFallbackInFlight;
     String migratingHistoryOldKey;
 
@@ -757,6 +758,7 @@ public final class MainActivity extends Activity {
         Handler.clearPending();
         resumeAt = 0;
         historyFallbackBookmark = null;
+        historyRecovery = null;
         mobilePrefsObj.edit().putInt(Prefs.DETAIL_TAP_MODE, tapMode).apply();
         activeActivity = this;
     }
