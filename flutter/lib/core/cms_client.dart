@@ -4326,7 +4326,8 @@ class CmsClient {
     }
   }
 
-  Future<Map<String, List<String>>> windowsProgramGuide(String endpoint) async {
+  Future<WindowsGuide> windowsProgramGuide(
+      String endpoint, String channel, DateTime day) async {
     final u = Uri.parse(endpoint);
     if (!Platform.isWindows ||
         !const {'http', 'https'}.contains(u.scheme) ||
@@ -4335,7 +4336,7 @@ class CmsClient {
       throw const FormatException('节目单地址无效');
     }
     final bytes = await _liveBytes(endpoint, managed: true);
-    return compute(WindowsLive.guide, bytes);
+    return compute(WindowsLive.guide, (bytes: bytes, channel: channel, day: day));
   }
 
   Future<List<LiveGroup>> fetchLiveGroups(LiveSource source) async {
@@ -4379,6 +4380,8 @@ class CmsClient {
     if (Platform.isWindows && WindowsLive.managed(source))
       WindowsLive.validate(raw);
     final groups = CmsParser.parseLivePlaylist(raw,
+        windowsSourceId: Platform.isWindows && WindowsLive.managed(source)
+            ? source.subscriptionId : '',
         origin: origin, headers: playbackHeaders);
     if (groups.isEmpty) throw const FormatException('来源未返回可播放的直播频道，请重试或切换直播来源');
     return groups;

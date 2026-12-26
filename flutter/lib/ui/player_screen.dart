@@ -161,6 +161,8 @@ class PlayerScreen extends StatefulWidget {
   final bool isLive;
   final List<LiveGroup> liveGroups;
   final LiveChannel? initialLiveChannel;
+  final bool windowsReplay;
+  final void Function(LiveChannel, int)? onWindowsLiveSelection;
   final bool embedded;
   final VoidCallback? onEmbeddedClose;
   final VoidCallback? onEmbeddedExpand;
@@ -229,6 +231,8 @@ class PlayerScreen extends StatefulWidget {
     this.isLive = false,
     this.liveGroups = const [],
     this.initialLiveChannel,
+    this.windowsReplay = false,
+    this.onWindowsLiveSelection,
     this.embedded = false,
     this.onEmbeddedClose,
     this.onEmbeddedExpand,
@@ -4928,6 +4932,15 @@ class _PlayerScreenState extends State<PlayerScreen>
       }
     }
     _liveSessionHasProgress = false;
+    if (widget.onWindowsLiveSelection != null && _activeLiveChannel != null) {
+      final selected = _activeLiveChannel!;
+      final line = _episodeIndex;
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (mounted && selected == _activeLiveChannel && line == _episodeIndex) {
+          widget.onWindowsLiveSelection?.call(selected, line);
+        }
+      });
+    }
     _liveStartupPhase = _LiveStartupPhase.tracksUnknown;
     _liveSessionVideoOutputCount = 0;
     _liveVoConfigured = false;
@@ -5430,7 +5443,7 @@ class _PlayerScreenState extends State<PlayerScreen>
         }
         return;
       }
-      _allowHistory = true;
+      _allowHistory = !widget.windowsReplay;
       await _engineSetRate(_isLiveStream ? 1.0 : _normalSpeed);
       if (!mounted || session != _playSession) return;
       _probeCurrentEpisodeContainerTags(session);

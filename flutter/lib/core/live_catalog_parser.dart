@@ -213,6 +213,7 @@ class LiveCatalogParser {
     String content, {
     String origin = '',
     Map<String, String> sourceHeaders = const {},
+    String windowsSourceId = '',
     required String Function(String, String) resolve,
   }) {
     if (content.length > maxBytes || utf8.encode(content).length > maxBytes) {
@@ -229,6 +230,19 @@ class LiveCatalogParser {
     }
 
     String channelKey(String group, String name) => jsonEncode([group, name]);
+    var guideUrl = '';
+    Map<String,String> options(Map attrs) {
+      if (windowsSourceId.isEmpty) return const {};
+      final options = <String,String>{'source':windowsSourceId,
+        if (guideUrl.isNotEmpty) 'epg':guideUrl};
+      for (final field in ['tvg-id','tvg-name','catchup','catchup-source','catchup-days']) {
+        final value = attrs[field]?.toString().trim()??'';
+        if (value.isNotEmpty && value.length<=2048 && !RegExp(r'[\r\n]').hasMatch(value)) {
+          options[field]=value;
+        }
+      }
+      return options;
+    }
     void add(
       String group,
       String name,
@@ -236,6 +250,7 @@ class LiveCatalogParser {
       Map<String, String> explicit, {
       String logo = '',
       bool marked = false,
+      Map attrs = const {},
       String label = '',
     }) {
       var value = raw.trim();
@@ -290,6 +305,7 @@ class LiveCatalogParser {
           name: label.isEmpty ? '线路 ${streams.length + 1}' : label,
           url: url,
           headers: streamHeaders,
+          windowsGuide: options(attrs),
         ),
         sourceHeaders: sourceHeaders,
         sourceOrigin: Uri.tryParse(origin),
@@ -358,6 +374,7 @@ class LiveCatalogParser {
             stream is Map ? merge([h, headers(stream)]) : h,
             logo: logo,
             marked: true,
+            attrs: windowsSourceId.isEmpty ? const {} : {...item, if(stream is Map)...stream},
             label: stream is Map ? '${stream['name'] ?? ''}' : '',
           );
         }
@@ -398,9 +415,18 @@ class LiveCatalogParser {
       var group = '精选频道';
       var title = '', m3uGroup = '', logo = '';
       var pendingHeaders = <String, String>{};
+      var pendingGuide = <String,String>{};
       for (final raw in lines) {
         final line = raw.trim();
         if (line.isEmpty) continue;
+        if (windowsSourceId.isNotEmpty && line.startsWith('#EXTM3U')) {
+          final match = RegExp(r'''(?:x-tvg-url|url-tvg)\s*=\s*["']([^"']+)["']''',
+              caseSensitive:false).firstMatch(line);
+          if (match!=null && match[1]!.length<=2048) {
+            guideUrl=absolute(match[1]!.split(',').first.trim());
+          }
+          continue;
+        }
         if (line.startsWith('#EXTINF:')) {
           // The first comma outside quoted attributes separates the full title.
           String? quote;
@@ -422,6 +448,7 @@ class LiveCatalogParser {
             ).allMatches(comma < 0 ? line : line.substring(0, comma)))
               m.group(1)!.toLowerCase(): m.group(2) ?? m.group(3) ?? '',
           };
+          pendingGuide = attrs;
           title = comma >= 0
               ? line.substring(comma + 1).trim()
               : attrs['tvg-name'] ?? '频道';
@@ -494,7 +521,7 @@ class LiveCatalogParser {
         }
         if (line.startsWith('#')) continue;
         if (title.isNotEmpty) {
-          add(m3uGroup, title, line, pendingHeaders, logo: logo, marked: true);
+          add(m3uGroup, title, line, pendingHeaders, logo: logo, marked: true, attrs: pendingGuide);
           title = '';
           logo = '';
           pendingHeaders = {};

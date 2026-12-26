@@ -56,6 +56,7 @@ import 'windows/windows_cloudtv_card.dart';
 import 'windows/windows_records.dart';
 import '../core/cloudtv_windows.dart';
 import '../core/windows_live.dart';
+import 'windows/windows_programs.dart';
 import 'windows_title_bar.dart';
 import '../core/wogg_source.dart';
 import '../core/work_aggregation.dart';
@@ -832,7 +833,7 @@ class _AdaptiveShellState extends State<AdaptiveShell>
   int _windowsLiveRevision = 0;
   String? _windowsGuideId;
   DateTime? _windowsGuideAt;
-  Map<String,List<String>>? _windowsGuide;
+  WindowsGuide? _windowsGuide;
   String _windowsSettings = '背景与外观';
   CmsConfig? _config;
   CmsSite? _activeSite;

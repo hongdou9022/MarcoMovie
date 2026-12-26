@@ -2174,58 +2174,109 @@ extension _WindowsShell on _AdaptiveShellState {
     });
   }
 
-  Future<void> _windowsPrograms(LiveSource source, LiveChannel channel) async {
-    final profile = widget.storage.windowsCatalog;
-    final endpoint = profile?.liveInfo[source.subscriptionId]?['epg'];
-    final epoch = _liveEpoch;
-    if (endpoint is! String || endpoint.isEmpty) return;
-    final key = '${source.subscriptionId}:$endpoint';
-    try {
-      if (_windowsGuideId != key ||
-          _windowsGuideAt == null ||
-          DateTime.now().difference(_windowsGuideAt!).inMinutes >= 30) {
-        final guide = await widget.client.windowsProgramGuide(endpoint);
-        if (!mounted ||
-            epoch != _liveEpoch ||
-            profile != widget.storage.windowsCatalog) return;
-        _windowsGuide = guide;
-        _windowsGuideId = key;
-        _windowsGuideAt = DateTime.now();
-      }
-      final rows = _windowsGuide?[WindowsLive.channelKey(channel.name)] ?? [];
-      if (!mounted || channel != _windowsLiveChannel) return;
-      await showDialog<void>(
-          context: context,
-          builder: (ctx) => AlertDialog(
-                  title: Text('${channel.name} · 节目单'),
-                  content: SizedBox(
-                      width: 520,
-                      height: 380,
-                      child: rows.isEmpty
-                          ? const Center(child: Text('该频道暂无节目单'))
-                          : ListView.builder(
-                              itemCount: rows.length,
-                              itemBuilder: (_, i) =>
-                                  ListTile(title: Text(rows[i])))),
-                  actions: [
-                    TextButton(
-                        onPressed: () => Navigator.pop(ctx),
-                        child: const Text('关闭'))
-                  ]));
-    } catch (_) {
-      if (!mounted || epoch != _liveEpoch || channel != _windowsLiveChannel)
-        return;
-      ScaffoldMessenger.maybeOf(context)?.showSnackBar(SnackBar(
-          content: const Text('节目单加载失败'),
-          action: SnackBarAction(
-              label: '重试',
-              onPressed: () {
-                if (mounted && epoch == _liveEpoch)
-                  _windowsPrograms(source, channel);
-              })));
-    }
+  String _windowsGuideEndpoint(LiveSource source, CmsEpisode stream) {
+    final meta = stream.windowsGuide;
+    final id = meta['source'] ?? source.subscriptionId;
+    final configured = widget.storage.windowsCatalog?.liveInfo[id]?['epg'];
+    return configured is String && configured.trim().isNotEmpty
+        ? configured.trim()
+        : meta['epg'] ?? '';
   }
 
+  Future<void> _windowsPrograms(LiveSource source, LiveChannel channel) async {
+    final profile = widget.storage.windowsCatalog;
+    final line = _windowsLiveLine.clamp(0, channel.episodes.length - 1);
+    final stream = channel.episodes[line];
+    final template = _windowsGuideEndpoint(source, stream);
+    final name = stream.windowsGuide['tvg-name'] ?? channel.name;
+    final epoch = _liveEpoch, revision = _windowsLiveRevision;
+    bool current() =>
+        mounted &&
+        epoch == _liveEpoch &&
+        revision == _windowsLiveRevision &&
+        profile == widget.storage.windowsCatalog &&
+        channel == _windowsLiveChannel &&
+        line == _windowsLiveLine;
+    if (template.isEmpty || profile == null) return;
+    var request = 0;
+    final selected = await showDialog<WindowsProgram>(
+        context: context,
+        builder: (ctx) => WindowsPrograms(
+            name: channel.name,
+            stream: stream,
+            load: (day, refresh) async {
+              final call = ++request;
+              if (!current()) throw const FormatException();
+              final endpoint = WindowsLive.endpoint(template, name, day);
+              final key = jsonEncode([
+                source.subscriptionId,
+                endpoint,
+                name,
+                day.toIso8601String()
+              ]);
+              if (refresh ||
+                  _windowsGuideId != key ||
+                  _windowsGuideAt == null ||
+                  DateTime.now().difference(_windowsGuideAt!).inMinutes >= 30) {
+                final guide = await widget.client
+                    .windowsProgramGuide(endpoint, name, day);
+                if (!current() || call != request || !ctx.mounted)
+                  throw const FormatException();
+                _windowsGuide = guide;
+                _windowsGuideId = key;
+                _windowsGuideAt = DateTime.now();
+              }
+              final book = _windowsGuide!;
+              return book[WindowsLive.channelKey(name)] ??
+                  book[WindowsLive.channelKey(channel.name)] ??
+                  book[WindowsLive.channelKey(
+                      stream.windowsGuide['tvg-id'] ?? '')] ??
+                  const [];
+            }));
+    if (selected == null || !current()) return;
+    final replay = WindowsLive.replay(stream, selected, DateTime.now());
+    if (replay == null) return;
+    final site = CmsSite(
+        key: 'windows-replay',
+        name: '回看',
+        type: 1,
+        api: replay.url,
+        subscriptionId: source.subscriptionId);
+    final video = CmsVideo(
+        id: 'replay',
+        title: '${channel.name} · ${selected.title}',
+        lines: [
+          CmsLine(name: '回看', episodes: [replay])
+        ]);
+    _updateWindowsState(() => _windowsLiveChannel = null);
+    try {
+      await WidgetsBinding.instance.endOfFrame;
+      if (!mounted ||
+          epoch != _liveEpoch ||
+          profile != widget.storage.windowsCatalog ||
+          revision != _windowsLiveRevision) return;
+      await _trackSecondaryRoute<void>(() => pushPlayerRoute<void>(
+          context: context,
+          useFastWindowsMode: true,
+          builder: (_) => PlayerScreen(
+              site: site,
+              video: video,
+              initialLineIndex: 0,
+              initialEpisodeIndex: 0,
+              storage: widget.storage,
+              windowsReplay: true,
+              debugPlayer:
+                  widget.debugPlayerFactoryForTest?.call(embedded: false),
+              debugVideoSurface: widget.debugVideoSurfaceForTest)));
+    } finally {
+      if (mounted &&
+          epoch == _liveEpoch &&
+          revision == _windowsLiveRevision &&
+          profile == widget.storage.windowsCatalog &&
+          _windowsLiveChannel == null &&
+          _windowsPage == 'live') _windowsPlayChannel(channel, line);
+    }
+  }
   Widget _windowsLive(double pad) {
     final sources = _visibleLives;
     final profile = widget.storage.windowsCatalog;
@@ -2295,6 +2346,14 @@ extension _WindowsShell on _AdaptiveShellState {
                                 isLive: true,
                                 liveGroups: displayGroups,
                                 initialLiveChannel: selected,
+                                onWindowsLiveSelection:profile==null?null:(next,index){
+                                  if (!mounted || _windowsLiveChannel==null || profile!=widget.storage.windowsCatalog ||
+                                      (_windowsLiveChannel==next && _windowsLiveLine==index))return;
+                                  _updateWindowsState((){
+                                    _windowsLiveChannel=next;
+                                    _windowsLiveLine=index;
+                                  });
+                                },
                                 embedded: true,
                                 debugPlayer: widget.debugPlayerFactoryForTest
                                     ?.call(embedded: true),
@@ -2412,12 +2471,9 @@ extension _WindowsShell on _AdaptiveShellState {
               WinButton('刷新频道',
                   onPressed: () => _loadLivePlaylist(_selectedLiveSource,
                       forceRefresh: true)),
-            if (selected != null &&
-                (profile?.liveInfo[current.subscriptionId]?['epg']
-                        ?.toString()
-                        .trim()
-                        .isNotEmpty ??
-                    false))
+            if (profile != null && selected != null && selected.episodes.isNotEmpty &&
+                _windowsGuideEndpoint(current, selected.episodes[
+                  _windowsLiveLine.clamp(0,selected.episodes.length-1)]).isNotEmpty)
               WinButton('节目单',
                   onPressed: () => _windowsPrograms(current, selected)),
             if (_liveGroups.isNotEmpty)

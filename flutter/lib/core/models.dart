@@ -973,6 +973,8 @@ class CmsEpisode {
 
   /// Ephemeral server playback metadata; never part of subscription/history backups.
   final Map<String, dynamic> playbackSession;
+  /// Only managed Windows live playlists populate the per-stream guide fields.
+  final Map<String,String> windowsGuide;
   /// Short-lived quality choices returned for one episode; not saved in history.
   final List<CmsEpisode> variants;
   final String externalAudioUrl;
@@ -997,6 +999,7 @@ class CmsEpisode {
     required this.url,
     this.headers = const {},
     this.playbackSession = const {},
+    this.windowsGuide = const {},
     this.variants = const [],
     this.externalAudioUrl = '',
     this.sourceSeasonNumber,
@@ -1295,6 +1298,7 @@ class LiveChannel {
               {
                 'name': s.name,
                 'url': s.url,
+                if (s.windowsGuide.isNotEmpty) 'windowsGuide':s.windowsGuide,
                 if (s.headers.isNotEmpty) 'headers': s.headers,
               },
           ],
@@ -1323,6 +1327,7 @@ class LiveChannel {
             : const <String, String>{};
         streams.add(CmsEpisode(
           name: (item['name'] ?? '线路 ${streams.length + 1}').toString(),
+          windowsGuide:item['windowsGuide'] is Map ? Map<String,String>.from(item['windowsGuide']):const {},
           url: u,
           headers: headers,
         ));

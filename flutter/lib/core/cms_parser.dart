@@ -3089,9 +3089,10 @@ class CmsParser {
     return lines;
   }
   static List<LiveGroup> parseLivePlaylist(String content, {
+    String windowsSourceId = '',
     String origin = '', Map<String, String> headers = const {},
   }) => LiveCatalogParser.parse(content.length <= LiveCatalogParser.maxBytes ? unpackConfigText(content) : content, origin: origin,
-      sourceHeaders: headers, resolve: resolveUrl);
+      windowsSourceId: windowsSourceId, sourceHeaders: headers, resolve: resolveUrl);
   static int pageForEpisode(int index, int totalCount, bool descending) {
     if (totalCount <= 0) return 0;
     final clamped = index.clamp(0, totalCount - 1);

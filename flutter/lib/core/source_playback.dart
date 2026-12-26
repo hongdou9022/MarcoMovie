@@ -32,6 +32,7 @@ class SourcePlayback {
         headers: _mergeHeaders([
           headersForOrigin(sourceHeaders, sourceOrigin, Uri.tryParse(episode.url)), episode.headers]),
         playbackSession: episode.playbackSession,
+        windowsGuide: episode.windowsGuide,
         externalAudioUrl: episode.externalAudioUrl,
         variants: episode.variants.map((item) => inheritSourceHeaders(item,
           sourceHeaders: sourceHeaders, sourceOrigin: sourceOrigin)).toList());
