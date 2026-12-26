@@ -1,24 +1,25 @@
 
-import {createApp,h,cloneVNode,ref,shallowRef,reactive,computed,onMounted,nextTick,watch} from "vue";
+import {createApp,h,cloneVNode,ref,shallowRef,reactive,computed,onMounted,nextTick,watch,useId} from "vue";
+import {brand,icon,itemIcon} from "./icons.js";
 import {browserSession} from "./browser-session.js";
 import {BackupPage} from "./backup-page.js";
 import {pinNames,pinText} from "../../shared/feed-names.mjs";
 import "./style.css";
 
 const pages = {
- sites:{name:"影视站",icon:"▦",route:"sites",desc:"维护手工添加的影视站，集中管理启用状态、优先级与标签。"},
- feeds:{name:"采集来源",icon:"⇩",route:"feeds",desc:"管理从哪里抓取片源，查看采集结果。"},
- subscription_lines:{name:"托管线路",icon:"☷",desc:"采集生成的线路随账号同步。来源内容只读，可管理启用、优先级、标签与备注。"},
- custom_lines:{name:"自定义线路",icon:"⌁",route:"custom-lines",desc:"单独管理手工维护的线路，不影响采集结果。"},
- live:{name:"直播源",icon:"▤",route:"custom-lines",desc:"管理公开播放列表。手工源归在自定义线路，采集源跟随所属订阅更新。"},
- "recycle-bin":{name:"回收站",icon:"↺",desc:"这里保留手动移除的自定义线路和直播源，以及采集更新时移除的线路。可还原到原位置，或将采集线路转为自定义线路。"},
- preview:{name:"订阅预览",icon:"◉",desc:"按客户端接收的顺序查看当前账号已发布的线路。"},
- metadata:{name:"影视元数据",icon:"◫",desc:"所有大会员统一沿用这里的影视资料、剧照与评分设置。Android 客户端登录或刷新网站订阅后生效。"},
- drives:{name:"网盘配置",icon:"☁",desc:"凭证仅同步到当前大会员账号绑定的 Android 手机、平板和电视。其他账号无法获取，设备原有凭证不会上传。"},
- devices:{name:"设备与设置",icon:"▣",desc:"管理登录设备、密码和客户端同步。"},
- users:{name:"用户管理",icon:"♙",desc:"客户端仅限大会员登录。在这里添加大会员、重置密码或删除账号。"},
- backup:{name:"数据导入导出",icon:"⇅",desc:"将片源配置备份到本地，或从 CloudTV 备份文件恢复。"},
- jobs:{name:"任务记录",icon:"≡",desc:"追踪采集与发布任务，查看结果及重试。"},
+ sites:{name:"影视站",route:"sites",desc:"维护手工添加的影视站，集中管理启用状态、优先级与标签。"},
+ feeds:{name:"采集来源",route:"feeds",desc:"管理从哪里抓取片源，查看采集结果。"},
+ subscription_lines:{name:"托管线路",desc:"采集生成的线路随账号同步。来源内容只读，可管理启用、优先级、标签与备注。"},
+ custom_lines:{name:"自定义线路",route:"custom-lines",desc:"单独管理手工维护的线路，不影响采集结果。"},
+ live:{name:"直播源",route:"custom-lines",desc:"管理公开播放列表。手工源归在自定义线路，采集源跟随所属订阅更新。"},
+ "recycle-bin":{name:"回收站",desc:"这里保留手动移除的自定义线路和直播源，以及采集更新时移除的线路。可还原到原位置，或将采集线路转为自定义线路。"},
+ preview:{name:"订阅预览",desc:"按客户端接收的顺序查看当前账号已发布的线路。"},
+ metadata:{name:"影视元数据",desc:"所有大会员统一沿用这里的影视资料、剧照与评分设置。Android 客户端登录或刷新网站订阅后生效。"},
+ drives:{name:"网盘配置",desc:"凭证仅同步到当前大会员账号绑定的 Android 手机、平板和电视。其他账号无法获取，设备原有凭证不会上传。"},
+ devices:{name:"设备与设置",desc:"管理登录设备、密码和客户端同步。"},
+ users:{name:"用户管理",desc:"客户端仅限大会员登录。在这里添加大会员、重置密码或删除账号。"},
+ backup:{name:"数据导入导出",desc:"将片源配置备份到本地，或从 CloudTV 备份文件恢复。"},
+ jobs:{name:"任务记录",desc:"追踪采集与发布任务，查看结果及重试。"},
 };
 const newPasswordMinLength=7;
 const categories=["sites","feeds","subscription_lines","custom_lines"];
@@ -59,7 +60,38 @@ const label=(name,control,help)=>{
  const field=h("label",{class:"field"},[h("span",name),help?cloneVNode(control,{"aria-describedby":id}):control]);
  return help?h("div",{class:"field"},[field,h("small",{id},help)]):field;
 };
-const badge=(text,kind="")=>h("span",{class:["tag",kind]},text);
+const tagColors=new Map([["剧集","purple"],["综合","purple"],["高清","green"],["纪录片","warm"],["动漫","pink"]]);
+const badge=(text,kind="")=>h("span",{class:["tag",kind||tagColors.get(text)]},text);
+const iconButton=(name,label,fn,props={})=>button(icon(name),fn,{class:"icon-button","aria-label":label,title:label,...props});
+const action=(name,label,fn,props={})=>button([icon(name,18),label],fn,props);
+const search=(value,change,placeholder,name)=>h("label",{class:"search-box"},[
+ icon("search"),input(value,change,{type:"search",placeholder,"aria-label":name})
+]);
+
+// Use the browser's top layer so table scrolling cannot clip a row menu.
+const ActionMenu={
+ props:["label","trigger","disabled"],
+ setup(props,{slots}){
+  const id=useId(),anchor=ref(),popup=ref();
+  function rememberAnchor(){
+   const box=anchor.value.getBoundingClientRect();
+   popup.value.dataset.anchor=box.left+","+box.top;
+  }
+  function place(){
+   const menu=popup.value;
+   if(!menu?.matches(":popover-open"))return;
+   const box=anchor.value.getBoundingClientRect();
+   menu.style.left=Math.max(8,box.right-menu.offsetWidth)+"px";
+   menu.style.top=(box.bottom+menu.offsetHeight+12>innerHeight?Math.max(8,box.top-menu.offsetHeight-6):box.bottom+6)+"px";
+  }
+  return ()=>h("div",{class:"menu-anchor"},[
+   button(props.trigger||icon("more"),undefined,{ref:anchor,popovertarget:id,class:props.trigger?"who":"icon-button",
+     "aria-label":props.label,title:props.label,disabled:props.disabled,onClick:()=>{rememberAnchor();requestAnimationFrame(place)}}),
+   h("div",{popover:"auto",ref:popup,id,class:"action-menu",onToggle:place,
+    onClick:e=>{if(e.target.closest("button"))popup.value.hidePopover()}},slots.default())
+  ]);
+ }
+};
 const grid=children=>h("div",{class:"form-grid"},children);
 const section=(title,body,header)=>h("section",{class:"panel"},[title? h("div",{class:"panel-head"},[h("h2",title),header]):null,...body]);
 const table=(head,rows,empty="暂无记录。")=>h("div",{class:"table-scroll",tabindex:0,"aria-label":"可横向滚动的数据表"},[
@@ -67,7 +99,8 @@ const table=(head,rows,empty="暂无记录。")=>h("div",{class:"table-scroll",t
  h("tr",{key:r.key??i,...(r.attrs||{})},r.cells.map((v,j)=>h("td",{key:j},Array.isArray(v)?v:[v])))):
  h("tr",[h("td",{colspan:head.length,class:"empty"},empty)]))])
 ]);
-const readTheme=()=>{try{return localStorage.getItem("cloudtv:web-theme")||"system"}catch{return "system"}};
+const themeKey="cloudtv:web-theme";
+const readTheme=()=>{try{return localStorage.getItem(themeKey)||"system"}catch{return "system"}};
 
 // Snapshot at render time, not when the request starts. People can scroll while a save is pending.
 function rememberList(){
@@ -99,6 +132,9 @@ createApp({
   const feedRuns=reactive({}), theme=ref(readTheme()), system=matchMedia("(prefers-color-scheme: dark)"), isDark=ref(system.matches);
   const isAdmin=computed(()=>user.value?.role==="admin");
   const isVip=computed(()=>user.value?.role==="vip");
+  // The original self-hosted API deletes lines immediately and stores metadata per account.
+  const goV1=computed(()=>user.value?.adminApi==="go-v1");
+  const canRecycle=k=>!goV1.value&&(k==="custom_lines"||k==="live");
   const listPage=computed(()=>categories.includes(page.value)||page.value==="live"||page.value==="recycle-bin");
   watch(notice,(value,_,cleanup)=>{
     if(!value||!listPage.value)return;
@@ -106,6 +142,7 @@ createApp({
     cleanup(()=>clearTimeout(timer));
   });
   function canOpen(id){
+    if(goV1.value&&(id==="recycle-bin"||id==="drives"))return false;
     if(id==="drives"||id==="devices")return isVip.value;
     if(["users","jobs","backup","metadata","recycle-bin"].includes(id))return isAdmin.value;
     return true;
@@ -120,20 +157,37 @@ createApp({
   }
   let epoch=0,loadTicket=0,dialogOpener=null;
   const initHeaders={"Content-Type":"application/json"};
-  function setTheme(t){
+  const compact=matchMedia("(max-width: 860px)"),mobile=ref(compact.matches),drawer=ref(),descending=ref(false);
+  compact.addEventListener("change",e=>{drawer.value?.close();mobile.value=e.matches});
+  function dismissMenus(){
+   document.querySelector(".action-menu:popover-open")?.hidePopover();
+  }
+  window.addEventListener("resize",dismissMenus);
+  document.addEventListener("scroll",()=>{
+    const menu=document.querySelector(".action-menu:popover-open");
+    if(!menu)return;
+    // A scroll queued before the click can arrive after the popover opens.
+    const box=menu.previousElementSibling.getBoundingClientRect();
+    if(menu.dataset.anchor!==box.left+","+box.top)menu.hidePopover();
+  },true);
+  function setTheme(t,persist=true){
    theme.value=["system","light","dark"].includes(t)?t:"system";
    document.documentElement.dataset.theme=theme.value==="system"?(isDark.value?"dark":"light"):theme.value;
-   try{localStorage.setItem("cloudtv:web-theme",theme.value)}catch{}
+   if(persist)try{localStorage.setItem(themeKey,theme.value)}catch{}
   }
-  system.addEventListener("change",e=>{isDark.value=e.matches;if(theme.value==="system")setTheme("system")});
-  setTheme(theme.value);
-  function globalTheme(){const dark=theme.value==="system"?isDark.value:theme.value==="dark";return h("div",{class:"theme-controls"},[
-   button(dark?"☾ 深色":"☀ 浅色",()=>setTheme(dark?"light":"dark"),{
-    "aria-label":"切换深浅色","aria-pressed":dark,class:"small-button","data-action":"theme"
-   }),
-   button("跟随系统",()=>setTheme("system"),{class:"quiet small-button","aria-pressed":theme.value==="system"})
-  ])}
-  function clearTable(){picked.value=[];query.value="";status.value="";source.value="";tag.value=""}
+  system.addEventListener("change",e=>{isDark.value=e.matches;if(theme.value==="system")setTheme("system",false)});
+  window.addEventListener("storage",e=>{if(e.key===themeKey||e.key===null)setTheme(readTheme(),false)});
+  setTheme(theme.value,false);
+  const systemTheme=()=>action("system","跟随系统",()=>setTheme("system"),{"aria-pressed":theme.value==="system",class:"system-theme"});
+  function globalTheme(){
+   const dark=theme.value==="system"?isDark.value:theme.value==="dark";
+   return h("div",{class:"theme-controls"},[
+    iconButton(dark?"moon":"sun","切换深浅色",()=>setTheme(dark?"light":"dark"),{
+     title:dark?"切换到浅色模式":"切换到深色模式","aria-pressed":dark,"data-action":"theme","data-theme-toggle":""
+    }),user.value?null:systemTheme()
+   ]);
+  }
+  function clearTable(){picked.value=[];query.value="";status.value="";source.value="";tag.value="";descending.value=false}
   function resetSession(){
    epoch++;loadTicket++;pendingRows.clear();user.value=null;closeModal(true);catalog.value={items:[],categories:{},global:{}}; other.value=[];sub.value={};tags.value=[];profile.value=null;auth.password=auth.confirm=auth.install="";clearTable();
    notice.value="";for(const k of Object.keys(feedRuns))delete feedRuns[k];
@@ -275,6 +329,7 @@ createApp({
     return run(async()=>{
       if(!canOpen(p))return;
       if(modal.value)closeModal();
+      drawer.value?.close();window.scrollTo(0,0);
       page.value=p;snapshot.value=null;rawView.value=false;other.value=[];clearTable();profile.value=null;settingsTab.value="devices";await load();
     });
   }
@@ -326,7 +381,7 @@ createApp({
     const m=modal.value;
     return m?h("dialog",{ref:dialog,class:["app-dialog",m.wide?"wide":""],"aria-labelledby":"dialog-title",onCancel:e=>{e.preventDefault();closeModal()}},[
       h("form",{onSubmit:submitModal,autocomplete:m.sensitive?"off":undefined},[
-       h("div",{class:"dialog-head"},[h("h2",{id:"dialog-title"},m.title),button("关闭",()=>closeModal(),{class:"quiet","aria-label":"关闭弹窗",disabled:modalBusy.value})]),
+       h("div",{class:"dialog-head"},[h("h2",{id:"dialog-title"},m.title),iconButton("close","关闭弹窗",()=>closeModal(),{disabled:modalBusy.value})]),
        h("div",{class:"dialog-body"},m.fields()),
        modalError.value?h("p",{class:"alert error",role:"alert"},modalError.value):null,
        m.submit?h("div",{class:"dialog-footer"},[
@@ -373,7 +428,7 @@ createApp({
     disabled,"aria-disabled":disabled||saving||busy.value,"aria-busy":saving||undefined,
     title:type==="follow"?"沿用管理员为此项设定的启用状态；关闭时保留当前值，可独立启停。":
      disabled?"正在沿用管理员设置。关闭沿用后可独立启停。":"切换启用状态"
-   }),h("small",type==="follow"?on?"沿用":"独立":on?"启用":"关闭")]);
+   }),type==="follow"?h("small",on?"沿用":"独立"):null]);
   }
   const selectedRows=k=>catalog.value.items.filter(i=>i.category===k&&picked.value.includes(i.id));
   async function refreshTags(){tags.value=await req("admin/tags")}
@@ -428,17 +483,18 @@ createApp({
     }
     if(epoch!==account)return;
     await load({keepList:true});if(epoch===account)notice.value="已应用至 "+selected.length+" 项";
-   },{wide:true,confirm:"应用修改",disabled:()=>!changing(),extra:()=>admin&&k!=="subscription_lines"?button(k==="custom_lines"?"移入回收站…":"删除所选…",()=>{closeModal();remove(k,selected)},{class:"danger",disabled:modalBusy.value}):null});
+   },{wide:true,confirm:"应用修改",disabled:()=>!changing(),extra:()=>admin&&k!=="subscription_lines"?button(canRecycle(k)?"移入回收站…":"删除所选…",()=>{closeModal();remove(k,selected)},{class:"danger",disabled:modalBusy.value}):null});
   }
   async function remove(k,items){
    const route=pages[k].route;if(!isAdmin.value||!route||!items.length)return;
-   const account=epoch,recycle=k==="live"||k==="custom_lines",action=recycle?"移入回收站":"删除";
+   const account=epoch,recycle=canRecycle(k),action=recycle?"移入回收站":"删除";
    const title=recycle?"移入回收站":action+pages[k].name;
    const labels=items.length>12?items.slice(0,12).map(i=>i.name).join("、")+" 等 "+items.length+" 项":items.map(i=>i.name).join("、");
    let done=0;
    return openModal(title,()=>[
     h("p",{class:"lead"},recycle?"确认将所选 "+items.length+" 项移入回收站？发布后客户端将不再收到这些线路，可从回收站还原。":
-       k==="feeds"?"确认删除 "+items.length+" 个采集来源？其现有点播和直播线路将一起删除，不进入回收站。已在回收站中的线路不受影响。":
+       k==="feeds"&&!goV1.value?"确认删除 "+items.length+" 个采集来源？其现有点播和直播线路将一起删除，不进入回收站。已在回收站中的线路不受影响。":
+       goV1.value?"确认永久删除 "+items.length+" 项？关联的采集线路也会删除，无法恢复。":
        "确定移除 "+items.length+" 项？此操作不能撤销。"),
     h("p",{class:"muted"},labels)
    ],async()=>{
@@ -457,20 +513,32 @@ createApp({
    const disabled=i.feedId&&feeds.get(i.feedId)?.enabled===false;
    return h("small",{class:"inactive-reason"},disabled?"采集来源已关":"与优先线路的播放配置重复，未下发");
   }
+  function rowActions(k,i,edit,extra=null){
+   const recycle=canRecycle(k);
+   return h("div",{class:"row-ops"},[
+    extra,iconButton("edit","编辑",edit,busyLock()),
+    h(ActionMenu,{label:i.name+" 更多操作",disabled:busy.value},()=>[
+     action("trash",recycle?"移入回收站":"删除",()=>void remove(k,[i]),{class:"danger",...busyLock(),"data-action":recycle?"recycle":"delete"})
+    ])
+   ]);
+  }
   function itemTable(k){
    const admin=isAdmin.value,editable=admin&&Boolean(pages[k].route),all=catalog.value.items.filter(i=>i.category===k),q=query.value.trim().toLowerCase(),
     list=all.filter(i=>(!q||[i.name,i.remark,...(i.tags||[])].some(v=>String(v||"").toLowerCase().includes(q)))&&
         (!source.value||i.feedId===source.value)&&(!tag.value||(i.tags||[]).includes(tag.value))&&(status.value===""||Boolean(i.enabled)===(status.value==="on")));
+   const rank=i=>i.priority??i.ordinal??0;
+   if(admin)list.sort((a,b)=>(rank(a)-rank(b))*(descending.value?-1:1));
+   const marks=new Map(all.map((i,index)=>[i.id,index]));
    const chosen=selectedRows(k),visiblePicked=list.filter(i=>picked.value.includes(i.id)).length;
    const feeds=new Map(catalog.value.items.filter(i=>i.category==="feeds").map(i=>[i.id,i]));
    const knownTags=[...new Set(all.flatMap(x=>x.tags||[]))].sort((a,b)=>a.localeCompare(b,"zh-CN"));
-   return section(null,[
+   return h("section",{class:["catalog",admin?"admin-catalog":"member-catalog",editable?"editable":""]},[
     h("div",{class:"toolbar"},[
-      input(query.value,v=>query.value=v,{type:"search",placeholder:"搜索名称、标签或备注","aria-label":"筛选名称"}),
+      search(query.value,v=>query.value=v,"搜索名称、标签或备注","筛选名称"),
       select(status.value,v=>status.value=v,[["","全部状态"],["on","已启用"],["off","已关闭"]],{"aria-label":"筛选状态"}),
       k==="subscription_lines"?select(source.value,v=>source.value=v,[["","全部采集来源"],...catalog.value.items.filter(i=>i.category==="feeds").map(i=>[i.id,i.name])],{"aria-label":"筛选采集来源"}):null,
-      knownTags.length?select(tag.value,v=>tag.value=v,[["","全部标签"],...knownTags.map(t=>[t,t])],{"aria-label":"筛选标签"}):null,
-      h("span",{class:"muted"},"显示 "+list.length+" 项，"+list.filter(x=>x.enabled).length+" 项启用"),
+      select(tag.value,v=>tag.value=v,[["","全部标签"],...knownTags.map(t=>[t,t])],{"aria-label":"筛选标签",disabled:!knownTags.length}),
+      h("span",{class:"muted",role:"status"},(list.length===all.length?"共 ":"筛选出 ")+list.length+" 项 · "+list.filter(x=>x.enabled).length+" 项启用"),
     ]),
     chosen.length?h("div",{class:"selection-bar","aria-label":"批量操作工具栏"},[
        h("b","已选 "+chosen.length+" 项"),h("span",{class:"muted"},"当前显示 "+visiblePicked+" 项已选 · 全选只勾选当前筛选"),
@@ -479,27 +547,27 @@ createApp({
     ]):null,
     table([
        check(Boolean(list.length&&visiblePicked===list.length),on=>selectAll(list,on),{"aria-label":"勾选全部所见条目",disabled:!list.length,indeterminate:visiblePicked>0&&visiblePicked<list.length}),
-       titleText(k),...(admin?["优先级"]:[]),k==="feeds"?"标签 / 更新结果":k==="subscription_lines"?"来源 / 标签":"标签 / 备注","启用",
+       titleText(k),...(admin?[button(["优先级",icon("arrow",16)],()=>descending.value=!descending.value,
+        {class:["sort",descending.value?"desc":""],title:descending.value?"切换为升序":"切换为降序"})]:[]),k==="feeds"?"标签 / 更新结果":k==="subscription_lines"?"来源 / 标签":"标签 / 备注","启用",
        ...(!admin?["沿用管理员设置"]:[]),...(editable?["操作"]:[])
     ],list.map(i=>{
-       const update=feedRuns[i.id],origin=k==="subscription_lines"?(feeds.get(i.feedId)?.name||"采集来源"):k==="feeds"?"采集配置":"手工维护";
+       const update=feedRuns[i.id],origin=k==="subscription_lines"?(feeds.get(i.feedId)?.name||"采集来源"):"";
        const tagsList=(i.tags||[]).map(x=>badge(x));
        return {key:i.id,attrs:{"data-item-id":i.id},cells:[
         check(picked.value.includes(i.id),on=>selectAll([i],on),{"aria-label":"选中 "+i.name}),
-        h("div",{class:"item-name"},[h("span",{class:"item-icon","aria-hidden":"true"},pages[k].icon),h("div",[h("b",i.name),h("small",(i.live?"直播 · ":"")+origin)])]),
+        h("div",{class:"item-name"},[itemIcon(marks.get(i.id)),h("div",[h("b",i.name),i.live?h("small","直播"):null])]),
         ...(admin?[i.priority??i.ordinal??"—"]:[]),
-         h("div",{class:"item-notes"},[h("div",tagsList),i.remark?h("small",i.remark):null,inactiveReason(i,feeds),
+        h("div",{class:"item-notes"},[origin?h("small",origin):null,tagsList.length?h("div",{class:"tag-wall"},tagsList):null,i.remark?h("small",i.remark):null,inactiveReason(i,feeds),
          k==="feeds"&&admin&&update?h("small",{role:"status"},update.message):null]),
         switchButton(i,"enable",i.enabled,toggle(i),!admin&&i.following),
         ...(!admin?[switchButton(i,"follow",i.following,updateScope("item",!i.following,k,i.id))]:[]),
-        ...(editable?[h("div",{class:"row-ops"},[
-          k==="feeds"?button(update?.pending?"更新中…":"立即更新",()=>void refreshFeed(i),{class:"quiet",disabled:update?.pending}):null,
-          button("编辑",run(()=>editCurrent(k,i),{quiet:true}),{class:"quiet",...busyLock()}),
-          button(k==="custom_lines"?"移入回收站":"删除",()=>void remove(k,[i]),{class:"danger",...busyLock(),"data-action":k==="custom_lines"?"recycle":"delete"})
-        ])]:[])
+        ...(editable?[rowActions(k,i,run(()=>editCurrent(k,i),{quiet:true}),
+          k==="feeds"?button(update?.pending?"更新中…":"立即更新",()=>void refreshFeed(i),{class:"quiet",disabled:update?.pending}):null)]:[])
        ]};
-    }),"当前没有符合条件的条目。"),
-    h("div",{class:"panel-foot"},admin?"启用状态作为大会员沿用时的管理员设置。":"关闭沿用时保留当前值，再独立启停。")
+    }),all.length?"没有匹配的条目，请调整搜索或筛选条件。":h("div",{class:"empty-state"},[
+      icon(k,32),h("b","暂无"+titleText(k)),h("span",admin?(k==="subscription_lines"?"采集来源更新后，托管线路会出现在这里。":"点击「新增"+titleText(k)+"」添加第一项。"):"管理员添加后，可以在这里管理启用状态。")
+    ])),
+    !admin?h("div",{class:"panel-foot"},"关闭沿用时保留当前值，再独立启停。"):null
    ]);
   }
 
@@ -513,7 +581,7 @@ createApp({
       const result=await req("admin/runs/"+enc(runId));if(!active())return;
       if(result.status==="success"){
        const v=safeJSON(result.counts);
-       feedRuns[feedId].message="更新完成：新增 "+(v.added??0)+"，修改 "+(v.changed??0)+"，移除 "+(v.removed??0)+(v.removed?" 条至回收站":"")+"（共 "+(v.after??0)+" 条） · "+filterSummary(v);
+       feedRuns[feedId].message="更新完成：新增 "+(v.added??0)+"，修改 "+(v.changed??0)+"，移除 "+(v.removed??0)+(v.removed&&!goV1.value?" 条至回收站":"")+"（共 "+(v.after??0)+" 条） · "+filterSummary(v);
        if(["feeds","subscription_lines","live","jobs","recycle-bin"].includes(page.value))await load();
        return;
       }
@@ -540,15 +608,14 @@ createApp({
    const rows=all.filter(i=>!q||[i.name,feeds.get(i.feedId)?.name].some(v=>String(v||"").toLowerCase().includes(q)))
      .sort((a,b)=>(a.priority??0)-(b.priority??0)||a.name.localeCompare(b.name,"zh-CN"));
    return section(null,[
-    h("div",{class:"toolbar"},[input(query.value,v=>query.value=v,{type:"search",placeholder:"按名称或采集来源搜索","aria-label":"筛选直播源"}),
+    h("div",{class:"toolbar"},[search(query.value,v=>query.value=v,"按名称或采集来源搜索","筛选直播源"),
      h("span",{class:"muted"},all.filter(i=>i.effective).length+" / "+all.length+" 个源生效")]),
     table(["直播源","来源",...(admin?["优先级"]:[]),"启用",...(admin?["操作"]:["沿用管理员设置"])],rows.map(i=>({
       key:i.id,attrs:{"data-item-id":i.id},cells:[
        h("div",{class:"item-notes"},[h("b",i.name),inactiveReason(i,feeds)]),
        i.feedId?feeds.get(i.feedId)?.name||"采集来源":"手工添加",...(admin?[i.priority]:[]),
        switchButton(i,"enable",i.enabled,toggle(i),!admin&&i.following),
-       admin?(i.feedId?button("管理采集来源",choose("feeds"),{class:"quiet"}):h("div",{class:"row-ops"},[
-         button("编辑",run(()=>editCurrent("live",i),{quiet:true}),{class:"quiet"}),button("移入回收站",()=>void remove("live",[i]),{class:"danger",...busyLock(),"data-action":"recycle"})]))
+       admin?(i.feedId?button("管理采集来源",choose("feeds"),{class:"quiet"}):rowActions("live",i,run(()=>editCurrent("live",i),{quiet:true})))
         :switchButton(i,"follow",i.following,updateScope("item",!i.following,i.category,i.id))
       ]
     })),q?"没有匹配的直播源。":"暂无直播源。可添加公开播放列表，或从含 lives 的订阅采集。"),
@@ -575,7 +642,7 @@ createApp({
       rows.length?h("ul",{class:"recycle-list","aria-label":"已移除的线路"},rows.map(i=>
         h("li",{key:i.id,"data-recycle-id":i.id},[
           h("div",{class:"recycle-item"},[
-            h("span",{class:"item-icon","aria-hidden":"true"},i.live?pages.live.icon:pages[i.kind].icon),
+            h("span",{class:"item-icon","aria-hidden":"true"},icon(i.live?"live":i.kind,22)),
             h("div",[
               h("div",[h("b",i.name),badge(i.live?"直播":"点播")]),
               h("small",recycledSource(i)),
@@ -1201,6 +1268,7 @@ createApp({
   const providerNames={tmdb:"TMDB",mdblist:"MDBList"};
   const languages=[["zh-CN","简体中文"],["zh-TW","繁體中文"],["en-US","English"]];
   const ratings=[["douban","豆瓣"],["tmdb","TMDB"],["mdblist","MDBList"],["rotten","烂番茄"]];
+  const mediaAudience=()=>goV1.value?"当前账号":"所有大会员";
   function hasKey(provider){return provider.mode!=="local"&&provider.configured===true}
   function metadataPage(){
     const p=other.value;
@@ -1224,19 +1292,19 @@ createApp({
           h("div",[h("h3","详情页评分"),h("p",{class:"muted"},"手机与平板 · 控制评分标签的显示")]),
           h("p",{class:"muted"},ratings.filter(([k])=>p.ratings[k]).map(([,n])=>n).join("、")||"隐藏全部评分"),
           button("配置",()=>editRatings(p),{"aria-label":"配置详情页评分"})]),
-        h("div",{class:"panel-foot"},"密钥会下发到所有大会员的适用设备，不写入订阅链接。网站不回显已保存的密钥。"+(p.updatedAt?" 上次更新 "+formatDate(p.updatedAt):""))
+        h("div",{class:"panel-foot"},"密钥会下发到"+mediaAudience()+"的适用设备，不写入订阅链接。网站不回显已保存的密钥。"+(p.updatedAt?" 上次更新 "+formatDate(p.updatedAt):""))
       ])
     ];
   }
-  function saveMetadata(data,message="已保存全站影视元数据设置。所有大会员的客户端将在下次同步时应用。"){
+  function saveMetadata(data,message="已保存影视元数据设置。"+mediaAudience()+"的客户端将在下次同步时应用。"){
     return saveSettings("metadata","me/media-settings",data,message);
   }
   function clearProvider(k,p){
     const name=providerNames[k];
     return settingsDialog("清除 "+name+" 密钥",()=>[
-      h("p","确认清除全站使用的 "+name+" 密钥？所有大会员的客户端将在下次同步后停止使用此密钥。"),
+      h("p","确认清除 "+name+" 密钥？"+mediaAudience()+"的客户端将在下次同步后停止使用此密钥。"),
       h("p",{class:"lead"},"清除后需重新输入才能恢复。如需立即撤销密钥，请前往 "+name+" 操作。")
-    ],()=>saveMetadata({revision:p.revision,[k]:{mode:"disabled",apiKey:null}},"已清除全站的 "+name+" 密钥。大会员的客户端将在下次同步时应用。"),{danger:true,confirm:"确认清除"});
+    ],()=>saveMetadata({revision:p.revision,[k]:{mode:"disabled",apiKey:null}},"已清除 "+name+" 密钥。"+mediaAudience()+"的客户端将在下次同步时应用。"),{danger:true,confirm:"确认清除"});
   }
   function editProvider(k,p){
     const prior=p[k],name=providerNames[k],tmdb=k==="tmdb",stored=hasKey(prior);
@@ -1244,9 +1312,9 @@ createApp({
     const secret=secretField(2048,stored?"留空沿用已保存的密钥":"输入密钥",!stored);
     const address=(key,title,help)=>label(title,input(edit[key],v=>edit[key]=v,{type:"url",placeholder:"留空使用官方服务",maxLength:1024}),help);
     return settingsDialog("配置 "+name,()=>[
-      stored&&prior.mode==="disabled"?h("p",{class:"lead"},"密钥已保存，尚未启用。点击「保存」后将为所有大会员启用此服务。"):null,
+      stored&&prior.mode==="disabled"?h("p",{class:"lead"},"密钥已保存，尚未启用。点击「保存」后将为"+mediaAudience()+"启用此服务。"):null,
       label(tmdb?"TMDB API Key 或 v4 Token":"MDBList API Key",secret.render(),
-        "保存后，密钥将下发到所有大会员的 Android "+(tmdb?"手机、平板和电视。":"手机和平板。")+"请勿输入 Cookie 或账户密码。"),
+        "保存后，密钥将下发到"+mediaAudience()+"的 Android "+(tmdb?"手机、平板和电视。":"手机和平板。")+"请勿输入 Cookie 或账户密码。"),
       tmdb?label("资料语言",select(edit.language,v=>edit.language=v,languages)):null,
       tmdb?grid([
         address("apiProxy","接口代理（可选）","代理会收到密钥。仅填写可信的 HTTPS 地址，切换代理需重新输入密钥。"),
@@ -1262,7 +1330,7 @@ createApp({
     const edit=reactive(Object.fromEntries(ratings.map(([key])=>[key,p.ratings[key]===true])));
     return settingsDialog("详情页评分",()=>[
       grid(ratings.map(([k,title])=>label(title,check(edit[k],v=>edit[k]=v)))),
-      h("p",{class:"lead"},"所有大会员的手机和平板统一沿用此设置。有可用数据时，详情页会显示勾选的评分。")
+      h("p",{class:"lead"},mediaAudience()+"的手机和平板统一沿用此设置。有可用数据时，详情页会显示勾选的评分。")
     ],()=>saveMetadata({revision:p.revision,ratings:{...edit,managed:true}}));
   }
   function subscriptionPreview(){
@@ -1290,7 +1358,7 @@ createApp({
       rawView.value?section("完整订阅配置",[h("pre",{class:"preview snapshot-json",tabindex:0},JSON.stringify(config,null,2))]):
       section(null,[
         h("div",{class:"toolbar"},[
-          input(query.value,v=>query.value=v,{type:"search",placeholder:"搜索线路、来源或 API","aria-label":"搜索订阅线路"}),
+          search(query.value,v=>query.value=v,"搜索线路、来源或 API","搜索订阅线路"),
           select(status.value,v=>status.value=v,[["","全部分类"],...["sites","subscription_lines","custom_lines","live"].map(k=>[k,pages[k].name])],{"aria-label":"订阅分类"}),
           h("span",{class:"muted"},"显示 "+filtered.length+" / "+sites.length+" 条")
         ]),
@@ -1344,14 +1412,14 @@ createApp({
     h("header",{class:"entry-top"},[brand(),globalTheme()]),
     h("main",{class:"entry-main"},[
      loading.value?h("p",{role:"status",class:"muted"},"正在连接 CloudTV…"):h("section",{class:"entry-card"},[
-      h("p",{class:"kicker"},"CLOUDTV / "+(setup?"INSTALLATION":"WORKSPACE")),
+      h("span",{class:"entry-mark"},icon(setup?"devices":"users",26)),
       h("h1",setup?"创建唯一管理员":"登录 CloudTV"),
       h("p",{class:"lead"},setup?"首次部署时由部署者创建管理员。登录网站后，可在「用户管理」添加大会员。":"管理员仅可登录网站。大会员可登录网站和客户端。"),
       ...message(),
       h("form",{onSubmit:setup?bootstrapAdmin:login},[
-        label(setup?"管理员账号":"用户名",input(auth.name,v=>auth.name=v,{required:true,maxLength:80,autocomplete:"username"})),
+        label(setup?"管理员账号":"用户名",input(auth.name,v=>auth.name=v,{required:true,maxLength:80,autocomplete:"username",placeholder:"请输入用户名"})),
         setup?label("安装密钥",input(auth.install,v=>auth.install=v,{type:"password",required:true,autocomplete:"off"}),"填写部署时配置的安装密钥，不会存储在浏览器。"):null,
-        setup?passField("新密码",auth.password,v=>auth.password=v):label("密码",input(auth.password,v=>auth.password=v,{required:true,type:"password",autocomplete:"current-password"})),
+        setup?passField("新密码",auth.password,v=>auth.password=v):label("密码",input(auth.password,v=>auth.password=v,{required:true,type:"password",autocomplete:"current-password",placeholder:"请输入密码"})),
         setup?passField("确认新密码",auth.confirm,v=>auth.confirm=v):null,
         h("button",{class:"primary",type:"submit",disabled:busy.value,"data-action":setup?"bootstrap":"login"},busy.value?"处理中…":setup?"创建管理员":"登录")
       ])
@@ -1359,40 +1427,62 @@ createApp({
     ])
    ]);
   }
-  const brand=()=>h("div",{class:"brand"},[h("span",{class:"brand-mark","aria-hidden":"true"},"▶"),h("span","CloudTV")]);
   function navItem(id){
    if(!canOpen(id))return null;
-   const p=pages[id];return button([h("span",{"aria-hidden":"true",class:"nav-icon"},p.icon),p.name],choose(id),{
+   const p=pages[id];return button([icon(id==="drives"?"cloud":id==="recycle-bin"?"trash":id,21),p.name],choose(id),{
     class:"nav-item","data-page":id,"aria-current":page.value===id?"page":undefined,...busyLock()
    });
   }
+  function sidebar(admin){
+   const content=h("aside",{class:"sidebar"},[
+      h("div",{class:"brand-row"},[brand(),mobile.value?iconButton("close","关闭导航",()=>drawer.value.close()):null]),
+      h("nav",{"aria-label":"工作台导航"},[
+       h("p",{class:"nav-label"},"片源管理"),...categories.map(navItem),navItem("live"),navItem("preview"),navItem("recycle-bin"),
+       h("p",{class:"nav-label"},"系统"),navItem("metadata"),navItem("drives"),navItem("devices"),...(admin?[navItem("users"),navItem("backup"),navItem("jobs")]:[])
+      ]),
+      admin?h("div",{class:"sidebar-foot"},goV1.value?"自托管管理台":"客户端仅限大会员登录。"):button([h("i",{"aria-hidden":"true"}),"客户端同步"],async()=>{
+        await choose("devices")();if(page.value==="devices")settingsTab.value="sync";
+      },{class:"sidebar-foot",...busyLock()})
+   ]);
+   return mobile.value?h("dialog",{ref:drawer,class:"drawer","aria-label":"导航",
+     onClick:e=>{if(e.target===drawer.value)drawer.value.close()}},[content]):content;
+  }
+  function account(admin){
+    const name=user.value.username||"CloudTV",role=admin?"管理员":"大会员";
+    return h(ActionMenu,{label:"账户菜单",trigger:[
+      h("span",{class:"avatar","aria-hidden":"true"},Array.from(name)[0].toUpperCase()),h("b",role),icon("down",16)
+    ]},()=>[
+      h("strong",name),systemTheme(),
+      action("logout","退出登录",run(async()=>{if(modal.value?.sensitive)closeModal();await req("auth/logout","POST",{});resetSession()}),{...busyLock()})
+    ]);
+  }
   function workspace(){
    const id=canOpen(page.value)?page.value:"sites",p=pages[id],admin=isAdmin.value,cat=categories.includes(id);
+   const description=goV1.value&&id==="metadata"?"自托管版仅为当前账号设置影视资料、剧照与评分。":
+     goV1.value&&id==="users"?"管理大会员账号、重置密码或删除账号。":p.desc;
+   const count=cat||id==="live"?catalog.value.items.filter(i=>id==="live"?i.live:i.category===id).length:null;
    return h("div",{class:"shell"},[
-    h("aside",{class:"sidebar"},[
-      brand(),h("nav",{"aria-label":"工作台导航"},[
-       h("p",{class:"nav-label"},"片源管理"),...categories.map(navItem),navItem("live"),navItem("preview"),navItem("recycle-bin"),
-       h("p",{class:"nav-label"},"系统"),navItem("metadata"),navItem("drives"),navItem("devices"),navItem("users"),navItem("backup"),navItem("jobs")
-      ]),
-      h("div",{class:"sidebar-foot"},[h("b",admin?"● 网站管理":"● 客户端同步"),h("small",admin?"客户端仅限大会员登录。":"使用同一大会员账号登录即可同步。")])
-    ]),
+    sidebar(admin),
     h("main",{class:"main"},[
-     h("header",{class:"topbar"},[h("span",{class:"crumb"},"工作台 / "+p.name),
-      h("div",{class:"top-controls"},[globalTheme(),h("span",{class:"who"},[h("span",{class:"avatar","aria-hidden":"true"},(user.value.username||"CT").slice(0,2).toUpperCase()),h("span",[h("b",user.value.username),h("small",admin?"管理员":"大会员")])]),
-       button("退出",run(async()=>{if(modal.value?.sensitive)closeModal();await req("auth/logout","POST",{});resetSession()}),{class:"quiet small-button",...busyLock()})
-      ]),
+     h("header",{class:"topbar"},[
+      mobile.value?h("div",{class:"mobile-brand"},[iconButton("menu","打开导航",()=>drawer.value.showModal(),{"data-menu-toggle":""}),brand()]):
+       h("span",{class:"crumb"},["工作台",h("span","/"),h("b",p.name)]),
+      h("div",{class:"top-controls"},[globalTheme(),account(admin)]),
      ]),
      h("div",{class:"workspace"},[
-       h("header",{class:"page-head"},[h("div",[h("p",{class:"kicker"},"CLOUDTV / "+(cat?"CONTENT":"WORKSPACE")),h("h1",p.name),h("p",{class:"lead"},p.desc)]),
+       h("header",{class:"page-head"},[h("div",[
+        h("div",{class:"page-title"},[h("h1",{title:description},p.name),count!==null?h("span",{class:"count"},count):null]),
+        cat?null:h("p",{class:"lead"},description)
+       ]),
         h("div",{class:"actions-inline page-actions"},[
-          id==="preview"?button("刷新预览",run(load),{class:"primary",...busyLock()}):null,
-           id==="recycle-bin"?button("刷新回收站",run(load),{...busyLock()}):null,
-          admin&&cat?button("管理标签",run(tagManager,{quiet:true}),{...busyLock()}):null,
+          id==="preview"?action("refresh","刷新预览",run(load),{class:"primary",...busyLock()}):null,
+          id==="recycle-bin"?action("refresh","刷新回收站",run(load),busyLock()):null,
+          admin&&cat?action("tag","管理标签",run(tagManager,{quiet:true}),{...busyLock()}):null,
           cat&&!admin?button("分类设置",()=>scopeDialog(id)):null,
-          admin&&id==="live"?button("新增直播源",run(()=>editLive(),{quiet:true}),{class:"primary",...busyLock()}):null,
-          admin&&id==="sites"?button("批量导入影视站",showImport,{...busyLock()}):null,
-          admin&&cat&&p.route?button("新增"+p.name,run(()=>editDialog(id),{quiet:true}),{class:"primary",...busyLock(),"data-action":"new-item"}):null,
-          admin&&id==="users"?button("添加大会员",addMember,{class:"primary","data-action":"new-member"}):null,
+          admin&&id==="live"?action("plus","新增直播源",run(()=>editLive(),{quiet:true}),{class:"primary",...busyLock()}):null,
+          admin&&id==="sites"?action("import","批量导入",showImport,{...busyLock(),"aria-label":"批量导入影视站"}):null,
+          admin&&cat&&p.route?action("plus","新增"+p.name,run(()=>editDialog(id),{quiet:true}),{class:"primary",...busyLock(),"data-action":"new-item"}):null,
+          admin&&id==="users"?action("plus","添加大会员",addMember,{class:"primary","data-action":"new-member"}):null,
         ])
        ]),
        listPage.value?h("div",{class:"list-feedback"},message()):message(),

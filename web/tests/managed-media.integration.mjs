@@ -323,6 +323,8 @@ try{
       await page.getByRole("row").filter({hasText:"自然探索"}).first().waitFor();
       assert.equal(await page.locator('[data-page="drives"]').count(),0);
       assert.equal(await page.locator('[data-page="devices"]').count(),0);
+      assert.equal(await page.locator('.sidebar button.sidebar-foot').count(),0,
+        "no client sync shortcut on the administrator dashboard");
       await nav("metadata");
       await click("配置 TMDB");
       assert.equal(await dialog.getByLabel("使用方式").count(),0);
@@ -354,13 +356,16 @@ try{
       await dialog.waitFor({state:"hidden"});
       assert.deepEqual((await api(device,phone)).data.mdblist,{mode:"disabled"});
       await page.setViewportSize({width:1366,height:900});
-      await click("退出");
+      await click("账户菜单");
+      await click("退出登录");
       await page.getByLabel("用户名",{exact:true}).fill("primary");
       await page.locator('[autocomplete="current-password"]').fill(pw);
       await page.locator('[data-action="login"]').click();
       await nav("drives");
       assert.equal(await page.locator('[data-page="metadata"]').count(),0);
-      assert.ok(await page.locator('[data-page="devices"]').count()>0);
+      assert.equal(await page.locator('[data-page="recycle-bin"]').count(),0);
+      assert.equal(await page.locator('[data-page="devices"]').count(),1);
+      assert.equal(await page.locator('.sidebar').getByRole("button",{name:"客户端同步",exact:true}).count(),1);
       await page.setViewportSize({width:390,height:844});
       await click("配置 夸克网盘");
       await dialog.getByLabel("网盘凭证").fill(credentials.quark);

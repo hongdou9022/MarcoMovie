@@ -73,6 +73,8 @@ Marco Movie 希望让大屏电视、随身手机、平板电脑与桌面端上�
 
 ## 项目结构与开发
 
+网站可选 [Go + Docker 自托管](web-go/README.md) 或 [Cloudflare Worker](web/README.md)。两种部署共用管理台。
+
 ```text
 android-tv/             独立原生 Android TV / 盒子工程（armeabi-v7a）、独立测试与依赖清单
 android-mobile/         独立原生 Android 手机 / 平板工程（armeabi-v7a + arm64-v8a）、独立测试与依赖清单

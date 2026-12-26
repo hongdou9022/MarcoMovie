@@ -318,7 +318,14 @@ async function confirm(page,path,method) {
 }
 async function open(page,section) {
   const title={sites:"影视站",subscription_lines:"托管线路",custom_lines:"自定义线路",live:"直播源","recycle-bin":"回收站"};
+  const narrow=page.viewportSize().width<=860;
+  const drawer=page.getByRole("dialog",{name:"导航",exact:true});
+  if(narrow){
+    await page.getByRole("button",{name:"打开导航",exact:true}).click();
+    await drawer.waitFor();
+  }
   await page.locator('[data-page="'+section+'"]').click();
+  if(narrow)await drawer.waitFor({state:"hidden"});
   await page.getByRole("heading",{name:title[section],exact:true}).first().waitFor();
 }
 
@@ -392,7 +399,17 @@ async function stableSwitch(page,id,control,endpoint,conflict=false) {
     return trace.frames[0];
   },selector);
   assert.ok(before[0]+before[2]>600,"toggle below the fold");
-  if (page.viewportSize().width<500) assert.ok(before[3]>0,"horizontal scrolling exercised");
+  if (page.viewportSize().width<500) {
+    // The compact catalog now fits each row into a card. Live sources still
+    // use a horizontally scrolling table, including at the same viewport.
+    if (id.startsWith("scroll-custom_lines-")) {
+      assert.equal(before[3],0,"catalog cards must not require horizontal scrolling");
+      assert.ok(await button.evaluate(el=>{
+        const table=el.closest(".table-scroll"),row=el.closest("tr");
+        return getComputedStyle(row).display==="grid" && table.scrollWidth<=table.clientWidth+1;
+      }),"compact catalog actions fit without clipping");
+    } else assert.ok(before[3]>0,"live table horizontal scrolling exercised");
+  }
   await page.route("**/api/v2/**",delay);
   try{
     const [response]=await Promise.all([
@@ -517,7 +534,11 @@ async function browserChecks({feedId,orphanId}) {
     const removed="scroll-custom_lines-8",stream="scroll-live-14";
     for(const [category,id] of [["custom_lines",removed],["live",stream]]) {
       await open(page,category);
-      await row(page,id).locator('[data-action="recycle"]').click();
+      const selected=row(page,id);
+      await selected.getByRole("button",{name:/ 更多操作$/}).click();
+      const recycle=selected.locator('[data-action="recycle"]');
+      assert.equal(await recycle.innerText(),"移入回收站");
+      await recycle.click();
       await confirm(page,"admin/custom-lines/"+id,"DELETE");
       await row(page,id).waitFor({state:"detached"});
     }
@@ -553,7 +574,8 @@ async function browserChecks({feedId,orphanId}) {
     assert.deepEqual(await bin(),[]);
     console.log("PASS Edge recycle filters, restore live, cancel/confirm purge and mandatory custom recovery");
 
-    await page.getByRole("button",{name:"退出",exact:true}).click();
+    await page.getByRole("button",{name:"账户菜单",exact:true}).click();
+    await page.getByRole("button",{name:"退出登录",exact:true}).click();
     await login("personal");
     assert.equal(await page.locator('[data-page="recycle-bin"]').count(),0);
     await open(page,"subscription_lines");

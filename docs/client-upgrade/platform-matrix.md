@@ -1,5 +1,13 @@
 # 平台进度和下一步
 
+## CT-25 Web 管理台外观
+
+Worker 和 Go 由同一份 `web/admin` 构建。Edge 桌面及 390、320 像素宽度已验证。Worker 使用隔离的 Miniflare 测试库，Go 使用临时 SQLite 回归。未发布到 Cloudflare，未改原生客户端。尚未验证实体手机浏览器。
+
+## [CT-24 Go 自托管数据站](web-go.md)
+
+Linux amd64 镜像、Windows Go 宿主、Edge 桌面与手机宽度视口已验。ARM64 容器、外部 HTTPS、实体客户端和生产容量未验。现有 Cloudflare Worker、手机和平板、TV 的交付版本不变。
+
 ## [CT-23 播放器性能与稳定性](android-library/ct23.md)
 
 | 范围 | 本轮结果 | [待真机验证](android-library/待验证.md) |

@@ -1,0 +1,5 @@
+/data/
+/cloudtv
+/*.exe
+/test-results/
+*.log

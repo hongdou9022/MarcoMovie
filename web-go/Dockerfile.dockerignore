@@ -1,0 +1,14 @@
+**
+!web/
+!web/package.json
+!web/package-lock.json
+!web/admin/
+!web/admin/**
+!web/shared/
+!web/shared/**
+!web/migrations/
+!web/migrations/*.sql
+!web-go/
+!web-go/go.mod
+!web-go/go.sum
+!web-go/*.go

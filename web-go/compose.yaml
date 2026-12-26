@@ -1,0 +1,22 @@
+services:
+  cloudtv:
+    image: cloudtv-web-go:local
+    build:
+      context: ..
+      dockerfile: web-go/Dockerfile
+    restart: unless-stopped
+    ports:
+      - "${BIND_ADDRESS:-127.0.0.1}:${PORT:-8080}:8080"
+    environment:
+      PUBLIC_ORIGIN: "${PUBLIC_ORIGIN:-}"
+      LIBRARY_SYNC_ENABLED: "${LIBRARY_SYNC_ENABLED:-1}"
+      LIBRARY_IDENTITY_ENABLED: "${LIBRARY_IDENTITY_ENABLED:-0}"
+      LIBRARY_IDENTITY_ACCOUNTS: "${LIBRARY_IDENTITY_ACCOUNTS:-}"
+    volumes:
+      - data:/data
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: [no-new-privileges:true]
+    stop_grace_period: 30s
+volumes:
+  data:
