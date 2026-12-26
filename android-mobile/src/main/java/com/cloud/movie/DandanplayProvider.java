@@ -1026,6 +1026,124 @@ public final class DandanplayProvider implements DanmuProvider {
         return ah == bh ? a.compareTo(b) : Integer.compare(ah, bh);
     };
 
+    /**
+     * Resolve conflicts before allocating time slots. A later copy must not hide the
+     * sole valid comment between two duplicates. The normal path holds references to
+     * parsed rows, with independent limits on distinct IDs and input characters.
+     */
+    private static final class WindowMerge {
+        private static final int MAX_IDS = 3 * MAX_FULL_EPISODE_ITEMS;
+        private static final int MAX_CHARS = 2 * 1024 * 1024;
+        private static final int STRIDE_MS = 50;
+        private static final int PER_SECOND = 2 * 1000 / STRIDE_MS;
+        private static final int SECONDS = WINDOW_DURATION_MS / 1000;
+        private static final int RESERVE = 2 * MAX_WINDOW_ITEMS - SECONDS * PER_SECOND;
+        private final long start;
+        private final int[] seen = new int[SECONDS];
+        private final RankedComment[][] slots = new RankedComment[SECONDS][PER_SECOND];
+        private Map<String, RankedComment> unique = new HashMap<>();
+        private TreeMap<String, RankedComment> reserve;
+        private int characters;
+        private short[] minima;
+
+        WindowMerge(long start) {
+            this.start = start;
+        }
+
+        private static boolean earlier(DanmuItem item, int rank, RankedComment old) {
+            return old == null || item.timeMs < old.item.timeMs
+                    || (item.timeMs == old.item.timeMs && rank < old.part);
+        }
+
+        private static void endpoint(RankedComment[] second, DanmuItem row, int rank) {
+            int pair = 2 * ((int) (row.timeMs % 1000) / STRIDE_MS);
+            RankedComment head = second[pair], tail = second[pair + 1];
+            int left = head == null ? -1 : ITEM_ORDER.compare(row, head.item);
+            int right = tail == null ? 1 : ITEM_ORDER.compare(row, tail.item);
+            if (left < 0 || (left == 0 && rank < head.part)) second[pair] = new RankedComment(row, rank);
+            if (right > 0 || (right == 0 && rank < tail.part)) second[pair + 1] = new RankedComment(row, rank);
+        }
+
+        private void track(DanmuItem row, int rank) {
+            int s = (int) (row.timeMs - start) / 1000;
+            // Keep sparse seconds intact, including rows sandwiched between later
+            // duplicates. Only a crowded second reduces to pairs of 50 ms endpoints.
+            if (seen[s] < PER_SECOND) {
+                slots[s][seen[s]++] = new RankedComment(row, rank);
+                return;
+            }
+            if (seen[s] == PER_SECOND) {
+                RankedComment[] full = slots[s];
+                slots[s] = new RankedComment[PER_SECOND];
+                for (RankedComment r : full) endpoint(slots[s], r.item, r.part);
+                seen[s]++;
+            }
+            endpoint(slots[s], row, rank);
+        }
+
+        void add(DanmuItem row, int part) {
+            // Track overflow candidates from the first response for order independence.
+            track(row, part);
+            if (unique != null) {
+                characters += row.id.length() + row.text.length();
+                RankedComment old = unique.get(row.id);
+                if (characters <= MAX_CHARS && (old != null || unique.size() < MAX_IDS)) {
+                    if (earlier(row, part, old)) unique.put(row.id, new RankedComment(row, part));
+                    return;
+                }
+                minima = new short[1 << 20];
+                reserve = new TreeMap<>(MERGE_ORDER);
+                for (RankedComment prior : unique.values()) reduce(prior.item, prior.part);
+                unique = null;
+            }
+            reduce(row, part);
+        }
+
+        // Four probes of the same ID. Only an earlier timestamp in
+        // every bucket can veto an endpoint. No collision can revive a late copy.
+        private boolean earliest(DanmuItem row, boolean record) {
+            int hash = row.id.hashCode();
+            int step = 1;
+            for (int i = 0; i < row.id.length(); i++) step = step * 16777619 ^ row.id.charAt(i);
+            int stamp = (int) (row.timeMs - start) + 1;
+            boolean keep = false;
+            for (int i = 0; i < 4; i++, hash += step) {
+                int pos = (hash * 0x9e3779b9) >>> 12;
+                if (record && (minima[pos] == 0 || stamp < minima[pos])) minima[pos] = (short) stamp;
+                if (stamp == minima[pos]) keep = true;
+            }
+            return keep;
+        }
+
+        private void reduce(DanmuItem row, int rank) {
+            earliest(row, true);
+            if (reserve.size() == RESERVE && MERGE_ORDER.compare(row.id, reserve.lastKey()) > 0) return;
+            RankedComment old = reserve.get(row.id);
+            if (!earlier(row, rank, old)) return;
+            if (old == null && reserve.size() == RESERVE) reserve.pollLastEntry();
+            reserve.put(row.id, new RankedComment(row, rank));
+        }
+
+        List<DanmuItem> finish() {
+            if (reserve != null) {
+                unique = reserve;
+                for (RankedComment[] second : slots) {
+                    for (RankedComment candidate : second) {
+                        if (candidate == null) continue;
+                        DanmuItem row = candidate.item;
+                        if (earliest(row, false) && earlier(row, candidate.part, unique.get(row.id))) {
+                            unique.put(row.id, candidate);
+                        }
+                    }
+                }
+            }
+            List<DanmuItem> ordered = new ArrayList<>(unique.size());
+            for (RankedComment row : unique.values()) ordered.add(row.item);
+            Collections.sort(ordered, ITEM_ORDER);
+            return sampleSeconds(ordered, MAX_WINDOW_ITEMS);
+        }
+    }
+
     /** Bounded parsed segments shared by overlapping windows of one manifest only. */
     private final class SessionSegments {
         private static final int MAX_RETAINED_SEGMENTS = 6;
@@ -1054,7 +1172,8 @@ public final class DandanplayProvider implements DanmuProvider {
                 try {
                     String body = executeHttp(origin, url, "GET", null, request);
                     request.throwIfCancelled();
-                    items = parseDanmuPayload(body, MAX_FULL_EPISODE_ITEMS);
+                    // Keep all scanned IDs until the window has resolved cross-part conflicts.
+                    items = parsePayload(body, MAX_FULL_EPISODE_ITEMS, true);
                 } catch (IOException e) {
                     error = e;
                 } catch (RuntimeException e) {
@@ -1084,7 +1203,8 @@ public final class DandanplayProvider implements DanmuProvider {
         private synchronized void finished(Segment segment) {
             if (running.get(segment.url) != segment) return;
             running.remove(segment.url);
-            if (segment.items != null && segment.error == null) {
+            if (segment.items != null && segment.error == null
+                    && segment.items.size() <= MAX_FULL_EPISODE_ITEMS) {
                 cached.put(segment.url, segment);
                 retainedItems += segment.items.size();
                 while (cached.size() > MAX_RETAINED_SEGMENTS
@@ -1113,8 +1233,7 @@ public final class DandanplayProvider implements DanmuProvider {
             Runnable wake = () -> ready.offer(""); // Never a valid segment URL.
             Map<String, Segment> pending = new HashMap<>();
             Iterator<String> next = urls.keySet().iterator();
-            // At most two windows of references, independent of the number of URLs.
-            TreeMap<String, RankedComment> candidates = new TreeMap<>(MERGE_ORDER);
+            WindowMerge merge = urls.size() > 1 ? new WindowMerge(start) : null;
             if (token != null) token.onCancel(wake);
             try {
                 while (next.hasNext() || !pending.isEmpty()) {
@@ -1129,25 +1248,15 @@ public final class DandanplayProvider implements DanmuProvider {
                     Segment segment = pending.remove(url);
                     if (segment.error != null) throw segment.error;
                     if (segment.items == null) throw new IOException("分片弹幕不可用");
-                    if (urls.size() == 1) return sliceWindow(segment.items, start, end);
+                    if (merge == null) return sliceWindow(segment.items, start, end);
                     int rank = urls.get(url);
-                    // Deduplicate before sampling, even if one part alone exceeds the final cap.
+                    int scanned = 0;
                     for (DanmuItem item : windowRange(segment.items, start, end)) {
-                        if (candidates.size() == 2 * MAX_WINDOW_ITEMS
-                                && MERGE_ORDER.compare(item.id, candidates.lastKey()) > 0) continue;
-                        RankedComment old = candidates.get(item.id);
-                        if (old != null && (item.timeMs > old.item.timeMs
-                                || (item.timeMs == old.item.timeMs && rank >= old.part))) continue;
-                        if (old == null && candidates.size() == 2 * MAX_WINDOW_ITEMS) {
-                            candidates.pollLastEntry();
-                        }
-                        candidates.put(item.id, new RankedComment(item, rank));
+                        if (token != null && (++scanned & 255) == 0) token.throwIfCancelled();
+                        merge.add(item, rank);
                     }
                 }
-                List<DanmuItem> ordered = new ArrayList<>(candidates.size());
-                for (RankedComment row : candidates.values()) ordered.add(row.item);
-                Collections.sort(ordered, ITEM_ORDER);
-                return DanmuSegmentCache.boundWindowItems(ordered);
+                return merge.finish();
             } catch (InterruptedException e) {
                 Thread.currentThread().interrupt();
                 throw new CancelledException("Segment window interrupted");
@@ -1160,7 +1269,7 @@ public final class DandanplayProvider implements DanmuProvider {
 
     private static List<DanmuItem> sliceWindow(
             List<DanmuItem> sortedComments, long windowStartMs, long windowEndMs) {
-        return DanmuSegmentCache.boundWindowItems(windowRange(sortedComments, windowStartMs, windowEndMs));
+        return sampleSeconds(windowRange(sortedComments, windowStartMs, windowEndMs), MAX_WINDOW_ITEMS);
     }
 
     private static List<DanmuItem> windowRange(
@@ -1421,6 +1530,11 @@ public final class DandanplayProvider implements DanmuProvider {
     // -------------------------------------------------------------------------
 
     public static List<DanmuItem> parseDanmuPayload(String body, int maxItems) throws IOException {
+        return parsePayload(body, maxItems, false);
+    }
+
+    private static List<DanmuItem> parsePayload(String body, int maxItems, boolean segment)
+            throws IOException {
         if (body == null) return Collections.emptyList();
         if (body.length() > MAX_PAYLOAD_BYTES) {
             throw new IOException("弹幕内容超过 8 MB 上限");
@@ -1437,7 +1551,7 @@ public final class DandanplayProvider implements DanmuProvider {
         } else {
             parseJsonPayload(content, parsed, maxItems);
         }
-        return sortDedupAndCap(parsed, maxItems);
+        return sortDedupAndCap(parsed, segment ? parsed.size() : maxItems);
     }
 
     private static void parseXmlPayload(String content, List<DanmuItem> out, int maxItems)
@@ -1624,14 +1738,90 @@ public final class DandanplayProvider implements DanmuProvider {
         if (items == null || items.isEmpty()) return Collections.emptyList();
         List<DanmuItem> sorted = new ArrayList<>(items);
         Collections.sort(sorted, ITEM_ORDER);
-        Map<String, DanmuItem> dedup = new LinkedHashMap<>();
-        for (DanmuItem item : sorted) {
-            if (!dedup.containsKey(item.id)) {
-                dedup.put(item.id, item);
-                if (dedup.size() >= maxItems) break;
+        Set<String> ids = new LinkedHashSet<>();
+        List<DanmuItem> unique = new ArrayList<>();
+        for (DanmuItem item : sorted) if (ids.add(item.id)) unique.add(item);
+        return unique.size() <= maxItems ? unique : sampleSeconds(unique, maxItems);
+    }
+
+    // Parsed input is sorted and unique. Preserve each occupied second's endpoints
+    // before distributing the remaining mobile budget in proportion to its interior.
+    private static List<DanmuItem> sampleSeconds(List<DanmuItem> rows, int cap) {
+        if (rows.size() <= cap) return Collections.unmodifiableList(new ArrayList<>(rows));
+        if (cap <= 0) return Collections.emptyList();
+        int protectedRows = 0;
+        int smallest = rows.size();
+        for (int i = 0; i < rows.size();) {
+            int end = secondEnd(rows, i);
+            protectedRows += Math.min(2, end - i);
+            smallest = Math.min(smallest, end - i);
+            i = end;
+        }
+        // Preserve existing lane timing on uniformly busy windows. At least one
+        // full stride fits in every occupied second and there are no tied bursts.
+        if (cap == MAX_WINDOW_ITEMS && smallest >= cap / (WINDOW_DURATION_MS / 1000)
+                && (long) smallest * (cap - 1) >= rows.size() - 1 && distinctTimes(rows)) {
+            return DanmuSegmentCache.boundWindowItems(rows);
+        }
+        List<DanmuItem> result = new ArrayList<>(cap);
+        if (protectedRows > cap) {
+            // Extremely sparse multi-hour payload with more endpoints than places.
+            appendSample(result, rows, 0, rows.size(), cap);
+        } else {
+            int available = rows.size() - protectedRows;
+            int remaining = cap - protectedRows;
+            for (int i = 0; i < rows.size();) {
+                int end = secondEnd(rows, i);
+                int extra = Math.max(0, end - i - 2);
+                int share = available == 0 ? 0 : (int) ((long) remaining * extra / available);
+                appendSample(result, rows, i, end, Math.min(2, end - i) + share);
+                remaining -= share;
+                available -= extra;
+                i = end;
             }
         }
-        return new ArrayList<>(dedup.values());
+        return Collections.unmodifiableList(result);
+    }
+
+    private static boolean distinctTimes(List<DanmuItem> rows) {
+        for (int i = 1; i < rows.size(); i++) {
+            if (rows.get(i).timeMs == rows.get(i - 1).timeMs) return false;
+        }
+        return true;
+    }
+
+    private static int secondEnd(List<DanmuItem> rows, int from) {
+        long second = rows.get(from).timeMs / 1000;
+        from++;
+        while (from < rows.size() && rows.get(from).timeMs / 1000 == second) from++;
+        return from;
+    }
+
+    private static void appendSample(List<DanmuItem> out, List<DanmuItem> rows, int from, int end, int n) {
+        // When one timestamp contains almost the entire burst, keep the isolated
+        // times around it. An index-only stride could skip their sole representative.
+        int groups = 1;
+        for (int i = from + 1; i < end && groups <= n; i++) {
+            if (rows.get(i).timeMs != rows.get(i - 1).timeMs) groups++;
+        }
+        if (groups <= n && groups > 1) {
+            int spare = n - groups, duplicates = end - from - groups;
+            while (from < end) {
+                int next = from + 1;
+                while (next < end && rows.get(next).timeMs == rows.get(from).timeMs) next++;
+                int extra = next - from - 1;
+                int add = duplicates == 0 ? 0 : (int) ((long) extra * spare / duplicates);
+                int pos = next == end ? next - 1 - add : from;
+                for (int j = 0; j <= add; j++) out.add(rows.get(pos + j));
+                duplicates -= extra;
+                spare -= add;
+                from = next;
+            }
+            return;
+        }
+        for (int j = 0; j < n; j++) {
+            out.add(rows.get(from + (int) ((long) j * (end - from - 1) / Math.max(1, n - 1))));
+        }
     }
 
     private static String buildCleanFileName(MatchQuery query) {

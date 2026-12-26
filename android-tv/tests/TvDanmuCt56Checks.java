@@ -79,8 +79,9 @@ public final class TvDanmuCt56Checks {
         System.out.printf("TV %s input=%d firstMs=%d unique=%d peak=%d emptyMs=%d overlap=%d%n",
                 source, items.size(), first, ids.size(), max, blank, collisions);
         require(ids.size() == engine.getVisibleAdmissions() && max <= 64, "one admission per ID");
+        int minimum = source.startsWith("ct62") ? 28 : 251;
         if (!reference) require(collisions == 0 && first == 200 && blank == 200
-                && ids.size() > 250 && ids.size() <= items.size(), "continuous visible TV coverage");
+                && ids.size() >= minimum && ids.size() <= items.size(), "continuous visible TV coverage");
         return ids.size();
     }
 
@@ -217,6 +218,127 @@ public final class TvDanmuCt56Checks {
         }
     }
 
+    private static String densePart(int from, int to, boolean sameTime, String more) {
+        StringBuilder payload = new StringBuilder("[");
+        for (int i = from; i < to; i++) {
+            int t = sameTime ? 10 : 500 + i % 1500;
+            if (i != from) payload.append(',');
+            payload.append('[').append(t / 1000.0).append(",1,397876,\"片段")
+                    .append(t).append("\",\"f").append(i).append("\"]");
+        }
+        return payload.append(more).append(']').toString();
+    }
+
+    private static List<DanmuItem> bothOrders(DandanplayProvider provider, String ref,
+            AtomicInteger count, String... names) throws Exception {
+        List<SegmentDescriptor> parts = new ArrayList<>();
+        for (String path : names) parts.add(new SegmentDescriptor(0, 30000, path));
+        List<DanmuItem> rows = null;
+        List<String> prior = null;
+        int before = count.get();
+        for (int pass = 0; pass < 2; pass++) {
+            rows = provider.fetchWindow(new EpisodeSession(ref, true, parts, null), 0, null);
+            List<String> signature = new ArrayList<>();
+            Set<String> ids = new HashSet<>();
+            Set<Long> seconds = new HashSet<>();
+            long time = -1;
+            for (DanmuItem row : rows) {
+                require(ids.add(row.id) && row.timeMs >= time, "TV unique ordered IDs");
+                time = row.timeMs;
+                seconds.add(time / 1000);
+                signature.add(row.id + "@" + time + "/" + row.text + "/" + row.mode + "/" + row.rgbColor);
+            }
+            require(ids.size() == 1500, "TV full window budget");
+            if (!reference && prior != null) require(prior.equals(signature), "stable across manifest order");
+            if (pass == 0) System.out.printf("TV CT62 %s first=%d last=%d seconds=%d%n",
+                    names[0], rows.get(0).timeMs, time, seconds.size());
+            if (!reference && names[0].equals("/dense")) require(seconds.size() == 30
+                    && rows.get(0).timeMs == 200 && rows.get(0).mode == 5 && time == 29980
+                    && rows.get(1499).mode == 4, "TV head and sparse tail after deduplication");
+            prior = signature;
+            Collections.reverse(parts);
+        }
+        require(count.get() - before == names.length * 2, "no HTTP replay for deduplication");
+        return rows;
+    }
+
+    private static void highDensity() throws Exception {
+        HttpServer server = HttpServer.create(new InetSocketAddress("127.0.0.1", 0), 0);
+        AtomicInteger count = new AtomicInteger();
+        route(server, "/limit", densePart(0, 19999, true,
+                ",[0.02,5,1,\"A\",\"x13\"],[0.03,1,2,\"y\",\"y\"]"), count);
+        route(server, "/duplicate", "[[29,4,3,\"B\",\"x13\"]]", count);
+        route(server, "/sandwich", densePart(0, 1800, true, ""), count);
+        route(server, "/between", "[[29.996,1,0,\"a\",\"f0\"],[29.997,4,2,\"tail\",\"x3336\"],"
+                + "[29.999,1,0,\"b\",\"f1\"]]", count);
+        StringBuilder tail = new StringBuilder(",[0.2,5,397876,\"片段200\",\"head\"]");
+        for (int s = 2; s < 30; s++) {
+            int ms = s == 29 ? 29980 : s * 1000;
+            tail.append(",[").append(ms / 1000.0).append(s == 29 ? ",4," : ",1,")
+                    .append("397876,\"片段").append(ms).append("\",\"tail").append(s).append("\"]");
+        }
+        route(server, "/api/v2/comment/4", "{\"segments\":[{\"url\":\"/dense\",\"endMs\":30000},"
+                + "{\"url\":\"/gap\",\"endMs\":30000},{\"url\":\"/tail\",\"endMs\":30000},"
+                + "{\"url\":\"/after\",\"startMs\":30000,\"endMs\":60000}]}", count);
+        route(server, "/dense", densePart(0, 15000, false, ""), count);
+        route(server, "/tail", densePart(15000, 30000, false, tail.toString()), count);
+        route(server, "/gap", "[]", count);
+        route(server, "/overflow", densePart(30000, 61000, false,
+                ",[29.979,1,1,\"late\",\"f0\"],[29.999,1,1,\"late\",\"f9\"]"), count);
+        route(server, "/after", "[[30,1,255,\"next\",\"next\"]]", count);
+        route(server, "/broken", "[", count);
+        server.start();
+        try {
+            String origin = "http://127.0.0.1:" + server.getAddress().getPort();
+            String ref = DandanplayProvider.encodeBoundEpisodeId(origin, "4");
+            DandanplayProvider provider = new DandanplayProvider(origin, "", "", 1, 0L);
+            List<DanmuItem> over = bothOrders(provider, ref, count, "/limit", "/duplicate");
+            List<DanmuItem> edge = bothOrders(provider, ref, count, "/sandwich", "/between");
+            if (!reference) {
+                require(over.stream().anyMatch(r -> r.id.equals("x13") && r.timeMs == 20
+                        && r.text.equals("A") && r.mode == 5 && r.rgbColor == 1), "earliest above 20k");
+                require(edge.get(1499).id.equals("x3336") && edge.get(1499).timeMs == 29997,
+                        "sole valid item between later copies");
+                List<DanmuItem> full = DandanplayProvider.parseDanmuPayload(
+                        densePart(0, 30000, false, tail.toString()), 20000);
+                List<DanmuItem> sliced = provider.fetchWindow(new EpisodeSession(ref, false, null, full), 0, null);
+                require(full.size() == 20000 && sliced.size() == 1500 && sliced.get(0).mode == 5
+                        && sliced.get(1499).mode == 4 && sliced.stream().map(r -> r.timeMs / 1000)
+                        .distinct().count() == 30, "full response preserves the sparse TV tail");
+                bothOrders(provider, ref, count, "/dense", "/tail", "/overflow");
+                int beforeFailure = count.get();
+                try {
+                    bothOrders(provider, ref, count, "/gap", "/broken");
+                    throw new AssertionError("TV broken part returned a complete window");
+                } catch (java.io.IOException expected) {
+                    require(count.get() == beforeFailure + 2, "no retries on malformed TV part");
+                }
+            }
+            List<DanmuItem> rows = bothOrders(provider, ref, count, "/dense", "/gap", "/tail");
+            int base = count.get();
+            try (DanmuSegmentCache cache = new DanmuSegmentCache(provider, 0L)) {
+                cache.bindSession(ref);
+                cache.onPlaybackTick(0, false);
+                require(cache.awaitIdle(10000) && cache.isWindowCached(0) && count.get() == base + 4,
+                        "TV paused first window");
+                render("ct62-cache", rows, cache);
+                require(cache.awaitIdle(5000) && count.get() == base + 5, "TV adjacent prefetch once");
+                cache.onSeekInitiated();
+                cache.onSeekSettled(29980);
+                for (int i = 0; i < 100; i++) cache.onPlaybackTick(29980, false);
+                require(cache.awaitIdle(5000), "TV paused seek settled");
+                if (!reference) require(cache.visibleWindowSnapshot(29980).stream()
+                        .anyMatch(r -> r.id.equals("tail29") && r.mode == 4), "TV paused bottom");
+                cache.onSeekInitiated();
+                cache.onSeekSettled(200);
+                require(cache.awaitIdle(5000) && count.get() == base + 5, "TV hot rewind");
+                if (!reference) require(cache.visibleWindowSnapshot(200).size() == 1, "TV paused head");
+            }
+        } finally {
+            server.stop(0);
+        }
+    }
+
     private static void fixedAndUnicode() throws Exception {
         LayoutEngine engine = new LayoutEngine();
         List<DanmuItem> queue = Arrays.asList(new DanmuItem("a", 0, 4, 0, "甲"),
@@ -297,6 +419,7 @@ public final class TvDanmuCt56Checks {
         fixedAndUnicode();
         customSource();
         manyParts();
+        highDensity();
         if (!reference) playerBars();
     }
 }
