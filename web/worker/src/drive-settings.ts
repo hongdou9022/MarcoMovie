@@ -1,6 +1,6 @@
 import type { Hono } from "hono";
 import { fail, json, revision, type AppEnv, type C } from "./common";
-import { androidOwner, driveBrowserOwner, deviceTag, openPrivate, readPrivate, writePrivate } from "./private-settings";
+import { managedDeviceOwner, driveBrowserOwner, deviceTag, openPrivate, readPrivate, writePrivate } from "./private-settings";
 
 const drives = ["quark","uc","baidu","ali","115","189","139","123","thunder","pikpak","uc_tv"] as const;
 export type Drive = typeof drives[number];
@@ -103,7 +103,7 @@ export function driveSettingsRoutes(app:Hono<AppEnv>) {
     return saveDrives(c,driveBrowserOwner(c),await json(c,131072));
   });
   app.get(base+"/device",async c=>{
-    const a=androidOwner(c), row=await readPrivate(c,"drive",a.id), rev=row?.revision??0;
+    const a=managedDeviceOwner(c), row=await readPrivate(c,"drive",a.id), rev=row?.revision??0;
     if (await deviceTag(c,"drives-1",rev)) return c.body(null,304);
     const profile=await openPrivate(c,"drive",a.id,row,empty);
     return c.json({schemaVersion:1,revision:rev,drives:profile});

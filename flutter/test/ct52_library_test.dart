@@ -126,7 +126,8 @@ void main() {
             'method': method,
             'path': path,
             'data': data,
-            'schema': schema
+            'schema': schema,
+            'ifMatch': ifMatch
           }));
           if (!await lines.moveNext()) throw StateError(await errors);
           final r = jsonDecode(lines.current) as List;
@@ -236,8 +237,18 @@ void main() {
       'media-settings/device',
       'series-schedule'
     ]) {
-      expect((await api(0)('GET', '/api/v2/me/$path', null)).status, 403);
+      expect((await api(0)('GET', '/api/v2/me/$path', null)).status, 200);
     }
+    await a.editSchedule('桌面日程', 5);
+    await a.syncSchedule(api(0));
+    await b.syncSchedule(api(1));
+    expect(b.shows['桌面日程']?['days'], 5);
+    await b.editSchedule('桌面日程', 9);
+    await b.syncSchedule(api(1));
+    await a.syncSchedule(api(0));
+    expect(a.shows['桌面日程']?['days'], 9);
+    await mapped.syncSchedule(api(3));
+    expect(mapped.shows, isEmpty);
   },
       skip: !File('../web/node_modules/miniflare/package.json').existsSync(),
       timeout: const Timeout(Duration(minutes: 2)));

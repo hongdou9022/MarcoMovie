@@ -299,10 +299,10 @@ schemas['SeriesEntry']=obj(dict(title=dict(STR,maxLength=100),days=dict(type='in
 series_items=dict(type='array',maxItems=200,items=ref('SeriesEntry'))
 schemas['SeriesScheduleWrite']=obj(dict(items=series_items))
 schemas['SeriesSchedule']=obj(dict(revision=REV,items=series_items))
-route(schedule_path,'get patch','bound-android','SeriesScheduleWrite','SeriesSchedule')
+route(schedule_path,'get patch','bound-android-or-windows','SeriesScheduleWrite','SeriesSchedule')
 for op in paths[schedule_path].values():
     op['security']=[{'bearer':[]}]
-    op['description']='Account schedule only. Titles are unique. Public managed site and video identifiers must be provided together. Devices check release status locally.'
+    op['description']='Account schedule for bound Android and Windows VIP devices. Titles are unique. Public managed site and video identifiers must be provided together. Devices check release status locally.'
 paths[schedule_path]['get']['responses']['304']={'description':'Schedule has not changed.'}
 paths[schedule_path]['patch']['parameters'].append(dict(name='If-Match',required=True,schema=STR,**{'in':'header'}))
 paths[schedule_path]['patch']['responses']['412']={'description':'Schedule changed. Read and merge before retrying.'}
@@ -319,20 +319,20 @@ def private_settings(scope,name,web_description,device_description):
             op['responses']['403']={'description':'Only the site administrator may view or edit the shared profile.'}
     paths[path]['patch']['parameters'].append(dict(name='X-CSRF-Token',required=True,schema=STR,**{'in':'header'}))
     conflict(resource,'patch','Stale account revision. Reload before retrying.')
-    route(path+'/device','get','bound-android',None,'Device'+name)
+    route(path+'/device','get','bound-android-or-windows',None,'Device'+name)
     device=paths[path+'/device']['get']
     device['security']=[{'bearer':[]}]
     if scope=='media':
         device['x-required-role']='vip'
-        device['responses']['403']={'description':'Requires a bound Android device.'}
-    device['description']='Only Android phones, tablets and TVs bound to the signed-in VIP account. No shared caching. '+device_description
+        device['responses']['403']={'description':'Requires a bound Android or Windows VIP device.'}
+    device['description']='Only Android phones, tablets, TVs and Windows desktops bound to the signed-in VIP account. No shared caching. '+device_description
     device['parameters'].append(dict(name='If-None-Match',required=False,schema=STR,**{'in':'header'}))
     device['responses']['200']['headers']={'ETag':dict(schema=STR,description='Schema, account, client kind and settings revision')}
     device['responses']['304']={'description':'The authorized device already has the current settings.'}
 
 private_settings('media','MediaSettings',
     'Administrator settings apply to every member. An older disabled provider can still have a saved key. Enabling it requires an explicit save.',
-    'Inherits the administrator profile. Legacy member settings are ignored. TV receives TMDB only. Phone and tablet also receive MDBList and rating visibility. Only enabled providers include a key.')
+    'Inherits the administrator profile. Legacy member settings are ignored. TV receives TMDB only. Phones, tablets and Windows also receive MDBList and rating visibility. Only enabled providers include a key.')
 private_settings('drive','DriveSettings',
     'Current account only. Only configuration status is returned for each drive.',
     'Only configured drives are included. Third-party Pan plugins require explicit per-line authorization on the device.')

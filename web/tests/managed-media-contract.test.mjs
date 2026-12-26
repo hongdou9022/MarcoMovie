@@ -83,7 +83,7 @@ test("metadata accepts saved or new keys, requires explicit null on clear and al
   assert.ok(schemas.MediaRatings.required.includes("managed"));
 });
 
-test("drive settings restrict status and changes to web sessions and secrets to bound Android clients", () => {
+test("drive settings restrict status and changes to web sessions and secrets to bound Android and Windows clients", () => {
   const profile = spec.paths[drives], bound = spec.paths[drives + "/device"];
   assert.deepEqual(Object.keys(profile).sort(), ["get", "patch"]);
   assert.deepEqual(Object.keys(bound), ["get"]);
@@ -99,7 +99,10 @@ test("drive settings restrict status and changes to web sessions and secrets to 
   assert.ok(profile.patch.responses[400]);
   const device = bound.get;
   assert.deepEqual(device.security, [{bearer: []}]);
-  assert.equal(device["x-authorization"], "bound-android");
+  for (const method of [device, spec.paths[media + "/device"].get, ...Object.values(spec.paths["/api/v2/me/series-schedule"])]) {
+    assert.equal(method["x-authorization"], "bound-android-or-windows");
+    assert.deepEqual(method.security, [{bearer: []}]);
+  }
   assert.equal(device.responses[200].content["application/json"].schema.$ref, ref("DeviceDriveSettings"));
   assert.ok(device.parameters.some(p => p.name === "If-None-Match" && p.in === "header" && !p.required));
   assert.ok(device.responses[200].headers.ETag);

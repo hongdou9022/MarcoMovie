@@ -76,6 +76,21 @@ try{
   await api("admin/users",admin,{username:"viewer",role:"vip",password:pw},"POST",201);
   const viewer=await web("viewer"),pad=(await login("viewer","android_pad")).accessToken;
   await checkRoles({api,db,login,pw,admin,member,viewer,phone});
+  const desktop = await login("primary","windows");
+  const win = desktop.accessToken;
+  const schedule = "me/series-schedule";
+  const item = { title:"桌面追剧", days:65, year:"2026" };
+  const match = revision => ({"If-Match":JSON.stringify(String(revision))});
+  await api(schedule,member,undefined,"GET",403);
+  await api(schedule,win,{items:[item]},"PATCH",428);
+  await api(schedule,win,{items:[item]},"PATCH",200,match(0));
+  assert.deepEqual((await api(schedule,phone)).data,{revision:1,items:[item]});
+  assert.deepEqual((await api(schedule,pad)).data.items,[]);
+  await api(schedule,phone,{items:[]},"PATCH",200,match(1));
+  await api(schedule,win,{items:[item]},"PATCH",412,match(1));
+  assert.deepEqual((await api(schedule,win)).data,{revision:2,items:[]});
+  await api(schedule,win,undefined,"GET",304,{"If-None-Match":'"2"'});
+  console.log("PASS Windows account schedule, phone edits, owner isolation and stale revisions");
   await api("admin/custom-lines",viewer,{live},"POST",403);
   for(const extra of [{url:"file:///file"},{url:"https://example.invalid/path?token=x"},{headers:{a:1}},{api:"csp_Unknown"},{name:"  "},{ua:"bad\nua"},{url:"https://u:p@media.example.invalid/a"}]){
     await api("admin/custom-lines",admin,{live:{...live,...extra}},"POST",400);
@@ -160,6 +175,11 @@ try{
   assert.equal(appProfile.data.mdblist.apiKey,otherSecret);
   assert.equal(appProfile.headers.get("Cache-Control"),"private, no-store");
   assert.deepEqual(appProfile.data.ratings,ratingFlags);
+  const winMedia=await api(device,win);
+  assert.deepEqual(winMedia.data,appProfile.data);
+  assert.notEqual(winMedia.headers.get("etag"),appProfile.headers.get("etag"));
+  await api(device,win,undefined,"GET",304,{"If-None-Match":winMedia.headers.get("etag")});
+  await api(media,win,undefined,"GET",403);
   const tvSettings=(await api(device,tv)).data;
   assert.equal(tvSettings.tmdb.apiKey,secret);
   assert.equal(Object.hasOwn(tvSettings,"mdblist"),false);
@@ -199,6 +219,7 @@ try{
   assert.deepEqual(cleared.data.tmdb,{mode:"disabled"});
   assert.deepEqual(cleared.data.mdblist,{mode:"disabled"});
   assertPrivate(cleared);
+  assert.deepEqual((await api(device,win)).data,cleared.data);
   console.log("PASS site metadata inheritance, legacy rows ignored, member edits denied and cache refresh");
   assertPrivate(await api(device,phone));
   const drives="me/drive-settings",driveDevice=drives+"/device";
@@ -238,6 +259,11 @@ try{
   assert.equal(direct.headers.get("cache-control"),"private, no-store");
   assert.deepEqual(direct.data,{schemaVersion:1,revision:1,drives:credentials});
   assert.deepEqual((await api(driveDevice,tv)).data,direct.data);
+  const winDrives=await api(driveDevice,win);
+  assert.deepEqual(winDrives.data,direct.data);
+  assert.equal(winDrives.headers.get("cache-control"),"private, no-store");
+  assert.notEqual(winDrives.headers.get("etag"),direct.headers.get("etag"));
+  await api(drives,win,draftDrives,"PATCH",403);
   const conditional={"If-None-Match":direct.headers.get("etag")};
   await api(driveDevice,phone,undefined,"GET",304,conditional);
   const next=await api(drives,viewer,{revision:0,drives:{quark:"__pus="+second}},"PATCH");
@@ -266,6 +292,11 @@ try{
   assert.equal(changed.data.drives.ali,seed);
   protectedOutput(await api(drives,member,{revision:2,drives:Object.fromEntries(Object.keys(credentials).map(k=>[k,null]))},"PATCH"));
   assert.deepEqual((await api(driveDevice,tv)).data,{schemaVersion:1,revision:3,drives:{}});
+  assert.deepEqual((await api(driveDevice,win)).data,{schemaVersion:1,revision:3,drives:{}});
+  await api("me/devices/"+desktop.deviceId,member,{},"DELETE");
+  for(const path of [driveDevice,device,schedule])await api(path,win,undefined,"GET",401);
+  await api(schedule,win,{items:[]},"PATCH",401,match(2));
+  console.log("PASS Windows metadata, drive updates and device revocation");
   console.log("PASS drive credentials, owner isolation, envelope validation, change and removal");
   await checkQr({api,web,viewer,member,db,pad});
   const current=(await api("me",pad)).data;

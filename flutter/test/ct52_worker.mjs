@@ -20,8 +20,9 @@ try {
   if(start.status!==200)throw Error('mapping seed refused: '+start.data.error+' '+start.data.reason);
   const input=createInterface({input:process.stdin});
   for await(const line of input){
-    const {index,method,path,data,schema}=JSON.parse(line);
+    const {index,method,path,data,schema,ifMatch}=JSON.parse(line);
     const headers=schema?{'X-Library-Schema':String(schema)}:{};
+    if(ifMatch)headers['If-Match']=ifMatch;
     const result=await x.request(path,method,data??undefined,devices[index],headers);
     process.stdout.write(JSON.stringify([result.status,result.data])+'\n');
   }

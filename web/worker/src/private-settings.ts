@@ -29,12 +29,12 @@ export function driveBrowserOwner(c:C) {
   return user;
 }
 
-export function androidOwner(c:C) {
+export function managedDeviceOwner(c:C) {
   requireTransport(c);
   const a = actor(c);
   if (a.role !== "vip") fail(403,"vip_required");
   if (!c.req.header("Authorization")?.startsWith("Bearer ") || !a.device_id || !a.kind ||
-      !["android_phone","android_pad","android_tv"].includes(a.kind)) fail(403,"wrong_device");
+      !["android_phone","android_pad","android_tv","windows"].includes(a.kind)) fail(403,"wrong_device");
   return a;
 }
 
