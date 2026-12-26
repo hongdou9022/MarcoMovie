@@ -1836,6 +1836,7 @@ final class MobileInlinePlayer {
                                 + " 继续");
             }
         }
+        if (a.historyRecovery != null && a.historyRecovery.owns(s.key, v)) a.historyRecovery.tag(ep);
         resumeFloor = ep != null && ep.media != null && s.key != null && s.key.startsWith("ct@")
                 ? MobileTransferClock.resumeFloor(a.resumeAt, ep.media.optInt("_al14TransferAnchorMs", -1)) : 0;
         resumeAnchor = line == null || ep == null ? null : ViewingLibrary.mobileResumeAnchor(
@@ -2249,6 +2250,10 @@ final class MobileInlinePlayer {
         showInlineFailure(text);
     }
 
+    void stopHistoryStartup() {
+        if (!prepared) releaseInternalPlayer();
+    }
+
     private void startResolvedStream() {
         releaseInternalPlayer();
         inlineVideoWidth = 0;
@@ -2435,7 +2440,14 @@ final class MobileInlinePlayer {
                                                             || player != mp) {
                                                         return;
                                                     }
+                                                    if (a.historyRecovery != null && a.historyRecovery.owns(site.key, video)
+                                                            && !MobileTransferClock.comparable(a.historyRecovery.bookmark.duration, p.getDuration(), true)
+                                                            && CatalogScreen.retryHistoryStartup(a, site)) {
+                                                        releaseInternalPlayer();
+                                                        return;
+                                                    }
                                                     prepared = true;
+                                                    CatalogScreen.historyStartupPrepared(a, site);
                                                     MobileDanmuPlayback.trace("phase=video-prepared");
                         if(ep.media!=null&&ep.media.has("_al14OriginDurationMs")&&!MobileTransferClock.comparable(ep.media.optInt("_al14OriginDurationMs"),p.getDuration(),true)){
                             a.resumeAt=0;
@@ -2942,6 +2954,11 @@ final class MobileInlinePlayer {
                                             return;
                                         }
                                     }
+                                }
+                                if (!prepared && PlaybackController.tryHistoryCrossSourceFailover(
+                                        a, site, a.resumeAt, "原片源启动失败")) {
+                                    releaseInternalPlayer();
+                                    return;
                                 }
                                 flushHistoryProgress();
                                 playbackErrored = true;

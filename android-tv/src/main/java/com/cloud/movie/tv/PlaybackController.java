@@ -293,6 +293,7 @@ final class PlaybackController {
                 || a.historyFallbackInFlight) {
             return false;
         }
+        if (CatalogScreen.retryHistoryResumeStartup(a, failedSite, video)) return true;
         WatchHistory.Entry bm = a.historyFallbackBookmark;
         if (bm == null) {
             return false;
@@ -301,11 +302,21 @@ final class PlaybackController {
             a.historyFallbackBookmark = null;
             return false;
         }
+        if (a.activeEpisode == null || a.activeLine == null) return false;
+        Cms.Video selected = new Cms.Video();
+        selected.id = video.id;
+        selected.title = video.title;
+        selected.lines.add(a.activeLine);
+        HistoryResumeMatcher.EpisodeMatch target = HistoryResumeMatcher.matchHistoryEpisode(selected, bm);
+        if (target == null || target.episode != a.activeEpisode) {
+            a.historyFallbackBookmark = null;
+            return false;
+        }
         if (!CatalogScreen.hasAlternativeHistorySources(a, failedSite.key)) {
             return false;
         }
         WatchHistory.Entry updated = WatchHistory.cloneEntry(bm);
-        if (currentPositionMs > 0) { // A deliberate rewind may be behind the previous bookmark.
+        if (a.prepared && currentPositionMs > 0) { // Decoder startup is not a user seek.
             updated.position = currentPositionMs;
         }
         a.historyFallbackBookmark = null;
@@ -1650,6 +1661,11 @@ final class PlaybackController {
     private static void resolvePlayer(
             MainActivity a, Cms.Site s, Cms.Video v, Cms.Line line, Cms.Episode ep, boolean quiet) {
         if (a.playbackLoading != null && !s.supported()) return;
+        TvHistoryResumeRecovery recovery = a.historyResumeRecovery;
+        if (recovery != null && !recovery.matches(s.key, v.id, line, ep)) {
+            if (recovery.timeout != null) a.ui.removeCallbacks(recovery.timeout);
+            a.historyResumeRecovery = null;
+        }
         finishAndFlushSeek(a);
         a.quietResolveGeneration = quiet ? a.generation : -1;
         a.playbackResolveSerial++;
@@ -1666,6 +1682,8 @@ final class PlaybackController {
                 && (a.activeLine != line || a.activeEpisode != ep)) {
             prepareInPlaceSwitch(a, line, ep);
         }
+        if (a.historyResumeRecovery != null && !a.historyResumeRecovery.follow(s, v, line, ep)
+                && CatalogScreen.retryHistoryResumeStartup(a, s, v)) return;
         clearMismatchedHistoryMigration(a, s, v);
         if (a.miniMode) {
             a.changingMiniEpisode = true;
@@ -1728,6 +1746,8 @@ final class PlaybackController {
                             continue;
                         }
                         recordTriedLineNames(match, triedLines);
+                        if (a.historyResumeRecovery != null
+                                && !a.historyResumeRecovery.follow(s, v, sibling, match)) continue;
                         a.activeLine = sibling;
                         a.activeEpisode = match;
                         beginDanmuContext(a, s, v, sibling, match, true);
@@ -2294,6 +2314,13 @@ final class PlaybackController {
                                                 recordTriedLineNames(finalEp, triedSibs);
                                                 MediaOptions.copyRecoveryState(finalEp, resolved);
                                                 if (switchedLine) {
+                                                    if (a.historyResumeRecovery != null
+                                                            && !a.historyResumeRecovery.follow(s, v, finalLine, finalEp)) {
+                                                        clearPlaybackLoading(a);
+                                                        if (!CatalogScreen.retryHistoryResumeStartup(a, s, v))
+                                                            failInPlaceSwitch(a, "未能确认同季同集，请重新选集");
+                                                        return;
+                                                    }
                                                     a.activeLine = finalLine;
                                                     a.activeEpisode = finalEp;
                                                     a.toast("当前线路响应异常，已自动切换至 " + finalLine.name);
@@ -3955,6 +3982,12 @@ final class PlaybackController {
                                                                         && !liveWatchdog
                                                                                 .isCurrent())
                                                                     return;
+                                                                TvHistoryResumeRecovery startup = a.historyResumeRecovery;
+                                                                if (startup != null && !TvHandoffClock.comparable(startup.original.duration, mp.getDuration(), true)
+                                                                        && CatalogScreen.retryHistoryResumeStartup(a, s, v)) {
+                                                                    releaseFailedVod(a, ready);
+                                                                    return;
+                                                                }
                                                                 a.prepared = true;
                                                                 if(ep.media!=null && ep.media.has("_al14OriginDurationMs")&&!TvHandoffClock.comparable(ep.media.optInt("_al14OriginDurationMs"),mp.getDuration(),true)){
                                                                     a.resumeAt=0;
@@ -3974,6 +4007,10 @@ final class PlaybackController {
                                                                                 .PLAYER_PREPARED);
                                                                 a.historyFallbackInFlight = false;
                                                                 a.historyFallbackBookmark = null;
+                                                                TvHistoryResumeRecovery recovery = a.historyResumeRecovery;
+                                                                if (recovery != null && recovery.timeout != null)
+                                                                    a.ui.removeCallbacks(recovery.timeout);
+                                                                a.historyResumeRecovery = null;
                                                                 boolean hdr = mp.isHdrVideo();
                                                                 boolean hdrSurface =
                                                                         hdr
@@ -5642,7 +5679,7 @@ final class PlaybackController {
 
     // Retain the actions and original episode for retry, but no stale decoder,
     // seek callbacks or pending source lookups after a terminal VOD failure.
-    private static void releaseFailedVod(MainActivity a, MoviePlayer failed) {
+    static void releaseFailedVod(MainActivity a, MoviePlayer failed) {
         if (failed == null || a.player != failed || a.isLive() || a.isCast()) return;
         finishAndFlushSeek(a);
         a.playbackSessionId++;

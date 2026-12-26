@@ -386,7 +386,7 @@ final class PlaybackController {
         }
     }
 
-    private static boolean tryHistoryCrossSourceFailover(
+    static boolean tryHistoryCrossSourceFailover(
             MainActivity a, Cms.Site failedSite, int currentPositionMs, String reason) {
         if (a == null
                 || failedSite == null
@@ -394,15 +394,22 @@ final class PlaybackController {
                 || a.historyFallbackInFlight) {
             return false;
         }
+        if (CatalogScreen.retryHistoryStartup(a, failedSite)) return true;
         WatchHistory.Entry bm = a.historyFallbackBookmark;
         if (bm == null || bm.title == null || bm.title.trim().isEmpty()) {
+            return false;
+        }
+        if (a.activeEpisode == null || a.activeLine == null
+                || !HistoryResumeMatcher.matchesBookmarkSelection(a.activeLine, a.activeEpisode,
+                        a.activeLine.episodes.indexOf(a.activeEpisode), bm)) {
+            a.historyFallbackBookmark = null;
             return false;
         }
         if (!CatalogScreen.hasAlternativeHistorySources(a, failedSite.key)) {
             return false;
         }
         WatchHistory.Entry updated = WatchHistory.cloneEntry(bm);
-        if (currentPositionMs > 0) { // A deliberate rewind may be behind the previous bookmark.
+        if (a.prepared && currentPositionMs > 0) { // Decoder startup is not a user seek.
             updated.position = currentPositionMs;
         }
         a.historyFallbackBookmark = null;
@@ -573,6 +580,14 @@ final class PlaybackController {
 
     static void resolveWithinRequest(
             MainActivity a, Cms.Site s, Cms.Video v, Cms.Line line, Cms.Episode ep) {
+        if (a.historyRecovery != null && !a.historyRecovery.followLine(s.key, v, line, ep)) {
+            if (a.historyRecovery.startupDeadline != null)
+                a.ui.removeCallbacks(a.historyRecovery.startupDeadline);
+            a.historyRecovery = null;
+            a.historyFallbackBookmark = null;
+            a.historyFallbackInFlight = false;
+        }
+        if (a.historyRecovery != null) a.historyRecovery.tag(ep);
         MobileOriginCredits.remember(a,s,v);
         MobileFloatingMiniPlayer.closeIfActive(a, true);
         if (s != null
@@ -732,6 +747,8 @@ final class PlaybackController {
                             && MobileVodRecovery.budget(ep, 0, true)) {
                         MediaOptions.carryLineState(ep, match);
                         PlaybackLineSelection.markHop(ep, line, match);
+                        if (a.historyRecovery != null && !a.historyRecovery.followLine(s.key, v, sibling, match))
+                            continue;
                         a.activeLine = sibling;
                         a.activeEpisode = match;
                         rememberEpisodeOnBackStack(a, sibling, match);
@@ -983,6 +1000,13 @@ final class PlaybackController {
                                                         MobileLineJournal.unresolved(a, s, v, line, ep, resolveNetwork);
                                                     }
                                                     MediaOptions.carryLineState(resolved, finalEp);
+                                                    if (a.historyRecovery != null
+                                                            && !a.historyRecovery.followLine(s.key, v, finalLine, finalEp)) {
+                                                        clearPlaybackLoading(a);
+                                                        if (!CatalogScreen.retryHistoryStartup(a, s))
+                                                            failInPlaceSwitch(a, "未能确认同季同集，请重新选集");
+                                                        return;
+                                                    }
                                                     a.activeLine = finalLine;
                                                     a.activeEpisode = finalEp;
                                                     a.toast("当前线路响应异常，已自动切换至 " + finalLine.name);
@@ -2969,6 +2993,8 @@ final class PlaybackController {
             CloudSyncDialog.scheduleAutoPush(a, false);
         }
         a.generation++;
+        if (a.historyRecovery != null && a.historyRecovery.owns(s.key, v))
+            a.historyRecovery.enterPage(a.generation);
         OnlineSubtitleDanmakuService.cancelPendingSelection();
         final int ticket = a.generation;
         final int sessionId = ++a.fullscreenPlaybackSession;
@@ -3849,6 +3875,13 @@ final class PlaybackController {
                     if ("live".equals(s.key)) {
                         scheduleFullscreenLiveHealthyReset(a, ticket, sessionId, ready, ep);
                     }
+                    if (a.historyRecovery != null && a.historyRecovery.owns(s.key, v)
+                            && !MobileTransferClock.comparable(a.historyRecovery.bookmark.duration, mp.getDuration(), true)
+                            && CatalogScreen.retryHistoryStartup(a, s)) {
+                        a.player = null;
+                        PlaybackEngineCleanup.release(ready);
+                        return;
+                    }
                     a.prepared = true;
                     if(ep.media!=null && ep.media.has("_al14OriginDurationMs") && !MobileTransferClock.comparable(ep.media.optInt("_al14OriginDurationMs"),mp.getDuration(),true)){
                         a.resumeAt=0;
@@ -3857,6 +3890,7 @@ final class PlaybackController {
                     }
                     a.historyFallbackInFlight = false;
                     a.historyFallbackBookmark = null;
+                    CatalogScreen.historyStartupPrepared(a, s);
                     if (a.migratingHistoryOldKey != null) {
                         String oldKey = a.migratingHistoryOldKey;
                         a.migratingHistoryOldKey = null;

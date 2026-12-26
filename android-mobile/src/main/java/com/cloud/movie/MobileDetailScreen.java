@@ -2607,6 +2607,7 @@ final class MobileDetailScreen {
                         epIdx,
                         resumePos);
             }
+            return new PrimaryPlayAction(true, RESELECT_BUTTON_TEXT, null, null, -1, 0);
         }
         return resolvePrimaryPlayAction(
                 video,
@@ -5639,6 +5640,12 @@ final class MobileDetailScreen {
                                         -1,
                                         presentStoredCleanMode);
                     }
+                    if (explicitSwitchIdx < 0 && a.historyRecovery != null
+                            && a.historyRecovery.owns(curSite.key, v)) {
+                        PrimaryPlayAction recoveryAction = a.historyRecovery.action(curSite.key, v);
+                        resolvedAction = recoveryAction != null ? recoveryAction
+                                : new PrimaryPlayAction(true, RESELECT_BUTTON_TEXT, null, null, -1, 0);
+                    }
                     final PrimaryPlayAction initialPlayAction = resolvedAction;
                     latestResolvedActionRef[0] = initialPlayAction;
                     final boolean actionMatchedBookmark;
@@ -6014,7 +6021,17 @@ final class MobileDetailScreen {
                             bgSession.hydrateCachedOnly(bgSession.activeDepotId());
                         }
                     }
-                    watch.playWhenReady(initialPlayAction);
+                    if (initialPlayAction.requiresReselection && explicitSwitchIdx < 0
+                            && a.historyFallbackBookmark != null && openingBookmark != null
+                            && a.historyRecovery == null && !a.historyFallbackInFlight
+                            && Objects.equals(curSite.key, openingBookmark.site)
+                            && Objects.equals(v.id, openingBookmark.id)) {
+                        a.historyFallbackBookmark = null;
+                        CatalogScreen.resumeHistoryFromAlternativeSources(
+                                a, openingBookmark, curSite.key, "原线路未找到上次观看的剧集", true);
+                    } else if (initialPlayAction.requiresReselection) {
+                        watch.failure("未匹配到上次观看的剧集，请重新选集");
+                    } else watch.playWhenReady(initialPlayAction);
                 };
 
         MainActivity.Done<Cms.Video> present = resolved -> {
@@ -6037,28 +6054,6 @@ final class MobileDetailScreen {
                     if (openingBookmark != null
                             && !a.historyFallbackInFlight
                             && CatalogScreen.hasAlternativeHistorySources(a, s.key)) {
-                        if (!a.isTvDevice()) {
-                            if (loadingState.getParent() == null) {
-                                detailsBody.removeAllViews();
-                                detailsBody.addView(
-                                        loadingState, new LinearLayout.LayoutParams(-1, -2));
-                            }
-                            loadingState.setVisibility(View.VISIBLE);
-                            loadingState.setText("原片源暂不可用，正在从当前订阅匹配《" + listing.title + "》…");
-                            resolveCuratedFromUserSources(
-                                    a,
-                                    listing,
-                                    activeSiteRef,
-                                    siteBadge,
-                                    sourceTopBtn,
-                                    syncFavStyle,
-                                    playBtnWrap,
-                                    loadingState,
-                                    detailsBody,
-                                    present,
-                                    s.key);
-                            return;
-                        }
                         a.historyFallbackBookmark = null;
                         CatalogScreen.resumeHistoryFromAlternativeSources(
                                 a, openingBookmark, s.key, "原片源链接已失效", true);
@@ -6393,7 +6388,9 @@ final class MobileDetailScreen {
                                         }
                                     }
                                 }
-                                final boolean readyPlayable = hasLines;
+                                final boolean readyPlayable = hasLines
+                                        && MobileHistoryRecovery.sameWork(openingBookmark, finalVideo)
+                                        && HistoryResumeMatcher.matchEpisode(finalVideo, openingBookmark) != null;
                                 a.ui.post(
                                         () -> {
                                             if (a.isFinishing()
@@ -6417,17 +6414,8 @@ final class MobileDetailScreen {
                                                             finalVideo.id)) {
                                                         rebound.shareUrl = finalVideo.id.trim();
                                                     }
-                                                    if (!a.privateMode
-                                                            && !Cms.Site.isGenericPlaceholderVodId(
-                                                                    rebound.id)
-                                                            && !Objects.equals(
-                                                                    openingBookmark.key(),
-                                                                    rebound.key())) {
-                                                        WatchHistory.enqueueUpsert(
-                                                                a.historyPersistence(), rebound);
-                                                        CloudSyncDialog.removeHistoryWithTombstone(
-                                                                a, openingBookmark.key(), null);
-                                                    }
+                                                    // A matching listing is not proof of playback. Preserve
+                                                    // the original history until the player has really started.
                                                     a.historyFallbackBookmark = rebound;
                                                 }
                                                 try {
@@ -6522,9 +6510,7 @@ final class MobileDetailScreen {
                                                 a.config, a.privateMode, a.engineEpoch)) {
                                     return;
                                 }
-                                if (openingBookmark != null
-                                        && s.searchable
-                                        && !sameSiteHistoryRetried[0]) {
+                                if (openingBookmark != null) {
                                     trySameSiteRecoverRef[0].run();
                                     return;
                                 }

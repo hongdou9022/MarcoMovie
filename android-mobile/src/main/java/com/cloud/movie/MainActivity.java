@@ -101,6 +101,7 @@ public final class MainActivity extends Activity {
     int resumeAt;
     WatchHistory.Entry playingBookmark;
     WatchHistory.Entry historyFallbackBookmark;
+    MobileHistoryRecovery historyRecovery;
     volatile boolean historyFallbackInFlight;
     String migratingHistoryOldKey;
     long lastBookmarkSave;

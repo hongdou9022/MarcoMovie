@@ -1,0 +1,222 @@
+package com.cloud.movie.tv;
+
+import java.util.*;
+import java.util.concurrent.*;
+import java.util.function.*;
+
+// Real history callbacks with a deterministic UI queue, search engine and account mirror.
+class CatalogScreen {
+    static List<Cms.Site> collectAlternativeHistorySites(MainActivity a, String failed) {
+        return a.sites;
+    }
+    /* HISTORY */
+}
+
+class PlaybackController {
+    static void clearPlaybackLoading(MainActivity a) { a.loading = false; }
+    static void releaseFailedVod(MainActivity a, Object p) { a.player = null; }
+    static String formatTime(int ms) { return String.valueOf(ms); }
+    static void clearPendingHistoryMigration(MainActivity a) { a.pendingHistoryMigration = null; }
+    static void showControls(MainActivity a, boolean visible) { a.controls = visible; }
+    /* FAILURE */
+}
+
+class MainActivity {
+    static final int WHITE = 0;
+    static class Screen {
+        boolean player = true, directWatch;
+        TextView watchStage = new TextView();
+        Screen(Runnable run) {}
+    }
+    Screen current = new Screen(null);
+    TextView tvDanmu = new TextView(), playStatus = new TextView();
+    PlayerChrome.OverlayState playerChrome = new PlayerChrome.OverlayState();
+    List<Cms.Site> sites = new ArrayList<>();
+    Object config = new Object(), pendingHistoryMigration, player;
+    int engineEpoch, generation, resumeAt, quietResolveGeneration, launches, requests;
+    boolean historyFallbackInFlight, privateMode, loading = true, controls, prepared, empty, hang;
+    WatchHistory.Entry historyFallbackBookmark;
+    TvHistoryResumeRecovery historyResumeRecovery;
+    Cms.Line activeLine;
+    Cms.Episode activeEpisode;
+    Cms.Site picked;
+    Cms.Video video;
+    Prefs prefs = new Prefs();
+    MainActivity ui = this;
+    Queue<Runnable> jobs = new ArrayDeque<>();
+    Map<Runnable,Long> delayed = new LinkedHashMap<>();
+    Runnable late;
+    FutureTask<Void> request;
+    MainActivity() {
+        for (int i = 1; i <= 22; i++) {
+            Cms.Site site = new Cms.Site();
+            site.key = "source" + i;
+            site.name = i == 1 ? "瓜子" : i == 2 ? "追剧" : site.key;
+            sites.add(site);
+        }
+    }
+    void post(Runnable r) { jobs.add(r); }
+    void postDelayed(Runnable r, long ms) { delayed.put(r, ms); }
+    void removeCallbacks(Runnable r) { delayed.remove(r); }
+    void drain() {
+        int left = 2000;
+        while (!jobs.isEmpty() && left-- > 0) jobs.remove().run();
+        if (left < 0) throw new AssertionError("loop");
+    }
+    void fire(long delay) {
+        for (Map.Entry<Runnable,Long> pending : new ArrayList<>(delayed.entrySet())) {
+            if (pending.getValue() != delay) continue;
+            delayed.remove(pending.getKey());
+            pending.getKey().run();
+            drain();
+            return;
+        }
+        throw new AssertionError("timer " + delay);
+    }
+    void resolvePlayer(Cms.Site site, Cms.Video v, Cms.Line line, Cms.Episode ep) {
+        launches++; picked = site; video = v; activeLine = line; activeEpisode = ep;
+    }
+    int dp(int i) { return i; }
+    TextView text(String s, float f, int color) { return new TextView(); }
+    boolean isFinishing() { return false; }
+    boolean isDestroyed() { return false; }
+    boolean isCast() { return false; }
+    boolean isLive() { return false; }
+    void open(Screen s, boolean back) { throw new AssertionError("unexpected detail autoplay"); }
+    void detail(Object... data) {}
+    void openListing(Object... data) {}
+    void openSearch(String title) {}
+    void notice(String message) {}
+    void toast(String message) {}
+}
+class TextView {
+    String failure;
+    void setSourceFailure(String message) { failure = message; }
+    void setText(String label) {}
+    void setLineSpacing(float a, float b) {}
+    void stop() {}
+}
+class Prefs {
+    static String SEARCH_THREADS = "threads";
+    int getInt(String key, int value) { return value; }
+}
+class CloudTvTvStation {
+    static CloudTvTvStation of(MainActivity a) { return new CloudTvTvStation(); }
+    long generation() { return 1; }
+}
+class SearchCoordinator {
+    interface Search { List<Cms.Video> find(Cms.Site site, String query); }
+    interface Result { void accept(Cms.Site site, List<Cms.Video> videos, Object outcome); }
+    Search search; Result result;
+    SearchCoordinator(Search query, Result listener, long req, long session, int limit, int threads) {
+        search = query; result = listener;
+    }
+    static void configureThreads(int n) {}
+    static long computeSessionTimeoutMs(int n, long ms, int count) { return ms; }
+    void start(List<Cms.Site> sites, String title) {
+        for (Cms.Site site : sites) result.accept(site, search.find(site, title), null);
+    }
+    void close() {}
+}
+class TvDetailHost {
+    static long cardSearchRequestMs(MainActivity a, int n) { return 4500; }
+    static boolean detailMatchesListing(Cms.Video listing, Cms.Video detail) { return detail != null; }
+    static boolean sameEdition(Cms.Video target, Cms.Video detail) { return target.title.equals(detail.title); }
+    static List<Cms.Video> searchCardMatches(MainActivity a, Object ctx, Cms.Site site, Cms.Video work, String q) {
+        Cms.Video v = new Cms.Video();
+        v.title = work.title; v.id = site.key;
+        return Collections.singletonList(v);
+    }
+}
+class SourceController {
+    static Future<?> loadDetail(MainActivity a, Cms.Site site, String id, Consumer<Cms.Video> ok,
+            Consumer<Throwable> error, boolean refresh, boolean fresh) {
+        a.requests++;
+        Cms.Video v = new Cms.Video();
+        v.title = "嫁金钗"; v.id = id;
+        Cms.Line line = new Cms.Line();
+        line.name = "route";
+        Cms.Episode ep = new Cms.Episode();
+        ep.url = "test";
+        ep.name = !a.empty && (id.equals("source7") || id.equals("source8")) ? "EP03" : "第04集";
+        line.episodes.add(ep); v.lines.add(line);
+        a.request = new FutureTask<>(() -> null);
+        if (a.hang) a.late = () -> ok.accept(v);
+        else a.post(() -> ok.accept(v));
+        return a.request;
+    }
+}
+class ViewingLibrary {
+    interface LinkResult { void complete(boolean confirmed, Object trial); }
+    static void preparePlaybackLink(MainActivity a, WatchHistory.Entry old, Cms.Site site, Cms.Video work,
+            HistoryResumeMatcher.EpisodeMatch m, boolean observe, LinkResult done) { done.complete(true, null); }
+    static boolean activateObservation(Object... args) { return false; }
+    static boolean identityReady(Object... args) { return true; }
+    static boolean canConfirm(Object... args) { return false; }
+    static boolean sameMedia(Object... args) { return true; }
+    static void bindConfirmed(MainActivity a, Object old, Object site, Object v, Runnable r) { r.run(); }
+    static void chooseOtherEdition(MainActivity a, Object old, Object site, Object v, Runnable r, Runnable cancel) { r.run(); }
+    static int resume(Object... args) { return -1; }
+}
+class AppDialog {
+    static AppDialog progress;
+    Consumer<AppDialog> onDismiss;
+    boolean shown;
+    static class Builder {
+        Builder(MainActivity a) {}
+        Builder setTitle(String value) { return this; }
+        Builder setView(TextView v) { return this; }
+        Builder setMessage(String value) { return this; }
+        Builder setNegativeButton(String value, BiConsumer<AppDialog,Integer> click) { return this; }
+        Builder setNeutralButton(String value, BiConsumer<AppDialog,Integer> click) { return this; }
+        Builder setPositiveButton(String value, BiConsumer<AppDialog,Integer> click) { return this; }
+        Builder setOnCancelListener(Consumer<AppDialog> callback) { return this; }
+        AppDialog create() { progress = new AppDialog(); return progress; }
+        void show() {}
+    }
+    void setOnDismissListener(Consumer<AppDialog> callback) { onDismiss = callback; }
+    boolean isShowing() { return shown; }
+    void dismiss() { shown = false; onDismiss.accept(this); }
+    void show() { shown = true; }
+}
+
+class TvHistoryFlow {
+    static void require(boolean value) { if (!value) throw new AssertionError(); }
+    static void begin(MainActivity a) {
+        WatchHistory.Entry e = new WatchHistory.Entry();
+        e.site = "original"; e.title = "嫁金钗"; e.id = "show"; e.line = "dyttm3u8";
+        e.episode = "第03集"; e.position = 2733000; e.duration = 3255000; e.index = 2;
+        CatalogScreen.resumeHistoryFromAlternativeSources(a, e, e.site, "原片源播放失败", true);
+        a.drain();
+    }
+    public static void main(String[] args) {
+        MainActivity a = new MainActivity();
+        begin(a);
+        require(a.requests == 7 && a.launches == 1 && a.picked.key.equals("source7") && a.resumeAt == 2730000);
+        require(CatalogScreen.retryHistoryResumeStartup(a, a.picked, a.video));
+        a.drain();
+        require(a.requests == 8 && a.launches == 2 && a.picked.key.equals("source8") && a.resumeAt == 2730000);
+        require(CatalogScreen.retryHistoryResumeStartup(a, a.picked, a.video));
+        a.drain();
+        require(a.requests == 12 && a.launches == 2 && !a.loading && a.controls);
+        require(a.playerChrome.terminalError && !a.playerChrome.loading && a.playerChrome.controlsMustStayVisible);
+        require(!a.historyFallbackInFlight && a.historyResumeRecovery == null && a.historyFallbackBookmark == null);
+        MainActivity b = new MainActivity();
+        b.hang = true; b.current.player = false; b.current.directWatch = true;
+        begin(b);
+        Runnable late = b.late;
+        Future<?> first = b.request;
+        b.fire(4000);
+        require(first.isCancelled() && b.requests == 2);
+        late.run();
+        require(b.requests == 2 && b.launches == 0);
+        AppDialog.progress.dismiss();
+        b.late.run(); b.drain();
+        require(b.request.isCancelled() && !b.loading && b.current.watchStage.failure != null && b.launches == 0);
+        MainActivity c = new MainActivity();
+        c.hang = true; begin(c); c.fire(30000);
+        c.late.run(); c.drain();
+        require(!c.loading && c.request.isCancelled() && c.playerChrome.terminalError && c.launches == 0);
+        System.out.println("PASS TV CT44 callback flow (23 sites, retry, budget, timeout, cancel, late delivery)");
+    }
+}

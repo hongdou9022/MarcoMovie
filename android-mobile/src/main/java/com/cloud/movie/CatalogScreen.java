@@ -450,7 +450,7 @@ final class CatalogScreen {
         pool.addAll(netdiskPool);
         String selectedKey = a.prefs != null ? a.prefs.getString(Prefs.SELECTED_SITE, "") : "";
         return HistoryResumeMatcher.rankAlternativeSites(
-                pool, failedSiteKey, selectedKey, a.isTvDevice() ? 8 : 12);
+                pool, failedSiteKey, selectedKey, pool.size());
     }
 
     static boolean hasAlternativeHistorySources(MainActivity a, String failedSiteKey) {
@@ -617,6 +617,7 @@ final class CatalogScreen {
 
     static void resumeHistory(MainActivity a, WatchHistory.Entry e) {
         if (a == null || e == null) return;
+        a.historyRecovery = null;
         if (ViewingLibrary.missing(a, e.site)) {
             resumeHistoryFromAlternativeSources(a, e, e.site, "原片源不在当前订阅中", false);
             return;
@@ -666,21 +667,6 @@ final class CatalogScreen {
         Cms.Site site = findSiteForHistory(availableSites, e.site);
         if (site == null || !a.available(site)) {
             String cleanTitle = e.title == null ? "" : e.title.trim();
-            if (!cleanTitle.isEmpty() && !a.isTvDevice()) {
-                // Mobile cross-device / cross-subscription seamless resume: open the detail page
-                // immediately with the synced bookmark and let MobileDetailScreen's parallel
-                // CuratedSourceRace resolve the best healthy site in the active subscription
-                // without popping up a blocking "原片源不在当前订阅中" dialog.
-                a.historyFallbackBookmark = WatchHistory.cloneEntry(e);
-                a.historyFallbackInFlight = false;
-                Cms.Video listing = new Cms.Video();
-                listing.id = e.id == null ? "" : e.id.trim();
-                listing.title = cleanTitle;
-                listing.poster = e.poster == null ? "" : e.poster;
-                Cms.Site curatedSentinel = MobileCuratedDiscovery.curatedSiteSentinel();
-                a.open(new MainActivity.Screen(() -> a.detail(curatedSentinel, listing)), true);
-                return;
-            }
             if (!cleanTitle.isEmpty() && hasAlternativeHistorySources(a, e.site)) {
                 resumeHistoryFromAlternativeSources(a, e, e.site, "原片源不在当前订阅中", false);
                 return;
@@ -725,27 +711,99 @@ final class CatalogScreen {
         }
     }
 
+    private static boolean recoveryCurrent(MainActivity a, MobileHistoryRecovery recovery) {
+        return a != null && recovery != null && a.historyRecovery == recovery && !a.isFinishing() && !a.isDestroyed()
+                && recovery.current(a.config, a.privateMode, a.engineEpoch,
+                        CloudTvSession.get(a).generation(), a.generation);
+    }
+
+    static boolean retryHistoryStartup(MainActivity a, Cms.Site failedSite) {
+        MobileHistoryRecovery recovery = a == null ? null : a.historyRecovery;
+        if (failedSite == null || !recoveryCurrent(a, recovery)
+                || !recovery.reject(failedSite.key, a.activeLine, a.activeEpisode)) return false;
+        if (recovery.startupDeadline != null) a.ui.removeCallbacks(recovery.startupDeadline);
+        // Keep the original position and duration, including when a decoder reports zero.
+        a.historyFallbackBookmark = null;
+        resumeHistoryFromAlternativeSources(a, recovery.bookmark, recovery.bookmark.site, "备用片源启动失败", true, recovery, null);
+        return true;
+    }
+
+    static void historyStartupPrepared(MainActivity a, Cms.Site site) {
+        MobileHistoryRecovery recovery = a == null ? null : a.historyRecovery;
+        if (recovery == null) {
+            // The original inline player has prepared. A later manual episode owns its own retry.
+            if (a != null && !a.historyFallbackInFlight) a.historyFallbackBookmark = null;
+            return;
+        }
+        if (site != null && recoveryCurrent(a, recovery)
+                && recovery.pending(site.key, a.activeLine, a.activeEpisode)) {
+            a.historyRecovery = null;
+            if (recovery.startupDeadline != null) a.ui.removeCallbacks(recovery.startupDeadline);
+            a.historyFallbackBookmark = null;
+            a.historyFallbackInFlight = false;
+        }
+    }
+
+    static List<Cms.Video> historyCandidates(WatchHistory.Entry bookmark, List<Cms.Video> videos) {
+        List<Cms.Video> matches = new ArrayList<>();
+        java.util.Set<String> ids = new java.util.HashSet<>();
+        if (videos != null) for (Cms.Video video : videos) {
+            if (video == null || video.id == null || video.id.trim().isEmpty()
+                    || HistoryResumeMatcher.scoreTitleMatch(bookmark, video) <= 54
+                    || !ids.add(video.id)) continue;
+            matches.add(video);
+        }
+        java.util.Collections.sort(matches, (x, y) -> Integer.compare(
+                HistoryResumeMatcher.scoreTitleMatch(bookmark, y), HistoryResumeMatcher.scoreTitleMatch(bookmark, x)));
+        return matches;
+    }
+
+    private static void finishHistoryLoading(MainActivity a) {
+        a.historyFallbackBookmark = null;
+        a.historyFallbackInFlight = false;
+        a.historyRecovery = null;
+        a.resumeAt = 0;
+        PlaybackController.cancelPlaybackResolution(a);
+        PlaybackController.failInPlaceSwitchQuiet(a, "自动续播已停止，原记录已保留。可重试、手动选集或返回。");
+    }
+
     static void resumeHistoryFromAlternativeSources(
             final MainActivity a,
             final WatchHistory.Entry rawBookmark,
             final String failedSiteKey,
             final String reason,
             final boolean replaceCurrentScreen) {
+        resumeHistoryFromAlternativeSources(a, rawBookmark, failedSiteKey, reason, replaceCurrentScreen, null, null);
+    }
+
+    private static void resumeHistoryFromAlternativeSources(
+            MainActivity a, WatchHistory.Entry rawBookmark, String failedSiteKey, String reason,
+            boolean replaceCurrentScreen, MobileHistoryRecovery previous, AltHistoryHit review) {
         if (a == null || rawBookmark == null || a.isFinishing()) return;
         final WatchHistory.Entry bookmark = WatchHistory.cloneEntry(rawBookmark);
+        if (bookmark.cloudMapping.isEmpty() && bookmark.cloudEpisode.equals(bookmark.episode)) {
+            if (bookmark.cloudEpisode.matches("ep-[0-9]{1,5}"))
+                bookmark.episode = "第" + bookmark.cloudEpisode.substring(3) + "集";
+            else if (bookmark.cloudEpisode.matches("s[0-9]{1,3}-e[0-9]{1,5}"))
+                bookmark.episode = bookmark.cloudEpisode.replace("-e", "e");
+        }
         final String title = bookmark.title == null ? "" : bookmark.title.trim();
         if (title.isEmpty()) {
             a.historyFallbackInFlight = false;
             a.notice("该观看记录缺少片名，无法自动匹配其他片源。");
             return;
         }
-        final boolean controlledRecovery=ViewingLibrary.identityReady(a,bookmark.site);
-        final List<Cms.Site> candidates=new ArrayList<>();java.util.Set<String> uniqueRecoverySites=new java.util.LinkedHashSet<>();
-        for(Cms.Site item:collectAlternativeHistorySites(a,failedSiteKey)){if(item==null||!uniqueRecoverySites.add(item.key))continue;candidates.add(item);if(controlledRecovery&&candidates.size()==6)break;}
-        final Runnable[] nextWave=new Runnable[1];final int[] launched={0};
-        final java.util.Set<String> requestDetails=new java.util.HashSet<>();final java.util.Map<String,Cms.Video> reusableDetails=new java.util.concurrent.ConcurrentHashMap<>();
+        final MobileHistoryRecovery recovery = previous != null ? previous :
+                new MobileHistoryRecovery(bookmark, a.config, a.privateMode, a.engineEpoch,
+                        CloudTvSession.get(a).generation(), a.generation, android.os.SystemClock.elapsedRealtime());
+        a.historyRecovery = recovery;
+        a.historyFallbackBookmark = null;
+        final boolean manual = "手动切换片源".equals(reason) || "仅恢复收藏来源".equals(reason);
+        final List<Cms.Site> candidates = review == null ? collectAlternativeHistorySites(a, failedSiteKey)
+                : java.util.Collections.singletonList(review.site);
+        final java.util.Map<String,Cms.Video> reusableDetails = new java.util.concurrent.ConcurrentHashMap<>();
         if (candidates.isEmpty()) {
-            a.historyFallbackInFlight = false;
+            finishHistoryLoading(a);
             new AppDialog.Builder(a)
                     .setTitle("原片源暂不可用")
                     .setMessage(reason + "，当前没有其他可用片源可自动切换，是否前往全网搜索「" + title + "」？")
@@ -762,6 +820,11 @@ final class CatalogScreen {
         final java.util.concurrent.atomic.AtomicBoolean resolvedOk =
                 new java.util.concurrent.atomic.AtomicBoolean(false);
         final SearchCoordinator[] coordRef = new SearchCoordinator[1];
+        final java.util.concurrent.Future<?>[] detailRequest = new java.util.concurrent.Future<?>[1];
+        final int[] detailSerial = {0};
+        final Runnable[] deadline = new Runnable[1];
+        final boolean[] limited = {false};
+        final AltHistoryHit[] unverified = new AltHistoryHit[1];
 
         final TextView statusText =
                 a.text(
@@ -769,26 +832,37 @@ final class CatalogScreen {
                         14.5f,
                         MainActivity.WHITE);
         statusText.setLineSpacing(a.dp(4), 1f);
-        final AppDialog progressDialog =
-                new AppDialog.Builder(a)
-                        .setTitle("自动切换可用片源")
-                        .setView(statusText)
-                        .setNegativeButton(
-                                "取消",
-                                (d, w) -> {
-                                    cancelled.set(true);
-                                    a.historyFallbackInFlight = false;
-                                    if (coordRef[0] != null) coordRef[0].close();
-                                })
-                        .create();
-        progressDialog.setOnCancelListener(
-                d -> {
-                    cancelled.set(true);
-                    a.historyFallbackInFlight = false;
-                    if (coordRef[0] != null) coordRef[0].close();
-                });
+        Runnable cancel = () -> {
+            if (!cancelled.compareAndSet(false, true) || resolvedOk.get()) return;
+            if (coordRef[0] != null) coordRef[0].close();
+            detailSerial[0]++;
+            if (detailRequest[0] != null) detailRequest[0].cancel(true);
+            if (deadline[0] != null) a.ui.removeCallbacks(deadline[0]);
+            if (recoveryCurrent(a, recovery)) finishHistoryLoading(a);
+            if (a.historyRecovery == recovery) {
+                a.historyFallbackInFlight = false;
+                a.historyRecovery = null;
+            }
+        };
+        final AppDialog progressDialog = new AppDialog.Builder(a)
+                .setTitle("自动切换可用片源")
+                .setView(statusText)
+                .setNegativeButton("取消", (d, w) -> cancel.run())
+                .create();
+        progressDialog.setOnCancelListener(d -> cancel.run());
+        progressDialog.setOnDismissListener(d -> cancel.run());
         progressDialog.show();
 
+        // A manual handoff ends this search without marking a decoder as pending.
+        final Runnable finishChoice = () -> {
+            resolvedOk.set(true);
+            if (coordRef[0] != null) coordRef[0].close();
+            if (deadline[0] != null) a.ui.removeCallbacks(deadline[0]);
+            if (progressDialog.isShowing()) progressDialog.dismiss();
+            a.historyFallbackInFlight = false;
+            a.historyFallbackBookmark = null;
+            a.historyRecovery = null;
+        };
         final List<AltHistoryHit> hits = new ArrayList<>();
         final int[] finishedCount = {0};
         final boolean[] detailChecking = {false};
@@ -798,46 +872,79 @@ final class CatalogScreen {
 
         final Runnable handleAllExhausted =
                 () -> {
-                    if (cancelled.get() || resolvedOk.get() || a.isFinishing()) return;
-                    a.historyFallbackInFlight = false;
-                    if (coordRef[0] != null) coordRef[0].close();
+                    if (cancelled.get() || resolvedOk.get()) return;
+                    boolean current = recoveryCurrent(a, recovery);
+                    cancel.run();
                     if (progressDialog.isShowing()) progressDialog.dismiss();
-                    new AppDialog.Builder(a)
+                    if (!current) return;
+                    AppDialog.Builder result = new AppDialog.Builder(a)
                             .setTitle("未找到可直接续播的备用源")
-                            .setMessage("已尝试当前订阅中的其他片源，暂未匹配到《" + title + "》的可播剧集。是否打开全网搜索手动挑选？")
+                            .setMessage(limited[0]
+                                    ? "本轮自动查找已到时限或请求上限，原记录与进度已保留。是否打开全网搜索手动挑选？"
+                                    : "当前订阅中的候选未能确认《" + title + "》的同季同集，原记录与进度已保留。是否打开全网搜索手动挑选？")
                             .setPositiveButton("全网搜索", (d, w) -> a.openSearch(title))
-                            .setNegativeButton("保留记录", null)
-                            .show();
+                            .setNegativeButton("保留记录", null);
+                    AltHistoryHit option = unverified[0];
+                    if (option != null) result.setNeutralButton("核对同集版本", (d, w) -> {
+                        if (!a.isFinishing() && recovery.current(a.config, a.privateMode, a.engineEpoch,
+                                CloudTvSession.get(a).generation(), a.generation))
+                            resumeHistoryFromAlternativeSources(a, bookmark, failedSiteKey,
+                                    "手动切换片源", replaceCurrentScreen, null, option);
+                    });
+                    result.show();
                 };
+        deadline[0] = () -> { limited[0] = true; handleAllExhausted.run(); };
+        a.ui.postDelayed(deadline[0], recovery.remaining(android.os.SystemClock.elapsedRealtime()));
 
         tryNextHitRef[0] =
                 () -> {
                     if (cancelled.get()
                             || resolvedOk.get()
                             || detailChecking[0]
-                            || a.isFinishing()
+                            || !recoveryCurrent(a, recovery)
                             || !ctx.matches(a.config, a.privateMode, a.engineEpoch)) {
                         return;
                     }
                     if (hits.isEmpty()) {
-                        if(launched[0]<candidates.size()&&finishedCount[0]>=launched[0]&&nextWave[0]!=null){nextWave[0].run();return;}
                         if (allDone[0]) handleAllExhausted.run();
                         return;
                     }
                     detailChecking[0] = true;
                     final AltHistoryHit hit = hits.remove(0);
-                    final String originKey=hit.site.key+"\n"+hit.video.id;final Cms.Video cachedDetail=reusableDetails.get(originKey);
-                    boolean needRemote=cachedDetail==null&&(hit.video.lines==null||hit.video.lines.isEmpty());
-                    if(controlledRecovery&&needRemote&&(!requestDetails.add(originKey)||requestDetails.size()>3)){detailChecking[0]=false;a.ui.post(tryNextHitRef[0]);return;}
-                    statusText.setText("已匹配到「" + hit.site.name + "」，正在拉取剧集并恢复上次进度…");
-                    a.details.execute(
+                    final String originKey = hit.site.key + "\n" + hit.video.id;
+                    final Cms.Video cachedDetail = reusableDetails.get(originKey);
+                    boolean needRemote = cachedDetail == null && HistoryResumeMatcher.matchEpisodeForFailover(
+                            hit.video, bookmark) == null;
+                    if (cachedDetail == null && !recovery.visit(hit.site.key, hit.video.id)) {
+                        detailChecking[0] = false; a.ui.post(tryNextHitRef[0]); return;
+                    }
+                    if (needRemote && !recovery.takeDetail(android.os.SystemClock.elapsedRealtime())) {
+                        limited[0] = true;
+                        detailChecking[0] = false;
+                        a.ui.post(tryNextHitRef[0]);
+                        return;
+                    }
+                    final int detailToken = ++detailSerial[0];
+                    statusText.setText("已匹配到「" + hit.site.name + "」，正在核对同季同集（来源 "
+                            + finishedCount[0] + "/" + candidates.size() + "）…");
+                    final Runnable detailTimeout = () -> {
+                        if (detailToken != detailSerial[0] || cancelled.get() || resolvedOk.get()
+                                || !recoveryCurrent(a, recovery)) return;
+                        detailSerial[0]++;
+                        if (detailRequest[0] != null) detailRequest[0].cancel(true);
+                        detailChecking[0] = false;
+                        a.ui.post(tryNextHitRef[0]);
+                    };
+                    a.ui.postDelayed(detailTimeout, Math.min(MobileHistoryRecovery.DETAIL_MS,
+                            recovery.remaining(android.os.SystemClock.elapsedRealtime())));
+                    detailRequest[0] = a.details.submit(
                             () -> {
                                 Cms.Video detailVideo = null;
                                 try {
-                                    boolean hasLines =
-                                            hit.video.lines != null && !hit.video.lines.isEmpty();
-                                    if(cachedDetail!=null){detailVideo=cachedDetail;} else if (hasLines) {
-                                            detailVideo = hit.video;
+                                    if (cachedDetail != null) {
+                                        detailVideo = cachedDetail;
+                                    } else if (!needRemote) {
+                                        detailVideo = hit.video;
                                     } else {
                                         a.beginBackgroundRace();
                                         try {
@@ -877,8 +984,12 @@ final class CatalogScreen {
                                 } catch (Throwable ignored) {
                                     detailVideo = null;
                                 }
+                                if (cancelled.get() || Thread.currentThread().isInterrupted()) return;
                                 if(detailVideo!=null)reusableDetails.put(originKey,detailVideo);
-                                    final Cms.Video readyVideo = detailVideo;
+                                final Cms.Video readyVideo = detailVideo != null
+                                        && MobileDetailRoutePicker.isDetailConsistentWithTarget(
+                                                bookmark.title, hit.video, detailVideo, hit.site.name)
+                                        && MobileHistoryRecovery.sameWork(bookmark, detailVideo) ? detailVideo : null;
                                 final Cms.Video playableView =
                                         readyVideo != null
                                                 ? MobileDetailRoutePicker.filterPlayableLinesView(
@@ -900,10 +1011,12 @@ final class CatalogScreen {
                                         ? ViewingLibrary.prepareObservation(a,bookmark,hit.site,readyVideo,matched) : null;
                                 a.ui.post(
                                         () -> {
+                                            if (detailToken != detailSerial[0]) return;
+                                            a.ui.removeCallbacks(detailTimeout);
                                             detailChecking[0] = false;
                                             if (cancelled.get()
                                                     || resolvedOk.get()
-                                                    || a.isFinishing()
+                                                    || !recoveryCurrent(a, recovery)
                                                     || !ctx.matches(
                                                             a.config, a.privateMode, a.engineEpoch))
                                                 return;
@@ -921,18 +1034,14 @@ final class CatalogScreen {
                                                         .setTitle("确认收藏来源")
                                                         .setMessage(hit.site.name + " · " + readyVideo.title + "。确认属于同一版本后关联收藏，仅打开详情。")
                                                         .setPositiveButton("关联并查看", (d, w) -> {
-                                                            if (cancelled.get() || !ctx.matches(a.config, a.privateMode, a.engineEpoch)) return;
+                                                            if (cancelled.get() || !recoveryCurrent(a, recovery)) return;
                                                             ViewingLibrary.bindConfirmed(a, bookmark, hit.site, readyVideo, () -> {
-                                                                if (cancelled.get() || !ctx.matches(a.config, a.privateMode, a.engineEpoch)) return;
+                                                                if (cancelled.get() || !recoveryCurrent(a, recovery)) return;
                                                                 if (!ViewingLibrary.sameMedia(a, bookmark.site, bookmark.id, hit.site.key, readyVideo.id)) {
                                                                     next.run();
                                                                     return;
                                                                 }
-                                                                resolvedOk.set(true);
-                                                                if (coordRef[0] != null) coordRef[0].close();
-                                                                if (progressDialog.isShowing()) progressDialog.dismiss();
-                                                                a.historyFallbackInFlight = false;
-                                                                a.historyFallbackBookmark = null;
+                                                                finishChoice.run();
                                                                 a.resumeAt = -1;
                                                                 a.openListing(hit.site, readyVideo);
                                                             });
@@ -953,6 +1062,7 @@ final class CatalogScreen {
                                                         .setTitle("选择已关联片源")
                                                         .setMessage(hit.site.name + " · " + readyVideo.title + " · " + matched.episode.name)
                                                         .setPositiveButton("切换并续播", (d, w) -> {
+                                                            if (cancelled.get() || !recoveryCurrent(a, recovery)) return;
                                                             chosen[0] = hit;
                                                             hits.add(0, hit);
                                                             next.run();
@@ -964,7 +1074,9 @@ final class CatalogScreen {
                                             }
                                             boolean observing=ViewingLibrary.beginObservation(a,trial);
                                             if(readyVideo!=null&&matched!=null&&!confirmedTarget&&!observing){
-                                                if ("原片源播放失败".equals(reason)) {
+                                                if (!manual) {
+                                                    if (unverified[0] == null && ViewingLibrary.canConfirm(a, bookmark, hit.site, readyVideo, matched))
+                                                        unverified[0] = new AltHistoryHit(hit.site, readyVideo, hit.score);
                                                     a.ui.post(tryNextHitRef[0]);
                                                     return;
                                                 }
@@ -979,8 +1091,9 @@ final class CatalogScreen {
                                                             .setMessage(hit.site.name + " · " + readyVideo.title + " · " + matched.episode.name
                                                                     + "。确认同一版本后，此片源将与原片源共用收藏和分集进度。")
                                                             .setPositiveButton("确认并续播", (d, w) -> {
-                                                                if (cancelled.get() || !ctx.matches(a.config, a.privateMode, a.engineEpoch)) return;
+                                                                if (cancelled.get() || !recoveryCurrent(a, recovery)) return;
                                                                 ViewingLibrary.bindConfirmed(a, bookmark, hit.site, readyVideo, () -> {
+                                                                    if (cancelled.get() || !recoveryCurrent(a, recovery)) return;
                                                                     if (ViewingLibrary.sameMedia(a, bookmark.site, bookmark.id, hit.site.key, readyVideo.id)) {
                                                                         int latest = ViewingLibrary.resume(a, hit.site.key, readyVideo.id,
                                                                                 matched.episode.name, matched.line.episodes.indexOf(matched.episode));
@@ -993,11 +1106,11 @@ final class CatalogScreen {
                                                                 });
                                                             })
                                                             .setNeutralButton("作为其他版本播放",(dialog,which)->{
-                                                      if(cancelled.get()||!ctx.matches(a.config,a.privateMode,a.engineEpoch))return;
+                                                      if (cancelled.get() || !recoveryCurrent(a, recovery)) return;
                                                       ViewingLibrary.chooseOtherEdition(a,bookmark,hit.site,readyVideo,()->{
-                                                        if(cancelled.get()||!ctx.matches(a.config,a.privateMode,a.engineEpoch))return;
-                                                        resolvedOk.set(true);if(coordRef[0]!=null)coordRef[0].close();if(progressDialog.isShowing())progressDialog.dismiss();
-                                                        a.historyFallbackInFlight=false;int own=ViewingLibrary.resume(a,hit.site.key,readyVideo.id,matched.episode.name,matched.line.episodes.indexOf(matched.episode));
+                                                        if (cancelled.get() || !recoveryCurrent(a, recovery)) return;
+                                                        finishChoice.run();
+                                                        int own = ViewingLibrary.resume(a,hit.site.key,readyVideo.id,matched.episode.name,matched.line.episodes.indexOf(matched.episode));
                                                         a.resumeAt=Math.max(0,own);a.resolvePlayer(hit.site,readyVideo,matched.line,matched.episode);
                                                       },next);
                                                     })
@@ -1015,10 +1128,8 @@ final class CatalogScreen {
                                                         .setTitle("确认备用片源")
                                                         .setMessage("无法确认同一版本和剧集。可打开详情手动选择，原进度会保留。")
                                                         .setPositiveButton("查看详情", (d, w) -> {
-                                                            resolvedOk.set(true);
-                                                            if (coordRef[0] != null) coordRef[0].close();
-                                                            if (progressDialog.isShowing()) progressDialog.dismiss();
-                                                            a.historyFallbackBookmark = null;
+                                                            if (cancelled.get() || !recoveryCurrent(a, recovery)) return;
+                                                            finishChoice.run();
                                                             a.resumeAt = -1;
                                                             a.open(new MainActivity.Screen(() -> a.detail(hit.site, readyVideo, readyVideo)), true);
                                                         })
@@ -1028,42 +1139,28 @@ final class CatalogScreen {
                                                 return;
                                             }
                                             if (readyVideo != null && matched != null) {
+                                                int resumePos = HistoryResumeMatcher.resolveFailoverResumePositionMs(matched, bookmark);
+                                                if (bookmark.resume() > 0 && resumePos == 0) {
+                                                    a.ui.post(tryNextHitRef[0]);
+                                                    return;
+                                                }
+                                                recovery.bookmark.position = bookmark.position;
+                                                int position = ViewingLibrary.identityReady(a, hit.site.key)
+                                                        ? MobileTransferClock.start(resumePos, -1, true, observing, -1) : resumePos;
+                                                if (!recovery.arm(hit.site.key, readyVideo, matched.line, matched.episode,
+                                                        a.generation, position, android.os.SystemClock.elapsedRealtime())) {
+                                                    limited[0] = true;
+                                                    handleAllExhausted.run();
+                                                    return;
+                                                }
                                                 resolvedOk.set(true);
+                                                a.ui.removeCallbacks(deadline[0]);
                                                 if (coordRef[0] != null) coordRef[0].close();
-                                                if (progressDialog.isShowing()) {
-                                                    progressDialog.dismiss();
-                                                }
-                                                int resumePos =
-                                                        HistoryResumeMatcher
-                                                                .resolveFailoverResumePositionMs(
-                                                                        matched, bookmark);
-                                                String oldKey = bookmark.key();
-                                                String newKey = hit.site.key + "\n" + readyVideo.id;
-                                                a.migratingHistoryOldKey =
-                                                        oldKey.equals(newKey) || PlaybackLineSelection.managedCrossSource(bookmark.site, hit.site.key) ? null : oldKey;
+                                                if (progressDialog.isShowing()) progressDialog.dismiss();
+                                                a.migratingHistoryOldKey = null;
                                                 a.historyFallbackBookmark = null;
-                                                a.resumeAt=ViewingLibrary.identityReady(a,hit.site.key)&&!bookmark.site.equals(hit.site.key)?MobileTransferClock.start(resumePos,-1,true,observing,-1):resumePos;
-                                                if (replaceCurrentScreen
-                                                        && a.current != null
-                                                        && !a.current.player) {
-                                                    a.open(
-                                                            new MainActivity.Screen(
-                                                                    () ->
-                                                                            a.detail(
-                                                                                    hit.site,
-                                                                                    readyVideo,
-                                                                                    readyVideo)),
-                                                            false);
-                                                } else if (a.current == null || !a.current.player) {
-                                                    a.open(
-                                                            new MainActivity.Screen(
-                                                                    () ->
-                                                                            a.detail(
-                                                                                    hit.site,
-                                                                                    readyVideo,
-                                                                                    readyVideo)),
-                                                            true);
-                                                }
+                                                a.historyFallbackInFlight = false;
+                                                a.resumeAt = position;
                                                 String epHint =
                                                         matched.episode.name != null
                                                                         && !matched.episode
@@ -1088,12 +1185,27 @@ final class CatalogScreen {
                                                                 + "」"
                                                                 + epHint
                                                                 + posHint);
-                                                a.resolvePlayer(
-                                                        hit.site,
-                                                        readyVideo,
-                                                        matched.line,
-                                                        matched.episode);
-                                                a.historyFallbackInFlight = false;
+                                                recovery.startupDeadline = () -> {
+                                                    if (!recoveryCurrent(a, recovery)) return;
+                                                    PlaybackController.cancelPlaybackResolution(a);
+                                                    if (a.inlinePlayer != null) a.inlinePlayer.stopHistoryStartup();
+                                                    if (!a.prepared && a.player != null) {
+                                                        MoviePlayer pending = a.player;
+                                                        a.player = null;
+                                                        PlaybackEngineCleanup.release(pending);
+                                                    }
+                                                    finishHistoryLoading(a);
+                                                };
+                                                a.ui.postDelayed(recovery.startupDeadline,
+                                                        recovery.remaining(android.os.SystemClock.elapsedRealtime()));
+                                                if (a.current != null && a.current.player) {
+                                                    a.resolvePlayer(hit.site, readyVideo, matched.line, matched.episode);
+                                                } else {
+                                                    // The watch page starts exactly the verified selection once.
+                                                    a.open(new MainActivity.Screen(() -> a.detail(hit.site, readyVideo, readyVideo)),
+                                                            !replaceCurrentScreen);
+                                                    recovery.enterPage(a.generation);
+                                                }
                                             } else {
                                                 tryNextHitRef[0].run();
                                             }
@@ -1103,9 +1215,6 @@ final class CatalogScreen {
 
         int maxConc = a.isTvDevice() ? 1 : 2;
         SearchCoordinator.configureThreads(a.prefs.getInt(Prefs.SEARCH_THREADS, 6));
-        nextWave[0]=()->{if(cancelled.get()||resolvedOk.get()||a.isFinishing()||launched[0]>=candidates.size())return;
-        int first=launched[0],end=controlledRecovery?Math.min(first+3,candidates.size()):candidates.size();launched[0]=end;
-        if(coordRef[0]!=null)coordRef[0].close();
         SearchCoordinator coordinator =
                 new SearchCoordinator(
                         (site, q) -> {
@@ -1129,26 +1238,15 @@ final class CatalogScreen {
                                         () -> {
                                             if (cancelled.get()
                                                     || resolvedOk.get()
-                                                    || a.isFinishing()) return;
+                                                    || !recoveryCurrent(a,recovery)) return;
                                             finishedCount[0]++;
                                             // A usable final search hit can return before detail validation.
                                             allDone[0] = finishedCount[0] >= candidates.size();
                                             if (videos != null && !videos.isEmpty()) {
-                                                Cms.Video bestCand = null;
-                                                int bestScore = 54;
-                                                for (Cms.Video cand : videos) {
-                                                    int sc =
-                                                            HistoryResumeMatcher.scoreTitleMatch(
-                                                                    bookmark, cand);
-                                                    if (sc > bestScore) {
-                                                        bestScore = sc;
-                                                        bestCand = cand;
-                                                    }
-                                                }
-                                                if (bestCand != null) {
-                                                    hits.add(
-                                                            new AltHistoryHit(
-                                                                    site, bestCand, bestScore));
+                                                List<Cms.Video> matches = historyCandidates(bookmark, videos);
+                                                if (!matches.isEmpty()) {
+                                                    for (Cms.Video match : matches) hits.add(new AltHistoryHit(
+                                                            site, match, HistoryResumeMatcher.scoreTitleMatch(bookmark, match)));
                                                     java.util.Collections.sort(
                                                             hits,
                                                             (x, y) ->
@@ -1171,7 +1269,7 @@ final class CatalogScreen {
                                                                 + candidates.size()
                                                                 + "）…");
                                             }
-                                            if (allDone[0]||finishedCount[0]>=launched[0]) {
+                                            if (allDone[0]) {
                                         if (!detailChecking[0]) {
                                                     tryNextHitRef[0].run();
                                                 }
@@ -1182,7 +1280,14 @@ final class CatalogScreen {
                         8,
                         maxConc);
         coordRef[0] = coordinator;
-        coordinator.start(candidates.subList(first,end), title);};nextWave[0].run();
+        if (recovery.remaining(android.os.SystemClock.elapsedRealtime()) == 0) {
+            deadline[0].run();
+        } else if (review != null) {
+            finishedCount[0] = 1;
+            allDone[0] = true;
+            hits.add(review);
+            tryNextHitRef[0].run();
+        } else coordinator.start(candidates, HistoryResumeMatcher.cleanSearchTitle(title));
     }
 
     static void playBookmark(

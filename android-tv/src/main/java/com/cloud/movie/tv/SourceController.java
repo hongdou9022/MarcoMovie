@@ -849,7 +849,7 @@ final class SourceController {
         loadDetail(a, site, id, done, onError, refresh, false);
     }
 
-    static void loadDetail(
+    static java.util.concurrent.Future<?> loadDetail(
             MainActivity a,
             Cms.Site site,
             String id,
@@ -1008,6 +1008,7 @@ final class SourceController {
             if (a.pageRequests.get(i).isDone()) a.pageRequests.remove(i);
         }
         a.pageRequests.add(request);
+        return request;
     }
 
     static <T> void load(
