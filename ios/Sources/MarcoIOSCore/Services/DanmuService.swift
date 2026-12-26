@@ -1604,7 +1604,7 @@ public final class DanmuService: @unchecked Sendable {
             cfg.timeoutIntervalForRequest = 12
             cfg.timeoutIntervalForResource = 25
             cfg.httpShouldSetCookies = false
-            self.session = URLSession(configuration: cfg)
+            self.session = URLSession(configuration: cfg, delegate: DanmuNoRedirectDelegate(), delegateQueue:nil)
 
             let directCfg = URLSessionConfiguration.ephemeral
             directCfg.timeoutIntervalForRequest = 15
@@ -1738,7 +1738,8 @@ public final class DanmuService: @unchecked Sendable {
         episodeIndex: Int = 0,
         settings: DanmuSettings,
         year: String = "",
-        episodeName: String = ""
+        episodeName: String = "",
+        allOrigins: Bool = false
     ) async throws -> [DanmuMatchCandidate] {
         let origins = Self.parseConfiguredOrigins(settings.serverUrls)
         guard !origins.isEmpty else { return [] }
@@ -1793,7 +1794,7 @@ public final class DanmuService: @unchecked Sendable {
                     )
                 }
             }
-            if !allCandidates.isEmpty && episodeName.isEmpty { break }
+            if !allCandidates.isEmpty && episodeName.isEmpty && !allOrigins { break }
         }
         return allCandidates.sorted { $0.confidence > $1.confidence }
     }
@@ -1876,19 +1877,11 @@ public final class DanmuService: @unchecked Sendable {
            obj["comments"] == nil
         {
             var merged: [DanmuComment] = []
-            let selected: [Int]
-            if let window {
-                let anchor = segments.lastIndex { segment in
-                    guard let start = (segment["startMs"] as? NSNumber)?.intValue else { return false }
-                    return start <= window * DanmuSegmentCache.windowDurationMs
-                } ?? min(window,segments.count - 1)
-                selected = [anchor,anchor + 1,anchor - 1].filter { segments.indices.contains($0) }
-            } else {
-                selected = Array(segments.indices.prefix(DanmuSegmentCache.maxCachedWindows))
-            }
-            for index in selected {
+            let selected = DanmuSegmentPlan.select(segments,window:window)
+            var covered = Set<Int>()
+            for part in selected {
                 try Task.checkCancellation()
-                let seg = segments[index]
+                let seg = segments[part.index]
                 let segPath = stringVal(seg["url"])
                 guard !segPath.isEmpty else { continue }
                 let resolved = CmsParser.resolveUrl(base: "\(normOrigin)/", relative: segPath)
@@ -1901,13 +1894,28 @@ public final class DanmuService: @unchecked Sendable {
                 segReq.httpMethod = "GET"
                 applySignatureIfAuthorized(request: &segReq, origin: normOrigin, apiPath: segUrl.path, settings: settings)
                 if let (segData, segResp) = try? await session.marcoData(for: segReq),
-                   let segHttp = segResp as? HTTPURLResponse, (200...299).contains(segHttp.statusCode),
+                   let segHttp = segResp as? HTTPURLResponse, segHttp.statusCode == 200, segData.count <= Self.maxPayloadBytes,
                    let segComments = try? Self.parseCommentsPayload(segData, settings: settings)
                 {
-                    merged.append(contentsOf: DanmuSegmentCache.normalized(segComments,limit:DanmuSegmentCache.maxWindowItems))
+                    let adjusted = segComments.compactMap { item -> DanmuComment? in
+                        var comment = item
+                        if part.relative {
+                            comment.timeMs += part.start
+                            comment.id = "\(part.start):" + comment.id
+                            guard comment.timeMs < part.end else { return nil }
+                        }
+                        return comment
+                    }
+                    let byWindow = Dictionary(grouping:adjusted) { $0.timeMs / DanmuSegmentCache.windowDurationMs }
+                    for slice in byWindow.values {
+                        merged += DanmuSegmentCache.normalized(slice,limit:DanmuSegmentCache.maxWindowItems)
+                    }
+                    covered.formUnion(part.windows)
                 }
             }
-            return DanmuTrack(comments:DanmuSegmentCache.normalized(merged),window:window)
+            var track = DanmuTrack(comments:DanmuSegmentCache.normalized(merged),window:window)
+            track.covered = covered
+            return track
         }
 
         return DanmuTrack(comments:try Self.parseCommentsPayload(data,settings:settings))
@@ -2145,13 +2153,13 @@ public final class DanmuService: @unchecked Sendable {
                 if hasPayloadKeys && !hasUrlOnly { return true }
             }
         } else if let dict = root as? [String: Any] {
-            for key in ["comments", "danmuku", "danmaku", "danmu", "data", "list", "items", "barrage"] {
+            for key in ["comments", "danmuku", "danmaku", "danmu", "data", "list", "items", "barrage", "barrage_list", "elems"] {
                 if let arr = dict[key] as? [Any], looksLikeInlineJsonComments(arr) {
                     return true
                 }
             }
             if let inner = dict["data"] as? [String: Any] {
-                for key in ["comments", "danmuku", "danmaku", "danmu", "list", "items", "barrage"] {
+                for key in ["comments", "danmuku", "danmaku", "danmu", "list", "items", "barrage", "barrage_list", "elems"] {
                     if let arr = inner[key] as? [Any], looksLikeInlineJsonComments(arr) {
                         return true
                     }
@@ -3140,6 +3148,22 @@ public final class DanmuService: @unchecked Sendable {
                     }
                     var modeRaw = parseModeCode(dict["mode"] ?? dict["type"], fallback: 1, dplayerNumeric: false)
                     var colorRaw = parseColorValue(dict["color"] ?? dict["rgbColor"], fallback: 0xFFFFFF)
+                    if let offset = intValue(dict["time_offset"]) {
+                        timeSec = Double(offset) / 1000
+                        var style = dict["content_style"] as? [String:Any]
+                        if let raw = dict["content_style"] as? String, raw.utf8.count <= 4096 {
+                            style = (try? JSONSerialization.jsonObject(with:Data(raw.utf8))) as? [String:Any]
+                        }
+                        switch intValue(style?["position"]) {
+                        case 2: modeRaw = 4
+                        case 3: modeRaw = 5
+                        default: modeRaw = 1
+                        }
+                        let gradient = style?["gradient_colors"] as? [Any]
+                        colorRaw = parseColorValue(gradient?.first ?? style?["color"],fallback:colorRaw)
+                    } else if let milliseconds = intValue(dict["progress"]) {
+                        timeSec = Double(milliseconds) / 1000
+                    }
                     if let pField = dict["p"] as? String {
                         let parts = splitCommaPreservingParens(pField)
                         if let t = Double(parts.first?.trimmingCharacters(in: .whitespaces) ?? "") {

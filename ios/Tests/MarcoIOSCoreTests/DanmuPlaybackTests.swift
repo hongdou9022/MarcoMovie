@@ -51,6 +51,29 @@ final class DanmuPlaybackTests: XCTestCase {
         }
     }
 
+    func testUnsortedAndUnequalSegmentsUseDeclaredCoverage() {
+        let manifest: [[String:Any]] = [
+            ["startMs":360_000,"endMs":420_000], ["startMs":0,"durationMs":360_000],
+            ["startMs":420_000,"endMs":430_000], ["startMs":-1]
+        ]
+        let earlier = DanmuSegmentPlan.select(manifest,window:7)
+        XCTAssertEqual(earlier.map(\.index),[1,0])
+        XCTAssertEqual(earlier.first?.windows,Set(0..<12))
+        XCTAssertEqual(DanmuSegmentPlan.select(manifest,window:12).map(\.index),[0,2,1])
+        XCTAssertTrue(DanmuSegmentPlan.select(manifest,window:16).isEmpty)
+        XCTAssertTrue(DanmuSegmentPlan.select(manifest,window:Int.max).isEmpty)
+    }
+
+    func testVendorPayloadUsesMillisecondsAndOptionalStyles() throws {
+        let rows = Data(##"{"barrage_list":[{"time_offset":4321,"content":"甲","content_style":{"position":2,"gradient_colors":["#FF123456"]}},{"time_offset":"5010","content":"乙","content_style":"bad"}]}"##.utf8)
+        let parsed = try DanmuService.parseCommentsPayload(rows)
+        XCTAssertEqual(parsed.map(\.timeMs), [4321,5010])
+        XCTAssertEqual(parsed.first?.mode,.bottom)
+        XCTAssertEqual(parsed.first?.colorRgb,0x123456)
+        let nested = Data(#"{"data":{"elems":[{"progress":7777,"content":"丙"}]}}"#.utf8)
+        XCTAssertEqual(try DanmuService.parseCommentsPayload(nested).first?.timeMs,7777)
+    }
+
     func testMemoryHitRequiresSameAccountOriginAndWindow() async {
         let cache = DanmuHotTracks()
         let row = DanmuComment(id:"a",timeMs:32000,text:"示例")

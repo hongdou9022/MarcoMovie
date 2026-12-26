@@ -49,6 +49,27 @@ final class CT51InterfaceTests: XCTestCase {
     }
 
     @MainActor
+    func testDanmuPickerShowsTheChosenEpisodeInCompactAndRegularWidths() {
+        let items = [DanmuMatchCandidate(sourceOrigin:"https://fixture.invalid",animeId:"show",
+                                         animeTitle:"示例",episodeId:"2",episodeTitle:"第 2 集")]
+        let picker = CloudTVDanmuPicker(items) { _ in XCTFail("Layout must not change the track") }
+        picker.loadViewIfNeeded()
+        let path = IndexPath(row:0, section:0)
+        for width: CGFloat in [320,507,844,1024] {
+            picker.view.frame = CGRect(x:0,y:0,width:width,height:420)
+            picker.view.layoutIfNeeded()
+            let cell = picker.tableView(picker.tableView,cellForRowAt:path)
+            XCTAssertEqual(cell.textLabel?.text,"第 2 集")
+            XCTAssertEqual(cell.textLabel?.numberOfLines,0)
+            XCTAssertTrue(cell.detailTextLabel?.text?.contains("fixture.invalid") == true)
+        }
+        let search = picker.navigationItem.searchController!
+        search.searchBar.text = "未命中"
+        picker.updateSearchResults(for:search)
+        XCTAssertEqual(picker.tableView(picker.tableView,numberOfRowsInSection:0),0)
+    }
+
+    @MainActor
     func testWeekSelectionIsReversibleAndIndependentOfLogin() {
         let initial = CloudTVSeries(title:"本机夹具",days:1)
         let page = CloudTVDayPicker(initial,labels:["一","二","三","四","五","六","日"]) { _,_ in

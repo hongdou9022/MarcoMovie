@@ -95,9 +95,58 @@ enum DanmuIdentity {
     }
 }
 
+struct DanmuSegmentPlan {
+    struct Part {
+        let index: Int
+        let start: Int
+        let end: Int
+        let relative: Bool
+        var windows: Set<Int> {
+            let width = DanmuSegmentCache.windowDurationMs
+            guard end > start, end - start <= 360_000 else { return [] }
+            let lo = (start + width - 1) / width, hi = end / width
+            return lo < hi ? Set(lo..<hi) : []
+        }
+    }
+
+    static func select(_ segments: [[String:Any]], window: Int?) -> [Part] {
+        func milliseconds(_ raw: Any?) -> Int? {
+            guard let value = raw as? NSNumber, CFGetTypeID(value) != CFBooleanGetTypeID(),
+                  let ms = Int(value.stringValue), (0...86_400_000).contains(ms) else { return nil }
+            return ms
+        }
+        let width = DanmuSegmentCache.windowDurationMs
+        let offsets = segments.indices.prefix(4096).compactMap { i -> (index:Int, start:Int)? in
+            let row = segments[i]
+            if let raw = row["startMs"] ?? row["rangeStartMs"] {
+                guard let start = milliseconds(raw) else { return nil }
+                return (i,start)
+            }
+            return i < 2880 ? (i,i * width) : nil
+        }.sorted { a,b in a.start == b.start ? a.index < b.index : a.start < b.start }
+        var parts = [Part]()
+        for (i, offset) in offsets.enumerated() {
+            let row = segments[offset.index]
+            let next = offsets.indices.contains(i+1) ? offsets[i+1].start : offset.start + width
+            let explicit = milliseconds(row["endMs"] ?? row["rangeEndMs"])
+            let duration = milliseconds(row["durationMs"]).map { offset.start + $0 }
+            let end = explicit ?? duration ?? next
+            guard end > offset.start, end <= 86_400_000 else { continue }
+            parts.append(Part(index:offset.index, start:offset.start, end:end, relative:row["relative"] as? Bool == true))
+        }
+        guard let window else { return Array(parts.prefix(DanmuSegmentCache.maxCachedWindows)) }
+        guard (0..<2880).contains(window) else { return [] }
+        let start = window * width
+        let hits = parts.indices.filter { parts[$0].start < start + width && parts[$0].end > start }
+        guard let first = hits.first, let last = hits.last else { return [] }
+        return (hits + [last+1,first-1]).filter { parts.indices.contains($0) }.prefix(8).map { parts[$0] }
+    }
+}
+
 public struct DanmuTrack: Sendable {
     public let comments: [DanmuComment]
     public let window: Int?
+    var covered = Set<Int>()
     public init(comments:[DanmuComment], window:Int? = nil) {
         self.comments = comments
         self.window = window
@@ -116,12 +165,35 @@ actor DanmuHotTracks {
         let episode: String
         let settings: DanmuSettings
     }
+    struct Search: Hashable {
+        let subscription: String
+        let settings: DanmuSettings
+        let title: String
+        let year: String
+        let episode: String
+    }
+    private var choices = [(Search,[DanmuMatchCandidate],Date)]()
+    func lookup(_ query: Search) -> [DanmuMatchCandidate]? {
+        choices.removeAll { Date().timeIntervalSince($0.2) > 900 }
+        return choices.last { $0.0 == query }?.1
+    }
+    func remember(_ matches: [DanmuMatchCandidate], for query: Search) {
+        guard !matches.isEmpty, matches.count <= 100 else { return }
+        choices.removeAll { $0.0 == query }
+        choices.append((query,matches,Date()))
+        if choices.count > 12 { choices.removeFirst() }
+    }
     private var rows = [(Key,DanmuTrack,Date)]()
 
     func find(_ key: Key, window: Int) -> DanmuTrack? {
         let now = Date()
         rows.removeAll { now.timeIntervalSince($0.2) > 900 }
-        return rows.last { $0.0 == key && ($0.1.window == nil || $0.1.window == window) }?.1
+        guard let hit = rows.last(where: { $0.0 == key && ($0.1.window == nil || $0.1.window == window ||
+            $0.1.covered.contains(window)) })?.1 else { return nil }
+        if hit.window == nil || hit.window == window { return hit }
+        var reused = DanmuTrack(comments:hit.comments, window:window)
+        reused.covered = hit.covered
+        return reused
     }
 
     func save(_ track: DanmuTrack, key: Key) {
@@ -133,11 +205,34 @@ actor DanmuHotTracks {
 }
 
 extension DanmuService {
+    public func selectedTrack(_ candidate: DanmuMatchCandidate, settings: DanmuSettings, subscription: String,
+                              positionMs: Int64, isPrivate: Bool) async throws -> DanmuTrack? {
+        guard Self.parseConfiguredOrigins(settings.serverUrls).contains(candidate.sourceOrigin),
+              CloudTVScope.shared.accepts(subscription) else { return nil }
+        let key = DanmuHotTracks.Key(subscription:subscription,origin:candidate.sourceOrigin,
+                                     episode:candidate.episodeId,settings:settings)
+        let window = DanmuTrack.window(positionMs,settings)
+        if !isPrivate, let hit = await hotTracks.find(key,window:window) { return hit }
+        let loaded = try await fetchTrack(origin:key.origin,episodeId:key.episode,settings:settings,window:window)
+        try Task.checkCancellation()
+        guard CloudTVScope.shared.accepts(subscription), !loaded.comments.isEmpty else { return nil }
+        if !isPrivate { await hotTracks.save(loaded,key:key) }
+        return loaded
+    }
+
     public func automaticTrack(title: String, year: String, episode: CmsEpisode, settings: DanmuSettings,
                                subscription: String, positionMs: Int64, isPrivate: Bool) async throws -> DanmuTrack? {
         guard !episode.nameIsGenerated, DanmuIdentity.episode(episode.name) != nil,
               CloudTVScope.shared.accepts(subscription) else { return nil }
-        let matches = try await searchEpisodes(title:title,settings:settings,year:year,episodeName:episode.name)
+        let query = DanmuHotTracks.Search(subscription:subscription,settings:settings,title:title,year:year,episode:episode.name)
+        let matches: [DanmuMatchCandidate]
+        if !isPrivate, let previous = await hotTracks.lookup(query) { matches = previous }
+        else {
+            matches = try await searchEpisodes(title:title,settings:settings,year:year,episodeName:episode.name)
+            try Task.checkCancellation()
+            guard CloudTVScope.shared.accepts(subscription) else { return nil }
+            if !isPrivate { await hotTracks.remember(matches,for:query) }
+        }
         let window = DanmuTrack.window(positionMs,settings)
         var choices = [(DanmuHotTracks.Key,DanmuTrack?)]()
         var seen = Set<String>()

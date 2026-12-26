@@ -292,6 +292,8 @@ public final class CinemaPlayerViewController: UIViewController,
     private var resolveTask: Task<Void, Never>?
     private var danmuTask: Task<Void, Never>?
     private var segmentedDanmuWindow: Int?
+    private var chosenDanmu: DanmuMatchCandidate?
+    private var manualSearchTask: Task<Void,Never>?
     private var lastHistoryPersistTime: CFTimeInterval = 0
     private var isDismissing = false
     private var isReturningToMiniPortrait = false
@@ -4541,6 +4543,8 @@ public final class CinemaPlayerViewController: UIViewController,
         currentOriginalStreamURL = ""
         currentResolvedDanmakuUrls = []
         segmentedDanmuWindow = nil
+        chosenDanmu = nil
+        manualSearchTask?.cancel()
         danmakuView.clear()
         currentTrackSpec = MediaTrackSpec()
         audioTracks = []
@@ -6834,7 +6838,8 @@ public final class CinemaPlayerViewController: UIViewController,
         let settings = danmuSettings
         guard settings.enabled else { return }
 
-        let sourceCandidates = collectSourceDanmakuCandidates()
+        let manual = chosenDanmu
+        let sourceCandidates = (manual == nil && (segmentedDanmuWindow == nil || userInitiated)) ? collectSourceDanmakuCandidates() : []
         let configDanmakuUrls = AppStateStore.shared.config.effectiveDanmakuUrls(
             for: context.site,
             isPrivate: context.isPrivate
@@ -6910,9 +6915,16 @@ public final class CinemaPlayerViewController: UIViewController,
                 var effectiveSettings = settings
                 effectiveSettings.serverUrls = effectiveServerOrigins.joined(separator:"\n")
                 do {
-                    if let track = try await self.danmuService.automaticTrack(title:title,year:year,episode:episode,
-                        settings:effectiveSettings,subscription:subscription,positionMs:self.currentPositionMs,
-                        isPrivate:self.context.isPrivate) {
+                    let selected: DanmuTrack?
+                    if let manual {
+                        selected = try await self.danmuService.selectedTrack(manual, settings:effectiveSettings,
+                            subscription:subscription,positionMs:self.currentPositionMs,isPrivate:self.context.isPrivate)
+                    } else {
+                        selected = try await self.danmuService.automaticTrack(title:title,year:year,episode:episode,
+                            settings:effectiveSettings,subscription:subscription,positionMs:self.currentPositionMs,
+                            isPrivate:self.context.isPrivate)
+                    }
+                    if let track = selected {
                         guard !Task.isCancelled, !self.isDismissing, self.danmakuView.isDanmakuEnabled,
                               self.danmuSettings.enabled, self.playbackSession.loadedStreamKey == originalKey,
                               CloudTVScope.shared.accepts(subscription) else { return }
@@ -7604,6 +7616,51 @@ public final class CinemaPlayerViewController: UIViewController,
         )
     }
 
+    private func chooseEpisodeDanmu() {
+        let key = playbackSession.loadedStreamKey
+        let subscription = context.site?.subscriptionId ?? ""
+        guard !key.isEmpty, !context.isLive, !context.demoPreviewMode, CloudTVScope.shared.accepts(subscription) else { return }
+        var settings = danmuSettings
+        let extra = AppStateStore.shared.config.effectiveDanmakuUrls(for:context.site,isPrivate:context.isPrivate)
+        var origins = DanmuService.parseConfiguredOrigins(settings.serverUrls)
+        for origin in DanmuService.extractSubscriptionDanmuServerOrigins(from:extra) where !origins.contains(origin) {
+            origins.append(origin)
+        }
+        guard !origins.isEmpty else { showToast("请先在弹幕设置中配置弹幕库"); return }
+        settings.serverUrls = origins.joined(separator:"\n")
+        let form = UIAlertController(title:"手动匹配弹幕",message:"选择仅对当前播放的分集生效。",preferredStyle:.alert)
+        form.addTextField { $0.text = self.context.video.title }
+        form.addAction(UIAlertAction(title:"取消",style:.cancel))
+        form.addAction(UIAlertAction(title:"搜索",style:.default) { [weak self, weak form] _ in
+            guard let self, let title = form?.textFields?.first?.text?.trimmingCharacters(in:.whitespacesAndNewlines),
+                  !title.isEmpty, self.playbackSession.loadedStreamKey == key else { return }
+            self.manualSearchTask?.cancel()
+            self.showToast("正在查找弹幕分集…")
+            self.manualSearchTask = Task { @MainActor [weak self] in
+                guard let self else { return }
+                let rows = try? await self.danmuService.searchEpisodes(title:title, settings:settings, allOrigins:true)
+                guard !Task.isCancelled, self.playbackSession.loadedStreamKey == key, !self.isDismissing,
+                      self.viewIfLoaded?.window != nil, CloudTVScope.shared.accepts(subscription) else { return }
+                guard let rows, !rows.isEmpty else { self.showToast("未找到可选分集，请修改剧名重试"); return }
+                let picker = CloudTVDanmuPicker(rows) { [weak self] chosen in
+                    guard let self, self.playbackSession.loadedStreamKey == key, CloudTVScope.shared.accepts(subscription) else { return }
+                    self.chosenDanmu = chosen
+                    self.segmentedDanmuWindow = nil
+                    self.danmuSettings.enabled = true
+                    self.danmakuView.clear()
+                    self.danmakuView.isDanmakuEnabled = true
+                    self.refreshDanmakuButtonAppearance()
+                    self.scheduleLegacyMenuUpdateIfNeeded([.danmuSubtitle])
+                    self.fetchDanmakuForCurrentEpisode(userInitiated:true)
+                }
+                let nav = UINavigationController(rootViewController:picker)
+                nav.modalPresentationStyle = .formSheet
+                self.present(nav,animated:true)
+            }
+        })
+        present(form,animated:true)
+    }
+
     private func makeDanmuSubtitleMenu() -> UIMenu {
         let subtitleSection = makeSubtitleTrackMenu()
         let danmuOn = danmakuView.isDanmakuEnabled
@@ -7620,6 +7677,20 @@ public final class CinemaPlayerViewController: UIViewController,
             self?.handleDanmakuToggleTapped()
         }
         var danmuChildren: [UIAction] = [toggleAction]
+        if !context.isLive && !context.demoPreviewMode {
+            danmuChildren.append(UIAction(title:"手动匹配弹幕",image:UIImage(systemName:"magnifyingglass")) { [weak self] _ in
+                self?.chooseEpisodeDanmu()
+            })
+            if chosenDanmu != nil {
+                danmuChildren.append(UIAction(title:"恢复自动匹配") { [weak self] _ in
+                    self?.chosenDanmu = nil
+                    self?.segmentedDanmuWindow = nil
+                    self?.danmakuView.clear()
+                    self?.scheduleLegacyMenuUpdateIfNeeded([.danmuSubtitle])
+                    self?.fetchDanmakuForCurrentEpisode(userInitiated:true)
+                })
+            }
+        }
         if hasSourceDanmaku {
             let reloadSourceAction = UIAction(
                 title: "加载源自带弹幕",
@@ -7633,6 +7704,8 @@ public final class CinemaPlayerViewController: UIViewController,
                     self.refreshDanmakuButtonAppearance()
                     self.scheduleLegacyMenuUpdateIfNeeded([.danmuSubtitle])
                 }
+                self.chosenDanmu = nil
+                self.segmentedDanmuWindow = nil
                 self.showToast("正在读取源自带弹幕…")
                 self.fetchDanmakuForCurrentEpisode(userInitiated: true)
             }
