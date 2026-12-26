@@ -60,6 +60,26 @@ public final class TvHistoryStartupChecks {
                 == 2733000, "same E3");
         check(HistoryResumeMatcher.resolveCrossSourceEpisodeResumeMs(video, spare, spare.episodes.get(1), 1, old)
                 == 0, "manual E4");
+        WatchHistory.Entry firstSeason = WatchHistory.cloneEntry(old);
+        firstSeason.episode = "S01E05";
+        firstSeason.position = 1_230_000;
+        Cms.Line selected = episodes("云盘蓝光", "EP05", "EP06", "第05集 预告");
+        check(HistoryResumeMatcher.resolveCrossSourceEpisodeResumeMs(video, selected,
+                selected.episodes.get(0), 0, firstSeason) == 1_230_000, "selected S01E05 to EP05");
+        check(HistoryResumeMatcher.resolveCrossSourceEpisodeResumeMs(video, selected,
+                selected.episodes.get(2), 2, firstSeason) == 0, "not trailer");
+        Cms.Video unlabeled = new Cms.Video();
+        unlabeled.title = video.title;
+        unlabeled.lines.add(selected);
+        check(HistoryResumeMatcher.matchAlternativeEpisode(unlabeled, firstSeason) == null,
+                "automatic search may not assume a missing season");
+        firstSeason.episode = "S02E05";
+        check(HistoryResumeMatcher.resolveCrossSourceEpisodeResumeMs(video, selected,
+                selected.episodes.get(0), 0, firstSeason) == 0, "no implicit second season");
+        firstSeason.episode = "S01E05";
+        selected.episodes.add(episodes("extra", "S02E05").episodes.get(0));
+        check(HistoryResumeMatcher.resolveCrossSourceEpisodeResumeMs(video, selected,
+                selected.episodes.get(0), 0, firstSeason) == 0, "no implicit season on mixed line");
         video.lines.clear();
         for (String bad : new String[]{"第04集", "第3集 上", "第3集预告", "S02E03", "第3-4集", "第3.5集", "特别篇3"}) {
             video.lines.clear();
