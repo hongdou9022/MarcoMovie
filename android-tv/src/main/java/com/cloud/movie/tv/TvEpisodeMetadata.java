@@ -316,11 +316,15 @@ final class TvEpisodeMetadata {
                             && website.imageProxy.isEmpty()
                             ? disk
                             : null;
-            // Retrieve verified rows before a fresh search/cross-provider lookup can time out.
-            TvEpisodeMetadata fresh =
-                    source.withFallback(
-                            disk.remembered(
-                                    tmdbDisk != null, website.language, TvPublicEpisodeCache.FRESH));
+            // Only a fresh row in the selected TMDB language may skip that language's lookup.
+            // English/other-provider fallbacks remain available below after a lookup is attempted.
+            TvEpisodeMetadata preferred =
+                    tmdbEnabled
+                            ? tmdbDisk == null
+                                    ? EMPTY
+                                    : tmdbDisk.read("tmdb", website.language, TvPublicEpisodeCache.FRESH)
+                            : disk.remembered(false, website.language, TvPublicEpisodeCache.FRESH);
+            TvEpisodeMetadata fresh = source.withFallback(preferred);
             if (fresh.complete()) return access.allowed() ? fresh : fromSource(ep);
             remembered =
                     disk.remembered(tmdbDisk != null, website.language, TvPublicEpisodeCache.RETAIN);

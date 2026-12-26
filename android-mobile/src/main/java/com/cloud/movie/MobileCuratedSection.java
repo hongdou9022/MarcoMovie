@@ -119,15 +119,15 @@ final class MobileCuratedSection {
 
         List<Cms.Video> spotlightItems = MobileCuratedDiscovery.buildDynamicSpotlightItems();
         List<Cms.Video> rankedItems = MobileCuratedDiscovery.buildDynamicRankedItems();
-        List<Cms.Video> trendingItems = MobileCuratedDiscovery.peekModule(trendingSpec);
-        List<Cms.Video> cnHotItems = MobileCuratedDiscovery.peekModule(cnHotSpec);
-        List<Cms.Video> animeItems = MobileCuratedDiscovery.peekModule(animeSpec);
-        List<Cms.Video> varietyItems = MobileCuratedDiscovery.peekModule(varietySpec);
-        List<Cms.Video> doubanItems = MobileCuratedDiscovery.peekModule(doubanSpec);
-        List<Cms.Video> rtItems = MobileCuratedDiscovery.peekModule(rtSpec);
-        List<Cms.Video> disneyItems = MobileCuratedDiscovery.peekModule(disneySpec);
-        List<Cms.Video> marvelItems = MobileCuratedDiscovery.peekModule(marvelSpec);
-        List<Cms.Video> dcItems = MobileCuratedDiscovery.peekModule(dcSpec);
+        List<Cms.Video> trendingItems = MobileCuratedDiscovery.peekModule(a, trendingSpec);
+        List<Cms.Video> cnHotItems = MobileCuratedDiscovery.peekModule(a, cnHotSpec);
+        List<Cms.Video> animeItems = MobileCuratedDiscovery.peekModule(a, animeSpec);
+        List<Cms.Video> varietyItems = MobileCuratedDiscovery.peekModule(a, varietySpec);
+        List<Cms.Video> doubanItems = MobileCuratedDiscovery.peekModule(a, doubanSpec);
+        List<Cms.Video> rtItems = MobileCuratedDiscovery.peekModule(a, rtSpec);
+        List<Cms.Video> disneyItems = MobileCuratedDiscovery.peekModule(a, disneySpec);
+        List<Cms.Video> marvelItems = MobileCuratedDiscovery.peekModule(a, marvelSpec);
+        List<Cms.Video> dcItems = MobileCuratedDiscovery.peekModule(a, dcSpec);
 
         float fontScale =
                 a.getResources() != null && a.getResources().getConfiguration() != null
@@ -545,22 +545,7 @@ final class MobileCuratedSection {
                 .append(hasUserSources ? 'S' : 'N')
                 .append(firstUnderHero ? 'F' : 'B');
         for (List<Cms.Video> list : lists) {
-            sb.append('|');
-            if (list == null || list.isEmpty()) {
-                sb.append('0');
-                continue;
-            }
-            sb.append(list.size());
-            int probe = Math.min(4, list.size());
-            for (int i = 0; i < probe; i++) {
-                Cms.Video item = list.get(i);
-                if (item != null) {
-                    sb.append(':')
-                            .append(item.id == null ? "" : item.id)
-                            .append('#')
-                            .append(item.poster == null ? "" : item.poster.hashCode());
-                }
-            }
+            sb.append('|').append(MobileCuratedDiscovery.moduleFingerprint(list));
         }
         return sb.toString();
     }

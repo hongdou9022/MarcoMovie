@@ -332,7 +332,7 @@ final class MobileCuratedWallScreen {
                             playedOnce[0] = true;
                             List<Cms.Video> liveItems =
                                     moduleId != null && !moduleId.isEmpty()
-                                            ? MobileCuratedDiscovery.peekById(moduleId)
+                                            ? MobileCuratedDiscovery.peekById(a, moduleId)
                                             : null;
                             List<Cms.Video> effective =
                                     liveItems != null && !liveItems.isEmpty()
@@ -607,7 +607,7 @@ final class MobileCuratedWallScreen {
         }
         if (moduleId != null && !moduleId.isEmpty() && !a.privateMode) {
             final int wallTicket = a.generation;
-            final int initialCount = items.size();
+            final String initialContent = MobileCuratedDiscovery.moduleFingerprint(items);
             MobileCuratedDiscovery.fetchModuleByIdAsync(
                     a,
                     moduleId,
@@ -617,8 +617,8 @@ final class MobileCuratedWallScreen {
                                 || a.root != wallRoot) {
                             return;
                         }
-                        List<Cms.Video> latest = MobileCuratedDiscovery.peekById(moduleId);
-                        if (latest != null && latest.size() > initialCount) {
+                        List<Cms.Video> latest = MobileCuratedDiscovery.peekById(a, moduleId);
+                        if (needsContentRefresh(initialContent, latest)) {
                             show(
                                     a,
                                     curatedSite,
@@ -634,6 +634,11 @@ final class MobileCuratedWallScreen {
                         }
                     });
         }
+    }
+
+    static boolean needsContentRefresh(String initialContent, List<Cms.Video> latest) {
+        return latest != null
+                && !MobileCuratedDiscovery.moduleFingerprint(latest).equals(initialContent);
     }
 
     private static void launchPhysicsChoreography(

@@ -167,7 +167,7 @@ final class MobileCuratedDiscovery {
         }
     }
 
-    private static final Map<String, CacheEntry> CACHE = new ConcurrentHashMap<>();
+    private static final ConcurrentHashMap<String, CacheEntry> CACHE = new ConcurrentHashMap<>();
     private static final Map<String, String> BACKDROP_BY_ID = new ConcurrentHashMap<>();
     private static final Map<String, String> GENRE_BY_ID = new ConcurrentHashMap<>();
     private static final Map<String, String> CATEGORY_BY_ID = new ConcurrentHashMap<>();
@@ -494,14 +494,67 @@ final class MobileCuratedDiscovery {
     }
 
     static List<Cms.Video> peekModule(ModuleSpec spec) {
+        // Callers without an account snapshot may only see the bundled studio catalog.
+        return displayModule(spec, spec == null ? null : CACHE.get(spec.id), false, "");
+    }
+
+    static List<Cms.Video> peekModule(MainActivity a, ModuleSpec spec) {
+        MobileWebsiteMetadata metadata = TmdbService.website(a);
+        boolean allowed = TmdbService.isAllowedForArtwork(a) && metadata == TmdbService.website(a);
+        return peekModule(spec, allowed, metadata.language);
+    }
+
+    static List<Cms.Video> peekModule(ModuleSpec spec, boolean allowed, String language) {
+        return displayModule(spec, usableModuleCache(spec, allowed, language), allowed, language);
+    }
+
+    static List<Cms.Video> displayModule(
+            ModuleSpec spec, CacheEntry hit, boolean allowed, String language) {
         if (spec == null) return Collections.emptyList();
-        CacheEntry hit = CACHE.get(spec.id);
+        if (isStudioModule(spec.id) && (!allowed || hit == null || !hit.inLanguage(language)))
+            return spec.seedItems;
         if (hit != null && !hit.items.isEmpty()) return hit.items;
         return spec.seedItems;
     }
 
+    private static CacheEntry usableModuleCache(ModuleSpec spec, boolean allowed, String language) {
+        if (spec == null) return null;
+        CacheEntry hit = CACHE.get(spec.id);
+        if (hit != null && isStudioModule(spec.id) && (!allowed || !hit.inLanguage(language))) {
+            CACHE.remove(spec.id, hit);
+            return null;
+        }
+        return hit;
+    }
+
     static List<Cms.Video> peekById(String id) {
         return peekModule(moduleById(id));
+    }
+
+    static List<Cms.Video> peekById(MainActivity a, String id) {
+        return peekModule(a, moduleById(id));
+    }
+
+    static boolean moduleUpdated(CacheEntry before, CacheEntry after) {
+        // Replacement and eviction both change the visible policy, even within the same ms.
+        return before != after;
+    }
+
+    static String moduleFingerprint(List<Cms.Video> items) {
+        StringBuilder out = new StringBuilder();
+        out.append(items == null ? 0 : items.size()).append('|');
+        if (items != null) for (Cms.Video item : items) {
+            if (item == null) { out.append("null|"); continue; }
+            for (String field : new String[] {item.id, item.title, item.poster, item.remarks,
+                    item.year, item.area, item.genre, item.description, item.actor, item.director,
+                    item.action, item.tag, item.doubanScore, item.doubanId,
+                    item.tmdbSeriesId, item.tmdbMovieId}) {
+                String value = field == null ? "" : field;
+                out.append(value.length()).append(':').append(value);
+            }
+            out.append('|');
+        }
+        return out.toString();
     }
 
     static boolean hasLivePostersForHero() {
@@ -946,11 +999,12 @@ final class MobileCuratedDiscovery {
     static List<Cms.Video> fetchModuleSync(
             MainActivity a, int ticket, ModuleSpec spec, boolean forceRefresh) {
         if (spec == null) return Collections.emptyList();
-        CacheEntry hit = CACHE.get(spec.id);
+        MobileWebsiteMetadata metadata = TmdbService.website(a);
+        boolean allowed = TmdbService.isAllowedForArtwork(a) && metadata == TmdbService.website(a);
+        CacheEntry hit = usableModuleCache(spec, allowed, metadata.language);
         boolean studio = studioCompanies(spec.id) != null;
         if (studio) {
-            if (!TmdbService.isAllowedForArtwork(a)) return spec.seedItems;
-            if (hit != null && !hit.inLanguage(TmdbService.language(a))) hit = null;
+            if (!allowed) return spec.seedItems;
         }
         if (!forceRefresh
                 && hit != null
@@ -1050,14 +1104,11 @@ final class MobileCuratedDiscovery {
                             () -> {
                                 if (a.isFinishing()) return;
                                 CacheEntry before = CACHE.get(spec.id);
-                                long beforeTs = before == null ? -1L : before.fetchedAtMs;
-                                List<Cms.Video> items = fetchModuleSync(a, ticket, spec, false);
+                                fetchModuleSync(a, ticket, spec, false);
+                                // The website policy may change while the request is in flight.
+                                peekModule(a, spec);
                                 CacheEntry after = CACHE.get(spec.id);
-                                boolean refreshed =
-                                        after != null
-                                                && after.fetchedAtMs > 0L
-                                                && after.fetchedAtMs != beforeTs;
-                                if (refreshed && items != null && !items.isEmpty()) {
+                                if (moduleUpdated(before, after)) {
                                     saveToDisk(a);
                                     a.ui.post(
                                             () -> {
