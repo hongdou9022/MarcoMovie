@@ -155,6 +155,15 @@ try{
   assertPrivate(await api(media,admin));assertPrivate(await api(media,viewer,undefined,"GET",403));
   assertPrivate(await api(media,admin,draft,"PATCH",409));
   const appProfile=await api(device,phone);
+  const apple=[];
+  for(const kind of ["ios_phone","ios_pad"]){
+    const token=(await login("primary",kind)).accessToken;
+    apple.push(token);
+    const profile=await api(device,token,undefined,"GET",200,{"If-None-Match":appProfile.headers.get("etag")});
+    assert.deepEqual(profile.data,appProfile.data);
+    await api(device,token,undefined,"GET",304,{"If-None-Match":profile.headers.get("etag")});
+    await api(media,token,undefined,"GET",403);
+  }
   assert.equal(appProfile.data.tmdb.apiKey,secret);
   assert.equal(appProfile.data.tmdb.apiProxy,"https://proxy.example.invalid/api");
   assert.equal(appProfile.data.mdblist.apiKey,otherSecret);
@@ -235,6 +244,14 @@ try{
   protectedOutput(await api(drives,member));protectedOutput(await api(drives,viewer));
   protectedOutput(await api(drives,member,draftDrives,"PATCH",409));
   const direct=await api(driveDevice,phone);
+  for(const token of apple){
+    const same=await api(driveDevice,token);
+    assert.deepEqual(same.data,direct.data);
+    await api(driveDevice,token,undefined,"GET",304,{"If-None-Match":same.headers.get("etag")});
+    await api(drives,token,undefined,"GET",403);
+  }
+  const isolated=(await login("viewer","ios_pad")).accessToken;
+  assert.deepEqual((await api(driveDevice,isolated)).data.drives,{});
   assert.equal(direct.headers.get("cache-control"),"private, no-store");
   assert.deepEqual(direct.data,{schemaVersion:1,revision:1,drives:credentials});
   assert.deepEqual((await api(driveDevice,tv)).data,direct.data);

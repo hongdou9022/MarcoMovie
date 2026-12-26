@@ -611,14 +611,22 @@ try {
       (await read(tv)).b.items?.[0].days === 65 && (await read(a)).b.items?.length === 0,
       "phone schedule reaches TV, isolated by owner");
     check((await read(tv,{"If-None-Match":'"1"'})).status === 304 &&
-      (await save(tv,[],0)).status === 412 && (await read(pad)).status === 403,
-      "cached schedule, stale write and unbound client kind");
+      (await save(tv,[],0)).status === 412 && (await read(pad)).b.items?.[0].days === 65,
+      "cached schedule, stale write and iPad read");
     for (const invalid of [[item,item],[{...item,days:128}],[{...item,watched:3}],
       [{...item,vod:"https://video.invalid"}],[{...item,history:[]}],[{...item,site:undefined}]]) {
       check((await save(b, invalid, 1)).status === 400,"reject invalid fields in schedule");
     }
     check((await save(tv,[],1)).b.revision === 2 && !(await read(b)).b.items.length,
       "removing a title on TV reaches the phone");
+    const ios = await login("B_test", "ios_phone", "b-ios");
+    const windows = await login("B_test", "windows", "b-windows");
+    check((await save(ios,[item],2)).b.revision === 3 &&
+      (await read(pad)).b.items?.[0].days === 65 && (await save(pad,[],2)).status === 412 &&
+      (await save(pad,[],3)).b.revision === 4 && (await read(ios)).b.items.length === 0,
+      "iPhone and iPad share schedule revisions");
+    check((await read(windows)).status === 403 && (await save(windows,[],4)).status === 403,
+      "schedule remains unavailable to unsupported clients");
   }
   for (const [who, speed] of [
     [b, 1.25],
