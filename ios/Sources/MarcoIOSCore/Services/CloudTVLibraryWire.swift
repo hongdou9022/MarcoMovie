@@ -223,8 +223,22 @@ public struct CloudTVSeries: Codable, Equatable, Sendable {
         self.days = days
     }
 
+    public init(title: String, siteKey: String, video: String, owner: String, year: String = "") {
+        self.init(title:title,days:0)
+        if let key = CmsSite.parseScopedKey(siteKey), key.subscriptionId == CloudTVScope.prefix + owner,
+           key.rawKey.range(of:"^ct_[A-Za-z0-9_-]{1,100}$",options:.regularExpression) != nil,
+           video.range(of:"^[A-Za-z0-9._-]{1,128}$",options:.regularExpression) != nil {
+            site = key.rawKey
+            vod = video
+        }
+        if year.range(of:"^[0-9]{4}$",options:.regularExpression) != nil { self.year = year }
+    }
+
     var valid: Bool {
-        !title.isEmpty && title.utf16.count <= 100 && !title.contains("://")
+        guard (site == nil && vod == nil) || (site?.range(of:"^ct_[A-Za-z0-9_-]{1,100}$",options:.regularExpression) != nil
+            && vod?.range(of:"^[A-Za-z0-9._-]{1,128}$",options:.regularExpression) != nil),
+              year == nil || year?.range(of:"^[0-9]{4}$",options:.regularExpression) != nil else { return false }
+        return !title.isEmpty && title.utf16.count <= 100 && !title.contains("://")
             && title.rangeOfCharacter(from: .controlCharacters) == nil && (0...127).contains(days)
     }
 }

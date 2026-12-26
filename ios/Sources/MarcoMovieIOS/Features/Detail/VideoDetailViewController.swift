@@ -1292,6 +1292,7 @@ public final class VideoDetailViewController: UIViewController,
         video: CmsVideo,
         initialSources: [WorkSourceRef] = [],
         autoResumeHistory: WatchHistoryItem? = nil,
+        playManagedOnOpen: Bool = true,
         onActorSearch: ((String) -> Void)? = nil,
         existingSharedSession: MarcoSharedPlaybackSession? = nil
     ) {
@@ -1299,6 +1300,7 @@ public final class VideoDetailViewController: UIViewController,
         self.activeSite = site
         self.video = video
         self.autoResumeHistory = autoResumeHistory
+        self.directPlaybackPending = playManagedOnOpen
         self.onActorSearch = onActorSearch
         self.pendingLegacySharedSession = existingSharedSession
 
@@ -1759,6 +1761,8 @@ public final class VideoDetailViewController: UIViewController,
         let resumeMs: Int64
         if let explicitPos = startPositionMs {
             resumeMs = max(0, explicitPos)
+        } else if let hist, activeSite.subscriptionId.hasPrefix(CloudTVScope.prefix), let line = currentActiveLine {
+            resumeMs = CloudTVEpisode.index(hist.episode,in:line.episodes) == targetEpIdx ? Int64(hist.resumePosition) : 0
         } else if let hist = hist, hist.index == targetEpIdx {
             resumeMs = Int64(max(0, hist.resumePosition))
         } else {
@@ -4752,7 +4756,7 @@ public final class VideoDetailViewController: UIViewController,
         loadingSourceName = nil
 
         let prefs = store.storage.preferences()
-        let loggedIn = Set(store.storage.loggedInNetdiskDrives().map { $0.lowercased() })
+        let loggedIn = Set(store.storage.loggedInNetdiskDrives(subscription:activeSite.subscriptionId).map { $0.lowercased() })
         video.lines = CmsClient.sortLinesByNetdiskPreference(
             video.lines,
             driveOrder: prefs.netdiskDriveOrder,
@@ -5062,7 +5066,7 @@ public final class VideoDetailViewController: UIViewController,
 
     private func applyLineSortingAndScrape() {
         let prefs = store.storage.preferences()
-        let loggedIn = Set(store.storage.loggedInNetdiskDrives().map { $0.lowercased() })
+        let loggedIn = Set(store.storage.loggedInNetdiskDrives(subscription:activeSite.subscriptionId).map { $0.lowercased() })
         video.lines = CmsClient.sortLinesByNetdiskPreference(
             video.lines,
             driveOrder: prefs.netdiskDriveOrder,
@@ -5096,7 +5100,7 @@ public final class VideoDetailViewController: UIViewController,
             selectedLineIndex = 0
             return
         }
-        let loggedIn = Set(store.storage.loggedInNetdiskDrives().map { $0.lowercased() })
+        let loggedIn = Set(store.storage.loggedInNetdiskDrives(subscription:activeSite.subscriptionId).map { $0.lowercased() })
         let hist = matchingWatchHistory()
         let prefLine = store.storage.preferences().preferredLine
         selectedLineIndex = PlaybackLineSelectionResolver.resolveLineIndex(
@@ -5966,7 +5970,7 @@ public final class VideoDetailViewController: UIViewController,
 
         if let line = currentActiveLine,
            let dk = line.netdiskDriveKey,
-           !store.storage.isNetdiskLoggedIn(dk)
+           !store.storage.isNetdiskLoggedIn(dk,subscription:activeSite.subscriptionId)
         {
             let name = NetdiskProvider.fromKey(dk)?.displayName ?? "网盘"
             messages.append("当前线路来自\(name)，登录网盘账号可解锁 4K 原画直出播放。")
@@ -6083,7 +6087,7 @@ public final class VideoDetailViewController: UIViewController,
         for (sourceId, cached) in sourceDetailCache where !cached.lines.isEmpty {
             lineCounts[sourceId] = cached.lines.count
         }
-        let loggedInDrives = Set(store.storage.loggedInNetdiskDrives().map { $0.lowercased() })
+        let loggedInDrives = Set(store.storage.loggedInNetdiskDrives(subscription:activeSite.subscriptionId).map { $0.lowercased() })
 
         routeControlCard.configure(
             activeDepotSubscription: activeSub,
@@ -7113,9 +7117,7 @@ public final class VideoDetailViewController: UIViewController,
         pillsCollectionView.reloadData()
         stillsCollectionView.reloadData()
         renderHeroContent()
-        let hist = matchingWatchHistory()
-        let resumeMs: Int64 = (hist?.index == origIdx) ? Int64(max(0, hist?.resumePosition ?? 0)) : 0
-        enterStage2MiniPlayer(episodeIndex: origIdx, startPositionMs: resumeMs, animated: true)
+        enterStage2MiniPlayer(episodeIndex:origIdx, startPositionMs:nil, animated:true)
     }
 
     public func scrollViewDidEndDecelerating(_ scrollView: UIScrollView) {

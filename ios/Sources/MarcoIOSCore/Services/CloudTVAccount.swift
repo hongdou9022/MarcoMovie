@@ -68,7 +68,7 @@ public actor CloudTVAccount {
         else {
             CloudTVVault.erase("session")
             CloudTVScope.shared.activate(nil)
-            NotificationCenter.default.post(name: .cloudTVSessionChanged, object: nil)
+            DispatchQueue.main.async { NotificationCenter.default.post(name: .cloudTVSessionChanged, object: nil) }
         }}
     private static func base(_ raw:String)throws->URL {guard var u=URLComponents(string:raw.trimmingCharacters(in:.whitespacesAndNewlines)),
         u.scheme?.lowercased()=="https",let host=u.host,!host.isEmpty,u.user==nil,u.password==nil,u.query==nil,u.fragment==nil,u.path.isEmpty || u.path=="/" else{throw CloudTVError.invalid}
@@ -95,7 +95,7 @@ public actor CloudTVAccount {
         try CloudTVVault.save(try JSONEncoder().encode(session), "session")
         current = session
         CloudTVScope.shared.activate(owner)
-        NotificationCenter.default.post(name: .cloudTVSessionChanged, object: nil)
+        DispatchQueue.main.async { NotificationCenter.default.post(name: .cloudTVSessionChanged, object: nil) }
     }
     private func authorized(_ path:String,method:String="GET",payload:Data?=nil,etag:String?=nil,matching:String?=nil) async throws -> CloudTVRequest.Reply {
         guard let s=current else{throw CloudTVError.unauthorized};let g=generation

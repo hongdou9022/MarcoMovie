@@ -2578,6 +2578,10 @@ public final class SplitMiniPlayerViewController: UIViewController,
 
         favoriteButton.accessibilityIdentifier = "marco.stage2.favorite_button"
         favoriteButton.addTarget(self, action: #selector(handleToggleFavorite), for: .touchUpInside)
+        if !store.isPrivacySpaceUnlocked {
+            favoriteButton.accessibilityHint = "长按设置追剧排期"
+            favoriteButton.addGestureRecognizer(UILongPressGestureRecognizer(target:self,action:#selector(editSchedule(_:))))
+        }
 
         let rightActions = UIStackView(arrangedSubviews: [favoriteButton])
         rightActions.translatesAutoresizingMaskIntoConstraints = false
@@ -3200,7 +3204,7 @@ public final class SplitMiniPlayerViewController: UIViewController,
             showFailoverToast("当前片源仅有一条线路，可在下方切换片源或仓库")
             return
         }
-        let loggedIn = Set(store.storage.loggedInNetdiskDrives().map { $0.lowercased() })
+        let loggedIn = Set(store.storage.loggedInNetdiskDrives(subscription:activeSite.subscriptionId).map { $0.lowercased() })
         let sheet = UIAlertController(title: "切换播放线路", message: nil, preferredStyle: .actionSheet)
         for (idx, line) in video.lines.enumerated() {
             let tier = CmsClient.netdiskLinePlayabilityTier(line, loggedInDrives: loggedIn)
@@ -3306,7 +3310,7 @@ public final class SplitMiniPlayerViewController: UIViewController,
         let blockedDrive = excludingDriveKey?
             .trimmingCharacters(in: .whitespacesAndNewlines)
             .lowercased() ?? ""
-        let loggedIn = Set(store.storage.loggedInNetdiskDrives().map { $0.lowercased() })
+        let loggedIn = Set(store.storage.loggedInNetdiskDrives(subscription:activeSite.subscriptionId).map { $0.lowercased() })
         let sourceLine = currentActiveLine
         var candidates: [(index: Int, tier: Int)] = []
         for (idx, line) in video.lines.enumerated() {
@@ -3909,12 +3913,13 @@ public final class SplitMiniPlayerViewController: UIViewController,
                 if isPlaceholderEp {
                     let expandedEpisodes = try await placeholderShareResolver.listShareEpisodes(
                         rawUrl: episode.url,
-                        storage: storage
+                        storage: storage,
+                        subscription: targetSite.subscriptionId
                     )
                     try Task.checkCancellation()
                     if expandedEpisodes.isEmpty {
                         if let dk = NetdiskShareResolver.detectDriveKey(for: episode.url, lineName: line.name),
-                           !storage.isNetdiskLoggedIn(dk)
+                           !storage.isNetdiskLoggedIn(dk,subscription:targetSite.subscriptionId)
                         {
                             let driveName = NetdiskDriveInfo.info(for: dk)?.providerName
                                 ?? NetdiskProvider.fromKey(dk)?.displayName
@@ -5037,7 +5042,7 @@ public final class SplitMiniPlayerViewController: UIViewController,
         attemptedLineIndicesForCurrentEpisode.removeAll()
 
         let prefs = store.storage.preferences()
-        let loggedIn = Set(store.storage.loggedInNetdiskDrives().map { $0.lowercased() })
+        let loggedIn = Set(store.storage.loggedInNetdiskDrives(subscription:activeSite.subscriptionId).map { $0.lowercased() })
         video.lines = CmsClient.sortLinesByNetdiskPreference(
             video.lines,
             driveOrder: prefs.netdiskDriveOrder,
@@ -5341,7 +5346,7 @@ public final class SplitMiniPlayerViewController: UIViewController,
             selectedLineIndex = 0
             return
         }
-        let loggedIn = Set(store.storage.loggedInNetdiskDrives().map { $0.lowercased() })
+        let loggedIn = Set(store.storage.loggedInNetdiskDrives(subscription:activeSite.subscriptionId).map { $0.lowercased() })
         let hist = matchingWatchHistory()
         let prefLine = store.storage.preferences().preferredLine
         let initSnap: SelectedLineSnapshot? = {
@@ -5364,6 +5369,9 @@ public final class SplitMiniPlayerViewController: UIViewController,
             preferredLineKeyword: prefLine,
             loggedInDrives: loggedIn
         )
+        if !hasUserExplicitlySelectedLine, initSnap == nil, hist == nil, prefLine.isEmpty {
+            selectedLineIndex = CloudTVRoutes.preferred(site:activeSite,video:video,fallback:selectedLineIndex,drives:loggedIn)
+        }
         if hasUserExplicitlySelectedLine {
             userSelectedLineSnapshot = SelectedLineSnapshot.capture(from: video.lines, index: selectedLineIndex)
         }
@@ -5377,7 +5385,7 @@ public final class SplitMiniPlayerViewController: UIViewController,
             let initialLineName = initialSnap?.name
 
             let prefs = store.storage.preferences()
-            let loggedIn = Set(store.storage.loggedInNetdiskDrives().map { $0.lowercased() })
+            let loggedIn = Set(store.storage.loggedInNetdiskDrives(subscription:activeSite.subscriptionId).map { $0.lowercased() })
             video.lines = CmsClient.sortLinesByNetdiskPreference(
                 video.lines,
                 driveOrder: prefs.netdiskDriveOrder,
@@ -5421,7 +5429,7 @@ public final class SplitMiniPlayerViewController: UIViewController,
 
     private func applyLineSortingAndScrape() {
         let prefs = store.storage.preferences()
-        let loggedIn = Set(store.storage.loggedInNetdiskDrives().map { $0.lowercased() })
+        let loggedIn = Set(store.storage.loggedInNetdiskDrives(subscription:activeSite.subscriptionId).map { $0.lowercased() })
         video.lines = CmsClient.sortLinesByNetdiskPreference(
             video.lines,
             driveOrder: prefs.netdiskDriveOrder,
@@ -5801,7 +5809,7 @@ public final class SplitMiniPlayerViewController: UIViewController,
 
         if let line = currentActiveLine,
            let dk = line.netdiskDriveKey,
-           !store.storage.isNetdiskLoggedIn(dk)
+           !store.storage.isNetdiskLoggedIn(dk,subscription:activeSite.subscriptionId)
         {
             let name = NetdiskProvider.fromKey(dk)?.displayName ?? "网盘"
             messages.append("当前线路来自\(name)，登录网盘账号可解锁 4K 原画直出播放。")
@@ -5895,7 +5903,7 @@ public final class SplitMiniPlayerViewController: UIViewController,
         for (sourceId, cached) in sourceDetailCache where !cached.lines.isEmpty {
             lineCounts[sourceId] = cached.lines.count
         }
-        let loggedInDrives = Set(store.storage.loggedInNetdiskDrives().map { $0.lowercased() })
+        let loggedInDrives = Set(store.storage.loggedInNetdiskDrives(subscription:activeSite.subscriptionId).map { $0.lowercased() })
 
         routeControlCard.configure(
             activeDepotSubscription: activeSub,
@@ -6692,6 +6700,11 @@ public final class SplitMiniPlayerViewController: UIViewController,
         rebuildEpisodeOrderingForCurrentLine()
         renderEpisodesSection()
         renderCompactHeader()
+    }
+
+    @objc private func editSchedule(_ gesture: UILongPressGestureRecognizer) {
+        guard gesture.state == .began, !isLiveRoomDetail, !activeSite.isEffectivelyPrivate else { return }
+        editCloudTVSchedule(store:store,title:video.title,site:activeSite.key,vod:video.id,year:video.year)
     }
 
     @objc private func handleToggleFavorite() {

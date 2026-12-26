@@ -1390,16 +1390,23 @@ public final class FavoritesCollectionViewController: UIViewController,
         return UIContextMenuConfiguration(identifier: nil, previewProvider: nil) { [weak self] _ in
             let openAction = UIAction(title: "查看详情", image: UIImage(systemName: "info.circle")) { _ in
                 let cell = collectionView.cellForItem(at: indexPath) as? PosterCardCell
-                self?.openFavorite(fav, sourceView: cell?.zoomSourceView)
+                self?.openFavorite(fav, sourceView: cell?.zoomSourceView, play:false)
             }
             let removeAction = UIAction(title: "取消收藏", image: UIImage(systemName: "heart.slash"), attributes: .destructive) { _ in
                 self?.removeFavorite(fav)
             }
-            return UIMenu(title: fav.title, children: [openAction, removeAction])
+            var actions = [openAction]
+            if self?.store.isPrivacySpaceUnlocked == false {
+                actions.append(UIAction(title:"追剧排期",image:UIImage(systemName:"calendar")) { [weak self] _ in
+                    guard let self else { return }
+                    self.editCloudTVSchedule(store:self.store,title:fav.title,site:fav.site,vod:fav.id)
+                })
+            }
+            return UIMenu(title:fav.title,children:actions + [removeAction])
         }
     }
 
-    private func openFavorite(_ fav: FavoriteItem, sourceView: UIView?) {
+    private func openFavorite(_ fav: FavoriteItem, sourceView: UIView?, play: Bool = true) {
         let site = store.storage.resolveSite(matching: fav.site, in: store.visibleAvailableSites())
             ?? AppStateStore.makeSyntheticPlaybackSite(
                 key: fav.site,
@@ -1414,7 +1421,7 @@ public final class FavoritesCollectionViewController: UIViewController,
             video = demoVideo
         }
         #endif
-        let detail = VideoDetailViewController(store: store, site: site, video: video, autoResumeHistory: nil)
+        let detail = VideoDetailViewController(store: store, site: site, video: video, autoResumeHistory: nil, playManagedOnOpen:play)
         MarcoZoomTransitionHelper.push(detail, on: navigationController, from: { [weak sourceView] in sourceView })
     }
 
@@ -1715,17 +1722,20 @@ public final class WatchHistoryListViewController: UIViewController,
             let deleteAction = UIAction(title: "删除记录", image: UIImage(systemName: "trash"), attributes: .destructive) { _ in
                 self?.deleteHistoryWithUndo(hist)
             }
-            return UIMenu(title: hist.title, children: [resumeAction, detailAction, deleteAction])
+            var actions = [resumeAction,detailAction]
+            if self?.store.isPrivacySpaceUnlocked == false {
+                actions.append(UIAction(title:"追剧排期", image:UIImage(systemName:"calendar")) { [weak self] _ in
+                    guard let self else { return }
+                    self.editCloudTVSchedule(store:self.store,title:hist.title,site:hist.site,vod:hist.id)
+                })
+            }
+            return UIMenu(title:hist.title,children:actions + [deleteAction])
         }
     }
 
     @objc private func openCloudRecords() {
         guard !store.isPrivacySpaceUnlocked else { return }
-        if let owner = CloudTVScope.shared.owner {
-            navigationController?.pushViewController(CloudTVRecordsPanel(owner: owner), animated:true)
-        } else {
-            navigationController?.pushViewController(CloudTVAccountPanel(store: store), animated:true)
-        }
+        navigationController?.pushViewController(CloudTVRecordsPanel(owner:CloudTVLibrary.scheduleOwner,store:store),animated:true)
     }
 
     private func openHistory(_ hist: WatchHistoryItem, autoResume: Bool, sourceView: UIView?) {
@@ -1747,7 +1757,8 @@ public final class WatchHistoryListViewController: UIViewController,
             store: store,
             site: site,
             video: video,
-            autoResumeHistory: autoResume ? hist : nil
+            autoResumeHistory: autoResume ? hist : nil,
+            playManagedOnOpen: autoResume
         )
         MarcoZoomTransitionHelper.push(detail, on: navigationController, from: { [weak sourceView] in sourceView })
     }

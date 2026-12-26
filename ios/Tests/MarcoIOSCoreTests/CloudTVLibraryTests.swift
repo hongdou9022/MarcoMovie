@@ -67,6 +67,19 @@ final class CloudTVLibraryTests: XCTestCase {
         XCTAssertEqual(ops[0]["intent"] as? String,"takeover")
     }
 
+    func testScheduleHintsArePublicIdentifiersOnly() {
+        let hint = CloudTVSeries(title:"剧",siteKey:site,video:"vod_42",owner:"a",year:"2025")
+        XCTAssertEqual(hint.site,"ct_one")
+        XCTAssertEqual(hint.vod,"vod_42")
+        XCTAssertEqual(hint.year,"2025")
+        let foreign = CloudTVSeries(title:"剧",siteKey:site,video:"vod_42",owner:"b")
+        XCTAssertNil(foreign.site)
+        XCTAssertNil(foreign.vod)
+        let unsafe = CloudTVSeries(title:"剧",siteKey:site,video:"https://private.invalid",owner:"a")
+        XCTAssertNil(unsafe.site)
+        XCTAssertNil(unsafe.vod)
+    }
+
     func testScheduleMergeOnlyReplaysDirtyTitles() throws {
         var schedule = CloudTVSchedule()
         try schedule.change(.init(title:"甲",days:65),remove:false)

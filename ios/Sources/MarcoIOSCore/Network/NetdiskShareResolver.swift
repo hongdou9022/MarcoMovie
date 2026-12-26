@@ -330,9 +330,14 @@ public final class NetdiskShareResolver: @unchecked Sendable {
 
     public func listShareEpisodes(
         rawUrl: String,
-        storage: IOSStorageManager? = nil
+        storage: IOSStorageManager? = nil,
+        subscription: String? = nil
     ) async throws -> [CmsEpisode] {
-        let listing = try await listShareFiles(rawUrl: rawUrl, storage: storage)
+        let owner = subscription ?? CloudTVScope.playbackSubscription
+        guard CloudTVScope.shared.accepts(owner) else { throw CloudTVError.accountChanged }
+        let listing = try await CloudTVScope.$playbackSubscription.withValue(owner) {
+            try await listShareFiles(rawUrl:rawUrl,storage:storage)
+        }
         return cloudShareClient.toEpisodes(listing)
     }
 
@@ -606,7 +611,7 @@ public final class NetdiskShareResolver: @unchecked Sendable {
         let qualityKey = qualityPreference.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
         let cred = storage.netdiskCredential(for: driveKey).trimmingCharacters(in: .whitespacesAndNewlines)
         let credDigest = SHA256.hash(data: Data(cred.utf8)).prefix(8).map { String(format: "%02x", $0) }.joined()
-        return "\(driveKey)|\(normalizedShareUrl)|\(fid)|\(qualityKey)|\(credDigest)"
+        return "\(CloudTVScope.playbackSubscription)|\(driveKey)|\(normalizedShareUrl)|\(fid)|\(qualityKey)|\(credDigest)"
     }
 
     private func resolveUpstreamShareSingleFlight(

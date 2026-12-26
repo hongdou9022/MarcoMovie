@@ -2864,7 +2864,7 @@ public final class IOSStorageManager: @unchecked Sendable {
             normalized.updated = prevExisting.updated + 1
         }
 
-        if let parsed = CmsSite.parseScopedKey(normalized.site) {
+        if let parsed = CmsSite.parseScopedKey(normalized.site), !parsed.subscriptionId.hasPrefix(CloudTVScope.prefix) {
             let legacySuffixed = "\(parsed.rawKey)_\(parsed.subscriptionId)"
             let bareAllowed = isUnambiguousLegacyRawKeyLocked(parsed.rawKey, forSubscriptionId: parsed.subscriptionId)
             let legacyMatches = historyCache.filter { existing in
@@ -3019,6 +3019,8 @@ public final class IOSStorageManager: @unchecked Sendable {
         isPrivateSpace: Bool = false,
         nowMs: Int64 = Int64(Date().timeIntervalSince1970 * 1000)
     ) -> Bool {
+        guard CloudTVScope.shared.acceptsSite(site),
+              !isPrivateSpace || !site.hasPrefix("sub::cloudtv-managed:") else { return false }
         lock.lock()
         defer { lock.unlock() }
         let targetKey = "\(site)\n\(video.id)"
@@ -3079,7 +3081,12 @@ public final class IOSStorageManager: @unchecked Sendable {
             )
             favoritesCache.insert(fav, at: 0)
             if favoritesCache.count > CmsParser.maxFavoriteEntries {
-                favoritesCache = Array(favoritesCache.prefix(CmsParser.maxFavoriteEntries))
+                var localCount = 0
+                favoritesCache.removeAll { item in
+                    guard !item.site.hasPrefix("sub::cloudtv-managed:") else { return false }
+                    localCount += 1
+                    return localCount > CmsParser.maxFavoriteEntries
+                }
             }
             tombstonesCache["add:\(targetKey)"] = effectiveAddTs
             tombstonesCache.removeValue(forKey: "fav:\(targetKey)")
@@ -3695,7 +3702,14 @@ public final class IOSStorageManager: @unchecked Sendable {
     }
 
     public func preferences() -> PlaybackPreferences {
-        isPrivateSpaceActive ? privatePreferences() : publicPreferences()
+        if isPrivateSpaceActive { return privatePreferences() }
+        var result = publicPreferences()
+        if let ratings = CloudTVScope.shared.profile?.ratings, ratings["managed"] == true {
+            result.heroShowDoubanRating = ratings["douban"] ?? result.heroShowDoubanRating
+            result.heroShowTmdbRating = ratings["tmdb"] ?? result.heroShowTmdbRating
+            result.heroShowRottenTomatoesRating = ratings["rotten"] ?? result.heroShowRottenTomatoesRating
+        }
+        return result
     }
 
     public func updatePublicPreferences(_ transform: (inout PlaybackPreferences) -> Void) {
@@ -4281,7 +4295,11 @@ public final class IOSStorageManager: @unchecked Sendable {
     }
 
     public func mdblistApiKey() -> String {
-        isPrivateSpaceActive ? privateMdblistApiKey() : publicMdblistApiKey()
+        if isPrivateSpaceActive { return privateMdblistApiKey() }
+        if let profile = CloudTVScope.shared.profile {
+            return profile.ratings?["mdblist"] == false ? "" : (profile.mdblist?.apiKey ?? "")
+        }
+        return publicMdblistApiKey()
     }
 
     public func saveMdblistApiKey(_ rawKey: String) {
@@ -5223,7 +5241,17 @@ public final class IOSStorageManager: @unchecked Sendable {
     }
 
     public func loggedInNetdiskDrives() -> [String] {
-        loggedInNetdiskDrives(isPrivate: isPrivateSpaceActive)
+        loggedInNetdiskDrives(subscription:CloudTVScope.playbackSubscription)
+    }
+
+    public func loggedInNetdiskDrives(subscription: String) -> [String] {
+        CloudTVScope.$playbackSubscription.withValue(subscription) {
+            NetdiskProvider.defaultOrder.map(\.rawValue).filter { isNetdiskLoggedIn($0) }
+        }
+    }
+
+    public func isNetdiskLoggedIn(_ drive: String, subscription: String) -> Bool {
+        CloudTVScope.$playbackSubscription.withValue(subscription) { isNetdiskLoggedIn(drive) }
     }
 
     public func loadWebDavConfig() -> WebDavConfig {

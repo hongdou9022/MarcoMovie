@@ -31,6 +31,7 @@ private struct LibraryPage: Decodable {
 /// replace an in-flight request. A crash between server acceptance and persistence replays its bytes.
 public actor CloudTVLibrary {
     public static let shared = CloudTVLibrary()
+    public static var scheduleOwner: String { CloudTVScope.shared.owner ?? "guest" }
     private let root: URL
     private let account = CloudTVAccount.shared
     private var books = [String:CloudTVLedger]()
@@ -46,7 +47,8 @@ public actor CloudTVLibrary {
     }
 
     private func load(_ owner: String) throws {
-        guard !owner.isEmpty, owner.allSatisfy({ $0.isHexDigit }), owner == CloudTVScope.shared.owner else {
+        guard !owner.isEmpty, owner == "guest" || owner.allSatisfy({ $0.isHexDigit }),
+              owner == Self.scheduleOwner else {
             throw CloudTVError.accountChanged
         }
         if books[owner] != nil { return }
@@ -109,6 +111,10 @@ public actor CloudTVLibrary {
             return .init(id: edit.id, title: edit.title.isEmpty ? "记录变更" : edit.title,
                          message: message, revision: book.cursor ?? 0)
         }
+        if owner == "guest" {
+            return CloudTVLibraryStatus(note:"访客排期仅保存在本机，登录后独立管理账号排期。",pending:0,
+                                        conflicts:[],series:book.schedule.items)
+        }
         return CloudTVLibraryStatus(note: notes[owner] ?? "尚未同步", pending: book.queue.count + book.schedule.dirty.count,
                                     conflicts: issues, series: book.schedule.items)
     }
@@ -134,8 +140,9 @@ public actor CloudTVLibrary {
         try load(owner)
         guard !running.contains(owner) else { throw CloudTVError.offline }
         try books[owner]?.schedule.change(item, remove: remove)
+        if owner == "guest" { books[owner]?.schedule.dirty.removeAll() }
         try persist(owner)
-        await synchronize(owner: owner)
+        if owner != "guest" { await synchronize(owner: owner) }
     }
 
     private func object(_ reply: CloudTVRequest.Reply) throws -> [String:Any] {
@@ -197,7 +204,7 @@ public actor CloudTVLibrary {
         }
         guard CloudTVScope.shared.owner == owner else { return }
         notes[owner] = messages.joined(separator: "\n")
-        NotificationCenter.default.post(name: .cloudTVLibraryChanged, object: nil)
+        DispatchQueue.main.async { NotificationCenter.default.post(name: .cloudTVLibraryChanged, object: nil) }
     }
 
     private func exchange(_ owner: String) async throws {

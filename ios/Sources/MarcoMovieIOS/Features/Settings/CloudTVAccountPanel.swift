@@ -10,7 +10,7 @@ final class CloudTVAccountPanel: UITableViewController {
     private var busy = false
     private var note = "登录大会员账号后可更新网站线路。手工资源与本机授权独立保留。"
     private var rows: [String] {
-        user == nil ? ["登录 CloudTV"] : ["刷新网站线路与设置", "账号设备", "扫码登录电视", "输入电视配对码",
+        user == nil ? ["登录 CloudTV","我的追剧"] : ["刷新网站线路与设置", "账号设备", "扫码登录电视", "输入电视配对码",
                                            "记录与同步", "线路评分", "修改密码", "处理设置冲突", "退出账号"]
     }
 
@@ -104,6 +104,10 @@ final class CloudTVAccountPanel: UITableViewController {
     }
     override func tableView(_ tableView:UITableView,didSelectRowAt indexPath:IndexPath){
         tableView.deselectRow(at:indexPath,animated:true)
+        if user == nil && indexPath.row == 1 {
+            navigationController?.pushViewController(CloudTVRecordsPanel(owner:CloudTVLibrary.scheduleOwner,store:store),animated:true)
+            return
+        }
         if user==nil {
             let p=UIAlertController(title:"登录 CloudTV",message:"请输入自己的 HTTPS 数据站地址。",preferredStyle:.alert)
             p.addTextField{$0.placeholder="https://";$0.keyboardType = .URL;$0.autocapitalizationType = .none}
@@ -138,7 +142,7 @@ final class CloudTVAccountPanel: UITableViewController {
         case "线路评分":
             navigationController?.pushViewController(CloudTVRoutePanel(store:store), animated:true)
         case "记录与同步":
-            navigationController?.pushViewController(CloudTVRecordsPanel(owner: owner), animated: true)
+            navigationController?.pushViewController(CloudTVRecordsPanel(owner:owner,store:store), animated: true)
         case "账号设备":
             perform {
                 let devices = try await self.account.registeredDevices()

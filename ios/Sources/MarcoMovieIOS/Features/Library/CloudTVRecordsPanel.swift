@@ -4,16 +4,25 @@ import MarcoIOSCore
 @MainActor
 final class CloudTVRecordsPanel: UITableViewController {
     private let owner: String
+    private let store: AppStateStore
+    private var selectedDay: Int?
+    private var series: [CloudTVSeries] {
+        let all = status?.series ?? []
+        guard let day = selectedDay else { return all }
+        return all.filter { day == 7 ? $0.days == 0 : $0.days & (1 << day) != 0 }
+    }
     private let library = CloudTVLibrary.shared
     private var status: CloudTVLibraryStatus?
     private var busy = false
     private var note: String?
-    private static let days = ["周一","周二","周三","周四","周五","周六","周日"]
+    static let days = ["周一","周二","周三","周四","周五","周六","周日"]
 
-    init(owner: String) {
+    init(owner: String, store: AppStateStore = .shared) {
         self.owner = owner
+        self.store = store
         super.init(style: .insetGrouped)
-        title = "记录与同步"
+        title = owner == "guest" ? "我的追剧" : "记录与同步"
+        navigationItem.rightBarButtonItem = UIBarButtonItem(title:"全部",style:.plain,target:self,action:#selector(filterDay))
     }
     required init?(coder: NSCoder) { return nil }
 
@@ -25,8 +34,22 @@ final class CloudTVRecordsPanel: UITableViewController {
         perform { await self.library.synchronize(owner: self.owner) }
     }
 
+    @objc private func filterDay() {
+        let dialog = UIAlertController(title:"按更新日筛选",message:nil,preferredStyle:.actionSheet)
+        for (index,label) in (Self.days + ["未定档","全部"]).enumerated() {
+            dialog.addAction(UIAlertAction(title:label,style:.default) { [weak self] _ in
+                self?.selectedDay = index == 8 ? nil : index
+                self?.navigationItem.rightBarButtonItem?.title = label
+                self?.tableView.reloadData()
+            })
+        }
+        dialog.addAction(UIAlertAction(title:"取消",style:.cancel))
+        dialog.popoverPresentationController?.barButtonItem = navigationItem.rightBarButtonItem
+        present(dialog,animated:true)
+    }
+
     @objc private func changed() {
-        if CloudTVScope.shared.owner != owner {
+        if CloudTVLibrary.scheduleOwner != owner || store.isPrivacySpaceUnlocked {
             status = nil
             tableView.reloadData()
             navigationController?.popViewController(animated: true)
@@ -34,7 +57,7 @@ final class CloudTVRecordsPanel: UITableViewController {
     }
 
     private func perform(_ action: @escaping () async throws -> Void) {
-        guard !busy, CloudTVScope.shared.owner == owner else { return }
+        guard !busy, !store.isPrivacySpaceUnlocked, CloudTVLibrary.scheduleOwner == owner else { return }
         busy = true
         note = nil
         tableView.reloadData()
@@ -54,17 +77,17 @@ final class CloudTVRecordsPanel: UITableViewController {
         switch section {
         case 0: return 1
         case 1: return status?.conflicts.count ?? 0
-        default: return 1 + (status?.series.count ?? 0)
+        default: return 1 + series.count
         }
     }
 
     override func tableView(_ tableView: UITableView, titleForHeaderInSection section: Int) -> String? {
-        ["网站观影库","待核对 \(status?.conflicts.count ?? 0) 项","我的追剧 · 排期"][section]
+        [owner == "guest" ? "本机排期" : "网站观影库","待核对 \(status?.conflicts.count ?? 0) 项","我的追剧 · 排期"][section]
     }
 
     override func tableView(_ tableView: UITableView, titleForFooterInSection section: Int) -> String? {
         if section == 0 { return note ?? status?.note }
-        return section == 2 ? "轻点剧名选择更新日，可多选。未选择日期表示未定档。" : nil
+        return section == 2 ? "轻点剧名播放、搜索或修改更新日，可多选。未选择日期表示未定档。" : nil
     }
 
     override func tableView(_ tableView: UITableView, cellForRowAt path: IndexPath) -> UITableViewCell {
@@ -75,6 +98,10 @@ final class CloudTVRecordsPanel: UITableViewController {
         cell.accessoryType = .disclosureIndicator
         switch path.section {
         case 0:
+            if owner == "guest" {
+                cell.textLabel?.text = "登录 CloudTV"
+                break
+            }
             cell.textLabel?.text = busy ? "同步中…" : "立即同步"
             cell.detailTextLabel?.text = "历史、收藏、分集进度和排期 · 待处理 \(status?.pending ?? 0) 项"
         case 1:
@@ -83,7 +110,8 @@ final class CloudTVRecordsPanel: UITableViewController {
             cell.detailTextLabel?.text = issue?.message
         default:
             if path.row == 0 { cell.textLabel?.text = "添加追剧" }
-            else if let item = status?.series[path.row - 1] {
+            else if series.indices.contains(path.row - 1) {
+                let item = series[path.row - 1]
                 cell.textLabel?.text = item.title
                 let names = Self.days.enumerated().compactMap { i, name in item.days & (1 << i) != 0 ? name : nil }
                 cell.detailTextLabel?.text = names.isEmpty ? "未定档" : names.joined(separator:"、")
@@ -95,7 +123,11 @@ final class CloudTVRecordsPanel: UITableViewController {
     override func tableView(_ tableView: UITableView, didSelectRowAt path: IndexPath) {
         tableView.deselectRow(at: path, animated: true)
         guard !busy else { return }
-        if path.section == 0 { perform { await self.library.synchronize(owner: self.owner) }; return }
+        if path.section == 0 {
+            if owner == "guest" { navigationController?.pushViewController(CloudTVAccountPanel(store:store),animated:true) }
+            else { perform { await self.library.synchronize(owner:self.owner) } }
+            return
+        }
         if path.section == 1, let issue = status?.conflicts[path.row] {
             let alert = UIAlertController(title: issue.title, message: issue.message, preferredStyle:.alert)
             alert.addAction(UIAlertAction(title: "稍后处理", style: .cancel))
@@ -118,7 +150,27 @@ final class CloudTVRecordsPanel: UITableViewController {
                 self.edit(self.status?.series.first { $0.title == title } ?? CloudTVSeries(title:title, days:0))
             })
             present(form, animated:true)
-        } else if let item = status?.series[path.row - 1] { edit(item) }
+        } else if series.indices.contains(path.row - 1) {
+            let item = series[path.row - 1]
+            let actions = UIAlertController(title:item.title,message:nil,preferredStyle:.alert)
+            if let line = item.site, let vod = item.vod,
+               let site = store.storage.resolveSite(matching:CmsSite.canonicalScopedKey(rawKey:line,subscriptionId:CloudTVScope.prefix + owner),
+                                                    in:store.visibleAvailableSites()) {
+                actions.addAction(UIAlertAction(title:"播放",style:.default) { [weak self] _ in
+                    guard let self, CloudTVScope.shared.accepts(site.subscriptionId) else { return }
+                    let video = CmsVideo(id:vod,title:item.title,poster:"")
+                    let page = VideoDetailViewController(store:self.store,site:site,video:video)
+                    self.navigationController?.pushViewController(page,animated:true)
+                })
+            }
+            actions.addAction(UIAlertAction(title:"按剧名搜索",style:.default) { [weak self] _ in
+                guard let self else { return }
+                self.navigationController?.pushViewController(SearchViewController(store:self.store,initialQuery:item.title),animated:true)
+            })
+            actions.addAction(UIAlertAction(title:"编辑排期",style:.default) { [weak self] _ in self?.edit(item) })
+            actions.addAction(UIAlertAction(title:"取消",style:.cancel))
+            present(actions,animated:true)
+        }
     }
 
     private func edit(_ item: CloudTVSeries) {
@@ -130,7 +182,7 @@ final class CloudTVRecordsPanel: UITableViewController {
     }
 }
 
-private final class CloudTVDayPicker: UITableViewController {
+final class CloudTVDayPicker: UITableViewController {
     private var item: CloudTVSeries
     private let labels: [String]
     private let action: (CloudTVSeries,Bool) -> Void
@@ -176,6 +228,36 @@ private final class CloudTVDayPicker: UITableViewController {
                 self.navigationController?.popViewController(animated:true)
             })
             present(dialog, animated:true)
+        }
+    }
+}
+
+@MainActor
+extension UIViewController {
+    func editCloudTVSchedule(store: AppStateStore, title: String, site: String, vod: String, year: String = "") {
+        guard !store.isPrivacySpaceUnlocked, CloudTVScope.shared.acceptsSite(site) else { return }
+        let owner = CloudTVLibrary.scheduleOwner
+        Task { [weak self] in
+            let library = CloudTVLibrary.shared
+            guard let status = try? await library.status(owner:owner), let self,
+                  self.viewIfLoaded?.window != nil, owner == CloudTVLibrary.scheduleOwner else { return }
+            var seed = CloudTVSeries(title:title,siteKey:site,video:vod,owner:owner,year:year)
+            if let old = status.series.first(where:{ $0.title == seed.title }) {
+                if seed.site == nil { seed = old } else { seed.days = old.days }
+            }
+            let picker = CloudTVDayPicker(seed,labels:CloudTVRecordsPanel.days) { [weak self] value,remove in
+                Task { [weak self] in
+                    guard let self, !store.isPrivacySpaceUnlocked, owner == CloudTVLibrary.scheduleOwner else { return }
+                    do {
+                        try await library.update(value,owner:owner,remove:remove)
+                    } catch {
+                        let alert = UIAlertController(title:"排期未保存",message:"请检查剧名、账号和排期数量后重试。",preferredStyle:.alert)
+                        alert.addAction(UIAlertAction(title:"知道了",style:.default))
+                        self.present(alert,animated:true)
+                    }
+                }
+            }
+            self.navigationController?.pushViewController(picker,animated:true)
         }
     }
 }
