@@ -160,36 +160,44 @@ class ViewingLibrary {
     static boolean canConfirm(Object... args) { return true; }
     static int resume(Object... args) { return -1; }
     static void bindConfirmed(MainActivity a, Object old, Object site, Object v, Runnable r) { throw new AssertionError(); }
-    static void chooseOtherEdition(MainActivity a, Object old, Object site, Object v, Runnable r, Runnable cancel) {
+    static void chooseOtherEdition(MainActivity a, Object old, Object site, Object v,
+            MobileWebsiteDialog sheet, Runnable r, Runnable cancel) {
         throw new AssertionError();
     }
 }
-class AppDialog {
-    static AppDialog progress;
-    static BiConsumer<AppDialog,Integer> review;
+class MobileTheme {
+    int textPrimary;
+    static MobileTheme of(MainActivity a) { return new MobileTheme(); }
+}
+class MobileWebsiteDialog {
+    static MobileWebsiteDialog progress;
+    static BiConsumer<MobileWebsiteDialog,Integer> review;
     static String title;
-    Consumer<AppDialog> dismiss;
+    Consumer<MobileWebsiteDialog> dismissed, cancelled;
     boolean showing;
-    static class Builder {
-        Builder(MainActivity a) {}
-        Builder setTitle(String s) { title = s; return this; }
-        Builder setMessage(String s) { return this; }
-        Builder setView(TextView v) { return this; }
-        Builder setNegativeButton(String s, BiConsumer<AppDialog,Integer> click) { return this; }
-        Builder setPositiveButton(String s, BiConsumer<AppDialog,Integer> click) { return this; }
-        Builder setNeutralButton(String s, BiConsumer<AppDialog,Integer> click) {
-            if ("核对同集版本".equals(s)) review = click;
-            return this;
-        }
-        Builder setOnCancelListener(Consumer<AppDialog> listener) { return this; }
-        AppDialog create() { return progress = new AppDialog(); }
-        void show() {}
+    MobileWebsiteDialog(MainActivity a) {}
+    MobileWebsiteDialog setTitle(String s) { title = s; return this; }
+    MobileWebsiteDialog setMessage(String s) { return this; }
+    MobileWebsiteDialog setView(TextView v) { progress = this; return this; }
+    MobileWebsiteDialog setNegativeButton(String s, BiConsumer<MobileWebsiteDialog,Integer> click) { return this; }
+    MobileWebsiteDialog setPositiveButton(String s, BiConsumer<MobileWebsiteDialog,Integer> click) { return this; }
+    MobileWebsiteDialog setNeutralButton(String s, BiConsumer<MobileWebsiteDialog,Integer> click) {
+        if ("核对同集版本".equals(s)) review = click;
+        return this;
     }
-    void setOnCancelListener(Consumer<AppDialog> listener) {}
-    void setOnDismissListener(Consumer<AppDialog> listener) { dismiss = listener; }
-    void dismiss() { showing = false; dismiss.accept(this); }
+    MobileWebsiteDialog setOnCancelListener(Consumer<MobileWebsiteDialog> listener) { cancelled = listener; return this; }
+    MobileWebsiteDialog setOnDismissListener(Consumer<MobileWebsiteDialog> listener) { dismissed = listener; return this; }
+    void dismiss() {
+        if (!showing) return;
+        showing = false;
+        if (dismissed != null) dismissed.accept(this);
+    }
+    void cancel() {
+        if (showing && cancelled != null) cancelled.accept(this);
+        dismiss();
+    }
     boolean isShowing() { return showing; }
-    void show() { showing = true; }
+    MobileWebsiteDialog show() { showing = true; return this; }
 }
 class MobileHistoryLookup {
     static void test(boolean ok, String message) { if (!ok) throw new AssertionError(message); }
@@ -214,16 +222,17 @@ class MobileHistoryLookup {
         test(!CatalogScreen.retryHistoryStartup(a, a.selected), "duplicate error");
         a.drain();
         test(a.requests == 12 && a.launches == 1 && a.searches == 22 && a.stopped, "one search per site");
-        test(AppDialog.title.contains("详情") && AppDialog.review != null, "preserved review");
+        test(MobileWebsiteDialog.title.contains("详情") && MobileWebsiteDialog.review != null, "preserved review");
         a.engineEpoch++;
-        AppDialog.review.accept(null, 0);
+        MobileWebsiteDialog.review.accept(null, 0);
         a.drain();
         test(a.requests == 12 && a.launches == 1, "old review");
         MainActivity b = begin();
         while (b.queued == null) b.jobs.remove().run();
         FutureTask<Void> pending = b.queued;
         pending.run(); pending.get();
-        AppDialog.progress.dismiss();
+        MobileWebsiteDialog.progress.cancel();
+        test(!MobileWebsiteDialog.progress.isShowing(), "cancel kept progress visible");
         b.drain();
         test(b.launches == 0 && b.stopped && b.historyRecovery == null, "late detail after cancellation");
         MainActivity c = begin();

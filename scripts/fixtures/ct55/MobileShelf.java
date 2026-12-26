@@ -26,6 +26,9 @@
             IO.advance(600);
             require(reads==1 && renders==2,"cached entry missed history");
             verifyCard(2,19000,false);
+            Runnable manualCompletion = this::refreshVisibleLibrary;
+            manualCompletion.run();
+            require(renders==2,"completion redrew projected history");
             libraryEntered(activeTab,activeTab);
             require(alarms.isEmpty(),"repeat commit queued IO");
 
@@ -40,6 +43,8 @@
             log.put(change("favorite","show",null));
             IO.advance(4000);
             require(reads==3 && renders==5 && cards(Prefs.FAVORITES).length()==0,"visible favorites stale");
+            manualCompletion.run();
+            require(renders==5,"completion redrew projected favorites");
             selectLibrarySubTab(2);render();
             require(alarms.isEmpty(),"calendar queued read");
             selectLibrarySubTab(0);render();

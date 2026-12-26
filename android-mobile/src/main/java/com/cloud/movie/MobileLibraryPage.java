@@ -215,9 +215,8 @@ final class MobileLibraryPage {
 
         Runnable records = () -> {
             if (!UiCompat.isAttached(listBody)) return;
-            MobileHistorySettings.showFromLibrary(a, () -> {
-                if (UiCompat.isAttached(listBody)) refreshSubTab.run();
-            });
+            // The projection may have already refreshed this tab before the manual reply.
+            MobileHistorySettings.showFromLibrary(a, shell::refreshVisibleLibrary);
         };
         List<MobileEditorialChrome.TopActionSpec> actions = buildLibraryTopActions(
                 a, records, classicStyle,

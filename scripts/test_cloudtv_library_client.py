@@ -80,6 +80,7 @@ def compile_client(work, edition, baseline, jar):
         shell = (src / "MobileRootShell.java").read_text("utf8")
         page = (src / "MobileLibraryPage.java").read_text("utf8")
         assert "ViewingLibrary.foreground(" not in page and "shell.bindLibraryList(this)" in page
+        assert "MobileHistorySettings.showFromLibrary(a, shell::refreshVisibleLibrary)" in page
         assert "libraryEntered(prevTab, targetTab)" in shell  # committed swipe
         assert shell.count("libraryEntered(prevTab, index)") == 2  # classic and cached slots
         assert "libraryEntered(-1, activeTab)" in shell  # retained shell

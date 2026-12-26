@@ -3108,7 +3108,7 @@ final class MobileRootShell {
         cachedLibraryFavoritesRev = ViewingLibrary.favoritesRevision;
     }
 
-    private void refreshVisibleLibrary() {
+    void refreshVisibleLibrary() {
         if (activeTab != TAB_LIBRARY || refreshLibraryList == null || a.root != shellRoot
                 || a.current == null || a.current.mobileHome != this || a.mobileShell != this) return;
         if ((librarySubTab == 0 && cachedLibraryHistoryRev != WatchHistory.revision())
