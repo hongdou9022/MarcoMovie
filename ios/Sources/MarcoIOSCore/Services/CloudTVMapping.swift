@@ -63,11 +63,14 @@ struct CloudTVMapping: Codable, Sendable {
 
     func canonical(_ label: String) -> String? {
         guard formatVersion == 1, segments.count <= 8, exceptions.count <= 16 else { return nil }
-        let ordinal = label.hasPrefix("ep-") ? String(label.dropFirst(3)) : label
+        let ordinal: String
+        if label.hasPrefix("ep-") { ordinal = String(label.dropFirst(3)) }
+        else if label.hasPrefix("d"), label.count >= 9 { ordinal = String(label.dropFirst()) }
+        else { ordinal = label }
         let exceptions = self.exceptions.filter { $0.from == label || $0.from == ordinal }
         if !exceptions.isEmpty { return exceptions.count == 1 ? exceptions[0].to : nil }
         guard !self.exceptions.contains(where:{ $0.to == label }) else { return nil }
-        if mode == "identity" { return label }
+        if ["identity","date","range","special"].contains(mode) { return label }
         guard mode == "linear", let number = Int(ordinal) else { return nil }
         let matches = segments.filter { $0.valid && $0.from <= number && number <= $0.to }
         guard matches.count == 1, let part = matches.first else { return nil }
@@ -80,7 +83,7 @@ struct CloudTVMapping: Codable, Sendable {
             guard let local = CloudTVEpisode.key(item.from), canonical(local) == episode else { return nil }
             return local
         }
-        if mode == "identity" { return canonical(episode) == episode ? episode : nil }
+        if ["identity","date","range","special"].contains(mode) { return canonical(episode) == episode ? episode : nil }
         guard mode == "linear", episode.first == "s" else { return nil }
         let parts = String(episode.dropFirst()).components(separatedBy:"-e")
         guard parts.count == 2, let season = Int(parts[0]), let n = Int(parts[1]) else { return nil }
@@ -94,16 +97,18 @@ struct CloudTVMapping: Codable, Sendable {
 }
 
 extension CloudTVEntity.Value {
-    var activeBinding: Bool { editionId == "main" && (status == nil || status == "active") }
+    var activeBinding: Bool { editionId != nil && (status == nil || status == "active") }
     var unchangedTimeline: Bool {
-        activeBinding && (scope?.kind ?? "whole") == "whole" && (mapping ?? .identity).unmodified
+        activeBinding && editionId == "main" && (scope?.kind ?? "whole") == "whole" && (mapping ?? .identity).unmodified
     }
     func canonical(_ key: String) -> String? {
-        guard activeBinding, scope?.accepts(key) != false else { return nil }
-        return (mapping ?? .identity).canonical(key)
+        guard activeBinding, let target = (mapping ?? .identity).canonical(key) else { return nil }
+        if mapping?.exceptions.contains(where: { $0.to == target }) == true { return target }
+        let scoped = scope?.kind == "season" && mapping?.mode == "linear" ? target : key
+        return scope?.accepts(scoped) == false ? nil : target
     }
     func local(_ episode: String) -> String? {
-        guard activeBinding, let key = (mapping ?? .identity).local(episode), scope?.accepts(key) != false else { return nil }
+        guard activeBinding, let key = (mapping ?? .identity).local(episode), canonical(key) == episode else { return nil }
         return key
     }
 }

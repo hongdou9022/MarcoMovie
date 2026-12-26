@@ -85,7 +85,7 @@ final class CloudTVRecordsPanel: UITableViewController {
 
     override func tableView(_ tableView: UITableView, numberOfRowsInSection section: Int) -> Int {
         switch section {
-        case 0: return owner == "guest" ? 1 : 2
+        case 0: return owner == "guest" ? 1 : 3
         case 1: return status?.conflicts.count ?? 0
         default: return 1 + series.count
         }
@@ -110,6 +110,10 @@ final class CloudTVRecordsPanel: UITableViewController {
         case 0:
             if owner == "guest" {
                 cell.textLabel?.text = "登录 CloudTV"
+                break
+            }
+            if path.row == 2 {
+                cell.textLabel?.text = "管理收藏、历史与来源"
                 break
             }
             if path.row == 1 {
@@ -147,7 +151,9 @@ final class CloudTVRecordsPanel: UITableViewController {
         guard !busy else { return }
         if path.section == 0 {
             if owner == "guest" { navigationController?.pushViewController(CloudTVAccountPanel(store:store),animated:true) }
-            else if path.row == 1 {
+            else if path.row == 2 {
+                navigationController?.pushViewController(CloudTVManagementPanel(owner: owner, store: store), animated: true)
+            } else if path.row == 1 {
                 store.checkSeries(owner: owner, force: true)
                 tableView.reloadData()
             } else { perform { await self.library.synchronize(owner:self.owner) } }
@@ -156,7 +162,7 @@ final class CloudTVRecordsPanel: UITableViewController {
         if path.section == 1, let issue = status?.conflicts[path.row] {
             let alert = UIAlertController(title: issue.title, message: issue.message, preferredStyle:.alert)
             alert.addAction(UIAlertAction(title: "稍后处理", style: .cancel))
-            for local in [false,true] {
+            for local in issue.canReplay ? [false,true] : [false] {
                 alert.addAction(UIAlertAction(title: local ? "提交本机这项变更" : "采用网站记录", style: .default) { [weak self] _ in
                     guard let self else { return }
                     self.perform { try await self.library.resolve(issue, owner:self.owner, keepLocal:local) }

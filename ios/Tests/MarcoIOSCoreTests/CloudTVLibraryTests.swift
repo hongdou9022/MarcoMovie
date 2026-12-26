@@ -9,6 +9,43 @@ final class CloudTVLibraryTests: XCTestCase {
         return try XCTUnwrap(CloudTVEdit.make(.play, site:site, vod:"42", title:item.title, owner:"a", item:item))
     }
 
+    func testDatesSpecialsAndExplicitSourceCoordinates() throws {
+        XCTAssertNil(CloudTVEpisode.key("20250229"))
+        XCTAssertEqual(CloudTVEpisode.key("2024-02-29-a"),"d20240229-a")
+        XCTAssertEqual(CloudTVEpisode.key("SP01"),"sp01")
+        let rule = CloudTVMapping(formatVersion:1,mode:"explicit",segments:[],exceptions:[
+            .init(from:"1",to:"sp01"), .init(from:"20240229-a",to:"leap")
+        ])
+        XCTAssertEqual(rule.local("leap"),"d20240229-a")
+        XCTAssertEqual(rule.local("sp01"),"ep-1")
+        XCTAssertNil(rule.canonical("ep-2"))
+    }
+
+    func testManagementPinsRevisionAndNeverGuessesOnAStaleSplit() throws {
+        let media = UUID().uuidString.lowercased(), other = UUID().uuidString.lowercased()
+        let source = UUID().uuidString.lowercased()
+        var book = CloudTVLedger()
+        book.cursor = 9
+        book.schema = 2
+        for id in [media, other] {
+            book.entities["media:"+id] = CloudTVEntity(kind:"media",key:id,revision:3,deleted:false,
+                                                       value:.init(mediaId:id,title:"示例"))
+        }
+        book.entities["source:"+source] = CloudTVEntity(kind:"source",key:source,revision:7,deleted:false,
+            value:.init(mediaId:media,lineId:"one",vodId:"42",sourceId:source,editionId:"cut"))
+        let edit = try book.managementEdit(.split(source,target:other,first:1,boundary:10,last:20),version:9)
+        let batch = try XCTUnwrap(book.batch(for:edit,seq:1))
+        let payload = try XCTUnwrap(JSONSerialization.jsonObject(with:batch.data) as? [String:Any])
+        let op = try XCTUnwrap((payload["operations"] as? [[String:Any]])?.first)
+        XCTAssertEqual(op["type"] as? String,"source.split")
+        XCTAssertEqual(op["baseRevision"] as? Int,7)
+        XCTAssertEqual((op["parts"] as? [[String:Any]])?.count,2)
+        XCTAssertThrowsError(try book.managementEdit(.merge(media,target:other),version:9))
+        XCTAssertThrowsError(try book.managementEdit(.split(source,target:other,first:1,boundary:10,last:9),version:9))
+        book.cursor = 10
+        XCTAssertThrowsError(try book.batch(for:edit,seq:1))
+    }
+
     func testCoordinatesNeverBorrowAnIndex() {
         let episodes = ["第3集","第1集","第2集"].map { CmsEpisode(name:$0, url:"") }
         XCTAssertEqual(CloudTVEpisode.index("EP02", in: episodes), 2)

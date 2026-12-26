@@ -5,7 +5,17 @@ public enum CloudTVEpisode {
     public static func key(_ raw: String) -> String? {
         let name = raw.precomposedStringWithCompatibilityMapping.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
         if name == "正片" || name == "feature" { return "feature" }
-        if name.range(of: #"^s[0-9]{1,3}e[0-9]{1,5}$"#, options: .regularExpression) != nil { return name }
+        if name.range(of: #"^s[0-9]{1,3}-?e[0-9]{1,6}$"#, options: .regularExpression) != nil { return name }
+        if name.range(of: #"^(sp|special|ova|oad)-?[0-9]{1,5}$"#, options: .regularExpression) != nil { return name }
+        if name.range(of: #"^d?[0-9]{4}[-.]?[0-9]{2}[-.]?[0-9]{2}(-(a|b|full|extra|pure))?$"#, options: .regularExpression) != nil {
+            let digits = name.filter(\.isNumber)
+            let date = DateComponents(year:Int(digits.prefix(4)), month:Int(digits.dropFirst(4).prefix(2)), day:Int(digits.suffix(2)))
+            var calendar = Calendar(identifier:.gregorian)
+            calendar.timeZone = TimeZone(secondsFromGMT:0)!
+            guard date.isValidDate(in:calendar) else { return nil }
+            let suffix = name.reversed().prefix(while: { $0.isLetter }).reversed()
+            return "d" + digits + (suffix.isEmpty ? "" : "-" + String(suffix))
+        }
         if name.range(of: #"^(第|ep-?|episode\s*)?[0-9]{1,5}[集话話期]?$"#, options: .regularExpression) != nil,
            let number = Int(name.filter(\.isNumber)) { return "ep-\(number)" }
         return nil
@@ -24,7 +34,7 @@ public enum CloudTVEpisode {
 }
 
 struct CloudTVEdit: Codable, Sendable {
-    enum Kind: String, Codable { case play, add, remove, hide }
+    enum Kind: String, Codable { case play, add, remove, hide, manage }
     var id = UUID().uuidString.lowercased()
     var kind: Kind
     var line: String
@@ -35,9 +45,11 @@ struct CloudTVEdit: Codable, Sendable {
     var duration = 0
     var observed: Int = 0
     var conflict: String?
-    var target: String { line + "\n" + vod }
+    var management: Data?
+    var target: String { kind == .manage ? id : line + "\n" + vod }
     var slot: String {
         switch kind {
+        case .manage: return id
         case .play: return target + "\n" + episode
         case .hide: return target + "\nhide"
         case .add, .remove: return target + "\nfavorite"
@@ -71,6 +83,8 @@ struct CloudTVEntity: Codable, Sendable {
         var vodId: String?
         var matchType: String?
         var status: String?
+        var reasonCode: String?
+        var pinnedRank: Int?
         var sourceId: String?
         var scope: CloudTVRange?
         var mapping: CloudTVMapping?
@@ -150,7 +164,7 @@ struct CloudTVLedger: Codable {
     func sources(_ edit: CloudTVEdit) -> [CloudTVEntity] {
         entities.values.filter {
             $0.kind == "source" && $0.value?.lineId == edit.line && $0.value?.vodId == edit.vod
-                && $0.value?.editionId == "main" && !$0.deleted
+                && $0.value?.editionId != nil && !$0.deleted
         }
     }
 
@@ -161,16 +175,26 @@ struct CloudTVLedger: Codable {
         return rows.count == 1 ? rows.first : nil
     }
 
-    func progress(_ media: String, _ episode: String) -> CloudTVEntity? {
+    func progress(_ media: String, _ episode: String, edition: String = "main") -> CloudTVEntity? {
         entities.values.first {
             $0.kind == "progress" && $0.value?.mediaId == media && $0.value?.episodeId == episode
-                && $0.value?.editionId == "main" && !$0.deleted
+                && $0.value?.editionId == edition && !$0.deleted
         }
     }
 
     /// No title-only associations. On an old baseline a changed target needs an explicit decision.
     func batch(for edit: CloudTVEdit, seq: Int) throws -> CloudTVBatch? {
         guard let cursor else { throw CloudTVError.invalid }
+        if edit.kind == .manage {
+            guard edit.observed == cursor, let raw = edit.management,
+                  let ops = try JSONSerialization.jsonObject(with: raw) as? [[String:Any]],
+                  (1...8).contains(ops.count), ops.allSatisfy({ $0["observedRevision"] as? Int == cursor })
+            else { throw CloudTVError.status(409) }
+            let id = UUID().uuidString.lowercased()
+            let body: [String:Any] = ["schemaVersion":schema ?? 1, "cursor":cursor, "batchId":id, "deviceSeq":seq, "operations":ops]
+            return CloudTVBatch(editID:edit.id, batchID:id, deviceSeq:seq,
+                                data:try JSONSerialization.data(withJSONObject:body, options:.sortedKeys), session:nil, takeover:false)
+        }
         let source = binding(edit)
         if source == nil && !sources(edit).isEmpty { throw CloudTVError.status(409) }
         if schema == 2, let source, source.revision > edit.observed { throw CloudTVError.status(409) }
@@ -178,7 +202,8 @@ struct CloudTVLedger: Codable {
         let media = source?.value?.mediaId ?? UUID().uuidString.lowercased()
         let history = entities["history:" + media]
         let favorite = entities["favorite:" + media]
-        let prior = progress(media, episode)
+        let edition = source?.value?.editionId ?? "main"
+        let prior = progress(media, episode, edition: edition)
         let targets = edit.kind == .play ? [history, prior] : [edit.kind == .hide ? history : favorite]
         if targets.contains(where: { ($0?.revision ?? 0) > edit.observed }) {
             throw CloudTVError.status(409)
@@ -202,6 +227,7 @@ struct CloudTVLedger: Codable {
         var session: String?
         var takeover = false
         switch edit.kind {
+        case .manage: throw CloudTVError.invalid
         case .add, .remove:
             guard (favorite?.value != nil) != (edit.kind == .add) else { return nil }
             ops.append(op(edit.kind == .add ? "favorite.add" : "favorite.remove", favorite?.revision ?? 0))
@@ -222,20 +248,20 @@ struct CloudTVLedger: Codable {
             // Suppress it so the next real tick never reuses that sequence.
             if same && !restart && !complete && edit.position == oldPosition &&
                 (edit.duration == 0 || edit.duration == previous?.durationMs) &&
-                history?.value?.episodeId == episode && history?.value?.lineId == edit.line &&
+                history?.value?.editionId == edition && history?.value?.episodeId == episode && history?.value?.lineId == edit.line &&
                 history?.value?.hidden != true { return nil }
             let pos = restart ? 0 : (takeover ? oldPosition : edit.position)
             let duration = takeover ? (previous?.durationMs ?? 0) : edit.duration
-            var fields: [String:Any] = ["editionId":"main", "episodeId":episode, "positionMs":pos,
+            var fields: [String:Any] = ["editionId":edition, "episodeId":episode, "positionMs":pos,
                                         "playSessionId":sid, "sessionSeq":takeover ? 1 : (previous?.sessionSeq ?? 0) + 1]
             fields["durationMs"] = duration > 0 ? duration as Any : NSNull()
             let type = restart ? "progress.restart" : (complete && !takeover ? "progress.complete" : "progress.update")
             if type == "progress.update" {
                 fields["intent"] = takeover ? "takeover" : (pos < oldPosition ? "seek" : "tick")
             }
-            if !takeover && (history?.value?.episodeId != episode || history?.value?.lineId != edit.line
+            if !takeover && (history?.value?.editionId != edition || history?.value?.episodeId != episode || history?.value?.lineId != edit.line
                              || history?.value?.hidden == true || previous?.positionMs != pos) {
-                ops.append(op("history.update", history?.revision ?? 0, ["lineId":edit.line,"editionId":"main","episodeId":episode]))
+                ops.append(op("history.update", history?.revision ?? 0, ["lineId":edit.line,"editionId":edition,"episodeId":episode]))
             }
             ops.append(op(type, prior?.revision ?? 0, fields))
         }

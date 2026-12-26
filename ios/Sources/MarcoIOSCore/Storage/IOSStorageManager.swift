@@ -6191,12 +6191,12 @@ extension IOSStorageManager {
         var sources = [String:[CloudTVEntity.Value]]()
         var positions = [String:CloudTVEntity.Value]()
         for row in book.entities.values {
-            guard let value = row.value, let media = value.mediaId, value.editionId == "main" else { continue }
+            guard let value = row.value, let media = value.mediaId, let edition = value.editionId else { continue }
             if row.kind == "source", value.status == nil || value.status == "active", let line = value.lineId, let vod = value.vodId,
                CloudTVEpisode.safe(line, limit: 128), CloudTVEpisode.safe(vod, limit: 256) {
                 sources[media, default: []].append(value)
             } else if row.kind == "progress", let episode = value.episodeId {
-                positions[media + "\n" + episode] = value
+                positions[media + "\n" + edition + "\n" + episode] = value
             }
         }
         let protected = Set(book.queue.map(\.target))
@@ -6208,7 +6208,7 @@ extension IOSStorageManager {
             let history = book.entities["history:" + media]?.value
             let ordered = candidates.sorted { ($0.lineId ?? "") < ($1.lineId ?? "") }
             let matches = ordered.filter { candidate in
-                guard let history, let episode = history.episodeId, candidate.local(episode) != nil else { return false }
+                guard let history, candidate.editionId == history.editionId, let episode = history.episodeId, candidate.local(episode) != nil else { return false }
                 if let sid = history.sourceId { return candidate.sourceId == sid }
                 return candidate.lineId == history.lineId
             }
@@ -6221,8 +6221,8 @@ extension IOSStorageManager {
             if let fav = book.entities["favorite:" + media]?.value {
                 projectedFavorites.append(FavoriteItem(site:site, id:vod, title:title, updated:fav.addedAt ?? 0))
             }
-            guard let h = history, h.hidden != true, h.editionId == "main", let ep = h.episodeId,
-                  let p = positions[media + "\n" + ep], let pos = p.positionMs,
+            guard let h = history, h.hidden != true, let edition = h.editionId, source.editionId == edition, let ep = h.episodeId,
+                  let p = positions[media + "\n" + edition + "\n" + ep], let pos = p.positionMs,
                   matches.count == 1 || (h.sourceId == nil && ordered.count == 1 && h.lineId == nil),
                   let local = source.local(ep) else { continue }
             let label = local.hasPrefix("ep-") ? "第" + local.dropFirst(3) + "集" : local == "feature" ? "正片" : local

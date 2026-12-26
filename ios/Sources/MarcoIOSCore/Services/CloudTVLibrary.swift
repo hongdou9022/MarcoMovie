@@ -6,6 +6,7 @@ public struct CloudTVLibraryStatus: Sendable {
         public let title: String
         public let message: String
         public let revision: Int
+        public let canReplay: Bool
     }
     public let note: String
     public let pending: Int
@@ -107,11 +108,11 @@ public actor CloudTVLibrary {
             if edit.kind == .play {
                 let binding = book.binding(edit)?.value
                 let media = binding?.mediaId ?? ""
-                let remote = book.progress(media,binding?.canonical(edit.episode) ?? edit.episode)?.value?.positionMs
+                let remote = book.progress(media,binding?.canonical(edit.episode) ?? edit.episode, edition: binding?.editionId ?? "main")?.value?.positionMs
                 message += "\n\(edit.episode) · 本机 \(edit.position / 1000) 秒 · 网站 " + (remote.map { "\($0 / 1000) 秒" } ?? "无进度")
             }
             return .init(id: edit.id, title: edit.title.isEmpty ? "记录变更" : edit.title,
-                         message: message, revision: book.cursor ?? 0)
+                         message: message, revision: book.cursor ?? 0, canReplay: edit.kind != .manage)
         }
         if owner == "guest" {
             return CloudTVLibraryStatus(note:"访客排期仅保存在本机，登录后独立管理账号排期。",pending:0,
@@ -127,6 +128,7 @@ public actor CloudTVLibrary {
               let index = book.queue.firstIndex(where: { $0.id == issue.id && $0.conflict != nil }),
               book.frozen?.editID != issue.id else { throw CloudTVError.accountChanged }
         if keepLocal {
+            guard book.queue[index].kind != .manage else { throw CloudTVError.invalid }
             book.queue[index].observed = issue.revision
             book.queue[index].conflict = nil
         } else {
@@ -136,6 +138,24 @@ public actor CloudTVLibrary {
         books[owner] = book
         try persist(owner)
         await synchronize(owner: owner, includeSchedule: false)
+    }
+
+    public func collection(owner: String) throws -> CloudTVCollection {
+        try load(owner)
+        guard let book = books[owner] else { throw CloudTVError.invalid }
+        return try book.collection()
+    }
+
+    public func manage(_ command: CloudTVManagement, owner: String, revision: Int) async throws {
+        try load(owner)
+        guard owner != "guest", var book = books[owner], book.queue.isEmpty, book.frozen == nil,
+              !running.contains(owner) else { throw CloudTVError.offline }
+        let edit = try book.managementEdit(command, version: revision)
+        book.enqueue(edit)
+        books[owner] = book
+        try persist(owner)
+        await synchronize(owner: owner, includeSchedule: false)
+        guard books[owner]?.queue.contains(where: { $0.id == edit.id }) == false else { throw CloudTVError.offline }
     }
 
     public func update(_ item: CloudTVSeries, owner: String, remove: Bool) async throws {

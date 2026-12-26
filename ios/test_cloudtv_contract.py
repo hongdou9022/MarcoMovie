@@ -128,7 +128,8 @@ let state = empty, rows = [], seq = 0;
 function tx(operations, device='iphone',schemaVersion=1) {
   const b = {schemaVersion,cursor:state.revision,deviceSeq:++seq,batchId:crypto.randomUUID(),operations};
   validate(b);
-  const p = new Plan(state, rows, device, Date.now(), new Set(['one']), 0);
+  const count = rows.filter(r=>r.kind==='progress'&&r.media===operations[0]?.mediaId&&r.body).length;
+  const p = new Plan(state, rows, device, Date.now(), new Set(['one']), count);
   p.run(b);
   state = p.s;
   rows = Array.from(p.rows.values());
@@ -150,6 +151,10 @@ tx([op('history.remove',1,{clearProgress:false})]);
 assert.equal(state.history,0);
 assert.equal(state.progress,1);
 assert.equal(state.favorites,1);
+tx([op('favorite.pin',2,{pinnedRank:1})]);
+assert.equal(state.pinned,1);
+tx([op('progress.clear',state.revision,{scope:'media'})]);
+assert.equal(state.progress,0);
 assert.throws(()=>tx([op('source.bind',0,{lineId:'one',vodId:'https://example.invalid',editionId:'main',matchType:'confirmed'})]));
 state = empty; rows = []; seq = 0;
 const identity = {formatVersion:1,mode:'identity',segments:[],exceptions:[]};
@@ -165,6 +170,19 @@ const saved = {sourceId:source.key,sourceRevision:source.rev};
 tx([op('progress.update',1,{...pos,...saved,sessionSeq:2,positionMs:30000})],'ipad',2);
 assert.equal(rows.find(row=>row.kind==='progress').body.positionMs,30000);
 assert.throws(()=>tx([op('progress.update',2,{...pos,...saved,sourceRevision:2,sessionSeq:3})],'ipad',2));
+const sid = {sourceId:source.key};
+tx([op('source.review',1,{...sid,action:'dispute',reasonCode:'wrong_binding'})],'iphone',2);
+assert.equal(rows.find(row=>row.kind==='source').body.status,'disputed');
+tx([op('source.review',3,{...sid,action:'confirm',reasonCode:'manual_confirm'})],'ipad',2);
+tx([op('source.map',4,{...sid,mapping:identity,mediaRevision:1,ruleVersion:1,evidence:['manual']})],'ipad',2);
+const other=crypto.randomUUID();
+tx([op('media.upsert',0,{mediaId:other,title:'后篇',mediaType:'other',season:null,year:null,externalIds:{}}),op('favorite.add',0,{mediaId:other})],'ipad',2);
+const part=(id,from,to)=>({mediaId:id,mediaRevision:rows.find(r=>r.kind==='media'&&r.key===id).rev,
+    scope:{kind:'absolute',from,to},mapping:identity,matchType:'confirmed',evidence:['manual']});
+const revision=rows.find(r=>r.kind==='source').rev;
+tx([op('source.split',revision,{...sid,parts:[part(mediaId,1,10),part(other,11,20)]})],'ipad',2);
+assert.equal(rows.filter(r=>r.kind==='source'&&r.body).length,2);
+assert.throws(()=>tx([op('media.merge',1,{targetMediaId:other,targetRevision:1,confirmed:true})],'ipad',2));
 """], cwd=tmp, capture_output=True, text=True, encoding="utf-8")
             self.assertEqual(result.returncode, 0, result.stderr)
 
