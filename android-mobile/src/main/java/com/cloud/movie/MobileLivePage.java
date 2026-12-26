@@ -878,6 +878,21 @@ final class MobileLivePage {
         return ch.streams.get(0);
     }
 
+    /** A refreshed channel name alone does not identify the request held by the player. */
+    static boolean shouldReconnectRefreshedPreview(
+            boolean previewActive,
+            boolean sameChannel,
+            LiveCatalog.Stream previous,
+            LiveCatalog.Stream refreshed) {
+        if (refreshed == null) return false;
+        return !previewActive
+                || !sameChannel
+                || previous == null
+                || !java.util.Objects.equals(previous.url, refreshed.url)
+                || !previous.headers.equals(refreshed.headers)
+                || !previous.options.equals(refreshed.options);
+    }
+
     private MobileLivePage() {}
 
     private static final int CHANNEL_RENDER_BATCH = 60;
@@ -1244,6 +1259,22 @@ final class MobileLivePage {
         final Runnable[] rebuildColumnsRef = {null};
         final Runnable[] scrollActiveChannelIntoViewRef = {null};
         final Runnable[] adoptReturnHandoffRef = {null};
+
+        final Runnable rememberPreparedPreview =
+                () -> {
+                    if (!previewPrepared[0] || curChannel[0] == null || curStream[0] == null) return;
+                    int groupIndex =
+                            catHolder[0] != null
+                                    ? catHolder[0].groups.indexOf(curPreviewGroup[0])
+                                    : -1;
+                    saveLastChannel(
+                            a,
+                            curSource[0],
+                            curPreviewGroup[0],
+                            groupIndex,
+                            curChannel[0],
+                            curStream[0]);
+                };
 
         final Runnable cancelPreviewStallTimers =
                 () -> {
@@ -1781,6 +1812,7 @@ final class MobileLivePage {
                                                     true);
                                             previewActivePlayback[0] = true;
                                             player.start();
+                                            rememberPreparedPreview.run();
                                             schedulePreviewHealthyResetRef[0].run();
                                             a.syncAutoPip();
                                         });
@@ -3552,13 +3584,19 @@ final class MobileLivePage {
                                                             : null;
                                             LiveCatalog.Stream reboundSt =
                                                     resolveRestoredStream(rebound, synth);
+                                            boolean reconnectPreview =
+                                                    shouldReconnectRefreshedPreview(
+                                                            wasPreviewActive,
+                                                            matchedSameChannel,
+                                                            curStream[0],
+                                                            reboundSt);
                                             if (reboundSt != null) curStream[0] = reboundSt;
                                             fsBtn.setVisibility(View.VISIBLE);
                                             lineBtn.setVisibility(
                                                     rebound.streams.size() > 1
                                                             ? View.VISIBLE
                                                             : View.GONE);
-                                            if (!matchedSameChannel && wasPreviewActive) {
+                                            if (reconnectPreview) {
                                                 startPreview.run();
                                             }
                                         }

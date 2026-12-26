@@ -853,24 +853,21 @@ public final class LiveEpgService {
             throw new IOException("EPG 节目单地址无效");
         }
         String normUrl = Cms.normalizeHttp(epgUrl.trim());
-        synchronized (CACHE) {
-            CachedGuide hit = CACHE.get(normUrl);
-            if (hit != null && nowMs - hit.fetchedAt < CACHE_TTL_MS) {
-                return hit.guide;
-            }
-        }
+        Guide hit = peekMemoryCached(normUrl, nowMs);
+        if (hit != null) return hit;
         byte[] rawBytes = downloadBytes(normUrl, Collections.emptyMap());
         Guide guide = parseXmltv(rawBytes, nowMs);
-        synchronized (CACHE) {
-            if (CACHE.size() >= 6) CACHE.clear();
-            CACHE.put(normUrl, new CachedGuide(guide, nowMs));
-        }
+        putMemoryCached(normUrl, guide, nowMs);
         return guide;
     }
 
     static Guide peekMemoryCached(String urlSpec, long nowMs) {
+        return peekMemoryCached(urlSpec, Collections.emptyMap(), nowMs);
+    }
+
+    static Guide peekMemoryCached(String urlSpec, Map<String, String> headers, long nowMs) {
         if (urlSpec == null || urlSpec.trim().isEmpty()) return null;
-        String key = urlSpec.trim();
+        String key = requestCacheKey(urlSpec, headers);
         synchronized (CACHE) {
             CachedGuide hit = CACHE.get(key);
             if (hit != null && nowMs - hit.fetchedAt < CACHE_TTL_MS) {
@@ -881,29 +878,50 @@ public final class LiveEpgService {
     }
 
     static void putMemoryCached(String urlSpec, Guide guide, long nowMs) {
+        putMemoryCached(urlSpec, Collections.emptyMap(), guide, nowMs);
+    }
+
+    static void putMemoryCached(
+            String urlSpec, Map<String, String> headers, Guide guide, long nowMs) {
         if (urlSpec == null || urlSpec.trim().isEmpty() || guide == null || guide.isEmpty()) return;
         synchronized (CACHE) {
             if (CACHE.size() >= 6) CACHE.clear();
-            CACHE.put(urlSpec.trim(), new CachedGuide(guide, nowMs));
+            CACHE.put(requestCacheKey(urlSpec, headers), new CachedGuide(guide, nowMs));
         }
     }
 
     /** Reads a fresh disk snapshot. The caller can display it while a network refresh runs. */
     static synchronized Guide readCached(String url, File cacheDir, long nowMs) {
-        return readCachedWithin(url, cacheDir, nowMs, CACHE_TTL_MS);
+        return readCached(url, Collections.emptyMap(), cacheDir, nowMs);
+    }
+
+    static synchronized Guide readCached(
+            String url, Map<String, String> headers, File cacheDir, long nowMs) {
+        return readCachedWithin(url, headers, cacheDir, nowMs, CACHE_TTL_MS);
     }
 
     static synchronized Guide readStaleCached(String url, File cacheDir, long nowMs) {
-        return readCachedWithin(url, cacheDir, nowMs, STALE_DISK_TTL_MS);
+        return readStaleCached(url, Collections.emptyMap(), cacheDir, nowMs);
+    }
+
+    static synchronized Guide readStaleCached(
+            String url, Map<String, String> headers, File cacheDir, long nowMs) {
+        return readCachedWithin(url, headers, cacheDir, nowMs, STALE_DISK_TTL_MS);
     }
 
     static synchronized boolean isDiskCacheFresh(String url, File cacheDir, long nowMs) {
-        File file = cacheFile(url, cacheDir);
+        return isDiskCacheFresh(url, Collections.emptyMap(), cacheDir, nowMs);
+    }
+
+    static synchronized boolean isDiskCacheFresh(
+            String url, Map<String, String> headers, File cacheDir, long nowMs) {
+        File file = cacheFile(url, headers, cacheDir);
         return file != null && file.isFile() && (nowMs - file.lastModified()) < CACHE_TTL_MS;
     }
 
-    private static Guide readCachedWithin(String url, File cacheDir, long nowMs, long maxAgeMs) {
-        File file = cacheFile(url, cacheDir);
+    private static Guide readCachedWithin(
+            String url, Map<String, String> headers, File cacheDir, long nowMs, long maxAgeMs) {
+        File file = cacheFile(url, headers, cacheDir);
         if (file == null || !file.isFile() || nowMs - file.lastModified() >= maxAgeMs) return null;
         try (InputStream in = new FileInputStream(file)) {
             byte[] raw = readBounded(in, MAX_COMPRESSED_BYTES);
@@ -987,8 +1005,8 @@ public final class LiveEpgService {
                     Future<LoadedGuideBytes> done = ecs.take();
                     LoadedGuideBytes loaded = done.get();
                     if (loaded != null && loaded.guide != null) {
-                        writeCache(cacheFile(urlSpec, cacheDir), loaded.raw, nowMs);
-                        putMemoryCached(urlSpec, loaded.guide, nowMs);
+                        writeCache(cacheFile(urlSpec, headers, cacheDir), loaded.raw, nowMs);
+                        putMemoryCached(urlSpec, headers, loaded.guide, nowMs);
                         return loaded.guide;
                     }
                 } catch (InterruptedException interrupted) {
@@ -1067,8 +1085,8 @@ public final class LiveEpgService {
                                 XMLTV_READ_TIMEOUT_MS);
                 Guide guide = parseXmltv(raw, nowMs);
                 if (!guide.isEmpty() || guide.truncated()) {
-                    writeCache(cacheFile(urlSpec, cacheDir), raw, nowMs);
-                    putMemoryCached(urlSpec, guide, nowMs);
+                    writeCache(cacheFile(urlSpec, headers, cacheDir), raw, nowMs);
+                    putMemoryCached(urlSpec, headers, guide, nowMs);
                     return guide;
                 }
                 lastError = new IOException("EPG 节目单为空或格式不受支持");
@@ -1080,13 +1098,48 @@ public final class LiveEpgService {
         throw new IOException("EPG 节目单加载失败");
     }
 
-    private static File cacheFile(String url, File cacheDir) {
+    // Include every mirror and request header: the same endpoint can serve different guides.
+    // Length prefixes avoid ambiguous separators; header names are case-insensitive on the wire.
+    private static String requestCacheKey(String urlSpec, Map<String, String> headers) {
+        StringBuilder key = new StringBuilder("epg-request-v2|");
+        for (String url : urlSpec.trim().split("[,\\s]+")) {
+            if (url.isEmpty()) continue;
+            String normalized;
+            try {
+                normalized = Cms.normalizeHttp(url);
+            } catch (Exception invalid) {
+                normalized = url;
+            }
+            key.append(normalized.length()).append(':').append(normalized);
+        }
+        Map<String, String> normalizedHeaders = new java.util.TreeMap<>();
+        if (headers != null) {
+            for (Map.Entry<String, String> header : headers.entrySet()) {
+                if (header.getKey() == null) continue;
+                String name = header.getKey().toLowerCase(Locale.ROOT);
+                if ("ua".equals(name)) name = "user-agent";
+                if ("referrer".equals(name)) name = "referer";
+                // The downloader applies headers in insertion order; the final case/alias wins.
+                normalizedHeaders.put(name, header.getValue() == null ? "" : header.getValue());
+            }
+        }
+        key.append('|');
+        for (Map.Entry<String, String> header : normalizedHeaders.entrySet()) {
+            String name = header.getKey();
+            String value = header.getValue();
+            key.append(name.length()).append(':').append(name);
+            key.append(value.length()).append(':').append(value);
+        }
+        return key.toString();
+    }
+
+    private static File cacheFile(String url, Map<String, String> headers, File cacheDir) {
         if (cacheDir == null || url == null || url.trim().isEmpty()) return null;
         String first = url.trim().split("[,\\s]+")[0].trim();
         if (!Cms.isHttp(first) || isPerChannelEpgUrl(first)) return null;
         try {
             byte[] digest = MessageDigest.getInstance("SHA-1").digest(
-                    Cms.normalizeHttp(first).getBytes(StandardCharsets.UTF_8));
+                    requestCacheKey(url, headers).getBytes(StandardCharsets.UTF_8));
             StringBuilder name = new StringBuilder(43);
             for (byte value : digest) {
                 name.append(Character.forDigit((value >>> 4) & 15, 16));
@@ -1688,7 +1741,8 @@ public final class LiveEpgService {
         String canonical =
                 LiveQualityPolicy.canonicalChannelName(
                         tvgName != null && !tvgName.trim().isEmpty() ? tvgName : channelName);
-        String cacheKey = templateUrl.trim() + "|" + compactMatchKey(canonical) + "|" + dateYmd;
+        String cacheKey = requestCacheKey(templateUrl, headers)
+                + "|" + compactMatchKey(canonical) + "|" + dateYmd;
         long now = System.currentTimeMillis();
         synchronized (CHANNEL_CACHE) {
             CachedChannelPrograms hit = CHANNEL_CACHE.get(cacheKey);
@@ -1720,6 +1774,7 @@ public final class LiveEpgService {
         }
 
         List<Program> found = Collections.emptyList();
+        boolean requestFailed = false;
         int tried = 0;
         for (String queryName : candidates) {
             if (queryName == null || queryName.trim().isEmpty()) continue;
@@ -1753,12 +1808,19 @@ public final class LiveEpgService {
                     break;
                 }
             } catch (java.net.SocketTimeoutException | java.net.ConnectException unreachable) {
+                requestFailed = true;
                 break;
             } catch (Exception ignored) {
+                requestFailed = true;
             }
         }
-        synchronized (CHANNEL_CACHE) {
-            CHANNEL_CACHE.put(cacheKey, new CachedChannelPrograms(found, now));
+        // Transport/parser failures say nothing about whether this channel has a schedule.
+        // Keep the short negative cache only for successful empty responses so reconnecting
+        // can retry immediately after the network or provider recovers.
+        if (!found.isEmpty() || !requestFailed) {
+            synchronized (CHANNEL_CACHE) {
+                CHANNEL_CACHE.put(cacheKey, new CachedChannelPrograms(found, now));
+            }
         }
         return found;
     }

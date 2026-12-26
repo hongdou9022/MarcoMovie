@@ -784,7 +784,7 @@ final class LiveController {
         long retryDelay =
                 session.epgGuide == null || session.epgGuide.isEmpty() ? 30_000L : 30 * 60_000L;
         if (!retry && (session.epgGuide == null || session.epgGuide.isEmpty())) {
-            LiveEpgService.Guide memHit = LiveEpgService.peekMemoryCached(epgUrl, now);
+            LiveEpgService.Guide memHit = LiveEpgService.peekMemoryCached(epgUrl, headers, now);
             if (memHit != null && !memHit.isEmpty()) {
                 session.epgGuide = memHit;
                 session.epgLoading = false;
@@ -818,11 +818,11 @@ final class LiveController {
                     () -> {
                         if (!retry
                                 && needsDiskRead
-                                && LiveEpgService.isDiskCacheFresh(epgUrl, cacheDir, now)) {
+                                && LiveEpgService.isDiskCacheFresh(epgUrl, headers, cacheDir, now)) {
                             LiveEpgService.Guide freshDisk =
-                                    LiveEpgService.readCached(epgUrl, cacheDir, now);
+                                    LiveEpgService.readCached(epgUrl, headers, cacheDir, now);
                             if (freshDisk != null && !freshDisk.isEmpty()) {
-                                LiveEpgService.putMemoryCached(epgUrl, freshDisk, now);
+                                LiveEpgService.putMemoryCached(epgUrl, headers, freshDisk, now);
                                 a.ui.post(() -> a.liveEpgFlights.publish(request, freshDisk, true));
                                 return;
                             }
@@ -831,7 +831,7 @@ final class LiveController {
                                 needsDiskRead
                                         ? () ->
                                                 LiveEpgService.readStaleCached(
-                                                        epgUrl, cacheDir, now)
+                                                        epgUrl, headers, cacheDir, now)
                                         : null,
                                 () -> LiveEpgService.refresh(epgUrl, headers, cacheDir, now),
                                 (guide, complete) ->
