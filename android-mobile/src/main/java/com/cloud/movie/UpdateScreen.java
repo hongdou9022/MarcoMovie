@@ -193,7 +193,8 @@ final class UpdateScreen {
 
         heroMetaSubtitle =
                 a.text(
-                        (tv ? "Android TV 端" : "Android 手机端") + " · 正式版渠道",
+                        (tv ? "Android TV 端" : "Android 手机端")
+                                + " · " + UpdatePolicy.channelLabel(updates.channel()),
                         12.5f,
                         tv ? 0xff9ca3af : p.textSecondary);
         heroMetaSubtitle.setPadding(0, a.dp(3), 0, 0);
@@ -515,7 +516,9 @@ final class UpdateScreen {
             status.setText(
                     "当前版本 "
                             + installedVer
-                            + " · 正式版\n"
+                            + " · "
+                            + UpdatePolicy.channelLabel(updates.channel())
+                            + "\n"
                             + updates.message
                             + (updates.percent >= 0 ? " · " + updates.percent + "%" : "")
                             + "\n"

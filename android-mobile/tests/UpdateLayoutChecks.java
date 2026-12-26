@@ -13,6 +13,10 @@ public final class UpdateLayoutChecks {
     }
 
     public static void main(String[] args) throws Exception {
+        check("正式版渠道".equals(UpdatePolicy.channelLabel("stable")), "stable channel label");
+        check("预览版渠道".equals(UpdatePolicy.channelLabel("preview")), "preview channel label");
+        check("未知更新渠道".equals(UpdatePolicy.channelLabel("other")), "unknown channel label");
+        check("未知更新渠道".equals(UpdatePolicy.channelLabel(null)), "missing channel label");
         String hash = new String(new char[64]).replace('\0', 'a');
         String[] urls = {UpdatePolicy.artifact("0.4.12",false,"arm64-v8a"),
                 UpdatePolicy.artifact("0.4.12",false,"armeabi-v7a")};

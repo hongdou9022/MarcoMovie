@@ -200,7 +200,11 @@ final class UpdateScreen {
         titleCol.addView(heroVersionTitle);
 
         heroMetaSubtitle =
-                a.text((tv ? "Android TV 端" : "Android 手机端") + " · 正式版渠道", 12.5f, 0xff9ca3af);
+                a.text(
+                        (tv ? "Android TV 端" : "Android 手机端")
+                                + " · " + UpdatePolicy.channelLabel(updates.channel()),
+                        12.5f,
+                        0xff9ca3af);
         heroMetaSubtitle.setPadding(0, a.dp(3), 0, 0);
         titleCol.addView(heroMetaSubtitle);
 
@@ -542,7 +546,11 @@ final class UpdateScreen {
         heroVersionTitle.setEllipsize(TextUtils.TruncateAt.END);
         titleCol.addView(heroVersionTitle);
 
-        heroMetaSubtitle = a.text("Android TV 端 · 正式版渠道", 12.5f, 0xff9ca3af);
+        heroMetaSubtitle =
+                a.text(
+                        "Android TV 端 · " + UpdatePolicy.channelLabel(updates.channel()),
+                        12.5f,
+                        0xff9ca3af);
         heroMetaSubtitle.setPadding(0, a.dp(3), 0, 0);
         heroMetaSubtitle.setSingleLine(true);
         heroMetaSubtitle.setEllipsize(TextUtils.TruncateAt.END);
@@ -877,7 +885,9 @@ final class UpdateScreen {
             status.setText(
                     "当前版本 "
                             + installedVer
-                            + " · 正式版\n"
+                            + " · "
+                            + UpdatePolicy.channelLabel(updates.channel())
+                            + "\n"
                             + updates.message
                             + (updates.percent >= 0 ? " · " + updates.percent + "%" : "")
                             + "\n"

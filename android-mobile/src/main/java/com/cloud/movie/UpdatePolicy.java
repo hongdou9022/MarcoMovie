@@ -16,6 +16,12 @@ final class UpdatePolicy {
         return mobile ? "android-mobile" : "android-tv";
     }
 
+    static String channelLabel(String channel) {
+        if ("stable".equals(channel)) return "正式版渠道";
+        if ("preview".equals(channel)) return "预览版渠道";
+        return "未知更新渠道";
+    }
+
     static boolean mobileEdition(String edition) {
         if ("mobile".equals(edition)) return true;
         if ("tv".equals(edition)) return false;

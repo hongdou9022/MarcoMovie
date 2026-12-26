@@ -42,11 +42,17 @@ class ProjectionCheck {
     final Set<String> availableSites=new HashSet<>(), rangedFavorites=new HashSet<>();
     JSONObject scoped(String line,String id,String edition,JSONObject row){return find("source",line+"\n"+id+"\nmain");}
     JSONObject find(String kind,String ref){
-        if(kind.equals("progress"))return new JSONObject().put("positionMs",8500).put("durationMs",90000);
+        if(kind.equals("progress")){
+            if(missingProgress)return null;
+            progressReads.add(ref);
+            return new JSONObject().put("positionMs",8500).put("durationMs",90000);
+        }
         for(JSONObject node:sources.get("work"))
             if(ref.equals(node.getString("lineId")+"\nvod\nmain"))return node;
         return null;
     }
+    boolean missingProgress;
+    final List<String> progressReads=new ArrayList<>();
     JSONArray project(int wireVersion) throws Exception {
         boolean historyChanged=false;
         PROJECT
@@ -106,6 +112,49 @@ class ProjectionCheck {
     }
     static void require(boolean ok) {
         if (!ok) throw new AssertionError("episode conflict scope");
+    }
+    void libraryOnly(boolean pendingEdit,boolean missing) throws Exception {
+        String site=prefix+"library-only", ref=key("history",site,"work");
+        JSONObject card=new JSONObject().put("site",site).put("id","work")
+            .put("title","local").put("episode","ep-1").put("cloudEpisode","ep-1")
+            .put("cloudEdition","main").put("cloudMedia","work")
+            .put("position",21000).put("duration",70000).put("updated",40);
+        raw.put(Prefs.WATCH_HISTORY,new JSONArray().put(card).toString());
+        raw.put(setting+"seen."+ref,true);
+        if(pendingEdit)raw.put(pending+ref,"{}");
+        titles.put("work",new JSONObject().put("title","cloud").put("year",2026)
+            .put("externalIds",new JSONObject().put("douban","1234567")));
+        history.put("work",new JSONObject().put("mediaId","work").put("episodeId","s02-e2")
+            .put("editionId","cut").put("watchedAt",90));
+        missingProgress=missing;
+        JSONArray projected=project(2);
+        require(projected.length()==1);
+        JSONObject next=projected.getJSONObject(0);
+        if(pendingEdit){
+            require(next.toString().equals(card.toString()) && progressReads.isEmpty());
+        }else{
+            require("s02-e2".equals(next.getString("cloudEpisode")) && "cut".equals(next.getString("cloudEdition")));
+            require(next.getInt("position")== (missing?0:8500) && next.getInt("duration")== (missing?0:90000));
+            require(next.getString("mediaYear").equals("2026") && next.getString("doubanId").equals("1234567"));
+            if(!missing)require(progressReads.equals(Collections.singletonList("work\ncut\ns02-e2")));
+        }
+    }
+    void libraryOnlyFavorite(boolean pendingEdit) throws Exception {
+        String site=prefix+"library-only", ref=key("favorite",site,"work");
+        JSONObject card=new JSONObject().put("site",site).put("id","work")
+            .put("title","local season").put("mediaYear","1998").put("doubanId","7654321");
+        raw.put(Prefs.FAVORITES,new JSONArray().put(card).toString());
+        raw.put(setting+"seen."+ref,true);
+        if(pendingEdit)raw.put(pending+ref,"{}");
+        titles.put("work",new JSONObject().put("title","cloud season"));
+        favorites.put("work",new JSONObject().put("mediaId","work").put("addedAt",80).put("pinnedRank",1));
+        project(2);
+        JSONArray projected=new JSONArray(raw.getString(Prefs.FAVORITES,"[]"));
+        require(projected.length()==1);
+        JSONObject next=projected.getJSONObject(0);
+        if(pendingEdit)require(next.toString().equals(card.toString()));
+        else require(next.getString("title").equals("cloud season") && !next.has("mediaYear") && !next.has("doubanId"));
+        require(progressReads.isEmpty());
     }
     static void conflicts() throws Exception {
         BIND index = new BIND("viewer", 2);
@@ -172,6 +221,10 @@ class ProjectionCheck {
         return time!=null ? time : row.optLong("updated",now);
     }
     public static void main(String[] args) throws Exception {
+        for(boolean pending : new boolean[]{true,false})for(boolean missing : new boolean[]{false,true})
+            new ProjectionCheck().libraryOnly(pending,missing);
+        for(boolean pending : new boolean[]{true,false})new ProjectionCheck().libraryOnlyFavorite(pending);
+        System.out.println("6 library-only edition/progress/favorite and pending-edit projections passed");
         conflicts();
         for(int version:new int[]{1,2})for(int bits=0;bits<8;bits++)
             new ProjectionCheck().combinations(version,(bits&1)!=0,(bits&2)!=0,(bits&4)!=0);

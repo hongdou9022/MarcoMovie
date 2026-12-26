@@ -2386,8 +2386,13 @@ final class ViewingLibrary {
                     }
                     if(list==null||list.isEmpty()){
                         if(wireVersion==2){String site=prefix+"library-only",ref=key(kind,site,media);JSONObject row=cache.get(ref);
+                            // Keep the fields of an unresolved local card as well as its list entry.
+                            if(keep.contains(ref)||raw.contains(pending+ref))continue;
                             if(row==null)row=new JSONObject().put("site",site).put("id",media).put("poster",LibraryPoster.cached(raw,owner,site,media));
                             row.put("title",title.getString("title")).put("cloudEdition",v.optString("editionId","main")).put("cloudMedia",media);
+                            if(!title.isNull("year"))row.put("mediaYear",title.optString("year"));else row.remove("mediaYear");
+                            JSONObject ids=title.optJSONObject("externalIds");
+                            if(ids!=null&&ids.has("douban"))row.put("doubanId",ids.getString("douban"));else row.remove("doubanId");
                             long sort;
                             if(fav){
                                 int rank=v.optInt("pinnedRank");
@@ -2395,12 +2400,15 @@ final class ViewingLibrary {
                                 sort=rank==0?v.optLong("addedAt"):Long.MAX_VALUE-rank;
                             }else{
                                 String episode=v.optString("episodeId");
+                                JSONObject progress=find("progress",media+"\n"+v.optString("editionId","main")+"\n"+episode);
                                 sort=v.optLong("watchedAt");
                                 historyChanged |= projectHidden(ed, setting+key("hidden",site,media), v);
-                                row.put("cloudEpisode",episode).put("episode",episode).put("updated",sort);
+                                row.put("cloudEpisode",episode).put("episode",episode).put("updated",sort)
+                                        .put("position",progress==null?0:progress.optLong("positionMs"))
+                                        .put("duration",progress==null?0:progress.optLong("durationMs"));
                             }
                             ed.putBoolean(setting+"seen."+ref,true);
-                            if(!keep.contains(ref)&&!raw.contains(pending+ref))visible.add(row);
+                            visible.add(row);
                             order.put(ref,sort);
                         }continue;
                     }
