@@ -131,7 +131,7 @@ public final class CloudTVScope: @unchecked Sendable {
     func publish(_ entities: [CloudTVEntity], owner: String) {
         var next = [String:String]()
         for row in entities where row.kind == "source" && !row.deleted {
-            guard let value = row.value, value.editionId == "main",
+            guard let value = row.value, value.unchangedTimeline,
                   value.matchType == "confirmed" || value.matchType == "verified",
                   value.status == nil || value.status == "active",
                   let line = value.lineId, let vod = value.vodId, let media = value.mediaId else { continue }

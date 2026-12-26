@@ -104,8 +104,9 @@ public actor CloudTVLibrary {
             guard let reason = edit.conflict else { return nil }
             var message = reason
             if edit.kind == .play {
-                let media = book.binding(edit)?.value?.mediaId ?? ""
-                let remote = book.progress(media, edit.episode)?.value?.positionMs
+                let binding = book.binding(edit)?.value
+                let media = binding?.mediaId ?? ""
+                let remote = book.progress(media,binding?.canonical(edit.episode) ?? edit.episode)?.value?.positionMs
                 message += "\n\(edit.episode) · 本机 \(edit.position / 1000) 秒 · 网站 " + (remote.map { "\($0 / 1000) 秒" } ?? "无进度")
             }
             return .init(id: edit.id, title: edit.title.isEmpty ? "记录变更" : edit.title,
@@ -183,13 +184,22 @@ public actor CloudTVLibrary {
         do {
             try load(owner)
             let caps = try object(try await account.request(owner: owner, path: "capabilities"))
-            if let sync = caps["librarySync"] as? [String:Any], sync["enabled"] as? Bool == true,
-               sync["schemaVersion"] as? Int == 1 {
+            let sync = caps["librarySync"] as? [String:Any] ?? [:]
+            let identity = caps["libraryIdentity"] as? [String:Any] ?? [:]
+            // Read the account's existing schema. Do not migrate an account just because a rollout offers it.
+            let v2 = identity["enabled"] as? Bool == true && identity["mappingVersion"] as? Int == 1
+                && identity["accountSchema"] as? Int == 2
+            if v2 && books[owner]?.schema != 2 {
+                books[owner]?.upgrade()
+                try persist(owner)
+            }
+            let v1 = sync["enabled"] as? Bool == true && sync["schemaVersion"] as? Int == 1 && books[owner]?.schema != 2
+            if v2 || v1 {
                 interval = sync["progressIntervalSeconds"] as? Int == 60 ? 60 : 90
                 try await exchange(owner)
                 lastUpload[owner] = Date()
-                messages.append("观影库已回读")
-            } else { messages.append("网站未开放此账号的观影同步 v1") }
+                messages.append(v2 ? "观影库 v2 已回读" : "观影库 v1 已回读")
+            } else { messages.append("网站暂未开放兼容的观影同步") }
         } catch CloudTVError.status(429) {
             messages.append("网站繁忙，稍后重试")
             schedule(owner, delay: 120)
@@ -208,8 +218,9 @@ public actor CloudTVLibrary {
     }
 
     private func exchange(_ owner: String) async throws {
-        let state = try object(try await account.request(owner: owner, path: "library/state"))
-        guard var sequence = state["deviceSeq"] as? Int, let floor = state["minRevision"] as? Int,
+        let schema = books[owner]?.schema ?? 1
+        let state = try object(try await account.request(owner: owner, path: "library/state",schema:schema))
+        guard state["schemaVersion"] as? Int == schema, var sequence = state["deviceSeq"] as? Int, let floor = state["minRevision"] as? Int,
               let current = state["revision"] as? Int else { throw CloudTVError.invalid }
         let cursor = books[owner]?.cursor ?? -1
         if cursor < floor || cursor > current {
@@ -243,7 +254,7 @@ public actor CloudTVLibrary {
                 books[owner]?.frozen = batch
             } else { break }
             try persist(owner)
-            let reply = try await account.request(owner: owner, path:"library/sync", method:"POST", payload:batch.data)
+            let reply = try await account.request(owner: owner, path:"library/sync", method:"POST", payload:batch.data,schema:schema)
             if reply.status == 409 || reply.status == 400 || reply.status == 413 {
                 let error = try JSONSerialization.jsonObject(with: reply.bytes) as? [String:Any]
                 if let data = error?["receipt"] as? [String:Any], data["batchId"] as? String == batch.batchID,
@@ -261,7 +272,7 @@ public actor CloudTVLibrary {
             }
             guard reply.status == 200 else { throw CloudTVError.status(reply.status) }
             let page = try JSONDecoder().decode(LibraryPage.self, from: reply.bytes)
-            guard let receipt = page.receipt, receipt.batchId == batch.batchID,
+            guard page.schemaVersion == schema, let receipt = page.receipt, receipt.batchId == batch.batchID,
                   receipt.deviceSeq == batch.deviceSeq else { throw CloudTVError.invalid }
             accept(owner, batch, applied: receipt.appliedRevision)
             sequence = batch.deviceSeq
@@ -300,6 +311,7 @@ public actor CloudTVLibrary {
     private func pull(_ owner: String, snapshot: Bool) async throws {
         guard let book = books[owner] else { throw CloudTVError.invalid }
         let cursor = book.cursor ?? 0
+        let schema = book.schema ?? 1
         var staged = snapshot ? [:] : book.entities
         var token: String?
         var tokens = Set<String>()
@@ -307,16 +319,16 @@ public actor CloudTVLibrary {
             let reply: CloudTVRequest.Reply
             if snapshot {
                 let tail = token.map { "&page=" + $0 } ?? ""
-                reply = try await account.request(owner: owner, path: "library/snapshot?limit=100" + tail)
+                reply = try await account.request(owner: owner, path: "library/snapshot?limit=100" + tail,schema:schema)
             } else {
-                var request: [String:Any] = ["schemaVersion":1,"cursor":cursor,"operations":[],"limit":100]
+                var request: [String:Any] = ["schemaVersion":schema,"cursor":cursor,"operations":[],"limit":100]
                 request["page"] = token
                 reply = try await account.request(owner:owner, path:"library/sync", method:"POST",
-                                                  payload:JSONSerialization.data(withJSONObject:request))
+                                                  payload:JSONSerialization.data(withJSONObject:request),schema:schema)
             }
             guard reply.status == 200 else { throw CloudTVError.status(reply.status) }
             let page = try JSONDecoder().decode(LibraryPage.self, from:reply.bytes)
-            guard page.schemaVersion == 1, page.changes.count <= 100 else { throw CloudTVError.invalid }
+            guard page.schemaVersion == schema, page.changes.count <= 100 else { throw CloudTVError.invalid }
             for row in page.changes {
                 guard row.deleted == (row.value == nil) else { throw CloudTVError.invalid }
                 if row.revision >= (staged[row.identity]?.revision ?? 0) { staged[row.identity] = row }

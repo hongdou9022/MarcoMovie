@@ -71,6 +71,9 @@ struct CloudTVEntity: Codable, Sendable {
         var vodId: String?
         var matchType: String?
         var status: String?
+        var sourceId: String?
+        var scope: CloudTVRange?
+        var mapping: CloudTVMapping?
         var editionId: String?
         var episodeId: String?
         var hidden: Bool?
@@ -110,6 +113,22 @@ struct CloudTVBatch: Codable {
 
 struct CloudTVLedger: Codable {
     var cursor: Int?
+    var schema: Int?
+    var archivedV1: CloudTVBatch?
+
+    mutating func upgrade() {
+        guard schema != 2 else { return }
+        if let pending = frozen {
+            archivedV1 = pending
+            frozen = nil
+        }
+        for i in queue.indices {
+            queue[i].conflict = "观影库已升级，请核对旧记录后再提交。"
+        }
+        cursor = nil
+        schema = 2
+        sessions.removeAll()
+    }
     var entities = [String:CloudTVEntity]()
     var queue = [CloudTVEdit]()
     var frozen: CloudTVBatch?
@@ -128,11 +147,18 @@ struct CloudTVLedger: Codable {
         queue.append(edit)
     }
 
-    func binding(_ edit: CloudTVEdit) -> CloudTVEntity? {
-        entities.values.first {
+    func sources(_ edit: CloudTVEdit) -> [CloudTVEntity] {
+        entities.values.filter {
             $0.kind == "source" && $0.value?.lineId == edit.line && $0.value?.vodId == edit.vod
                 && $0.value?.editionId == "main" && !$0.deleted
         }
+    }
+
+    func binding(_ edit: CloudTVEdit) -> CloudTVEntity? {
+        let rows = sources(edit).filter {
+            $0.value?.activeBinding == true && (edit.kind != .play || $0.value?.canonical(edit.episode) != nil)
+        }
+        return rows.count == 1 ? rows.first : nil
     }
 
     func progress(_ media: String, _ episode: String) -> CloudTVEntity? {
@@ -146,10 +172,13 @@ struct CloudTVLedger: Codable {
     func batch(for edit: CloudTVEdit, seq: Int) throws -> CloudTVBatch? {
         guard let cursor else { throw CloudTVError.invalid }
         let source = binding(edit)
+        if source == nil && !sources(edit).isEmpty { throw CloudTVError.status(409) }
+        if schema == 2, let source, source.revision > edit.observed { throw CloudTVError.status(409) }
+        let episode = source?.value?.canonical(edit.episode) ?? edit.episode
         let media = source?.value?.mediaId ?? UUID().uuidString.lowercased()
         let history = entities["history:" + media]
         let favorite = entities["favorite:" + media]
-        let prior = progress(media, edit.episode)
+        let prior = progress(media, episode)
         let targets = edit.kind == .play ? [history, prior] : [edit.kind == .hide ? history : favorite]
         if targets.contains(where: { ($0?.revision ?? 0) > edit.observed }) {
             throw CloudTVError.status(409)
@@ -191,21 +220,45 @@ struct CloudTVLedger: Codable {
             let oldPosition = previous?.positionMs ?? 0
             let pos = restart ? 0 : (takeover ? oldPosition : edit.position)
             let duration = takeover ? (previous?.durationMs ?? 0) : edit.duration
-            var fields: [String:Any] = ["editionId":"main", "episodeId":edit.episode, "positionMs":pos,
+            var fields: [String:Any] = ["editionId":"main", "episodeId":episode, "positionMs":pos,
                                         "playSessionId":sid, "sessionSeq":takeover ? 1 : (previous?.sessionSeq ?? 0) + 1]
             fields["durationMs"] = duration > 0 ? duration as Any : NSNull()
             let type = restart ? "progress.restart" : (complete && !takeover ? "progress.complete" : "progress.update")
             if type == "progress.update" {
                 fields["intent"] = takeover ? "takeover" : (pos < oldPosition ? "seek" : "tick")
             }
-            if !takeover && (history?.value?.episodeId != edit.episode || history?.value?.lineId != edit.line
+            if !takeover && (history?.value?.episodeId != episode || history?.value?.lineId != edit.line
                              || history?.value?.hidden == true || previous?.positionMs != pos) {
-                ops.append(op("history.update", history?.revision ?? 0, ["lineId":edit.line,"editionId":"main","episodeId":edit.episode]))
+                ops.append(op("history.update", history?.revision ?? 0, ["lineId":edit.line,"editionId":"main","episodeId":episode]))
             }
             ops.append(op(type, prior?.revision ?? 0, fields))
         }
+        if schema == 2 {
+            var bound: Int?
+            for index in ops.indices {
+                guard let type = ops[index]["type"] as? String else { throw CloudTVError.invalid }
+                if type == "source.bind" {
+                    ops[index]["mediaRevision"] = 0
+                    ops[index]["matchType"] = "verified"
+                    ops[index]["scope"] = ["kind":"whole"]
+                    let identity: [String:Any] = ["formatVersion":1,"mode":"identity","segments":[],"exceptions":[]]
+                    ops[index]["mapping"] = identity
+                    ops[index]["evidence"] = ["verified_catalog"]
+                    ops[index]["ruleVersion"] = 1
+                    bound = index
+                }
+                if type.hasPrefix("progress.") || type == "history.update" {
+                    if let source {
+                        guard let sid = source.value?.sourceId, UUID(uuidString:sid) != nil else { throw CloudTVError.invalid }
+                        ops[index]["sourceId"] = sid
+                        ops[index]["sourceRevision"] = source.revision
+                    } else if let bound { ops[index]["sourceOpIndex"] = bound }
+                    else { throw CloudTVError.invalid }
+                }
+            }
+        }
         let id = UUID().uuidString.lowercased()
-        let data = try JSONSerialization.data(withJSONObject: ["schemaVersion":1, "cursor":cursor, "batchId":id,
+        let data = try JSONSerialization.data(withJSONObject: ["schemaVersion":schema ?? 1, "cursor":cursor, "batchId":id,
                                                                "deviceSeq":seq, "operations":ops], options:.sortedKeys)
         return CloudTVBatch(editID: edit.id, batchID: id, deviceSeq: seq, data: data, session: session, takeover: takeover)
     }

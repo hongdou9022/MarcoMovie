@@ -67,6 +67,49 @@ final class CloudTVLibraryTests: XCTestCase {
         XCTAssertEqual(ops[0]["intent"] as? String,"takeover")
     }
 
+    func testUpgradeProtectsOldFlightAndUsesV2SourceCoordinates() throws {
+        var book = CloudTVLedger()
+        book.cursor = 3
+        book.enqueue(try play())
+        let old = try XCTUnwrap(book.batch(for:book.queue[0],seq:1))
+        book.frozen = old
+        book.upgrade()
+        XCTAssertNil(book.frozen)
+        XCTAssertNil(book.cursor)
+        XCTAssertEqual(book.archivedV1?.data,old.data)
+        XCTAssertNotNil(book.queue[0].conflict)
+        book.cursor = 4
+        book.queue[0].conflict = nil
+        book.queue[0].observed = 4
+        let next = try XCTUnwrap(book.batch(for:book.queue[0],seq:2))
+        let body = try XCTUnwrap(JSONSerialization.jsonObject(with:next.data) as? [String:Any])
+        let ops = try XCTUnwrap(body["operations"] as? [[String:Any]])
+        XCTAssertEqual(body["schemaVersion"] as? Int,2)
+        XCTAssertEqual(ops[1]["evidence"] as? [String],["verified_catalog"])
+        XCTAssertEqual(ops[2]["sourceOpIndex"] as? Int,1)
+        XCTAssertEqual(ops[3]["sourceOpIndex"] as? Int,1)
+        let sid = UUID().uuidString.lowercased()
+        let mapping = CloudTVMapping(formatVersion:1,mode:"linear",
+            segments:[.init(from:2,to:9,season:3,first:1)],exceptions:[.init(from:"1",to:"pilot")])
+        let value = CloudTVEntity.Value(mediaId:UUID().uuidString.lowercased(),lineId:"one",vodId:"42",
+            matchType:"verified",status:"active",sourceId:sid,mapping:mapping,editionId:"main")
+        XCTAssertEqual(value.local("s3-e8"),"ep-9")
+        XCTAssertEqual(value.canonical("ep-1"),"pilot")
+        XCTAssertEqual(value.local("pilot"),"ep-1")
+        XCTAssertNil(value.canonical("ep-10"))
+        let row = CloudTVEntity(kind:"source",key:sid,revision:4,deleted:false,value:value)
+        book.entities[row.identity] = row
+        let mapped = try XCTUnwrap(book.batch(for:book.queue[0],seq:2))
+        let payload = try XCTUnwrap(JSONSerialization.jsonObject(with:mapped.data) as? [String:Any])
+        let events = try XCTUnwrap(payload["operations"] as? [[String:Any]])
+        XCTAssertEqual(events.count,2)
+        XCTAssertEqual(events.last?["episodeId"] as? String,"s3-e1")
+        XCTAssertEqual(events.last?["sourceId"] as? String,sid)
+        XCTAssertEqual(events.last?["sourceRevision"] as? Int,4)
+        book.queue[0].observed = 3
+        XCTAssertThrowsError(try book.batch(for:book.queue[0],seq:2))
+    }
+
     func testScheduleHintsArePublicIdentifiersOnly() {
         let hint = CloudTVSeries(title:"剧",siteKey:site,video:"vod_42",owner:"a",year:"2025")
         XCTAssertEqual(hint.site,"ct_one")

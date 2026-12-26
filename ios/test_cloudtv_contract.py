@@ -80,8 +80,8 @@ import {validate,empty} from './library/model.mts';
 import {Plan} from './library/plan.mts';
 const mediaId = crypto.randomUUID(), playSessionId = crypto.randomUUID();
 let state = empty, rows = [], seq = 0;
-function tx(operations, device='iphone') {
-  const b = {schemaVersion:1,cursor:state.revision,deviceSeq:++seq,batchId:crypto.randomUUID(),operations};
+function tx(operations, device='iphone',schemaVersion=1) {
+  const b = {schemaVersion,cursor:state.revision,deviceSeq:++seq,batchId:crypto.randomUUID(),operations};
   validate(b);
   const p = new Plan(state, rows, device, Date.now(), new Set(['one']), 0);
   p.run(b);
@@ -106,6 +106,20 @@ assert.equal(state.history,0);
 assert.equal(state.progress,1);
 assert.equal(state.favorites,1);
 assert.throws(()=>tx([op('source.bind',0,{lineId:'one',vodId:'https://example.invalid',editionId:'main',matchType:'confirmed'})]));
+state = empty; rows = []; seq = 0;
+const identity = {formatVersion:1,mode:'identity',segments:[],exceptions:[]};
+tx([op('media.upsert',0,{title:'示例',mediaType:'other',season:null,year:null,externalIds:{}}),
+    op('source.bind',0,{lineId:'one',vodId:'42',editionId:'main',matchType:'verified',
+        mediaRevision:0,scope:{kind:'whole'},mapping:identity,evidence:['verified_catalog'],ruleVersion:1}),
+    op('history.update',0,{...episode,lineId:'one',sourceOpIndex:1}),
+    op('progress.update',0,{...pos,sourceOpIndex:1})], 'ipad',2);
+const source = rows.find(row=>row.kind==='source');
+assert.equal(source.body.status,'active');
+assert.equal(source.body.mapping.mode,'identity');
+const saved = {sourceId:source.key,sourceRevision:source.rev};
+tx([op('progress.update',1,{...pos,...saved,sessionSeq:2,positionMs:30000})],'ipad',2);
+assert.equal(rows.find(row=>row.kind==='progress').body.positionMs,30000);
+assert.throws(()=>tx([op('progress.update',2,{...pos,...saved,sourceRevision:2,sessionSeq:3})],'ipad',2));
 """], cwd=tmp, capture_output=True, text=True, encoding="utf-8")
             self.assertEqual(result.returncode, 0, result.stderr)
 

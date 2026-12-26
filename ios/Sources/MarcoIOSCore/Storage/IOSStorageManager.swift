@@ -6199,7 +6199,12 @@ extension IOSStorageManager {
             guard let title = book.entities["media:" + media]?.value?.title else { continue }
             let history = book.entities["history:" + media]?.value
             let ordered = candidates.sorted { ($0.lineId ?? "") < ($1.lineId ?? "") }
-            guard let source = ordered.first(where: { $0.lineId == history?.lineId }) ?? ordered.first,
+            let matches = ordered.filter { candidate in
+                guard let history, let episode = history.episodeId, candidate.local(episode) != nil else { return false }
+                if let sid = history.sourceId { return candidate.sourceId == sid }
+                return candidate.lineId == history.lineId
+            }
+            guard let source = matches.first ?? ordered.first,
                   let line = source.lineId, let vod = source.vodId else { continue }
             let target = line + "\n" + vod
             if protected.contains(target) { continue }
@@ -6209,8 +6214,10 @@ extension IOSStorageManager {
                 projectedFavorites.append(FavoriteItem(site:site, id:vod, title:title, updated:fav.addedAt ?? 0))
             }
             guard let h = history, h.hidden != true, h.editionId == "main", let ep = h.episodeId,
-                  let p = positions[media + "\n" + ep], let pos = p.positionMs else { continue }
-            let label = ep.hasPrefix("ep-") ? "第" + ep.dropFirst(3) + "集" : ep == "feature" ? "正片" : ep
+                  let p = positions[media + "\n" + ep], let pos = p.positionMs,
+                  matches.count == 1 || (h.sourceId == nil && ordered.count == 1 && h.lineId == nil),
+                  let local = source.local(ep) else { continue }
+            let label = local.hasPrefix("ep-") ? "第" + local.dropFirst(3) + "集" : local == "feature" ? "正片" : local
             projectedHistory.append(WatchHistoryItem(site:site, id:vod, title:title, episode:String(label),
                 subscriptionId:sub, sourceKey:"ct_" + line, position:pos, duration:p.durationMs ?? 0, updated:h.watchedAt ?? 0))
         }
