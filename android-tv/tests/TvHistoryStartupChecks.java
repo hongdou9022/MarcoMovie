@@ -36,6 +36,39 @@ public final class TvHistoryStartupChecks {
         secondSeason.name = "第一季 预告";
         check(PlaybackLineSelection.matchBackup(seasons, first, first.episodes.get(0), secondSeason) == null,
                 "line is preview");
+        for (Cms.Line candidate : new Cms.Line[] {
+                episodes("第二季", "EP04"), episodes("第一季", "第05集"),
+                episodes("第一季·备", "EP04", "第04集"), episodes("第一季·备", "第04集 上"),
+                episodes("第一季·预告", "EP04"), episodes("第一季·备", "第04集 预告")}) {
+            Cms.Video other = new Cms.Video();
+            other.lines.add(candidate);
+            check(TvInPlayerSourceSwitcher.resolveInPlaceSourceTarget("样本", other, "", first,
+                    first.episodes.get(0), null, null, 76000) == null, "ambiguous manual switch");
+        }
+        Cms.Video choices = new Cms.Video();
+        choices.lines.add(episodes("第二季", "EP04"));
+        Cms.Line ordered = episodes("第一季·备用", "第05集", "EP04");
+        choices.lines.add(ordered);
+        TvInPlayerSourceSwitcher.TargetResolution picked = TvInPlayerSourceSwitcher.resolveInPlaceSourceTarget(
+                "样本", choices, "第二季", first, first.episodes.get(0), null, null, 76000);
+        check(picked != null && picked.line == ordered && picked.episode == ordered.episodes.get(1)
+                && picked.resumePosMs == 76000, "manual source finds reordered episode and keeps position");
+        Cms.Line hiddenPreview = episodes("B【预告合集】", "第03集", "第04集");
+        Cms.Line main = episodes("A", "第03集", "第04集");
+        Cms.Video menu = new Cms.Video();
+        menu.lines.add(main);
+        menu.lines.add(hiddenPreview);
+        check("B".equals(TvSeriesScraper.cleanLineDisplayName(hiddenPreview.name))
+                && HistoryResumeMatcher.matchSelectedLine("样本", main, main.episodes.get(1), hiddenPreview) == null
+                && PlaybackLineSelection.matchBackup(menu, main, main.episodes.get(1), hiddenPreview) == null,
+                "cleaned display B cannot hide the raw trailer suffix");
+        WatchHistory.Entry manual = new WatchHistory.Entry();
+        manual.title = "样本"; manual.line = "A"; manual.episode = "第04集"; manual.position = 73000;
+        Cms.Video previewOnly = new Cms.Video();
+        previewOnly.title = manual.title;
+        previewOnly.lines.add(hiddenPreview);
+        check(HistoryResumeMatcher.matchAlternativeEpisode(previewOnly, manual) == null,
+                "automatic lookup rejects a raw trailer line");
         Cms.Line originalFourth = episodes("dyttm3u8", "第04集");
         Cms.Episode fourth = originalFourth.episodes.get(0);
         for (String label : new String[]{"第04集 上", "第4集 预告", "S02E04", "第05集"}) {
@@ -115,7 +148,9 @@ public final class TvHistoryStartupChecks {
                 new TvSearchContext(new Object(), false, 1), 1, 0);
         round.observing = true;
         check(!round.acceptsDuration(3151000) && !round.acceptsDuration(0), "trial 52:31 or unknown");
-        check(round.acceptsDuration(3181000) && !round.acceptsDuration(3177999), "trial tolerance");
+        check(round.acceptsDuration(3188000) && !round.acceptsDuration(3187999)
+                && !round.acceptsDuration(3189000) && !round.acceptsDuration(3181000),
+                "unknown cuts cannot borrow a different timeline");
         round.observing = false;
         check(round.acceptsDuration(3151000) && !round.acceptsDuration(2800000), "known cut tolerance");
         check(TvHistoryResumeRecovery.position(fourth, checkpoint, true, true) == 71000

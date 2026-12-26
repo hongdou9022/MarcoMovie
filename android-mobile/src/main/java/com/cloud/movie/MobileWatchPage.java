@@ -462,11 +462,7 @@ final class MobileWatchPage {
                     return;
                 }
                 if (candidate==line && episode!=null) {route.run();return;}
-                int current=MobileDetailScreen.resolveEpisodeIndexInLine(candidate,episode);
-                if (current<0 && candidate.episodes.size()==1 && line!=null && line.episodes.size()==1) current=0;
-                if (current<0) {showGrid(candidate);return;}
-                int position=a.inlinePlayer==null?0:a.inlinePlayer.captureResumePosition();
-                choose(candidate,current,Math.max(0,position),true);
+                switchLine(candidate);
             });
             button.setTag("watch-line-"+index);
             button.setContentDescription((feature?"正片 · ":"")+"线路 "+label);
@@ -479,6 +475,17 @@ final class MobileWatchPage {
                 if (button.getParent()==lines) lineScroll.scrollTo(Math.max(0,button.getLeft()),0);
             });
         }
+    }
+
+    private void switchLine(Cms.Line candidate) {
+        Cms.Episode target = HistoryResumeMatcher.findMatchingEpisodeForLineSwitch(
+                video, line, episode, candidate);
+        if (target == null) {
+            showGrid(candidate);
+            return;
+        }
+        int position = a.inlinePlayer == null ? 0 : a.inlinePlayer.captureResumePosition();
+        choose(candidate, candidate.episodes.indexOf(target), Math.max(0, position), true);
     }
 
     private void redrawEpisodes() {

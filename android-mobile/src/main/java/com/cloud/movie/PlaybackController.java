@@ -4059,9 +4059,10 @@ final class PlaybackController {
                     a.playStatus.setText("播放结束");
                     controls.completed();
                 });
+        final boolean[] renewing = {false};
         ready.setOnErrorListener(
                 (mp, what, extra) -> {
-                    if (ticket != a.generation
+                    if (renewing[0] || ticket != a.generation
                             || sessionId != a.fullscreenPlaybackSession
                             || a.player != ready
                             || isFullscreenIsoProbeInFlight(a, ready)) return true;
@@ -4319,6 +4320,12 @@ final class PlaybackController {
                                 showControls(a, true);
                             };
 
+                    if (rejected && MobileCmsRenewal.start(a, s, v, ep, what, mp.libraryHttpStatus(),
+                            a.prepared, () -> isFullscreenSessionActive(a, ticket, sessionId)
+                                    && !a.prepared && a.player == ready, continueErrorHandling)) {
+                        renewing[0] = true;
+                        return true;
+                    }
                     if (!unavailable && shouldProbeIsoOnPlaybackError(
                             "live".equals(s.key), mp instanceof MpvPlayer, what, a.prepared, ep)) {
                         try {

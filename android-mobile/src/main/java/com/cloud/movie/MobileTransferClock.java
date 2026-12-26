@@ -10,10 +10,8 @@ final class MobileTransferClock{
   return position==start(previous,-1,true,false,-1)?previous:0;
  }
  static boolean comparable(long original,long replacement,boolean knownCut){
-  if(original<=0||replacement<=0)return knownCut;
-  long delta=Math.abs(original-replacement);double ratio=(double)delta/original;
-  if(ratio>.10)return false;
-  return (delta<=10000&&ratio<=.01)||knownCut;
+  if(!knownCut)return original>0&&original==replacement;
+  return original<=0||replacement<=0||(double)Math.abs(original-replacement)/original<=.10;
  }
  static int confirmed(Cms.Episode from,Cms.Episode to,int current,int duration){
   int base=from==null||from.media==null?-1:from.media.optInt("_al14TransferAnchorMs",-1);

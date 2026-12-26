@@ -74,7 +74,10 @@ final class PlaybackLineSelection {
 
     static boolean confirmedTransfer(MainActivity a, String oldSite, String oldVod,
             String newSite, String newVod, String oldEpisode, Cms.Line line, Cms.Episode episode) {
-        if (!managedCrossSource(oldSite, newSite)) return true;
+        // A moved item on the same managed site still needs a verified media binding.
+        boolean differentItem = oldSite != null && oldSite.startsWith("ct@")
+                && oldSite.equals(newSite) && !java.util.Objects.equals(oldVod, newVod);
+        if (!differentItem && !managedCrossSource(oldSite, newSite)) return true;
         if (oldVod == null || newVod == null || episode == null
                 || !sameEpisode(oldEpisode, episode.name)) return false;
         String key = episodeKey(oldEpisode);
@@ -98,10 +101,25 @@ final class PlaybackLineSelection {
     private static final Pattern EXTRA = Pattern.compile(
             "(?i)预告|花絮|片段|彩蛋|先导|特辑|解说|片花|删减|加长|导演剪辑|trailer|teaser|preview");
 
+    static boolean regularLabel(String name) {
+        return !EXTRA.matcher(String.valueOf(name)).find();
+    }
+
+    static boolean regularLine(Cms.Line line) {
+        if (line == null || !regularLabel(line.rawName()) || !regularLabel(line.name)) return false;
+        int raw = HistoryResumeMatcher.extractExplicitLineSeasonNumber(line.rawName());
+        int display = HistoryResumeMatcher.extractExplicitLineSeasonNumber(line.name);
+        return raw <= 0 || display <= 0 || raw == display;
+    }
+
+    static String seasonLabel(Cms.Line line) {
+        return HistoryResumeMatcher.extractExplicitLineSeasonNumber(line.rawName()) > 0
+                ? line.rawName() : line.name;
+    }
+
     private static String featureLabel(Cms.Line line, Cms.Episode ep) {
         if (line == null || ep == null || ep.name == null || line.episodes.size() != 1
-                || line.episodes.get(0) != ep || lineKey(line).isEmpty()
-                || EXTRA.matcher(String.valueOf(line.name)).find()) return "";
+                || line.episodes.get(0) != ep || lineKey(line).isEmpty()) return "";
         String label = ep.name.toLowerCase(Locale.ROOT).trim().replace(" ", "");
         Matcher m = MOVIE_LABEL.matcher(label);
         return m.matches() ? m.group(1) + (m.group(2) == null ? "" : m.group(2)) : "";
@@ -109,10 +127,9 @@ final class PlaybackLineSelection {
 
     static Cms.Episode sibling(Cms.Line target, Cms.Line current, Cms.Episode episode) {
         if (target == null || target == current || target.episodes == null) return null;
-        if (current == null || episode == null || EXTRA.matcher(String.valueOf(target.name)).find()
-                || EXTRA.matcher(String.valueOf(current.name)).find()) return null;
-        int fromSeason = HistoryResumeMatcher.extractExplicitLineSeasonNumber(current.name);
-        int toSeason = HistoryResumeMatcher.extractExplicitLineSeasonNumber(target.name);
+        if (episode == null || !regularLine(target) || !regularLine(current)) return null;
+        int fromSeason = HistoryResumeMatcher.extractExplicitLineSeasonNumber(seasonLabel(current));
+        int toSeason = HistoryResumeMatcher.extractExplicitLineSeasonNumber(seasonLabel(target));
         int episodeSeason = HistoryResumeMatcher.extractSeasonNumber(episode.name);
         if (episodeSeason > 0) {
             if (fromSeason > 0 && fromSeason != episodeSeason || toSeason > 0 && toSeason != episodeSeason)
