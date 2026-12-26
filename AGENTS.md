@@ -2,7 +2,8 @@
 
 ## CloudTV 客户端升级项目记忆（2026-12-27）
 
-- [CT-44～50 合并复测](docs/client-upgrade/android-library/ct44-50.md)已合入本地 New，上一轮已推送到 `047a787c`，本轮开发包来自 `421dca66`，尚未推送、部署或发布。手机「我的 → 观影历史 → 记录与同步」，TV「播放设置」与「外观与遥控」。原 8787 沿用，Go 用隔离夹具。MuMu 已双向回读，保留未决冲突。TV 第 4 集重试 2004、综合直播单源和同版弹幕对照未闭环。见[后续计划](docs/client-upgrade/android-library/TODO.md)和[真机补测](docs/client-upgrade/android-library/待验证.md)。
+- [CT-53～59 合并复测](docs/client-upgrade/android-library/ct53-59.md)已合入本地 New。基线 `656d4db4` 已推送，当前双端开发包来自 `9362eeba`，本轮尚未推送、部署或发布。手机「我的」云盘右侧为「同步」，底部弹窗标题也叫「同步」，设置保留「记录与同步」。MuMu 双向回读第 4 集至 04:44 / 53:08，原冲突未处理。复用原 8787，网盘只用模拟授权。综合直播单源、真实节目单、真机和 Docker 尚待补测。CT-51、52 独立。见[待办](docs/client-upgrade/android-library/TODO.md)及[真机清单](docs/client-upgrade/android-library/待验证.md)。
+- [CT-44～50 合并复测](docs/client-upgrade/android-library/ct44-50.md)已合入本地 New，上一轮已推送到 `047a787c`，该轮开发包来自 `421dca66`，已随 `656d4db4` 推送，未部署或发布。当时手机「我的 → 观影历史 → 记录与同步」，TV「播放设置」与「外观与遥控」。原 8787 沿用，Go 用隔离夹具。MuMu 已双向回读，保留未决冲突。TV 第 4 集重试 2004、综合直播单源和同版弹幕对照未闭环。见[后续计划](docs/client-upgrade/android-library/TODO.md)和[真机补测](docs/client-upgrade/android-library/待验证.md)。
 - [CT-40～43 合并复测](docs/client-upgrade/android-library/ct40-43.md)已完成四分支合入及 TV 直播连接修复。基线 `384e2336` 已推送，原本地实现到 `73dc7f3d`，已随 `047a787c` 推送。双端隔离包已在专用 MuMu 验证，#2 另安装 PandaTV 参考包，未发布。续办项见[下一阶段计划](docs/client-upgrade/android-library/TODO.md#下一阶段计划)，保留已有观看冲突，按用户要求暂缓点播中途 403/404 和冷启动卡顿。
 
 - 最新 [CT-39 TV 首页页签与续播](docs/client-upgrade/android-library/ct39.md)。TV「设置 → 首页页签」为本机设置，首页、设置固定，其他 8 项可选。原 8787 使用现有协议，双端记录管理支持立即同步。MuMu #3 还原顶部 10 项。12 月 27 日完成 [MuMu 两小时观察](docs/client-upgrade/android-library/ct39.md#两小时观察与手机回读)，自动跨集与手机回读通过，分片 403 后有一次手动重试。真机测试请按[待验证清单](docs/client-upgrade/android-library/待验证.md)回填。
