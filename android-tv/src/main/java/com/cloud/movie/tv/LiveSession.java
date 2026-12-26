@@ -33,6 +33,18 @@ final class LiveSession {
     private final List<EpgListener> epgListeners = new ArrayList<>();
     boolean epgLoading;
     boolean epgLoadFailed;
+    LiveEpgService.Issue epgIssue;
+
+    String missingProgramme() {
+        if (epgLoading) return "正在获取节目单…";
+        if (epgLoadFailed && epgIssue != null) {
+            if (epgIssue == LiveEpgService.Issue.REFUSED) return "节目单源拒绝访问，请更换授权源";
+            if (epgIssue == LiveEpgService.Issue.PARTIAL) return "部分节目单源拒绝访问";
+            if (epgIssue == LiveEpgService.Issue.FORMAT) return "节目单格式错误";
+            return "节目单加载失败";
+        }
+        return "暂无节目单";
+    }
     LiveEpgService.Request epgRequest;
     long epgCheckedAt;
     int index = -1;
@@ -48,6 +60,7 @@ final class LiveSession {
         epgRequest = request;
         epgLoading = request != null;
         epgLoadFailed = false;
+        epgIssue = null;
         notifyEpgListeners(null, EpgUpdate.SUPERSEDED);
         addEpgListener(listener);
     }

@@ -40,7 +40,14 @@ public class Handler {
 """,
     "android/util/Log.java": """package android.util;
 public final class Log {
-    public static int d(String t, String m) { return 0; }
+    public static final java.util.List<String> events = new java.util.concurrent.CopyOnWriteArrayList<>();
+    public static boolean isLoggable(String tag, int level) {
+        return "CloudTVLive".equals(tag) && level == 3 && Boolean.getBoolean("ct60.tv");
+    }
+    public static int d(String t, String m) {
+        if ("CloudTVLive".equals(t)) events.add(m);
+        return 0;
+    }
     public static int i(String t, String m) { return 0; }
     public static int w(String t, String m) { return 0; }
     public static int w(String t, String m, Throwable tr) { return 0; }

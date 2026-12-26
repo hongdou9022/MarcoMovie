@@ -1,5 +1,9 @@
 package com.cloud.movie.tv;
 
+import com.cloud.movie.tv.LiveCatalog.Diagnostics;
+import com.cloud.movie.tv.LiveCatalog.Diagnostics.GuideState;
+import com.cloud.movie.tv.LiveCatalog.Exchange;
+import com.cloud.movie.tv.LiveCatalog.Phase;
 import java.io.BufferedInputStream;
 import java.io.ByteArrayInputStream;
 import java.io.ByteArrayOutputStream;
@@ -10,7 +14,6 @@ import java.io.IOException;
 import java.io.InputStream;
 import java.io.StringReader;
 import java.net.HttpURLConnection;
-import java.net.InetAddress;
 import java.net.URI;
 import java.net.URL;
 import java.net.URLEncoder;
@@ -32,7 +35,6 @@ import java.util.Locale;
 import java.util.Map;
 import java.util.Set;
 import java.util.TimeZone;
-import java.util.concurrent.Callable;
 import java.util.concurrent.CompletionService;
 import java.util.concurrent.ExecutorCompletionService;
 import java.util.concurrent.ExecutorService;
@@ -127,12 +129,59 @@ public final class LiveEpgService {
         }
     }
 
+    enum Issue {
+        REFUSED("节目单源拒绝访问，请在设置中更换已获授权的节目单源"),
+        PARTIAL("部分节目单源拒绝访问，其余来源加载失败，可重试"),
+        FORMAT("节目单格式错误或不完整，可重试"),
+        NETWORK("节目单加载失败，可重试");
+
+        final String label;
+        Issue(String label) { this.label = label; }
+    }
+
+    static final class GuideFailure extends IOException {
+        final Issue issue;
+        GuideFailure(Issue issue, Throwable cause) {
+            super(issue.label, cause);
+            this.issue = issue;
+        }
+    }
+
+    private static final class Failures {
+        int refused, invalid;
+        IOException last;
+
+        void record(IOException failure) {
+            last = failure;
+            if (failure instanceof GuideFailure) {
+                Issue kind = ((GuideFailure) failure).issue;
+                if (kind == Issue.REFUSED) refused++;
+                if (kind == Issue.FORMAT) invalid++;
+            }
+        }
+
+        GuideFailure result(int candidates) {
+            Issue issue = refused > 0 ? (refused == candidates ? Issue.REFUSED : Issue.PARTIAL)
+                    : invalid > 0 ? Issue.FORMAT : Issue.NETWORK;
+            Diagnostics.guide(issue == Issue.REFUSED ? GuideState.REFUSED
+                    : issue == Issue.PARTIAL ? GuideState.PARTIAL
+                    : issue == Issue.FORMAT ? GuideState.FORMAT : GuideState.FAILED,
+                    candidates, 0, 0, 0, 0, 0, 0);
+            return new GuideFailure(issue, last);
+        }
+    }
+
     interface GuideLoad {
         Guide read() throws Exception;
     }
 
     static void loadGuide(GuideLoad readDisk, GuideLoad refresh, Flights.Subscriber publish) {
+        loadWithOutcome(readDisk, refresh, (guide, complete, issue) -> publish.receive(guide, complete));
+    }
+
+    static void loadWithOutcome(GuideLoad readDisk, GuideLoad refresh, Flights.Receiver publish) {
         Guide fresh = null;
+        Issue issue = null;
         try {
             if (readDisk != null) {
                 Guide disk = null;
@@ -141,13 +190,13 @@ public final class LiveEpgService {
                 } catch (Exception ignored) {
                     // An unreadable cache still permits a network refresh.
                 }
-                if (disk != null) publish.receive(disk, false);
+                if (disk != null) publish.receive(disk, false, null);
             }
             fresh = refresh.read();
-        } catch (Exception ignored) {
-            // The last usable guide remains available when refresh fails.
+        } catch (Exception failure) {
+            issue = failure instanceof GuideFailure ? ((GuideFailure) failure).issue : Issue.NETWORK;
         } finally {
-            publish.receive(fresh, true);
+            publish.receive(fresh, true, issue);
         }
     }
 
@@ -157,18 +206,26 @@ public final class LiveEpgService {
             void receive(Guide guide, boolean complete);
         }
 
+        interface Receiver {
+            void receive(Guide guide, boolean complete, Issue issue);
+        }
+
         private static final class Flight {
-            final List<Subscriber> subscribers = new ArrayList<>();
+            final List<Receiver> subscribers = new ArrayList<>();
             Guide diskSnapshot;
         }
 
         private final Map<Request, Flight> pending = new HashMap<>();
 
         boolean join(Request request, Subscriber subscriber) {
+            return join(request, (guide, complete, issue) -> subscriber.receive(guide, complete));
+        }
+
+        boolean join(Request request, Receiver subscriber) {
             Flight existing = pending.get(request);
             if (existing != null) {
                 existing.subscribers.add(subscriber);
-                if (existing.diskSnapshot != null) subscriber.receive(existing.diskSnapshot, false);
+                if (existing.diskSnapshot != null) subscriber.receive(existing.diskSnapshot, false, null);
                 return false;
             }
             Flight flight = new Flight();
@@ -178,11 +235,15 @@ public final class LiveEpgService {
         }
 
         void publish(Request request, Guide guide, boolean complete) {
+            publish(request, guide, complete, null);
+        }
+
+        void publish(Request request, Guide guide, boolean complete, Issue issue) {
             Flight flight = complete ? pending.remove(request) : pending.get(request);
             if (flight == null) return;
             if (!complete) flight.diskSnapshot = guide;
-            for (Subscriber subscriber : new ArrayList<>(flight.subscribers)) {
-                subscriber.receive(guide, complete);
+            for (Receiver subscriber : new ArrayList<>(flight.subscribers)) {
+                subscriber.receive(guide, complete, issue);
             }
         }
     }
@@ -239,7 +300,47 @@ public final class LiveEpgService {
 
     public static final class Guide {
         private volatile boolean truncated;
+        // An unmatched answer can explain a manual lookup but cannot replace a full session snapshot.
+        boolean unmatched;
         private volatile boolean perChannelOnDemand;
+        private int rows, kept, outside;
+
+        String emptyNotice() {
+            if (rows == 0) return "节目单没有记录";
+            if (outside == rows) return "节目单在当前时段内没有记录";
+            return "节目单条目无效，请检查来源";
+        }
+
+        void reportParse() {
+            GuideState state = truncated ? GuideState.PREVIEW : !isEmpty() ? GuideState.PARSED
+                    : rows == 0 ? GuideState.EMPTY : outside == rows ? GuideState.OUTSIDE_WINDOW
+                    : GuideState.INVALID_ROWS;
+            Diagnostics.guide(state, 0, rows, kept, channelCount(), 0, 0, 0);
+        }
+
+        void reportCoverage(LiveCatalog.Catalog catalog, long now) {
+            if (!Diagnostics.active() || catalog == null || isEmpty()) return;
+            int checked = 0, matched = 0, live = 0;
+            // Diagnostics run off the UI thread and sample at most 256 catalogue rows.
+            outer: for (LiveCatalog.Group group : catalog.groups) {
+                for (LiveCatalog.Channel ch : group.channels) {
+                    if (checked >= 256) break outer;
+                    checked++;
+                    List<Program> list = programsFor(ch.id, ch.options.get("tvg-name"), ch.name, now);
+                    if (list.isEmpty()) continue;
+                    matched++;
+                    for (Program p : list) {
+                        if (p.isLiveAt(now)) {
+                            live++;
+                            break;
+                        }
+                    }
+                }
+            }
+            Diagnostics.guide(matched == 0 ? GuideState.UNMATCHED : live == 0
+                    ? GuideState.NO_CURRENT : GuideState.CURRENT, 0, rows, kept,
+                    channelCount(), checked, matched, live);
+        }
 
         public boolean truncated() {
             return truncated;
@@ -863,8 +964,7 @@ public final class LiveEpgService {
         String normUrl = Cms.normalizeHttp(epgUrl.trim());
         Guide hit = peekMemoryCached(normUrl, nowMs);
         if (hit != null) return hit;
-        byte[] rawBytes = downloadBytes(normUrl, Collections.emptyMap());
-        Guide guide = parseXmltv(rawBytes, nowMs);
+        Guide guide = readGuide(normUrl, Collections.emptyMap(), nowMs, guideDeadline()).guide;
         putMemoryCached(normUrl, guide, nowMs);
         return guide;
     }
@@ -894,8 +994,9 @@ public final class LiveEpgService {
         if (urlSpec == null || urlSpec.trim().isEmpty() || guide == null
                 || guide.isEmpty() || guide.truncated()) return;
         synchronized (CACHE) {
-            if (CACHE.size() >= 6) CACHE.clear();
-            CACHE.put(requestCacheKey(urlSpec, headers), new CachedGuide(guide, nowMs));
+            String key = requestCacheKey(urlSpec, headers);
+            if (!CACHE.containsKey(key) && CACHE.size() >= 6) CACHE.remove(CACHE.keySet().iterator().next());
+            CACHE.put(key, new CachedGuide(guide, nowMs));
         }
     }
 
@@ -936,7 +1037,7 @@ public final class LiveEpgService {
             byte[] raw = readBounded(in, MAX_COMPRESSED_BYTES);
             if (!isGzip(raw)) throw new IOException("Invalid cached XMLTV compression");
             Guide guide = parseXmltv(raw, nowMs);
-            if (guide.isEmpty() && !guide.truncated()) throw new IOException("Empty cached XMLTV guide");
+            if (guide.isEmpty() && !guide.truncated()) return null;
             return guide;
         } catch (IOException invalid) {
             file.delete();
@@ -957,14 +1058,19 @@ public final class LiveEpgService {
     static Guide refresh(String urlSpec, Map<String, String> headers, File cacheDir, long nowMs,
             LiveCatalog.Channel requested) throws IOException {
         if (urlSpec == null || urlSpec.trim().isEmpty()) throw new IOException("EPG 节目单地址无效");
-        List<String> urls = new ArrayList<>();
+        Set<String> unique = new LinkedHashSet<>();
         for (String part : splitEpgUrls(urlSpec)) {
             String candidate = part.trim();
-            if (!candidate.isEmpty() && Cms.isHttp(candidate)) urls.add(candidate);
+            if (!candidate.isEmpty() && Cms.isHttp(candidate)) unique.add(candidate);
         }
+        List<String> urls = new ArrayList<>(unique);
         if (urls.isEmpty()) throw new IOException("EPG 节目单地址无效");
+        final long deadline = guideDeadline();
         if (urls.size() == 1 || isPerChannelEpgUrl(urls.get(0))) {
-            return refreshSequential(urlSpec, urls, headers, cacheDir, nowMs, requested);
+            Failures failures = new Failures();
+            Guide guide = refreshSequential(urlSpec, urls, headers, cacheDir, nowMs, requested, deadline, failures);
+            if (guide == null) throw failures.result(urls.size());
+            return guide;
         }
         // Race up to 3 candidate XMLTV URLs concurrently so one blackholed/slow mirror never
         // blocks EPG for 10-30s when another mirror responds in <500ms.
@@ -975,10 +1081,7 @@ public final class LiveEpgService {
                 sawPerChannel = true;
                 continue;
             }
-            try {
-                xmlCandidates.add(Cms.normalizeHttp(u));
-            } catch (Exception ignored) {
-            }
+            xmlCandidates.add(u);
         }
         if (xmlCandidates.isEmpty()) {
             if (sawPerChannel) {
@@ -999,29 +1102,24 @@ public final class LiveEpgService {
                         });
         CompletionService<LoadedGuideBytes> ecs = new ExecutorCompletionService<>(pool);
         List<Future<LoadedGuideBytes>> futures = new ArrayList<>(raceCount);
-        IOException lastError = null;
+        Failures failures = new Failures();
         Guide preview = null;
         Guide unmatched = null;
         Guide empty = null;
         try {
             for (int i = 0; i < raceCount; i++) {
                 final String targetUrl = xmlCandidates.get(i);
-                futures.add(
-                        ecs.submit(
-                                () -> {
-                                    byte[] raw =
-                                            downloadBytes(
-                                                    targetUrl,
-                                                    headers,
-                                                    XMLTV_CONNECT_TIMEOUT_MS,
-                                                    XMLTV_READ_TIMEOUT_MS);
-                                    Guide g = parseXmltv(raw, nowMs);
-                                    return new LoadedGuideBytes(g, raw);
-                                }));
+                futures.add(ecs.submit(() -> readGuide(targetUrl, headers, nowMs, deadline)));
             }
             for (int completed = 0; completed < raceCount; completed++) {
                 try {
-                    Future<LoadedGuideBytes> done = ecs.take();
+                    Future<LoadedGuideBytes> done = ecs.poll(Math.max(0L, deadline - System.nanoTime()),
+                            java.util.concurrent.TimeUnit.NANOSECONDS);
+                    if (done == null) {
+                        failures.record(new java.net.SocketTimeoutException("节目单请求超时"));
+                        break;
+                    }
+                    futures.remove(done); // Do not retain rejected mirrors' byte arrays until the last response.
                     LoadedGuideBytes loaded = done.get();
                     if (loaded != null && loaded.guide != null) {
                         if (loaded.guide.truncated()) {
@@ -1035,6 +1133,7 @@ public final class LiveEpgService {
                         // For a manual retry from a channel, the first fast mirror may have
                         // programmes for other feeds only. Wait for a matching complete guide.
                         if (!includesChannel(loaded.guide, requested, nowMs)) {
+                            loaded.guide.unmatched = true;
                             if (unmatched == null) unmatched = loaded.guide;
                             continue;
                         }
@@ -1047,30 +1146,20 @@ public final class LiveEpgService {
                     throw new IOException("EPG 加载已取消", interrupted);
                 } catch (Exception err) {
                     Throwable cause = err.getCause() != null ? err.getCause() : err;
-                    lastError =
-                            cause instanceof IOException
-                                    ? (IOException) cause
-                                    : new IOException("EPG 节目单加载失败", cause);
+                    failures.record(cause instanceof IOException
+                            ? (IOException) cause : new IOException("EPG 节目单加载失败", cause));
                 }
             }
         } finally {
             for (Future<LoadedGuideBytes> f : futures) f.cancel(true);
             pool.shutdownNow();
         }
-        if (xmlCandidates.size() > raceCount) {
-            try {
-                Guide remaining = refreshSequential(
-                        urlSpec,
-                        xmlCandidates.subList(raceCount, xmlCandidates.size()),
-                        headers,
-                        cacheDir,
-                        nowMs,
-                        requested);
-                if (unmatched == null || (!remaining.isEmpty() && !remaining.truncated()))
-                    return remaining;
-            } catch (IOException err) {
-                lastError = err;
-            }
+        if (xmlCandidates.size() > raceCount && System.nanoTime() < deadline) {
+            Guide remaining = refreshSequential(urlSpec,
+                    xmlCandidates.subList(raceCount, xmlCandidates.size()), headers, cacheDir,
+                    nowMs, requested, deadline, failures);
+            if (remaining != null && (unmatched == null || (!remaining.isEmpty() && !remaining.truncated())))
+                return remaining;
         }
         if (sawPerChannel) {
             Guide onDemand = new Guide();
@@ -1080,8 +1169,7 @@ public final class LiveEpgService {
         if (unmatched != null) return unmatched;
         if (preview != null) return preview;
         if (empty != null) return empty;
-        if (lastError != null) throw lastError;
-        throw new IOException("EPG 节目单加载失败");
+        throw failures.result(xmlCandidates.size());
     }
 
     private static final class LoadedGuideBytes {
@@ -1100,9 +1188,8 @@ public final class LiveEpgService {
             Map<String, String> headers,
             File cacheDir,
             long nowMs,
-            LiveCatalog.Channel requested)
+            LiveCatalog.Channel requested, long deadline, Failures failures)
             throws IOException {
-        IOException lastError = null;
         Guide unmatched = null;
         Guide preview = null;
         Guide empty = null;
@@ -1112,27 +1199,18 @@ public final class LiveEpgService {
                 onDemand.markPerChannelOnDemand();
                 return onDemand;
             }
-            String normalized;
+            if (System.nanoTime() >= deadline) break;
             try {
-                normalized = Cms.normalizeHttp(candidate);
-            } catch (Exception invalid) {
-                lastError = new IOException("EPG 节目单地址无效", invalid);
-                continue;
-            }
-            try {
-                byte[] raw =
-                        downloadBytes(
-                                normalized,
-                                headers,
-                                XMLTV_CONNECT_TIMEOUT_MS,
-                                XMLTV_READ_TIMEOUT_MS);
-                Guide guide = parseXmltv(raw, nowMs);
+                LoadedGuideBytes loaded = readGuide(candidate, headers, nowMs, deadline);
+                byte[] raw = loaded.raw;
+                Guide guide = loaded.guide;
                 if (guide.truncated()) {
                     preview = guide;
                     continue;
                 }
                 if (!guide.isEmpty()) {
                     if (!includesChannel(guide, requested, nowMs)) {
+                        guide.unmatched = true;
                         if (unmatched == null) unmatched = guide;
                         continue;
                     }
@@ -1142,14 +1220,14 @@ public final class LiveEpgService {
                 }
                 empty = guide;
             } catch (IOException err) {
-                lastError = err;
+                RequestScope.checkCurrent();
+                failures.record(err);
             }
         }
         if (unmatched != null) return unmatched;
         if (preview != null) return preview;
         if (empty != null) return empty;
-        if (lastError != null) throw lastError;
-        throw new IOException("EPG 节目单加载失败");
+        return null;
     }
 
     // Include every mirror and request header: the same endpoint can serve different guides.
@@ -1253,83 +1331,130 @@ public final class LiveEpgService {
         for (int i = 0; i < files.length - MAX_CACHE_FILES; i++) files[i].delete();
     }
 
-    private static byte[] downloadBytes(String urlStr, Map<String, String> sourceHeaders)
-            throws IOException {
-        return downloadBytes(urlStr, sourceHeaders, XMLTV_CONNECT_TIMEOUT_MS, XMLTV_READ_TIMEOUT_MS);
+    // Mirror downloads may overlap. Serialize expansion and indexing of large documents
+    // so concurrent .gz mirrors cannot each allocate a full XMLTV decode buffer at once.
+    private static final java.util.concurrent.Semaphore GUIDE_DECODER = new java.util.concurrent.Semaphore(1);
+
+    private static long guideDeadline() {
+        return System.nanoTime() + (XMLTV_CONNECT_TIMEOUT_MS + XMLTV_READ_TIMEOUT_MS) * 1000000L;
     }
 
-    private static byte[] downloadBytes(
-            String urlStr,
-            Map<String, String> sourceHeaders,
-            int connectTimeoutMs,
-            int readTimeoutMs)
+    private static LoadedGuideBytes readGuide(String url, Map<String, String> headers, long nowMs,
+            long deadline) throws IOException {
+        String normalized;
+        try {
+            normalized = Cms.normalizeHttp(url);
+        } catch (Exception invalid) {
+            throw new IOException("EPG 节目单地址无效", invalid);
+        }
+        Exchange tx = new Exchange(Exchange.Kind.XMLTV, deadline, 0, 0);
+        byte[] raw = downloadBytes(normalized, headers, tx);
+        tx.phase = Phase.DECODE_WAIT;
+        boolean acquired = false;
+        try {
+            acquired = GUIDE_DECODER.tryAcquire(tx.budget(), java.util.concurrent.TimeUnit.MILLISECONDS);
+            if (!acquired) throw new java.net.SocketTimeoutException("节目单解析等待超时");
+            Guide guide = parseXmltv(raw, nowMs, tx);
+            tx.budget();
+            tx.channels = guide.channelCount();
+            tx.phase = Phase.COMPLETE;
+            tx.finish(null);
+            return new LoadedGuideBytes(guide, raw);
+        } catch (InterruptedException cancelled) {
+            Thread.currentThread().interrupt();
+            java.io.InterruptedIOException failure = new java.io.InterruptedIOException("节目单加载已取消");
+            failure.initCause(cancelled);
+            tx.finish(failure);
+            throw failure;
+        } catch (IOException error) {
+            tx.finish(error);
+            if (error instanceof java.io.InterruptedIOException) throw error;
+            throw new GuideFailure(Issue.FORMAT, error);
+        } finally {
+            if (acquired) GUIDE_DECODER.release();
+        }
+    }
+
+    private static byte[] downloadBytes(String urlStr, Map<String, String> sourceHeaders, Exchange tx)
             throws IOException {
         Cms.ensureApi23RootTrust();
         URL next = new URL(urlStr);
         boolean forceDirect = false;
-        boolean strippedCustomHeaders = false;
+        boolean day = tx.kind == Exchange.Kind.DAY;
         Map<String, String> headers = epgRequestHeaders(sourceHeaders);
         for (int hop = 0; hop < 6; hop++) {
+            int remaining = tx.budget();
+            tx.phase = Phase.STATUS;
+            tx.hop = hop;
+            tx.status = 0;
+            tx.bytes = 0;
+            tx.expected = -1;
+            tx.chunked = false;
             boolean fallback = !forceDirect && ProxyAddress.hasActiveHttpProxy(next);
-            HttpURLConnection conn =
-                    Cms.openDualStackConnection(next, null, false, forceDirect);
-            conn.setConnectTimeout(connectTimeoutMs);
-            conn.setReadTimeout(readTimeoutMs);
+            HttpURLConnection conn = Cms.openDualStackConnection(next, null, false, forceDirect);
+            conn.setConnectTimeout(Math.min(remaining, day ? DIYP_CONNECT_TIMEOUT_MS : XMLTV_CONNECT_TIMEOUT_MS));
+            conn.setReadTimeout(Math.min(remaining, day ? DIYP_READ_TIMEOUT_MS : XMLTV_READ_TIMEOUT_MS));
             conn.setInstanceFollowRedirects(false);
             for (Map.Entry<String, String> header : headers.entrySet()) {
-                if (header.getValue() != null && !header.getValue().isEmpty()) {
+                if (header.getValue() != null && !header.getValue().isEmpty())
                     conn.setRequestProperty(header.getKey(), header.getValue());
-                }
             }
-            conn.setRequestProperty("Accept-Encoding", "gzip");
+            conn.setRequestProperty("Accept-Encoding", tx.retry == 0 ? "gzip" : "identity");
+            if (tx.retry > 0) {
+                conn.setUseCaches(false);
+                conn.setRequestProperty("Connection", "close");
+            }
+            Future<?> timer = tx.watch(conn);
             try {
                 RequestScope.attach(conn);
-                int status = conn.getResponseCode();
-                if (fallback && ProxyAddress.shouldRetryDirectAfterStatus(status)) {
+                int status = tx.status = conn.getResponseCode();
+                if (status < 0) throw new java.io.EOFException("未收到节目单响应");
+                tx.phase = Phase.HTTP;
+                if (fallback && ProxyAddress.shouldRetryDirectAfterStatus(status) && tx.retry == 0) {
+                    tx.finish(null);
                     forceDirect = true;
+                    tx.retry++;
                     hop--;
                     continue;
                 }
-                if (status == 403 && !strippedCustomHeaders && hasForeignSourceHeaders(next, headers)) {
-                    strippedCustomHeaders = true;
-                    headers.clear();
-                    headers.put("User-Agent", Cms.USER_AGENT);
-                    hop--;
-                    continue;
-                }
-                if (status == 301
-                        || status == 302
-                        || status == 303
-                        || status == 307
-                        || status == 308) {
+                if (status == 301 || status == 302 || status == 303 || status == 307 || status == 308) {
                     String loc = conn.getHeaderField("Location");
                     if (loc == null) throw new IOException("EPG 重定向缺少目标地址");
                     next = new URL(next, loc);
                     if (!Cms.isHttp(next.toString())) throw new IOException("EPG 重定向地址无效");
+                    tx.phase = Phase.REDIRECT;
+                    tx.finish(null);
                     continue;
                 }
-                if (status < 200 || status >= 300) {
-                    fallback = false;
-                    Cms.logNetworkDiagnostic(
-                            next, "epg", new Cms.HttpStatusException(status));
-                    throw new IOException("EPG 请求失败（HTTP " + status + "）");
-                }
-                try (BufferedInputStream input =
-                        new BufferedInputStream(LiveCatalog.responseInput(conn))) {
+                if (status == 401 || status == 403) throw new GuideFailure(Issue.REFUSED, null);
+                if (status < 200 || status >= 300) throw new IOException("EPG 请求失败（HTTP " + status + "）");
+                try (BufferedInputStream input = new BufferedInputStream(LiveCatalog.responseInput(conn, tx))) {
                     input.mark(4);
                     int b0 = input.read();
                     int b1 = input.read();
                     input.reset();
-                    boolean compressed = (b0 == 31 && b1 == 139) || (b0 == 'P' && b1 == 'K');
-                    return readBounded(
-                            input, compressed ? MAX_COMPRESSED_BYTES : MAX_XML_BYTES + 1);
+                    boolean gzip = b0 == 31 && b1 == 139;
+                    boolean compressed = gzip || (b0 == 'P' && b1 == 'K');
+                    String coding = conn.getContentEncoding();
+                    tx.httpGzip = "gzip".equalsIgnoreCase(coding) || "x-gzip".equalsIgnoreCase(coding);
+                    if ((tx.httpGzip && !gzip) || (!tx.httpGzip && coding != null
+                            && !coding.trim().isEmpty() && !"identity".equalsIgnoreCase(coding))) {
+                        tx.phase = Phase.HTTP_GZIP;
+                        throw new GuideFailure(Issue.FORMAT, null);
+                    }
+                    return readBounded(input, day ? DAY_BYTES : compressed ? MAX_COMPRESSED_BYTES : MAX_XML_BYTES + 1);
                 }
             } catch (IOException error) {
-                Cms.logNetworkDiagnostic(next, fallback ? "epg_proxy" : "epg_system", error);
-                if (!fallback || Thread.currentThread().isInterrupted()) throw error;
-                forceDirect = true;
+                tx.finish(error);
+                RequestScope.checkCurrent();
+                LiveCatalog.Failure failure = LiveCatalog.classify(error);
+                if (tx.retry > 0 || error instanceof GuideFailure || !(tx.retryable(failure)
+                        || (fallback && failure == LiveCatalog.Failure.CONNECT))) throw error;
+                if (fallback) forceDirect = true;
+                tx.retry++;
                 hop--;
             } finally {
+                timer.cancel(false);
                 RequestScope.detach(conn);
                 conn.disconnect();
             }
@@ -1337,24 +1462,7 @@ public final class LiveEpgService {
         throw new IOException("EPG 重定向次数过多");
     }
 
-    private static boolean hasForeignSourceHeaders(URL target, Map<String, String> headers) {
-        if (target == null || headers == null) return false;
-        String host = target.getHost() == null ? "" : target.getHost().toLowerCase(Locale.ROOT);
-        if ("127.0.0.1".equals(host) || "localhost".equals(host) || "::1".equals(host)) {
-            return false;
-        }
-        String ref = headers.get("Referer");
-        if (ref != null && !ref.trim().isEmpty()) {
-            try {
-                String refHost = new URL(ref.trim()).getHost();
-                if (refHost == null || !refHost.equalsIgnoreCase(host)) return true;
-            } catch (Exception ignored) {
-                return true;
-            }
-        }
-        String ua = headers.get("User-Agent");
-        return ua != null && !ua.equals(Cms.USER_AGENT);
-    }
+    private static final int DAY_BYTES = 2 * 1024 * 1024;
 
     private static byte[] readBounded(InputStream input, int limit) throws IOException {
         ByteArrayOutputStream out = new ByteArrayOutputStream();
@@ -1364,7 +1472,7 @@ public final class LiveEpgService {
             if (count < 0) return out.toByteArray();
             out.write(buffer, 0, count);
         }
-        if (limit == MAX_COMPRESSED_BYTES && input.read() != -1) {
+        if (limit != MAX_XML_BYTES + 1 && input.read() != -1) {
             throw new IOException("EPG 压缩文件超过大小限制");
         }
         return out.toByteArray();
@@ -1385,21 +1493,36 @@ public final class LiveEpgService {
 
     /** Parses plain XMLTV, GZIP-compressed {@code .xml.gz} (including double-gzipped), {@code .zip}, or JSON bytes into a {@link Guide}. */
     public static Guide parseXmltv(byte[] rawBytes, long nowMs) throws IOException {
+        return parseXmltv(rawBytes, nowMs, null);
+    }
+
+    private static Guide parseXmltv(byte[] rawBytes, long nowMs, Exchange tx) throws IOException {
+        if (tx != null) tx.phase = Phase.FORMAT;
         if (rawBytes == null || rawBytes.length == 0) throw new IOException("EPG 响应为空");
         byte[] payload = rawBytes;
         for (int layer = 0; layer < 2 && isGzip(payload); layer++) {
+            if (tx != null) {
+                tx.phase = layer == 0 && tx.httpGzip ? Phase.HTTP_GZIP : Phase.FILE_GZIP;
+                tx.layers++;
+            }
             try (InputStream input = new GZIPInputStream(new ByteArrayInputStream(payload))) {
                 payload = readBounded(input, MAX_XML_BYTES + 1);
             }
         }
         if (isZip(payload)) {
+            if (tx != null) tx.phase = Phase.ARCHIVE;
             byte[] extracted = null;
             try (ZipInputStream zis = new ZipInputStream(new ByteArrayInputStream(payload))) {
                 ZipEntry entry;
                 while ((entry = zis.getNextEntry()) != null) {
+                    if (tx != null) tx.budget();
                     if (entry.isDirectory()) continue;
                     String entryName = entry.getName() == null ? "" : entry.getName().toLowerCase(Locale.ROOT);
                     byte[] data = readBounded(zis, MAX_XML_BYTES + 1);
+                    if (data.length > MAX_XML_BYTES) {
+                        extracted = data;
+                        break;
+                    }
                     if (entryName.endsWith(".xml") || entryName.endsWith(".json") || extracted == null) {
                         extracted = data;
                         if (entryName.endsWith(".xml")) break;
@@ -1410,18 +1533,26 @@ public final class LiveEpgService {
         }
         boolean truncated = payload.length > MAX_XML_BYTES;
         int usableLen = Math.min(payload.length, MAX_XML_BYTES);
+        if (tx != null) {
+            tx.phase = Phase.CHARSET;
+            tx.decoded = payload.length;
+        }
         String text = decodeXmlBytes(payload, usableLen);
+        if (tx != null) tx.phase = Phase.FORMAT;
         String trimmed = text.trim();
         Guide guide;
         if (trimmed.startsWith("{") || trimmed.startsWith("[")) {
             guide = parseMultiChannelJson(trimmed, nowMs);
             if (!truncated && guide.isEmpty()) throw new IOException("EPG JSON 缺少有效节目");
+            for (List<Program> entries : guide.byChannelId.values()) guide.kept += entries.size();
+            guide.rows = guide.kept;
         } else {
             // The size-limited preview has its own visible warning and is never persisted.
             if (!truncated) validateXmltvDocument(text);
             guide = parseXmltvString(text, nowMs);
         }
-        guide.truncated = truncated;
+        guide.truncated = truncated || guide.truncated;
+        guide.reportParse();
         if (truncated) {
             LOGGER.warning("XMLTV programme guide exceeded 20 MiB and was truncated");
         }
@@ -1558,9 +1689,10 @@ public final class LiveEpgService {
         // 2. Parse <programme start="..." stop="..." channel="..."> <title>...</title> ...
         pos = 0;
         int kept = 0;
-        while (pos < len && kept < MAX_PROGRAMS) {
+        while (pos < len) {
             int pStart = indexOfTag(xml, "<programme", pos);
             if (pStart < 0) break;
+            guide.rows++;
             int pTagEnd = xml.indexOf('>', pStart);
             if (pTagEnd < 0) break;
             if (pTagEnd > pStart && xml.charAt(pTagEnd - 1) == '/') {
@@ -1570,6 +1702,7 @@ public final class LiveEpgService {
             int pClose = indexOfCloseTag(xml, "</programme>", pTagEnd);
             if (pClose < 0) break;
             long startMs = parseXmltvTime(extractAttrFast(xml, pStart, pTagEnd, "start"));
+            if (startMs > 0 && (startMs < minStart || startMs > maxStart)) guide.outside++;
             if (startMs > 0 && startMs >= minStart && startMs <= maxStart) {
                 String channelId = extractAttrFast(xml, pStart, pTagEnd, "channel");
                 if (!channelId.isEmpty()) {
@@ -1577,6 +1710,10 @@ public final class LiveEpgService {
                     String inner = xml.substring(pTagEnd + 1, pClose);
                     String title = extractFirstElementText(inner, "title");
                     if (!title.isEmpty()) {
+                        if (kept >= MAX_PROGRAMS) {
+                            guide.truncated = true;
+                            break;
+                        }
                         String desc = extractFirstElementText(inner, "desc");
                         guide.addProgram(channelId, new Program(title, desc, startMs, stopMs));
                         kept++;
@@ -1585,6 +1722,7 @@ public final class LiveEpgService {
             }
             pos = pClose + 12;
         }
+        guide.kept = kept;
         guide.finalizeSort(nowMs);
         return guide;
     }
@@ -1821,7 +1959,8 @@ public final class LiveEpgService {
                         .replace("%7Bdate%7D", ymd)
                         .replace("%7bdate%7d", ymd)
                         .replace("{day}", ymd);
-        if (!out.contains("ch=") && !templateUrl.contains("{")) {
+        if (!out.contains("ch=") && !templateUrl.contains("{")
+                && !templateUrl.toLowerCase(Locale.ROOT).contains("%7b")) {
             out =
                     out
                             + (out.contains("?") ? "&" : "?")
@@ -1902,24 +2041,26 @@ public final class LiveEpgService {
         List<Program> found = Collections.emptyList();
         boolean requestFailed = false;
         boolean recognized = false;
-        int tried = 0;
+        Set<String> attempted = new HashSet<>();
+        long deadline = System.nanoTime() + (DIYP_CONNECT_TIMEOUT_MS + DIYP_READ_TIMEOUT_MS) * 1000000L;
         for (String queryName : candidates) {
             if (queryName == null || queryName.trim().isEmpty()) continue;
-            if (++tried > 3) break;
-            String reqUrl = expandPerChannelUrl(templateUrl, queryName, dateYmd);
+            if (attempted.size() >= 3 || System.nanoTime() >= deadline) break;
+            Exchange tx = new Exchange(Exchange.Kind.DAY, deadline, 0, 0);
             try {
-                byte[] raw =
-                        downloadBytes(
-                                Cms.normalizeHttp(reqUrl),
-                                headers,
-                                DIYP_CONNECT_TIMEOUT_MS,
-                                DIYP_READ_TIMEOUT_MS);
-                byte[] payload = raw;
+                // A date-only template can expand several aliases into the same request.
+                String reqUrl = Cms.normalizeHttp(expandPerChannelUrl(templateUrl, queryName, dateYmd));
+                if (!attempted.add(reqUrl)) continue;
+                byte[] payload = downloadBytes(reqUrl, headers, tx);
                 for (int layer = 0; layer < 2 && isGzip(payload); layer++) {
+                    tx.phase = layer == 0 && tx.httpGzip ? Phase.HTTP_GZIP : Phase.FILE_GZIP;
+                    tx.layers++;
                     try (InputStream in = new GZIPInputStream(new ByteArrayInputStream(payload))) {
-                        payload = readBounded(in, 2 * 1024 * 1024);
+                        payload = readBounded(in, DAY_BYTES);
                     }
                 }
+                tx.phase = Phase.FORMAT;
+                tx.decoded = payload.length;
                 String body = decodeXmlBytes(payload, payload.length).trim();
                 List<Program> parsed;
                 if (body.startsWith("{") || body.startsWith("[")) {
@@ -1933,16 +2074,25 @@ public final class LiveEpgService {
                 } else {
                     throw new IOException("无法识别节目单格式");
                 }
+                tx.budget();
+                tx.phase = Phase.COMPLETE;
+                tx.channels = parsed.isEmpty() ? 0 : 1;
+                tx.finish(null);
+                Diagnostics.guide(parsed.isEmpty() ? GuideState.DAY_EMPTY : GuideState.DAY_MATCH,
+                        1, parsed.size(), parsed.size(), tx.channels, 1, tx.channels, 0);
                 recognized = true;
                 if (!parsed.isEmpty()) {
                     found = parsed;
                     break;
                 }
-            } catch (java.net.SocketTimeoutException | java.net.ConnectException unreachable) {
+            } catch (GuideFailure error) {
+                return ChannelProgramsResult.failure(error.issue.label);
+            } catch (Exception error) {
                 requestFailed = true;
-                break;
-            } catch (Exception ignored) {
-                requestFailed = true;
+                if (tx.phase == Phase.FORMAT || tx.phase == Phase.HTTP_GZIP || tx.phase == Phase.FILE_GZIP)
+                    tx.finish(error);
+                if (error instanceof java.io.InterruptedIOException || error instanceof java.net.ConnectException
+                        || System.nanoTime() >= deadline) break;
             }
         }
         // Transport/parser failures say nothing about whether this channel has a schedule.
@@ -1951,7 +2101,9 @@ public final class LiveEpgService {
         boolean success = !found.isEmpty() || (recognized && !requestFailed);
         if (success) {
             synchronized (CHANNEL_CACHE) {
-                CHANNEL_CACHE.put(cacheKey, new CachedChannelPrograms(found, now));
+                CachedChannelPrograms previous = CHANNEL_CACHE.get(cacheKey);
+                if (!found.isEmpty() || previous == null || previous.programs.isEmpty())
+                    CHANNEL_CACHE.put(cacheKey, new CachedChannelPrograms(found, now));
             }
         }
         return success ? ChannelProgramsResult.success(found)

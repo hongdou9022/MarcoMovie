@@ -800,6 +800,7 @@ final class LiveController {
         } catch (Exception netErr) {
             requireCurrentCatalogRequest(a, requestedConfig, revision);
             if (diskWave != null) {
+                LiveCatalog.Trace.fallback(diskWave.channelCount());
                 if (waveListener != null) {
                     waveListener.onCatalogWave(diskWave, true);
                     if (forceRefresh) waveListener.onRefreshFailed(netErr);
@@ -909,12 +910,17 @@ final class LiveController {
         final String userEpg =
                 a.prefs != null ? a.prefs.getString(Prefs.LIVE_EPG_URL, "") : "";
         final List<String> guideUrls = LiveEpgService.guideUrls(catalog, userEpg);
-        if (guideUrls.isEmpty()) return;
+        if (guideUrls.isEmpty()) {
+            LiveEpgService.reportMissing(catalog, userEpg);
+            return;
+        }
         final String epgUrl = guideUrls.get(0);
         long now = System.currentTimeMillis();
         final LiveEpgService.Guide warmGuide =
                 explicitRefresh ? null : LiveEpgService.peekCached(epgUrl, now);
         if (warmGuide != null && (!warmGuide.isEmpty() || guideUrls.size() == 1)) {
+            LiveCatalog.Trace.guide(LiveCatalog.Trace.GuideState.CACHE,
+                    guideUrls.size(), 0, 0, warmGuide.channelCount(), 0, 0, 0);
             if (!warmGuide.isEmpty()) {
                 if (source != null) {
                     String key = catalogCacheKey(a, source);
@@ -975,8 +981,15 @@ final class LiveController {
                                     }
                                     if (onUiUpdated != null) onUiUpdated.run();
                                 });
-                    } catch (Exception ignored) {
-                        // Best-effort async enrichment; never surfaces intrusive errors.
+                    } catch (Exception failure) {
+                        // A silent prewarm must not show a toast for a different screen or source.
+                        if (!explicitRefresh || revision != catalogRevision()) return;
+                        String notice = LiveEpgService.failureMessage(failure);
+                        a.ui.post(() -> {
+                            if (!a.isFinishing() && revision == catalogRevision()
+                                    && a.liveSession != null && a.liveSession.catalog == catalog)
+                                a.toast(notice);
+                        });
                     }
                 });
     }
@@ -1583,6 +1596,7 @@ final class LiveController {
             return;
         }
         if (guideUrls.isEmpty()) {
+            LiveEpgService.reportMissing(session.catalog, userEpg);
             String inlineEpg = channel.options.get("epg");
             if (inlineEpg != null && !inlineEpg.trim().isEmpty()) {
                 a.toast("当前正在播出：" + inlineEpg.trim());
@@ -1629,7 +1643,13 @@ final class LiveController {
                                             || controls == null
                                             || a.playbackControls != controls
                                             || controls.dialogOpen) return;
-                                    a.toast("节目单加载失败，请检查网络或节目单格式后重试");
+                                    String label = LiveEpgService.failureMessage(ex);
+                                    controls.showBubble("节目单", new String[] {"刷新节目单"}, -1, idx -> {
+                                        if (idx == 0 && a.playbackControls == controls
+                                                && revision == catalogRevision() && isCurrentEpgRequest(
+                                                        session, channel, ticket, requestToken,
+                                                        a.liveSession, a.generation)) showEpgAndCatchupDialog(a, true);
+                                    }, label);
                                 });
                     }
                 });
@@ -1667,7 +1687,7 @@ final class LiveController {
             actionPrograms.add(canCatchup ? p : null);
         }
         if (labels.size() == 1) {
-            labels.add(guide.isEmpty() ? "节目单在当前时段内没有记录" : "节目单中没有匹配的频道或时段");
+            labels.add(guide.isEmpty() ? guide.emptyNotice() : "节目单中没有匹配的频道或时段");
             actionPrograms.add(null);
         }
         final int refreshIndex = labels.size();

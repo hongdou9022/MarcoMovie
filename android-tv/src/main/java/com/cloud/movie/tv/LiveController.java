@@ -682,6 +682,7 @@ final class LiveController {
             if (fallback == null || !snap.equals(snapshotConfig(a, source))
                     || !enabledSource(source, rawSourcesFor(a))) throw failure;
             // No commit: failed requests never advance the snapshot's cache lifetime.
+            LiveCatalog.Diagnostics.fallback(fallback.channelCount());
             return new CatalogRefresh(fallback, failure);
         }
     }
@@ -823,6 +824,8 @@ final class LiveController {
                 || a.isFinishing()) return;
         String epgUrl = epgUrlFor(a, session);
         if (epgUrl.isEmpty()) {
+            LiveCatalog.Diagnostics.guide(LiveCatalog.Diagnostics.GuideState.UNCONFIGURED,
+                    0, 0, 0, 0, 0, 0, 0);
             if (session.epgRequest != null) session.beginEpgRequest(null, null);
             if (onLoaded != null) onLoaded.receive(null, LiveSession.EpgUpdate.COMPLETE);
             return;
@@ -836,7 +839,11 @@ final class LiveController {
         if (epgUrl.equals(catalogEpgSpec)) {
             headers.putAll(session.catalog.epgHeaders);
         }
-        String firstUrl = LiveEpgService.splitEpgUrls(epgUrl)[0];
+        String[] candidates = LiveEpgService.splitEpgUrls(epgUrl);
+        String firstUrl = candidates[0];
+        LiveCatalog.Diagnostics.guide(LiveEpgService.isPerChannelEpgUrl(firstUrl)
+                ? LiveCatalog.Diagnostics.GuideState.TEMPLATE : LiveCatalog.Diagnostics.GuideState.REQUEST,
+                candidates.length, 0, 0, 0, 0, 0, 0);
         if (LiveEpgService.isPerChannelEpgUrl(firstUrl)) {
             LiveEpgService.Guide guide = session.epgGuide;
             if (guide == null || !guide.isPerChannelOnDemand()) {
@@ -846,6 +853,7 @@ final class LiveController {
             }
             session.epgLoading = false;
             session.epgLoadFailed = false;
+            session.epgIssue = null;
             session.epgCheckedAt = System.currentTimeMillis();
             LIVE_CACHE.updateGuideIfSameCatalog(cacheKey, session.catalog, guide);
             if (onLoaded != null) onLoaded.receive(guide, LiveSession.EpgUpdate.COMPLETE);
@@ -863,7 +871,10 @@ final class LiveController {
                 session.epgGuide = memHit;
                 session.epgLoading = false;
                 session.epgLoadFailed = false;
+                session.epgIssue = null;
                 session.epgCheckedAt = now;
+                LiveCatalog.Diagnostics.guide(LiveCatalog.Diagnostics.GuideState.CACHE,
+                        candidates.length, 0, 0, memHit.channelCount(), 0, 0, 0);
                 LIVE_CACHE.updateGuideIfSameCatalog(cacheKey, session.catalog, memHit);
                 if (onLoaded != null) onLoaded.receive(memHit, LiveSession.EpgUpdate.COMPLETE);
                 return;
@@ -884,8 +895,8 @@ final class LiveController {
         session.beginEpgRequest(request, onLoaded);
         if (!a.liveEpgFlights.join(
                 request,
-                (guide, complete) ->
-                        publishEpg(a, session, sourceKey, request, cacheKey, guide, complete)))
+                (guide, complete, issue) ->
+                        publishEpg(a, session, sourceKey, request, cacheKey, guide, complete, issue)))
             return;
         try {
             a.pageWorker.submit(
@@ -896,23 +907,23 @@ final class LiveController {
                             LiveEpgService.Guide freshDisk =
                                     LiveEpgService.readCached(epgUrl, headers, cacheDir, now);
                             if (freshDisk != null && !freshDisk.isEmpty()) {
+                                freshDisk.reportCoverage(session.catalog, now);
                                 LiveEpgService.putMemoryCached(epgUrl, headers, freshDisk, now);
                                 a.ui.post(() -> a.liveEpgFlights.publish(request, freshDisk, true));
                                 return;
                             }
                         }
-                        LiveEpgService.loadGuide(
+                        LiveEpgService.loadWithOutcome(
                                 needsDiskRead
                                         ? () ->
                                                 LiveEpgService.readStaleCached(
                                                         epgUrl, headers, cacheDir, now)
                                         : null,
                                 () -> LiveEpgService.refresh(epgUrl, headers, cacheDir, now, requested),
-                                (guide, complete) ->
-                                        a.ui.post(
-                                                () ->
-                                                        a.liveEpgFlights.publish(
-                                                                request, guide, complete)));
+                                (guide, complete, issue) -> {
+                                    if (guide != null) guide.reportCoverage(session.catalog, now);
+                                    a.ui.post(() -> a.liveEpgFlights.publish(request, guide, complete, issue));
+                                });
                     });
         } catch (java.util.concurrent.RejectedExecutionException ignored) {
             a.liveEpgFlights.publish(request, null, true);
@@ -1016,14 +1027,9 @@ final class LiveController {
                 LiveEpgService.candidateEpgUrls(session.catalog, configured));
     }
 
-    private static void publishEpg(
-            MainActivity a,
-            LiveSession session,
-            String sourceKey,
-            LiveEpgService.Request request,
-            String cacheKey,
-            LiveEpgService.Guide guide,
-            boolean complete) {
+    private static void publishEpg(MainActivity a, LiveSession session, String sourceKey,
+            LiveEpgService.Request request, String cacheKey, LiveEpgService.Guide guide,
+            boolean complete, LiveEpgService.Issue issue) {
         if (request != session.epgRequest) return;
         boolean ownsSession =
                 !a.isFinishing()
@@ -1037,7 +1043,7 @@ final class LiveController {
         }
         if (guide != null) {
             LiveEpgService.Guide previous = session.epgGuide;
-            if (!guide.truncated() && (!guide.isEmpty() || guide.isPerChannelOnDemand())) {
+            if (!guide.unmatched && !guide.truncated() && (!guide.isEmpty() || guide.isPerChannelOnDemand())) {
                 session.epgGuide = guide;
                 LIVE_CACHE.updateGuideIfSameCatalog(cacheKey, session.catalog, guide);
             } else if (previous == null
@@ -1047,8 +1053,10 @@ final class LiveController {
                 session.epgGuide = guide;
             }
         }
-        if (complete) session.completeEpgRequest(guide, System.currentTimeMillis());
-        else session.notifyEpgListeners(session.epgGuide, LiveSession.EpgUpdate.SNAPSHOT);
+        if (complete) {
+            session.epgIssue = issue;
+            session.completeEpgRequest(guide, System.currentTimeMillis());
+        } else session.notifyEpgListeners(session.epgGuide, LiveSession.EpgUpdate.SNAPSHOT);
     }
 
     static LiveLineMemory lineMemory(MainActivity a) {

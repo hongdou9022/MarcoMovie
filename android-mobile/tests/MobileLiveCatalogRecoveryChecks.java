@@ -57,12 +57,23 @@ public final class MobileLiveCatalogRecoveryChecks {
                     : "identity".equals(request.getRequestHeaders().getFirst("Accept-Encoding"))
                             ? "good" : "unavailable";
         }
+        if ("range-retry".equals(action)) {
+            action = n == 1 ? "partial" :
+                    request.getRequestHeaders().containsKey("Range")
+                    || request.getRequestHeaders().containsKey("If-Range") ? "partial" : "updated";
+        }
         if ("retry-tail".equals(action)) action = n == 1 ? "dangling" : "good";
         if ("retry-zipped".equals(action))
             action = n == 1 ? "gzip-cut"
                     : "identity".equals(request.getRequestHeaders().getFirst("Accept-Encoding")) ? "updated" : "unavailable";
         try {
             request.getResponseHeaders().set("Connection", "close");
+            if ("/denied".equals(path) || "/denied2".equals(path) || "blocked".equals(action)) {
+                request.sendResponseHeaders(403, -1);
+                return;
+            }
+            if ("status".equals(action) && !"identity".equals(request.getRequestHeaders().getFirst("Accept-Encoding")))
+                return;
             if ("unavailable".equals(action)) {
                 request.sendResponseHeaders(503, -1);
                 return;
@@ -91,7 +102,10 @@ public final class MobileLiveCatalogRecoveryChecks {
             if ("bad-tail".equals(action)) text = GOOD.replace("two.m3u8", "https://");
             if ("broken-entry".equals(action)) text = ONE + "#EXTINF:-1,X\n" + GOOD;
             if ("gzip-file".equals(action)) text = text.replace("CCTV-1", "央视一套");
-            if ("/empty".equals(path)) text = "<tv/>";
+            if ("/empty".equals(path) || "empty".equals(action)) text = "<tv/>";
+            if ("/invalid".equals(path)) text = "<tv><private>";
+            if ("/old".equals(path))
+                text = "<tv><programme start='20000101120000 +0000' channel='hidden'><title>secret</title></programme></tv>";
             if ("/second".equals(path)) {
                 java.text.SimpleDateFormat clock = new java.text.SimpleDateFormat(
                         "yyyyMMddHHmmss Z", java.util.Locale.ROOT);
@@ -144,6 +158,13 @@ public final class MobileLiveCatalogRecoveryChecks {
             check(cat.channelCount() == 2 && "CCTV-1".equals(cat.groups.get(0).channels.get(0).name)
                     && reads.get() == ("recover".equals(action) ? 2 : 1), action + " complete GET");
         }
+        LiveCatalog.Source ranged = source.copy();
+        ranged.headers.put("Range", "bytes=0-20");
+        ranged.headers.put("If-Range", "opaque");
+        scenario("range-retry");
+        check(LiveCatalog.load(ranged).groups.get(0).channels.get(1).streams.get(0).url.endsWith("new-two.m3u8")
+                && reads.get() == 2 && ranged.headers.size() == source.headers.size() + 2,
+                "a fresh full retry ignores inherited byte ranges without mutating the source");
         scenario("cr");
         check(LiveCatalog.load(source).channelCount() == 2, "CR-only playlist retains channel boundaries");
         scenario("gzip-file");
@@ -411,6 +432,107 @@ public final class MobileLiveCatalogRecoveryChecks {
                 "manual retry clears only the requested guide's failure");
     }
 
+    private static void diagnostics(MainActivity a) throws Exception {
+        List<?> events = (List<?>) Class.forName("android.util.Log").getField("events").get(null);
+        check(events.isEmpty(), "diagnostics off by default");
+        System.setProperty("ct60.mobile", "true");
+        try {
+            LiveEpgService.clearCache();
+            a.config = config("isolated");
+            LiveCatalog.Source source = LiveController.rawSourcesFor(a).get(0);
+            scenario("status");
+            LiveCatalog.Catalog full = LiveController.loadCatalog(a, source, true);
+            check(full.channelCount() == 2 && events.toString().contains("stage=STATUS reason=EOF")
+                    && events.toString().contains("status=200 retry=1"), "early status close and recovery traced");
+            scenario("short");
+            Waves waves = new Waves();
+            check(LiveController.loadCatalogProgressive(a, source, true, waves) == full
+                    && waves.failure != null && LiveCatalog.loadFailure(waves.failure).contains("不完整")
+                    && events.toString().contains("stage=LENGTH") && events.toString().contains("stage=FALLBACK"),
+                    "short fixed-length body classified separately from status failure");
+            LiveCatalog.Source sensitive = source.copy();
+            sensitive.url += "?private=secret";
+            sensitive.headers.put("Authorization", "secret");
+            for (String mode : new String[] {"gzip-cut", "bad-charset", "dangling"}) {
+                scenario(mode);
+                try {
+                    LiveCatalog.load(sensitive);
+                    throw new AssertionError("malformed fixture accepted");
+                } catch (IOException expected) {
+                    check(!LiveCatalog.loadFailure(expected).contains("secret"), "no provider details in notices");
+                }
+            }
+            scenario("good");
+            long now = System.currentTimeMillis();
+            LiveEpgService.reportMissing(full, "");
+            LiveEpgService.reportMissing(full, base + "day?ch={name}");
+            for (String path : new String[] {"denied2", "invalid", "empty", "guide"}) {
+                scenario("good");
+                List<String> mirrors = java.util.Arrays.asList(base + "denied", base + path);
+                try {
+                    LiveEpgService.Guide guide = LiveEpgService.loadGuide(mirrors, null, true, false, now);
+                    check(("empty".equals(path) && guide.isEmpty()) || ("guide".equals(path) && !guide.isEmpty()),
+                            "a valid mirror has priority over a denial");
+                } catch (Exception failure) {
+                    String label = LiveEpgService.failureMessage(failure);
+                    check(("denied2".equals(path) && label.contains("拒绝") && label.contains("授权"))
+                            || ("invalid".equals(path) && label.contains("部分")), "all vs mixed refusal");
+                }
+                check(reads.get() == 2, "one GET per mirror on denial");
+            }
+            try {
+                LiveEpgService.loadGuide(Collections.singletonList(base + "invalid"), null, true, false, now);
+                throw new AssertionError("invalid guide accepted");
+            } catch (IOException error) {
+                check(LiveEpgService.failureMessage(error).contains("格式"), "format failure is not a refusal");
+            }
+            LiveEpgService.Guide valid = LiveEpgService.peekCached(base + "guide", now);
+            check(valid != null && LiveEpgService.applyGuideToCatalog(full, valid, now) == 1,
+                    "one current match among two channels");
+            LiveCatalog.Channel unmatched = full.groups.get(0).channels.get(1);
+            LiveEpgService.Guide unrelated = LiveEpgService.loadGuide(Collections.singletonList(base + "guide"),
+                    unmatched, true, false, now);
+            check(!LiveEpgService.covers(unrelated, unmatched)
+                    && LiveEpgService.peekCached(base + "guide", now) == valid,
+                    "manual unmatched response preserves a complete cached guide");
+            check(LiveEpgService.applyGuideToCatalog(full, valid, now + 3600_000L) == 0,
+                    "known station with no current slot differs from an unrelated station");
+            scenario("empty");
+            check(LiveEpgService.refresh(base + "guide", now + 1).isEmpty()
+                    && LiveEpgService.peekCached(base + "guide", now + 1) == valid,
+                    "a valid empty schedule does not evict a complete one");
+            scenario("blocked");
+            try {
+                LiveEpgService.refresh(base + "guide", now + 2);
+                throw new AssertionError("refusal expected");
+            } catch (IOException failure) {
+                check(reads.get() == 1 && LiveEpgService.peekCached(base + "guide", now + 2) == valid,
+                        "no retry or cache replacement on refusal");
+            }
+            scenario("good");
+            check(LiveEpgService.refresh(base + "old", now).emptyNotice().contains("时段"),
+                    "old guide has no in-window rows");
+            check(LiveEpgService.parseXmltvString("<tv><programme channel='bad'/></tv>", now)
+                    .emptyNotice().contains("无效"), "invalid programme rows distinguished from no rows");
+            check(!LiveEpgService.refresh(base + "guide", now + 3).isEmpty(), "explicit retry after refusal");
+            String output = events.toString();
+            for (String required : new String[] {"stage=HTTP_GZIP", "stage=CHARSET", "stage=FORMAT",
+                    "state=UNCONFIGURED", "state=UNSUPPORTED", "state=OUTSIDE_WINDOW", "state=EMPTY",
+                    "state=INVALID_ROWS", "state=UNMATCHED", "state=NO_CURRENT", "state=REFUSED", "status=403",
+                    "state=PARTIAL", "state=FORMAT", "checked=2 matched=1 current=1"})
+                check(output.contains(required), "missing diagnostic " + required);
+            for (String sensitiveText : new String[] {base, "http", "secret", "private", "Authorization",
+                    "CCTV", "恢复节目", "hidden", "isolated", "Exception", "<tv"})
+                check(!output.contains(sensitiveText), "events contain only counters and fixed categories");
+        } finally {
+            System.clearProperty("ct60.mobile");
+        }
+        int count = events.size();
+        scenario("good");
+        LiveCatalog.load(LiveController.rawSourcesFor(a).get(0));
+        check(events.size() == count, "restoring the tag disables tracing in the same process");
+    }
+
     public static void main(String[] args) throws Exception {
         HttpServer server = HttpServer.create(new InetSocketAddress("127.0.0.1", 0), 0);
         base = "http://127.0.0.1:" + server.getAddress().getPort() + "/";
@@ -422,6 +544,7 @@ public final class MobileLiveCatalogRecoveryChecks {
             disconnected(a);
             mapping(a);
             refreshGuide(a);
+            diagnostics(a);
             System.out.println("MobileLiveCatalogRecoveryChecks " + passed + " passed");
         } finally {
             server.stop(0);
