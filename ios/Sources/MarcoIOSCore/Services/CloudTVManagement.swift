@@ -14,7 +14,9 @@ public struct CloudTVCollection: Sendable {
         public let id: String
         public let label: String
         public let disputed: Bool
-        public let whole: Bool
+        public let scopeKind: String
+        public let lines: String
+        public let pairs: String
     }
     public let revision: Int
     public let schema: Int
@@ -24,9 +26,8 @@ public struct CloudTVCollection: Sendable {
 public enum CloudTVManagement: Sendable {
     case removeFavorites([String]), removeHistory([String]), pin(String, Int?), clearProgress(String)
     case review(String, confirm: Bool), unbind(String)
-    case identity(String), linear(String, from: Int, to: Int, season: Int, first: Int)
-    case explicit(String, pairs: [String:String])
-    case split(String, target: String, first: Int, boundary: Int, last: Int)
+    case map(String, lines: String, pairs: String)
+    case split(String, kind: String, parts: [CloudTVSourcePart])
     case merge(String, target: String)
 }
 
@@ -53,8 +54,11 @@ extension CloudTVLedger {
                 default: range = "全部"
                 }
                 let parts = [line, vod, data.editionId ?? "main", range, data.mapping?.mode ?? "identity", data.reasonCode ?? ""]
+                let lines = data.mapping?.segments.map { "\($0.from)-\($0.to) \($0.season) \($0.first)" } ?? []
+                let pairs = data.mapping?.exceptions.map { "\($0.from)=\($0.to)" } ?? []
                 works[id]?.sources.append(.init(id:entity.key, label:parts.filter { !$0.isEmpty }.joined(separator:" · "),
-                                                 disputed:data.status == "disputed", whole:(scope?.kind ?? "whole") == "whole"))
+                    disputed:data.status == "disputed", scopeKind:scope?.kind ?? "whole",
+                    lines:lines.joined(separator:","), pairs:pairs.joined(separator:",")))
             }
         }
         let sorted = works.values.sorted { a, b in
@@ -106,8 +110,7 @@ extension CloudTVLedger {
             guard schema != 2, target != id else { throw CloudTVError.invalid }
             operations = [make("media.merge", id, try row("media",id).revision,
                                ["targetMediaId":target,"targetRevision":try row("media",target).revision,"confirmed":true])]
-        case .review(let sid,_), .unbind(let sid), .identity(let sid), .linear(let sid,_,_,_,_),
-             .explicit(let sid,_), .split(let sid,_,_,_,_):
+        case .review(let sid,_), .unbind(let sid), .map(let sid,_,_), .split(let sid,_,_):
             let source = try row("source",sid)
             guard let media = source.value?.mediaId else { throw CloudTVError.invalid }
             let base = source.revision
@@ -116,37 +119,17 @@ extension CloudTVLedger {
                 break
             }
             guard schema == 2 else { throw CloudTVError.invalid }
-            let identity: Object = ["formatVersion":1, "mode":"identity", "segments":[], "exceptions":[]]
-            var rule = identity
             switch command {
             case .review(_,let confirm):
                 operations = [make("source.review",media,base,
                     ["sourceId":sid,"action":confirm ? "confirm":"dispute","reasonCode":confirm ? "manual_confirm":"wrong_binding"])]
-            case .split(_,let target,let start,let end,let last):
-                guard media != target, (source.value?.scope?.kind ?? "whole") == "whole",
-                      start > 0, start <= end, end < last, last <= 1_000_000 else { throw CloudTVError.invalid }
-                func part(_ id: String, _ a: Int, _ b: Int) throws -> Object {
-                    let scope: Object = ["kind":"absolute","from":a,"to":b]
-                    return ["mediaId":id,"mediaRevision":try row("media",id).revision,"scope":scope,
-                            "mapping":identity,"matchType":"confirmed","evidence":["manual"]]
-                }
-                operations = [make("source.split",media,base,
-                    ["sourceId":sid,"parts":[try part(media,start,end),try part(target,end+1,last)]])]
-            case .linear, .identity, .explicit:
-                if case .linear(_,let a,let b,let season,let first) = command {
-                    guard a > 0, a <= b, b <= 1_000_000, (1...999).contains(season),
-                          (1...1_000_000).contains(first), first + (b-a) <= 1_000_000 else { throw CloudTVError.invalid }
-                    rule["mode"] = "linear"
-                    rule["segments"] = [["from":a,"to":b,"season":season,"first":first]]
-                } else if case .explicit(_,let pairs) = command {
-                    guard (1...16).contains(pairs.count), Set(pairs.values).count == pairs.count,
-                          Set(pairs.keys).isDisjoint(with:pairs.values),
-                          (Array(pairs.keys) + Array(pairs.values)).allSatisfy({
-                              $0.range(of:"^[A-Za-z0-9._-]{1,64}$", options:.regularExpression) != nil
-                          }) else { throw CloudTVError.invalid }
-                    rule["mode"] = "explicit"
-                    rule["exceptions"] = pairs.keys.sorted().map { ["from":$0, "to":pairs[$0]!] }
-                }
+            case .split(_,let kind,let parts):
+                guard let value = source.value, value.status != "disputed" else { throw CloudTVError.invalid }
+                let ranges = try CloudTVSourceRules.split(parts,kind:kind,source:value,entities:entities)
+                operations = [make("source.split",media,base,["sourceId":sid,"parts":ranges])]
+            case .map(_,let lines,let pairs):
+                guard source.value?.status != "disputed", let target = try row("media",media).value else { throw CloudTVError.invalid }
+                let rule = try CloudTVSourceRules.rule(lines,pairs:pairs,for:target,scope:source.value?.scope)
                 operations = [make("source.map",media,base,["sourceId":sid,"mapping":rule,
                     "ruleVersion":1,"mediaRevision":try row("media",media).revision,"evidence":["manual"]])]
             default: throw CloudTVError.invalid

@@ -180,6 +180,21 @@ tx([op('media.upsert',0,{mediaId:other,title:'后篇',mediaType:'other',season:n
 const part=(id,from,to)=>({mediaId:id,mediaRevision:rows.find(r=>r.kind==='media'&&r.key===id).rev,
     scope:{kind:'absolute',from,to},mapping:identity,matchType:'confirmed',evidence:['manual']});
 const revision=rows.find(r=>r.kind==='source').rev;
+const beforeSplit=[state,rows];
+const datePart=(id,from,to)=>({...part(id,from,to),scope:{kind:'date',from,to}});
+tx([op('source.split',revision,{...sid,parts:[
+    datePart(mediaId,'20240201','20240229'),datePart(other,'20240301','20240331')]})],'ipad',2);
+assert.equal(rows.filter(r=>r.kind==='source'&&r.body.scope.kind==='date').length,2);
+[state,rows]=beforeSplit;
+const seasons=Array.from({length:5},(_,index)=>({...part(index?other:mediaId,0,0),scope:{kind:'season',season:index+1}}));
+tx([op('source.split',revision,{...sid,parts:seasons})],'iphone',2);
+assert.equal(rows.filter(r=>r.kind==='source'&&r.body.scope.kind==='season').length,5);
+[state,rows]=beforeSplit;
+assert.throws(()=>tx([op('source.split',revision,{...sid,parts:[part(mediaId,1,10),part(other,10,21)]})],'ipad',2));
+const mapping={formatVersion:1,mode:'linear',segments:[{from:1,to:12,season:1,first:1},{from:13,to:24,season:2,first:1}],
+              exceptions:[{from:'25',to:'s02-e013'}]};
+validate({schemaVersion:2,cursor:state.revision,deviceSeq:1,batchId:crypto.randomUUID(),operations:[
+    op('source.map',revision,{...sid,mapping,mediaRevision:1,ruleVersion:1,evidence:['manual']})]});
 tx([op('source.split',revision,{...sid,parts:[part(mediaId,1,10),part(other,11,20)]})],'ipad',2);
 assert.equal(rows.filter(r=>r.kind==='source'&&r.body).length,2);
 assert.throws(()=>tx([op('media.merge',1,{targetMediaId:other,targetRevision:1,confirmed:true})],'ipad',2));

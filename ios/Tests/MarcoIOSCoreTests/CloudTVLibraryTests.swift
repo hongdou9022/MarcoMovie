@@ -12,13 +12,60 @@ final class CloudTVLibraryTests: XCTestCase {
     func testDatesSpecialsAndExplicitSourceCoordinates() throws {
         XCTAssertNil(CloudTVEpisode.key("20250229"))
         XCTAssertEqual(CloudTVEpisode.key("2024-02-29-a"),"d20240229-a")
-        XCTAssertEqual(CloudTVEpisode.key("SP01"),"sp01")
+        XCTAssertEqual(CloudTVEpisode.key("SP01"),"sp-001")
         let rule = CloudTVMapping(formatVersion:1,mode:"explicit",segments:[],exceptions:[
             .init(from:"1",to:"sp01"), .init(from:"20240229-a",to:"leap")
         ])
         XCTAssertEqual(rule.local("leap"),"d20240229-a")
         XCTAssertEqual(rule.local("sp01"),"ep-1")
         XCTAssertNil(rule.canonical("ep-2"))
+    }
+
+    func testSourceRulesRespectIdentityAndNonOverlappingScopes() throws {
+        typealias V = CloudTVEntity.Value
+        let verified = V.Profile(idProvenance:["tmdb":.init(type:"series")])
+        let a = V(mediaId:"a",profile:verified,mediaType:"series",externalIds:["tmdb":"1"])
+        let b = V(mediaId:"b",profile:verified,mediaType:"series",externalIds:["tmdb":"2"])
+        XCTAssertFalse(CloudTVSourceRules.compatible(a,b,edition:"main"))
+        XCTAssertFalse(CloudTVSourceRules.compatible(a,a,edition:"director"))
+        let origin = V(mediaId:"a",lineId:"site",vodId:"42",editionId:"main")
+        var entities = [String:CloudTVEntity]()
+        for id in ["a","b","c","d","e"] {
+            entities["media:"+id] = CloudTVEntity(kind:"media",key:id,revision:1,deleted:false,value:.init(mediaId:id))
+        }
+        let parts = ["a","b","c","d","e"].enumerated().map { index,id in
+            CloudTVSourcePart(media:id,range:String(index+1))
+        }
+        XCTAssertEqual(try CloudTVSourceRules.split(parts,kind:"season",source:origin,entities:entities).count,5)
+        XCTAssertThrowsError(try CloudTVSourceRules.split(parts+[parts[1]],kind:"season",source:origin,entities:entities))
+        let dates: [CloudTVSourcePart] = [.init(media:"a",range:"20240201-20240229"),.init(media:"b",range:"20240301-20240331")]
+        let split = try CloudTVSourceRules.split(dates,kind:"date",source:origin,entities:entities)
+        XCTAssertEqual((split.first?["scope"] as? [String:String])?["to"],"20240229")
+        XCTAssertThrowsError(try CloudTVSourceRules.split([dates[0],.init(media:"b",range:"20240229-20240330")],
+                                                           kind:"date",source:origin,entities:entities))
+        XCTAssertThrowsError(try CloudTVSourceRules.rule("1-12 1 1,13-24 1 5",pairs:"",for:a,scope:nil))
+        XCTAssertThrowsError(try CloudTVSourceRules.rule("1-12 1 1",pairs:"4=s02-e005",for:a,scope:nil))
+        let map = try CloudTVSourceRules.rule("1-12 1 1,13-24 2 1",pairs:"25=s02-e013",for:a,scope:nil)
+        let rule = try JSONDecoder().decode(CloudTVMapping.self, from:JSONSerialization.data(withJSONObject:map))
+        XCTAssertEqual(rule.canonical("ep-13"),"s02-e001")
+        XCTAssertEqual(rule.canonical("ep-25"),"s02-e013")
+        XCTAssertEqual(rule.local("s02-e009"),"ep-21")
+        XCTAssertEqual(CloudTVEpisode.key("第 2季 第9集"),"s02-e009")
+        XCTAssertEqual(CloudTVEpisode.key("2024年02月29日 上集"),"d20240229-a")
+        XCTAssertEqual(CloudTVEpisode.key("特别篇 2"),"sp-002")
+        XCTAssertEqual(CloudTVEpisode.key("第5至6集"),"r005-006")
+        XCTAssertEqual(CloudTVEpisode.key("4.5集"),"e004-5")
+    }
+
+    func testSeasonMappingNeverBorrowsBareOrdinals() throws {
+        let scope = try JSONDecoder().decode(CloudTVRange.self,from:Data(#"{"kind":"season","season":2}"#.utf8))
+        let mapping = CloudTVMapping(formatVersion:1,mode:"linear",
+            segments:[.init(from:1,to:12,season:2,first:3)],exceptions:[])
+        let value = CloudTVEntity.Value(scope:scope,mapping:mapping,editionId:"main")
+        XCTAssertEqual(value.canonical("s02-e001"),"s02-e003")
+        XCTAssertEqual(value.local("s02-e003"),"s02-e001")
+        XCTAssertNil(value.canonical("ep-1"))
+        XCTAssertNil(value.canonical("s01-e001"))
     }
 
     func testManagementPinsRevisionAndNeverGuessesOnAStaleSplit() throws {
@@ -32,8 +79,10 @@ final class CloudTVLibraryTests: XCTestCase {
                                                        value:.init(mediaId:id,title:"示例"))
         }
         book.entities["source:"+source] = CloudTVEntity(kind:"source",key:source,revision:7,deleted:false,
-            value:.init(mediaId:media,lineId:"one",vodId:"42",sourceId:source,editionId:"cut"))
-        let edit = try book.managementEdit(.split(source,target:other,first:1,boundary:10,last:20),version:9)
+            value:.init(mediaId:media,lineId:"one",vodId:"42",sourceId:source,editionId:"main"))
+        let edit = try book.managementEdit(.split(source,kind:"absolute",parts:[
+            .init(media:media,range:"1-10 1 1"),.init(media:other,range:"11-20 2 1")
+        ]),version:9)
         let batch = try XCTUnwrap(book.batch(for:edit,seq:1))
         let payload = try XCTUnwrap(JSONSerialization.jsonObject(with:batch.data) as? [String:Any])
         let op = try XCTUnwrap((payload["operations"] as? [[String:Any]])?.first)
@@ -41,7 +90,9 @@ final class CloudTVLibraryTests: XCTestCase {
         XCTAssertEqual(op["baseRevision"] as? Int,7)
         XCTAssertEqual((op["parts"] as? [[String:Any]])?.count,2)
         XCTAssertThrowsError(try book.managementEdit(.merge(media,target:other),version:9))
-        XCTAssertThrowsError(try book.managementEdit(.split(source,target:other,first:1,boundary:10,last:9),version:9))
+        XCTAssertThrowsError(try book.managementEdit(.split(source,kind:"absolute",parts:[
+            .init(media:media,range:"1-10 1 1"),.init(media:other,range:"10-20 2 1")
+        ]),version:9))
         book.cursor = 10
         XCTAssertThrowsError(try book.batch(for:edit,seq:1))
     }
@@ -152,7 +203,7 @@ final class CloudTVLibraryTests: XCTestCase {
         let payload = try XCTUnwrap(JSONSerialization.jsonObject(with:mapped.data) as? [String:Any])
         let events = try XCTUnwrap(payload["operations"] as? [[String:Any]])
         XCTAssertEqual(events.count,2)
-        XCTAssertEqual(events.last?["episodeId"] as? String,"s3-e1")
+        XCTAssertEqual(events.last?["episodeId"] as? String,"s03-e001")
         XCTAssertEqual(events.last?["sourceId"] as? String,sid)
         XCTAssertEqual(events.last?["sourceRevision"] as? Int,4)
         book.queue[0].observed = 3

@@ -184,18 +184,12 @@ final class CloudTVManagementPanel: UITableViewController, UISearchResultsUpdati
             actions.append(("确认来源", { self.confirm(.review(sid,confirm:true),"确认来源与作品一致") }))
             if !source.disputed {
                 actions.append(("标记错误关联", { self.confirm(.review(sid,confirm:false),"标记争议并暂停此来源的进度同步") }))
-                actions.append(("恢复原集号", { self.confirm(.identity(sid),"恢复原集号映射") }))
-                actions.append(("设置分季映射", { self.numbers(["原起始集","原结束集","季号","映射起始集"]) { n in
-                    self.confirm(.linear(sid,from:n[0],to:n[1],season:n[2],first:n[3]),"替换为第 \(n[2]) 季的线性映射")
-                } }))
-                actions.append(("逐集指定映射", { self.pairs(sid) }))
-                if source.whole {
-                    actions.append(("按集数拆分来源", { self.chooseTarget(work.id) { [weak self] target in
-                        self?.numbers(["第一段起始集","第一段结束集","第二段结束集"]) { n in
-                            self?.confirm(.split(sid,target:target.id,first:n[0],boundary:n[1],last:n[2]),
-                                          "保留第 \(n[0]) 至 \(n[1]) 集，将后续至 \(n[2]) 集关联到《\(target.title)》。范围外集数不再关联。")
-                        }
-                    } }))
+                actions.append(("编辑分集映射", { self.rules(source) }))
+                let kinds = [("absolute","按总集号拆分"),("season","按原站季号拆分"),("date","按日期拆分")]
+                for (kind,title) in kinds where source.scopeKind == "whole" || (kind != "season" && source.scopeKind == kind) {
+                    actions.append((title, {
+                        self.partition(source, original:work, current:work, kind:kind, previous:[], labels:[])
+                    }))
                 }
             }
         }
@@ -203,30 +197,53 @@ final class CloudTVManagementPanel: UITableViewController, UISearchResultsUpdati
         menu(source.label, actions)
     }
 
-    private func numbers(_ labels: [String], action: @escaping ([Int]) -> Void) {
-        let form = UIAlertController(title:"输入集数范围",message:labels.joined(separator:"、"),preferredStyle:.alert)
-        for label in labels { form.addTextField { $0.placeholder = label; $0.keyboardType = .numberPad } }
+    private func rules(_ source: Source) {
+        let date = source.scopeKind == "date"
+        let help = date ? "日期例外示例 20261218-a=s02-e008" :
+            "连续区间最多 8 段，例如 13-24 2 1 表示从第 13 集开始映射到第二季第 1 集。"
+        let form = UIAlertController(title:"分集映射",message:help + "\n单集例外最多 16 对。多项以英文逗号分隔。清空后恢复原集号。",preferredStyle:.alert)
+        if !date { form.addTextField { $0.placeholder = "1-12 1 1,13-24 2 1"; $0.text = source.lines } }
+        form.addTextField { $0.placeholder = "25=s02-e013"; $0.text = source.pairs; $0.autocapitalizationType = .none }
         form.addAction(UIAlertAction(title:"取消",style:.cancel))
         form.addAction(UIAlertAction(title:"下一步",style:.default) { [weak self,weak form] _ in
-            let values = form?.textFields?.compactMap { Int($0.text ?? "") } ?? []
-            guard values.count == labels.count else { self?.message("请填写全部数值"); return }
-            action(values)
+            guard let fields = form?.textFields else { return }
+            let lines = date ? "" : (fields.first?.text ?? "")
+            let pairs = fields.last?.text ?? ""
+            let summary = lines.isEmpty && pairs.isEmpty ? "恢复原集号" : "仅匹配所列区间及例外\n" + lines + "\n" + pairs
+            self?.confirm(.map(source.id,lines:lines,pairs:pairs),summary)
         })
         present(form,animated:true)
     }
-    private func pairs(_ sid: String) {
-        let form = UIAlertController(title:"逐集映射",message:"用英文逗号分隔，最多 16 对。仅列出的集数参与同步。",preferredStyle:.alert)
-        form.addTextField { $0.placeholder = "1=s1-e1,2=s1-e2" }
+
+    private func partition(_ source: Source, original: Work, current: Work, kind: String,
+                           previous: [CloudTVSourcePart], labels: [String]) {
+        let hint: String
+        switch kind {
+        case "season": hint = "填写原站季号，例如 2"
+        case "date": hint = "填写起止日期，例如 20260101-20261231"
+        default: hint = "填写总集号范围、目标季、起始集，例如 13-24 2 1"
+        }
+        let form = UIAlertController(title:"第 \(previous.count + 1) 段 · " + current.title,
+            message:hint + "\n每次 2 至 5 段。每段包含首尾，范围不得重叠。",preferredStyle:.alert)
+        form.addTextField { $0.placeholder = hint }
         form.addAction(UIAlertAction(title:"取消",style:.cancel))
-        form.addAction(UIAlertAction(title:"下一步",style:.default) { [weak self,weak form] _ in
-            var pairs = [String:String]()
-            for raw in (form?.textFields?.first?.text ?? "").components(separatedBy:",") {
-                let entry = raw.components(separatedBy:"=").map { $0.trimmingCharacters(in:.whitespaces) }
-                guard entry.count == 2, pairs[entry[0]] == nil else { self?.message("请检查重复集号或格式"); return }
-                pairs[entry[0]] = entry[1]
+        let advance: (Bool) -> Void = { [weak self,weak form] more in
+            guard let self, let value = form?.textFields?.first?.text?.trimmingCharacters(in:.whitespacesAndNewlines),
+                  self.valid else { return }
+            guard !value.isEmpty else { self.message("请填写范围"); return }
+            let parts = previous + [CloudTVSourcePart(media:current.id,range:value)]
+            let details = labels + [current.title + " · " + value]
+            if more {
+                self.chooseTarget(original.id) { [weak self] work in
+                    self?.partition(source, original:original, current:work, kind:kind, previous:parts, labels:details)
+                }
+            } else {
+                self.confirm(.split(source.id,kind:kind,parts:parts),
+                             details.joined(separator:"\n") + "\n未覆盖的分集不再自动关联。")
             }
-            self?.confirm(.explicit(sid,pairs:pairs),"替换为 \(pairs.count) 对逐集映射")
-        })
+        }
+        if previous.count < 4 { form.addAction(UIAlertAction(title:"选择下一段作品",style:.default) { _ in advance(true) }) }
+        if !previous.isEmpty { form.addAction(UIAlertAction(title:"核对并拆分",style:.default) { _ in advance(false) }) }
         present(form,animated:true)
     }
 

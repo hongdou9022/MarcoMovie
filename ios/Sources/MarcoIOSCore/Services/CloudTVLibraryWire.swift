@@ -2,22 +2,56 @@ import Foundation
 
 /// Only public line and VOD identifiers can cross the account boundary.
 public enum CloudTVEpisode {
+    private static let patterns: [NSRegularExpression] = [
+        try! NSRegularExpression(pattern:#"^(?:s|第\s*)([0-9]{1,3})(?:[ ._-]*e|季\s*第?)([0-9]{1,7})[集话]?$"#),
+        try! NSRegularExpression(pattern:#"^(?:d|第\s*)?(20[0-9]{2})[-./年]?([0-9]{2})[-./月]?([0-9]{2})(?:日|期)?\s*-?(上集|下集|上|下|加更|纯享|完整版|整期|full|a|b|extra|pure)?$"#),
+        try! NSRegularExpression(pattern:#"^(sp|ova|oad|特别篇|预告|访谈|总集篇|trailer|interview|recap)\s*[-_#]?\s*([0-9]{1,3})$"#),
+        try! NSRegularExpression(pattern:#"^(?:第|r)?([0-9]{1,5})\s*[-~至]\s*([0-9]{1,5})[集话]?$"#),
+        try! NSRegularExpression(pattern:#"^(?:第|e)?([0-9]{1,4})[.-]([0-9]{1,2})[集话]?$"#),
+        try! NSRegularExpression(pattern:#"^(?:第|e|ep-?|episode\s*)?([0-9]{1,7})[集话話期]?$"#),
+    ]
+
     public static func key(_ raw: String) -> String? {
         let name = raw.precomposedStringWithCompatibilityMapping.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
         if name == "正片" || name == "feature" { return "feature" }
-        if name.range(of: #"^s[0-9]{1,3}-?e[0-9]{1,6}$"#, options: .regularExpression) != nil { return name }
-        if name.range(of: #"^(sp|special|ova|oad)-?[0-9]{1,5}$"#, options: .regularExpression) != nil { return name }
-        if name.range(of: #"^d?[0-9]{4}[-.]?[0-9]{2}[-.]?[0-9]{2}(-(a|b|full|extra|pure))?$"#, options: .regularExpression) != nil {
-            let digits = name.filter(\.isNumber)
-            let date = DateComponents(year:Int(digits.prefix(4)), month:Int(digits.dropFirst(4).prefix(2)), day:Int(digits.suffix(2)))
+        func fields(_ index: Int) -> [String]? {
+            let ns = name as NSString
+            guard let match = patterns[index].firstMatch(in:name,range:NSRange(location:0,length:ns.length)),
+                  match.range.length == ns.length else { return nil }
+            return (1..<match.numberOfRanges).map { i in
+                let range = match.range(at:i)
+                return range.location == NSNotFound ? "" : ns.substring(with:range)
+            }
+        }
+        guard name.utf8.count <= 128 else { return nil }
+        if let se = fields(0),
+           let season = Int(se[0]), let n = Int(se[1]), season > 0, (1...1_000_000).contains(n) {
+            return String(format:"s%02d-e%03d",season,n)
+        }
+        if let date = fields(1) {
+            let components = DateComponents(year:Int(date[0]),month:Int(date[1]),day:Int(date[2]))
             var calendar = Calendar(identifier:.gregorian)
             calendar.timeZone = TimeZone(secondsFromGMT:0)!
-            guard date.isValidDate(in:calendar) else { return nil }
-            let suffix = name.reversed().prefix(while: { $0.isLetter }).reversed()
-            return "d" + digits + (suffix.isEmpty ? "" : "-" + String(suffix))
+            guard components.isValidDate(in:calendar) else { return nil }
+            let parts = ["上集":"a","上":"a","下集":"b","下":"b","加更":"extra","纯享":"pure","完整版":"full","整期":"full"]
+            let suffix = parts[date[3]] ?? date[3]
+            return "d" + date[0] + date[1] + date[2] + (suffix.isEmpty ? "" : "-" + suffix)
         }
-        if name.range(of: #"^(第|ep-?|episode\s*)?[0-9]{1,5}[集话話期]?$"#, options: .regularExpression) != nil,
-           let number = Int(name.filter(\.isNumber)) { return "ep-\(number)" }
+        if let special = fields(2),
+           let n = Int(special[1]) {
+            let kinds = ["特别篇":"sp","预告":"trailer","访谈":"interview","总集篇":"recap"]
+            return (kinds[special[0]] ?? special[0]) + String(format:"-%03d",n)
+        }
+        if let span = fields(3),
+           let lo = Int(span[0]), let hi = Int(span[1]), lo > 0, hi > lo {
+            return String(format:"r%03d-%03d",lo,hi)
+        }
+        if let part = fields(4),
+           let n = Int(part[0]), name.contains(".") || name.hasPrefix("e") {
+            return String(format:"e%03d-",n) + part[1]
+        }
+        if let ordinal = fields(5),
+           let number = Int(ordinal[0]), number <= 1_000_000 { return "ep-\(number)" }
         return nil
     }
 
@@ -77,7 +111,17 @@ struct CloudTVEdit: Codable, Sendable {
 
 struct CloudTVEntity: Codable, Sendable {
     struct Value: Codable, Sendable {
+        struct Profile: Codable, Sendable {
+            struct Edition: Codable, Sendable { var editionId: String; var kind: String }
+            struct Origin: Codable, Sendable { var type: String }
+            var editions: [Edition]?
+            var idProvenance: [String:Origin]?
+        }
         var mediaId: String?
+        var profile: Profile?
+        var mediaType: String?
+        var externalIds: [String:String]?
+        var season: Int?
         var title: String?
         var lineId: String?
         var vodId: String?
