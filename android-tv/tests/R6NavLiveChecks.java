@@ -99,6 +99,19 @@ public final class R6NavLiveChecks {
                         && "换片源".equals(roundtrip.get(2).label),
                 "TvNavConfig roundtrips custom order and nav-sources rename");
 
+        List<TvNavConfig.Module> hidden = roundtrip;
+        for (TvNavConfig.Module m : roundtrip) hidden = TvNavConfig.setVisible(hidden, m.key, false);
+        hidden = TvNavConfig.parseJson(TvNavConfig.toJson(hidden));
+        List<TvNavConfig.Module> fixed = TvNavConfig.visibleModules(hidden);
+        check(fixed.size() == 2 && "nav-home".equals(fixed.get(0).key)
+                        && "nav-settings".equals(fixed.get(1).key)
+                        && TvNavConfig.tabPreview(hidden).contains("2/10")
+                        && !TvNavConfig.tabPreview(hidden).contains("换片源"),
+                "Only Home and Settings stay fixed when optional tabs are hidden");
+        check(TvNavConfig.toJson(TvNavConfig.showAll(hidden)).equals(json)
+                        && TvNavConfig.tabPreview(TvNavConfig.showAll(hidden)).contains("换片源"),
+                "Show all preserves custom names and order");
+
         List<TvNavConfig.Module> repaired =
                 TvNavConfig.parseJson(
                         "{\"items\":[{\"key\":\"nav-home\",\"label\":\"首页\"},{\"key\":\"bogus\",\"label\":\"X\"}]}");

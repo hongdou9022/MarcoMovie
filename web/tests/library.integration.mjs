@@ -5,7 +5,8 @@ const testPageKey=randomBytes(32).toString('hex');const x=await fixture({upgrade
 function check(test,msg){assert.ok(test,msg);console.log('PASS library '+ ++n+' '+msg)}
 function expected(v,status,reason){assert.equal(v.status,status,JSON.stringify(v.data));if(reason)assert.equal(v.data.reason??v.data.error,reason);return v.data}
 try{
- const U=await x.user(),V=await x.user('admin'),a=await x.device(U),b=await x.device(U,'android_tv'),other=await x.device(V),browser=await x.device(V,null);
+ const U=await x.user(),V=await x.user(),a=await x.device(U),b=await x.device(U,'android_tv'),other=await x.device(V);
+ const browser=await x.browser('admin'),vipBrowser=await x.browser('vip');
  const id=uid(),s=uid(),s2=uid();
  const line='demo-a';await sqlLine(x.db,line);await sqlLine(x.db,'demo-b');
  const bind=(lineId,vodId)=>({type:'source.bind',baseRevision:0,mediaId:id,lineId,vodId,editionId:'main',matchType:'confirmed'});
@@ -13,8 +14,9 @@ try{
  const fetchPage=(d,cursor,extra={})=>x.send(d,{schemaVersion:1,cursor,operations:[],...extra});
  const library='/api/v2/me/library/';
  for(const route of ['state','sync','snapshot']){const m=route==='sync'?'POST':'GET',body=m==='POST'?{}:undefined;
- expected(await x.request(library+route,m,body),401);expected(await x.request(library+route,m,body,browser),403)}
- check(true,'WS-T01 native bearer mandatory for all three routes; admin browser cannot use');
+ expected(await x.request(library+route,m,body),401);
+ for(const web of [browser,vipBrowser])expected(await x.request(library+route,m,body,web),403,'native_device_required')}
+ check(true,'WS-T01 native bearer mandatory for all three routes; admin and VIP browsers cannot use');
  expected(await x.state(a),200);check((await x.state(other)).data.revision===0,'empty account has no implicit writes');
  check((await x.request('/api/v2/me','GET',undefined,a)).data.libraryRevision===0&&!('libraryRevision' in (await x.request('/api/v2/me','GET',undefined,browser)).data),'native-only revision');
  const capability=(await x.request('/api/v2/me/capabilities','GET',undefined,a)).data.librarySync;
@@ -23,7 +25,7 @@ try{
  const init=expected(await x.send(a,req),200);check(init.revision===1&&init.changes.map(c=>c.kind).join()==='favorite,media,source','E01 create linked records in one revision');
  const replay=expected(await x.send(a,req),200);check(replay.receipt.replayed&&replay.revision===1,'WS-T03 dropped acknowledgement exact replay');expected(await x.send(a,{...req,operations:[favorite(id)]}),409,'batch_reused');
  expected(await x.batch(a,[h(line),tick(id,s,0,1,720000)]),200);
- check((await x.state(other)).data.counts.progress===0,'WS-T02 isolation with admin actor and identical possible entity ids');
+ check((await x.state(other)).data.counts.progress===0,'WS-T02 isolation between VIP accounts with identical possible entity ids');
  expected(await x.batch(a,[tick(id,s,0,1,10000,{episodeId:'s01e03'})]),200);
  await x.db.prepare('DELETE FROM lines WHERE id=?').bind(line).run();
  expected(await x.batch(b,[bind('demo-b','other'),h('demo-b',2),tick(id,s2,2,1,720000,{intent:'takeover'})]),200);

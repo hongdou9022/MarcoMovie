@@ -161,7 +161,10 @@ final class LiveController {
             String h = sha256Hex(s.inline.toString());
             inlineSig = h.length() > 16 ? h.substring(0, 16) : h;
         }
-        return url + "@" + pluginKey + "@" + name + "@" + origin + "@" + inlineSig;
+        String legacy = url + "@" + pluginKey + "@" + name + "@" + origin + "@" + inlineSig;
+        if (s.headers.isEmpty() && url.equals(s.selectionKey())) return legacy;
+        String request = sha256Hex(new org.json.JSONObject(s.headers).toString());
+        return s.selectionKey() + "@" + request + "@" + legacy;
     }
 
     private static String sourceFingerprint(MainActivity a, LiveCatalog.Source source) {
@@ -170,7 +173,7 @@ final class LiveController {
         if (LiveQualityPolicy.MERGED_SOURCE_URL.equals(url)) {
             List<LiveCatalog.Source> raw = rawSourcesFor(a);
             StringBuilder sb = new StringBuilder(url);
-            int cap = Math.min(raw.size(), 6);
+            int cap = raw.size();
             for (int i = 0; i < cap; i++) {
                 LiveCatalog.Source item = raw.get(i);
                 if (item == null) continue;
@@ -758,7 +761,10 @@ final class LiveController {
             }
 
             LiveCatalog.Source boundedSingle = source.copy();
-            boundedSingle.timeoutMs = Math.min(boundedSingle.timeoutMs, 6500);
+            // An explicitly selected list has its own bounded timeout. The shorter
+            // parallel merge budget should not interrupt a valid single listing.
+            if (!boundedSingle.selectionKey().startsWith("ct_"))
+                boundedSingle.timeoutMs = Math.min(boundedSingle.timeoutMs, 6500);
             LiveCatalog.Catalog single = loadSingleCatalog(a, boundedSingle);
             boolean mergeSameName =
                     a.prefs == null || a.prefs.getBoolean(Prefs.LIVE_MERGE_SOURCES, true);
@@ -927,15 +933,8 @@ final class LiveController {
         if (sources.isEmpty()) return;
         String lastUrl =
                 a.prefs != null ? a.prefs.getString(Prefs.LIVE_LAST_SOURCE_URL, "") : "";
-        LiveCatalog.Source chosen = sources.get(0);
-        if (lastUrl != null && !lastUrl.isEmpty()) {
-            for (LiveCatalog.Source s : sources) {
-                if (s != null && lastUrl.equals(s.url)) {
-                    chosen = s;
-                    break;
-                }
-            }
-        }
+        int index = LiveCatalog.findSourceIndex(sources, lastUrl);
+        LiveCatalog.Source chosen = sources.get(Math.max(index, 0));
         if (peekCachedCatalog(a, chosen) != null) return;
         if (!PREWARM_IN_FLIGHT.compareAndSet(false, true)) return;
         final LiveCatalog.Source target = chosen;

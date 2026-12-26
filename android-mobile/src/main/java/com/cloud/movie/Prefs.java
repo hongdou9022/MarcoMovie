@@ -190,14 +190,8 @@ final class Prefs {
     static final String TMDB_IMAGE_PROXY = "tmdb_image_proxy";
     static final String TMDB_LANGUAGE = "tmdb_language";
     static final String THEINTRODB_AUTO_SKIP = "theintrodb_auto_skip";
-    static final String AI_ENABLED = "ai_enabled";
-    static final String AI_PROVIDER = "ai_provider";
-    static final String AI_BASE_URL = "ai_base_url";
-    static final String AI_MODEL = "ai_model";
-    static final String AI_CLEAN_SEARCH = "ai_clean_search";
-    static final String AI_TRANSLATE_SUB = "ai_translate_sub";
-    static final String AI_PY_SECURITY_CHECK = "ai_py_security_check";
-    static final String SUBTITLE_BILINGUAL = "subtitle_bilingual";
+    // Keep the persisted key for the local-only search title cleaner.
+    static final String CLEAN_SEARCH_TITLE = "ai_clean_search";
     static final String DANMAKU_AREA = "danmaku_area";
     static final String DANMAKU_OPACITY = "danmaku_opacity";
     static final String DANMAKU_SPEED = "danmaku_speed";
@@ -224,7 +218,6 @@ final class Prefs {
 
     // Device-local credentials stored ONLY in SECRETS_FILE ("movie_secrets"), never plain-exported.
     static final String SECRET_TMDB_API_KEY = "tmdb_api_key";
-    static final String SECRET_AI_API_KEY = "ai_api_key";
     static final String SECRET_MDBLIST_API_KEY = "mdblist_api_key";
     static final String SECRET_TRAKT_CLIENT_ID = "trakt_client_id";
     static final String SECRET_TRAKT_TOKEN = "trakt_access_token";
@@ -237,7 +230,7 @@ final class Prefs {
     static final String SECRET_DANDAN_SECRET = "dandan_app_secret";
 
     static final String DEFAULT_PLAYER_BUTTON_ORDER =
-            "episodes,lines,speed,subtitles,online-sub,ai-sub,danmaku-tool,aspect,decoder,pip-tool,external-player,more";
+            "episodes,lines,speed,subtitles,online-sub,danmaku-tool,aspect,decoder,pip-tool,external-player,more";
 
     // HUD bitmask flags for PLAYER_CORNER_HUD
     static final int HUD_CLOCK = 1;
@@ -341,14 +334,7 @@ final class Prefs {
         TMDB_IMAGE_PROXY,
         TMDB_LANGUAGE,
         THEINTRODB_AUTO_SKIP,
-        AI_ENABLED,
-        AI_PROVIDER,
-        AI_BASE_URL,
-        AI_MODEL,
-        AI_CLEAN_SEARCH,
-        AI_TRANSLATE_SUB,
-        AI_PY_SECURITY_CHECK,
-        SUBTITLE_BILINGUAL,
+        CLEAN_SEARCH_TITLE,
         DANMAKU_AREA,
         DANMAKU_OPACITY,
         DANMAKU_SPEED,
@@ -409,11 +395,7 @@ final class Prefs {
                                     AUTO_SWITCH_KERNEL,
                                     TMDB_ENABLED,
                                     THEINTRODB_AUTO_SKIP,
-                                    AI_ENABLED,
-                                    AI_CLEAN_SEARCH,
-                                    AI_TRANSLATE_SUB,
-                                    AI_PY_SECURITY_CHECK,
-                                    SUBTITLE_BILINGUAL,
+                                    CLEAN_SEARCH_TITLE,
                                     MOBILE_SEARCH_EXACT_MODE,
                                     HISTORY_CROSS_SOURCE_MERGE,
                                     FOLDABLE_TABLETOP_SPLIT_HUD,
@@ -435,7 +417,6 @@ final class Prefs {
                                     "aspect",
                                     "subtitles",
                                     "online-sub",
-                                    "ai-sub",
                                     "fullscreen-tool",
                                     "audio-tracks",
                                     "decoder",
@@ -523,7 +504,7 @@ final class Prefs {
         mr.put(ACCENT_PRESET, new int[] {0, 7});
         mr.put(HOME_MODE, new int[] {0, 1});
         mr.put(DETAIL_TAP_MODE, new int[] {0, 2});
-        mr.put(EPISODE_CLEAN_MODE, new int[] {0, 2});
+        mr.put(EPISODE_CLEAN_MODE, new int[] {0, 1});
         mr.put(VERTICAL_SWIPE_EPISODE, new int[] {0, 2});
         mr.put(PLAYER_CORNER_HUD, new int[] {0, 63});
         mr.put(PLAYER_CORNER_HUD_ANCHOR, new int[] {0, 4});
@@ -692,37 +673,20 @@ final class Prefs {
         if (range != null) {
             if (!(value instanceof Number)) return null;
             int n = ((Number) value).intValue();
+            // Older mobile backups used a third mode. Restore those users to local cleanup.
+            if (EPISODE_CLEAN_MODE.equals(key) && n == 2) return 0;
             return n >= range[0] && n <= range[1] ? n : null;
         }
         if (value instanceof String) {
             String text = ((String) value).trim();
             if (TMDB_API_PROXY.equals(key)
-                    || TMDB_IMAGE_PROXY.equals(key)
-                    || AI_BASE_URL.equals(key)) {
+                    || TMDB_IMAGE_PROXY.equals(key)) {
                 return text.isEmpty() ? "" : sanitizeHttpUrl(text);
             }
             if (TMDB_LANGUAGE.equals(key)) {
                 return ("zh-CN".equals(text) || "zh-TW".equals(text) || "en-US".equals(text))
                         ? text
                         : null;
-            }
-            if (AI_PROVIDER.equals(key)) {
-                return ("deepseek".equals(text)
-                                || "qwen".equals(text)
-                                || "siliconflow".equals(text)
-                                || "kimi".equals(text)
-                                || "glm".equals(text)
-                                || "openai".equals(text)
-                                || "anthropic".equals(text)
-                                || "gemini".equals(text)
-                                || "openrouter".equals(text)
-                                || "ollama".equals(text)
-                                || "custom".equals(text))
-                        ? text
-                        : null;
-            }
-            if (AI_MODEL.equals(key)) {
-                return text.length() <= 128 ? text : null;
             }
             if (PLAYER_BUTTON_ORDER.equals(key)) {
                 return sanitizeButtonOrder(text);

@@ -1363,11 +1363,13 @@ public final class TvSearchPreviewBadgeMoreChecks {
                 "TvV17DetailScreen.formatContinuePlaySubtitle displays cross-source provenance badge cleanly");
 
         check(
-                TvSettingsRegistry.CAT_DATA_SYNC.equals(
+                TvSettingsRegistry.CAT_PLAYBACK.equals(
                                 TvSettingsRegistry.categoryIdForRowTag(
                                         TvCrossSourceHistoryMerger.SETTING_ROW_TAG))
+                        && TvSettingsRegistry.CAT_PLAYBACK.equals(
+                                TvSettingsRegistry.categoryIdForRowTag("setting-cloudtv.resume"))
                         && Prefs.KEYS.length == 46,
-                "TvSettingsRegistry registers TV cross-source history sync in data_sync without altering 46 Prefs.KEYS");
+                "TvSettingsRegistry groups cross-source history and auto resume under playback without altering 46 Prefs.KEYS");
 
         // 3. Transient expired-URL banner fix + fast player() retry before detail()+search()
         check(
@@ -1849,16 +1851,13 @@ public final class TvSearchPreviewBadgeMoreChecks {
                 readSrc(
                         root,
                         "android-tv/src/main/java/com/cloud/movie/tv/SubtitleOverlayView.java");
-        String privacySrc =
-                readSrc(root, "android-tv/src/main/java/com/cloud/movie/tv/PrivacySpace.java");
         String mainSrc =
                 readSrc(root, "android-tv/src/main/java/com/cloud/movie/tv/MainActivity.java");
         check(
                 subOverlaySrc.contains("UiCompat.safeShadowRadius(")
-                        && privacySrc.contains("TvOnlineSuggest.clearCache()")
                         && mainSrc.contains("NetdiskQrBubble.dismissActive(false)")
                         && mainSrc.contains("TvMediaBadgePacks.clearCache()"),
-                "SubtitleOverlayView guards shadow radius, PrivacySpace clears suggest cache, and MainActivity cleans up QR bubble & badge cache");
+                "SubtitleOverlayView guards shadow radius, and MainActivity cleans up QR bubble & badge cache");
     }
 
     private static void deleteTree(java.io.File f) {

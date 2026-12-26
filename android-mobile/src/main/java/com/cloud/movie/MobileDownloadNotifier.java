@@ -228,7 +228,7 @@ final class MobileDownloadNotifier {
 
     private static void postSystemNotification(
             Context appCtx, String taskId, boolean success, String title, String content) {
-        if (appCtx == null || PrivacySpace.active) return;
+        if (appCtx == null) return;
         MainActivity act = MainActivity.activeActivity;
         if (act != null && (act.privateMode || act.switchingPrivacy)) return;
         try {

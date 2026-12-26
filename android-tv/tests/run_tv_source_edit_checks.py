@@ -8,13 +8,23 @@ from java_dependencies import ensure_json_jar
 tests = Path(__file__).resolve().parent
 src = tests.parent / 'src/main/java/com/cloud/movie/tv'
 library = (src/'ViewingLibrary.java').read_text('utf8')
+detail = (src/'DetailScreen.java').read_text('utf8')
+focus = detail.split('static void bindFavoriteAction(',1)[1].split('static Button glassNavButton(',1)[0].split('favorite.setOnFocusChangeListener(',1)[1]
+assert 'favorite.isSelected()' in focus and 'TvScopedFavorite.selected' not in focus
+assert (src/'TvV17DetailScreen.java').read_text('utf8').count('favoriteSelection.bind(') == 2
 batch = library[library.index('    private JSONObject sourceEditBatch('):library.index('    private JSONObject manageBatch(')]
 envelope = next(line for line in library.splitlines() if 'private JSONObject envelope(' in line)
+available = library[library.index('    static Set<String> availableSiteKeys('):library.index('    private void sortProjectedCards(')]
 assert 'if(action.equals("editSource"))return sourceEditBatch(name,edit,row,base);' in library
 queue = """
 package com.cloud.movie.tv;
 import org.json.*;
+import java.util.*;
 class ViewingLibrary {
+    static final Queue<Runnable> workers=new ArrayDeque<>();
+    static void readFavorite(Runnable task){ workers.add(task); }
+    static void afterHistory(Runnable task){ workers.add(task); }
+    static void drain(){ while(!workers.isEmpty())workers.remove().run(); }
     static class IdentityHold extends Exception{IdentityHold(String text){super(text);}}
     static TvScopedFavorite scope;
     static TvScopedFavorite favoriteScope(MainActivity a,String site) { return scope; }
@@ -37,7 +47,7 @@ class ViewingLibrary {
                 new JSONObject().put("row",op),op,op.getLong("observedRevision"));
         return flight.getJSONObject("request");
     }
-""" + envelope + '\n' + batch + '}\n'
+""" + envelope + '\n' + available + batch + '}\n'
 with TemporaryDirectory(prefix='tv-source-edit-') as td:
     work = Path(td)
     (work/'library-sample.db').touch()

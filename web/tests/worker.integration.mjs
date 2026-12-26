@@ -1,3 +1,4 @@
+import { authHeaders, webLogin } from "./web-auth.mjs";
 import { Miniflare } from "miniflare";
 import { build } from "esbuild";
 import { readFile, readdir } from "node:fs/promises";
@@ -129,6 +130,7 @@ const makeFixture = (onOutbound) => new Miniflare({
     STAGE: "local",
     BOOTSTRAP_SECRET: bootstrap,
     CATALOG_KEY: randomBytes(32).toString("base64"),
+    METADATA_KEY: randomBytes(32).toString("base64"),
   },
   serviceBindings: {
     ASSETS: async (req) => {
@@ -174,7 +176,7 @@ async function call(path, method = "GET", body, who, headers = {}, worker = mf) 
     method,
     headers: {
       ...(body === undefined ? {} : { "Content-Type": "application/json" }),
-      ...(who ? { Authorization: "Bearer " + who } : {}),
+      ...authHeaders(who),
       ...headers,
     },
     ...(body === undefined ? {} : { body: JSON.stringify(body) }),
@@ -209,7 +211,7 @@ async function checkCatalogBackup(admin, member, mixedId) {
   check(true, "catalog export and import require an administrator, even for previews");
 
   // Enrich the existing mixed feed, then round-trip into a new database with another CATALOG_KEY.
-  const source = (url, method, body) => call("/api/v2/admin/" + url, method, body, admin.accessToken);
+  const source = (url, method, body) => call("/api/v2/admin/" + url, method, body, admin);
   const site = await source("sites", "POST", {
     site: { name: "Backup site", type: 1, api: "https://media.example.invalid/site" },
     metadata: { legacyKey: "backup-site", isHomeSearch: true, remark: "site note" },
@@ -233,7 +235,9 @@ async function checkCatalogBackup(admin, member, mixedId) {
     const backup = exported.b, dump = JSON.stringify(backup);
     check(exported.status === 200 && exported.headers.get("cache-control")?.includes("no-store") &&
       backup.format === "cloudtv.catalog" && backup.version === 1 && Number.isFinite(Date.parse(backup.exportedAt)) &&
-      ![pw, bootstrap, admin.accessToken, "admin_test", "A_test", "admin-windows", "url_cipher", "password_hash",
+      ![pw, bootstrap, member.accessToken, admin["X-CSRF-Token"],
+        ...admin.Cookie.split("; ").map(pair => pair.split("=")[1]),
+        "admin_test", "A_test", "b-phone", "admin-windows", "url_cipher", "password_hash",
         "fixture-private"].some(value => dump.includes(value)),
       "admin backup is versioned, non-cacheable and excludes account, device and session data");
     const targetDB = await target.getD1Database("DB");
@@ -241,12 +245,10 @@ async function checkCatalogBackup(admin, member, mixedId) {
     const request = (url, method, body, token) => call(url, method, body, token, {}, target);
     const account = { username: "restore_admin", password: pw };
     assert.equal((await request("/api/v2/bootstrap", "POST", account, bootstrap)).status, 201);
-    const token = (await request("/api/v2/auth/login", "POST", {
-      ...account, clientKind: "windows", installationId: "restore-window",
-    })).b.accessToken;
-    const read = async () => (await request(path, "GET", undefined, token)).b;
+    const session = await webLogin(target, account);
+    const read = async () => (await request(path, "GET", undefined, session)).b;
     const load = (data, mode = "merge", confirm) =>
-      request(restore, "POST", { backup: data, mode, confirm }, token);
+      request(restore, "POST", { backup: data, mode, confirm }, session);
     const preview = (await load(backup)).b;
     const categories = ["feeds", "sites", "customLines", "managedLines", "lives", "tags"];
     const empty = await read();
@@ -372,14 +374,22 @@ try {
         installationId: install,
       })
     ).b;
-  const admin = await login("admin_test", "windows", "admin-windows");
-  check(!!admin.accessToken, "native login");
+  const admin = await webLogin(mf, { username: "admin_test", password: pw });
+  const denied = await call("/api/v2/auth/login", "POST", {
+    username: "admin_test", password: pw, clientKind: "windows", installationId: "admin-windows",
+  });
+  check(denied.status === 403 && denied.b.error === "vip_required" && !denied.b.accessToken &&
+    !denied.b.refreshToken && !denied.headers.has("set-cookie") &&
+    !(await db.prepare("SELECT id FROM devices WHERE user_id=?").bind(first.b.id).first()),
+    "admin can sign into the website only; no device or tokens created");
+  const noCsrf = await call("/api/v2/admin/users", "POST", {}, { ...admin, "X-CSRF-Token": "" });
+  check(noCsrf.status === 403 && noCsrf.b.error === "csrf", "administrator writes require browser CSRF");
   const A = (
     await call(
       "/api/v2/admin/users",
       "POST",
       { username: "A_test", role: "vip", password: pw },
-      admin.accessToken,
+      admin,
     )
   ).b.id;
   const B = (
@@ -387,7 +397,7 @@ try {
       "/api/v2/admin/users",
       "POST",
       { username: "B_test", role: "vip", password: pw },
-      admin.accessToken,
+      admin,
     )
   ).b.id;
   check(!!A && !!B, "two separate members");
@@ -395,6 +405,7 @@ try {
     b = await login("B_test", "android_phone", "b-phone"),
     tv = await login("B_test", "android_tv", "b-tv"),
     pad = await login("B_test", "ios_pad", "b-pad");
+  check([a, b, tv, pad].every(x => x.accessToken && x.refreshToken), "native login for VIP devices");
   check(
     (await call("/api/v2/admin/users", "GET", undefined, b.accessToken))
       .status === 403,
@@ -406,7 +417,7 @@ try {
         "/api/v2/admin/users/" + first.b.id,
         "PATCH",
         { enabled: false },
-        admin.accessToken,
+        admin,
       )
     ).status === 403,
     "sole administrator cannot be disabled by member administration",
@@ -424,7 +435,7 @@ try {
             ext: { headers: { Authorization: "synthetic-only" } },
           },
         },
-        admin.accessToken,
+        admin,
       )
     ).status === 400,
     "unpublishable nested headers rejected",
@@ -440,7 +451,7 @@ try {
           api: "https://media.example.invalid/api",
         },
       },
-      admin.accessToken,
+      admin,
     )
   ).b.id;
   check(!!custom, "create publishable non-secret custom line");
@@ -734,7 +745,7 @@ try {
       .payload === null,
     "terminal payload erased",
   );
-  const trial = (url, token = admin.accessToken) => call("/api/v2/admin/feeds/preview", "POST",
+  const trial = (url, token = admin) => call("/api/v2/admin/feeds/preview", "POST",
     { url, denylist: "Blocked" }, token);
   check((await trial(tvDraft, null)).status === 401 && (await trial(tvDraft, b.accessToken)).status === 403 &&
     tvHits.length === 0, "only administrators can request a draft feed preview");
@@ -778,21 +789,21 @@ try {
         url: "http://192.0.2.10:8080/catalog",
         denylist: "Blocked",
       },
-      admin.accessToken,
+      admin,
     )
   ).b.id;
   check(!!feed, "HTTP feed accepts an IPv4 address and custom port without a domain list");
   const feedPath = "/api/v2/admin/feeds/" + feed;
-  const detail = await call(feedPath, "GET", undefined, admin.accessToken);
+  const detail = await call(feedPath, "GET", undefined, admin);
   check(detail.status === 200 && detail.b.url === "http://192.0.2.10:8080/catalog" &&
     detail.b.name === "Fixture feed" && detail.b.denylist === "blocked" &&
     !("url_cipher" in detail.b) && detail.headers.get("cache-control")?.includes("no-store"),
     "administrator receives the original feed URL and filters in a non-cacheable edit response");
   check((await call(feedPath, "GET", undefined, b.accessToken)).status === 403 &&
     (await call(feedPath)).status === 401, "feed URL is restricted to administrators");
-  check((await call(feedPath + "-missing", "GET", undefined, admin.accessToken)).status === 404,
+  check((await call(feedPath + "-missing", "GET", undefined, admin)).status === 404,
     "missing feed edit returns 404");
-  const feedList = await call("/api/v2/admin/feeds", "GET", undefined, admin.accessToken);
+  const feedList = await call("/api/v2/admin/feeds", "GET", undefined, admin);
   check(feedList.b.every(row => !("url" in row) && !("url_cipher" in row)),
     "feed listing does not expose addresses");
   for (let i = 0; i < 100; i++) {
@@ -820,7 +831,7 @@ try {
     !cached.results.map(r => r.body).join("").includes("Allowed Alpha"),
     "D1 replay cache uses an opaque key and encrypted contents");
   const draft = await call("/api/v2/admin/feeds/" + feed + "/preview", "POST",
-    { url: "https://cms.example.invalid:8443/draft", allowlist: "秒播", denylist: "网盘，短剧" }, admin.accessToken);
+    { url: "https://cms.example.invalid:8443/draft", allowlist: "秒播", denylist: "网盘，短剧" }, admin);
   check(draft.b.counts?.sensitive === 0 && draft.b.counts.blacklist === 1 &&
     draft.b.counts.not_whitelisted === 1 && draft.b.kept.join() === "秒播 A",
     "draft preview follows IPv4 child and IPv6 redirect on custom ports and filters HTTP plugins");
@@ -829,7 +840,7 @@ try {
     "/api/v2/admin/feeds/" + feed + "/preview",
     "POST",
     {},
-    admin.accessToken,
+    admin,
   );
   check(
     preview.b.counts?.blacklist === 1 && preview.b.kept.length === 1,
@@ -855,7 +866,7 @@ try {
           "/api/v2/admin/runs/" + runId,
           "GET",
           undefined,
-          admin.accessToken,
+          admin,
         )
       ).b;
       if (state.status === "success") {
@@ -868,7 +879,7 @@ try {
     throw Error("fixture refresh timeout");
   };
   const refresh = async (expectedError, path = feedPath) => {
-    const run = await call(path + "/refresh", "POST", {}, admin.accessToken);
+    const run = await call(path + "/refresh", "POST", {}, admin);
     check(run.status === 202, "refresh handed to real Queue");
     return awaitRun(run.b.runId, expectedError);
   };
@@ -894,7 +905,7 @@ try {
     "/api/v2/admin/feeds/" + feed,
     "PATCH",
     { denylist: "Alpha" },
-    admin.accessToken,
+    admin,
   );
   check(ruleEdit.b.runId, "rule edit queued with new config revision");
   await refresh();
@@ -919,7 +930,7 @@ try {
     "/api/v2/admin/feeds/" + feed + "/preview",
     "POST",
     {},
-    admin.accessToken,
+    admin,
   );
   check(
     sensitivePreview.b.counts.sensitive === 1 &&
@@ -944,7 +955,7 @@ try {
   );
   {
     const feeds = "/api/v2/admin/feeds";
-    const request = async (path, method, data) => (await call(path, method, data, admin.accessToken)).b;
+    const request = async (path, method, data) => (await call(path, method, data, admin)).b;
     const legacy = { url: mixedFeedUrl, allowlist: "电影", denylist: "禁,新闻" };
     const defaults = await request(feeds + "/preview", "POST", legacy);
     check(defaults.vod.kept.join() === "电影" && defaults.live.kept.join() === "新闻,禁Ｂ,禁Ｂ 高清,禁Ａ" &&
@@ -989,8 +1000,8 @@ try {
     await request(path, "DELETE");
   }
   for (const path of ["/api/v2/admin/danmu", "/api/v2/me/danmu-provider", "/api/v2/danmu/search?title=Fixture", "/api/v2/danmu/comments/3"])
-    check((await call(path, "GET", undefined, admin.accessToken)).status === 404, "danmu route removed: " + path);
-  check((await call("/api/v2/danmu/match", "POST", {}, admin.accessToken)).status === 404, "danmu match removed");
+    check((await call(path, "GET", undefined, admin)).status === 404, "danmu route removed: " + path);
+  check((await call("/api/v2/danmu/match", "POST", {}, admin)).status === 404, "danmu match removed");
   check((await call("/api/v2/me/capabilities", "GET", undefined, b.accessToken)).b.danmu === false, "danmu capability disabled");
   const mr = (await call("/api/v2/me", "GET", undefined, b.accessToken)).b
     .modeRevision;
@@ -1094,7 +1105,7 @@ try {
       "/api/v2/admin/tags",
       "POST",
       { name: "SyntheticTag" },
-      admin.accessToken,
+      admin,
     )
   ).b.id;
   const mark = (list, operation) =>
@@ -1102,7 +1113,7 @@ try {
       "/api/v2/admin/lines/tags/batch",
       "POST",
       { lineIds: list, tagIds: [label], operation },
-      admin.accessToken,
+      admin,
     );
   check(
     (await mark([liveLine], "add")).status === 200 &&
@@ -1132,20 +1143,20 @@ try {
     "/api/v2/admin/tags",
     "POST",
     { name: "QA tag before rename" },
-    admin.accessToken,
+    admin,
   );
   const testTagId = renTag.b.id;
   const renamedTag = await call(
     "/api/v2/admin/tags/" + testTagId,
     "PATCH",
     { name: "QA tag after rename" },
-    admin.accessToken,
+    admin,
   );
   const allTagDefs = await call(
     "/api/v2/admin/tags",
     "GET",
     undefined,
-    admin.accessToken,
+    admin,
   );
   check(
     renamedTag.status === 200 &&
@@ -1172,11 +1183,11 @@ try {
         "/api/v2/admin/tags/" + testTagId,
         "DELETE",
         undefined,
-        admin.accessToken,
+        admin,
       )
     ).status === 200 &&
       !(
-        await call("/api/v2/admin/tags", "GET", undefined, admin.accessToken)
+        await call("/api/v2/admin/tags", "GET", undefined, admin)
       ).b.some((x) => x.id === testTagId),
     "admin deletion removes only tag definition",
   );
@@ -1196,17 +1207,17 @@ try {
     "self password change revokes prior sessions",
   );
   const probeSite = {name:"Bulk guard",type:1,api:"https://media.example.invalid/bulk-guard"};
-  const previewSite = await call("/api/v2/admin/sites/import", "POST", {sites:[probeSite]}, admin.accessToken);
+  const previewSite = await call("/api/v2/admin/sites/import", "POST", {sites:[probeSite]}, admin);
   check(previewSite.status === 200 && previewSite.b.created === 0 && previewSite.b.results[0].status === "ready",
     "bulk import defaults to dry-run");
-  await call("/api/v2/admin/sites/import", "POST", {sites:[probeSite],dryRun:false}, admin.accessToken);
-  const savedSite = (await call("/api/v2/admin/sites","GET",undefined,admin.accessToken)).b.find(x=>x.name===probeSite.name);
+  await call("/api/v2/admin/sites/import", "POST", {sites:[probeSite],dryRun:false}, admin);
+  const savedSite = (await call("/api/v2/admin/sites","GET",undefined,admin)).b.find(x=>x.name===probeSite.name);
   check(!!savedSite?.id, "bulk import commits only with explicit dryRun false");
-  const mixed = await call("/api/v2/admin/sites/delete-batch", "POST", {ids:[savedSite.id,"stale-id"]}, admin.accessToken);
+  const mixed = await call("/api/v2/admin/sites/delete-batch", "POST", {ids:[savedSite.id,"stale-id"]}, admin);
   check(mixed.status === 409 && mixed.b.error === "catalog_changed" &&
-      (await call("/api/v2/admin/sites","GET",undefined,admin.accessToken)).b.some(x=>x.id===savedSite.id),
+      (await call("/api/v2/admin/sites","GET",undefined,admin)).b.some(x=>x.id===savedSite.id),
     "mixed bulk deletion preserves all current sites");
-  await call("/api/v2/admin/sites/delete-batch", "POST", {ids:[savedSite.id]}, admin.accessToken);
+  await call("/api/v2/admin/sites/delete-batch", "POST", {ids:[savedSite.id]}, admin);
   if (process.argv.includes("--capacity")) {
     const { capacity } = await import("./capacity.mjs");
     await capacity({ db, call, login });

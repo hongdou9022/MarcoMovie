@@ -419,7 +419,7 @@ final class CloudSyncDialog {
                 });
         final boolean syncSubs = syncFlags[0];
         final boolean syncHist = syncFlags[1];
-        final SharedPreferences prefs = a.prefs;
+        final SharedPreferences prefs = TvScopedLibrary.forLan(a, a.getSharedPreferences(Prefs.FILE, 0));
         CloudSync.MergeResult res = null;
         final int maxSubEpochRetries = syncSubs ? 3 : 0;
         for (int attempt = 0; attempt <= maxSubEpochRetries; attempt++) {
@@ -466,14 +466,14 @@ final class CloudSyncDialog {
         final boolean syncHist = syncFlags[1];
         final List<CloudSync.SubscriptionItem> localSubs =
                 syncSubs ? collectPublicSubscriptions(a) : null;
-        final SharedPreferences prefs = a.prefs;
+        final SharedPreferences prefs = TvScopedLibrary.forLan(a, a.getSharedPreferences(Prefs.FILE, 0));
         final String[] snap =
                 WatchHistory.callOnStorageExecutor(
                         () ->
                                 new String[] {
                                     syncHist ? prefs.getString(Prefs.WATCH_HISTORY, "[]") : "[]",
                                     syncHist ? prefs.getString(Prefs.FAVORITES, "[]") : "[]",
-                                    prefs.getString(Prefs.SYNC_TOMBSTONES, "")
+                                    syncHist ? prefs.getString(Prefs.SYNC_TOMBSTONES, "") : ""
                                 });
         return CloudSync.exportPayload(snap[0], snap[1], snap[2], localSubs, syncSubs, now);
     }

@@ -224,6 +224,7 @@ final class PlaybackController {
 
     static void failInPlaceSwitch(MainActivity a, String message) {
         a.quietResolveGeneration = -1;
+        if (a.player == null && !a.isLive() && !a.isCast()) a.tvDanmu.stop();
         clearPendingHistoryMigration(a);
         if (a.current!=null && !a.current.player && a.current.directWatch
                 && a.current.watchStage!=null) {
@@ -700,6 +701,59 @@ final class PlaybackController {
                 || u.contains("/proxy/");
     }
 
+    // Renew only an established stream that failed on its own media segment.
+    // Manifest, key and login errors stay on their original paths.
+    private static boolean renewSegment(MainActivity a, Cms.Site site, Cms.Video video,
+            Cms.Episode resolved, MoviePlayer player, int position) {
+        Cms.Line line = a.activeLine;
+        Cms.Episode original = a.activeEpisode;
+        int status = player.libraryHttpStatus();
+        if ((status != 403 && status != 404) || position <= 0 || !a.foreground
+                || !a.prepared || !a.playing || a.privateMode || a.isLive() || a.isCast()
+                || a.isFinishing() || a.isDestroyed() || a.seekGesture.active
+                || a.seekBatch.belongsTo(player, a.playbackSessionId) || player.isSeekInFlight()
+                || site == null || site.key == null || !site.key.startsWith("ct@")
+                || line == null || original == null || original.media == null
+                || (a.playbackLoading != null && !site.supported())
+                || resolved == null || resolved.media == null
+                || !TvPlaybackRecovery.allowBackup(a, site)
+                || looksLikeNetdiskLine(site, line, original.url)
+                || !player.takeSegmentRenewal()) return false;
+        CloudTvTvStation account = CloudTvTvStation.of(a);
+        long epoch = account.generation();
+        try {
+            if (!site.key.startsWith("ct@" + account.accountScope() + "@ct_")) return false;
+            original.media.put("_segmentRenewed", true);
+            resolved.media.put("_segmentRenewed", true);
+        } catch (Exception changed) {
+            return false;
+        }
+        int screen = a.generation, serial = a.playbackResolveSerial, session = a.playbackSessionId;
+        a.resumeAt = position;
+        a.playStatus.setText("正在刷新当前集播放链接…");
+        a.ui.post(() -> {
+            if (screen != a.generation || serial != a.playbackResolveSerial
+                    || session != a.playbackSessionId || account.generation() != epoch
+                    || a.player != player || line != a.activeLine || original != a.activeEpisode
+                    || a.isFinishing() || a.isDestroyed()) return;
+            if (!a.foreground || !a.playing || a.privateMode || a.seekGesture.active
+                    || a.seekBatch.belongsTo(player, session) || player.isSeekInFlight()) {
+                releaseFailedVod(a, player);
+                String message = "播放链接已失效，返回后可重试";
+                if (a.playerChrome != null) a.playerChrome.setTerminalError(message);
+                a.playStatus.setText(message);
+                return;
+            }
+            // This is a same-line reload. resolveWithinPlayRequest only detaches
+            // on line/episode changes. Leave the error UI usable if parsing fails.
+            releaseFailedVod(a, player);
+            a.resumeAt = position;
+            AppLog.i("PlaybackController", "Renewing established VOD segment after HTTP " + status);
+            resolveWithinPlayRequest(a, site, video, line, original);
+        });
+        return true;
+    }
+
     static boolean canAutoHopToLine(Cms.Site s, Cms.Line candidateLine, Cms.Episode candidateEp) {
         if (candidateLine == null || candidateEp == null) return false;
         return !looksLikeNetdiskLine(s, candidateLine, candidateEp.url);
@@ -1088,7 +1142,7 @@ final class PlaybackController {
                                     DanmuOwnership.RequestContext prevScope =
                                             DanmuOwnership.GLOBAL.bindThreadScope(fastDanmuCtx);
                                     try {
-                                        rawPlayer = a.engine(s).player(origLineName, origEp.url);
+                                        rawPlayer = TvWebsiteDriveAccess.player(a, s, origLineName, origEp.url);
                                     } finally {
                                         DanmuOwnership.GLOBAL.restoreThreadScope(prevScope);
                                     }
@@ -1605,6 +1659,13 @@ final class PlaybackController {
 
     private static void resolveWithinPlayRequest(
             MainActivity a, Cms.Site s, Cms.Video v, Cms.Line line, Cms.Episode ep) {
+        // Automatic fallback bypasses changeEpisode. Save and detach the failed
+        // player before replacing its line identity, even if resolution fails.
+        if (a.player != null && a.isTvDevice() && a.current != null && a.current.player
+                && !a.miniMode && !a.isLive() && !a.isCast() && !"live".equals(s.key)
+                && (a.activeLine != line || a.activeEpisode != ep)) {
+            prepareInPlaceSwitch(a, line, ep);
+        }
         clearMismatchedHistoryMigration(a, s, v);
         if (a.miniMode) {
             a.changingMiniEpisode = true;
@@ -1766,8 +1827,7 @@ final class PlaybackController {
                                     try {
                                         result =
                                                 new JSONObject(
-                                                        a.engine(targetSite)
-                                                                .player(targetFlag, targetId));
+                                                        TvWebsiteDriveAccess.player(a, targetSite, targetFlag, targetId));
                                     } finally {
                                         DanmuOwnership.GLOBAL.restoreThreadScope(prevScope);
                                     }
@@ -1804,8 +1864,7 @@ final class PlaybackController {
                                                 try {
                                                     pushRes =
                                                             new JSONObject(
-                                                                    a.engine(pushSite)
-                                                                            .player(
+                                                                    TvWebsiteDriveAccess.player(a, pushSite,
                                                                                     pLine.name,
                                                                                     pLine.episodes
                                                                                             .get(0)
@@ -1913,8 +1972,7 @@ final class PlaybackController {
                                                 try {
                                                     freshRes =
                                                             new JSONObject(
-                                                                    a.engine(s)
-                                                                            .player(
+                                                                    TvWebsiteDriveAccess.player(a, s,
                                                                                     freshTarget
                                                                                             .line
                                                                                             .name,
@@ -2014,8 +2072,7 @@ final class PlaybackController {
                                                 try {
                                                     altRes =
                                                             new JSONObject(
-                                                                    a.engine(s)
-                                                                            .player(
+                                                                    TvWebsiteDriveAccess.player(a, s,
                                                                                     altLine.name,
                                                                                     altEp.url));
                                                 } finally {
@@ -2129,8 +2186,7 @@ final class PlaybackController {
                                                     try {
                                                         sRes =
                                                                 new JSONObject(
-                                                                        a.engine(s)
-                                                                                .player(
+                                                                        TvWebsiteDriveAccess.player(a, s,
                                                                                         candLine.name,
                                                                                         candEp.url));
                                                     } finally {
@@ -2814,18 +2870,9 @@ final class PlaybackController {
         savePlaybackHistory(a, true);
         stopWeb(a);
         stopMagnet(a);
-        if (a.player != null) {
-            try {
-                TvPlaybackRecovery.forget(a.player);
-                a.player.release();
-            } catch (Exception error) {
-                AppLog.w("PlaybackController", "player.release failed", error);
-            }
-            a.player = null;
-        }
+        stopEmbySession(a);
+        detachPlayer(a);
         BlurayIsoProxy.releaseInactiveLeases(null, "");
-        a.prepared = false;
-        a.playing = false;
         if (a.playerChrome != null) {
             a.playerChrome.switchEpisode(episode, line);
         }
@@ -3105,6 +3152,7 @@ final class PlaybackController {
                     && !savedMatch.fromCrossSource
                     && saved.site != null
                     && !s.key.equals(saved.site)
+                    && !PlaybackLineSelection.managedCrossSource(saved.site, s.key)
                     && a.pendingHistoryMigration == null) {
                 a.pendingHistoryMigration =
                         new WatchHistory.PendingMigration(saved.key(), s.key, bookmarkId);
@@ -3818,6 +3866,7 @@ final class PlaybackController {
                                                                                     == null) return;
                                                                     a.playerChrome.setTerminalError(
                                                                             "硬件解码启动失败，切换软解后仍未出画。请切换解码或换线。");
+                                                                    releaseFailedVod(a, ready);
                                                                     showControls(a, true);
                                                                 }
 
@@ -4281,12 +4330,22 @@ final class PlaybackController {
                                                                                 != a.playbackSessionId
                                                                         || a.player != ready)
                                                                     return true;
-                                                                boolean unavailable = TvPlaybackRecovery.unavailable(s, mp);
+                                                                boolean unavailable = TvPlaybackRecovery.unavailable(s, mp)
+                                                                        || (mp.libraryHttpStatus() == 403 && mp.failedMediaSegment() && ep.media != null
+                                                                                && ep.media.optBoolean("_segmentRenewed"));
                                                                 if (PlaybackFailure.decoderFallback(what) && ep.media!=null) {
                                                                     try { ep.media.put("_watchDecoderFailed",true); }
                                                                     catch (org.json.JSONException ignored) {}
                                                                 }
-                                                                String libraryHold=TvPlaybackRecovery.holdMessage(a,s,mp,what);if(libraryHold!=null){a.playStatus.setText(libraryHold);a.toast(libraryHold);return true;}
+                                                                String libraryHold=TvPlaybackRecovery.holdMessage(a,s,mp,what);
+                                                                if(libraryHold!=null){
+                                                                    releaseFailedVod(a, ready);
+                                                                    if(a.playerChrome!=null)a.playerChrome.setTerminalError(libraryHold);
+                                                                    a.playStatus.setText(libraryHold);
+                                                                    showControls(a,true);
+                                                                    a.toast(libraryHold);
+                                                                    return true;
+                                                                }
                                                                 if (liveWatchdog != null) {
                                                                     liveWatchdog.fail(
                                                                             mp.getFailureMessage(
@@ -4297,6 +4356,7 @@ final class PlaybackController {
                                                                     a.markerHost.abort();
                                                                 int currentPos =
                                                                         mp.getCurrentPosition();
+                                                                if (what == 2004 && renewSegment(a, s, v, ep, mp, currentPos)) return true;
                                                                 int preservedResumePos =
                                                                         currentPos > 0
                                                                                 ? currentPos
@@ -5034,8 +5094,11 @@ final class PlaybackController {
                                                                                                             mp
                                                                                                                     .getCurrentPosition()),
                                                                                             "原片源播放失败")) {
+                                                                                        releaseFailedVod(a, ready);
                                                                                         return;
                                                                                     }
+                                                                                    String failMsg = mp.getFailureMessage(what) + "（" + what + "）";
+                                                                                    releaseFailedVod(a, ready);
                                                                                     stopEmbySession(
                                                                                             a);
                                                                                     clearPendingHistoryMigration(
@@ -5047,13 +5110,6 @@ final class PlaybackController {
                                                                                     updatePlaybackScreenOn(
                                                                                             a,
                                                                                             false);
-                                                                                    String failMsg =
-                                                                                            mp
-                                                                                                            .getFailureMessage(
-                                                                                                                    what)
-                                                                                                    + "（"
-                                                                                                    + what
-                                                                                                    + "）";
                                                                                     if (a.playerChrome
                                                                                             != null) {
                                                                                         a
@@ -5203,6 +5259,7 @@ final class PlaybackController {
                                                         ready.setSpeed(
                                                                 controls.effectivePlaybackSpeed());
                                                     }
+                                                    ready.setHlsResumeHint(a.resumeAt);
                                                     ready.prepareForForegroundVod(
                                                             playWhenPrepared
                                                                     && a.foreground
@@ -5275,6 +5332,7 @@ final class PlaybackController {
                                                         return;
                                                     }
                                                     clearPendingHistoryMigration(a);
+                                                    if (a.player == null) a.tvDanmu.stop();
                                                     if (a.playerChrome != null) {
                                                         a.playerChrome.setTerminalError(failMsg);
                                                     } else if (a.playStatus != null) {
@@ -5572,6 +5630,33 @@ final class PlaybackController {
 
     static final String STALLED_NO_PICTURE_MESSAGE = "检测到视频流未正常出画，请切换播放器内核或输出方式后重试";
 
+    private static void detachPlayer(MainActivity a) {
+        MoviePlayer old = a.player;
+        a.player = null;
+        a.prepared = false;
+        a.playing = false;
+        TvPlaybackRecovery.forget(old);
+        safeReleasePlayer(old);
+    }
+
+    // Retain the actions and original episode for retry, but no stale decoder,
+    // seek callbacks or pending source lookups after a terminal VOD failure.
+    private static void releaseFailedVod(MainActivity a, MoviePlayer failed) {
+        if (failed == null || a.player != failed || a.isLive() || a.isCast()) return;
+        finishAndFlushSeek(a);
+        a.playbackSessionId++;
+        a.playbackOutputState = null;
+        finishSeek(a, false);
+        savePlaybackHistory(a, true);
+        stopEmbySession(a);
+        if (a.playbackControls != null) a.playbackControls.onSwitchingAway();
+        a.tvDanmu.stop();
+        DanmuOwnership.GLOBAL.clearActiveScope();
+        a.activeDanmuContext = null;
+        detachPlayer(a);
+        updatePlaybackScreenOn(a, false);
+    }
+
     private static void safeReleasePlayer(MoviePlayer mp) {
         if (mp == null) return;
         try {
@@ -5773,6 +5858,8 @@ final class PlaybackController {
         if (intent >= 0) savedPos = intent;
         if (savedPos > 0 || intent == 0) a.resumeAt = savedPos;
         if (a.player == failedPlayer) {
+            savePlaybackHistory(a, true);
+            TvPlaybackRecovery.forget(failedPlayer);
             a.player = null;
         }
         safeReleasePlayer(failedPlayer);
@@ -5824,6 +5911,8 @@ final class PlaybackController {
             BlurayIsoProxy.releaseLeaseIfActive(ep.media.optString("_blurayLeaseId", ""));
         }
         String failMsg = "播放器启动异常，请重试或切换内核";
+        if (a.playbackControls != null) a.playbackControls.onSwitchingAway();
+        a.tvDanmu.stop();
         if (a.playerChrome != null) {
             a.playerChrome.setTerminalError(failMsg);
         } else if (a.playStatus != null) {
@@ -6802,14 +6891,18 @@ final class PlaybackController {
         }
         if (a.deferPlayingBookmarkUntilMigrationCommit) return;
         updateInMemoryBookmark(a);
+        boolean intentional = a.playbackControls != null && a.playbackControls.pendingUserSeek;
         if (explicitSeek >= 0) a.playingBookmark.position = explicitSeek;
-        if (a.playingBookmark.position == 0 && explicitSeek < 0) return;
+        if (a.playingBookmark.position == 0 && !intentional && explicitSeek < 0) return;
         long now = System.currentTimeMillis();
         if (!force && now - a.lastBookmarkSave < DISK_SAVE_INTERVAL_MS) return;
         a.lastBookmarkSave = now;
         final WatchHistory.Entry snapshot = cloneBookmark(a.playingBookmark);
         if (a.prefs != null && snapshot != null) {
-            WatchHistory.enqueueUpsert(a.historyPersistence(), snapshot, force);
+            WatchHistory.Seek seek = explicitSeek >= 0 ? WatchHistory.Seek.REMOTE
+                    : intentional ? WatchHistory.Seek.SINGLE : WatchHistory.Seek.NONE;
+            WatchHistory.enqueueUpsert(a.historyPersistence(), snapshot, force, seek);
+            if (a.playbackControls != null) a.playbackControls.pendingUserSeek = false;
         }
         CloudSyncDialog.scheduleAutoPush(a, force);
     }
@@ -6848,8 +6941,6 @@ final class PlaybackController {
             a.tvDanmu.stop();
             DanmuOwnership.GLOBAL.clearActiveScope();
             a.activeDanmuContext = null;
-            a.activeLine = null;
-            a.activeEpisode = null;
             a.pendingLiveAttempt = null;
             a.restoredLiveLine = null;
             a.clearLiveAutoPlayRecovery();
@@ -6876,24 +6967,18 @@ final class PlaybackController {
         a.clearLiveNumber();
         if (!preserveDanmuScope) LiveController.attachLiveOsd(a, false);
         savePlaybackHistory(a, true);
+        if (!preserveDanmuScope) {
+            a.activeLine = null;
+            a.activeEpisode = null;
+        }
         a.deferPlayingBookmarkUntilMigrationCommit = false;
         stopEmbySession(a);
         a.miniMode = false;
         a.miniDetails = null;
         if (a.playbackControls != null) a.playbackControls.close();
         a.playbackControls = null;
-        a.prepared = false;
-        a.playing = false;
         CrashReportStore.notePlayerState(a, CrashReportStore.ExitPhase.PLAYER_RELEASE);
-        if (a.player != null) {
-            try {
-                TvPlaybackRecovery.forget(a.player);
-                a.player.release();
-            } catch (Exception error) {
-                AppLog.w("PlaybackController", "player.release failed", error);
-            }
-            a.player = null;
-        }
+        detachPlayer(a);
         VideoOutput.setWindowHdrMode(a, false);
         if (a.playbackLayer != null) a.playbackLayer.setKeepScreenOn(false);
         BlurayIsoProxy.releaseInactiveLeases(a, "");

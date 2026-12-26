@@ -363,6 +363,15 @@ public final class MobilePlaybackBugfixChecks {
                                 "rebindLiveInlinePlayer(a, inlineSlot, targetInlineW"),
                 "Bug3 wiring: MobileDetailScreen preserves inline SurfaceView in place on orientation settle");
 
+        String avc = "OMX.qcom.video.decoder.avc";
+        String[] translated = {"x86_64", "arm64-v8a", "x86"};
+        check(DecoderRenderersFactory.recreateAvcOnOutputChange(35, translated, avc)
+                        && !DecoderRenderersFactory.recreateAvcOnOutputChange(35, new String[]{"arm64-v8a", "armeabi-v7a"}, avc)
+                        && !DecoderRenderersFactory.recreateAvcOnOutputChange(35, new String[]{"x86_64"}, avc)
+                        && !DecoderRenderersFactory.recreateAvcOnOutputChange(34, translated, avc)
+                        && !DecoderRenderersFactory.recreateAvcOnOutputChange(35, translated, "OMX.qcom.video.decoder.hevc")
+                        && !DecoderRenderersFactory.recreateAvcOnOutputChange(35, translated, avc + ".secure"),
+                "Only the reproduced translated AVC device gets a fresh decoder across outputs");
         // Bug3 + DV5 continuity: MpvPlayer uses TextureView + RetainedSurface handoff so toggling
         // portrait inline <-> landscape fullscreen never triggers vo="null" / HEVC decoder flush /
         // Dolby Vision RPU wipe, while Media3 retains SurfaceView for hardware HDR10 passthrough.
@@ -376,6 +385,42 @@ public final class MobilePlaybackBugfixChecks {
                 "Bug3+DV5: MPV / software / explicit compatible mode uses transferable TextureView");
 
         String voSrc = readUtf8(new File(srcRoot, "VideoOutput.java"));
+        String controlsSrc = readUtf8(new File(srcRoot, "PlaybackControls.java"));
+        check(
+                detailSrc.contains("scrollView.setOnScrollChangeListener(")
+                        && !detailSrc.contains(".addOnScrollChangedListener("),
+                "Detail scrolling is owned by its own view and cannot retain retired player layers");
+        check(
+                controlsSrc.contains("new PlaybackLayoutObserver(")
+                        && controlsSrc.contains("captionLayout.close();")
+                        && !controlsSrc.contains(".addOnGlobalLayoutListener("),
+                "Bug3: fullscreen caption alignment stops observing the window at close");
+        String detach = inlineSrc.substring(inlineSrc.indexOf(
+                "private void detach(boolean preserveLeasesForHandoff, boolean keepDanmuPreload)"));
+        check(
+                detach.replaceAll("\\s+", " ").contains("if (surfaceView != null) { surfaceView.discard();")
+                        && detach.contains("surfaceView = null;")
+                        && detach.contains("renderSurface = null;")
+                        && detach.contains("releaseInternalPlayer(")
+                        && detach.indexOf("releaseInternalPlayer(") < detach.indexOf("surfaceView.discard();"),
+                "Bug3: even a live inline handoff retires the old output after detaching the engine");
+        String release = pcSrc.substring(pcSrc.indexOf(
+                "static void releasePlayer(MainActivity a, String keepCloudLeaseId, String keepBlurayLeaseId)"));
+        check(
+                release.indexOf("PlaybackEngineCleanup.release(outgoing);") >= 0
+                        && release.indexOf("outgoingOutput.discard();")
+                                > release.indexOf("PlaybackEngineCleanup.release(outgoing);")
+                        && release.contains("a.playbackLayer = null;")
+                        && release.contains("a.playerOverlay = null;")
+                        && release.contains("a.playerChrome = null;"),
+                "Bug3: leave fullscreen without keeping the last playback tree on the activity");
+        check(
+                voSrc.contains("surfaceView.getHolder().removeCallback(holderCallback);")
+                        && voSrc.contains("removeView(surfaceView);")
+                        && voSrc.contains("textureTransferred = true;")
+                        && voSrc.contains("texture != null && !textureTransferred")
+                        && !voSrc.contains("getHolder().getSurface().release()"),
+                "Bug3: retire the holder callback, preserving Android surfaces and transferred textures");
         check(
                 voSrc.contains("static final class RetainedSurface")
                         && voSrc.contains("RetainedSurface detachTextureForHandoff()")
@@ -1337,7 +1382,7 @@ public final class MobilePlaybackBugfixChecks {
                                         Prefs.PLAYER_CORNER_HUD_FOLLOW_CONTROLS, true))
                         && Boolean.TRUE.equals(
                                 Prefs.sanitizeMobileSetting(Prefs.UPDATE_PREFER_GITHUB, true)),
-                "Bug8: Prefs.sanitizeMobileSetting validates watermark, HUD follow-controls, and update source priority ranges");
+                "Bug8: Prefs validates watermark and HUD controls and accepts the inert legacy update preference");
 
         // 2. Persistent transparent artistic title watermark: modes, corners, linear scale,
         // visibility
@@ -1548,20 +1593,24 @@ public final class MobilePlaybackBugfixChecks {
                 "Bug8 (#214): exiting mid-search with hits cancels background pool yet preserves results for pagination on return");
         MobileSearchPage.invalidateSession();
 
-        // 7. Issue #214: UpdatePolicy GitHub-first vs Mirror-first source priority
-        String[] mirrorFeeds = UpdatePolicy.feeds("preview", true, false);
-        String[] ghFeeds = UpdatePolicy.feeds("preview", true, true);
-        String[] baseDl = UpdatePolicy.downloads("0.7.12", true);
-        String[] ghDl = UpdatePolicy.reorderDownloads(baseDl, true);
-        String[] mirrorDl = UpdatePolicy.reorderDownloads(baseDl, false);
+        // 7. A single CloudTV channel and process-specific artifacts replace source ordering.
+        String[] preview = UpdatePolicy.feeds("preview", true);
+        String[] stable = UpdatePolicy.feeds("stable", true);
+        String prefix = "https://raw.githubusercontent.com/hongdou9022/MarcoMovie/cloudtv/updates/";
+        String arm64 = UpdatePolicy.artifact("0.7.12", true, "arm64-v8a");
+        String arm32 = UpdatePolicy.artifact("0.7.12", true, "armeabi-v7a");
         check(
-                mirrorFeeds[0].startsWith(UpdatePolicy.MIRROR)
-                        && ghFeeds[0].startsWith(UpdatePolicy.FEED)
-                        && ghFeeds[1].startsWith(UpdatePolicy.MIRROR)
-                        && mirrorDl[0].startsWith(UpdatePolicy.MIRROR)
-                        && ghDl[0].startsWith("https://github.com/")
-                        && ghDl[1].startsWith(UpdatePolicy.MIRROR),
-                "Bug8 (#214): UpdatePolicy honors GitHub-first vs Mirror-first feed & download ordering");
+                Arrays.equals(preview, new String[] {prefix + "android-mobile-preview.json"})
+                        && Arrays.equals(stable, new String[] {prefix + "android-mobile-stable.json"})
+                        && !Arrays.equals(stable, UpdatePolicy.feeds("stable", false))
+                        && arm64.equals("https://github.com/hongdou9022/MarcoMovie/releases/download/"
+                                + "cloudtv-android-mobile-v0.7.12/MarcoMovie-0.7.12-android-mobile-arm64-v8a.apk")
+                        && arm32.equals(arm64.replace("arm64-v8a", "armeabi-v7a"))
+                        && UpdatePolicy.transferUrl(arm64)
+                        && UpdatePolicy.transferUrl(arm32)
+                        && !UpdatePolicy.editionUrl(arm64, "0.7.12", false)
+                        && !UpdatePolicy.transferUrl(arm64 + "?redirect=1"),
+                "Bug8: per-edition CloudTV channels and distinct ABI downloads");
 
         // 8. UI & Wiring checks for iOS capsule switches, battery/progress/auto-PiP toggles,
         // PiP adaptive scaling, softened fullscreen clock, #246/#224/#214
@@ -1598,7 +1647,8 @@ public final class MobilePlaybackBugfixChecks {
                         && danmuSrc.contains("new UiWidgets.IosSwitchView")
                         && stylerSrc.contains("ensureMobileDialogScrollable")
                         && stylerSrc.contains("safeTextTop")
-                        && updateScreenSrc.contains("pickDownloadSourcePriority"),
+                        && !updateScreenSrc.contains("pickDownloadSourcePriority")
+                        && updateScreenSrc.contains("CloudTV 按客户端和设备架构检查更新"),
                 "Bug8 wiring: multi-level More menu, iOS capsule switches, battery/progress/master/watermark/auto-PiP toggles, follow-controls switch removed, #246/#224/#214 wired");
 
         // 9. PiP adaptive scaling (Danmaku + Watermark + Corner HUD) & softened fullscreen clock

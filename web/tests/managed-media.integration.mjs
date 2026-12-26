@@ -1,3 +1,5 @@
+import { checkRoles } from "./account-roles.mjs";
+import { provider, checkQr, checkQrBrowser, checkUcTv } from "./drive-qr-fixtures.mjs";
 import { Miniflare } from "miniflare";
 import { build } from "esbuild";
 import { readFile, readdir } from "node:fs/promises";
@@ -20,8 +22,8 @@ const mf = new Miniflare({
   d1Databases:["DB"],
   durableObjects:{PUBLISHER:{className:"PublishCoordinator",useSQLite:true}},
   queueProducers:{JOBS:"media-qa"},queueConsumers:{"media-qa":{maxBatchSize:1,maxBatchTimeout:0}},
-  bindings:{STAGE:"local",BOOTSTRAP_SECRET:bootstrap,CATALOG_KEY:randomBytes(32).toString("base64"),METADATA_KEY:randomBytes(32).toString("base64")},
-  outboundService:async req=>new URL(req.url).hostname==="feed.example.invalid"?Response.json(upstream):new Response(null,{status:403}),
+  bindings:{STAGE:"local",UC_TV_CLIENT_ID:"fixture-tv",UC_TV_SIGN_KEY:"test-qr-sign",BOOTSTRAP_SECRET:bootstrap,DRIVE_KEY:randomBytes(32).toString("base64"),CATALOG_KEY:randomBytes(32).toString("base64"),METADATA_KEY:randomBytes(32).toString("base64")},
+  outboundService:async req=>new URL(req.url).hostname==="feed.example.invalid"?Response.json(upstream):provider(req),
   serviceBindings:{ASSETS:async req=>{
     const file=resolve(assets,"."+new URL(req.url).pathname);
     if(relative(assets,file).startsWith(".."))return new Response(null,{status:404});
@@ -67,10 +69,13 @@ try{
     await db.exec(sql.split(/\r?\n/).filter(x=>x.trim()&&!x.trim().startsWith("--")).join("\n"));
   }
   await api("bootstrap",bootstrap,{username:"owner",password:pw},"POST",201);
-  const admin=await web("owner"),phone=(await login("owner","android_phone")).accessToken;
-  const tv=(await login("owner","android_tv")).accessToken;
+  const admin=await web("owner");
+  await api("admin/users",admin,{username:"primary",role:"vip",password:pw},"POST",201);
+  const member=await web("primary"),phone=(await login("primary","android_phone")).accessToken;
+  const tv=(await login("primary","android_tv")).accessToken;
   await api("admin/users",admin,{username:"viewer",role:"vip",password:pw},"POST",201);
   const viewer=await web("viewer"),pad=(await login("viewer","android_pad")).accessToken;
+  await checkRoles({api,db,login,pw,admin,member,viewer,phone});
   await api("admin/custom-lines",viewer,{live},"POST",403);
   for(const extra of [{url:"file:///file"},{url:"https://example.invalid/path?token=x"},{headers:{a:1}},{api:"csp_Unknown"},{name:"  "},{ua:"bad\nua"},{url:"https://u:p@media.example.invalid/a"}]){
     await api("admin/custom-lines",admin,{live:{...live,...extra}},"POST",400);
@@ -115,10 +120,24 @@ try{
     for (const value of [secret,otherSecret])assert.equal(res.raw.includes(value),false,"credential leak");
   };
   const ratingFlags={managed:true,douban:true,tmdb:true,mdblist:true,rotten:false};
+  // A legacy member row must never supply a device, even with no site settings.
+  const ownerId=(await api("me",admin)).data.id;
+  const oldMember=(await api("me",viewer)).data.id;
+  await db.prepare("INSERT INTO account_media_settings VALUES(?,1,'ignored-old-profile',1)").bind(oldMember).run();
+  await api(media,member,undefined,"GET",403);
+  await api(media,viewer,{revision:1,tmdb:{mode:"disabled",apiKey:null}},"PATCH",403);
+  assert.equal((await api(device,pad)).data.revision,0);
   const starting=(await api(media,admin)).data;
   assert.equal(starting.revision,0);
-  assert.equal(starting.tmdb.mode,"local");
+  assert.equal(starting.tmdb.mode,"disabled");
+  assert.equal(starting.ratings.managed,true);
+  const oldTag=await api(device,phone,undefined,"GET",200,{"If-None-Match":'"media-1-android_phone-0"'});
+  assert.equal(oldTag.data.ratings.managed,true);
+  assert.deepEqual(oldTag.data.mdblist,{mode:"disabled"});
+  await api(media,admin,{revision:0,tmdb:{mode:"local"}},"PATCH",400);
+  await api(media,admin,{revision:0,ratings:{...ratingFlags,managed:false}},"PATCH",400);
   await api(device,null,undefined,"GET",401);
+  await api(device,member,undefined,"GET",403);
   await api(device,admin,undefined,"GET",403);
   await api(media,tv,undefined,"GET",403);
   await api(media,phone,{revision:0,tmdb:{mode:"disabled"}},"PATCH",403);
@@ -133,7 +152,7 @@ try{
   const saved=await api(media,admin,draft,"PATCH");
   assertPrivate(saved);
   assert.equal(saved.data.tmdb.configured,true);
-  assertPrivate(await api(media,admin));assertPrivate(await api(media,viewer));
+  assertPrivate(await api(media,admin));assertPrivate(await api(media,viewer,undefined,"GET",403));
   assertPrivate(await api(media,admin,draft,"PATCH",409));
   const appProfile=await api(device,phone);
   assert.equal(appProfile.data.tmdb.apiKey,secret);
@@ -145,31 +164,114 @@ try{
   assert.equal(tvSettings.tmdb.apiKey,secret);
   assert.equal(Object.hasOwn(tvSettings,"mdblist"),false);
   await api(device,phone,undefined,"GET",304,{"If-None-Match":appProfile.headers.get("etag")});
-  assertPrivate(await api(device,pad));
-  assertPrivate(await api("catalog",admin));
+  assert.match(appProfile.headers.get("etag"),/^"media-3-/);
+  const staleEtag=appProfile.headers.get("etag").replace("media-3-","media-2-");
+  assert.deepEqual((await api(device,phone,undefined,"GET",200,{"If-None-Match":staleEtag})).data,appProfile.data);
+  const padProfile=await api(device,pad);
+  assert.deepEqual(padProfile.data,appProfile.data);
+  const secondPhone=(await login("viewer","android_phone")).accessToken;
+  const secondProfile=await api(device,secondPhone,undefined,"GET",200,{"If-None-Match":appProfile.headers.get("etag")});
+  assert.deepEqual(secondProfile.data,appProfile.data);
+  assert.notEqual(secondProfile.headers.get("etag"),appProfile.headers.get("etag"));
+  assertPrivate(await api("catalog",member));
   await published(phone);
   assertPrivate(await api("me/subscription/config",phone));
-  const link=(await api("me/subscription/rotate",admin,{})).data.url;
+  const link=(await api("me/subscription/rotate",member,{})).data.url;
   assertPrivate(await api(new URL(link).pathname,null));
   const dbRows=await db.prepare("SELECT * FROM account_media_settings").all();
   assertPrivate({raw:JSON.stringify(dbRows.results)});
-  assert.equal(dbRows.results.length,1);
+  assert.equal(dbRows.results.length,2);
+  assert.equal(dbRows.results.find(r=>r.user_id===oldMember).ciphertext,"ignored-old-profile");
+  assert.ok(dbRows.results.some(r=>r.user_id===ownerId));
   await api(media,admin,{revision:1,tmdb:{mode:"enabled",apiProxy:"https://changed.example.invalid"}},"PATCH",400);
   const patch={revision:1,mdblist:{mode:"disabled",apiKey:null}};
   assert.equal((await api(media,admin,patch,"PATCH")).data.mdblist.configured,false);
   const after=(await api(device,phone,undefined,"GET",200,{"If-None-Match":appProfile.headers.get("etag")})).data;
   assert.equal(after.tmdb.apiKey,secret);
   assert.deepEqual(after.mdblist,{mode:"disabled"});
-  await api(media,admin,{revision:2,tmdb:{mode:"local"}},"PATCH");
+  await api(media,admin,{revision:2,tmdb:{mode:"disabled"}},"PATCH",400);
+  await api(media,admin,{revision:2,tmdb:{mode:"disabled",apiKey:null}},"PATCH");
   assertPrivate(await api(device,tv));
-  assert.equal((await api(device,tv)).data.tmdb.mode,"local");
+  assert.equal((await api(device,tv)).data.tmdb.mode,"disabled");
   assert.equal((await api(media,admin)).data.tmdb.configured,false);
-  await api(media,viewer,draft,"PATCH");
-  assert.equal((await api(device,pad)).data.mdblist.apiKey,otherSecret);
+  await api(media,viewer,draft,"PATCH",403);
+  const cleared=await api(device,pad,undefined,"GET",200,{"If-None-Match":padProfile.headers.get("etag")});
+  assert.deepEqual(cleared.data.tmdb,{mode:"disabled"});
+  assert.deepEqual(cleared.data.mdblist,{mode:"disabled"});
+  assertPrivate(cleared);
+  console.log("PASS site metadata inheritance, legacy rows ignored, member edits denied and cache refresh");
   assertPrivate(await api(device,phone));
+  const drives="me/drive-settings",driveDevice=drives+"/device";
+  const first=await api(drives,member);
+  assert.equal(first.data.revision,0);
+  assert.equal(Object.keys(first.data.drives).length,11);
+  assert.ok(Object.values(first.data.drives).every(d=>d.configured===false));
+  const seed=randomBytes(24).toString("hex"),second=randomBytes(20).toString("hex");
+  const protectedOutput=res=>{for(const s of [seed,second])assert.equal(res.raw.includes(s),false,"drive credential leak")};
+  const credentials={
+    quark:"__puus="+seed,uc:"__pus="+seed,baidu:"BDUSS="+seed,ali:seed,
+    uc_tv:JSON.stringify({refresh_token:seed,device_id:"sample-device"}),
+    "115":"UID="+seed,"189":JSON.stringify({token:seed}),"139":"ssoCookie="+seed,
+    "123":JSON.stringify({accessToken:seed}),thunder:"session="+seed,pikpak:seed
+  };
+  const draftDrives={revision:0,drives:credentials};
+  await api(drives,null,undefined,"GET",401);
+  await api(drives,phone,undefined,"GET",403);
+  await api(drives,tv,draftDrives,"PATCH",403);
+  await api(driveDevice,member,undefined,"GET",403);
+  await api(drives,{...member,"X-CSRF-Token":""},draftDrives,"PATCH",403);
+  for(const changes of [null,[],{},{"__proto__":null},JSON.parse('{"__proto__":"blocked"}'),
+    {other:seed},{quark:"BDUSS="+seed},{ali:"short"},{baidu:"BDUSS=x"},
+    {uc:"__pus="+seed+"\nInjected: bad"},{uc_tv:"__puus="+seed},{uc_tv:'{"refresh_token":"short"}'},
+    {"115":"user@example.invalid:example"},{thunder:"password="+seed},{"139":false},
+    {"123":"https://example.invalid/"},{"189":"A".repeat(8193)},{pikpak:"Cookie: /local/path"}]) {
+    protectedOutput(await api(drives,member,{revision:0,drives:changes},"PATCH",400));
+  }
+  await api(drives,member,{...draftDrives,user_id:"viewer"},"PATCH",400);
+  const stored=await api(drives,member,draftDrives,"PATCH");
+  protectedOutput(stored);
+  assert.ok(Object.values(stored.data.drives).every(x=>x.configured===true));
+  assert.equal(stored.headers.get("cache-control"),"private, no-store");
+  protectedOutput(await api(drives,member));protectedOutput(await api(drives,viewer));
+  protectedOutput(await api(drives,member,draftDrives,"PATCH",409));
+  const direct=await api(driveDevice,phone);
+  assert.equal(direct.headers.get("cache-control"),"private, no-store");
+  assert.deepEqual(direct.data,{schemaVersion:1,revision:1,drives:credentials});
+  assert.deepEqual((await api(driveDevice,tv)).data,direct.data);
+  const conditional={"If-None-Match":direct.headers.get("etag")};
+  await api(driveDevice,phone,undefined,"GET",304,conditional);
+  const next=await api(drives,viewer,{revision:0,drives:{quark:"__pus="+second}},"PATCH");
+  protectedOutput(next);
+  const otherAccount=await api(driveDevice,pad,undefined,"GET",200,conditional);
+  assert.deepEqual(otherAccount.data.drives,{quark:"__pus="+second});
+  protectedOutput(await api("me/settings/bootstrap",phone,{fields:{danmuEnabled:true}}));
+  for(const pair of [[device,phone],[media,admin],["catalog",member],["me/subscription/config",phone],
+    [new URL(link).pathname,null],["me/settings/android_phone",phone]])
+      protectedOutput(await api(...pair));
+  const vault=(await db.prepare("SELECT * FROM account_drive_settings").all()).results;
+  protectedOutput({raw:JSON.stringify(vault)});
+  assert.equal(vault.length,2);
+  const [one,two]=vault;
+  const replaceEnvelope=async value=>db.prepare("UPDATE account_drive_settings SET ciphertext=? WHERE user_id=?").bind(value,one.user_id).run();
+  await replaceEnvelope(two.ciphertext);
+  const tamper=await mf.dispatchFetch(new URL("/api/v2/"+driveDevice,root),{headers:{Authorization:"Bearer "+phone}});
+  const tamper2=await mf.dispatchFetch(new URL("/api/v2/"+driveDevice,root),{headers:{Authorization:"Bearer "+pad}});
+  assert.deepEqual([tamper.status,tamper2.status].sort(),[200,503]);
+  protectedOutput({raw:await (tamper.status===503?tamper:tamper2).text()});
+  await replaceEnvelope(one.ciphertext);
+  protectedOutput(await api(drives,member,{revision:1,drives:{quark:"__puus="+second,uc:null}},"PATCH"));
+  const changed=await api(driveDevice,phone,undefined,"GET",200,conditional);
+  assert.equal(changed.data.drives.quark,"__puus="+second);
+  assert.equal("uc" in changed.data.drives,false);
+  assert.equal(changed.data.drives.ali,seed);
+  protectedOutput(await api(drives,member,{revision:2,drives:Object.fromEntries(Object.keys(credentials).map(k=>[k,null]))},"PATCH"));
+  assert.deepEqual((await api(driveDevice,tv)).data,{schemaVersion:1,revision:3,drives:{}});
+  console.log("PASS drive credentials, owner isolation, envelope validation, change and removal");
+  await checkQr({api,web,viewer,member,db,pad});
   const current=(await api("me",pad)).data;
   await api("me/devices/"+current.deviceId,viewer,{},"DELETE");
   await api(device,pad,undefined,"GET",401);
+  await api(driveDevice,pad,undefined,"GET",401,{"If-None-Match":otherAccount.headers.get("etag")});
   console.log("PASS masked Web reads, device scope, reset, wrong account, encrypted storage and revocation");
   if(process.argv.includes("--browser")) {
     const { chromium }=await import("playwright-core");
@@ -185,6 +287,22 @@ try{
       const save=async()=>{
         await click("保存",dialog);
         await dialog.waitFor({state:"hidden"});
+      };
+      const rejectOverflow=async(limit,prefix="")=>{
+        const field=dialog.locator('input[type=password]');
+        await field.fill(prefix.padEnd(limit,"a"));
+        assert.equal(await field.evaluate(el=>el.validity.valid),true);
+        // Exercise keyboard entry separately from the paste handler. Native maxlength would
+        // silently drop this last character and permit saving the truncated credential.
+        await field.press("End");
+        await field.press("b");
+        assert.equal((await field.inputValue()).length,limit+1);
+        assert.equal(await field.evaluate(el=>el.validity.valid),false);
+        await click("保存",dialog);
+        await dialog.getByRole("alert").filter({hasText:String(limit)}).waitFor();
+        await field.press("Backspace");
+        assert.equal(await field.evaluate(el=>el.validity.valid),true);
+        assert.equal(await dialog.getByRole("alert").count(),0);
       };
       await page.goto(root.href);
       await page.getByLabel("用户名",{exact:true}).fill("owner");
@@ -203,9 +321,11 @@ try{
       assert.ok(data.lives.some(v=>v.name==="自然探索"&&v.url===live.url));
       await nav("preview");
       await page.getByRole("row").filter({hasText:"自然探索"}).first().waitFor();
+      assert.equal(await page.locator('[data-page="drives"]').count(),0);
+      assert.equal(await page.locator('[data-page="devices"]').count(),0);
       await nav("metadata");
       await click("配置 TMDB");
-      await dialog.getByLabel("使用方式").selectOption("enabled");
+      assert.equal(await dialog.getByLabel("使用方式").count(),0);
       await dialog.getByLabel("TMDB API Key 或 v4 Token").fill(secret);
       await dialog.getByLabel("资料语言").selectOption("zh-TW");
       await save();
@@ -215,24 +335,92 @@ try{
       await page.setViewportSize({width:390,height:844});
       await click("配置 TMDB");
       assert.equal(await dialog.locator('input[type=password]').inputValue(),"");
+      await rejectOverflow(2048);
       await click("取消",dialog);
+      assert.ok((await api(device,tv)).data.tmdb.apiKey===secret);
       await click("配置 MDBList");
-      await dialog.getByLabel("使用方式").selectOption("enabled");
+      assert.equal(await dialog.getByLabel("使用方式").count(),0);
       await dialog.getByLabel("MDBList API Key").fill(otherSecret);
       await save();
       await click("配置详情页评分");
-      await dialog.getByLabel("使用网站配置").check();
+      assert.equal(await dialog.getByLabel("使用网站配置").count(),0);
       await dialog.getByLabel("豆瓣").uncheck();
       await save();
       const updated=(await api(device,phone)).data;
       assert.ok(updated.mdblist.apiKey===otherSecret);
       assert.equal(updated.ratings.douban,false);
+      await click("清除 MDBList 密钥");
+      await click("确认清除",dialog);
+      await dialog.waitFor({state:"hidden"});
+      assert.deepEqual((await api(device,phone)).data.mdblist,{mode:"disabled"});
+      await page.setViewportSize({width:1366,height:900});
+      await click("退出");
+      await page.getByLabel("用户名",{exact:true}).fill("primary");
+      await page.locator('[autocomplete="current-password"]').fill(pw);
+      await page.locator('[data-action="login"]').click();
+      await nav("drives");
+      assert.equal(await page.locator('[data-page="metadata"]').count(),0);
+      assert.ok(await page.locator('[data-page="devices"]').count()>0);
+      await page.setViewportSize({width:390,height:844});
+      await click("配置 夸克网盘");
+      await dialog.getByLabel("网盘凭证").fill(credentials.quark);
+      await save();
+      assert.equal((await api(driveDevice,phone)).data.drives.quark,credentials.quark);
+      await click("替换 夸克网盘");
+      assert.equal(await dialog.getByLabel("网盘凭证").inputValue(),"");
+      await rejectOverflow(8192,"__pus=");
+      assert.ok((await api(driveDevice,phone)).data.drives.quark===credentials.quark);
+      await dialog.getByLabel("网盘凭证").fill("__pus="+second);
+      await save();
+      assert.equal((await api(driveDevice,tv)).data.drives.quark,"__pus="+second);
+      protectedOutput({raw:await page.content()});
+      protectedOutput({raw:await page.evaluate(()=>JSON.stringify([localStorage,sessionStorage]))});
+      await click("清除 夸克网盘");
+      await click("确认清除",dialog);
+      await dialog.waitFor({state:"hidden"});
+      assert.deepEqual((await api(driveDevice,phone)).data.drives,{});
+      // A second session saves first. Hold the conflict reload, then fail it once. The stale
+      // editor and previous success notice must stay gone, and retry must use the new revision.
+      await click("配置 夸克网盘");
+      const draftInput=await dialog.getByLabel("网盘凭证").elementHandle();
+      await draftInput.fill("__pus="+second);
+      const revision=(await api(drives,member)).data.revision;
+      await api(drives,member,{revision,drives:{quark:credentials.quark}},"PATCH");
+      const endpoint=new URL("/api/v2/"+drives,root).href;
+      let release;
+      const gate=new Promise(resolve=>{release=resolve});
+      await page.route(endpoint,async route=>{
+        if(route.request().method()!=="GET")return route.continue();
+        await gate;
+        return route.fulfill({status:503,json:{error:"drive_unavailable",requestId:"fixture"}});
+      });
+      try{
+        const reload=page.waitForRequest(r=>r.method()==="GET"&&r.url()===endpoint);
+        await save();
+        await reload;
+        assert.equal(await draftInput.evaluate(el=>el.value.length),0);
+        assert.equal(await page.locator("[data-drive],.alert.notice").count(),0);
+        await page.getByText("正在读取…",{exact:true}).waitFor();
+      }finally{release()}
+      await page.getByRole("alert").filter({hasText:"无法读取最新设置"}).waitFor();
+      assert.equal(await page.locator("[data-drive],.alert.notice").count(),0);
+      await page.unroute(endpoint);
+      await click("重新加载");
+      await click("替换 夸克网盘");
+      assert.equal(await dialog.getByLabel("网盘凭证").inputValue(),"");
+      assert.ok((await api(driveDevice,phone)).data.drives.quark===credentials.quark);
+      await dialog.getByLabel("网盘凭证").fill("__pus="+second);
+      await save();
+      assert.ok((await api(driveDevice,phone)).data.drives.quark==="__pus="+second);
+      console.log("PASS private settings input limits, failed conflict refresh and explicit retry");
       assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth>innerWidth+1),false);
       assertPrivate({raw:await page.content()});
       assertPrivate({raw:await page.evaluate(()=>JSON.stringify([localStorage,sessionStorage]))});
+      await checkQrBrowser({page,dialog,click,api,phone});
       assert.deepEqual(errors,[]);
       console.log("PASS browser live add, edit, preview, metadata, ratings and private fields");
     } finally {await browser.close()}
   }
+  await checkUcTv({api,member,phone,tv});
   console.log("PASS managed media, "+checks+" HTTP checks");
 }finally{await mf.dispose()}

@@ -109,7 +109,8 @@ final class FavoritesScreen {
         a.body.setClipChildren(false);
         a.body.setClipToPadding(false);
 
-        List<Favorites.Entry> entries = Favorites.read(a.prefs.getString(Prefs.FAVORITES, "[]"));
+        final FavoriteRemoval action = new FavoriteRemoval(a);
+        List<Favorites.Entry> entries = Favorites.read(action.shown.visible);
         LinearLayout header = a.row();
         header.setTag("favorites-modern-header");
         header.setGravity(Gravity.CENTER_VERTICAL);
@@ -197,14 +198,14 @@ final class FavoritesScreen {
             card.setOnClickListener(v -> open(e));
             card.setOnLongClickListener(
                     v -> {
-                        manage(e);
+                        manage(e, action);
                         return true;
                     });
             a.pressFeedback(card);
             card.setOnKeyListener(
                     (v, key, event) -> {
                         if (key == KeyEvent.KEYCODE_MENU) {
-                            if (event.getAction() == KeyEvent.ACTION_UP) manage(e);
+                            if (event.getAction() == KeyEvent.ACTION_UP) manage(e, action);
                             return true;
                         }
                         return false;
@@ -422,7 +423,7 @@ final class FavoritesScreen {
             }
         }
         Cms.Site found = null;
-        if (a.config != null) for (Cms.Site s : a.config.sites) if (s.key.equals(e.site)) found = s;
+        if (a.config != null) for (Cms.Site s : a.config.sites) if (CloudTvManagedSites.matchesStored(s, e.site)) found = s;
         if (found == null || !a.available(found)) {
             if (a.config != null && e.title != null && !e.title.trim().isEmpty()) {
                 if (!a.isTvDevice()) {
@@ -445,7 +446,76 @@ final class FavoritesScreen {
         a.openListing(selected, e.video());
     }
 
-    void manage(Favorites.Entry e) {
+    static final class FavoriteRemoval {
+        final MainActivity a;
+        final android.content.SharedPreferences prefs;
+        final TvScopedLibrary.FavoriteSnapshot shown;
+        final Object screen;
+        final int page;
+        final long account;
+        final long restoreEpoch;
+
+        FavoriteRemoval(MainActivity a) {
+            this.a = a;
+            prefs = a.prefs;
+            screen = a.current;
+            page = a.generation;
+            account = CloudTvTvStation.of(a).generation();
+            restoreEpoch = WatchHistory.restoreEpoch();
+            shown = TvScopedLibrary.favoriteSnapshot(prefs);
+        }
+
+        boolean current() {
+            return !a.privateMode && a.current == screen && a.generation == page && a.prefs == prefs
+                    && account == CloudTvTvStation.of(a).generation() && restoreEpoch == WatchHistory.restoreEpoch()
+                    && !a.isFinishing() && !a.isDestroyed();
+        }
+    }
+
+    static void removeFavorite(FavoriteRemoval action, String site, String id, Runnable reload) {
+        if (!action.current()) return;
+        MainActivity a = action.a;
+        WatchHistory.STORAGE_EXECUTOR.execute(() -> {
+            if (!action.current()) return;
+            try {
+                synchronized (a.getSharedPreferences(Prefs.FILE, 0)) {
+                    if (!action.current()) return;
+                    TvScopedLibrary.FavoriteSnapshot latest = TvScopedLibrary.favoriteSnapshot(action.prefs);
+                    String next = action.shown.replacedWithSameContent(latest) ? null
+                            : Favorites.removeShown(action.shown.visible, latest.visible, site, id);
+                    if (next == null) {
+                        a.ui.post(() -> {
+                            if (!action.current()) return;
+                            a.toast("收藏已变化，请重新选择");
+                            reload.run();
+                        });
+                        return;
+                    }
+                    if (!action.current()) return;
+                    if (TvLanRemoval.publicKey(site)) {
+                        TvLanRemoval.delete(a.getSharedPreferences(Prefs.FILE, 0), true,
+                                java.util.Collections.singleton(site + "\n" + id),
+                                System.currentTimeMillis(), action::current);
+                    } else if (!WorkerPreferences.persist(action.prefs.edit().putString(Prefs.FAVORITES, next))
+                            || Favorites.contains(action.prefs.getString(Prefs.FAVORITES, "[]"), site, id)) {
+                        throw new java.io.IOException();
+                    }
+                }
+            } catch (Exception failed) {
+                a.ui.post(() -> {
+                    if (action.current()) a.toast("取消收藏未能保存，请稍后重试");
+                });
+                return;
+            }
+            a.ui.post(() -> {
+                if (!action.current()) return;
+                if (!TvLanRemoval.publicKey(site)) CloudSyncDialog.onFavoriteToggled(a, site, id, false);
+                reload.run();
+            });
+        });
+    }
+
+    void manage(Favorites.Entry e, FavoriteRemoval action) {
         new AppDialog.Builder(a)
                 .setTitle(e.title)
                 .setItems(
@@ -453,19 +523,15 @@ final class FavoritesScreen {
                         (d, n) -> {
                             if (n == 0) open(e);
                             else if (n == 1) { ViewingLibrary.pin(a, e.site, e.id, a::refresh); }
-                            else {
-                                a.prefs
-                                        .edit()
-                                        .putString(
-                                                Prefs.FAVORITES,
-                                                Favorites.toggle(
-                                                        a.prefs.getString(Prefs.FAVORITES, "[]"),
-                                                        e.site,
-                                                        e.video()))
-                                        .apply();
-                                CloudSyncDialog.onFavoriteToggled(a, e.site, e.id, false);
-                                a.refresh();
-                            }
+                            else if (TvLanRemoval.publicKey(e.site)) {
+                                new AppDialog.Builder(a)
+                                        .setTitle("取消收藏？")
+                                        .setMessage("从本机移除此收藏。下次局域网同步也会取消该收藏，不影响网站账号。")
+                                        .setNegativeButton("取消", null)
+                                        .setPositiveButton("移除", (dialog, which) ->
+                                                removeFavorite(action, e.site, e.id, a::refresh))
+                                        .show();
+                            } else removeFavorite(action, e.site, e.id, a::refresh);
                         })
                 .setNegativeButton("返回", null)
                 .show();

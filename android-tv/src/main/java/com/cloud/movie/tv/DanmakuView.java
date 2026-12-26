@@ -234,6 +234,7 @@ final class DanmakuView extends View implements AutoCloseable {
 
     void attachSegmentCache(
             final DanmuSegmentCache cache, final SegmentEventListener hostListener) {
+        request++; // A late direct download must not detach this new segmented source.
         if (segmentCache != null && segmentCache != cache) {
             segmentCache.setListener(null);
         }
@@ -710,6 +711,22 @@ final class DanmakuView extends View implements AutoCloseable {
 
     private long smoothNow() {
         return smoothClock.sample(clock.position(), clock.playing(), SystemClock.elapsedRealtime());
+    }
+
+    // Direct XML and provider counts both precede user block filters.
+    int directWindowCount(int window) {
+        long start = (long) window * DanmuSegmentCache.WINDOW_DURATION_MS;
+        return firstAtOrAfter(start + DanmuSegmentCache.WINDOW_DURATION_MS) - firstAtOrAfter(start);
+    }
+
+    private int firstAtOrAfter(long time) {
+        int lo = 0, hi = legacyItems.size();
+        while (lo < hi) {
+            int mid = (lo + hi) >>> 1;
+            if (legacyItems.get(mid).timeMs < time) lo = mid + 1;
+            else hi = mid;
+        }
+        return lo;
     }
 
     void populateLegacyFrameItems(long effectiveMs) {

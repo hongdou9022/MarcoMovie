@@ -159,18 +159,18 @@ final class SourcePreferences {
         Cms.Line chosen = video.lines.get(resolved);
         if (!globalPref.trim().isEmpty() && chosen != null
                 && PlaybackLineRules.matchesLine(chosen, globalPref)
-                && !isUnconfiguredNetdiskLine(a, chosen)) return resolved;
+                && !isUnconfiguredNetdiskLine(a, site, chosen)) return resolved;
         // Rank only automatic starts. Do not shuffle the episode picker or change manual choices.
         int recent = recentLineIndex(a, site, video.lines);
         List<Cms.Line> candidates = new ArrayList<>(video.lines);
         if (recent > 0) candidates.add(0, candidates.remove(recent));
         for (Cms.Line cand : MobileLineJournal.ranked(a, site, video, null, null, candidates)) {
-            if (!isUnconfiguredNetdiskLine(a, cand)) return video.lines.indexOf(cand);
+            if (!isUnconfiguredNetdiskLine(a, site, cand)) return video.lines.indexOf(cand);
         }
         return resolved;
     }
 
-    private static boolean isUnconfiguredNetdiskLine(MainActivity a, Cms.Line line) {
+    private static boolean isUnconfiguredNetdiskLine(MainActivity a, Cms.Site site, Cms.Line line) {
         if (a == null || line == null || line.episodes.isEmpty()) return false;
         if (NetdiskStore.hasExplicitDirectMediaUrl(line)) return false;
         String drive = NetdiskStore.detectLineDriveKey(line);
@@ -181,14 +181,7 @@ final class SourcePreferences {
             drive = NetdiskStore.detectExtendedLineDriveKey(line);
             if (drive.isEmpty()) return true;
         }
-        if (!drive.isEmpty()) {
-            try {
-                return !AccountPanel.isDriveLoggedIn(a, drive);
-            } catch (Throwable ignored) {
-                return !NetdiskStore.isLoggedIn(a, drive);
-            }
-        }
-        return false;
+        return !drive.isEmpty() && !AccountPanel.isDriveReadyForLine(a, site, drive);
     }
 
     /**

@@ -346,18 +346,20 @@ public final class MobileFiveFeedbacksChecks {
                 reloadedB.groups.size() == 1 && "grp_other".equals(reloadedB.activeGroupId),
                 "Scope B groups isolated from Scope A");
 
+        // Old groups remain readable for upgrades. They cannot change which published
+        // routes are searched, even if a provider's original searchable flag is false.
         List<Cms.Site> allSites =
                 Arrays.asList(
                         makeSite("quark_4k", true),
                         makeSite("dm_1", true),
                         makeSite("bili", true),
-                        makeSite("general_cms", true));
+                        makeSite("general_cms", false));
         List<Cms.Site> groupTargets =
                 MobileSearchPage.resolveTargetSitesForSearch(
                         allSites, reloadedA, new LinkedHashSet<>(Collections.singletonList("bili")));
         check(
-                groupTargets.size() == 1 && "quark_4k".equals(groupTargets.get(0).key),
-                "Active search group overrides ad-hoc pins and filters strictly to group sites");
+                groupTargets != allSites && groupTargets.equals(allSites) && groupTargets.size() == 4,
+                "An old group and ad-hoc pins cannot narrow, reorder or mutate enabled website routes");
 
         // Switch active group to grp_anime, then toggle grp_anime again to return to All/Pinned
         MobileSearchPage.ScopeSearchGroupState switched =
@@ -365,7 +367,8 @@ public final class MobileFiveFeedbacksChecks {
         List<Cms.Site> animeTargets =
                 MobileSearchPage.resolveTargetSitesForSearch(
                         allSites, switched, Collections.<String>emptySet());
-        check(animeTargets.size() == 2, "Switching to anime group selects exactly dm_1 & bili");
+        check("grp_anime".equals(switched.activeGroupId) && animeTargets.equals(allSites),
+                "A different legacy selection cannot restrict current searches");
 
         MobileSearchPage.ScopeSearchGroupState toggledOff =
                 MobileSearchPage.toggleActiveSearchGroup(switched, "grp_anime");
@@ -383,8 +386,10 @@ public final class MobileFiveFeedbacksChecks {
                 MobileSearchPage.resolveTargetSitesForSearch(
                         allSites, offlineGroupState, Collections.<String>emptySet());
         check(
-                zeroMatched.isEmpty(),
-                "Active group with 0 available sites returns empty list instead of leaking to all sites");
+                zeroMatched.equals(allSites)
+                        && MobileSearchPage.resolveTargetSitesForSearch(Collections.emptyList(),
+                                offlineGroupState, Collections.singleton("offline_key")).isEmpty(),
+                "Missing legacy group members neither suppress the catalog nor revive a retired site");
 
         MobileSearchPage.ScopeSearchGroupState afterDelete =
                 MobileSearchPage.deleteSearchGroup(renamed, "grp_anime");
@@ -394,10 +399,14 @@ public final class MobileFiveFeedbacksChecks {
 
         String settingsSrc = readUtf8(srcDir.resolve("MobileSettingsScreen.java"));
         String indexSrc = readUtf8(srcDir.resolve("MobileSettingsIndex.java"));
-        check(
-                settingsSrc.contains("\"ms-search-groups\"")
-                        && indexSrc.contains("\"ms-search-groups\""),
-                "MobileSettingsScreen and MobileSettingsIndex both expose ms-search-groups");
+        String searchSrc = readUtf8(srcDir.resolve("MobileSearchPage.java"));
+        check(!settingsSrc.contains("\"ms-search-groups\"") && !indexSrc.contains("\"ms-search-groups\"")
+                        && settingsSrc.contains("\"ms-search-sidebar\"") && indexSrc.contains("\"ms-search-sidebar\"")
+                        && !searchSrc.contains("\"search-group-chips-strip\"")
+                        && searchSrc.contains("collectAvailableSearchableSites(a, activeConfig)")
+                        && searchSrc.contains("cb.onReady(resolveTargetSitesForSearch(available, null, Collections.emptySet()))")
+                        && searchSrc.contains("coordinator.start(searchable, q)"),
+                "Only website routes feed the search coordinator; result sidebar control remains available");
     }
 
     private static void verifyItem3LiveInstantEntry(Path srcDir) throws Exception {
@@ -1565,7 +1574,7 @@ public final class MobileFiveFeedbacksChecks {
         // 3. MobileSettingsIndex searchability & forbidden legacy keyword invariant
         check(MobileSettingsIndex.hasUniqueKeys(), "MobileSettingsIndex preserves unique keys");
         List<MobileSettingsIndex.Entry> styleHits =
-                MobileSettingsIndex.search("经典悬浮", false, false);
+                MobileSettingsIndex.search("经典悬浮", false);
         boolean foundStyleEntry = false;
         for (MobileSettingsIndex.Entry e : styleHits) {
             if ("ms-shell-chrome-style".equals(e.key)
@@ -1578,9 +1587,9 @@ public final class MobileFiveFeedbacksChecks {
                 foundStyleEntry,
                 "MobileSettingsIndex finds ms-shell-chrome-style inside SUB_APPEARANCE");
         check(
-                MobileSettingsIndex.search("dock", false, false).isEmpty()
-                        && MobileSettingsIndex.search("dock", false, true).isEmpty()
-                        && MobileSettingsIndex.search("毛玻璃", false, true).isEmpty(),
+                MobileSettingsIndex.search("dock", false).isEmpty()
+                        && MobileSettingsIndex.search("dock", true).isEmpty()
+                        && MobileSettingsIndex.search("毛玻璃", true).isEmpty(),
                 "MobileSettingsIndex preserves clean absence of legacy dock/毛玻璃 terms");
 
         // 4. Static wiring across shell, home, live, library, search, and appearance settings
@@ -1606,15 +1615,19 @@ public final class MobileFiveFeedbacksChecks {
         check(
                 homeSrc.contains("mountClassicFloatingTopBar(")
                         && homeSrc.contains("\"home-classic-floating-topbar\"")
-                        && homeSrc.contains("\"home-depot-btn\"")
+                        && !homeSrc.contains("\"home-depot-btn\"")
+                        && homeSrc.contains("MobileWebsiteSources.choose(a)")
+                        && homeSrc.contains("CloudTvMobilePanel.show(a)")
                         && homeSrc.contains("\"source-switcher\"")
                         && homeSrc.contains("\"home-config-center-btn\"")
                         && homeSrc.contains("shell.getTopDockClearancePx() + a.dp(6)")
                         && homeSrc.contains("new LinearLayout.LayoutParams(0, logoH, 1f)"),
-                "MobileHomePage restores responsive classic floating top bar with 多仓/换源/配置 and top-dock clearance");
+                "Classic floating top bar exposes website selection, account and drive controls with top-dock clearance");
         check(
                 liveSrc.contains("\"live-classic-header\"")
-                        && liveSrc.contains("\"live-import-btn\"")
+                        && !liveSrc.contains("\"live-import-btn\"")
+                        && liveSrc.contains("\"live-refresh-btn\"")
+                        && liveSrc.contains("LiveCatalog.findSourceIndex(sources, websiteKey)")
                         && liveSrc.contains("shell.getTopDockClearancePx() + a.dp(8)")
                         && libSrc.contains("\"library-classic-header\"")
                         && libSrc.contains("\"library-cloud-drives\"")

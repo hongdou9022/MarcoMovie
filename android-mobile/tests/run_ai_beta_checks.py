@@ -1,11 +1,8 @@
-"""Pure-JVM + local mock HTTP + 3-way Python/Phone-JS/Java Ed25519 MMAILAB1 verification suite.
+"""Verify retirement on Android and retain the shared offline issuer/Windows/Phone-JS tests.
 
-Hygiene rules enforced (P1-1, P1-6, P2-1):
-- NEVER reads or signs with the author's production private key (`private/ai-lab-ed25519.key`).
-  Uses ephemeral test seeds plus a fixed non-authorizable expired test vector.
-- Verifies released Windows 0.7.3 single-platform rules alongside Android Java verifier on the
-  EXACT same signed token vectors.
-- Reports explicitly when Node.js is absent (never silently fakes Phone-JS passes).
+The legacy runner name remains usable by existing QA scripts. The Android JVM receives
+only the repository path. No signed tokens, issuer keys or model credentials are involved
+in the Android checks.
 """
 
 from pathlib import Path
@@ -668,7 +665,6 @@ def main() -> int:
         base_epoch = 1768000000
 
         seed, pub_bytes = codegen.generate_seed_keypair()
-        pub_hex = pub_bytes.hex()
 
         verify_python_issuance_rules(seed, pub_bytes, base_epoch)
 
@@ -699,25 +695,18 @@ def main() -> int:
             min_version_code=999,
             now_epoch=base_epoch,
         )
-        expired_code = codegen.encode_passcode(
-            seed,
-            tag="exp-404",
-            days=1,
-            platforms="all",
-            now_epoch=base_epoch,
-        )
 
         # Cross-verify shared & exp codes on released Windows 0.7.3 verifier too
         assert windows_073_verify(shared_code, pub_bytes, base_epoch + 10)[0]
         assert windows_073_verify(exp_code, pub_bytes, base_epoch + 10)[0]
         assert not windows_073_verify(high_min_vc_code, pub_bytes, base_epoch + 10)[0]
 
-        js_res = run_phone_js_roundtrip(work_dir, seed, pub_bytes, shared_code, args.require_node)
+        run_phone_js_roundtrip(work_dir, seed, pub_bytes, shared_code, args.require_node)
 
         runtime_cp = compile_real_android_sources(
             classes_dir=classes_dir,
             work_dir=work_dir,
-            test_sources=[ROOT / "android-mobile/tests/AiBetaLabChecks.java"],
+            test_sources=[ROOT / "android-mobile/tests/MobileAiRetirementChecks.java"],
             extra_runtime_stubs=EXTRA_STUBS,
         )
         cmd = [
@@ -725,18 +714,8 @@ def main() -> int:
             "-Dfile.encoding=UTF-8",
             "-cp",
             os.pathsep.join(str(p) for p in runtime_cp),
-            "com.cloud.movie.AiBetaLabChecks",
+            "com.cloud.movie.MobileAiRetirementChecks",
             str(ROOT),
-            pub_hex,
-            shared_code,
-            exp_code,
-            high_min_vc_code,
-            expired_code,
-            js_res["jsAllPlatCode"],
-            js_res["jsIosOnlyCode"],
-            js_res["jsWinOnlyCode"],
-            FIXED_TEST_PUB.hex(),
-            FIXED_NON_AUTH_EXPIRED_TOKEN,
         ]
         subprocess.run(cmd, cwd=ROOT, check=True)
     return 0

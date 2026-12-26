@@ -164,10 +164,9 @@ final class TvV17LiveScreen {
         if (a != null) a.invalidateLiveAutoPlayIntents();
     }
 
-    private static boolean sourceMatchesKey(LiveCatalog.Source source, String wanted) {
-        if (source == null || wanted == null || wanted.trim().isEmpty()) return false;
-        String w = wanted.trim();
-        return w.equals(source.selectionKey()) || w.equals(source.url);
+    private boolean sourceMatchesKey(LiveCatalog.Source source, String wanted) {
+        int index = LiveCatalog.findSourceIndex(sources, wanted);
+        return index >= 0 && sources.get(index) == source;
     }
 
     void show() {
@@ -179,14 +178,15 @@ final class TvV17LiveScreen {
             a.registerActiveLiveAutoPlayIntent(autoPlayIntent);
         }
         context = new TvSearchContext(a.config, a.privateMode, a.engineEpoch);
-        String websiteUrl=a.current==null?null:a.current.websiteLiveUrl;
-        if (a.current!=null) a.current.websiteLiveUrl=null;
-        sources=websiteUrl==null?LiveController.sourcesFor(a):LiveController.rawSourcesFor(a);
-        pendingReturnFocus = websiteUrl==null ? peekReturnFocus() : null;
+        String websiteKey = a.current == null ? null : a.current.websiteLiveKey;
+        if (a.current != null) a.current.websiteLiveKey = null;
+        sources = websiteKey == null ? LiveController.sourcesFor(a) : LiveController.rawSourcesFor(a);
+        int requestedIndex = LiveCatalog.findSourceIndex(sources, websiteKey);
+        pendingReturnFocus = websiteKey == null ? peekReturnFocus() : null;
         firstCatalog = true;
         LiveLineMemory memory = LiveController.lineMemory(a);
         boolean autoPlayWanted =
-                autoPlayIntent != null
+                websiteKey == null && autoPlayIntent != null
                         && autoPlayIntent.isActive(a.generation)
                         && !a.privateMode
                         && memory.autoPlayLastChannel();
@@ -195,7 +195,15 @@ final class TvV17LiveScreen {
         int autoSrcIdx =
                 LiveAutoPlayPolicy.resolveTargetSourceIndex(
                         sources, lastSuccess, autoPlayWanted, a.privateMode);
-        if (autoSrcIdx >= 0) {
+        if (websiteKey != null) {
+            cancelAutoPlayIntent();
+            if (requestedIndex < 0) {
+                a.toast("该直播源已停用或已更新，请刷新网站线路");
+                a.onBackPressed();
+                return;
+            }
+            activeSourceIdx = requestedIndex;
+        } else if (autoSrcIdx >= 0) {
             activeSourceIdx = autoSrcIdx;
             pendingAutoPlayRecord = lastSuccess;
             pendingReturnFocus = null;
@@ -203,12 +211,7 @@ final class TvV17LiveScreen {
             cancelAutoPlayIntent();
             int returnSrcIdx = -1;
             if (pendingReturnFocus != null && !pendingReturnFocus.sourceUrl.isEmpty()) {
-                for (int i = 0; i < sources.size(); i++) {
-                    if (sourceMatchesKey(sources.get(i), pendingReturnFocus.sourceUrl)) {
-                        returnSrcIdx = i;
-                        break;
-                    }
-                }
+                returnSrcIdx = LiveCatalog.findSourceIndex(sources, pendingReturnFocus.sourceUrl);
             }
             if (returnSrcIdx >= 0) {
                 activeSourceIdx = returnSrcIdx;
@@ -218,7 +221,7 @@ final class TvV17LiveScreen {
                                 sources,
                                 a.privateMode
                                         ? ""
-                                        : websiteUrl!=null ? websiteUrl : a.prefs.getString(Prefs.LIVE_LAST_SOURCE_URL, ""));
+                                        : a.prefs.getString(Prefs.LIVE_LAST_SOURCE_URL, ""));
             }
         }
         pageRoot = a.root;
@@ -719,7 +722,10 @@ final class TvV17LiveScreen {
         LiveEpgService.Guide cachedGuide = LiveController.peekCachedGuide(a, source);
         String legacyKey = "";
         if (shouldResolveRemembered && source != null && !a.privateMode) {
-            legacyKey = LiveController.lineMemory(a).lastChannel(source.selectionKey());
+            LiveLineMemory memory = LiveController.lineMemory(a);
+            legacyKey = memory.lastChannel(source.selectionKey());
+            if (legacyKey.isEmpty() && !source.selectionKey().equals(source.legacySelectionKey()))
+                legacyKey = memory.lastChannel(source.legacySelectionKey());
         }
         return new PrepareInput(
                 source,
@@ -756,8 +762,7 @@ final class TvV17LiveScreen {
         if (input.shouldResolveRemembered) {
             if (input.record != null
                     && input.source != null
-                    && LiveLineMemory.sourceScopeDigest(input.source.selectionKey())
-                            .equals(input.record.sourceScopeDigest)) {
+                    && LiveAutoPlayPolicy.matchesSource(input.source, input.record)) {
                 resolved =
                         LiveAutoPlayPolicy.resolveTargetChannel(
                                 input.source,
@@ -841,7 +846,7 @@ final class TvV17LiveScreen {
                                     }
                                     cancelAutoPlayIntent();
                                     loading = false;
-                                    failure = "请检查网络或直播源配置，也可以切换到其他源。";
+                                    failure = liveLoadFailure(error);
                                     updateHeaderStatus();
                                     showMessage("直播源加载失败", failure, true, false);
                                 });
@@ -919,6 +924,26 @@ final class TvV17LiveScreen {
         acceptCatalog(source, prepared);
     }
 
+    private static String liveLoadFailure(Exception error) {
+        // A provider may embed its entire URL or response in the exception message.
+        // Keep only the category and the first application frame for local diagnosis.
+        StringBuilder trace = new StringBuilder("catalog");
+        Throwable cause = error;
+        for (int i = 0; i < 6 && cause != null; i++, cause = cause.getCause()) {
+            String type = cause.getClass().getName();
+            trace.append(' ').append(type.startsWith("java.") || type.startsWith("javax.")
+                    || type.startsWith("android.") || type.startsWith("org.json.") ? type : "external");
+            for (StackTraceElement frame : cause.getStackTrace()) {
+                if (frame.getClassName().startsWith("com.cloud.movie.tv.")) {
+                    trace.append(' ').append(frame.getClassName()).append(':').append(frame.getLineNumber());
+                    break;
+                }
+            }
+        }
+        android.util.Log.w("CloudTvLive", trace.toString());
+        return LiveCatalog.loadFailure(error);
+    }
+
     private void loadActiveSource(boolean force) {
         cancelAutoPlayIntent();
         LiveCatalog.Source source = activeSource();
@@ -991,7 +1016,7 @@ final class TvV17LiveScreen {
                                             || !active()
                                             || a.generation != expectedGen) return;
                                     loading = false;
-                                    failure = "请检查网络或直播源配置，也可以切换到其他源。";
+                                    failure = liveLoadFailure(error);
                                     updateHeaderStatus();
                                     showMessage("直播源加载失败", failure, true, false);
                                 });

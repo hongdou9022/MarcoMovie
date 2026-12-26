@@ -201,11 +201,6 @@ public final class TvRemoteConfigChecks {
                         return new JSONObject().put("ok", true).put("message", "settings_saved");
                     }
 
-                    @Override
-                    public JSONObject handleTmdbTest(JSONObject body) throws Exception {
-                        boolean ok = !body.optString("apiKey", "").trim().isEmpty();
-                        return new JSONObject().put("ok", true).put("connected", ok);
-                    }
                 };
 
         try (TvRemoteConfigServer server = new TvRemoteConfigServer("127.0.0.1", delegate)) {
@@ -305,9 +300,9 @@ public final class TvRemoteConfigChecks {
             check(
                     new JSONObject(bodyOf(setResp)).optBoolean("ok")
                             && savedSettings.get().optInt("player_engine") == 3
-                            && "k123".equals(savedSettings.get().optString("tmdb_api_key"))
-                            && new JSONObject(bodyOf(tmdbResp)).optBoolean("connected"),
-                    "POST /api/settings & /api/tmdb/test persist full settings and test TMDB");
+                            && !savedSettings.get().has("tmdb_api_key")
+                            && "website_managed".equals(new JSONObject(bodyOf(tmdbResp)).optString("error")),
+                    "LAN settings keep playback controls and reject TMDB editing and tests");
 
             // 6. Security guards: CSRF cross-site, bad Origin, wrong token
             String badOriginResp =

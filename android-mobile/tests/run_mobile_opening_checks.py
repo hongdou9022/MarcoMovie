@@ -20,13 +20,14 @@ writer = ''.join([
     methods('    private static String cardKey(', '    // Save the intent'),
     methods('    private static JSONObject sampleRow(', '    private void schedule('),
     methods('    private static final class Rejected ', '    private JSONObject request('),
-    methods('    private void consume(', '        // Immutable projection'),
+    methods('    private void consume(', '    private static volatile ManagedResumeBindings'),
     methods('    private static boolean plainActive(', '    private String knownSeries('),
     methods('    private JSONObject envelope(', '    /** Called only'),
     methods('    private static final class IdentityHold ', '    // One bounded'),
     methods('    private void shapeV2(', '    private void negotiate('),
-    methods('    private long seq;', '    private void project('),
+    methods('    private long seq;', '    private static void sortProjectedCards('),
 ])
+available = methods('        Set<String> availableSites=new HashSet<>();', '        check();')
 fixture = r'''
 package com.cloud.movie;
 import java.io.*;
@@ -101,6 +102,35 @@ class OpeningProbe {
     JSONObject source;
     int checks;
     void must(boolean ok,String label){if(!ok)throw new AssertionError(label);checks++;}
+    static final class Cms {
+        static final class Site {
+            String key;
+            String[] alternateKeys;
+            boolean managed;
+            Site(String key,boolean managed,String alias) {
+                this.key=key;this.managed=managed;this.alternateKeys=new String[]{alias};
+            }
+        }
+        static final class Config {final List<Site> sites=new ArrayList<>();}
+    }
+    static final class CloudTvManagedSites {static boolean tagged(Cms.Site site){return site.managed;}}
+    static final class LocalCatalogue {
+        Cms.Config config=new Cms.Config();
+        boolean available(Cms.Site site){return !site.key.endsWith("_disabled");}
+    }
+    void checkAvailableSources(){
+        LocalCatalogue a=new LocalCatalogue();
+        a.config.sites.add(new Cms.Site(prefix+"now",true,"ct_previous"));
+        a.config.sites.add(new Cms.Site("ct@another@ct_now",true,"ct_foreign"));
+        a.config.sites.add(new Cms.Site(prefix+"legacy",false,"ct_unsigned"));
+        a.config.sites.add(new Cms.Site(prefix+"disabled",true,"ct_hidden"));
+''' + available + r'''
+        must(availableSites.contains(prefix+"now") && availableSites.contains(prefix+"previous"),
+             "retired primary remains available under its original account and line ID");
+        must(!availableSites.contains(prefix+"ct_previous"),"no duplicate ct_ in projected aliases");
+        must(!availableSites.contains(prefix+"foreign")&&!availableSites.contains(prefix+"unsigned")
+             &&!availableSites.contains(prefix+"hidden"), "only visible, current-owner managed aliases");
+    }
     void queue(String mode)throws Exception{
         source=null;raw.clear();reject=lost=false;existing="";
         wireVersion=mode.equals("legacy")?1:2;
@@ -199,7 +229,11 @@ class OpeningProbe {
             &&ops(f).getJSONObject(2).getString("playSessionId").equals(raw.get(setting+"play."+pk)),"transition sessions");
         System.out.println("PASS mobile v2 opening, "+checks+" checks");
     }
-    public static void main(String[] args)throws Exception{new OpeningProbe().check();}
+    public static void main(String[] args)throws Exception{
+        OpeningProbe probe=new OpeningProbe();
+        probe.checkAvailableSources();
+        probe.check();
+    }
 '''
 with tempfile.TemporaryDirectory() as temp:
     path = Path(temp)/'OpeningProbe.java'

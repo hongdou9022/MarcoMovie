@@ -2,7 +2,7 @@
 from pathlib import Path
 import subprocess, os, tempfile
 root=Path(__file__).resolve().parents[2]; ed=root/'android-tv'; base=ed/'src/main/java/com/cloud/movie/tv';exe=lambda n:str(Path(os.environ['JAVA_HOME'])/'bin'/(n+('.exe' if os.name=='nt' else '')))
-src=['TvScopedLibrary','Cms','RequestScope','ProxyAddress','CloudTvSnapshot','TvAccountOrigin','TvWebsiteMetadata','CloudTvTvStation','WorkerPreferences']
+src=['TvScopedLibrary','Cms','RequestScope','ProxyAddress','CloudTvSnapshot','TvAccountOrigin','TvWebsiteMetadata','TvWebsiteDrives','TvCloudDevices','TvCloudShareResolver','TvUcTvOpenApi','CloudTvTvStation','WorkerPreferences']
 with tempfile.TemporaryDirectory(prefix='cloudtv-client-https-') as wd:
  w=Path(wd); disk=w/'data';disk.mkdir()
  inputs=[]
@@ -16,6 +16,28 @@ with tempfile.TemporaryDirectory(prefix='cloudtv-client-https-') as wd:
  recorder=w/'ViewingLibrary.java'
  recorder.write_text("package com.cloud.movie.tv; final class ViewingLibrary { static void record(MainActivity a,String owner,android.content.SharedPreferences.Editor edit,String field,org.json.JSONArray before,org.json.JSONArray after){ previous=before.length();merged=after.length(); } static int previous,merged; static int calls; static String owner; static long revision; static void onRevision(MainActivity a,String o,long r){calls++;owner=o;revision=r;} }",encoding='utf8')
  inputs.append(str(recorder))
+ receiver=w/'CloudTvTvReceiver.java'
+ receiver.write_text("""package com.cloud.movie.tv;
+ final class CloudTvTvReceiver {
+   static int expirations;
+   static long signedOut;
+   static void sessionExpired(CloudTvTvStation s,long epoch) {
+     if(!s.name().isEmpty() || epoch!=s.generation())throw new AssertionError("unexpected owner");
+     expirations++;signedOut=epoch;
+   }
+ }""",encoding='utf8')
+ inputs.append(str(receiver))
+ support=w/'LeaseSupport.java'
+ support.write_text("""package com.cloud.movie.tv;
+ final class NetdiskCookieSync {
+   static java.util.Map<String,String> approvedCredentials(android.content.Context app,Cms.Config cfg,Cms.Site site){
+     throw new AssertionError("unexpected vault access");
+   }
+ }
+ final class LocalProxy { static String rewrite(String uri){return uri;} }
+ final class AppLog { static void i(String tag,String s){} static void w(String tag,String s){} }
+ """,encoding='utf8')
+ inputs.append(str(support))
  extra=w/'FlowActivity.java';extra.write_text('package com.cloud.movie.tv; class MainActivity extends android.content.Context {boolean privateMode; Cms.Config config; boolean isFinishing(){return false;} boolean isDestroyed(){return false;} MainActivity(java.io.File p){super(p);}} final class Prefs {static final String WATCH_HISTORY="watch_history",FAVORITES="favorites",SELECTED_SITE="selected_site";}',encoding='utf8');inputs.append(str(extra))
  cp=os.pathsep.join(map(str,[ed/'tests/lib/json-20240303.jar',root/'tools/android-35/android.jar']))
  subprocess.run([exe('javac'),'-encoding','UTF-8','-d',str(w),'-cp',cp,*inputs,*[str(base/(f+'.java')) for f in src],*[str(root/'shared/java/com/pilipala/source'/(f+'.java')) for f in ['Json','Warehouse']], str(ed/'tests/CloudTvClientFlowChecks.java')],check=True)

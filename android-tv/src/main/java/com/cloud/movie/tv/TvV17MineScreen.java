@@ -54,7 +54,8 @@ final class TvV17MineScreen {
         boolean historyCorrupted =
                 WatchHistory.isCorrupted()
                         || a.prefs.getBoolean(WatchHistory.CORRUPTED_PREF, false);
-        List<Favorites.Entry> favorites = Favorites.read(a.prefs.getString(Prefs.FAVORITES, "[]"));
+        final FavoritesScreen.FavoriteRemoval action = new FavoritesScreen.FavoriteRemoval(a);
+        List<Favorites.Entry> favorites = Favorites.read(action.shown.visible);
         int sitesCount = a.config != null && a.config.sites != null ? a.config.sites.size() : 0;
 
         renderCompactHeaderBar(history.size(), favorites.size(), sitesCount);
@@ -63,7 +64,7 @@ final class TvV17MineScreen {
         a.gap(a.body, 24);
         renderContinueWatchingShelf(history, historyCorrupted);
         a.gap(a.body, 24);
-        renderFavoritesShelf(favorites);
+        renderFavoritesShelf(favorites, action);
     }
 
     private void renderCompactHeaderBar(int historyCount, int favCount, int sitesCount) {
@@ -511,7 +512,7 @@ final class TvV17MineScreen {
         return card;
     }
 
-    private void renderFavoritesShelf(List<Favorites.Entry> favorites) {
+    private void renderFavoritesShelf(List<Favorites.Entry> favorites, FavoritesScreen.FavoriteRemoval action) {
         renderSectionHeader(
                 "我的收藏",
                 favorites.isEmpty() ? "" : favorites.size() + " 部",
@@ -542,7 +543,7 @@ final class TvV17MineScreen {
         View[] cards = new View[count];
         for (int i = 0; i < count; i++) {
             final Favorites.Entry entry = favorites.get(i);
-            final LinearLayout card = buildFavoriteCard(entry, handler);
+            final LinearLayout card = buildFavoriteCard(entry, handler, action);
             card.setId(View.generateViewId());
             cards[i] = card;
             final View.OnFocusChangeListener prev = card.getOnFocusChangeListener();
@@ -578,7 +579,7 @@ final class TvV17MineScreen {
     }
 
     private LinearLayout buildFavoriteCard(
-            final Favorites.Entry entry, final FavoritesScreen handler) {
+            final Favorites.Entry entry, final FavoritesScreen handler, FavoritesScreen.FavoriteRemoval action) {
         LinearLayout card = a.vertical();
         card.setTag("mine-favorite:" + entry.key());
         card.setFocusable(true);
@@ -605,10 +606,10 @@ final class TvV17MineScreen {
         card.setOnClickListener(v -> handler.open(entry));
         card.setOnLongClickListener(
                 v -> {
-                    handler.manage(entry);
+                    handler.manage(entry, action);
                     return true;
                 });
-        TvMenuAction.bind(card, () -> handler.manage(entry));
+        TvMenuAction.bind(card, () -> handler.manage(entry, action));
         TvV17PosterCard.focus(a, card, name, false, 12);
         card.setOnFocusChangeListener(
                 (v, focused) -> TvV17PosterCard.focus(a, card, name, focused, 12));

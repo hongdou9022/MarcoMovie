@@ -236,14 +236,7 @@ public final class LaneEChecks {
     }
 
     private static final Set<String> WHITELISTED_CRASH_MARKER_METHODS =
-            Collections.unmodifiableSet(
-                    new HashSet<>(
-                            Arrays.asList(
-                                    "MainActivity.installPluginCrashGuard",
-                                    "MainActivity.clearRecoveredCrashSite",
-                                    "HomeScreen.commitLoadingSite",
-                                    "MobileShell.commitLoadingSite",
-                                    "SourcePicker.commitSelectedSiteForCrashGuard")));
+            Collections.singleton("MainActivity.installPluginCrashGuard");
 
     private static final Set<String> WHITELISTED_SECURE_STORAGE_METHODS =
             Collections.unmodifiableSet(
@@ -431,6 +424,10 @@ public final class LaneEChecks {
     }
 
     private static boolean workerCommit(CommitSite site) {
+        if ("WorkerPreferences.persist".equals(site.classAndMethod)) {
+            int guard = site.methodBody.indexOf("requireWorker();");
+            return guard >= 0 && guard < site.methodBody.indexOf(".commit()");
+        }
         return "MarkerLegacyCommit.clear".equals(site.classAndMethod)
                 && site.methodBody.indexOf("MarkerClearTask.requireWorker();") >= 0
                 && site.methodBody.indexOf("MarkerClearTask.requireWorker();")
@@ -472,6 +469,7 @@ public final class LaneEChecks {
         int allowedCrashMarkerCount = 0;
         int allowedSecureStorageCount = 0;
         int allowedBackupRestoreCount = 0;
+        int workerCommitCount = 0;
 
         try (java.util.stream.Stream<Path> stream = Files.walk(root)) {
             java.util.Iterator<Path> it =
@@ -488,8 +486,9 @@ public final class LaneEChecks {
                         matchedCrashMethods.add(site.classAndMethod);
                     } else if (backupRestoreCommit(site)) {
                         allowedBackupRestoreCount++;
-                    } else if (workerCommit(site)
-                            || WHITELISTED_SECURE_STORAGE_METHODS.contains(site.classAndMethod)) {
+                    } else if (workerCommit(site)) {
+                        workerCommitCount++;
+                    } else if (WHITELISTED_SECURE_STORAGE_METHODS.contains(site.classAndMethod)) {
                         allowedSecureStorageCount++;
                     } else {
                         violations.add(
@@ -507,15 +506,19 @@ public final class LaneEChecks {
 
         check(
                 matchedCrashMethods.equals(WHITELISTED_CRASH_MARKER_METHODS)
-                        && allowedCrashMarkerCount == 6,
-                "M-A6/6f: All 5 LOADING_SITE crash-guard methods restored to commit() and matched by method name: "
+                        && allowedCrashMarkerCount == 2,
+                "M-A6/6f: Only the two uncaught-exception recovery writes may bypass the worker: "
                         + matchedCrashMethods);
         check(
                 allowedSecureStorageCount > 0,
                 "E1: SecureStorage keeps synchronous commit() matched by method name");
-        check(
-                allowedBackupRestoreCount == 1,
-                "E1: WAL backup-restore snapshot keeps guarded synchronous commit() matched by method name");
+        check(workerCommitCount == 2, "E1: WorkerPreferences and marker cleanup require a worker");
+        String restore = new String(Files.readAllBytes(root.resolve("SettingsScreen.java")), StandardCharsets.UTF_8);
+        int wal = restore.indexOf("edit.putString(ConfigLibrary.RESTORE_TX_APPLIED_ID_PREF");
+        int syncGuard = restore.indexOf("if (syncCommit)", wal);
+        check(allowedBackupRestoreCount == 0 && wal >= 0 && syncGuard > wal
+                        && restore.indexOf("WorkerPreferences.persist(edit)", syncGuard) > syncGuard,
+                "E1: WAL backup-restore snapshot keeps the guarded worker acknowledgement");
         check(
                 violations.isEmpty(),
                 "E1: Zero unwhitelisted .commit() violations across android-tv/src/main/java: "

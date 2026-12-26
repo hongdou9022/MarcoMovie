@@ -19,11 +19,13 @@ export function lanPairRoutes(app: Hono<AppEnv>) {
       return c.json(await rows(c.env, `SELECT p.id AS pairId, p.tv_id AS tvId
         FROM lan_pairs l JOIN pairs p ON p.id=l.pair_id JOIN devices d ON d.id=p.tv_id
         JOIN users u ON u.id=d.user_id WHERE p.mobile_id=? AND p.status='active'
-        AND d.revoked=0 AND u.enabled=1`, mobile));
+        AND d.revoked=0 AND u.role='vip' AND u.enabled=1`, mobile));
     }
     const tv = deviceId(c, true);
     return c.json(await rows(c.env, `SELECT l.client_id AS clientId, p.id AS pairId, p.mobile_id AS mobileId
-      FROM lan_pairs l JOIN pairs p ON p.id=l.pair_id WHERE l.tv_id=? AND p.status='active'`, tv));
+      FROM lan_pairs l JOIN pairs p ON p.id=l.pair_id JOIN devices d ON d.id=p.mobile_id
+      JOIN users u ON u.id=d.user_id WHERE l.tv_id=? AND p.status='active'
+      AND d.revoked=0 AND u.role='vip' AND u.enabled=1`, tv));
   });
   app.post("/api/v2/lan-pair-tickets", async c => {
     const tv = deviceId(c, true), client = identifier((await json(c, 1024)).clientId);
@@ -46,7 +48,7 @@ export function lanPairRoutes(app: Hono<AppEnv>) {
     // Rebinding a LAN identity to a different account retires its old queue.
     const grant = `SELECT t.client_id FROM lan_pair_tickets t
       JOIN devices d ON d.id=t.tv_id JOIN users u ON u.id=d.user_id
-      WHERE t.digest=? AND t.tv_id=? AND t.expires_at>? AND d.revoked=0 AND u.enabled=1`;
+      WHERE t.digest=? AND t.tv_id=? AND t.expires_at>? AND d.revoked=0 AND u.role='vip' AND u.enabled=1`;
     const result = await c.env.DB.batch([
       sql(c.env, `DELETE FROM pairs WHERE tv_id=? AND mobile_id!=? AND id IN
         (SELECT pair_id FROM lan_pairs WHERE tv_id=? AND client_id IN (${grant}))`, tv, mobile, tv, hash, tv, now),

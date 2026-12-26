@@ -1208,11 +1208,16 @@ public final class MediaDiskCache {
 
     static UpstreamCall openUpstreamCall(
             String url, Map<String, String> headers, String rangeHeader) throws IOException {
+        return openUpstreamCall(url, headers, rangeHeader, MoviePlayer.mediaHttpClient());
+    }
+
+    static UpstreamCall openUpstreamCall(
+            String url, Map<String, String> headers, String rangeHeader, OkHttpClient client)
+            throws IOException {
         if (!Cms.isHttp(url)) {
             throw new IOException("不支持的媒体地址");
         }
         RequestScope.checkCurrent();
-        OkHttpClient client = MoviePlayer.mediaHttpClient();
         Request.Builder rb = new Request.Builder().url(url);
         boolean hasUa = false;
         if (headers != null) {

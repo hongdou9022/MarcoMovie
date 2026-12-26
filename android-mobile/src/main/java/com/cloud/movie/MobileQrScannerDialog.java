@@ -59,6 +59,7 @@ final class MobileQrScannerDialog {
 
     private final MainActivity a;
     private final ScanCallback callback;
+    private Long tvGeneration;
     private String purpose, instructions;
     private final ExecutorService decodeExec = Executors.newSingleThreadExecutor();
     private final AtomicBoolean decoding = new AtomicBoolean(false);
@@ -88,16 +89,28 @@ final class MobileQrScannerDialog {
         if (a.isFinishing() || a.isDestroyed() || a.privateMode) return;
         long generation = CloudTvSession.get(a).generation();
         a.runWithCameraPermission(() -> {
-            if (a.privateMode || generation != CloudTvSession.get(a).generation()) return;
-            MobileQrScannerDialog scanner = new MobileQrScannerDialog(a, text -> {
-                if (!a.privateMode && generation == CloudTvSession.get(a).generation()) callback.onQrScanned(text);
-            });
+            MobileQrScannerDialog scanner = new MobileQrScannerDialog(a, callback);
+            scanner.tvGeneration = generation;
             scanner.purpose = login ? "扫码登录电视" : "扫码配对电视";
             scanner.instructions = login
-                    ? "只扫描自己电视上的登录码，扫码即授权电视登录当前账号"
+                    ? "仅扫描自己的电视。同一局域网可自动带入网站并登录当前大会员账号"
                     : "请扫描同一局域网内电视显示的遥控配对码，再在电视上确认";
             scanner.open();
         });
+    }
+
+    private boolean currentSession() {
+        return !a.isFinishing() && !a.isDestroyed()
+                && (tvGeneration == null
+                        || (!a.privateMode && tvGeneration.longValue() == CloudTvSession.get(a).generation()));
+    }
+
+    // Only check the window on the UI thread. Android may hide it before onDismiss runs.
+    private boolean acceptsResult() {
+        if (closed || dialog == null || !dialog.isShowing()) return false;
+        if (currentSession()) return true;
+        dismiss();
+        return false;
     }
 
     private boolean hasCameraPermission() {
@@ -107,7 +120,7 @@ final class MobileQrScannerDialog {
     }
 
     private void open() {
-        if (a.isFinishing() || a.isDestroyed()) return;
+        if (!currentSession()) return;
         final MobileTheme.Palette p = MobileTheme.of(a);
         Dialog d = new Dialog(a, android.R.style.Theme_Black_NoTitleBar_Fullscreen);
         d.requestWindowFeature(Window.FEATURE_NO_TITLE);
@@ -400,8 +413,10 @@ final class MobileQrScannerDialog {
     }
 
     private void decodeUriBitmap(final Uri uri) {
+        if (!acceptsResult() || delivered.get()) return;
         decodeExec.execute(
                 () -> {
+                    if (closed || delivered.get()) return;
                     String decoded = null;
                     try {
                         BitmapFactory.Options bounds = new BitmapFactory.Options();
@@ -444,6 +459,7 @@ final class MobileQrScannerDialog {
                     final String finalDecoded = decoded;
                     a.ui.post(
                             () -> {
+                                if (!acceptsResult() || delivered.get()) return;
                                 if (finalDecoded != null && !finalDecoded.trim().isEmpty()) {
                                     deliverResult(finalDecoded.trim());
                                 } else {
@@ -454,11 +470,12 @@ final class MobileQrScannerDialog {
     }
 
     private void deliverResult(final String text) {
-        if (!delivered.compareAndSet(false, true)) return;
+        if (closed || !delivered.compareAndSet(false, true)) return;
         a.ui.post(
                 () -> {
+                    if (!acceptsResult()) return;
                     dismiss();
-                    if (!a.isFinishing() && !a.isDestroyed()) {
+                    if (currentSession()) {
                         callback.onQrScanned(text);
                     }
                 });

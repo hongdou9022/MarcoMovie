@@ -89,8 +89,10 @@ final class VideoOutput extends FrameLayout
     private Listener listener;
     private Surface current;
     private RetainedSurface outgoingHandoff;
+    private boolean textureTransferred;
     private final TextureView texture;
     private SurfaceView surfaceView;
+    private SurfaceHolder.Callback holderCallback;
     private final boolean tvDevice;
     private volatile boolean hdrContent;
     private Bitmap glassFrame;
@@ -118,6 +120,19 @@ final class VideoOutput extends FrameLayout
         } catch (Throwable ignored) {
             return false;
         }
+    }
+
+    // A translated Android 15 decoder may pin a full queue per surface switch.
+    // On SDR displays prefer transferring one texture. Explicit preferences still win.
+    static int defaultMode(Context context) {
+        if (!DecoderRenderersFactory.translatedOutputQuirk(Build.VERSION.SDK_INT, Build.SUPPORTED_ABIS))
+            return 0;
+        return !displaySupportsHdr(context) && !detectTvContext(context) ? 1 : 0;
+    }
+
+    static boolean canTransferTexture(MoviePlayer player) {
+        return player instanceof MpvPlayer || (player != null && player.getClass() == MoviePlayer.class
+                && DecoderRenderersFactory.translatedOutputQuirk(Build.VERSION.SDK_INT, Build.SUPPORTED_ABIS));
     }
 
     static boolean displaySupportsHdr(Context context) {
@@ -259,22 +274,21 @@ final class VideoOutput extends FrameLayout
             SurfaceView surface = new SurfaceView(context);
             surfaceView = surface;
             addView(surface, new LayoutParams(-1, -1));
-            surface.getHolder()
-                    .addCallback(
-                            new SurfaceHolder.Callback() {
-                                public void surfaceCreated(SurfaceHolder holder) {
-                                    ready(holder.getSurface());
-                                }
+            holderCallback =
+                    new SurfaceHolder.Callback() {
+                        public void surfaceCreated(SurfaceHolder holder) {
+                            ready(holder.getSurface());
+                        }
 
-                                public void surfaceChanged(
-                                        SurfaceHolder holder, int format, int w, int h) {
-                                    if (listener != null) listener.resized(w, h);
-                                }
+                        public void surfaceChanged(SurfaceHolder holder, int format, int w, int h) {
+                            if (listener != null) listener.resized(w, h);
+                        }
 
-                                public void surfaceDestroyed(SurfaceHolder holder) {
-                                    gone();
-                                }
-                            });
+                        public void surfaceDestroyed(SurfaceHolder holder) {
+                            gone();
+                        }
+                    };
+            surface.getHolder().addCallback(holderCallback);
         }
     }
 
@@ -307,7 +321,16 @@ final class VideoOutput extends FrameLayout
             }
             return null;
         }
+        textureTransferred = true;
         return retained;
+    }
+
+    /** Terminal teardown only, after the engine has detached or transferred its output. */
+    void discard() {
+        listen(null);
+        ViewParent parent = getParent();
+        if (parent instanceof ViewGroup) ((ViewGroup) parent).removeView(this);
+        release();
     }
 
     /**
@@ -324,7 +347,14 @@ final class VideoOutput extends FrameLayout
         finishGlassFrame();
         Surface old = current;
         current = null;
-        if (texture != null) {
+        if (surfaceView != null) {
+            // Android owns the holder Surface. Break both links to the retired SurfaceView,
+            // even when a decoder keeps the old buffer queue alive for a while.
+            surfaceView.getHolder().removeCallback(holderCallback);
+            removeView(surfaceView);
+            surfaceView = null;
+            holderCallback = null;
+        } else if (texture != null && !textureTransferred) {
             SurfaceTexture st = texture.getSurfaceTexture();
             if (old != null) {
                 try {

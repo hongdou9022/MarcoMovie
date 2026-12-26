@@ -1186,13 +1186,35 @@ final class SourcePicker {
         return restoredCount;
     }
 
-    private static void commitSelectedSiteForCrashGuard(MainActivity a, String siteKey) {
+    private static void commitSelectedSiteForCrashGuard(
+            MainActivity a, String siteKey, long seq, Runnable open) {
         if (a == null || a.prefs == null) return;
-        a.prefs
-                .edit()
+        final android.content.SharedPreferences prefs = a.prefs;
+        final int generation = a.generation;
+        final String previous = prefs.getString(Prefs.SELECTED_SITE, "");
+        // Publish the choice in UI order. A worker must never put a stale selected
+        // key back after another click. Wait for the pending writes before opening.
+        prefs.edit()
                 .putString(Prefs.SELECTED_SITE, siteKey)
                 .putString(Prefs.LOADING_SITE, siteKey)
-                .commit();
+                .apply();
+        SITE_PERSIST_EXECUTOR.execute(() -> {
+            if (SITE_PERSIST_SEQ.get() != seq) return;
+            boolean saved = WorkerPreferences.persist(prefs.edit());
+            a.ui.post(() -> {
+                if (SITE_PERSIST_SEQ.get() != seq || a.prefs != prefs
+                        || !siteKey.equals(prefs.getString(Prefs.SELECTED_SITE, ""))
+                        || !siteKey.equals(prefs.getString(Prefs.LOADING_SITE, ""))) return;
+                if (a.isFinishing() || a.isDestroyed() || generation != a.generation) return;
+                if (!saved) {
+                    prefs.edit().putString(Prefs.SELECTED_SITE, previous)
+                            .remove(Prefs.LOADING_SITE).apply();
+                    a.toast("无法保存片源恢复标记，请重试");
+                    return;
+                }
+                open.run();
+            });
+        });
     }
 
     private static final java.util.concurrent.ExecutorService SITE_PERSIST_EXECUTOR =
@@ -1209,11 +1231,12 @@ final class SourcePicker {
         if (a == null || a.prefs == null) return;
         String clean = siteKey == null ? "" : siteKey;
         a.prefs.edit().putString(Prefs.SELECTED_SITE, clean).apply();
-        if (a.multiSourceStore != null && a.multiSourceStore.readState().initialized) {
+        if (a.multiSourceStore != null) {
             final TvMultiSourceStore store = a.multiSourceStore;
             SITE_PERSIST_EXECUTOR.execute(
                     () -> {
                         try {
+                            if (!store.readState().initialized) return;
                             String raw = TvMultiSourceStore.extractRawKeyFromStable(clean);
                             String shortId = TvMultiSourceStore.extractShortSubIdFromStable(clean);
                             String subId = "";
@@ -4174,6 +4197,7 @@ final class SourcePicker {
             return;
         }
         invalidatePickerCache();
+        final long persistSeq = SITE_PERSIST_SEQ.incrementAndGet();
         if (action == HomeSourceSwitchAnchor.ACTION_SETTINGS_COMMIT_STAY) {
             saveSelectedSiteOnly(a, site.key);
             if (a.activePickerOrigin == origin) a.activePickerOrigin = null;
@@ -4181,7 +4205,6 @@ final class SourcePicker {
             a.toast("已切换默认片源：" + site.name);
             return;
         }
-        final long persistSeq = SITE_PERSIST_SEQ.incrementAndGet();
         if (action == HomeSourceSwitchAnchor.ACTION_IN_PLACE_HOME_SWITCH
                 && a.current != null
                 && a.current.retainedHome != null) {
@@ -4204,19 +4227,18 @@ final class SourcePicker {
                     });
             return;
         }
-        if (HomeScreen.deferPluginLibrary(a.isTvDevice() && !a.privateMode, false, site)) {
-            // Cached listings need no crash marker. The loader claims one before calling the
-            // plugin.
-            saveSelectedSiteOnly(a, site.key);
-        } else {
-            commitSelectedSiteForCrashGuard(a, site.key);
-        }
         handingOff[0] = true;
         if (a.activePickerOrigin == origin) a.activePickerOrigin = null;
         dialog.dismiss();
         MainActivity.Screen home = new MainActivity.Screen(a::home);
         home.explicitlySelectedHomeSite = site.key;
-        a.open(home, false);
+        if (HomeScreen.deferPluginLibrary(a.isTvDevice() && !a.privateMode, false, site)) {
+            // Cached listings need no marker. The loader writes one before calling the plugin.
+            saveSelectedSiteOnly(a, site.key);
+            a.open(home, false);
+        } else {
+            commitSelectedSiteForCrashGuard(a, site.key, persistSeq, () -> a.open(home, false));
+        }
     }
 
     private static void showSubscriptionActionPanel(

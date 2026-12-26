@@ -55,7 +55,24 @@ TV_DANMU_HOSTS = {
 # not suppress any of the private-value checks above the URL review below.
 # Public references are exact document URLs, not a general allowlist for a host.
 _REFERENCE_URLS = {
-    # Canonical episode page prefix. MobileDanmuRuntime checks the host and VID before use.
+    # Fixed, first-party CloudTV QR sign-in endpoints and synthetic responses.
+    # UC TV OAuth and the user-confirmed HTTPS token exchange, not generic proxy targets.
+    'web/worker/src/drive-qr-http.ts': {
+        'https://open-api-drive.uc.cn', 'https://api.extscreen.com/ucdrive/token',
+    },
+    'web/worker/src/drive-qr-cloud.ts': {'https://pc-api.uc.cn/1/clouddrive/config?pr=UCBrowser&fr=pc'},
+    'web/worker/src/drive-qr-pan.ts': {
+        'https://qrcodeapi.115.com', 'https://login.123pan.com/api/user/qr-code', 'https://www.123pan.com/',
+    },
+    'web/tests/drive-qr-fixtures.mjs': {'https://115.com/scan/fixture', 'https://yun.123pan.cn/wx-app-login.html'},
+    # Offline checks of the download host boundary and HTTP rejection for website credentials.
+    'android-mobile/tests/MobileWebsiteDriveChecks.java': {
+        'http://dl.quark.cn/file','https://dl.quark.cn/file','https://dl.quark.cn/hls','https://dl.uc.cn/file',
+    },
+    # Canonical episode page prefixes. Both runtimes validate the host and VID.
+    'android-tv/src/main/java/com/cloud/movie/tv/TvDanmuRuntime.java': {
+        'https://v.youku.com/v_show/id_',
+    },
     'android-mobile/src/main/java/com/cloud/movie/MobileDanmuRuntime.java': {
         'https://v.youku.com/v_show/id_',
     },
@@ -103,6 +120,11 @@ for edition, prefix in (('android-mobile', 'Mobile'), ('android-tv', 'Tv')):
         'https://www.iqiyi.com/v_1234.html@-5',
     }
 
+_REFERENCE_URLS['android-tv/tests/TvDanmuRuntimeChecks.java'].update({
+    'https://v.youku.com/video?vid=', 'https://v.youku.com/v_show/id_Xabc_12==.html',
+    'https://v.youku.com/video?vid=Xabc_12%3d%3D&from=360',
+    'https://v.youku.com/v_show/id_Xabc_12%3D%3D.html',
+})
 _REFERENCE_URLS['android-mobile/tests/MobileDanmuRuntimeChecks.java'].update({
     'https://v.youku.com/video?', 'https://v.youku.com/v_show/id_X1234==.html',
     'https://www.iqiyi.com/video?vid=X1234%3D%3D',

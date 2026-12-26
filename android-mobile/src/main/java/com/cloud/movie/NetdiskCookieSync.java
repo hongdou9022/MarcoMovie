@@ -193,7 +193,7 @@ final class NetdiskCookieSync {
             return "";
         }
         String drive = driveForJsonOrPrefKey(key);
-        if (drive == null || !isCredentialLikeKey(key)) return "";
+        if (drive == null || !isCredentialLikeKey(key) || MobileWebsiteDriveAccess.managed(active, drive)) return "";
         Context app = ctx.getApplicationContext();
         if (app == null) app = ctx;
         if (!hasPreviouslySyncedAccounts(app)) return "";
@@ -2437,6 +2437,12 @@ final class NetdiskCookieSync {
         return false;
     }
 
+    static void revokeFileGrant(String path) {
+        synchronized (fileGrants) {
+            fileGrants.remove(path);
+        }
+    }
+
     static boolean hasFileGrant(String path, String key) {
         synchronized (fileGrants) {
             return key != null && !key.isEmpty() && key.equals(fileGrants.get(path));
@@ -3105,6 +3111,7 @@ final class NetdiskCookieSync {
             // Never resurrect a drive that the user explicitly logged out from stale files/prefs.
             Map<String, String> unified = new LinkedHashMap<>();
             for (String drive : SUPPORTED_DRIVES) {
+                if (MobileWebsiteDriveAccess.managed(a, drive)) continue;
                 long loggedOutAt = NetdiskStore.loggedOutAt(coreStore, drive);
                 long diskTs = diskMtimes.containsKey(drive) ? diskMtimes.get(drive) : 0L;
                 boolean diskBlockedByLogout =
@@ -3150,7 +3157,7 @@ final class NetdiskCookieSync {
                 vaultEd.apply();
             }
             int syncedDriveCount = unified.size();
-            String ucTvToken = NetdiskStore.getUcTvRefreshToken(coreStore);
+            String ucTvToken = MobileWebsiteDriveAccess.managed(a, "uc_tv") ? "" : NetdiskStore.getUcTvRefreshToken(coreStore);
             if (!ucTvToken.isEmpty()) {
                 unified.put(NetdiskStore.DRIVE_UC_TV, ucTvToken);
                 if (!unified.containsKey(NetdiskStore.DRIVE_UC)) {
@@ -3242,10 +3249,11 @@ final class NetdiskCookieSync {
             try {
                 List<String> coreDrives = new ArrayList<>();
                 for (String d : NetdiskStore.DEFAULT_ORDER) {
+                    if (MobileWebsiteDriveAccess.managed(a, d)) continue;
                     String val = NetdiskStore.getCredential(coreStore, d);
                     if (!val.isEmpty()) coreDrives.add(d);
                 }
-                if (NetdiskStore.hasUcTvCredential(coreStore)
+                if (!MobileWebsiteDriveAccess.managed(a, "uc_tv") && NetdiskStore.hasUcTvCredential(coreStore)
                         && !coreDrives.contains(NetdiskStore.DRIVE_UC_TV)) {
                     coreDrives.add(NetdiskStore.DRIVE_UC_TV);
                 }
@@ -3492,7 +3500,7 @@ final class NetdiskCookieSync {
         Iterator<Map.Entry<String, String>> entries = values.entrySet().iterator();
         while (entries.hasNext()) {
             Map.Entry<String, String> entry = entries.next();
-            if (accounts == null
+            if (accounts == null || MobileWebsiteDriveAccess.managed(MainActivity.activeActivity, entry.getKey())
                     || !accounts.contains(sha256(entry.getKey() + ":" + entry.getValue())))
                 entries.remove();
         }
@@ -3626,6 +3634,7 @@ final class NetdiskCookieSync {
             return false;
         }
         String dk = driveKey.trim().toLowerCase(Locale.ROOT);
+        if (MobileWebsiteDriveAccess.managed(a, dk)) return false;
         Cms.Config effCfg = extraCfg != null ? extraCfg : primaryCfg;
         String scope = siteScope(effCfg, site);
         if (scope.isEmpty() || effCfg == null) return false;
@@ -3812,10 +3821,11 @@ final class NetdiskCookieSync {
             final MainActivity a, final String driveKey, final Runnable onDone) {
         if (a == null || a.isFinishing() || driveKey == null || driveKey.trim().isEmpty()) return;
         final String dk = driveKey.trim().toLowerCase(Locale.ROOT);
-        if (a.worker == null) return;
+        if (a.worker == null || MobileWebsiteDriveAccess.readOnly(a, dk)) return;
         a.worker.execute(
                 () -> {
                     try {
+                        if (MobileWebsiteDriveAccess.managed(a, dk)) return;
                         purgeDriveSync(a.getApplicationContext(), a, dk);
                         SourceController.evictIdleVodEnginesForCookieSync(a);
                         a.ui.post(

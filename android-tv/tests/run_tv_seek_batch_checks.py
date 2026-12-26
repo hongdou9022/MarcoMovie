@@ -19,8 +19,13 @@ switch = method(controller, "static void prepareInPlaceSwitch(", "static void sh
 release = method(controller, "static void releasePlayer(MainActivity a, boolean", "static final String")
 pause = method(activity, "protected void onPause()", "protected void onStop()")
 toggle = method(controller, "static void togglePlayback(", "static boolean isDedicatedSeekKey(")
-assert switch.index("finishAndFlushSeek(a)") < switch.index("a.playbackSessionId++") < switch.index("a.player.release()")
-assert release.index("finishAndFlushSeek(a)") < release.index("a.playbackSessionId++") < release.index("a.player.release()")
+failure = method(controller, "private static void releaseFailedVod(", "private static void safeReleasePlayer(")
+detach = method(controller, "private static void detachPlayer(", "private static void releaseFailedVod(")
+for boundary in (switch, release, failure):
+    assert boundary.index("finishAndFlushSeek(a)") < boundary.index("a.playbackSessionId++") < boundary.index("detachPlayer(a)")
+assert detach.index("a.player = null") < detach.index("TvPlaybackRecovery.forget(old)") < detach.index("safeReleasePlayer(old)")
+assert "WatchHistory.Seek seek = explicitSeek >= 0 ? WatchHistory.Seek.REMOTE" in controller
+assert "savePlaybackHistory(a, true, target)" in controller
 assert "PlaybackController.finishAndFlushSeek(this)" in pause
 assert "finishAndFlushSeek(a)" in toggle
 assert "PlaybackController.remoteSeekDelta(a," in remote

@@ -1,7 +1,7 @@
 package com.cloud.movie.tv;
 
 import android.app.AlertDialog;
-import android.content.SharedPreferences;
+import android.widget.Toast;
 import android.os.Handler;
 import android.os.Looper;
 import java.util.concurrent.*;
@@ -19,7 +19,7 @@ final class CloudTvTvReceiver {
     private static volatile MainActivity active;
     private static volatile Pending pending;
     private static AlertDialog prompt;
-    private static class Pending {int gen;long ownerGen;String id,lease,journal;long expires,lastRenew;boolean started;int position;Cms.Site s;Cms.Video v;Cms.Line line;Cms.Episode ep;MoviePlayer previous;CloudTvTvPages.Prepared page;}
+    private static class Pending {int gen;long ownerGen;String id,lease,journal;long expires,lastRenew;volatile boolean started;int position;Cms.Site s;Cms.Video v;Cms.Line line;Cms.Episode ep;MoviePlayer previous;CloudTvTvPages.Prepared page;}
     private static CloudTvTvStation service(MainActivity a){return CloudTvTvStation.of(a);}
     private static boolean valid(MainActivity a,int gen){return active==a && epoch==gen && !a.privateMode && !a.isFinishing()&&!a.isDestroyed();}
     private static final ExecutorService prefsIo=Executors.newSingleThreadExecutor();
@@ -34,26 +34,84 @@ final class CloudTvTvReceiver {
         refresh(a,false);
         connected(a);
     }
+    // A rejected refresh can arrive from the receiver, settings or library worker.
+    // Only clear the screen if no newer owner has already signed in.
+    static void sessionExpired(CloudTvTvStation session, long signedOut) {
+        ui.post(() -> {
+            MainActivity a = MainActivity.activeActivity;
+            if (a == null || a.isFinishing() || a.isDestroyed() || a.privateMode
+                    || session.generation() != signedOut || !session.name().isEmpty()) return;
+            pause(a);
+            prefsIo.execute(() -> {
+                if (session.generation() != signedOut || !session.name().isEmpty() || a.privateMode) return;
+                new TvAccountSettings(a).detach();
+                ui.post(() -> {
+                    if (MainActivity.activeActivity == a && !a.isFinishing() && !a.isDestroyed()
+                            && session.generation() == signedOut && session.name().isEmpty()) a.recreate();
+                });
+            });
+            if (a.player != null && a.cloudPlayingManaged) a.releasePlayer();
+            a.config = null;
+            a.cloudCatalogLabel = "";
+            TvTmdbArtworkClient.clearCache();
+            a.closeEngines();
+            a.back.clear();
+            Toast.makeText(a, "登录已失效，请使用大会员账号重新登录", Toast.LENGTH_SHORT).show();
+        });
+    }
+    enum Setting { DRIVES, MEDIA }
+
+    // A manual refresh in the drive or metadata page only touches that account resource.
+    static void refreshSetting(MainActivity a, Setting item, Runnable finished) {
+        queueSetting(a, item, -1, true, finished);
+    }
+
+    private static void queueSetting(MainActivity a, Setting item, long order, boolean manual, Runnable finished) {
+        CloudTvTvStation s = service(a);
+        int g = epoch;
+        long gen = s.generation();
+        boolean drive = item == Setting.DRIVES;
+        String title = drive ? "网站网盘设置" : "影视元数据设置";
+        prefsIo.execute(() -> {
+            if (order >= 0 && order != catalogOrder.get()) return;
+            boolean changed = false, ok = false;
+            int oldCount = drive ? s.drives().size() : 0;
+            if (valid(a, g) && gen == s.generation()) {
+                try {
+                    changed = drive ? s.refreshDrives(gen) : s.refreshArtwork(gen);
+                    ok = (drive ? s.drives().revision : s.metadata().revision) >= 0;
+                    if (!drive && changed) TvTmdbArtworkClient.clearCache();
+                } catch (Exception unavailable) {
+                    // Keep the last valid profile. A failed request is not an empty profile.
+                }
+            }
+            final boolean refresh = changed, success = ok;
+            ui.post(() -> {
+                if (finished != null) finished.run();
+                if (!valid(a, g) || gen != s.generation()) return;
+                if (refresh && drive) {
+                    if (oldCount > 0 || s.drives().size() > 0) {
+                        a.closeEngines();
+                    }
+                    AccountPanel.notifyLiveRefreshIfShowing();
+                } else if (refresh && a.current != null && a.current.home && s.metadata().revision > 0) {
+                    a.refresh();
+                }
+                if (manual && (!success || order < 0)) {
+                    // The in-app toast sits behind the full-screen settings dialog.
+                    String result = success ? "已刷新" : "未更新，请检查网络和账号后重试";
+                    Toast.makeText(a, title + result, Toast.LENGTH_SHORT).show();
+                }
+            });
+        });
+    }
+
     static void refresh(MainActivity a,boolean manual){
         CloudTvTvStation s=service(a);if(a.privateMode||s.name().isEmpty())return;
         final int g=epoch;long gen=s.generation(),order=catalogOrder.incrementAndGet();
         new TvSeries(a).synchronize();
-        prefsIo.execute(() -> {
-            if (!valid(a,g) || gen!=s.generation() || order!=catalogOrder.get()) return;
-            try {
-                if (s.refreshArtwork(gen) && valid(a,g) && gen==s.generation()) {
-                    TvTmdbArtworkClient.clearCache();
-                    ui.post(() -> {
-                        if (valid(a,g) && gen==s.generation() && a.current!=null && a.current.home
-                                && s.metadata().revision>0) a.refresh();
-                    });
-                }
-            } catch (Exception e) {
-                if (manual) ui.post(() -> {
-                    if (valid(a,g) && gen==s.generation()) a.toast("影片资料设置未更新，继续使用已有配置");
-                });
-            }
-        });
+        queueSetting(a, Setting.MEDIA, order, manual, null);
+        queueSetting(a, Setting.DRIVES, order, manual, null);
         prefsIo.execute(()->{try{if(valid(a,g)&&gen==s.generation()){try{if(s.deviceId().isEmpty())s.verifyIdentity(a);}catch(Exception retry){}s.assertGeneration(gen);CloudTvTvPreferences.sync(a,s);}}catch(Exception ignored){}});
         catalogIo.execute(()->{try{
             if(!valid(a,g)||gen!=s.generation())return;String scope=s.accountScope();CloudTvTvStation.Library results=s.available();Cms.Config cfg=s.cachedConfig();
@@ -63,15 +121,8 @@ final class CloudTvTvReceiver {
               if(!same||a.cloudCatalogLabel.isEmpty())TvWebsiteSources.install(a,scope,gen,cfg,label);else a.cloudCatalogLabel=label;
               if(!same&&a.current!=null&&a.current.home)a.refresh();if(manual)a.toast(label);});
         }catch(Exception e){ui.post(()->{if(!valid(a,g))return;
-          if(s.name().isEmpty()){
-            long signedOut=s.generation();
-            prefsIo.execute(()->{
-                if(signedOut!=s.generation()||!s.name().isEmpty()||a.privateMode)return;
-                new TvAccountSettings(a).detach();
-                ui.post(()->{if(valid(a,g)&&signedOut==s.generation()&&s.name().isEmpty())a.recreate();});
-            });
-            return;
-          }if(s.generation()==gen&&e instanceof CloudTvSnapshot.AccessDenied){a.cloudCatalogLabel="网站未授权读取订阅";if(a.player!=null&&a.cloudPlayingManaged)a.releasePlayer();a.config=null;a.closeEngines();a.back.clear();if(a.current!=null)a.open(new MainActivity.Screen(a::home),false);}
+          if(s.generation()!=gen)return;
+          if(e instanceof CloudTvSnapshot.AccessDenied){a.cloudCatalogLabel="网站未授权读取订阅";if(a.player!=null&&a.cloudPlayingManaged)a.releasePlayer();a.config=null;a.closeEngines();a.back.clear();if(a.current!=null)a.open(new MainActivity.Screen(a::home),false);}
           if(e instanceof CloudTvSnapshot.Unavailable)a.cloudCatalogLabel=e.getMessage();if(manual)a.toast(e instanceof CloudTvSnapshot.Unavailable?e.getMessage():"暂时无法获取网站线路");});}});
     }
     static void pause(MainActivity a){
@@ -134,8 +185,8 @@ final class CloudTvTvReceiver {
                 }
                 JSONObject msg=s.api(ownerGen,"pushes/claim","POST",new JSONObject(),null)
                         .object().optJSONObject("message");
+                s.assertGeneration(ownerGen);
                 startupFetched.add(scope);
-                if (ownerGen!=s.generation()) return;
                 if (msg==null) {
                     if (manual) ui.post(()->{if(valid(a,gen))a.toast("暂无推送记录");});
                     return;
@@ -146,8 +197,8 @@ final class CloudTvTvReceiver {
                 if (!p.id.matches("[A-Za-z0-9_-]{1,128}")) return;
                 p.journal="seen."+scope+"."+p.id;
                 if (!valid(a,gen) || CloudTvLanBridge.hasPending(a,ownerGen)) {release(a,p);return;}
-                synchronized(lifecycle){if(valid(a,gen))pending=p;}
-                if (!valid(a,gen)) {release(a,p);return;}
+                synchronized(lifecycle){if(valid(a,gen) && ownerGen==s.generation())pending=p;}
+                if (!valid(a,gen) || ownerGen!=s.generation()) {clearPending(p);release(a,p);return;}
                 String recorded=a.getSharedPreferences("cloudtv_tv_receipts",0).getString(p.journal,"");
                 if (!recorded.isEmpty()) {terminal(a,p,"started".equals(recorded)?"failed":recorded);clearPending(p);return;}
                 try {
@@ -157,6 +208,7 @@ final class CloudTvTvReceiver {
                     } else {
                         // Older senders still submit the original direct-play payload.
                         p.s=s.site(msg.getString("lineId"),msg.getLong("publishedRevision"),ownerGen);
+                        s.assertGeneration(ownerGen);
                         String vid=msg.getString("vodId");
                         Cms.Listing result=Cms.listing(SourceController.engine(a,p.s).detail(vid));
                         for(Cms.Video v:result.videos)if(vid.equals(v.id)){p.v=v;break;}
@@ -186,7 +238,8 @@ final class CloudTvTvReceiver {
         }
     }
     private static void monitor(MainActivity a,Pending p) {
-        if (!valid(a,p.gen) || pending!=p || p.ownerGen!=service(a).generation()) return;
+        if (!valid(a,p.gen) || pending!=p) return;
+        if (p.ownerGen!=service(a).generation()) {clearPending(p);return;}
         if (System.currentTimeMillis()>=p.expires) {
             clearPending(p);
             ui.post(()->{if(prompt!=null){prompt.dismiss();prompt=null;}});
@@ -220,25 +273,45 @@ final class CloudTvTvReceiver {
             service(a).api(p.ownerGen,"pushes/"+p.id+"/renew","POST",new JSONObject().put("lease",p.lease),null).ok();
             p.lastRenew=System.currentTimeMillis();
             if(!valid(a,p.gen)||p.ownerGen!=service(a).generation()||p!=pending)return;
+            if(p.lastRenew>=p.expires || CloudTvLanBridge.hasPending(a,p.ownerGen))
+                throw new java.io.IOException("配对失效或请求已过期");
             // The durable marker is written off the UI thread before opening
             // anything, so process death cannot replay the same push.
             if(!WorkerPreferences.persist(a.getSharedPreferences("cloudtv_tv_receipts",0).edit().putString(p.journal,"started"))){
                 ui.post(()->done(a,p,"failed"));return;
             }
+            // Disk pressure can outlast the lease. Never turn a stale write into a launch.
+            if(!valid(a,p.gen)||p.ownerGen!=service(a).generation()||p!=pending)return;
+            if(System.currentTimeMillis()>=p.expires || System.currentTimeMillis()-p.lastRenew>=25000
+                    || CloudTvLanBridge.hasPending(a,p.ownerGen))
+                throw new java.io.IOException("配对失效或请求已过期");
             ui.post(()->start(a,p));
         }
-        catch(Exception e){ui.post(()->{if(pending==p){pending=null;a.toast("配对失效或请求已过期");}});}});}
-    private static void start(MainActivity a,Pending p){if(!valid(a,p.gen)||p!=pending||p.started||System.currentTimeMillis()>=p.expires)return;
+        catch(Exception e){ui.post(()->{if(pending==p){
+            pending=null;
+            if(valid(a,p.gen)&&p.ownerGen==service(a).generation())a.toast("配对失效或请求已过期");
+        }});}});}
+    private static void start(MainActivity a,Pending p){if(!valid(a,p.gen)||p.ownerGen!=service(a).generation()||p!=pending||p.started||System.currentTimeMillis()>=p.expires)return;
         // authorizeStart has already persisted the receipt on the IO worker.
         if(p.page!=null){p.started=true;done(a,p,CloudTvTvPages.open(a,p.page)?"opened":"failed");return;}
         try{p.started=true;p.previous=a.player;a.resumeAt=p.position==0?-1:p.position;a.activeLine=p.line;a.playerPage(p.s,p.v,p.ep);}
         catch(RuntimeException e){done(a,p,"failed");}}
-    private static void checkFrame(MainActivity a,Pending p){if(!valid(a,p.gen)||p!=pending||!p.started)return;MoviePlayer player=a.player;
+    private static void checkFrame(MainActivity a,Pending p){if(!valid(a,p.gen)||p.ownerGen!=service(a).generation()||p!=pending||!p.started)return;MoviePlayer player=a.player;
         if(player==null||player==p.previous||a.activeEpisode!=p.ep||!player.hasRenderedFirstFrameOnCurrentSurface())return;
         if(Math.abs((long)player.getCurrentPosition()-p.position)>7000){player.seekTo(p.position);return;}done(a,p,"played");}
     private static void done(MainActivity a,Pending p,String status){if(p!=pending)return;pending=null;prompt=null;io.execute(()->terminal(a,p,status));}
-    private static void terminal(MainActivity a,Pending p,String status){try{if(p.journal!=null&&!WorkerPreferences.persist(a.getSharedPreferences("cloudtv_tv_receipts",0).edit().putString(p.journal,status)))throw new java.io.IOException("无法保存推送状态");service(a).api(p.ownerGen,"pushes/"+p.id+"/ack","POST",new JSONObject().put("status",status).put("lease",p.lease),null).ok();
-        if(p.journal!=null)a.getSharedPreferences("cloudtv_tv_receipts",0).edit().remove(p.journal).apply();}catch(Exception ignored){}}
+    private static void terminal(MainActivity a,Pending p,String status){
+        try{
+            service(a).assertGeneration(p.ownerGen);
+            if(p.journal!=null&&!WorkerPreferences.persist(a.getSharedPreferences("cloudtv_tv_receipts",0)
+                    .edit().putString(p.journal,status))) return;
+            service(a).assertGeneration(p.ownerGen);
+            if(System.currentTimeMillis()>=p.expires)return;
+            service(a).api(p.ownerGen,"pushes/"+p.id+"/ack","POST",new JSONObject()
+                    .put("status",status).put("lease",p.lease),null).ok();
+            if(p.journal!=null)a.getSharedPreferences("cloudtv_tv_receipts",0).edit().remove(p.journal).apply();
+        }catch(Exception ignored){ /* Keep the receipt to avoid replay after a failed acknowledgement. */ }
+    }
     private static void release(MainActivity a,Pending p){try{service(a).api(p.ownerGen,"pushes/"+p.id+"/release","POST",new JSONObject().put("lease",p.lease),null).ok();}catch(Exception ignored){}}
     static void openLibrary(MainActivity a) { TvWebsiteSources.choose(a); }
 

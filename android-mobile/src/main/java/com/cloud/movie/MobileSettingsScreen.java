@@ -417,15 +417,7 @@ final class MobileSettingsScreen {
                         List<MobileSettingsIndex.Entry> hits =
                                 MobileSettingsIndex.search(
                                         q,
-                                        false,
                                         MobileRootShell.isTabletOrFoldable(a));
-                        MobileWebsiteMetadata web = TmdbService.website(a);
-                        for (int index = hits.size() - 1; index >= 0; index--) {
-                            String key = hits.get(index).key;
-                            if ((("ms-tmdb-enabled".equals(key) || "ms-tmdb-key".equals(key)) && web.ownsTmdb())
-                                    || ("ms-mdblist-key".equals(key) && web.ownsList())
-                                    || ("ms-detail-ratings".equals(key) && web.ratings)) hits.remove(index);
-                        }
                         if (!inSearchMode[0]) {
                             inSearchMode[0] = true;
                             groupsBox.setVisibility(View.GONE);
@@ -511,7 +503,7 @@ final class MobileSettingsScreen {
             case MobileSettingsIndex.SUB_ACCOUNT:
                 String username = CloudTvSession.get(a).username();
                 return tagged(MobileSectionGroup.subtitleNavRow(a, MobileIcons.IC_LINK, TINT_BLUE,
-                        "账号与设备", username.isEmpty() ? "登录网站账号" : username,
+                        "账号与设备", username.isEmpty() ? "登录大会员账号" : username,
                         () -> MobileAccountPage.open(a)), "ms-grp-account");
             case MobileSettingsIndex.SUB_SOURCES:
                 return tagged(MobileSectionGroup.navRow(a, MobileIcons.IC_SWITCH_SOURCE, TINT_GREEN,
@@ -900,20 +892,7 @@ final class MobileSettingsScreen {
         // Section ③: 聚合搜索
         List<View> searchRows = new ArrayList<>();
         searchRows.add(mobileToggleRow(a, "ms-search-clean-title", MobileIcons.IC_SEARCH,
-                TINT_TEAL, "净化搜索结果标题", Prefs.AI_CLEAN_SEARCH, false, null));
-        int searchGroupCount = MobileSearchPage.activeSearchGroupCount(a);
-        searchRows.add(
-                tagged(
-                        MobileSectionGroup.navRow(
-                                a,
-                                MobileIcons.IC_FOLDER,
-                                TINT_AMBER,
-                                "搜索片源分组",
-                                searchGroupCount > 0 ? (searchGroupCount + " 个分组") : "自定义",
-                                () ->
-                                        MobileSearchPage.showSearchGroupManagerSheet(
-                                                a, () -> reloadPreservingScroll(shell, sv))),
-                        "ms-search-groups"));
+                TINT_TEAL, "净化搜索结果标题", Prefs.CLEAN_SEARCH_TITLE, false, null));
         searchRows.add(
                 mobileToggleRow(
                         a,
@@ -1286,7 +1265,8 @@ final class MobileSettingsScreen {
                 com.cloud.movie.hud.PlayerHudPrefs.isUnifiedSlimProgressEnabled(
                         a, a.mobilePrefs());
         boolean nonDefaultExtra =
-                a.mobilePrefs().getInt(Prefs.EPISODE_CLEAN_MODE, 0) != 0
+                MobileDetailScreen.effectiveEpisodeCleanMode(
+                        a.mobilePrefs().getInt(Prefs.EPISODE_CLEAN_MODE, 0)) != 0
                         || a.prefs.getInt(Prefs.REPEAT_MODE, 0) != 0
                         || sIntro != 0
                         || sOutro != 0
@@ -1332,7 +1312,7 @@ final class MobileSettingsScreen {
         boolean tunneled = a.prefs.getBoolean(Prefs.TUNNELED_PLAYBACK, false);
         boolean swAudio = a.prefs.getBoolean(Prefs.SOFTWARE_AUDIO, false);
         boolean preferAac = a.prefs.getBoolean(Prefs.PREFER_AAC, false);
-        int videoOut = a.prefs.getInt(Prefs.VIDEO_OUTPUT, 0);
+        int videoOut = a.prefs.getInt(Prefs.VIDEO_OUTPUT, VideoOutput.defaultMode(a));
         boolean hlsProxy = a.prefs.getBoolean(Prefs.HLS_PROXY_ENABLED, true);
         boolean nonDefault = tunneled || swAudio || preferAac || videoOut != 0 || !hlsProxy;
         boolean expandAdv =
@@ -1389,7 +1369,7 @@ final class MobileSettingsScreen {
                         new String[] {"画质保真优先", "兼容调色模式"},
                         new String[] {"画质保真", "兼容调色"},
                         new int[] {0, 1},
-                        0,
+                        VideoOutput.defaultMode(a),
                         false));
         advRows.add(
                 coreToggleRow(
@@ -1964,6 +1944,7 @@ final class MobileSettingsScreen {
 
         // Section ①: 云盘与媒体库
         int loggedDrives = AccountPanel.loggedDriveCount(a);
+        int websiteDrives = a.privateMode ? 0 : CloudTvSession.get(a).drives().count();
         int alistCount = AlistAccounts.list(a).size();
         int embyCount = MobileEmbyAccounts.listSaved(a).size();
         List<View> driveRows = new ArrayList<>();
@@ -1974,7 +1955,8 @@ final class MobileSettingsScreen {
                                 MobileIcons.IC_NETDISK,
                                 TINT_BLUE,
                                 "我的云盘",
-                                loggedDrives > 0 ? ("已登 " + loggedDrives + " 项") : "扫码授权",
+                                websiteDrives > 0 ? "网站管理 " + websiteDrives + " 项"
+                                        : loggedDrives > 0 ? ("已登 " + loggedDrives + " 项") : "网站配置或本机授权",
                                 () -> AccountPanel.show(a, null)),
                         "ms-netdisk"));
         driveRows.add(
@@ -2013,16 +1995,9 @@ final class MobileSettingsScreen {
 
         List<View> trackerRows = new ArrayList<>();
         trackerRows.add(tagged(MobileSectionGroup.navRow(a, MobileIcons.IC_STAR, TINT_BLUE,
-                "网站影视元数据", "TMDB / MDBList / 评分", () -> MobileAccountPage.openMedia(a)),
+                "影视元数据", TmdbService.website(a).revision < 0 ? "等待网站同步" : "网站管理",
+                () -> MobileAccountPage.openMedia(a)),
                 "ms-web-metadata"));
-        MobileWebsiteMetadata web = TmdbService.website(a);
-        if (!web.ownsTmdb()) {
-            trackerRows.add(mobileToggleRow(a, "ms-tmdb-enabled", MobileIcons.IC_STAR,
-                    TINT_GREEN, "使用 TMDB 影片资料", Prefs.TMDB_ENABLED, true, null));
-            trackerRows.add(tmdbPersonalApiRow(shell, sv));
-        }
-        if (!web.ownsList()) trackerRows.add(mdblistApiRow(shell, sv));
-        if (!web.ratings) trackerRows.add(detailRatingsRow(shell, sv));
         trackerRows.add(mediaBadgesRow(shell, sv));
         trackerRows.add(
                 tagged(
@@ -2997,51 +2972,6 @@ final class MobileSettingsScreen {
                         a, "播放页状态信息与位置", content, () -> reloadPreservingScroll(shell, sv));
     }
 
-    /**
-     * Pure-JVM filter for player toolbar button-order tokens: hides {@code ai-sub} while AI Lab is
-     * locked without mutating the underlying saved preference.
-     */
-    static List<String> visiblePlayerButtonOrderTokens(String savedOrder, boolean aiUnlocked) {
-        String raw = Prefs.sanitizeButtonOrder(savedOrder);
-        List<String> out = new ArrayList<>();
-        for (String tk : raw.split(",")) {
-            if (!aiUnlocked && "ai-sub".equals(tk)) continue;
-            if (!tk.isEmpty()) out.add(tk);
-        }
-        return out;
-    }
-
-    /**
-     * Pure-JVM merger preserving the user's hidden {@code ai-sub} relative slot when reordering
-     * toolbar buttons in locked state so re-unlocking AI Lab restores their prior button order.
-     */
-    static String mergePlayerButtonOrderPreservingHidden(
-            String previousSavedOrder, List<String> visibleReordered, boolean aiUnlocked) {
-        List<String> merged = new ArrayList<>(visibleReordered);
-        if (!aiUnlocked && !merged.contains("ai-sub")) {
-            String prev = Prefs.sanitizeButtonOrder(previousSavedOrder);
-            List<String> prevTokens = Arrays.asList(prev.split(","));
-            int oldIdx = prevTokens.indexOf("ai-sub");
-            if (oldIdx >= 0) {
-                int insertAt = merged.size();
-                for (int j = oldIdx + 1; j < prevTokens.size(); j++) {
-                    int pos = merged.indexOf(prevTokens.get(j));
-                    if (pos >= 0) {
-                        insertAt = pos;
-                        break;
-                    }
-                }
-                merged.add(Math.max(0, Math.min(merged.size(), insertAt)), "ai-sub");
-            }
-        }
-        StringBuilder sb = new StringBuilder();
-        for (int i = 0; i < merged.size(); i++) {
-            if (i > 0) sb.append(',');
-            sb.append(merged.get(i));
-        }
-        return Prefs.sanitizeButtonOrder(sb.toString());
-    }
-
     private static void showPlayerButtonOrderDialog(final MobileRootShell shell) {
         showPlayerButtonOrderDialog(shell, null);
     }
@@ -3049,13 +2979,11 @@ final class MobileSettingsScreen {
     private static void showPlayerButtonOrderDialog(
             final MobileRootShell shell, final ScrollView sv) {
         final MainActivity a = shell.a;
-        final boolean aiUnlocked = false;
         final String customCsv = a.mobilePrefs().getString(Prefs.MOBILE_HUD_BUTTONS, "");
         final String savedRaw =
                 a.mobilePrefs()
                         .getString(Prefs.PLAYER_BUTTON_ORDER, Prefs.DEFAULT_PLAYER_BUTTON_ORDER);
-        final List<String> visibleLegacy = visiblePlayerButtonOrderTokens(savedRaw, aiUnlocked);
-        final String legacyCsv = TextUtils.join(",", visibleLegacy);
+        final String legacyCsv = Prefs.sanitizeButtonOrder(savedRaw);
         final List<String> tokens =
                 MobilePlayerHudButtons.resolveEditableButtons(customCsv, legacyCsv);
         final int[] toggleMask = {
@@ -3119,36 +3047,6 @@ final class MobileSettingsScreen {
         return btn;
     }
 
-    private static View detailRatingsRow(MobileRootShell shell, ScrollView sv) {
-        MainActivity a = shell.a;
-        return tagged(
-                MobileSectionGroup.navRow(
-                        a,
-                        MobileIcons.IC_STAR,
-                        TINT_AMBER,
-                        "详情页评分铭牌",
-                        (TmdbService.website(a).ratings ? "网站配置 · " : "") + MobileRatingBadges.settingsSummary(a),
-                        () ->
-                                MobileRatingBadges.showRatingSettingsSheet(
-                                        a, () -> reloadPreservingScroll(shell, sv), false)),
-                "ms-detail-ratings");
-    }
-
-    private static View mdblistApiRow(MobileRootShell shell, ScrollView sv) {
-        MainActivity a = shell.a;
-        return tagged(
-                MobileSectionGroup.navRow(
-                        a,
-                        MobileIcons.IC_SPARKLE,
-                        TINT_VIOLET,
-                        "MDBList 评分 API",
-                        TrackingRatingService.mdblistStatusSummary(a),
-                        () ->
-                                MobileRatingBadges.showMdblistApiSheet(
-                                        a, () -> reloadPreservingScroll(shell, sv))),
-                "ms-mdblist-key");
-    }
-
     private static View mediaBadgesRow(MobileRootShell shell, ScrollView sv) {
         MainActivity a = shell.a;
         return tagged(
@@ -3162,234 +3060,6 @@ final class MobileSettingsScreen {
                                 MobileMediaBadgePacks.showMediaBadgeSettingsSheet(
                                         a, () -> reloadPreservingScroll(shell, sv))),
                 "ms-media-badges");
-    }
-
-    private static View tmdbPersonalApiRow(MobileRootShell shell, ScrollView sv) {
-        MainActivity a = shell.a;
-        boolean saved = !a.secretsPrefs().getString(Prefs.SECRET_TMDB_API_KEY, "").trim().isEmpty();
-        return tagged(
-                MobileSectionGroup.navRow(
-                        a,
-                        MobileIcons.IC_STAR,
-                        TINT_BLUE,
-                        "TMDB 个人 API 与反代",
-                        TmdbService.statusSummary(a),
-                        () -> showTmdbPersonalApi(shell, sv, saved)),
-                "ms-tmdb-key");
-    }
-
-    static void openTmdbPersonalApiFromDetail(MainActivity a, Runnable onChanged) {
-        if (a == null || a.isFinishing()) return;
-        boolean saved = !a.secretsPrefs().getString(Prefs.SECRET_TMDB_API_KEY, "").trim().isEmpty();
-        showTmdbPersonalApiSheet(a, saved, true, onChanged);
-    }
-
-    private static void showTmdbPersonalApi(MobileRootShell shell, ScrollView sv, boolean saved) {
-        showTmdbPersonalApiSheet(shell.a, saved, false, () -> reloadPreservingScroll(shell, sv));
-    }
-
-    private static void showTmdbPersonalApiSheet(
-            final MainActivity a,
-            final boolean saved,
-            final boolean showEnableToggle,
-            final Runnable onChanged) {
-        if (TmdbService.website(a).ownsTmdb()) {
-            a.toast("TMDB 由网站管理，请在影视元数据中修改");
-            return;
-        }
-        final MobileTheme.Palette p = MobileTheme.of(a);
-        LinearLayout box = a.vertical();
-        box.setPadding(a.dp(2), a.dp(4), a.dp(2), a.dp(4));
-        if (showEnableToggle) {
-            box.addView(
-                    mobileToggleRow(
-                            a,
-                            "tmdb-api-use",
-                            MobileIcons.IC_STAR,
-                            TINT_GREEN,
-                            "使用 TMDB 影片资料",
-                            Prefs.TMDB_ENABLED,
-                            true,
-                            onChanged));
-            a.gap(box, 10);
-        }
-        final EditText input =
-                formField(
-                        a,
-                        box,
-                        "API Key 或 API Read Access Token",
-                        saved ? "已保存（留空保留原密钥，输入新密钥替换）" : "粘贴你的个人密钥",
-                        "",
-                        true);
-        input.setTag("tmdb-key-input");
-        final EditText apiProxyInput =
-                formField(
-                        a,
-                        box,
-                        "TMDB API 反代域名（选填）",
-                        "留空直连官方（内置 DoH），如 https://tmdb-proxy.example",
-                        TmdbService.getApiProxy(a),
-                        false);
-        apiProxyInput.setTag("tmdb-api-proxy-input");
-        final EditText imgProxyInput =
-                formField(
-                        a,
-                        box,
-                        "TMDB 图片反代域名（选填）",
-                        "留空直连官方图床，如 https://tmdb-img.example",
-                        TmdbService.getImageProxy(a),
-                        false);
-        imgProxyInput.setTag("tmdb-image-proxy-input");
-
-        final TextView testStatus = a.text("", 12.5f, p.textSecondary);
-        testStatus.setTag("tmdb-test-status");
-        testStatus.setVisibility(View.GONE);
-        testStatus.setPadding(a.dp(4), a.dp(2), a.dp(4), a.dp(6));
-        box.addView(testStatus, new LinearLayout.LayoutParams(-1, -2));
-
-        final TextView testBtn =
-                buildSheetActionPill(
-                        a,
-                        p,
-                        "测试连接",
-                        false,
-                        () -> {
-                            String typedKey = input.getText().toString().trim();
-                            final String effectiveKey =
-                                    typedKey.isEmpty()
-                                            ? a.secretsPrefs()
-                                                    .getString(Prefs.SECRET_TMDB_API_KEY, "")
-                                                    .trim()
-                                            : typedKey;
-                            final String rawProxy = apiProxyInput.getText().toString().trim();
-                            if (effectiveKey.isEmpty()) {
-                                input.setError("请先填写 API Key 或 Read Access Token");
-                                return;
-                            }
-                            String proxyErr = TmdbService.validateProxyInput(rawProxy);
-                            if (proxyErr != null) {
-                                apiProxyInput.setError(proxyErr);
-                                return;
-                            }
-                            testStatus.setVisibility(View.VISIBLE);
-                            testStatus.setTextColor(p.textSecondary);
-                            testStatus.setText("正在测试连接…");
-                            final int ticket = a.generation;
-                            a.worker.execute(
-                                    () -> {
-                                        final String err =
-                                                TmdbService.testConnectivity(
-                                                        effectiveKey, rawProxy);
-                                        final boolean usingProxy =
-                                                !TmdbService.normalizeProxyBase(rawProxy).isEmpty();
-                                        a.ui.post(
-                                                () -> {
-                                                    if (a.isFinishing() || ticket != a.generation) {
-                                                        return;
-                                                    }
-                                                    testStatus.setVisibility(View.VISIBLE);
-                                                    if (err == null) {
-                                                        testStatus.setTextColor(p.success);
-                                                        testStatus.setText(
-                                                                usingProxy
-                                                                        ? "✓ 连接成功（已通过反代域名连通 TMDB）"
-                                                                        : "✓ 连接成功（已通过内置 DoH 直连 TMDB）");
-                                                    } else {
-                                                        testStatus.setTextColor(p.danger);
-                                                        testStatus.setText("✕ " + err);
-                                                    }
-                                                });
-                                    });
-                        });
-        testBtn.setTag("tmdb-test-btn");
-        box.addView(testBtn, new LinearLayout.LayoutParams(-1, a.dp(42)));
-        a.gap(box, 10);
-
-        final MobileBottomSheet.SheetHandle[] hRef = new MobileBottomSheet.SheetHandle[1];
-        Runnable finish =
-                () -> {
-                    if (hRef[0] != null) hRef[0].dismiss();
-                    if (onChanged != null) onChanged.run();
-                };
-        Runnable onSave =
-                () -> {
-                    String value = input.getText().toString().trim();
-                    String rawApiProxy = apiProxyInput.getText().toString().trim();
-                    String rawImgProxy = imgProxyInput.getText().toString().trim();
-                    String apiProxyErr = TmdbService.validateProxyInput(rawApiProxy);
-                    if (apiProxyErr != null) {
-                        apiProxyInput.setError(apiProxyErr);
-                        return;
-                    }
-                    String imgProxyErr = TmdbService.validateProxyInput(rawImgProxy);
-                    if (imgProxyErr != null) {
-                        imgProxyInput.setError(imgProxyErr);
-                        return;
-                    }
-                    if (value.isEmpty()
-                            && !saved
-                            && rawApiProxy.isEmpty()
-                            && rawImgProxy.isEmpty()) {
-                        input.setError("请先填写 API Key 或 Read Access Token");
-                        return;
-                    }
-                    if (!value.isEmpty()) {
-                        a.secretsPrefs().edit().putString(Prefs.SECRET_TMDB_API_KEY, value).apply();
-                    }
-                    a.mobilePrefs()
-                            .edit()
-                            .putString(
-                                    Prefs.TMDB_API_PROXY,
-                                    TmdbService.normalizeProxyBase(rawApiProxy))
-                            .putString(
-                                    Prefs.TMDB_IMAGE_PROXY,
-                                    TmdbService.normalizeProxyBase(rawImgProxy))
-                            .apply();
-                    TmdbService.clearCache(a);
-                    a.toast("TMDB API 与反代设置已保存");
-                    finish.run();
-                };
-        TextView hint =
-                a.text(
-                        "获取密钥：登录 TMDB 官网，打开「账户设置 → API」，复制 API Key 或 Read Access Token。若直连受阻，可填写个人自建的 API 与图片反代域名（与 TV 版规则一致，自动补全 /3 与 /t/p）。",
-                        12.5f,
-                        p.textSecondary);
-        hint.setLineSpacing(a.dp(3), 1f);
-        box.addView(hint, new LinearLayout.LayoutParams(-1, -2));
-        if (saved) {
-            a.gap(box, 10);
-            box.addView(
-                    buildSheetActionPill(
-                            a,
-                            p,
-                            "移除已保存的密钥",
-                            false,
-                            () ->
-                                    MobileBottomSheet.showConfirm(
-                                            a,
-                                            "移除 TMDB 个人密钥？",
-                                            "之后可以重新填写。",
-                                            "移除",
-                                            true,
-                                            () -> {
-                                                a.secretsPrefs()
-                                                        .edit()
-                                                        .remove(Prefs.SECRET_TMDB_API_KEY)
-                                                        .apply();
-                                                TmdbService.clearCache(a);
-                                                finish.run();
-                                            })),
-                    new LinearLayout.LayoutParams(-1, a.dp(44)));
-        }
-        hRef[0] =
-                MobileBottomSheet.showHandle(
-                        a,
-                        "TMDB 个人 API 与反代",
-                        "密钥保存在本机应用私有偏好中，不加密，不随系统备份或云同步上传；反代留空将自动使用内置 DoH 直连。",
-                        "保存",
-                        onSave,
-                        box,
-                        true);
     }
 
     // =========================================================================
@@ -3962,12 +3632,6 @@ final class MobileSettingsScreen {
             default:
                 return "Media3";
         }
-    }
-
-    static String buildSubtitleDanmuSummary(
-            boolean aiUnlocked, boolean bilingualOn, boolean danmuOn) {
-        String subPart = aiUnlocked ? (bilingualOn ? "双语" : "单语") : "字幕";
-        return subPart + " / " + (danmuOn ? "弹幕" : "关弹幕");
     }
 
     private static String buildServiceSummary(MainActivity a) {

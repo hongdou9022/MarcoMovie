@@ -8,7 +8,7 @@ from android_compile_support import SUFFIX, compile_real_android_sources, resolv
 ROOT = Path(__file__).resolve().parents[2]
 with tempfile.TemporaryDirectory(prefix="tv-v17-safety-") as tmp:
     work = Path(tmp)
-    names = ["TvV17SafetyChecks", "TvV17MarkerChecks", "PrivacySearchChecks", "PrivacyPinChecks"]
+    names = ["TvV17SafetyChecks", "TvV17MarkerChecks", "PrivacySearchChecks"]
     cp = compile_real_android_sources(classes_dir=work / "classes", work_dir=work,
         test_sources=[ROOT / "android-tv/tests" / (name + ".java") for name in names])
     for name in names:

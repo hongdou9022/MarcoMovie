@@ -781,13 +781,9 @@ public final class MobileFiveIssuesChecks {
                             && "application/x-subrip".equals(stagedGbk.mimeType)
                             && "测试在线字幕".equals(stagedGbk.displayName)
                             && stagedText.contains("00:00:01,200 --> 00:00:04,500")
-                            && !AiSubtitleTranslator.parseSrt(stagedText).isEmpty()
-                            && "bundle.srt"
-                                    .equals(
-                                            OnlineSubtitleDanmakuService.ensureSrtExtension(
-                                                    "bundle.zip"))
+                            && stagedText.startsWith("1")
                             && stagedText.contains("你好，在线中文字幕测试！"),
-                    "#6D: stageOnlineSubtitleBytes transcodes GBK->UTF-8, zero-pads SRT timestamps for AI translator & fixes .zip/.ass extension");
+                    "#6D: stageOnlineSubtitleBytes transcodes GBK->UTF-8, normalizes SRT timestamps and preserves the Chinese dialogue");
 
             ByteArrayOutputStream zBos = new ByteArrayOutputStream();
             try (ZipOutputStream zos = new ZipOutputStream(zBos)) {
@@ -872,7 +868,7 @@ public final class MobileFiveIssuesChecks {
         String moviePlayerSrc = readSource(srcDir, "MoviePlayer.java");
         int playerPageIdx = pbCtrlSrc.indexOf("static void playerPage(");
         int swapIdx = pbCtrlSrc.indexOf("static boolean swapFullscreenPlayerInPlace(");
-        int clearLiveAiIdx = pbCtrlSrc.indexOf("a.playbackControls.clearLiveAiSubtitles()");
+        int cancelSubtitleIdx = pbCtrlSrc.indexOf("OnlineSubtitleDanmakuService.cancelPendingSelection()", swapIdx);
         check(
                 onlineSubSrc.contains("stageOnlineSubtitleBytes(")
                         && onlineSubSrc.contains("persistExternalSubtitleToActiveEpisode(")
@@ -884,7 +880,8 @@ public final class MobileFiveIssuesChecks {
                         && moviePlayerSrc.contains("exo.getCurrentCues()")
                         && moviePlayerSrc.contains("new PendingSubtitleMount(persistedUserSubId")
                         && swapIdx > playerPageIdx
-                        && clearLiveAiIdx > swapIdx,
+                        && cancelSubtitleIdx > swapIdx
+                        && pbCtrlSrc.indexOf("a.playbackControls.subtitle.setCues(Collections.emptyList())", cancelSubtitleIdx) > cancelSubtitleIdx,
                 "#6F: Staging, 6MB throw, persistence, Media3 pendingSubtitleMount override, inline clearance, cue replay & NPE-safe swap-in-place clear all verified");
 
         System.out.println(

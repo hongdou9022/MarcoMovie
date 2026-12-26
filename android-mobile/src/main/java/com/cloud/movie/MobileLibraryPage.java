@@ -487,7 +487,8 @@ final class MobileLibraryPage {
                         MobileBottomSheet.showConfirm(
                                 a,
                                 "清空观看历史？",
-                                "此操作将移除本机全部观看进度记录（不会影响已收藏影片）。",
+                                a.privateMode ? "清空此空间的观看历史，收藏不受影响。"
+                                        : "清空当前观看历史，收藏不受影响。已开启观影同步时，账号下的其他设备也会同步删除。普通本地记录会在下次局域网同步时移除。",
                                 "清空全部",
                                 true,
                                 () -> CloudSyncDialog.clearHistoryWithTombstone(a, reload)));
@@ -1050,7 +1051,8 @@ final class MobileLibraryPage {
     private static void renderFavoritesList(
             final MainActivity a, LinearLayout parent, final Runnable reload) {
         MobileTheme.Palette p = MobileTheme.of(a);
-        List<Favorites.Entry> favorites = Favorites.read(a.prefs.getString(Prefs.FAVORITES, "[]"));
+        final CloudSyncDialog.FavoriteRemoval action = new CloudSyncDialog.FavoriteRemoval(a);
+        List<Favorites.Entry> favorites = Favorites.read(action.shown.visible);
         TextView count = a.text(
                 "共 " + favorites.size() + " / " + Favorites.LIMIT + " 部收藏", 13f, p.textSecondary);
         count.setPadding(0, 0, 0, a.dp(12));
@@ -1088,7 +1090,7 @@ final class MobileLibraryPage {
                 if (PersonalNetdiskBrowser.tryOpenPersonalCloudEntry(a, f.site, f.id)) return;
                 Cms.Site site = null;
                 if (a.config != null) for (Cms.Site candidate : a.config.sites)
-                    if (candidate.key.equals(f.site)) { site = candidate; break; }
+                    if (CloudTvManagedSites.matchesStored(candidate, f.site)) { site = candidate; break; }
                 if (site == null) {
                     if (!ViewingLibrary.recoverFavorite(a, f)) MobileRootShell.openSearch(a, f.title);
                     return;
@@ -1104,7 +1106,7 @@ final class MobileLibraryPage {
                         } else {
                             MobileBottomSheet.showConfirm(a, "取消收藏影片？",
                                 "将把《" + f.title + "》移出收藏列表。", "取消收藏", true,
-                                () -> CloudSyncDialog.removeFavoriteWithTombstone(a, f.site, f.id, reload));
+                                () -> CloudSyncDialog.removeFavoriteWithTombstone(action, f.site, f.id, reload));
                         }
                     }).setNegativeButton("返回", null).show();
                 return true;

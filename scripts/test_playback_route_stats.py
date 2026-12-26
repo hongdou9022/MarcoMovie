@@ -63,8 +63,10 @@ class MainActivity {
     Screen current;
 }
 class Cms {
+    static boolean isDirectStreamUrl(String u){return u.endsWith(".m3u8");}
+    static boolean isNetdiskSharePage(String u){return u.startsWith("https://drive.uc.cn/s/");}
     static class Config { List<Site> sites = new ArrayList<>(); }
-    static class Site { String name, key, api="", originalApi=""; Site(String k){key=name=k;} }
+    static class Site { String[] alternateKeys={}; String name, key, api="", originalApi=""; Site(String k){key=name=k;} }
     static class Video { String id="movie-secret"; List<Line> lines = new ArrayList<>(); }
     static class Episode { String name="正片", url="episode"; }
     static class Line {
@@ -97,15 +99,19 @@ class PlaybackLineRules {
     static boolean matchesLine(Cms.Line l,String name){return name.equals(l.name);}
 }
 class NetdiskStore {
-    static boolean hasExplicitDirectMediaUrl(Cms.Line line){return true;}
-    static String detectLineDriveKey(Cms.Line line){return "";}
+    static boolean hasExplicitDirectMediaUrl(Cms.Line line){return Cms.isDirectStreamUrl(line.episodes.get(0).url);}
+    static String detectLineDriveKey(Cms.Line line){return "优汐".equals(line.name) ? "uc" : "";}
     static String detectDriveKeyFromEpisodeUrl(String url){return "";}
     static boolean isExtendedNetdiskLine(Cms.Line line){return false;}
     static String detectExtendedLineDriveKey(Cms.Line line){return "";}
     static boolean isLoggedIn(MainActivity a,String key){return false;}
 }
-class NetdiskCookieSync { static Map<String,String> readVaultMap(MainActivity a){return Collections.emptyMap();} }
-class AccountPanel { static boolean isDriveLoggedIn(MainActivity a,String key){return false;} }
+class NetdiskCookieSync {
+    static final Map<String,String> vault=new HashMap<>();
+    static Map<String,String> readVaultMap(MainActivity a){return vault;}
+}
+class TvWebsiteDriveAccess { static void updatePlaybackDrives(MainActivity a,Cms.Site s,Set<String> available){} }
+class AccountPanel { static boolean isDriveReadyForLine(MainActivity a,Cms.Site s,String key){return NetdiskCookieSync.vault.containsKey(key);} }
 class SourcePicker { static void show(MainActivity a){} static boolean refreshVisibleShellInPlace(MainActivity a){return false;} }
 class AppDialog {
     static class Builder {
@@ -142,6 +148,13 @@ class Checks {
         JOURNAL.OBSERVE(a,p,site.key,v.id,line,"正片",kind);
     }
     public static void main(String[] args) throws Exception {
+        String body = "Value <!DOCTYPE html> SECRET of type String cannot be converted to JSONObject";
+        String html = com.pilipala.source.PluginResponse.formatFailure(new Exception(new JSONException(body)));
+        check(html.contains("网页") && !html.contains("SECRET"), "HTML is distinct from device support");
+        String bad = com.pilipala.source.PluginResponse.formatFailure(new JSONException("SECRET"));
+        check(bad.contains("格式") && !bad.contains("SECRET"), "malformed response is not displayed");
+        check(com.pilipala.source.PluginResponse.formatFailure(new IllegalArgumentException(body)).isEmpty(),
+                "other plugin errors keep their classification");
         long now=System.currentTimeMillis();
         JSONArray slow=new JSONArray().put(now).put(1).put(6000).put(-1).put("film").put("e").put(720);
         JSONArray fast=new JSONArray().put(now).put(1).put(300).put(-1).put("film").put("e").put(720);
@@ -162,6 +175,17 @@ class Checks {
         Cms.Line original=new Cms.Line("original"), hd=new Cms.Line("hd");
         v.lines.add(original);v.lines.add(hd);
         check(SourcePreferences.lineIndex(a,site,v)==0,"cold start");
+        Cms.Video ucVideo=new Cms.Video();
+        Cms.Line ucLine=new Cms.Line("优汐");
+        ucLine.episodes.get(0).url="https://drive.uc.cn/s/example";
+        ucVideo.lines.add(ucLine);ucVideo.lines.add(original);
+        NetdiskCookieSync.vault.put("uc_tv","token");
+        check(SourcePreferences.lineIndex(a,site,ucVideo)==1,"CT-31 TV token alone cannot qualify an ordinary UC line");
+        NetdiskCookieSync.vault.put("uc","cookie");
+        check(SourcePreferences.lineIndex(a,site,ucVideo)==0,"CT-31 ordinary UC available");
+        NetdiskCookieSync.vault.clear();
+        ucLine.episodes.get(0).url="https://media.test/live.m3u8";
+        check(SourcePreferences.lineIndex(a,site,ucVideo)==0,"CT-31 a direct URL with a disk alias stays available");
         MoviePlayer p=new MoviePlayer(300,2160);
         observe(a,p,site,v,hd,1);
         observe(a,p,site,v,hd,1);
@@ -172,6 +196,10 @@ class Checks {
         }
         observe(a,new MoviePlayer(6500,480),site,v,original,1);
         check(SourcePreferences.lineIndex(a,site,v)==1,"fast HD route wins");
+        Cms.Site fallback=new Cms.Site("ct@one@ct_backup");
+        fallback.alternateKeys=new String[]{"ct_sample"};
+        other.alternateKeys=new String[]{"ct_sample"};
+        check(SourcePreferences.lineIndex(a,fallback,v)==1,"duplicate fallback retains HD observations");
         check(v.lines.get(0)==original,"picker order unchanged");
         check(SourcePreferences.lineIndex(a,other,v)==0,"account separation");
         a.network.metered=true;
@@ -261,6 +289,7 @@ def run(tv):
             path.write_text('package android.' + path.parent.name + ';\n' + code, encoding='utf8')
         (folder / 'Checks.java').write_text('package ' + package + ';\n' + FIXTURES + checks, encoding='utf8')
         files = [*folder.rglob('*.java'), ROOT / 'shared/java/com/pilipala/source/PlaybackRouteStats.java',
+                 ROOT / 'shared/java/com/pilipala/source/PluginResponse.java',
                  source / (journal + '.java'), source / 'SourcePreferences.java']
         if not tv:
             files.append(source / 'CuratedSourceRace.java')

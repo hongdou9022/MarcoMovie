@@ -562,7 +562,7 @@ public final class TvOverhaulAcceptanceChecks {
                 "Zero android.R.id.* keys passed to View.setTag/getTag across android-tv/src (prevents TMDB/dialog IllegalArgumentException crash)");
 
         // 4b. Expanded Home Hero height (72% -> 389dp on 540dp), larger ClearLogo (480x96dp), and
-        // '详情' CTA
+        // direct playback from the primary CTA or a curated card.
         int hero540 = HomeScreen.computeCuratedHeroHeightDp(540, true, true);
         int hero491 = HomeScreen.computeCuratedHeroHeightDp(491, true, true);
         int hero450 = HomeScreen.computeCuratedHeroHeightDp(450, true, true);
@@ -578,14 +578,42 @@ public final class TvOverhaulAcceptanceChecks {
 
         String homeSrc = readTvSrc("HomeScreen.java");
         check(
-                homeSrc.contains("a.text(\"详情\"")
-                        && !homeSrc.contains("立即观看")
-                        && homeSrc.contains("TvDetailHost.openCurated(")
-                        && homeSrc.contains(
+                homeSrc.contains(
                                 "int logoMaxW = fullBleedTvHero ? (compactHero ? 400 : 480) : 360;")
                         && homeSrc.contains(
                                 "int logoMaxH = fullBleedTvHero ? (compactHero ? 54 : 96) : 54;"),
-                "Home Hero displays larger 480x96dp ClearLogo bounds and renames primary CTA to '详情' opening TvDetailHost.openCurated");
+                "Home Hero displays larger 480x96dp ClearLogo bounds");
+        String heroClick = homeSrc.substring(
+                homeSrc.indexOf("playBtn.setOnClickListener("), homeSrc.indexOf("playBtn.setOnKeyListener("));
+        String openCard = homeSrc.substring(
+                homeSrc.indexOf("private void openCuratedCard("), homeSrc.indexOf("private void renderCuratedSection("));
+        check(
+                homeSrc.contains("playBtn = a.text(\"播放\"")
+                        && !homeSrc.contains("立即观看")
+                        && heroClick.contains("openCuratedCard(heroList.get(idx))")
+                        && homeSrc.contains("card.setOnClickListener(v -> openCuratedCard(item))")
+                        && openCard.contains("TvDetailHost.openCurated("),
+                "Home Hero Play and curated cards enter the same playback route");
+        String detailHost = readTvSrc("TvDetailHost.java");
+        String curatedRoute = detailHost.substring(
+                detailHost.indexOf("static void openCurated("), detailHost.indexOf("private static boolean isHeavyRuntimeSite("));
+        String watch = detailHost.substring(
+                detailHost.indexOf("static void watch("), detailHost.indexOf("private static final Object SESSION_CACHE_LOCK"));
+        check(
+                curatedRoute.contains("() -> watch(a, TvCuratedHome.curatedSite(), curated, null)")
+                        && !curatedRoute.contains("new TvV17DetailScreen(")
+                        && watch.contains("screen.directWatch = true;")
+                        && watch.contains("new TvWatchStage(")
+                        && watch.contains("a.resolvePlayer(selected,video,line,episode)")
+                        && !watch.contains("new TvV17DetailScreen("),
+                "Curated playback opens the watch stage without first mounting the poster detail page");
+        String controls = readTvSrc("PlaybackControls.java");
+        check(
+                controls.contains("\"播放详情\"")
+                        && controls.contains("() -> showPlaybackDetails(() -> more(tvInfoIdx))")
+                        && controls.contains("TvPlaybackDetailsDialog.show(")
+                        && controls.contains("restoreToolbarFocusAfterSubmenu();"),
+                "TV player More still opens playback details and restores toolbar focus on return");
 
         // 4c. SourcePicker TV-first pinned top management toolbar + zero-scroll DPAD_LEFT shortcut
         String pickerSrc = readTvSrc("SourcePicker.java");
@@ -1087,9 +1115,14 @@ public final class TvOverhaulAcceptanceChecks {
                         && posterSrc.contains("extractEnglishTitleFromFilename(")
                         && posterSrc.contains("1-hop Douban->TMDB cross-title bridge")
                         && posterSrc.contains("Bitmap portrait =")
-                        && tmdbSrc.contains("TmdbArtwork.readStoredCredential(")
-                        && settingsSrc.contains("TvTmdbArtworkClient.saveConfig("),
-                "Detail artwork engine unifies TMDB keys, extracts English/Douban aliases, avoids bindResolvedVideo cancellation race, and renders right-framed portrait fallback");
+                        && tmdbSrc.contains("CloudTvTvStation.of(a).metadata()")
+                        && tmdbSrc.contains("String key = profile.credential;")
+                        && readTvSrc("TmdbArtwork.java").contains("TvTmdbArtworkClient.website(a)")
+                        && !tmdbSrc.contains("TmdbArtwork.readStoredCredential(")
+                        && settingsSrc.contains("TvTmdbArtworkClient.statusSummary(a)")
+                        && settingsSrc.contains("() -> TvAccountPage.openMedia(a)")
+                        && !settingsSrc.contains("TvTmdbArtworkClient.saveConfig("),
+                "Detail artwork uses website-only TMDB settings, extracts English/Douban aliases, avoids bindResolvedVideo cancellation race, and renders right-framed portrait fallback");
 
         // 6c. Issue #3: TCL / Android TV adaptive icon & 16:9 banner on both application and
         // MainActivity
@@ -1204,7 +1237,9 @@ public final class TvOverhaulAcceptanceChecks {
                         && updateSrc.contains("primaryBtn.setNextFocusDownId(viewAllNotesBtn.getId());")
                         && updateSrc.contains("viewAllNotesBtn.setNextFocusDownId(modeRow.getId());")
                         && updateSrc.contains("modeRow.setNextFocusDownId(installRow.getId());")
-                        && updateSrc.contains("sponsorEntry.setNextFocusDownId(primaryBtn.getId());")
+                        && !updateSrc.contains("sponsorEntry")
+                        && updateSrc.contains("a.tvInitialFocus = primaryBtn;")
+                        && updateSrc.contains("viewAllNotesBtn.setNextFocusUpId(primaryBtn.getId());")
                         && updateSrc.contains(
                                 "leftCard.addView(leftActionRow, new LinearLayout.LayoutParams(-1, a.dp(46)));")
                         && updateSrc.contains(
@@ -1342,7 +1377,7 @@ public final class TvOverhaulAcceptanceChecks {
                         && TvHomeSections.canHide(emptyHidden, TvHomeSections.ID_HOT_DRAMAS)
                         && !TvHomeSections.canHide(
                                 almostAllHidden, TvHomeSections.ID_CONTINUE_WATCHING)
-                        && TvSettingsRegistry.CATEGORY_COUNT == 8
+                        && TvSettingsRegistry.CATEGORY_COUNT == 9
                         && Prefs.KEYS.length == 46,
                 "TvHomeSections enforces 7 toggleable sections, safety floor >= 1, and expands Continue Watching to full row (14 cards) when Hot Dramas is hidden");
 

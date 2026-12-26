@@ -18,6 +18,7 @@ import android.widget.EditText;
 import android.widget.LinearLayout;
 import android.widget.ScrollView;
 import android.widget.TextView;
+import com.cloud.movie.sync.LanLibrary;
 import com.pilipala.source.WebdavBindCrypto;
 import java.io.ByteArrayOutputStream;
 import java.io.File;
@@ -156,6 +157,29 @@ final class CloudSyncDialog {
         return a != null && a.privateMode ? "隐私空间" : "网站观影同步";
     }
 
+    // Only public legacy rows participate in peer snapshots. The website editor
+    // already records its own account-scoped events in the same preference edit.
+    private static void recordLanHistory(SharedPreferences prefs, SharedPreferences.Editor edit,
+            List<WatchHistory.Entry> previous, Set<String> removed, long when) {
+        CloudSync.Tombstones stamps = null;
+        for (WatchHistory.Entry entry : previous) {
+            if (!LanLibrary.publicKey(entry.site)) continue;
+            String key = entry.key();
+            if (removed != null && !removed.contains(key)) continue;
+            if (stamps == null) stamps = CloudSync.Tombstones.read(prefs.getString(Prefs.SYNC_TOMBSTONES, ""));
+            stamps.putMax("hist:" + key, Math.max(when, entry.updated));
+        }
+        if (stamps != null) edit.putString(Prefs.SYNC_TOMBSTONES, stamps.json());
+    }
+
+    private static void recordLanFavorite(SharedPreferences prefs, SharedPreferences.Editor edit,
+            String site, String id, boolean selected, long when) {
+        if (!LanLibrary.publicKey(site)) return;
+        String previous = prefs.getString(Prefs.SYNC_TOMBSTONES, "");
+        edit.putString(Prefs.SYNC_TOMBSTONES, CloudSync.Tombstones.recordFavoriteToggle(
+                previous, site + "\n" + id, selected, when));
+    }
+
     /**
      * Atomically removes one watch-history item and records its {@code hist:} tombstone in a single
      * {@link WatchHistory#STORAGE_EXECUTOR} step so {@link CloudSync#mergeSerial} can never
@@ -177,9 +201,12 @@ final class CloudSyncDialog {
         LinkedHashSet<String> keys = new LinkedHashSet<>();
         for (String key : itemKeys) if (key != null && !key.isEmpty()) keys.add(key);
         if (keys.isEmpty()) return false;
-        String next = WatchHistory.removeAll(prefs.getString(Prefs.WATCH_HISTORY, "[]"), keys);
-        if (next != null && !WorkerPreferences.persist(prefs.edit().putString(Prefs.WATCH_HISTORY, next)))
-            throw new IllegalStateException("无法保存历史记录");
+        String previous = prefs.getString(Prefs.WATCH_HISTORY, "[]");
+        String next = WatchHistory.removeAll(previous, keys);
+        if (next == null || WatchHistory.isCorrupted()) throw new IllegalStateException("无法保存历史记录");
+        SharedPreferences.Editor edit = prefs.edit().putString(Prefs.WATCH_HISTORY, next);
+        if (!privateMode) recordLanHistory(prefs, edit, WatchHistory.read(previous), keys, deletedAt);
+        if (!WorkerPreferences.persist(edit)) throw new IllegalStateException("无法保存历史记录");
         WatchHistory.bumpRevision();
         return true;
     }
@@ -205,14 +232,21 @@ final class CloudSyncDialog {
         final long deletedAt = System.currentTimeMillis();
         WatchHistory.STORAGE_EXECUTOR.execute(
                 () -> {
+                    if (a.prefs != prefs) return;
                     try {
                         removeHistoriesWithTombstoneSync(prefs, isPrivate, snapshotKeys, deletedAt);
                     } catch (Exception e) {
                         AppLog.w("CloudSync", "Atomic history remove with tombstone failed", e);
+                        mainHandler().post(() -> {
+                            if (!a.isFinishing() && !a.isDestroyed() && a.prefs == prefs)
+                                a.toast("历史记录未能写入存储，请检查剩余空间后重试");
+                        });
+                        return;
                     }
                     mainHandler()
                             .post(
                                     () -> {
+                                        if (a.prefs != prefs) return;
                                         if (onUiComplete != null
                                                 && !a.isFinishing()
                                                 && !a.isDestroyed()) {
@@ -232,8 +266,12 @@ final class CloudSyncDialog {
     static int clearHistoryWithTombstoneSync(
             SharedPreferences prefs, boolean privateMode, long clearedAt) {
         if (prefs == null) return 0;
-        int count = WatchHistory.read(prefs.getString(Prefs.WATCH_HISTORY, "[]")).size();
-        if (!WorkerPreferences.persist(prefs.edit().putString(Prefs.WATCH_HISTORY, "[]").putBoolean(WatchHistory.CORRUPTED_PREF, false)))
+        List<WatchHistory.Entry> previous = WatchHistory.read(prefs.getString(Prefs.WATCH_HISTORY, "[]"));
+        int count = previous.size();
+        SharedPreferences.Editor edit = prefs.edit().putString(Prefs.WATCH_HISTORY, "[]")
+                .putBoolean(WatchHistory.CORRUPTED_PREF, false);
+        if (!privateMode) recordLanHistory(prefs, edit, previous, null, clearedAt);
+        if (!WorkerPreferences.persist(edit))
             throw new IllegalStateException("无法清除历史记录");
         WatchHistory.setCorrupted(false);
         WatchHistory.bumpRevision();
@@ -251,15 +289,22 @@ final class CloudSyncDialog {
         WatchHistory.STORAGE_EXECUTOR.execute(
                 () -> {
                     int clearedCount = 0;
+                    if (a.prefs != prefs) return;
                     try {
                         clearedCount = clearHistoryWithTombstoneSync(prefs, isPrivate, clearedAt);
                     } catch (Exception e) {
                         AppLog.w("CloudSync", "Atomic history clear with tombstones failed", e);
+                        mainHandler().post(() -> {
+                            if (!a.isFinishing() && !a.isDestroyed() && a.prefs == prefs)
+                                a.toast("历史记录未能写入存储，请检查剩余空间后重试");
+                        });
+                        return;
                     }
                     final boolean shouldPush = !isPrivate && clearedCount > 0;
                     mainHandler()
                             .post(
                                     () -> {
+                                        if (a.prefs != prefs) return;
                                         if (onUiComplete != null
                                                 && !a.isFinishing()
                                                 && !a.isDestroyed()) {
@@ -284,8 +329,11 @@ final class CloudSyncDialog {
             long now) {
         if (prefs == null || siteKey == null || siteKey.isEmpty() || video == null || video.id == null || video.id.isEmpty()) return false;
         String next = Favorites.toggle(prefs.getString(Prefs.FAVORITES, "[]"), siteKey, video);
-        prefs.edit().putString(Prefs.FAVORITES, next).apply();
-        return Favorites.contains(next, siteKey, video.id);
+        boolean selected = Favorites.contains(next, siteKey, video.id);
+        SharedPreferences.Editor edit = prefs.edit().putString(Prefs.FAVORITES, next);
+        if (!privateMode) recordLanFavorite(prefs, edit, siteKey, video.id, selected, now);
+        edit.apply();
+        return selected;
     }
 
     /**
@@ -303,47 +351,74 @@ final class CloudSyncDialog {
             long now) {
         if (prefs == null || siteKey == null || siteKey.isEmpty() || videoId == null || videoId.isEmpty()) return false;
         String next = Favorites.remove(prefs.getString(Prefs.FAVORITES, "[]"), siteKey, videoId);
-        prefs.edit().putString(Prefs.FAVORITES, next).apply();
+        SharedPreferences.Editor edit = prefs.edit().putString(Prefs.FAVORITES, next);
+        if (!privateMode) recordLanFavorite(prefs, edit, siteKey, videoId, false, now);
+        edit.apply();
         return false;
     }
 
-    static void removeFavoriteWithTombstone(
-            final MainActivity a,
-            final String siteKey,
-            final String videoId,
-            final Runnable onUiComplete) {
-        if (a == null
-                || a.prefs == null
-                || siteKey == null
-                || siteKey.isEmpty()
-                || videoId == null
-                || videoId.isEmpty()) {
-            if (onUiComplete != null) mainHandler().post(onUiComplete);
-            return;
+    static final class FavoriteRemoval {
+        final MainActivity a;
+        final android.content.SharedPreferences prefs;
+        final MobileScopedLibrary.FavoriteSnapshot shown;
+        final Object screen;
+        final int page;
+        final long account;
+
+        FavoriteRemoval(MainActivity a) {
+            this.a = a;
+            prefs = a.prefs;
+            screen = a.current;
+            page = a.generation;
+            account = CloudTvSession.get(a).generation();
+            shown = MobileScopedLibrary.favoriteSnapshot(prefs);
         }
-        final SharedPreferences prefs = a.prefs;
-        final boolean isPrivate = a.privateMode;
-        final long now = System.currentTimeMillis();
-        WatchHistory.STORAGE_EXECUTOR.execute(
-                () -> {
-                    try {
-                        removeFavoriteWithTombstoneSync(prefs, isPrivate, siteKey, videoId, now);
-                    } catch (Exception e) {
-                        AppLog.w("CloudSync", "Atomic favorite remove with tombstone failed", e);
+
+        boolean current() {
+            return a.current == screen && a.generation == page && a.prefs == prefs
+                    && account == CloudTvSession.get(a).generation() && !a.isFinishing() && !a.isDestroyed();
+        }
+    }
+
+    static void removeFavoriteWithTombstone(FavoriteRemoval action, String site, String id, Runnable reload) {
+        if (!action.current()) return;
+        MainActivity a = action.a;
+        WatchHistory.STORAGE_EXECUTOR.execute(() -> {
+            if (!action.current()) return;
+            try {
+                synchronized (a.getSharedPreferences(Prefs.FILE, 0)) {
+                    if (!action.current()) return;
+                    MobileScopedLibrary.FavoriteSnapshot latest = MobileScopedLibrary.favoriteSnapshot(action.prefs);
+                    String next = action.shown.replacedWithSameContent(latest) ? null
+                            : Favorites.removeShown(action.shown.visible, latest.visible, site, id);
+                    if (next == null) {
+                        a.ui.post(() -> {
+                            if (!action.current()) return;
+                            a.toast("收藏已变化，请重新选择");
+                            reload.run();
+                        });
+                        return;
                     }
-                    mainHandler()
-                            .post(
-                                    () -> {
-                                        if (onUiComplete != null
-                                                && !a.isFinishing()
-                                                && !a.isDestroyed()) {
-                                            onUiComplete.run();
-                                        }
-                                        if (!isPrivate) {
-                                            scheduleAutoPush(a, true);
-                                        }
-                                    });
+                    if (!action.current()) return;
+                    SharedPreferences.Editor edit = action.prefs.edit().putString(Prefs.FAVORITES, next);
+                    if (!a.privateMode) recordLanFavorite(action.prefs, edit, site, id, false, System.currentTimeMillis());
+                    if (!WorkerPreferences.persist(edit)
+                            || Favorites.contains(action.prefs.getString(Prefs.FAVORITES, "[]"), site, id)) {
+                        throw new java.io.IOException();
+                    }
+                }
+            } catch (Exception failed) {
+                a.ui.post(() -> {
+                    if (action.current()) a.toast("取消收藏未能保存，请稍后重试");
                 });
+                return;
+            }
+            a.ui.post(() -> {
+                if (!action.current()) return;
+                CloudSyncDialog.onFavoriteToggled(a, site, id, false);
+                reload.run();
+            });
+        });
     }
 
     static void toggleFavoriteWithTombstone(
@@ -841,7 +916,7 @@ final class CloudSyncDialog {
         final boolean syncHist = syncFlags[1];
         final List<CloudSync.SubscriptionItem> localSubs =
                 syncSubs ? collectPublicSubscriptions(a) : null;
-        final SharedPreferences prefs = a.prefs;
+        final SharedPreferences prefs = MobileScopedLibrary.forLan(a, a.getSharedPreferences(Prefs.FILE, 0));
         CloudSync.MergeResult res =
                 CloudSync.mergeSerial(
                         WatchHistory.STORAGE_EXECUTOR,
@@ -871,14 +946,14 @@ final class CloudSyncDialog {
         final boolean syncHist = syncFlags[1];
         final List<CloudSync.SubscriptionItem> localSubs =
                 syncSubs ? collectPublicSubscriptions(a) : null;
-        final SharedPreferences prefs = a.prefs;
+        final SharedPreferences prefs = MobileScopedLibrary.forLan(a, a.getSharedPreferences(Prefs.FILE, 0));
         final String[] snap =
                 WatchHistory.callOnStorageExecutor(
                         () ->
                                 new String[] {
                                     syncHist ? prefs.getString(Prefs.WATCH_HISTORY, "[]") : "[]",
                                     syncHist ? prefs.getString(Prefs.FAVORITES, "[]") : "[]",
-                                    prefs.getString(Prefs.SYNC_TOMBSTONES, "")
+                                    syncHist ? prefs.getString(Prefs.SYNC_TOMBSTONES, "") : ""
                                 });
         return CloudSync.exportPayload(snap[0], snap[1], snap[2], localSubs, syncSubs, now);
     }

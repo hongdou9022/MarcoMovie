@@ -20,6 +20,7 @@ import org.json.JSONObject;
 public final class UpdateIsolationProbe extends Instrumentation {
     final JSONObject report = new JSONObject();
     final List<UpdateManager> managers = new ArrayList<>();
+    static final String ABI = android.os.Process.is64Bit() ? "arm64-v8a" : "armeabi-v7a";
     int checks;
     String expectedEdition;
 
@@ -64,26 +65,18 @@ public final class UpdateIsolationProbe extends Instrumentation {
         Context c = getTargetContext();
         String[] parts = UpdateManager.installedVersion(c).split("\\.");
         String version = parts[0] + "." + parts[1] + "." + (Integer.parseInt(parts[2]) + 1);
-        String platform = UpdatePolicy.platform(mobile);
-        String name = "MarcoMovie-" + version + "-" + platform + ".apk";
+        JSONObject artifact = new JSONObject()
+                .put("size", file.length())
+                .put("sha256", UpdateManager.sha(file))
+                .put("url", UpdatePolicy.artifact(version, mobile, ABI));
         return new JSONObject()
-                .put("schema", 1)
-                .put("platform", platform)
+                .put("schema", 2)
+                .put("platform", UpdatePolicy.platform(mobile))
+                .put("channel", "stable")
                 .put("versionName", version)
                 .put("versionCode", UpdateManager.installedCode(c) + 1)
                 .put("minSdk", 23)
-                .put("size", file.length())
-                .put("sha256", UpdateManager.sha(file))
-                .put("url", UpdatePolicy.MIRROR + name)
-                .put(
-                        "githubUrl",
-                        "https://github.com/Pilipala9919/MarcoMovie/releases/download/"
-                                + platform
-                                + "-v"
-                                + version
-                                + "/"
-                                + name)
-                .put("prerelease", false)
+                .put("artifacts", new JSONObject().put(ABI, artifact))
                 .put("notes", "Isolated update check; never install");
     }
 
@@ -97,7 +90,12 @@ public final class UpdateIsolationProbe extends Instrumentation {
                 .putString("mode", "notify")
                 .putString("metadata", cached == null ? "" : cached.toString())
                 .commit();
-        UpdateManager manager = new UpdateManager(c, prefs, connector);
+        Context isolated = new android.content.ContextWrapper(c) {
+            @Override public File getCacheDir() {
+                return new File(super.getCacheDir(), "update-isolation-" + id);
+            }
+        };
+        UpdateManager manager = new UpdateManager(isolated, prefs, connector);
         managers.add(manager);
         return manager;
     }
@@ -183,37 +181,32 @@ public final class UpdateIsolationProbe extends Instrumentation {
                                 throw new AssertionError("Unexpected network");
                             });
             check("opposite_cached_offer_discarded", cached.available == null);
+            JSONObject artifact = ownFeed.getJSONObject("artifacts").getJSONObject(ABI);
+            String expected = artifact.getString("url");
             List<String> requests = new ArrayList<>();
-            UpdateManager fallback =
-                    manager(
-                            "fallback",
-                            null,
-                            (url, offset) -> {
-                                requests.add(url);
-                                return response(url, requests.size() == 1 ? otherFeed : ownFeed);
-                            });
-            fallback.check(true);
-            idle(fallback);
-            check(
-                    "wrong_mirror_falls_back_to_own_feed",
-                    fallback.available != null
-                            && fallback.available.url.equals(ownFeed.getString("url")));
+            UpdateManager primary = manager("primary", null, (url, offset) -> {
+                requests.add(url);
+                return response(url, ownFeed);
+            });
+            primary.check(true);
+            idle(primary);
+            check("cloudtv_feed_selects_current_abi",
+                    primary.available != null && expected.equals(primary.available.url));
             String[] urls = UpdatePolicy.feeds("stable", mobile);
-            check(
-                    "edition_feed_order",
-                    requests.size() == 2
-                            && requests.get(0).equals(urls[0])
-                            && requests.get(1).equals(urls[1]));
-            check(
-                    "actual_release_tag_retained",
-                    fallback.available.downloads[1].equals(ownFeed.getString("githubUrl")));
-            UpdateManager foreign =
-                    manager("foreign", null, (url, offset) -> response(url, otherFeed));
+            check("single_edition_feed",
+                    urls.length == 1 && requests.size() == 1 && requests.get(0).equals(urls[0]));
+            check("only_current_abi_can_download", primary.available.downloads.length == 1
+                    && expected.equals(primary.available.downloads[0]));
+            requests.clear();
+            UpdateManager foreign = manager("foreign", null, (url, offset) -> {
+                requests.add(url);
+                return response(url, otherFeed);
+            });
             foreign.check(true);
             idle(foreign);
-            check(
-                    "all_foreign_feeds_never_offer_install",
-                    foreign.available == null && !foreign.ready());
+            check("foreign_feed_never_falls_back_or_offers_install",
+                    requests.size() == 1 && urls[0].equals(requests.get(0))
+                            && foreign.available == null && !foreign.ready());
             byte[] payload;
             try (InputStream in = new java.io.FileInputStream(own);
                     java.io.ByteArrayOutputStream out = new java.io.ByteArrayOutputStream()) {
@@ -229,8 +222,8 @@ public final class UpdateIsolationProbe extends Instrumentation {
                             ownFeed,
                             (url, offset) -> {
                                 downloads.add(url);
-                                if (url.startsWith(UpdatePolicy.MIRROR))
-                                    throw new java.io.IOException("Owned mirror failure fixture");
+                                if (downloads.size() == 1)
+                                    throw new java.io.IOException("temporary outage");
                                 return response(url, apkBytes);
                             });
             downloader.download();
@@ -238,13 +231,12 @@ public final class UpdateIsolationProbe extends Instrumentation {
             check("downloaded_own_apk_ready", downloader.ready());
             check(
                     "download_retry_stays_on_own_release",
-                    downloads.size() == 3
-                            && downloads.get(0).equals(ownFeed.getString("url"))
-                            && downloads.get(1).equals(ownFeed.getString("url"))
-                            && downloads.get(2).equals(ownFeed.getString("githubUrl")));
+                    downloads.size() == 2
+                            && expected.equals(downloads.get(0))
+                            && expected.equals(downloads.get(1)));
             check(
                     "downloaded_apk_exact_hash",
-                    UpdateManager.sha(downloader.apk()).equals(ownFeed.getString("sha256")));
+                    UpdateManager.sha(downloader.apk()).equals(artifact.getString("sha256")));
             report.put("edition", actual).put("checks", checks).put("passed", true);
         } catch (Throwable error) {
             try {

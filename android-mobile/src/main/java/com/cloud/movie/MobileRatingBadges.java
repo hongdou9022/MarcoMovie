@@ -1,18 +1,15 @@
 package com.cloud.movie;
 
 import android.content.Context;
-import android.content.SharedPreferences;
 import android.graphics.Canvas;
 import android.graphics.Color;
 import android.graphics.Paint;
 import android.graphics.Path;
 import android.graphics.RectF;
 import android.graphics.Typeface;
-import android.text.InputType;
 import android.text.TextUtils;
 import android.view.Gravity;
 import android.view.View;
-import android.widget.EditText;
 import android.widget.HorizontalScrollView;
 import android.widget.LinearLayout;
 import android.widget.TextView;
@@ -20,7 +17,7 @@ import java.util.Locale;
 
 /**
  * Multi-platform detail rating badges (豆瓣 / TMDB / MDBList / 烂番茄) with custom vector mini-icon
- * emblems, per-source user toggles in {@link Prefs#MOBILE_FILE}, inline API configuration guidance,
+ * emblems, website-managed display preferences,
  * and a rich multi-platform rating breakdown sheet.
  */
 final class MobileRatingBadges {
@@ -78,22 +75,22 @@ final class MobileRatingBadges {
 
     static boolean isDoubanEnabled(MainActivity a) {
         MobileWebsiteMetadata w = TmdbService.website(a);
-        return w.ratings ? w.douban : a == null || a.mobilePrefs().getBoolean(Prefs.DETAIL_RATING_DOUBAN, true);
+        return w.douban;
     }
 
     static boolean isTmdbEnabled(MainActivity a) {
         MobileWebsiteMetadata w = TmdbService.website(a);
-        return w.ratings ? w.tmdb : a == null || a.mobilePrefs().getBoolean(Prefs.DETAIL_RATING_TMDB, true);
+        return w.tmdb;
     }
 
     static boolean isMdblistEnabled(MainActivity a) {
         MobileWebsiteMetadata w = TmdbService.website(a);
-        return w.ratings ? w.list : a == null || a.mobilePrefs().getBoolean(Prefs.DETAIL_RATING_MDBLIST, true);
+        return w.list;
     }
 
     static boolean isRtEnabled(MainActivity a) {
         MobileWebsiteMetadata w = TmdbService.website(a);
-        return w.ratings ? w.rotten : a == null || a.mobilePrefs().getBoolean(Prefs.DETAIL_RATING_RT, true);
+        return w.rotten;
     }
 
     static int enabledCount(MainActivity a) {
@@ -128,9 +125,7 @@ final class MobileRatingBadges {
 
     static boolean hasTmdbKey(MainActivity a) {
         MobileWebsiteMetadata w = TmdbService.website(a);
-        if (w.ownsTmdb()) return !w.tmdbKey.isEmpty();
-        return a != null
-                && !a.secretsPrefs().getString(Prefs.SECRET_TMDB_API_KEY, "").trim().isEmpty();
+        return !w.tmdbKey.isEmpty();
     }
 
     static boolean isTmdbConfigured(MainActivity a) {
@@ -241,7 +236,7 @@ final class MobileRatingBadges {
                                 a,
                                 p,
                                 KIND_TMDB,
-                                "TMDB·配置",
+                                "TMDB·网站",
                                 true,
                                 () -> {
                                     if (onOpenTmdbApi != null) onOpenTmdbApi.run();
@@ -458,8 +453,8 @@ final class MobileRatingBadges {
                         ? (st.tmdbMeta != null && !st.tmdbMeta.genres.isEmpty()
                                 ? st.tmdbMeta.genres
                                 : "已通过 TMDB API 同步")
-                        : "需配置免费 TMDB API Key（含海报/分集简介刮削）",
-                isTmdbConfigured(a) ? null : "去配置",
+                        : "网站管理员配置 TMDB 后可获取评分和分集简介",
+                isTmdbConfigured(a) ? null : "查看设置",
                 () -> {
                     if (hRef[0] != null) hRef[0].dismiss();
                     if (onOpenTmdbApi != null) onOpenTmdbApi.run();
@@ -473,8 +468,8 @@ final class MobileRatingBadges {
                 st.mdblistScore > 0 ? (st.mdblistScore + " / 100") : "未获取",
                 TrackingRatingService.hasMdblistKey(a)
                         ? "综合多平台加权指数（满分 100）"
-                        : "需配置免费 MDBList API Key",
-                TrackingRatingService.hasMdblistKey(a) ? null : "去配置",
+                        : "MDBList 由网站管理员统一配置",
+                TrackingRatingService.hasMdblistKey(a) ? null : "查看设置",
                 () -> {
                     if (hRef[0] != null) hRef[0].dismiss();
                     if (onOpenMdblistApi != null) onOpenMdblistApi.run();
@@ -490,8 +485,8 @@ final class MobileRatingBadges {
                         ? (st.rtAudience > 0
                                 ? ("影评人新鲜度 · 观众爆米花 " + st.rtAudience + "%")
                                 : "已通过 MDBList 官方接口获取")
-                        : "支持免配抓取；配置免费 MDBList API 命中率大幅提升",
-                TrackingRatingService.hasMdblistKey(a) ? null : "配API",
+                        : "网站管理员配置 MDBList 后可获取官方评分",
+                TrackingRatingService.hasMdblistKey(a) ? null : "查看设置",
                 () -> {
                     if (hRef[0] != null) hRef[0].dismiss();
                     if (onOpenMdblistApi != null) onOpenMdblistApi.run();
@@ -519,7 +514,7 @@ final class MobileRatingBadges {
         }
 
         a.gap(body, 10);
-        TextView manageBtn = a.text("自定义详情页评分铭牌与 API", 13.5f, p.accent);
+        TextView manageBtn = a.text("查看评分配置", 13.5f, p.accent);
         manageBtn.setTypeface(null, Typeface.BOLD);
         manageBtn.setGravity(Gravity.CENTER);
         manageBtn.setPadding(a.dp(14), a.dp(11), a.dp(14), a.dp(11));
@@ -533,7 +528,7 @@ final class MobileRatingBadges {
         manageBtn.setOnClickListener(
                 v -> {
                     if (hRef[0] != null) hRef[0].dismiss();
-                    showRatingSettingsSheet(a, onSettingsChanged);
+                    MobileAccountPage.openMedia(a, onSettingsChanged);
                 });
         body.addView(manageBtn, new LinearLayout.LayoutParams(-1, -2));
 
@@ -603,474 +598,6 @@ final class MobileRatingBadges {
         LinearLayout.LayoutParams rLp = new LinearLayout.LayoutParams(-1, -2);
         rLp.bottomMargin = a.dp(8);
         parent.addView(row, rLp);
-    }
-
-    // =========================================================================
-    // Settings Sheet: Custom Toggle of 4 Rating Badges + Quick API Guidance
-    // =========================================================================
-
-    static void showRatingSettingsSheet(final MainActivity a, final Runnable onChanged) {
-        showRatingSettingsSheet(a, onChanged, true);
-    }
-
-    static void showRatingSettingsSheet(
-            final MainActivity a, final Runnable onChanged, final boolean showApiShortcuts) {
-        if (a == null || a.isFinishing()) return;
-        if (TmdbService.website(a).ratings) {
-            a.toast("详情页评分由网站管理，请在影视元数据中修改");
-            return;
-        }
-        final MobileTheme.Palette p = MobileTheme.of(a);
-        final MobileBottomSheet.SheetHandle[] hRef = new MobileBottomSheet.SheetHandle[1];
-
-        LinearLayout box = a.vertical();
-        box.setPadding(a.dp(2), a.dp(4), a.dp(2), a.dp(8));
-
-        // Live preview strip showing the 4 custom vector icon badges
-        LinearLayout previewCard = a.vertical();
-        previewCard.setPadding(a.dp(12), a.dp(10), a.dp(12), a.dp(10));
-        previewCard.setBackground(MobileTheme.subtleBg(a, 14));
-        TextView prevLbl = a.text("详情页铭牌效果预览", 11.5f, p.textSecondary);
-        prevLbl.setTypeface(null, Typeface.BOLD);
-        previewCard.addView(prevLbl);
-        a.gap(previewCard, 8);
-
-        HorizontalScrollView prevScroll = new HorizontalScrollView(a);
-        prevScroll.setHorizontalScrollBarEnabled(false);
-        final LinearLayout prevRow = a.row();
-        prevRow.setGravity(Gravity.CENTER_VERTICAL);
-        prevScroll.addView(prevRow);
-        previewCard.addView(prevScroll, new LinearLayout.LayoutParams(-1, -2));
-        box.addView(previewCard, new LinearLayout.LayoutParams(-1, -2));
-        a.gap(box, 12);
-
-        final Runnable rebuildPreview =
-                () -> {
-                    prevRow.removeAllViews();
-                    if (isDoubanEnabled(a)) {
-                        addBadgeWithGap(
-                                a, prevRow, createBadgePill(a, p, KIND_DOUBAN, "8.9", false, null));
-                    }
-                    if (isTmdbEnabled(a)) {
-                        addBadgeWithGap(
-                                a,
-                                prevRow,
-                                createBadgePill(
-                                        a,
-                                        p,
-                                        KIND_TMDB,
-                                        isTmdbConfigured(a) ? "8.5" : "TMDB·配置",
-                                        !isTmdbConfigured(a),
-                                        null));
-                    }
-                    if (isMdblistEnabled(a)) {
-                        boolean hasMdb = TrackingRatingService.hasMdblistKey(a);
-                        addBadgeWithGap(
-                                a,
-                                prevRow,
-                                createBadgePill(
-                                        a,
-                                        p,
-                                        KIND_MDBLIST,
-                                        hasMdb ? "84" : "MDB·配置",
-                                        !hasMdb,
-                                        null));
-                    }
-                    if (isRtEnabled(a)) {
-                        addBadgeWithGap(
-                                a,
-                                prevRow,
-                                createBadgePill(a, p, KIND_RT_FRESH, "93%", false, null));
-                    }
-                    if (prevRow.getChildCount() == 0) {
-                        prevRow.addView(a.text("当前已隐藏全部评分铭牌", 12f, p.textTertiary));
-                    }
-                };
-        rebuildPreview.run();
-
-        Runnable notifyAll =
-                () -> {
-                    rebuildPreview.run();
-                    if (onChanged != null) onChanged.run();
-                };
-
-        // 4 Toggle Rows
-        box.addView(
-                buildRatingToggleRow(
-                        a,
-                        p,
-                        KIND_DOUBAN,
-                        "rating-toggle-douban",
-                        "豆瓣评分",
-                        "免登录免配置 · 自动抓取豆瓣评分",
-                        Prefs.DETAIL_RATING_DOUBAN,
-                        notifyAll));
-        a.gap(box, 8);
-        box.addView(
-                buildRatingToggleRow(
-                        a,
-                        p,
-                        KIND_TMDB,
-                        "rating-toggle-tmdb",
-                        "TMDB 评分",
-                        isTmdbConfigured(a)
-                                ? "已配置 TMDB API · 自动获取 TMDB 评分与分集资料"
-                                : "需配置免费 TMDB API Key（详情页也会引导配置）",
-                        Prefs.DETAIL_RATING_TMDB,
-                        notifyAll));
-        a.gap(box, 8);
-        box.addView(
-                buildRatingToggleRow(
-                        a,
-                        p,
-                        KIND_MDBLIST,
-                        "rating-toggle-mdblist",
-                        "MDBList 评分",
-                        TrackingRatingService.hasMdblistKey(a)
-                                ? "已配置 MDBList API · 展示综合评分与 IMDb/Trakt"
-                                : "需配置免费 MDBList API Key（mdblist.com 获取）",
-                        Prefs.DETAIL_RATING_MDBLIST,
-                        notifyAll));
-        a.gap(box, 8);
-        box.addView(
-                buildRatingToggleRow(
-                        a,
-                        p,
-                        KIND_RT_FRESH,
-                        "rating-toggle-rt",
-                        "烂番茄指数",
-                        TrackingRatingService.hasMdblistKey(a)
-                                ? "已通过 MDBList API 增强官方影评新鲜度"
-                                : "支持免配抓取热门片 · 配 MDBList API 覆盖率更高",
-                        Prefs.DETAIL_RATING_RT,
-                        notifyAll));
-
-        if (showApiShortcuts) {
-            a.gap(box, 14);
-            TextView apiHdr = a.text("API 密钥快速配置", 12.5f, p.textSecondary);
-            apiHdr.setTypeface(null, Typeface.BOLD);
-            box.addView(apiHdr);
-            a.gap(box, 8);
-
-            box.addView(
-                    buildApiShortcutRow(
-                            a,
-                            p,
-                            KIND_TMDB,
-                            "TMDB 个人 API 与反代",
-                            TmdbService.statusSummary(a),
-                            () -> {
-                                if (hRef[0] != null) hRef[0].dismiss();
-                                MobileSettingsScreen.openTmdbPersonalApiFromDetail(
-                                        a,
-                                        () -> {
-                                            if (onChanged != null) onChanged.run();
-                                        });
-                            }));
-            a.gap(box, 8);
-            box.addView(
-                    buildApiShortcutRow(
-                            a,
-                            p,
-                            KIND_MDBLIST,
-                            "MDBList 评分 API",
-                            TrackingRatingService.mdblistStatusSummary(a),
-                            () -> {
-                                if (hRef[0] != null) hRef[0].dismiss();
-                                showMdblistApiSheet(
-                                        a,
-                                        () -> {
-                                            if (onChanged != null) onChanged.run();
-                                        });
-                            }));
-        }
-
-        hRef[0] =
-                MobileBottomSheet.showHandle(
-                        a,
-                        "详情页评分铭牌",
-                        "自定义展示哪些平台的评分图标铭牌",
-                        "完成",
-                        () -> {
-                            if (hRef[0] != null) hRef[0].dismiss();
-                        },
-                        box,
-                        true);
-    }
-
-    private static View buildRatingToggleRow(
-            final MainActivity a,
-            final MobileTheme.Palette p,
-            int kind,
-            String tag,
-            String title,
-            String subtitle,
-            final String prefKey,
-            final Runnable onToggle) {
-        final boolean[] checked = {a.mobilePrefs().getBoolean(prefKey, true)};
-        LinearLayout row = a.row();
-        row.setTag(tag);
-        row.setGravity(Gravity.CENTER_VERTICAL);
-        row.setPadding(a.dp(12), a.dp(10), a.dp(12), a.dp(10));
-        row.setBackground(MobileTheme.cardBg(a, 14));
-
-        BadgeIconView icon = new BadgeIconView(a, kind);
-        LinearLayout.LayoutParams icLp = new LinearLayout.LayoutParams(a.dp(24), a.dp(24));
-        icLp.rightMargin = a.dp(11);
-        row.addView(icon, icLp);
-
-        LinearLayout info = a.vertical();
-        TextView tTv = a.text(title, 14.5f, p.textPrimary);
-        tTv.setTypeface(null, Typeface.BOLD);
-        info.addView(tTv);
-        TextView sTv = a.text(subtitle, 11.5f, p.textSecondary);
-        sTv.setPadding(0, a.dp(2), 0, 0);
-        sTv.setMaxLines(2);
-        sTv.setEllipsize(TextUtils.TruncateAt.END);
-        info.addView(sTv);
-        row.addView(info, new LinearLayout.LayoutParams(0, -2, 1f));
-
-        final TextView switchPill = a.text(checked[0] ? "已开启" : "已关闭", 11.5f, Color.WHITE);
-        switchPill.setTypeface(null, Typeface.BOLD);
-        switchPill.setGravity(Gravity.CENTER);
-        switchPill.setPadding(a.dp(11), a.dp(5), a.dp(11), a.dp(5));
-        Runnable styleSwitch =
-                () -> {
-                    switchPill.setText(checked[0] ? "已开启" : "已关闭");
-                    switchPill.setTextColor(checked[0] ? p.accentOnFill : p.textSecondary);
-                    switchPill.setBackground(
-                            checked[0] ? a.bg(p.accent, 999) : MobileTheme.subtleBg(a, 999));
-                };
-        styleSwitch.run();
-        LinearLayout.LayoutParams swLp = new LinearLayout.LayoutParams(-2, -2);
-        swLp.leftMargin = a.dp(8);
-        row.addView(switchPill, swLp);
-
-        MobileMotion.bindPress(row, 0.985f);
-        row.setOnClickListener(
-                v -> {
-                    checked[0] = !checked[0];
-                    a.mobilePrefs().edit().putBoolean(prefKey, checked[0]).apply();
-                    styleSwitch.run();
-                    if (onToggle != null) onToggle.run();
-                });
-        return row;
-    }
-
-    private static View buildApiShortcutRow(
-            MainActivity a,
-            MobileTheme.Palette p,
-            int kind,
-            String title,
-            String statusText,
-            Runnable onClick) {
-        LinearLayout row = a.row();
-        row.setGravity(Gravity.CENTER_VERTICAL);
-        row.setPadding(a.dp(12), a.dp(11), a.dp(12), a.dp(11));
-        row.setBackground(MobileTheme.cardBg(a, 14));
-
-        BadgeIconView icon = new BadgeIconView(a, kind);
-        LinearLayout.LayoutParams icLp = new LinearLayout.LayoutParams(a.dp(22), a.dp(22));
-        icLp.rightMargin = a.dp(10);
-        row.addView(icon, icLp);
-
-        TextView tTv = a.text(title, 13.5f, p.textPrimary);
-        tTv.setTypeface(null, Typeface.BOLD);
-        tTv.setSingleLine(true);
-        tTv.setEllipsize(TextUtils.TruncateAt.END);
-        row.addView(tTv, new LinearLayout.LayoutParams(0, -2, 1f));
-
-        TextView stTv = a.text(statusText, 12f, p.textSecondary);
-        stTv.setPadding(a.dp(6), 0, a.dp(4), 0);
-        row.addView(stTv);
-
-        MobileIcons.IconView chev =
-                MobileIcons.create(a, MobileIcons.IC_CHEVRON_RIGHT, 14f, p.textTertiary);
-        row.addView(chev, new LinearLayout.LayoutParams(a.dp(14), a.dp(14)));
-
-        MobileMotion.bindPress(row, 0.98f);
-        row.setOnClickListener(v -> onClick.run());
-        return row;
-    }
-
-    // =========================================================================
-    // MDBList API Key Setup + Live Connectivity Test Sheet
-    // =========================================================================
-
-    static void showMdblistApiSheet(final MainActivity a, final Runnable onSaved) {
-        if (a == null || a.isFinishing()) return;
-        if (TmdbService.website(a).ownsList()) {
-            a.toast("MDBList 由网站管理，请在影视元数据中修改");
-            return;
-        }
-        final MobileTheme.Palette p = MobileTheme.of(a);
-        final SharedPreferences sec = a.secretsPrefs();
-        final boolean saved = !sec.getString(Prefs.SECRET_MDBLIST_API_KEY, "").trim().isEmpty();
-
-        LinearLayout box = a.vertical();
-        box.setPadding(a.dp(2), a.dp(4), a.dp(2), a.dp(6));
-
-        // Branded info header card
-        LinearLayout introCard = a.row();
-        introCard.setGravity(Gravity.CENTER_VERTICAL);
-        introCard.setPadding(a.dp(12), a.dp(10), a.dp(12), a.dp(10));
-        introCard.setBackground(
-                MobileTheme.outlinedBg(
-                        a,
-                        MobileTheme.withAlpha(0xFF6366F1, p.isDark ? 0x22 : 0x12),
-                        MobileTheme.withAlpha(0xFF6366F1, p.isDark ? 0x55 : 0x38),
-                        14));
-        BadgeIconView mdbIcon = new BadgeIconView(a, KIND_MDBLIST);
-        LinearLayout.LayoutParams miLp = new LinearLayout.LayoutParams(a.dp(28), a.dp(28));
-        miLp.rightMargin = a.dp(10);
-        introCard.addView(mdbIcon, miLp);
-        TextView introTv =
-                a.text(
-                        "一个免费 MDBList API Key 即可同时解锁 MDBList 综合评分、官方烂番茄指数以及 IMDb / Trakt 评分明细（每日 1000 次免费查询，本地 24h 缓存）。",
-                        12f,
-                        p.textPrimary);
-        introTv.setLineSpacing(a.dp(2.5f), 1f);
-        introCard.addView(introTv, new LinearLayout.LayoutParams(0, -2, 1f));
-        box.addView(introCard, new LinearLayout.LayoutParams(-1, -2));
-        a.gap(box, 12);
-
-        TextView lbl = a.text("MDBList API Key", 12.5f, p.textPrimary);
-        lbl.setTypeface(null, Typeface.BOLD);
-        box.addView(lbl);
-        a.gap(box, 6);
-
-        final EditText input = new EditText(a);
-        input.setTag("mdblist-key-input");
-        input.setHint(saved ? "已保存（留空保留原密钥，输入新密钥替换）" : "粘贴你的 MDBList API Key");
-        input.setHintTextColor(p.textTertiary);
-        input.setTextColor(p.textPrimary);
-        input.setTextSize(14f);
-        input.setSingleLine(true);
-        input.setInputType(InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_VARIATION_PASSWORD);
-        input.setPadding(a.dp(12), a.dp(11), a.dp(12), a.dp(11));
-        input.setBackground(MobileTheme.subtleBg(a, 12));
-        box.addView(input, new LinearLayout.LayoutParams(-1, -2));
-        a.gap(box, 8);
-
-        final TextView testStatus = a.text("", 12.5f, p.textSecondary);
-        testStatus.setTag("mdblist-test-status");
-        testStatus.setVisibility(View.GONE);
-        testStatus.setPadding(a.dp(4), a.dp(2), a.dp(4), a.dp(4));
-        box.addView(testStatus, new LinearLayout.LayoutParams(-1, -2));
-
-        TextView testBtn = a.text("测试连接", 13.5f, p.textPrimary);
-        testBtn.setTag("mdblist-test-btn");
-        testBtn.setTypeface(null, Typeface.BOLD);
-        testBtn.setGravity(Gravity.CENTER);
-        testBtn.setPadding(a.dp(14), a.dp(11), a.dp(14), a.dp(11));
-        testBtn.setBackground(MobileTheme.subtleBg(a, 14));
-        MobileMotion.bindPress(testBtn, 0.97f);
-        testBtn.setOnClickListener(
-                v -> {
-                    String typed = input.getText().toString().trim();
-                    final String effectiveKey =
-                            typed.isEmpty()
-                                    ? sec.getString(Prefs.SECRET_MDBLIST_API_KEY, "").trim()
-                                    : typed;
-                    if (effectiveKey.isEmpty()) {
-                        input.setError("请先粘贴 MDBList API Key");
-                        return;
-                    }
-                    testStatus.setVisibility(View.VISIBLE);
-                    testStatus.setTextColor(p.textSecondary);
-                    testStatus.setText("正在测试连接 MDBList…");
-                    final int ticket = a.generation;
-                    a.worker.execute(
-                            () -> {
-                                final String err =
-                                        TrackingRatingService.testMdblistConnectivity(effectiveKey);
-                                a.ui.post(
-                                        () -> {
-                                            if (a.isFinishing() || ticket != a.generation) return;
-                                            testStatus.setVisibility(View.VISIBLE);
-                                            if (err == null) {
-                                                testStatus.setTextColor(p.success);
-                                                testStatus.setText("✓ 连接成功（已连通 MDBList 与烂番茄评分服务）");
-                                            } else {
-                                                testStatus.setTextColor(p.danger);
-                                                testStatus.setText("✕ " + err);
-                                            }
-                                        });
-                            });
-                });
-        box.addView(testBtn, new LinearLayout.LayoutParams(-1, a.dp(42)));
-        a.gap(box, 10);
-
-        TextView guideTv =
-                a.text(
-                        "获取步骤：\n1. 浏览器访问 mdblist.com 并免费登录（支持 Trakt 账号登录）\n2. 打开右上角「Preferences（偏好设置）」\n3. 向下滚动找到「API Key」，点击生成并复制到上方",
-                        12f,
-                        p.textSecondary);
-        guideTv.setLineSpacing(a.dp(3), 1f);
-        guideTv.setPadding(a.dp(12), a.dp(10), a.dp(12), a.dp(10));
-        guideTv.setBackground(MobileTheme.subtleBg(a, 12));
-        box.addView(guideTv, new LinearLayout.LayoutParams(-1, -2));
-        a.gap(box, 8);
-
-        TextView privacyTv =
-                a.text(
-                        "安全说明：MDBList API Key 保存在本机应用私有偏好中，不加密，不随系统备份或云同步上传。",
-                        11.5f,
-                        p.textTertiary);
-        privacyTv.setLineSpacing(a.dp(2), 1f);
-        box.addView(privacyTv, new LinearLayout.LayoutParams(-1, -2));
-
-        final MobileBottomSheet.SheetHandle[] hRef = new MobileBottomSheet.SheetHandle[1];
-        Runnable onSave =
-                () -> {
-                    String value = input.getText().toString().trim();
-                    if (value.isEmpty() && !saved) {
-                        input.setError("请先填写 MDBList API Key");
-                        return;
-                    }
-                    if (!value.isEmpty()) {
-                        sec.edit().putString(Prefs.SECRET_MDBLIST_API_KEY, value).apply();
-                    }
-                    TrackingRatingService.clearMdblistCache(a);
-                    if (hRef[0] != null) hRef[0].dismiss();
-                    a.toast("MDBList API 已保存");
-                    if (onSaved != null) onSaved.run();
-                };
-
-        if (saved) {
-            a.gap(box, 10);
-            TextView removeBtn = a.text("移除已保存的密钥", 13.5f, p.danger);
-            removeBtn.setTypeface(null, Typeface.BOLD);
-            removeBtn.setGravity(Gravity.CENTER);
-            removeBtn.setPadding(a.dp(14), a.dp(11), a.dp(14), a.dp(11));
-            removeBtn.setBackground(
-                    MobileTheme.outlinedBg(
-                            a,
-                            MobileTheme.withAlpha(p.danger, p.isDark ? 0x22 : 0x12),
-                            MobileTheme.withAlpha(p.danger, 0x55),
-                            14));
-            MobileMotion.bindPress(removeBtn, 0.97f);
-            removeBtn.setOnClickListener(
-                    v ->
-                            MobileBottomSheet.showConfirm(
-                                    a,
-                                    "移除 MDBList API Key？",
-                                    "之后可随时重新填写。",
-                                    "移除",
-                                    true,
-                                    () -> {
-                                        sec.edit().remove(Prefs.SECRET_MDBLIST_API_KEY).apply();
-                                        TrackingRatingService.clearMdblistCache(a);
-                                        if (hRef[0] != null) hRef[0].dismiss();
-                                        a.toast("已移除 MDBList API Key");
-                                        if (onSaved != null) onSaved.run();
-                                    }));
-            box.addView(removeBtn, new LinearLayout.LayoutParams(-1, a.dp(42)));
-        }
-
-        hRef[0] =
-                MobileBottomSheet.showHandle(
-                        a, "MDBList 评分 API", "解锁 MDBList 综合评分与官方烂番茄指数", "保存", onSave, box, true);
     }
 
     // =========================================================================

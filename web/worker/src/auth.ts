@@ -56,7 +56,7 @@ async function newHash(p: unknown) {
 const cookie = "__Host-ct-session",
   rcookie = "__Host-ct-refresh";
 const now = () => Date.now();
-async function rate(c: C, op: string) {
+export async function rate(c: C, op: string) {
   const ip = c.req.header("CF-Connecting-IP") || "local";
   const b = Math.floor(now() / 60000),
     key = await digest(op + ":" + ip);
@@ -94,18 +94,19 @@ function credentials(
 }
 export async function session(c: C) {
   const bearer = c.req.header("Authorization");
-  const t = bearer?.startsWith("Bearer ")
-    ? bearer.slice(7)
-    : getCookie(c, cookie);
+  // Web cookies and device tokens are bound to different session types.
+  const native = bearer !== undefined;
+  if (native && !bearer.startsWith("Bearer ")) fail(401, "unauthenticated");
+  const t = native ? bearer.slice(7) : getCookie(c, cookie);
   if (!t || t.length !== 64) fail(401, "unauthenticated");
   const u = await one(
     c.env,
-    `SELECT u.id,u.username,u.role,u.mode_revision,s.id AS session_id,s.csrf_hash,s.family,s.device_id,d.kind FROM sessions s JOIN users u ON s.user_id=u.id LEFT JOIN devices d ON d.id=s.device_id WHERE s.access_hash=? AND s.revoked=0 AND u.enabled=1 AND s.version=u.session_version AND s.access_until>? AND (s.device_id IS NULL OR d.revoked=0)`,
+    `SELECT u.id,u.username,u.role,u.mode_revision,s.id AS session_id,s.csrf_hash,s.family,s.device_id,d.kind FROM sessions s JOIN users u ON s.user_id=u.id LEFT JOIN devices d ON d.id=s.device_id WHERE s.access_hash=? AND s.revoked=0 AND u.enabled=1 AND s.version=u.session_version AND s.access_until>? AND (s.device_id IS NULL OR (u.role='vip' AND d.user_id=s.user_id AND d.revoked=0))`,
     await digest(t),
     now(),
   );
-  if (!u) fail(401, "unauthenticated");
-  if (!bearer && !["GET", "HEAD"].includes(c.req.method)) {
+  if (!u || (u.device_id !== null) !== native) fail(401, "unauthenticated");
+  if (!native && !["GET", "HEAD"].includes(c.req.method)) {
     if (
       !sameOrigin(c) ||
       !(await constant(
@@ -178,6 +179,7 @@ export function authRoutes(app: Hono<AppEnv>) {
       fail(401, "unauthenticated");
     let did = null;
     if (!web) {
+      if (u.role !== "vip") fail(403, "vip_required");
       if (!kinds.includes(b.clientKind)) fail(400, "invalid_kind");
       const install = textField(b.installationId, 128);
       await sql(
@@ -230,10 +232,12 @@ export function authRoutes(app: Hono<AppEnv>) {
     if (typeof t !== "string" || t.length !== 64) fail(401, "unauthenticated");
     const s = await one(
       c.env,
-      "SELECT s.*,u.enabled,u.session_version,d.revoked AS device_revoked FROM sessions s JOIN users u ON u.id=s.user_id LEFT JOIN devices d ON d.id=s.device_id WHERE refresh_hash=?",
+      "SELECT s.*,u.enabled,u.role,u.session_version,d.revoked AS device_revoked,d.user_id AS device_owner FROM sessions s JOIN users u ON u.id=s.user_id LEFT JOIN devices d ON d.id=s.device_id WHERE refresh_hash=?",
       await digest(t),
     );
-    if (!s) fail(401, "unauthenticated");
+    if (!s || (s.device_id === null) !== Boolean(browser) ||
+        (s.device_id !== null && (s.role !== "vip" || s.device_owner !== s.user_id)))
+      fail(401, "unauthenticated");
     if (s.revoked) {
       await sql(
         c.env,

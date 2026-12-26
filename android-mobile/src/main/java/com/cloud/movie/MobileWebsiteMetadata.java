@@ -6,7 +6,7 @@ import org.json.JSONObject;
 
 /** Immutable, account-scoped read overlay. Never copy this data into portable or local preferences. */
 final class MobileWebsiteMetadata {
-    static final MobileWebsiteMetadata LOCAL = new MobileWebsiteMetadata();
+    static final MobileWebsiteMetadata EMPTY = new MobileWebsiteMetadata();
     final String tmdbMode, tmdbKey, apiProxy, imageProxy, language;
     final String listMode, listKey;
     final boolean ratings, douban, tmdb, list, rotten;
@@ -14,15 +14,19 @@ final class MobileWebsiteMetadata {
 
     private MobileWebsiteMetadata() {
         revision = -1;
-        tmdbMode = listMode = "local";
+        tmdbMode = listMode = "disabled";
         tmdbKey = apiProxy = imageProxy = listKey = "";
         language = "zh-CN";
         ratings = false;
-        douban = tmdb = list = rotten = true;
+        douban = tmdb = list = rotten = false;
+    }
+
+    String languageName() {
+        return "zh-TW".equals(language) ? "繁體中文" : "en-US".equals(language) ? "English" : "简体中文";
     }
 
     static MobileWebsiteMetadata read(JSONObject profile) throws Exception {
-        if (profile == null) return LOCAL;
+        if (profile == null) return EMPTY;
         return new MobileWebsiteMetadata(profile);
     }
 
@@ -41,6 +45,7 @@ final class MobileWebsiteMetadata {
             throw invalid();
         JSONObject flags = profile.getJSONObject("ratings");
         ratings = flags.getBoolean("managed");
+        if (!ratings) throw invalid();
         douban = flags.getBoolean("douban");
         tmdb = flags.getBoolean("tmdb");
         list = flags.getBoolean("mdblist");
@@ -49,7 +54,7 @@ final class MobileWebsiteMetadata {
 
     private static String mode(JSONObject part) throws Exception {
         String v = part.getString("mode");
-        if (!"local".equals(v) && !"disabled".equals(v) && !"enabled".equals(v)) throw invalid();
+        if (!"disabled".equals(v) && !"enabled".equals(v)) throw invalid();
         return v;
     }
     private static String credential(JSONObject part, String mode, int min) throws Exception {
@@ -73,9 +78,7 @@ final class MobileWebsiteMetadata {
     }
     private static IOException invalid() { return new IOException("网站影视元数据配置无效"); }
 
-    boolean ownsTmdb() { return !"local".equals(tmdbMode); }
-    boolean ownsList() { return !"local".equals(listMode); }
     String summary() {
-        return "enabled".equals(tmdbMode) ? "网站已配置 · " + language : "网站已停用";
+        return revision < 0 ? "等待网站同步" : "enabled".equals(tmdbMode) ? "网站已配置 · " + language : "网站未配置";
     }
 }

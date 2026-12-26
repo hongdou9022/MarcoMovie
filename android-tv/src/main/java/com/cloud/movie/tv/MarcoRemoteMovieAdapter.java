@@ -92,7 +92,7 @@ final class MarcoRemoteMovieAdapter implements MarcoRemoteServer.CommandHandler 
             boolean password,
             boolean numericPin,
             Runnable onSubmitted) {
-        if (edit == null || PrivacySpace.isPromptOpen()) return;
+        if (edit == null) return;
         String kind = inferInputKind(edit, multiline, password, numericPin);
         CharSequence hintSeq = edit.getHint();
         String hint = hintSeq != null ? hintSeq.toString().trim() : "";
@@ -260,7 +260,7 @@ final class MarcoRemoteMovieAdapter implements MarcoRemoteServer.CommandHandler 
     }
 
     private ActiveInputField resolveActiveInputOnUi() {
-        if (PrivacySpace.isPromptOpen() || manager.isPairingOrApprovalDialogShowing()) {
+        if (manager.isPairingOrApprovalDialogShowing()) {
             return null;
         }
         if (activeInput == null) return null;
@@ -273,7 +273,7 @@ final class MarcoRemoteMovieAdapter implements MarcoRemoteServer.CommandHandler 
 
     private String computeSurfaceOnUi() {
         if (isActivityDeadOnUi() || !a.foreground) return "blocked";
-        if (a.privateMode || PrivacySpace.isPromptOpen()) return "blocked";
+        if (a.privateMode) return "blocked";
         if (manager.isPairingOrApprovalDialogShowing()) return "blocked";
         if (a.activeOnboarding != null) return "blocked";
         if (a.current != null && a.current.player && !a.miniMode && a.playerLocked) {
@@ -636,7 +636,7 @@ final class MarcoRemoteMovieAdapter implements MarcoRemoteServer.CommandHandler 
             } else {
                 ActiveInputField field = resolveActiveInputOnUi();
                 EditText edit = field != null ? field.getActiveEdit() : null;
-                if (edit == null || PrivacySpace.isPromptOpen()) {
+                if (edit == null) {
                     return makeResult("rejected", "unsupported_surface", null);
                 }
                 edit.setText(text);

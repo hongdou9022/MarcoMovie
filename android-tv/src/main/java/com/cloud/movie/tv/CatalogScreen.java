@@ -776,6 +776,7 @@ final class CatalogScreen {
             return;
         }
         final Cms.Site resolvedSite = resolvePreferredHistorySite(a, e);
+        if (openPublishedAlternate(a, e, resolvedSite)) return;
         if (resolvedSite == null) {
             // Check whether multiSourceStore wants an enable/disambiguate prompt.
             if (a.isTvDevice()
@@ -1012,6 +1013,11 @@ final class CatalogScreen {
         if (cfg == null || storedSiteKey == null || storedSiteKey.trim().isEmpty()) return null;
         Cms.Site exact = findSiteByKey(cfg, storedSiteKey.trim());
         if (exact != null) return exact;
+        if (storedSiteKey.startsWith("ct@")) {
+            for (Cms.Site site : cfg.sites)
+                if (CloudTvManagedSites.matchesStored(site, storedSiteKey)) return site;
+            return null;
+        }
         for (Cms.Site s : cfg.sites) {
             if (s != null && TvMultiSourceStore.siteMatchesHistoryKey(s, storedSiteKey)) {
                 return s;
@@ -1034,7 +1040,30 @@ final class CatalogScreen {
         return uniqueMatch;
     }
 
+    // A fallback is a read path, never a replacement history key. Check the server
+    // detail before any code can synthesize its title, episode index or ID.
+    private static boolean openPublishedAlternate(MainActivity a, WatchHistory.Entry entry, Cms.Site site) {
+        if (site == null || site.key.equals(entry.site)
+                || !CloudTvManagedSites.matchesStored(site, entry.site)) return false;
+        if (a.playbackLoading != null || !CloudTvManagedSites.managed(a, site)) return true;
+        final int ticket = a.generation;
+        a.pendingHistoryMigration = null;
+        a.historyFallbackBookmark = null;
+        a.historyFallbackInFlight = false;
+        PlaybackController.showPlaybackLoading(a);
+        MainActivity.Done<Cms.Video> finish = detail -> {
+            if (ticket != a.generation || a.isFinishing() || a.isDestroyed()) return;
+            PlaybackController.clearPlaybackLoading(a);
+            if (!CloudTvManagedSites.managed(a, site) || !a.available(site)
+                    || !CloudTvManagedSites.matchesStored(site, entry.site)) return;
+            playBookmark(a, site, detail, entry);
+        };
+        SourceController.loadDetail(a, site, entry.id, finish, error -> finish.accept(null), true, true);
+        return true;
+    }
+
     private static void openHistoryOnSite(MainActivity a, WatchHistory.Entry e, Cms.Site selected) {
+        if (openPublishedAlternate(a, e, selected)) return;
         WatchHistory.Entry forwarded = WatchHistory.cloneEntry(e);
         if (forwarded != null
                 && selected != null
@@ -1482,13 +1511,18 @@ final class CatalogScreen {
 
     static void playBookmark(
             MainActivity a, Cms.Site site, Cms.Video video, WatchHistory.Entry bookmark) {
-        HistoryResumeMatcher.EpisodeMatch matched =
-                HistoryResumeMatcher.matchEpisode(video, bookmark);
+        boolean alternate = site != null && bookmark != null && !site.key.equals(bookmark.site)
+                && CloudTvManagedSites.matchesStored(site, bookmark.site);
+        HistoryResumeMatcher.EpisodeMatch matched = alternate
+                ? WatchHistory.alternateResumeMatch(bookmark, video)
+                : HistoryResumeMatcher.matchEpisode(video, bookmark);
         if (matched == null) {
-            a.notice("上次的线路或集数已变更，请在下方重新选集。");
+            a.notice(alternate ? "备用线路无法确认同片同集，已保留原记录，请重新选片。"
+                    : "上次的线路或集数已变更，请在下方重新选集。");
             return;
         }
-        WatchHistory.Entry forwarded = WatchHistory.cloneEntry(bookmark);
+        if (alternate) a.pendingHistoryMigration = null;
+        WatchHistory.Entry forwarded = alternate ? null : WatchHistory.cloneEntry(bookmark);
         if (forwarded != null && site != null && site.key != null && !site.key.isEmpty()) {
             if (bookmark.site != null
                     && !site.key.equals(bookmark.site)
@@ -1545,7 +1579,7 @@ final class CatalogScreen {
     private static void confirmClearHistory(MainActivity a) {
         new AppDialog.Builder(a)
                 .setTitle("清空观看历史？")
-                .setMessage("只清除本机观看记录，保留配置和账号。")
+                .setMessage("清空本机可见的观看记录。启用观影同步时，当前账号的网站记录也会同步清除。普通来源的清空仅在本机生效。")
                 .setNegativeButton("取消", null)
                 .setPositiveButton(
                         "清空",

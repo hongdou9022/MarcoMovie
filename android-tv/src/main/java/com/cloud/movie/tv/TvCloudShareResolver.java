@@ -70,6 +70,7 @@ final class TvCloudShareResolver {
     static volatile long parallelMinSpanBytes = 2L * 1024L * 1024L;
 
     private static final ConcurrentHashMap<String, StreamLease> LEASES = new ConcurrentHashMap<>();
+    private static volatile long leaseGeneration;
     private static final ThreadPoolExecutor PREFETCH_POOL = createPrefetchPool();
     private static final ExecutorService DISCONNECT_POOL =
             Executors.newFixedThreadPool(
@@ -539,6 +540,12 @@ final class TvCloudShareResolver {
             String grantedCookie,
             String flag)
             throws IOException, JSONException {
+        return resolveQuarkSharePlayerJson(context, config, site, spec, grantedCookie, flag, null);
+    }
+
+    static String resolveQuarkSharePlayerJson(Context context, Cms.Config config, Cms.Site site,
+            QuarkShareSpec spec, String grantedCookie, String flag, AccessGuard website)
+            throws IOException, JSONException {
         if (context == null
                 || spec == null
                 || spec.shareId.isEmpty()
@@ -550,17 +557,14 @@ final class TvCloudShareResolver {
         }
         final Context app = context.getApplicationContext();
         final String granted = grantedCookie.trim();
-        final AccessGuard guard =
-                () ->
-                        granted.equals(
-                                NetdiskCookieSync.approvedCredentials(app, config, site)
-                                        .get("quark"));
+        final AccessGuard guard = leaseGuard(website != null ? website :
+                () -> granted.equals(NetdiskCookieSync.approvedCredentials(app, config, site).get("quark")));
         if (!guard.isCurrent()) return null;
 
         Map<String, String> cookies = new LinkedHashMap<>(parseCookieMap(granted));
         String tempDirFid = ensureQuarkTempFolder(cookies, guard);
         if (tempDirFid.isEmpty() || !guard.isCurrent()) return null;
-        trimQuarkTempFolderBestEffort(tempDirFid, cookies, guard);
+        if (website == null) trimQuarkTempFolderBestEffort(tempDirFid, cookies, guard);
 
         String ownedFid = "";
         if (!spec.shareToken.isEmpty() && !spec.fileToken.isEmpty()) {
@@ -801,6 +805,12 @@ final class TvCloudShareResolver {
             String grantedCookie,
             String grantedUcTvToken)
             throws IOException, JSONException {
+        return resolveUcSharePlayerJson(context, config, site, rawId, grantedCookie, grantedUcTvToken, null);
+    }
+
+    static String resolveUcSharePlayerJson(Context context, Cms.Config config, Cms.Site site,
+            String rawId, String grantedCookie, String grantedUcTvToken, AccessGuard website)
+            throws IOException, JSONException {
         if (context == null
                 || rawId == null
                 || rawId.trim().isEmpty()
@@ -812,17 +822,12 @@ final class TvCloudShareResolver {
         final Context app = context.getApplicationContext();
         final String granted = grantedCookie.trim();
         final String grantedTv = grantedUcTvToken == null ? "" : grantedUcTvToken.trim();
-        final AccessGuard guard =
-                () ->
-                        granted.equals(
-                                NetdiskCookieSync.approvedCredentials(app, config, site).get("uc"));
-        final AccessGuard tvGuard =
-                () -> {
-                    Map<String, String> approvedNow =
-                            NetdiskCookieSync.approvedCredentials(app, config, site);
-                    return granted.equals(approvedNow.get("uc"))
-                            && grantedTv.equals(approvedNow.get("uc_tv"));
-                };
+        final AccessGuard guard = leaseGuard(website != null ? website :
+                () -> granted.equals(NetdiskCookieSync.approvedCredentials(app, config, site).get("uc")));
+        final AccessGuard tvGuard = website != null ? guard : leaseGuard(() -> {
+            Map<String, String> approvedNow = NetdiskCookieSync.approvedCredentials(app, config, site);
+            return granted.equals(approvedNow.get("uc")) && grantedTv.equals(approvedNow.get("uc_tv"));
+        });
         if (!guard.isCurrent()) return null;
 
         String fid = "";
@@ -901,7 +906,7 @@ final class TvCloudShareResolver {
                                 expectedSize,
                                 cookies,
                                 grantedTv,
-                                tvGuard);
+                                tvGuard, website != null);
                 if (tvResolved != null && !tvResolved.isEmpty()) {
                     return tvResolved;
                 }
@@ -911,9 +916,7 @@ final class TvCloudShareResolver {
                 AppLog.w(
                         "CloudPlayback",
                         "TV UC dual-mode OpenAPI fallback to PC cookie: "
-                                + tvErr.getClass().getSimpleName()
-                                + " "
-                                + tvErr.getMessage());
+                                + tvErr.getClass().getSimpleName());
                 // Fall back seamlessly to PC Cookie direct download below.
             }
         }
@@ -1543,7 +1546,17 @@ final class TvCloudShareResolver {
     }
 
     static void clearAllLeases() {
-        LEASES.clear();
+        synchronized (LEASES) {
+            ++leaseGeneration;
+            LEASES.clear();
+        }
+    }
+
+    // Capture before the first upstream request, so a closed proxy cannot be repopulated by
+    // an old resolver even if the same account and credential are selected again.
+    static AccessGuard leaseGuard(AccessGuard access) {
+        long generation = leaseGeneration;
+        return () -> generation == leaseGeneration && access.isCurrent();
     }
 
     private static volatile Boolean cachedHardwareAvc4k60;
@@ -1624,7 +1637,10 @@ final class TvCloudShareResolver {
             String upstreamUrl,
             Map<String, String> mediaHeaders,
             String cookieDomainSuffix,
-            AccessGuard guard) {
+            AccessGuard guard) throws IOException {
+        // Access checks may lock the account. Never call them while holding the lease lock.
+        long generation = leaseGeneration;
+        if (guard != null && !guard.isCurrent()) throw new IOException("网盘播放授权已变更");
         if (LEASES.size() >= MAX_LEASES) {
             long now = System.currentTimeMillis();
             Iterator<Map.Entry<String, StreamLease>> it = LEASES.entrySet().iterator();
@@ -1635,10 +1651,13 @@ final class TvCloudShareResolver {
                     it.remove();
                 }
             }
-            if (LEASES.size() >= MAX_LEASES) LEASES.clear();
         }
         StreamLease lease = new StreamLease(upstreamUrl, mediaHeaders, cookieDomainSuffix, guard);
-        LEASES.put(lease.id, lease);
+        synchronized (LEASES) {
+            if (generation != leaseGeneration) throw new IOException("网盘播放授权已变更");
+            if (LEASES.size() >= MAX_LEASES) LEASES.clear();
+            LEASES.put(lease.id, lease);
+        }
         return LocalProxy.rewrite(
                 "http://127.0.0.1:9978/proxy?do=" + ACTION + "&lease=" + lease.id);
     }
@@ -2366,14 +2385,14 @@ final class TvCloudShareResolver {
             long expectedSize,
             Map<String, String> cookies,
             String grantedUcTvToken,
-            AccessGuard tvGuard)
+            AccessGuard tvGuard, boolean website)
             throws IOException, JSONException {
         String tempDirFid = ensureUcTempFolder(cookies, tvGuard);
         if (tempDirFid.isEmpty() || !tvGuard.isCurrent()) {
             AppLog.w("CloudPlayback", "UC dual-mode aborted: tempDirFid empty");
             return null;
         }
-        trimUcTempFolderBestEffort(tempDirFid, cookies, tvGuard);
+        if (!website) trimUcTempFolderBestEffort(tempDirFid, cookies, tvGuard);
 
         String ownedFid = "";
         if (!shareToken.isEmpty() && !fileToken.isEmpty()) {
@@ -2415,11 +2434,12 @@ final class TvCloudShareResolver {
         tvMediaHeaders.put("User-Agent", TvUcTvOpenApi.TV_UA);
         List<String> pairs = new ArrayList<>();
 
-        JSONObject dlPayload = TvUcTvOpenApi.requestTvFile("download", ownedFid, grantedUcTvToken);
+        Map<String, TvUcTvOpenApi.TokenBundle> scoped = website ? new java.util.HashMap<>() : null;
+        JSONObject dlPayload = TvUcTvOpenApi.requestTvFile("download", ownedFid, grantedUcTvToken, scoped);
         String dlUrl = normalizeHttpsUrl(TvUcTvOpenApi.extractDownloadUrl(dlPayload, expectedSize));
 
         JSONObject streamPayload =
-                TvUcTvOpenApi.requestTvFile("streaming", ownedFid, grantedUcTvToken);
+                TvUcTvOpenApi.requestTvFile("streaming", ownedFid, grantedUcTvToken, scoped);
         List<TvUcTvOpenApi.StreamVariant> variants =
                 TvUcTvOpenApi.extractStreamingVariants(streamPayload);
 

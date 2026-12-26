@@ -338,17 +338,6 @@ final class MobileEditorialChrome {
             }
             headerRow.addView(tabStrip, new LinearLayout.LayoutParams(-2, -2));
 
-            if (a.privateMode) {
-                TextView exitPriv = a.text("隐私", 10.5f, 0xFFFF8A80);
-                exitPriv.setTypeface(null, Typeface.BOLD);
-                exitPriv.setPadding(a.dp(7), a.dp(3), a.dp(7), a.dp(3));
-                exitPriv.setBackground(a.bg(0x33FF3B30, 999));
-                MobileMotion.bindPress(exitPriv, 0.94f);
-                exitPriv.setOnClickListener(v -> PrivacySpace.openOrExit(a));
-                LinearLayout.LayoutParams epLp = new LinearLayout.LayoutParams(-2, -2);
-                epLp.leftMargin = a.dp(6);
-                headerRow.addView(exitPriv, epLp);
-            }
 
             headerRow.addView(new View(a), new LinearLayout.LayoutParams(0, 1, 1f));
 

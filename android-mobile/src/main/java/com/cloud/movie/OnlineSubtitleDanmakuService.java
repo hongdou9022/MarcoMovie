@@ -35,7 +35,7 @@ import org.json.JSONArray;
 import org.json.JSONObject;
 
 /**
- * Online subtitle search/download + AI bilingual subtitle synthesizer (Assrt & OpenSubtitles REST
+ * Online subtitle search/download (Assrt & OpenSubtitles REST
  * v1) and multi-source Danmaku resolver (LogVar-compatible endpoints + DandanPlay v2 API + latency
  * speed test sorting). Zero built-in API keys or third-party pirate URLs.
  */
@@ -411,15 +411,12 @@ final class OnlineSubtitleDanmakuService {
         String currentEpisodeIdentity();
     }
 
-    /** Pure-JVM downloader + delivery callbacks for testing delayed online subtitle invalidation. */
-    interface SubtitleDownloadExecutor {
-        String downloadSrt() throws Exception;
-    }
+    // A newer selection or a local/off/track action invalidates any outstanding download.
+    private static final java.util.concurrent.atomic.AtomicLong selectionId =
+            new java.util.concurrent.atomic.AtomicLong();
 
-    interface SubtitleDeliverySink {
-        void runAiTranslation(String srtText, SubtitleSelectionToken token) throws Exception;
-
-        void mountPlainSubtitle(String srtText, SubtitleSelectionToken token) throws Exception;
+    static void cancelPendingSelection() {
+        selectionId.incrementAndGet();
     }
 
     static String captureEpisodeIdentity(MainActivity a) {
@@ -443,7 +440,7 @@ final class OnlineSubtitleDanmakuService {
     static SubtitleSelectionToken beginSubtitleSelection(
             int playbackGeneration, String episodeIdentity) {
         return new SubtitleSelectionToken(
-                AiSubtitleTranslator.beginActiveTranslationSession(),
+                selectionId.incrementAndGet(),
                 playbackGeneration,
                 episodeIdentity);
     }
@@ -451,198 +448,16 @@ final class OnlineSubtitleDanmakuService {
     static boolean isSelectionStillActive(SubtitleSelectionToken token, PlaybackStateProbe probe) {
         if (token == null || probe == null) return false;
         if (probe.isExiting()) return false;
-        if (!AiSubtitleTranslator.isTranslationSessionActive(token.sessionId)) return false;
+        if (selectionId.get() != token.sessionId) return false;
         if (probe.currentGeneration() != token.playbackGeneration) return false;
         String curEp = probe.currentEpisodeIdentity();
         return token.episodeIdentity.equals(curEp == null ? "" : curEp);
     }
 
-    /**
-     * Pure-JVM delayed download coordinator: binds {@code token} BEFORE downloading and re-checks
-     * it before/after network fetch so turning off subtitles, switching tracks, switching episodes,
-     * or exiting playback while downloading produces 0 model calls, 0 overlay writes, and 0 mounts.
-     */
-    static boolean completeSubtitleSelectionAfterDownload(
-            SubtitleSelectionToken token,
-            PlaybackStateProbe probe,
-            boolean bilingualAiTranslate,
-            SubtitleDownloadExecutor downloader,
-            SubtitleDeliverySink sink)
-            throws Exception {
-        if (!isSelectionStillActive(token, probe) || downloader == null || sink == null) {
-            return false;
-        }
-        String srt = downloader.downloadSrt();
-        if (!isSelectionStillActive(token, probe)) {
-            return false;
-        }
-        if (bilingualAiTranslate) {
-            sink.runAiTranslation(srt, token);
-        } else {
-            sink.mountPlainSubtitle(srt, token);
-        }
-        return true;
-    }
-
-    static final String ORIGINAL_SUBTITLE_CACHE_DIR = "online_subs_v1";
-    static final String AI_DERIVED_SUBTITLE_CACHE_DIR = "online_subs_ai_v1";
-
-    /** Linux ext4 / f2fs single path component ceiling (NAME_MAX = 255 UTF-8 bytes). */
-    static final int MAX_SUBTITLE_FILENAME_UTF8_BYTES = 255;
-
-    private static final String AI_SUFFIX_BI = "__marco_ai_bi";
-    private static final String AI_SUFFIX_ZH = "__marco_ai_zh";
-    private static final int RESERVED_AI_SUFFIX_BYTES =
-            Math.max(AI_SUFFIX_BI.length(), AI_SUFFIX_ZH.length());
-
-    static String sanitizeSubtitleCacheName(String fileName) {
-        String base =
-                fileName == null || fileName.trim().isEmpty() ? "subtitle.srt" : fileName.trim();
-        String safe = base.replaceAll("[^A-Za-z0-9._\\-\\u4e00-\\u9fa5]", "_");
-        return safe.isEmpty() ? "subtitle.srt" : safe;
-    }
-
-    private static int utf8ByteLength(String text) {
-        return text == null ? 0 : text.getBytes(java.nio.charset.StandardCharsets.UTF_8).length;
-    }
-
-    /** Truncates {@code text} cleanly on a Unicode codepoint boundary to at most {@code maxBytes} UTF-8 bytes. */
-    private static String truncateUtf8Bytes(String text, int maxBytes) {
-        if (text == null || text.isEmpty() || maxBytes <= 0) return "";
-        if (utf8ByteLength(text) <= maxBytes) return text;
-        StringBuilder sb = new StringBuilder();
-        int used = 0;
-        for (int i = 0; i < text.length(); ) {
-            int cp = Character.codePointAt(text, i);
-            int charCount = Character.charCount(cp);
-            int cpBytes = cp <= 0x7F ? 1 : (cp <= 0x7FF ? 2 : (cp <= 0xFFFF ? 3 : 4));
-            if (used + cpBytes > maxBytes) break;
-            sb.append(text, i, i + charCount);
-            used += cpBytes;
-            i += charCount;
-        }
-        return sb.toString();
-    }
-
-    /**
-     * Bounds a cache filename's stem so {@code prefix + boundedStem + reservedSuffix + ext} NEVER
-     * exceeds {@link #MAX_SUBTITLE_FILENAME_UTF8_BYTES} (255 UTF-8 bytes) on Android ext4/f2fs,
-     * while preserving candidate prefix, extension, UTF-8 validity, and collision resistance via an
-     * 8-hex hash tail whenever truncation occurs.
-     */
-    private static String buildBoundedCacheFileName(
-            String prefixWithSep, String safeBaseName, String suffix, int extraReservedBytes) {
-        String prefix = prefixWithSep == null ? "" : prefixWithSep;
-        String safe = sanitizeSubtitleCacheName(safeBaseName);
-        String stem = safe;
-        String ext = ".srt";
-        int dot = safe.lastIndexOf('.');
-        if (dot > 0 && dot < safe.length() - 1) {
-            String candExt = safe.substring(dot);
-            if (utf8ByteLength(candExt) <= 16) {
-                stem = safe.substring(0, dot);
-                ext = candExt;
-            }
-        }
-        String effSuffix = suffix == null ? "" : suffix;
-        int fixedBytes =
-                utf8ByteLength(prefix)
-                        + utf8ByteLength(effSuffix)
-                        + Math.max(0, extraReservedBytes)
-                        + utf8ByteLength(ext);
-        int maxStemBytes = Math.max(12, MAX_SUBTITLE_FILENAME_UTF8_BYTES - fixedBytes);
-        String boundedStem = stem;
-        if (utf8ByteLength(stem) > maxStemBytes) {
-            String disambig = "_" + AiAssistantService.sha256(safe).substring(0, 8);
-            int headBudget = Math.max(1, maxStemBytes - disambig.length());
-            boundedStem = truncateUtf8Bytes(stem, headBudget) + disambig;
-        }
-        return prefix + boundedStem + effSuffix + ext;
-    }
-
-    /**
-     * Computes a stable per-candidate cache namespace prefix from {@code (provider, id)} (or
-     * fallback download URL) so two distinct online subtitle candidates sharing the same remote
-     * filename (e.g. {@code movie.srt}) NEVER overwrite each other's cached original or AI files.
-     */
-    static String buildCandidateCachePrefix(SubtitleCandidate cand, String fallbackIdentity) {
-        String provider =
-                cand != null && cand.provider != null
-                        ? cand.provider.trim().toLowerCase(Locale.ROOT)
-                        : "";
-        String id = cand != null && cand.id != null ? cand.id.trim() : "";
-        String rawKey;
-        if (!provider.isEmpty() || !id.isEmpty()) {
-            rawKey = provider + "|" + id;
-        } else if (fallbackIdentity != null && !fallbackIdentity.trim().isEmpty()) {
-            rawKey = "file|" + fallbackIdentity.trim();
-        } else {
-            rawKey = "anon";
-        }
-        String cleanProvider = provider.replaceAll("[^a-z0-9]", "");
-        if (cleanProvider.isEmpty()) cleanProvider = "sub";
-        if (cleanProvider.length() > 16) cleanProvider = cleanProvider.substring(0, 16);
-        return cleanProvider + "_" + AiAssistantService.sha256(rawKey).substring(0, 12);
-    }
-
-    /**
-     * Resolves the cache file for a downloaded plain/original online subtitle. Original subtitle
-     * files live under {@code online_subs_v1/} keyed by candidate identity + filename, strictly
-     * bounded so both the original file and any sibling AI-derived file fit within the 255-byte
-     * UTF-8 Android filesystem filename limit.
-     */
-    static File resolveOriginalSubtitleCacheFile(File cacheDir, String fileName) {
-        return resolveOriginalSubtitleCacheFile(cacheDir, null, fileName);
-    }
-
-    static File resolveOriginalSubtitleCacheFile(
-            File cacheDir, SubtitleCandidate cand, String fileName) {
-        File subDir = new File(cacheDir, ORIGINAL_SUBTITLE_CACHE_DIR);
-        if (!subDir.exists()) subDir.mkdirs();
-        String safeName = sanitizeSubtitleCacheName(fileName);
-        String prefixWithSep =
-                cand == null ? "" : (buildCandidateCachePrefix(cand, safeName) + "__");
-        // Reserve RESERVED_AI_SUFFIX_BYTES so AiSubtitleTranslator.resolveSafeDerivedTargetFile
-        // appending __marco_ai_bi / __marco_ai_zh always produces the exact same <=255-byte name.
-        String bounded =
-                buildBoundedCacheFileName(prefixWithSep, safeName, "", RESERVED_AI_SUFFIX_BYTES);
-        return new File(subDir, bounded);
-    }
-
-    /**
-     * Resolves a dedicated cache file for an AI-translated derived subtitle under {@code
-     * online_subs_ai_v1/}, strictly separate from {@link #resolveOriginalSubtitleCacheFile}, scoped
-     * to candidate identity, and bounded to at most 255 UTF-8 bytes.
-     */
-    static File resolveAiDerivedSubtitleCacheFile(
-            File cacheDir, String fileName, boolean bilingual) {
-        return resolveAiDerivedSubtitleCacheFile(cacheDir, null, fileName, bilingual);
-    }
-
-    static File resolveAiDerivedSubtitleCacheFile(
-            File cacheDir, SubtitleCandidate cand, String fileName, boolean bilingual) {
-        File aiDir = new File(cacheDir, AI_DERIVED_SUBTITLE_CACHE_DIR);
-        if (!aiDir.exists()) aiDir.mkdirs();
-        String safeName = sanitizeSubtitleCacheName(fileName);
-        String prefixWithSep =
-                cand == null ? "" : (buildCandidateCachePrefix(cand, safeName) + "__");
-        String suffix = bilingual ? AI_SUFFIX_BI : AI_SUFFIX_ZH;
-        String bounded = buildBoundedCacheFileName(prefixWithSep, safeName, suffix, 0);
-        return new File(aiDir, bounded);
-    }
-
-    static File buildDerivedAiFileFromSafeName(File aiDir, String safeBaseName, boolean bilingual) {
-        if (!aiDir.exists()) aiDir.mkdirs();
-        String suffix = bilingual ? AI_SUFFIX_BI : AI_SUFFIX_ZH;
-        String bounded = buildBoundedCacheFileName("", safeBaseName, suffix, 0);
-        return new File(aiDir, bounded);
-    }
-
-    /** Downloads a selected online subtitle candidate, optionally AI-translates it, and attaches. */
+    /** Downloads and attaches the selected online subtitle when playback still matches. */
     static void downloadAndAttachSubtitleAsync(
             final MainActivity a,
-            final SubtitleCandidate cand,
-            final boolean bilingualAiTranslate) {
+            final SubtitleCandidate cand) {
         if (a == null || cand == null) return;
         // Bind selection session, playback generation, and episode identity SYNCHRONOUSLY at tap
         // time BEFORE submitting background work so subtitle-off / track-switch / episode-switch /
@@ -780,50 +595,6 @@ final class OnlineSubtitleDanmakuService {
 
                         if (!isSelectionStillActive(selection, stateProbe)) return;
 
-                        final boolean runAiBilingual =
-                                bilingualAiTranslate
-                                        && AiBetaGate.isUnlocked(a)
-                                        && AiAssistantService.isConfigured(a)
-                                        && "srt".equalsIgnoreCase(staged.formatExt);
-                        if (runAiBilingual) {
-                            String utf8SubtitleText = readUtf8FileText(outFile);
-                            if (!AiSubtitleTranslator.parseSrt(utf8SubtitleText).isEmpty()) {
-                                String showTitle =
-                                        a.playbackControls != null
-                                                        && a.playbackControls.video != null
-                                                        && a.playbackControls.video.title != null
-                                                ? a.playbackControls.video.title
-                                                : cand.title;
-                                long posMs =
-                                        a.player != null && a.prepared
-                                                ? Math.max(0L, a.player.getCurrentPosition())
-                                                : 0L;
-                                boolean bilingualPref =
-                                        a.mobilePrefs().getBoolean(Prefs.SUBTITLE_BILINGUAL, true);
-                                String aiSourceName = ensureSrtExtension(fileName);
-                                final File aiDerivedFile =
-                                        resolveAiDerivedSubtitleCacheFile(
-                                                a.getCacheDir(), cand, aiSourceName, bilingualPref);
-                                AiSubtitleTranslator.translateAndMountFullEpisodeAsync(
-                                        a,
-                                        showTitle,
-                                        utf8SubtitleText,
-                                        aiDerivedFile,
-                                        posMs,
-                                        null,
-                                        selection.sessionId,
-                                        selection.playbackGeneration,
-                                        selection.episodeIdentity);
-                                a.ui.post(
-                                        () -> {
-                                            if (isSelectionStillActive(selection, stateProbe)) {
-                                                a.toast("正在后台生成全片 AI 双语字幕，首段就绪后自动无打断呈现…");
-                                            }
-                                        });
-                                return;
-                            }
-                        }
-
                         final String display = staged.displayName;
                         final String stagedMime = staged.mimeType;
                         a.ui.post(
@@ -835,8 +606,7 @@ final class OnlineSubtitleDanmakuService {
                                         return;
                                     }
                                     if (a.playbackControls != null) {
-                                        a.playbackControls.onBeforeExternalSubtitleImport(
-                                                outFile, display);
+                                        a.playbackControls.prepareSubtitleMount(outFile);
                                     }
                                     if (a.player != null && a.prepared) {
                                         try {
@@ -957,18 +727,6 @@ final class OnlineSubtitleDanmakuService {
         return new StagedLocalSubtitle(staged.file, cleanTitle, staged.mimeType, staged.formatExt);
     }
 
-    private static String readUtf8FileText(File file) throws IOException {
-        try (java.io.FileInputStream fis = new java.io.FileInputStream(file);
-                ByteArrayOutputStream bos = new ByteArrayOutputStream()) {
-            byte[] buf = new byte[8192];
-            int n;
-            while ((n = fis.read(buf)) != -1) {
-                bos.write(buf, 0, n);
-            }
-            return new String(bos.toByteArray(), StandardCharsets.UTF_8);
-        }
-    }
-
     /**
      * Pure-JVM local subtitle staging pipeline: inspects ZIP archives via central directory
      * ({@link ZipFile}) with zero zip-bomb inflation, rejects non-subtitle binaries, transcodes
@@ -1064,15 +822,6 @@ final class OnlineSubtitleDanmakuService {
 
         String display = effectiveName.isEmpty() ? ("外挂字幕." + ext) : effectiveName;
         return new StagedLocalSubtitle(stagedFile, display, mime, ext);
-    }
-
-    static String ensureSrtExtension(String fileName) {
-        String clean = fileName == null ? "" : fileName.trim();
-        if (clean.isEmpty()) return "subtitle.srt";
-        if (clean.toLowerCase(Locale.ROOT).endsWith(".srt")) return clean;
-        int dot = clean.lastIndexOf('.');
-        String stem = dot > 0 ? clean.substring(0, dot) : clean;
-        return stem + ".srt";
     }
 
     private static String padSrtTime(String hms, String ms) {

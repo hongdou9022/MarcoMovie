@@ -454,8 +454,9 @@ public final class MobileUiRedesignChecks {
                 hasHit(
                         MobileSettingsIndex.search("片源"),
                         MobileSettingsIndex.SUB_SOURCES,
-                        "ms-search-groups"),
-                "Pillar 4: MobileSettingsIndex.search(\"片源\") matches sources sub-page");
+                        "ms-search-sidebar")
+                        && MobileSettingsIndex.search("搜索片源分组").isEmpty(),
+                "Pillar 4: source search finds the results sidebar and excludes retired group restrictions");
 
         // Static icon/emoji hygiene
         String settingsSrc =
@@ -1285,9 +1286,10 @@ public final class MobileUiRedesignChecks {
 
         String controlsSrc = readUtf8(root, javaBase + "PlaybackControls.java");
         check(
-                controlsSrc.contains("getBoolean(Prefs.SUBTITLE_BILINGUAL, true)")
-                        && !controlsSrc.contains("getBoolean(Prefs.SUBTITLE_BILINGUAL, false)"),
-                "Pillar 8 reviewer guard: PlaybackControls SUBTITLE_BILINGUAL defaults to true");
+                controlsSrc.contains("tabLabels = {\"内封/外挂轨\", \"在线字幕\"}")
+                        && controlsSrc.contains("prepareSubtitleMount(stagedFile)")
+                        && !controlsSrc.contains("SUBTITLE_BILINGUAL"),
+                "Pillar 8 reviewer guard: keep local and online subtitle controls without model translation");
 
         // 6. Real-device QA regression guards (Android 16 Xiaomi 14 Ultra hands-on fixes)
         check(
@@ -1308,7 +1310,7 @@ public final class MobileUiRedesignChecks {
                                                 "[3.63GB] M- 4K.mkv",
                                                 "目不转睛",
                                                 0,
-                                                1))
+                                                0))
                         && "第 5 集 · 12:04 / 45:00"
                                 .equals(
                                         MobileHomePage.formatCleanHistoryLabel(
@@ -1316,7 +1318,7 @@ public final class MobileUiRedesignChecks {
                                                 "[2.88GB] DL-S01E05-2160p.mkv",
                                                 "大奉打更人",
                                                 4,
-                                                1))
+                                                2))
                         && "[3.63GB] M- 4K.mkv · 00:42 / 1:30:48"
                                 .equals(
                                         MobileHomePage.formatCleanHistoryLabel(
@@ -1324,7 +1326,7 @@ public final class MobileUiRedesignChecks {
                                                 "[3.63GB] M- 4K.mkv",
                                                 "目不转睛",
                                                 0,
-                                                0)),
+                                                1)),
                 "Pillar 8 device guard: MobileHomePage.formatCleanHistoryLabel purifies raw netdisk filenames while keeping progress");
 
         String homeSrc = readUtf8(root, javaBase + "MobileHomePage.java");
@@ -1499,19 +1501,21 @@ public final class MobileUiRedesignChecks {
                         && !shellSrc.contains("最近热门推荐首页")
                         && MobileCuratedDiscovery.MODULES.size() == 8
                         && detailSrc.contains("当前网站订阅中没有可播放")
-                        && detailSrc.contains("登录网站账号后，即可从已发布的线路匹配")
+                        && detailSrc.contains("登录大会员账号后，即可从已发布的线路匹配")
                         && detailSrc.contains("if (signedIn) CloudTvMobilePanel.refresh(a, true);")
                         && detailSrc.contains("else CloudTvMobilePanel.show(a);")
                         && !detailSrc.contains("暂无数据 · 请添加订阅资源")
-                        && settingsSrc.contains("ms-tmdb-key")
-                        && settingsSrc.contains("ms-tmdb-enabled")
+                        && settingsSrc.contains("ms-web-metadata")
+                        && !settingsSrc.contains("ms-tmdb-key")
+                        && !settingsSrc.contains("ms-tmdb-enabled")
                         && !settingsSrc.contains("ms-mdblist-cfg")
                         && !settingsSrc.contains("ms-home-mode")
-                        && settingsIdxSrc.contains("ms-tmdb-key")
+                        && settingsIdxSrc.contains("ms-web-metadata")
+                        && !settingsIdxSrc.contains("ms-tmdb-key")
                         && !settingsIdxSrc.contains("ms-mdblist-cfg")
                         && !settingsIdxSrc.contains("ms-home-mode")
                         && !aiEnableBlock.contains("reloadPreservingScroll"),
-                "Pillar 8 device guard: 8 curated modules fixed on Home (removed from source switcher/settings), no-source prompt clear, optional TMDB settings are discoverable, and ms-ai-enable zero-flash");
+                "Pillar 8 device guard: 8 curated modules fixed on Home (removed from source switcher/settings), no-source prompt clear, website TMDB settings are discoverable, and ms-ai-enable zero-flash");
 
         String liveSrc = readUtf8(root, javaBase + "MobileLivePage.java");
         Runnable refreshChannels = () -> {};
@@ -1805,14 +1809,12 @@ public final class MobileUiRedesignChecks {
         String accountSrc = readUtf8(root, javaBase + "AccountPanel.java");
         String danmuSrc = readUtf8(root, javaBase + "DanmuSettingsPanel.java");
         String spiderGwSrc = readUtf8(root, javaBase + "SpiderGatewayDialog.java");
-        String privacySrc = readUtf8(root, javaBase + "PrivacySpace.java");
         String cloudSyncSrc = readUtf8(root, javaBase + "CloudSyncDialog.java");
         check(
                 updateSrc.contains("MobileTheme.of(a)")
                         && accountSrc.contains("MobileTheme.of(a)")
                         && danmuSrc.contains("MobileTheme.of(")
                         && spiderGwSrc.contains("MobileTheme.of(a)")
-                        && privacySrc.contains("MobileTheme.of(a)")
                         && cloudSyncSrc.contains("MobileTheme.of(a)")
                         && !settingsSrc.contains("new AppDialog.Builder(")
                         && settingsSrc.contains("MobileBottomSheet.showHandle("),
@@ -1908,15 +1910,23 @@ public final class MobileUiRedesignChecks {
                         && imgLoaderSrc.contains("hero_posters_v1"),
                 "Pillar 8 polish guard: Home hydrates cold-start disk snapshot + Hero disk cache immediately and refreshes silently in background");
 
-        // 6. Zero-bounce, zero-stair-step Dock & Cover Hero transition choreography
+        // 6. A playable card routes straight through openListing with no poster expansion.
+        String cardEntry = posterTransSrc.substring(
+                posterTransSrc.indexOf("static void openDetailFromCard("),
+                posterTransSrc.indexOf("static boolean tryAnimatedBack("));
+        int cancel = cardEntry.indexOf("cancelActive(a);");
+        int reset = cardEntry.indexOf("clearSavedState(a);");
+        int open = cardEntry.indexOf("a.openListing(site, video);");
         check(
                 Math.abs(MobilePosterTransition.interpolatePosterCropAnchorY(0f) - 0.50f) < 0.001f
                         && Math.abs(MobilePosterTransition.interpolatePosterCropAnchorY(1f) - 0.24f)
                                 < 0.001f
                         && posterTransSrc.contains("resetPressScale(")
-                        && posterTransSrc.contains("suppressTransitionContentView")
+                        && cancel >= 0 && reset > cancel && open > reset
+                        && !cardEntry.contains("new DualMorphStageView(")
+                        && !cardEntry.contains("a.post(")
                         && !posterTransSrc.contains("lowerSheet.setVisibility(View.INVISIBLE)"),
-                "Pillar 8 polish guard: MobilePosterTransition interpolates cover crop anchor smoothly, waits for OnPreDraw layout, and never mutates visibility in dispatchDraw");
+                "Pillar 8 polish guard: clear prior transitions and open the listing directly without a poster interstitial");
 
         // 7. Non-nagging CrashReportStore reminder policy, confirmed-cached LMK purge, legacy LMK
         // preservation & per-ID prompted/dismissed persistence
@@ -2094,7 +2104,8 @@ public final class MobileUiRedesignChecks {
                 "Pillar 8 subscription guard: 2423 AES-CBC extensionless config decodes per-site JAR + Python sites, NativePythonEngine matches process bitness, and build_android_mobile builds & verifies bare libpython3.11.so link");
     }
 
-    private static void test9_AuthorFirstLaunchNoticeAndContact(Path root) throws Exception {
+    private static void test9_RetiredAuthorNotice(Path root) throws Exception {
+        // Legacy helper behavior is isolated. No activity or settings entry should invoke it.
         // 1. Canonical copy & official URL contract
         check(
                 "PILIPALA来信".equals(MobileAuthorNotice.AUTHOR_SOCIAL_NAME)
@@ -2138,7 +2149,7 @@ public final class MobileUiRedesignChecks {
                         && !c1.isUpgradeNotice()
                         && !c1.shouldShow(true, false)
                         && !c1.shouldShow(false, true),
-                "Pillar 9 author notice: shows on fresh normal launch, suppressed in Privacy Space or when another blocking overlay is active");
+                "Pillar 9 legacy helper: eligible on fresh launch except in Privacy Space or with an overlay");
         c1.markShown();
         check(
                 !c1.shouldShow(false, false)
@@ -2150,7 +2161,7 @@ public final class MobileUiRedesignChecks {
         MobileAuthorNotice.Controller cUpgrade = new MobileAuthorNotice.Controller(store, 104);
         check(
                 cUpgrade.shouldShow(false, false) && cUpgrade.isUpgradeNotice(),
-                "Pillar 9 author notice: automatically re-shows once after every app versionCode upgrade");
+                "Pillar 9 legacy helper: a new versionCode is eligible once");
         cUpgrade.markShown();
         check(
                 !new MobileAuthorNotice.Controller(store, 104).shouldShow(false, false)
@@ -2183,55 +2194,42 @@ public final class MobileUiRedesignChecks {
                         && !MobileAuthorNotice.isTrustedOfficialUrl(""),
                 "Pillar 9 author notice: isTrustedOfficialUrl permits only HTTPS marcotv.wlj9919.top paths and exact official Tencent channel");
 
-        // 5. Settings search index coverage for all social platforms, channel, donate & site
-        String[] socialQueries = {"PILIPALA来信", "小红书", "B站", "抖音", "公众号", "视频号", "反馈"};
-        boolean allSocialHits = true;
-        for (String q : socialQueries) {
-            if (!hasHit(
-                    MobileSettingsIndex.search(q),
-                    MobileSettingsIndex.SUB_STORAGE,
-                    "ms-author-social")) {
-                allSocialHits = false;
+        // 5. The current settings search must not surface the retired author entries.
+        boolean hasContactRow = false;
+        for (MobileSettingsIndex.Entry entry : MobileSettingsIndex.all()) {
+            if (entry.key.startsWith("ms-official-") || entry.key.equals("ms-author-social")) {
+                hasContactRow = true;
             }
         }
         check(
-                allSocialHits
-                        && hasHit(
-                                MobileSettingsIndex.search("交流频道"),
-                                MobileSettingsIndex.SUB_STORAGE,
-                                "ms-official-channel")
-                        && hasHit(
-                                MobileSettingsIndex.search("Marco交流区"),
-                                MobileSettingsIndex.SUB_STORAGE,
-                                "ms-official-channel")
-                        && hasHit(
-                                MobileSettingsIndex.search("捐赠"),
-                                MobileSettingsIndex.SUB_STORAGE,
-                                "ms-official-donate")
-                        && hasHit(
-                                MobileSettingsIndex.search("marcotv.wlj9919.top"),
-                                MobileSettingsIndex.SUB_STORAGE,
-                                "ms-official-site")
+                !hasContactRow
+                        && hasHit(MobileSettingsIndex.search("版本"),
+                                MobileSettingsIndex.SUB_STORAGE, "ms-version")
+                        && hasHit(MobileSettingsIndex.search("更新"),
+                                MobileSettingsIndex.SUB_STORAGE, "ms-updates")
                         && Prefs.KEYS.length == 46,
-                "Pillar 9 settings contact: search index resolves social handles, official channel, donation, and website while preserving Prefs.KEYS=46");
+                "Pillar 9: Settings keeps version and update search without obsolete author/donation entries");
 
         // 6. Source wiring checks across MainActivity, CrashReportDialog, and MobileSettingsScreen
         String javaBase = "android-mobile/src/main/java/com/cloud/movie/";
         String mainSrc = readUtf8(root, javaBase + "MainActivity.java");
         String crashSrc = readUtf8(root, javaBase + "CrashReportDialog.java");
         String settingsSrc = readUtf8(root, javaBase + "MobileSettingsScreen.java");
+        String updateSrc = readUtf8(root, javaBase + "UpdateScreen.java");
         check(
-                mainSrc.contains("MobileAuthorNotice.shouldShowFirstLaunch(")
-                        && mainSrc.contains("MobileAuthorNotice.maybeShowFirstLaunch(")
-                        && mainSrc.contains("MobileAuthorNotice.dismissActive()")
-                        && crashSrc.contains("MobileAuthorNotice.isShowing()")
-                        && !settingsSrc.contains("\"ms-grp-contact\"")
-                        && settingsSrc.contains("\"ms-author-social\"")
-                        && settingsSrc.contains("\"ms-official-channel\"")
-                        && settingsSrc.contains("\"ms-official-donate\"")
-                        && settingsSrc.contains("\"ms-official-site\"")
-                        && settingsSrc.contains("MobileAuthorNotice.showContactSheet("),
-                "Pillar 9 wiring: MainActivity first-launch/destroy, CrashReportDialog guard, and single-entry MobileSettingsScreen contact/channel/donate entries are all connected");
+                !mainSrc.contains("MobileAuthorNotice.")
+                        && mainSrc.contains("UpdateManager.get(this).consumeNotice()")
+                        && mainSrc.contains("RemoteNoticeManager.isAnyDialogShowing()")
+                        && mainSrc.contains("RemoteNoticeManager.get(this).onActivityDestroyed(this)")
+                        && !crashSrc.contains("MobileAuthorNotice.maybeShowFirstLaunch("),
+                "Pillar 9: startup keeps updates and remote notices without an author popup");
+        check(
+                !settingsSrc.contains("\"ms-grp-contact\"")
+                        && !settingsSrc.contains("\"ms-author-social\"")
+                        && !settingsSrc.contains("\"ms-official-")
+                        && !settingsSrc.contains("MobileAuthorNotice.")
+                        && !updateSrc.contains("MobileAuthorNotice."),
+                "Pillar 9: settings and updates contain no author contact or donation actions");
     }
 
     private static void test10_TabletAndFoldableDockPositions(Path root) throws Exception {
@@ -2295,19 +2293,19 @@ public final class MobileUiRedesignChecks {
         // 4. Settings index cleanup (Scheme 3 removed legacy Dock/frosted-glass/wallpaper controls)
         check(
                 !hasHit(
-                                MobileSettingsIndex.search("dock", true, true),
+                                MobileSettingsIndex.search("dock", true),
                                 MobileSettingsIndex.SUB_APPEARANCE,
                                 "ms-tablet-dock-pos")
                         && !hasHit(
-                                MobileSettingsIndex.search("毛玻璃", true, true),
+                                MobileSettingsIndex.search("毛玻璃", true),
                                 MobileSettingsIndex.SUB_APPEARANCE,
                                 "ms-glass-toggle")
                         && !hasHit(
-                                MobileSettingsIndex.search("壁纸", true, true),
+                                MobileSettingsIndex.search("壁纸", true),
                                 MobileSettingsIndex.SUB_APPEARANCE,
                                 "ms-wallpaper")
                         && !hasHit(
-                                MobileSettingsIndex.search("底栏", true, true),
+                                MobileSettingsIndex.search("底栏", true),
                                 MobileSettingsIndex.SUB_APPEARANCE,
                                 "ms-nav-scroll"),
                 "Pillar 10 cleanup: MobileSettingsIndex omits legacy Dock, frosted-glass, and wallpaper settings");
@@ -2917,7 +2915,7 @@ public final class MobileUiRedesignChecks {
         test6_MobileMotionPhysicsAndBenchmark();
         test7_UxFirstPrinciplesStateLogic();
         test8_StaticUxHygieneAndReviewerGuards(root);
-        test9_AuthorFirstLaunchNoticeAndContact(root);
+        test9_RetiredAuthorNotice(root);
         test10_TabletAndFoldableDockPositions(root);
         test11_CornerHudPositionAndHudButtonCustomization(root);
         test12_TenPointMobileUxOverhaul(root);
@@ -3097,7 +3095,8 @@ public final class MobileUiRedesignChecks {
                 MobilePlayerHudButtons.resolveEditableButtons(
                         "", Prefs.DEFAULT_PLAYER_BUTTON_ORDER);
         check(
-                MobilePlayerHudButtons.add(editable, "quality")
+                editable.contains("quality")
+                        && !MobilePlayerHudButtons.add(editable, "quality")
                         && MobilePlayerHudButtons.add(editable, "cast-tool")
                         && MobilePlayerHudButtons.remove(editable, "speed")
                         && MobilePlayerHudButtons.move(editable, editable.size() - 1, -1),
@@ -3191,7 +3190,7 @@ public final class MobileUiRedesignChecks {
 
         check(
                 !java.util.Arrays.asList(Prefs.KEYS).contains(Prefs.FOLDABLE_TABLETOP_SPLIT_HUD)
-                        && !MobileSettingsIndex.search("折叠", false, false).isEmpty(),
+                        && !MobileSettingsIndex.search("折叠", false).isEmpty(),
                 "Pillar 12: FOLDABLE_TABLETOP_SPLIT_HUD stays outside Prefs.KEYS and is searchable");
 
         // Regression checks for tablet no-hero header scroll translation & TV-series HD poster
@@ -3334,17 +3333,18 @@ public final class MobileUiRedesignChecks {
                         && danmuSrc.contains("makeLinearSlider("),
                 "Pillar 12 (Item 3): DanmuSettingsPanel clips scroll viewport cleanly below header and uses SeekBar sliders");
 
-        // Items 4 & 5: Multi-depot sync search + One-Tap Search All + default split 2+ column grid
+        // Items 4 & 5: published website catalog + default split 2+ column grid
         String searchSrc = readUtf8(root, javaBase + "MobileSearchPage.java");
         check(
                 MobileSearchPage.DEFAULT_SEARCH_SIDEBAR
                         && MobileSearchPage.resolveSearchGridColumns(260f) == 2
                         && MobileSearchPage.resolveSearchGridColumns(400f) == 3
                         && MobileSearchPage.resolveSearchGridColumns(600f) == 4
-                        && searchSrc.contains("\"search-multi-source-btn\"")
-                        && searchSrc.contains("\"search-all-depots-btn\"")
-                        && searchSrc.contains("ownerConfig"),
-                "Pillar 12 (Items 4-5): MobileSearchPage defaults to left-right split grid with multi-depot search & one-tap search all");
+                        && !searchSrc.contains("\"search-multi-source-btn\"")
+                        && !searchSrc.contains("\"search-all-depots-btn\"")
+                        && searchSrc.contains("collectAvailableSearchableSites(a, activeConfig)")
+                        && searchSrc.contains("SourceController.available(a, cfg, s)"),
+                "Pillar 12 (Items 4-5): MobileSearchPage uses the active website catalog and left-right split grid");
 
         // Item 6: Bounded source name width on Home header
         check(
@@ -3378,6 +3378,12 @@ public final class MobileUiRedesignChecks {
         boolean allKeysPresent = true;
         String missingKey = "";
         for (MobileSettingsIndex.Entry entry : MobileSettingsIndex.all()) {
+            if (entry.subPage == MobileSettingsIndex.SUB_ACCOUNT
+                    && "ms-account".equals(entry.key)
+                    && settingsSrc.contains("if (subPage == MobileSettingsIndex.SUB_ACCOUNT)")
+                    && settingsSrc.contains("MobileAccountPage.open(shell.a);")) {
+                continue; // Separate account page, not a scroll target in the settings form.
+            }
             if (!settingsSrc.contains("\"" + entry.key + "\"")) {
                 allKeysPresent = false;
                 missingKey = entry.key;
@@ -3714,12 +3720,14 @@ public final class MobileUiRedesignChecks {
                         && PluginDialogStyler.isExemptTagForTest("mobile-drawer"),
                 "Pillar 14: AccountPanel replaces LoginShow with mobile bottom sheet & wires netdisk-sync-all-sources");
         check(
-                settingsSrc.contains("CloudSyncDialog.compactSettingsBadge(a)")
+                settingsSrc.contains("CloudTvSession.get(a).username()")
+                        && settingsSrc.contains("\"ms-grp-account\"")
+                        && settingsSrc.contains("MobileAccountPage.open(a)")
                         && settingsSrc.contains("showPlaybackAvSheet(")
                         && settingsSrc.contains("showPlaybackExtraSheet(")
-                        && settingsSrc.contains("buildCompactContactGridCard(")
+                        && !settingsSrc.contains("buildCompactContactGridCard(")
                         && !settingsSrc.contains("\"ms-netdisk-sync-all\""),
-                "Pillar 14: MobileSettingsScreen uses compact status badge, focused playback sheets, 2x2 contact grid & cookie sync row");
+                "Pillar 14: account status and playback sheets stay available without the old contact grid or cookie sync row");
 
         // 4. Global 4-category curated Hero (decoupled from active CMS site) & dynamic curated
         // topics
@@ -4359,7 +4367,7 @@ public final class MobileUiRedesignChecks {
 
     private static void test16_MultiPlatformRatingBadgesAndNetdiskLogout(Path root)
             throws Exception {
-        // 1. Prefs invariant: Prefs.KEYS strictly 46, all 4 rating toggles live in MOBILE_KEYS
+        // 1. Preserve the four legacy local rating keys for existing installations.
         Set<String> mobileKeySet = new HashSet<>(Arrays.asList(Prefs.MOBILE_KEYS));
         check(
                 Prefs.KEYS.length == 46
@@ -4367,7 +4375,7 @@ public final class MobileUiRedesignChecks {
                         && mobileKeySet.contains(Prefs.DETAIL_RATING_TMDB)
                         && mobileKeySet.contains(Prefs.DETAIL_RATING_MDBLIST)
                         && mobileKeySet.contains(Prefs.DETAIL_RATING_RT),
-                "Wave16 Ratings: Prefs.KEYS remains 46 and all 4 detail rating toggles live in MOBILE_KEYS");
+                "Wave16 Ratings: Prefs.KEYS remains 46 and MOBILE_KEYS retains the four legacy detail rating keys");
 
         // 2. MDBList v1 + legacy score, Rotten Tomatoes, Popcorn audience, nested ids & extras
         TrackingRatingService.MultiRating mr = new TrackingRatingService.MultiRating();
@@ -4456,16 +4464,48 @@ public final class MobileUiRedesignChecks {
                 hasHit(
                                 MobileSettingsIndex.search("烂番茄"),
                                 MobileSettingsIndex.SUB_SERVICES,
-                                "ms-detail-ratings")
+                                "ms-web-metadata")
                         && hasHit(
                                 MobileSettingsIndex.search("MDBList"),
                                 MobileSettingsIndex.SUB_SERVICES,
-                                "ms-mdblist-key")
+                                "ms-web-metadata")
                         && hasHit(
                                 MobileSettingsIndex.search("评分铭牌"),
                                 MobileSettingsIndex.SUB_SERVICES,
-                                "ms-detail-ratings"),
-                "Wave16 Ratings: MobileSettingsIndex exposes ms-detail-ratings and ms-mdblist-key");
+                                "ms-web-metadata"),
+                "Wave16 Ratings: MobileSettingsIndex routes all rating queries to website metadata");
+        String mobileDir = "android-mobile/src/main/java/com/cloud/movie/";
+        String settings = readUtf8(root, mobileDir + "MobileSettingsScreen.java");
+        String account = readUtf8(root, mobileDir + "MobileAccountPage.java");
+        String metadataPanel = account.substring(account.indexOf("} else if (section == MEDIA) {"),
+                account.indexOf("} else if (section == DEVICES || section == REVOKE) devices();"));
+        check(hasHit(MobileSettingsIndex.search("TMDB"), MobileSettingsIndex.SUB_SERVICES,
+                        "ms-web-metadata")
+                        && settings.contains("MobileAccountPage.openMedia(a)")
+                        && settings.contains("\"ms-web-metadata\"")
+                        && metadataPanel.contains("MobileWebsiteMetadata value = session.metadata()")
+                        && metadataPanel.contains("mode(value.tmdbMode),PURPLE,null)")
+                        && metadataPanel.contains("mode(value.listMode),PURPLE,null)")
+                        && metadataPanel.contains("MobileRatingBadges.settingsSummary(a),BLUE,null)")
+                        && metadataPanel.contains("网站管理员统一配置，所有账号共用")
+                        && !metadataPanel.contains("当前账号的网站设置")
+                        && metadataPanel.contains("刷新网站设置")
+                        && metadataPanel.contains("this::refresh")
+                        && !metadataPanel.contains("EditText")
+                        && !metadataPanel.contains("toggle("),
+                "Wave16 Ratings: read-only website TMDB, MDBList and rating status with a refresh action");
+        String badgePolicy = readUtf8(root, mobileDir + "MobileRatingBadges.java");
+        check(badgePolicy.contains("MobileAccountPage.openMedia(a, onSettingsChanged)")
+                        && badgePolicy.contains("查看评分配置")
+                        && badgePolicy.contains("网站管理员配置 TMDB")
+                        && badgePolicy.contains("网站管理员配置 MDBList")
+                        && !badgePolicy.contains("请在网站配置")
+                        && badgePolicy.contains("TmdbService.website(a)")
+                        && !badgePolicy.contains("Prefs.DETAIL_RATING_")
+                        && !readUtf8(root, mobileDir + "TmdbService.java").contains("Prefs.SECRET_TMDB_API_KEY")
+                        && !readUtf8(root, mobileDir + "TrackingRatingService.java").contains("Prefs.SECRET_MDBLIST_API_KEY")
+                        && readUtf8(root, mobileDir + "MobileDetailScreen.java").contains("MobileAccountPage.openMedia("),
+                "Wave16 Ratings: details and service lookups use only the website settings");
 
         // 5. Netdisk Logout Completeness: recursive JSON scrub + plaintext delete +
         // anti-resurrection

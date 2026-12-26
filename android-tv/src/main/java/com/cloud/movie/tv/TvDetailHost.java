@@ -1033,7 +1033,7 @@ final class TvDetailHost {
         String doubanId = TvCrossSourceHistoryMerger.resolveDoubanId(a, site, video);
         String year = WatchHistory.sanitizeMediaYear(video.year);
         TvCrossSourceHistoryMerger.BookmarkMatchResult result = TvCrossSourceHistoryMerger.findBestBookmarkForVideo(
-                a.watchHistory(),
+                ViewingLibrary.resumeHistory(a, site, video, a.watchHistory()),
                 site,
                 video,
                 tmdbKey,

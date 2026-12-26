@@ -1023,6 +1023,7 @@ final class NetdiskAuthService {
         try {
             conn.setRequestMethod("GET");
             conn.setInstanceFollowRedirects(false);
+            conn.setUseCaches(false);
             conn.setConnectTimeout(Math.min(12_000, timeoutMs));
             conn.setReadTimeout(timeoutMs);
             if (headers != null) {
@@ -1049,6 +1050,7 @@ final class NetdiskAuthService {
             conn.setRequestMethod("POST");
             conn.setDoOutput(true);
             conn.setInstanceFollowRedirects(false);
+            conn.setUseCaches(false);
             conn.setConnectTimeout(timeoutMs);
             conn.setReadTimeout(timeoutMs);
             if (headers != null) {

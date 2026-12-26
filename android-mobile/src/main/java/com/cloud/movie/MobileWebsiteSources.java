@@ -19,9 +19,32 @@ final class MobileWebsiteSources {
     private static SharedPreferences state(MainActivity a){return a.getSharedPreferences("cloudtv_mobile_selection",0);}
     static String selected(MainActivity a){String k=scope(a);return k.isEmpty()?"":state(a).getString(k,"");}
     static boolean valid(MainActivity a,Cms.Site site){return !a.privateMode&&a.config!=null&&a.config.sites.contains(site)&&allowed(site);}
+    // Managed selections live outside the legacy preference file. Do not restore the failed
+    // site from that second file (or a renamed copy) during a cache/network refresh.
+    static String startupSelection(Cms.Config cfg, String owner, long gen, String prior, String skipped) {
+        if (cfg == null) return "";
+        cfg.depots = new org.json.JSONArray();
+        String next = "";
+        for (Cms.Site site : cfg.sites) {
+            CloudTvManagedSites.remember(owner, site, gen);
+            if (!allowed(site) || (!skipped.isEmpty() && CloudTvManagedSites.matchesStored(site, skipped))) continue;
+            if (next.isEmpty() || CloudTvManagedSites.matchesStored(site, prior)) next = site.key;
+        }
+        return next;
+    }
+    static String retrySite(Cms.Config cfg, String skipped) {
+        if (cfg != null && skipped != null && !skipped.isEmpty()) {
+            for (Cms.Site site : cfg.sites) {
+                if (CloudTvManagedSites.matchesStored(site, skipped) && allowed(site)) return site.key;
+            }
+        }
+        return "";
+    }
     static void install(MainActivity a,String owner,long gen,Cms.Config cfg,String label){
         if(a.privateMode||!owner.equals(scope(a))||gen!=CloudTvSession.get(a).generation())return;
-        String prior=selected(a),next="";if(cfg!=null){cfg.depots=new org.json.JSONArray();for(Cms.Site s:cfg.sites){CloudTvManagedSites.remember(owner,s,gen);if(allowed(s)&&(next.isEmpty()||s.key.equals(prior)))next=s.key;}}
+        String prior = selected(a);
+        String skipped = a.prefs.getString(Prefs.RECOVERED_SKIP_SITE, "");
+        String next = startupSelection(cfg, owner, gen, prior, skipped);
         if(!prior.equals(next))state(a).edit().putString(owner,next).apply();
         boolean changed=a.config!=null && (cfg==null||!java.util.Objects.equals(a.config.raw,cfg.raw));
         a.config=cfg;a.configOrigin="";a.cloudCatalogLabel=label;
@@ -32,8 +55,15 @@ final class MobileWebsiteSources {
         if(owner.isEmpty() || gen!=CloudTvSession.get(a).generation() || cfg!=a.config || !valid(a,site)){
             a.toast("此线路已更新，请重新选择");return;
         }
+        if (CloudTvManagedSites.matchesStored(site, a.prefs.getString(Prefs.RECOVERED_SKIP_SITE, ""))) {
+            a.prefs.edit().remove(Prefs.RECOVERED_SKIP_SITE).apply();
+        }
         state(a).edit().putString(owner,site.key).apply();
-        a.back.clear();a.open(new MainActivity.Screen(()->a.contentHome(site)),false);
+        // The account screen can be above the settings tab. Activating a site
+        // must select Home as well as persist the preference.
+        a.back.clear();
+        MobileShell.syncFromRootTab(MobileRootShell.TAB_HOME);
+        MobileRootShell.openTab(a, MobileRootShell.TAB_HOME);
     }
     static void choose(MainActivity a){
         String owner=scope(a);if(owner.isEmpty()){account(a);return;}

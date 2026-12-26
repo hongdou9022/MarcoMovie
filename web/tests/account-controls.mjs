@@ -1,3 +1,4 @@
+import { authHeaders, webLogin } from "./web-auth.mjs";
 import assert from "node:assert/strict";
 import { randomBytes } from "node:crypto";
 import { readFile } from "node:fs/promises";
@@ -16,7 +17,7 @@ export async function checkAccountControls({bundle, check}) {
   async function call(path, method = "GET", body, token) {
     const r = await mf.dispatchFetch("http://localhost/api/v2/" + path, {
       method,
-      headers: { ...(token ? {Authorization: "Bearer " + token} : {}),
+      headers: { ...authHeaders(token),
         ...(body !== undefined ? {"Content-Type":"application/json"} : {}) },
       ...(body !== undefined ? {body:JSON.stringify(body)} : {}),
     });
@@ -56,33 +57,34 @@ export async function checkAccountControls({bundle, check}) {
     const name = concurrent[0].status === 201 ? "one" : "two";
     const login = (username,password=pw) => call("auth/login","POST",
       {username,password,clientKind:"windows",installationId:"synthetic-"+username});
-    const adminToken = (await login(name)).body.accessToken;
-    await rejectsPassword("admin/users",{username:"member",password:short},adminToken);
-    await rejectsPassword("admin/users",{username:"member",password:tooLong},adminToken);
-    const user = (await call("admin/users","POST",{username:"member",password:pw},adminToken)).body.id;
+    const browser = password => webLogin(mf, { username:name, password }, "http://localhost");
+    const adminAuth = await browser(pw);
+    await rejectsPassword("admin/users",{username:"member",password:short},adminAuth);
+    await rejectsPassword("admin/users",{username:"member",password:tooLong},adminAuth);
+    const user = (await call("admin/users","POST",{username:"member",password:pw},adminAuth)).body.id;
     const loginA = (await login("member")).body;
-    assert.equal((await call("admin/users","POST",{username:"admin2",password:pw,role:"admin"},adminToken)).status,400);
-    assert.equal((await call("admin/users/"+user,"PATCH",{role:"admin"},adminToken)).status,400);
-    assert.equal((await call("admin/users/"+admin,"DELETE",undefined,adminToken)).status,403);
-    assert.equal((await call("admin/users/"+admin+"/password","POST",{newPassword:next},adminToken)).status,403);
+    assert.equal((await call("admin/users","POST",{username:"admin2",password:pw,role:"admin"},adminAuth)).status,400);
+    assert.equal((await call("admin/users/"+user,"PATCH",{role:"admin"},adminAuth)).status,400);
+    assert.equal((await call("admin/users/"+admin,"DELETE",undefined,adminAuth)).status,403);
+    assert.equal((await call("admin/users/"+admin+"/password","POST",{newPassword:next},adminAuth)).status,403);
     assert.equal((await call("admin/users/"+user+"/password","POST",{newPassword:next},loginA.accessToken)).status,403);
     check(true, "admin immutable; member cannot escalate or use reset");
-    await rejectsPassword("admin/users/"+user+"/password",{newPassword:short},adminToken);
+    await rejectsPassword("admin/users/"+user+"/password",{newPassword:short},adminAuth);
     assert.equal((await call("me","GET",undefined,loginA.accessToken)).status,200);
-    assert.equal((await call("admin/users/"+user+"/password","POST",{newPassword:next},adminToken)).status,200);
+    assert.equal((await call("admin/users/"+user+"/password","POST",{newPassword:next},adminAuth)).status,200);
     assert.equal((await call("me","GET",undefined,loginA.accessToken)).status,401);
     assert.equal((await call("auth/refresh","POST",{refreshToken:loginA.refreshToken})).status,401);
     assert.equal((await login("member")).status,401);
     assert.equal((await login("member",next)).status,200);
-    assert.equal((await call("me","GET",undefined,adminToken)).status,200);
+    assert.equal((await call("me","GET",undefined,adminAuth)).status,200);
     check(true, "admin resets only VIP; old password and sessions gone; administrator session remains active");
     const change = newPassword => ({currentPassword:pw,newPassword});
-    await rejectsPassword("me/password",change(short),adminToken);
-    assert.equal((await call("me/password","POST",change(next),adminToken)).status,200);
-    const renewed = (await login(name,next)).body.accessToken;
+    await rejectsPassword("me/password",change(short),adminAuth);
+    assert.equal((await call("me/password","POST",change(next),adminAuth)).status,200);
+    const renewed = await browser(next);
     const longest = tooLong.slice(0,256);
     assert.equal((await call("me/password","POST",{currentPassword:next,newPassword:longest},renewed)).status,200);
-    assert.equal((await login(name,longest)).status,200);
+    await browser(longest);
     check(true,"Password policy accepts 7 and rejects 6 for setup, member creation, reset and self-change; upper limit remains 256");
   } finally {
     await mf.dispose();

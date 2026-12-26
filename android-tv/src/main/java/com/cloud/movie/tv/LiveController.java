@@ -345,11 +345,31 @@ final class LiveController {
     }
 
     static String liveFeedId(LiveCatalog.Source source) {
+        if (source.selectionKey().startsWith("ct_")) return source.selectionKey();
+        return legacyFeedId(source);
+    }
+
+    private static String legacyFeedId(LiveCatalog.Source source) {
         String identity = source.origin + "\n" + source.name + "\n" + source.url;
         return java.util
                 .UUID
                 .nameUUIDFromBytes(identity.getBytes(java.nio.charset.StandardCharsets.UTF_8))
                 .toString();
+    }
+
+    // Translate old local switches on read. Persist the new keys only on an explicit save.
+    static java.util.Set<String> disabledFeedKeys(
+            List<LiveCatalog.Source> sources, java.util.Set<String> old) {
+        java.util.Set<String> result = new java.util.LinkedHashSet<>(old);
+        for (LiveCatalog.Source source : sources) {
+            if (!source.selectionKey().startsWith("ct_")) continue;
+            String legacy = legacyFeedId(source);
+            if (old.contains(legacy)) {
+                result.remove(legacy);
+                result.add(liveFeedId(source));
+            }
+        }
+        return result;
     }
 
     // Both the subscription switcher and playback must resolve relative paths from
@@ -380,7 +400,9 @@ final class LiveController {
                         ? java.util.Collections.emptySet()
                         : a.prefs.getStringSet(
                                 Prefs.TV_DISABLED_LIVE_FEEDS, java.util.Collections.emptySet());
-        for (LiveCatalog.Source feed : subscriptionFeeds(a)) {
+        List<LiveCatalog.Source> feeds = subscriptionFeeds(a);
+        if (!disabled.isEmpty()) disabled = disabledFeedKeys(feeds, disabled);
+        for (LiveCatalog.Source feed : feeds) {
             if (disabled.isEmpty() || !disabled.contains(liveFeedId(feed))) out.add(feed);
         }
         if (a.config != null && a.config.sites != null) {

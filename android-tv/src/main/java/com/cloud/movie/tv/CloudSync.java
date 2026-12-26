@@ -1,5 +1,6 @@
 package com.cloud.movie.tv;
 
+import com.cloud.movie.sync.LanLibrary;
 import com.google.gson.JsonElement;
 import com.google.gson.JsonObject;
 import com.google.gson.JsonParser;
@@ -736,6 +737,7 @@ final class CloudSync {
         Tombstones tombs = Tombstones.read(tombstonesJson);
         JSONArray histArr = new JSONArray();
         for (WatchHistory.Entry e : history) {
+            if (!LanLibrary.publicKey(e.site)) continue;
             try {
                 histArr.put(e.json());
             } catch (JSONException ex) {
@@ -744,6 +746,7 @@ final class CloudSync {
         }
         JSONArray favArr = new JSONArray();
         for (Favorites.Entry f : favs) {
+            if (!LanLibrary.publicKey(f.site)) continue;
             try {
                 long favTs = Math.max(1L, tombs.get("add:" + f.key()));
                 favArr.put(f.json().put("updated", favTs).put("addedAt", favTs));
@@ -760,7 +763,7 @@ final class CloudSync {
                             .put("updatedAt", now)
                             .put("watch_history", histArr)
                             .put("favorites", favArr)
-                            .put("tombstones", tombs.toJsonObject());
+                            .put("tombstones", LanLibrary.markers(tombs.toJsonObject()));
             if (syncSubscriptions) {
                 JSONArray subsArr = new JSONArray();
                 if (localSubscriptions != null) {
@@ -850,7 +853,7 @@ final class CloudSync {
                 if (SCHEMA.equals(schema) && root.optInt("version", 1) > VERSION) {
                     throw new IllegalArgumentException("同步文件版本较新，请升级电视端后再同步");
                 }
-                JSONObject remoteTombObj = root.optJSONObject("tombstones");
+                JSONObject remoteTombObj = LanLibrary.markers(root.optJSONObject("tombstones"));
                 rawRemoteTombsObj = remoteTombObj;
                 if (remoteTombObj != null) {
                     if (syncHistory) {
@@ -879,6 +882,7 @@ final class CloudSync {
                         hArr = new JSONArray((String) rawH);
                     }
                 }
+                hArr = LanLibrary.rows(hArr);
                 rawRemoteHistArray = hArr;
                 if (syncHistory && hArr != null) {
                     remoteHist = parseRemoteHistory(hArr);
@@ -891,6 +895,7 @@ final class CloudSync {
                         fArr = new JSONArray((String) rawF);
                     }
                 }
+                fArr = LanLibrary.rows(fArr);
                 rawRemoteFavsArray = fArr;
                 if (syncHistory && fArr != null) {
                     parseRemoteFavorites(fArr, remoteFavs, remoteFavAdded);

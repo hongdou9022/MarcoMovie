@@ -722,6 +722,7 @@ final class MobileDynamicPill {
         private int lastBoundSiteCount = -1;
         private int lastBoundDriveCount = -1;
         private boolean lastBoundUcTvReady = false;
+        private boolean lastBoundUcLoggedIn = false;
         private String lastBoundFavoritesRaw = null;
         private List<Favorites.Entry> cachedFavorites = java.util.Collections.emptyList();
 
@@ -1390,8 +1391,10 @@ final class MobileDynamicPill {
                     ? shell.activeSite.key
                     : "";
             int totalSites = a.config != null && a.config.sites != null ? a.config.sites.size() : 0;
-            int drives = NetdiskStore.loggedInCount(a);
-            boolean ucTvReady = NetdiskStore.hasUcTvCredential(a);
+            NetdiskStore.KeyValueStore personal = NetdiskStore.personalStore(a);
+            int drives = NetdiskStore.loggedInCount(personal);
+            boolean ucTvReady = NetdiskStore.hasUcTvCredential(personal);
+            boolean ucLoggedIn = NetdiskStore.isLoggedIn(personal, "uc");
             String favRaw = a.prefs != null ? a.prefs.getString(Prefs.FAVORITES, "[]") : "[]";
 
             if (!siteKey.equals(lastBoundSiteKey) || totalSites != lastBoundSiteCount) {
@@ -1409,17 +1412,18 @@ final class MobileDynamicPill {
                         totalSites > 0 ? String.format(Locale.US, "%d 站", totalSites) : "换源");
             }
 
-            if (drives != lastBoundDriveCount || ucTvReady != lastBoundUcTvReady) {
+            if (drives != lastBoundDriveCount || ucTvReady != lastBoundUcTvReady || ucLoggedIn != lastBoundUcLoggedIn) {
                 lastBoundDriveCount = drives;
                 lastBoundUcTvReady = ucTvReady;
+                lastBoundUcLoggedIn = ucLoggedIn;
                 cloudTitleView.setText("云盘中心");
                 cloudSubView.setText(
                         ucTvReady
-                                ? "已开 UC TV 多端加速 · 自动同步"
+                                ? (ucLoggedIn ? "普通 UC 和 TV 加速均已配置" : "TV 加速需先登录普通 UC")
                                 : (drives > 0 ? "管理网盘 Cookie 与多端加速" : "登录夸克 / UC / 阿里云盘"));
                 cloudStatusBadge.setText(
                         ucTvReady
-                                ? "多端加速"
+                                ? (ucLoggedIn ? "已配置" : "待登录")
                                 : (drives > 0 ? ("已登 " + drives) : "去登录"));
             }
 

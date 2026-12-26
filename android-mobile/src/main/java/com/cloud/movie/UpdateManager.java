@@ -16,7 +16,8 @@ import org.json.JSONObject;
 final class UpdateManager {
     static final class Release extends UpdateRelease {
         Release(JSONObject o, String channel, boolean mobile) throws Exception {
-            super(o, channel, mobile);
+            super(o, channel, mobile,
+                    android.os.Process.is64Bit() ? "arm64-v8a" : "armeabi-v7a");
         }
     }
 
@@ -233,21 +234,6 @@ final class UpdateManager {
 
     String mode() {
         return prefs.getString("mode", "notify");
-    }
-
-    boolean preferGithub() {
-        return prefs.getBoolean(Prefs.UPDATE_PREFER_GITHUB, false);
-    }
-
-    synchronized void setPreferGithub(boolean prefer) {
-        if (prefer == preferGithub()) return;
-        prefs.edit().putBoolean(Prefs.UPDATE_PREFER_GITHUB, prefer).apply();
-        routeGeneration++;
-        if (checkState == CHECK_FAILED) {
-            checkState = CHECK_IDLE;
-        }
-        lastSuccessfulCheckAtMs = 0L;
-        changed();
     }
 
     static String installedVersion(Context c) {
@@ -543,15 +529,13 @@ final class UpdateManager {
 
             if (!valid) {
                 ensureSpaceForResume(dir, r.size, part.isFile() ? part.length() : 0L);
-                String[] sources = UpdatePolicy.reorderDownloads(r.downloads, preferGithub());
+                String[] sources = r.downloads;
                 for (int source = 0; source < sources.length && !valid; source++) {
                     for (int attempt = 0; attempt < 2 && part.length() < r.size; attempt++) {
                         if (cancel) throw new InterruptedIOException();
                         ensureSpaceForResume(dir, r.size, part.isFile() ? part.length() : 0L);
                         message =
-                                (sources[source].startsWith(UpdatePolicy.MIRROR)
-                                                ? "正在从镜像站下载 "
-                                                : "正在从 GitHub 下载 ")
+                                "正在从 CloudTV 下载 "
                                         + r.version;
                         changed();
                         try {
@@ -786,18 +770,11 @@ final class UpdateManager {
     JSONObject readRelease(String channel) throws Exception {
         Exception failure = null;
         boolean mobile = mobileEdition();
-        int installed = packageEnv.installedCode(context);
-        for (String address : UpdatePolicy.feeds(channel, mobile, preferGithub())) {
+        for (String address : UpdatePolicy.feeds(channel, mobile)) {
             if (cancel) throw new InterruptedIOException();
-            if (UpdatePolicy.shouldSkipLegacyFeed(address, installed)) continue;
             try {
                 JSONObject data = new JSONObject(new String(readFeed(address), "UTF-8"));
-                Release parsed = new Release(data, channel, mobile);
-                if (!data.has("platform")
-                        && failure != null
-                        && !UpdatePolicy.newer(parsed.code, installed)) {
-                    continue;
-                }
+                new Release(data, channel, mobile);
                 return data;
             } catch (Exception e) {
                 failure = e;

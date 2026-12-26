@@ -44,6 +44,23 @@ final class TvRouteHistory {
         return LibraryWire.label("site\n" + site + "\n" + net);
     }
 
+    // A promoted duplicate can use prior observations on this account and network.
+    // Never copy samples between keys or change the active plugin grant.
+    private static JSONArray samples(SharedPreferences prefs, Cms.Site site, String net, String line) {
+        JSONArray rows = PlaybackRouteStats.load(prefs, line == null
+                ? siteKey(site.key, net) : key(site.key, line, net));
+        int split = site.key.indexOf("@ct_");
+        if (split > 3 && site.key.startsWith("ct@") && site.alternateKeys.length > 0) {
+            String owner = site.key.substring(0, split + 1);
+            for (String alias : site.alternateKeys) {
+                String other = owner + alias;
+                String id = line == null ? siteKey(other, net) : key(other, line, net);
+                if (prefs.contains(id)) rows = PlaybackRouteStats.merge(rows, PlaybackRouteStats.load(prefs, id));
+            }
+        }
+        return rows;
+    }
+
     private static SharedPreferences prefs(MainActivity a) {
         return a.getSharedPreferences("tv.al14.route.stats", Context.MODE_PRIVATE);
     }
@@ -125,7 +142,7 @@ final class TvRouteHistory {
                 if (SourcePreferences.isPreferred(host, site)) {
                     value = 101;
                 } else {
-                    JSONArray rows = PlaybackRouteStats.load(prefs(host), siteKey(site.key, net));
+                    JSONArray rows = samples(prefs(host), site, net, null);
                     value = (int) Math.round(100 * PlaybackRouteStats.expected(rows, now, null, null));
                 }
             } catch (RuntimeException ignored) {
@@ -159,7 +176,7 @@ final class TvRouteHistory {
                     it.remove();
                     continue;
                 }
-                JSONArray rows = PlaybackRouteStats.load(prefs(a), key(site.key, line.name == null ? "" : line.name, net));
+                JSONArray rows = samples(prefs(a), site, net, line.name == null ? "" : line.name);
                 double value = PlaybackRouteStats.expected(rows, now, film, ep);
                 if (value < 0 && episode != null) it.remove();
                 else scores.put(line, value);

@@ -12,7 +12,7 @@ final class TvCloudDevices {
     TvCloudDevices(MainActivity a, long generation) throws Exception {
         CloudTvTvStation session = CloudTvTvStation.of(a);
         session.assertGeneration(generation);
-        rows = session.devices(a);
+        rows = session.devices(a, generation);
         session.assertGeneration(generation);
         self = session.deviceId();
         int n = 0;

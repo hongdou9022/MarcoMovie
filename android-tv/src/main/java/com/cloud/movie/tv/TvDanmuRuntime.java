@@ -41,6 +41,28 @@ final class TvDanmuRuntime {
                 || "v.youku.com".equals(host);
     }
 
+    // The catalogue and manual binding retain the original URL. Decode only
+    // escaped Youku padding for the window script, which reads the raw VID.
+    static String youkuWindowUrl(String url) throws IOException {
+        URI page = URI.create(url);
+        if (!"v.youku.com".equals(page.getHost())) return url;
+        String path = page.getRawPath();
+        String vid = null;
+        if ("/video".equals(path) && page.getRawQuery() != null) {
+            for (String part : page.getRawQuery().split("&")) {
+                if (!part.startsWith("vid=")) continue;
+                if (vid != null) throw new IOException("优酷视频编号重复");
+                vid = part.substring(4);
+            }
+        } else if (path.startsWith("/v_show/id_") && path.endsWith(".html") && path.contains("%")) {
+            vid = path.substring("/v_show/id_".length(), path.length() - ".html".length());
+        }
+        if (vid == null) return url;
+        vid = vid.replaceAll("(?i)%3d", "=");
+        if (!vid.matches("[A-Za-z0-9_-]{1,128}={0,2}")) throw new IOException("优酷视频编号无效");
+        return "https://v.youku.com/v_show/id_" + vid + ".html";
+    }
+
     private static boolean direct(String origin) {
         return "tencent".equals(origin) || "iqiyi".equals(origin)
                 || "bilibili".equals(origin) || "youku".equals(origin);
@@ -79,7 +101,7 @@ final class TvDanmuRuntime {
                 String tvId = params.optString("ctTvId", "");
                 if ("www.iqiyi.com".equals(URI.create(url).getHost()) && tvId.matches("[1-9][0-9]{0,17}"))
                     input.put("ctTvId", tvId);
-                input.put("url", url); // Never resolve process-local episode IDs against another query.
+                input.put("url", youkuWindowUrl(url)); // Keep catalogue IDs and binding keys unchanged.
             } else throw new IOException("不支持的弹幕操作");
             Semaphore lane = "window".equals(method) && parallelWindow(Runtime.getRuntime().maxMemory())
                     ? WINDOW_VM : VM;

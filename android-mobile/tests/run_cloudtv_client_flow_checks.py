@@ -2,7 +2,7 @@
 from pathlib import Path
 import subprocess, os, tempfile
 root=Path(__file__).resolve().parents[2]; ed=root/'android-mobile'; base=ed/'src/main/java/com/cloud/movie';exe=lambda n:str(Path(os.environ['JAVA_HOME'])/'bin'/(n+('.exe' if os.name=='nt' else '')))
-src=['MobileScopedLibrary','Cms','RequestScope','ProxyAddress','CloudTvSnapshot','MobileAccountOrigin','MobileWebsiteMetadata','CloudTvSession','CloudTvManagedCatalog','WorkerPreferences']
+src=['MobileScopedLibrary','Cms','RequestScope','ProxyAddress','CloudTvSnapshot','MobileAccountOrigin','MobileWebsiteMetadata','MobileWebsiteDrives','CloudTvSession','CloudTvManagedCatalog','WorkerPreferences','MobileAccountSettings','MobilePreferenceQueue']
 with tempfile.TemporaryDirectory(prefix='cloudtv-client-https-') as wd:
  w=Path(wd); disk=w/'data';disk.mkdir()
  inputs=[]
@@ -16,7 +16,20 @@ with tempfile.TemporaryDirectory(prefix='cloudtv-client-https-') as wd:
  recorder=w/'ViewingLibrary.java'
  recorder.write_text("package com.cloud.movie; final class ViewingLibrary { static void record(MainActivity a,String owner,android.content.SharedPreferences.Editor edit,String field,org.json.JSONArray before,org.json.JSONArray after){ previous=before.length();merged=after.length(); } static int previous,merged; static int calls; static String owner; static long revision; static void onRevision(MainActivity a,String o,long r){calls++;owner=o;revision=r;} }",encoding='utf8')
  inputs.append(str(recorder))
- extra=w/'FlowActivity.java';extra.write_text('package com.cloud.movie; class MainActivity extends android.content.Context {boolean privateMode; Cms.Config config; boolean isFinishing(){return false;} boolean isDestroyed(){return false;} MainActivity(java.io.File p){super(p);}} final class Prefs {static final String WATCH_HISTORY="watch_history",FAVORITES="favorites",SELECTED_SITE="selected_site";}',encoding='utf8');inputs.append(str(extra))
+ events=w/'CloudTvMobilePanel.java'
+ events.write_text("""package com.cloud.movie;
+ final class CloudTvMobilePanel {
+   static int calls;
+   static long signedOut = -1;
+   static void sessionExpired(CloudTvSession s, long gen) {
+     if (!s.username().isEmpty() || s.generation() != gen || s.persisted())
+       throw new AssertionError("UI notified before invalidation");
+     calls++;
+     signedOut=gen;
+   }
+ }""", encoding='utf8')
+ inputs.append(str(events))
+ inputs.append(str(ed/'tests/fixtures/client-flow/FlowActivity.java'))
  cp=os.pathsep.join(map(str,[ed/'tests/lib/json-20240303.jar',root/'tools/android-35/android.jar']))
  subprocess.run([exe('javac'),'-encoding','UTF-8','-d',str(w),'-cp',cp,*inputs,*[str(base/(f+'.java')) for f in src],*[str(root/'shared/java/com/pilipala/source'/(f+'.java')) for f in ['Json','Warehouse']], str(ed/'tests/CloudTvClientFlowChecks.java')],check=True)
  p=w/'local.p12';cert=w/'localhost.cer';trust=w/'trusted.p12'

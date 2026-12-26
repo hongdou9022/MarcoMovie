@@ -155,8 +155,7 @@ final class LiveAutoPlayPolicy {
         for (int i = 0; i < availableSources.size(); i++) {
             LiveCatalog.Source src = availableSources.get(i);
             if (src == null) continue;
-            String digest = LiveLineMemory.sourceScopeDigest(src.selectionKey());
-            if (record.sourceScopeDigest.equals(digest)) {
+            if (matchesSource(src, record)) {
                 if (matched >= 0) {
                     // Ambiguous duplicate source key -> refuse to guess
                     return -1;
@@ -165,6 +164,13 @@ final class LiveAutoPlayPolicy {
             }
         }
         return matched;
+    }
+
+    static boolean matchesSource(LiveCatalog.Source source, LiveLineMemory.LastSuccessRecord record) {
+        if (record == null || source == null) return false;
+        return record.sourceScopeDigest.equals(LiveLineMemory.sourceScopeDigest(source.selectionKey()))
+                || (!source.selectionKey().equals(source.legacySelectionKey())
+                && record.sourceScopeDigest.equals(LiveLineMemory.sourceScopeDigest(source.legacySelectionKey())));
     }
 
     /**

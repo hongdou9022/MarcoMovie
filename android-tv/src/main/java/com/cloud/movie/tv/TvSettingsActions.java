@@ -24,7 +24,15 @@ final class TvSettingsActions {
     }
     private static void finish(MainActivity a,TvAccountSettings prefs,long gen,boolean sync){
         work.execute(()->{try{if(!live(a,gen))return;if(sync){prefs.sync();if(prefs.pending()!=0)throw new java.io.IOException();}
-            if(!live(a,gen))return;prefs.detach();CloudTvTvStation.of(a).logout();a.runOnUiThread(()->{if(!a.isFinishing()&&!a.isDestroyed())a.recreate();});
+            if(!live(a,gen))return;
+            prefs.detach();
+            CloudTvTvStation.of(a).logout();
+            a.runOnUiThread(() -> {
+                if (a.isFinishing() || a.isDestroyed()) return;
+                // Close the full-screen dialog before the host swaps its window on logout.
+                if (a.tvAccountPage != null) a.tvAccountPage.dismiss();
+                a.recreate();
+            });
         }catch(Exception unresolved){a.runOnUiThread(()->{if(live(a,gen))a.toast("尚未同步完成，已保留当前账号和待处理设置");});}});
     }
 }

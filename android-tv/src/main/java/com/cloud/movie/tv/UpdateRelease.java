@@ -13,34 +13,23 @@ class UpdateRelease {
     final boolean preview;
     final String[] downloads;
 
-    UpdateRelease(JSONObject data, String channel, boolean mobile) throws Exception {
-        if (data.getInt("schema") != 1) throw new IOException("Unsupported feed");
-        boolean dedicated = data.has("platform");
-        if (dedicated && !UpdatePolicy.platform(mobile).equals(data.getString("platform")))
-            throw new IOException("更新信息与安装版本不匹配");
-        // Legacy feeds contain TV metadata at the root. A phone MUST have its own
-        // mobile artifact; absence is not permission to use the TV package.
-        JSONObject artifact = !dedicated && mobile ? data.getJSONObject("mobile") : data;
-        code =
-                artifact.has("versionCode")
-                        ? artifact.getInt("versionCode")
-                        : data.getInt("versionCode");
-        version =
-                artifact.has("versionName")
-                        ? artifact.getString("versionName")
-                        : data.getString("versionName");
-        minSdk = artifact.has("minSdk") ? artifact.getInt("minSdk") : data.getInt("minSdk");
+    UpdateRelease(JSONObject data, String channel, boolean mobile, String abi) throws Exception {
+        if (data.getInt("schema") != 2 || !UpdatePolicy.platform(mobile).equals(data.getString("platform"))
+                || !channel.equals(data.getString("channel")))
+            throw new IOException("更新信息与当前版本或渠道不匹配");
+        JSONObject artifact = data.getJSONObject("artifacts").getJSONObject(abi);
+        code = data.getInt("versionCode");
+        version = data.getString("versionName");
+        minSdk = data.getInt("minSdk");
+        preview = "preview".equals(channel);
+        notes = data.optString("notes", "");
+        if (notes.length() > 8000) throw new IOException("Notes too long");
+        sha = artifact.getString("sha256");
         size = artifact.getLong("size");
         url = artifact.getString("url");
-        sha = artifact.getString("sha256");
-        preview =
-                artifact.has("prerelease")
-                        ? artifact.getBoolean("prerelease")
-                        : data.getBoolean("prerelease");
-        notes = artifact.optString("notes", data.optString("notes", ""));
+        if (!UpdatePolicy.artifact(version, mobile, abi).equals(url))
+            throw new IOException("安装包不匹配当前设备架构");
         UpdatePolicy.validate(code, version, minSdk, size, sha, url, preview, channel, mobile);
-        downloads =
-                UpdatePolicy.downloads(version, mobile, url, artifact.optString("githubUrl", ""));
-        if (notes.length() > 8000) throw new IOException("Notes too long");
+        downloads = new String[] { url };
     }
 }

@@ -109,7 +109,7 @@ final class MediaOptions {
                         String pid = prev.optString("id", "").trim();
                         String purl = prev.optString("url", "").trim();
                         if (purl.isEmpty()) continue;
-                        if (!pid.startsWith("marco_ext_sub_") && !pid.startsWith("marco_ai_sub_")) {
+                        if (!pid.startsWith("marco_ext_sub_")) {
                             continue;
                         }
                         boolean exists = false;

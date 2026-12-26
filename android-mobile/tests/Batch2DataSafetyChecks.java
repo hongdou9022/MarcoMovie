@@ -315,7 +315,7 @@ public final class Batch2DataSafetyChecks {
                         && !privAfterRestart.contains(Prefs.GLOBAL_SEARCH_HISTORY),
                 "D1: public progress survives restart while private search & progress remain absent");
 
-        // 3. Targeted cleanup of legacy private search & watch-history entries, preserving private
+        // 3. Retain legacy private search & watch-history entries, preserving private
         // subscriptions, selected site, favorites, and all public data.
         ConfigLibrary privLib = new ConfigLibrary(new File(tempDir, "private-config"));
         String privCfgRaw =
@@ -333,13 +333,10 @@ public final class Batch2DataSafetyChecks {
                         "[{\"site\":\"priv_s\",\"id\":\"fav1\",\"title\":\"私密收藏\"}]")
                 .apply();
 
-        boolean cleaned = MainActivity.cleanupLegacyPrivateHistory(privAfterRestart);
-        check(cleaned, "D1: targeted legacy cleanup reports cleaned=true when legacy keys existed");
-        check(
-                !privAfterRestart.contains(Prefs.GLOBAL_SEARCH_HISTORY)
-                        && !privAfterRestart.contains(Prefs.WATCH_HISTORY)
-                        && !privAfterRestart.contains(WatchHistory.CORRUPTED_PREF),
-                "D1: legacy private search/watch-history/corrupted keys purged");
+        check(privAfterRestart.contains(Prefs.GLOBAL_SEARCH_HISTORY)
+                        && privAfterRestart.contains(Prefs.WATCH_HISTORY)
+                        && privAfterRestart.contains(WatchHistory.CORRUPTED_PREF),
+                "D1: retired records remain isolated and untouched");
         check(
                 "https://priv.example/sub.json".equals(privAfterRestart.getString(Prefs.ORIGIN, ""))
                         && "priv_s".equals(privAfterRestart.getString(Prefs.SELECTED_SITE, ""))
@@ -354,9 +351,6 @@ public final class Batch2DataSafetyChecks {
                                         .size()
                                 == 1,
                 "D1: public search history and watch progress untouched by private cleanup");
-        check(
-                !MainActivity.cleanupLegacyPrivateHistory(privAfterRestart),
-                "D1: targeted legacy cleanup is idempotent on second run");
     }
 
     private static void testD2StaleSubscriptionAndRaces(File tempDir) throws Exception {
@@ -744,6 +738,27 @@ public final class Batch2DataSafetyChecks {
         check(
                 !privPrefs.contains(Prefs.SYNC_TOMBSTONES),
                 "D3: private mode operations never write cloud sync tombstones");
+
+        // Mixed public + website edits must only mint LAN stamps for the public rows.
+        MapPrefs mixed = new MapPrefs();
+        WatchHistory.Entry website = WatchHistory.cloneEntry(h1);
+        website.site = "ct@current@site";
+        WatchHistory.Entry legacy = WatchHistory.cloneEntry(h2);
+        legacy.site = "ct_orphan";
+        String rows = WatchHistory.upsert(WatchHistory.upsert(seedHist, website), legacy);
+        mixed.edit().putString(Prefs.WATCH_HISTORY, rows).apply();
+        WatchHistory.callOnStorageExecutor(() -> {
+            CloudSyncDialog.removeHistoryWithTombstoneSync(mixed, false, website.key(), 30_000L);
+            return null;
+        });
+        check(!mixed.contains(Prefs.SYNC_TOMBSTONES), "D3: website history removal leaves LAN stamps untouched");
+        WatchHistory.callOnStorageExecutor(() ->
+                CloudSyncDialog.clearHistoryWithTombstoneSync(mixed, false, 30_100L));
+        CloudSync.Tombstones publicOnly =
+                CloudSync.Tombstones.read(mixed.getString(Prefs.SYNC_TOMBSTONES, ""));
+        check(publicOnly.stamps.size() == 2 && publicOnly.get("hist:" + h1.key()) == 30_100L
+                && publicOnly.get("hist:" + h2.key()) == 30_100L,
+                "D3: bulk clear excludes unattributed and website rows from LAN stamps");
     }
 
     private static Cms.Site makeSite(String key, String name) {
@@ -910,17 +925,14 @@ public final class Batch2DataSafetyChecks {
                         && !detailScreen.contains("Favorites.toggle("),
                 "D3 wiring: MobileDetailScreen favorite button uses atomic tombstone helper");
 
-        String privacySpace =
-                new String(
-                        Files.readAllBytes(new File(srcRoot, "PrivacySpace.java").toPath()),
-                        StandardCharsets.UTF_8);
-        check(
-                privacySpace.contains("MainActivity.cleanupLegacyPrivateHistory(")
-                        && privacySpace.contains("MobileRootShell.resetStaticState()"),
-                "D1/D4 wiring: PrivacySpace.switchSpace cleans legacy private history and resets mobile shell");
+        String main = new String(Files.readAllBytes(new File(srcRoot, "MainActivity.java").toPath()), StandardCharsets.UTF_8);
+        check(!new File(srcRoot, "PrivacySpace.java").exists()
+                        && !main.contains("movie-private") && !main.contains("cleanupLegacyPrivateHistory"),
+                "D1: public startup does not read or purge retired storage");
     }
 
     public static void main(String[] args) throws Exception {
+        android.os.Looper.getMainLooper(); // Bind the JVM main thread before the real worker starts.
         File tempDir = new File(args[0]);
         File srcRoot = new File(args[1]);
         testD1PrivateIsolationAndCleanup(tempDir);

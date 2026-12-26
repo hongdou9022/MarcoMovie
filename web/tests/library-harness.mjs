@@ -1,7 +1,8 @@
 import {Miniflare} from 'miniflare';
 import {build} from 'esbuild';
 import {readFile,readdir} from 'node:fs/promises';
-import {randomUUID,randomBytes,createHash} from 'node:crypto';
+import {randomUUID,randomBytes,createHash,pbkdf2Sync} from 'node:crypto';
+import {webLogin} from './web-auth.mjs';
 import {performance} from 'node:perf_hooks';
 import assert from 'node:assert/strict';
 export const uid=randomUUID;
@@ -46,20 +47,27 @@ export async function fixture({on=true,upgrade=false,deferIdentity=false,reopen=
  if(upgrade)assert.equal((await db.prepare("SELECT COUNT(*) n FROM users WHERE id='prior'").first()).n,1);
  const metrics=[];
  async function request(path,method='GET',body,device,headers={}){
-  const start=performance.now();const r=await mf.dispatchFetch('https://fixture.invalid'+path,{method,headers:{...(device?{Authorization:'Bearer '+device.token}:{}),...(body!==undefined?{'Content-Type':'application/json'}:{}),...headers},...(body!==undefined?{body:typeof body==='string'?body:JSON.stringify(body)}:{})});
+  const session=device?.headers??(device?{Authorization:'Bearer '+device.token}:{});
+  const start=performance.now();const r=await mf.dispatchFetch('https://fixture.invalid'+path,{method,headers:{...session,...(body!==undefined?{'Content-Type':'application/json'}:{}),...headers},...(body!==undefined?{body:typeof body==='string'?body:JSON.stringify(body)}:{})});
   const raw=await r.text();let data;try{data=JSON.parse(raw)}catch{data=raw}
   const [queries,rows_read,rows_written]=(r.headers.get('x-fixture-d1')??'0,0,0').split(',').map(Number);const measurement={path:path.split('?')[0],status:r.status,queries,rows_read,rows_written,responseBytes:Buffer.byteLength(raw),ms:performance.now()-start};
   metrics.push(measurement);return {status:r.status,data,measurement,statementMetrics:JSON.parse(r.headers.get('x-fixture-statements')??'[]')}
  }
  async function user(role='vip',id=uid()){await db.prepare('INSERT INTO users(id,username,role,password_hash,created_at) VALUES(?,?,?,?,0)').bind(id,id,role,'synthetic-unused').run();return id}
- async function device(user,kind='android_phone'){const id=kind?uid():null,installation=uid(),sid=uid(),token=randomBytes(32).toString('hex'),hash=createHash('sha256').update(token).digest('hex');
-  if(id)await db.prepare('INSERT INTO devices(id,user_id,installation,kind,last_seen) VALUES(?,?,?,?,0)').bind(id,user,installation,kind).run();
+ async function browser(role){
+  const username=await user(role),password=randomBytes(24).toString('hex'),salt=randomBytes(24).toString('hex');
+  const hash='pbkdf2-sha256$100000$'+salt+'$'+pbkdf2Sync(password,salt,100000,32,'sha256').toString('hex');
+  await db.prepare('UPDATE users SET password_hash=? WHERE id=?').bind(hash,username).run();
+  return {user:username,headers:await webLogin(mf,{username,password},'https://fixture.invalid')};
+ }
+ async function device(user,kind='android_phone'){const id=uid(),installation=uid(),sid=uid(),token=randomBytes(32).toString('hex'),hash=createHash('sha256').update(token).digest('hex');
+  await db.prepare('INSERT INTO devices(id,user_id,installation,kind,last_seen) VALUES(?,?,?,?,0)').bind(id,user,installation,kind).run();
   await db.prepare('INSERT INTO sessions VALUES(?,?,?,?,?,?,?,?,?,?,0)').bind(sid,user,id,uid(),1,hash,uid(),uid(),Date.now()+86400000,Date.now()+86400000).run();return{id,sid,token,user,kind,installation}
  }
  const base='/api/v2/me/library/';
  const state=(a)=>request(base+'state','GET',undefined,a),send=(a,b)=>request(base+'sync','POST',b,a),snap=(a,q='')=>request(base+'snapshot'+q,'GET',undefined,a);
  async function batch(a,ops,opts={}){const s=(await state(a)).data;return send(a,{schemaVersion:1,cursor:s.revision,batchId:uid(),deviceSeq:s.deviceSeq+1,operations:ops,...opts})}
- return {mf,db,request,user,device,state,send,snap,batch,metrics,close:()=>mf.dispose()}
+ return {mf,db,request,user,device,browser,state,send,snap,batch,metrics,close:()=>mf.dispose()}
 }
 export const media=(id,title='Synthetic show')=>({type:'media.upsert',baseRevision:0,mediaId:id,title,year:2026,mediaType:'series',season:1,externalIds:{}});
 export const favorite=(id,op='add',rev=0)=>({type:'favorite.'+op,baseRevision:rev,mediaId:id});

@@ -1433,6 +1433,15 @@ final class PlaybackController {
         } catch (Throwable ignored) {
             driveLogged = NetdiskStore.isLoggedIn(a, drive);
         }
+        if (MobileWebsiteDriveAccess.managed(a, drive)) {
+            if (MobileWebsiteDriveAccess.allowed(a, s, drive)) {
+                failInPlaceSwitch(a, "网盘线路不可用，请检查网站凭证和插件兼容性");
+            } else {
+                failInPlaceSwitchQuiet(a, "网站网盘凭证需单独授权给第三方线路");
+                MobileWebsiteDriveAccess.chooseSite(a, drive);
+            }
+            return;
+        }
         if (driveLogged) {
             String scope = NetdiskCookieSync.siteScope(playbackConfig(a, s), s);
             if (!netdiskLoginRequired(result)
@@ -2132,7 +2141,7 @@ final class PlaybackController {
         }
         MobileLivePage.recordRelayoutState(
                 new MobileLivePage.LiveRelayoutState(
-                        session.source.url,
+                        session.source.selectionKey(),
                         0,
                         Math.max(0, gIdx),
                         gName,
@@ -2504,7 +2513,7 @@ final class PlaybackController {
         savePlaybackHistory(a, true);
         detachAllPlayerListeners(livePlayer);
         VideoOutput.RetainedSurface retainedSurface = null;
-        if (livePlayer instanceof MpvPlayer
+        if (VideoOutput.canTransferTexture(livePlayer)
                 && a.playbackControls != null
                 && a.playbackControls.surface != null) {
             retainedSurface = a.playbackControls.surface.detachTextureForHandoff();
@@ -2654,7 +2663,7 @@ final class PlaybackController {
                     new EnginePlan(eng, false, 0, false, livePlayer.activeEngineShortLabel(), "");
             savePlaybackHistory(a, true);
             detachAllPlayerListeners(livePlayer);
-            if (livePlayer instanceof MpvPlayer
+            if (VideoOutput.canTransferTexture(livePlayer)
                     && a.playbackControls != null
                     && a.playbackControls.surface != null) {
                 retainedSurface = a.playbackControls.surface.detachTextureForHandoff();
@@ -2959,7 +2968,7 @@ final class PlaybackController {
             CloudSyncDialog.scheduleAutoPush(a, false);
         }
         a.generation++;
-        AiSubtitleTranslator.cancelActiveTranslation();
+        OnlineSubtitleDanmakuService.cancelPendingSelection();
         final int ticket = a.generation;
         final int sessionId = ++a.fullscreenPlaybackSession;
         ISO_PROBE_IN_FLIGHT.remove(a);
@@ -3022,7 +3031,7 @@ final class PlaybackController {
                         ? (liveHandoff.compatibleOutput
                                 || (adoptedSurface != null && adoptedSurface.isReadyForAdoption()))
                         : shouldUseCompatibleVideoOutput(
-                                a.prefs.getInt(Prefs.VIDEO_OUTPUT, 0),
+                                a.prefs.getInt(Prefs.VIDEO_OUTPUT, VideoOutput.defaultMode(a)),
                                 softwareVideoActive,
                                 mpvPlanned);
         VideoOutput surface = new VideoOutput(a, useCompatibleOutput, adoptedSurface);
@@ -3242,10 +3251,8 @@ final class PlaybackController {
         ISO_PROBE_IN_FLIGHT.remove(a);
         cancelFullscreenLiveStallWatchdog(a);
         cancelFullscreenLiveHealthyReset(a);
-        AiSubtitleTranslator.cancelActiveTranslation();
-        a.playbackControls.clearLiveAiSubtitles();
+        OnlineSubtitleDanmakuService.cancelPendingSelection();
         if (a.playbackControls.subtitle != null) {
-            a.playbackControls.subtitle.setLiveOverrideText(null);
             a.playbackControls.subtitle.setCues(Collections.emptyList());
         }
 
@@ -3290,7 +3297,7 @@ final class PlaybackController {
                                 || requiresMpvForBlurayOrM2ts(ep.url, null, ep));
         boolean useCompatibleOutput =
                 shouldUseCompatibleVideoOutput(
-                        a.prefs.getInt(Prefs.VIDEO_OUTPUT, 0), softwareVideoActive, mpvPlanned);
+                        a.prefs.getInt(Prefs.VIDEO_OUTPUT, VideoOutput.defaultMode(a)), softwareVideoActive, mpvPlanned);
 
         final PlaybackControls controls = a.playbackControls;
         VideoOutput oldSurface = controls.surface;
@@ -3546,7 +3553,7 @@ final class PlaybackController {
                                                                         + "): "
                                                                         + actualPlan
                                                                                 .fallbackReason);
-                                                        if (a.isTvDevice())
+                                                        if (a.isTvDevice() || (plan.engine != actualPlan.engine && a.foreground))
                                                             a.toast(actualPlan.fallbackReason);
                                                     }
                                                     ready.configureDefaultAudio();
@@ -3604,6 +3611,7 @@ final class PlaybackController {
                                                             a, s, v, ep, boundVo, controls, ready,
                                                             playUrl, ticket, sessionId);
                                                     a.playStatus.setText("正在加载播放…");
+                                                    ready.setHlsResumeHint(a.resumeAt);
                                                     ready.prepareAsync();
                                                 } catch (Throwable prepErr) {
                                                     detachAllPlayerListeners(ready);
@@ -6283,7 +6291,7 @@ final class PlaybackController {
             a.pendingLiveHandoff = null;
             cleanupOrphanedLiveHandoff(a, orphan, effectiveCloudLease, effectiveBlurayLease);
         }
-        AiSubtitleTranslator.cancelActiveTranslation();
+        OnlineSubtitleDanmakuService.cancelPendingSelection();
         PersonalNetdiskBrowser.releaseActiveLeaseExcept(effectiveCloudLease);
         SeekCommitGuard guard = SeekCommitGuard.forHost(a);
         guard.onSeekFailedOrCancelled();
@@ -6318,6 +6326,8 @@ final class PlaybackController {
         stopEmbySession(a);
         a.miniMode = false;
         a.miniDetails = null;
+        VideoOutput outgoingOutput =
+                a.playbackControls != null ? a.playbackControls.surface : null;
         if (a.playbackControls != null) a.playbackControls.close();
         a.playbackControls = null;
         a.prepared = false;
@@ -6332,6 +6342,12 @@ final class PlaybackController {
                 AppLog.w("PlaybackController", "player.release failed", error);
             }
         }
+        if (outgoingOutput != null) outgoingOutput.discard();
+        a.playerChrome = null;
+        a.playerOverlay = null;
+        a.playbackLayer = null;
+        a.playClock = null;
+        a.playStatus = null;
         String finalBlurayLease =
                 !safeKeepBluray.isEmpty()
                         ? safeKeepBluray

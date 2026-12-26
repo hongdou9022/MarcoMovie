@@ -27,7 +27,7 @@ const liveApproval = `EXISTS (
   SELECT 1 FROM users u
   JOIN devices d ON d.id=t.approver_device AND d.user_id=u.id
   JOIN sessions s ON s.user_id=u.id AND s.device_id=d.id AND s.family=t.approver_family
-  WHERE u.id=t.user_id AND u.enabled=1 AND u.session_version=t.user_version
+  WHERE u.id=t.user_id AND u.role='vip' AND u.enabled=1 AND u.session_version=t.user_version
     AND d.revoked=0 AND d.kind IN ('android_phone','android_pad','ios_phone','ios_pad')
     AND s.revoked=0 AND s.version=u.session_version AND s.refresh_until>?
 )`;
@@ -94,7 +94,7 @@ export function tvLoginPublicRoutes(app: Hono<AppEnv>) {
 export function tvLoginApproveRoutes(app: Hono<AppEnv>) {
   app.post("/api/v2/auth/tv/approve", async (c) => {
     const a = actor(c);
-    if (!a.device_id || !["android_phone","android_pad","ios_phone","ios_pad"].includes(a.kind || ""))
+    if (a.role !== "vip" || !a.device_id || !["android_phone","android_pad","ios_phone","ios_pad"].includes(a.kind || ""))
       fail(403, "mobile_device_required");
     await limit(c, "approve", 60, a.device_id);
     const ticketHash = await digest(hex((await json(c, 2048)).ticket)), now = Date.now();
@@ -105,7 +105,7 @@ export function tvLoginApproveRoutes(app: Hono<AppEnv>) {
         AND EXISTS (SELECT 1 FROM sessions s JOIN users u ON u.id=s.user_id
           JOIN devices d ON d.id=s.device_id AND d.user_id=u.id
           WHERE s.id=? AND s.user_id=? AND s.device_id=? AND s.revoked=0
-            AND s.version=u.session_version AND s.access_until>? AND u.enabled=1 AND d.revoked=0
+            AND s.version=u.session_version AND s.access_until>? AND u.role='vip' AND u.enabled=1 AND d.revoked=0
             AND d.kind IN ('android_phone','android_pad','ios_phone','ios_pad'))`,
       a.id, a.device_id, a.family, a.id, ticketHash, now, a.session_id, a.id, a.device_id, now).run();
     if (!result.meta.changes) fail(410, "ticket_unavailable");

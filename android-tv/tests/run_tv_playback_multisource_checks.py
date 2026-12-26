@@ -30,6 +30,7 @@ public class TextUtils {
 public final class Looper {
     private static final Looper MAIN = new Looper();
     public static Looper getMainLooper() { return MAIN; }
+    public Thread getThread() { return null; }
 }
 """,
     "android/os/Handler.java": """package android.os;

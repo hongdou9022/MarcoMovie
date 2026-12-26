@@ -674,7 +674,6 @@ public final class MobileQuarkAndFluencyChecks {
                             null,
                             -1,
                             false,
-                            false,
                             0);
             check(
                     !crossAct.requiresReselection

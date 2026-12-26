@@ -90,6 +90,7 @@ public final class DanmuSegmentCache implements AutoCloseable {
     private CancellationToken openSessionToken;
     private boolean openSessionInFlight;
     private int pendingWindowAfterOpen = -1;
+    private int backfillForWindow = -1;
     private int activePrefetchWindow = -1;
     private int bindGeneration = 0;
     private int sessionEpoch = 0;
@@ -317,11 +318,25 @@ public final class DanmuSegmentCache implements AutoCloseable {
                 });
     }
 
+    // A fresh surface or a seek can enter a window while comments from w-1
+    // are still visible. Always request w first, even during async open.
+    private void updateBackfillLocked(int w, long effectiveMs, boolean showTail) {
+        if (w <= 0 || effectiveMs - (long) w * WINDOW_DURATION_MS >= MAX_COMMENT_LIFETIME_MS) {
+            backfillForWindow = -1;
+        } else if (showTail && backfillForWindow != w) {
+            backfillForWindow = w;
+            if (windowCache.containsKey(w)) startWindowFetchLocked(w - 1, false, bindGeneration);
+        } else if (!showTail && backfillForWindow != w) {
+            backfillForWindow = -1;
+        }
+    }
+
     public void onPlaybackTick(long rawPositionMs, boolean playing) {
         synchronized (lock) {
             if (closed || boundEpisodeId.isEmpty()) return;
             long effectiveMs = computeEffectiveMs(rawPositionMs, timeOffsetMs);
             int w = computeFetchWindowIndex(effectiveMs);
+            if (!seeking) updateBackfillLocked(w, effectiveMs, playing);
             if (w == currentPinnedWindow
                     && w == fastWindowIndex
                     && fastCurrCached
@@ -390,6 +405,7 @@ public final class DanmuSegmentCache implements AutoCloseable {
                                 int targetW = computeFetchWindowIndex(effectiveMs);
                                 currentPinnedWindow = targetW;
                                 evictIfNeededLocked();
+                                updateBackfillLocked(targetW, effectiveMs, true);
                                 if (activeSession == null) {
                                     pendingWindowAfterOpen = targetW;
                                     return;
@@ -558,9 +574,13 @@ public final class DanmuSegmentCache implements AutoCloseable {
                             synchronized (lock) {
                                 if (inFlightWindows.get(windowIndex) == token) {
                                     inFlightWindows.remove(windowIndex);
-                                }
-                                if (isPrefetch && activePrefetchWindow == windowIndex) {
-                                    activePrefetchWindow = -1;
+                                    if (isPrefetch && activePrefetchWindow == windowIndex) {
+                                        activePrefetchWindow = -1;
+                                    }
+                                    if (backfillForWindow == windowIndex && currentPinnedWindow == windowIndex
+                                            && windowCache.containsKey(windowIndex)) {
+                                        startWindowFetchLocked(windowIndex - 1, false, gen);
+                                    }
                                 }
                             }
                             finishTask();
@@ -729,6 +749,7 @@ public final class DanmuSegmentCache implements AutoCloseable {
             token.cancel();
         }
         inFlightWindows.clear();
+        backfillForWindow = -1;
         activePrefetchWindow = -1;
         if (cancelOpenSession && openSessionToken != null) {
             openSessionToken.cancel();

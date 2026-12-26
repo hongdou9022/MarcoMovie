@@ -38,8 +38,11 @@ public final class HlsStreamProxy {
         final String id;
         final Map<String, String> headers;
         final boolean stripAds;
+        volatile Playback playback;
         final ConcurrentHashMap<Integer, String> idToUrl = new ConcurrentHashMap<>();
         final ConcurrentHashMap<String, Integer> urlToId = new ConcurrentHashMap<>();
+        final java.util.Set<String> stripped = Collections.newSetFromMap(
+                new ConcurrentHashMap<String, Boolean>());
         final AtomicInteger nextId = new AtomicInteger(0);
 
         Session(String id, Map<String, String> headers, boolean stripAds) {
@@ -76,6 +79,65 @@ public final class HlsStreamProxy {
                     });
 
     private HlsStreamProxy() {}
+
+    /** A single preparation owns only requests for its registered VOD playlist. */
+    static final class Playback {
+        final Session session;
+        private boolean closed;
+        private final java.util.Set<RequestScope> active = new java.util.HashSet<>();
+
+        Playback(Session session) { this.session = session; }
+
+        synchronized boolean ownsSegment(String url, int id) {
+            return !closed && session.playback == this && id > 0 && session.resolveId(id) != null
+                    && buildLocalUrl("/seg", session.id, id, false).equals(url);
+        }
+
+        synchronized void enter(RequestScope request) throws IOException {
+            if (closed) throw new java.io.InterruptedIOException("HLS playback ended");
+            if (request != null) active.add(request);
+        }
+
+        synchronized void leave(RequestScope request) {
+            active.remove(request);
+        }
+
+        void close() {
+            synchronized (session) {
+                if (session.playback == this) session.playback = null;
+            }
+            synchronized (this) {
+                closed = true;
+                for (RequestScope request : active) request.cancelAsync();
+                active.clear();
+            }
+        }
+    }
+
+    static Playback attach(String localUrl) {
+        String prefix = ProxyAddress.base() + "/hls?sid=";
+        if (localUrl == null || !localUrl.startsWith(prefix)) return null;
+        int end = localUrl.indexOf('&', prefix.length());
+        if (end < 0) return null;
+        Session session = SESSIONS.get(localUrl.substring(prefix.length(), end));
+        if (session == null || !localUrl.equals(buildLocalUrl("/hls", session.id, 0, false))) {
+            return null;
+        }
+        synchronized (session) {
+            Playback next = new Playback(session);
+            session.playback = next;
+            return next;
+        }
+    }
+
+    // A stalled VOD segment must not occupy a proxy worker for the ordinary
+    // 30 s read timeout. Never impose a total transfer deadline on a flowing segment.
+    private static final class VodHttp {
+        static final okhttp3.OkHttpClient CLIENT = MoviePlayer.mediaHttpClient().newBuilder()
+                .connectTimeout(5, java.util.concurrent.TimeUnit.SECONDS)
+                .readTimeout(8, java.util.concurrent.TimeUnit.SECONDS)
+                .build();
+    }
 
     public static boolean looksLikeHls(String url, String declaredMime) {
         if (declaredMime != null && declaredMime.toLowerCase(Locale.ROOT).contains("mpegurl")) {
@@ -136,25 +198,47 @@ public final class HlsStreamProxy {
     public static int findTsSyncOffset(byte[] buf, int length) {
         if (buf == null || length <= 0) return 0;
         int limit = Math.min(buf.length, Math.min(length, PROBE_LIMIT));
-        if (limit >= TS_PACKET_SIZE * 2 + 1) {
-            int maxStart = limit - TS_PACKET_SIZE * 2 - 1;
-            for (int i = 0; i <= maxStart; i++) {
-                if ((buf[i] & 0xFF) == 0x47
-                        && (buf[i + TS_PACKET_SIZE] & 0xFF) == 0x47
-                        && (buf[i + TS_PACKET_SIZE * 2] & 0xFF) == 0x47) {
-                    return i;
+        return Math.max(0, syncOffset(buf, 0, limit));
+    }
+
+    private static int syncOffset(byte[] buf, int start, int limit) {
+        // Two coincidental bytes 188 apart are common in arbitrary binary data.
+        for (int i = start; i + 2 * TS_PACKET_SIZE < limit; i++) {
+            if (buf[i] == 0x47 && buf[i + TS_PACKET_SIZE] == 0x47
+                    && buf[i + 2 * TS_PACKET_SIZE] == 0x47) return i;
+        }
+        return -1;
+    }
+
+    /** Return as soon as a complete TS signature arrives, even on a slow stream. */
+    static final class SegmentProbe {
+        byte[] bytes = new byte[4096];
+        int filled;
+        int offset;
+
+        SegmentProbe(InputStream in) throws IOException {
+            while (filled < PROBE_LIMIT) {
+                if (filled == bytes.length) {
+                    bytes = java.util.Arrays.copyOf(bytes, Math.min(PROBE_LIMIT, filled * 2));
+                }
+                int n = in.read(bytes, filled, bytes.length - filled);
+                if (n <= 0) break;
+                int start = Math.max(0, filled - 2 * TS_PACKET_SIZE);
+                filled += n;
+                if (filled >= 8) {
+                    int box = java.nio.ByteBuffer.wrap(bytes, 4, 4).getInt();
+                    // ftyp, styp, sidx, moof, or packed audio with timed ID3 metadata.
+                    if (box == 0x66747970 || box == 0x73747970 || box == 0x73696478
+                            || box == 0x6d6f6f66
+                            || (bytes[0] == 'I' && bytes[1] == 'D' && bytes[2] == '3')) return;
+                }
+                int sync = syncOffset(bytes, start, filled);
+                if (sync >= 0) {
+                    offset = sync;
+                    return;
                 }
             }
         }
-        if (limit >= TS_PACKET_SIZE + 1) {
-            int maxStart = limit - TS_PACKET_SIZE - 1;
-            for (int i = 0; i <= maxStart; i++) {
-                if ((buf[i] & 0xFF) == 0x47 && (buf[i + TS_PACKET_SIZE] & 0xFF) == 0x47) {
-                    return i;
-                }
-            }
-        }
-        return 0;
     }
 
     static String resolveUrl(String baseUrl, String relative) {
@@ -184,6 +268,7 @@ public final class HlsStreamProxy {
         }
         StringBuilder out = new StringBuilder(content.length() + 512);
         boolean nextIsVariantPlaylist = false;
+        boolean encrypted = false;
         for (int i = 0; i < lines.size(); i++) {
             String line = lines.get(i);
             String trimmed = line.trim();
@@ -193,6 +278,9 @@ public final class HlsStreamProxy {
                 continue;
             }
             if (trimmed.startsWith("#")) {
+                if (trimmed.startsWith("#EXT-X-KEY:")) {
+                    encrypted = !trimmed.substring("#EXT-X-KEY:".length()).trim().equals("METHOD=NONE");
+                }
                 if (trimmed.startsWith("#EXT-X-STREAM-INF")) {
                     nextIsVariantPlaylist = true;
                 }
@@ -227,7 +315,7 @@ public final class HlsStreamProxy {
                                     || resolved.split("[?#]", 2)[0]
                                             .toLowerCase(Locale.ROOT)
                                             .endsWith(".m3u8");
-                    out.append(rewriter.rewrite(resolved, isPlaylist, false));
+                    out.append(rewriter.rewrite(resolved, isPlaylist, !isPlaylist && encrypted));
                 } else {
                     out.append(line);
                 }
@@ -424,17 +512,27 @@ public final class HlsStreamProxy {
             LocalProxy.simple(out, 404, "HLS target not found");
             return false;
         }
-        if ("/hls".equals(path)) {
-            return servePlaylist(session, targetUrl, method, out);
+        Playback playback = session.playback;
+        RequestScope request = RequestScope.current();
+        if (playback != null) playback.enter(request);
+        try {
+            okhttp3.OkHttpClient client = playback != null
+                    ? VodHttp.CLIENT : MoviePlayer.mediaHttpClient();
+            if ("/hls".equals(path)) {
+                return servePlaylist(session, targetUrl, method, out, client);
+            }
+            boolean raw = "1".equals(queryParams.get("raw"));
+            return serveSegment(session, targetUrl, method, raw, requestHeaders, out, client);
+        } finally {
+            if (playback != null) playback.leave(request);
         }
-        boolean raw = "1".equals(queryParams.get("raw"));
-        return serveSegment(session, targetUrl, method, raw, requestHeaders, out);
     }
 
     private static boolean servePlaylist(
-            Session session, String targetUrl, String method, OutputStream out) throws IOException {
+            Session session, String targetUrl, String method, OutputStream out,
+            okhttp3.OkHttpClient client) throws IOException {
         try (MediaDiskCache.UpstreamCall up =
-                MediaDiskCache.openUpstreamCall(targetUrl, session.headers, null)) {
+                MediaDiskCache.openUpstreamCall(targetUrl, session.headers, null, client)) {
             int code = up.response.code();
             String finalUrl = up.response.request().url().toString();
             if (code >= 400) {
@@ -479,11 +577,18 @@ public final class HlsStreamProxy {
             String method,
             boolean raw,
             Map<String, String> requestHeaders,
-            OutputStream out)
+            OutputStream out,
+            okhttp3.OkHttpClient client)
             throws IOException {
         String range = requestHeaders != null ? requestHeaders.get("range") : null;
+        // After removing a wrapper, Media3's retry position is relative to the
+        // stripped stream. Return 200 from zero and let the data source skip locally.
+        // A bounded playlist BYTERANGE is an upstream offset and must pass through.
+        if (!raw && range != null && range.endsWith("-") && session.stripped.contains(targetUrl)) {
+            range = null;
+        }
         try (MediaDiskCache.UpstreamCall up =
-                MediaDiskCache.openUpstreamCall(targetUrl, session.headers, range)) {
+                MediaDiskCache.openUpstreamCall(targetUrl, session.headers, range, client)) {
             int code = up.response.code();
             if (code >= 400) {
                 LocalProxy.simple(out, code, "Upstream segment HTTP " + code);
@@ -528,9 +633,11 @@ public final class HlsStreamProxy {
                 InputStream bodyStream = upstream;
                 int strippedOffset = 0;
                 if (!skipProbe) {
-                    byte[] probe = new byte[PROBE_LIMIT];
-                    int filled = readFullyUpTo(upstream, probe, probe.length);
-                    strippedOffset = findTsSyncOffset(probe, filled);
+                    SegmentProbe prefix = new SegmentProbe(upstream);
+                    byte[] probe = prefix.bytes;
+                    int filled = prefix.filled;
+                    strippedOffset = prefix.offset;
+                    if (strippedOffset > 0) session.stripped.add(targetUrl);
                     ByteArrayInputStream prefixStream =
                             new ByteArrayInputStream(
                                     probe, strippedOffset, Math.max(0, filled - strippedOffset));
@@ -562,6 +669,9 @@ public final class HlsStreamProxy {
                 }
                 out.write(head.toString().getBytes(StandardCharsets.ISO_8859_1));
 
+                // LocalProxy buffers 64 KiB. Let the player consume the first
+                // available bytes without waiting for that buffer to fill.
+                boolean first = true;
                 byte[] buf = new byte[64 * 1024];
                 int n;
                 if (finalLength >= 0) {
@@ -572,6 +682,7 @@ public final class HlsStreamProxy {
                         if (n > 0) {
                             out.write(buf, 0, n);
                             remaining -= n;
+                            if (first) { out.flush(); first = false; }
                         }
                     }
                 } else {
@@ -582,6 +693,7 @@ public final class HlsStreamProxy {
                                         .getBytes(StandardCharsets.US_ASCII));
                         out.write(buf, 0, n);
                         out.write(new byte[] {13, 10});
+                        if (first) { out.flush(); first = false; }
                     }
                     out.write("0\r\n\r\n".getBytes(StandardCharsets.US_ASCII));
                 }
@@ -601,16 +713,6 @@ public final class HlsStreamProxy {
         }
         okhttp3.ResponseBody body = resp.body();
         return body != null ? body.contentLength() : -1L;
-    }
-
-    private static int readFullyUpTo(InputStream in, byte[] dst, int maxBytes) throws IOException {
-        int total = 0;
-        while (total < maxBytes) {
-            int n = in.read(dst, total, maxBytes - total);
-            if (n < 0) break;
-            total += n;
-        }
-        return total;
     }
 
     private static byte[] readAllBounded(InputStream in, int maxBytes) throws IOException {

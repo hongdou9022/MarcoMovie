@@ -123,6 +123,7 @@ final class MediaOptions {
         "_freshReResolve",
         "_fastPlayerReResolve",
         "_ioReconnectCount",
+        "_segmentRenewed",
         "_eofReconnectCount"
     };
 

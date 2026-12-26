@@ -56,7 +56,9 @@ export class Plan{
      if(value.profile?.idProvenance&&Object.keys(value.profile.idProvenance).some(k=>!value.externalIds[k]))this.no("id_provenance_missing",media,true);
      const extra={...(value.category?{category:value.category}:{}),...(value.profile?{profile:value.profile}:{})};if(size(extra)>2048)this.quota("profileBytes",2048,size(extra));
     }
-    const duplicate=this.active("media").find(r=>r.key!==m&&r.body!.mediaType===o.mediaType&&r.body!.season===o.season&&Object.entries(o.externalIds).some(([k,v])=>r.body!.externalIds[k]===v));
+    // A v2 edit can supply only the season or only an ID. Compare the final
+    // identity, including the fields inherited from the previous record.
+    const duplicate=this.active("media").find(r=>r.key!==m&&r.body!.mediaType===value.mediaType&&r.body!.season===value.season&&Object.entries(value.externalIds).some(([k,v])=>r.body!.externalIds[k]===v));
     if(duplicate)this.no("identity_already_bound",duplicate,true);
     if(media?.body&&stable(value)===stable(media.body))continue;
     this.baseline(o,media,obs,true);
@@ -112,6 +114,7 @@ export class Plan{
  }
  play(o:Obj,r:Row|undefined,nat:string,obs:number,ptr:Obj){
   const v=r?.body,mode=o.type==="progress.update"?o.intent:o.type.slice(9),swap=mode==="takeover"||mode==="restart";
+  if(o.durationMs==null&&v?.durationMs!=null&&o.positionMs>v.durationMs)this.no("duration_mismatch",r,true);
   if(v&&o.durationMs!=null&&v.durationMs!=null&&Math.abs(v.durationMs-o.durationMs)>Math.max(120000,Math.min(v.durationMs,o.durationMs)*.05))this.no("duration_mismatch",r,true);
   if(!v){this.baseline(o,r,obs,true);if(!["tick","complete"].includes(mode))this.no("initial_intent",r)}
   else if(swap){

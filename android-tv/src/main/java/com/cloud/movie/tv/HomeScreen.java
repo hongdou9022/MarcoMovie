@@ -2039,8 +2039,8 @@ final class HomeScreen {
                 a.worker,
                 () -> {
                     RequestScope.configureSearchBudget(LIBRARY_SILENT_REFRESH_BUDGET_MS, true);
-                    commitLoadingSite(a, reqSite.key);
                     try {
+                        commitLoadingSite(a, reqSite.key);
                         SourceEngine engine = libraryEngine(reqSite);
                         String raw = libraryHome(engine);
                         RequestScope.checkCurrent();
@@ -2564,7 +2564,11 @@ final class HomeScreen {
 
     private static void commitLoadingSite(MainActivity a, String siteKey) {
         if (a == null || a.prefs == null) return;
-        a.prefs.edit().putString(Prefs.LOADING_SITE, siteKey == null ? "" : siteKey).commit();
+        if (!WorkerPreferences.persist(
+                a.prefs.edit().putString(Prefs.LOADING_SITE, siteKey == null ? "" : siteKey))
+                && siteKey != null && !siteKey.isEmpty()) {
+            throw new IllegalStateException("无法保存片源恢复标记，请重试");
+        }
     }
 
     void loadHome() {
@@ -2638,10 +2642,10 @@ final class HomeScreen {
                         () -> {
                             workerThread.set(Thread.currentThread());
                             RequestScope.configureSearchBudget(LIBRARY_HOME_BUDGET_MS, true);
-                            if (a.loadingGuard.isOwner(reqSite.key, reqGeneration, token)) {
-                                commitLoadingSite(a, reqSite.key);
-                            }
                             try {
+                                if (a.loadingGuard.isOwner(reqSite.key, reqGeneration, token)) {
+                                    commitLoadingSite(a, reqSite.key);
+                                }
                                 SourceEngine engine = libraryEngine(reqSite);
                                 String raw = libraryHome(engine);
                                 RequestScope.checkCurrent();

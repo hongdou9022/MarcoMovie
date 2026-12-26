@@ -16,8 +16,9 @@ class Probe {
  boolean contains(String k){return containsKey(k);}
  Store putString(String k,String v){put(k,v);return this;}
  }
- static class WatchHistory{static boolean boundary;static boolean atPlaybackBoundary(){return boundary;}}
- static final String PROCESS="one";int generation=1; static final Map<String,Long> seeks=new HashMap<>();
+ static class WatchHistory{static boolean boundary,seek;static boolean atPlaybackBoundary(){return boundary;}
+ static boolean atUserSeek(){return seek;}static boolean atRemoteSeek(){return seek;}}
+ static final String PROCESS="one";int generation=1; static final long REMOTE_SEEK_QUIET_MS=1250;
  Store raw=new Store();List<String> events=new ArrayList<>();String setting="a.",pending="a.edit.";
  boolean frozen;int sourceReads;long view=10,sourceRev=7;
  boolean quarantine(JSONObject row){return frozen;}
@@ -48,6 +49,7 @@ tail="""
  s.frozen=true;s.step(e,row("第2集",621500),false,true);s.want();s.frozen=false;
  s.step(null,e,true,false);s.want("favorite:621000");
  s.step(e,row("第2集",622000),false,true);s.want("progress:622000");
+ WatchHistory.seek=true;s.step(e,row("第2集",0),false,true);s.want("progress:0");WatchHistory.seek=false;
  s.step(row("第2集",622000),row("第2集",1799000),false,false);s.want("progress:1799000");
  JSONObject after=row("特别篇",0);s.step(e,after,false,false);s.want();
  s.step(after,row("第3集",0),false,false);s.want();s.step(row("第3集",0),row("第3集",1000),false,false);s.want("history:1000","progress:1000");
@@ -55,8 +57,8 @@ tail="""
  s.step(one,row("第01集",120000),false,true);s.want();
  s.step(one,row("第9集",120000),false,true);s.want("history:120000","progress:120000");
  s.step(row("花絮",25000),row("花絮",25000).put("index",1),false,false);s.want("history:25000","progress:25000");
- seeks.put(s.pending+s.key("progress","s","v")+"."+LibraryWire.episode(one),1L);
- s.step(one,row("第1集",0),false,true);s.want("progress:0");seeks.clear();
+ WatchHistory.seek=true;
+ s.step(one,row("第1集",0),false,true);s.want("progress:0");WatchHistory.seek=false;
  }
  System.out.println("PASS schemas 1/2 x 3 capability modes: 620 non-upload ticks each; first, favorite, pause, complete, zero and next episode");
  }
@@ -72,5 +74,7 @@ with tempfile.TemporaryDirectory() as td:
 # ordinary samples must never be scanned by a scheduler/flight writer
 assert 'urgent.' not in src and 'nextDelay(' not in src and 'progressAt' not in src
 assert 'retireLegacyTicks();open()' in src and 'if(k.startsWith(pending))names.add(k)' in src
-assert 's.manualProgressSync(updated)' in src and 'if(!live){submitCurrentSample();syncNow(updated);return;}' in src
+assert 's.manualProgressSync(updated)' in src
+manual=src[src.index('private void manualProgressSync('):src.index('private void syncNow(')]
+assert manual.index('if(live)a.savePlaybackHistory(true)') < manual.index('WatchHistory.STORAGE_EXECUTOR.execute') < manual.index('if(!live)submitCurrentSample()') < manual.index('syncNow(updated)')
 assert 'WatchHistory.STORAGE_EXECUTOR.execute' in src and 'a.savePlaybackHistory(true)' in src

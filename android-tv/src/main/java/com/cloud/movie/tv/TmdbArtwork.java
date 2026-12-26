@@ -1,12 +1,5 @@
 package com.cloud.movie.tv;
 
-import android.content.Context;
-import android.content.SharedPreferences;
-import java.io.ByteArrayOutputStream;
-import java.io.InputStream;
-import java.io.IOException;
-import java.net.HttpURLConnection;
-import java.net.URL;
 import java.net.URLEncoder;
 import java.util.ArrayList;
 import java.util.Collections;
@@ -19,10 +12,6 @@ import org.json.JSONObject;
 
 /** TV-only, optional TMDB artwork lookup. Credentials are never attached to image requests. */
 final class TmdbArtwork {
-    private static final String KEY = "tmdb_read_credential";
-    private static final String API_PRIMARY = "https://api.themoviedb.org/3";
-    private static final String API_ALTERNATE = "https://api.tmdb.org/3";
-    private static final String KEY_ALTERNATE = "prefer_alternate_api";
     private static final Map<String, Images> cache =
             new LinkedHashMap<String, Images>(48, .75f, true) {
                 protected boolean removeEldestEntry(Map.Entry<String, Images> eldest) {
@@ -31,37 +20,7 @@ final class TmdbArtwork {
             };
     private static volatile long retryAfter;
 
-    private static SharedPreferences storage(Context c) {
-        return c.getSharedPreferences("tv_artwork_credentials", Context.MODE_PRIVATE);
-    }
-
-    static boolean configured(Context c) {
-        return storage(c).contains(KEY);
-    }
-
-    static String readStoredCredential(Context c) {
-        if (c == null) return "";
-        try {
-            String encrypted = storage(c).getString(KEY, "");
-            if (encrypted == null || encrypted.isEmpty()) return "";
-            String token = SecureStorage.decrypt(encrypted);
-            return token == null ? "" : token.trim();
-        } catch (Throwable ignored) {
-            return "";
-        }
-    }
-
-    static void configure(Context c, String input) throws Exception {
-        String value = input.trim();
-        SharedPreferences.Editor e = storage(c).edit();
-        if (value.isEmpty()) e.remove(KEY);
-        else {
-            if (!value.matches("(?i)[a-f0-9]{32}")
-                    && !value.matches("[A-Za-z0-9_-]+\\.[A-Za-z0-9_-]+\\.[A-Za-z0-9_-]+"))
-                throw new IllegalArgumentException("请输入有效的 TMDB API Key 或 API Read Access Token");
-            e.putString(KEY, SecureStorage.encrypt(value));
-        }
-        if (!WorkerPreferences.persist(e)) throw new java.io.IOException("无法保存海报设置");
+    static void clearCache() {
         retryAfter = 0;
         synchronized (cache) {
             cache.clear();
@@ -152,11 +111,11 @@ final class TmdbArtwork {
     private static Images lookup(
             MainActivity a, String title, String year, boolean series, boolean needBackdrops) {
         TvWebsiteMetadata profile = TvTmdbArtworkClient.website(a);
-        if (a.privateMode || (profile.managed ? profile.credential.isEmpty() : !configured(a))
+        if (a.privateMode || profile.credential.isEmpty()
                 || Thread.currentThread().isInterrupted()) return null;
         long now = android.os.SystemClock.elapsedRealtime();
         String key = title + "#" + year + "#" + series;
-        if (profile.managed) key += "#" + profile.apiProxy + "#" + profile.imageProxy + "#" + profile.language;
+        key += "#" + profile.revision + "#" + profile.apiProxy + "#" + profile.imageProxy + "#" + profile.language;
         synchronized (cache) {
             Images hit = cache.get(key);
             if (hit != null && hit.expires > now && (!needBackdrops || hit.backdropsLoaded))
@@ -164,13 +123,8 @@ final class TmdbArtwork {
         }
         if (now < retryAfter) return null;
         try {
-            String encrypted = profile.managed ? "" : storage(a).getString(KEY, "");
-            String token = profile.managed ? profile.credential : SecureStorage.decrypt(encrypted);
-            if (token == null || token.isEmpty()) return null;
             String query = "/search/multi?include_adult=false&query=" + URLEncoder.encode(title, "UTF-8");
-            JSONObject search = profile.managed
-                    ? TvTmdbArtworkClient.requestEpisodeMetadata(a, query, profile.language)
-                    : api(a, query + "&language=zh-CN", token);
+            JSONObject search = TvTmdbArtworkClient.requestEpisodeMetadata(a, query, profile.language);
             if (search == null || profile != TvTmdbArtworkClient.website(a)) return null;
             JSONObject item = match(search.optJSONArray("results"), title, year, series);
             Images images = new Images();
@@ -178,9 +132,7 @@ final class TmdbArtwork {
                 String route =
                         "/" + item.getString("media_type") + "/" + item.getLong("id") + "/images";
                 if (needBackdrops) {
-                    JSONObject gallery = profile.managed
-                            ? TvTmdbArtworkClient.requestEpisodeMetadata(a, route, profile.language)
-                            : api(a, route, token);
+                    JSONObject gallery = TvTmdbArtworkClient.requestEpisodeMetadata(a, route, profile.language);
                     if (gallery != null) images = rank(gallery.optJSONArray("backdrops"));
                 }
                 String path = item.optString("poster_path");
@@ -191,8 +143,7 @@ final class TmdbArtwork {
             }
             images.backdropsLoaded = item == null || needBackdrops;
             images.expires = now + 30L * 60 * 1000;
-            if (a.privateMode || profile != TvTmdbArtworkClient.website(a)
-                    || (!profile.managed && !encrypted.equals(storage(a).getString(KEY, "")))) return null;
+            if (a.privateMode || profile != TvTmdbArtworkClient.website(a)) return null;
             synchronized (cache) {
                 Images prior = cache.get(key);
                 if (prior == null
@@ -205,61 +156,6 @@ final class TmdbArtwork {
             if (!Thread.currentThread().isInterrupted())
                 retryAfter = Math.max(retryAfter, now + 15000);
             return null;
-        }
-    }
-
-    private static JSONObject api(Context context, String path, String token) throws Exception {
-        SharedPreferences preferences = storage(context);
-        String first = preferences.getBoolean(KEY_ALTERNATE, false) ? API_ALTERNATE : API_PRIMARY;
-        String fallback = API_PRIMARY.equals(first) ? API_ALTERNATE : API_PRIMARY;
-        try {
-            return request(first, path, token);
-        } catch (IOException connectionFailure) {
-            if (connectionFailure instanceof ApiStatusException
-                    || Thread.currentThread().isInterrupted()) throw connectionFailure;
-            JSONObject response = request(fallback, path, token);
-            preferences.edit().putBoolean(KEY_ALTERNATE, API_ALTERNATE.equals(fallback)).apply();
-            return response;
-        }
-    }
-
-    private static final class ApiStatusException extends IOException {
-        ApiStatusException(int status) {
-            super("TMDB " + status);
-        }
-    }
-
-    private static JSONObject request(String endpoint, String path, String token) throws Exception {
-        boolean key = token.matches("(?i)[a-f0-9]{32}");
-        String query = key ? (path.contains("?") ? "&" : "?") + "api_key=" + token : "";
-        HttpURLConnection c = (HttpURLConnection) new URL(endpoint + path + query).openConnection();
-        try {
-            c.setInstanceFollowRedirects(false);
-            c.setConnectTimeout(2500);
-            c.setReadTimeout(3500);
-            c.setRequestProperty("Accept", "application/json");
-            if (!key) c.setRequestProperty("Authorization", "Bearer " + token);
-            int code = c.getResponseCode();
-            if (code != 200) {
-                if (code == 401 || code == 403 || code == 429)
-                    retryAfter =
-                            android.os.SystemClock.elapsedRealtime()
-                                    + (code == 429 ? 60000 : 300000);
-                throw new ApiStatusException(code);
-            }
-            try (InputStream in = c.getInputStream();
-                    ByteArrayOutputStream bytes = new ByteArrayOutputStream()) {
-                byte[] buf = new byte[8192];
-                int n;
-                while ((n = in.read(buf)) != -1) {
-                    if (Thread.currentThread().isInterrupted() || bytes.size() + n > 1024 * 1024)
-                        throw new java.io.InterruptedIOException();
-                    bytes.write(buf, 0, n);
-                }
-                return new JSONObject(bytes.toString("UTF-8"));
-            }
-        } finally {
-            c.disconnect();
         }
     }
 

@@ -113,6 +113,39 @@ public final class TvLiveAutoPlayChecks {
                         "https://ref2.example.invalid");
         LiveCatalog.Channel ch1 = rawA.groups.get(0).channels.get(0);
         LiveCatalog.Stream line2 = ch1.streams.get(1);
+        List<LiveCatalog.Source> shared = LiveCatalog.sources(
+                "{\"lives\":[{\"name\":\"同名\",\"key\":\"ct_a\",\"url\":\"https://list.test/live\",\"ua\":\"A\"},"
+                + "{\"name\":\"同名\",\"key\":\"ct_b\",\"url\":\"https://list.test/live\",\"ua\":\"B\"}]}",
+                "https://list.test/config");
+        LiveCatalog.Source firstFeed = shared.get(0), secondFeed = shared.get(1);
+        List<LiveCatalog.Source> reversed = Arrays.asList(secondFeed.copy(), firstFeed.copy());
+        reversed.get(0).name = "已改名";
+        check(LiveCatalog.findSourceIndex(shared, "ct_b") == 1
+                && LiveCatalog.findSourceIndex(reversed, "ct_b") == 0
+                && "B".equals(reversed.get(0).headers.get("User-Agent"))
+                && LiveCatalog.findSourceIndex(Collections.singletonList(firstFeed), "ct_b") == -1,
+                "CT-31 same URL and name keep the requested website source and headers after reorder or rename");
+        check(LiveCatalog.findSourceIndex(shared, firstFeed.url) == -1
+                && LiveCatalog.findSourceIndex(Collections.singletonList(secondFeed), secondFeed.url) == 0,
+                "CT-31 only an unambiguous legacy URL can identify a source");
+        check(LiveCatalog.loadFailure(new java.io.IOException("直播列表返回 HTTP 502")).contains("502")
+                && LiveCatalog.loadFailure(new java.net.SocketTimeoutException()).contains("超时")
+                && LiveCatalog.loadFailure(new javax.net.ssl.SSLHandshakeException("secret")).contains("证书")
+                && !LiveCatalog.loadFailure(new java.io.IOException("直播列表返回 HTTP 502 secret")).contains("secret"),
+                "CT-31 live failures identify HTTP, TLS and timeouts without leaking provider data");
+        LiveLineMemory.LastSuccessRecord websiteRec = LiveLineMemory.buildRecord(
+                secondFeed.selectionKey(), "央视", ch1, line2, "", true, 1_700_000_000_000L);
+        LiveLineMemory.LastSuccessRecord oldRec = LiveLineMemory.buildRecord(
+                secondFeed.legacySelectionKey(), "央视", ch1, line2, "", true, 1_700_000_000_000L);
+        check(LiveAutoPlayPolicy.resolveTargetSourceIndex(shared, websiteRec, true, false) == 1
+                && LiveAutoPlayPolicy.resolveTargetSourceIndex(reversed, websiteRec, true, false) == 0
+                && LiveAutoPlayPolicy.resolveTargetSourceIndex(shared, oldRec, true, false) == 1
+                && LiveAutoPlayPolicy.resolveTargetSourceIndex(Collections.singletonList(firstFeed), websiteRec, true, false) == -1
+                && LivePreferences.resolveInitialSourceIndex(shared, secondFeed.legacySelectionKey()) == 1,
+                "CT-31 TV restores scoped channel success with stable and legacy feed keys only");
+        check(!LiveController.liveFeedId(firstFeed).equals(LiveController.liveFeedId(secondFeed))
+                && LiveController.disabledFeedKeys(shared, Collections.singleton("ct_b")).equals(Collections.singleton("ct_b")),
+                "CT-31 disabling one website feed does not disable its same-URL sibling");
         LiveLineMemory.LastSuccessRecord rec =
                 LiveLineMemory.buildRecord(
                         srcA.selectionKey(), "央视", ch1, line2, "", true, 1_700_000_000_000L);
@@ -979,11 +1012,12 @@ public final class TvLiveAutoPlayChecks {
         check(
                 dockSrc.contains("a::openLiveFromEntryClick")
                         && dockSrc.contains("actions[i] = liveAction;")
-                        && accountSrc.contains("a.openWebsiteLive(live.optString(\"url\"))")
-                        && mainSrc.contains("target.websiteLiveUrl=url;")
-                        && liveScreenSrc.contains("a.current.websiteLiveUrl=null;")
-                        && liveScreenSrc.contains("websiteUrl==null?LiveController.sourcesFor(a):LiveController.rawSourcesFor(a)")
-                        && liveScreenSrc.contains("websiteUrl!=null ? websiteUrl")
+                        && accountSrc.contains("a.openWebsiteLive(live.optString(\"key\"), live.optString(\"url\"))")
+                        && mainSrc.contains("target.websiteLiveKey = sources.get(index).selectionKey();")
+                        && liveScreenSrc.contains("a.current.websiteLiveKey = null;")
+                        && liveScreenSrc.contains("websiteKey == null ? LiveController.sourcesFor(a) : LiveController.rawSourcesFor(a)")
+                        && liveScreenSrc.contains("requestedIndex = LiveCatalog.findSourceIndex(sources, websiteKey)")
+                        && liveScreenSrc.contains("activeSourceIdx = requestedIndex;")
                         && mainSrc.contains("void openLiveFromEntryClick()")
                         && mainSrc.contains("new Screen(this::liveSources)")
                         && mainSrc.contains("invalidateLiveAutoPlayIntents()")

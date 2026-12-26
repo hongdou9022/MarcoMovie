@@ -1897,6 +1897,77 @@ public final class MobileCodexReviewChecks {
         return counter.get();
     }
 
+    private static void testWebsiteLoaderIsolation() throws Exception {
+        File fixture = new File(System.getProperty("test.plugin.fixture.dir", ""));
+        ClassLoader host = MobileCodexReviewChecks.class.getClassLoader();
+        FixturePluginClassLoader root = new FixturePluginClassLoader(fixture, host);
+        FixturePluginClassLoader descendant = new FixturePluginClassLoader(fixture, root);
+        FixturePluginClassLoader standalone = new FixturePluginClassLoader(fixture, host);
+        FixturePluginClassLoader other = new FixturePluginClassLoader(fixture, host);
+        FixturePluginClassLoader ordinary = new FixturePluginClassLoader(fixture, host);
+        android.app.Application app = new android.app.Application();
+        Object owner = new Object();
+        CspEngine.markWebsiteLoader(root, owner);
+        CspEngine.markWebsiteLoader(other, new Object());
+        CspEngine.ScopedPluginApplication scoped = new CspEngine.ScopedPluginApplication(app, root);
+        List<Object> before = CspEngine.lifecycleCallbacks(app);
+        try {
+            CspEngine.initAndPublishReadyLoader("website-a", null, root, cl -> {
+                CspEngine.recordOwnedChildLoaders(cl, Collections.singletonList(descendant));
+            });
+            check(!CspEngine.ALL_PLUGIN_LOADERS.contains(root)
+                            && !CspEngine.ALL_PLUGIN_LOADERS.contains(descendant)
+                            && !CspEngine.LOADERS.containsKey("website-a"),
+                    "Website loader initialization never publishes a grant-bearing loader");
+            android.app.Application.ActivityLifecycleCallbacks cb =
+                    (android.app.Application.ActivityLifecycleCallbacks)
+                            Class.forName("com.github.catvod.spider.PluginCallback", true, standalone)
+                                    .getDeclaredConstructor().newInstance();
+            scoped.registerActivityLifecycleCallbacks(cb);
+            check(!CspEngine.lifecycleCallbacks(app).contains(cb),
+                    "Private callback registration cannot receive the next account's Activity");
+            CspEngine.publishSpiderInitLoaders(root, null, scoped, app, before);
+            check(CspEngine.websiteOwner(standalone) == owner
+                            && CspEngine.websiteOwner(descendant) == owner
+                            && CspEngine.collectPluginLoaders(root, null).contains(standalone)
+                            && !CspEngine.ALL_PLUGIN_LOADERS.contains(standalone),
+                    "Both detached and descendant callback loaders stay in the same private scope");
+            CspEngine.initAndPublishReadyLoader("ordinary", null, ordinary, cl ->
+                    CspEngine.recordOwnedChildLoaders(cl, Arrays.asList(root, standalone, descendant)));
+            CspEngine.recordOwnedChildLoaders(other, Arrays.asList(root, standalone, descendant));
+            check(!CspEngine.collectPluginLoaders(ordinary, null).contains(standalone)
+                            && !CspEngine.collectPluginLoaders(other, null).contains(descendant),
+                    "Neither public loaders nor a second website grant can adopt private children");
+            app.registerActivityLifecycleCallbacks(cb);
+            CspEngine.detachWebsiteCallbacks(app, CspEngine.websiteOwner(other));
+            check(CspEngine.lifecycleCallbacks(app).contains(cb),
+                    "One isolated scope cannot unregister a different plugin's raw callback");
+            CspEngine.detachWebsiteCallbacks(app, owner);
+            check(!CspEngine.lifecycleCallbacks(app).contains(cb),
+                    "Release also removes a callback registered directly through the base Application");
+            CspEngine.syncPluginActivity(root, new android.app.Activity());
+            check(readFixtureSetActivityCalls(root) == 1
+                            && readFixtureSetActivityCalls(descendant) == 1
+                            && readFixtureSetActivityCalls(standalone) == 1,
+                    "Explicit activity handoff still reaches the selected private loader and children");
+            CspEngine.resetActiveProxy();
+            CspEngine.syncAllPluginActivities(new android.app.Activity());
+            check(readFixtureSetActivityCalls(root) == 1
+                            && readFixtureSetActivityCalls(descendant) == 1
+                            && readFixtureSetActivityCalls(standalone) == 1
+                            && readFixtureSetActivityCalls(ordinary) == 1,
+                    "Account switch only broadcasts to normal plugins");
+            check(CspEngine.proxy(null, null, Collections.singletonMap(
+                            MobileWebsiteDriveAccess.ROUTE, "no-longer-issued")) == null,
+                    "A retired website playback route cannot fall back to generic proxies");
+        } finally {
+            for (ClassLoader cl : Arrays.asList(root, descendant, standalone, other, ordinary)) {
+                CspEngine.OWNED_CHILD_LOADERS.remove(cl);
+                CspEngine.ALL_PLUGIN_LOADERS.remove(cl);
+            }
+        }
+    }
+
     // P2 #11: CspEngine publishes loader ONLY after Init.init() finishes; interleaved A site-init
     // and B child-loader callback registration must NEVER misattribute B's child loader to A, and
     // formal syncAllPluginActivities must report 0 calls on B & B's children while paused/failed,
@@ -2472,6 +2543,7 @@ public final class MobileCodexReviewChecks {
             test9_PerIdStartupPromptDedupe();
             test10_DismissRaceSafetyAndDoubleTapGuard();
             test11_CspLoaderPublishAfterInit();
+            testWebsiteLoaderIsolation();
             test12_PythonAbiCacheStamp();
             System.out.println("MobileCodexReviewChecks OK (" + passed + " checks passed)");
         } finally {

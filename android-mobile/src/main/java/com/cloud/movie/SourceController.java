@@ -2491,7 +2491,7 @@ final class SourceController {
                                             return;
                                         }
                                         // Pre-validate SystemPlayer format restriction before
-                                        // cancelling active AI subtitles or touching preferences.
+                                        // touching active subtitles or preferences.
                                         if (targetPlayer instanceof SystemPlayer
                                                 && !"application/x-subrip".equals(staged.mimeType)) {
                                             if (shouldResume) {

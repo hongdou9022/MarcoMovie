@@ -347,7 +347,7 @@ final class MobileLivePage {
 
     static String sourceStorageKey(LiveCatalog.Source source) {
         if (source == null) return "";
-        String url = source.url == null ? "" : source.url.trim();
+        String url = source.selectionKey().trim();
         if (!url.isEmpty()) return url;
         String name = source.name == null ? "" : source.name.trim();
         return name.isEmpty() ? "" : ("name:" + name);
@@ -467,16 +467,24 @@ final class MobileLivePage {
         a.prefs
                 .edit()
                 .putString(Prefs.LIVE_LAST_CHANNEL_MAP, next)
-                .putString(Prefs.LIVE_LAST_SOURCE_URL, source.url == null ? "" : source.url)
+                .putString(Prefs.LIVE_LAST_SOURCE_URL, source.selectionKey())
                 .apply();
     }
 
-    static LiveRelayoutState readLastChannelState(MainActivity a, LiveCatalog.Source source) {
+    static LiveRelayoutState readLastChannelState(
+            MainActivity a, List<LiveCatalog.Source> sources, LiveCatalog.Source source) {
         if (a == null || a.privateMode || a.prefs == null || source == null) return null;
-        return parseLastChannelState(
-                a.prefs.getString(Prefs.LIVE_LAST_CHANNEL_MAP, ""),
-                sourceStorageKey(source),
-                source.url);
+        return rememberedChannel(a.prefs.getString(Prefs.LIVE_LAST_CHANNEL_MAP, ""), sources, source);
+    }
+
+    static LiveRelayoutState rememberedChannel(
+            String json, List<LiveCatalog.Source> sources, LiveCatalog.Source source) {
+        String key = sourceStorageKey(source);
+        LiveRelayoutState state = parseLastChannelState(json, key, source.selectionKey());
+        if (state != null || !key.startsWith("ct_")) return state;
+        int legacy = LiveCatalog.findSourceIndex(sources, source.url);
+        if (legacy < 0 || sources.get(legacy) != source) return null;
+        return parseLastChannelState(json, source.url, source.selectionKey());
     }
 
     static void captureForRelayout() {
@@ -962,10 +970,16 @@ final class MobileLivePage {
         page.setTag(LIVE_CATALOG_READY_TAG);
 
         final boolean classicStyle = shell.isClassicChromeStyle();
-        String websiteUrl=a.current==null?null:a.current.websiteLiveUrl;
-        if (a.current!=null) a.current.websiteLiveUrl=null;
-        final List<LiveCatalog.Source> sources = websiteUrl==null
+        String websiteKey = a.current == null ? null : a.current.websiteLiveKey;
+        if (a.current != null) a.current.websiteLiveKey = null;
+        final List<LiveCatalog.Source> sources = websiteKey == null
                 ? LiveController.sourcesFor(a) : LiveController.rawSourcesFor(a);
+        int requestedIndex = LiveCatalog.findSourceIndex(sources, websiteKey);
+        if (websiteKey != null && requestedIndex < 0) {
+            releasePendingReturnHandoff();
+            page.addView(a.text("该直播源已停用或已更新，请刷新网站线路", 16f, p.textPrimary));
+            return;
+        }
         if (sources.isEmpty()) {
             a.syncAutoPip();
             releasePendingReturnHandoff();
@@ -2734,25 +2748,27 @@ final class MobileLivePage {
         dualPane.addView(chanSv, new LinearLayout.LayoutParams(0, -1, 1f));
 
         LiveRelayoutState prior = consumeRelayoutState();
-        final LiveRelayoutState restoredState = websiteUrl==null ? prior : null;
+        final LiveRelayoutState restoredState = websiteKey == null && prior != null
+                && (prior.sourceUrl.isEmpty() || LiveCatalog.findSourceIndex(sources, prior.sourceUrl) >= 0)
+                ? prior : null;
         List<String> sourceUrls = new ArrayList<>(sources.size());
         for (LiveCatalog.Source s : sources) {
-            sourceUrls.add(s != null && s.url != null ? s.url : "");
+            sourceUrls.add(s != null ? s.selectionKey() : "");
         }
         int initialSrcIdx = resolveRestoredSourceIndex(restoredState, sourceUrls);
-        if (websiteUrl!=null && sourceUrls.contains(websiteUrl)) {
-            initialSrcIdx=sourceUrls.indexOf(websiteUrl);
+        if (requestedIndex >= 0) {
+            initialSrcIdx = requestedIndex;
         } else if (restoredState == null && a.prefs != null) {
             String rememberedUrl = a.prefs.getString(Prefs.LIVE_LAST_SOURCE_URL, "");
             if (rememberedUrl != null && !rememberedUrl.isEmpty()) {
-                int hit = sourceUrls.indexOf(rememberedUrl);
+                int hit = LiveCatalog.findSourceIndex(sources, rememberedUrl);
                 if (hit >= 0) initialSrcIdx = hit;
             }
         }
         LiveRelayoutState initialRestore =
                 restoredState != null
                         ? restoredState
-                        : readLastChannelState(a, sources.get(initialSrcIdx));
+                        : readLastChannelState(a, sources, sources.get(initialSrcIdx));
         final LiveRelayoutState[] unappliedRelayout = {initialRestore};
         final int[] srcIdx = {initialSrcIdx};
         grpIdx[0] = initialRestore != null ? initialRestore.groupIndex : 0;
@@ -2777,7 +2793,7 @@ final class MobileLivePage {
                 () -> {
                     String sUrl =
                             srcIdx[0] >= 0 && srcIdx[0] < sources.size()
-                                    ? sources.get(srcIdx[0]).url
+                                    ? sources.get(srcIdx[0]).selectionKey()
                                     : "";
                     LiveCatalog.Catalog curCat = catHolder[0];
                     String browseGrpName =
@@ -3316,7 +3332,7 @@ final class MobileLivePage {
                                     pendingTargetChanScrollY[0] = 0;
                                     scrollRestorePending[0] = false;
                                     LiveRelayoutState rememberedForSrc =
-                                            readLastChannelState(a, sources.get(idx));
+                                            readLastChannelState(a, sources, sources.get(idx));
                                     unappliedRelayout[0] = rememberedForSrc;
                                     if (rememberedForSrc != null) {
                                         grpIdx[0] = rememberedForSrc.groupIndex;
@@ -3324,7 +3340,7 @@ final class MobileLivePage {
                                     groupSv.scrollTo(0, 0);
                                     chanSv.scrollTo(0, 0);
                                     if (!a.privateMode && a.prefs != null) {
-                                        String u = sources.get(idx).url;
+                                        String u = sources.get(idx).selectionKey();
                                         a.prefs
                                                 .edit()
                                                 .putString(
@@ -3739,7 +3755,7 @@ final class MobileLivePage {
                                                 chanCol.removeAllViews();
                                                 chanCol.addView(
                                                         a.text(
-                                                                "读取直播源失败：" + a.message(e),
+                                                                "读取直播源失败：" + LiveCatalog.loadFailure(e),
                                                                 12.5f,
                                                                 p.textSecondary));
                                             });

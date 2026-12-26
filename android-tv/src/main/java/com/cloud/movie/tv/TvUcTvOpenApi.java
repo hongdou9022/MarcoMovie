@@ -423,6 +423,11 @@ final class TvUcTvOpenApi {
     }
 
     static TokenBundle refreshToken(String refreshToken, String deviceId) throws IOException {
+        return refreshToken(refreshToken, deviceId, TOKEN_EXCHANGE_URL);
+    }
+
+    private static TokenBundle refreshToken(String refreshToken, String deviceId, String exchangeUrl)
+            throws IOException {
         String cleanRefresh = refreshToken == null ? "" : refreshToken.trim();
         if (cleanRefresh.isEmpty()) {
             throw new IOException("缺少 UC TV 刷新令牌");
@@ -438,7 +443,7 @@ final class TvUcTvOpenApi {
             headers.put("Accept", "application/json, text/plain, */*");
             headers.put("Content-Type", "application/json; charset=utf-8");
             headers.put("User-Agent", TV_UA);
-            HttpRes res = httpRequest("POST", TOKEN_EXCHANGE_URL, headers, body.toString());
+            HttpRes res = httpRequest("POST", exchangeUrl, headers, body.toString());
             if (res.code < 200 || res.code >= 300) {
                 throw new IOException("UC TV 令牌刷新失败（HTTP " + res.code + "）");
             }
@@ -455,9 +460,16 @@ final class TvUcTvOpenApi {
      */
     static JSONObject requestTvFile(String method, String fid, String rawGrantedUcTv)
             throws IOException {
+        return requestTvFile(method, fid, rawGrantedUcTv, null);
+    }
+
+    static JSONObject requestTvFile(String method, String fid, String rawGrantedUcTv,
+            Map<String,TokenBundle> website) throws IOException {
         if (fid == null || fid.trim().isEmpty() || rawGrantedUcTv == null) return null;
+        Map<String,TokenBundle> cache = website == null ? REFRESHED_CACHE : website;
+        String exchange = website == null ? TOKEN_EXCHANGE_URL : "https://api.extscreen.com/ucdrive/token";
         String cacheKey = hexDigest("SHA-256", rawGrantedUcTv.trim());
-        TokenBundle current = REFRESHED_CACHE.get(cacheKey);
+        TokenBundle current = cache.get(cacheKey);
         if (current == null) {
             current = parseTokenBundle(rawGrantedUcTv);
         }
@@ -469,7 +481,7 @@ final class TvUcTvOpenApi {
                             current.refreshToken,
                             generateDeviceId(),
                             current.expiresAtMs);
-            REFRESHED_CACHE.put(cacheKey, current);
+            cache.put(cacheKey, current);
         }
         long now = System.currentTimeMillis();
         boolean didRefresh = false;
@@ -477,13 +489,13 @@ final class TvUcTvOpenApi {
                 || (current.expiresAtMs > 0L && current.expiresAtMs <= now + 60_000L)) {
             if (!current.refreshToken.isEmpty()) {
                 try {
-                    current = refreshToken(current.refreshToken, current.deviceId);
-                    REFRESHED_CACHE.put(cacheKey, current);
+                    current = refreshToken(current.refreshToken, current.deviceId, exchange);
+                    cache.put(cacheKey, current);
                     didRefresh = true;
                 } catch (IOException refreshErr) {
                     AppLog.w(
                             "CloudPlayback",
-                            "UC TV token initial refresh failed: " + refreshErr.getMessage());
+                            "UC TV token initial refresh failed");
                 }
             }
         }
@@ -515,8 +527,8 @@ final class TvUcTvOpenApi {
                             || errInfo.contains("过期");
             if (expired && attempt == 0 && !didRefresh && !current.refreshToken.isEmpty()) {
                 didRefresh = true;
-                current = refreshToken(current.refreshToken, current.deviceId);
-                REFRESHED_CACHE.put(cacheKey, current);
+                current = refreshToken(current.refreshToken, current.deviceId, exchange);
+                cache.put(cacheKey, current);
                 continue;
             }
             if (res.code < 200 || res.code >= 300 || parsed == null) {

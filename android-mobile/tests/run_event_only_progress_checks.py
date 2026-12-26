@@ -75,5 +75,9 @@ with tempfile.TemporaryDirectory() as td:
 # ordinary samples must never be scanned by a scheduler/flight writer
 assert 'urgent.' not in src and 'nextDelay(' not in src and 'progressAt' not in src
 assert 'retireLegacyTicks();open()' in src and 'if(k.startsWith(pending))names.add(k)' in src
-assert 's.manualProgressSync(updated)' in src and 'if(!live){submitCurrentSample();syncNow(updated);return;}' in src
-assert 'WatchHistory.STORAGE_EXECUTOR.execute' in src and 'a.savePlaybackHistory(true)' in src
+manual=src[src.index('private void manualProgressSync('):src.index('private void syncNow(')]
+local=src[src.index('private void localEdit('):src.index('private void manageSources(')]
+assert 's.manualProgressSync(updated)' in src
+assert 'if(!live){localEdit(this::submitCurrentSample, () -> syncNow(updated), null);return;}' in manual
+assert local.index('WatchHistory.STORAGE_EXECUTOR.execute') < local.index('edit.write();') < local.index('a.runOnUiThread(') < local.index('if (error == null) saved.run();')
+assert manual.index('a.savePlaybackHistory(true)') < manual.index('WatchHistory.STORAGE_EXECUTOR.execute') < manual.rindex('syncNow(updated)')

@@ -22,7 +22,7 @@ final class TvLiveSourceManager {
             a.toast("当前订阅没有自带直播源");
             return;
         }
-        Set<String> original = new LinkedHashSet<>(a.prefs.getStringSet(
+        Set<String> original = LiveController.disabledFeedKeys(sources, a.prefs.getStringSet(
                 Prefs.TV_DISABLED_LIVE_FEEDS, Collections.emptySet()));
         Set<String> draft = new LinkedHashSet<>(original);
         Set<String> listed = new LinkedHashSet<>();
@@ -55,7 +55,7 @@ final class TvLiveSourceManager {
                 .setNegativeButton("取消", null)
                 .setPositiveButton("保存", (d, which) -> {
                     if (original.equals(draft)) return;
-                    Set<String> next = new LinkedHashSet<>(a.prefs.getStringSet(
+                    Set<String> next = LiveController.disabledFeedKeys(sources, a.prefs.getStringSet(
                             Prefs.TV_DISABLED_LIVE_FEEDS, Collections.emptySet()));
                     for (String id : listed) {
                         if (draft.contains(id) == original.contains(id)) continue;

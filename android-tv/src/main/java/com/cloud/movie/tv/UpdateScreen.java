@@ -33,8 +33,7 @@ import java.util.Locale;
 
 /**
  * iOS Software Update (`通用 -> 软件更新`) inspired update center for Android Mobile and Android TV.
- * Prioritizes the mirror station for both metadata feeds and APK packages with automatic GitHub
- * fallback and SHA-256 + signature verification before installation.
+ * CloudTV publishes separate artifacts per edition and ABI.
  */
 final class UpdateScreen {
     static final int INSTALL = 1401;
@@ -159,7 +158,7 @@ final class UpdateScreen {
         heading.setTypeface(null, Typeface.BOLD);
         topNav.addView(heading, new LinearLayout.LayoutParams(0, -2, 1f));
 
-        TextView mirrorBadge = a.text("镜像站优先", 11.5f, 0xff34d399);
+        TextView mirrorBadge = a.text("CloudTV", 11.5f, 0xff34d399);
         mirrorBadge.setTypeface(null, Typeface.BOLD);
         mirrorBadge.setPadding(a.dp(10), a.dp(4), a.dp(10), a.dp(4));
         mirrorBadge.setBackground(cardSurface(0x2630d158, 0x1a30d158, 999, 0x5534d399));
@@ -196,7 +195,7 @@ final class UpdateScreen {
 
         LinearLayout titleCol = a.vertical();
         heroVersionTitle =
-                a.text("Marco Movie " + UpdateManager.installedVersion(a), 19, MainActivity.WHITE);
+                a.text("CloudTV " + UpdateManager.installedVersion(a), 19, MainActivity.WHITE);
         heroVersionTitle.setTypeface(null, Typeface.BOLD);
         titleCol.addView(heroVersionTitle);
 
@@ -219,7 +218,7 @@ final class UpdateScreen {
         progContainer.setPadding(0, a.dp(16), 0, 0);
         LinearLayout progLabelRow = a.row();
         progLabelRow.setGravity(Gravity.CENTER_VERTICAL);
-        TextView progTitle = a.text("正在优先从镜像站传输安装包…", 12, MainActivity.MUTED);
+        TextView progTitle = a.text("正在下载 CloudTV 安装包…", 12, MainActivity.MUTED);
         progLabelRow.addView(progTitle, new LinearLayout.LayoutParams(0, -2, 1f));
         progressPercentView = a.text("0%", 12, 0xff5ac8fa);
         progressPercentView.setTypeface(null, Typeface.BOLD);
@@ -459,7 +458,7 @@ final class UpdateScreen {
         TextView sourceTitle = a.text("下载线路优先级", 15f, MainActivity.WHITE);
         sourceTitle.setTypeface(null, Typeface.BOLD);
         sourceRow.addView(sourceTitle, new LinearLayout.LayoutParams(0, -2, 1f));
-        TextView sourceVal = a.text("镜像站优先 · GitHub 备用", 13f, 0xff34d399);
+        TextView sourceVal = a.text("CloudTV · GitHub", 13f, 0xff34d399);
         sourceRow.addView(sourceVal, new LinearLayout.LayoutParams(-2, -2));
         groupCard.addView(sourceRow, new LinearLayout.LayoutParams(-1, -2));
 
@@ -468,7 +467,7 @@ final class UpdateScreen {
         a.gap(a.body, 14);
         TextView footer =
                 a.text(
-                        "各平台版本独立推进。检查更新与下载安装包均优先连接镜像站（marcotv.wlj9919.top），不可用时自动无缝回退至 GitHub 官方源。安装前自动核验 SHA-256 摘要与开发者签名。",
+                        "CloudTV 按客户端和设备架构检查更新。安装前会核对包名、版本、文件摘要和开发者签名。",
                         12f,
                         MainActivity.MUTED);
         footer.setPadding(a.dp(6), 0, a.dp(6), a.dp(16));
@@ -507,15 +506,6 @@ final class UpdateScreen {
         heading.setTypeface(null, Typeface.BOLD);
         titleRow.addView(heading, new LinearLayout.LayoutParams(0, -2, 1f));
 
-        TextView sponsorEntry =
-                TvOfficialNotice.pageAction(
-                        a,
-                        "赞助支持  ›",
-                        "update-donate-link",
-                        () -> TvOfficialNotice.openDonatePage(a));
-        LinearLayout.LayoutParams sponsorSize = new LinearLayout.LayoutParams(-2, -2);
-        sponsorSize.setMarginStart(a.dp(16));
-        titleRow.addView(sponsorEntry, sponsorSize);
         a.body.addView(titleRow, new LinearLayout.LayoutParams(-1, -2));
         a.gap(a.body, 16);
 
@@ -546,7 +536,7 @@ final class UpdateScreen {
 
         LinearLayout titleCol = a.vertical();
         heroVersionTitle =
-                a.text("Marco Movie " + UpdateManager.installedVersion(a), 19, MainActivity.WHITE);
+                a.text("CloudTV " + UpdateManager.installedVersion(a), 19, MainActivity.WHITE);
         heroVersionTitle.setTypeface(null, Typeface.BOLD);
         heroVersionTitle.setSingleLine(true);
         heroVersionTitle.setEllipsize(TextUtils.TruncateAt.END);
@@ -827,7 +817,7 @@ final class UpdateScreen {
         installRow.setOnClickListener(v -> install());
         bottomStrip.addView(installRow, new LinearLayout.LayoutParams(-1, -2));
 
-        TextView sourceVal = a.text("线路：镜像站优先 · GitHub 备用 · 自动校验签名", 12f, 0xff34d399);
+        TextView sourceVal = a.text("线路：CloudTV · GitHub · 自动校验签名", 12f, 0xff34d399);
         sourceVal.setPadding(a.dp(10), 0, a.dp(10), 0);
         bottomStrip.addView(sourceVal, new LinearLayout.LayoutParams(-2, -2));
 
@@ -842,9 +832,6 @@ final class UpdateScreen {
         modeRow.setNextFocusUpId(viewAllNotesBtn.getId());
         modeRow.setNextFocusDownId(installRow.getId());
         installRow.setNextFocusUpId(modeRow.getId());
-        primaryBtn.setNextFocusUpId(sponsorEntry.getId());
-        secondaryActionBtn.setNextFocusUpId(sponsorEntry.getId());
-        sponsorEntry.setNextFocusDownId(primaryBtn.getId());
 
         a.tvInitialFocus = primaryBtn;
         refresh();
@@ -862,7 +849,7 @@ final class UpdateScreen {
         CharSequence fullNotes =
                 (currentRawNotes != null && !currentRawNotes.trim().isEmpty())
                         ? buildStyledNotes(currentRawNotes)
-                        : ("• 镜像站优先加速：检查更新与下载 APK 均优先拉取镜像站资源，异常时自动切换 GitHub\n"
+                        : ("• 独立更新渠道，自动匹配当前设备架构\n"
                                 + "• 平台独立演进：手机端与电视端按各自平台节奏独立发布版本号\n"
                                 + "• 完整性与签名保护：安装前严格校验 SHA-256 与应用签名，覆盖升级保留全部片源配置与历史记录");
         TextView body = a.text("", 14f, 0xffe5e7eb);
@@ -906,9 +893,9 @@ final class UpdateScreen {
 
         if (heroVersionTitle != null) {
             if (rel != null) {
-                heroVersionTitle.setText("Marco Movie " + rel.version);
+                heroVersionTitle.setText("CloudTV " + rel.version);
             } else {
-                heroVersionTitle.setText("Marco Movie " + installedVer);
+                heroVersionTitle.setText("CloudTV " + installedVer);
             }
         }
 
@@ -969,7 +956,7 @@ final class UpdateScreen {
                     notesCountBadge.setVisibility(View.GONE);
                 }
                 notesBody.setText(
-                        "• 镜像站优先加速：检查更新与下载 APK 均优先拉取镜像站资源，异常时自动切换 GitHub\n"
+                        "• 独立更新渠道，自动匹配当前设备架构\n"
                                 + "• 平台独立演进：手机端与电视端按各自平台节奏独立发布版本号\n"
                                 + "• 完整性与签名保护：安装前严格校验 SHA-256 与应用签名，覆盖升级保留全部片源配置与历史记录");
                 if (viewAllNotesBtn != null) {
@@ -1313,7 +1300,7 @@ final class UpdateScreen {
                                 .setTitle("允许安装更新")
                                 .setMessage(
                                         deviceName
-                                                + "需要允许 Marco Movie 安装应用。打开系统授权后返回本页再次点击安装；若已在系统安全设置中开启全局未知来源，也可直接尝试安装。")
+                                                + "需要允许 CloudTV 安装应用。打开系统授权后返回本页再次点击安装；若已在系统安全设置中开启全局未知来源，也可直接尝试安装。")
                                 .setPositiveButton(
                                         "打开授权页面",
                                         (d, n) -> {
@@ -1368,7 +1355,7 @@ final class UpdateScreen {
                                 UpdateApkProvider.URI, "application/vnd.android.package-archive")
                         .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
                         .putExtra(Intent.EXTRA_RETURN_RESULT, true);
-        intent.setClipData(ClipData.newRawUri("Marco Movie update", UpdateApkProvider.URI));
+        intent.setClipData(ClipData.newRawUri("CloudTV update", UpdateApkProvider.URI));
         return intent;
     }
 
@@ -1378,7 +1365,7 @@ final class UpdateScreen {
                         .setDataAndType(
                                 UpdateApkProvider.URI, "application/vnd.android.package-archive")
                         .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);
-        intent.setClipData(ClipData.newRawUri("Marco Movie update", UpdateApkProvider.URI));
+        intent.setClipData(ClipData.newRawUri("CloudTV update", UpdateApkProvider.URI));
         return intent;
     }
 

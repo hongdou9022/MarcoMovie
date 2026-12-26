@@ -25,119 +25,38 @@ public final class UpdateEditionChecks {
         throw new AssertionError(name);
     }
 
-    static JSONObject feed(boolean mobile, String version, int code) throws Exception {
-        String platform = UpdatePolicy.platform(mobile);
-        String name = "MarcoMovie-" + version + "-" + platform + ".apk";
-        return new JSONObject()
-                .put("schema", 1)
-                .put("platform", platform)
-                .put("versionName", version)
-                .put("versionCode", code)
-                .put("minSdk", 23)
-                .put("size", 100)
-                .put("sha256", new String(new char[64]).replace('\0', 'a'))
-                .put("url", UpdatePolicy.MIRROR + name)
-                .put(
-                        "githubUrl",
-                        "https://github.com/Pilipala9919/MarcoMovie/releases/download/"
-                                + platform
-                                + "-v"
-                                + version
-                                + "/"
-                                + name)
-                .put("prerelease", false)
-                .put("notes", platform + " fixes");
-    }
-
     public static void main(String[] args) throws Exception {
-        for (boolean mobile : new boolean[] {true, false}) {
+        for (boolean mobile : new boolean[]{true,false}) {
             String platform = UpdatePolicy.platform(mobile);
-            for (String channel : new String[] {"stable", "preview"}) {
+            for (String channel : new String[]{"stable","preview"}) {
                 String[] feeds = UpdatePolicy.feeds(channel, mobile);
-                String expectedSuffix =
-                        platform + "-ota" + ("preview".equals(channel) ? "-preview" : "") + ".json";
-                check(feeds[0].endsWith("/" + expectedSuffix), "own OTA mirror feed first");
-                check(feeds[1].endsWith("/" + expectedSuffix), "own OTA raw feed second");
-                check(
-                        feeds[2].equals(UpdatePolicy.feeds(channel)[0]),
-                        "legacy transition fallback");
+                check(feeds.length == 1 && feeds[0].endsWith("/cloudtv/updates/"+platform+"-"+channel+".json")
+                        && UpdatePolicy.transferUrl(feeds[0]), "dedicated CloudTV channel");
+                JSONObject artifacts = new JSONObject();
+                JSONObject data = new JSONObject().put("schema",2).put("channel",channel)
+                        .put("platform",platform).put("minSdk",23).put("versionName","1.2.3")
+                        .put("versionCode",200).put("artifacts",artifacts);
+                String[] abis = {"arm64-v8a","armeabi-v7a"};
+                for (String abi : abis)
+                    artifacts.put(abi,new JSONObject().put("size",12345)
+                            .put("url",UpdatePolicy.artifact("1.2.3",mobile,abi))
+                            .put("sha256",new String(new char[64]).replace((char)0,'a')));
+                for (String abi : abis) {
+                    UpdateRelease r = new UpdateRelease(data, channel, mobile, abi);
+                    check(r.url.endsWith("-"+abi+".apk") && r.downloads.length == 1
+                            && r.preview == channel.equals("preview"), "matching APK");
+                    rejects("other edition", () -> new UpdateRelease(data,channel,!mobile,abi));
+                    rejects("other channel", () -> new UpdateRelease(data,channel.equals("stable")?"preview":"stable",mobile,abi));
+                    artifacts.getJSONObject(abi).put("url", UpdatePolicy.artifact("1.2.3",mobile,
+                            abi.equals(abis[0])?abis[1]:abis[0]));
+                    rejects("swapped ABI", () -> new UpdateRelease(data,channel,mobile,abi));
+                    artifacts.getJSONObject(abi).put("url", r.url);
+                }
+                rejects("no ABI match", () -> new UpdateRelease(data,channel,mobile,"x86_64"));
+                rejects("no legacy redirects", () -> new UpdateRelease(data.put("schema",1),channel,mobile,abis[0]));
             }
-            JSONObject own = feed(mobile, "0.5.7", 57);
-            UpdateRelease release = new UpdateRelease(own, "stable", mobile);
-            check(release.code == 57 && release.version.equals("0.5.7"), "own version");
-            check(
-                    release.downloads[0].equals(
-                            UpdatePolicy.MIRROR + "ota/MarcoMovie-0.5.7-" + platform + ".apk"),
-                    "named APK routes through /movie/ota/ proxy first");
-            check(
-                    release.downloads[1].contains("/" + platform + "-v0.5.7/"),
-                    "actual release tag retained");
-            JSONObject otaOwn = feed(mobile, "0.7.27", 139);
-            otaOwn.put("url", UpdatePolicy.MIRROR + "ota/MarcoMovie-0.7.27-" + platform + ".apk");
-            UpdateRelease otaRelease = new UpdateRelease(otaOwn, "stable", mobile);
-            check(
-                    otaRelease.downloads[0].equals(
-                            UpdatePolicy.MIRROR + "ota/MarcoMovie-0.7.27-" + platform + ".apk"),
-                    "explicit /movie/ota/ URL accepted and prioritized");
-            rejects("opposite edition metadata", () -> new UpdateRelease(own, "stable", !mobile));
-            JSONObject mislabeled = feed(!mobile, "0.5.7", 57).put("platform", platform);
-            rejects(
-                    "opposite APK despite feed label",
-                    () -> new UpdateRelease(mislabeled, "stable", mobile));
-            own.put(
-                    "githubUrl",
-                    own.getString("githubUrl")
-                            .replace(platform + "-v", UpdatePolicy.platform(!mobile) + "-v"));
-            rejects("cross edition fallback tag", () -> new UpdateRelease(own, "stable", mobile));
-            JSONObject preview = feed(mobile, "0.5.8", 58).put("prerelease", true);
-            rejects("stable rejects preview", () -> new UpdateRelease(preview, "stable", mobile));
-            check(
-                    new UpdateRelease(preview, "preview", mobile).preview,
-                    "preview channel accepts preview");
-            JSONObject github = feed(mobile, "0.5.7", 57);
-            github.put("url", github.getString("githubUrl"));
-            UpdateRelease mirrorFirst = new UpdateRelease(github, "stable", mobile);
-            check(
-                    mirrorFirst.downloads[0].startsWith(UpdatePolicy.MIRROR)
-                            && mirrorFirst.downloads[1].equals(github.getString("githubUrl")),
-                    "mirror prioritized first with GitHub fallback");
-            JSONObject missingTag = feed(mobile, "0.5.7", 57);
-            missingTag.remove("githubUrl");
-            rejects(
-                    "never invent canonical release tag",
-                    () -> new UpdateRelease(missingTag, "stable", mobile));
         }
-        JSONObject legacy = feed(false, "0.5.0", 50);
-        legacy.remove("platform");
-        legacy.remove("githubUrl");
-        legacy.put("url", UpdatePolicy.downloads("0.5.0", false)[0]);
-        check(new UpdateRelease(legacy, "stable", false).code == 50, "legacy TV feed");
-        rejects(
-                "phone never falls back to TV root",
-                () -> new UpdateRelease(legacy, "stable", true));
-        JSONObject mobile = feed(true, "0.5.3", 53);
-        mobile.remove("platform");
-        legacy.put("mobile", mobile);
-        UpdateRelease phone = new UpdateRelease(legacy, "stable", true);
-        check(
-                phone.code == 53 && phone.version.equals("0.5.3"),
-                "phone uses nested version rather than TV version");
-        check(phone.notes.equals("android-mobile fixes"), "phone notes isolated");
-        check(
-                new UpdateRelease(legacy, "stable", false).code == 50,
-                "phone update leaves TV version intact");
-        mobile.remove("versionCode");
-        mobile.remove("versionName");
-        mobile.remove("githubUrl");
-        mobile.put("url", UpdatePolicy.downloads("0.5.0", true)[0]);
-        check(
-                new UpdateRelease(legacy, "stable", true).code == 50,
-                "old shared version feed supported");
-        for (String edition : new String[] {null, "", "lite", "Mobile", "unexpected"})
-            rejects("unknown edition fails closed", () -> UpdatePolicy.mobileEdition(edition));
-        check(
-                UpdatePolicy.mobileEdition("mobile") && !UpdatePolicy.mobileEdition("tv"),
-                "explicit installed edition");
+
         String noisyNotes =
                 "# Marco Movie Android 电视 / 盒子 0.5.22\n\n"
                         + "发布日期：2026-11-12。版本代码：`81`。本次更新带来独立片头片尾记忆与首页自动加载体验。\n\n"

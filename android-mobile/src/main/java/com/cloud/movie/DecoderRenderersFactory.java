@@ -57,6 +57,23 @@ final class DecoderRenderersFactory extends DefaultRenderersFactory {
                         : EXTENSION_RENDERER_MODE_ON);
     }
 
+    // On the Android 15 x86_64 image with ARM translation the advertised AVC decoder
+    // retains every old buffer queue after setOutputSurface(), even after stop/release.
+    // Do not infer the issue from the emulated phone model or the decoder name alone.
+    static boolean recreateAvcOnOutputChange(int sdk, String[] abis, String codec) {
+        return "OMX.qcom.video.decoder.avc".equals(codec) && translatedOutputQuirk(sdk, abis);
+    }
+
+    static boolean translatedOutputQuirk(int sdk, String[] abis) {
+        if (sdk != 35 || abis == null) return false;
+        boolean x86 = false, arm = false;
+        for (String abi : abis) {
+            if ("x86_64".equals(abi)) x86 = true;
+            if ("arm64-v8a".equals(abi)) arm = true;
+        }
+        return x86 && arm;
+    }
+
     static boolean isSoftwareCodec(MediaCodecInfo info) {
         if (info == null) return false;
         if (info.softwareOnly) return true;
@@ -342,6 +359,18 @@ final class DecoderRenderersFactory extends DefaultRenderersFactory {
                         listener,
                         MAX_DROPPED_VIDEO_FRAME_COUNT_TO_NOTIFY) {
                     @Override
+                    protected boolean codecNeedsSetOutputSurfaceWorkaround(String name) {
+                        return recreateAvcOnOutputChange(Build.VERSION.SDK_INT, Build.SUPPORTED_ABIS, name)
+                                || super.codecNeedsSetOutputSurfaceWorkaround(name);
+                    }
+
+                    @Override
+                    protected boolean shouldUseDetachedSurface(MediaCodecInfo info) {
+                        return !recreateAvcOnOutputChange(Build.VERSION.SDK_INT, Build.SUPPORTED_ABIS, info.name)
+                                && super.shouldUseDetachedSurface(info);
+                    }
+
+                    @Override
                     protected int supportsFormat(
                             MediaCodecSelector mediaCodecSelector, Format format)
                             throws MediaCodecUtil.DecoderQueryException {
@@ -537,7 +566,7 @@ final class DecoderRenderersFactory extends DefaultRenderersFactory {
                                                     && appContext
                                                                     .getSharedPreferences(
                                                                             Prefs.FILE, 0)
-                                                                    .getInt(Prefs.VIDEO_OUTPUT, 0)
+                                                                    .getInt(Prefs.VIDEO_OUTPUT, VideoOutput.defaultMode(appContext))
                                                             == 1)
                                             || !VideoOutput.displaySupportsHdr(appContext))) {
                                 mf.setInteger(

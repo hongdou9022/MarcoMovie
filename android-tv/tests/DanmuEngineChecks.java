@@ -1096,6 +1096,29 @@ public final class DanmuEngineChecks {
                         cache.isWindowCached(26) && cache.isWindowCached(27),
                         "3-window pinning preserves w-1 (26) and w (27) under heavy eviction");
             }
+            for (boolean paused : new boolean[] {false, true}) {
+                fetchedWindows.clear();
+                try (DanmuSegmentCache cache = new DanmuSegmentCache(
+                        new DandanplayProvider(origin, "", "", 4, 0L), 0L)) {
+                    cache.bindSession(boundId);
+                    cache.setTimeOffsetMs(2000L);
+                    if (paused) {
+                        cache.onPlaybackTick(29500L, false);
+                        check(cache.awaitIdle(3000L) && cache.visibleWindowSnapshot(29500L).size() == 1,
+                                "Paused TV prepare loads the target without speculative windows");
+                    }
+                    cache.onPlaybackTick(29500L, true);
+                    check(cache.awaitIdle(3000L) && fetchedWindows.equals(Arrays.asList(1, 0)),
+                            "TV surface reattach loads the target first and the surviving tail second");
+                    List<DanmuItem> visible = cache.visibleWindowSnapshot(29500L);
+                    check(visible.size() == 2 && "crossing-boundary".equals(visible.get(0).text)
+                                    && "after-boundary".equals(visible.get(1).text),
+                            "Effective 31.5 s includes both windows after reattach");
+                    cache.onPlaybackTick(133000L, true);
+                    check(cache.awaitIdle(3000L) && fetchedWindows.equals(Arrays.asList(1, 0, 4)),
+                            "No obsolete tail after its lifetime");
+                }
+            }
         } finally {
             server.stop(0);
         }
@@ -1315,11 +1338,12 @@ public final class DanmuEngineChecks {
                 check(cache.awaitIdle(3000L), "Final seek target settled after 180ms debounce");
                 check(
                         requestedWindows.contains(10)
+                                && requestedWindows.indexOf(9) > requestedWindows.indexOf(10)
                                 && !requestedWindows.contains(2)
                                 && !requestedWindows.contains(4)
                                 && !requestedWindows.contains(6)
                                 && !requestedWindows.contains(8),
-                        "Only final target window 10 was fetched after seek storm");
+                        "The final seek loads window 10 before its surviving tail in 9");
                 List<DanmuItem> snap = cache.visibleWindowSnapshot(10 * 30000L + 5000L);
                 check(
                         snap.size() == 1 && "seek-win-10".equals(snap.get(0).text),

@@ -356,7 +356,7 @@ export function clientRoutes(app: Hono<AppEnv>) {
     const p = await one(
       c.env,
       `SELECT p.id,d.user_id AS owner FROM pairs p JOIN devices d ON d.id=p.tv_id JOIN users u ON u.id=d.user_id
-       WHERE p.mobile_id=? AND p.tv_id=? AND p.status='active' AND d.revoked=0 AND u.enabled=1`,
+       WHERE p.mobile_id=? AND p.tv_id=? AND p.status='active' AND d.revoked=0 AND u.role='vip' AND u.enabled=1`,
       a.device_id,
       tv,
     );
@@ -480,6 +480,7 @@ export async function expire(db: D1Database, t: number) {
       .bind(t, t),
     db.prepare("DELETE FROM pushes WHERE finished_at<?").bind(t - 86400000),
     db.prepare("DELETE FROM pair_tickets WHERE expires_at<=?").bind(t),
+    db.prepare("DELETE FROM drive_qr_sessions WHERE expires_at<=?").bind(t),
     db.prepare("DELETE FROM sessions WHERE refresh_until<=?").bind(t),
     db
       .prepare("DELETE FROM auth_attempts WHERE bucket<?")

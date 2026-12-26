@@ -124,7 +124,7 @@ final class TvV17WelcomeHomeScreen {
         a.gap(heroCard, 12);
 
         // Lead copy
-        String lead=CloudTvTvStation.of(a).name().isEmpty()?(a.cloudCatalogLabel.isEmpty()?"登录网站账号后，已启用的线路将自动出现在首页。":a.cloudCatalogLabel):(a.cloudCatalogLabel.isEmpty()?"等待网站发布，或手动刷新。":a.cloudCatalogLabel);
+        String lead=CloudTvTvStation.of(a).name().isEmpty()?(a.cloudCatalogLabel.isEmpty()?"使用大会员账号登录后，已启用的线路将自动出现在首页。":a.cloudCatalogLabel):(a.cloudCatalogLabel.isEmpty()?"等待网站发布，或手动刷新。":a.cloudCatalogLabel);
         TextView subtitle = a.text(lead, 14f, 0xb8ebebf5);
         subtitle.setLineSpacing(a.dp(5), 1f);
         heroCard.addView(subtitle);
@@ -198,7 +198,7 @@ final class TvV17WelcomeHomeScreen {
                 GLYPH_SYNC,
                 0xfffbbf24,
                 "多端协同与局域网互联",
-                "在同一局域网内接收投屏。登录网站账号后，可在其他设备继续观看。",
+                "在同一局域网内接收投屏。登录大会员账号后，可在其他设备继续观看。",
                 true);
         stage.addView(rightCol, new LinearLayout.LayoutParams(0, -2, 0.92f));
 

@@ -25,6 +25,7 @@ import {
   norm,
 } from "./domain.mjs";
 import { dirtyAll, compensate } from "./publishing";
+import { archiveLines } from "./recycle-bin";
 import { appendLives } from "./live.mjs";
 import { feedDocument } from "./feed-document.mjs";
 import { isFeedUrl } from "./feed-url.mjs";
@@ -203,6 +204,7 @@ export async function collect(
   const stop = now() + 10000;
   const all: any[] = [];
   const vod = summary(), live = summary();
+  const vodPlayback = new Set<string>(), livePlayback = new Set<string>();
   const counts = emptyCounts();
   const excluded: typeof vod.excluded = [];
   async function readBody(stream: ReadableStream<Uint8Array>) {
@@ -310,10 +312,10 @@ export async function collect(
     const { data, u } = doc;
     if (Array.isArray(data.sites) || Array.isArray(data.lives)) {
       const sites = planRefresh({ ...data, sites: data.sites ?? [] }, u,
-        rules.allowlist, rules.denylist, publishable, rules.includeList);
+        rules.allowlist, rules.denylist, publishable, rules.includeList, vodPlayback);
       const streams = { counts: emptyCounts(), kept: [], excluded: [] };
       appendLives(streams, data, u, rules.liveAllowlist, rules.liveDenylist,
-        publishable, rules.liveIncludeList);
+        publishable, rules.liveIncludeList, livePlayback);
       const prefix = depth === 0 ? "root" : new URL(u).origin + new URL(u).pathname;
       for (const [got, group] of [[sites, vod], [streams, live]] as const) {
         group.excluded.push(...got.excluded);
@@ -480,24 +482,20 @@ export async function runFetch(e: Environ, rid: string) {
       );
     }
     const removed = old.filter((x) => !matched.has(x.identity)).length;
+    const missing = "feed_id=? AND identity NOT IN(SELECT identity FROM staged_lines WHERE run_id=?) AND " + guard;
     batch.push(
-      sql(
-        e,
-        `DELETE FROM lines WHERE feed_id=? AND identity NOT IN(SELECT identity FROM staged_lines WHERE run_id=?) AND ` +
-          guard,
-        r.feed_id,
-        rid,
-        rid,
-      ),
-      sql(
-        e,
-        `INSERT INTO lines(id,kind,feed_id,identity,name,payload,enabled,ordinal) SELECT json_extract(payload,'$.id'),'subscription_lines',?,identity,json_extract(payload,'$.name'),json_extract(payload,'$.payload'),1,json_extract(payload,'$.ordinal') FROM staged_lines WHERE run_id=? AND ` +
-          guard +
-          ` ON CONFLICT(feed_id,identity) DO UPDATE SET name=excluded.name,payload=excluded.payload,ordinal=excluded.ordinal`,
-        r.feed_id,
-        rid,
-        rid,
-      ),
+      archiveLines(e, missing, r.feed_id, rid, rid),
+      sql(e, "DELETE FROM lines WHERE " + missing, r.feed_id, rid, rid),
+      // An upstream return keeps the original ID and local choices. Always take
+      // the live name, payload and source order from the new validated response.
+      sql(e, `INSERT INTO lines(id,kind,feed_id,identity,name,payload,enabled,ordinal,priority_override,remark)
+        SELECT COALESCE(b.id,json_extract(s.payload,'$.id')),'subscription_lines',?,s.identity,
+          json_extract(s.payload,'$.name'),json_extract(s.payload,'$.payload'),COALESCE(b.enabled,1),
+          json_extract(s.payload,'$.ordinal'),b.priority_override,COALESCE(b.remark,'')
+        FROM staged_lines s LEFT JOIN recycled_lines b ON b.feed_id=? AND b.identity=s.identity
+        WHERE s.run_id=? AND ` + guard +
+        ` ON CONFLICT(feed_id,identity) DO UPDATE SET name=excluded.name,payload=excluded.payload,ordinal=excluded.ordinal`,
+        r.feed_id, r.feed_id, rid, rid),
     );
     // Materialize defaults only on creation, not on every refresh (per-row explicit follows survive).
     const newIds = result.kept

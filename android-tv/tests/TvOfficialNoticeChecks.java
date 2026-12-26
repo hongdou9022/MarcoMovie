@@ -17,9 +17,8 @@ import java.util.Map;
 import javax.imageio.ImageIO;
 
 /**
- * Pure-JVM acceptance checks for {@link TvOfficialNotice}: - Shows once on fresh install AND once
- * again after every versionCode upgrade - Never touches Prefs.KEYS (46 backup keys) - Verifies
- * exact official website, group, and donation URLs & required anti-scam / voluntary copy.
+ * CloudTV no longer launches {@link TvOfficialNotice} or links to it from TV settings or updates.
+ * Verify the active screens separately from the legacy helper and its isolated preference keys.
  */
 public final class TvOfficialNoticeChecks {
     private static int checks;
@@ -98,10 +97,10 @@ public final class TvOfficialNoticeChecks {
     public static void main(String[] args) throws Exception {
         MemoryStore store = new MemoryStore();
 
-        // 1. Fresh install on versionCode 100 shows once
+        // 1–6 exercise the legacy controller in isolation, without a real startup entry.
         check(
                 TvOfficialNotice.Controller.shouldShowOnLaunch(store, 100),
-                "fresh install (versionCode=100) shows post-update official notice");
+                "legacy controller returns true for versionCode=100 without saved state");
 
         // 2. Marking seen suppresses subsequent launches on same versionCode 100
         TvOfficialNotice.Controller.markSeen(store, 100);
@@ -109,21 +108,21 @@ public final class TvOfficialNoticeChecks {
                 !TvOfficialNotice.Controller.shouldShowOnLaunch(store, 100),
                 "same versionCode=100 does not re-show after markSeen");
 
-        // 3. Upgrading to versionCode 101 triggers notice once again!
+        // 3. Only the legacy controller considers a version increment eligible.
         check(
                 TvOfficialNotice.Controller.shouldShowOnLaunch(store, 101),
-                "upgrading to versionCode=101 shows post-update official notice again");
+                "legacy controller accepts a previously unseen versionCode=101");
         TvOfficialNotice.Controller.markSeen(store, 101);
         check(
                 !TvOfficialNotice.Controller.shouldShowOnLaunch(store, 101),
                 "second launch on versionCode=101 stays silent");
 
-        // 4. Legacy v1 user (boolean true, versionCode 0) upgrading to 100 sees the new notice once
+        // 4. Legacy v1 state has no version code.
         MemoryStore legacyStore = new MemoryStore();
         legacyStore.putBoolean(TvOfficialNotice.KEY_FIRST_LAUNCH_NOTICE_SEEN_V1, true);
         check(
                 TvOfficialNotice.Controller.shouldShowOnLaunch(legacyStore, 100),
-                "legacy v1 user upgrading to versionCode=100 sees post-update notice once");
+                "legacy controller handles the v1 boolean without a version code");
 
         // 5. Invalid/zero versionCode safely returns false
         check(
@@ -157,12 +156,12 @@ public final class TvOfficialNoticeChecks {
         check(
                 TvOfficialNotice.OFFICIAL_DOWNLOAD_NOTICE.contains("官方渠道下载")
                         && TvOfficialNotice.OFFICIAL_DOWNLOAD_NOTICE.contains("谨防上当受骗"),
-                "official download and scam warning are visible in the shared donation block");
+                "legacy donation copy includes a scam warning");
         check(
                 TvOfficialNotice.DONATE_SECTION_BODY.startsWith("从深夜逐帧排查大屏播放体验")
                         && TvOfficialNotice.DONATE_SECTION_BODY.contains("捐赠全凭自愿")
                         && TvOfficialNotice.NOTICE_DONATE_BODY.contains("感谢相遇"),
-                "restore original full donation explanations on pages and post-update notice");
+                "legacy donation strings retain the voluntary wording");
         String sourceRoot = "android-tv/src/main/java/com/cloud/movie/tv/";
         String settings =
                 java.nio.file.Files.readString(
@@ -170,18 +169,32 @@ public final class TvOfficialNoticeChecks {
         String update =
                 java.nio.file.Files.readString(
                         java.nio.file.Path.of(sourceRoot + "UpdateScreen.java"));
-        String notice =
+        String main =
                 java.nio.file.Files.readString(
-                        java.nio.file.Path.of(sourceRoot + "TvOfficialNotice.java"));
+                        java.nio.file.Path.of(sourceRoot + "MainActivity.java"));
+        // The TV category uses tvDataSyncRows, not the old non-TV backupRows implementation.
+        String about = settings.substring(
+                settings.indexOf("private void tvDataSyncRows()"), settings.indexOf("void decoders()"));
+        String controls = settings.substring(
+                settings.indexOf("private void tvUpdateControls()"),
+                settings.indexOf("private void addCrashFeedbackLink()"));
         check(
-                settings.contains("() -> TvOfficialNotice.openDonatePage(a)")
-                        && update.contains("() -> TvOfficialNotice.openDonatePage(a)"),
-                "settings and update center both open the same independent sponsorship page");
+                !main.contains("TvOfficialNotice.")
+                        && main.contains("UpdateManager.get(this).consumeNotice()")
+                        && main.contains("RemoteNoticeManager.isAnyDialogShowing()")
+                        && main.contains("RemoteNoticeManager.get(this).onActivityDestroyed(this)"),
+                "TV startup retains remote notices and updates without the retired author popup");
         check(
-                notice.contains("new MainActivity.Screen(() -> showDonatePage(a)), true")
-                        && notice.contains("page.setTag(\"tv-donate-page\")")
-                        && notice.contains("a::onBackPressed"),
-                "sponsorship uses the normal screen back stack and its own content root");
+                settings.contains("case TV_CAT_DATA_SYNC:")
+                        && settings.contains("tvDataSyncRows();")
+                        && about.contains("UpdateManager.installedVersion(a)")
+                        && about.contains("tvUpdateControls();")
+                        && !about.contains("backupRows();")
+                        && !about.contains("TvOfficialNotice.")
+                        && !controls.contains("TvOfficialNotice.")
+                        && controls.contains("\"settings-update-action\"")
+                        && controls.contains("new UpdateScreen(a).show()"),
+                "TV About shows version and updates without contact or sponsorship rows");
         check(
                 !settings.contains("buildInlineDonateCard")
                         && !update.contains("TvUpdateColumns")
@@ -189,14 +202,15 @@ public final class TvOfficialNoticeChecks {
                         && !update.contains("buildInlineDonateCard"),
                 "no nested inline sponsor panel on either update entry");
         check(
-                notice.contains("\"tv-first-launch-donate-qr\"")
-                        && notice.contains("\"tv-donate-page-body\", \"tv-donate-qr\""),
-                "inline QRs remain in the first post-update notice and in the independent page");
-        check(update.contains("titleRow.addView(sponsorEntry, sponsorSize)")
-                        && !update.contains("updateColumn.addView(sponsorEntry")
-                        && update.contains("sponsorEntry.setNextFocusDownId(primaryBtn.getId())")
-                        && update.contains("primaryBtn.setNextFocusUpId(sponsorEntry.getId())"),
-                "update sponsor action lives in the header and has a two-way remote focus link");
+                !update.contains("TvOfficialNotice.")
+                        && !settings.contains("TvOfficialNotice.openDonatePage(")
+                        && !update.contains("sponsorEntry")
+                        && update.contains("titleRow.addView(heading,"),
+                "TV update header and settings have no donation action");
+        check(update.contains("a.tvInitialFocus = primaryBtn;")
+                        && update.contains("primaryBtn.setNextFocusDownId(viewAllNotesBtn.getId())")
+                        && update.contains("viewAllNotesBtn.setNextFocusUpId(primaryBtn.getId())"),
+                "TV update starts on the main action with two-way remote focus to release notes");
         checkDirectPaymentQr("wechat");
         checkDirectPaymentQr("alipay");
 

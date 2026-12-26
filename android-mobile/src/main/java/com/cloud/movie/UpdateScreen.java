@@ -32,8 +32,7 @@ import java.util.Locale;
 
 /**
  * iOS Software Update (`通用 -> 软件更新`) inspired update center for Android Mobile and Android TV.
- * Prioritizes the mirror station for both metadata feeds and APK packages with automatic GitHub
- * fallback and SHA-256 + signature verification before installation.
+ * CloudTV publishes separate artifacts per edition and ABI.
  */
 final class UpdateScreen {
     static final int INSTALL = 1401;
@@ -49,10 +48,6 @@ final class UpdateScreen {
     private TextView progressPercentView;
     private Button primaryBtn;
     private Button secondaryActionBtn;
-    private TextView mirrorBadgeView;
-    private TextView progTitleView;
-    private TextView sourceValueView;
-    private TextView footerView;
     private TextView modeValueView;
     private View pageRootView;
 
@@ -124,8 +119,7 @@ final class UpdateScreen {
             heading.setTypeface(null, Typeface.BOLD);
             topNav.addView(heading, new LinearLayout.LayoutParams(0, -2, 1f));
 
-            TextView mirrorBadge = a.text("镜像站优先", 11.5f, p.success);
-            mirrorBadgeView = mirrorBadge;
+            TextView mirrorBadge = a.text("CloudTV", 11.5f, p.success);
             mirrorBadge.setTypeface(null, Typeface.BOLD);
             mirrorBadge.setPadding(a.dp(10), a.dp(4), a.dp(10), a.dp(4));
             mirrorBadge.setBackground(
@@ -134,8 +128,6 @@ final class UpdateScreen {
                             MobileTheme.withAlpha(p.success, p.isDark ? 0x26 : 0x1A),
                             MobileTheme.withAlpha(p.success, p.isDark ? 0x55 : 0x40),
                             999));
-            MobileMotion.bindPress(mirrorBadge, 0.94f);
-            mirrorBadge.setOnClickListener(v -> pickDownloadSourcePriority());
             topNav.addView(mirrorBadge, new LinearLayout.LayoutParams(-2, -2));
             a.body.addView(topNav, new LinearLayout.LayoutParams(-1, -2));
         } else {
@@ -145,8 +137,7 @@ final class UpdateScreen {
             heading.setTypeface(null, Typeface.BOLD);
             titleRow.addView(heading, new LinearLayout.LayoutParams(0, -2, 1f));
 
-            TextView mirrorBadge = a.text("镜像站优先 · 自动校验签名", 12.5f, 0xff34d399);
-            mirrorBadgeView = mirrorBadge;
+            TextView mirrorBadge = a.text("CloudTV · 自动校验签名", 12.5f, 0xff34d399);
             mirrorBadge.setTypeface(null, Typeface.BOLD);
             mirrorBadge.setPadding(a.dp(12), a.dp(5), a.dp(12), a.dp(5));
             mirrorBadge.setBackground(cardSurface(0x2630d158, 0x1a30d158, 999, 0x5534d399));
@@ -194,7 +185,7 @@ final class UpdateScreen {
         LinearLayout titleCol = a.vertical();
         heroVersionTitle =
                 a.text(
-                        "Marco Movie " + UpdateManager.installedVersion(a),
+                        "CloudTV " + UpdateManager.installedVersion(a),
                         19,
                         tv ? MainActivity.WHITE : p.textPrimary);
         heroVersionTitle.setTypeface(null, Typeface.BOLD);
@@ -223,8 +214,7 @@ final class UpdateScreen {
         LinearLayout progLabelRow = a.row();
         progLabelRow.setGravity(Gravity.CENTER_VERTICAL);
         TextView progTitle =
-                a.text("正在优先从镜像站传输安装包…", 12, tv ? MainActivity.MUTED : p.textSecondary);
-        progTitleView = progTitle;
+                a.text("正在下载 CloudTV 安装包…", 12, tv ? MainActivity.MUTED : p.textSecondary);
         progLabelRow.addView(progTitle, new LinearLayout.LayoutParams(0, -2, 1f));
         progressPercentView = a.text("0%", 12, tv ? 0xff5ac8fa : p.accent);
         progressPercentView.setTypeface(null, Typeface.BOLD);
@@ -492,113 +482,22 @@ final class UpdateScreen {
         divLp2.rightMargin = a.dp(16);
         groupCard.addView(rowDiv2, divLp2);
 
-        // Row 3: Interactive Download Source Priority (Issue #214: Mirror-first vs GitHub-first)
-        LinearLayout sourceRow = a.row();
-        sourceRow.setTag("update-source-priority");
-        sourceRow.setGravity(Gravity.CENTER_VERTICAL);
-        sourceRow.setPadding(a.dp(16), a.dp(15), a.dp(16), a.dp(15));
-        sourceRow.setClickable(true);
-        sourceRow.setFocusable(tv);
-        sourceRow.setFocusableInTouchMode(tv);
-        if (tv) {
-            sourceRow.setOnFocusChangeListener(
-                    (v, f) ->
-                            FocusMotion.style(
-                                    a,
-                                    sourceRow,
-                                    f,
-                                    0x00000000,
-                                    0x28ffffff,
-                                    16,
-                                    MainActivity.WHITE,
-                                    MainActivity.WHITE,
-                                    true,
-                                    1.005f));
-        } else {
-            MobileSectionGroup.bindPressHighlight(sourceRow, p.bgPressed);
-        }
-        TextView sourceTitle = a.text("下载线路优先级", 15f, tv ? MainActivity.WHITE : p.textPrimary);
-        if (tv) sourceTitle.setTypeface(null, Typeface.BOLD);
-        sourceRow.addView(sourceTitle, new LinearLayout.LayoutParams(0, -2, 1f));
-        TextView sourceVal = a.text("镜像站优先 · GitHub 备用", 13f, tv ? 0xff34d399 : p.success);
-        sourceValueView = sourceVal;
-        sourceRow.addView(sourceVal, new LinearLayout.LayoutParams(-2, -2));
-        if (!tv) {
-            MobileIcons.IconView chev =
-                    MobileIcons.create(a, MobileIcons.IC_CHEVRON_RIGHT, 14f, p.textTertiary);
-            LinearLayout.LayoutParams clp = new LinearLayout.LayoutParams(a.dp(14), a.dp(14));
-            clp.leftMargin = a.dp(6);
-            sourceRow.addView(chev, clp);
-        }
-        sourceRow.setOnClickListener(v -> pickDownloadSourcePriority());
-        groupCard.addView(sourceRow, new LinearLayout.LayoutParams(-1, -2));
-
         a.body.addView(groupCard, new LinearLayout.LayoutParams(-1, -2));
 
         a.gap(a.body, 14);
         TextView footer =
                 a.text(
-                        "各平台版本独立推进。检查更新与下载安装包均优先连接镜像站（marcotv.wlj9919.top），不可用时自动无缝回退至 GitHub 官方源。安装前自动核验 SHA-256 摘要与开发者签名。",
+                        "CloudTV 按客户端和设备架构检查更新。安装前会核对包名、版本、文件摘要和开发者签名。",
                         12f,
                         tv ? MainActivity.MUTED : p.textSecondary);
-        footerView = footer;
         footer.setPadding(a.dp(6), 0, a.dp(6), a.dp(16));
         footer.setLineSpacing(a.dp(3), 1f);
         a.body.addView(footer, new LinearLayout.LayoutParams(-1, -2));
-
-        // Sync mobile preference into UpdateManager on open
-        if (!tv && a.mobilePrefs().contains(Prefs.UPDATE_PREFER_GITHUB)) {
-            boolean mobPref = a.mobilePrefs().getBoolean(Prefs.UPDATE_PREFER_GITHUB, false);
-            if (mobPref != updates.preferGithub()) {
-                updates.setPreferGithub(mobPref);
-            }
-        }
 
         if (!tv && updates.shouldAutoCheckOnOpen()) {
             updates.checkOnScreenOpen();
         }
         refresh();
-    }
-
-    private void pickDownloadSourcePriority() {
-        boolean tv = a.isTvDevice();
-        int cur = updates.preferGithub() ? 1 : 0;
-        String[] labels = {"镜像站优先 · GitHub 备用（国内推荐）", "GitHub 优先 · 镜像站备用（海外 / 代理推荐）"};
-        if (!tv) {
-            MobileBottomSheet.showPicker(
-                    a,
-                    "下载线路优先级",
-                    "主线路不可用时仍会自动无缝回退至备用线路，并严格校验 SHA-256 与签名",
-                    labels,
-                    cur,
-                    idx -> {
-                        boolean preferGh = idx == 1;
-                        if (preferGh == updates.preferGithub()) return;
-                        updates.setPreferGithub(preferGh);
-                        a.mobilePrefs()
-                                .edit()
-                                .putBoolean(Prefs.UPDATE_PREFER_GITHUB, preferGh)
-                                .apply();
-                        if (!updates.busy && !updates.ready() && !"off".equals(updates.mode())) {
-                            updates.checkOnScreenOpen();
-                        }
-                        refresh();
-                        a.toast(preferGh ? "已切换为 GitHub 优先 · 镜像站备用" : "已切换为镜像站优先 · GitHub 备用");
-                    });
-        } else {
-            new AppDialog.Builder(a)
-                    .setTitle("下载线路优先级")
-                    .setSingleChoiceItems(
-                            labels,
-                            cur,
-                            (d, idx) -> {
-                                d.dismiss();
-                                updates.setPreferGithub(idx == 1);
-                                refresh();
-                            })
-                    .setNegativeButton("取消", null)
-                    .show();
-        }
     }
 
     void refresh() {
@@ -639,9 +538,9 @@ final class UpdateScreen {
 
         if (heroVersionTitle != null) {
             if (rel != null) {
-                heroVersionTitle.setText("Marco Movie " + rel.version);
+                heroVersionTitle.setText("CloudTV " + rel.version);
             } else {
-                heroVersionTitle.setText("Marco Movie " + installedVer);
+                heroVersionTitle.setText("CloudTV " + installedVer);
             }
         }
 
@@ -688,7 +587,7 @@ final class UpdateScreen {
             } else {
                 notesHeading.setText("版本特性与安全保障");
                 notesBody.setText(
-                        "• 镜像站优先加速：检查更新与下载 APK 均优先拉取镜像站资源，异常时自动切换 GitHub\n"
+                        "• 独立更新渠道，自动匹配当前设备架构\n"
                                 + "• 平台独立演进：手机端与电视端按各自平台节奏独立发布版本号\n"
                                 + "• 完整性与签名保护：安装前严格校验 SHA-256 与应用签名，覆盖升级保留全部片源配置与历史记录");
             }
@@ -720,42 +619,6 @@ final class UpdateScreen {
                     tv ? (modeName(updates.mode()) + "  ›") : modeName(updates.mode()));
         }
 
-        boolean preferGh = updates.preferGithub();
-        if (sourceValueView != null) {
-            String srcLabel = preferGh ? "GitHub 优先 · 镜像站备用" : "镜像站优先 · GitHub 备用";
-            sourceValueView.setText(tv ? (srcLabel + "  ›") : srcLabel);
-            sourceValueView.setTextColor(
-                    preferGh ? (tv ? 0xff5ac8fa : p.accent) : (tv ? 0xff34d399 : p.success));
-        }
-        if (mirrorBadgeView != null) {
-            mirrorBadgeView.setText(
-                    tv
-                            ? (preferGh ? "GitHub 优先 · 自动校验签名" : "镜像站优先 · 自动校验签名")
-                            : (preferGh ? "GitHub 优先" : "镜像站优先"));
-            int badgeCol = preferGh ? (tv ? 0xff5ac8fa : p.accent) : (tv ? 0xff34d399 : p.success);
-            mirrorBadgeView.setTextColor(badgeCol);
-            if (!tv && p != null) {
-                mirrorBadgeView.setBackground(
-                        MobileTheme.outlinedBg(
-                                a,
-                                MobileTheme.withAlpha(badgeCol, p.isDark ? 0x26 : 0x1A),
-                                MobileTheme.withAlpha(badgeCol, p.isDark ? 0x55 : 0x40),
-                                999));
-            }
-        }
-        if (progTitleView != null) {
-            boolean activeGh =
-                    updates.busy && !updates.checking && updates.message != null
-                            ? updates.message.contains("GitHub")
-                            : preferGh;
-            progTitleView.setText(activeGh ? "正在优先从 GitHub 传输安装包…" : "正在优先从镜像站传输安装包…");
-        }
-        if (footerView != null) {
-            footerView.setText(
-                    preferGh
-                            ? "各平台版本独立推进。检查更新与下载安装包均优先连接 GitHub 官方源，不可用时自动无缝回退至镜像站（marcotv.wlj9919.top）。安装前自动核验 SHA-256 摘要与开发者签名。"
-                            : "各平台版本独立推进。检查更新与下载安装包均优先连接镜像站（marcotv.wlj9919.top），不可用时自动无缝回退至 GitHub 官方源。安装前自动核验 SHA-256 摘要与开发者签名。");
-        }
     }
 
     static CharSequence buildStyledNotes(String rawNotes) {
@@ -997,7 +860,7 @@ final class UpdateScreen {
                     MobileBottomSheet.showConfirm(
                             a,
                             "允许安装更新",
-                            "手机需要允许 Marco Movie 安装应用。打开系统授权后返回本页再次点击安装。",
+                            "手机需要允许 CloudTV 安装应用。打开系统授权后返回本页再次点击安装。",
                             "打开授权页面",
                             false,
                             () -> {
@@ -1022,7 +885,7 @@ final class UpdateScreen {
                         .setTitle("允许安装更新")
                         .setMessage(
                                 deviceName
-                                        + "需要允许 Marco Movie 安装应用。打开系统授权后返回本页再次点击安装；若电视已在系统安全设置中开启全局未知来源，也可直接尝试安装。")
+                                        + "需要允许 CloudTV 安装应用。打开系统授权后返回本页再次点击安装；若电视已在系统安全设置中开启全局未知来源，也可直接尝试安装。")
                         .setPositiveButton(
                                 "打开授权页面",
                                 (d, n) -> {
@@ -1076,7 +939,7 @@ final class UpdateScreen {
                                 UpdateApkProvider.URI, "application/vnd.android.package-archive")
                         .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
                         .putExtra(Intent.EXTRA_RETURN_RESULT, true);
-        intent.setClipData(ClipData.newRawUri("Marco Movie update", UpdateApkProvider.URI));
+        intent.setClipData(ClipData.newRawUri("CloudTV update", UpdateApkProvider.URI));
         return intent;
     }
 
@@ -1086,7 +949,7 @@ final class UpdateScreen {
                         .setDataAndType(
                                 UpdateApkProvider.URI, "application/vnd.android.package-archive")
                         .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);
-        intent.setClipData(ClipData.newRawUri("Marco Movie update", UpdateApkProvider.URI));
+        intent.setClipData(ClipData.newRawUri("CloudTV update", UpdateApkProvider.URI));
         return intent;
     }
 

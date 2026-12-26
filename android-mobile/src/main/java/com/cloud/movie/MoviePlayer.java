@@ -6,6 +6,7 @@ import android.os.Handler;
 import android.os.Looper;
 import android.view.Surface;
 import androidx.media3.common.C;
+import androidx.media3.common.Timeline;
 import androidx.media3.common.MediaItem;
 import androidx.media3.common.MimeTypes;
 import androidx.media3.common.PlaybackException;
@@ -17,6 +18,9 @@ import androidx.media3.datasource.okhttp.OkHttpDataSource;
 import androidx.media3.exoplayer.DefaultRenderersFactory;
 import androidx.media3.exoplayer.ExoPlayer;
 import androidx.media3.exoplayer.source.DefaultMediaSourceFactory;
+import androidx.media3.exoplayer.source.ForwardingTimeline;
+import androidx.media3.exoplayer.source.MediaSource;
+import androidx.media3.exoplayer.source.WrappingMediaSource;
 import okhttp3.ConnectionPool;
 import okhttp3.OkHttpClient;
 import java.io.InputStream;
@@ -279,6 +283,56 @@ public class MoviePlayer {
     private volatile boolean released;
     private int preparation;
     private volatile RequestScope probeScope;
+    private HlsStreamProxy.Playback hlsPlayback;
+    private int pendingHlsResume;
+    private ResumeSource resumeSource;
+
+    // A hint does not update history. The normal prepared callback still owns
+    // resume, skips, and progress visibility on every engine.
+    void setHlsResumeHint(int positionMs) {
+        pendingHlsResume = Math.max(0, positionMs);
+    }
+
+    boolean atHlsResume(int positionMs) {
+        return resumeSource != null && resumeSource.accepted && resumeSource.targetMs == positionMs
+                && exo != null && !released
+                && Math.abs(exo.getCurrentPosition() - positionMs) < 1000L;
+    }
+
+    // Publish the validated position with the first real timeline. A seek from
+    // onTimelineChanged arrives after HLS may already be reading the opening segment.
+    private static final class ResumeSource extends WrappingMediaSource {
+        private final int targetMs;
+        private volatile boolean accepted;
+
+        ResumeSource(MediaSource source, int targetMs) {
+            super(source);
+            this.targetMs = targetMs;
+        }
+
+        @Override
+        protected void onChildSourceInfoRefreshed(Timeline timeline) {
+            Timeline.Window window = timeline.getWindowCount() == 1
+                    ? timeline.getWindow(0, new Timeline.Window()) : null;
+            accepted = window != null && !window.isPlaceholder && !window.isDynamic
+                    && window.isSeekable && !window.isLive() && window.getDurationMs() > 0
+                    && targetMs < window.getDurationMs() - 1000L;
+            if (!accepted) {
+                refreshSourceInfo(timeline);
+                return;
+            }
+            long startUs = targetMs * 1000L;
+            refreshSourceInfo(new ForwardingTimeline(timeline) {
+                @Override
+                public Window getWindow(int index, Window out, long projectionUs) {
+                    Window result = super.getWindow(index, out, projectionUs);
+                    result.defaultPositionUs = startUs;
+                    return result;
+                }
+            });
+        }
+    }
+
     private long prepareStarted, firstFrameMs = -1;
     private String lastError = "";
     private String videoDecoder = "", audioDecoder = "";
@@ -365,9 +419,8 @@ public class MoviePlayer {
     }
 
     /**
-     * Pure-JVM Media3 subtitle mount state machine: never clears the live AI overlay merely because
-     * another pre-existing external track or an older same-label track is selected. When {@code
-     * targetId} is set, matches EXCLUSIVELY by exact {@code targetId} (never falling back to label)
+     * Media3 subtitle mount state machine. Ignore unrelated and older same-label tracks.
+     * When {@code targetId} is set, match its exact value without falling back to a label
      * so stale same-label tracks stay in {@link MountDecision#WAIT}, requests {@link
      * MountDecision#SELECT_TARGET} when the target appears unselected, and fires {@link
      * MountDecision#CONFIRMED_CLEAR_OVERLAY} strictly once after Media3 confirms {@code
@@ -708,6 +761,7 @@ public class MoviePlayer {
                                     if (state == Player.STATE_READY && !unsupportedVideo) {
                                         if (!readySent) {
                                             readySent = true;
+                                            pendingHlsResume = 0;
                                             notifyCurrentVideoSizeIfValid();
                                             if (preparedListener != null)
                                                 preparedListener.onPrepared(MoviePlayer.this);
@@ -1270,12 +1324,22 @@ public class MoviePlayer {
                             options.optString("_episodeName", "").toLowerCase(Locale.ROOT);
                     final boolean isLive = options.optBoolean("live", false);
                     readySent = false;
+                    if (hlsPlayback != null) hlsPlayback.close();
+                    hlsPlayback = isLive ? null : HlsStreamProxy.attach(address.toString());
+                    resumeSource = null;
+                    if (hlsPlayback == null) pendingHlsResume = 0;
                     hlsFallbackAttempted = false;
                     maxKnownDurationMs = 0;
                     prepareStarted = android.os.SystemClock.elapsedRealtime();
                     firstFrameMs = -1;
 
                     String declared = MediaOptions.mime(options);
+                    // The registered proxy already knows the container. Probing this URI
+                    // first would fetch and rewrite the same master playlist twice.
+                    if (hlsPlayback != null) {
+                        startExoPrepare(address, requestHeaders, scope, MimeTypes.APPLICATION_M3U8, ticket);
+                        return null;
+                    }
                     String fullLower = address.toString().toLowerCase(Locale.ROOT);
                     // Query tokens and display names are not container signatures.
                     int uriType = Util.inferContentType(address);
@@ -1431,7 +1495,12 @@ public class MoviePlayer {
                             .buildUpon()
                             .setForceHighestSupportedBitrate(forceHighest)
                             .build());
-            exo.setMediaSource(playbackSource(address));
+            MediaSource source = playbackSource(address);
+            if (hlsPlayback != null && pendingHlsResume > 0 && !options.has("_al14OriginDurationMs")) {
+                resumeSource = new ResumeSource(source, pendingHlsResume);
+                source = resumeSource;
+            }
+            exo.setMediaSource(source);
             exo.prepare();
         } catch (Exception error) {
             lastError = error.getClass().getSimpleName();
@@ -1652,6 +1721,8 @@ public class MoviePlayer {
         onMain(
                 () -> {
                     check();
+                    pendingHlsResume = 0;
+                    resumeSource = null;
                     exo.setSeekParameters(androidx.media3.exoplayer.SeekParameters.DEFAULT);
                     exo.seekTo(Math.max(0, ms));
                     return null;
@@ -2302,7 +2373,7 @@ public class MoviePlayer {
                 if (sub == null || sub.optString("url").isEmpty()) continue;
                 if (firstValidSubIdx < 0) firstValidSubIdx = i;
                 String sid = sub.optString("id", "").trim();
-                if (sid.startsWith("marco_ext_sub_") || sid.startsWith("marco_ai_sub_")) {
+                if (sid.startsWith("marco_ext_sub_")) {
                     persistedUserSubId = sid;
                     persistedUserSubName = sub.optString("name", "外挂字幕");
                 }
@@ -2372,20 +2443,11 @@ public class MoviePlayer {
 
     /**
      * Pure-JVM helper that inserts or updates an external subtitle entry in {@code options}
-     * without ever creating duplicate tracks for the same URI or the single AI bilingual track.
+     * without creating duplicate tracks for the same URI.
      *
      * @return {@code true} if a new track was inserted; {@code false} if an existing entry was
      *     updated in place.
      */
-    static boolean upsertSubtitleTrackJson(
-            org.json.JSONObject options, String url, String name, String mime) throws Exception {
-        String legacyId =
-                AiSubtitleTranslator.AI_TRACK_NAME.equals(name == null ? "" : name.trim())
-                        ? "marco_ai_sub_legacy"
-                        : "";
-        return upsertSubtitleTrackJson(options, url, name, mime, legacyId);
-    }
-
     static boolean upsertSubtitleTrackJson(
             org.json.JSONObject options, String url, String name, String mime, String trackId)
             throws Exception {
@@ -2397,7 +2459,6 @@ public class MoviePlayer {
         }
         String safeName = name == null ? "外挂字幕" : name;
         boolean hasExplicitId = trackId != null && !trackId.isEmpty();
-        boolean isAiTrack = hasExplicitId && trackId.startsWith("marco_ai_sub_");
         org.json.JSONObject entry =
                 new org.json.JSONObject()
                         .put("url", url)
@@ -2410,58 +2471,13 @@ public class MoviePlayer {
             org.json.JSONObject existing = tracks.optJSONObject(i);
             if (existing == null) continue;
             String existingUrl = existing.optString("url", "");
-            String existingId = existing.optString("id", "");
-            // Strictly match ONLY tracks confirmed to carry our app-generated marco_ai_sub_ ID
-            // (never replacing source-provided external tracks that lack an ID or user-imported
-            // tracks even when they share the exact same display name).
-            boolean existingIsAppAi = existingId.startsWith("marco_ai_sub_");
-            if (url.equals(existingUrl) || (isAiTrack && existingIsAppAi)) {
+            if (url.equals(existingUrl)) {
                 tracks.put(i, entry);
                 return false;
             }
         }
         tracks.put(entry);
         return true;
-    }
-
-    private volatile String activeAppAiTrackId = "";
-
-    static boolean isAppGeneratedAiTrackFormatId(String formatId, String activeMountedAiTrackId) {
-        return formatId != null
-                && activeMountedAiTrackId != null
-                && !activeMountedAiTrackId.isEmpty()
-                && activeMountedAiTrackId.startsWith("marco_ai_sub_")
-                && activeMountedAiTrackId.equals(formatId);
-    }
-
-    /**
-     * Returns {@code true} ONLY when the text track at {@code trackIndex} is the actual subtitle
-     * track mounted by Marco Movie's own AI translator (matched strictly by engine track identity,
-     * never by display label prefix or title string).
-     */
-    public boolean isAppGeneratedAiSubtitleTrack(int trackIndex) {
-        if (trackIndex < 0) return false;
-        final String mountedId = activeAppAiTrackId;
-        if (mountedId == null || mountedId.isEmpty()) return false;
-        return onMain(
-                () -> {
-                    if (released || exo == null) return false;
-                    int count = 0;
-                    for (androidx.media3.common.Tracks.Group group :
-                            exo.getCurrentTracks().getGroups()) {
-                        if (group.getType() != C.TRACK_TYPE_TEXT) continue;
-                        for (int i = 0; i < group.length; i++) {
-                            if (group.isTrackSupported(i)) {
-                                if (count++ == trackIndex) {
-                                    androidx.media3.common.Format f = group.getTrackFormat(i);
-                                    return f != null
-                                            && isAppGeneratedAiTrackFormatId(f.id, mountedId);
-                                }
-                            }
-                        }
-                    }
-                    return false;
-                });
     }
 
     public void cancelPendingSubtitleMount() {
@@ -2485,52 +2501,15 @@ public class MoviePlayer {
         upsertExternalSubtitle(subtitle, name, mime, reloadMediaSource, null);
     }
 
-    /**
-     * Mounts or updates an app-generated AI subtitle track with verified internal track ID ({@code
-     * marco_ai_sub_<seq>}) so source-provided tracks sharing the "AI " prefix or identical display
-     * name can never masquerade as our app's AI track.
-     */
-    public boolean upsertAiGeneratedSubtitle(
-            Uri subtitle, String name, String mime, boolean reloadMediaSource, Runnable onMounted) {
-        return upsertExternalSubtitleInternal(
-                subtitle, name, mime, reloadMediaSource, onMounted, true);
-    }
-
-    /**
-     * Mounts or updates an external subtitle track without duplicating existing AI tracks.
-     *
-     * <p>On Media3 reload, keeps the live overlay active and registers a {@link
-     * PendingSubtitleMount}; {@code onMounted} runs ONLY inside {@code onTracksChanged} once Media3
-     * confirms the target subtitle track itself is selected (never clearing early when another
-     * pre-existing external subtitle is selected).
-     */
+    /** Run onMounted only after Media3 confirms selection of this external track. */
     public boolean upsertExternalSubtitle(
             Uri subtitle, String name, String mime, boolean reloadMediaSource, Runnable onMounted) {
-        return upsertExternalSubtitleInternal(
-                subtitle, name, mime, reloadMediaSource, onMounted, false);
-    }
-
-    private boolean upsertExternalSubtitleInternal(
-            Uri subtitle,
-            String name,
-            String mime,
-            boolean reloadMediaSource,
-            Runnable onMounted,
-            boolean appGeneratedAi) {
         final String safeName = name == null ? "外挂字幕" : name;
-        if (!appGeneratedAi) {
-            AiSubtitleTranslator.cancelActiveTranslation();
-        }
         return onMain(
                 () -> {
                     check();
                     if (mediaSourceFactory == null) throw new IllegalStateException("请等待视频开始播放");
-                    String targetId =
-                            (appGeneratedAi ? "marco_ai_sub_" : "marco_ext_sub_")
-                                    + (++subtitleMountSeq);
-                    if (appGeneratedAi) {
-                        activeAppAiTrackId = targetId;
-                    }
+                    String targetId = "marco_ext_sub_" + (++subtitleMountSeq);
                     upsertSubtitleTrackJson(options, subtitle.toString(), safeName, mime, targetId);
                     if (reloadMediaSource) {
                         if (pendingSubtitleMount != null) {
@@ -2857,10 +2836,13 @@ public class MoviePlayer {
                 () -> {
                     if (!released) {
                         released = true;
-                        activeAppAiTrackId = "";
                         preparation++;
                         RequestScope current = probeScope;
                         if (current != null) current.cancel();
+                        if (hlsPlayback != null) {
+                            hlsPlayback.close();
+                            hlsPlayback = null;
+                        }
                         if (exo != null) exo.release();
                     }
                     return null;
@@ -3152,6 +3134,10 @@ public class MoviePlayer {
             boolean eligible =
                     spec.uri != null
                             && ProxyAddress.isLoopbackHost(spec.uri.getHost())
+                            // Only file proxies chain 206 chunks. Synthetic ranges on HLS
+                            // bypass the segment probe and multiply Media3's own retries.
+                            && !"/seg".equals(spec.uri.getPath())
+                            && !"/hls".equals(spec.uri.getPath())
                             && spec.length == C.LENGTH_UNSET;
             if (!eligible) {
                 long len = inner.open(spec);

@@ -1810,13 +1810,6 @@ public final class CastSearchAndPickerChecks {
                                     new java.net.UnknownHostException("bad")),
                     "shouldAutoFallbackToRelay triggers on SOAP faults and skips unreachable/offline TV errors");
 
-            // H1: PrivacySpace and MainActivity.onDestroy both wire LanCastMediaRelay.revokeActive()
-            String privacySrc =
-                    new String(
-                            java.nio.file.Files.readAllBytes(
-                                    java.nio.file.Paths.get(
-                                            "android-mobile/src/main/java/com/cloud/movie/PrivacySpace.java")),
-                            StandardCharsets.UTF_8);
             String mainSrc =
                     new String(
                             java.nio.file.Files.readAllBytes(
@@ -1824,9 +1817,9 @@ public final class CastSearchAndPickerChecks {
                                             "android-mobile/src/main/java/com/cloud/movie/MainActivity.java")),
                             StandardCharsets.UTF_8);
             check(
-                    privacySrc.contains("LanCastMediaRelay.revokeActive();")
+                    !mainSrc.contains("PrivacySpace.")
                             && mainSrc.contains("LanCastMediaRelay.revokeActive();"),
-                    "PrivacySpace.switchSpace and MainActivity.onDestroy revoke active LAN cast relay sessions");
+                    "MainActivity.onDestroy revokes active LAN cast relay sessions");
         } finally {
             noHeadUpstream.stop(0);
             otherLoopback.stop(0);

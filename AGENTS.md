@@ -1,15 +1,32 @@
 # Marco Movie 仓库开发规范
 
-## CloudTV 客户端升级项目记忆（2026-12-24）
+## CloudTV 客户端升级项目记忆（2026-12-27）
 
-- 手机和平板最新版弹幕来源、样式和构建见 [CT-21](docs/client-upgrade/android-library/ct21.md)。电视开发包、其余测试边界和网站追剧接口见 [CT-20](docs/client-upgrade/android-library/ct20.md)。已更换正式包名，专用测试包沿用原隔离标识。下方旧构建清单仅作历史对照。
+- 后续见[下一阶段计划](docs/client-upgrade/android-library/TODO.md#下一阶段计划)。按用户要求先记录并暂缓播放中途 403 和冷启动卡顿。下一批建议先验线路评分和默认选线，再做三应用弹幕对照。
+
+- 最新 [CT-39 TV 首页页签与续播](docs/client-upgrade/android-library/ct39.md)。TV「设置 → 首页页签」为本机设置，首页、设置固定，其他 8 项可选。原 8787 使用现有协议，双端记录管理支持立即同步。MuMu #3 还原顶部 10 项。12 月 27 日完成 [MuMu 两小时观察](docs/client-upgrade/android-library/ct39.md#两小时观察与手机回读)，自动跨集与手机回读通过，分片 403 后有一次手动重试。真机测试请按[待验证清单](docs/client-upgrade/android-library/待验证.md)回填。
+- [CT-38 切集、续播和旧快照合并](docs/client-upgrade/android-library/ct38.md)。两端分开维护。重测使用原 8787 及隔离 MuMu，未部署、未发布。受控分片结果不能代替真实线路、冷启和 TV 长播，按[待验证清单](docs/client-upgrade/android-library/待验证.md)回填。
+- [CT-37 电视免填网站扫码及 MuMu 复测](docs/client-upgrade/android-library/ct37.md)。TV 登录页默认生成同网码，手机从「账号与设备 → 扫码登录电视」操作。两端都需更新。仅异网模式需在 TV 预填网站。原 8787 已备份并按完整文件名补齐电视互联两项迁移，勿重复执行。只用专用 MuMu #2、#3，真机结果由用户回填。
+- [CT-23 同步写入续查](docs/client-upgrade/android-library/ct23.md)与[真机 CT23-01～17](docs/client-upgrade/android-library/待验证.md)。手机 0.7.36、TV 0.7.27 开发包请核对最新摘要，MuMu 实测使用隔离包，未发布。原 44 处审计与双端工作线程检查见 `scripts/test_cloudtv_persistence.py`。
+- 合并后 [CT-22 电视互联](docs/client-upgrade/android-library/ct22.md) 和 CT-23 播放器保留原文件名。网盘见 [CT-22 账号配置](docs/client-upgrade/android-library/ct22-drives.md)、[CT-23 扫码](docs/client-upgrade/android-library/ct23-drive-qr.md)。旧站电视互联需核对 `0012_tv_login.sql`、`0013_lan_pairs.sql` 完整文件名，勿与网盘迁移混用。首轮仅验证隔离库，后续本机执行记录见 CT-37。
+
+## 2026-12-24 交接
+
+- 当时开发包和验证见 [CT-28～36](docs/client-upgrade/android-library/ct28-36.md)。手机和平板 0.7.36、TV 0.7.27。模拟器使用隔离标识，正式渠道未发布。隐私空间与模型功能已在 Android 退役，不触碰旧数据。沿用 8787，无新增数据库迁移。另见 [Old 功能对照](docs/client-upgrade/android-library/ct36.md)。
+- [CT-27 网页回收站与订阅去重](docs/client-upgrade/android-library/ct27.md)已在原 8787 增量执行 0015，未更换目录或密钥。相同播放配置只下发一条，回收站限管理员。测试还原、移除和永久删除用隔离夹具。
+- 当时开发包和权限见 [CT-26 统一影视元数据](docs/client-upgrade/android-library/ct26.md)。管理员在 Web 配置影视元数据，全站大会员设备统一继承。网盘仍归大会员本人。管理员改密在「用户管理」。
+- [CT-25 账号与设备权限](docs/client-upgrade/android-library/ct25.md)记录设备登录与个人网盘隔离。原 8787 已应用 0014，管理员仅限网页，网盘归大会员本人。MuMu #2 和 #3 使用同一专用大会员，禁止复用管理员给客户端登录。账号凭据不入库。
+- [CT-24 UC TV 扫码](docs/client-upgrade/android-library/ct24.md)已在原 8787 配置，沿用 0013 和 CT-22 客户端。普通 UC 可单独使用，UC TV 需要第二次授权。部署环境单独设置 `UC_TV_CLIENT_ID` 和 `UC_TV_SIGN_KEY`，禁止将值写入前端和日志。
+- [CT-23 Web 网盘扫码](docs/client-upgrade/android-library/ct23-drive-qr.md)已在原 8787 增量应用 0013。沿用 CT-22 的密钥和 Android 包。六项支持扫码，未用真实网盘账号实播。
+- 两端此前开发包、网盘授权范围和网站配置见 [CT-22](docs/client-upgrade/android-library/ct22-drives.md)。原 8787 已有 0012 和独立的 `DRIVE_KEY`。部署到其他环境前分别准备，勿替换已有密钥。网站逐盘优先，原有本机凭证不上传。影视元数据只在 Web 编辑。
+- 手机和平板弹幕来源、样式和构建见 [CT-21](docs/client-upgrade/android-library/ct21.md)。电视开发包、其余测试边界和网站追剧接口见 [CT-20](docs/client-upgrade/android-library/ct20.md)。已更换正式包名，专用测试包沿用原隔离标识。下方旧构建清单仅作历史对照。
 
 - 先读 [CT-10 至 CT-15 实施与复测](docs/client-upgrade/android-library/ct10-15.md)。工作目录 CloudTV，New 开发，Old 与 PandaTV 只读。继续复用 New/web 已配置的本机 8787 和同一个持久目录。MuMu 的 18942 只转发 HTTPS，不能另起空站替代，也不要在原库自动应用 0008 或重建管理员。CT-10~13 当时的构建以 [ct10-13 清单](docs/client-upgrade/android-library/al14-evidence/build-ct10-13.json)及[隔离包核对](docs/client-upgrade/android-library/al14-evidence/ct10-13-qa.json)为准，下方旧构建号与 SHA 是历史记录。
 - [CT-19 订阅存储](web/README.md#订阅存储与旧站升级)已在原 8787 单独应用 0011 并校验 14 份快照，默认 D1，无 R2 绑定。保留原持久目录和密钥，勿重复迁移。CT-18 片源配置可在「系统 → 数据导入导出」备份，范围不含账号与观影数据。
-- 已确认并落地账号和播放器设计。可播放卡片直达播放页，保留特殊入口、选集、分季与资料操作。直播随网站目录同步，TMDB、MDBList 使用账号私有设置。网盘集中授权仅评估，现有凭证留在本机。后续按 [TODO](docs/client-upgrade/android-library/TODO.md) 推进。
+- 已确认并落地账号和播放器设计。可播放卡片直达播放页，保留特殊入口、选集、分季与资料操作。直播随网站目录同步，TMDB、MDBList 由网站管理员统一设置。网盘按账号私有下发，本机授权仅对网站未配置的网盘生效。后续按 [TODO](docs/client-upgrade/android-library/TODO.md) 推进。
 
 - [CT-07A TV 独立移植](docs/client-upgrade/android-library/ct07tv.md)接入 Old 的固定版脚本，保留 TV 默认关闭、单剧设置和自定义服务。MuMu #3 实测腾讯、爱奇艺、优酷、360 分集补号，B 站曾拒绝请求、冷却后上屏。常用隔离包已原位更新，保留账号、20 条线路和原历史。TV 当前开发包与常用隔离包分别核对 build-ct07tv-tv.json 和 ct07tv-qa.json。旧的 phase2 数据只对应当时构建。
-- [CT-07A 手机和平板第三轮](docs/client-upgrade/android-library/ct07c.md)已修密集分片末窗、360 补号和目录刷新、手动开关提示及同名跨年误用元数据。当前手机包核对 build-ct07c-mobile.json 与 ct07c-qa.json。MuMu #2 常用隔离包已原位更新，保留账号、20 个线路名称和首页《1921》02:35。51 条记录按构建分组。B 站遇过暂停，两次保留进程并在冷却后重新播放均恢复，仍未判定稳定。16 组回归已通过。额外 Lane E1 审计仍有 9 个文件共 44 处同步写入待核查。[第二轮记录](docs/client-upgrade/android-library/ct07b.md)为历史对照。
+- [CT-07A 手机和平板第三轮](docs/client-upgrade/android-library/ct07c.md)已修密集分片末窗、360 补号和目录刷新、手动开关提示及同名跨年误用元数据。当前手机包核对 build-ct07c-mobile.json 与 ct07c-qa.json。MuMu #2 常用隔离包已原位更新，保留账号、20 个线路名称和首页《1921》02:35。51 条记录按构建分组。B 站遇过暂停，两次保留进程并在冷却后重新播放均恢复，仍未判定稳定。16 组回归已通过。当时 Lane E1 审计的 9 个文件共 44 处为历史基线，后续核查见 CT-23。[第二轮记录](docs/client-upgrade/android-library/ct07b.md)为历史对照。
 - [AL14 新会话交接](docs/client-upgrade/android-library/al14-handoff.md)与[来源编辑和双向回读](docs/client-upgrade/android-library/al14-source-editor.md)优先于下方历史记录。两端已实现 S2/S3 来源拆分、分集编辑、分季收藏和历史归属。57 项宿主回归与本地 Worker 双向回读通过。TV 续测前按上方 CT-07A 记录核对 SHA。[MuMu 联调](docs/client-upgrade/android-library/al14-mumu.md)已测受控分季和真实线路双向续播，[第一阶段稳定性](docs/client-upgrade/android-library/al14-stability.md)已验首次历史卡、底栏、自动接管和同站 404 恢复，[第二阶段](docs/client-upgrade/android-library/al14-phase2.md)已验两端各 61 次音画采样、自然连播、并发接管、离线重放、换源立即退出与主动回拖。[存储候选 D](docs/client-upgrade/android-library/al14-layout-d.md)仅在临时库验证，待实体设备、完整恢复矩阵与迁移复核，S2～S6 未整阶段通过，Web v2 默认关闭。规则见[执行计划](docs/client-upgrade/android-library/al14-execution-plan.md)。 Web 新密码为 7～256 位，登录兼容原密码。
 - [AL10 多集与恢复](docs/client-upgrade/android-library/al10-series-recovery.md) 真实订阅跨端第 1～3 集已验证至 r76。缺失来源仅使用同账户已绑定版本或明确确认后关联，避免按下标猜集。封面本地按需补全，805 视频解码丢失触发回退。TV 模拟器中途崩溃根因及实体设备稳定性仍待核验。
 - [AL09 观影同步验收](docs/client-upgrade/android-library/al09-local-sync.md) 已在本地 8787 应用 0007 并启用同步。手机与 TV 隔离测试包通过真实订阅单片双向同步、续播及冲突复测，原包分别验签并冷启动。同步变更后维护需求、变更和验收档案，区分真实播放与协议验证。禁止提交本地密钥或把测试 CA 放进交付包。
@@ -17,7 +34,7 @@
 - 当前阶段已从 Web 优先转为 Android 手机/平板和 Android TV 先行。先读 [升级档案](docs/client-upgrade/README.md)，以当前 Worker、Web 实测和最终业务规则为准。旧记录中的客户端暂停安排已结束。
 - 先在手机与 TV 按功能分别实现、分别验证，需求稳定后再按平台范围推进其他客户端，各自验收。用户已授权这轮修改两个 Android 工程，后续单端任务仍遵守下方隔离规则。不要将代码、版本号或构建产物跨端同步。
 - 每次变更同步更新档案中的需求编号、业务规则、平台矩阵、验收用例及变更记录。接口变化更新接口档案。保留决策原因、验证命令、结果及未验项。编译、本地模拟和真机验收分开记录。
-- 现有 settings-v1 仍排除收藏、历史、进度。[Web 观影同步](docs/client-upgrade/web-sync/client-integration.md) 已本地交付。按 [AL01～07](docs/client-upgrade/android-library/README.md) 独立实施手机端和 TV，按 AL13 转为事件上传，[阶段验证](docs/client-upgrade/android-library/verification.md) 已记录手机测试包和 TV 全量 Java 编译，[AL08](docs/client-upgrade/android-library/integration-2026-12-20.md) 已解决 TV 打包，原包安装与本地 HTTPS 测试包的联调结果分别登记。缺少元数据的识别、聚合和收藏结构列入 [TODO](docs/client-upgrade/android-library/TODO.md)，未确认不自动合并。取消 WebDAV 同步，无迁移。所有启用且下发的站点含影视站均参与客户端搜索，Web 不加搜索策略。保留本地弹幕、可同步弹幕偏好、私密空间及无关 LAN 功能，Web 不提供弹幕服务。
+- 现有 settings-v1 仍排除收藏、历史、进度。[Web 观影同步](docs/client-upgrade/web-sync/client-integration.md) 已本地交付。按 [AL01～07](docs/client-upgrade/android-library/README.md) 独立实施手机端和 TV，按 AL13 转为事件上传，[阶段验证](docs/client-upgrade/android-library/verification.md) 已记录手机测试包和 TV 全量 Java 编译，[AL08](docs/client-upgrade/android-library/integration-2026-12-20.md) 已解决 TV 打包，原包安装与本地 HTTPS 测试包的联调结果分别登记。缺少元数据的识别、聚合和收藏结构列入 [TODO](docs/client-upgrade/android-library/TODO.md)，未确认不自动合并。取消 WebDAV 同步，无迁移。所有启用且下发的站点含影视站均参与客户端搜索，Web 不加搜索策略。保留本地弹幕、可同步弹幕偏好及无关 LAN 功能，Android 隐私空间退役以 CT-34 为准，Web 不提供弹幕服务。
 - Android 手机、平板和 TV 实施以[第二阶段交接设计](docs/client-upgrade/design/README.md)为准。订阅仅由登录网站下发，旧手工数据保留但禁用导入和激活。断网继续使用同账号有效缓存。开发时同步维护需求档案，完成后分别验证。
 
 ## Android 电视端与手机端彻底分离规则（强制）

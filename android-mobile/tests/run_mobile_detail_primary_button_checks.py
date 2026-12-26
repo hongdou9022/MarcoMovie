@@ -382,7 +382,9 @@ public final class Environment {
 }
 """
 STUBS["android/content/Context.java"] = STUBS["android/content/Context.java"].replace(
-    "    public Resources getResources() {",
+    """    public SharedPreferences getSharedPreferences(String name, int mode) {
+        throw new UnsupportedOperationException(name);
+    }""",
     """    private final ContentResolver resolver = new ContentResolver();
     public ContentResolver getContentResolver() { return resolver; }
     public java.io.File getFilesDir() { return null; }
@@ -410,8 +412,7 @@ STUBS["android/content/Context.java"] = STUBS["android/content/Context.java"].re
                 };
             }
         });
-    }
-    public Resources getResources() {""",
+    }""",
 )
 STUBS["android/graphics/Paint.java"] = STUBS["android/graphics/Paint.java"].replace(
     "    public void setColor(int color) {",
@@ -878,13 +879,6 @@ public final class ImmersivePoster {
     // No external artwork lookup in the fixture; preserve directly supplied durable metadata.
     static String peekCachedDoubanId(Cms.Video v) {return v==null?"":WatchHistory.sanitizeDoubanId(v.doubanId);}
     static Ratings extractImmediateRatings(Cms.Video v) { return new Ratings(); }
-}
-"""
-
-AI_BETA_GATE_OVERRIDE = r"""package com.cloud.movie;
-import android.content.Context;
-public final class AiBetaGate {
-    static boolean isUnlocked(Context c) { return false; }
 }
 """
 
@@ -2801,7 +2795,6 @@ def main() -> int:
             "com/cloud/movie/MobileInlinePlayer.java": MOBILE_INLINE_PLAYER_OVERRIDE,
             "com/cloud/movie/SourceController.java": fixture_source,
             "com/cloud/movie/ImmersivePoster.java": IMMERSIVE_POSTER_OVERRIDE,
-            "com/cloud/movie/AiBetaGate.java": AI_BETA_GATE_OVERRIDE,
             "com/cloud/movie/MobileBottomSheet.java": MOBILE_BOTTOM_SHEET_OVERRIDE,
             "com/cloud/movie/DownloadManager.java": DOWNLOAD_MANAGER_OVERRIDE,
             "com/cloud/movie/MobileDetailPrimaryButtonChecks.java": TEST_DRIVER_JAVA,

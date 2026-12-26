@@ -260,6 +260,9 @@ public final class Cms {
         public static final int MAX_EXT_SIZE = 128 * 1024;
 
         public String key = "", name = "", api = "", playUrl = "", jar = "";
+        // Subscription-level equivalence is for stored viewing records only.
+        // Plugin permissions, transport and remote control always use the active key.
+        String[] alternateKeys = new String[0];
         public String danmakuUrl = "";
         public String originalKey = "", originalApi = "", group = "默认分组", sourceOrigin = "";
         public int type;
@@ -1372,6 +1375,12 @@ public final class Cms {
             String rawKey = optSafeString(j, "key", "").trim();
             String marcoRawKey = optSafeString(j, "_marco_raw_key", "").trim();
             s.key = rawKey.isEmpty() ? "site-" + i : rawKey;
+            JSONArray alternates = j.optJSONArray("ctAlternates");
+            if (alternates != null) {
+                s.alternateKeys = new String[alternates.length()];
+                for (int n = 0; n < alternates.length(); n++)
+                    s.alternateKeys[n] = alternates.optString(n, "");
+            }
             String rawName = optSafeString(j, "name", "").trim();
             s.name = rawName.isEmpty() ? s.key : rawName;
             if (!keys.add(s.key)) s.key = s.key + "-" + i;

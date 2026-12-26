@@ -112,7 +112,9 @@ public final class LocalProxy implements Closeable {
                 scope ->
                         application == null
                                 ? Collections.emptyMap()
-                                : NetdiskCookieSync.authorizedSiteAccounts(application, scope));
+                                : MobileWebsiteDriveAccess.websitePointer(scope)
+                                        ? MobileWebsiteDriveAccess.authorized(MainActivity.activeActivity, scope)
+                                        : NetdiskCookieSync.authorizedSiteAccounts(application, scope));
     }
 
     LocalProxy(
@@ -496,6 +498,11 @@ public final class LocalProxy implements Closeable {
             String payload = null;
             if (parts.length == 2) {
                 try {
+                    if (MobileWebsiteDriveAccess.websitePointer(parts[0])
+                            && "cloud-drive.json".equals(parts[1])) {
+                        simple(out, 403, "Forbidden");
+                        return false;
+                    }
                     Map<String, String> accounts = siteAccounts.authorized(parts[0]);
                     if ("cloud-drive.json".equals(parts[1])) {
                         AppLog.i(
@@ -683,7 +690,7 @@ public final class LocalProxy implements Closeable {
                     String key = URLDecoder.decode(p[0], "UTF-8");
                     String value = p.length == 2 ? URLDecoder.decode(p[1], "UTF-8") : "";
                     if (queryParams.containsKey(key)
-                            && Arrays.asList("do", "site", "sitekey", "_mm_token", "grant")
+                            && Arrays.asList("do", "site", "sitekey", "_mm_token", "grant", MobileWebsiteDriveAccess.ROUTE)
                                     .contains(key.toLowerCase(Locale.ROOT))) duplicateQuery = true;
                     queryParams.put(key, value);
                     params.put(key, value);
@@ -740,8 +747,14 @@ public final class LocalProxy implements Closeable {
             }
             requestToken = queryParams.get("_mm_token");
         }
-        boolean requireToken = isJs || isHlsRoute || isDiskCacheRoute;
-        boolean allowLanConfigRoute = !isJs && (isProxyRoute || isActionRoute);
+        boolean websiteProxy = params.containsKey(MobileWebsiteDriveAccess.ROUTE);
+        if (websiteProxy && (!isProxyRoute || isJs || duplicateQuery
+                || !params.get(MobileWebsiteDriveAccess.ROUTE).equals(queryParams.get(MobileWebsiteDriveAccess.ROUTE)))) {
+            simple(out, 403, "Forbidden");
+            return false;
+        }
+        boolean requireToken = isJs || isHlsRoute || isDiskCacheRoute || websiteProxy;
+        boolean allowLanConfigRoute = !isJs && !websiteProxy && (isProxyRoute || isActionRoute);
         if (!isLoopbackPeer && !allowLanConfigRoute) {
             AppLog.w(
                     "LocalProxy",
@@ -890,7 +903,7 @@ public final class LocalProxy implements Closeable {
             Map<String, String> scriptParams = new LinkedHashMap<>(params);
             for (Map.Entry<String, String> header : headers.entrySet()) {
                 String key = header.getKey().toLowerCase(Locale.ROOT);
-                if (!Arrays.asList("do", "site", "sitekey", "_mm_token", "grant").contains(key))
+                if (!Arrays.asList("do", "site", "sitekey", "_mm_token", "grant", MobileWebsiteDriveAccess.ROUTE).contains(key))
                     scriptParams.put(key, header.getValue());
             }
             scriptParams.put("do", queryParams.get("do").toLowerCase(Locale.ROOT));

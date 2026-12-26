@@ -8,7 +8,7 @@ import java.util.Map;
 
 /**
  * Pure-JVM routing, stable category IDs, legacy title/tag mapping, and focus-fallback policy for
- * the Android TV 6-category split-pane settings screen.
+ * the Android TV split-pane settings screen.
  *
  * <p>Migration registry (Old entry / stable ID -> Scope -> New Category -> Return target):
  *
@@ -38,7 +38,7 @@ import java.util.Map;
  *       setting-audio_track_preference} / {@code setting-danmu-display} / {@code
  *       setting-danmu-style} / {@code setting-danmu-filter} -> Global subtitle & danmu defaults ->
  *       {@code subtitle_danmu} (字幕与弹幕) -> Parent row / Player when opened from player.
- *   <li>{@code setting-tv_dock_position} / {@code setting-tv-nav-custom} / {@code
+ *   <li>{@code setting-tv_dock_position} / {@code
  *       settings-wallpaper} / {@code setting-tv_player_style} / {@code
  *       setting-tv_player_toolbar_order} / {@code setting-ui_scale_percent} / {@code
  *       setting-nav_scale_percent} / {@code setting-home_columns} / {@code
@@ -46,6 +46,8 @@ import java.util.Map;
  *       / {@code setting-tv_player_top_right_hud} / {@code setting-player_slim_progress} / {@code
  *       setting-player_start_spec_hud} -> Global UI & remote -> {@code appearance_remote} (外观与遥控)
  *       -> Parent row.
+ *   <li>{@code setting-tv-nav-custom}, {@code setting-tv-tabs-show-all} and
+ *       {@code setting-tv-tab-nav-*} -> Device navigation -> {@code home_tabs} (首页页签).
  *   <li>{@code settings-history} / {@code settings-cloud-sync} (non-private) / {@code
  *       settings-backup} / {@code settings-restore} / {@code settings-clear-images} / {@code
  *       settings-clear-history} / {@code settings-reset-history} / {@code settings-reset} -> User
@@ -63,6 +65,7 @@ final class TvSettingsRegistry {
     static final String CAT_PLAYBACK = "playback";
     static final String CAT_SUBTITLE_DANMU = "subtitle_danmu";
     static final String CAT_APPEARANCE_REMOTE = "appearance_remote";
+    static final String CAT_HOME_TABS = "home_tabs";
     static final String CAT_MEDIA = "media";
     static final String CAT_LAN = "lan";
     static final String CAT_DATA_SYNC = "data_sync";
@@ -72,12 +75,13 @@ final class TvSettingsRegistry {
     static final int IDX_PLAYBACK = 1;
     static final int IDX_SUBTITLE_DANMU = 2;
     static final int IDX_APPEARANCE_REMOTE = 3;
-    static final int IDX_SOURCES = 4;
-    static final int IDX_MEDIA = 5;
-    static final int IDX_LAN = 6;
-    static final int IDX_DATA_SYNC = 7;
+    static final int IDX_HOME_TABS = 4;
+    static final int IDX_SOURCES = 5;
+    static final int IDX_MEDIA = 6;
+    static final int IDX_LAN = 7;
+    static final int IDX_DATA_SYNC = 8;
     static final int IDX_UPDATES_DIAG = IDX_DATA_SYNC;
-    static final int CATEGORY_COUNT = 8;
+    static final int CATEGORY_COUNT = 9;
 
     static final class CategorySpec {
         final int index;
@@ -104,6 +108,8 @@ final class TvSettingsRegistry {
                     "settings-subtitle-danmu", "管理字幕样式、音轨和弹幕偏好。"),
             new CategorySpec(IDX_APPEARANCE_REMOTE, CAT_APPEARANCE_REMOTE, "外观与遥控",
                     "settings-appearance", "管理首页导航、柔光与壁纸、播放界面和工具栏。"),
+            new CategorySpec(IDX_HOME_TABS, CAT_HOME_TABS, "首页页签", "settings-home-tabs",
+                    "按确定键切换显示。首页和设置始终保留，顶部与左侧导航共用此设置。"),
             new CategorySpec(IDX_SOURCES, CAT_SOURCES, "搜索与直播", "settings-sources",
                     "管理直播节目单、搜索和来源扩展。"),
             new CategorySpec(IDX_MEDIA, CAT_MEDIA, "媒体库与刮削", "settings-media",
@@ -269,7 +275,7 @@ final class TvSettingsRegistry {
                     "setting-tmdb-artwork",
                     "setting-" + TvHomeRecommendationPolicy.CATEGORY_KEY,
                     "setting-" + TvHomeRecommendationPolicy.GREEN_KEY,
-                    "setting-tv-nav-custom",
+                    "setting-tv-home-tabs-shortcut",
                     "settings-wallpaper",
                     "setting-" + Prefs.TV_PLAYER_STYLE,
                     "setting-" + Prefs.TV_PLAYER_TOOLBAR_ORDER,
@@ -292,6 +298,8 @@ final class TvSettingsRegistry {
         for (TvHomeSections.SectionSpec spec : TvHomeSections.ALL_SPECS) {
             r.put(TvHomeSections.settingTag(spec.id), CAT_APPEARANCE_REMOTE);
         }
+        r.put("setting-tv-nav-custom", CAT_HOME_TABS);
+        r.put("setting-tv-tabs-show-all", CAT_HOME_TABS);
         // Data & Sync
         for (String tag :
                 new String[] {
@@ -344,7 +352,7 @@ final class TvSettingsRegistry {
         String trimmed = idOrLegacyTitle.trim();
         String mapped = LEGACY_TO_CATEGORY_ID.get(trimmed);
         if (mapped != null) return mapped;
-        String byRow = ROW_TAG_TO_CATEGORY_ID.get(trimmed);
+        String byRow = categoryIdForRowTag(trimmed);
         return byRow != null ? byRow : CAT_ACCOUNT;
     }
 
@@ -363,7 +371,9 @@ final class TvSettingsRegistry {
 
     static String categoryIdForRowTag(String rowTag) {
         if (rowTag == null) return null;
-        return ROW_TAG_TO_CATEGORY_ID.get(rowTag.trim());
+        String tag = rowTag.trim();
+        if (tag.startsWith("setting-tv-tab-nav-")) return CAT_HOME_TABS;
+        return ROW_TAG_TO_CATEGORY_ID.get(tag);
     }
 
     /**

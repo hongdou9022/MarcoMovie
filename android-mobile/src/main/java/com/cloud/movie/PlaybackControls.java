@@ -43,6 +43,7 @@ final class PlaybackControls {
     final LinearLayout dockOverlay;
     final SeekBar timeline;
     final SubtitleOverlayView subtitle;
+    private PlaybackLayoutObserver captionLayout;
     VideoOutput surface;
     final PlaybackEffects effects = new PlaybackEffects();
     final DanmakuView danmaku;
@@ -92,10 +93,6 @@ final class PlaybackControls {
     View menuAnchor;
     String lastSubtitle = "";
     private java.io.File activeSubtitleFile;
-    private volatile List<AiSubtitleTranslator.SrtCue> liveAiSubtitleCues;
-    private volatile String[] liveAiSubtitleTranslations;
-    private volatile boolean liveAiSubtitleBilingual = true;
-    private String lastLiveAiSubtitleText;
     boolean dialogOpen, transitioning;
 
     void setActiveSubtitleFile(java.io.File file) {
@@ -104,42 +101,6 @@ final class PlaybackControls {
 
     java.io.File activeSubtitleFile() {
         return activeSubtitleFile;
-    }
-
-    void setLiveAiSubtitles(
-            List<AiSubtitleTranslator.SrtCue> cues, String[] translations, boolean bilingual) {
-        this.liveAiSubtitleCues = cues;
-        this.liveAiSubtitleTranslations = translations;
-        this.liveAiSubtitleBilingual = bilingual;
-        this.lastLiveAiSubtitleText = null;
-        if (a.player != null && a.prepared) {
-            renderLiveAiSubtitleAt(a.player.getCurrentPosition());
-        }
-    }
-
-    boolean hasLiveAiSubtitles() {
-        return liveAiSubtitleCues != null && !liveAiSubtitleCues.isEmpty();
-    }
-
-    void clearLiveAiSubtitles() {
-        this.liveAiSubtitleCues = null;
-        this.liveAiSubtitleTranslations = null;
-        this.lastLiveAiSubtitleText = null;
-        if (subtitle != null) {
-            subtitle.setLiveOverrideText(null);
-        }
-    }
-
-    private void renderLiveAiSubtitleAt(long positionMs) {
-        List<AiSubtitleTranslator.SrtCue> cues = liveAiSubtitleCues;
-        if (cues == null || subtitle == null) return;
-        String text =
-                AiSubtitleTranslator.activeCueTextAt(
-                        cues, liveAiSubtitleTranslations, positionMs, liveAiSubtitleBilingual);
-        if (!text.equals(lastLiveAiSubtitleText)) {
-            lastLiveAiSubtitleText = text;
-            subtitle.setLiveOverrideText(text);
-        }
     }
 
     private TvMarkerHost markerState;
@@ -836,9 +797,9 @@ final class PlaybackControls {
             }
         }
         if (!a.isTvDevice()) {
-            a.playbackLayer
-                    .getViewTreeObserver()
-                    .addOnGlobalLayoutListener(
+            captionLayout =
+                    new PlaybackLayoutObserver(
+                            a.playbackLayer,
                             () -> {
                                 if (a.playbackControls == this && a.controlsVisible)
                                     alignMobileCaptions(true);
@@ -1882,7 +1843,7 @@ final class PlaybackControls {
                     key, "音轨", MobileIcons.IC_AUDIO_TRACK, null, () -> tracks(1));
         } else if ("online-sub".equals(key)) {
             return buildMobileDeckPill(
-                    key, "在线字幕", MobileIcons.IC_SUBTITLE, null, () -> showOnlineSubtitles(false));
+                    key, "在线字幕", MobileIcons.IC_SUBTITLE, null, () -> showOnlineSubtitles());
         } else if ("picture-effect".equals(key)) {
             return buildMobileDeckPill(
                     key, "色彩", MobileIcons.IC_PALETTE, null, this::pictureEffect);
@@ -2874,9 +2835,7 @@ final class PlaybackControls {
         dlgRef[0] = openMobilePlayerSheet(title, body);
     }
 
-    /**
-     * Unified 3-in-1 Mobile Subtitle Sheet: [内封/外挂轨 | 在线字幕搜索 | AI 双语字幕] + [样式调校] footer.
-     */
+    /** Local and online subtitle selection with shared style controls. */
     void showMobileSubtitleSheet() {
         showMobileSubtitleSheet(0);
     }
@@ -2888,12 +2847,7 @@ final class PlaybackControls {
         LinearLayout root = a.vertical();
         root.setTag("mobile-unified-subtitle-sheet");
 
-        // 2-tab when AI Lab locked; 3-tab [内封/外挂轨 | 在线字幕 | AI 双语] ONLY when unlocked.
-        final boolean aiUnlocked = AiBetaGate.isUnlocked(a);
-        final String[] tabLabels =
-                aiUnlocked
-                        ? new String[] {"内封/外挂轨", "在线字幕", "AI 双语"}
-                        : new String[] {"内封/外挂轨", "在线字幕"};
+        final String[] tabLabels = {"内封/外挂轨", "在线字幕"};
         final int clampedInitial = Math.max(0, Math.min(tabLabels.length - 1, initialTab));
         final int[] activeTab = {clampedInitial};
 
@@ -2906,10 +2860,8 @@ final class PlaybackControls {
                     tabBody.removeAllViews();
                     if (activeTab[0] == 0) {
                         populateEmbeddedSubtitleTab(tabBody, dlgRef, p);
-                    } else if (activeTab[0] == 1) {
-                        populateOnlineSubtitleTab(tabBody, dlgRef, p, false);
-                    } else if (aiUnlocked && AiBetaGate.isUnlocked(a)) {
-                        populateAiBilingualSubtitleTab(tabBody, dlgRef, p);
+                    } else {
+                        populateOnlineSubtitleTab(tabBody, dlgRef, p);
                     }
                 };
 
@@ -2996,44 +2948,21 @@ final class PlaybackControls {
             cleanNames.add(raw == null ? ("字幕轨 " + (i + 1)) : raw);
         }
 
-        final boolean liveAiActive = hasLiveAiSubtitles();
-        boolean hasMountedAiTrack = false;
-        for (int i = 0; i < cleanNames.size(); i++) {
-            if (a.player != null && a.player.isAppGeneratedAiSubtitleTrack(i)) {
-                hasMountedAiTrack = true;
-                break;
-            }
-        }
-
         // Row 0: 关闭字幕
         addDarkCheckRow(
                 container,
                 "关闭字幕",
-                !liveAiActive && selectedIdx < 0,
+                selectedIdx < 0,
                 p.accent,
                 () -> {
                     selectAndRememberSubtitle(-2, null);
                     if (dlgRef[0] != null) dlgRef[0].dismiss();
                 });
 
-        if (liveAiActive && !hasMountedAiTrack) {
-            addDarkCheckRow(
-                    container,
-                    AiSubtitleTranslator.AI_TRACK_NAME,
-                    true,
-                    p.accent,
-                    () -> {
-                        if (dlgRef[0] != null) dlgRef[0].dismiss();
-                    });
-        }
-
         for (int i = 0; i < cleanNames.size(); i++) {
             final int trackIdx = i;
             final String label = cleanNames.get(i);
-            boolean rowSelected =
-                    liveAiActive
-                            ? (a.player != null && a.player.isAppGeneratedAiSubtitleTrack(trackIdx))
-                            : (trackIdx == selectedIdx);
+            boolean rowSelected = trackIdx == selectedIdx;
             addDarkCheckRow(
                     container,
                     label,
@@ -3044,7 +2973,7 @@ final class PlaybackControls {
                         if (dlgRef[0] != null) dlgRef[0].dismiss();
                     });
         }
-        if (cleanNames.isEmpty() && !liveAiActive) {
+        if (cleanNames.isEmpty()) {
             TextView empty = a.text("当前视频流未包含内封字幕轨", 12.5f, 0xFF949BA8);
             empty.setPadding(a.dp(12), a.dp(10), a.dp(12), a.dp(10));
             container.addView(empty, new LinearLayout.LayoutParams(-1, -2));
@@ -3081,7 +3010,7 @@ final class PlaybackControls {
     }
 
     private void populateOnlineSubtitleTab(
-            LinearLayout container, Dialog[] dlgRef, MobileTheme.Palette p, boolean aiBilingual) {
+            LinearLayout container, Dialog[] dlgRef, MobileTheme.Palette p) {
         String assrt = a.secretsPrefs().getString(Prefs.SECRET_ASSRT_TOKEN, "").trim();
         String osKey = a.secretsPrefs().getString(Prefs.SECRET_OPENSUBTITLES_KEY, "").trim();
         if (assrt.isEmpty() && osKey.isEmpty()) {
@@ -3263,16 +3192,8 @@ final class PlaybackControls {
                                             p.accent,
                                             () -> {
                                                 if (dlgRef[0] != null) dlgRef[0].dismiss();
-                                                if (!aiBilingual) {
-                                                    AiSubtitleTranslator.cancelActiveTranslation();
-                                                    clearLiveAiSubtitles();
-                                                    if (a.player != null) {
-                                                        a.player.cancelPendingSubtitleMount();
-                                                    }
-                                                }
-                                                OnlineSubtitleDanmakuService
-                                                        .downloadAndAttachSubtitleAsync(
-                                                                a, cand, aiBilingual);
+                                                if (a.player != null) a.player.cancelPendingSubtitleMount();
+                                                OnlineSubtitleDanmakuService.downloadAndAttachSubtitleAsync(a, cand);
                                             });
                                 }
                             });
@@ -3298,51 +3219,6 @@ final class PlaybackControls {
             emptyPrompt.setPadding(a.dp(8), a.dp(12), a.dp(8), a.dp(12));
             resultsBox.addView(emptyPrompt, new LinearLayout.LayoutParams(-1, -2));
         }
-    }
-
-    private void populateAiBilingualSubtitleTab(
-            LinearLayout container, Dialog[] dlgRef, MobileTheme.Palette p) {
-        if (!AiBetaGate.isUnlocked(a)) {
-            return;
-        }
-        boolean bilingualOn = a.mobilePrefs().getBoolean(Prefs.SUBTITLE_BILINGUAL, true);
-        LinearLayout toggleRow = a.row();
-        toggleRow.setGravity(Gravity.CENTER_VERTICAL);
-        toggleRow.setPadding(a.dp(12), a.dp(10), a.dp(12), a.dp(10));
-        toggleRow.setBackground(a.bg(0x18FFFFFF, 12));
-        MobileIcons.IconView spark = MobileIcons.create(a, MobileIcons.IC_SPARKLE, 17f, p.accent);
-        LinearLayout.LayoutParams slp = new LinearLayout.LayoutParams(a.dp(17), a.dp(17));
-        slp.rightMargin = a.dp(10);
-        toggleRow.addView(spark, slp);
-        TextView lbl = a.text("AI 双语同屏字幕", 14f, MainActivity.WHITE);
-        lbl.setTypeface(null, android.graphics.Typeface.BOLD);
-        toggleRow.addView(lbl, new LinearLayout.LayoutParams(0, -2, 1f));
-        UiWidgets.IosSwitchView sw = new UiWidgets.IosSwitchView(a, bilingualOn);
-        toggleRow.addView(sw, new LinearLayout.LayoutParams(a.dp(46), a.dp(27)));
-        toggleRow.setOnClickListener(
-                v -> {
-                    boolean next = !sw.isChecked();
-                    sw.setChecked(next, !MobileMotion.isReduced(a));
-                    a.mobilePrefs().edit().putBoolean(Prefs.SUBTITLE_BILINGUAL, next).apply();
-                    a.toast(next ? "已开启 AI 双语同屏字幕" : "已关闭 AI 双语同屏字幕");
-                });
-        LinearLayout.LayoutParams trLp = new LinearLayout.LayoutParams(-1, -2);
-        trLp.bottomMargin = a.dp(10);
-        container.addView(toggleRow, trLp);
-
-        if (!AiAssistantService.isConfigured(a)) {
-            String hintMsg =
-                    AiBetaGate.isUnlocked(a)
-                            ? "尚未配置 AI 模型凭据。请前往「设置 → 媒体库、刮削与 AI」填写 API Key 或登录 OpenRouter 账号后，即可为整集在线字幕实时生成滑动窗口双语译文。"
-                            : "AI 全片双语字幕属于「AI 观影实验室」内测功能。请前往「设置 → 媒体库、刮削与 AI」输入内测口令开启。";
-            TextView hint = a.text(hintMsg, 12.5f, 0xFFB8C0CE);
-            hint.setLineSpacing(a.dp(4), 1f);
-            hint.setPadding(a.dp(12), a.dp(10), a.dp(12), a.dp(10));
-            hint.setBackground(a.bg(0x14FFFFFF, 12));
-            container.addView(hint, new LinearLayout.LayoutParams(-1, -2));
-            return;
-        }
-        populateOnlineSubtitleTab(container, dlgRef, p, true);
     }
 
     private void addDarkCheckRow(
@@ -4282,7 +4158,7 @@ final class PlaybackControls {
         parent.addView(tv, new LinearLayout.LayoutParams(-1, -2));
     }
 
-    /** Level 2 — Picture, aspect ratio, color style, audio track & danmu/AI tools. */
+    /** Level 2 — Picture, aspect ratio, color style, audio track & danmu tools. */
     private void showMobileAvDisplaySubSheet() {
         final boolean live = "live".equals(site.key);
         final Dialog[] dlgRef = new Dialog[1];
@@ -5782,7 +5658,7 @@ final class PlaybackControls {
         choose(
                 "画面输出",
                 new String[] {"保真输出 · HDR 与流畅度优先", "兼容输出 · 支持应用内调色"},
-                a.prefs.getInt(Prefs.VIDEO_OUTPUT, 0),
+                a.prefs.getInt(Prefs.VIDEO_OUTPUT, VideoOutput.defaultMode(a)),
                 i -> {
                     a.prefs.edit().putInt(Prefs.VIDEO_OUTPUT, i).apply();
                     reload(true);
@@ -5804,7 +5680,7 @@ final class PlaybackControls {
     void decoderMenu() {
         int decMode = a.prefs.getInt(Prefs.DECODER_MODE, 0);
         int engMode = a.prefs.getInt(Prefs.PLAYER_ENGINE, 0);
-        int outMode = a.prefs.getInt(Prefs.VIDEO_OUTPUT, 0);
+        int outMode = a.prefs.getInt(Prefs.VIDEO_OUTPUT, VideoOutput.defaultMode(a));
         boolean anime4k = a.prefs.getBoolean(Prefs.ANIME4K_ENABLED, false);
         String engLabel =
                 engMode == 3 ? "MPV" : (engMode == 2 ? "IJK" : (engMode == 1 ? "系统" : "Media3"));
@@ -6276,9 +6152,8 @@ final class PlaybackControls {
         danmaku.setMobileStyle(areas[Math.max(0, Math.min(3, areaIdx))], opPct, spd);
     }
 
-    void showOnlineSubtitles(final boolean aiBilingual) {
-        int tab = aiBilingual && AiBetaGate.isUnlocked(a) ? 2 : 1;
-        showMobileSubtitleSheet(tab);
+    void showOnlineSubtitles() {
+        showMobileSubtitleSheet(1);
     }
 
     void openInExternalPlayer() {
@@ -6404,8 +6279,11 @@ final class PlaybackControls {
     }
 
     void close() {
-        AiSubtitleTranslator.cancelActiveTranslation();
-        clearLiveAiSubtitles();
+        if (captionLayout != null) {
+            captionLayout.close();
+            captionLayout = null;
+        }
+        OnlineSubtitleDanmakuService.cancelPendingSelection();
         if (a.player != null) {
             a.player.cancelPendingSubtitleMount();
         }
@@ -9120,25 +8998,12 @@ final class PlaybackControls {
         a.prefs.edit().putString(Prefs.VIDEO_SUBTITLE_RECORDS, updated).apply();
     }
 
-    /**
-     * Pure-JVM subtitle track-switch cancellation guard: cancels active AI translation whenever
-     * subtitles are turned off or the chosen track is NOT an actual app-generated AI subtitle track
-     * (even if a source-provided track shares the "AI " prefix or identical display name).
-     */
-    static boolean shouldCancelAiTranslationOnTrackSelect(
-            int trackIndex, boolean isAppGeneratedAiTrack) {
-        return trackIndex == -2 || !isAppGeneratedAiTrack;
-    }
-
-    private boolean isSelectingAppGeneratedAiTrack(int trackIndex) {
-        return trackIndex >= 0
-                && a.player != null
-                && a.player.isAppGeneratedAiSubtitleTrack(trackIndex);
-    }
-
     void onBeforeExternalSubtitleImport(java.io.File stagedFile, String displayName) {
-        AiSubtitleTranslator.cancelActiveTranslation();
-        clearLiveAiSubtitles();
+        OnlineSubtitleDanmakuService.cancelPendingSelection();
+        prepareSubtitleMount(stagedFile);
+    }
+
+    void prepareSubtitleMount(java.io.File stagedFile) {
         if (a.player != null) {
             a.player.cancelPendingSubtitleMount();
         }
@@ -9166,14 +9031,8 @@ final class PlaybackControls {
     }
 
     void selectAndRememberSubtitle(int trackIndex, String rawLabel) {
-        boolean selectingAppAiTrack = isSelectingAppGeneratedAiTrack(trackIndex);
-        if (shouldCancelAiTranslationOnTrackSelect(trackIndex, selectingAppAiTrack)) {
-            AiSubtitleTranslator.cancelActiveTranslation();
-            if (a.player != null) {
-                a.player.cancelPendingSubtitleMount();
-            }
-        }
-        clearLiveAiSubtitles();
+        OnlineSubtitleDanmakuService.cancelPendingSelection();
+        if (a.player != null) a.player.cancelPendingSubtitleMount();
         subtitlePrefAppliedForEpisode = true;
         if (a.player != null && a.prepared) {
             a.player.selectTrack(3, trackIndex);
@@ -9296,7 +9155,7 @@ final class PlaybackControls {
             org.json.JSONObject sub = subs.optJSONObject(i);
             if (sub == null || sub.optString("url").trim().isEmpty()) continue;
             String id = sub.optString("id", "").trim();
-            if (id.startsWith("marco_ext_sub_") || id.startsWith("marco_ai_sub_")) {
+            if (id.startsWith("marco_ext_sub_")) {
                 return true;
             }
         }
@@ -9462,7 +9321,7 @@ final class PlaybackControls {
                         } else {
                             if (historyResume) trackPlayerSeek(seek);
                             else recordUserSeek(seek);
-                            a.player.seekTo(seek);
+                            if (!historyResume || !a.player.atHlsResume(seek)) a.player.seekTo(seek);
                         }
                     }
                 } else if (historyResume) {
@@ -9573,7 +9432,6 @@ final class PlaybackControls {
             }
         }
         int actualPosition = a.player.getCurrentPosition();
-        renderLiveAiSubtitleAt(actualPosition);
         reconcileDetachedSegmentedDanmuSession();
         if (danmuSegmentCache != null && danmaku.enabled && danmaku.hasSegmentCache()) {
             danmuSegmentCache.onPlaybackTick(actualPosition, a.player.isPlaying());

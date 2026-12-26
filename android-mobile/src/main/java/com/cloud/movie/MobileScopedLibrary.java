@@ -10,6 +10,12 @@ final class MobileScopedLibrary implements SharedPreferences {
     MobileScopedLibrary(MainActivity a,SharedPreferences raw,String owner){this.a=a;this.raw=raw;this.owner=owner==null?"":owner;}
     private String activeOwner(){if(a.privateMode)return "";try{return owner.equals(CloudTvSession.get(a).owner())?owner:"";}catch(Exception signedOut){return "";}}
     static SharedPreferences wrap(MainActivity a,SharedPreferences raw){try{return new MobileScopedLibrary(a,raw,a.privateMode?"":CloudTvSession.get(a).owner());}catch(Exception signedOut){return new MobileScopedLibrary(a,raw,"");}}
+    // Use an empty owner on BOTH reads and writes. The ordinary activity view also
+    // contains the current account; a LAN merge must never see or replace those rows.
+    static SharedPreferences forLan(MainActivity a, SharedPreferences raw) {
+        return new MobileScopedLibrary(a, raw, "");
+    }
+
     private String selected(){String scope=activeOwner();return scope.isEmpty()?"":a.getSharedPreferences("cloudtv_mobile_selection",0).getString(scope,"");}
     private void select(String key){String scope=activeOwner();if(key==null||scope.isEmpty()||!key.startsWith("ct@"+scope+"@")||a.config==null)return;
         for(Cms.Site item:a.config.sites)if(key.equals(item.key)){a.getSharedPreferences("cloudtv_mobile_selection",0).edit().putString(scope,key).apply();return;}}
@@ -29,6 +35,32 @@ final class MobileScopedLibrary implements SharedPreferences {
         }
     }
     private volatile Projection history, favorites;
+    static final class FavoriteSnapshot {
+        private final String source;
+        final String visible;
+
+        FavoriteSnapshot(String source, String visible) {
+            this.source = source;
+            this.visible = visible;
+        }
+
+        // A scoped view can be regenerated. Compare the backing string without exposing foreign rows.
+        boolean replacedWithSameContent(FavoriteSnapshot latest) {
+            return source != latest.source && source.equals(latest.source);
+        }
+    }
+
+    // Bind the revision and the filtered list in a single preferences read.
+    static FavoriteSnapshot favoriteSnapshot(SharedPreferences prefs) {
+        if (prefs instanceof MobileScopedLibrary) {
+            MobileScopedLibrary scope = (MobileScopedLibrary) prefs;
+            String source = scope.raw.getString(Prefs.FAVORITES, "[]");
+            return new FavoriteSnapshot(source, scope.view(Prefs.FAVORITES, source));
+        }
+        String source = prefs.getString(Prefs.FAVORITES, "[]");
+        return new FavoriteSnapshot(source, source);
+    }
+
     private String view(String key, String src) {
         String scope=activeOwner();
         boolean playback=Prefs.WATCH_HISTORY.equals(key);
@@ -65,7 +97,7 @@ final class MobileScopedLibrary implements SharedPreferences {
             if(!scope.equals(activeOwner())) return;
             String merged=out.toString();
             if(merged==null) return;
-            ViewingLibrary.record(a,scope,editor,key,rows,out);
+            if (!scope.isEmpty()) ViewingLibrary.record(a,scope,editor,key,rows,out);
             editor.putString(key,merged);
         } catch(JSONException malformed) { /* Keep the original list and its pending edits. */ }
     }
@@ -109,6 +141,13 @@ final class MobileScopedLibrary implements SharedPreferences {
         }
         public void apply() {
             if (!clear && changes.isEmpty()) {
+                e.apply();
+                return;
+            }
+            // The selected website source has its own owner-scoped preference file.
+            // A navigation tap must not wait for the history writer's raw monitor.
+            if (!clear && changes.size() == 1 && changes.containsKey(Prefs.SELECTED_SITE)) {
+                select(changes.get(Prefs.SELECTED_SITE));
                 e.apply();
                 return;
             }

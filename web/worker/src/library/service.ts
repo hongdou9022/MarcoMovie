@@ -45,8 +45,16 @@ async function plan(c:C,b:Obj,s:State){
   }
   const dels=ops.filter(o=>o.sourceId).map(o=>o.sourceId);if(dels.length)q(ents+"kind='source' AND key"+media,u,JSON.stringify(dels));
  }
- for(const ns of ["tmdb","imdb","douban"]){const values=ops.filter(o=>o.type==="media.upsert"&&o.externalIds[ns]).map(o=>o.externalIds[ns]);
-  if(values.length){const expr="json_extract(body,'$.externalIds."+ns+"')";q("SELECT e.* FROM json_each(?) j CROSS JOIN library_entities e INDEXED BY library_strong_"+ns+" WHERE e.user_id=? AND e.kind='media' AND e.deleted=0 AND "+expr+" IS NOT NULL AND "+expr+"=j.value",JSON.stringify(values),u)}}
+ for(const ns of ["tmdb","imdb","douban"]){
+  const values=ops.filter(o=>o.type==="media.upsert"&&o.externalIds[ns]).map(o=>o.externalIds[ns]);
+  // An existing v2 title may acquire a season while retaining an earlier ID.
+  // Read only the requested keys and use the same account-local strong ID index.
+  const retained=b.schemaVersion===2?ops.filter(o=>o.type==="media.upsert"&&o.baseRevision>0&&o.season!=null&&!o.externalIds[ns]).map(o=>o.mediaId):[];
+  if(!values.length&&!retained.length)continue;
+  const expr="json_extract(body,'$.externalIds."+ns+"')";
+  const lookup=retained.length?"(SELECT value FROM json_each(?) UNION SELECT "+expr+" FROM library_entities WHERE user_id=? AND kind='media' AND key"+media+" AND deleted=0)":"json_each(?)";
+  q("SELECT e.* FROM "+lookup+" j CROSS JOIN library_entities e INDEXED BY library_strong_"+ns+" WHERE e.user_id=? AND e.kind='media' AND e.deleted=0 AND "+expr+" IS NOT NULL AND "+expr+"=j.value",JSON.stringify(values),...(retained.length?[u,JSON.stringify(retained)]:[]),u);
+ }
  if(ops.some(o=>o.type==="favorite.pin"))q(ents+"kind='favorite' AND deleted=0 AND json_extract(body,'$.pinnedRank') IS NOT NULL",u);
  if(s.history+ops.filter(o=>o.type==="history.update").length>200)q("SELECT * FROM library_entities INDEXED BY library_old_history WHERE user_id=? AND kind='history' AND deleted=0 ORDER BY at,key LIMIT 16",u);
  const activeLines=sourceLines(ops);
@@ -78,7 +86,6 @@ async function commit(c:C,b:Obj,hash:string,p:Plan,seq:number){
  q("INSERT INTO library_assert SELECT "+live+" AND COALESCE((SELECT revision FROM library_state WHERE user_id=?),0)=? AND COALESCE((SELECT min_revision FROM library_state WHERE user_id=?),0)=? AND COALESCE((SELECT seq FROM library_devices WHERE user_id=? AND device_id=?),0)=?",...authArgs(c),u,s.revision,u,s.min_revision,u,a.device_id,seq);
  const lines=[...p.lines];if(lines.length)q("INSERT INTO library_assert SELECT (SELECT count(*) FROM ("+lineQuery+"))=?",u,u,JSON.stringify(lines),lines.length);
  for(const clear of p.clears){const where="user_id=? AND kind=? AND deleted=0"+(clear.media?" AND media=?":"");const args=[u,clear.kind,...(clear.media?[clear.media]:[])];
-  q("INSERT OR IGNORE INTO library_orphans SELECT user_id,media FROM library_entities WHERE "+where,...args);
   q("UPDATE library_entities SET body=NULL,writer=NULL,deleted=1,rev=?,at=? WHERE "+where,p.rev,p.now,...args);
  }
  if(p.sequenceOnly.size)q("WITH changes(k,n) AS (SELECT json_extract(value,'$[0]'),json_extract(value,'$[1]') FROM json_each(?)) UPDATE library_entities SET seen_seq=(SELECT n FROM changes WHERE k=key) WHERE user_id=? AND kind='progress' AND key IN(SELECT k FROM changes)",JSON.stringify([...p.sequenceOnly]),u);
@@ -96,7 +103,15 @@ async function commit(c:C,b:Obj,hash:string,p:Plan,seq:number){
  }
  const tomb=dirty.filter(r=>r.deleted),other=dirty.filter(r=>!r.deleted);
  for(const list of [tomb,other])if(list.length)q(UPSERT,u,JSON.stringify(list));
- if(p.orphans.size)q("INSERT OR IGNORE INTO library_orphans(user_id,media) SELECT ?,value FROM json_each(?)",u,JSON.stringify([...p.orphans]));
+ // Test the final references after both bulk clears and individual writes. A
+ // retained favorite or another episode must not consume a maintenance slot.
+ if(p.clears.length||p.orphans.size){
+  const candidates=p.clears.length
+   ?"SELECT DISTINCT media FROM library_entities INDEXED BY library_page WHERE user_id=? AND rev=? AND deleted=1"
+   :"SELECT value media FROM json_each(?)";
+  q("INSERT OR IGNORE INTO library_orphans(user_id,media) SELECT ?,c.media FROM ("+candidates+") c WHERE NOT EXISTS (SELECT 1 FROM library_entities e INDEXED BY library_by_media WHERE e.user_id=? AND e.media=c.media AND e.kind IN ('favorite','history','progress') AND e.deleted=0)",
+    u,...(p.clears.length?[u,p.rev]:[JSON.stringify([...p.orphans])]),u);
+ }
  if(v.revision!==s.revision)q("INSERT INTO library_state(user_id,revision,min_revision,favorites,pinned,history,progress,history_clear,progress_clear) VALUES(?,?,?,?,?,?,?,?,?) ON CONFLICT(user_id) DO UPDATE SET revision=excluded.revision,favorites=excluded.favorites,pinned=excluded.pinned,history=excluded.history,progress=excluded.progress,history_clear=excluded.history_clear,progress_clear=excluded.progress_clear",u,v.revision,v.min_revision,v.favorites,v.pinned,v.history,v.progress,v.history_clear,v.progress_clear);
  if(b.schemaVersion===2){
   if((s.schema_version??1)===1)q("UPDATE library_state SET schema_version=2 WHERE user_id=?",u);

@@ -43,6 +43,8 @@ final class TvAccountPage extends Dialog {
     private LinearLayout body, group;
     private ScrollView scroll;
     private EditText secret;
+    private TvQrLogin qrLogin;
+    private CloudTvTvStation.LoginAttempt manualLogin;
     private TextView error, countText, conflictText, sourceText, syncText;
     private View submit, first;
     private int focusIndex, homeFocus;
@@ -75,6 +77,7 @@ final class TvAccountPage extends Dialog {
     }
 
     private void begin() {
+        if (a.tvAccountPage != null) a.tvAccountPage.dismiss();
         Window window = getWindow();
         window.getDecorView().setTag(R.id.marco_owned_tv_window,Boolean.TRUE);
         window.setSoftInputMode(WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE);
@@ -85,6 +88,7 @@ final class TvAccountPage extends Dialog {
         setOwnerActivity(a);
         setCanceledOnTouchOutside(false);
         show();
+        a.tvAccountPage = this;
         window.setLayout(-1, -1);
         View host = a.getWindow().getDecorView();
         View.OnAttachStateChangeListener lifecycle = new View.OnAttachStateChangeListener() {
@@ -98,6 +102,13 @@ final class TvAccountPage extends Dialog {
         });
         render();
         if (signed && !mediaOnly) { snapshot(); loadDevices(); }
+    }
+
+    @Override protected void onStop() {
+        if (a.tvAccountPage == this) a.tvAccountPage = null;
+        if (qrLogin != null) qrLogin.stop();
+        if (manualLogin != null) manualLogin.cancel();
+        super.onStop();
     }
 
     private boolean valid() {
@@ -171,12 +182,19 @@ final class TvAccountPage extends Dialog {
         if (!valid() || refreshing) return;
         refreshing = true;
         updateLabels();
+        if (section == MEDIA) {
+            CloudTvTvReceiver.refreshSetting(a, CloudTvTvReceiver.Setting.MEDIA, () -> {
+                if (!valid()) return;
+                refreshing = false;
+                render();
+            });
+            return;
+        }
         CloudTvTvReceiver.refreshAccount(a, () -> {
             if (!valid()) return;
             refreshing = false;
             snapshot();
-            if (section == MEDIA) render();
-            else updateLabels();
+            updateLabels();
         });
     }
 
@@ -186,7 +204,7 @@ final class TvAccountPage extends Dialog {
                 conflicts.length() == 0 ? "无冲突" : conflicts.length()+" 项待处理");
         if (sourceText != null) sourceText.setText(a.config == null ? "暂无订阅" :
                 "点播 "+a.config.sites.size()+"  ·  直播 "+lives.length());
-        if (syncText != null) syncText.setText(refreshing ? "正在更新…" :
+        if (syncText != null) syncText.setText(refreshing ? "正在更新…" : section == MEDIA ? "立即刷新" :
                 (a.cloudCatalogLabel.contains("缓存") ? "使用缓存" : updated.isEmpty()?"立即刷新":updated+" 更新"));
     }
 
@@ -231,7 +249,7 @@ final class TvAccountPage extends Dialog {
                     if (live != null) row(LIVE,live.optString("name"),"", "打开直播", BLUE, () -> {
                         if (cfg != a.config) { snapshot();return; }
                         dismiss();
-                        a.openWebsiteLive(live.optString("url"));
+                        a.openWebsiteLive(live.optString("key"), live.optString("url"));
                     });
                 }
             }
@@ -251,9 +269,12 @@ final class TvAccountPage extends Dialog {
         } else if (section == MEDIA) {
             TvWebsiteMetadata value = session.metadata();
             group("网站服务");
-            row(MEDIA,"TMDB","",!value.managed?"跟随本机设置":value.credential.isEmpty()?"网站已停用":"网站已配置",PURPLE,null);
-            if (value.managed && !value.credential.isEmpty()) row(MEDIA,"资料语言","",value.language,PURPLE,null);
-            hint("在网站的「影视元数据」中配置。仅对当前账号生效，恢复本机设置后继续使用设备原有配置。");
+            row(MEDIA, "TMDB", "", TvTmdbArtworkClient.statusSummary(a), PURPLE, null);
+            if (!value.credential.isEmpty()) row(MEDIA,"资料语言","",value.languageName(),PURPLE,null);
+            hint("TMDB 由网站管理员统一配置，所有账号共用。可在此查看和刷新。");
+            syncText = row(9, "刷新网站配置", "", "", TEAL, this::refresh);
+            updateLabels();
+            hint("This product uses the TMDB API but is not endorsed or certified by TMDB.");
             if (mediaOnly) button("返回",false,this::dismiss);
         } else if (section == DEVICES || section == REVOKE) devices();
         else if (section == CONFLICT || section == CHOICE) conflicts();
@@ -403,44 +424,153 @@ final class TvAccountPage extends Dialog {
     private void login() {
         final int text=InputType.TYPE_CLASS_TEXT;
         LinearLayout panel=column();
-        panel.setGravity(Gravity.CENTER_HORIZONTAL);
         ScrollView host=new ScrollView(a);
         host.setFillViewport(true);
-        host.setBackgroundColor(bg);
+        host.setBackground(gradient(0xff192639,bg,0));
         FrameLayout center=new FrameLayout(a);
         host.addView(center,new ScrollView.LayoutParams(-1,-2));
-        center.setPadding(u(16),u(32),u(16),u(28));
-        center.addView(panel,new FrameLayout.LayoutParams(Math.min(u(560),width-u(32)),-2,Gravity.CENTER));
-        body=panel;
+        center.setPadding(u(16),u(24),u(16),u(24));
+        center.addView(panel,new FrameLayout.LayoutParams(Math.min(u(926),width-u(32)),-2,Gravity.CENTER));
+        LinearLayout heading=horizontal();
+        heading.setGravity(Gravity.CENTER);
         FrameLayout emblem=new FrameLayout(a);
-        emblem.setBackground(gradient(0xff359cff,0xff0060d7,20));
-        emblem.addView(icon(11,0xffffffff,38),new FrameLayout.LayoutParams(u(39),u(39),Gravity.CENTER));
-        panel.addView(emblem,lp(u(64),u(64)));
-        TextView title=label("登录 CloudTV",30,ink,true);
-        title.setPadding(0,u(12),0,u(8));
-        panel.addView(title);
-        panel.addView(label("在其他设备继续观看",fieldSize,muted,false));
-        gap(body,22);
+        emblem.setBackground(gradient(0xff359cff,0xff0060d7,16));
+        emblem.addView(icon(11,0xffffffff,31),new FrameLayout.LayoutParams(u(32),u(32),Gravity.CENTER));
+        heading.addView(emblem,lp(u(52),u(52)));
+        TextView title=label("登录 CloudTV",32,ink,true);
+        title.setPadding(u(16),0,0,0);
+        heading.addView(title);
+        panel.addView(heading,lp(-1,-2));
+        gap(panel,34);
+
+        LinearLayout columns=horizontal();
+        columns.setGravity(Gravity.TOP);
+        panel.addView(columns,lp(-1,-2));
+        LinearLayout left=column();
+        left.setGravity(Gravity.CENTER_HORIZONTAL);
+        left.setBackground(round(card,20));
+        left.setPadding(u(18),u(20),u(18),u(15));
+        columns.addView(left,lp(u(368),-2));
+        left.addView(label("扫码登录",23,ink,true));
+        gap(left,7);
+        left.addView(label("手机「账号与设备」→「扫码登录电视」",16,muted,false));
+        gap(left,15);
+        int side=u(238);
+        ImageView qr=new ImageView(a);
+        qr.setContentDescription("电视登录二维码");
+        qr.setScaleType(ImageView.ScaleType.CENTER_INSIDE);
+        qr.setBackground(round(0xffffffff,13));
+        qr.setClipToOutline(true);
+        left.addView(qr,lp(side,side));
+        gap(left,11);
+        TextView qrStatus=label("正在生成二维码…",15,muted,false);
+        qrStatus.setGravity(Gravity.CENTER);
+        qrStatus.setSingleLine(false);
+        qrStatus.setMaxLines(2);
+        left.addView(qrStatus,lp(-1,u(40)));
+        TextView refresh=label("刷新二维码",17,BLUE,true);
+        refresh.setBackground(round(0xff25364e,12));
+        refresh.setGravity(Gravity.CENTER);
+        refresh.setOnFocusChangeListener((v,on)->{
+            v.setBackground(round(on?0xfff5f6fa:0xff25364e,12));
+            refresh.setTextColor(on?0xff111923:BLUE);
+        });
+        refresh.setFocusableInTouchMode(true);
+        left.addView(refresh,lp(u(206),u(44)));
+
+        LinearLayout form=column();
+        LinearLayout.LayoutParams right=weight();
+        right.leftMargin=u(44);
+        columns.addView(form,right);
+        body=form;
+        LinearLayout top=horizontal();
+        top.addView(label("账号登录",23,ink,true),weight());
+        TextView other=label("异网扫码",16,BLUE,false);
+        other.setGravity(Gravity.CENTER);
+        other.setOnFocusChangeListener((v,on)->{
+            v.setBackground(round(on?0xfff5f6fa:0,10));
+            other.setTextColor(on?0xff111923:BLUE);
+        });
+        top.addView(other,lp(u(110),u(40)));
+        form.addView(top,lp(-1,-2));
+        gap(body,8);
         group("");
         EditText url=field("网站地址","https://",text|InputType.TYPE_TEXT_VARIATION_URI);
-        button("扫码登录",false,() -> {
-            if (working) return;
-            try {
-                String address=CloudTvTvStation.checkedOrigin(url.getText().toString().trim());
-                TvQrLogin.show(a,address);
-            } catch (Exception invalid) {
-                error.setTextColor(danger);
-                error.setText("请填写有效的 HTTPS 网站根地址");
-                url.requestFocus();
-            }
-        });
         EditText user=field("用户名","输入用户名",text);
         secret=field("密码","输入密码",text|InputType.TYPE_TEXT_VARIATION_PASSWORD);
         secret.setImeOptions(EditorInfo.IME_ACTION_DONE|EditorInfo.IME_FLAG_NO_EXTRACT_UI);
-        error=label("请使用你的 CloudTV 网站地址。",fieldSize-1,muted,false);
+        error=label("请使用大会员账号，管理员仅可登录网页端。",fieldSize-1,muted,false);
         error.setSingleLine(false);
-        error.setPadding(u(4),u(12),u(4),0);
+        error.setPadding(u(4),u(14),u(4),u(8));
         body.addView(error,lp(-1,-2));
+        qrLogin=new TvQrLogin(a,qr,qrStatus,side,new TvQrLogin.Listener(){
+            @Override public void website(String server) {
+                if (working || !valid()) return;
+                url.setText(server);
+                user.setText("");
+                secret.setText("");
+                error.setTextColor(positive);
+                error.setText("已从手机读取网站，无需输入密码。");
+            }
+            @Override public void signedIn(String server,String name) {
+                if (!isShowing() || a.isFinishing() || a.isDestroyed()) return;
+                url.setText(server);
+                user.setText(name);
+                secret.setText("");
+                dismiss();
+                a.recreate();
+            }
+        });
+        // A visible website code must always refer to the address still in the form.
+        url.addTextChangedListener(new android.text.TextWatcher() {
+            @Override public void beforeTextChanged(CharSequence s, int start, int count, int after) {}
+            @Override public void onTextChanged(CharSequence s, int start, int before, int count) {}
+            @Override public void afterTextChanged(android.text.Editable s) {
+                if (!working && qrLogin.usesWebsite()) {
+                    qrLogin.stop();
+                    qrStatus.setText("网站已更改，请刷新二维码");
+                    error.setTextColor(muted);
+                    error.setText("请确认网站地址，再选择「刷新二维码」。");
+                }
+            }
+        });
+        action(refresh,()->{
+            if (qrLogin.usesWebsite()) {
+                try {
+                    qrLogin.start(CloudTvTvStation.checkedOrigin(url.getText().toString().trim()));
+                    error.setTextColor(muted);
+                    error.setText("请用已登录该网站的手机扫码。");
+                } catch (Exception invalid) {
+                    error.setTextColor(danger);
+                    error.setText("请填写有效的 HTTPS 网站地址");
+                    url.requestFocus();
+                }
+                return;
+            }
+            error.setTextColor(muted);
+            error.setText("同一局域网扫码，无需填写网站和账号。");
+            qrLogin.start("");
+        });
+        action(other,()->{
+            if (qrLogin.usesWebsite()) {
+                other.setText("异网扫码");
+                qrLogin.start("");
+                error.setTextColor(muted);
+                error.setText("同一局域网扫码，无需填写网站和账号。");
+                return;
+            }
+            try {
+                String server=CloudTvTvStation.checkedOrigin(url.getText().toString().trim());
+                error.setTextColor(muted);
+                error.setText("请用已登录该网站的手机扫码。");
+                other.setText("同网扫码");
+                qrLogin.start(server);
+            } catch (Exception invalid) {
+                error.setTextColor(danger);
+                error.setText("异网扫码需填写 HTTPS 网站地址。同一局域网可直接扫左侧二维码。");
+                url.requestFocus();
+            }
+        });
         submit=button("登录",false,() -> {
             String address=url.getText().toString().trim(), username=user.getText().toString().trim();
             String password=secret.getText().toString();
@@ -448,6 +578,10 @@ final class TvAccountPage extends Dialog {
                 error.setTextColor(danger); error.setText("请填写网站地址、用户名和密码");return;
             }
             working=true;
+            qrLogin.stop();
+            CloudTvTvStation.LoginAttempt request=new CloudTvTvStation.LoginAttempt(generation);
+            manualLogin=request;
+            qrStatus.setText("正在使用账号登录…");
             submit.setEnabled(false);
             submit.setAlpha(.6f);
             error.setTextColor(muted);
@@ -455,14 +589,14 @@ final class TvAccountPage extends Dialog {
             secret.setText("");
             IO.execute(() -> {
                 try {
-                    session.login(address,username,password);
+                    session.login(address,username,password,request);
                     a.runOnUiThread(() -> {
                         dismiss();
                         if (!a.isFinishing() && !a.isDestroyed() && !a.privateMode) a.recreate();
                     });
                 } catch (Exception failed) {
                     String msg=failed.getMessage();
-                    String safe="账号或密码错误，或账号不可用".equals(msg)||"此设备已被撤销或类型不匹配".equals(msg)
+                    String safe=CloudTvTvStation.VIP_REQUIRED.equals(msg)||"账号或密码错误，或账号不可用".equals(msg)||"此设备已被撤销或类型不匹配".equals(msg)
                             ||"请输入有效的 HTTPS 网站根地址".equals(msg)?msg:"未能登录，请检查网站地址和网络";
                     a.runOnUiThread(() -> {
                         if (!valid()) return;
@@ -471,6 +605,8 @@ final class TvAccountPage extends Dialog {
                         error.setText(safe);
                         submit.setEnabled(true);
                         submit.setAlpha(1);
+                        other.setText("异网扫码");
+                        qrLogin.start("");
                     });
                 }
             });
@@ -483,8 +619,15 @@ final class TvAccountPage extends Dialog {
         FrameLayout root=new FrameLayout(a);
         root.addView(host);
 
+        hint("不同网络下，可填写网站地址后选择「异网扫码」。");
         setContentView(root);
-        url.requestFocus();
+        refresh.setNextFocusRightId(url.getId());
+        other.setNextFocusLeftId(refresh.getId());
+        other.setNextFocusDownId(url.getId());
+        url.setNextFocusUpId(other.getId());
+        for (View input : new View[]{url,user,secret,submit}) input.setNextFocusLeftId(refresh.getId());
+        refresh.requestFocus();
+        qrLogin.start("");
     }
 
     private int ink, muted, bg, card, lineColor, accent, positive, danger, width;

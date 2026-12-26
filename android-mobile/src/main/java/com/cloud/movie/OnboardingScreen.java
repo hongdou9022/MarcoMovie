@@ -359,7 +359,7 @@ public final class OnboardingScreen extends FrameLayout {
     static String[] actSubtitles(boolean zh) {
         if (zh) {
             return new String[] {
-                "登录网站账号后，将自动载入该账号有权使用的线路。",
+                "登录大会员账号后，将自动载入该账号有权使用的线路。",
                 "轻点任意海报卡片，封面与底栏将同步过渡至详情页；按返回即优雅缩回原位。",
                 "长按或按住上滑底栏任意按钮，滑动松手即可一键切换片源、切日夜模式或直达下载。",
                 "左滑调亮度、右滑调音量、长按屏幕 2.0× 倍速播放，单手即可轻松操控。",
@@ -367,7 +367,7 @@ public final class OnboardingScreen extends FrameLayout {
             };
         }
         return new String[] {
-            "Sign in to your website account to load your authorized catalog.",
+            "Sign in to your VIP account to load your authorized catalog.",
             "Tap any poster card below to preview the synchronized hero & dock-to-sheet transition.",
             "Hold or slide up on any dock tab to preview instant deep-feature quick actions.",
             "Swipe left for brightness, right for volume, or hold center for 2.0x boost.",
@@ -897,7 +897,7 @@ public final class OnboardingScreen extends FrameLayout {
         controlsSlot.removeAllViews();
         if (act == 0) {
             TextView importGhost = new TextView(getContext());
-            importGhost.setText(zh ? "登录网站账号 →" : "Sign in to your website →");
+            importGhost.setText(zh ? "登录大会员账号 →" : "Sign in with VIP →");
             importGhost.setTextSize(TypedValue.COMPLEX_UNIT_SP, 13.5f);
             importGhost.setTypeface(null, Typeface.BOLD);
             importGhost.setTextColor(p.accent);
@@ -1019,7 +1019,7 @@ public final class OnboardingScreen extends FrameLayout {
         uLp.topMargin = dp(6);
 
         TextView impChip = new TextView(ctx);
-        impChip.setText(zh ? "登录网站账号" : "Website account");
+        impChip.setText(zh ? "登录大会员账号" : "VIP account");
         impChip.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12.5f);
         impChip.setTypeface(null, Typeface.BOLD);
         impChip.setTextColor(p.accent);

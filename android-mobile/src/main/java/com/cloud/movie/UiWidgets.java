@@ -37,6 +37,20 @@ import java.util.Map;
  * screen classes.
  */
 final class UiWidgets {
+    private static final java.util.regex.Pattern PY_SUSPICIOUS =
+            java.util.regex.Pattern.compile(
+                    "(?i)\\b(os\\.system|subprocess\\.(?:Popen|call|run|check_output)|pty\\.spawn|shutil\\.rmtree|socket\\.socket)\\b");
+
+    /** Fast local heuristic security scan before running user-imported Python spiders. */
+    static String staticSafetyScanPython(String pySource) {
+        if (pySource == null || pySource.isEmpty()) return null;
+        java.util.regex.Matcher m = PY_SUSPICIOUS.matcher(pySource);
+        if (m.find()) {
+            return "检测到高危系统调用 (" + m.group(1) + ")，请确认脚本来源可信";
+        }
+        return null;
+    }
+
     interface BooleanAction {
         void onToggle(boolean checked);
     }
@@ -519,13 +533,13 @@ final class UiWidgets {
                                 origin = SourceController.importOrigin(origin);
                             }
                         }
-                        // Optional AI static safety check for imported Python scripts
+                        // Local safety check for imported Python scripts
                         if (!a.isTvDevice()
                                 && rawJson != null
                                 && (origin.toLowerCase(Locale.ROOT).endsWith(".py")
                                         || rawJson.contains("class Spider")
                                         || rawJson.contains("def homeContent"))) {
-                            String warn = AiAssistantService.staticSafetyScanPython(rawJson);
+                            String warn = staticSafetyScanPython(rawJson);
                             if (warn != null && !warn.isEmpty()) {
                                 a.ui.post(() -> a.toast("Python 脚本安全提醒：" + warn));
                             }
@@ -726,7 +740,7 @@ final class UiWidgets {
         static final int ICON_ASPECT_RATIO = 54;
         static final int ICON_SPEED_GAUGE = 55;
         static final int ICON_REPEAT_LOOP = 56;
-        static final int ICON_AI_SPARKLE = 61;
+        static final int ICON_SPARKLE = 61;
         static final int ICON_TMDB_STAR = 62;
         static final int ICON_GESTURE_TOUCH = 63;
 
@@ -743,7 +757,7 @@ final class UiWidgets {
         static int kindForSetting(String key, String title) {
             String k = key == null ? "" : key;
             String t = title == null ? "" : title;
-            if (t.contains("AI") || t.contains("净化") || t.contains("大模型")) return ICON_AI_SPARKLE;
+            if (t.contains("净化")) return ICON_SPARKLE;
             if (t.contains("TMDB") || t.contains("刮削") || t.contains("评分") || t.contains("追剧"))
                 return ICON_TMDB_STAR;
             if (t.contains("手势") || t.contains("亮度") || t.contains("双指")) return ICON_GESTURE_TOUCH;
@@ -868,7 +882,7 @@ final class UiWidgets {
                 case ICON_HDR_TUNNEL:
                 case ICON_UI_SCALE:
                 case ICON_GRID_COLS:
-                case ICON_AI_SPARKLE:
+                case ICON_SPARKLE:
                     badgeBg = 0x26a855f7;
                     strokeColor = 0xffc084fc;
                     break;
@@ -923,7 +937,7 @@ final class UiWidgets {
             paint.setStrokeJoin(Paint.Join.ROUND);
 
             switch (kind) {
-                case ICON_AI_SPARKLE:
+                case ICON_SPARKLE:
                     {
                         Path star = new Path();
                         float rOut = a.dp(8.2f), rIn = a.dp(2.6f);

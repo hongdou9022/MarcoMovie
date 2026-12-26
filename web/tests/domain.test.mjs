@@ -36,7 +36,7 @@ test("F04 empty is success, malformed and conflicting keys cannot replace a sour
   const site = { key: "x", name: "A", type: 1, api: "./cms" };
   assert.throws(() =>
     planRefresh(
-      { sites: [site, { ...site, name: "B" }] },
+      { sites: [site, { ...site, name: "B", api: "./other" }] },
       "https://up.invalid/a/",
       "",
       "",

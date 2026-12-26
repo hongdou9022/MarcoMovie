@@ -14,6 +14,15 @@ assert page.index("getDecorView().setTag(")<page.index("        show();")
 assert "new AlertDialog.Builder(" not in page and "new android.app.AlertDialog.Builder(" not in page
 assert "Dialog" not in (root/"TvCloudDevices.java").read_text(encoding="utf-8")
 assert "TvAccountPage.open(a)" in (root/"CloudTvTvReceiver.java").read_text(encoding="utf-8")
+# Logout must release its dialog before Activity.recreate(). A decor detach alone
+# happens after the system checks for leaked windows on some Android builds.
+activity = (root / "MainActivity.java").read_text(encoding="utf-8")
+logout = (root / "TvSettingsActions.java").read_text(encoding="utf-8").split("private static void finish(", 1)[1]
+assert "a.tvAccountPage = this;" in page
+assert "if (a.tvAccountPage == this) a.tvAccountPage = null;" in page
+assert logout.index("a.tvAccountPage.dismiss()") < logout.index("a.recreate()")
+destroy = activity.split("protected void onDestroy()", 1)[1]
+assert destroy.index("tvAccountPage.dismiss()") < destroy.index("super.onDestroy()")
 print("PASS account ownership: four guarded sheet entry points, full-screen account window, device model and native marker")
 
 # Prevent new UI/engine code from silently reopening the dormant archival store.

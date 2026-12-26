@@ -57,7 +57,6 @@ final class TvRemoteConfigServer implements Closeable {
 
         JSONObject handleSettingsSave(JSONObject body) throws Exception;
 
-        JSONObject handleTmdbTest(JSONObject body) throws Exception;
     }
 
     private final ServerSocket socket;
@@ -275,14 +274,20 @@ final class TvRemoteConfigServer implements Closeable {
     private JSONObject dispatchPost(String route, JSONObject req) throws Exception {
         if ("subs".equals(route)||"sites".equals(route)||"verify".equals(route)) return new JSONObject().put("ok",false).put("error","website_managed");
         if ("clean".equals(route) && !java.util.Arrays.asList("caches","cachePolicy","searchHistory","resetSettings").contains(req.optString("action")))return new JSONObject().put("ok",false).put("error","website_managed");
-        if ("settings".equals(route)){req.remove("subscription_auto_update");req.remove("webdav_sync_subs");}
+        if ("tmdb/test".equals(route)) return new JSONObject().put("ok", false).put("error", "website_managed");
+        if ("settings".equals(route)) {
+            req.remove("subscription_auto_update");
+            req.remove("webdav_sync_subs");
+            req.remove("tmdb_api_key");
+            req.remove("tmdb_api_proxy");
+            req.remove("tmdb_image_proxy");
+        }
         if (delegate == null) {
             return new JSONObject().put("ok", false).put("error", "no_delegate");
         }
         if ("nav".equals(route)) return delegate.handleNavAction(req);
         if ("clean".equals(route)) return delegate.handleCleanAction(req);
         if ("settings".equals(route)) return delegate.handleSettingsSave(req);
-        if ("tmdb/test".equals(route)) return delegate.handleTmdbTest(req);
         return null;
     }
 
@@ -553,11 +558,6 @@ final class TvRemoteConfigServer implements Closeable {
                 + "  {k:'live_high_quality',l:'直播优先最高画质与 IPv6',type:'bool'},\n"
                 + "  {k:'live_merge_sources',l:'跨源同名频道智能聚合',type:'bool'}\n"
                 + "]},\n"
-                + "{t:'🖼 TMDB 高清剧照与官方艺术字',tmdb:true,f:[\n"
-                + "  {k:'tmdb_api_key',l:'TMDB API Key / v4 Bearer Token',type:'text',ph:'留空则使用免 Key 豆瓣/B站/必应管线'},\n"
-                + "  {k:'tmdb_api_proxy',l:'TMDB API 反代域名（可选）',type:'text',ph:'留空直连官方接口（内置 DoH）'},\n"
-                + "  {k:'tmdb_image_proxy',l:'TMDB 图片反代域名（可选）',type:'text',ph:'留空直连官方图床（内置 DoH）'}\n"
-                + "]},\n"
                 + "{t:'▶ 播放与解码设置',f:[\n"
                 + "  {k:'auto_next',l:'自动播放下一集',type:'bool'},\n"
                 + "  {k:'aspect',l:'画面比例',type:'sel',o:[[0,'适应'],[1,'铺满'],[2,'16:9'],[3,'4:3'],[4,'裁切填充']]},\n"
@@ -623,8 +623,6 @@ final class TvRemoteConfigServer implements Closeable {
                 + "sec.f.forEach(f=>{const val=s[f.k];if(f.type==='bool'){const d=document.createElement('div');d.className='frow';d.innerHTML=`<div class='flbl'>${esc(f.l)}</div><input type='checkbox' class='sw' data-k='${f.k}' ${val?'checked':''}/>`;card.appendChild(d);}\n"
                 + "else if(f.type==='sel'){const d=document.createElement('div');d.className='frow';const opts=f.o.map(([v,lbl])=>`<option value='${esc(v)}' ${String(val)===String(v)?'selected':''}>${esc(lbl)}</option>`).join('');d.innerHTML=`<div class='flbl'>${esc(f.l)}</div><select class='sel' style='width:180px' data-k='${f.k}'>${opts}</select>`;card.appendChild(d);}\n"
                 + "else{const d=document.createElement('div');d.className='fgrp';const tp=f.type==='num'?'number':(f.type==='pass'?'password':'text');const vStr=f.type==='pass'?'':(val==null?'':String(val));d.innerHTML=`<label class='flbl'>${esc(f.l)}</label><input class='inp' type='${tp}' data-k='${f.k}' value='${esc(vStr)}' placeholder='${esc(f.ph||'')}' ${f.min!=null?'min=\"'+f.min+'\"':''} ${f.max!=null?'max=\"'+f.max+'\"':''}/>`;card.appendChild(d);}});\n"
-                + "if(sec.tmdb){const row=document.createElement('div');row.className='btns';row.style.marginTop='10px';row.innerHTML=`<button class='btn acc sm' id='btnTestTmdb'>测试 TMDB 连接与 DoH 解析</button><span class='smeta' id='tmdbTestOut'></span>`;card.appendChild(row);\n"
-                + "row.querySelector('#btnTestTmdb').onclick=async()=>{const k=card.querySelector('[data-k=tmdb_api_key]').value.trim();const p=card.querySelector('[data-k=tmdb_api_proxy]').value.trim();const out=row.querySelector('#tmdbTestOut');if(!k){out.textContent='请先填写 API Key';return;}out.textContent='测试中…';try{const r=await api('tmdb/test',{apiKey:k,apiProxy:p});out.textContent=r.connected?'✓ 连接正常':'✕ 连接失败，请检查 Key 或反代';toast(r.connected?'TMDB 连接成功 ✓':'TMDB 连接失败',!r.connected);}catch(e){out.textContent='✕ '+e.message;}};}\n"
                 + "host.appendChild(card);});}\n"
                 + "$('btnSaveSettings').onclick=async()=>{const payload={};document.querySelectorAll('#settingsHost [data-k]').forEach(el=>{const k=el.dataset.k;if(el.type==='checkbox')payload[k]=!!el.checked;else if(el.type==='password'){if(el.value)payload[k]=el.value;}else if(el.type==='number')payload[k]=Number(el.value);else payload[k]=el.value;});try{const r=await api('settings',payload);toast(r.message||'全部设置已保存到电视 ✓');await loadState();}catch(e){toast('保存失败：'+e.message,true);}};\n"
                 + "$('btnRefreshAll').onclick=()=>loadState();\n"

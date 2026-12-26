@@ -376,6 +376,22 @@ public final class NetdiskAccountIsolationChecks {
         NetdiskCookieSync.confirmSyncAllSources(a);
         AppDialog.positive.onClick(null, -1);
         java.util.Map<String, String> approved = NetdiskCookieSync.approvedCredentials(a, a.config, site);
+        NetdiskCookieSync.website = (target, drive) -> "quark".equals(drive) && (target == site || target == null);
+        try {
+            java.util.Map<String, String> scoped = NetdiskCookieSync.approvedCredentials(a, a.config, site);
+            require(!scoped.containsKey("quark") && values.get("uc").equals(scoped.get("uc")),
+                    "website takes precedence only for its own drive");
+            require(!NetdiskCookieSync.saveDirectDriveCredential(a, "quark", "__pus=late-login"),
+                    "late QR login cannot replace a managed account");
+            NetdiskCookieSync.purgeDriveCredentialsEverywhere(a, "quark", null);
+            require(values.get("quark").equals(NetdiskCookieSync.readVaultMap(a).get("quark")),
+                    "website ownership does not overwrite or erase the local login");
+        } finally {
+            NetdiskCookieSync.website = (target, drive) -> false;
+        }
+        require(approved.equals(NetdiskCookieSync.approvedCredentials(a, a.config, site)),
+                "removing website management restores the original local grants");
+        System.out.println("PASS: website override preserves local credentials and unowned drives");
         org.json.JSONObject pan = (org.json.JSONObject) NetdiskCookieSync.panFileExt(a,
                 new org.json.JSONObject().put("site", "fixture"), approved);
         String[][] files = {{"quark","quark"},{"uc","uc"},{"baidu","baidu"},

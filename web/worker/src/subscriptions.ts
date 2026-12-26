@@ -1,3 +1,4 @@
+import { archiveLines, recycleRoutes } from "./recycle-bin";
 import { Hono } from "hono";
 import {
   type AppEnv,
@@ -98,6 +99,10 @@ const missingItems = `EXISTS(SELECT 1 FROM json_each(?) AS x
     AND NOT EXISTS (SELECT 1 FROM lines WHERE kind=json_extract(x.value,'$.category') AND id=json_extract(x.value,'$.itemId')))`;
 
 export function subscriptions(app: Hono<AppEnv>) {
+  recycleRoutes(app, payload => {
+    if (isLivePayload(payload)) livePayload(payload);
+    else sitePayload(payload);
+  });
   app.get("/api/v2/catalog", async (c) => {
     const a = actor(c),
       g = await catalog(c.env, a.id),
@@ -693,8 +698,11 @@ export function subscriptions(app: Hono<AppEnv>) {
         ))
       )
         fail(404, "not_found");
+      const recycle = kind === "custom_lines";
       await c.env.DB.batch([
+        ...(recycle ? [archiveLines(c.env,"id=? AND kind=?",uid,kind)] : []),
         sql(c.env, "DELETE FROM lines WHERE id=? AND kind=?", uid, kind),
+        audit(c.env,actor(c).id,recycle?"recycle_line":"delete_site",uid),
         ...dirtyAll(c.env, true),
       ]);
       c.executionCtx.waitUntil(compensate(c.env));

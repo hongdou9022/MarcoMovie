@@ -346,25 +346,8 @@ public final class MainActivity extends Activity {
     volatile Screen current;
     volatile Cms.Config config;
     volatile android.content.SharedPreferences prefs;
-    volatile boolean privateMode, switchingPrivacy;
-
-    @Override
-    public File getFilesDir() {
-        File base = super.getFilesDir();
-        if (!privateMode) return base;
-        File scoped = new File(base, "private-space");
-        scoped.mkdirs();
-        return scoped;
-    }
-
-    @Override
-    public File getCacheDir() {
-        File base = super.getCacheDir();
-        if (!privateMode) return base;
-        File scoped = new File(base, "private-space");
-        scoped.mkdirs();
-        return scoped;
-    }
+    // Compatibility guards in older player and cast code can never open a legacy namespace.
+    final boolean privateMode = false, switchingPrivacy = false;
 
     static final int REQ_STORAGE_PERMISSION = 1409;
     static final int REQ_CAMERA_PERMISSION = 1410;
@@ -647,7 +630,7 @@ public final class MainActivity extends Activity {
     int pendingSettingsScrollY = -1;
 
     android.content.SharedPreferences mobilePrefs() {
-        String targetName = privateMode ? "movie_mobile_private" : Prefs.MOBILE_FILE;
+        String targetName = Prefs.MOBILE_FILE;
         if (cachedMobilePrefs == null) {
             cachedMobilePrefs = getSharedPreferences(targetName, MODE_PRIVATE);
         }
@@ -1037,7 +1020,7 @@ public final class MainActivity extends Activity {
         final EpisodeSelection selection = new EpisodeSelection();
         volatile boolean player, home, mobileDetail;
         boolean directWatch;
-        String websiteLiveUrl;
+        String websiteLiveKey;
         HomeScreen.State homeState;
         HomeScreen retainedHome;
 
@@ -1668,8 +1651,6 @@ public final class MainActivity extends Activity {
                     getResources().getConfiguration().uiMode
                             & android.content.res.Configuration.UI_MODE_NIGHT_MASK;
         }
-        privateMode = PrivacySpace.active;
-        if (privateMode) getWindow().addFlags(android.view.WindowManager.LayoutParams.FLAG_SECURE);
         activeActivity = this;
         installPluginCrashGuard();
         android.util.DisplayMetrics rawScreen = new android.util.DisplayMetrics();
@@ -1687,41 +1668,8 @@ public final class MainActivity extends Activity {
         } else {
             applyMobileSystemBars(false);
         }
-        prefs = MobileScopedLibrary.wrap(this,getSharedPreferences(privateMode ? "movie-private" : Prefs.FILE, MODE_PRIVATE));
-        cleanupLegacyPrivateHistory(getSharedPreferences("movie-private", MODE_PRIVATE));
+        prefs = MobileScopedLibrary.wrap(this,getSharedPreferences(Prefs.FILE, MODE_PRIVATE));
         final int priorBootCrashes = recordStartupBootGuard(getCacheDir());
-        final int[] priorExitInfo = queryLastProcessExitInfo();
-        final int priorExitReason = priorExitInfo[0];
-        final int priorExitStatus = priorExitInfo[1];
-        final String pendingLoadingSite = prefs.getString(Prefs.LOADING_SITE, "");
-        final String confirmedCrashSite = prefs.getString(Prefs.CONFIRMED_CRASH_SITE, "");
-        final String priorCrashSiteKey =
-                confirmedCrashSite != null && !confirmedCrashSite.trim().isEmpty()
-                        ? confirmedCrashSite.trim()
-                        : (pendingLoadingSite != null ? pendingLoadingSite.trim() : "");
-        final boolean priorLoadingCrash =
-                shouldTreatLoadingSiteAsCrash(
-                        pendingLoadingSite, confirmedCrashSite, priorExitReason, priorExitStatus);
-        if (!pendingLoadingSite.isEmpty() && !priorLoadingCrash) {
-            // Previous process exited cleanly, via OS memory/freezer/SIGKILL reclaim, or on
-            // API 23-29 without crash evidence while a slow home request was in flight; clear only
-            // the transient loading marker and keep user's selected/preferred site intact.
-            prefs.edit().putString(Prefs.LOADING_SITE, "").apply();
-        }
-        boolean bootResetSelected = false;
-        if (priorBootCrashes >= 1 || priorLoadingCrash) {
-            purgeVolatileCrashCaches(getCacheDir());
-            if (priorBootCrashes >= 2 && priorLoadingCrash) {
-                String beforeBootSel = prefs.getString(Prefs.SELECTED_SITE, "");
-                clearRecoveredCrashSite(prefs);
-                String afterBootSel = prefs.getString(Prefs.SELECTED_SITE, "");
-                bootResetSelected =
-                        beforeBootSel != null
-                                && !beforeBootSel.isEmpty()
-                                && (afterBootSel == null || afterBootSel.isEmpty());
-            }
-        }
-        final boolean bootGuardResetSite = bootResetSelected;
         if (isTvDevice() && !prefs.getBoolean("tv_top_nav_default_v1", false)) {
             prefs.edit()
                     .putInt(Prefs.TV_NAVIGATION_MODE, 0)
@@ -1759,18 +1707,13 @@ public final class MainActivity extends Activity {
         }
         // No legacy config, warehouse or private-space fallback. Only read this account's verified local file.
         configOrigin="";config=null;
-        if(!privateMode)try{
-          CloudTvSession session=CloudTvSession.get(this);long g=session.generation();
-          CloudTvManagedCatalog.Snapshot cached=new CloudTvManagedCatalog(this).current();
-          if(cached!=null)MobileWebsiteSources.install(this,cached.owner,g,cached.config,(cached.data.empty()?"此账号暂无已启用线路 · ":"")+cached.data.cacheLabel());
-        }catch(Exception unavailable){/* A fresh install starts without a catalogue. */}
         // Phone / tablet only: restore the offline download queue (never started on TV).
         if (!isTvDevice()) {
             DownloadManager.get(this).setPrivateSpaceActive(privateMode);
             MobileDownloadNotifier.install(this);
-            if (!privateMode && prefs != null) {
+            if (!MobileWebsiteSources.websiteOnly() && !privateMode && prefs != null) {
                 final String warmSiteKey = prefs.getString(Prefs.SELECTED_SITE, "");
-                if (!MobileWebsiteSources.websiteOnly() && warmSiteKey != null && !warmSiteKey.isEmpty()) {
+                if (warmSiteKey != null && !warmSiteKey.isEmpty()) {
                     worker.execute(() -> HomeScreen.prewarmDiskSnapshot(this, warmSiteKey));
                 }
             }
@@ -1818,32 +1761,8 @@ public final class MainActivity extends Activity {
                             recreate();
                             return;
                         }
-                        ui.post(
-                                () -> {
-                                    if (isFinishing() || isDestroyed()) return;
-                                    final String confirmedCrashed =
-                                            prefs.getString(Prefs.CONFIRMED_CRASH_SITE, "");
-                                    final String crashedSite =
-                                            confirmedCrashed != null && !confirmedCrashed.isEmpty()
-                                                    ? confirmedCrashed
-                                                    : prefs.getString(Prefs.LOADING_SITE, "");
-                                    boolean recoveredFromCrash =
-                                            priorLoadingCrash
-                                                    && crashedSite != null
-                                                    && !crashedSite.isEmpty();
-                                    boolean resetSelectedOnCrash = false;
-                                    if (recoveredFromCrash) {
-                                        String beforeSelected =
-                                                prefs.getString(Prefs.SELECTED_SITE, "");
-                                        clearRecoveredCrashSite(prefs);
-                                        String afterSelected =
-                                                prefs.getString(Prefs.SELECTED_SITE, "");
-                                        resetSelectedOnCrash =
-                                                beforeSelected != null
-                                                        && !beforeSelected.isEmpty()
-                                                        && (afterSelected == null
-                                                                || afterSelected.isEmpty());
-                                    }
+                        prepareStartupSources(priorBootCrashes,
+                                (recoveredFromCrash, resetSelectedOnCrash) -> {
                                     worker.execute(
                                             () ->
                                                     MagnetStream.cleanStaleSessions(
@@ -1874,6 +1793,7 @@ public final class MainActivity extends Activity {
                                     }
                                     open(new Screen(() -> home()), false);
                                     layoutReady = true;
+                                    if (foreground) CloudTvMobilePanel.foreground(MainActivity.this);
                                     final Intent qaPending = pendingQaIntent;
                                     pendingQaIntent = null;
                                     if (qaPending != null) {
@@ -1904,27 +1824,12 @@ public final class MainActivity extends Activity {
                                     }
                                     if (qaPending != null) {
                                         // Suppress startup modals while automated QA harness runs
-                                    } else if ((recoveredFromCrash && resetSelectedOnCrash)
-                                            || bootGuardResetSite) {
+                                    } else if (recoveredFromCrash && resetSelectedOnCrash) {
                                         toast("上次加载该片源时异常退出，已自动重置片源选择");
                                     } else if (priorBootCrashes >= 2) {
                                         toast("检测到连续异常退出，已自动清理临时缓存");
                                     } else if (priorBootCrashes == 1) {
                                         toast("检测到上次异常退出，已自动清理临时缓存");
-                                    } else if (!privateMode
-                                            && MobileAuthorNotice.shouldShowFirstLaunch(
-                                                    MainActivity.this)) {
-                                        MobileAuthorNotice.maybeShowFirstLaunch(
-                                                MainActivity.this,
-                                                () -> {
-                                                    if (!privateMode
-                                                            && OnboardingScreen.shouldShow(
-                                                                    MainActivity.this)) {
-                                                        showOnboarding(false);
-                                                    } else if (layoutIntro && isTvDevice()) {
-                                                        StartupIntro.show(MainActivity.this);
-                                                    }
-                                                });
                                     } else if (!privateMode
                                             && OnboardingScreen.shouldShow(MainActivity.this)) {
                                         showOnboarding(false);
@@ -1934,6 +1839,63 @@ public final class MainActivity extends Activity {
                                 });
                     }
                 });
+    }
+
+    private interface StartupReady {
+        void open(boolean recoveredFromCrash, boolean resetSelected);
+    }
+
+    // Run after the viewport check so a density recreation cannot start a second restore.
+    // Never join the worker from layout, onResume or onStop.
+    private void prepareStartupSources(int priorBootCrashes, StartupReady ready) {
+        final SharedPreferences startupPrefs = prefs;
+        final long account = CloudTvSession.get(this).generation();
+        worker.execute(() -> {
+            if (isFinishing() || isDestroyed() || Thread.currentThread().isInterrupted()) return;
+            String pending = startupPrefs.getString(Prefs.LOADING_SITE, "");
+            String confirmed = startupPrefs.getString(Prefs.CONFIRMED_CRASH_SITE, "");
+            boolean crash = false;
+            if (!confirmed.isEmpty() || !pending.isEmpty()) {
+                int[] exit = queryLastProcessExitInfo();
+                crash = shouldTreatLoadingSiteAsCrash(pending, confirmed, exit[0], exit[1]);
+            }
+            if (priorBootCrashes >= 1 || crash) purgeVolatileCrashCaches(getCacheDir());
+            if (isFinishing() || isDestroyed() || Thread.currentThread().isInterrupted()) return;
+            boolean reset = false;
+            if (account == CloudTvSession.get(this).generation()
+                    && pending.equals(startupPrefs.getString(Prefs.LOADING_SITE, ""))
+                    && confirmed.equals(startupPrefs.getString(Prefs.CONFIRMED_CRASH_SITE, ""))) {
+                if (crash) {
+                    String before = startupPrefs.getString(Prefs.SELECTED_SITE, "");
+                    clearRecoveredCrashSite(startupPrefs);
+                    reset = !before.isEmpty() && (startupPrefs.getString(Prefs.SELECTED_SITE, "").isEmpty()
+                            || before.equals(startupPrefs.getString(Prefs.RECOVERED_SKIP_SITE, "")));
+                } else if (!pending.isEmpty()) {
+                    // Process reclaim or a normal exit must not reset a healthy selection.
+                    startupPrefs.edit().putString(Prefs.LOADING_SITE, "").apply();
+                }
+            }
+            CloudTvManagedCatalog.Snapshot cached = null;
+            if (!privateMode && account == CloudTvSession.get(this).generation()) {
+                try {
+                    cached = new CloudTvManagedCatalog(this).current();
+                } catch (Exception unavailable) {
+                    // No verified local catalogue. Continue to the ordinary website refresh.
+                }
+            }
+            final CloudTvManagedCatalog.Snapshot snapshot = cached;
+            final boolean recovered = crash, cleared = reset;
+            ui.post(() -> {
+                if (isFinishing() || isDestroyed() || layoutReady) return;
+                // A refresh, including an access denial or an empty catalogue, wins over disk.
+                if (snapshot != null && config == null && cloudCatalogLabel.isEmpty()
+                        && startupPrefs == prefs && account == CloudTvSession.get(this).generation()) {
+                    MobileWebsiteSources.install(this, snapshot.owner, account, snapshot.config,
+                            (snapshot.data.empty() ? "此账号暂无已启用线路 · " : "") + snapshot.data.cacheLabel());
+                }
+                ready.open(recovered, cleared);
+            });
+        });
     }
 
     private long lastSystemPipExitUptimeMs = -10_000L;
@@ -3838,19 +3800,18 @@ public final class MainActivity extends Activity {
         DetailScreen.renderEpisodes(this, site, video, lineIndex, page, panel, null);
     }
 
-    void openWebsiteLive(String url) {
-        if (privateMode || config==null || url==null || url.trim().isEmpty()) return;
-        boolean found=false;
-        for (LiveCatalog.Source source : LiveController.rawSourcesFor(this)) {
-            if (source!=null && url.equals(source.url)) { found=true;break; }
-        }
-        if (!found) {
+    void openWebsiteLive(String key, String url) {
+        if (privateMode || config == null) return;
+        String requested = key == null || key.trim().isEmpty() ? url : key;
+        java.util.List<LiveCatalog.Source> sources = LiveController.rawSourcesFor(this);
+        int index = LiveCatalog.findSourceIndex(sources, requested);
+        if (index < 0) {
             toast("该直播源已停用或已更新，请刷新网站线路");
             return;
         }
         MobileShell.activeTab=2;
         Screen target=new Screen(this::home);
-        target.websiteLiveUrl=url;
+        target.websiteLiveKey = sources.get(index).selectionKey();
         open(target,false);
     }
 
@@ -4328,26 +4289,7 @@ public final class MainActivity extends Activity {
         editor.commit();
     }
 
-    /**
-     * Targeted cleanup for legacy private search & watch-history entries written by earlier
-     * mobile candidates. Preserves private subscriptions, selected site, favorites, and all public
-     * preferences untouched.
-     */
-    static boolean cleanupLegacyPrivateHistory(SharedPreferences privatePrefs) {
-        if (privatePrefs == null) return false;
-        boolean hasLegacy =
-                privatePrefs.contains(Prefs.GLOBAL_SEARCH_HISTORY)
-                        || privatePrefs.contains(Prefs.WATCH_HISTORY)
-                        || privatePrefs.contains(WatchHistory.CORRUPTED_PREF);
-        if (!hasLegacy) return false;
-        privatePrefs
-                .edit()
-                .remove(Prefs.GLOBAL_SEARCH_HISTORY)
-                .remove(Prefs.WATCH_HISTORY)
-                .remove(WatchHistory.CORRUPTED_PREF)
-                .apply();
-        return true;
-    }
+
 
     WatchHistory.Persistence historyPersistence() {
         if (privateMode) {
@@ -4749,12 +4691,12 @@ public final class MainActivity extends Activity {
         super.onResume();
         ViewingLibrary.foreground(this);
         cloudSyncLifecycle.resume(this);
-        if (prefs != null) CloudTvMobilePanel.foreground(this);
+        if (layoutReady && prefs != null) CloudTvMobilePanel.foreground(this);
         externalActivityPending = false;
         activeActivity = this;
         foreground = true;
         resumed = true;
-        RemoteNoticeManager.get(this).onActivityForeground(this);
+        // CloudTV releases do not consume the upstream app’s blocking announcements.
         if (pendingResumeAfterSubtitlePickTicket >= 0) {
             int subResumeTicket = pendingResumeAfterSubtitlePickTicket;
             long subResumeDeadline = pendingResumeAfterSubtitlePickUntilMs;
@@ -4807,7 +4749,6 @@ public final class MainActivity extends Activity {
         if (foldableTabletop != null) foldableTabletop.onResume();
         CspEngine.syncAllPluginActivities(this);
         PersonalNetdiskBrowser.onActivityResumed();
-        AiAuthManager.notifyActivityResumed();
         syncCastService();
         syncSpiderGateway();
         boolean curStorageGranted = hasFullStoragePermission();
@@ -5125,7 +5066,6 @@ public final class MainActivity extends Activity {
             MobilePosterTransition.cancelActive(this);
         }
         cancelActiveTransition();
-        PrivacySpace.cancelPrompt(this);
         if (playerChrome != null) playerChrome.cancelEpisodeHoldSwitch();
         finishSeek(false);
         if (playbackLoading != null) {
@@ -5164,7 +5104,6 @@ public final class MainActivity extends Activity {
         pendingKeepFloatingOnPipExit = false;
         syncAutoPip();
         if (windowTracker != null) windowTracker.stop();
-        AiAuthManager.notifyActivityBackgrounded();
         if (!isTvDevice()) {
             MobileHomePage.clearLoadingSiteOnNormalStop(this);
         }
@@ -5222,19 +5161,6 @@ public final class MainActivity extends Activity {
             MobileLivePage.clearForActivity(this);
         }
         CloudSyncDialog.cancel(this);
-        if (isTvDevice() && privateMode && !switchingPrivacy) VideoMarkerRepository.clearPrivate();
-        if (privateMode && isFinishing() && !switchingPrivacy) {
-            MobileShell.clearSearchSession();
-            MobileSearchPage.resetScopeMemory();
-            LiveController.clearPrivateMemoryCaches();
-            if (!isTvDevice()) {
-                DownloadManager.get(this).setPrivateSpaceActive(false);
-            }
-            VideoSkipStore.clearPrivateRecords();
-            SubtitlePreferenceStore.clearPrivateRecords();
-            VideoMarkerRepository.clearPrivate();
-            PrivacySpace.active = false;
-        }
         if (activeActivity == this) {
             if (!isTvDevice()) MobileSearchPage.invalidateSession();
             activeActivity = null;
@@ -5260,7 +5186,6 @@ public final class MainActivity extends Activity {
             }
             accountDialog = null;
         }
-        MobileAuthorNotice.dismissActive();
         dismissOnboarding();
         clearPlaybackLoading();
         TvQrInputHelper.dismissActive();

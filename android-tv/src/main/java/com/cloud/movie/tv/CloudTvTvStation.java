@@ -13,6 +13,10 @@ import org.json.*;
 /** Android TV only: secure account, conditional catalog, pairing and playback message I/O.
  * Kept out of the LAN remote and WebDAV pathways. Methods are serialized on receiver's IO executor. */
 final class CloudTvTvStation {
+    static final String VIP_REQUIRED = "客户端仅支持大会员账号，管理员请登录网页端。";
+    // Check restored sessions against /me once per process. A cached role is never authoritative.
+    private final Object identityLock = new Object();
+    private boolean verifiedVip;
     private static CloudTvTvStation self;
     static synchronized CloudTvTvStation of(Context context){if(self==null)self=new CloudTvTvStation(context.getApplicationContext());return self;}
     private final SharedPreferences prefs; private final Context app;
@@ -32,8 +36,49 @@ final class CloudTvTvStation {
                 sha(session.getString("url")+"\n"+session.getString("id")),
                 session.getString("url"),session.optString("deviceId",""));
     }
-    private volatile TvWebsiteMetadata media = TvWebsiteMetadata.LOCAL;
+    private volatile TvWebsiteMetadata media = TvWebsiteMetadata.EMPTY;
     TvWebsiteMetadata metadata() { return media; }
+    // A restart or logout always requires a fresh authenticated drive response.
+    private volatile TvWebsiteDrives drives = TvWebsiteDrives.EMPTY;
+    private String driveTag = "";
+    TvWebsiteDrives drives() { return drives; }
+
+    private void setDrives(TvWebsiteDrives profile, String etag) {
+        boolean invalidateLeases = drives.size() > 0 || profile == TvWebsiteDrives.EMPTY;
+        drives.revokeAll();
+        drives = profile;
+        if (invalidateLeases) TvCloudShareResolver.clearAllLeases();
+        driveTag = etag == null ? "" : etag;
+    }
+
+    boolean refreshDrives(long expected) throws Exception {
+        String cached;
+        synchronized (this) {
+            assertGeneration(expected);
+            cached = driveTag;
+        }
+        R response = api(expected, "me/drive-settings/device", "GET", null, cached);
+        if (response.code == 304 && (cached.isEmpty() || !cached.equals(response.etag)))
+            response = api(expected, "me/drive-settings/device", "GET", null, null);
+        synchronized (this) {
+            assertGeneration(expected);
+            if (!driveTag.equals(cached)) return false;
+            if (response.code == 304 && !cached.isEmpty() && cached.equals(response.etag)) return false;
+            if (response.code == 403 || response.code == 404) {
+                if (drives == TvWebsiteDrives.EMPTY) return false;
+                setDrives(TvWebsiteDrives.EMPTY, "");
+                return true;
+            }
+            if (response.code != 200) throw new IOException("网站网盘配置暂不可用");
+            TvWebsiteDrives next = TvWebsiteDrives.read(response.object());
+            if (drives.sameAs(next)) {
+                driveTag = response.etag == null ? "" : response.etag;
+                return false;
+            }
+            setDrives(next, response.etag);
+            return true;
+        }
+    }
     private CloudTvTvStation(Context app){this.app=app;prefs=app.getSharedPreferences("cloudtv_tv_v2",0);
       try{String sealed=prefs.getString("session","");if(!prefs.getBoolean("signedOut",false)&&!sealed.isEmpty())session=new JSONObject(SecureStorage.decrypt(sealed));}catch(Exception ignored){prefs.edit().remove("session").apply();}
       if (session != null) try {
@@ -43,7 +88,7 @@ final class CloudTvTvStation {
           session.remove("tvMediaTag");
       }
       if(session!=null)try{publishIdentity();}catch(Exception invalid){
-          session=null;prefs.edit().remove("session").apply();
+          session=null;media=TvWebsiteMetadata.EMPTY;prefs.edit().remove("session").apply();
       }
     }
 
@@ -60,10 +105,10 @@ final class CloudTvTvStation {
             assertGeneration(expected);
             if (response.code == 304 && !cached.isEmpty() && cached.equals(response.etag)) return false;
             if (response.code == 403 || response.code == 404) {
-                if (media == TvWebsiteMetadata.LOCAL) return false;
+                if (media == TvWebsiteMetadata.EMPTY) return false;
                 session.remove("tvMedia");
                 session.remove("tvMediaTag");
-                media = TvWebsiteMetadata.LOCAL;
+                media = TvWebsiteMetadata.EMPTY;
             } else {
                 if (response.code != 200) throw new IOException("网站影片资料设置暂不可用");
                 JSONObject profile = response.object();
@@ -102,40 +147,68 @@ final class CloudTvTvStation {
         if (session != null || epoch != expected) throw new IOException("登录已取消，请重试");
     }
 
-    private synchronized void acceptLogin(long expected, String base, R response) throws Exception {
-        checkLogin(expected);
+    // The page can cancel without waiting for HTTPS, encryption or a preferences write.
+    static class LoginAttempt {
+        final long generation;
+        private final java.util.concurrent.atomic.AtomicBoolean open =
+                new java.util.concurrent.atomic.AtomicBoolean(true);
+        LoginAttempt(long generation) { this.generation = generation; }
+        final void cancel() { open.set(false); }
+        final boolean active() { return open.get(); }
+        final boolean claim() { return open.compareAndSet(true, false); }
+    }
+
+    private void finishLogin(LoginAttempt attempt, String base, R response) throws Exception {
+        if (acceptLogin(attempt, base, response)) return;
+        // A late successful response created a real device session. Revoke that response only.
+        if (response.code == 200)
+            http(base, "auth/logout", "POST", new JSONObject(),
+                    required(response.object(), "accessToken"), null);
+        throw new IOException("登录已取消");
+    }
+
+    private synchronized boolean acceptLogin(LoginAttempt attempt, String base, R response) throws Exception {
+        if (session != null || epoch != attempt.generation || !attempt.active()) return false;
         if (response.code == 401) throw new IOException("账号或密码错误，或账号不可用");
-        if (response.code == 403) throw new IOException("此设备已被撤销或类型不匹配");
+        if (response.code == 403)
+            throw new IOException("vip_required".equals(response.raw) ? VIP_REQUIRED : "此设备已被撤销或类型不匹配");
         JSONObject data = response.object(), user = data.getJSONObject("user");
-        session = new JSONObject().put("url", base).put("name", required(user, "username"))
+        if (!"vip".equals(user.optString("role"))) throw new IOException(VIP_REQUIRED);
+        JSONObject accepted = new JSONObject().put("url", base).put("name", required(user, "username"))
                 .put("id", required(user, "id")).put("deviceId", required(data, "deviceId"))
                 .put("access", required(data, "accessToken")).put("refresh", required(data, "refreshToken"));
+        if (!attempt.claim()) return false;
+        session = accepted;
+        verifiedVip = true;
         ++epoch;
         publishIdentity();
         persist();
+        return true;
     }
 
     void login(String url, String user, String password) throws Exception {
+        login(url, user, password, new LoginAttempt(epoch));
+    }
+
+    void login(String url, String user, String password, LoginAttempt attempt) throws Exception {
         synchronized (loginLock) {
-            long generation = epoch;
-            checkLogin(generation);
+            checkLogin(attempt.generation);
+            if (!attempt.active()) throw new IOException("登录已取消");
             String base = checkedOrigin(url);
             R response = http(base, "auth/login", "POST", new JSONObject()
                     .put("clientKind", "android_tv").put("installationId", installation())
                     .put("username", user.trim()).put("password", password), null, null);
-            acceptLogin(generation, base, response);
+            finishLogin(attempt, base, response);
         }
     }
 
     // Only the public ticket is shown on screen. The exchange secret belongs to this dialog.
-    static final class LoginCode {
+    static final class LoginCode extends LoginAttempt {
         final String server, ticket;
         private final String secret;
-        private final long generation;
-        private volatile boolean cancelled;
         LoginCode(String base, long gen, JSONObject data) throws Exception {
+            super(gen);
             server = base;
-            generation = gen;
             ticket = data.getString("ticket");
             secret = data.getString("secret");
             if (!ticket.matches("[0-9a-f]{64}") || !secret.matches("[0-9a-f]{64}"))
@@ -144,7 +217,6 @@ final class CloudTvTvStation {
         String qr() throws Exception {
             return "cloudtv://login?server=" + URLEncoder.encode(server, "UTF-8") + "&ticket=" + ticket;
         }
-        void cancel() { cancelled = true; }
     }
     LoginCode startCode(String url, long expected) throws Exception {
         synchronized (loginLock) {
@@ -159,18 +231,12 @@ final class CloudTvTvStation {
     boolean exchangeCode(LoginCode code) throws Exception {
         synchronized (loginLock) {
             checkLogin(code.generation);
-            if (code.cancelled) throw new IOException("登录已取消");
+            if (!code.active()) throw new IOException("登录已取消");
             R response = http(code.server, "auth/tv/exchange", "POST",
                     new JSONObject().put("ticket", code.ticket).put("secret", code.secret), null, null);
             if (response.code == 202) return false;
             if (response.code == 410) throw new IOException("登录码已失效");
-            if (code.cancelled) {
-                if (response.code == 200)
-                    http(code.server, "auth/logout", "POST", new JSONObject(),
-                            required(response.object(), "accessToken"), null);
-                throw new IOException("登录已取消");
-            }
-            acceptLogin(code.generation, code.server, response);
+            finishLogin(code, code.server, response);
             return true;
         }
     }
@@ -188,7 +254,7 @@ final class CloudTvTvStation {
     }
     static String publicError(java.net.HttpURLConnection c){try(java.io.InputStream in=c.getErrorStream()){if(in==null)return "";byte[] b=new byte[4096];int n=0;
         while(n<b.length){int r=in.read(b,n,b.length-n);if(r<=0)break;n+=r;}String e=new JSONObject(new String(b,0,n,java.nio.charset.StandardCharsets.UTF_8)).optString("error");
-        return "pending".equals(e)?"pending":"";}catch(Exception ignored){return "";}}
+        return "pending".equals(e)||"vip_required".equals(e)?e:"";}catch(Exception ignored){return "";}}
     private R http(String base,String path,String method,JSONObject data,String token,String tag)throws Exception{return http(base,path,method,data,token,tag,1);}
     private R http(String base,String path,String method,JSONObject data,String token,String tag,int librarySchema)throws Exception{
       if((!path.matches("[A-Za-z0-9_/-]+")&&!path.matches("me/library/snapshot[?]limit=100(&page=[A-Za-z0-9_-]+[.][A-Za-z0-9_-]+)?"))||path.startsWith("/")||path.contains("//"))throw new IOException("无效请求");
@@ -197,7 +263,11 @@ final class CloudTvTvStation {
         if(librarySchema==2 && path.startsWith("me/library/"))h.setRequestProperty("X-Library-Schema","2");
         if(token!=null)h.setRequestProperty("Authorization","Bearer "+token);if(tag!=null&&!tag.isEmpty())h.setRequestProperty("PATCH".equals(method)?"If-Match":"If-None-Match",tag);
         if(data!=null){h.setDoOutput(true);h.setRequestProperty("Content-Type","application/json");try(OutputStream o=h.getOutputStream()){o.write(data.toString().getBytes(StandardCharsets.UTF_8));}}
-        int status=h.getResponseCode();if(status==429)return new R(status,"","",retryAt(h));if(status>=300&&status!=304)return new R(status,status==503?publicError(h):status==409&&path.startsWith("me/library/")?libraryFailure(h):"","",0);
+        int status=h.getResponseCode();if(status==429)return new R(status,"","",retryAt(h));if(status>=300&&status!=304){
+          String reason = status==503 || (status==403 && ("auth/login".equals(path) || "auth/tv/exchange".equals(path))) ? publicError(h)
+              : status==409&&path.startsWith("me/library/") ? libraryFailure(h) : "";
+          return new R(status,reason,"",0);
+        }
         String e=h.getHeaderField("ETag");long revision=0;try{revision=Long.parseLong(h.getHeaderField("X-CloudTV-Revision"));}catch(Exception ignored){}
         if(status==304)return new R(status,"",e,revision);try(InputStream in=h.getInputStream();ByteArrayOutputStream out=new ByteArrayOutputStream()){
           byte[] b=new byte[8192];int n;while((n=in.read(b))>=0){if(n+out.size()>4194304)throw new IOException("响应过大");out.write(b,0,n);}
@@ -207,9 +277,17 @@ final class CloudTvTvStation {
     long generation(){return epoch;}
     void assertGeneration(long g)throws IOException{if(currentIdentity().generation!=g)throw new IOException("账号已切换或登录已失效");}
     private final Object tokenRotation=new Object();
+    private void verifyRestored(long expected) throws Exception {
+        synchronized(this) { assertGeneration(expected); if (verifiedVip) return; }
+        synchronized(identityLock) {
+            synchronized(this) { assertGeneration(expected); if (verifiedVip) return; }
+            verifyIdentity(null, expected);
+        }
+    }
     R api(String path,String method,JSONObject body,String etag)throws Exception{return api(generation(),path,method,body,etag);}
     R api(long expected,String path,String method,JSONObject body,String etag)throws Exception{return api(expected,path,method,body,etag,1);}
     R api(long expected,String path,String method,JSONObject body,String etag,int librarySchema)throws Exception{
+      if(!"me".equals(path))verifyRestored(expected);
       final String origin,access;final long g;
       synchronized(this){g=expected;assertGeneration(g);origin=session.getString("url");access=session.getString("access");}
       R r=http(origin,path,method,body,access,etag,librarySchema);assertGeneration(g);
@@ -219,18 +297,26 @@ final class CloudTvTvStation {
         String refresh;synchronized(this){assertGeneration(g);refresh=access.equals(session.getString("access"))?session.getString("refresh"):null;}
         if(refresh!=null){
           R n=http(origin,"auth/refresh","POST",new JSONObject().put("refreshToken",refresh),null,null);
-          synchronized(this){assertGeneration(g);if(n.code==401||n.code==403){clear();throw new IOException("登录已失效");}
+          synchronized(this){assertGeneration(g);if(n.code==401||n.code==403){expire();throw new IOException("登录已失效");}
             JSONObject j=n.object();String at=required(j,"accessToken"),rt=required(j,"refreshToken");session.put("access",at).put("refresh",rt);persist();}}
         synchronized(this){assertGeneration(g);fresh=session.getString("access");}
       }
       r=http(origin,path,method,body,fresh,etag,librarySchema);
-      synchronized(this){assertGeneration(g);if(r.code==401){clear();throw new IOException("登录已失效");}}return r;
+      synchronized(this){assertGeneration(g);if(r.code==401){expire();throw new IOException("登录已失效");}}return r;
     }
     private static String required(JSONObject j,String key)throws Exception{String v=j.getString(key);if(v.trim().isEmpty())throw new IOException("账号响应无效");return v;}
     String deviceId()throws Exception{return currentIdentity().device;}
     void verifyIdentity()throws Exception{verifyIdentity(null);}
-    void verifyIdentity(MainActivity a)throws Exception{long gen=generation();JSONObject j=api("me","GET",null,null).object();
-      synchronized(this){assertGeneration(gen);String id=required(j,"deviceId");if(!session.getString("id").equals(j.getString("id"))||!"android_tv".equals(j.optString("kind"))||(!deviceId().isEmpty()&&!deviceId().equals(id))){clear();throw new IOException("设备身份已改变");}
+    void verifyIdentity(MainActivity a)throws Exception{verifyIdentity(a,generation());}
+    private void verifyIdentity(MainActivity a,long gen)throws Exception{
+      R reply=api(gen,"me","GET",null,null);
+      if(reply.code==403){synchronized(this){assertGeneration(gen);expire();}throw new IOException("登录已失效");}
+      JSONObject j=reply.object();
+      synchronized(this){
+        assertGeneration(gen);
+        if(!"vip".equals(j.optString("role"))){expire();throw new IOException(VIP_REQUIRED);}
+        String id=required(j,"deviceId");if(!session.getString("id").equals(j.getString("id"))||!"android_tv".equals(j.optString("kind"))||(!deviceId().isEmpty()&&!deviceId().equals(id))){expire();throw new IOException("设备身份已改变");}
+        verifiedVip=true;
         if(deviceId().isEmpty()){session.put("deviceId",id);publishIdentity();persist();}
         Object value=j.opt("libraryRevision");
         if(a!=null&&!a.privateMode&&!a.isFinishing()&&!a.isDestroyed()&&value instanceof Number){
@@ -239,7 +325,8 @@ final class CloudTvTvStation {
         }
       }}
     JSONArray devices()throws Exception{return devices(null);}
-    JSONArray devices(MainActivity a)throws Exception{verifyIdentity(a);return api("me/devices","GET",null,null).array();}
+    JSONArray devices(MainActivity a,long gen)throws Exception{verifyIdentity(a,gen);return api(gen,"me/devices","GET",null,null).array();}
+    JSONArray devices(MainActivity a)throws Exception{return devices(a,generation());}
     void revoke(String id,long gen)throws Exception{assertGeneration(gen);if(!id.matches("[A-Za-z0-9_-]{1,128}"))throw new IOException("无效设备");String mine=deviceId();if(mine.isEmpty())throw new IOException("请先核验本机身份");
       api(gen,"me/devices/"+id,"DELETE",null,null).ok();synchronized(this){assertGeneration(gen);if(mine.equals(id))clear();}}
     private AtomicFile cache()throws Exception{return cache(accountScope());}
@@ -249,13 +336,15 @@ final class CloudTvTvStation {
         if (config != null) {
             for (Cms.Site site : config.sites) CloudTvManagedSites.remember(owner, site,generation());
         }
+        if (catalog != null && (config == null || !Objects.equals(catalog.raw, config.raw)))
+            drives.revokeAll();
         catalog = config;
         snapshot = next;
     }
 
     private static Cms.Config parseCatalog(CloudTvSnapshot value) throws Exception {
         if (value.empty()) return null;
-        if (value.count > 0) return Cms.parseConfig(value.raw, "");
+        if (value.count > 0) return Cms.parseConfig(value.playableRaw, "");
         // Only the live picker needs this payload. Never offer a placeholder as a VOD site.
         Cms.Config playlists = new Cms.Config();
         playlists.raw = value.raw;
@@ -284,7 +373,7 @@ final class CloudTvTvStation {
             if(r.code==304&&(previous==null||!previous.etag.equals(r.etag)||r.revision<=0))r=api(g,"me/subscription/config","GET",null,null);
             synchronized(this){assertGeneration(g);
               if(r.code==429){prefs.edit().putLong("retry."+scope,r.revision).apply();throw new IOException("网站限制请求频率，请稍后重试");}
-              if(r.code==403){snapshot=null;catalog=null;if(!WorkerPreferences.persist(prefs.edit().putBoolean("denied."+scope,true)))cache().delete();throw new CloudTvSnapshot.AccessDenied();}
+              if(r.code==403){drives.revokeAll();snapshot=null;catalog=null;if(!WorkerPreferences.persist(prefs.edit().putBoolean("denied."+scope,true)))cache().delete();throw new CloudTvSnapshot.AccessDenied();}
               CloudTvSnapshot next=CloudTvSnapshot.receive(previous,r.code,r.raw,r.etag,r.revision);
               if(next==previous)return next.count;
               Cms.Config parsed=parseCatalog(next);AtomicFile file=cache();FileOutputStream out=null;
@@ -316,10 +405,23 @@ final class CloudTvTvStation {
         }
     }
     Cms.Site site(String line,long required)throws Exception{return site(line,required,generation());}
-    Cms.Site site(String line,long required,long gen)throws Exception{sync(gen);assertGeneration(gen);if(catalog!=null&&snapshot.revision>=required)for(Cms.Site s:catalog.sites)if(CloudTvManagedSites.wireKey(s).equals("ct_"+line))return s;throw new IOException("线路已变化或不可用");}
+    Cms.Site site(String line,long required,long gen)throws Exception{
+        sync(gen);
+        synchronized(this) {
+            assertGeneration(gen);
+            if(catalog!=null&&snapshot.revision>=required)
+                for(Cms.Site s:catalog.sites)if(CloudTvManagedSites.wireKey(s).equals("ct_"+line))return s;
+            throw new IOException("线路已变化或不可用");
+        }
+    }
+    private void expire(){
+        clear();
+        CloudTvTvReceiver.sessionExpired(this,epoch);
+    }
     private void clear(){
         Identity old=identity;
-        ++epoch;identity=null;media=TvWebsiteMetadata.LOCAL;cancelRequests();
+        ++epoch;identity=null;verifiedVip=false;
+        setDrives(TvWebsiteDrives.EMPTY,"");media=TvWebsiteMetadata.EMPTY;cancelRequests();
         WorkerPreferences.persist(prefs.edit().remove("session").putBoolean("signedOut",true));
         try{if(old!=null){app.getSharedPreferences("cloudtv_tv_settings",0).edit().remove(old.scope).remove(old.scope+".remote").apply();cache(old.scope).delete();}}catch(Exception ignored){}
         session=null;snapshot=null;catalog=null;persist();

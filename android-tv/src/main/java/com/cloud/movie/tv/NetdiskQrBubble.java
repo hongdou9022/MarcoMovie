@@ -879,14 +879,14 @@ final class NetdiskQrBubble {
                                                         }
                                                         return;
                                                     }
-                                                    boolean hasWebCookie =
-                                                            AccountPanel.isDriveLoggedIn(a, "uc");
+                                                    boolean websiteUc = TvWebsiteDriveAccess.profile(a).has("uc");
+                                                    boolean hasWebCookie = NetdiskCookieSync.hasVaultCredential(a, "uc");
                                                     completeWithSuccess(
                                                             session,
                                                             false,
-                                                            hasWebCookie
-                                                                    ? "UC TV 原画令牌已保存（双端加速已就绪），可点击「同步到全部源」"
-                                                                    : "UC TV 原画令牌已保存，建议再扫「UC网盘 · 扫码①」启用双端加速");
+                                                            websiteUc ? "已保存本机 TV 凭据，网站 UC 需在网站选配加速"
+                                                                    : hasWebCookie ? "本机 UC 和 TV 凭据均已配置"
+                                                                    : "已保存 TV 加速凭据，请扫①登录普通 UC");
                                                     return;
                                                 }
                                                 if (finalRes.state

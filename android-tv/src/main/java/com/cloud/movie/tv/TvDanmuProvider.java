@@ -104,6 +104,10 @@ final class TvDanmuProvider implements DanmuProvider {
         return object;
     }
 
+    boolean canReopen(String ref) {
+        return sessions.get(ref) != null || urls.get(ref) != null;
+    }
+
     static boolean searchable(String keyword) {
         return keyword!=null && !keyword.trim().isEmpty() && keyword.length()<=120
             && !keyword.matches("(?is).*(?:[\\p{Cntrl}/\\\\]|://|\\b(?:file|content|magnet|data):|[?&](?:token|key|auth)=).*");

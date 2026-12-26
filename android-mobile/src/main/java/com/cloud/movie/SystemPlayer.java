@@ -29,8 +29,6 @@ public final class SystemPlayer extends MoviePlayer {
     private final List<File> captionFiles = new ArrayList<>();
     private final Set<Integer> externalTracks = new HashSet<>();
     private final Map<Integer, String> externalTrackLabels = new HashMap<>();
-    private final Set<Integer> replacedExternalTracks = new HashSet<>();
-    private int activeAiTrackIndex = -1;
     private MediaPlayer nativePlayer;
     private OnPreparedListener preparedListener;
     private OnCompletionListener completionListener;
@@ -801,19 +799,6 @@ public final class SystemPlayer extends MoviePlayer {
                 });
     }
 
-    /** Pure-JVM helper hiding replaced AI subtitle indices so MediaPlayer never shows dupes. */
-    static List<Integer> filterVisibleTrackIndices(
-            List<Integer> rawIndices, Set<Integer> replacedIndices) {
-        List<Integer> out = new ArrayList<>();
-        if (rawIndices == null) return out;
-        for (Integer idx : rawIndices) {
-            if (idx != null && (replacedIndices == null || !replacedIndices.contains(idx))) {
-                out.add(idx);
-            }
-        }
-        return out;
-    }
-
     private List<Integer> tracks(int type) {
         List<Integer> matching = new ArrayList<>();
         if (!prepared) return matching;
@@ -827,7 +812,7 @@ public final class SystemPlayer extends MoviePlayer {
                             || nativeType == MediaPlayer.TrackInfo.MEDIA_TRACK_TYPE_SUBTITLE)
                     && textMime(mime(info[i]))) matching.add(i);
         }
-        return type == 3 ? filterVisibleTrackIndices(matching, replacedExternalTracks) : matching;
+        return matching;
     }
 
     private static String mime(MediaPlayer.TrackInfo track) {
@@ -912,32 +897,8 @@ public final class SystemPlayer extends MoviePlayer {
     }
 
     @Override
-    public boolean isAppGeneratedAiSubtitleTrack(int trackIndex) {
-        if (trackIndex < 0) return false;
-        return onMain(
-                () -> {
-                    if (released || !prepared || activeAiTrackIndex < 0) return false;
-                    List<Integer> matching = tracks(3);
-                    if (trackIndex >= matching.size()) return false;
-                    return matching.get(trackIndex) == activeAiTrackIndex;
-                });
-    }
-
-    @Override
     public void addExternalSubtitle(Uri uri, String name, String declaredMime) {
-        AiSubtitleTranslator.cancelActiveTranslation();
-        addExternalSubtitleInternal(uri, name, declaredMime, false, null);
-    }
-
-    @Override
-    public boolean upsertAiGeneratedSubtitle(
-            Uri uri,
-            String name,
-            String declaredMime,
-            boolean reloadMediaSource,
-            Runnable onMounted) {
-        return upsertExternalSubtitleInternal(
-                uri, name, declaredMime, reloadMediaSource, onMounted, true);
+        addExternalSubtitleInternal(uri, name, declaredMime, null);
     }
 
     @Override
@@ -947,42 +908,8 @@ public final class SystemPlayer extends MoviePlayer {
             String declaredMime,
             boolean reloadMediaSource,
             Runnable onMounted) {
-        AiSubtitleTranslator.cancelActiveTranslation();
-        return upsertExternalSubtitleInternal(
-                uri, name, declaredMime, reloadMediaSource, onMounted, false);
-    }
-
-    private boolean upsertExternalSubtitleInternal(
-            Uri uri,
-            String name,
-            String declaredMime,
-            boolean reloadMediaSource,
-            Runnable onMounted,
-            boolean appGeneratedAi) {
-        if (!reloadMediaSource) {
-            // Progressive non-final updates render smoothly via SubtitleOverlayView without
-            // bloating MediaPlayer's append-only timed-text track table or interrupting playback.
-            onMain(
-                    () -> {
-                        check();
-                        if (prepared) {
-                            for (int nativeType :
-                                    new int[] {
-                                        MediaPlayer.TrackInfo.MEDIA_TRACK_TYPE_TIMEDTEXT,
-                                        MediaPlayer.TrackInfo.MEDIA_TRACK_TYPE_SUBTITLE
-                                    }) {
-                                int selected = nativePlayer.getSelectedTrack(nativeType);
-                                if (selected >= 0) nativePlayer.deselectTrack(selected);
-                            }
-                            caption("");
-                        }
-                        return null;
-                    });
-            return false;
-        }
-        addExternalSubtitleInternal(uri, name, declaredMime, appGeneratedAi, onMounted);
-        // Async load: keep live SubtitleOverlayView active until onMounted fires after
-        // addTimedTextSource + selectTrack succeed on the main thread.
+        if (reloadMediaSource) addExternalSubtitleInternal(uri, name, declaredMime, onMounted);
+        // SystemPlayer posts the mount callback after addTimedTextSource and selectTrack.
         return false;
     }
 
@@ -990,7 +917,6 @@ public final class SystemPlayer extends MoviePlayer {
             Uri uri,
             String name,
             String declaredMime,
-            boolean replacePriorAiTrack,
             Runnable onMounted) {
         String type = MediaOptions.subtitleMime(uri.toString(), declaredMime);
         if (!"application/x-subrip".equals(type))
@@ -1034,14 +960,6 @@ public final class SystemPlayer extends MoviePlayer {
                                                 return;
                                             }
                                             try {
-                                                if (replacePriorAiTrack && activeAiTrackIndex >= 0) {
-                                                    replacedExternalTracks.add(activeAiTrackIndex);
-                                                    try {
-                                                        nativePlayer.deselectTrack(
-                                                                activeAiTrackIndex);
-                                                    } catch (Exception ignored) {
-                                                    }
-                                                }
                                                 int before = nativePlayer.getTrackInfo().length;
                                                 nativePlayer.addTimedTextSource(
                                                         ready.getAbsolutePath(),
@@ -1057,9 +975,6 @@ public final class SystemPlayer extends MoviePlayer {
                                                         externalTracks.add(i);
                                                         if (!safeName.isEmpty()) {
                                                             externalTrackLabels.put(i, safeName);
-                                                        }
-                                                        if (replacePriorAiTrack) {
-                                                            activeAiTrackIndex = i;
                                                         }
                                                         nativePlayer.selectTrack(i);
                                                         selectedNew = true;

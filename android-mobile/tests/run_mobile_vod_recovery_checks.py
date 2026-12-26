@@ -39,4 +39,14 @@ cancel = controller.split("static void cancelPlaybackResolution(", 1)[1].split("
 assert cancel.index("clearPlaybackLoading(a)") < cancel.index("request.cancel(true)")
 start = inline.split("void startEpisode(", 2)[2].split("void adoptLivePlayer(", 1)[0]
 assert start.index("cancelPlaybackResolution(a)") < start.index("releaseInternalPlayer()")
+assert start.index("syncActiveEpisodeHighlight") < start.index("postDelayed(pendingSwitch")
+assert "else if (!burst)" in start and "now - lastManualSwitchMs < 1000L" in start
+delayed = start.split("pendingSwitch = () -> {", 1)[1].split("PlaybackController.resolveWithinRequest", 1)[0]
+for guard in ("episodeToken != epTok", "a.inlinePlayer != this", "a.generation != page",
+              "a.playbackResolveSerial != serial", "a.activeEpisode != ep", "a.activeLine != line",
+              "account != CloudTvSession.get(a).generation()"):
+    assert guard in delayed, guard
+release = inline.split("void releaseInternalPlayer(boolean", 1)[1].split("loadSerial++", 1)[0]
+assert "removeCallbacks(pendingSwitch)" in release
+print("PASS inline burst keeps selection immediate and invalidates a delayed resolution")
 print("PASS mobile switch invalidation and ownership ordering")

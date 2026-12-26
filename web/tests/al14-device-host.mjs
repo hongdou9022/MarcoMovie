@@ -8,6 +8,7 @@ import { createServer as httpServer } from 'node:http';
 import { randomBytes } from 'node:crypto';
 import { resolve, dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { authHeaders, webLogin } from './web-auth.mjs';
 const web=resolve(dirname(fileURLToPath(import.meta.url)),'..'), here=resolve(web,'../build/al14-lab');
 const require=createRequire(resolve(web,'package.json'));
 const {Miniflare}=require('miniflare'), {build}=require('esbuild');
@@ -29,21 +30,22 @@ for(const name of (await readdir(resolve(web,'migrations'))).filter(x=>/^\d{4}_.
   const sql=(await readFile(resolve(web,'migrations',name),'utf8')).split(/\r?\n/).filter(x=>x.trim()&&!x.trim().startsWith('--')).join('\n');
   await db.exec(sql);
 }
-async function api(path,body,token){
+async function api(path,body,auth){
   const r=await mf.dispatchFetch('https://local.invalid'+path,{method:'POST',
-    headers:{'content-type':'application/json',...(token?{authorization:'Bearer '+token}:{})},
+    headers:{'content-type':'application/json',...authHeaders(auth)},
     body:JSON.stringify(body)});
   const data=await r.json();
   if(!r.ok)throw Error(path+' '+r.status);
   return data;
 }
-await api('/api/v2/bootstrap',{username,password},secret);
-const auth=await api('/api/v2/auth/login',{username,password,clientKind:'windows',installationId:'fixture-admin'});
+const owner={username:'fixture_admin',password:randomBytes(24).toString('hex')};
+await api('/api/v2/bootstrap',owner,secret);
+const admin=await webLogin(mf,owner,'https://local.invalid');
+const {id:synthetic}=await api('/api/v2/admin/users',{username,password,role:'vip'},admin);
 await api('/api/v2/admin/custom-lines',{site:{name:'Local playback fixture',type:1,
-  api:'http://'+host+':'+mediaPort+'/cms'}},auth.accessToken);
-if(multi)await api('/api/v2/admin/custom-lines',{site:{name:'Local alternate fixture',type:1,api:'http://'+host+':'+mediaPort+'/altcms'}},auth.accessToken);
-await api('/api/v2/me/subscription/generate',{},auth.accessToken);
-const synthetic=(await db.prepare('SELECT id FROM users WHERE username=?').bind(username).first()).id;
+  api:'http://'+host+':'+mediaPort+'/cms'}},admin);
+if(multi)await api('/api/v2/admin/custom-lines',{site:{name:'Local alternate fixture',type:1,api:'http://'+host+':'+mediaPort+'/altcms'}},admin);
+await api('/api/v2/me/subscription/generate',{},admin);
 const clip=resolve(here,'long.mp4'), size=(await stat(clip)).size;
 // One small ffprobe read of the owned fixture: moov may be nearly a MB, so raw header delays do not emulate a decoder underrun.
 let mediaStart=null,mediaRate=null;
@@ -52,7 +54,7 @@ let scenario='normal', originHits=0;const counters=new Map();const count=(k,n=1)
 function cms(req,res){
   const u=new URL(req.url,'http://local.invalid');
   if(u.pathname==='/qa/library'&&req.method==='GET'){
-    // A disposable in-memory database bound only to the synthetic admin. No tokens, source URLs or personal metadata.
+    // A disposable in-memory database bound only to the synthetic VIP. No tokens, source URLs or personal metadata.
     Promise.all([db.prepare('SELECT kind,key,body,rev FROM library_entities WHERE user_id=? AND deleted=0 ORDER BY rev,kind,key LIMIT 300').bind(synthetic).all(),db.prepare('SELECT revision,schema_version FROM library_state WHERE user_id=?').bind(synthetic).first()]).then(([e,s])=>{
       res.writeHead(200,{'content-type':'application/json','cache-control':'no-store'});res.end(JSON.stringify({origin:'isolated fixture only',state:s,entities:e.results.map(r=>{let b=JSON.parse(r.body);return Object.fromEntries(Object.entries({kind:r.kind,key:r.key,rev:r.rev,media:b.mediaId,source:b.sourceId,episode:b.episodeId,position:b.positionMs,duration:b.durationMs,edition:b.editionId,status:b.status,match:b.matchType,scope:b.scope,mapping:b.mapping,evidence:b.evidence}).filter(([,v])=>v!=null));})}));}).catch(()=>{res.writeHead(500);res.end();});return;
   }

@@ -26,11 +26,10 @@ final class MobileSettingsIndex {
         final String groupName;
         final String title;
         final String keywords;
-        final boolean requiresAiUnlock;
         final boolean requiresTabletOrFoldable;
 
         Entry(int subPage, String key, String groupName, String title, String keywords) {
-            this(subPage, key, groupName, title, keywords, false, false);
+            this(subPage, key, groupName, title, keywords, false);
         }
 
         Entry(
@@ -39,14 +38,12 @@ final class MobileSettingsIndex {
                 String groupName,
                 String title,
                 String keywords,
-                boolean requiresAiUnlock,
                 boolean requiresTabletOrFoldable) {
             this.subPage = subPage;
             this.key = key;
             this.groupName = groupName;
             this.title = title;
             this.keywords = keywords;
-            this.requiresAiUnlock = requiresAiUnlock;
             this.requiresTabletOrFoldable = requiresTabletOrFoldable;
         }
     }
@@ -55,14 +52,10 @@ final class MobileSettingsIndex {
 
     static {
         add(SUB_SYNC, "ms-tv-remote", "局域网", "电视遥控器与推送", "扫码 登录 配对 电视 遥控器 远程 推送");
-        add(SUB_ACCOUNT, "ms-account", "账号与设备", "账号与设备", "登录网站账号 网站线路 刷新订阅和设置 登录设备 设置冲突 退出登录");
+        add(SUB_ACCOUNT, "ms-account", "账号与设备", "账号与设备", "登录大会员账号 网站账号 网站线路 刷新订阅和设置 登录设备 设置冲突 退出登录");
         add(SUB_SOURCES, "ms-search-clean-title", "搜索与直播", "净化搜索结果标题", "本地 搜索 标题 净化");
         add(SUB_PLAYBACK, "ms-cloudtv-resume", "播放与手势", "自动恢复上次播放位置", "续播 进度 恢复");
-        add(SUB_SERVICES, "ms-tmdb-enabled", "媒体库与刮削", "使用 TMDB 影片资料", "本机 跟随网站");
-        add(SUB_SERVICES, "ms-tmdb-key", "媒体库与刮削", "TMDB 个人 API 与反代", "本机 密钥 代理");
-        add(SUB_SERVICES, "ms-mdblist-key", "媒体库与刮削", "MDBList 评分 API", "本机 密钥");
-        add(SUB_SERVICES, "ms-detail-ratings", "媒体库与刮削", "详情页评分铭牌", "本机 评分");
-        add(SUB_SERVICES, "ms-web-metadata", "媒体库与刮削", "网站影视元数据", "TMDB MDBList 评分 网站 同步");
+        add(SUB_SERVICES, "ms-web-metadata", "媒体库与刮削", "影视元数据", "网站影视元数据 TMDB MDBList 评分铭牌 网站 同步 反代 代理 密钥 豆瓣 烂番茄 影片资料 API");
         add(SUB_STORAGE, "ms-watch-history", "存储与关于", "观看历史", "观看记录 续播 冲突 离线");
         add(SUB_STORAGE, "ms-clear-search", "存储与关于", "清空搜索历史", "搜索 记录 清理");
         add(SUB_STORAGE, "ms-version", "存储与关于", "当前版本号", "版本 关于");
@@ -98,7 +91,6 @@ final class MobileSettingsIndex {
                 "搜索与直播",
                 "直播卡顿自动换源超时",
                 "直播 卡顿 缓冲 超时 自动换源 换线 切换 线路 秒数 自定义");
-        add(SUB_SOURCES, "ms-search-groups", "搜索与直播", "搜索片源分组", "搜索分组 自定义分组 多分组 指定源 组合 片源分组");
         add(SUB_SOURCES, "ms-search-sidebar", "搜索与直播", "搜索页左侧片源筛选栏", "侧边栏 顶部 搜索 平台");
         add(SUB_SOURCES, "ms-search-threads", "搜索与直播", "聚合搜索并发片源数", "并发 线程 搜索 速度");
         add(SUB_SOURCES, "ms-live-udpxy", "搜索与直播", "组播转单播 (udpxy)", "udpxy rtp 组播 单播 路由器 代理 高级 调试");
@@ -198,7 +190,7 @@ final class MobileSettingsIndex {
                 "弹幕样式与屏蔽设置",
                 "弹幕 屏蔽词 样式 行数 字体 字体样式 粗细 字重 颜色 配色 渐变 区域 透明度 不透明度 滚动 速度 高级");
         add(SUB_SUBTITLE, "ms-danmaku-src", "字幕与弹幕", "弹幕源管理与测速", "弹弹play dandan logvar 测速 弹幕源");
-        add(SUB_SERVICES, "ms-netdisk", "媒体库与刮削", "我的云盘", "夸克 阿里 百度 uc 115 网盘 扫码 账号 授权 云盘");
+        add(SUB_SERVICES, "ms-netdisk", "媒体库与刮削", "我的云盘", "夸克 阿里 百度 uc 115 123 139 189 迅雷 PikPak 网盘 扫码 账号 授权 云盘 网站 同步 凭证");
         add(
                 SUB_SERVICES,
                 "ms-media-badges",
@@ -227,15 +219,11 @@ final class MobileSettingsIndex {
     private MobileSettingsIndex() {}
 
     private static void add(int sub, String key, String grp, String title, String kw) {
-        ALL.add(new Entry(sub, key, grp, title, kw, false, false));
-    }
-
-    private static void addAiOnly(int sub, String key, String grp, String title, String kw) {
-        ALL.add(new Entry(sub, key, grp, title, kw, true, false));
+        ALL.add(new Entry(sub, key, grp, title, kw));
     }
 
     private static void addTabletOnly(int sub, String key, String grp, String title, String kw) {
-        ALL.add(new Entry(sub, key, grp, title, kw, false, true));
+        ALL.add(new Entry(sub, key, grp, title, kw, true));
     }
 
     static List<Entry> all() {
@@ -254,17 +242,16 @@ final class MobileSettingsIndex {
     }
 
     static List<Entry> search(String rawQuery) {
-        return search(rawQuery, true, true);
+        return search(rawQuery, true);
     }
 
     /** Context-aware settings search for the current device form factor. */
-    static List<Entry> search(String rawQuery, boolean aiUnlocked, boolean isTabletOrFoldable) {
+    static List<Entry> search(String rawQuery, boolean isTabletOrFoldable) {
         List<Entry> hits = new ArrayList<>();
         if (rawQuery == null) return hits;
         String q = rawQuery.trim().toLowerCase(Locale.ROOT);
         if (q.isEmpty()) return hits;
         for (Entry e : ALL) {
-            if (e.requiresAiUnlock && !aiUnlocked) continue;
             if (e.requiresTabletOrFoldable && !isTabletOrFoldable) continue;
             if (e.title.toLowerCase(Locale.ROOT).contains(q)
                     || e.groupName.toLowerCase(Locale.ROOT).contains(q)

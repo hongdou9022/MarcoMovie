@@ -1,5 +1,6 @@
 package com.cloud.movie;
 
+import com.cloud.movie.sync.LanLibrary;
 import java.io.ByteArrayOutputStream;
 import java.io.IOException;
 import java.io.InputStream;
@@ -660,12 +661,12 @@ final class CloudSync {
                 if (nowFavorited) {
                     long prevDel = t.get("fav:" + itemKey);
                     long effAdd = Math.max(now, prevDel + 1L);
-                    t.stamps.put("add:" + itemKey, effAdd);
+                    t.putMax("add:" + itemKey, effAdd);
                     t.stamps.remove("fav:" + itemKey);
                 } else {
                     long prevAdd = t.get("add:" + itemKey);
                     long effDel = Math.max(now, prevAdd + 1L);
-                    t.stamps.put("fav:" + itemKey, effDel);
+                    t.putMax("fav:" + itemKey, effDel);
                     t.stamps.remove("add:" + itemKey);
                 }
             }
@@ -726,6 +727,7 @@ final class CloudSync {
         Tombstones tombs = Tombstones.read(tombstonesJson);
         JSONArray histArr = new JSONArray();
         for (WatchHistory.Entry e : history) {
+            if (!LanLibrary.publicKey(e.site)) continue;
             try {
                 histArr.put(e.syncJson());
             } catch (JSONException ex) {
@@ -734,6 +736,7 @@ final class CloudSync {
         }
         JSONArray favArr = new JSONArray();
         for (Favorites.Entry f : favs) {
+            if (!LanLibrary.publicKey(f.site)) continue;
             try {
                 long favTs = Math.max(1L, tombs.get("add:" + f.key()));
                 favArr.put(f.json().put("updated", favTs).put("addedAt", favTs));
@@ -750,7 +753,7 @@ final class CloudSync {
                             .put("updatedAt", now)
                             .put("watch_history", histArr)
                             .put("favorites", favArr)
-                            .put("tombstones", tombs.toJsonObject());
+                            .put("tombstones", LanLibrary.markers(tombs.toJsonObject()));
             if (syncSubscriptions) {
                 JSONArray subsArr = new JSONArray();
                 if (localSubscriptions != null) {
@@ -917,7 +920,7 @@ final class CloudSync {
                         && !"MarcoMovie-1".equals(schema)) {
                     throw new IllegalArgumentException("不支持的同步文件格式: " + schema);
                 }
-                JSONObject remoteTombObj = root.optJSONObject("tombstones");
+                JSONObject remoteTombObj = LanLibrary.markers(root.optJSONObject("tombstones"));
                 rawRemoteTombsObj = remoteTombObj;
                 if (remoteTombObj != null) {
                     if (syncHistory) {
@@ -940,6 +943,7 @@ final class CloudSync {
                 if (hArr == null && prefsBag != null) {
                     hArr = optFlexibleJsonArray(prefsBag, "watch_history", "history", "watchHistory");
                 }
+                hArr = LanLibrary.rows(hArr);
                 rawRemoteHistArray = hArr;
                 if (syncHistory && hArr != null) {
                     remoteHist = parseRemoteHistory(hArr);
@@ -948,6 +952,7 @@ final class CloudSync {
                 if (fArr == null && prefsBag != null) {
                     fArr = optFlexibleJsonArray(prefsBag, "favorites");
                 }
+                fArr = LanLibrary.rows(fArr);
                 rawRemoteFavsArray = fArr;
                 if (syncHistory && fArr != null) {
                     parseRemoteFavorites(fArr, remoteFavs, remoteFavAdded);

@@ -152,7 +152,8 @@ public final class MobileFeedback4FeaturesChecks {
                         && controlsSrc.contains("\"mobile-online-sub-search-btn\"")
                         && controlsSrc.contains("REMEMBERED_SUBTITLE_QUERIES")
                         && controlsSrc.contains("void showMobileSubtitleSheet(int initialTab)")
-                        && controlsSrc.contains("showMobileSubtitleSheet(tab);")
+                        && controlsSrc.contains("showMobileSubtitleSheet(0);")
+                        && controlsSrc.contains("showMobileSubtitleSheet(1);")
                         && controlsSrc.contains("searchOnlineSubtitlesAsync(\n                            a,\n                            typed,\n                            true,")
                         && subSvcSrc.contains("defaultOnlineSubtitleQuery(")
                         && subSvcSrc.contains("normalizeManualSubtitleQuery("),
@@ -203,16 +204,16 @@ public final class MobileFeedback4FeaturesChecks {
                 MobileSettingsIndex.hasUniqueKeys(),
                 "F2: MobileSettingsIndex has globally unique setting keys");
         for (String term : Arrays.asList("网站线路", "登录设备", "刷新订阅", "退出登录")) {
-            List<MobileSettingsIndex.Entry> hits = MobileSettingsIndex.search(term, false, false);
+            List<MobileSettingsIndex.Entry> hits = MobileSettingsIndex.search(term, false);
             check(hits.size() == 1 && hits.get(0).subPage == MobileSettingsIndex.SUB_ACCOUNT,
                     "F2: account search routes to the one account page: " + term);
         }
         for (String term : Arrays.asList("ai缓存", "崩溃", "日志", "多仓")) {
-            check(MobileSettingsIndex.search(term, false, true).isEmpty(),
+            check(MobileSettingsIndex.search(term, true).isEmpty(),
                     "F2: removed tools do not match unrelated settings: " + term);
         }
         for (String term : Arrays.asList("搜索历史", "观看历史", "观看记录", "清理缓存")) {
-            List<MobileSettingsIndex.Entry> hits = MobileSettingsIndex.search(term, false, true);
+            List<MobileSettingsIndex.Entry> hits = MobileSettingsIndex.search(term, true);
             String key = term.equals("清理缓存") ? "ms-clear-caches"
                     : term.equals("搜索历史") ? "ms-clear-search" : "ms-watch-history";
             check(hits.size() == 1 && key.equals(hits.get(0).key), "F2: separate destination for " + term);
@@ -244,16 +245,16 @@ public final class MobileFeedback4FeaturesChecks {
                 foundCrossSource = true;
             }
         }
-        boolean foundTmdbToggle = false;
-        for (MobileSettingsIndex.Entry e : MobileSettingsIndex.search("使用 TMDB")) {
-            if ("ms-tmdb-enabled".equals(e.key)
+        boolean foundWebsiteMetadata = false;
+        for (MobileSettingsIndex.Entry e : MobileSettingsIndex.search("网站影视元数据")) {
+            if ("ms-web-metadata".equals(e.key)
                     && e.subPage == MobileSettingsIndex.SUB_SERVICES) {
-                foundTmdbToggle = true;
+                foundWebsiteMetadata = true;
             }
         }
         check(
-                foundCrossSource && foundTmdbToggle,
-                "F2: MobileSettingsIndex indexes ms-history-cross-source and ms-tmdb-enabled");
+                foundCrossSource && foundWebsiteMetadata,
+                "F2: MobileSettingsIndex indexes ms-history-cross-source and ms-web-metadata");
 
         String settingsSrc = readUtf8(new File(srcRoot, "MobileSettingsScreen.java"));
         check(settingsSrc.split("revealSheetSetting\\(a, container, highlightKey\\);", -1).length == 3
@@ -273,10 +274,11 @@ public final class MobileFeedback4FeaturesChecks {
                         && !rootBlock.contains("mediaBadgesRow(")
                         && !rootBlock.contains("ms-grp-contact")
                         && !settingsSrc.contains("\"ms-grp-contact\"")
-                        && settingsSrc.contains("showTmdbPersonalApiSheet(shell.a, saved, false,")
-                        && settingsSrc.contains("showTmdbPersonalApiSheet(a, saved, true,")
-                        && settingsSrc.replace("\r", "").contains("showRatingSettingsSheet(\n                                        a, () -> reloadPreservingScroll(shell, sv), false)")
-                        && ratingsSrc.contains("final boolean showApiShortcuts"),
+                        && settingsSrc.contains("MobileAccountPage.openMedia(a)")
+                        && !settingsSrc.contains("showTmdbPersonalApiSheet(")
+                        && !settingsSrc.contains("showRatingSettingsSheet(")
+                        && !ratingsSrc.contains("SECRET_MDBLIST_API_KEY")
+                        && ratingsSrc.contains("MobileAccountPage.openMedia(a, onSettingsChanged)"),
                 "F2 wiring: root overview and settings sub-sheets eliminate duplicate entries to the same pages");
     }
 
@@ -345,13 +347,12 @@ public final class MobileFeedback4FeaturesChecks {
 
         String searchSrc = readUtf8(new File(srcRoot, "MobileSearchPage.java"));
         check(
-                searchSrc.contains("\"search-pinned-chips-strip\"")
-                        && searchSrc.contains("\"search-scope-filter-input\"")
-                        && searchSrc.contains("\"search-scope-only-selected-btn\"")
-                        && searchSrc.contains("Prefs.MOBILE_SEARCH_PINNED_SITES")
-                        && searchSrc.contains("syncPinnedSitesForActiveConfig(")
-                        && searchSrc.contains("persistPinnedSitesIfAllowed("),
-                "F3 wiring: MobileSearchPage renders removable pinned chips, picker filter, and Prefs persistence");
+                !searchSrc.contains("\"search-pinned-chips-strip\"")
+                        && !searchSrc.contains("\"search-multi-source-btn\"")
+                        && searchSrc.contains("collectAvailableSearchableSites(a, activeConfig)")
+                        && MobileSearchPage.resolveTargetSitesForSearch(available, null, pinnedA).equals(available)
+                        && MobileSearchPage.resolveTargetSitesForSearch(available, null, withStale).equals(available),
+                "F3 wiring: old pins remain decodable but cannot narrow the current website catalog");
     }
 
     private static void test4_CrossSourceHistoryMergingAndResume(File srcRoot) throws Exception {

@@ -10,6 +10,8 @@ import java.util.LinkedHashMap;
 import java.util.Map;
 import java.util.UUID;
 import java.util.concurrent.ConcurrentHashMap;
+import java.util.regex.Matcher;
+import java.util.regex.Pattern;
 import javax.net.ssl.SSLContext;
 import javax.net.ssl.SSLSocket;
 import javax.net.ssl.TrustManager;
@@ -18,6 +20,9 @@ import javax.net.ssl.X509TrustManager;
 /** Client for the TV's MarcoRemote v1 protocol. Each operation has a fresh pinned TLS session. */
 final class MobileMarcoClient {
     private static final ConcurrentHashMap<String,Object> LOCKS=new ConcurrentHashMap<>();
+    private static final Pattern LOGIN_ADDRESS=Pattern.compile(
+            "cloudtv://login[?]host=([0-9.]{7,15})&port=([1-9][0-9]{0,4})"
+                    + "&fp=([0-9a-f]{64})&nonce=([A-Za-z0-9_-]{43})");
     static final class ConnectFailure extends IOException {
         ConnectFailure(Exception cause) { super("无法连接已配对的电视",cause); }
     }
@@ -42,6 +47,9 @@ final class MobileMarcoClient {
         return (Map<String,Object>)value;
     }
     private static SSLSocket connect(String host,int port,String fingerprint) throws Exception {
+        return connect(host,port,fingerprint,35000);
+    }
+    private static SSLSocket connect(String host,int port,String fingerprint,int timeout) throws Exception {
         final byte[] expected=new byte[32];
         if (!MobileMarcoCodec.isValidFp(fingerprint)) throw new IOException("电视证书指纹无效");
         for(int i=0;i<32;i++) expected[i]=(byte)Integer.parseInt(fingerprint.substring(i*2,i*2+2),16);
@@ -65,7 +73,7 @@ final class MobileMarcoClient {
         SSLSocket socket=(SSLSocket)context.getSocketFactory().createSocket();
         try {
             socket.connect(new InetSocketAddress(host,port),5000);
-            socket.setSoTimeout(35000);
+            socket.setSoTimeout(timeout);
             java.util.ArrayList<String> protocols=new java.util.ArrayList<>();
             for(String p:socket.getSupportedProtocols()) if ("TLSv1.2".equals(p)||"TLSv1.3".equals(p)) protocols.add(p);
             if(protocols.isEmpty()) throw new IOException("设备不支持 TLS 1.2");
@@ -87,6 +95,38 @@ final class MobileMarcoClient {
         if(!type.equals(frame.get("type"))) {
             Object code=object(frame.get("payload")).get("errorCode");
             throw new IOException("电视拒绝请求"+(code==null?"":" · "+code));
+        }
+    }
+    static String loginTicket(String raw,String server) throws Exception {
+        return loginTicket(raw,server,false);
+    }
+
+    // Login is independent of remote pairing. Only the signed-in website's origin
+    // and the one-use nonce cross this socket. Approval stays on the mobile device.
+    static String loginTicket(String raw,String server,boolean allowLoopback) throws Exception {
+        String origin=MobileAccountOrigin.parse(server);
+        if(raw==null || !raw.startsWith("cloudtv://login?host="))
+            return MobileAccountOrigin.tvTicket(raw,origin);
+        Matcher match=LOGIN_ADDRESS.matcher(raw);
+        if(!match.matches()) throw new IOException("电视登录码格式无效");
+        String host=MobileMarcoCodec.validateHostIp(match.group(1),allowLoopback);
+        int port=Integer.parseInt(match.group(2));
+        String nonce=match.group(4);
+        // The remote codec also permits link-local endpoints. Login accepts only
+        // canonical, private IPv4 literals, with loopback reserved for JVM checks.
+        if(!host.equals(match.group(1)) || host.startsWith("169.254.") || port>65535
+                || !MobileMarcoCodec.isValidToken32b(nonce)
+                || !nonce.equals(MobileMarcoCodec.encodeBase64UrlNoPad(MobileMarcoCodec.decodeBase64UrlNoPad(nonce))))
+            throw new IOException("电视登录码无效");
+        try(SSLSocket socket=connect(host,port,match.group(3),25000)) {
+            write(socket,map("v",1,"type","login.start","seq","1","payload",
+                    map("nonce",nonce,"server",origin)));
+            Map<String,Object> response=read(socket);
+            if(response.size()!=4 || !"login.ready".equals(response.get("type")) || !"1".equals(response.get("seq")))
+                throw new IOException("电视登录码不可用");
+            Map<String,Object> data=object(response.get("payload"));
+            if(data.size()!=1 || !(data.get("qr") instanceof String)) throw new IOException("电视响应无效");
+            return MobileAccountOrigin.tvTicket((String)data.get("qr"),origin);
         }
     }
     static Device pair(String raw,String label) throws Exception {

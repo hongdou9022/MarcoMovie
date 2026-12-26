@@ -1,0 +1,233 @@
+"""Run Android history projections against in-memory library data and compare card ordering."""
+import os
+from pathlib import Path
+import subprocess
+import tempfile
+
+ROOT = Path(__file__).resolve().parents[1]
+BIN = Path(os.getenv("MARCOMOVIE_JDK") or os.environ["JAVA_HOME"]) / "bin"
+
+PROBE = r"""
+import java.util.*;
+import java.nio.charset.StandardCharsets;
+import org.json.*;
+class ProjectionCheck {
+    static final class LibraryWire {
+        static int count;
+        LABEL
+    }
+    HELPERS
+    static class Prefs { static final String WATCH_HISTORY="rows", FAVORITES="favorites"; }
+    static class Store extends HashMap<String,Object> {
+        Store edit(){return this;}
+        void apply(){}
+        boolean contains(String k){return containsKey(k);}
+        Map<String,?> getAll(){return new HashMap<>(this);}
+        String getString(String k,String v){return (String)getOrDefault(k,v);}
+        boolean getBoolean(String k,boolean v){return (boolean)getOrDefault(k,v);}
+        long getLong(String k,long v){return (long)getOrDefault(k,v);}
+        void putString(String k,String v){put(k,v);}
+        void putBoolean(String k,boolean v){put(k,v);}
+        void putInt(String k,int v){put(k,v);}
+    }
+    static class LibraryPoster { static String cached(Object... args){return "";} }
+    static class IdentityHold extends RuntimeException {}
+    static class Whole { static boolean covers(JSONObject src,String ep){return true;} }
+    final Store raw=new Store();
+    final String owner="viewer", prefix="ct@viewer@ct_", setting="account.", pending="queue.", PROCESS="run";
+    final Map<String,JSONObject> history=new HashMap<>(), favorites=new HashMap<>(), titles=new HashMap<>();
+    final Map<String,List<JSONObject>> sources=new HashMap<>();
+    final BIND index=new BIND(owner,2);
+    final int generation=2;
+    final Set<String> availableSites=new HashSet<>(), rangedFavorites=new HashSet<>();
+    JSONObject scoped(String line,String id,String edition,JSONObject row){return find("source",line+"\n"+id+"\nmain");}
+    JSONObject find(String kind,String ref){
+        if(kind.equals("progress"))return new JSONObject().put("positionMs",8500).put("durationMs",90000);
+        for(JSONObject node:sources.get("work"))
+            if(ref.equals(node.getString("lineId")+"\nvod\nmain"))return node;
+        return null;
+    }
+    JSONArray project(int wireVersion) throws Exception {
+        boolean historyChanged=false;
+        PROJECT
+        return new JSONArray(raw.getString(Prefs.WATCH_HISTORY,"[]"));
+    }
+    void combinations(int version,boolean secondCard,boolean sample,boolean reverse) throws Exception {
+        titles.put("work",new JSONObject().put("title","test"));
+        history.put("work",new JSONObject().put("mediaId","work").put("lineId","A")
+                .put("episodeId","ep-2").put("editionId","main").put("watchedAt",90).put("sourceId","source-A"));
+        sources.put("work",new ArrayList<>());
+        JSONArray rows=new JSONArray();
+        for(String line : reverse ? new String[]{"B","A"} : new String[]{"A","B"}){
+            String site=prefix+line;
+            availableSites.add(site);
+            sources.get("work").add(new JSONObject().put("lineId",line).put("vodId","vod")
+                    .put("mediaId","work").put("sourceId","source-"+line).put("editionId","main"));
+            index.add(line+"\nvod\nmain","work","source-"+line,true);
+            JSONObject card=new JSONObject().put("site",site).put("id","vod").put("episode","第02集")
+                    .put("position",line.equals("A")?22000:33000).put("updated",80);
+            if(version==2)card.put("cloudMedia","work");
+            if(secondCard || line.equals("A"))rows.put(card);
+            raw.put(setting+"seen."+key("history",site,"vod"),true);
+            JSONObject edit=new JSONObject().put("type","progress").put("conflict","peer")
+                    .put("row",new JSONObject(card.toString()).put("episode","第01集"));
+            if(version==2)edit.put("capturedSource","source-"+line).put("MEDIAPROP","work").put("TARGETPROP","ep-1");
+            if(line.equals("B") && sample){
+                raw.put(setting+"sample.b",new JSONObject().put("process",PROCESS).put("gen",generation)
+                        .put("row",card).put("ep","ep-2").toString());
+            } else raw.put(pending+key("progress",site,"vod")+".ep-1",edit.toString());
+        }
+        raw.put(Prefs.WATCH_HISTORY,rows.toString());
+        String a=pending+key("progress",prefix+"A","vod")+".ep-1";
+        String b=pending+key("progress",prefix+"B","vod")+".ep-1";
+        for(int n=0;n<2;n++){
+            JSONArray held=project(version);
+            if(held.length()!=1 || held.getJSONObject(0).getInt("position")!=(secondCard?33000:22000))
+                throw new AssertionError("v"+version+" B="+secondCard+" sample="+sample+" reverse="+reverse+" pass="+n+" "+held);
+            require(raw.contains(a));
+        }
+        raw.remove(b);
+        raw.remove(setting+"sample.b");
+        JSONArray adopted=project(version);
+        require(adopted.length()==1 && adopted.getJSONObject(0).getInt("position")==8500 && raw.contains(a));
+        // A second unresolved edit for the current episode must still lock its own card.
+        adopted.getJSONObject(0).put("position",27000);
+        raw.put(Prefs.WATCH_HISTORY,adopted.toString());
+        String current=pending+key("progress",prefix+"A","vod")+".ep-2";
+        JSONObject edit=new JSONObject(raw.getString(a,"{}"));
+        edit.getJSONObject("row").put("episode","第02集");
+        if(version==2)edit.put("TARGETPROP","ep-2");
+        raw.put(current,edit.toString());
+        JSONArray locked=project(version);
+        require(locked.length()==1 && locked.getJSONObject(0).getInt("position")==27000);
+        raw.remove(current);
+        JSONArray refreshed=project(version);
+        require(refreshed.length()==1 && refreshed.getJSONObject(0).getInt("position")==8500 && raw.contains(a));
+    }
+    static void require(boolean ok) {
+        if (!ok) throw new AssertionError("episode conflict scope");
+    }
+    static void conflicts() throws Exception {
+        BIND index = new BIND("viewer", 2);
+        String ref="source\nvod\nmain";
+        index.add(ref,"work","binding",true);
+        JSONObject row=new JSONObject().put("site","ct@viewer@ct_source").put("id","vod").put("episode","第01集");
+        JSONObject edit=new JSONObject().put("type","progress").put("row",row).put("conflict","peer");
+        JSONObject cloud=new JSONObject().put("episodeId","ep-2").put("lineId","source").put("mediaId","work");
+        Map<String,JSONObject> hist=Collections.singletonMap("work",cloud);
+        BIND.Blocked active = id -> false;
+        JSONObject local=new JSONObject(row.toString()).put("episode","第02集");
+        require(otherEpisodeHistory(edit,"viewer",index,active,hist)==cloud);
+        require(sameHistoryEpisode(local,cloud));
+        require(!sameHistoryEpisode(row,cloud));
+        require(!sameHistoryEpisode(new JSONObject(local.toString()).put("cloudMapping","range"),cloud));
+        require(!sameHistoryEpisode(new JSONObject(local.toString()).put("cloudEdition","cut"),cloud));
+        require(!sameHistoryEpisode(new JSONObject(local.toString()).put("cloudMedia","different"),cloud));
+        require(otherEpisodeHistory(edit,"other",index,active,hist)==null);
+        require(otherEpisodeHistory(edit,"viewer",index,id -> true,hist)==null);
+        require(otherEpisodeHistory(edit,"viewer",index,active,Collections.emptyMap())==null);
+        for(String ep : new String[]{"ep-1","local-unknown","feature","s01e02",""}) {
+            cloud.put("episodeId",ep);
+            require(otherEpisodeHistory(edit,"viewer",index,active,hist)==null);
+        }
+        cloud.put("episodeId","ep-2");
+        for(String flag : new String[]{"local","remove","MAPPING","capturedSource","MEDIAPROP","TARGETPROP"}){
+            edit.put(flag,true);
+            require(otherEpisodeHistory(edit,"viewer",index,active,hist)==null);
+            edit.remove(flag);
+        }
+        edit.remove("conflict");
+        require(otherEpisodeHistory(edit,"viewer",index,active,hist)==null);
+        edit.put("conflict","peer");
+        edit.put("capturedSource","binding").put("MEDIAPROP","work").put("TARGETPROP","ep-1");
+        require(otherEpisodeHistory(edit,"viewer",index,active,hist)==cloud);
+        index.add(ref,"work","another",true);
+        require(otherEpisodeHistory(edit,"viewer",index,active,hist)==null);
+        System.out.println("Other-episode refresh and pending edit protection passed");
+    }
+    void check(String kind) throws Exception {
+        List<JSONObject> rows = new ArrayList<>();
+        Map<String,Long> order = new HashMap<>();
+        Random random = new Random(39);
+        long now = 9999999L;
+        for (int i=0;i<5000;i++) {
+            JSONObject row=new JSONObject().put("site","a").put("id",i/2);
+            if(i%2==1)row.put("cloudMapping","mapped").put("cloudMedia","season-"+i);
+            if(i%4!=0)row.put("updated",random.nextInt(600));
+            rows.add(row);
+            if(i%3==0)order.put(KEY, (long)random.nextInt(300));
+        }
+        List<JSONObject> expected=new ArrayList<>(rows);
+        LibraryWire.count=0;
+        Collections.sort(expected, (x,y)->Long.compare(rank(y,kind,order,now), rank(x,kind,order,now)));
+        int old=LibraryWire.count;
+        LibraryWire.count=0;
+        sortProjectedCards(rows,kind,order,now);
+        if(!expected.equals(rows) || LibraryWire.count != rows.size() || old <= LibraryWire.count)
+            throw new AssertionError("different order, unstable ties, or repeated card identities");
+        System.out.println(kind+" cards="+rows.size()+" old="+old+" new="+LibraryWire.count);
+    }
+    long rank(JSONObject row,String kind,Map<String,Long> order,long now) {
+        Long time=order.get(KEY);
+        return time!=null ? time : row.optLong("updated",now);
+    }
+    public static void main(String[] args) throws Exception {
+        conflicts();
+        for(int version:new int[]{1,2})for(int bits=0;bits<8;bits++)
+            new ProjectionCheck().combinations(version,(bits&1)!=0,(bits&2)!=0,(bits&4)!=0);
+        System.out.println("16 multi-binding projections passed");
+        for(String kind : new String[]{"favorite","history"})new ProjectionCheck().check(kind);
+    }
+}
+"""
+
+for edition in ("mobile", "tv"):
+    root = ROOT / ("android-" + edition)
+    src = root / "src/main/java/com/cloud/movie"
+    if edition == "tv":
+        src /= "tv"
+    library = (src / "ViewingLibrary.java").read_text("utf8")
+    wire = (src / "LibraryWire.java").read_text("utf8")
+
+    def method(code, marker):
+        start = code.index(marker)
+        return code[start:code.index("\n    }", start) + 6]
+
+    label = method(wire, "static String label(").replace("return ", "count++; return ", 1)
+    sort = method(library, "void sortProjectedCards(")
+    if edition == "tv":
+        helpers = method(library, "String tvEntry(") + method(library, "String cardRef(")
+        key = "cardRef(kind, row)"
+    else:
+        helpers = method(library, "String cardKey(")
+        key = 'kind+"."+LibraryWire.label(cardKey(row))'
+    projection = library.split("private void project()", 1)[1].split("sortProjectedCards(visible", 1)[0]
+    assert projection.count("raw.getAll()") == 1, "expected one preferences snapshot per projection"
+    jar = root / "tests/lib/json-20240303.jar"
+    with tempfile.TemporaryDirectory() as temp:
+        java = Path(temp) / "ProjectionCheck.java"
+        tv = edition == "tv"
+        binding = ("Tv" if tv else "") + "ManagedResumeBindings"
+        bind_java = Path(temp) / (binding + ".java")
+        bind_java.write_text((src / bind_java.name).read_text("utf8").split(";", 1)[1], "utf8")
+        label += "".join(method(wire, "static String " + name + "(")
+                         for name in ("line", "episode", "localEpisode"))
+        label += method(wire, "static boolean safe(")
+        helpers += next(line for line in library.splitlines() if "private String key(" in line)
+        helpers += method(library, "static boolean plainActive(")
+        if tv:
+            helpers += method(library, "boolean projectHidden(")
+        body = library.split("private void project()", 1)[1]
+        body = body[body.index("Set<String> pendingProgress"):body.index("if(!WorkerPreferences.persist(ed))")]
+        body = body.replace("MobileEpisodeScope.covers", "Whole.covers").replace("TvSourceEdition.covers", "Whole.covers")
+        helpers += method(library, "static JSONObject otherEpisodeHistory(")
+        helpers += method(library, "static boolean sameHistoryEpisode(")
+        assert "otherEpisodeHistory(intent,owner,index," in projection and "sameHistoryEpisode(row,other)" in projection
+        test = PROBE.replace("BIND",binding).replace("MAPPING","ownerCard" if tv else "mapped")
+        test = test.replace("MEDIAPROP","sampleMedia" if tv else "capturedMedia")
+        test = test.replace("TARGETPROP","sampleTarget" if tv else "capturedEpisode")
+        test = test.replace("PROJECT", body).replace("HELPERS", helpers + sort).replace("SharedPreferences.Editor", "Store")
+        java.write_text(test.replace("LABEL", label).replace("KEY",key), "utf8")
+        print(edition, flush=True)
+        subprocess.run([BIN / "javac", "-encoding", "UTF-8", "-cp", jar, java, bind_java], check=True)
+        subprocess.run([BIN / "java", "-cp", temp + os.pathsep + str(jar), "ProjectionCheck"], check=True)

@@ -80,34 +80,7 @@ final class EmbyEngine implements SourceEngine {
                         if (which == 0) {
                             openEmbySite(a, siteJson);
                         } else if (which == 1) {
-                            MobileEmbyAccounts.openEditor(
-                                    a,
-                                    siteJson,
-                                    updatedSite -> {
-                                        if (a.config != null && a.config.sites != null) {
-                                            String nextApi = updatedSite.optString("api", "");
-                                            for (java.util.Iterator<Cms.Site> it =
-                                                            a.config.sites.iterator();
-                                                    it.hasNext(); ) {
-                                                Cms.Site s = it.next();
-                                                if (s != null
-                                                        && (api.equals(s.api)
-                                                                || nextApi.equals(s.api))) {
-                                                    it.remove();
-                                                }
-                                            }
-                                        }
-                                        MobilePersonalMedia.site(Cms.parseConfig(
-                                                        new JSONObject()
-                                                                .put(
-                                                                        "sites",
-                                                                        new JSONArray()
-                                                                                .put(updatedSite))
-                                                                .toString(),
-                                                        ""));
-                                        a.closeEngines();
-                                        a.refresh();
-                                    });
+                            editLibrary(a, siteJson, api);
                         } else if (which == 2) {
                             MobileBottomSheet.showConfirm(
                                     a,
@@ -116,18 +89,7 @@ final class EmbyEngine implements SourceEngine {
                                     "移除连接",
                                     true,
                                     () -> {
-                                        MobileEmbyAccounts.remove(a, api);
-                                        if (a.config != null && a.config.sites != null) {
-                                            for (java.util.Iterator<Cms.Site> it =
-                                                            a.config.sites.iterator();
-                                                    it.hasNext(); ) {
-                                                Cms.Site s = it.next();
-                                                if (s != null && api.equals(s.api)) it.remove();
-                                            }
-                                        }
-                                        a.closeEngines();
-                                        a.toast("已移除 " + name);
-                                        a.refresh();
+                                        removeLibrary(a, api, name);
                                     });
                         }
                     });
@@ -141,52 +103,45 @@ final class EmbyEngine implements SourceEngine {
                             if (which == 0) {
                                 openEmbySite(a, siteJson);
                             } else if (which == 1) {
-                                MobileEmbyAccounts.openEditor(
-                                        a,
-                                        siteJson,
-                                        updatedSite -> {
-                                            if (a.config != null && a.config.sites != null) {
-                                                String nextApi = updatedSite.optString("api", "");
-                                                for (java.util.Iterator<Cms.Site> it =
-                                                                a.config.sites.iterator();
-                                                        it.hasNext(); ) {
-                                                    Cms.Site s = it.next();
-                                                    if (s != null
-                                                            && (api.equals(s.api)
-                                                                    || nextApi.equals(s.api))) {
-                                                        it.remove();
-                                                    }
-                                                }
-                                            }
-                                            MobilePersonalMedia.site(Cms.parseConfig(
-                                                            new JSONObject()
-                                                                    .put(
-                                                                            "sites",
-                                                                            new JSONArray()
-                                                                                    .put(
-                                                                                            updatedSite))
-                                                                    .toString(),
-                                                            ""));
-                                            a.closeEngines();
-                                            a.refresh();
-                                        });
+                                editLibrary(a, siteJson, api);
                             } else if (which == 2) {
-                                MobileEmbyAccounts.remove(a, api);
-                                if (a.config != null && a.config.sites != null) {
-                                    for (java.util.Iterator<Cms.Site> it =
-                                                    a.config.sites.iterator();
-                                            it.hasNext(); ) {
-                                        Cms.Site s = it.next();
-                                        if (s != null && api.equals(s.api)) it.remove();
-                                    }
-                                }
-                                a.closeEngines();
-                                a.toast("已移除 " + name);
-                                a.refresh();
+                                removeLibrary(a, api, name);
                             }
                         })
                 .setNegativeButton("返回", (d, w) -> openManager(a))
                 .show();
+    }
+
+    private static void editLibrary(MainActivity a, JSONObject current, String api) {
+        MobileEmbyAccounts.openEditor(a, current, updated -> {
+            String next = updated.optString("api", "");
+            MobilePersonalMedia.site(Cms.parseConfig(
+                    new JSONObject().put("sites", new JSONArray().put(updated)).toString(), ""));
+            if (a.config != null && a.config.sites != null) {
+                for (java.util.Iterator<Cms.Site> it = a.config.sites.iterator(); it.hasNext(); ) {
+                    Cms.Site site = it.next();
+                    if (site != null && (api.equals(site.api) || next.equals(site.api))) it.remove();
+                }
+            }
+            a.closeEngines();
+            a.refresh();
+        });
+    }
+
+    private static void removeLibrary(MainActivity a, String api, String name) {
+        MobileEmbyAccounts.UiOwner owner = new MobileEmbyAccounts.UiOwner(a);
+        MobileEmbyAccounts.remove(a, api, () -> {
+            if (!owner.current()) return;
+            if (a.config != null && a.config.sites != null) {
+                for (java.util.Iterator<Cms.Site> it = a.config.sites.iterator(); it.hasNext(); ) {
+                    Cms.Site site = it.next();
+                    if (site != null && api.equals(site.api)) it.remove();
+                }
+            }
+            a.closeEngines();
+            a.toast("已移除 " + name);
+            a.refresh();
+        });
     }
 
     private static void openEmbySite(MainActivity a, JSONObject siteJson) {

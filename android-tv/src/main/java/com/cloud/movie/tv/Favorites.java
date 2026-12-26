@@ -96,4 +96,42 @@ final class Favorites {
             }
         return out.toString();
     }
+
+    private static int unique(JSONArray rows, String site, String id) {
+        int found = -1;
+        for (int i = 0; i < rows.length(); i++) {
+            JSONObject row = rows.optJSONObject(i);
+            if (row == null || !site.equals(row.optString("site")) || !id.equals(row.optString("id"))) continue;
+            if (found >= 0) return -1;
+            found = i;
+        }
+        return found;
+    }
+
+    // A removal may never turn into an add, or delete a different season of the same title.
+    static String removeShown(String visible, String latest, String site, String id) {
+        if (site == null || site.isEmpty() || id == null || id.isEmpty()) return null;
+        try {
+            JSONArray rows = new JSONArray(latest);
+            int index = unique(rows, site, id);
+            if (index < 0) return null;
+            if (!visible.equals(latest)) {
+                JSONArray previous = new JSONArray(visible);
+                int old = unique(previous, site, id);
+                if (old < 0 || !previous.getJSONObject(old).toString().equals(rows.getJSONObject(index).toString()))
+                    return null;
+                if (old != index) {
+                    // A re-add normally moves the item to the front. Keep independent edits.
+                    previous.remove(old);
+                    rows.remove(index);
+                    String remaining = rows.toString();
+                    return previous.toString().equals(remaining) ? null : remaining;
+                }
+            }
+            rows.remove(index);
+            return rows.toString();
+        } catch (JSONException malformed) {
+            return null;
+        }
+    }
 }

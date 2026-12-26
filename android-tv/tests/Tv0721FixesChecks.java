@@ -2154,30 +2154,32 @@ public final class Tv0721FixesChecks {
                         && "https://ref.test/".equals(picked.headers.get("Referer")),
                 "TvSeekFramePreview picks lowest-res non-4K variant for seek preview decoding");
 
-        // 3. Search speed: canonical route dedup, per-JAR lock, fast-fail WebView guard, 8-thread
-        // cap
-        Cms.Config cfg = new Cms.Config();
-        cfg.spider = "https://repo.example.test/spider.jar";
-        Cms.Site s1 = new Cms.Site();
-        s1.key = "wogg::aaaa1111";
-        s1.type = 3;
-        s1.api = "csp_WoGGGuard";
-        s1.ext = "extA";
-        Cms.Site s2 = new Cms.Site();
-        s2.key = "wogg::bbbb2222";
-        s2.type = 3;
-        s2.api = "csp_WoGGGuard";
-        s2.ext = "extA";
-        Cms.Site s3 = new Cms.Site();
-        s3.key = "wogg::cccc3333";
-        s3.type = 3;
-        s3.api = "csp_WoGGGuard";
-        s3.ext = "extB";
+        // 3. Web resolves equivalent subscriptions before publishing. Search must keep
+        // distinct published keys even when only the request headers distinguish routes.
+        JSONObject base = new JSONObject().put("name", "同名线路").put("type", 3)
+                .put("api", "csp_WoGGGuard").put("ext", "extA").put("ua", "first");
+        JSONObject published = new JSONObject().put("spider", "https://repo.example.test/spider.jar")
+                .put("sites", new JSONArray()
+                        .put(new JSONObject(base.toString()).put("key", "ct_first")
+                                .put("ctAlternates", new JSONArray().put("ct_standby")))
+                        .put(new JSONObject(base.toString()).put("key", "ct_second").put("ua", "second"))
+                        .put(new JSONObject(base.toString()).put("key", "ct_third").put("ext", "extB")));
+        Cms.Config cfg = Cms.parseConfig(published.toString(), "https://repo.example.test/catalog");
+        Cms.Site s1 = cfg.sites.get(0), s2 = cfg.sites.get(1), s3 = cfg.sites.get(2);
+        Cms.Site repeated = Cms.parseConfig(published.toString(), "https://repo.example.test/catalog").sites.get(0);
+        for (Cms.Site candidate : Arrays.asList(s1, s2, s3, repeated)) {
+            CloudTvManagedSites.remember(String.join("", Collections.nCopies(64, "a")), candidate, 1);
+        }
+        check(s1 != repeated && s1.key.equals(repeated.key)
+                        && s1.api.equals(s2.api) && s1.primaryJar(cfg).equals(s2.primaryJar(cfg))
+                        && s1.ext.equals(s2.ext) && !s1.headers.equals(s2.headers) && !s1.ext.equals(s3.ext)
+                        && CloudTvManagedSites.matchesPublished(s1, "ct_standby"),
+                "TV search fixture has a published fallback, distinct request headers and distinct ext");
         List<Cms.Site> deduped =
-                GlobalSearchScreen.deduplicateSearchSites(cfg, Arrays.asList(s1, s2, s3));
+                GlobalSearchScreen.deduplicateSearchSites(cfg, Arrays.asList(s1, s2, repeated, s3, s2));
         check(
-                deduped.size() == 2 && deduped.get(0) == s1 && deduped.get(1) == s3,
-                "GlobalSearchScreen.deduplicateSearchSites merges identical cross-subscription spider routes");
+                deduped.size() == 3 && deduped.get(0) == s1 && deduped.get(1) == s2 && deduped.get(2) == s3,
+                "GlobalSearchScreen searches each active website key once and preserves route order");
         check(
                 CspEngine.lockForArtifactSha("shaA") == CspEngine.lockForArtifactSha("shaA")
                         && CspEngine.lockForArtifactSha("shaA")
@@ -2279,8 +2281,7 @@ public final class Tv0721FixesChecks {
                         TvEpisodeMetadata.episodeNumbers(dottedEp, scrapedDotted)),
                 "TvEpisodeMetadata.episodeNumbers accepts dotted Quark/UC 4K filenames");
 
-        // 5. Quark smart 4K H.264 60fps -> HEVC 原画 hardware promotion & HTTP CMS dedup across
-        // sub-depots
+        // 5. Quark smart 4K H.264 60fps -> HEVC 原画 hardware promotion & HTTP CMS search.
         JSONObject avc4k60 =
                 new JSONObject()
                         .put("resolution", "4k")
@@ -2321,18 +2322,27 @@ public final class Tv0721FixesChecks {
                 "TvCloudShareResolver promotes HEVC 原画 over transcoded H.264 4K60 on TVs lacking HW AVC 4K60");
 
         Cms.Site h1 = new Cms.Site();
-        h1.key = "zy::11111111";
+        h1.key = "ct_cms";
         h1.type = 1;
         h1.api = "https://cms.example.test/api.php/provide/vod";
         h1.jar = "https://depot1.example.test/a.jar";
         Cms.Site h2 = new Cms.Site();
-        h2.key = "zy::22222222";
+        h2.key = "ct_cms";
         h2.type = 1;
         h2.api = "https://cms.example.test/api.php/provide/vod";
         h2.jar = "https://depot2.example.test/b.jar";
-        check(
-                GlobalSearchScreen.deduplicateSearchSites(cfg, Arrays.asList(h1, h2)).size() == 1,
-                "GlobalSearchScreen.deduplicateSearchSites collapses duplicate HTTP CMS sites across sub-depot JARs");
+        Cms.Site alternateHeaders = new Cms.Site();
+        alternateHeaders.key = "ct_cms_second";
+        alternateHeaders.type = 1;
+        alternateHeaders.api = h1.api;
+        alternateHeaders.headers.put("Referer", "https://provider.example.test/");
+        for (Cms.Site candidate : Arrays.asList(h1, h2, alternateHeaders)) {
+            CloudTvManagedSites.remember(String.join("", Collections.nCopies(64, "a")), candidate, 1);
+        }
+        List<Cms.Site> httpSites = GlobalSearchScreen.deduplicateSearchSites(cfg,
+                Arrays.asList(h1, h2, alternateHeaders));
+        check(httpSites.size() == 2 && httpSites.get(0) == h1 && httpSites.get(1) == alternateHeaders,
+                "HTTP CMS repeats of one published key collapse regardless of JAR, distinct request headers retain their own source");
     }
 
     private static void testSeekHintFramelessSpeedAndSourceHealthVerifier() throws Exception {

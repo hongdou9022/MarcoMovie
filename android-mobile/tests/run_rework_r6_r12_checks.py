@@ -4,6 +4,7 @@ from pathlib import Path
 import importlib.util
 import json
 import os
+import re
 import shutil
 import subprocess
 import sys
@@ -111,26 +112,42 @@ def generate_dual_map_fmp4_fixtures(media_dir: Path) -> bool:
 def verify_dual_map_offline_playback_and_seek(master_path: Path) -> None:
     ffprobe = shutil.which("ffprobe")
     ffmpeg = shutil.which("ffmpeg")
-    if not ffprobe or not ffmpeg:
-        raise RuntimeError("ffprobe and ffmpeg are required for R7 offline verification")
-
+    if not ffmpeg:
+        raise RuntimeError("ffmpeg is required for R7 offline verification")
     bundle = master_path.parent
 
-    # 1. ffprobe on offline master.m3u8 confirms BOTH video and audio tracks with zero network
-    probe = subprocess.run(
-        [
-            ffprobe, "-v", "error", "-allowed_extensions", "ALL",
-            "-show_streams", "-show_format", "-of", "json", str(master_path),
-        ],
-        capture_output=True,
-        text=True,
-        check=True,
-    )
-    info = json.loads(probe.stdout)
-    types = {s.get("codec_type") for s in info.get("streams", [])}
+    def probe_streams(source: Path) -> list[dict]:
+        hls_args = ["-allowed_extensions", "ALL"] if source.suffix == ".m3u8" else []
+        if ffprobe:
+            probe = subprocess.run(
+                [ffprobe, "-v", "error", *hls_args, "-show_streams", "-of", "json", str(source)],
+                capture_output=True, check=True,
+            )
+            return json.loads(probe.stdout)["streams"]
+        # Some Windows FFmpeg distributions only ship the transcoder. Probe the
+        # actual input, before any output conversions. Strict decoding follows below.
+        probe = subprocess.run(
+            [ffmpeg, "-hide_banner", *hls_args, "-i", str(source), "-map", "0",
+             "-c", "copy", "-t", "0.1", "-f", "null", "-"],
+            capture_output=True, check=True,
+        )
+        metadata = probe.stderr.decode("utf-8", errors="replace").split("Stream mapping:", 1)[0]
+        streams = []
+        for line in metadata.splitlines():
+            if "Stream #" not in line:
+                continue
+            video = re.search(r"Video:.*?\b([1-9]\d*)x[1-9]\d*\b", line)
+            audio = re.search(r"Audio:.*?\b(\d+) Hz", line)
+            if video:
+                streams.append({"codec_type":"video", "width":int(video[1])})
+            if audio:
+                streams.append({"codec_type":"audio", "sample_rate":int(audio[1])})
+        return streams
+
+    types = {s.get("codec_type") for s in probe_streams(master_path)}
     if "video" not in types or "audio" not in types:
-        raise AssertionError(f"R7 ffprobe: expected video+audio streams, got {types}")
-    print(f"PASS R7 ffprobe: offline dual-MAP bundle exposes both streams ({sorted(types)})")
+        raise AssertionError(f"R7 probe: expected video+audio streams, got {types}")
+    print(f"PASS R7 probe: offline dual-MAP bundle exposes both streams ({sorted(types)})")
 
     # 2. Parse emitted local video.m3u8 & audio.m3u8 to extract exact per-segment (MAP, media) pairs
     def extract_map_pairs(m3u8_path: Path) -> list[tuple[str, str]]:
@@ -169,11 +186,7 @@ def verify_dual_map_offline_playback_and_seek(master_path: Path) -> None:
             a_mp4.write_bytes((bundle / a_init).read_bytes() + (bundle / a_seg).read_bytes())
 
             # Full period strict decode (t=0 -> end) + seek inside period (t=0.5s)
-            v_probe = subprocess.run(
-                [ffprobe, "-v", "error", "-show_streams", "-of", "json", str(v_mp4)],
-                capture_output=True, text=True, check=True,
-            )
-            v_stream = json.loads(v_probe.stdout)["streams"][0]
+            v_stream = probe_streams(v_mp4)[0]
             if v_stream.get("width") != exp_w:
                 raise AssertionError(f"R7 {label}: expected video width {exp_w}, got {v_stream.get('width')}")
 
@@ -190,11 +203,7 @@ def verify_dual_map_offline_playback_and_seek(master_path: Path) -> None:
                 raise AssertionError(f"R7 {label}: seek video frame empty")
 
             # Strict -xerror separated audio decode from start AND after seek t=0.5s
-            a_probe = subprocess.run(
-                [ffprobe, "-v", "error", "-show_streams", "-of", "json", str(a_mp4)],
-                capture_output=True, text=True, check=True,
-            )
-            a_stream = json.loads(a_probe.stdout)["streams"][0]
+            a_stream = probe_streams(a_mp4)[0]
             if int(a_stream.get("sample_rate", 0)) != exp_sr:
                 raise AssertionError(f"R7 {label}: expected audio sample_rate {exp_sr}, got {a_stream.get('sample_rate')}")
 
@@ -277,7 +286,6 @@ public final class R10InlineProgressCheck {
         MobileInlinePlayer inline =
                 (MobileInlinePlayer) u.allocateInstance(MobileInlinePlayer.class);
         MainActivity host = (MainActivity) u.allocateInstance(MainActivity.class);
-        host.privateMode = true;
         MoviePlayer mp = new MoviePlayer();
         put(inline, "a", host);
         put(inline, "player", mp);
@@ -674,6 +682,12 @@ import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.TimeUnit;
 
+// UI endpoint only. SourceController and MobileWebsiteSources are the real classes.
+final class CloudTvMobilePanel {
+    static int opens;
+    static void show(MainActivity a) { opens++; }
+}
+
 public final class R9SameNameImportCheck {
     private static void check(boolean cond, String label) {
         if (!cond) throw new AssertionError("FAIL: " + label);
@@ -779,6 +793,18 @@ public final class R9SameNameImportCheck {
             cr.bodies.put(uriB.toString(), "# current-B\\nclass Spider:\\n    def homeContent(self, f): return {}\\n");
 
             MainActivity host = newHost(root1, exec1, cr);
+            if (MobileWebsiteSources.websiteOnly()) {
+                host.prefs.edit().putString(Prefs.SELECTED_SITE, "ct@one@source").apply();
+                SourceController.importLocalUri(host, uriA, false);
+                SourceController.importLocalUri(host, uriB, false, "same");
+                host.privateMode = true;
+                SourceController.importLocalUri(host, uriA, true);
+                check(CloudTvMobilePanel.opens == 3 && host.config == null
+                        && "ct@one@source".equals(host.prefs.getString(Prefs.SELECTED_SITE, ""))
+                        && !new File(root1, "local_spiders").exists(),
+                        "R9 website-only: duplicate names, alternate overload and private import cannot replace account sources");
+                return;
+            }
             host.pauseFirstInFilesDir = new CountDownLatch(1);
             host.releaseFirstInFilesDir = new CountDownLatch(1);
 
@@ -1439,6 +1465,12 @@ import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.TimeUnit;
 
+// UI endpoint only. SourceController and MobileWebsiteSources are the real classes.
+final class CloudTvMobilePanel {
+    static int opens;
+    static void show(MainActivity a) { opens++; }
+}
+
 public final class R9LegacyChoiceDialogCheck {
     private static void check(boolean cond, String label) {
         if (!cond) throw new AssertionError("FAIL: " + label);
@@ -1591,6 +1623,19 @@ public final class R9LegacyChoiceDialogCheck {
                 File keepRoot = Files.createTempDirectory("r9-r5-choice-keep-" + tag + "-").toFile();
                 MainActivity keepHost = seedLegacySite(keepRoot, exec, cr, flat060);
                 String oldKey = keepHost.config.sites.get(0).key;
+                if (MobileWebsiteSources.websiteOnly()) {
+                    AppDialog.reset(0);
+                    int opens = CloudTvMobilePanel.opens;
+                    String api = keepHost.config.sites.get(0).api;
+                    String script = readApiFile(api);
+                    SourceController.importLocalUri(keepHost, uriA, false);
+                    SourceController.importLocalUri(keepHost, uriB, false);
+                    check(CloudTvMobilePanel.opens == opens + 2 && AppDialog.showCount == 0
+                            && keepHost.config.sites.size() == 1 && oldKey.equals(keepHost.config.sites.get(0).key)
+                            && script.equals(readApiFile(api)),
+                            "R9 website-only: legacy " + tag + " script retained, no replace/import dialog");
+                    continue;
+                }
                 AppDialog.reset(-1);
                 SourceController.importLocalUri(keepHost, uriB, false);
                 flush(keepHost, exec);
@@ -1727,17 +1772,14 @@ def verify_r11_update_isolation_ci(work_dir: Path) -> None:
                 src_mod / "tests/device/UpdateIsolationProbe.java",
                 dst_mod / "tests/device/UpdateIsolationProbe.java",
             )
-            # Reuse the real compiled mobile unsigned APK & classes.jar to test real signing/packaging
-            # of BOTH editions with two independent auto-generated ephemeral CI keystores!
+            # Each probe accesses package-private UpdateManager/UpdatePolicy. TV and
+            # mobile use separate packages, so each needs its own real host and classes.
             unsigned_name = "unsigned-mobile.apk" if ed == "mobile" else "unsigned.apk"
-            shutil.copy2(
-                ROOT / "android-mobile/build/unsigned-mobile.apk",
-                dst_mod / "build" / unsigned_name,
-            )
-            shutil.copy2(
-                ROOT / "android-mobile/build/classes.jar",
-                dst_mod / "build/classes.jar",
-            )
+            for name in (unsigned_name, "classes.jar"):
+                artifact = src_mod / "build" / name
+                if not artifact.is_file():
+                    raise RuntimeError(f"R11 dual signing needs {artifact}; run scripts/build_android_{ed}.py")
+                shutil.copy2(artifact, dst_mod / "build" / name)
 
         # Temporarily clear MARCOMOVIE_SIGNING_KEY so each module auto-generates its OWN ephemeral key!
         old_key = os.environ.pop("MARCOMOVIE_SIGNING_KEY", None)
@@ -1788,6 +1830,7 @@ def verify_r11_update_isolation_ci(work_dir: Path) -> None:
 
 
 def main() -> None:
+    targeted = sys.argv[1:] in (["--loading-guard-only"], ["--favorite-only"])
     with tempfile.TemporaryDirectory(prefix="rework-r6-r12-") as tmp:
         work_dir = Path(tmp)
         media_dir = work_dir / "media"
@@ -1796,7 +1839,8 @@ def main() -> None:
         media_dir.mkdir(parents=True, exist_ok=True)
         data_dir.mkdir(parents=True, exist_ok=True)
 
-        generate_dual_map_fmp4_fixtures(media_dir)
+        if not targeted:
+            generate_dual_map_fmp4_fixtures(media_dir)
 
         extra_stubs = {
             "android/os/Build.java": """package android.os;
@@ -1874,11 +1918,14 @@ public class ContextWrapper extends Context {
                 str(media_dir),
                 str(data_dir),
                 str(MOBILE_SRC),
+                *(sys.argv[1:] if targeted else []),
             ],
             cwd=ROOT,
             check=True,
             timeout=90,
         )
+        if targeted:
+            return
 
         # Verify offline dual-MAP playback & seek AFTER the Java HttpServer has exited!
         master_path = Path((data_dir / "r7-master-path.txt").read_text(encoding="utf-8").strip())

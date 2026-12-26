@@ -1,38 +1,96 @@
 package com.cloud.movie;
+import android.widget.Toast;
 import java.util.concurrent.*;
 import org.json.*;
 
 /** CloudTV account and managed library. Never imports the account URL into the manual source library. */
 final class CloudTvMobilePanel {
     private static final ExecutorService IO=Executors.newSingleThreadExecutor(r->{Thread t=new Thread(r,"cloudtv-account");t.setDaemon(true);return t;});
-    private static long lastCheck;
+    private static long lastCheck, lastCheckGeneration = -1;
     private static final ExecutorService PREFS=Executors.newSingleThreadExecutor();
     private static final java.util.concurrent.atomic.AtomicLong refreshOrder=new java.util.concurrent.atomic.AtomicLong();
+    // Any protected call may discover a revoked login, including a background settings
+    // sync. Only tear down the UI if this is still the generation that was signed out.
+    static void sessionExpired(CloudTvSession session, long signedOut) {
+        MainActivity a = MainActivity.activeActivity;
+        if (a == null) return;
+        a.ui.post(() -> {
+            if (a != MainActivity.activeActivity || a.isFinishing() || a.isDestroyed()
+                    || a.privateMode || session.generation() != signedOut || !session.username().isEmpty()) return;
+            if (a.player != null && a.cloudPlayingManaged) a.releasePlayer();
+            a.config = null;
+            a.cloudCatalogLabel = "";
+            a.closeEngines();
+            a.back.clear();
+            Toast.makeText(a, "登录已失效，请使用大会员账号重新登录", Toast.LENGTH_SHORT).show();
+            MobileAccountSettings.detachSignedOutAsync(a, () -> {
+                if (a == MainActivity.activeActivity && !a.isFinishing() && !a.isDestroyed()
+                        && !a.privateMode && session.generation() == signedOut && session.username().isEmpty())
+                    a.recreate();
+            });
+        });
+    }
     static void foreground(MainActivity a){refresh(a,false);}
     static void reconnected(MainActivity a){lastCheck=0;refresh(a,false);}
+    enum Setting { DRIVES, MEDIA }
+
+    // A manual refresh in the drive or metadata page only touches that account resource.
+    static void refreshSetting(MainActivity a, Setting item, Runnable finished) {
+        queueSetting(a, item, -1, true, finished);
+    }
+
+    private static void queueSetting(MainActivity a, Setting item, long order, boolean manual, Runnable finished) {
+        CloudTvSession s = CloudTvSession.get(a);
+        long gen = s.generation();
+        boolean drive = item == Setting.DRIVES;
+        String title = drive ? "网站网盘设置" : "影视元数据设置";
+        PREFS.execute(() -> {
+            if (order >= 0 && order != refreshOrder.get()) return;
+            boolean changed = false, ok = false;
+            if (!a.privateMode && gen == s.generation()) {
+                try {
+                    changed = drive ? s.syncDrives(gen) : s.syncMetadata(gen);
+                    ok = (drive ? s.drives().revision : s.metadata().revision) >= 0;
+                } catch (Exception unavailable) {
+                    // Keep the last valid profile. A failed request is not an empty profile.
+                }
+            }
+            final boolean refresh = changed, success = ok;
+            a.runOnUiThread(() -> {
+                if (finished != null) finished.run();
+                if (a.isDestroyed() || a.isFinishing() || a.privateMode || gen != s.generation()) return;
+                if (refresh && drive) {
+                    NetdiskStore.websiteChanged();
+                    AccountPanel.refreshActivePage();
+                } else if (refresh && a.current != null && a.current.home && s.metadata().revision > 0) {
+                    a.refresh();
+                }
+                if (manual && (!success || order < 0)) {
+                    // The in-app toast sits behind the full-screen settings dialog.
+                    String result = success ? "已刷新" : "未更新，请检查网络和账号后重试";
+                    Toast.makeText(a, title + result, Toast.LENGTH_SHORT).show();
+                }
+            });
+        });
+    }
+
     static void refresh(MainActivity a,boolean force){
         CloudTvSession s=CloudTvSession.get(a);if(a.privateMode||s.username().isEmpty())return;
-        long now=android.os.SystemClock.elapsedRealtime();if(!force&&lastCheck!=0&&now-lastCheck<30000)return;lastCheck=now;
-        long gen=s.generation(),order=refreshOrder.incrementAndGet();
+        long gen=s.generation(),now=android.os.SystemClock.elapsedRealtime();
+        if(!force&&lastCheckGeneration==gen&&lastCheck!=0&&now-lastCheck<30000)return;
+        lastCheck=now;
+        lastCheckGeneration=gen;
+        long order=refreshOrder.incrementAndGet();
         new MobileSeries(a).synchronize();
-        PREFS.execute(() -> {
-            if (a.privateMode || s.generation()!=gen || refreshOrder.get()!=order) return;
-            try {
-                boolean updated=s.syncMetadata(gen);
-                if (updated && s.generation()==gen && !a.privateMode) {
-                    a.runOnUiThread(() -> {
-                        if (!a.isDestroyed() && !a.isFinishing() && !a.privateMode && s.generation()==gen
-                                && a.current!=null && a.current.home && s.metadata().revision>0) a.refresh();
-                    });
-                }
-            } catch (Exception unavailable) {
-                if (force) a.runOnUiThread(() -> {
-                    if (!a.isDestroyed() && !a.privateMode && s.generation()==gen)
-                        a.toast("影视元数据设置未更新，继续使用已有配置");
-                });
+        queueSetting(a, Setting.DRIVES, order, force, null);
+        queueSetting(a, Setting.MEDIA, order, force, null);
+        PREFS.execute(()->{try{
+            s.assertGeneration(gen);
+            if(!a.privateMode){
+                try{if(s.deviceId().isEmpty())s.verifyIdentity(a);}catch(Exception retry){}
+                new MobileAccountSettings(a,gen).sync();
             }
-        });
-        PREFS.execute(()->{try{s.assertGeneration(gen);if(!a.privateMode){try{if(s.deviceId().isEmpty())s.verifyIdentity(a);}catch(Exception retry){}s.assertGeneration(gen);new CloudTvPortablePrefs(a).sync();}}catch(Exception ignored){/* independently retried */}});
+        }catch(Exception ignored){/* independently retried */}});
         IO.execute(()->{try{
             s.assertGeneration(gen);if(a.privateMode)return;CloudTvManagedCatalog.Snapshot snap=new CloudTvManagedCatalog(a).available();
             Cms.Config cfg=snap.config;
@@ -44,7 +102,7 @@ final class CloudTvMobilePanel {
             });
         }catch(Exception failed){a.runOnUiThread(()->{if(a.isFinishing()||a.isDestroyed()||a.privateMode)return;
             boolean denied=failed instanceof CloudTvSnapshot.AccessDenied;
-            if(s.username().isEmpty()){MobileAccountSettings.detachSignedOutAsync(a,()->{if(!a.isFinishing()&&!a.isDestroyed()&&s.username().isEmpty())a.recreate();});return;}if(s.generation()==gen&&denied){a.cloudCatalogLabel="网站未授权读取订阅";if(a.player!=null&&a.cloudPlayingManaged)a.releasePlayer();a.config=null;a.closeEngines();a.back.clear();if(a.current!=null)a.open(new MainActivity.Screen(a::home),false);}
+            if(s.username().isEmpty())return;if(s.generation()==gen&&denied){a.cloudCatalogLabel="网站未授权读取订阅";if(a.player!=null&&a.cloudPlayingManaged)a.releasePlayer();a.config=null;a.closeEngines();a.back.clear();if(a.current!=null)a.open(new MainActivity.Screen(a::home),false);}
             if(failed instanceof CloudTvSnapshot.Unavailable)a.cloudCatalogLabel=failed.getMessage();if(force)a.toast(denied?"网站未授权读取订阅":failed instanceof CloudTvSnapshot.Unavailable?failed.getMessage():"暂时无法获取订阅，请稍后重试");});}});
     }
     static void openLibrary(MainActivity a) { MobileWebsiteSources.choose(a); }

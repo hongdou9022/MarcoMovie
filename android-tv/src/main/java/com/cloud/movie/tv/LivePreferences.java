@@ -530,16 +530,7 @@ final class LivePreferences {
 
     /** Resolves preferred initial live source index honoring the user's last selected source. */
     static int resolveInitialSourceIndex(List<LiveCatalog.Source> sources, String lastSourceUrl) {
-        if (sources == null || sources.isEmpty()) return 0;
-        if (lastSourceUrl != null && !lastSourceUrl.trim().isEmpty()) {
-            String wanted = lastSourceUrl.trim();
-            for (int i = 0; i < sources.size(); i++) {
-                LiveCatalog.Source s = sources.get(i);
-                if (s != null && (wanted.equals(s.selectionKey()) || wanted.equals(s.url)))
-                    return i;
-            }
-        }
-        return 0;
+        return Math.max(0, LiveCatalog.findSourceIndex(sources, lastSourceUrl));
     }
 
     /** Computes EPG current programme progress in [0f, 1f], or -1f when unavailable. */

@@ -14,6 +14,9 @@ export type Environ = {
   BOOTSTRAP_SECRET?: string;
   CATALOG_KEY?: string;
   METADATA_KEY?: string;
+  DRIVE_KEY?: string;
+  UC_TV_CLIENT_ID?: string;
+  UC_TV_SIGN_KEY?: string;
 };
 export type Job = { kind: "fetch" | "publish"; id: string; revision: number };
 export type Actor = {

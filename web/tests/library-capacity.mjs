@@ -11,7 +11,8 @@ const {db}=x;const pageSize=async()=>(await db.prepare('SELECT count(*) FROM use
 const flow=(d,seq,cursor,op)=>({schemaVersion:1,cursor,batchId:uid(),deviceSeq:seq,operations:[op]});
 try{
  const emptySize=await pageSize();const testPass=randomBytes(24).toString('hex'),salt=randomBytes(24).toString('hex'),hash='pbkdf2-sha256$100000$'+salt+'$'+pbkdf2Sync(testPass,salt,100000,32,'sha256').toString('hex');
- for(const i of range(10)){const u=await x.user(i===0?'admin':'vip');users.push(u);await db.prepare('UPDATE users SET password_hash=? WHERE id=?').bind(hash,u).run();const devices=[];devs.push(devices);
+ const admin=await x.browser('admin');result.webAdministrators=1;
+ for(const i of range(10)){const u=await x.user('vip');users.push(u);await db.prepare('UPDATE users SET password_hash=? WHERE id=?').bind(hash,u).run();const devices=[];devs.push(devices);
  for(const k of ['android_phone','android_pad','android_tv'])devices.push(await x.device(u,k));const sid=uid();sessions.push(sid);let rows=[];
  for(const j of range(500)){const m=uid();if(j===0)anchors.push(m);const fm=media(m,'Synthetic film '+j);delete fm.type;delete fm.baseRevision;
  rows.push(['media',m,m,m,fm,null],['favorite',m,m,m,{mediaId:m,addedAt:t0,pinnedRank:j<10?j+1:null},null]);
@@ -51,11 +52,13 @@ try{
  // Measure baseline routes with the real implementation against synthetic data.
  await x.request('/api/v2/me/settings/bootstrap','POST',{fields:{}},devs[0][1]);
  const baseCalls={me:['/api/v2/me','GET'],devices:['/api/v2/me/devices','GET'],pairs:['/api/v2/pairs','GET'],claim:['/api/v2/pushes/claim','POST',{}],settings:['/api/v2/me/settings/android_pad','GET'],catalog:['/api/v2/catalog','GET'],adminUsers:['/api/v2/admin/users','GET'],meSubscription:['/api/v2/me/subscription','GET']};
- for(const [k,[p,m,body]] of Object.entries(baseCalls))await sample('base_'+k,async()=>{for(let n=0;n<3;n++)ok(await x.request(p,m,body,devs[0][k==='claim'||k==='pairs'?2:1]))});
+ for(const [k,[p,m,body]] of Object.entries(baseCalls)){
+  const actor=k==='adminUsers'?admin:devs[0][k==='claim'||k==='pairs'?2:1];
+  await sample('base_'+k,async()=>{for(let n=0;n<3;n++)ok(await x.request(p,m,body,actor))});
+ }
  // Profile the real background handlers separately. Queue / DO notification envelopes are counted
  // locally, not billed by a cloud account. Downstream execution is driven explicitly and measured.
  const day=Math.floor(t0/DAY)*DAY, bg='/_fixture_background/';result.backgroundOps={};
- const admin=devs[0][0];
  // Supply only a synthetic source and keep Miniflare outbound networking closed.
  const {webcrypto}=await import('node:crypto');
  const create=await x.request('/api/v2/admin/feeds','POST',{name:'Capacity source',url:'https://example.test/catalog',allowlist:'Demo',denylist:''},admin);

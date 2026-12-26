@@ -4260,22 +4260,23 @@ public final class TvPlaybackMultiSourceChecks {
                 "R8.4B: historyEntriesFingerprint invalidates on title, poster, line, or episode index changes");
     }
 
-    private static void testTvOfficialNoticeContracts() {
+    private static void testTvOfficialNoticeContracts() throws Exception {
+        // Retained helper tests are separate from the CloudTV startup and settings routes.
         OnboardingScreen.MemoryStore store = new OnboardingScreen.MemoryStore();
         check(
                 TvOfficialNotice.Controller.shouldShowOnLaunch(store, 100),
-                "TvOfficialNotice: fresh install shows official notice once");
+                "TvOfficialNotice: legacy helper accepts empty state");
         TvOfficialNotice.Controller.markSeen(store, 100);
         check(
                 !TvOfficialNotice.Controller.shouldShowOnLaunch(store, 100),
                 "TvOfficialNotice: second launch suppresses official notice after markSeen");
         check(
                 TvOfficialNotice.Controller.shouldShowOnLaunch(store, 101),
-                "TvOfficialNotice: upgrading to a new versionCode re-shows post-update notice once");
+                "TvOfficialNotice: legacy helper accepts an unseen versionCode");
         TvOfficialNotice.Controller.resetForTest(store);
         check(
                 TvOfficialNotice.Controller.shouldShowOnLaunch(store, 100),
-                "TvOfficialNotice: resetForTest re-enables first-launch notice");
+                "TvOfficialNotice: resetForTest clears legacy seen state");
         check(
                 "PILIPALA来信".equals(TvOfficialNotice.AUTHOR_SOCIAL_NAME)
                         && TvOfficialNotice.AUTHOR_SOCIAL_PLATFORMS.contains("小红书")
@@ -4297,14 +4298,22 @@ public final class TvPlaybackMultiSourceChecks {
                         && TvOfficialNotice.SECURITY_REMINDER.contains(
                                 TvOfficialNotice.OFFICIAL_SITE_DISPLAY),
                 "TvOfficialNotice: official website, community group/donate links, and anti-scam reminder present");
+        // Old registry tags can resolve a category without rendering corresponding rows.
+        Path tvSrc = Paths.get("android-tv/src/main/java/com/cloud/movie/tv");
+        String settings = Files.readString(tvSrc.resolve("SettingsScreen.java"));
+        String about = settings.substring(
+                settings.indexOf("private void tvDataSyncRows()"), settings.indexOf("void decoders()"));
+        String update = Files.readString(tvSrc.resolve("UpdateScreen.java"));
         check(
-                TvSettingsRegistry.CAT_UPDATES_DIAG.equals(
-                                TvSettingsRegistry.categoryIdForRowTag(
-                                        TvOfficialNotice.SETTINGS_ROW_TAG))
-                        && TvSettingsRegistry.CAT_UPDATES_DIAG.equals(
-                                TvSettingsRegistry.categoryIdForRowTag(
-                                        TvOfficialNotice.DONATE_ROW_TAG)),
-                "TvOfficialNotice: contact/group and donate rows registered under updates_diag");
+                TvSettingsRegistry.CAT_DATA_SYNC.equals(
+                                TvSettingsRegistry.categoryIdForRowTag("settings-update-action"))
+                        && about.contains("tvUpdateControls();")
+                        && !about.contains("TvOfficialNotice.")
+                        && !about.contains("backupRows();")
+                        && !Files.readString(tvSrc.resolve("MainActivity.java")).contains("TvOfficialNotice.")
+                        && !update.contains("TvOfficialNotice.")
+                        && !update.contains("sponsorEntry"),
+                "CloudTV TV retains updates but removes startup, contact and sponsorship actions");
         check(Prefs.KEYS.length == 46, "TvOfficialNotice: Prefs.KEYS remains strictly 46");
     }
 
@@ -5302,6 +5311,51 @@ public final class TvPlaybackMultiSourceChecks {
         System.out.println("PASS website-only production backup restore");
     }
 
+    private static final class FailedDecoder extends MoviePlayer {
+        int releases;
+        MainActivity host;
+        FailedDecoder() { super(null, false); }
+        @Override public void release() {
+            releases++;
+            if (host.player == this || host.prepared || host.playing) throw new AssertionError("decoder still owned");
+            throw new IllegalStateException("fixture: codec teardown failed");
+        }
+    }
+
+    private static void testFailedDecoderRelease(File root) throws Exception {
+        MainActivity a = makeMockActivity(root);
+        Class<?> type = Class.forName("sun.misc.Unsafe");
+        java.lang.reflect.Field field = type.getDeclaredField("theUnsafe");
+        field.setAccessible(true);
+        Object allocator = field.get(null);
+        java.lang.reflect.Method allocate = type.getMethod("allocateInstance", Class.class);
+        FailedDecoder old = (FailedDecoder) allocate.invoke(allocator, FailedDecoder.class);
+        FailedDecoder next = (FailedDecoder) allocate.invoke(allocator, FailedDecoder.class);
+        old.host = next.host = a;
+        TvDanmuPlayback playback = new TvDanmuPlayback(a);
+        for (String name : new String[]{"seekGesture", "tvDanmu", "seekBatch", "ui"}) {
+            java.lang.reflect.Field f = MainActivity.class.getDeclaredField(name);
+            f.setAccessible(true);
+            f.set(a, name.equals("seekGesture") ? new SeekGesture()
+                    : name.equals("seekBatch") ? new TvSeekBatch()
+                    : name.equals("ui") ? new android.os.Handler(android.os.Looper.getMainLooper()) : playback);
+        }
+        java.lang.reflect.Method fail = PlaybackController.class.getDeclaredMethod("releaseFailedVod",
+                MainActivity.class, MoviePlayer.class);
+        fail.setAccessible(true);
+        a.player = old; a.prepared = a.playing = true;
+        Cms.Episode original = a.activeEpisode = new Cms.Episode();
+        try {
+            fail.invoke(null, a, old);
+            check(old.releases == 1 && a.player == null && !a.prepared && !a.playing
+                    && a.activeEpisode == original, "Terminal VOD failure detaches decoder but preserves retry identity");
+            a.player = next;
+            fail.invoke(null, a, old);
+            check(a.player == next && next.releases == 0 && old.releases == 1,
+                    "Stale failure does not release the replacement decoder");
+        } finally { playback.close(); }
+    }
+
     public static void main(String[] args) throws Exception {
         if (args.length > 1 && "--website-only".equals(args[1])) {
             testWebsiteOnlyBackupRestore(new File(args[0]));
@@ -5309,6 +5363,7 @@ public final class TvPlaybackMultiSourceChecks {
         }
         boolean legacyArchive = args.length > 1 && "--legacy-archive".equals(args[1]);
         if (!legacyArchive) {
+            testFailedDecoderRelease(new File(args[0]));
             testPendingSourceDetail();
             testPlaybackFallbackProbeLimit();
             testExpiredPlaybackRecovery();

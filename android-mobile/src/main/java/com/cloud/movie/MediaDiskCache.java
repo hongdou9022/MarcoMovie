@@ -1163,12 +1163,17 @@ public final class MediaDiskCache {
 
     static UpstreamCall openUpstreamCall(
             String rawUrl, Map<String, String> headers, String rangeHeader) throws IOException {
+        return openUpstreamCall(rawUrl, headers, rangeHeader, MoviePlayer.mediaHttpClient());
+    }
+
+    static UpstreamCall openUpstreamCall(
+            String rawUrl, Map<String, String> headers, String rangeHeader, OkHttpClient client)
+            throws IOException {
         String normalized = ProxyAddress.normalizeMediaHttpUrl(rawUrl);
         if (!Cms.isHttp(normalized)) {
             throw new IOException("不支持的媒体地址");
         }
         RequestScope.checkCurrent();
-        OkHttpClient client = MoviePlayer.mediaHttpClient();
         Request.Builder rb = new Request.Builder().url(normalized);
         boolean hasUa = false;
         String referer = null;

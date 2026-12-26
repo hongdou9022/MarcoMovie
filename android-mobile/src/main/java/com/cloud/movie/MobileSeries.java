@@ -21,11 +21,8 @@ final class MobileSeries {
     MobileSeries(MainActivity a) {
         this.a=a;
         session=CloudTvSession.get(a);
-        String owner="";
-        synchronized(session) {
-            generation=session.generation();
-            if (!a.privateMode) try { owner=session.owner(); } catch(Exception offline) { /* local only */ }
-        }
+        generation=session.generation();
+        String owner=a.privateMode?"":session.ownerAt(generation);
         signed=!owner.isEmpty();
         SharedPreferences p=a.getSharedPreferences("series_schedule_v1."+
                 (a.privateMode?"private":signed?owner:"guest"),0);
@@ -59,7 +56,8 @@ final class MobileSeries {
     }
 
     boolean valid() {
-        return !a.privateMode && !a.isDestroyed() && !a.isFinishing() && generation==session.generation();
+        return !a.privateMode && !a.isDestroyed() && !a.isFinishing()
+                && generation==session.generation() && signed==!session.username().isEmpty();
     }
     private JSONObject exchange(JSONObject body,long revision) throws Exception {
         if (!valid()) throw new java.io.IOException();
@@ -88,7 +86,7 @@ final class MobileSeries {
     }
     private Cms.Site site(Entry entry) {
         if (!entry.site.isEmpty() && a.config!=null) for (Cms.Site site:a.config.sites)
-            if (entry.site.equals(CloudTvManagedSites.wireKey(site))
+            if (CloudTvManagedSites.matchesPublished(site,entry.site)
                     && CloudTvManagedSites.managed(a,site) && MobileWebsiteSources.allowed(site)) return site;
         return null;
     }
@@ -185,7 +183,7 @@ final class MobileSeries {
         if (!valid() || video==null || video.title==null) return;
         Entry entry=store.find(video.title);
         if (entry!=null && matches(entry,video) && !entry.site.isEmpty()
-                && entry.site.equals(CloudTvManagedSites.wireKey(site)) && entry.vod.equals(video.id))
+                && CloudTvManagedSites.matchesPublished(site,entry.site) && entry.vod.equals(video.id))
             store.observe(entry,count(video),true);
     }
     boolean save(Entry before,String title,int days,Cms.Site site,Cms.Video video) {

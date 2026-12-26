@@ -21,7 +21,13 @@ final class MobileHistorySettings {
             MobileRootShell.librarySubTab = 0;
             MobileRootShell.openTab(a, MobileRootShell.TAB_LIBRARY);
         });
-        ViewingLibrary.addHistoryActions(a, updated, labels, actions);
+        ViewingLibrary.addHistoryActions(a, updated, labels, actions, () -> {
+            if (current(a, generation)) display(a, updated, generation, labels, actions);
+        });
+    }
+
+    private static void display(MainActivity a, Runnable updated, long generation,
+            List<String> labels, List<Runnable> actions) {
         labels.add("清空本机观看记录");
         actions.add(() -> MobileBottomSheet.showConfirm(
                 a, "清空本机观看记录？", "只清除本机历史，保留网站记录、收藏和下载。网站记录可能会再次显示。",

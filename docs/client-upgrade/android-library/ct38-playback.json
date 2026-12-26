@@ -1,0 +1,791 @@
+{
+  "date": "2026-12-26",
+  "fixture": "scripts/ct38",
+  "targets": {
+    "mobile": {
+      "baselineCt37": {
+        "control": {
+          "rendered": true,
+          "playlists": 2,
+          "segments": 1,
+          "ranges": 1,
+          "waitMs": -1,
+          "peerDrop": 0,
+          "serverError": 0,
+          "firstMs": 173,
+          "preparedMs": 194,
+          "frames": 10,
+          "positionMs": 318,
+          "releaseMs": 3,
+          "playbackError": 0
+        },
+        "wrapped": {
+          "rendered": true,
+          "playlists": 2,
+          "segments": 1,
+          "ranges": 1,
+          "waitMs": -1,
+          "peerDrop": 0,
+          "serverError": 0,
+          "firstMs": 66,
+          "preparedMs": 75,
+          "frames": 10,
+          "positionMs": 339,
+          "releaseMs": 2,
+          "playbackError": 0
+        },
+        "fast": {
+          "rendered": true,
+          "playlists": 2,
+          "segments": 1,
+          "ranges": 1,
+          "waitMs": -1,
+          "peerDrop": 0,
+          "serverError": 0,
+          "firstMs": 89,
+          "preparedMs": 91,
+          "frames": 9,
+          "positionMs": 313,
+          "releaseMs": 2,
+          "playbackError": 0
+        },
+        "switches": {
+          "switches": 4,
+          "requested": 4,
+          "slowPlaylists": 8,
+          "slowSegments": 8,
+          "slowRanges": 8,
+          "canceled": 0,
+          "maxCancelMs": -1,
+          "maxReleaseMs": 1,
+          "late": 0
+        },
+        "recover": {
+          "rendered": false,
+          "playlists": 2,
+          "segments": 2,
+          "ranges": 2,
+          "waitMs": -1,
+          "peerDrop": 0,
+          "serverError": 0,
+          "firstMs": 14380,
+          "preparedMs": 14386,
+          "frames": 10,
+          "positionMs": 314,
+          "releaseMs": 5,
+          "playbackError": 0
+        }
+      },
+      "seekAfterTimelineCallback": {
+        "resume_7000": {
+          "hintMs": 7000,
+          "delayMs": 3500,
+          "hintApi": "set",
+          "atHint": true,
+          "duration": 12000,
+          "preparedPos": 7000,
+          "firstImageMs": 3666,
+          "firstImagePos": 7000,
+          "firstRequests": 1,
+          "secondRequests": 1,
+          "firstSent": 1,
+          "firstCanceled": 0,
+          "firstRequestMs": 32,
+          "firstCancelMs": -1,
+          "secondRequestMs": 3590,
+          "secondSentMs": 3590,
+          "reason": "stale_first_segment"
+        }
+      },
+      "beforeReadTimeoutChange": {
+        "secondSegmentAfterReady": {
+          "readyFirst": true,
+          "gate": true,
+          "gateExpired": false,
+          "readyMs": 257,
+          "firstRequests": 1,
+          "secondRequests": 1,
+          "secondRequestMs": 264,
+          "peerCloseAfterMs": -1,
+          "retryAfterMs": -1,
+          "natural": true,
+          "secondSentMs": 14279,
+          "preRetryPos": 5826,
+          "secondPos": 6133,
+          "advancedMs": 14924,
+          "reason": "natural_14s_response"
+        }
+      },
+      "current": {
+        "secondSegmentAfterReady": {
+          "readyFirst": true,
+          "gate": true,
+          "gateExpired": false,
+          "readyMs": 261,
+          "firstRequests": 1,
+          "secondRequests": 2,
+          "secondRequestMs": 269,
+          "peerCloseAfterMs": 8001,
+          "retryAfterMs": 8514,
+          "natural": false,
+          "secondSentMs": 8783,
+          "preRetryPos": 5826,
+          "secondPos": 6114,
+          "advancedMs": 9404,
+          "reason": "none"
+        },
+        "resume_7000": {
+          "hintMs": 7000,
+          "delayMs": 3500,
+          "hintApi": "set",
+          "atHint": true,
+          "duration": 12000,
+          "preparedPos": 7000,
+          "firstImageMs": 366,
+          "firstImagePos": 7000,
+          "firstRequests": 0,
+          "secondRequests": 1,
+          "firstSent": 0,
+          "firstCanceled": 0,
+          "firstRequestMs": -1,
+          "firstCancelMs": -1,
+          "secondRequestMs": 91,
+          "secondSentMs": 92,
+          "reason": "none"
+        },
+        "resume_-1": {
+          "hintMs": -1,
+          "delayMs": 3500,
+          "hintApi": "disabled",
+          "atHint": "none",
+          "duration": 12000,
+          "preparedPos": 0,
+          "firstImageMs": 3780,
+          "firstImagePos": 0,
+          "firstRequests": 1,
+          "secondRequests": 1,
+          "firstSent": 1,
+          "firstCanceled": 0,
+          "firstRequestMs": 83,
+          "firstCancelMs": -1,
+          "secondRequestMs": 3720,
+          "secondSentMs": 3720,
+          "reason": "none"
+        },
+        "resume_14000": {
+          "hintMs": 14000,
+          "delayMs": 3500,
+          "hintApi": "set",
+          "atHint": false,
+          "duration": 12000,
+          "preparedPos": 0,
+          "firstImageMs": 3779,
+          "firstImagePos": 0,
+          "firstRequests": 1,
+          "secondRequests": 1,
+          "firstSent": 1,
+          "firstCanceled": 0,
+          "firstRequestMs": 89,
+          "firstCancelMs": -1,
+          "secondRequestMs": 3719,
+          "secondSentMs": 3719,
+          "reason": "none"
+        },
+        "resume_11000": {
+          "hintMs": 11000,
+          "delayMs": 3500,
+          "hintApi": "set",
+          "atHint": false,
+          "duration": 12000,
+          "preparedPos": 0,
+          "firstImageMs": 3702,
+          "firstImagePos": 0,
+          "firstRequests": 1,
+          "secondRequests": 1,
+          "firstSent": 1,
+          "firstCanceled": 0,
+          "firstRequestMs": 63,
+          "firstCancelMs": -1,
+          "secondRequestMs": 3667,
+          "secondSentMs": 3667,
+          "reason": "none"
+        },
+        "control": {
+          "rendered": true,
+          "playlists": 1,
+          "segments": 1,
+          "ranges": 0,
+          "waitMs": -1,
+          "peerDrop": 0,
+          "serverError": 0,
+          "firstMs": 187,
+          "preparedMs": 204,
+          "frames": 10,
+          "positionMs": 327,
+          "releaseMs": 4,
+          "playbackError": 0
+        },
+        "wrapped": {
+          "rendered": true,
+          "playlists": 1,
+          "segments": 1,
+          "ranges": 0,
+          "waitMs": -1,
+          "peerDrop": 0,
+          "serverError": 0,
+          "firstMs": 66,
+          "preparedMs": 77,
+          "frames": 9,
+          "positionMs": 300,
+          "releaseMs": 2,
+          "playbackError": 0
+        },
+        "fast": {
+          "rendered": true,
+          "playlists": 1,
+          "segments": 1,
+          "ranges": 0,
+          "waitMs": -1,
+          "peerDrop": 0,
+          "serverError": 0,
+          "firstMs": 64,
+          "preparedMs": 67,
+          "frames": 10,
+          "positionMs": 350,
+          "releaseMs": 4,
+          "playbackError": 0
+        },
+        "switches": {
+          "switches": 20,
+          "requested": 20,
+          "slowPlaylists": 20,
+          "slowSegments": 20,
+          "slowRanges": 0,
+          "canceled": 20,
+          "maxCancelMs": 1,
+          "maxReleaseMs": 2,
+          "late": 0
+        },
+        "recover": {
+          "rendered": true,
+          "playlists": 1,
+          "segments": 2,
+          "ranges": 0,
+          "waitMs": 8002,
+          "peerDrop": 1,
+          "serverError": 0,
+          "firstMs": 8521,
+          "preparedMs": 8535,
+          "frames": 9,
+          "positionMs": 312,
+          "releaseMs": 14,
+          "playbackError": 0
+        }
+      },
+      "coldLaunchesForegroundAfter5s": [
+        {
+          "launchMs": 254,
+          "constructorPairs": 1
+        },
+        {
+          "launchMs": 204,
+          "constructorPairs": 1
+        },
+        {
+          "launchMs": 195,
+          "constructorPairs": 1
+        },
+        {
+          "launchMs": 199,
+          "constructorPairs": 1
+        },
+        {
+          "launchMs": 236,
+          "constructorPairs": 1
+        }
+      ]
+    },
+    "tv": {
+      "baselineCt37": {
+        "control": {
+          "rendered": true,
+          "playlists": 2,
+          "segments": 1,
+          "ranges": 1,
+          "waitMs": -1,
+          "peerDrop": 0,
+          "serverError": 0,
+          "firstMs": 91,
+          "preparedMs": 118,
+          "frames": 9,
+          "positionMs": 313,
+          "releaseMs": 4,
+          "playbackError": 0
+        },
+        "wrapped": {
+          "rendered": true,
+          "playlists": 2,
+          "segments": 1,
+          "ranges": 1,
+          "waitMs": -1,
+          "peerDrop": 0,
+          "serverError": 0,
+          "firstMs": 96,
+          "preparedMs": 100,
+          "frames": 9,
+          "positionMs": 323,
+          "releaseMs": 4,
+          "playbackError": 0
+        },
+        "fast": {
+          "rendered": false,
+          "playlists": 0,
+          "segments": 0,
+          "ranges": 0,
+          "waitMs": -1,
+          "peerDrop": 0,
+          "serverError": 0,
+          "firstMs": -1,
+          "preparedMs": -1,
+          "frames": 0,
+          "positionMs": 0,
+          "releaseMs": 1,
+          "playbackError": 0
+        },
+        "switches": {
+          "switches": 4,
+          "requested": 4,
+          "slowPlaylists": 8,
+          "slowSegments": 4,
+          "slowRanges": 4,
+          "canceled": 0,
+          "maxCancelMs": -1,
+          "maxReleaseMs": 1,
+          "late": 0
+        },
+        "recover": {
+          "rendered": false,
+          "playlists": 3,
+          "segments": 1,
+          "ranges": 1,
+          "waitMs": -1,
+          "peerDrop": 0,
+          "serverError": 0,
+          "firstMs": -1,
+          "preparedMs": -1,
+          "frames": 0,
+          "positionMs": 0,
+          "releaseMs": 1,
+          "playbackError": 0
+        }
+      },
+      "seekAfterTimelineCallback": {
+        "resume_7000": {
+          "hintMs": 7000,
+          "delayMs": 3500,
+          "hintApi": "set",
+          "atHint": true,
+          "duration": 12000,
+          "preparedPos": 7000,
+          "firstImageMs": 3649,
+          "firstImagePos": 7000,
+          "firstRequests": 1,
+          "secondRequests": 1,
+          "firstSent": 1,
+          "firstCanceled": 0,
+          "firstRequestMs": 38,
+          "firstCancelMs": -1,
+          "secondRequestMs": 3552,
+          "secondSentMs": 3552,
+          "reason": "stale_first_segment"
+        }
+      },
+      "beforeReadTimeoutChange": {
+        "secondSegmentAfterReady": {
+          "readyFirst": true,
+          "gate": true,
+          "gateExpired": false,
+          "readyMs": 210,
+          "firstRequests": 1,
+          "secondRequests": 1,
+          "secondRequestMs": 215,
+          "peerCloseAfterMs": -1,
+          "retryAfterMs": -1,
+          "natural": true,
+          "secondSentMs": 14226,
+          "preRetryPos": 5774,
+          "secondPos": 6149,
+          "advancedMs": 14928,
+          "reason": "natural_14s_response"
+        }
+      },
+      "current": {
+        "secondSegmentAfterReady": {
+          "readyFirst": true,
+          "gate": true,
+          "gateExpired": false,
+          "readyMs": 179,
+          "firstRequests": 1,
+          "secondRequests": 2,
+          "secondRequestMs": 191,
+          "peerCloseAfterMs": 8001,
+          "retryAfterMs": 8511,
+          "natural": false,
+          "secondSentMs": 8702,
+          "preRetryPos": 5764,
+          "secondPos": 6117,
+          "advancedMs": 9399,
+          "reason": "none"
+        },
+        "resume_7000": {
+          "hintMs": 7000,
+          "delayMs": 3500,
+          "hintApi": "set",
+          "atHint": true,
+          "duration": 12000,
+          "preparedPos": 7000,
+          "firstImageMs": 249,
+          "firstImagePos": 7000,
+          "firstRequests": 0,
+          "secondRequests": 1,
+          "firstSent": 0,
+          "firstCanceled": 0,
+          "firstRequestMs": -1,
+          "firstCancelMs": -1,
+          "secondRequestMs": 88,
+          "secondSentMs": 88,
+          "reason": "none"
+        },
+        "resume_-1": {
+          "hintMs": -1,
+          "delayMs": 3500,
+          "hintApi": "disabled",
+          "atHint": "none",
+          "duration": 12000,
+          "preparedPos": 0,
+          "firstImageMs": 3794,
+          "firstImagePos": 0,
+          "firstRequests": 1,
+          "secondRequests": 1,
+          "firstSent": 1,
+          "firstCanceled": 0,
+          "firstRequestMs": 105,
+          "firstCancelMs": -1,
+          "secondRequestMs": 3708,
+          "secondSentMs": 3708,
+          "reason": "none"
+        },
+        "resume_14000": {
+          "hintMs": 14000,
+          "delayMs": 3500,
+          "hintApi": "set",
+          "atHint": false,
+          "duration": 12000,
+          "preparedPos": 0,
+          "firstImageMs": 3701,
+          "firstImagePos": 0,
+          "firstRequests": 1,
+          "secondRequests": 1,
+          "firstSent": 1,
+          "firstCanceled": 0,
+          "firstRequestMs": 90,
+          "firstCancelMs": -1,
+          "secondRequestMs": 3654,
+          "secondSentMs": 3654,
+          "reason": "none"
+        },
+        "resume_11000": {
+          "hintMs": 11000,
+          "delayMs": 3500,
+          "hintApi": "set",
+          "atHint": false,
+          "duration": 12000,
+          "preparedPos": 0,
+          "firstImageMs": 3651,
+          "firstImagePos": 0,
+          "firstRequests": 1,
+          "secondRequests": 1,
+          "firstSent": 1,
+          "firstCanceled": 0,
+          "firstRequestMs": 60,
+          "firstCancelMs": -1,
+          "secondRequestMs": 3609,
+          "secondSentMs": 3609,
+          "reason": "none"
+        },
+        "control": {
+          "rendered": true,
+          "playlists": 1,
+          "segments": 1,
+          "ranges": 0,
+          "waitMs": -1,
+          "peerDrop": 0,
+          "serverError": 0,
+          "firstMs": 120,
+          "preparedMs": 151,
+          "frames": 10,
+          "positionMs": 341,
+          "releaseMs": 14,
+          "playbackError": 0
+        },
+        "wrapped": {
+          "rendered": true,
+          "playlists": 1,
+          "segments": 1,
+          "ranges": 0,
+          "waitMs": -1,
+          "peerDrop": 0,
+          "serverError": 0,
+          "firstMs": 78,
+          "preparedMs": 89,
+          "frames": 10,
+          "positionMs": 328,
+          "releaseMs": 9,
+          "playbackError": 0
+        },
+        "fast": {
+          "rendered": true,
+          "playlists": 1,
+          "segments": 1,
+          "ranges": 0,
+          "waitMs": -1,
+          "peerDrop": 0,
+          "serverError": 0,
+          "firstMs": 91,
+          "preparedMs": 94,
+          "frames": 10,
+          "positionMs": 314,
+          "releaseMs": 6,
+          "playbackError": 0
+        },
+        "switches": {
+          "switches": 20,
+          "requested": 20,
+          "slowPlaylists": 20,
+          "slowSegments": 20,
+          "slowRanges": 0,
+          "canceled": 20,
+          "maxCancelMs": 1,
+          "maxReleaseMs": 2,
+          "late": 0
+        },
+        "recover": {
+          "rendered": true,
+          "playlists": 1,
+          "segments": 2,
+          "ranges": 0,
+          "waitMs": 8002,
+          "peerDrop": 1,
+          "serverError": 0,
+          "firstMs": 8527,
+          "preparedMs": 8534,
+          "frames": 10,
+          "positionMs": 318,
+          "releaseMs": 9,
+          "playbackError": 0
+        }
+      },
+      "coldLaunchesForegroundAfter5s": [
+        {
+          "launchMs": 308,
+          "constructorPairs": 0
+        },
+        {
+          "launchMs": 244,
+          "constructorPairs": 1
+        },
+        {
+          "launchMs": 232,
+          "constructorPairs": 0
+        },
+        {
+          "launchMs": 245,
+          "constructorPairs": 1
+        },
+        {
+          "launchMs": 288,
+          "constructorPairs": 0
+        }
+      ]
+    }
+  },
+  "mobileReal": [
+    {
+      "build": "intermediate",
+      "correctSelections": 20,
+      "finalEpisode": 2,
+      "newPlayers": null,
+      "firstOfThreeSamplesSeconds": null,
+      "samples": [
+        {
+          "elapsed": 0.9,
+          "ep": 2,
+          "audio": false,
+          "motion": 0,
+          "std": 64
+        },
+        {
+          "elapsed": 1.77,
+          "ep": 2,
+          "audio": false,
+          "motion": 0.0,
+          "std": 64
+        },
+        {
+          "elapsed": 2.65,
+          "ep": 2,
+          "audio": false,
+          "motion": 0.0,
+          "std": 64
+        },
+        {
+          "elapsed": 3.51,
+          "ep": 2,
+          "audio": false,
+          "motion": 0.0,
+          "std": 64
+        },
+        {
+          "elapsed": 45.55,
+          "ep": 2,
+          "audio": false,
+          "motion": 0.0,
+          "std": 63
+        },
+        {
+          "elapsed": 46.4,
+          "ep": 2,
+          "audio": false,
+          "motion": 0.0,
+          "std": 63
+        },
+        {
+          "elapsed": 47.26,
+          "ep": 2,
+          "audio": false,
+          "motion": 0.0,
+          "std": 63
+        },
+        {
+          "elapsed": 48.12,
+          "ep": 2,
+          "audio": true,
+          "motion": 0.0,
+          "std": 63
+        }
+      ],
+      "observations": 56
+    },
+    {
+      "build": "current",
+      "correctSelections": 20,
+      "finalEpisode": 2,
+      "newPlayers": 2,
+      "firstOfThreeSamplesSeconds": 3.55,
+      "samples": [
+        {
+          "elapsed": 0.89,
+          "ep": 2,
+          "audio": false,
+          "motion": 0,
+          "std": 43
+        },
+        {
+          "elapsed": 1.77,
+          "ep": 2,
+          "audio": false,
+          "motion": 3.31,
+          "std": 41
+        },
+        {
+          "elapsed": 2.66,
+          "ep": 2,
+          "audio": false,
+          "motion": 0.0,
+          "std": 41
+        },
+        {
+          "elapsed": 3.55,
+          "ep": 2,
+          "audio": true,
+          "motion": 5.5,
+          "std": 39
+        },
+        {
+          "elapsed": 4.43,
+          "ep": 2,
+          "audio": true,
+          "motion": 9.41,
+          "std": 40
+        },
+        {
+          "elapsed": 5.3,
+          "ep": 2,
+          "audio": true,
+          "motion": 6.97,
+          "std": 40
+        }
+      ],
+      "observations": 6
+    },
+    {
+      "build": "current",
+      "correctSelections": 20,
+      "finalEpisode": 2,
+      "newPlayers": 2,
+      "firstOfThreeSamplesSeconds": 4.32,
+      "samples": [
+        {
+          "elapsed": 0.84,
+          "ep": 2,
+          "audio": false,
+          "motion": 0,
+          "std": 46
+        },
+        {
+          "elapsed": 1.7,
+          "ep": 2,
+          "audio": false,
+          "motion": 3.85,
+          "std": 45
+        },
+        {
+          "elapsed": 2.56,
+          "ep": 2,
+          "audio": false,
+          "motion": 0.0,
+          "std": 45
+        },
+        {
+          "elapsed": 3.46,
+          "ep": 2,
+          "audio": false,
+          "motion": 0.0,
+          "std": 45
+        },
+        {
+          "elapsed": 4.32,
+          "ep": 2,
+          "audio": true,
+          "motion": 56.17,
+          "std": 45
+        },
+        {
+          "elapsed": 5.16,
+          "ep": 2,
+          "audio": true,
+          "motion": 24.14,
+          "std": 52
+        },
+        {
+          "elapsed": 6.01,
+          "ep": 2,
+          "audio": true,
+          "motion": 39.75,
+          "std": 44
+        }
+      ],
+      "observations": 7
+    }
+  ]
+}

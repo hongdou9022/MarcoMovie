@@ -9,59 +9,25 @@ public final class UpdateLayoutChecks {
     }
 
     static void bad(String value) {
-        check(!UpdatePolicy.apkUrl(value), "reject " + value);
+        check(!UpdatePolicy.editionUrl(value, "0.4.12", false), "reject " + value);
     }
 
     public static void main(String[] args) throws Exception {
         String hash = new String(new char[64]).replace('\0', 'a');
-        String[] urls = UpdatePolicy.downloads("0.4.12");
-        check(
-                urls[0].equals("https://marcotv.wlj9919.top/movie/MarcoMovie-0.4.12-preview.apk"),
-                "mirror path");
-        check(
-                urls[1].equals(
-                        "https://github.com/Pilipala9919/MarcoMovie/releases/download/v0.4.12-preview/MarcoMovie-0.4.12-preview.apk"),
-                "official path");
-        String[] mobileUrls = UpdatePolicy.downloads("0.4.12", true);
-        for (String url : mobileUrls) {
-            check(url.endsWith("-mobile.apk"), "mobile route stays mobile");
-            UpdatePolicy.validate(25, "0.4.12", 23, 1000, hash, url, true, "preview", true);
-            boolean rejected = false;
-            try {
-                UpdatePolicy.validate(25, "0.4.12", 23, 1000, hash, url, true, "preview", false);
-            } catch (Exception expected) {
-                rejected = true;
-            }
-            check(rejected, "TV refuses mobile artifact");
-        }
-        boolean rejectedTv = false;
-        try {
-            UpdatePolicy.validate(25, "0.4.12", 23, 1000, hash, urls[0], true, "preview", true);
-        } catch (Exception expected) {
-            rejectedTv = true;
-        }
-        check(rejectedTv, "mobile refuses TV artifact");
+        String[] urls = {UpdatePolicy.artifact("0.4.12",false,"arm64-v8a"),
+                UpdatePolicy.artifact("0.4.12",false,"armeabi-v7a")};
         for (String url : urls) {
-            check(UpdatePolicy.apkUrl(url), "allowed APK");
-            UpdatePolicy.validate(25, "0.4.12", 23, 1000, hash, url, true, "preview");
-            count++;
+            check(UpdatePolicy.editionUrl(url, "0.4.12", false), "exact TV release");
+            check(!UpdatePolicy.editionUrl(url, "0.4.12", true), "strict edition");
+            check(UpdatePolicy.transferUrl(url), "release transfer");
+            for (String bad : new String[]{url.replace("https:", "http:"), url+"?q=1",
+                    url+"#fragment", url.replace("github.com", "github.com.evil"),
+                    url.replace("/download/", "/../download/"), url.replace("hongdou9022", "other"),
+                    url.replace("github.com","name@github.com"), url.replace("github.com","github.com:443")})
+                bad(bad);
         }
-        for (String url :
-                new String[] {
-                    urls[0].replace("https:", "http:"),
-                    urls[0] + "?q=1",
-                    urls[0] + "#fragment",
-                    urls[0].replace(".top/", ".top.evil/"),
-                    urls[0].replace("/movie/", "/../movie/"),
-                    urls[0].replace("/movie/", "/%6dovie/"),
-                    urls[1].replace("Pilipala9919", "other"),
-                    urls[1].replace("github.com", "name@github.com"),
-                    urls[1].replace("github.com", "github.com:443")
-                }) bad(url);
-        check(
-                UpdatePolicy.feeds("preview")[1].equals(
-                        "https://raw.githubusercontent.com/Pilipala9919/mtv/main/movie/updates/preview.json"),
-                "feed fallback");
+        check(!UpdatePolicy.transferUrl("https://github.com/other/repo/releases/download/x"),
+                "unrelated release rejected");
         check(
                 UpdatePolicy.transferUrl(
                         "https://release-assets.githubusercontent.com/test?token=sample"),
@@ -77,7 +43,7 @@ public final class UpdateLayoutChecks {
                         23,
                         mode == 1 ? 0 : 1000,
                         mode == 2 ? "invalid" : hash,
-                        mode == 3 ? UpdatePolicy.downloads("0.4.11")[0] : urls[0],
+                        mode == 3 ? UpdatePolicy.artifact("0.4.11",false,"arm64-v8a") : urls[0],
                         true,
                         mode == 4 ? "stable" : "preview");
             } catch (IllegalArgumentException expected) {

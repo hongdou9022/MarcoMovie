@@ -63,8 +63,123 @@ public final class LocalProxyRangeChecks {
         return Long.parseLong(range.substring(6, dash).trim());
     }
 
+
+    private static final okhttp3.OkHttpClient HLS_CLIENT = new okhttp3.OkHttpClient.Builder()
+            .readTimeout(4, java.util.concurrent.TimeUnit.SECONDS)
+            .retryOnConnectionFailure(false).build();
+
+    private static DataSource hlsData() {
+        return new MoviePlayer.ChunkedProxyDataSource.Factory(
+                new androidx.media3.datasource.okhttp.OkHttpDataSource.Factory(HLS_CLIENT))
+                .createDataSource();
+    }
+
+    private static byte[] hlsRead(String url, long start, long length) throws Exception {
+        DataSource source = hlsData();
+        ByteArrayOutputStream out = new ByteArrayOutputStream();
+        try {
+            source.open(new DataSpec(Uri.parse(url), start, length));
+            byte[] buf = new byte[1024];
+            int n;
+            while ((n = source.read(buf, 0, buf.length)) >= 0) out.write(buf, 0, n);
+            return out.toByteArray();
+        } finally {
+            source.close();
+        }
+    }
+
+    private static void testHlsPlaybackRequests() throws Exception {
+        byte[] wrapped = new byte[87 + 188 * 12];
+        for (int i = 0; i < 12; i++) {
+            wrapped[87 + i * 188] = 0x47;
+            wrapped[88 + i * 188] = (byte) (i + 1);
+        }
+        byte[] ts = java.util.Arrays.copyOfRange(wrapped, 87, wrapped.length);
+        com.sun.net.httpserver.HttpServer server = com.sun.net.httpserver.HttpServer.create(
+                new java.net.InetSocketAddress("127.0.0.1", 0), 0);
+        AtomicInteger unexpectedRange = new AtomicInteger(), explicitRange = new AtomicInteger();
+        java.util.concurrent.CountDownLatch pause = new java.util.concurrent.CountDownLatch(1);
+        java.util.concurrent.ExecutorService network = java.util.concurrent.Executors.newCachedThreadPool();
+        server.setExecutor(network);
+        server.createContext("/index.m3u8", x -> {
+            if (x.getRequestHeaders().getFirst("Range") != null) unexpectedRange.incrementAndGet();
+            byte[] data = ("#EXTM3U\n#EXTINF:4,\nchunk.png\n#EXTINF:4,\nslow.ts\n#EXT-X-ENDLIST\n")
+                    .getBytes(StandardCharsets.UTF_8);
+            x.sendResponseHeaders(200, data.length);
+            try (OutputStream out = x.getResponseBody()) { out.write(data); }
+        });
+        server.createContext("/chunk.png", x -> {
+            String range = x.getRequestHeaders().getFirst("Range");
+            if ("bytes=87-274".equals(range)) explicitRange.incrementAndGet();
+            else if (range != null) unexpectedRange.incrementAndGet();
+            x.sendResponseHeaders(200, wrapped.length);
+            try (OutputStream out = x.getResponseBody()) { out.write(wrapped); }
+        });
+        server.createContext("/slow.ts", x -> {
+            x.sendResponseHeaders(200, ts.length);
+            try (OutputStream out = x.getResponseBody()) {
+                out.write(ts, 0, 940);
+                out.flush();
+                try { pause.await(10, java.util.concurrent.TimeUnit.SECONDS); }
+                catch (InterruptedException stop) { Thread.currentThread().interrupt(); }
+                out.write(ts, 940, ts.length - 940);
+            }
+        });
+        server.start();
+        try (LocalProxy proxy = new LocalProxy(null, new Cms.Config())) {
+            String remote = "http://127.0.0.1:" + server.getAddress().getPort() + "/index.m3u8";
+            String url = HlsStreamProxy.register(remote, Collections.emptyMap(), false);
+            HlsStreamProxy.Playback old = HlsStreamProxy.attach(url);
+            check(old != null && HlsStreamProxy.attach(remote) == null
+                            && HlsStreamProxy.attach(url + "x") == null,
+                    "only the registered local playlist owns preparation");
+            String[] parts = new String(hlsRead(url, 0, C.LENGTH_UNSET), StandardCharsets.UTF_8)
+                    .split("\n");
+            check(java.util.Arrays.equals(ts, hlsRead(parts[2], 0, C.LENGTH_UNSET)),
+                    "Media3 reads stripped TS bytes on the initial HLS request");
+            check(java.util.Arrays.equals(java.util.Arrays.copyOfRange(ts, 188, ts.length),
+                            hlsRead(parts[2], 188, C.LENGTH_UNSET)),
+                    "HLS retry resumes at the post-strip offset");
+            check(unexpectedRange.get() == 0, "no synthetic HLS range");
+            check(hlsRead(parts[2], 87, 188).length == 188 && explicitRange.get() == 1,
+                    "bounded HLS byte ranges pass through");
+            DataSource slow = hlsData();
+            try {
+                slow.open(new DataSpec(Uri.parse(parts[4]), 0, C.LENGTH_UNSET));
+                byte[] first = new byte[940];
+                check(slow.read(first, 0, first.length) > 0 && first[0] == 0x47,
+                        "initial TS bytes visible while rest of response is blocked");
+                HlsStreamProxy.Playback fresh = HlsStreamProxy.attach(url);
+                RequestScope successor = new RequestScope();
+                fresh.enter(successor);
+                long start = System.nanoTime();
+                old.close();
+                while (!proxy.activeRequests.isEmpty()
+                        && System.nanoTime() - start < 2000000000L) Thread.sleep(10);
+                check(proxy.activeRequests.isEmpty() && pause.getCount() == 1,
+                        "stalled proxy request leaves on release without waiting for upstream");
+                check(!successor.cancelled && fresh.session.playback == fresh,
+                        "releasing old player cannot detach replacement");
+                fresh.leave(successor);
+                fresh.close();
+                check(!successor.cancelled && fresh.session.playback == null,
+                        "completed requests no longer retained");
+            } finally {
+                pause.countDown();
+                slow.close();
+            }
+        } finally {
+            pause.countDown();
+            server.stop(0);
+            network.shutdownNow();
+            HLS_CLIENT.dispatcher().executorService().shutdown();
+        }
+    }
+
     public static void main(String[] args) throws Exception {
+        testHlsPlaybackRequests();
         testWoggAccountReaders();
+        testWebsiteAccountReader();
         testMediaOptionsKeepsProxyPrimaryForMkv();
         testKnownContainerDetection();
         testChunkedProxyEndToEndAndKeepAlive();
@@ -74,6 +189,53 @@ public final class LocalProxyRangeChecks {
         testClanUriAndApi23TlsSupport();
         testChunkedProxyTransientTruncationRecovery();
         System.out.println("ALL " + passed + " LocalProxy + ChunkedProxyDataSource checks passed.");
+    }
+
+    private static int responseStatus(String url) throws Exception {
+        java.net.HttpURLConnection conn =
+                (java.net.HttpURLConnection) new java.net.URL(url).openConnection();
+        try {
+            return conn.getResponseCode();
+        } finally {
+            conn.disconnect();
+        }
+    }
+
+    private static void testWebsiteAccountReader() throws Exception {
+        String cookie = "__pus=website-quark-fixture";
+        String scope = NetdiskStore.sha256Hex("managed-source");
+        MobileWebsiteDrives website = MobileWebsiteDrives.read(new JSONObject()
+                .put("schemaVersion", 1).put("revision", 1)
+                .put("drives", new JSONObject().put("quark", cookie)).toString(), "r1");
+        String ticket = "website-" + website.grant(scope, "quark");
+        // The fake resolver deliberately stays active after revocation. The file token must
+        // be independently invalidated, even if a legacy resolver would return a credential.
+        try (LocalProxy proxy = new LocalProxy(null, null, params -> null,
+                (app, cfg, params) -> null,
+                id -> ticket.equals(id) ? Collections.singletonMap("quark", cookie)
+                        : Collections.emptyMap())) {
+            MobileWebsiteDriveAccess.PanGrant grant = new MobileWebsiteDriveAccess.PanGrant(
+                    website, scope, proxy.server.getLocalPort());
+            String file = grant.pointers.getString("quark");
+            java.net.HttpURLConnection conn =
+                    (java.net.HttpURLConnection) new java.net.URL(file).openConnection();
+            try (InputStream stream = conn.getInputStream()) {
+                check(cookie.equals(new String(stream.readAllBytes(), StandardCharsets.UTF_8))
+                        && "no-store".equals(conn.getHeaderField("Cache-Control")),
+                        "website credential is readable through the selected non-cacheable link");
+            } finally {
+                conn.disconnect();
+            }
+            check(responseStatus(file.split("\\?")[0]) == 403
+                    && responseStatus(file + "&grant=again") == 403
+                    && responseStatus(file.replace("/quark?", "/uc?")) == 403,
+                    "website route rejects bare, duplicate and cross-drive grants");
+            String proxyUrl = "http://127.0.0.1:" + proxy.server.getLocalPort()
+                    + "/proxy?do=video&_ct_pan=" + grant.loaderId("proxy");
+            check(responseStatus(proxyUrl) == 403, "a website proxy route also needs a session token");
+            website.clear();
+            check(responseStatus(file) == 403, "clearing the profile revokes live loopback requests");
+        }
     }
 
     private static void testWoggAccountReaders() throws Exception {

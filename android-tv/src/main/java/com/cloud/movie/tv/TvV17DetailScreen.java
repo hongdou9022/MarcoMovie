@@ -853,7 +853,7 @@ final class TvV17DetailScreen extends TvDetailHost.SourceView {
                     }
                     styleHeartFavorite(focused, favorite.isSelected());
                 });
-        setFavorite(isFavorite);
+        favoriteSelection.bind(host, this.site, this.video.id, isFavorite, this::paintFavorite);
         LinearLayout.LayoutParams favLp = new LinearLayout.LayoutParams(-2, a.dp(46));
         favLp.leftMargin = a.dp(10);
         buttonsRow.addView(favorite, favLp);
@@ -2975,7 +2975,7 @@ final class TvV17DetailScreen extends TvDetailHost.SourceView {
         if (episodesButtonLabel != null && !episodesButtonLabel.isEmpty()) {
             episodesBtn.setText(episodesButtonLabel);
         }
-        setFavorite(isFavorite);
+        favoriteSelection.bind(host, this.site, this.video.id, isFavorite, this::paintFavorite);
 
         String continueLine =
                 formatContinuePlaySubtitle(bookmark, episodeFileCaption, historyCaption);
@@ -3187,7 +3187,7 @@ final class TvV17DetailScreen extends TvDetailHost.SourceView {
         if (bookmark == null && site != null && video != null) {
             TvCrossSourceHistoryMerger.BookmarkMatchResult bmRes =
                     TvCrossSourceHistoryMerger.findBestBookmarkForVideo(
-                            host.watchHistory(),
+                            ViewingLibrary.resumeHistory(host, site, video, host.watchHistory()),
                             site,
                             video,
                             TvCrossSourceHistoryMerger.resolveTmdbKey(host, site, video),
@@ -3413,7 +3413,14 @@ final class TvV17DetailScreen extends TvDetailHost.SourceView {
         favorite.setPadding(host.dp(18), host.dp(10), host.dp(18), host.dp(10));
     }
 
+    private final TvScopedFavorite.Selection favoriteSelection = new TvScopedFavorite.Selection();
+
     void setFavorite(boolean selected) {
+        favoriteSelection.cancel();
+        paintFavorite(selected);
+    }
+
+    private void paintFavorite(boolean selected) {
         favorite.setText(selected ? "♥ 已收藏" : "♡ 收藏");
         favorite.setSelected(selected);
         favorite.setContentDescription(selected ? "已收藏，点击取消收藏" : "收藏");

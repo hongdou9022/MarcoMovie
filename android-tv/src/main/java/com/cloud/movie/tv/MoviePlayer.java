@@ -7,6 +7,7 @@ import android.os.Looper;
 import android.view.Surface;
 
 import androidx.media3.common.C;
+import androidx.media3.common.Timeline;
 import androidx.media3.common.MediaItem;
 import androidx.media3.common.MimeTypes;
 import androidx.media3.common.PlaybackException;
@@ -19,6 +20,9 @@ import androidx.media3.exoplayer.DefaultRenderersFactory;
 import androidx.media3.exoplayer.ExoPlayer;
 import androidx.media3.exoplayer.mediacodec.MediaCodecRenderer.DecoderInitializationException;
 import androidx.media3.exoplayer.source.DefaultMediaSourceFactory;
+import androidx.media3.exoplayer.source.ForwardingTimeline;
+import androidx.media3.exoplayer.source.MediaSource;
+import androidx.media3.exoplayer.source.WrappingMediaSource;
 
 import okhttp3.ConnectionPool;
 import okhttp3.OkHttpClient;
@@ -258,6 +262,78 @@ public class MoviePlayer {
     private volatile boolean released;
     private int preparation;
     private volatile RequestScope probeScope;
+    private HlsStreamProxy.Playback hlsPlayback;
+    private final TvSegmentRecovery segmentRecovery = new TvSegmentRecovery();
+    private boolean failedOwnedSegment;
+    private ResilientLoadErrorPolicy directHlsPolicy;
+
+    boolean failedMediaSegment() {
+        return failedOwnedSegment;
+    }
+
+
+    boolean takeSegmentRenewal() {
+        return segmentRecovery.take(lastHttpStatus, failedOwnedSegment, android.os.SystemClock.elapsedRealtime());
+    }
+
+    private boolean ownsMediaSegment(android.net.Uri address) {
+        if (address == null || hlsPlayback == null || !address.isHierarchical()) return false;
+        try {
+            return hlsPlayback.ownsSegment(address.toString(), Integer.parseInt(address.getQueryParameter("t")));
+        } catch (NumberFormatException invalidTarget) {
+            return false;
+        }
+    }
+
+    private int pendingHlsResume;
+    private ResumeSource resumeSource;
+
+    // A hint does not update history. The normal prepared callback still owns
+    // resume, skips, and progress visibility on every engine.
+    void setHlsResumeHint(int positionMs) {
+        pendingHlsResume = Math.max(0, positionMs);
+    }
+
+    boolean atHlsResume(int positionMs) {
+        return resumeSource != null && resumeSource.accepted && resumeSource.targetMs == positionMs
+                && exo != null && !released
+                && Math.abs(exo.getCurrentPosition() - positionMs) < 1000L;
+    }
+
+    // Publish the validated position with the first real timeline. A seek from
+    // onTimelineChanged arrives after HLS may already be reading the opening segment.
+    private static final class ResumeSource extends WrappingMediaSource {
+        private final int targetMs;
+        private volatile boolean accepted;
+
+        ResumeSource(MediaSource source, int targetMs) {
+            super(source);
+            this.targetMs = targetMs;
+        }
+
+        @Override
+        protected void onChildSourceInfoRefreshed(Timeline timeline) {
+            Timeline.Window window = timeline.getWindowCount() == 1
+                    ? timeline.getWindow(0, new Timeline.Window()) : null;
+            accepted = window != null && !window.isPlaceholder && !window.isDynamic
+                    && window.isSeekable && !window.isLive() && window.getDurationMs() > 0
+                    && targetMs < window.getDurationMs() - 1000L;
+            if (!accepted) {
+                refreshSourceInfo(timeline);
+                return;
+            }
+            long startUs = targetMs * 1000L;
+            refreshSourceInfo(new ForwardingTimeline(timeline) {
+                @Override
+                public Window getWindow(int index, Window out, long projectionUs) {
+                    Window result = super.getWindow(index, out, projectionUs);
+                    result.defaultPositionUs = startUs;
+                    return result;
+                }
+            });
+        }
+    }
+
     private long prepareStarted, firstFrameMs = -1;
     private String lastError = "";
     private String videoDecoder = "", audioDecoder = "";
@@ -873,6 +949,13 @@ public class MoviePlayer {
                     exo.addListener(
                             new Player.Listener() {
                                 @Override
+                                public void onIsPlayingChanged(boolean isPlaying) {
+                                    if (!released && (hlsPlayback != null || directHlsPolicy != null)) {
+                                        segmentRecovery.playing(isPlaying, android.os.SystemClock.elapsedRealtime());
+                                    }
+                                }
+
+                                @Override
                                 public void onPlayWhenReadyChanged(
                                         boolean playWhenReady, int reason) {
                                     notifyPlayIntent(playWhenReady);
@@ -913,6 +996,7 @@ public class MoviePlayer {
                                         }
                                         if (!readySent && !unsupportedVideo) {
                                             readySent = true;
+                                            pendingHlsResume = 0;
                                             notifyFileOpened();
                                             if (preparedListener != null)
                                                 preparedListener.onPrepared(MoviePlayer.this);
@@ -1129,6 +1213,7 @@ public class MoviePlayer {
                                                                             .sampleMimeType))
                                                     : C.TRACK_TYPE_UNKNOWN;
                                     lastHttpStatus = 0;libraryRetryAfterSeconds=0;
+                                    failedOwnedSegment = false;
                                     lastTlsError = PlaybackFailure.isTlsError(error);
                                     lastStuckPlayer =
                                             error.errorCode == PlaybackException.ERROR_CODE_TIMEOUT
@@ -1145,6 +1230,12 @@ public class MoviePlayer {
                                                                             .InvalidResponseCodeException)
                                                                     cause)
                                                             .responseCode;
+                                            if (lastHttpStatus == 403 || lastHttpStatus == 404) {
+                                                failedOwnedSegment = hlsPlayback != null
+                                                        ? ownsMediaSegment(((androidx.media3.datasource.HttpDataSource
+                                                                .InvalidResponseCodeException) cause).dataSpec.uri)
+                                                        : directHlsPolicy != null && directHlsPolicy.failedSegment(cause);
+                                            }
                                             if(lastHttpStatus==429)libraryRetryAfterSeconds=TvPlaybackRecovery.retrySeconds(((androidx.media3.datasource.HttpDataSource.InvalidResponseCodeException)cause).headerFields,System.currentTimeMillis());
                                             break;
                                         }
@@ -1523,6 +1614,13 @@ public class MoviePlayer {
                             options.optString("_episodeName", "").toLowerCase(Locale.ROOT);
                     final boolean isLive = options.optBoolean("live", false);
                     readySent = false;
+                    if (hlsPlayback != null) hlsPlayback.close();
+                    hlsPlayback = isLive ? null : HlsStreamProxy.attach(address.toString());
+                    segmentRecovery.reset();
+                    directHlsPolicy = null;
+                    failedOwnedSegment = false;
+                    resumeSource = null;
+                    if (hlsPlayback == null) pendingHlsResume = 0;
                     videoDecoder = "";
                     videoInitFailure.clear();
                     hardwareInitFailed = false;
@@ -1540,6 +1638,13 @@ public class MoviePlayer {
                     lastTlsError = false;
 
                     String declared = MediaOptions.mime(options);
+                    // The registered proxy already knows the container. Probing this URI
+                    // first would fetch and rewrite the same master playlist twice.
+                    if (hlsPlayback != null) {
+                        ambiguousMediaName = false;
+                        startExoPrepare(address, requestHeaders, scope, MimeTypes.APPLICATION_M3U8, false, ticket);
+                        return null;
+                    }
                     String fullLower = address.toString().toLowerCase(Locale.ROOT);
                     // Query tokens and display names are not container signatures.
                     int uriType = Util.inferContentType(address);
@@ -1857,6 +1962,11 @@ public class MoviePlayer {
                     wrapDisguisedMp3Extractors(extractors, subtitleParsers);
             ResilientLoadErrorPolicy loadErrors =
                     new ResilientLoadErrorPolicy(liveStream, startupState);
+            if (!liveStream && hlsPlayback == null
+                    && Util.inferContentTypeForUriAndMimeType(address, resolvedMime) == C.CONTENT_TYPE_HLS
+                    && !ProxyAddress.isInProcessMediaProxy(address.toString())) {
+                directHlsPolicy = loadErrors;
+            }
             mediaSourceFactory =
                     new DefaultMediaSourceFactory(data, containers)
                             .setSubtitleParserFactory(subtitleParsers)
@@ -1896,7 +2006,12 @@ public class MoviePlayer {
                 }
             }
             exo.setTrackSelectionParameters(paramBuilder.build());
-            exo.setMediaSource(playbackSource(address));
+            MediaSource source = playbackSource(address);
+            if (hlsPlayback != null && pendingHlsResume > 0 && !options.has("_al14OriginDurationMs")) {
+                resumeSource = new ResumeSource(source, pendingHlsResume);
+                source = resumeSource;
+            }
+            exo.setMediaSource(source);
             exo.prepare();
         } catch (Throwable error) {
             if (error instanceof ThreadDeath) throw (ThreadDeath) error;
@@ -2147,6 +2262,8 @@ public class MoviePlayer {
         onMain(
                 () -> {
                     check();
+                    pendingHlsResume = 0;
+                    resumeSource = null;
                     int clamped = Math.max(0, ms);
                     int prePos = milliseconds(exo.getCurrentPosition());
                     loadControl.finishInitialTransfer();
@@ -3151,6 +3268,10 @@ public class MoviePlayer {
                         preparation++;
                         RequestScope current = probeScope;
                         if (current != null) current.cancel();
+                        if (hlsPlayback != null) {
+                            hlsPlayback.close();
+                            hlsPlayback = null;
+                        }
                         ExoPlayer retiring = exo;
                         exo = null;
                         try {
@@ -3295,6 +3416,32 @@ public class MoviePlayer {
             extends androidx.media3.exoplayer.upstream.DefaultLoadErrorHandlingPolicy {
         private final boolean live;
         private final StartupState startupState;
+        private volatile java.lang.ref.WeakReference<java.io.IOException> lastSegmentError;
+
+        boolean failedSegment(Throwable error) {
+            java.lang.ref.WeakReference<java.io.IOException> ref = lastSegmentError;
+            return error != null && ref != null && ref.get() == error;
+        }
+
+        // Match this exact failed HLS media chunk. A key, manifest, subtitle
+        // or initialization range may fail on the same host as the video.
+        static boolean mediaChunk(int type, int track) {
+            return type == C.DATA_TYPE_MEDIA && (track == C.TRACK_TYPE_DEFAULT
+                    || track == C.TRACK_TYPE_VIDEO || track == C.TRACK_TYPE_AUDIO);
+        }
+
+        private static boolean sameMediaRequest(LoadErrorInfo info) {
+            if (info.mediaLoadData == null || info.loadEventInfo == null
+                    || !mediaChunk(info.mediaLoadData.dataType, info.mediaLoadData.trackType)) return false;
+            androidx.media3.datasource.DataSpec load = info.loadEventInfo.dataSpec;
+            androidx.media3.datasource.DataSpec failed =
+                    ((androidx.media3.datasource.HttpDataSource.InvalidResponseCodeException)
+                            info.exception).dataSpec;
+            return load != null && failed != null && load.uri.equals(failed.uri)
+                    && load.position == failed.position && load.length == failed.length
+                    && !ProxyAddress.isInProcessMediaProxy(failed.uri.toString());
+        }
+
 
         ResilientLoadErrorPolicy(boolean live) {
             this(live, null);
@@ -3336,6 +3483,9 @@ public class MoviePlayer {
                                         ex)
                                 .responseCode;
                 if (code == 400 || code == 401 || code == 403 || code == 404 || code == 410) {
+                    if (!live && (code == 403 || code == 404) && sameMediaRequest(loadErrorInfo)) {
+                        lastSegmentError = new java.lang.ref.WeakReference<>(ex);
+                    }
                     return C.TIME_UNSET;
                 }
             }
@@ -3469,6 +3619,10 @@ public class MoviePlayer {
             boolean eligible =
                     spec.uri != null
                             && ProxyAddress.isLoopbackHost(spec.uri.getHost())
+                            // Only file proxies chain 206 chunks. Synthetic ranges on HLS
+                            // bypass the segment probe and multiply Media3's own retries.
+                            && !"/seg".equals(spec.uri.getPath())
+                            && !"/hls".equals(spec.uri.getPath())
                             && spec.length == C.LENGTH_UNSET;
             if (!eligible) {
                 long len = inner.open(spec);

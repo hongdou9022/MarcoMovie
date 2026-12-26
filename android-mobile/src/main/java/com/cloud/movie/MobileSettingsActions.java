@@ -14,7 +14,7 @@ final class MobileSettingsActions {
     private static boolean live(MainActivity a,long gen){return !a.isFinishing()&&!a.isDestroyed()&&!a.privateMode&&CloudTvSession.get(a).generation()==gen;}
     private static boolean online(MainActivity a){try{ConnectivityManager cm=(ConnectivityManager)a.getSystemService(Context.CONNECTIVITY_SERVICE);NetworkInfo n=cm.getActiveNetworkInfo();return n!=null&&n.isConnected();}catch(Exception ignored){return false;}}
     static void logout(MainActivity a){
-        final long gen=CloudTvSession.get(a).generation();MobileAccountSettings prefs=new MobileAccountSettings(a);
+        final long gen=CloudTvSession.get(a).generation();MobileAccountSettings prefs=new MobileAccountSettings(a,gen);
         work.execute(()->{try{int pending=prefs.pending();a.runOnUiThread(()->{if(!live(a,gen))return;
             AlertDialog dialog=new MobileWebsiteDialog(a).setTitle("退出当前账号").setMessage(pending==0?"退出后将停用本账号的订阅与设置，本地视频和历史记录保留。":"还有 "+pending+" 项设置尚未同步。")
               .setNegativeButton("取消",null).setNeutralButton(pending>0?"放弃未同步并退出":"退出",(d,i)->finish(a,prefs,gen,false))

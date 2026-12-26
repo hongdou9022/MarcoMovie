@@ -30,7 +30,7 @@ final class CloudTvManagedCatalog {
             raw = data.raw;
             revision = data.revision;
             count = data.count;
-            if (count > 0) config = Cms.parseConfig(raw, "");
+            if (count > 0) config = Cms.parseConfig(data.playableRaw, "");
             else if (data.liveCount > 0) {
                 // The legacy parser creates a synthetic VOD plugin for a live-only file.
                 config = new Cms.Config();
@@ -62,7 +62,15 @@ final class CloudTvManagedCatalog {
         long gen=session.generation();
         try {return sync(gen);}
         catch(CloudTvSnapshot.AccessDenied denied){throw denied;}
-        catch(Exception failure){session.assertGeneration(gen);Snapshot saved=current();if(saved==null)throw failure;saved.fromCache=true;return saved;}
+        catch(IllegalStateException guard){throw guard;}
+        catch(Exception failure){
+            session.assertGeneration(gen);
+            Snapshot saved=current();
+            session.assertGeneration(gen);
+            if(saved==null)throw failure;
+            saved.fromCache=true;
+            return saved;
+        }
     }
     Snapshot sync() throws Exception {return sync(session.generation());}
     private Snapshot sync(long gen) throws Exception {

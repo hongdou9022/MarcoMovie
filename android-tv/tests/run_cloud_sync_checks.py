@@ -19,6 +19,15 @@ with tempfile.TemporaryDirectory(prefix="cloud-sync-checks-") as tmp:
         classes_dir=classes_dir,
         work_dir=work_dir,
         test_sources=[ROOT / "android-tv/tests/CloudSyncChecks.java"],
+        extra_runtime_stubs={"android/os/Looper.java": """package android.os;
+public final class Looper {
+    private static final Looper MAIN = new Looper();
+    private final Thread thread = Thread.currentThread();
+    public static Looper getMainLooper() { return MAIN; }
+    public static Looper myLooper() { return Thread.currentThread()==MAIN.thread ? MAIN : null; }
+    public Thread getThread() { return thread; }
+}
+"""},
     )
     subprocess.run(
         [

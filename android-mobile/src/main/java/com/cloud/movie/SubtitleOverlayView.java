@@ -53,7 +53,6 @@ final class SubtitleOverlayView extends FrameLayout {
 
     final androidx.media3.ui.SubtitleView delegate;
     private List<Cue> currentCues = Collections.emptyList();
-    private List<Cue> liveOverrideCues;
     private List<Cue> activeBitmapCues = Collections.emptyList();
     private boolean previewActive;
     private boolean previewTextSuppressed;
@@ -431,23 +430,6 @@ final class SubtitleOverlayView extends FrameLayout {
         refreshCues();
     }
 
-    /**
-     * Renders live progressive AI bilingual subtitles directly on the overlay without calling
-     * {@code exo.prepare()} repeatedly mid-playback. Pass {@code null} to clear the override and
-     * resume native player cue rendering.
-     */
-    void setLiveOverrideText(String text) {
-        if (text == null) {
-            this.liveOverrideCues = null;
-        } else if (text.trim().isEmpty()) {
-            this.liveOverrideCues = Collections.emptyList();
-        } else {
-            this.liveOverrideCues =
-                    Collections.singletonList(new Cue.Builder().setText(text).build());
-        }
-        refreshCues();
-    }
-
     private void refreshCues() {
         if (delegate == null) return;
         if (previewActive) {
@@ -457,7 +439,7 @@ final class SubtitleOverlayView extends FrameLayout {
             invalidate();
             return;
         }
-        List<Cue> effective = liveOverrideCues != null ? liveOverrideCues : currentCues;
+        List<Cue> effective = currentCues;
         List<Cue> bitmapCues = null;
         List<Cue> textCues = null;
         for (int i = 0; i < effective.size(); i++) {

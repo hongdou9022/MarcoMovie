@@ -72,6 +72,7 @@ final class SettingsScreen {
 
     static final int TV_CAT_PLAYBACK = TvSettingsRegistry.IDX_PLAYBACK;
     static final int TV_CAT_SUBTITLE_DANMU = TvSettingsRegistry.IDX_SUBTITLE_DANMU;
+    static final int TV_CAT_HOME_TABS = TvSettingsRegistry.IDX_HOME_TABS;
     static final int TV_CAT_APPEARANCE = TvSettingsRegistry.IDX_APPEARANCE_REMOTE;
     static final int TV_CAT_DATA_SYNC = TvSettingsRegistry.IDX_DATA_SYNC;
     static final int TV_CAT_UPDATES = TvSettingsRegistry.IDX_UPDATES_DIAG;
@@ -198,11 +199,11 @@ final class SettingsScreen {
         columns.setClipToPadding(false);
         shell.addView(columns, new LinearLayout.LayoutParams(innerW, columnsH));
 
-        // Left Fixed Primary Sidebar: scrollable 6-category rail above pinned footer card so
+        // Left sidebar: clip the scrolling list above the pinned footer so
         // 110%/120% UI_SCALE_PERCENT never clips Marco Movie footer or traps DPAD focus.
         LinearLayout navigation = a.vertical();
         navigation.setTag("tv-settings-left-rail");
-        navigation.setClipChildren(false);
+        navigation.setClipChildren(true);
         navigation.setClipToPadding(false);
         navigation.setPadding(a.dp(10), a.dp(10), a.dp(10), a.dp(10));
         navigation.setBackground(TvPageSurface.panel(a));
@@ -227,7 +228,7 @@ final class SettingsScreen {
         railScroll.setDescendantFocusability(android.view.ViewGroup.FOCUS_AFTER_DESCENDANTS);
         railScroll.setFillViewport(true);
         railScroll.setVerticalScrollBarEnabled(false);
-        railScroll.setClipChildren(false);
+        railScroll.setClipChildren(true);
         railScroll.setClipToPadding(false);
 
         LinearLayout railList = a.vertical();
@@ -238,8 +239,11 @@ final class SettingsScreen {
         railScroll.addView(railList, new ScrollView.LayoutParams(-1, -2));
         navigation.addView(railScroll, new LinearLayout.LayoutParams(-1, 0, 1f));
 
+        // Use the available height where possible. Larger font scales can still scroll.
+        int rowHeight = Math.max(a.dp(34), Math.min(a.dp(50),
+                (columnsH - a.dp(98)) / TV_CAT_COUNT - a.dp(3)));
         for (TvSettingsRegistry.CategorySpec spec : TvSettingsRegistry.CATEGORIES) {
-            tvCategory(railList, spec.index, spec.title, spec.navTag);
+            tvCategory(railList, spec.index, spec.title, spec.navTag, rowHeight);
         }
         // Keep vertical navigation strictly inside the left rail (never leaks into right pane)
         for (int i = 0; i < TV_CAT_COUNT; i++) {
@@ -441,6 +445,9 @@ final class SettingsScreen {
             case TV_CAT_SUBTITLE_DANMU:
                 tvSubtitleDanmuRows();
                 break;
+            case TV_CAT_HOME_TABS:
+                tvHomeTabRows();
+                break;
             case TV_CAT_APPEARANCE:
                 tvAppearanceRemoteRows();
                 break;
@@ -620,10 +627,10 @@ final class SettingsScreen {
         }
     }
 
-    void tvCategory(LinearLayout parent, final int catIndex, String title, String tag) {
+    void tvCategory(LinearLayout parent, final int catIndex, String title, String tag, int rowHeight) {
         final LinearLayout row = a.row();
         row.setGravity(Gravity.CENTER_VERTICAL);
-        row.setPadding(a.dp(14), a.dp(11), a.dp(16), a.dp(11));
+        row.setPadding(a.dp(14), 0, a.dp(16), 0);
         row.setTag(tag);
         row.setId(View.generateViewId());
         row.setFocusable(true);
@@ -634,7 +641,8 @@ final class SettingsScreen {
         MobileShell.SettingIconView icon =
                 new MobileShell.SettingIconView(
                         a, MobileShell.SettingIconView.kindForSetting(tag, title));
-        LinearLayout.LayoutParams iconLp = new LinearLayout.LayoutParams(a.dp(30), a.dp(30));
+        int iconSize = Math.min(a.dp(30), rowHeight - a.dp(8));
+        LinearLayout.LayoutParams iconLp = new LinearLayout.LayoutParams(iconSize, iconSize);
         iconLp.rightMargin = a.dp(12);
         row.addView(icon, iconLp);
 
@@ -683,8 +691,8 @@ final class SettingsScreen {
                     rowSpring.setFocused(focused);
                 });
         row.setOnClickListener(v -> switchTvCategoryInPlace(catIndex, true));
-        LinearLayout.LayoutParams size = new LinearLayout.LayoutParams(-1, a.dp(50));
-        size.bottomMargin = a.dp(8);
+        LinearLayout.LayoutParams size = new LinearLayout.LayoutParams(-1, rowHeight);
+        size.bottomMargin = a.dp(3);
         parent.addView(row, size);
         if (catIndex == tvSelectedCategory) tvActiveCategoryButton = row;
     }
@@ -1070,14 +1078,12 @@ final class SettingsScreen {
 
     private void tvMediaRows() {
         if (!a.privateMode) {
-            link("网站影视元数据", "查看当前账号的网站配置", "settings-cloudtv-media",
+            link("影视元数据 · TMDB", TvTmdbArtworkClient.statusSummary(a), "settings-cloudtv-media",
                     () -> TvAccountPage.openMedia(a));
             link("片库视图", "浏览已连接的媒体库或订阅片源", "settings-library-view",
                     () -> TvMediaLibraryPicker.chooseView(a));
         }
-        if (!TvTmdbArtworkClient.website(a).managed) link("TMDB 高清剧照与官方艺术字", TvTmdbArtworkClient.statusSummary(a),
-                "settings-tmdb-artwork", () -> TvTmdbArtworkClient.showSettingsDialog(a, a::refresh));
-        link("网盘与账号", "管理本机网盘授权与顺序", "settings-accounts",
+        link("网盘与账号", "查看网站凭证、管理本机授权与顺序", "settings-accounts",
                 () -> AccountPanel.show(a, null));
         link("挂载 AList 网盘 / 媒体库", AlistAccounts.statusSummary(a),
                 "settings-alist-mount", () -> AlistAccounts.openManager(a, a::refresh));
@@ -1328,67 +1334,30 @@ final class SettingsScreen {
         a.paragraph("片源自带弹幕、插件推送弹幕与本地弹幕文件均可独立使用，无需配置自定义服务地址；填写自定义服务后仅在片源未提供弹幕时参与匹配。");
     }
 
-    private void tmdbArtworkDialog() {
-        LinearLayout form = a.vertical();
-        form.setPadding(a.dp(12), a.dp(8), a.dp(12), a.dp(8));
-        form.addView(
-                a.text(
-                        "可用遥控器输入，也可用手机扫描输入框旁的二维码。填入 TMDB API Key 或 API Read Access Token 后，选择「保存」。",
-                        14,
-                        MainActivity.WHITE));
-        android.widget.EditText input = new android.widget.EditText(a, null, 0);
-        input.setSingleLine(true);
-        input.setTextColor(MainActivity.WHITE);
-        input.setHintTextColor(MainActivity.MUTED);
-        input.setHint(TmdbArtwork.configured(a) ? "已配置 · 输入新凭据可替换" : "API Key / Read Access Token");
-        input.setInputType(
-                android.text.InputType.TYPE_CLASS_TEXT
-                        | android.text.InputType.TYPE_TEXT_VARIATION_PASSWORD);
-        form.addView(
-                TvQrInputHelper.wrap(a, input, "TMDB 凭据", false, true, false, null),
-                new LinearLayout.LayoutParams(-1, a.dp(48)));
-        android.widget.ImageView logo = new android.widget.ImageView(a);
-        logo.setImageResource(R.drawable.tmdb_attribution);
-        logo.setContentDescription("TMDB");
-        logo.setScaleType(android.widget.ImageView.ScaleType.FIT_START);
-        form.addView(logo, new LinearLayout.LayoutParams(a.dp(84), a.dp(20)));
-        form.addView(
-                a.text(
-                        "This product uses the TMDB API but is not endorsed or certified by TMDB.",
-                        12,
-                        MainActivity.MUTED));
-        new AppDialog.Builder(a)
-                .setTitle("TMDB 海报来源与致谢")
-                .setView(form)
-                .setPositiveButton(
-                        "保存",
-                        (d, w) -> {
-                            String value = input.getText().toString().trim();
-                            if (!value.isEmpty()) saveTmdbCredential(value);
-                        })
-                .setNeutralButton("移除凭据", (d, w) -> saveTmdbCredential(""))
-                .setNegativeButton("返回", null)
-                .show();
-    }
+    private void tvHomeTabRows() {
+        java.util.List<TvNavConfig.Module> modules = TvNavConfig.load(a);
+        TextView preview = a.text(TvNavConfig.tabPreview(modules), 13f, 0xffb7d9fa);
+        preview.setTag("settings-home-tabs-preview");
+        preview.setPadding(0, 0, 0, a.dp(16));
+        preview.setSingleLine(true);
+        preview.setEllipsize(android.text.TextUtils.TruncateAt.END);
+        a.body.addView(preview, new LinearLayout.LayoutParams(-1, -2));
 
-    private void saveTmdbCredential(String value) {
-        a.worker.execute(
-                () -> {
-                    try {
-                        TmdbArtwork.configure(a, value);
-                        TvTmdbArtworkClient.saveConfig(
-                                a,
-                                value == null ? "" : value.trim(),
-                                TvTmdbArtworkClient.getApiProxy(a),
-                                TvTmdbArtworkClient.getImageProxy(a));
-                        TvTmdbArtworkClient.clearCache();
-                        ImmersivePoster.trimMemory(
-                                android.content.ComponentCallbacks2.TRIM_MEMORY_COMPLETE);
-                        a.ui.post(() -> a.toast(value.isEmpty() ? "已移除 TMDB 凭据" : "已保存 TMDB 凭据"));
-                    } catch (Exception invalid) {
-                        a.ui.post(() -> a.toast("未能保存，请检查凭据格式及设备安全存储"));
-                    }
-                });
+        java.util.List<MobileShell.IosSwitchView> switches = new java.util.ArrayList<>();
+        for (TvNavConfig.Module tab : modules) {
+            if (TvNavConfig.isAlwaysVisible(tab.key)) continue;
+            String title = tab.isCustomizedName() ? tab.label + "（" + tab.defaultLabel + "）" : tab.label;
+            switches.add(toggleRow(title, "", "tv-tab-" + tab.key, tab.visible,
+                    () -> preview.setText(TvNavConfig.tabPreview(TvNavConfig.load(a))), tab));
+        }
+        link("全部显示", "保留当前顺序和名称", "setting-tv-tabs-show-all", () -> {
+            java.util.List<TvNavConfig.Module> updated = TvNavConfig.showAll(TvNavConfig.load(a));
+            TvNavConfig.save(a, updated);
+            for (MobileShell.IosSwitchView item : switches) item.setChecked(true, !a.reduced);
+            preview.setText(TvNavConfig.tabPreview(updated));
+        });
+        link("排序与改名", "调整顺序和显示名称，也可扫码编辑", "setting-tv-nav-custom",
+                () -> TvNavCustomizeDialog.show(a, a::refresh));
     }
 
     private void tvAppearanceRemoteRows() {
@@ -1427,11 +1396,8 @@ final class SettingsScreen {
         if (appHwReport.disabledFeatureCount() > 0) {
             a.paragraph("硬件自动适配：" + appHwReport.snapshot.summaryLabel() + " · 不满足条件的高负载项已自动关闭并置灰。");
         }
-        if (TvTmdbArtworkClient.website(a).managed) {
-            link("TMDB 高清横版海报", "由网站管理", "setting-tmdb-artwork", () -> TvAccountPage.openMedia(a));
-        } else {
-            link("TMDB 高清横版海报", "配置海报来源与致谢", "setting-tmdb-artwork", this::tmdbArtworkDialog);
-        }
+        if (!a.privateMode) link("TMDB 高清横版海报", TvTmdbArtworkClient.statusSummary(a),
+                "setting-tmdb-artwork", () -> TvAccountPage.openMedia(a));
         toggle(
                 "在线补充分集资料",
                 "公开剧集缺少资料时，查询 TMDB 或 TVmaze；个人媒体库沿用自身资料",
@@ -1487,11 +1453,8 @@ final class SettingsScreen {
                                         })
                                 .setNegativeButton("返回", null)
                                 .show());
-        link(
-                "自定义导航栏顺序与名称",
-                TvNavConfig.summaryLabel(a),
-                "setting-tv-nav-custom",
-                () -> TvNavCustomizeDialog.show(a, a::refresh));
+        link("首页页签", "显示、排序与改名", "setting-tv-home-tabs-shortcut",
+                () -> switchTvCategoryInPlace(TV_CAT_HOME_TABS, true));
         link(
                 "首页壁纸与柔光主题",
                 HomeAmbient.activeBackgroundSummary(a),
@@ -4017,11 +3980,11 @@ final class SettingsScreen {
                         a.requestRuntimeStoragePermission(a::refresh);
                     }
                 });
-        link(
-                "TMDB 高清剧照与官方艺术字",
+        if (!a.privateMode) link(
+                "影视元数据 · TMDB",
                 TvTmdbArtworkClient.statusSummary(a),
                 "settings-tmdb-artwork",
-                () -> TvTmdbArtworkClient.showSettingsDialog(a, a::refresh));
+                () -> TvAccountPage.openMedia(a));
     }
 
     void backupRows() {
@@ -4412,8 +4375,15 @@ final class SettingsScreen {
 
     void toggle(
             String title, String subtitleNote, String key, boolean defaultValue, Runnable after) {
+        toggleRow(title, subtitleNote, key, defaultValue, after, null);
+    }
+
+    private MobileShell.IosSwitchView toggleRow(
+            String title, String subtitleNote, String key, boolean defaultValue, Runnable after,
+            TvNavConfig.Module tab) {
         boolean tv = a.isTvDevice();
-        final TvHardwareCapability.Gate hwGate = tv ? TvHardwareCapability.gateFor(a, key) : null;
+        final TvHardwareCapability.Gate hwGate =
+                tv && tab == null ? TvHardwareCapability.gateFor(a, key) : null;
         final boolean hwUnlocked =
                 hwGate == null || TvHardwareCapability.isGateUnlocked(hwGate, a.prefs);
         final boolean hwLocked = !hwUnlocked;
@@ -4423,7 +4393,7 @@ final class SettingsScreen {
             a.prefs.edit().putBoolean(key, false).apply();
         }
         final boolean effectiveDefault = marginalUnlocked ? false : defaultValue;
-        boolean initial = hwLocked ? false : a.prefs.getBoolean(key, effectiveDefault);
+        boolean initial = tab != null ? tab.visible : !hwLocked && a.prefs.getBoolean(key, effectiveDefault);
         String effectiveSubtitle =
                 hwLocked
                         ? hwGate.disabledReason
@@ -4435,8 +4405,8 @@ final class SettingsScreen {
                                 : subtitleNote);
         LinearLayout row = a.row();
         row.setGravity(Gravity.CENTER_VERTICAL);
-        row.setPadding(
-                a.dp(tv ? 22 : 18), a.dp(tv ? 18 : 14), a.dp(tv ? 22 : 18), a.dp(tv ? 18 : 14));
+        int verticalPad = a.dp(tab != null ? 10 : tv ? 18 : 14);
+        row.setPadding(a.dp(tv ? 22 : 18), verticalPad, a.dp(tv ? 22 : 18), verticalPad);
         MobileShell.SettingIconView icon =
                 new MobileShell.SettingIconView(
                         a, MobileShell.SettingIconView.kindForSetting(key, title));
@@ -4494,7 +4464,8 @@ final class SettingsScreen {
 
         row.setTag("setting-" + key);
         if (tv
-                && (Prefs.TV_EPISODE_CARDS.equals(key)
+                && (tab != null
+                        || Prefs.TV_EPISODE_CARDS.equals(key)
                         || Prefs.TV_SEEK_PREVIEW.equals(key)
                         || TvHomeRecommendationPolicy.GREEN_KEY.equals(key))) {
             row.setAccessibilityDelegate(
@@ -4507,7 +4478,8 @@ final class SettingsScreen {
                             info.setContentDescription(title);
                             info.setCheckable(true);
                             info.setEnabled(!hwLocked);
-                            info.setChecked(!hwLocked && a.prefs.getBoolean(key, effectiveDefault));
+                            info.setChecked(tab != null ? toggleSwitch.isChecked()
+                                    : !hwLocked && a.prefs.getBoolean(key, effectiveDefault));
                         }
                     });
         }
@@ -4522,9 +4494,9 @@ final class SettingsScreen {
                     TvV17Surface.rounded(
                             0x7a141820, a.dp(14), 0x18ffffff, Math.max(1, a.dp(0.8f))));
             LinearLayout.LayoutParams size = new LinearLayout.LayoutParams(-1, -2);
-            size.bottomMargin = a.dp(14);
+            size.bottomMargin = a.dp(tab != null ? 9 : 14);
             a.body.addView(row, size);
-            return;
+            return toggleSwitch;
         }
         row.setFocusable(tv);
         row.setFocusableInTouchMode(tv);
@@ -4587,11 +4559,17 @@ final class SettingsScreen {
         }
         row.setOnClickListener(
                 v -> {
-                    final boolean current = a.prefs.getBoolean(key, effectiveDefault);
+                    final boolean current = tab != null ? toggleSwitch.isChecked()
+                            : a.prefs.getBoolean(key, effectiveDefault);
                     final boolean nextVal = !current;
                     Runnable applyChange =
                             () -> {
-                                a.prefs.edit().putBoolean(key, nextVal).apply();
+                                if (tab == null) {
+                                    a.prefs.edit().putBoolean(key, nextVal).apply();
+                                } else {
+                                    TvNavConfig.save(a, TvNavConfig.setVisible(
+                                            TvNavConfig.load(a), tab.key, nextVal));
+                                }
                                 toggleSwitch.setChecked(nextVal, !a.reduced);
                                 if (caption != null) caption.setText(nextVal ? "开启" : "关闭");
                                 if (after != null) after.run();
@@ -4606,8 +4584,9 @@ final class SettingsScreen {
                     }
                 });
         LinearLayout.LayoutParams size = new LinearLayout.LayoutParams(-1, -2);
-        size.bottomMargin = a.dp(14);
+        size.bottomMargin = a.dp(tab != null ? 9 : 14);
         a.body.addView(row, size);
+        return toggleSwitch;
     }
 
     void ints(String title, String key, String[] labels, int[] values, int fallback) {

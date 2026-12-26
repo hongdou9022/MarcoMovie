@@ -3,7 +3,14 @@
 
 ## 电视扫码登录与远程节目推送
 
-新站依序建库至 [0013](migrations/0013_lan_pairs.sql)。已具备 0011 订阅存储的旧站先备份并核对实际表结构，按缺项增量应用 [0012](migrations/0012_tv_login.sql) 和 [0013](migrations/0013_lan_pairs.sql)，再更新 Worker。沿用原库、密钥与绑定，不依赖 0008；未开启身份 v2 的旧库不要为此批量补跑此前跳过的迁移。协议、适用范围和验收见 [CT-22](../docs/client-upgrade/android-library/ct22.md)。
+新站按完整文件名排序建库到 [0015_line_recycle.sql](migrations/0015_line_recycle.sql)。两个开发分支分别使用了 0012、0013 前缀。按完整文件名和表结构核对，不能只比较最大序号。
+
+| 功能 | 先执行 | 再执行 |
+| --- | --- | --- |
+| 个人网盘 | [0012_drive_settings.sql](migrations/0012_drive_settings.sql) | [0013_drive_qr.sql](migrations/0013_drive_qr.sql) |
+| 电视登录与关联 | [0012_tv_login.sql](migrations/0012_tv_login.sql) | [0013_lan_pairs.sql](migrations/0013_lan_pairs.sql) |
+
+旧站先备份。已完成网盘、0014 和 0015 的原站只需在升级前核对并补齐缺少的电视登录和关联两项。已完成电视两项的站点核对网盘两项、0014、0015 与独立的网盘密钥。保留原库和已有密钥，不批量重跑迁移，不为设备配对启用 0008。客户端仅限大会员。同站跨账号的配对不授予网盘和私人资料访问权。协议和验收见 [CT-22 电视互联](../docs/client-upgrade/android-library/ct22.md)。
 
 ## 追剧片单与排期
 
@@ -57,15 +64,35 @@
 
 生产 Worker 名为 `tvmgr`，使用 `wrangler.jsonc` 的 `production` 环境：D1 `tvmgr-production`、队列 `tvmgr-production-jobs` / 死信队列 `tvmgr-production-dead`、SQLite Durable Object `PublishCoordinator`、两个 Cron。`CATALOG_STORAGE=d1`，不需要 R2。当前入口为 `tvmgr.se7ez.qzz.io`，该主机名的 DNS 由外部 CNAME 托管，因此 `production` 不声明 Workers custom_domain（避免部署报 DNS 冲突）；域名 `tvmgr.tv` 接入 Cloudflare 后在 `production.routes` 追加 custom_domain 即可。
 
-- 生产 Secret（`BOOTSTRAP_SECRET`、`CATALOG_KEY`、`METADATA_KEY`、`LIBRARY_PAGE_SECRET`）只写入 Cloudflare，不要提交到仓库。首次打开站点用 `BOOTSTRAP_SECRET` 作为部署密钥初始化管理员（本机留存于已忽略的 `private-exports/tvmgr-production-secrets.json`）。
+- 生产 Secret（`BOOTSTRAP_SECRET`、`CATALOG_KEY`、`METADATA_KEY`、`DRIVE_KEY`、`LIBRARY_PAGE_SECRET`）只写入 Cloudflare，不要提交到仓库。首次打开站点用 `BOOTSTRAP_SECRET` 作为部署密钥初始化管理员（本机留存于已忽略的 `private-exports/tvmgr-production-secrets.json`）。
 - 每日自动部署见 `.github/workflows/deploy-tvmgr-web.yml`。它在默认分支 `main` 上（GitHub 的 schedule 只在默认分支运行），实际检出并部署 `cloudtv` 分支；仓库 Actions secrets 需要 `CLOUDFLARE_API_TOKEN` 与 `CLOUDFLARE_ACCOUNT_ID`。每天北京时间 04:00 检查 `cloudtv` 最新提交是否已部署，有更新时构建、测试、应用 D1 迁移并执行 `wrangler deploy --env production`。
 - 手动部署：在 `web/` 运行 `npm run build` 和 `npx wrangler deploy --env production`；迁移用 `npx wrangler d1 migrations apply DB --env production --remote --force`。
 
-## 直播源和影视元数据
+## 回收站与订阅去重
+
+- 已完成 0014 的站点先备份并核对迁移登记，增量执行 [0015_line_recycle.sql](migrations/0015_line_recycle.sql)。该迁移为现有订阅安排一次重新发布。开发环境可手动生成订阅。沿用原存储和密钥。
+- 管理员在「回收站」按名称、来源或类型查找已移除线路。成功更新采集来源时消失的点播、直播线路和手动移除的自定义线路进入回收站。禁用、更新失败不会回收。删除整个采集来源或影视站仍直接删除相应记录。
+- 还原会保留原 ID、开关、排序、备注、仍存在的标签和会员选择。原来源再次提供相同标识的线路时自动恢复，使用最新内容。要脱离来源长期保留，选择「转为自定义线路」。来源已删除时只能这样还原，并须满足自定义线路的地址要求。
+- 回收站不随活动片源导出，不自动清空。永久删除需再次确认。旧版已删除的项目不能自动补回。
+- 采集先应用安全和筛选规则，再在同一来源内按播放配置去重。不同来源中的候补项保留在管理目录。每位用户的订阅按生效状态、来源优先级、线路优先级和 ID 依次选取。优先线路被关闭后，下一条可用项递补。点播和直播分别判断。详见 [CT-27](../docs/client-upgrade/android-library/ct27.md)。
+
+## 管理员和大会员
+
+- 管理员仅登录网站。通过「用户管理 → 添加大会员」为每位使用者创建独立账号。客户端只接受大会员登录。
+- 网盘入口只对大会员开放。用同一个大会员账号登录网站和设备，配置只同步到本人的 Android 手机、平板和电视。管理员不能代配。切换账号后，原账号的网盘和个人记录均不迁入新账号。管理员不显示「设备与设置」，在「用户管理」修改自己的密码。
+- 已完成 0013 的站点备份并核对迁移登记后，增量执行 [0014_admin_web_only.sql](migrations/0014_admin_web_only.sql)。仅撤销管理员的旧设备和对应会话，保留历史行、网页会话、会员设备与片源。已在客户端使用管理员的用户须改用大会员。详见 [CT-25](../docs/client-upgrade/android-library/ct25.md)。
+
+## 直播源、影视元数据和网盘配置
 
 - 在「直播源」增加公开 M3U、TXT 列表，也可采集 TVBox 的 `lives`。生成新快照后，在客户端的「账号与设备」刷新网站订阅。没有点播的账号也能只用直播。只填写允许分享的地址，带登录信息、令牌参数或私密请求头的源会被过滤。
-- 在「影视元数据」管理自己账号的 TMDB、MDBList、显示语言、代理和评分。已保存的密钥只显示配置状态。修改 TMDB API 代理时重新输入密钥，因为请求将发给该代理。切回「跟随本机」会清除该服务的网站密钥。已绑定 TV 只接收 TMDB。详见[接口说明](../docs/client-upgrade/api-contract.md)。
+- 管理员在「影视元数据」统一设置 TMDB、MDBList、显示语言、代理和评分。所有大会员设备继承管理员设置。会员网页没有该入口，也不能自行覆盖。旧个人设置保留但不再生效。已保存的密钥只显示配置状态。修改 TMDB API 代理时重新输入密钥，因为请求将发给该代理。新版 Android 只用网站配置。可保留、替换或明确清除密钥，清除后不会改用手机或电视的旧密钥。已绑定 TV 只接收 TMDB。手机和平板还接收 MDBList 和评分设置。已启用的服务密钥会下发给有权限的客户端。详见[接口说明](../docs/client-upgrade/api-contract.md)。
 - 需要 `migrations/0009_media_settings.sql` 与独立的 `METADATA_KEY`，值为 32 个随机字节的 Base64。开发环境沿用已忽略的 `.dev.vars`，部署环境使用独立 Secret。不要替换已有密钥或复用目录密钥。记录以账号和修订作为附加认证数据，使用 AES-GCM 加密保存，不进入公开订阅和 settings-v1。既有观影库的 v2 迁移与此表独立。
+- 大会员在「系统 → 网盘配置」分别保存或清除当前账号的 11 项凭证。网站已配置的网盘优先使用网站凭证，未配置的网盘仍可在本机授权。本机已有凭证不会上传。登录同一账号的 Android 设备能读取凭证。对第三方 Pan 线路授权前请确认可信，服务方撤销与网站清除相互独立。具体支持范围见 [CT-22](../docs/client-upgrade/android-library/ct22-drives.md)。
+- 升级已有 0011 的站点时，备份并核对迁移登记，增量应用 `migrations/0012_drive_settings.sql`。本地 `.dev.vars` 和各部署环境分别新增独立的 `DRIVE_KEY`，值为 32 个随机字节的 Base64。生产通过 `npx wrangler secret put DRIVE_KEY --env production` 交互录入，勿在仓库或日志中留值。请妥善保留密钥，直接更换会导致原记录无法读取。网盘数据使用独立的表和 AES-GCM 密钥，不随片源备份、订阅或通用设置导出。
+- 夸克、UC、百度、阿里、115、123 可选「扫码添加」或「扫码替换」。用对应官方 App 扫码并授权，回到网页点击「确认保存」或「确认替换」。三分钟内有效，超时请重新获取。只扫描本人发起的授权码，不要转发。网盘可能将扫码视为一次网页登录。取消网站保存不会撤销网盘端已经批准的登录，如有需要请在网盘端退出。
+- 只扫一次选普通 UC。UC TV 是可选的第二次授权。电视使用网站加速时，两项都要在网站用同一 UC 账号授权。UC TV 二维码由 UC 服务返回，网页确认保存后才通过 HTTPS 将授权码、本次设备标识及客户端参数发送至第三方 `api.extscreen.com` 换取令牌。客户端续期也使用该服务。详见 [CT-24](../docs/client-upgrade/android-library/ct24.md)。
+- 启用 UC TV 扫码时在已忽略的 `.dev.vars` 或部署环境的 Worker Secrets 设置 `UC_TV_CLIENT_ID` 与 `UC_TV_SIGN_KEY`，使用该环境获授权的 UC TV 应用参数。缺失时可继续手动配置及使用其余六项扫码。无需追加数据库迁移。
+- 已有 0012 的站点增量应用 [0013_drive_qr.sql](migrations/0013_drive_qr.sql)。沿用原 `DRIVE_KEY`。临时表使用独立的加密上下文，过期立即失效，原五分钟维护任务清理逾期行。前六种二维码由浏览器本地绘制。详见 [CT-23](../docs/client-upgrade/android-library/ct23-drive-qr.md)。
 - `npm test` 验证接口定义与规范化，`npm run test:integration` 验证账号和设备边界，`npm run test:browser` 另测浏览器增改、预览和脱敏。测试使用临时数据。
 
 ## 本地工作结构

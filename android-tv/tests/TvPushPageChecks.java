@@ -31,7 +31,7 @@ public final class TvPushPageChecks {
         p=new HashMap<>();p.put("kind","search");p.put("query","");
         check(TvPushPage.parse(p).query.isEmpty());
         p.put("query",new String(new char[81]).replace('\0','x'));invalid(p);
-        p=new HashMap<>();p.put("kind","url");p.put("url","https://example.com");invalid(p);
+        p=new HashMap<>();p.put("kind","url");p.put("url","https://fixture.invalid");invalid(p);
         System.out.println("PASS " + checks + " TV page validation checks");
     }
 }

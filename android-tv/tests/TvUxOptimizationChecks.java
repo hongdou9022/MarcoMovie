@@ -118,22 +118,27 @@ public final class TvUxOptimizationChecks {
 
     private static void testSettingsCategoryAndTopDockShrink() throws Exception {
         check(
-                TvSettingsRegistry.CATEGORY_COUNT == 8
-                        && SettingsScreen.resolveTvCategoryIndex("片源与直播") == 4
-                        && SettingsScreen.resolveTvCategoryIndex("内容与连接") == 4
+                TvSettingsRegistry.CATEGORY_COUNT == 9
+                        && SettingsScreen.resolveTvCategoryIndex("片源与直播") == 5
+                        && SettingsScreen.resolveTvCategoryIndex("内容与连接") == 5
                         && SettingsScreen.resolveTvCategoryIndex("播放") == 1
                         && SettingsScreen.resolveTvCategoryIndex("播放与字幕") == 1
                         && SettingsScreen.resolveTvCategoryIndex("解码组件") == 1
                         && SettingsScreen.resolveTvCategoryIndex("字幕与弹幕") == 2
                         && SettingsScreen.resolveTvCategoryIndex("外观与遥控") == 3
                         && SettingsScreen.resolveTvCategoryIndex("外观与壁纸") == 3
-                        && SettingsScreen.resolveTvCategoryIndex("数据与同步") == 7
-                        && SettingsScreen.resolveTvCategoryIndex("数据与备份") == 7
-                        && SettingsScreen.resolveTvCategoryIndex("更新与诊断") == 7
-                        && SettingsScreen.resolveTvCategoryIndex("软件更新") == 7
-                        && SettingsScreen.resolveTvCategoryIndex("运行日志") == 7
+                        && SettingsScreen.resolveTvCategoryIndex("数据与同步") == 8
+                        && SettingsScreen.resolveTvCategoryIndex("数据与备份") == 8
+                        && SettingsScreen.resolveTvCategoryIndex("更新与诊断") == 8
+                        && SettingsScreen.resolveTvCategoryIndex("软件更新") == 8
+                        && SettingsScreen.resolveTvCategoryIndex("运行日志") == 8
+                        && SettingsScreen.resolveTvCategoryIndex("首页页签") == 4
+                        && SettingsScreen.resolveTvCategoryIndex("settings-home-tabs") == 4
+                        && SettingsScreen.resolveTvCategoryIndex("setting-tv-tab-nav-search") == 4
+                        && SettingsScreen.resolveTvCategoryIndex("setting-tv-nav-custom") == 4
+                        && SettingsScreen.resolveTvCategoryIndex("setting-tv-tabs-show-all") == 4
                         && SettingsScreen.resolveTvCategoryIndex("未知分类") == 0,
-                "SettingsScreen resolves all 8 stable TV categories plus legacy Chinese titles");
+                "SettingsScreen resolves all 9 stable TV categories plus legacy Chinese titles");
 
         check(
                 TvSettingsRegistry.CAT_ACCOUNT.equals(
@@ -151,6 +156,16 @@ public final class TvUxOptimizationChecks {
         int header = settings.indexOf("private void renderTvRightHeader(", categories);
         String activeRows = categories >= 0 && header > categories ? settings.substring(categories, header) : "";
         String accountPage = readJavaSource("TvAccountPage.java");
+        check(activeRows.contains("case TV_CAT_HOME_TABS:") && activeRows.contains("tvHomeTabRows();")
+                        && settings.contains("TvNavConfig.isAlwaysVisible(tab.key)")
+                        && settings.contains("TvNavConfig.setVisible(")
+                        && settings.contains("TvNavConfig.showAll("),
+                "TV tab visibility is directly available in the settings rail");
+        for (TvSettingsRegistry.CategorySpec spec : TvSettingsRegistry.CATEGORIES) {
+            check(TvSettingsRegistry.specAt(spec.index) == spec
+                            && spec.id.equals(TvSettingsRegistry.resolveInitialHomeEntryCategory(spec.id)),
+                    "Category IDs and DPAD positions roundtrip: " + spec.id);
+        }
         check(activeRows.contains("settings-cloudtv-account") && activeRows.contains("CloudTvTvReceiver.show(a)")
                         && !activeRows.contains("settings-import") && !activeRows.contains("settings-cloud-sync")
                         && readJavaSource("CloudTvTvReceiver.java").contains("TvAccountPage.open(a)")
@@ -1682,6 +1697,17 @@ public final class TvUxOptimizationChecks {
                         + " switch immediately");
 
         started[0] = true;
+        int data = androidx.media3.common.C.DATA_TYPE_MEDIA;
+        int video = androidx.media3.common.C.TRACK_TYPE_VIDEO;
+        check(MoviePlayer.ResilientLoadErrorPolicy.mediaChunk(data, video)
+                        && MoviePlayer.ResilientLoadErrorPolicy.mediaChunk(data, androidx.media3.common.C.TRACK_TYPE_AUDIO)
+                        && MoviePlayer.ResilientLoadErrorPolicy.mediaChunk(data, androidx.media3.common.C.TRACK_TYPE_DEFAULT),
+                "HLS media recovery accepts video, audio and combined chunks");
+        check(!MoviePlayer.ResilientLoadErrorPolicy.mediaChunk(data, androidx.media3.common.C.TRACK_TYPE_TEXT)
+                        && !MoviePlayer.ResilientLoadErrorPolicy.mediaChunk(androidx.media3.common.C.DATA_TYPE_MANIFEST, video)
+                        && !MoviePlayer.ResilientLoadErrorPolicy.mediaChunk(androidx.media3.common.C.DATA_TYPE_DRM, video)
+                        && !MoviePlayer.ResilientLoadErrorPolicy.mediaChunk(androidx.media3.common.C.DATA_TYPE_MEDIA_INITIALIZATION, video),
+                "subtitle, manifest, DRM and initialization failures cannot trigger segment renewal");
         for (boolean live : new boolean[] {false, true}) {
             MoviePlayer.ResilientLoadErrorPolicy policy =
                     new MoviePlayer.ResilientLoadErrorPolicy(live, () -> true);
@@ -1946,7 +1972,6 @@ public final class TvUxOptimizationChecks {
         String castSrc = readJavaSource("CastScreen.java");
         String danmuSrc = readJavaSource("DanmuSettingsPanel.java");
         String pickerSrc = readJavaSource("SourcePicker.java");
-        String privacySrc = readJavaSource("PrivacySpace.java");
         String pluginStylerSrc = readJavaSource("PluginDialogStyler.java");
         check(
                 addrSrc.contains("if (!a.isTvDevice())")
@@ -1958,7 +1983,6 @@ public final class TvUxOptimizationChecks {
                         && castSrc.contains("TvQrInputHelper.wrap(")
                         && danmuSrc.contains("TvQrInputHelper.wrap(")
                         && pickerSrc.contains("TvQrInputHelper.wrap(")
-                        && privacySrc.contains("TvQrInputHelper.wrap(")
                         && pluginStylerSrc.contains(
                                 "TvQrInputHelper.attachToExistingPluginEditText("),
                 "All Android TV text inputs drop touch paste clutter and attach TvQrInputHelper QR"

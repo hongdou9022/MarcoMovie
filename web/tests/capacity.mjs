@@ -10,7 +10,8 @@ export async function capacity({ db, call, login }) {
   const range = (n) => Array.from({ length: n }, (_, i) => i);
   const feed = range(20).map((i) => ({ id: "cap-feed-" + i, n: i })),
     tv = range(10).map((i) => ({ id: "cap-tv-" + i, n: i })),
-    users = range(97).map((i) => ({ id: "cap-user-" + i, n: i }));
+    // A_test and B_test are VIPs. Count the Web-only administrator separately.
+    users = range(98).map((i) => ({ id: "cap-user-" + i, n: i }));
   await statement(
     "INSERT INTO users(id,username,role,password_hash,created_at) SELECT json_extract(j.value,'$.id'),json_extract(j.value,'$.id'),'vip',u.password_hash,? FROM json_each(?) j,users u WHERE u.username='B_test'",
     Date.now(),
@@ -34,7 +35,8 @@ export async function capacity({ db, call, login }) {
       key: f.id + "-" + i,
       name: "Synthetic " + f.n + "/" + i,
       type: 1,
-      api: "https://synthetic.example.invalid/catalog",
+      // Distinct playback endpoints keep the published load at 2,000 lines after deduplication.
+      api: "https://synthetic.example.invalid/catalog/" + f.n + "/" + i,
     }));
     await statement(
       "INSERT INTO lines(id,kind,feed_id,identity,name,payload,ordinal) SELECT json_extract(value,'$.key'),'subscription_lines',?,json_extract(value,'$.key'),json_extract(value,'$.name'),value,key FROM json_each(?)",
@@ -57,6 +59,10 @@ export async function capacity({ db, call, login }) {
   }
   const who = await login("cap-user-0", "android_phone", "cap-phone");
   assert.ok(who.accessToken);
+  assert.equal(who.user.role, "vip");
+  assert.equal((await db.prepare(
+    "SELECT count(*) n FROM devices d JOIN users u ON u.id=d.user_id WHERE u.role!='vip'",
+  ).first()).n, 0, "all capacity devices belong to VIP accounts");
   const api = async (path, method, body) => {
     const r = await call(path, method, body, who.accessToken);
     assert.equal(
@@ -136,6 +142,10 @@ export async function capacity({ db, call, login }) {
   ).bind(id, last).first();
   assert.ok(stored.n > 0 && stored.n === stored.parts, "published snapshot must have every D1 part");
   const downloaded = await api("/api/v2/me/subscription/config", "GET");
+  const synthetic = downloaded.sites.filter((entry) => entry.key.startsWith("ct_cap-feed-"));
+  assert.equal(synthetic.length, feed.length * 100, "publish all synthetic lines");
+  assert.equal(new Set(synthetic.map((entry) => entry.api)).size, synthetic.length);
+  assert.ok(stored.n > 1, "capacity fixture must exercise multiple D1 chunks");
   assert.equal(Buffer.byteLength(JSON.stringify(downloaded)), stored.bytes);
   const doc = {
     environment: "local Miniflare; not staging SLO",
@@ -143,8 +153,9 @@ export async function capacity({ db, call, login }) {
     linesPerFeed: 100,
     syntheticClients: {
       usersTotal: Number(
-        (await db.prepare("SELECT count(*) n FROM users").first()).n,
+        (await db.prepare("SELECT count(*) n FROM users WHERE role='vip'").first()).n,
       ),
+      webAdministrators: Number((await db.prepare("SELECT count(*) n FROM users WHERE role='admin'").first()).n),
       partial: 10,
       independent: 10,
       simulatedTV: 10,
@@ -158,6 +169,8 @@ export async function capacity({ db, call, login }) {
     publishMsFromLastChange: stamp - status.dueAt + 10000,
     stagingP95Proven: false,
   };
+  assert.equal(doc.syntheticClients.usersTotal, 100);
+  assert.equal(doc.syntheticClients.webAdministrators, 1);
   await mkdir("artifacts", { recursive: true });
   await writeFile("artifacts/capacity-last.json", JSON.stringify(doc, null, 2));
   console.log("CAPACITY " + JSON.stringify(doc));

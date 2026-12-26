@@ -1,8 +1,10 @@
 """AL14: execute the same metadata/episode inputs in the two separately built Android Java trees.
 The JSON separates observed grouping/routing/time-policy from cross-device UI/network evidence."""
 from pathlib import Path
-import argparse,json,tempfile,os,subprocess
-base=Path(__file__).resolve().parent;root=base.parents[2];pa=argparse.ArgumentParser();pa.add_argument('kind',choices=['mobile','tv']);kind=pa.parse_args().kind
+from al14_android import AndroidProject, evidence
+import argparse,json,tempfile,subprocess
+base=Path(__file__).resolve().parent
+pa=argparse.ArgumentParser();pa.add_argument('kind',choices=['mobile','tv']);kind=pa.parse_args().kind
 cases=json.loads((base/'al12-samples.json').read_text('utf8')); expected=[1,2,2,2,2,2,2,2,1,1,1,1,2,1,2,1]
 for i,c in enumerate(cases):c['expected']=expected[i];c['purpose']=c['discussion']['example']
 cases[7]['hits'][0].update(director='甲',actor='甲演员')
@@ -41,7 +43,8 @@ for c in cases:
  hits=','.join('v('+','.join(q(str(h.get(k,''))) for k in fields)+')' for h in c['hits']);ls=','.join(q(v) for v in c['line']);cmds.append('row('+q(c['case'])+', new Cms.Video[]{'+hits+'},'+q(c['currentEpisode'])+',new String[]{'+ls+'});')
 cls='MobileTransferClock' if kind=='mobile' else 'TvHandoffClock';norm='MobileEpisodeScope.nice' if kind=='mobile' else 'TvSourceEdition.canonical';resolve='MobileEpisodeScope.target' if kind=='mobile' else 'TvSourceEdition.resolve'
 scope=dict(scope={'kind':'absolute','from':13,'to':24},mapping={'formatVersion':1,'mode':'linear','segments':[{'from':13,'to':24,'season':2,'first':1}],'exceptions':[]})
-gsource='''package com.pilipala.marcomovie;
+project=AndroidProject(kind)
+gsource='package '+project.package+''';
 import java.util.*;import org.json.*;
 class AL14Matrix {
  static Cms.Video v(String t,String year,String db,String series,String film,String dir,String act,String tag){Cms.Video v=new Cms.Video();v.title=t;v.year=year;v.doubanId=db;v.tmdbSeriesId=series;v.tmdbMovieId=film;v.director=dir;v.actor=act;v.tag=tag;return v;}
@@ -56,10 +59,10 @@ class AL14Matrix {
  public static void main(String[] argv)throws Exception{CALLS}
 }'''.replace('NORM',norm).replace('CLOCK',cls).replace('RES(',resolve+'(').replace('SCOPE',q(json.dumps(scope))).replace('CALLS','\n'.join(cmds))
 with tempfile.TemporaryDirectory() as t:
- f=Path(t)/'AL14Matrix.java';f.write_text(gsource,'utf8');d=root/('android-'+kind)
- cp=os.pathsep.join([t,str(d/'build/classes'),str(d/'tests/lib/json-20240303.jar')])
+ f=Path(t)/'AL14Matrix.java';f.write_text(gsource,'utf8')
+ cp=project.classpath(t)
  subprocess.run(['javac','-encoding','UTF-8','-cp',cp,'-d',t,str(f)],check=True)
- raw=subprocess.check_output(['java','-Dfile.encoding=UTF-8','-cp',cp,'com.pilipala.marcomovie.AL14Matrix'],encoding='utf8')
+ raw=subprocess.check_output(['java','-Dfile.encoding=UTF-8','-cp',cp,project.package+'.AL14Matrix'],encoding='utf8')
 rows=[json.loads(v) for v in raw.splitlines()];assert len(rows)==len(cases);fails=[]
 for c,a in zip(cases,rows):
  gs=a['groups'];ids=sorted(i for g in gs for i in g);a.update(purpose=c['purpose'],expectedGroupCount=c['expected'],sourceLost=ids!=list(range(len(c['hits']))),unknownEpisode=a['episodeKey']=='',bindingWrite='search does not emit a write; per-case network receipts not observed',actualDeviceResumeMs=None,progressOwnerFromDevice=None)
@@ -69,5 +72,5 @@ for c,a in zip(cases,rows):
  a['checks']=checks
  if not all(checks.values()):fails.append(a['id'])
 out={'type':'actual local JVM execution of compiled independent client functions, not UI/device, cloud writes, or receipt integration','cases':len(rows),'failedCases':fails,'rows':rows}
-(base/'al14-evidence'/('matrix-'+kind+'.json')).write_text(json.dumps(out,ensure_ascii=False,indent=1),'utf8')
+evidence('matrix-'+kind+'.json').write_text(json.dumps(out,ensure_ascii=False,indent=1),'utf8')
 print(kind,len(rows),'failed',fails);raise SystemExit(bool(fails))

@@ -122,20 +122,19 @@ def verify_source_invariants() -> None:
     if "cipher.getIV()" not in secure_src:
         raise AssertionError("SecureStorage.java must read IV from cipher.getIV()")
 
-    # Every SecureStorage.(getWebdavPass|setWebdavPass|clearWebdavPass) call in CloudSyncDialog
-    # must occur inside a SYNC_EXEC.execute(...) lambda, never directly on the UI thread.
+    # Both remaining WebDAV paths persist a secret and consume its re-entry
+    # flag. Both operations use commit(), and must run on the serial worker.
     call_pattern = re.compile(
-        r"SecureStorage\.(getWebdavPass|setWebdavPass|clearWebdavPass)\s*\("
+        r"SecureStorage\.(getWebdavPass|setWebdavPass|clearWebdavPass|consumeReenterPasswordRequired)\s*\("
     )
     matches = list(call_pattern.finditer(dialog_src))
-    if len(matches) < 4:
-        raise AssertionError(
-            f"Expected >= 4 SecureStorage WebDAV calls in CloudSyncDialog.java, got {len(matches)}"
-        )
+    for op in ("setWebdavPass", "consumeReenterPasswordRequired"):
+        if sum(m.group(1) == op for m in matches) != 2:
+            raise AssertionError("Expected two WebDAV worker paths for " + op)
+    worker = re.compile(r"SYNC_EXEC\.execute\(\s*\(\)\s*->\s*\{")
     for m in matches:
-        window_start = max(0, m.start() - 600)
-        preceding = dialog_src[window_start : m.start()]
-        if "SYNC_EXEC.execute(" not in preceding:
+        blocks = list(worker.finditer(dialog_src, 0, m.start()))
+        if not blocks or re.search(r"[{}]|->", dialog_src[blocks[-1].end():m.start()]):
             line_no = dialog_src.count("\n", 0, m.start()) + 1
             raise AssertionError(
                 f"CloudSyncDialog.java:{line_no} calls {m.group(0)} outside SYNC_EXEC.execute"

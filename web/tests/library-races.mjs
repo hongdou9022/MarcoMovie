@@ -40,7 +40,9 @@ export async function races(x){
 }
 if(process.argv[1]?.endsWith('library-races.mjs')){
  const {playbackRaces}=await import('./library-playback-races.mjs');
+ const {continuity}=await import('./library-continuity.mjs');
  const x=await fixture();
  try{await races(x)}finally{await x.close()}
  await playbackRaces();
+ await continuity();
 }

@@ -399,8 +399,16 @@ final class DetailScreen {
     static void toggleFavorite(MainActivity a, Cms.Site site, Cms.Video video, TvScopedFavorite.Changed changed) {
         try {
             TvScopedFavorite scope = ViewingLibrary.favoriteScope(a, site.key);
-            if (scope != null && scope.choose(site, video, changed)) return;
+            if (scope != null) {
+                scope.choose(site, video, changed, () -> togglePlainFavorite(a, site, video, changed));
+                return;
+            }
         } catch (Exception stale) { a.toast("账号或来源已变化，请重新选择"); return; }
+        togglePlainFavorite(a, site, video, changed);
+    }
+
+    private static void togglePlainFavorite(MainActivity a, Cms.Site site, Cms.Video video,
+                                            TvScopedFavorite.Changed changed) {
         String current = a.prefs.getString(Prefs.FAVORITES, "[]");
         if (!Favorites.contains(current, site.key, video.id)
                 && Favorites.read(current).size() >= Favorites.LIMIT) {
@@ -420,19 +428,20 @@ final class DetailScreen {
     }
 
     static void bindFavoriteAction(MainActivity a, Cms.Site s, Cms.Video v, Button favorite) {
-        boolean isFav = TvScopedFavorite.selected(a, s, v.id);
-        favorite.setText(isFav ? "♥ 已收藏" : "♡ 加入收藏");
-        styleGlassButton(a, favorite, favorite.hasFocus(), isFav);
+        TvScopedFavorite.Selection selection = new TvScopedFavorite.Selection();
+        TvScopedFavorite.Changed paint = selected -> {
+            favorite.setSelected(selected);
+            favorite.setText(selected ? "♥ 已收藏" : "♡ 加入收藏");
+            styleGlassButton(a, favorite, favorite.hasFocus(), selected);
+        };
+        selection.bind(a, s, v.id, TvScopedFavorite.selected(a, s, v.id), paint);
         favorite.setOnClickListener(
                 view -> toggleFavorite(a, s, v, nowFav -> {
-                    favorite.setText(nowFav ? "♥ 已收藏" : "♡ 加入收藏");
-                    styleGlassButton(a, favorite, favorite.hasFocus(), nowFav);
+                    selection.cancel();
+                    paint.refresh(nowFav);
                 }));
         favorite.setOnFocusChangeListener(
-                (view, focus) -> {
-                    boolean nowFav = TvScopedFavorite.selected(a, s, v.id);
-                    styleGlassButton(a, favorite, focus, nowFav);
-                });
+                (view, focus) -> styleGlassButton(a, favorite, focus, favorite.isSelected()));
     }
 
     static Button glassNavButton(

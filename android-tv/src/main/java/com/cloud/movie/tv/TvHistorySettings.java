@@ -28,7 +28,14 @@ final class TvHistorySettings {
             names.add("查看本机观看历史");
             choices.add(() -> a.open(new MainActivity.Screen(a::historyPage), true));
         }
-        ViewingLibrary.addHistoryActions(a, a::refresh, names, choices);
+        ViewingLibrary.addHistoryActions(a, a::refresh, names, choices, () -> {
+            if (!a.isFinishing() && !a.isDestroyed() && !a.privateMode
+                    && epoch == CloudTvTvStation.of(a).generation()) display(a, includeLocal, epoch, names, choices);
+        });
+    }
+
+    private static void display(MainActivity a, boolean includeLocal, long epoch,
+            List<String> names, List<Runnable> choices) {
         if (choices.isEmpty()) return;
         if (includeLocal && choices.size() == 1) {
             choices.get(0).run();

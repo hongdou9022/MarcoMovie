@@ -792,8 +792,8 @@ public final class MarcoRemoteProtocolV1Checks {
                         Files.readAllBytes(tvSrcDir.resolve("MarcoRemoteMovieAdapter.java")),
                         StandardCharsets.UTF_8);
         check(
-                adapterSrc.contains("PrivacySpace.isPromptOpen()"),
-                "security: adapter blocks PrivacySpace prompt");
+                !adapterSrc.contains("PrivacySpace.") && adapterSrc.contains("isPairingOrApprovalDialogShowing()"),
+                "security: adapter protects pairing and has no hidden unlock");
         check(
                 adapterSrc.contains("MarcoRemoteMovieModel.sanitizeInputPrompt("),
                 "security: adapter uses hard redaction helper");

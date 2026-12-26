@@ -45,17 +45,19 @@ LIVE_ADDRESS=dict(type='string',format='uri',maxLength=2048,pattern=r'^https?:/{
 LIVE_FIELDS=dict(name=dict(STR,maxLength=128),url=LIVE_ADDRESS,epg=LIVE_ADDRESS,logo=LIVE_ADDRESS,
     referer=LIVE_ADDRESS,origin=LIVE_ADDRESS,ua=dict(type='string',maxLength=512),
     timeout=dict(type='integer',minimum=1,maximum=30),type=dict(type='integer',enum=[0,1]))
-MODE=enum(['local','enabled','disabled'])
+MODE=enum(['enabled','disabled'])
 PROXY=dict(type='string',maxLength=1024,pattern=r'^(?:https:/{2}[^\s\\?#@]+)?$')
 TMDB_FIELDS=dict(language=enum(['zh-CN','zh-TW','en-US']),apiProxy=PROXY,imageProxy=PROXY)
 def credential(minimum):
     return dict(type='string',minLength=minimum,maxLength=2048,pattern='^[A-Za-z0-9._~-]+$',format='password')
 def edit_provider(minimum,fields):
     secret={'oneOf':[credential(minimum),{'type':'null'}],'writeOnly':True,
-        'description':'Omit to keep the saved key. Null clears it. Local mode removes server storage. Enabled mode requires a key.'}
-    return obj(dict(mode=MODE,apiKey=secret,**fields),['mode'])
+        'description':'Enable with a new key or omit the key to reuse a saved one. To clear, send disabled with apiKey set to null.'}
+    return dict(obj(dict(mode=MODE,apiKey=secret,**fields),['mode']),oneOf=[
+        dict(properties=dict(mode={'const':'enabled'},apiKey={'type':'string'})),
+        dict(properties=dict(mode={'const':'disabled'},apiKey={'type':'null'}),required=['apiKey'])])
 def device_provider(minimum,fields):
-    return {'oneOf':[obj(dict(mode=enum(['local','disabled']))),
+    return {'oneOf':[obj(dict(mode={'const':'disabled'})),
         obj(dict(mode={'const':'enabled'},apiKey=credential(minimum),**fields))]}
 TV_MEDIA=dict(schemaVersion={'const':1},revision=REV,tmdb=device_provider(16,TMDB_FIELDS))
 schemas.update(
@@ -64,12 +66,38 @@ schemas.update(
     CustomLineWrite={'oneOf':[obj(dict(enabled=BOOL,ordinal=REV,**{k:v}),[k])
         for k,v in [('site',dict(type='object')),('live',ref('Live'))]]},
     SavedLine=obj(dict(id=STR)),
-    MediaRatings=obj(dict(managed=BOOL,douban=BOOL,tmdb=BOOL,mdblist=BOOL,rotten=BOOL)),
+    MediaRatings=obj(dict(managed=dict(BOOL,const=True),douban=BOOL,tmdb=BOOL,mdblist=BOOL,rotten=BOOL)),
     MediaSettings=obj(dict(revision=REV,updatedAt=REV,tmdb=obj(dict(mode=MODE,configured=BOOL,**TMDB_FIELDS)),
         mdblist=obj(dict(mode=MODE,configured=BOOL)),ratings=ref('MediaRatings'))),
     MediaSettingsPatch=dict(obj(dict(revision=REV,tmdb=edit_provider(16,TMDB_FIELDS),
         mdblist=edit_provider(1,{}),ratings=ref('MediaRatings')),['revision']),minProperties=2),
     DeviceMediaSettings={'oneOf':[obj(TV_MEDIA),obj(dict(**TV_MEDIA,mdblist=device_provider(1,{}),ratings=ref('MediaRatings')))]},
+)
+DRIVES={
+    'quark':'Quark cookie containing __pus or __puus.',
+    'uc':'UC cookie containing __pus or __puus.',
+    'baidu':'Baidu cookie with a BDUSS value of at least 12 characters.',
+    'ali':'Ali refresh token, 16 to 1024 characters. Values longer than 160 must be JWTs.',
+    '115':'115 cookie or authorization token.',
+    '189':'Tianyi cookie, token or single-line authorization JSON.',
+    '139':'China Mobile cookie or authorization token.',
+    '123':'123 cookie, token or single-line authorization JSON.',
+    'thunder':'Thunder cookie or authorization token.',
+    'pikpak':'PikPak cookie or authorization token.',
+    'uc_tv':'UC acceleration requires UC. Provide a refresh token of 12 to 4096 characters or single-line authorization JSON.'
+}
+schemas.update(
+    DriveCredential=dict(type='string',format='password',minLength=10,maxLength=8192,pattern=r'^[\x20-\x7E]+$',
+        description='One printable ASCII line. At least 10 characters after trimming. Drive-specific validation applies. Do not send login names or passwords.'),
+    DriveStatus=obj(dict(configured=BOOL)),
+    DriveSettings=obj(dict(revision=REV,updatedAt=REV,drives=obj({k:ref('DriveStatus') for k in DRIVES}))),
+    DriveSettingsPatch=obj(dict(revision=REV,drives=dict(obj({
+        k:dict(oneOf=[ref('DriveCredential'),{'type':'null'}],writeOnly=True,description=desc)
+        for k,desc in DRIVES.items()},[]),minProperties=1,
+        description='Set one or more credentials. Null removes the stored value. Omitted drives are unchanged.'))),
+    DeviceDriveSettings=obj(dict(schemaVersion={'const':1},revision=REV,
+        drives=dict(obj({k:ref('DriveCredential') for k in DRIVES},[]),
+            description='Complete set of managed credentials for this account. Missing drives use local settings. No device credentials are uploaded.'))),
 )
 def feed_rules(kind):
     return (
@@ -81,7 +109,7 @@ FEED_FIELDS['allowlist'],FEED_FIELDS['denylist'],FEED_FIELDS['includeList']=feed
 FEED_FIELDS['liveAllowlist'],FEED_FIELDS['liveDenylist'],FEED_FIELDS['liveIncludeList']=feed_rules('live source')
 FEED_WRITE=dict(name=dict(STR,maxLength=128),enabled=BOOL,**FEED_FIELDS)
 FEED_PREVIEW=dict(counts=ref('FeedCounts'),kept=dict(type='array',items=STR),
-    excluded=dict(type='array',items=obj(dict(name=STR,reason=enum(['blacklist','not_whitelisted','sensitive'])))))
+    excluded=dict(type='array',items=obj(dict(name=STR,reason=enum(['blacklist','not_whitelisted','sensitive','duplicate'])))))
 schemas.update(
     SiteImport=obj(dict(sites=dict(type='array',minItems=1,maxItems=25,items={}),dryRun=dict(type='boolean',default=True)),['sites']),
     SiteImportResult=obj(dict(created=REV,results=dict(type='array',items=obj(dict(
@@ -96,7 +124,7 @@ schemas.update(
     SavedFeed=obj(dict(id=STR,runId=STR)),
     FeedDraftPreview=obj(FEED_FIELDS,['url']),
     FeedSavedPreview=obj(FEED_FIELDS,[]),
-    FeedCounts=obj(dict(raw=REV,keep=REV,blacklist=REV,not_whitelisted=REV,sensitive=REV,
+    FeedCounts=obj(dict(raw=REV,keep=REV,blacklist=REV,not_whitelisted=REV,sensitive=REV,duplicate=REV,
         pinned=dict(REV,description='Kept by exact name, included in keep.'))),
     FeedPreviewPart=obj(FEED_PREVIEW),
     FeedPreviewResult=obj(dict(**FEED_PREVIEW,vod=ref('FeedPreviewPart'),live=ref('FeedPreviewPart'))),
@@ -154,6 +182,10 @@ def route(path,methods,auth='session',body=None,out=None):
             parameters=[dict(name=p,schema=STR,required=True,**{'in':'path'}) for p in re.findall(r'{(\w+)}',path)],
             responses={'200':{'description':'Success'},'default':{'description':'CloudTV error','content':{'application/json':{'schema':ref('Error')}}}})
         op['x-authorization']=auth
+        if auth=='admin':
+            op['security']=[{'webCookie':[]}]
+            if m!='get':
+                op['parameters'].append(dict(name='X-CSRF-Token',required=True,schema=STR,**{'in':'header'}))
         if body and m!='get': op['requestBody']={'required':True,'content':{'application/json':{'schema':ref(body)}}}
         if out: op['responses']['200']['content']={'application/json':{'schema':ref(out)}}
         group[m]=op
@@ -167,6 +199,17 @@ for args in [('bootstrap','post','bootstrap-admin','Bootstrap'),('admin/runs','g
     ('pushes','post','mobile','Push'),('pushes/claim','post','tv'),('pushes/{id}/ack','post','tv'),('pushes/{id}/release','post','tv'),
     ('pushes/{id}','get'),('me/capabilities','get')]:
     route('/api/v2/'+args[0],*args[1:])
+login=paths['/api/v2/auth/login']['post']
+login['description']=('Same-origin Web login omits clientKind and returns HttpOnly cookies for admin or vip. '
+    'Only vip may supply clientKind and installationId to obtain device tokens.')
+schemas['Login']['dependentRequired']={'clientKind':['installationId']}
+login['responses']['403']={'description':'vip_required for a non-member device login, device_unavailable or csrf.'}
+refresh=paths['/api/v2/auth/refresh']['post']
+refresh['security']=[{'refreshCookie':[]},{}]
+refresh['requestBody']=dict(required=False,content={'application/json':dict(schema=obj(dict(refreshToken=dict(STR,writeOnly=True))))})
+refresh['description']=('Use a same-origin Web refresh cookie or send the bound VIP device refreshToken in JSON. '
+    'Refresh preserves the original session type.')
+refresh['responses']['401']={'description':'Invalid, expired, mismatched or revoked session, including legacy administrator devices.'}
 for name in ['users','sites','custom-lines','feeds','tags']:
     route('/api/v2/admin/'+name,'get post','admin');route('/api/v2/admin/'+name+'/{id}','patch delete','admin')
 route('/api/v2/bootstrap/status','get','public',None,'BootstrapStatus')
@@ -183,8 +226,6 @@ backup_export['description']=('Export a catalog up to 4 MiB with feed addresses,
 backup_import=paths['/api/v2/admin/backup/import']['post']
 backup_import['description']=('Preview the supplied catalog before confirmation. Merge adds only missing entries. '
     'Update also changes matching entries. Both modes retain unrelated data and avoid fetching upstream sources.')
-backup_import['parameters'].append(dict(name='X-CSRF-Token',required=False,schema=STR,
-    description='Required for cookie-authenticated requests.',**{'in':'header'}))
 for operation in (backup_export,backup_import):
     operation['responses']['413']=dict(description='backup_too_large',content={'application/json':{'schema':ref('Error')}})
 for status,desc in [('400','invalid_backup'),('409','backup_conflict or backup_changed. Review a fresh preview before retrying.')]:
@@ -229,6 +270,30 @@ for path,method in [('/api/v2/me/follow','put'),('/api/v2/me/selections','patch'
 route('/api/v2/admin/custom-lines','post','admin','CustomLineWrite','SavedLine')
 route('/api/v2/admin/custom-lines/{id}','patch','admin','CustomLineWrite','SavedLine')
 conflict('admin/custom-lines/{id}','patch','A saved line cannot switch between live and on-demand.')
+recycle_path='/api/v2/admin/recycle-bin'
+recycle_kinds=enum(['subscription_lines','custom_lines'])
+schemas.update(
+    RecycledLine=obj(dict(id=STR,kind=recycle_kinds,live=BOOL,name=STR,feedName=dict(type='string'),
+        feedAvailable=BOOL,enabled=BOOL,ordinal=REV,remark=dict(type='string'),
+        tags=dict(type='array',items=STR),removedAt=dict(REV,description='Unix time in milliseconds'))),
+    RecycleBin=obj(dict(items=dict(type='array',items=ref('RecycledLine')))),
+    RestoreLine=obj(dict(asCustom=dict(BOOL,description='Recover an upstream line as a standalone custom line.')),[]),
+    RestoredLine=obj(dict(id=STR,kind=recycle_kinds)),
+)
+route(recycle_path,'get','admin',None,'RecycleBin')
+route(recycle_path+'/{id}/restore','post','admin','RestoreLine','RestoredLine')
+route(recycle_path+'/{id}','delete','admin',None,'Ok')
+paths[recycle_path]['get']['description']='Active catalog backups and subscriptions exclude these removed lines. No playback configuration or member choices are returned.'
+for suffix,method,desc in [
+    ('/{id}/restore','post','Restore the original ID and settings. Supply asCustom when the original feed no longer exists.'),
+    ('/{id}','delete','Permanently remove this archived entry and its saved associations.')]:
+    op=paths[recycle_path+suffix][method]
+    op['description']=desc
+    op['parameters'].append(dict(name='removedAt',required=False,schema=REV,
+        description='Reject a stale operation if the same line was recycled again.',**{'in':'query'}))
+    conflict('admin/recycle-bin'+suffix,method,'The removed item or destination changed. Refresh the list.')
+paths['/api/v2/admin/custom-lines/{id}']['delete']['description']='Move custom VOD or live line into the administrator recycle bin.'
+paths['/api/v2/me/subscription/config']['get']['description']='Return the first enabled line per playback configuration, ordered by source, line priority and ID. VOD and live are independent.'
 schedule_path='/api/v2/me/series-schedule'
 schemas['SeriesEntry']=obj(dict(title=dict(STR,maxLength=100),days=dict(type='integer',minimum=0,maximum=127,description='Weekday bits, Monday = 1 through Sunday = 64. Zero means unscheduled.'),year=dict(STR,pattern='^[0-9]{4}$'),site=dict(STR,pattern='^ct_[A-Za-z0-9_-]{1,100}$'),vod=dict(STR,pattern='^[A-Za-z0-9._-]{1,128}$')),['title','days'])
 series_items=dict(type='array',maxItems=200,items=ref('SeriesEntry'))
@@ -242,27 +307,87 @@ paths[schedule_path]['get']['responses']['304']={'description':'Schedule has not
 paths[schedule_path]['patch']['parameters'].append(dict(name='If-Match',required=True,schema=STR,**{'in':'header'}))
 paths[schedule_path]['patch']['responses']['412']={'description':'Schedule changed. Read and merge before retrying.'}
 paths[schedule_path]['patch']['responses']['428']={'description':'A quoted revision is required.'}
-media_path='/api/v2/me/media-settings'
-route(media_path,'get patch','web-only','MediaSettingsPatch','MediaSettings')
-for op in paths[media_path].values():
+def private_settings(scope,name,web_description,device_description):
+    resource='me/'+scope+'-settings'
+    path='/api/v2/'+resource
+    route(path,'get patch','web-only',name+'Patch',name)
+    for op in paths[path].values():
+        op['security']=[{'webCookie':[]}]
+        op['description']='Browser sessions receive no secrets. '+web_description
+        if scope=='media':
+            op['x-required-role']='admin'
+            op['responses']['403']={'description':'Only the site administrator may view or edit the shared profile.'}
+    paths[path]['patch']['parameters'].append(dict(name='X-CSRF-Token',required=True,schema=STR,**{'in':'header'}))
+    conflict(resource,'patch','Stale account revision. Reload before retrying.')
+    route(path+'/device','get','bound-android',None,'Device'+name)
+    device=paths[path+'/device']['get']
+    device['security']=[{'bearer':[]}]
+    if scope=='media':
+        device['x-required-role']='vip'
+        device['responses']['403']={'description':'Requires a bound Android device.'}
+    device['description']='Only Android phones, tablets and TVs bound to the signed-in VIP account. No shared caching. '+device_description
+    device['parameters'].append(dict(name='If-None-Match',required=False,schema=STR,**{'in':'header'}))
+    device['responses']['200']['headers']={'ETag':dict(schema=STR,description='Schema, account, client kind and settings revision')}
+    device['responses']['304']={'description':'The authorized device already has the current settings.'}
+
+private_settings('media','MediaSettings',
+    'Administrator settings apply to every member. An older disabled provider can still have a saved key. Enabling it requires an explicit save.',
+    'Inherits the administrator profile. Legacy member settings are ignored. TV receives TMDB only. Phone and tablet also receive MDBList and rating visibility. Only enabled providers include a key.')
+private_settings('drive','DriveSettings',
+    'Current account only. Only configuration status is returned for each drive.',
+    'Only configured drives are included. Third-party Pan plugins require explicit per-line authorization on the device.')
+drive_path='/api/v2/me/drive-settings'
+for op in [*paths[drive_path].values(),paths[drive_path+'/device']['get']]:
+    op['responses']['503']=dict(description='drive_not_ready, drive_key_missing, drive_key_invalid or drive_unavailable',
+        content={'application/json':{'schema':ref('Error')}})
+paths[drive_path]['patch']['responses']['400']=dict(description='invalid_drive_settings or invalid_drive_credential',
+    content={'application/json':{'schema':ref('Error')}})
+qr_drives=enum(['quark','uc','baidu','ali','115','123'])
+qr_id=dict(STR,pattern='^[a-f0-9]{64}$',description='Temporary handle bound to the initiating browser session.')
+schemas.update(
+    DriveQrStart=dict(oneOf=[
+        obj(dict(drive=qr_drives,revision=REV)),
+        obj(dict(drive={'const':'uc_tv'},revision=REV,acceptExchange={'const':True,
+            'description':'Explicit consent to exchange the UC TV code and a per-scan device ID via api.extscreen.com on save.'}))]),
+    DriveQrCode=dict(oneOf=[
+        obj(dict(id=qr_id,qr=dict(STR,maxLength=2048,description='Render in this browser only. Never forward to an image service.'),expiresAt=REV)),
+        obj(dict(id=qr_id,qrImage=dict(STR,maxLength=350000,pattern='^data:image/png;base64,[A-Za-z0-9+/]+=*$',
+            description='UC TV only. Render the inline PNG directly. Do not re-encode it as QR text.'),expiresAt=REV))]),
+    DriveQrSession=obj(dict(id=qr_id)),
+    DriveQrStatus=obj(dict(status=enum(['waiting','scanned','confirmed','expired','cancelled']))),
+    DriveQrCancelled=obj(dict(status={'const':'cancelled'})))
+for action,output,description in [
+    ('start','DriveQrCode','Start one short-lived QR authorization per browser login. Requires the current drive revision.'),
+    ('poll','DriveQrStatus','Poll serially. Confirmed means the provider approved the request, no account settings are written.'),
+    ('cancel','DriveQrCancelled','Discard this attempt. Safe to repeat.'),
+    ('save','DriveSettings','Explicitly save the approved grant once if the original revision is still current.')]:
+    path=drive_path+'/qr/'+action
+    route(path,'post','web-only','DriveQrStart' if action=='start' else 'DriveQrSession',output)
+    op=paths[path]['post']
     op['security']=[{'webCookie':[]}]
-    op['description']='Private account settings. Browser responses only report whether each key exists.'
-paths[media_path]['patch']['parameters'].append(dict(name='X-CSRF-Token',required=True,schema=STR,**{'in':'header'}))
-conflict('me/media-settings','patch','Stale account revision. Reload before retrying.')
-route(media_path+'/device','get','bound-android',None,'DeviceMediaSettings')
-device_media=paths[media_path+'/device']['get']
-device_media['security']=[{'bearer':[]}]
-device_media['description']='Bound Android devices only, no shared caching. TV receives TMDB only. Phone and tablet also receive MDBList and rating visibility. Only enabled providers include a key.'
-device_media['parameters'].append(dict(name='If-None-Match',required=False,schema=STR,**{'in':'header'}))
-device_media['responses']['200']['headers']={'ETag':dict(schema=STR,description='Schema, client kind and account settings revision')}
-device_media['responses']['304']={'description':'The authorized device already has the current settings.'}
+    op['description']=description
+    op['parameters'].append(dict(name='X-CSRF-Token',required=True,schema=STR,**{'in':'header'}))
+    if action in ('start','save'):
+        op['responses']['409']={'description':'Stale settings revision. Reload and confirm a new scan.'}
+        op['responses']['410']={'description':'The authorization is no longer available.'}
+    if action in ('start','poll'):
+        op['responses']['429']={'description':'Too many starts or another poll is in progress.'}
+        op['responses']['502']={'description':'The provider is unavailable or declined the authorization.'}
+paths[drive_path+'/qr/start']['post']['responses']['503']={'description':'UC TV client parameters are missing or private settings are unavailable.'}
+paths[drive_path+'/qr/save']['post']['responses']['502']={'description':'UC TV token exchange failed. Previous settings are unchanged.'}
+for path,operations in paths.items():
+    if path==drive_path or path.startswith(drive_path+'/'):
+        for op in operations.values():
+            op['x-required-role']='vip'
+            op['responses']['403']={'description':'Requires the signed-in VIP account and the indicated session type.'}
 from library_contract import extend
 route('/api/v2/pushes/{id}/renew','post','tv')  # Existing lease renewal is part of the baseline wire API.
 extend(paths,schemas,route,write)
 from library_identity_contract import extend as extend_identity
 extend_identity(paths,schemas,write)
 write('openapi.json',dict(openapi='3.1.0',info=dict(title='CloudTV Data Station',version='2.0.0'),paths=paths,
-    components=dict(schemas=schemas,securitySchemes={'bearer':dict(type='http',scheme='bearer'),'webCookie':dict(type='apiKey',name='__Host-ct-session',**{'in':'cookie'})})))
+    components=dict(schemas=schemas,securitySchemes={'bearer':dict(type='http',scheme='bearer'),
+        'refreshCookie':dict(type='apiKey',name='__Host-ct-refresh',**{'in':'cookie'}),'webCookie':dict(type='apiKey',name='__Host-ct-session',**{'in':'cookie'})})))
 write('settings-v1.json',dict(schema=1,clientKinds=KINDS,portable=SETTINGS,sameKindFields=EACH,perKindOnly=['videoEngine','hardwareDecode','HDR','remoteNavigation','gestures'],
     localOnly=['credentials','paths','history','favorites','privateSpace','rawSubscriptions','deviceId']))
 write('fixtures/compatible.json',{'sites':[dict(key='ct_sample',name='CloudTV synthetic',type=1,api='https://media.example.invalid/api',searchable=1,quickSearch=1),dict(key='ct_xml_demo',name='CloudTV XML sample',type=0,api='https://media.example.invalid/xml'),dict(key='ct_type4_demo',name='CloudTV HTTP sample',type=4,api='https://media.example.invalid/http4')],'lives':[],'parses':[]})

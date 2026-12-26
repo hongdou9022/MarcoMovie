@@ -30,7 +30,7 @@ import java.util.Locale;
 
 /**
  * Android Mobile 2-Level Liquid Glass Settings architecture aligned with iOS {@code IosSettingsPage}:
- * - Level 1: Full-screen "设置" page with version subtitle (5-tap PrivacySpace) and 6 {@code 36dp}
+ * - Level 1: Full-screen "设置" page with version subtitle and 6 {@code 36dp}
  *   Liquid Glass category capsules
  * - Level 2: Full-screen secondary settings page (never a popup dialog) with top {@code ‹} back
  *   navigation, grouped section cards, wrapping {@code SettingsChoices} pills, and live glass slider.
@@ -227,7 +227,6 @@ final class MobileIosSettings {
             String verText = "Marco Movie · v" + UpdateManager.installedVersion(a);
             if (a.privateMode) verText += " · 隐私空间";
             TextView verLabel = a.text(verText, 13f, a.privateMode ? COLOR_GREEN : 0xffd1d1da);
-            verLabel.setOnClickListener(v -> PrivacySpace.logoTap(a));
             rootCol.addView(verLabel, new LinearLayout.LayoutParams(-1, -2));
 
             a.gap(rootCol, 22);
@@ -1586,19 +1585,6 @@ final class MobileIosSettings {
                                     "查看运行诊断日志",
                                     "排查片源网络请求、扩展加载或解码器异常记录",
                                     () -> new SettingsScreen(a).diagnostics());
-
-                            addActionCapsule(
-                                    a,
-                                    body,
-                                    ICON_LAYERS,
-                                    COLOR_PURPLE,
-                                    a.privateMode ? "退出隐私空间" : "隐私空间",
-                                    a.privateMode
-                                            ? "当前处于独立加密空间，点击返回常规空间"
-                                            : "连续点击设置页版本号 5 次亦可快速进入独立私密空间",
-                                    () -> {
-                                        for (int i = 0; i < 5; i++) PrivacySpace.logoTap(a);
-                                    });
 
                             addActionCapsule(
                                     a,

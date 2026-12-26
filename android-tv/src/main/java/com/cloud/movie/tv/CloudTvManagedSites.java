@@ -8,6 +8,20 @@ final class CloudTvManagedSites {
         if(!scope.matches("[a-f0-9]{64}")||!site.key.startsWith("ct_"))return;
         site.key="ct@"+scope+"@"+site.key;sites.put(site,new Stamp(scope,gen));}
     static synchronized String wireKey(Cms.Site site){Stamp st=sites.get(site);if(st==null)return "";String p="ct@"+st.owner+"@";return site.key.startsWith(p)?site.key.substring(p.length()):"";}
+    static synchronized boolean matchesPublished(Cms.Site site, String key) {
+        if (site == null || key == null || key.isEmpty() || !sites.containsKey(site)) return false;
+        if (key.equals(wireKey(site))) return true;
+        for (String alias : site.alternateKeys) if (key.equals(alias)) return true;
+        return false;
+    }
+    static synchronized boolean matchesStored(Cms.Site site, String stored) {
+        if (site == null || stored == null) return false;
+        if (stored.equals(site.key)) return true;
+        Stamp stamp = sites.get(site);
+        if (stamp == null || site.alternateKeys.length == 0) return false;
+        String prefix = "ct@" + stamp.owner + "@";
+        return stored.startsWith(prefix) && matchesPublished(site, stored.substring(prefix.length()));
+    }
     static synchronized boolean tagged(Cms.Site site){return sites.containsKey(site);}
     static boolean managed(MainActivity a,Cms.Site site){
         Stamp p;synchronized(CloudTvManagedSites.class){p=sites.get(site);}if(p==null||a.privateMode)return false;

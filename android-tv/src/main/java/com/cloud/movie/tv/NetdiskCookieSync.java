@@ -34,6 +34,10 @@ import java.util.Map;
  */
 final class NetdiskCookieSync {
     static final String VAULT_PREF_NAME = "marco_netdisk_vault";
+    // This gate exposes ownership only. The local vault and its mirroring machinery
+    // must never see a website credential, even on a late QR or harvest completion.
+    interface WebsiteOwnership { boolean managed(Cms.Site site, String drive); }
+    static volatile WebsiteOwnership website = (site, drive) -> false;
     private static final String WEX_PREFS = "NewWexFnw_preferences";
     static final String[] EXTRA_WEX_PREFS = {"AiWex_preferences", "AiWex", "WexFnw_preferences"};
     private static final String KEY_CRED_PREFIX = "cred_";
@@ -2830,6 +2834,7 @@ final class NetdiskCookieSync {
             if (!(approval instanceof String)) return approved;
             JSONObject fingerprints = new JSONObject((String) approval);
             for (String drive : SUPPORTED_DRIVES) {
+                if (website.managed(site, drive)) continue;
                 Object raw = snapshot.get(KEY_CRED_PREFIX + drive);
                 String value = raw instanceof String ? ((String) raw).trim() : "";
                 if (isValidCredentialForDrive(drive, value)
@@ -3296,6 +3301,7 @@ final class NetdiskCookieSync {
             synchronized (VAULT_LOCK) {
                 SharedPreferences.Editor edit = prefs.edit();
                 for (String drive : SUPPORTED_DRIVES) {
+                    if (website.managed(null, drive)) continue;
                     String stored = prefs.getString(KEY_CRED_PREFIX + drive, "");
                     long revision = prefs.getLong(KEY_TS_PREFIX + drive, 0L);
                     boolean unchanged = confirmed.get(drive) == revision;
@@ -3374,6 +3380,7 @@ final class NetdiskCookieSync {
                         grant = new JSONObject();
                     }
                     for (String drive : SUPPORTED_DRIVES) {
+                        if (website.managed(null, drive)) continue;
                         long expected =
                                 revisions.containsKey(drive)
                                         ? revisions.get(drive)
@@ -3811,6 +3818,7 @@ final class NetdiskCookieSync {
             String value,
             Long ifEmptyAt,
             String pairedQuarkTicket) {
+        if (website.managed(null, drive)) return -1L;
         long revision;
         boolean clearQuarkMem = false;
         synchronized (VAULT_LOCK) {
@@ -3917,6 +3925,7 @@ final class NetdiskCookieSync {
             final MainActivity a, final String driveKey, final Runnable onDone) {
         if (a == null || a.isFinishing() || driveKey == null || driveKey.trim().isEmpty()) return;
         final String dk = driveKey.trim().toLowerCase(Locale.ROOT);
+        if (website.managed(null, dk)) return;
         if (a.worker == null) return;
         a.worker.execute(
                 () -> {

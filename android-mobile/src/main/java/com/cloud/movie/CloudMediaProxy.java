@@ -943,6 +943,7 @@ final class CloudMediaProxy implements Closeable {
             try {
                 conn.setRequestMethod("GET");
                 conn.setInstanceFollowRedirects(false);
+                conn.setUseCaches(false);
                 conn.setConnectTimeout(15_000);
                 conn.setReadTimeout(20_000);
                 for (Map.Entry<String, String> h : lease.upstreamHeaders.entrySet()) {

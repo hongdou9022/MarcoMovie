@@ -58,8 +58,9 @@ public final class TvQuarkPlaybackErrorChecks {
                         "main",
                         "java",
                         "com",
-                        "pilipala",
-                        "marcomovie",
+                        "cloud",
+                        "movie",
+                        "tv",
                         name);
         return new String(Files.readAllBytes(p), StandardCharsets.UTF_8);
     }

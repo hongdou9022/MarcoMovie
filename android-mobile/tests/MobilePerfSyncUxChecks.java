@@ -224,12 +224,12 @@ public final class MobilePerfSyncUxChecks {
         String javaBase = "android-mobile/src/main/java/com/cloud/movie/";
         String homeSrc = readUtf8(root, javaBase + "MobileHomePage.java");
         check(
-                homeSrc.contains("PrivacySpace.logoTap(a)")
+                !homeSrc.contains("PrivacySpace.")
                         && homeSrc.contains("buildIosBrandHeader(")
                         && homeSrc.contains("logo.setBackground(null)")
                         && homeSrc.contains("logo.setSoundEffectsEnabled(false)")
                         && homeSrc.contains("logo.setHapticFeedbackEnabled(false)"),
-                "#3/#4 wiring: Home logo is a pure non-button brand display with silent 5-tap PrivacySpace.logoTap trigger");
+                "#3/#4 wiring: Home logo is a pure non-button brand display without a hidden unlock gesture");
         check(
                 !homeSrc.contains("\"home-depot-btn\"")
                         && !homeSrc.contains("\"多仓\"")
@@ -515,9 +515,12 @@ public final class MobilePerfSyncUxChecks {
         String shellSrc = readUtf8(root, javaBase + "MobileRootShell.java");
         check(
                 syncDlgSrc.contains("WatchHistory.isMalformed(currentRaw)")
-                        && syncDlgSrc.contains(".commit();")
+                        && syncDlgSrc.contains("if (!WorkerPreferences.persist(ed.putString(Prefs.FAVORITES, favoritesJson)")
+                        && syncDlgSrc.contains(".putString(Prefs.SYNC_TOMBSTONES, tombstonesJson)))")
+                        && syncDlgSrc.contains("throw new IllegalStateException(\"无法保存合并结果\")")
+                        && syncDlgSrc.contains("WatchHistory.STORAGE_EXECUTOR,")
                         && shellSrc.contains("renderedHistoryRev != WatchHistory.revision()"),
-                "#8 wiring: CloudSyncDialog self-heals stale corrupt flag, commits synchronously, and MobileRootShell tracks history revision");
+                "#8 wiring: CloudSyncDialog heals stale corruption, checks the storage worker's durable merge, and MobileRootShell tracks history revision");
     }
 
     private static void testResumeAfterSync(Path root) throws Exception {

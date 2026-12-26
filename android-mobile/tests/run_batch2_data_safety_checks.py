@@ -22,6 +22,14 @@ with tempfile.TemporaryDirectory(prefix="batch2-data-safety-") as tmp:
         classes_dir=classes_dir,
         work_dir=work_dir,
         test_sources=[ROOT / "android-mobile/tests/Batch2DataSafetyChecks.java"],
+        extra_runtime_stubs={"android/os/Looper.java": """package android.os;
+public final class Looper {
+    private static final Looper MAIN = new Looper();
+    private final Thread thread = Thread.currentThread();
+    public static Looper getMainLooper() { return MAIN; }
+    public Thread getThread() { return thread; }
+}
+"""},
     )
     subprocess.run(
         [

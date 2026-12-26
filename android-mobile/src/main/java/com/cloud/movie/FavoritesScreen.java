@@ -60,7 +60,8 @@ final class FavoritesScreen {
     void show() {
         ViewingLibrary.foreground(a);
         a.renderPage("我的收藏", "YOUR COLLECTION");
-        List<Favorites.Entry> entries = Favorites.read(a.prefs.getString(Prefs.FAVORITES, "[]"));
+        final CloudSyncDialog.FavoriteRemoval action = new CloudSyncDialog.FavoriteRemoval(a);
+        List<Favorites.Entry> entries = Favorites.read(action.shown.visible);
         a.paragraph(entries.size() + " / " + Favorites.LIMIT + " 部收藏");
         if (entries.isEmpty()) {
             a.paragraph("把喜欢的内容留在这里。打开影片详情，选择“加入收藏”。");
@@ -114,14 +115,14 @@ final class FavoritesScreen {
             card.setOnClickListener(v -> open(e));
             card.setOnLongClickListener(
                     v -> {
-                        manage(e);
+                        manage(e, action);
                         return true;
                     });
             a.pressFeedback(card);
             card.setOnKeyListener(
                     (v, key, event) -> {
                         if (key == KeyEvent.KEYCODE_MENU) {
-                            if (event.getAction() == KeyEvent.ACTION_UP) manage(e);
+                            if (event.getAction() == KeyEvent.ACTION_UP) manage(e, action);
                             return true;
                         }
                         return false;
@@ -154,7 +155,7 @@ final class FavoritesScreen {
     void open(Favorites.Entry e) {
         if (ViewingLibrary.recoverFavorite(a, e)) return;
         Cms.Site found = null;
-        if (a.config != null) for (Cms.Site s : a.config.sites) if (s.key.equals(e.site)) found = s;
+        if (a.config != null) for (Cms.Site s : a.config.sites) if (CloudTvManagedSites.matchesStored(s, e.site)) found = s;
         if (found == null || !a.available(found)) {
             if (a.config != null && e.title != null && !e.title.trim().isEmpty()) {
                 if (!a.isTvDevice()) {
@@ -177,7 +178,7 @@ final class FavoritesScreen {
         a.openListing(selected, e.video());
     }
 
-    void manage(Favorites.Entry e) {
+    void manage(Favorites.Entry e, CloudSyncDialog.FavoriteRemoval action) {
         new AppDialog.Builder(a)
                 .setTitle(e.title)
                 .setItems(
@@ -185,19 +186,7 @@ final class FavoritesScreen {
                         (d, n) -> {
                             if (n == 0) open(e);
                             else if (n == 1) { ViewingLibrary.pin(a, e.site, e.id, a::refresh); }
-                            else {
-                                a.prefs
-                                        .edit()
-                                        .putString(
-                                                Prefs.FAVORITES,
-                                                Favorites.toggle(
-                                                        a.prefs.getString(Prefs.FAVORITES, "[]"),
-                                                        e.site,
-                                                        e.video()))
-                                        .apply();
-                                CloudSyncDialog.onFavoriteToggled(a, e.site, e.id, false);
-                                a.refresh();
-                            }
+                            else CloudSyncDialog.removeFavoriteWithTombstone(action, e.site, e.id, a::refresh);
                         })
                 .setNegativeButton("返回", null)
                 .show();

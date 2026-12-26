@@ -119,8 +119,14 @@ with tempfile.TemporaryDirectory(prefix="batch3-mobile-checks-") as tmp:
     data_dir = work_dir / "data"
     data_dir.mkdir(parents=True, exist_ok=True)
 
-    has_real_media = generate_ts_fixtures(media_dir)
+    updates_only = sys.argv[1:] == ["--updates-only"]
+    has_real_media = not updates_only and generate_ts_fixtures(media_dir)
     extra_stubs = {
+        "android/os/Process.java": """package android.os;
+public class Process {
+    public static boolean is64Bit() { return !Boolean.getBoolean("test.arm32"); }
+}
+""",
         "android/os/Build.java": """package android.os;
 public class Build {
     public static class VERSION {
@@ -205,20 +211,25 @@ public class ContextWrapper extends Context {
         test_sources=[ROOT / "android-mobile/tests/Batch3MobileChecks.java"],
         extra_runtime_stubs=extra_stubs,
     )
-    subprocess.run(
-        [
-            str(JDK / ("java" + SUFFIX)),
-            "-Dfile.encoding=UTF-8",
-            "-cp",
-            os.pathsep.join(str(p) for p in runtime_cp),
-            "com.cloud.movie.Batch3MobileChecks",
-            str(media_dir),
-            str(data_dir),
-            str(MOBILE_SRC),
-        ],
-        cwd=ROOT,
-        check=True,
-    )
+    for arm32 in ([False, True] if updates_only else [False]):
+        run_data = data_dir / ("arm32" if arm32 else "arm64") if updates_only else data_dir
+        run_data.mkdir(exist_ok=True)
+        subprocess.run(
+            [
+                str(JDK / ("java" + SUFFIX)),
+                "-Dfile.encoding=UTF-8",
+                "-Dtest.arm32=" + str(arm32).lower(),
+                "-cp",
+                os.pathsep.join(str(p) for p in runtime_cp),
+                "com.cloud.movie.Batch3MobileChecks",
+                str(media_dir),
+                str(run_data),
+                str(MOBILE_SRC),
+                *(["--updates-only"] if updates_only else []),
+            ],
+            cwd=ROOT,
+            check=True,
+        )
     if has_real_media:
         lines = (data_dir / "p2-outputs.txt").read_text(encoding="utf-8").strip().splitlines()
         verify_offline_media_with_ffprobe(Path(lines[0]), Path(lines[1]))

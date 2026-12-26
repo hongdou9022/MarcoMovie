@@ -166,7 +166,7 @@ final class PersonalNetdiskBrowser {
                 ucTv
                         ? NetdiskStore.DRIVE_UC_TV
                         : (extended ? driveKey : NetdiskStore.normalizeDriveKey(driveKey));
-        if (provider.isEmpty()) return;
+        if (provider.isEmpty() || MobileWebsiteDriveAccess.readOnly(a, provider)) return;
         final String name =
                 ucTv ? "UC TV 多端加速" : NetdiskCookieSync.displayNameForDrive(provider);
 
@@ -202,7 +202,8 @@ final class PersonalNetdiskBrowser {
         TextView tipTv =
                 a.text(
                         ucTv
-                                ? "第 2 步（多端加速）：请使用手机 UC App 扫描此 TV 端二维码，授权后自动同步至全部 UC 片源并开启并发提速。"
+                                ? "用 UC App 扫码配置本机 TV 加速，仍需普通 UC 登录。"
+                                        + (syncAfterLogin ? "本机凭据将同步到已导入的订阅源。" : "")
                                 : (syncAfterLogin
                                         ? "扫码后将保存账号，并将凭据同步给已导入的订阅源。返回本应用后会继续检测登录状态。"
                                         : "扫码后将保存账号。返回本应用后会继续检测登录状态。"),
@@ -255,6 +256,7 @@ final class PersonalNetdiskBrowser {
                                                     if (a.isFinishing()
                                                             || closed.get()
                                                             || seq != attemptSeq.get()) return;
+                                                    if (MobileWebsiteDriveAccess.readOnly(a, provider)) return;
                                                     boolean saved =
                                                             ucTv
                                                                     ? NetdiskStore.setUcTvRawToken(
@@ -287,11 +289,12 @@ final class PersonalNetdiskBrowser {
                                                         handleBox[0].dismiss();
                                                     final boolean offerUcSecondQr =
                                                             NetdiskStore.DRIVE_UC.equals(provider)
+                                                                    && !MobileWebsiteDriveAccess.managed(a, "uc_tv")
                                                                     && !NetdiskStore
                                                                             .hasUcTvCredential(a);
                                                     a.toast(
                                                             ucTv
-                                                                    ? "UC TV 多端加速已开启，正在同步至片源"
+                                                                    ? "已保存 TV 加速凭据，需配合普通 UC 使用"
                                                                     : (syncAfterLogin
                                                                             ? name
                                                                                     + "登录成功，正在同步至片源"
@@ -307,7 +310,7 @@ final class PersonalNetdiskBrowser {
                                                                     MobileBottomSheet.showConfirm(
                                                                             a,
                                                                             "UC 网页登录成功 · 开启多端加速？",
-                                                                            "已完成第 1 步（网页 Cookie 授权）。继续扫第 2 个 UC TV 码可开启多端并发加速，避免单端限速并同步给全部 UC 片源。",
+                                                                            "普通 UC 已登录。可继续扫码选配 TV 加速，本机凭据将同步到已导入的订阅源。",
                                                                             "继续扫 TV 加速码②",
                                                                             false,
                                                                             () ->
@@ -752,6 +755,11 @@ final class PersonalNetdiskBrowser {
         };
         for (String[] f : fields) {
             String key = f[0];
+            if (MobileWebsiteDriveAccess.managed(a, key)) {
+                box.addView(a.text(f[1] + "（网站管理，只读）", 12.5f, p.textSecondary));
+                a.gap(box, 10);
+                continue;
+            }
             boolean logged =
                     NetdiskStore.DRIVE_UC_TV.equals(key)
                             ? NetdiskStore.hasUcTvCredential(a)
@@ -811,6 +819,7 @@ final class PersonalNetdiskBrowser {
                     for (Map.Entry<String, EditText> e : inputs.entrySet()) {
                         String val = e.getValue().getText().toString().trim();
                         if (val.isEmpty()) continue;
+                        if (MobileWebsiteDriveAccess.readOnly(a, e.getKey())) return;
                         if (NetdiskStore.DRIVE_UC_TV.equals(e.getKey())) {
                             if (NetdiskStore.parseUcTvCredential(val, "") == null) {
                                 a.toast("UC TV 多端加速 Token 格式无效");
@@ -866,6 +875,11 @@ final class PersonalNetdiskBrowser {
             NetdiskConfigWebServer server =
                     new NetdiskConfigWebServer(
                             (drives, order, remoteAddr) -> {
+                                for (String drive : drives.keySet()) {
+                                    if (MobileWebsiteDriveAccess.managed(a, drive))
+                                        return new NetdiskConfigWebServer.SubmissionResult(false,
+                                                "网站管理的网盘只能在网站修改", null);
+                                }
                                 ConfigCenterBridge.SyncReport rep =
                                         ConfigCenterBridge.applyUserSubmission(
                                                 store,
@@ -1034,7 +1048,7 @@ final class PersonalNetdiskBrowser {
         if (a == null || a.isFinishing()) return;
         final String provider = NetdiskStore.normalizeDriveKey(rawProvider);
         if (provider.isEmpty()) return;
-        if (!NetdiskStore.isLoggedIn(a, provider)) {
+        if (!NetdiskStore.isLoggedIn(NetdiskStore.personalStore(a), provider)) {
             showQrLoginSheet(a, provider, () -> openDriveFiles(a, provider));
             return;
         }
@@ -1053,7 +1067,7 @@ final class PersonalNetdiskBrowser {
             final MainActivity a, final String provider, final List<FolderBreadcrumb> stack) {
         a.applyMobileSystemBars(false);
         final MobileTheme.Palette p = MobileTheme.of(a);
-        final PersonalNetdiskLibrary library = new PersonalNetdiskLibrary(a);
+        final PersonalNetdiskLibrary library = new PersonalNetdiskLibrary(NetdiskStore.personalStore(a), null, null);
         final BrowserPagingState state = new BrowserPagingState();
         final AtomicInteger loadSeq = new AtomicInteger(0);
 
@@ -1455,7 +1469,7 @@ final class PersonalNetdiskBrowser {
         a.worker.execute(
                 () -> {
                     try {
-                        PersonalNetdiskLibrary lib = new PersonalNetdiskLibrary(a);
+                        PersonalNetdiskLibrary lib = new PersonalNetdiskLibrary(NetdiskStore.personalStore(a), null, null);
                         final PersonalNetdiskLibrary.ResolvedMedia resolved = lib.resolveFile(item);
 
                         final Cms.Site site =

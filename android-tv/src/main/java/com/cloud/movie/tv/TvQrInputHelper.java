@@ -353,7 +353,7 @@ final class TvQrInputHelper {
             input.setOnFocusChangeListener(
                     (v, hasFocus) -> {
                         if (prevFocus != null) prevFocus.onFocusChange(v, hasFocus);
-                        if (hasFocus && !PrivacySpace.isPromptOpen() && a.marcoRemote != null) {
+                        if (hasFocus && a.marcoRemote != null) {
                             a.marcoRemote.registerActiveInput(
                                     input,
                                     fieldLabel,
@@ -367,7 +367,7 @@ final class TvQrInputHelper {
                     new View.OnAttachStateChangeListener() {
                         @Override
                         public void onViewAttachedToWindow(View v) {
-                            if (!PrivacySpace.isPromptOpen() && a.marcoRemote != null) {
+                            if (a.marcoRemote != null) {
                                 a.marcoRemote.registerActiveInput(
                                         input,
                                         fieldLabel,

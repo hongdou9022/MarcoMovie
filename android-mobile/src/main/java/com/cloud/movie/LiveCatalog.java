@@ -27,6 +27,11 @@ public final class LiveCatalog {
 
     public static final class Source {
         public String name = "直播", url = "", origin = "";
+        private String websiteKey = "";
+
+        public String selectionKey() {
+            return websiteKey.isEmpty() ? (url == null ? "" : url) : websiteKey;
+        }
         public int timeoutMs = 15000;
         public Object inline;
         public Cms.Site plugin;
@@ -42,6 +47,7 @@ public final class LiveCatalog {
             Source c = new Source();
             c.name = name;
             c.url = url;
+            c.websiteKey = websiteKey;
             c.origin = origin;
             c.timeoutMs = timeoutMs;
             c.inline = inline;
@@ -50,6 +56,24 @@ public final class LiveCatalog {
             c.options.putAll(options);
             return c;
         }
+    }
+
+    // A website key identifies a configured source, even for a shared playlist URL.
+    // Only unique legacy values may be restored. Never redirect a retired key to a sibling.
+    static int findSourceIndex(List<Source> sources, String requested) {
+        if (sources == null || requested == null || requested.trim().isEmpty()) return -1;
+        String wanted = requested.trim();
+        int match = -1;
+        for (int i = 0; i < sources.size(); i++) {
+            Source source = sources.get(i);
+            if (source == null) continue;
+            if (wanted.equals(source.selectionKey())
+                    || (!wanted.startsWith("ct_") && wanted.equals(source.url))) {
+                if (match >= 0) return -1;
+                match = i;
+            }
+        }
+        return match;
     }
 
     public interface PluginLoader {
@@ -149,6 +173,8 @@ public final class LiveCatalog {
             } else if (item instanceof JSONObject) {
                 JSONObject j = (JSONObject) item;
                 s.name = j.optString("name", "直播 " + (i + 1));
+                String key = j.optString("key", "").trim();
+                if (key.startsWith("ct_") && key.length() > 3) s.websiteKey = key;
                 s.options.putAll(attributes(j));
                 copyHeaders(s.headers, j.opt("headers"));
                 copyHeaders(s.headers, j.opt("header"));
@@ -212,6 +238,31 @@ public final class LiveCatalog {
         } catch (Exception ignored) {
         }
         return "";
+    }
+
+    // Public notices must not include request URLs, tokens or provider response bodies.
+    static String loadFailure(Throwable failure) {
+        for (int i = 0; failure != null && i < 6; i++, failure = failure.getCause()) {
+            String message = failure.getMessage();
+            if (message != null && message.matches("直播列表返回 HTTP [1-5][0-9]{2}"))
+                return message + "，请稍后重试或切换直播源";
+            if (failure instanceof java.net.UnknownHostException) return "无法解析直播源域名，请检查网络";
+            if (failure instanceof java.net.SocketTimeoutException) return "请求直播列表超时，请重试或切换直播源";
+            if (failure instanceof javax.net.ssl.SSLException) return "直播源安全连接失败，请检查设备时间和证书";
+            if (failure instanceof java.net.ConnectException) return "无法连接直播源，请检查地址和端口";
+            if (failure instanceof java.io.EOFException) return "直播源返回的列表不完整，请刷新重试";
+            if (failure instanceof java.util.zip.ZipException) return "直播列表解压失败，请检查来源格式";
+            if (failure instanceof java.net.ProtocolException) return "直播源响应协议异常，请检查来源";
+            if (failure instanceof java.io.InterruptedIOException) return "读取直播列表中断，请刷新重试";
+            if (failure instanceof java.net.SocketException) return "直播源连接中断，请稍后重试";
+            if ("直播列表返回网页，未读取到频道".equals(message)
+                    || "此地址返回 HLS 播放清单，不是直播频道目录".equals(message)
+                    || "直播列表没有可识别的频道".equals(message)
+                    || "请先启用来源扩展".equals(message)
+                    || "直播列表超过 8 MB".equals(message)) return message;
+            if (failure instanceof org.json.JSONException) return "无法解析直播列表，请检查格式";
+        }
+        return "请检查网络或直播源配置，也可以切换到其他源。";
     }
 
     public static Catalog load(Source source) throws Exception {

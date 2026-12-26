@@ -58,9 +58,6 @@
         "operationId": "get_api_v2_admin_runs",
         "security": [
           {
-            "bearer": []
-          },
-          {
             "webCookie": []
           }
         ],
@@ -101,6 +98,9 @@
                 }
               }
             }
+          },
+          "403": {
+            "description": "vip_required for a non-member device login, device_unavailable or csrf."
           }
         },
         "x-authorization": "public",
@@ -113,7 +113,8 @@
               }
             }
           }
-        }
+        },
+        "description": "Same-origin Web login omits clientKind and returns HttpOnly cookies for admin or vip. Only vip may supply clientKind and installationId to obtain device tokens."
       }
     },
     "/api/v2/auth/refresh": {
@@ -121,11 +122,9 @@
         "operationId": "post_api_v2_auth_refresh",
         "security": [
           {
-            "bearer": []
+            "refreshCookie": []
           },
-          {
-            "webCookie": []
-          }
+          {}
         ],
         "parameters": [],
         "responses": {
@@ -141,9 +140,34 @@
                 }
               }
             }
+          },
+          "401": {
+            "description": "Invalid, expired, mismatched or revoked session, including legacy administrator devices."
           }
         },
-        "x-authorization": "refresh"
+        "x-authorization": "refresh",
+        "requestBody": {
+          "required": false,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "refreshToken": {
+                    "type": "string",
+                    "minLength": 1,
+                    "writeOnly": true
+                  }
+                },
+                "required": [
+                  "refreshToken"
+                ],
+                "additionalProperties": false
+              }
+            }
+          }
+        },
+        "description": "Use a same-origin Web refresh cookie or send the bound VIP device refreshToken in JSON. Refresh preserves the original session type."
       }
     },
     "/api/v2/auth/logout": {
@@ -318,13 +342,20 @@
         "operationId": "post_api_v2_admin_lines_tags_batch",
         "security": [
           {
-            "bearer": []
-          },
-          {
             "webCookie": []
           }
         ],
-        "parameters": [],
+        "parameters": [
+          {
+            "name": "X-CSRF-Token",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "minLength": 1
+            },
+            "in": "header"
+          }
+        ],
         "responses": {
           "200": {
             "description": "Success"
@@ -347,9 +378,6 @@
       "get": {
         "operationId": "get_api_v2_admin_feeds_id",
         "security": [
-          {
-            "bearer": []
-          },
           {
             "webCookie": []
           }
@@ -393,9 +421,6 @@
         "operationId": "patch_api_v2_admin_feeds_id",
         "security": [
           {
-            "bearer": []
-          },
-          {
             "webCookie": []
           }
         ],
@@ -408,6 +433,15 @@
             },
             "required": true,
             "in": "path"
+          },
+          {
+            "name": "X-CSRF-Token",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "minLength": 1
+            },
+            "in": "header"
           }
         ],
         "responses": {
@@ -449,9 +483,6 @@
         "operationId": "delete_api_v2_admin_feeds_id",
         "security": [
           {
-            "bearer": []
-          },
-          {
             "webCookie": []
           }
         ],
@@ -464,6 +495,15 @@
             },
             "required": true,
             "in": "path"
+          },
+          {
+            "name": "X-CSRF-Token",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "minLength": 1
+            },
+            "in": "header"
           }
         ],
         "responses": {
@@ -489,9 +529,6 @@
         "operationId": "post_api_v2_admin_feeds_id_refresh",
         "security": [
           {
-            "bearer": []
-          },
-          {
             "webCookie": []
           }
         ],
@@ -504,6 +541,15 @@
             },
             "required": true,
             "in": "path"
+          },
+          {
+            "name": "X-CSRF-Token",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "minLength": 1
+            },
+            "in": "header"
           }
         ],
         "responses": {
@@ -536,9 +582,6 @@
       "get": {
         "operationId": "get_api_v2_admin_runs_id",
         "security": [
-          {
-            "bearer": []
-          },
           {
             "webCookie": []
           }
@@ -607,9 +650,6 @@
         "operationId": "put_api_v2_admin_lines_id_tags",
         "security": [
           {
-            "bearer": []
-          },
-          {
             "webCookie": []
           }
         ],
@@ -622,6 +662,15 @@
             },
             "required": true,
             "in": "path"
+          },
+          {
+            "name": "X-CSRF-Token",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "minLength": 1
+            },
+            "in": "header"
           }
         ],
         "responses": {
@@ -647,13 +696,20 @@
         "operationId": "patch_api_v2_admin_defaults",
         "security": [
           {
-            "bearer": []
-          },
-          {
             "webCookie": []
           }
         ],
-        "parameters": [],
+        "parameters": [
+          {
+            "name": "X-CSRF-Token",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "minLength": 1
+            },
+            "in": "header"
+          }
+        ],
         "responses": {
           "200": {
             "description": "Success"
@@ -891,7 +947,8 @@
             "description": "Not modified: authorized ETag matches the current revision"
           }
         },
-        "x-authorization": "session"
+        "x-authorization": "session",
+        "description": "Return the first enabled line per playback configuration, ordered by source, line priority and ID. VOD and live are independent."
       }
     },
     "/api/v2/me/devices": {
@@ -1524,9 +1581,6 @@
         "operationId": "get_api_v2_admin_users",
         "security": [
           {
-            "bearer": []
-          },
-          {
             "webCookie": []
           }
         ],
@@ -1552,13 +1606,20 @@
         "operationId": "post_api_v2_admin_users",
         "security": [
           {
-            "bearer": []
-          },
-          {
             "webCookie": []
           }
         ],
-        "parameters": [],
+        "parameters": [
+          {
+            "name": "X-CSRF-Token",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "minLength": 1
+            },
+            "in": "header"
+          }
+        ],
         "responses": {
           "default": {
             "description": "CloudTV error",
@@ -1592,9 +1653,6 @@
         "operationId": "patch_api_v2_admin_users_id",
         "security": [
           {
-            "bearer": []
-          },
-          {
             "webCookie": []
           }
         ],
@@ -1607,6 +1665,15 @@
             },
             "required": true,
             "in": "path"
+          },
+          {
+            "name": "X-CSRF-Token",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "minLength": 1
+            },
+            "in": "header"
           }
         ],
         "responses": {
@@ -1630,9 +1697,6 @@
         "operationId": "delete_api_v2_admin_users_id",
         "security": [
           {
-            "bearer": []
-          },
-          {
             "webCookie": []
           }
         ],
@@ -1645,6 +1709,15 @@
             },
             "required": true,
             "in": "path"
+          },
+          {
+            "name": "X-CSRF-Token",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "minLength": 1
+            },
+            "in": "header"
           }
         ],
         "responses": {
@@ -1669,9 +1742,6 @@
       "get": {
         "operationId": "get_api_v2_admin_sites",
         "security": [
-          {
-            "bearer": []
-          },
           {
             "webCookie": []
           }
@@ -1698,13 +1768,20 @@
         "operationId": "post_api_v2_admin_sites",
         "security": [
           {
-            "bearer": []
-          },
-          {
             "webCookie": []
           }
         ],
-        "parameters": [],
+        "parameters": [
+          {
+            "name": "X-CSRF-Token",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "minLength": 1
+            },
+            "in": "header"
+          }
+        ],
         "responses": {
           "200": {
             "description": "Success"
@@ -1728,9 +1805,6 @@
         "operationId": "patch_api_v2_admin_sites_id",
         "security": [
           {
-            "bearer": []
-          },
-          {
             "webCookie": []
           }
         ],
@@ -1743,6 +1817,15 @@
             },
             "required": true,
             "in": "path"
+          },
+          {
+            "name": "X-CSRF-Token",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "minLength": 1
+            },
+            "in": "header"
           }
         ],
         "responses": {
@@ -1766,9 +1849,6 @@
         "operationId": "delete_api_v2_admin_sites_id",
         "security": [
           {
-            "bearer": []
-          },
-          {
             "webCookie": []
           }
         ],
@@ -1781,6 +1861,15 @@
             },
             "required": true,
             "in": "path"
+          },
+          {
+            "name": "X-CSRF-Token",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "minLength": 1
+            },
+            "in": "header"
           }
         ],
         "responses": {
@@ -1805,9 +1894,6 @@
       "get": {
         "operationId": "get_api_v2_admin_custom_lines",
         "security": [
-          {
-            "bearer": []
-          },
           {
             "webCookie": []
           }
@@ -1834,13 +1920,20 @@
         "operationId": "post_api_v2_admin_custom_lines",
         "security": [
           {
-            "bearer": []
-          },
-          {
             "webCookie": []
           }
         ],
-        "parameters": [],
+        "parameters": [
+          {
+            "name": "X-CSRF-Token",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "minLength": 1
+            },
+            "in": "header"
+          }
+        ],
         "responses": {
           "200": {
             "description": "Success",
@@ -1881,9 +1974,6 @@
         "operationId": "patch_api_v2_admin_custom_lines_id",
         "security": [
           {
-            "bearer": []
-          },
-          {
             "webCookie": []
           }
         ],
@@ -1896,6 +1986,15 @@
             },
             "required": true,
             "in": "path"
+          },
+          {
+            "name": "X-CSRF-Token",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "minLength": 1
+            },
+            "in": "header"
           }
         ],
         "responses": {
@@ -1946,9 +2045,6 @@
         "operationId": "delete_api_v2_admin_custom_lines_id",
         "security": [
           {
-            "bearer": []
-          },
-          {
             "webCookie": []
           }
         ],
@@ -1961,6 +2057,15 @@
             },
             "required": true,
             "in": "path"
+          },
+          {
+            "name": "X-CSRF-Token",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "minLength": 1
+            },
+            "in": "header"
           }
         ],
         "responses": {
@@ -1978,16 +2083,14 @@
             }
           }
         },
-        "x-authorization": "admin"
+        "x-authorization": "admin",
+        "description": "Move custom VOD or live line into the administrator recycle bin."
       }
     },
     "/api/v2/admin/feeds": {
       "get": {
         "operationId": "get_api_v2_admin_feeds",
         "security": [
-          {
-            "bearer": []
-          },
           {
             "webCookie": []
           }
@@ -2014,13 +2117,20 @@
         "operationId": "post_api_v2_admin_feeds",
         "security": [
           {
-            "bearer": []
-          },
-          {
             "webCookie": []
           }
         ],
-        "parameters": [],
+        "parameters": [
+          {
+            "name": "X-CSRF-Token",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "minLength": 1
+            },
+            "in": "header"
+          }
+        ],
         "responses": {
           "200": {
             "description": "Success",
@@ -2062,9 +2172,6 @@
         "operationId": "get_api_v2_admin_tags",
         "security": [
           {
-            "bearer": []
-          },
-          {
             "webCookie": []
           }
         ],
@@ -2090,13 +2197,20 @@
         "operationId": "post_api_v2_admin_tags",
         "security": [
           {
-            "bearer": []
-          },
-          {
             "webCookie": []
           }
         ],
-        "parameters": [],
+        "parameters": [
+          {
+            "name": "X-CSRF-Token",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "minLength": 1
+            },
+            "in": "header"
+          }
+        ],
         "responses": {
           "200": {
             "description": "Success"
@@ -2120,9 +2234,6 @@
         "operationId": "patch_api_v2_admin_tags_id",
         "security": [
           {
-            "bearer": []
-          },
-          {
             "webCookie": []
           }
         ],
@@ -2135,6 +2246,15 @@
             },
             "required": true,
             "in": "path"
+          },
+          {
+            "name": "X-CSRF-Token",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "minLength": 1
+            },
+            "in": "header"
           }
         ],
         "responses": {
@@ -2158,9 +2278,6 @@
         "operationId": "delete_api_v2_admin_tags_id",
         "security": [
           {
-            "bearer": []
-          },
-          {
             "webCookie": []
           }
         ],
@@ -2173,6 +2290,15 @@
             },
             "required": true,
             "in": "path"
+          },
+          {
+            "name": "X-CSRF-Token",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "minLength": 1
+            },
+            "in": "header"
           }
         ],
         "responses": {
@@ -2229,9 +2355,6 @@
         "operationId": "post_api_v2_admin_users_id_password",
         "security": [
           {
-            "bearer": []
-          },
-          {
             "webCookie": []
           }
         ],
@@ -2244,6 +2367,15 @@
             },
             "required": true,
             "in": "path"
+          },
+          {
+            "name": "X-CSRF-Token",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "minLength": 1
+            },
+            "in": "header"
           }
         ],
         "responses": {
@@ -2345,13 +2477,20 @@
         "operationId": "patch_api_v2_admin_catalog_batch",
         "security": [
           {
-            "bearer": []
-          },
-          {
             "webCookie": []
           }
         ],
-        "parameters": [],
+        "parameters": [
+          {
+            "name": "X-CSRF-Token",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "minLength": 1
+            },
+            "in": "header"
+          }
+        ],
         "responses": {
           "200": {
             "description": "Success",
@@ -2403,9 +2542,6 @@
         "operationId": "get_api_v2_admin_backup",
         "security": [
           {
-            "bearer": []
-          },
-          {
             "webCookie": []
           }
         ],
@@ -2451,21 +2587,17 @@
         "operationId": "post_api_v2_admin_backup_import",
         "security": [
           {
-            "bearer": []
-          },
-          {
             "webCookie": []
           }
         ],
         "parameters": [
           {
             "name": "X-CSRF-Token",
-            "required": false,
+            "required": true,
             "schema": {
               "type": "string",
               "minLength": 1
             },
-            "description": "Required for cookie-authenticated requests.",
             "in": "header"
           }
         ],
@@ -2540,13 +2672,20 @@
         "operationId": "post_api_v2_admin_sites_import",
         "security": [
           {
-            "bearer": []
-          },
-          {
             "webCookie": []
           }
         ],
-        "parameters": [],
+        "parameters": [
+          {
+            "name": "X-CSRF-Token",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "minLength": 1
+            },
+            "in": "header"
+          }
+        ],
         "responses": {
           "200": {
             "description": "Success",
@@ -2588,13 +2727,20 @@
         "operationId": "post_api_v2_admin_sites_delete_batch",
         "security": [
           {
-            "bearer": []
-          },
-          {
             "webCookie": []
           }
         ],
-        "parameters": [],
+        "parameters": [
+          {
+            "name": "X-CSRF-Token",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "minLength": 1
+            },
+            "in": "header"
+          }
+        ],
         "responses": {
           "200": {
             "description": "Success",
@@ -2646,13 +2792,20 @@
         "operationId": "post_api_v2_admin_feeds_preview",
         "security": [
           {
-            "bearer": []
-          },
-          {
             "webCookie": []
           }
         ],
-        "parameters": [],
+        "parameters": [
+          {
+            "name": "X-CSRF-Token",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "minLength": 1
+            },
+            "in": "header"
+          }
+        ],
         "responses": {
           "200": {
             "description": "Success",
@@ -2694,9 +2847,6 @@
         "operationId": "post_api_v2_admin_feeds_id_preview",
         "security": [
           {
-            "bearer": []
-          },
-          {
             "webCookie": []
           }
         ],
@@ -2709,6 +2859,15 @@
             },
             "required": true,
             "in": "path"
+          },
+          {
+            "name": "X-CSRF-Token",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "minLength": 1
+            },
+            "in": "header"
           }
         ],
         "responses": {
@@ -2811,6 +2970,199 @@
           }
         },
         "x-authorization": "public"
+      }
+    },
+    "/api/v2/admin/recycle-bin": {
+      "get": {
+        "operationId": "get_api_v2_admin_recycle_bin",
+        "security": [
+          {
+            "webCookie": []
+          }
+        ],
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RecycleBin"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "CloudTV error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        },
+        "x-authorization": "admin",
+        "description": "Active catalog backups and subscriptions exclude these removed lines. No playback configuration or member choices are returned."
+      }
+    },
+    "/api/v2/admin/recycle-bin/{id}/restore": {
+      "post": {
+        "operationId": "post_api_v2_admin_recycle_bin_id_restore",
+        "security": [
+          {
+            "webCookie": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "id",
+            "schema": {
+              "type": "string",
+              "minLength": 1
+            },
+            "required": true,
+            "in": "path"
+          },
+          {
+            "name": "X-CSRF-Token",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "minLength": 1
+            },
+            "in": "header"
+          },
+          {
+            "name": "removedAt",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "minimum": 0
+            },
+            "description": "Reject a stale operation if the same line was recycled again.",
+            "in": "query"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RestoredLine"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "CloudTV error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "The removed item or destination changed. Refresh the list.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        },
+        "x-authorization": "admin",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/RestoreLine"
+              }
+            }
+          }
+        },
+        "description": "Restore the original ID and settings. Supply asCustom when the original feed no longer exists."
+      }
+    },
+    "/api/v2/admin/recycle-bin/{id}": {
+      "delete": {
+        "operationId": "delete_api_v2_admin_recycle_bin_id",
+        "security": [
+          {
+            "webCookie": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "id",
+            "schema": {
+              "type": "string",
+              "minLength": 1
+            },
+            "required": true,
+            "in": "path"
+          },
+          {
+            "name": "X-CSRF-Token",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "minLength": 1
+            },
+            "in": "header"
+          },
+          {
+            "name": "removedAt",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "minimum": 0
+            },
+            "description": "Reject a stale operation if the same line was recycled again.",
+            "in": "query"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Ok"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "CloudTV error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "The removed item or destination changed. Refresh the list.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        },
+        "x-authorization": "admin",
+        "description": "Permanently remove this archived entry and its saved associations."
       }
     },
     "/api/v2/me/series-schedule": {
@@ -2939,10 +3291,14 @@
                 }
               }
             }
+          },
+          "403": {
+            "description": "Only the site administrator may view or edit the shared profile."
           }
         },
         "x-authorization": "web-only",
-        "description": "Private account settings. Browser responses only report whether each key exists."
+        "description": "Browser sessions receive no secrets. Administrator settings apply to every member. An older disabled provider can still have a saved key. Enabling it requires an explicit save.",
+        "x-required-role": "admin"
       },
       "patch": {
         "operationId": "patch_api_v2_me_media_settings",
@@ -2983,6 +3339,9 @@
               }
             }
           },
+          "403": {
+            "description": "Only the site administrator may view or edit the shared profile."
+          },
           "409": {
             "description": "Stale account revision. Reload before retrying.",
             "content": {
@@ -3005,7 +3364,8 @@
             }
           }
         },
-        "description": "Private account settings. Browser responses only report whether each key exists."
+        "description": "Browser sessions receive no secrets. Administrator settings apply to every member. An older disabled provider can still have a saved key. Enabling it requires an explicit save.",
+        "x-required-role": "admin"
       }
     },
     "/api/v2/me/media-settings/device": {
@@ -3043,7 +3403,204 @@
                   "type": "string",
                   "minLength": 1
                 },
-                "description": "Schema, client kind and account settings revision"
+                "description": "Schema, account, client kind and settings revision"
+              }
+            }
+          },
+          "default": {
+            "description": "CloudTV error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Requires a bound Android device."
+          },
+          "304": {
+            "description": "The authorized device already has the current settings."
+          }
+        },
+        "x-authorization": "bound-android",
+        "x-required-role": "vip",
+        "description": "Only Android phones, tablets and TVs bound to the signed-in VIP account. No shared caching. Inherits the administrator profile. Legacy member settings are ignored. TV receives TMDB only. Phone and tablet also receive MDBList and rating visibility. Only enabled providers include a key."
+      }
+    },
+    "/api/v2/me/drive-settings": {
+      "get": {
+        "operationId": "get_api_v2_me_drive_settings",
+        "security": [
+          {
+            "webCookie": []
+          }
+        ],
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DriveSettings"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "CloudTV error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "drive_not_ready, drive_key_missing, drive_key_invalid or drive_unavailable",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Requires the signed-in VIP account and the indicated session type."
+          }
+        },
+        "x-authorization": "web-only",
+        "description": "Browser sessions receive no secrets. Current account only. Only configuration status is returned for each drive.",
+        "x-required-role": "vip"
+      },
+      "patch": {
+        "operationId": "patch_api_v2_me_drive_settings",
+        "security": [
+          {
+            "webCookie": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "X-CSRF-Token",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "minLength": 1
+            },
+            "in": "header"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DriveSettings"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "CloudTV error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Stale account revision. Reload before retrying.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "drive_not_ready, drive_key_missing, drive_key_invalid or drive_unavailable",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "invalid_drive_settings or invalid_drive_credential",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Requires the signed-in VIP account and the indicated session type."
+          }
+        },
+        "x-authorization": "web-only",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/DriveSettingsPatch"
+              }
+            }
+          }
+        },
+        "description": "Browser sessions receive no secrets. Current account only. Only configuration status is returned for each drive.",
+        "x-required-role": "vip"
+      }
+    },
+    "/api/v2/me/drive-settings/device": {
+      "get": {
+        "operationId": "get_api_v2_me_drive_settings_device",
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "If-None-Match",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "minLength": 1
+            },
+            "in": "header"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DeviceDriveSettings"
+                }
+              }
+            },
+            "headers": {
+              "ETag": {
+                "schema": {
+                  "type": "string",
+                  "minLength": 1
+                },
+                "description": "Schema, account, client kind and settings revision"
               }
             }
           },
@@ -3059,10 +3616,290 @@
           },
           "304": {
             "description": "The authorized device already has the current settings."
+          },
+          "503": {
+            "description": "drive_not_ready, drive_key_missing, drive_key_invalid or drive_unavailable",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Requires the signed-in VIP account and the indicated session type."
           }
         },
         "x-authorization": "bound-android",
-        "description": "Bound Android devices only, no shared caching. TV receives TMDB only. Phone and tablet also receive MDBList and rating visibility. Only enabled providers include a key."
+        "description": "Only Android phones, tablets and TVs bound to the signed-in VIP account. No shared caching. Only configured drives are included. Third-party Pan plugins require explicit per-line authorization on the device.",
+        "x-required-role": "vip"
+      }
+    },
+    "/api/v2/me/drive-settings/qr/start": {
+      "post": {
+        "operationId": "post_api_v2_me_drive_settings_qr_start",
+        "security": [
+          {
+            "webCookie": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "X-CSRF-Token",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "minLength": 1
+            },
+            "in": "header"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DriveQrCode"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "CloudTV error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Stale settings revision. Reload and confirm a new scan."
+          },
+          "410": {
+            "description": "The authorization is no longer available."
+          },
+          "429": {
+            "description": "Too many starts or another poll is in progress."
+          },
+          "502": {
+            "description": "The provider is unavailable or declined the authorization."
+          },
+          "503": {
+            "description": "UC TV client parameters are missing or private settings are unavailable."
+          },
+          "403": {
+            "description": "Requires the signed-in VIP account and the indicated session type."
+          }
+        },
+        "x-authorization": "web-only",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/DriveQrStart"
+              }
+            }
+          }
+        },
+        "description": "Start one short-lived QR authorization per browser login. Requires the current drive revision.",
+        "x-required-role": "vip"
+      }
+    },
+    "/api/v2/me/drive-settings/qr/poll": {
+      "post": {
+        "operationId": "post_api_v2_me_drive_settings_qr_poll",
+        "security": [
+          {
+            "webCookie": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "X-CSRF-Token",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "minLength": 1
+            },
+            "in": "header"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DriveQrStatus"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "CloudTV error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Too many starts or another poll is in progress."
+          },
+          "502": {
+            "description": "The provider is unavailable or declined the authorization."
+          },
+          "403": {
+            "description": "Requires the signed-in VIP account and the indicated session type."
+          }
+        },
+        "x-authorization": "web-only",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/DriveQrSession"
+              }
+            }
+          }
+        },
+        "description": "Poll serially. Confirmed means the provider approved the request, no account settings are written.",
+        "x-required-role": "vip"
+      }
+    },
+    "/api/v2/me/drive-settings/qr/cancel": {
+      "post": {
+        "operationId": "post_api_v2_me_drive_settings_qr_cancel",
+        "security": [
+          {
+            "webCookie": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "X-CSRF-Token",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "minLength": 1
+            },
+            "in": "header"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DriveQrCancelled"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "CloudTV error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Requires the signed-in VIP account and the indicated session type."
+          }
+        },
+        "x-authorization": "web-only",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/DriveQrSession"
+              }
+            }
+          }
+        },
+        "description": "Discard this attempt. Safe to repeat.",
+        "x-required-role": "vip"
+      }
+    },
+    "/api/v2/me/drive-settings/qr/save": {
+      "post": {
+        "operationId": "post_api_v2_me_drive_settings_qr_save",
+        "security": [
+          {
+            "webCookie": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "X-CSRF-Token",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "minLength": 1
+            },
+            "in": "header"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DriveSettings"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "CloudTV error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Stale settings revision. Reload and confirm a new scan."
+          },
+          "410": {
+            "description": "The authorization is no longer available."
+          },
+          "502": {
+            "description": "UC TV token exchange failed. Previous settings are unchanged."
+          },
+          "403": {
+            "description": "Requires the signed-in VIP account and the indicated session type."
+          }
+        },
+        "x-authorization": "web-only",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/DriveQrSession"
+              }
+            }
+          }
+        },
+        "description": "Explicitly save the approved grant once if the original revision is still current.",
+        "x-required-role": "vip"
       }
     },
     "/api/v2/pushes/{id}/renew": {
@@ -3776,7 +4613,12 @@
           "username",
           "password"
         ],
-        "additionalProperties": false
+        "additionalProperties": false,
+        "dependentRequired": {
+          "clientKind": [
+            "installationId"
+          ]
+        }
       },
       "Follow": {
         "oneOf": [
@@ -4175,7 +5017,8 @@
         "type": "object",
         "properties": {
           "managed": {
-            "type": "boolean"
+            "type": "boolean",
+            "const": true
           },
           "douban": {
             "type": "boolean"
@@ -4216,7 +5059,6 @@
               "mode": {
                 "type": "string",
                 "enum": [
-                  "local",
                   "enabled",
                   "disabled"
                 ]
@@ -4258,7 +5100,6 @@
               "mode": {
                 "type": "string",
                 "enum": [
-                  "local",
                   "enabled",
                   "disabled"
                 ]
@@ -4299,7 +5140,6 @@
               "mode": {
                 "type": "string",
                 "enum": [
-                  "local",
                   "enabled",
                   "disabled"
                 ]
@@ -4318,7 +5158,7 @@
                   }
                 ],
                 "writeOnly": true,
-                "description": "Omit to keep the saved key. Null clears it. Local mode removes server storage. Enabled mode requires a key."
+                "description": "Enable with a new key or omit the key to reuse a saved one. To clear, send disabled with apiKey set to null."
               },
               "language": {
                 "type": "string",
@@ -4342,7 +5182,32 @@
             "required": [
               "mode"
             ],
-            "additionalProperties": false
+            "additionalProperties": false,
+            "oneOf": [
+              {
+                "properties": {
+                  "mode": {
+                    "const": "enabled"
+                  },
+                  "apiKey": {
+                    "type": "string"
+                  }
+                }
+              },
+              {
+                "properties": {
+                  "mode": {
+                    "const": "disabled"
+                  },
+                  "apiKey": {
+                    "type": "null"
+                  }
+                },
+                "required": [
+                  "apiKey"
+                ]
+              }
+            ]
           },
           "mdblist": {
             "type": "object",
@@ -4350,7 +5215,6 @@
               "mode": {
                 "type": "string",
                 "enum": [
-                  "local",
                   "enabled",
                   "disabled"
                 ]
@@ -4369,13 +5233,38 @@
                   }
                 ],
                 "writeOnly": true,
-                "description": "Omit to keep the saved key. Null clears it. Local mode removes server storage. Enabled mode requires a key."
+                "description": "Enable with a new key or omit the key to reuse a saved one. To clear, send disabled with apiKey set to null."
               }
             },
             "required": [
               "mode"
             ],
-            "additionalProperties": false
+            "additionalProperties": false,
+            "oneOf": [
+              {
+                "properties": {
+                  "mode": {
+                    "const": "enabled"
+                  },
+                  "apiKey": {
+                    "type": "string"
+                  }
+                }
+              },
+              {
+                "properties": {
+                  "mode": {
+                    "const": "disabled"
+                  },
+                  "apiKey": {
+                    "type": "null"
+                  }
+                },
+                "required": [
+                  "apiKey"
+                ]
+              }
+            ]
           },
           "ratings": {
             "$ref": "#/components/schemas/MediaRatings"
@@ -4405,11 +5294,7 @@
                     "type": "object",
                     "properties": {
                       "mode": {
-                        "type": "string",
-                        "enum": [
-                          "local",
-                          "disabled"
-                        ]
+                        "const": "disabled"
                       }
                     },
                     "required": [
@@ -4484,11 +5369,7 @@
                     "type": "object",
                     "properties": {
                       "mode": {
-                        "type": "string",
-                        "enum": [
-                          "local",
-                          "disabled"
-                        ]
+                        "const": "disabled"
                       }
                     },
                     "required": [
@@ -4545,11 +5426,7 @@
                     "type": "object",
                     "properties": {
                       "mode": {
-                        "type": "string",
-                        "enum": [
-                          "local",
-                          "disabled"
-                        ]
+                        "const": "disabled"
                       }
                     },
                     "required": [
@@ -4593,6 +5470,311 @@
             "additionalProperties": false
           }
         ]
+      },
+      "DriveCredential": {
+        "type": "string",
+        "format": "password",
+        "minLength": 10,
+        "maxLength": 8192,
+        "pattern": "^[\\x20-\\x7E]+$",
+        "description": "One printable ASCII line. At least 10 characters after trimming. Drive-specific validation applies. Do not send login names or passwords."
+      },
+      "DriveStatus": {
+        "type": "object",
+        "properties": {
+          "configured": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "configured"
+        ],
+        "additionalProperties": false
+      },
+      "DriveSettings": {
+        "type": "object",
+        "properties": {
+          "revision": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "updatedAt": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "drives": {
+            "type": "object",
+            "properties": {
+              "quark": {
+                "$ref": "#/components/schemas/DriveStatus"
+              },
+              "uc": {
+                "$ref": "#/components/schemas/DriveStatus"
+              },
+              "baidu": {
+                "$ref": "#/components/schemas/DriveStatus"
+              },
+              "ali": {
+                "$ref": "#/components/schemas/DriveStatus"
+              },
+              "115": {
+                "$ref": "#/components/schemas/DriveStatus"
+              },
+              "189": {
+                "$ref": "#/components/schemas/DriveStatus"
+              },
+              "139": {
+                "$ref": "#/components/schemas/DriveStatus"
+              },
+              "123": {
+                "$ref": "#/components/schemas/DriveStatus"
+              },
+              "thunder": {
+                "$ref": "#/components/schemas/DriveStatus"
+              },
+              "pikpak": {
+                "$ref": "#/components/schemas/DriveStatus"
+              },
+              "uc_tv": {
+                "$ref": "#/components/schemas/DriveStatus"
+              }
+            },
+            "required": [
+              "quark",
+              "uc",
+              "baidu",
+              "ali",
+              "115",
+              "189",
+              "139",
+              "123",
+              "thunder",
+              "pikpak",
+              "uc_tv"
+            ],
+            "additionalProperties": false
+          }
+        },
+        "required": [
+          "revision",
+          "updatedAt",
+          "drives"
+        ],
+        "additionalProperties": false
+      },
+      "DriveSettingsPatch": {
+        "type": "object",
+        "properties": {
+          "revision": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "drives": {
+            "type": "object",
+            "properties": {
+              "quark": {
+                "oneOf": [
+                  {
+                    "$ref": "#/components/schemas/DriveCredential"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ],
+                "writeOnly": true,
+                "description": "Quark cookie containing __pus or __puus."
+              },
+              "uc": {
+                "oneOf": [
+                  {
+                    "$ref": "#/components/schemas/DriveCredential"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ],
+                "writeOnly": true,
+                "description": "UC cookie containing __pus or __puus."
+              },
+              "baidu": {
+                "oneOf": [
+                  {
+                    "$ref": "#/components/schemas/DriveCredential"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ],
+                "writeOnly": true,
+                "description": "Baidu cookie with a BDUSS value of at least 12 characters."
+              },
+              "ali": {
+                "oneOf": [
+                  {
+                    "$ref": "#/components/schemas/DriveCredential"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ],
+                "writeOnly": true,
+                "description": "Ali refresh token, 16 to 1024 characters. Values longer than 160 must be JWTs."
+              },
+              "115": {
+                "oneOf": [
+                  {
+                    "$ref": "#/components/schemas/DriveCredential"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ],
+                "writeOnly": true,
+                "description": "115 cookie or authorization token."
+              },
+              "189": {
+                "oneOf": [
+                  {
+                    "$ref": "#/components/schemas/DriveCredential"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ],
+                "writeOnly": true,
+                "description": "Tianyi cookie, token or single-line authorization JSON."
+              },
+              "139": {
+                "oneOf": [
+                  {
+                    "$ref": "#/components/schemas/DriveCredential"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ],
+                "writeOnly": true,
+                "description": "China Mobile cookie or authorization token."
+              },
+              "123": {
+                "oneOf": [
+                  {
+                    "$ref": "#/components/schemas/DriveCredential"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ],
+                "writeOnly": true,
+                "description": "123 cookie, token or single-line authorization JSON."
+              },
+              "thunder": {
+                "oneOf": [
+                  {
+                    "$ref": "#/components/schemas/DriveCredential"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ],
+                "writeOnly": true,
+                "description": "Thunder cookie or authorization token."
+              },
+              "pikpak": {
+                "oneOf": [
+                  {
+                    "$ref": "#/components/schemas/DriveCredential"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ],
+                "writeOnly": true,
+                "description": "PikPak cookie or authorization token."
+              },
+              "uc_tv": {
+                "oneOf": [
+                  {
+                    "$ref": "#/components/schemas/DriveCredential"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ],
+                "writeOnly": true,
+                "description": "UC acceleration requires UC. Provide a refresh token of 12 to 4096 characters or single-line authorization JSON."
+              }
+            },
+            "required": [],
+            "additionalProperties": false,
+            "minProperties": 1,
+            "description": "Set one or more credentials. Null removes the stored value. Omitted drives are unchanged."
+          }
+        },
+        "required": [
+          "revision",
+          "drives"
+        ],
+        "additionalProperties": false
+      },
+      "DeviceDriveSettings": {
+        "type": "object",
+        "properties": {
+          "schemaVersion": {
+            "const": 1
+          },
+          "revision": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "drives": {
+            "type": "object",
+            "properties": {
+              "quark": {
+                "$ref": "#/components/schemas/DriveCredential"
+              },
+              "uc": {
+                "$ref": "#/components/schemas/DriveCredential"
+              },
+              "baidu": {
+                "$ref": "#/components/schemas/DriveCredential"
+              },
+              "ali": {
+                "$ref": "#/components/schemas/DriveCredential"
+              },
+              "115": {
+                "$ref": "#/components/schemas/DriveCredential"
+              },
+              "189": {
+                "$ref": "#/components/schemas/DriveCredential"
+              },
+              "139": {
+                "$ref": "#/components/schemas/DriveCredential"
+              },
+              "123": {
+                "$ref": "#/components/schemas/DriveCredential"
+              },
+              "thunder": {
+                "$ref": "#/components/schemas/DriveCredential"
+              },
+              "pikpak": {
+                "$ref": "#/components/schemas/DriveCredential"
+              },
+              "uc_tv": {
+                "$ref": "#/components/schemas/DriveCredential"
+              }
+            },
+            "required": [],
+            "additionalProperties": false,
+            "description": "Complete set of managed credentials for this account. Missing drives use local settings. No device credentials are uploaded."
+          }
+        },
+        "required": [
+          "schemaVersion",
+          "revision",
+          "drives"
+        ],
+        "additionalProperties": false
       },
       "SiteImport": {
         "type": "object",
@@ -4971,6 +6153,10 @@
             "type": "integer",
             "minimum": 0
           },
+          "duplicate": {
+            "type": "integer",
+            "minimum": 0
+          },
           "pinned": {
             "type": "integer",
             "minimum": 0,
@@ -4983,6 +6169,7 @@
           "blacklist",
           "not_whitelisted",
           "sensitive",
+          "duplicate",
           "pinned"
         ],
         "additionalProperties": false
@@ -5014,7 +6201,8 @@
                   "enum": [
                     "blacklist",
                     "not_whitelisted",
-                    "sensitive"
+                    "sensitive",
+                    "duplicate"
                   ]
                 }
               },
@@ -5060,7 +6248,8 @@
                   "enum": [
                     "blacklist",
                     "not_whitelisted",
-                    "sensitive"
+                    "sensitive",
+                    "duplicate"
                   ]
                 }
               },
@@ -5747,6 +6936,118 @@
         ],
         "additionalProperties": false
       },
+      "RecycledLine": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string",
+            "minLength": 1
+          },
+          "kind": {
+            "type": "string",
+            "enum": [
+              "subscription_lines",
+              "custom_lines"
+            ]
+          },
+          "live": {
+            "type": "boolean"
+          },
+          "name": {
+            "type": "string",
+            "minLength": 1
+          },
+          "feedName": {
+            "type": "string"
+          },
+          "feedAvailable": {
+            "type": "boolean"
+          },
+          "enabled": {
+            "type": "boolean"
+          },
+          "ordinal": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "remark": {
+            "type": "string"
+          },
+          "tags": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "minLength": 1
+            }
+          },
+          "removedAt": {
+            "type": "integer",
+            "minimum": 0,
+            "description": "Unix time in milliseconds"
+          }
+        },
+        "required": [
+          "id",
+          "kind",
+          "live",
+          "name",
+          "feedName",
+          "feedAvailable",
+          "enabled",
+          "ordinal",
+          "remark",
+          "tags",
+          "removedAt"
+        ],
+        "additionalProperties": false
+      },
+      "RecycleBin": {
+        "type": "object",
+        "properties": {
+          "items": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/RecycledLine"
+            }
+          }
+        },
+        "required": [
+          "items"
+        ],
+        "additionalProperties": false
+      },
+      "RestoreLine": {
+        "type": "object",
+        "properties": {
+          "asCustom": {
+            "type": "boolean",
+            "description": "Recover an upstream line as a standalone custom line."
+          }
+        },
+        "required": [],
+        "additionalProperties": false
+      },
+      "RestoredLine": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string",
+            "minLength": 1
+          },
+          "kind": {
+            "type": "string",
+            "enum": [
+              "subscription_lines",
+              "custom_lines"
+            ]
+          }
+        },
+        "required": [
+          "id",
+          "kind"
+        ],
+        "additionalProperties": false
+      },
       "SeriesEntry": {
         "type": "object",
         "properties": {
@@ -5817,6 +7118,162 @@
         "required": [
           "revision",
           "items"
+        ],
+        "additionalProperties": false
+      },
+      "DriveQrStart": {
+        "oneOf": [
+          {
+            "type": "object",
+            "properties": {
+              "drive": {
+                "type": "string",
+                "enum": [
+                  "quark",
+                  "uc",
+                  "baidu",
+                  "ali",
+                  "115",
+                  "123"
+                ]
+              },
+              "revision": {
+                "type": "integer",
+                "minimum": 0
+              }
+            },
+            "required": [
+              "drive",
+              "revision"
+            ],
+            "additionalProperties": false
+          },
+          {
+            "type": "object",
+            "properties": {
+              "drive": {
+                "const": "uc_tv"
+              },
+              "revision": {
+                "type": "integer",
+                "minimum": 0
+              },
+              "acceptExchange": {
+                "const": true,
+                "description": "Explicit consent to exchange the UC TV code and a per-scan device ID via api.extscreen.com on save."
+              }
+            },
+            "required": [
+              "drive",
+              "revision",
+              "acceptExchange"
+            ],
+            "additionalProperties": false
+          }
+        ]
+      },
+      "DriveQrCode": {
+        "oneOf": [
+          {
+            "type": "object",
+            "properties": {
+              "id": {
+                "type": "string",
+                "minLength": 1,
+                "pattern": "^[a-f0-9]{64}$",
+                "description": "Temporary handle bound to the initiating browser session."
+              },
+              "qr": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 2048,
+                "description": "Render in this browser only. Never forward to an image service."
+              },
+              "expiresAt": {
+                "type": "integer",
+                "minimum": 0
+              }
+            },
+            "required": [
+              "id",
+              "qr",
+              "expiresAt"
+            ],
+            "additionalProperties": false
+          },
+          {
+            "type": "object",
+            "properties": {
+              "id": {
+                "type": "string",
+                "minLength": 1,
+                "pattern": "^[a-f0-9]{64}$",
+                "description": "Temporary handle bound to the initiating browser session."
+              },
+              "qrImage": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 350000,
+                "pattern": "^data:image/png;base64,[A-Za-z0-9+/]+=*$",
+                "description": "UC TV only. Render the inline PNG directly. Do not re-encode it as QR text."
+              },
+              "expiresAt": {
+                "type": "integer",
+                "minimum": 0
+              }
+            },
+            "required": [
+              "id",
+              "qrImage",
+              "expiresAt"
+            ],
+            "additionalProperties": false
+          }
+        ]
+      },
+      "DriveQrSession": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string",
+            "minLength": 1,
+            "pattern": "^[a-f0-9]{64}$",
+            "description": "Temporary handle bound to the initiating browser session."
+          }
+        },
+        "required": [
+          "id"
+        ],
+        "additionalProperties": false
+      },
+      "DriveQrStatus": {
+        "type": "object",
+        "properties": {
+          "status": {
+            "type": "string",
+            "enum": [
+              "waiting",
+              "scanned",
+              "confirmed",
+              "expired",
+              "cancelled"
+            ]
+          }
+        },
+        "required": [
+          "status"
+        ],
+        "additionalProperties": false
+      },
+      "DriveQrCancelled": {
+        "type": "object",
+        "properties": {
+          "status": {
+            "const": "cancelled"
+          }
+        },
+        "required": [
+          "status"
         ],
         "additionalProperties": false
       },
@@ -9973,6 +11430,11 @@
       "bearer": {
         "type": "http",
         "scheme": "bearer"
+      },
+      "refreshCookie": {
+        "type": "apiKey",
+        "name": "__Host-ct-refresh",
+        "in": "cookie"
       },
       "webCookie": {
         "type": "apiKey",

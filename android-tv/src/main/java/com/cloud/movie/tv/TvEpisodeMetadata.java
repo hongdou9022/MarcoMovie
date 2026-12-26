@@ -312,9 +312,8 @@ final class TvEpisodeMetadata {
             TvWebsiteMetadata website = TvTmdbArtworkClient.website(a);
             TvPublicEpisodeCache tmdbDisk =
                     tmdbEnabled
-                            && (website.managed
-                              ? website.apiProxy.isEmpty() && website.imageProxy.isEmpty() && "zh-CN".equals(website.language)
-                              : TvTmdbArtworkClient.getApiProxy(a).isEmpty() && TvTmdbArtworkClient.getImageProxy(a).isEmpty())
+                            && website.apiProxy.isEmpty() && website.imageProxy.isEmpty()
+                            && "zh-CN".equals(website.language)
                             ? disk
                             : null;
             // Retrieve verified rows before a fresh search/cross-provider lookup can time out.

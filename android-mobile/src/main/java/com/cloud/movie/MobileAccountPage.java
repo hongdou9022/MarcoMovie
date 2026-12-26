@@ -53,10 +53,15 @@ final class MobileAccountPage extends Dialog {
         new MobileAccountPage(a).begin();
     }
 
-    static void openMedia(MainActivity a) {
+    private Runnable onMediaChanged;
+
+    static void openMedia(MainActivity a) { openMedia(a, null); }
+
+    static void openMedia(MainActivity a, Runnable changed) {
         if (a.isFinishing() || a.isDestroyed() || a.privateMode) return;
         MobileAccountPage page = new MobileAccountPage(a);
         page.mediaOnly = true;
+        page.onMediaChanged = changed;
         page.section = MEDIA;
         page.begin();
     }
@@ -68,7 +73,7 @@ final class MobileAccountPage extends Dialog {
         generation = session.generation();
         name = session.username();
         signed = !name.isEmpty();
-        settings = new MobileAccountSettings(a);
+        settings = new MobileAccountSettings(a,generation);
         if (signed) try { domain = java.net.URI.create(session.service()).getRawAuthority(); }
         catch (Exception ignored) {}
         initTheme();
@@ -173,12 +178,20 @@ final class MobileAccountPage extends Dialog {
         if (!valid() || refreshing) return;
         refreshing = true;
         updateLabels();
+        if (section == MEDIA) {
+            CloudTvMobilePanel.refreshSetting(a, CloudTvMobilePanel.Setting.MEDIA, () -> {
+                if (!valid()) return;
+                refreshing = false;
+                render();
+                if (onMediaChanged != null) onMediaChanged.run();
+            });
+            return;
+        }
         CloudTvMobilePanel.refreshAccount(a, () -> {
             if (!valid()) return;
             refreshing = false;
             snapshot();
-            if (section == MEDIA) render();
-            else updateLabels();
+            updateLabels();
         });
     }
 
@@ -188,7 +201,7 @@ final class MobileAccountPage extends Dialog {
                 conflicts.length() == 0 ? "无冲突" : conflicts.length()+" 项待处理");
         if (sourceText != null) sourceText.setText(a.config == null ? "暂无订阅" :
                 "点播 "+a.config.sites.size()+"  ·  直播 "+lives.length());
-        if (syncText != null) syncText.setText(refreshing ? "正在更新…" :
+        if (syncText != null) syncText.setText(refreshing ? "正在更新…" : section == MEDIA ? "立即刷新" :
                 (a.cloudCatalogLabel.contains("缓存") ? "使用缓存" : updated.isEmpty()?"立即刷新":updated+" 更新"));
     }
 
@@ -238,7 +251,7 @@ final class MobileAccountPage extends Dialog {
                     if (live != null) row(LIVE,live.optString("name"),"", "打开直播", BLUE, () -> {
                         if (cfg != a.config) { snapshot();return; }
                         dismiss();
-                        a.openWebsiteLive(live.optString("url"));
+                        a.openWebsiteLive(live.optString("key"), live.optString("url"));
                     });
                 }
             }
@@ -258,11 +271,16 @@ final class MobileAccountPage extends Dialog {
         } else if (section == MEDIA) {
             MobileWebsiteMetadata value = session.metadata();
             group("网站服务");
-            row(MEDIA,"TMDB","",mode(value.tmdbMode),PURPLE,null);
-            if ("enabled".equals(value.tmdbMode)) row(MEDIA,"资料语言","",value.language,PURPLE,null);
-            row(MEDIA,"MDBList","",mode(value.listMode),PURPLE,null);
-            row(10,"详情页评分","",value.ratings?"使用网站配置":"跟随本机设置",BLUE,null);
-            hint("在网站的「影视元数据」中配置。仅对当前账号生效，恢复本机设置后继续使用设备原有配置。");
+            if (value.revision < 0) hint("尚未获取网站配置，请刷新后重试。");
+            else {
+                row(MEDIA,"TMDB","",mode(value.tmdbMode),PURPLE,null);
+                if ("enabled".equals(value.tmdbMode)) row(MEDIA,"资料语言","",value.languageName(),PURPLE,null);
+                row(MEDIA,"MDBList","",mode(value.listMode),PURPLE,null);
+                row(10,"详情页评分","",MobileRatingBadges.settingsSummary(a),BLUE,null);
+            }
+            hint("影视元数据由网站管理员统一配置，所有账号共用。你可以在这里查看和刷新。");
+            syncText = row(9,"刷新网站设置","","",TEAL,this::refresh);
+            updateLabels();
             if (mediaOnly) button("返回",false,this::dismiss);
         } else if (section == DEVICES || section == REVOKE) devices();
         else if (section == CONFLICT || section == CHOICE) conflicts();
@@ -270,7 +288,7 @@ final class MobileAccountPage extends Dialog {
     }
 
     private String mode(String mode) {
-        return "enabled".equals(mode) ? "网站已配置" : "disabled".equals(mode) ? "网站已停用" : "跟随本机设置";
+        return "enabled".equals(mode) ? "网站已配置" : "网站未配置";
     }
 
     private void devices() {
@@ -432,14 +450,14 @@ final class MobileAccountPage extends Dialog {
         TextView title=label("登录 CloudTV",26,ink,true);
         title.setPadding(0,u(12),0,u(8));
         panel.addView(title);
-        panel.addView(label("在其他设备继续观看",fieldSize,muted,false));
+        panel.addView(label("请使用大会员账号登录",fieldSize,muted,false));
         gap(body,22);
         group("");
         EditText url=field("网站地址","https://",text|InputType.TYPE_TEXT_VARIATION_URI);
         EditText user=field("用户名","输入用户名",text);
         secret=field("密码","输入密码",text|InputType.TYPE_TEXT_VARIATION_PASSWORD);
         secret.setImeOptions(EditorInfo.IME_ACTION_DONE|EditorInfo.IME_FLAG_NO_EXTRACT_UI);
-        error=label("请使用你的 CloudTV 网站地址。",fieldSize-1,muted,false);
+        error=label("请填写 CloudTV 网站地址。管理员仅可登录网页端。",fieldSize-1,muted,false);
         error.setSingleLine(false);
         error.setPadding(u(4),u(12),u(4),0);
         body.addView(error,lp(-1,-2));
@@ -464,7 +482,7 @@ final class MobileAccountPage extends Dialog {
                     });
                 } catch (Exception failed) {
                     String msg=failed.getMessage();
-                    String safe="账号或密码错误，或账号不可用".equals(msg)||"此设备已被撤销或类型不匹配".equals(msg)
+                    String safe=CloudTvSession.VIP_REQUIRED.equals(msg)||"账号或密码错误，或账号不可用".equals(msg)||"此设备已被撤销或类型不匹配".equals(msg)
                             ||"请输入有效的 HTTPS 网站根地址".equals(msg)?msg:"未能登录，请检查网站地址和网络";
                     a.runOnUiThread(() -> {
                         if (!valid()) return;

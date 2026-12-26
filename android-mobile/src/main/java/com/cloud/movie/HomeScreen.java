@@ -600,10 +600,12 @@ final class HomeScreen {
         int token = ++request;
         final int snapGen = a.generation;
         final String snapScope = currentSnapshotScope(a);
-        commitLoadingSite(a, site.key);
         a.submitPage(
                 () -> {
                     try {
+                        RequestScope.checkCurrent();
+                        commitLoadingSite(a, site.key);
+                        RequestScope.checkCurrent();
                         SourceEngine engine = a.engine(site);
                         String raw = engine.home();
                         RequestScope.checkCurrent();

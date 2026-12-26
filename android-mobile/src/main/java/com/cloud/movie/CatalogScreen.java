@@ -502,6 +502,11 @@ final class CatalogScreen {
                 return s;
             }
         }
+        if (target.startsWith("ct@")) {
+            for (Cms.Site s : availableSites)
+                if (CloudTvManagedSites.matchesStored(s, target)) return s;
+            return null;
+        }
         // TV appends ::<8 lower-hex subscription id> to the raw site key. Exact literal
         // keys already won above; otherwise verify subscription origin identity cleanly.
         if (isTvScopedKey(target)) {
@@ -1222,7 +1227,8 @@ final class CatalogScreen {
     private static void confirmClearHistory(MainActivity a) {
         new AppDialog.Builder(a)
                 .setTitle("清空观看历史？")
-                .setMessage("只清除本机观看记录，保留配置和账号。")
+                .setMessage(a.privateMode ? "清空此空间的观看历史，收藏不受影响。"
+                        : "清空当前观看历史，收藏不受影响。已开启观影同步时，账号下的其他设备也会同步删除。")
                 .setNegativeButton("取消", null)
                 .setPositiveButton(
                         "清空",

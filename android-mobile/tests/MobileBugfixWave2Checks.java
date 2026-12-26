@@ -67,7 +67,7 @@ public final class MobileBugfixWave2Checks {
         checkBug3SeriesAndEpisodeScrape(srcRoot);
         checkBug4InlinePortraitAspect(srcRoot);
         checkBug5SearchSidebar();
-        checkDonationQrInApp(repoRoot, srcRoot);
+        checkRetiredDonationEntry(repoRoot, srcRoot);
         checkBug6AutoScrollCatalogPagination(srcRoot);
         checkWave3OpenIssuesAndStability(srcRoot);
 
@@ -84,7 +84,8 @@ public final class MobileBugfixWave2Checks {
         return sb.toString();
     }
 
-    private static void checkDonationQrInApp(File repoRoot, File srcRoot) throws Exception {
+    private static void checkRetiredDonationEntry(File repoRoot, File srcRoot) throws Exception {
+        // Keep the legacy asset integrity checks independent from the active CloudTV interface.
         File wechatAsset =
                 new File(
                         repoRoot,
@@ -115,16 +116,18 @@ public final class MobileBugfixWave2Checks {
                         && MobileAuthorNotice.resolveDonateSaveFileName(false).endsWith(".jpg")
                         && MobileAuthorNotice.resolveDonateSaveFileName(true).endsWith(".jpg"),
                 "Donate: preserves original heartfelt copy, payee xx阳 verification, and asset helpers");
-        String noticeSrc = readUtf8(new File(srcRoot, "MobileAuthorNotice.java"));
+        String mainSrc = readUtf8(new File(srcRoot, "MainActivity.java"));
+        String updateSrc = readUtf8(new File(srcRoot, "UpdateScreen.java"));
         String settingsSrc = readUtf8(new File(srcRoot, "MobileSettingsScreen.java"));
+        String indexSrc = readUtf8(new File(srcRoot, "MobileSettingsIndex.java"));
         check(
-                noticeSrc.contains("static void showDonationSheet(")
-                        && noticeSrc.contains("buildPayeeVerifyBanner(")
-                        && noticeSrc.contains("buildDonationQrShowcaseCard(")
-                        && noticeSrc.contains("showZoomedQrDialog(")
-                        && noticeSrc.contains("saveDonateQrToGallery(")
-                        && settingsSrc.contains("MobileAuthorNotice.showDonationSheet(a)"),
-                "Donate: in-app QR sheet, payee banner, zoom, gallery save and Settings entry wired");
+                !mainSrc.contains("MobileAuthorNotice.")
+                        && !updateSrc.contains("MobileAuthorNotice.")
+                        && !settingsSrc.contains("MobileAuthorNotice.")
+                        && !settingsSrc.contains("ms-official-")
+                        && !indexSrc.contains("ms-official-")
+                        && indexSrc.contains("ms-updates"),
+                "Retired donations: no startup, update, settings or search entry, updates remain searchable");
     }
 
     private static void checkBug1MpvAndDiskCache(File srcRoot) throws Exception {

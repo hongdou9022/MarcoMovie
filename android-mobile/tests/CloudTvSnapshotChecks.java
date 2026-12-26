@@ -38,6 +38,28 @@ public final class CloudTvSnapshotChecks {
         CloudTvSnapshot disk = new CloudTvSnapshot(new JSONObject(new String(inherited.encode(), StandardCharsets.UTF_8)));
         check(disk.revision == 3 && tag.equals(disk.etag) && raw.equals(disk.raw));
         check(CloudTvSnapshot.receive(disk, 304, "", tag, 4).revision == 4);
+        String aliases = "{\"sites\":[{\"key\":\"ct_a\",\"ctAlternates\":[\"ct_b\"]}]}";
+        check(CloudTvSnapshot.receive(null, 200, aliases, tag, 4).count == 1);
+        String a = "{\"sites\":[{\"key\":\"ct_a\",\"type\":3,\"api\":\"alpha\",\"jar\":\"one\"}]}";
+        String b = a.replace("ct_a\"", "ct_b\",\"ctAlternates\":[\"ct_a\"]");
+        CloudTvSnapshot before = CloudTvSnapshot.receive(null, 200, a, tag, 5);
+        CloudTvSnapshot match = CloudTvSnapshot.receive(before, 200, b, tag, 6);
+        check(match.playableRaw.equals(b));
+        check(!CloudTvSnapshot.receive(null, 200, b, tag, 6).playableRaw.contains("ctAlternates"));
+        for (String changed : new String[]{b.replace("alpha","beta"), b.replace("one","two"),
+                b.replace("\"type\":3","\"type\":4"), b.replace("\"type\":3","\"type\":3,\"ext\":\"changed\"")}) {
+            CloudTvSnapshot moved = CloudTvSnapshot.receive(before, 200, changed, tag, 6);
+            check(moved.raw.equals(changed) && !moved.playableRaw.contains("ctAlternates"));
+        }
+        CloudTvSnapshot cached = new CloudTvSnapshot(new JSONObject(new String(match.encode(), StandardCharsets.UTF_8)));
+        check(cached.playableRaw.equals(b));
+        check(CloudTvSnapshot.receive(cached, 304, "", tag, 7).playableRaw.equals(b));
+        CloudTvSnapshot reused = CloudTvSnapshot.receive(before, 200, a.replace("alpha","beta"), tag, 6);
+        check(!CloudTvSnapshot.receive(reused, 200, b.replace("alpha","beta"), tag, 7).playableRaw.contains("ctAlternates"));
+        check(CloudTvSnapshot.receive(before, 200, b, tag, 6).playableRaw.equals(b));
+        reject(null, 200, aliases.replace("ct_b", "ct_a"), tag, 4);
+        reject(null, 200, aliases.replace("ct_b", "ct_other@ct_b"), tag, 4);
+        reject(null, 200, aliases.replace("ct_b", "ct_b\",\"ct_b"), tag, 4);
         reject(null, 304, "", tag, 3);
         reject(disk, 304, "", "\"other\"", 3);
         reject(disk, 503, "", null, 0);

@@ -211,16 +211,25 @@ final class SourcePreferences {
             if (firstPlayable < 0) firstPlayable = i;
             if (line.name != null && line.name.contains("待补链")) continue;
             String provider = detectLineProviderToken(line.name);
-            if (provider.isEmpty()) {
+            if (provider.isEmpty() || directMediaLine(line)) {
                 return i;
             }
-            if (loggedInDrives != null
-                    && (loggedInDrives.contains(provider)
-                            || ("uc".equals(provider) && loggedInDrives.contains("uc_tv")))) {
+            if (loggedInDrives != null && loggedInDrives.contains(provider)) {
                 return i;
             }
         }
         return firstPlayable >= 0 ? firstPlayable : 0;
+    }
+
+    // A provider's name alone cannot turn a direct stream into a login-required share.
+    private static boolean directMediaLine(Cms.Line line) {
+        boolean found = false;
+        for (Cms.Episode episode : line.episodes) {
+            if (episode == null || episode.url == null || episode.url.trim().isEmpty()) continue;
+            if (!Cms.isDirectStreamUrl(episode.url) || Cms.isNetdiskSharePage(episode.url)) return false;
+            found = true;
+        }
+        return found;
     }
 
     static int lineIndex(MainActivity a, Cms.Video video) {
@@ -241,6 +250,7 @@ final class SourcePreferences {
                 loggedIn.addAll(NetdiskCookieSync.readVaultMap(a).keySet());
             } catch (Throwable ignored) {
             }
+            TvWebsiteDriveAccess.updatePlaybackDrives(a, site, loggedIn);
             break;
         }
         List<Cms.Line> candidates = new ArrayList<>(video.lines);

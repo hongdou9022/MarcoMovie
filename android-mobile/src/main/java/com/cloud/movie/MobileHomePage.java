@@ -454,14 +454,16 @@ final class MobileHomePage {
      */
     static final class LoadingSiteGuard {
         private final AtomicLong seq = new AtomicLong(0L);
-        private final Object lock = new Object();
+        private final java.util.concurrent.locks.ReentrantLock lock =
+                new java.util.concurrent.locks.ReentrantLock();
         private long activeToken = 0L;
         private String activeSite = "";
         private Thread activeThread = null;
 
         long acquire(LoadingMarkerStore store, String siteKey) {
             String clean = siteKey == null ? "" : siteKey;
-            synchronized (lock) {
+            lock.lock();
+            try {
                 long token = seq.incrementAndGet();
                 activeToken = token;
                 activeSite = clean;
@@ -471,12 +473,15 @@ final class MobileHomePage {
                     store.writeMarker(clean);
                 }
                 return token;
+            } finally {
+                lock.unlock();
             }
         }
 
         boolean releaseIfOwner(LoadingMarkerStore store, long token) {
             MainActivity.unregisterActiveSourceLoadThread(Thread.currentThread(), token);
-            synchronized (lock) {
+            lock.lock();
+            try {
                 if (token <= 0L || activeToken != token) {
                     return false;
                 }
@@ -488,24 +493,48 @@ final class MobileHomePage {
                     store.writeMarker("");
                 }
                 return true;
+            } finally {
+                lock.unlock();
             }
         }
 
+        // onStop must not contend with acquire() waiting for a durable crash marker.
+        // A later page load owns its own marker even if this clear was delayed on disk.
         void clearOnNormalStop(LoadingMarkerStore store) {
-            synchronized (lock) {
-                MainActivity.unregisterActiveSourceLoadThread(activeThread, activeToken);
-                activeToken = 0L;
-                activeSite = "";
-                activeThread = null;
-                if (store != null) {
-                    store.writeMarker("");
+            long stoppedAt = seq.get();
+            if (lock.tryLock()) {
+                try {
+                    clearStopped(store, stoppedAt);
+                } finally {
+                    lock.unlock();
                 }
+            } else {
+                WatchHistory.STORAGE_EXECUTOR.execute(() -> {
+                    lock.lock();
+                    try {
+                        clearStopped(store, stoppedAt);
+                    } finally {
+                        lock.unlock();
+                    }
+                });
             }
+        }
+
+        private void clearStopped(LoadingMarkerStore store, long stoppedAt) {
+            if (seq.get() != stoppedAt) return;
+            MainActivity.unregisterActiveSourceLoadThread(activeThread, activeToken);
+            activeToken = 0L;
+            activeSite = "";
+            activeThread = null;
+            if (store != null) store.writeMarker("");
         }
 
         String activeSiteForTest() {
-            synchronized (lock) {
+            lock.lock();
+            try {
                 return activeSite;
+            } finally {
+                lock.unlock();
             }
         }
     }
@@ -542,7 +571,10 @@ final class MobileHomePage {
     }
 
     static void clearLoadingSiteOnNormalStop(MainActivity a) {
-        LOADING_GUARD.clearOnNormalStop(key -> applyClearLoadingSite(a));
+        final android.content.SharedPreferences captured = a.prefs;
+        LOADING_GUARD.clearOnNormalStop(key -> {
+            if (captured != null) captured.edit().putString(Prefs.LOADING_SITE, "").apply();
+        });
     }
 
     static boolean hasAnyPoster(List<Cms.Video> videos) {
@@ -698,8 +730,9 @@ final class MobileHomePage {
         if (a.config == null || shell.activeSite == null) {
             String skipped =
                     a.prefs != null ? a.prefs.getString(Prefs.RECOVERED_SKIP_SITE, "") : "";
-            if (a.config != null && skipped != null && !skipped.trim().isEmpty()) {
-                renderCrashRecoveryEmpty(shell, container, skipped.trim());
+            String retry = MobileWebsiteSources.retrySite(a.config, skipped);
+            if (!retry.isEmpty()) {
+                renderCrashRecoveryEmpty(shell, container, retry);
                 return;
             }
             renderCuratedDiscoveryHome(shell, container);
@@ -737,7 +770,7 @@ final class MobileHomePage {
             }
         } else {
             shell.setTopBarBrandHub(
-                    shell::showUnifiedSourceHubSheet, () -> PrivacySpace.openOrExit(a));
+                    shell::showUnifiedSourceHubSheet, null);
             shell.updateTopBarScrolled(MobileRootShell.TAB_HOME, false);
         }
         ScrollView sv = new ScrollView(a);
@@ -1281,18 +1314,6 @@ final class MobileHomePage {
         brandLp.rightMargin = a.dp(6);
         topRow.addView(brandSlot, brandLp);
 
-        if (a.privateMode) {
-            TextView exitPriv = a.text("退出隐私", 11f, 0xFFFF8A80);
-            exitPriv.setTypeface(null, Typeface.BOLD);
-            exitPriv.setSingleLine(true);
-            exitPriv.setPadding(a.dp(7), a.dp(4), a.dp(7), a.dp(4));
-            exitPriv.setBackground(a.bg(0x33FF3B30, 999));
-            MobileMotion.bindPress(exitPriv, 0.94f);
-            exitPriv.setOnClickListener(v -> PrivacySpace.openOrExit(a));
-            LinearLayout.LayoutParams epLp = new LinearLayout.LayoutParams(-2, -2);
-            epLp.rightMargin = a.dp(5);
-            topRow.addView(exitPriv, epLp);
-        }
 
         final boolean hasDriveLoggedIn = NetdiskStore.loggedInCount(a) > 0;
         final int heroAccent = 0xFF5AC8FA;
@@ -1484,7 +1505,7 @@ final class MobileHomePage {
                 classicStyle ? mountClassicFloatingTopBar(shell, page, p, true) : null;
         if (!classicStyle) {
             shell.setTopBarBrandHub(
-                    shell::showUnifiedSourceHubSheet, () -> PrivacySpace.openOrExit(a));
+                    shell::showUnifiedSourceHubSheet, null);
         }
         final boolean[] heroVisibleFlag = {false};
         final Boolean[] lastOverHeroState = {null};
@@ -2677,10 +2698,7 @@ final class MobileHomePage {
         LinearLayout row = a.row();
         hsv.addView(row);
 
-        final int storedCleanMode = a.mobilePrefs().getInt(Prefs.EPISODE_CLEAN_MODE, 1);
-        final int effectiveCleanMode =
-                MobileDetailScreen.effectiveEpisodeCleanMode(
-                        storedCleanMode, AiBetaGate.isUnlocked(a));
+        final int storedCleanMode = a.mobilePrefs().getInt(Prefs.EPISODE_CLEAN_MODE, 0);
         int limit = Math.min(24, items.size());
         for (int i = 0; i < limit; i++) {
             final WatchHistory.Entry e = items.get(i);
@@ -2750,7 +2768,7 @@ final class MobileHomePage {
             TextView sub =
                     a.text(
                             formatCleanHistoryLabel(
-                                    rawSub, e.episode, e.title, e.index, effectiveCleanMode),
+                                    rawSub, e.episode, e.title, e.index, storedCleanMode),
                             11.5f,
                             p.textSecondary);
             sub.setSingleLine(true);
@@ -2782,11 +2800,8 @@ final class MobileHomePage {
     static String formatCleanHistorySubtitle(MainActivity a, WatchHistory.Entry e) {
         if (e == null) return "";
         String raw = a != null ? a.historyLabel(e) : "";
-        int storedCleanMode = a != null ? a.mobilePrefs().getInt(Prefs.EPISODE_CLEAN_MODE, 1) : 1;
-        int cleanMode =
-                MobileDetailScreen.effectiveEpisodeCleanMode(
-                        storedCleanMode, a != null && AiBetaGate.isUnlocked(a));
-        return formatCleanHistoryLabel(raw, e.episode, e.title, e.index, cleanMode);
+        int storedCleanMode = a != null ? a.mobilePrefs().getInt(Prefs.EPISODE_CLEAN_MODE, 0) : 0;
+        return formatCleanHistoryLabel(raw, e.episode, e.title, e.index, storedCleanMode);
     }
 
     private static final java.util.regex.Pattern HISTORY_FILE_EXT_PATTERN =
@@ -2804,7 +2819,8 @@ final class MobileHomePage {
     static String formatCleanHistoryLabel(
             String rawLabel, String episode, String title, int index, int cleanMode) {
         String raw = rawLabel == null ? "" : rawLabel;
-        if (cleanMode == 0 || episode == null || episode.trim().isEmpty()) {
+        if (MobileDetailScreen.effectiveEpisodeCleanMode(cleanMode) == 1
+                || episode == null || episode.trim().isEmpty()) {
             return raw;
         }
         String epTrim = episode.trim();
@@ -4739,7 +4755,7 @@ final class MobileHomePage {
                 classicStyle ? mountClassicFloatingTopBar(shell, page, p, false) : null;
         if (!classicStyle) {
             shell.setTopBarBrandHub(
-                    shell::showUnifiedSourceHubSheet, () -> PrivacySpace.openOrExit(a));
+                    shell::showUnifiedSourceHubSheet, null);
         }
         final boolean[] heroVisibleFlag = {false};
         final Boolean[] lastOverHeroState = {null};

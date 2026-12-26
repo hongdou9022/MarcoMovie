@@ -1,5 +1,53 @@
 # Web 服务端接口与客户端接入
 
+## CT-28～36　订阅备用标识与升级索引（2026-12-24）
+
+网站订阅中每个保留的点播项可有 `ctAlternates` 字符串数组。只含该目录中相同播放配置的其他线路编号，形如 `ct_a`。禁止重复、引用自身、与直播或其他站点冲突。字段只用于读取当前账号已有记录，不能作为播放、网盘或设备授权。客户端在本机按该账号过去收到的播放参数再验证。服务器原文和本地筛选结果分开，缓存摘要不上传。旧版订阅和客户端可忽略该字段，不改变设置或观影事件协议。
+
+Android 更新索引独立于账号服务。schema 2 含 platform、channel、versionName、versionCode、minSdk、notes 和 artifacts。artifacts 按 arm64-v8a 或 armeabi-v7a 区分 url、sha256 与字节数 size。发布准备见 [CT-35](android-library/ct28-36.md)。
+
+## CT-27　回收站与去重（2026-12-24）
+
+以下接口仅限管理员网页会话。写入要求同源请求和 CSRF 头。前端对还原和永久删除附上列表中的 `?removedAt=` 毫秒时间戳，避免旧弹窗处理同一 ID 再次移入的记录。失效或冲突后重读回收站。
+
+| 请求 | 行为 |
+| --- | --- |
+| `GET /api/v2/admin/recycle-bin` | 返回 `items`，按移除时间倒序。含类型、名称、原来源、来源是否可用、标签、备注、开关、优先级和时间，不含播放载荷与会员选择。 |
+| `POST /api/v2/admin/recycle-bin/:id/restore` | 传空对象还原到原位置。传 `{"asCustom":true}` 可将采集线路作为自定义线路保留。返回 `id` 和 `kind`。来源已删除时直接还原返回 409。不合规的自定义地址返回 400，保留回收项。 |
+| `DELETE /api/v2/admin/recycle-bin/:id` | 永久删除该回收项和关联数据，返回 `{"ok":true}`。 |
+
+采集试算和结果的 `counts.duplicate` 单列相同播放配置的重复项。排除理由新增 `duplicate`。管理目录的 `effective` 与订阅发布使用同一套去重逻辑，见 [CT-27](android-library/ct27.md)。
+
+## CT-26　全站影视元数据（2026-12-24）
+
+沿用 `/api/v2/me/media-settings`。管理接口仅限管理员网页会话，会员访问返回 403。设备端仍须验证大会员身份和设备归属，读取唯一管理员的资料。缓存标识更新为 `media-3`，同修订的旧个人缓存也会重新获取。没有管理员配置时返回默认状态，忽略旧会员资料。网盘接口不变。
+
+## CT-25　会话与网盘权限（2026-12-24）
+
+| 请求 | 权限与错误 |
+| --- | --- |
+| 网页登录 | 管理员和大会员均可登录。管理员操作只接受网页会话，写入需要同源请求和 CSRF 头。 |
+| 设备登录 | 所有 `clientKind` 都要求 `role=vip`。密码正确的管理员返回 403 `vip_required`，密码错误或用户禁用返回 401。 |
+| 设备访问和续期 | 校验会话、账号状态、设备归属和撤销状态。管理员旧设备返回 401。网页 Cookie 和设备令牌不能跨类型访问或续期。 |
+| 网盘配置及扫码 | 网页读写和扫码限大会员自己的会话，管理员无权限。设备只有同一大会员绑定的 Android 手机、平板和电视可读。权限校验在 ETag 比较之前完成。 |
+
+升级说明见 [CT-25](android-library/ct25.md)。
+
+## CT-23、CT-24　Web 网盘扫码（2026-12-24）
+
+`/api/v2/me/drive-settings/qr/` 下的四项操作均为 POST。仅大会员同源 Web 会话，需 CSRF 头，不接受设备令牌。仅允许登录的当前用户操作自己的扫码请求，浏览器会话刷新后仍使用同一个会话族标识。响应禁止缓存。
+
+| 操作 | 请求 | 结果 |
+| --- | --- | --- |
+| `start` | `drive` 和当前网盘配置的 `revision`。仅 `uc_tv` 须另传 `acceptExchange: true`。 | 返回短期 `id`、毫秒时间戳 `expiresAt` 及二维码。`uc_tv` 返回 `qrImage` 内嵌 PNG，其余返回供本地绘制的 `qr`。同一会话新码取代旧码。 |
+| `poll` | `id` | 仅返回 `status`。等待、已扫、授权待保存、过期和取消分别为 `waiting`、`scanned`、`confirmed`、`expired` 和 `cancelled`。间隔三秒串行轮询。 |
+| `cancel` | `id` | 返回 `cancelled`，可重复。过期或被替换的请求不会影响当前会话。 |
+| `save` | `id` | 仅消费一次处于 `confirmed` 的授权，按开始时的修订写入单盘。返回脱敏的 `DriveSettings`。 |
+
+`uc_tv` 必须经用户明示同意。未配置 UC TV 参数时返回 503 `qr_unconfigured`。`poll` 只暂存一次授权码，不发送到第三方。网页确认 `save` 后先检查账号配置修订，再由服务器通过 HTTPS 发送授权码和本次设备标识到 `api.extscreen.com` 换取令牌。若换取失败则返回 502 `qr_exchange_failed`，原配置保留。正常结果只更新 `uc_tv`，不修改 `uc`。
+
+仅接受 `quark`、`uc`、`uc_tv`、`baidu`、`ali`、`115`、`123`。三分钟内须完成扫码和显式保存。过期或尚未授权的保存返回 410，并发修改返回 409，频率过高返回 429，上游不可用返回 502。已授权但未保存的结果使用独立的加密上下文，仅供本次操作使用。二维码和会话标识不得写日志。
+
 ## CT-20　追剧片单和排期（2026-12-24）
 
 仅限已绑定的 Android 手机、平板、TV，以设备身份识别账号。路径为 `/api/v2/me/series-schedule`，与现有线路跟随接口分开。复用 `client_settings` 的独立 `series_schedule` 记录，不参与各端设置继承。
@@ -37,7 +85,7 @@
 - `POST /api/v2/admin/feeds/preview` 要求 `url`，可填 `allowlist` 和 `denylist`。编辑使用 `POST /api/v2/admin/feeds/{id}/preview`，省略的参数取自已保存来源。试算不保存来源、任务、缓存或线路。
 - 两者返回 `counts`、保留名称 `kept` 和排除项 `excluded`。无效入口返回 400，网页或格式错误返回 422，获取失败返回 502，超时返回 504。只报告错误代码和请求编号。响应中不回显上游正文、地址或请求头。
 
-## CT-12、CT-13　直播订阅与账号私有设置（2026-12-22）
+## CT-12、CT-13、CT-22　直播订阅与账号私有设置（2026-12-24）
 
 [OpenAPI](../../web/contracts/openapi.json) 由 `web/scripts/generate_contracts.py` 生成。直播可随订阅分享，影视服务密钥只经账号私有接口到达已绑定设备。
 
@@ -46,11 +94,16 @@
 | 管理员 `POST /api/v2/admin/custom-lines`、`PATCH /api/v2/admin/custom-lines/{id}` | 请求选用 `site` 或 `live`，可带 `enabled`、`ordinal`。返回 `{id}`。禁止把已有点播记录原地改为直播或反向改型，冲突返回 409。 |
 | `GET /api/v2/catalog` | 直播条目标记 `live: true`。采集直播归所属订阅线路，手工直播归自定义线路，沿用分类、跟随、启用与优先级。 |
 | `GET /api/v2/me/subscription/config` 和令牌下载 | 直播位于 `lives`，每项含稳定的 `key`、`name` 和 `url`。可带 `epg`、`logo`、`ua`、`referer`、`origin`、`type` 和 `timeout`。上游相对路径按所在订阅解析。只接收 HTTP(S) 播放列表，过滤用户信息、查询串、片段、私密请求头和不可发布字段。 |
-| 浏览器 `GET /api/v2/me/media-settings` | 自己的 Web 会话。返回 `revision`、`updatedAt`、`tmdb`、`mdblist` 与 `ratings`。用 `configured` 表示已保存密钥，响应不回显密钥。 |
-| 浏览器 `PATCH /api/v2/me/media-settings` | 同源会话、CSRF 头和当前 `revision`。至少提交一个分组。过期写入返回 409，重读后由用户决定。设置密钥时传 `apiKey`，省略保留，传 null 清除。切换到非空的新 TMDB API 代理并继续用旧密钥时须重新提供密钥。 |
-| 设备 `GET /api/v2/me/media-settings/device` | 仅已绑定 Android Bearer，按账号、设备种类和修订缓存。支持 `If-None-Match` 与 304。响应含 `schemaVersion: 1`、修订和 TMDB。手机、平板另收 MDBList 与评分开关。只有启用服务才发出其密钥。 |
+| 浏览器 `GET /api/v2/me/media-settings` | 管理员的 Web 会话。返回 `revision`、`updatedAt`、`tmdb`、`mdblist` 与 `ratings`。用 `configured` 表示已保存密钥，响应不回显密钥。 |
+| 浏览器 `PATCH /api/v2/me/media-settings` | 管理员同源会话、CSRF 头和当前 `revision`。至少提交一个分组。过期写入返回 409，重读后由用户决定。设置密钥时传 `apiKey`，省略保留，传 null 清除。切换到非空的新 TMDB API 代理并继续用旧密钥时须重新提供密钥。 |
+| 设备 `GET /api/v2/me/media-settings/device` | 仅已绑定 Android Bearer，按大会员账号、设备种类和管理员配置修订缓存。支持 `If-None-Match` 与 304。响应含 `schemaVersion: 1`、修订和 TMDB。手机、平板另收 MDBList 与评分开关。只有启用服务才发出其密钥。 |
+| 浏览器 `GET /api/v2/me/drive-settings` | 大会员本人的 Web 会话。返回 `revision`、`updatedAt` 和 `drives`，每项只含布尔值 `configured`。 |
+| 浏览器 `PATCH /api/v2/me/drive-settings` | 大会员本人的同源会话、CSRF 头、当前 `revision` 和非空的 `drives` 变更集。传单行凭证字符串保存，传 null 清除，省略保留。首次写入用修订 0。并发冲突返回 409。仅返回更新后的配置状态。 |
+| 设备 `GET /api/v2/me/drive-settings/device` | 仅限本人大会员账号的已绑定 Android Bearer，返回 `schemaVersion: 1`、`revision` 和只包含已配置项的 `drives` 字符串映射。支持 `If-None-Match` 和 304。设备无写权限。 |
 
-服务模式 `local` 回到设备原配置并清除该服务网站密钥，`disabled` 停用并可保留网站密钥，`enabled` 要求有效格式的密钥。TMDB 语言支持 `zh-CN`、`zh-TW`、`en-US`。API 和图片代理接受空值或无用户信息、查询、片段的 HTTPS 地址。评分按 `managed`、`douban`、`tmdb`、`mdblist`、`rotten` 整组提交。私有接口使用 HTTPS，仅本地阶段允许回环 HTTP。表或密钥不可用时返回 503，保留用户配置，不自动清空。
+网盘标识为 `quark`、`uc`、`baidu`、`ali`、`115`、`189`、`139`、`123`、`thunder`、`pikpak`、`uc_tv`。凭证限 10 至 8192 个可打印 ASCII 字符，另按服务校验格式。D1 表 `account_drive_settings` 使用独立的 `DRIVE_KEY` 和账号、修订绑定。浏览器不回显，设备不写入网盘配置文件。清除后保留修订号。
+
+元数据只采用网站配置。写入服务时 `enabled` 要求有效密钥或沿用已保存的密钥，`disabled` 须显式提交 `apiKey: null` 清除。旧 `local` 按未启用读取，既有未启用密钥不会自动启用。TMDB 语言支持 `zh-CN`、`zh-TW`、`en-US`。API 和图片代理接受空值或无用户信息、查询、片段的 HTTPS 地址。评分按 `managed`、`douban`、`tmdb`、`mdblist`、`rotten` 整组提交，`managed` 固定为 true。私有接口使用 HTTPS，仅本地阶段允许回环 HTTP。表或密钥不可用时返回 503，保留用户配置，不自动清空。
 
 > [AL14 新会话交接](android-library/al14-handoff.md)　library v2 已在隔离环境验证，默认关闭。详见 [v2 契约](../../web/contracts/library-v2.json) 和 [Web 实测](android-library/al14-web-verification.md)。
 
@@ -67,7 +120,7 @@
 ## 通用约定
 
 - HTTPS 请求使用 JSON 对象，写请求发送 Content-Type: application/json（无请求体的操作除外）。服务端限制请求体 262144 字节。错误形如 {"error":"code","requestId":"uuid"}，响应头 X-Request-Id 可用于排查。响应默认 private, no-store。
-- 原生登录 POST /api/v2/auth/login，发送 username、password、clientKind、installationId。installationId 为安装实例持久随机标识，clientKind 在安装生命周期保持稳定。手机使用 android_phone，平板使用 android_pad，电视使用 android_tv。响应含 accessToken、refreshToken、expiresIn（900 秒）、user 和 deviceId。凭据存系统安全存储，日志不得记录。网页省略 clientKind，使用 HttpOnly Secure SameSite=Strict Cookie，写操作要求同源 Origin 和 X-CSRF-Token。
+- 大会员原生登录 POST /api/v2/auth/login，发送 username、password、clientKind、installationId。installationId 为安装实例持久随机标识，clientKind 在安装生命周期保持稳定。手机使用 android_phone，平板使用 android_pad，电视使用 android_tv。响应含 accessToken、refreshToken、expiresIn（900 秒）、user 和 deviceId。凭据存系统安全存储，日志不得记录。网页省略 clientKind，使用 HttpOnly Secure SameSite=Strict Cookie，写操作要求同源 Origin 和 X-CSRF-Token。
 - 原生后续请求使用 Authorization: `Bearer <accessToken>`。POST /api/v2/auth/refresh 发送 refreshToken，成功返回新的一对令牌和 expiresIn。刷新令牌单次轮换，复用会撤销整个会话族。并发请求应共享一次刷新，原子保存新令牌。刷新明确返回 401/403 时清除会话并要求重新登录，网络故障保留会话。退出调用 logout 后清理本地令牌。密码修改后重新登录。
 - 403 表示权限、设备或 CSRF 不满足。409 表示版本冲突或状态不允许，应重新读取状态再让用户确认。412 表示设置版本过期，应重新获取并合并用户实际修改。428 要求 If-Match。429 采用退避。503 表示尚未发布或服务不可用，保留现有有效数据并重试。错误码以响应 error 为准。
 - 所有 /api/v2 下的业务接口需要会话，bootstrap/status、bootstrap、auth/login、auth/refresh 例外。管理员接口另需 admin 角色。用户角色为 admin 或 vip。/s/ 下载令牌仅可下载，不可作为账号凭据。
@@ -115,11 +168,15 @@ category 为 feeds、subscription_lines、custom_lines、sites。目录项目包
 
 ## CT-22 扫码登录、局域网关联与节目页推送
 
+客户端登录和扫码批准限有效大会员。局域网跨账号配对及推送不授予对方网盘、个人设置或账号权限。网盘迁移 `0012_drive_settings.sql`、`0013_drive_qr.sql` 与电视互联迁移分开按完整文件名登记。CT-23 写入调度调整不改变接口或新增迁移。
+
+[同网免填网站](android-library/ct37.md)只新增端到端握手，网站接口沿用下表。TV 在当前私有 IPv4 地址临时监听，展示 `cloudtv://login?host=<IP>&port=<端口>&fp=<SHA-256>&nonce=<随机值>`。手机校验目标及 TLS 证书指纹后用长度前缀帧发送 `login.start`，载荷限 nonce、当前会话 HTTPS 站点 server。TV 单次接收，向该站申请登录码，返回 `login.ready`，载荷限 qr，内容同下表异网码。两帧均为版本 1、序号字符串 1。手机严格核对本站和登录代次后提交授权，电视独立兑换。局域网码 180 秒有效，刷新或离开销毁，扫码前不向网站轮询。此过程不创建遥控配对，手机会话、密码及 TV 兑换秘密不经过局域网握手。
+
 路径均相对 `/api/v2`，服务端依赖 [0012](../../web/migrations/0012_tv_login.sql) 和 [0013](../../web/migrations/0013_lan_pairs.sql)。除 start、exchange 外需要当前设备会话。
 
 | 方法与路径 | 约定 |
 | --- | --- |
-| POST /auth/tv/start | TV 提交 installationId，返回 ticket、secret、expiresAt。有效 180 秒，二者分别为独立的 64 位十六进制串。二维码仅含 `cloudtv://login?server=<编码后的 HTTPS 站点>&ticket=<ticket>` |
+| POST /auth/tv/start | TV 提交 installationId，返回 ticket、secret、expiresAt。有效 180 秒，二者分别为独立的 64 位十六进制串。异网二维码及同网应答仅含 `cloudtv://login?server=<编码后的 HTTPS 站点>&ticket=<ticket>` |
 | POST /auth/tv/approve | 已登录本站的手机或平板提交 ticket，成功返回 ok。扫码端只向已登录网站发送请求 |
 | POST /auth/tv/exchange | TV 提交 ticket 和 secret，等待时 202，成功时 200 和独立 TV 登录会话，失效时 410。并发只允许一次兑换，兑换时重新核验授权设备和会话 |
 | POST /lan-pair-tickets | TV 提交已确认的局域网 clientId，返回 code、tvId、expiresAt。120 秒内单次使用，由本地加密连接的 cloud.pair 命令交给该手机 |
@@ -182,7 +239,7 @@ portable 字段及范围见 web/contracts/settings-v1.json。playbackSpeed、res
 | GET /api/v2/admin/custom-lines | 自定义线路列表 |
 | POST /api/v2/admin/custom-lines | 新建自定义线路，site、enabled、ordinal |
 | PATCH /api/v2/admin/custom-lines/:id | 更新自定义线路 |
-| DELETE /api/v2/admin/custom-lines/:id | 删除自定义线路 |
+| DELETE /api/v2/admin/custom-lines/:id | 将自定义点播或直播线路移入回收站 |
 | PATCH /api/v2/admin/defaults | items 含 category、itemId、enabled，修改默认值 |
 | PATCH /api/v2/admin/catalog/batch | category、ids，及 enabled、priority、remark、tags 中至少一项 |
 | GET /api/v2/admin/tags | 标签列表 |

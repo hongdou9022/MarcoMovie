@@ -402,8 +402,7 @@ public final class DanmuSettingsPanel {
     private static final String SERIES_PREFIX = "danmu_series_enabled:";
 
     private static SharedPreferences preferences(Context context) {
-        return context.getSharedPreferences(context instanceof MainActivity && ((MainActivity) context).privateMode
-                ? "movie-private" : PREFS_FILE, Context.MODE_PRIVATE);
+        return context.getSharedPreferences(PREFS_FILE, Context.MODE_PRIVATE);
     }
 
     static boolean isExplicitlyDisabled(Context context, String series) {

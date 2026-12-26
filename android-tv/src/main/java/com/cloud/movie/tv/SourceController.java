@@ -267,14 +267,16 @@ final class SourceController {
                                         s,
                                         () -> {
                                             ensureProxy(a, snapshot);
-                                            return new CspEngine(a.getApplication(), snapshot, s);
+                                            return new CspEngine(a.getApplication(), snapshot, s,
+                                            TvWebsiteDriveAccess.plugin(a, snapshot, s));
                                         });
                     } else if (a.prefs.getBoolean(Prefs.EXPERIMENTAL_CSP, true)
                             && !JsEngine.eligible(s)
                             && CspEngine.eligible(s)
                             && snapshot != null) {
                         ensureProxy(a, snapshot);
-                        raw = new CspEngine(a.getApplication(), snapshot, s);
+                        raw = new CspEngine(a.getApplication(), snapshot, s,
+                                            TvWebsiteDriveAccess.plugin(a, snapshot, s));
                     } else if (a.prefs.getBoolean(Prefs.EXPERIMENTAL_CSP, true)
                             && NativePythonEngine.eligible(s)
                             && TvHardwareCapability.isEffectiveEnabled(
@@ -385,6 +387,8 @@ final class SourceController {
         synchronized (PROXY_LOCK) {
             if (a.localProxy == null || a.localProxy.closed) {
                 a.localProxy = new LocalProxy(a.getApplication(), snapshot);
+                a.localProxy.websiteDrives = (grant, port) -> TvWebsiteDriveAccess.take(a, grant, port);
+                a.localProxy.websitePlayer = CspEngine.WebsitePlayback::resolve;
                 CspEngine.syncAllPluginProxyPorts(ProxyAddress.port);
             } else if (snapshot != null) {
                 a.localProxy.config = snapshot;

@@ -6,7 +6,9 @@ library = (src / "ViewingLibrary.java").read_text("utf-8")
 notify = library.split("private void runAndNotify(", 1)[1].split("static void show(", 1)[0]
 assert notify.index('setting+"retry"') < notify.index("IO.execute(")
 assert notify.index("run();") < notify.index("runOnUiThread") < notify.index("a.current != screen") < notify.index("check();") < notify.index("updated.run()")
-for action in ("confirmHistory", "progressChoices", "resolve"):
+choices = library.split("private void progressChoices(", 1)[1].split("private static final class ProgressChoice", 1)[0]
+assert choices.index("WatchHistory.STORAGE_EXECUTOR.execute") < choices.index("raw.getAll()") < choices.index("a.ui.post(") < choices.index("currentScreen(screen)") < choices.index("showProgressChoices(")
+for action in ("confirmHistory", "showProgressChoices", "resolve"):
     body = library.split("private void " + action + "(", 1)[1].split("    private ", 1)[0]
     assert "runAndNotify(updated)" in body, action
 assert 'remove(setting+"play."+e.getKey())' in library

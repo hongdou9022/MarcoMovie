@@ -72,7 +72,50 @@ public final class TvStabilityBehaviorChecks {
         return out;
     }
 
+    private static void testSeekStorageSnapshots() throws Exception {
+        final List<String> writes = new ArrayList<>();
+        final String[] stored = {"[]"};
+        WatchHistory.Persistence store = new WatchHistory.Persistence() {
+            public String readRaw() { return stored[0]; }
+            public boolean readCorruptedPref() { return false; }
+            public void writeState(String json, boolean corrupted) {
+                stored[0] = json;
+                WatchHistory.Entry last = WatchHistory.read(json).get(0);
+                writes.add(last.episode + "/" + last.position + "/"
+                        + (WatchHistory.atRemoteSeek() ? "remote" : WatchHistory.atUserSeek() ? "single" : "sample"));
+            }
+        };
+        WatchHistory.Entry entry = new WatchHistory.Entry();
+        entry.site = "site"; entry.id = "video"; entry.title = "show"; entry.poster = "";
+        entry.line = "line"; entry.episode = "E1"; entry.duration = 180000; entry.updated = 1000;
+        CountDownLatch gate = new CountDownLatch(1);
+        WatchHistory.STORAGE_EXECUTOR.submit(() -> {gate.await(); return null;});
+        List<Future<String>> tasks = new ArrayList<>();
+        try {
+            entry.position = 96000;
+            tasks.add(WatchHistory.enqueueUpsert(store, entry));
+            for (int i = 1; i <= 6; i++) {
+                entry.position = 96000 - i * 10000;
+                entry.updated++;
+                tasks.add(WatchHistory.enqueueUpsert(store, entry, true, WatchHistory.Seek.REMOTE));
+            }
+            entry.position = 0; entry.updated++;
+            tasks.add(WatchHistory.enqueueUpsert(store, entry, true, WatchHistory.Seek.SINGLE));
+            entry.episode = "E2"; entry.position = 1500; entry.updated++;
+            tasks.add(WatchHistory.enqueueUpsert(store, entry, true));
+        } finally { gate.countDown(); }
+        for (Future<String> task : tasks) task.get(3, TimeUnit.SECONDS);
+        check("Queued writes preserve all six targets and explicit zero without tainting adjacent samples",
+                writes.equals(Arrays.asList("E1/96000/sample", "E1/86000/remote", "E1/76000/remote",
+                        "E1/66000/remote", "E1/56000/remote", "E1/46000/remote", "E1/36000/remote",
+                        "E1/0/single", "E2/1500/sample")));
+        check("No seek state survives the storage task or escapes into history JSON",
+                !WatchHistory.STORAGE_EXECUTOR.submit(WatchHistory::atUserSeek).get(3, TimeUnit.SECONDS)
+                        && !stored[0].contains("remoteSeek"));
+    }
+
     public static void main(String[] args) throws Exception {
+        testSeekStorageSnapshots();
         testSearchOutOfOrderLateResponseRejected();
         testSearchFirstFailThenSecondSearchAndBudget();
         testUnifiedSearchBudgetAndObjectGraph();
@@ -84,7 +127,7 @@ public final class TvStabilityBehaviorChecks {
         testTvDetailHostHistoryFallbackBookmarkOwnership();
         testHistoryResumePrioritizesLastPlayedSource();
         testWatchHistoryScopedMigrationSafety();
-        testWatchHistoryFullCapacityMigration60Entries();
+        testWatchHistoryFullCapacityMigration();
         testWatchHistoryMigrationTimingBackgroundHomeAndProgressGate();
         testWatchHistoryMigrationSeekResetProgressGate();
         testPosterUnbindAndPrivateDoubanGuards();
@@ -1317,14 +1360,19 @@ public final class TvStabilityBehaviorChecks {
                         && mainSrc.contains("View first = tvInitialFocus;")
                         && mainSrc.indexOf("View first = tvInitialFocus;")
                                 < mainSrc.indexOf("body.addFocusables(available"));
+        int cardStart = searchSrc.indexOf("LinearLayout makeCard(final TvSearchMatcher.Hit hit)");
+        int cardEnd = searchSrc.indexOf("return card;", cardStart);
+        String cardBody =
+                cardStart >= 0 && cardEnd > cardStart ? searchSrc.substring(cardStart, cardEnd) : "";
         check(
                 "GlobalSearchScreen uses BatchHandoff take() without batches.get() and makeCard"
                         + " never captures SourceResult",
                 searchSrc.contains("TvSearchBudget.BatchHandoff")
                         && searchSrc.contains("batches.take(site.key, accept)")
                         && !searchSrc.contains("batches.get(")
-                        && searchSrc.contains(
-                                "LinearLayout makeCard(final Cms.Site site, final Cms.Video video)")
+                        && cardBody.contains("final Cms.Site site = hit.site;")
+                        && cardBody.contains("final Cms.Video video = hit.video;")
+                        && !cardBody.contains("SourceResult")
                         && searchSrc.contains("card.setOnClickListener(null)"));
         check(
                 "PlaybackController/PlayerChrome/MainActivity wire 404 terminalError with confirm"
@@ -2125,21 +2173,21 @@ public final class TvStabilityBehaviorChecks {
     }
 
     /**
-     * Regression for R6 item 1: full 60-entry WatchHistory with original 《甲》 in the middle and
+     * Regression for R6 item 1: full WatchHistory with original 《甲》 in the middle and
      * backup 《甲》 under a brand-new key must remove oldKey and duplicate targetKey BEFORE adding
-     * the new entry at index 0 and trimming to 60 ONCE in a single write — preserving all 59 other
+     * the new entry at index 0 and trimming to LIMIT once while preserving all other
      * entries' keys, positions, and relative order.
      */
-    private static void testWatchHistoryFullCapacityMigration60Entries() throws Exception {
+    private static void testWatchHistoryFullCapacityMigration() throws Exception {
         WatchHistory.setCorrupted(false);
 
-        final int total = WatchHistory.LIMIT; // 60
-        final int jiaIndex = 29; // right in the middle
+        final int total = WatchHistory.LIMIT;
+        final int jiaIndex = total / 2 - 1;
         List<WatchHistory.Entry> expectedOthers = new ArrayList<>();
         String histJson = "[]";
         WatchHistory.Entry oldJia = null;
 
-        // Build exact order [0 .. 59] by inserting from oldest (59) down to newest (0).
+        // Fill every available slot from oldest to newest.
         for (int rank = total - 1; rank >= 0; rank--) {
             WatchHistory.Entry e = new WatchHistory.Entry();
             if (rank == jiaIndex) {
@@ -2168,8 +2216,8 @@ public final class TvStabilityBehaviorChecks {
 
         List<WatchHistory.Entry> before = WatchHistory.read(histJson);
         check(
-                "Full-capacity setup has exact 60 entries with original 《甲》 at middle index 29",
-                before.size() == 60
+                "Full-capacity setup has " + total + " entries and the original 《甲》 in the middle",
+                total >= 60 && before.size() == total
                         && oldJia != null
                         && oldJia.key().equals(before.get(jiaIndex).key()));
         for (int i = 0; i < before.size(); i++) {
@@ -2214,16 +2262,16 @@ public final class TvStabilityBehaviorChecks {
                         .get(5, TimeUnit.SECONDS);
         List<WatchHistory.Entry> after = WatchHistory.read(afterJson);
 
-        boolean all59Preserved = after.size() == 60 && expectedOthers.size() == 59;
-        if (all59Preserved) {
-            for (int i = 0; i < 59; i++) {
+        boolean allOthersPreserved = after.size() == total && expectedOthers.size() == total - 1;
+        if (allOthersPreserved) {
+            for (int i = 0; i < total - 1; i++) {
                 WatchHistory.Entry exp = expectedOthers.get(i);
                 WatchHistory.Entry got = after.get(i + 1);
                 if (!exp.key().equals(got.key())
                         || exp.position != got.position
                         || exp.duration != got.duration
                         || !exp.episode.equals(got.episode)) {
-                    all59Preserved = false;
+                    allOthersPreserved = false;
                     break;
                 }
             }
@@ -2233,16 +2281,16 @@ public final class TvStabilityBehaviorChecks {
             if (oldJia.key().equals(e.key())) oldRemoved = false;
         }
         check(
-                "60-entry migration writes once, retains 60 items, puts backup 《甲》 first, removes"
-                        + " old 《甲》, and keeps all 59 others' keys/positions/order intact",
+                "Full-capacity migration writes once, keeps the configured count, puts backup 《甲》 first, removes"
+                        + " old 《甲》, and keeps all others' keys/positions/order intact",
                 writeCount.get() == 1
-                        && after.size() == 60
+                        && after.size() == total
                         && backupJia.key().equals(after.get(0).key())
                         && "第8集".equals(after.get(0).episode)
                         && after.get(0).position == 13250
                         && oldRemoved
-                        && all59Preserved
-                        && "site_59\nvid_59".equals(after.get(59).key()));
+                        && allOthersPreserved
+                        && ("site_" + (total - 1) + "\nvid_" + (total - 1)).equals(after.get(total - 1).key()));
 
         // Invalid newEntry must NOT delete oldKey or mutate storage
         WatchHistory.Entry invalidEntry = new WatchHistory.Entry();
@@ -2257,7 +2305,7 @@ public final class TvStabilityBehaviorChecks {
                         + " existing history",
                 writeCount.get() == writesBeforeInvalid && afterJson.equals(unchanged));
 
-        // Duplicate target key already in the 60-entry list alongside oldKey must dedupe cleanly
+        // Duplicate target key already in the full list alongside oldKey must dedupe cleanly
         WatchHistory.Entry dupTarget = WatchHistory.cloneEntry(after.get(40));
         dupTarget.position = 77777;
         String afterDupMigrate =
@@ -2266,7 +2314,7 @@ public final class TvStabilityBehaviorChecks {
         check(
                 "Migrating when both oldKey and targetKey exist removes both before prepending"
                         + " once",
-                dupList.size() == 59
+                dupList.size() == total - 1
                         && dupTarget.key().equals(dupList.get(0).key())
                         && dupList.get(0).position == 77777);
 
@@ -2923,12 +2971,12 @@ public final class TvStabilityBehaviorChecks {
                         : "";
         int recIdx = controlsSrc.indexOf("void recordUserSeek(");
         int recEnd = controlsSrc.indexOf("\n    }", recIdx);
-        String recBody =
-                recIdx >= 0 && recEnd > recIdx ? controlsSrc.substring(recIdx, recEnd) : "";
-        int displayIdx = controlsSrc.indexOf("private void updateSeekDisplay(");
+        int displayIdx = controlsSrc.indexOf("void updateSeekDisplay(");
         int displayEnd = controlsSrc.indexOf("\n    }", displayIdx);
         String displayBody = displayIdx >= 0 && displayEnd > displayIdx
                 ? controlsSrc.substring(displayIdx, displayEnd) : "";
+        String recBody =
+                recIdx >= 0 && recEnd > recIdx ? controlsSrc.substring(recIdx, recEnd) : "";
         check(
                 "Production seek flush syncs recordUserSeek (preventing stale displayPosition"
                         + " override) and resets PendingMigration before player.seekTo",

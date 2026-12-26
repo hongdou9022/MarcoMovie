@@ -17,10 +17,14 @@ public final class UpdateProbe extends Instrumentation {
     final JSONObject report = new JSONObject();
     final CountDownLatch launched = new CountDownLatch(1);
     UpdateManager manager;
+    static final boolean MOBILE = false;
+    static final String ABI = android.os.Process.is64Bit() ? "arm64-v8a" : "armeabi-v7a";
+    boolean checkPublished;
 
     @Override
     public void onCreate(Bundle b) {
         super.onCreate(b);
+        checkPublished = b != null && "true".equals(b.getString("verifyPublished"));
         start();
     }
 
@@ -79,15 +83,18 @@ public final class UpdateProbe extends Instrumentation {
     }
 
     JSONObject metadata(File f, int code, String version) throws Exception {
+        JSONObject artifact = new JSONObject()
+                .put("size", f.length())
+                .put("sha256", UpdateManager.sha(f))
+                .put("url", UpdatePolicy.artifact(version, MOBILE, ABI));
         return new JSONObject()
-                .put("schema", 1)
+                .put("schema", 2)
+                .put("platform", UpdatePolicy.platform(MOBILE))
+                .put("channel", "preview")
                 .put("versionCode", code)
                 .put("versionName", version)
                 .put("minSdk", 23)
-                .put("size", f.length())
-                .put("sha256", UpdateManager.sha(f))
-                .put("url", UpdatePolicy.downloads(version)[0])
-                .put("prerelease", true)
+                .put("artifacts", new JSONObject().put(ABI, artifact))
                 .put("notes", "Private fixture; never install");
     }
 
@@ -148,7 +155,7 @@ public final class UpdateProbe extends Instrumentation {
             File fixture = new File(context.getExternalFilesDir(null), "update-fixtures");
             File newer = new File(fixture, "newer.apk");
             JSONObject json = metadata(newer, nextCode, nextVersion);
-            UpdateManager.Release release = new UpdateManager.Release(json, "preview");
+            UpdateManager.Release release = new UpdateManager.Release(json, "preview", MOBILE);
             UpdateManager.verifyApk(context, newer, release);
             check("same_signer_newer_verified", true);
             rejected(
@@ -159,7 +166,7 @@ public final class UpdateProbe extends Instrumentation {
                                 context,
                                 f,
                                 new UpdateManager.Release(
-                                        metadata(f, nextCode, nextVersion), "preview"));
+                                        metadata(f, nextCode, nextVersion), "preview", MOBILE));
                     });
             rejected(
                     "wrong_signer_rejected",
@@ -169,7 +176,7 @@ public final class UpdateProbe extends Instrumentation {
                                 context,
                                 f,
                                 new UpdateManager.Release(
-                                        metadata(f, nextCode, nextVersion), "preview"));
+                                        metadata(f, nextCode, nextVersion), "preview", MOBILE));
                     });
             rejected(
                     "downgrade_rejected",
@@ -179,18 +186,24 @@ public final class UpdateProbe extends Instrumentation {
                                 context,
                                 f,
                                 new UpdateManager.Release(
-                                        metadata(f, nextCode - 2, olderVersion), "preview"));
+                                        metadata(f, nextCode - 2, olderVersion), "preview", MOBILE));
                     });
-            JSONObject tampered =
-                    new JSONObject(json.toString())
-                            .put("sha256", new String(new char[64]).replace('\0', '0'));
+            JSONObject tampered = new JSONObject(json.toString());
+            tampered.getJSONObject("artifacts").getJSONObject(ABI)
+                    .put("sha256", new String(new char[64]).replace('\0', '0'));
+            JSONObject wrongAbi = new JSONObject(json.toString());
+            wrongAbi.getJSONObject("artifacts").getJSONObject(ABI)
+                    .put("url", UpdatePolicy.artifact(nextVersion, MOBILE,
+                            "arm64-v8a".equals(ABI) ? "armeabi-v7a" : "arm64-v8a"));
+            rejected("foreign_abi_rejected",
+                    () -> new UpdateManager.Release(wrongAbi, "preview", MOBILE));
             rejected(
                     "tampered_hash_rejected",
                     () ->
                             UpdateManager.verifyApk(
                                     context,
                                     newer,
-                                    new UpdateManager.Release(tampered, "preview")));
+                                    new UpdateManager.Release(tampered, "preview", MOBILE)));
             rejected(
                     "metadata_version_mismatch_rejected",
                     () ->
@@ -200,7 +213,7 @@ public final class UpdateProbe extends Instrumentation {
                                     new UpdateManager.Release(
                                             new JSONObject(json.toString())
                                                     .put("versionCode", nextCode + 1),
-                                            "preview")));
+                                            "preview", MOBILE)));
             final byte[] payload = read(newer), feed = json.toString().getBytes("UTF-8");
             final int[] feedCalls = {0}, apkCalls = {0};
             final long[] resumed = {-1};
@@ -222,13 +235,13 @@ public final class UpdateProbe extends Instrumentation {
                             (address, offset) -> {
                                 if (address.endsWith(".json")) {
                                     feedCalls[0]++;
-                                    if (feedCalls[0] == 1)
-                                        throw new IOException("mirror fixture unavailable");
+                                    if (!address.equals(UpdatePolicy.feeds("preview", MOBILE)[0]))
+                                        throw new IOException("unexpected feed");
                                     return new Response(address, feed, 200, null);
                                 }
                                 apkCalls[0]++;
-                                if (address.startsWith(UpdatePolicy.MIRROR))
-                                    throw new IOException("mirror fixture unavailable");
+                                if (!release.url.equals(address)) throw new IOException("wrong artifact");
+                                if (apkCalls[0] == 1) throw new IOException("temporary outage");
                                 resumed[0] = offset;
                                 return new Response(
                                         address,
@@ -246,15 +259,15 @@ public final class UpdateProbe extends Instrumentation {
             manager.check(true);
             idle();
             check(
-                    "feed_fallback_finds_update",
-                    feedCalls[0] == 2
+                    "single_cloudtv_feed_finds_update",
+                    feedCalls[0] == 1
                             && manager.available != null
                             && manager.available.code == nextCode);
             write(new File(manager.folder(), "release.part"), Arrays.copyOf(payload, 100));
             prefs.edit().putString("partial_sha", release.sha).commit();
             manager.download();
             idle();
-            check("apk_fallback_and_range_resume", apkCalls[0] >= 3 && resumed[0] == 100);
+            check("same_abi_retry_and_range_resume", apkCalls[0] == 2 && resumed[0] == 100);
             check(
                     "download_verified_and_ready",
                     manager.ready() && UpdateManager.sha(manager.apk()).equals(release.sha));
@@ -320,48 +333,50 @@ public final class UpdateProbe extends Instrumentation {
                         visible[0] =
                                 button != null
                                         && button.isShown()
-                                        && button.isFocusable()
+                                        && button.isClickable()
+                                        && (MOBILE || button.isFocusable())
                                         && a.root.findViewWithTag("update-status") != null;
                     });
             check("custom_update_screen_controls", visible[0]);
-            android.util.DisplayMetrics screen = new android.util.DisplayMetrics();
-            a.getWindowManager().getDefaultDisplay().getRealMetrics(screen);
+            int scale = a.prefs.getInt(Prefs.UI_SCALE_PERCENT, 100);
             check(
                     "activity_uses_adaptive_density",
                     a.getResources().getDisplayMetrics().densityDpi
-                            == TvLayoutPolicy.densityDpi(
-                                    screen.widthPixels,
-                                    screen.heightPixels,
-                                    a.prefs.getInt("ui_scale_percent", 100)));
+                            == TvLayoutPolicy.deviceDensityDpi(
+                                    a.windowWidth(), a.windowHeight(), scale, a.formFactor));
             runOnMainSync(() -> a.updateScreen.mode());
             waitForIdleSync();
             check("update_mode_uses_app_dialog", a.appDialog != null && a.appDialog.isShowing());
-            HttpURLConnection live = UpdateManager.open(UpdatePolicy.feeds("preview")[0]);
-            JSONObject liveJson;
-            try (InputStream in = live.getInputStream();
-                    ByteArrayOutputStream out = new ByteArrayOutputStream()) {
-                byte[] bytes = new byte[4096];
-                for (int n; (n = in.read(bytes)) != -1; ) out.write(bytes, 0, n);
-                liveJson = new JSONObject(new String(out.toByteArray(), "UTF-8"));
-            } finally {
-                live.disconnect();
+            // No published preview is required to verify local signed fixtures.
+            if (checkPublished) {
+                HttpURLConnection live = UpdateManager.open(UpdatePolicy.feeds("preview", MOBILE)[0]);
+                JSONObject liveJson;
+                try (InputStream in = live.getInputStream();
+                        ByteArrayOutputStream out = new ByteArrayOutputStream()) {
+                    byte[] bytes = new byte[4096];
+                    for (int n; (n = in.read(bytes)) != -1; ) out.write(bytes, 0, n);
+                    liveJson = new JSONObject(new String(out.toByteArray(), "UTF-8"));
+                } finally {
+                    live.disconnect();
+                }
+                UpdateManager.Release published = new UpdateManager.Release(liveJson, "preview", MOBILE);
+                check("live_cloudtv_feed_for_process", published.code > 0 && published.url.equals(
+                        UpdatePolicy.artifact(published.version, MOBILE, ABI)));
+                HttpURLConnection download = UpdateManager.open(published.url);
+                File networkFile = new File(isolated.getCacheDir(), "network-release.apk");
+                try (InputStream in = download.getInputStream();
+                        OutputStream out = new FileOutputStream(networkFile)) {
+                    byte[] bytes = new byte[32768];
+                    for (int n; (n = in.read(bytes)) != -1; ) out.write(bytes, 0, n);
+                } finally {
+                    download.disconnect();
+                }
+                check(
+                        "live_cloudtv_apk_matches_published_digest",
+                        networkFile.length() == published.size
+                                && UpdateManager.sha(networkFile).equals(published.sha));
+                networkFile.delete();
             }
-            UpdateManager.Release published = new UpdateManager.Release(liveJson, "preview");
-            check("live_mirror_feed_readable_on_tv", published.code >= 24);
-            HttpURLConnection download = UpdateManager.open(published.url);
-            File networkFile = new File(isolated.getCacheDir(), "network-release.apk");
-            try (InputStream in = download.getInputStream();
-                    OutputStream out = new FileOutputStream(networkFile)) {
-                byte[] bytes = new byte[32768];
-                for (int n; (n = in.read(bytes)) != -1; ) out.write(bytes, 0, n);
-            } finally {
-                download.disconnect();
-            }
-            check(
-                    "live_mirror_apk_matches_published_digest",
-                    networkFile.length() == published.size
-                            && UpdateManager.sha(networkFile).equals(published.sha));
-            networkFile.delete();
             report.put("passed", true);
         } catch (Throwable e) {
             try {

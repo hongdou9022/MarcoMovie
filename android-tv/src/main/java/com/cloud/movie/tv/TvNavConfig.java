@@ -205,6 +205,26 @@ final class TvNavConfig {
         return out;
     }
 
+    /** Restore visibility only, preserving custom order and names. */
+    static List<Module> showAll(List<Module> modules) {
+        List<Module> result = new ArrayList<>();
+        for (Module m : modules) {
+            result.add(m.visible ? m : new Module(m.key, m.label, m.defaultLabel, m.iconKind));
+        }
+        return result;
+    }
+
+    static String tabPreview(List<Module> modules) {
+        List<Module> shown = visibleModules(modules);
+        StringBuilder preview = new StringBuilder("已显示 ");
+        preview.append(shown.size()).append('/').append(modules.size()).append("     ");
+        for (int i = 0; i < shown.size(); i++) {
+            if (i > 0) preview.append("  ·  ");
+            preview.append(shown.get(i).label);
+        }
+        return preview.toString();
+    }
+
     static List<Module> visibleModules(List<Module> all) {
         List<Module> src = (all == null || all.isEmpty()) ? defaultModules() : all;
         List<Module> out = new ArrayList<>(src.size());

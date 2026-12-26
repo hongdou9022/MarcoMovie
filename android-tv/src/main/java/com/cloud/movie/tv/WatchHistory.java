@@ -93,7 +93,8 @@ final class WatchHistory {
         }
 
         boolean valid() {
-            return !oldKey.isEmpty() && !targetSiteKey.isEmpty() && !targetVideoId.isEmpty();
+            return !oldKey.isEmpty() && !targetSiteKey.isEmpty() && !targetVideoId.isEmpty()
+                    && !crossesManagedSite(oldKey, targetSiteKey);
         }
 
         String targetKey() {
@@ -359,6 +360,63 @@ final class WatchHistory {
         }
     }
 
+    // A promoted duplicate can serve the same video, but does not own the previous
+    // site's local row or cloud mapping. Never turn a read fallback into a move.
+    private static boolean crossesManagedSite(String oldKey, String targetSite) {
+        int split = oldKey.indexOf('\n');
+        String site = split < 0 ? oldKey : oldKey.substring(0, split);
+        return PlaybackLineSelection.managedCrossSource(site, targetSite);
+    }
+
+    /** Only use an alternate's freshly returned detail. No title or positional fallback. */
+    static HistoryResumeMatcher.EpisodeMatch alternateResumeMatch(Entry old, Cms.Video detail) {
+        if (!isValidEntry(old) || detail == null || !old.id.equals(detail.id)
+                || isGenericVodId(old.id)) return null;
+        String title = HistoryResumeMatcher.normalizeTitle(HistoryResumeMatcher.cleanSearchTitle(old.title));
+        if (title.isEmpty() || !title.equals(HistoryResumeMatcher.normalizeTitle(
+                HistoryResumeMatcher.cleanSearchTitle(detail.title)))) return null;
+
+        String year = sanitizeMediaYear(old.mediaYear), detailYear = sanitizeMediaYear(detail.year);
+        if (!year.isEmpty() && !detailYear.isEmpty() && !year.equals(detailYear)) return null;
+        String douban = sanitizeDoubanId(old.doubanId), otherDouban = sanitizeDoubanId(detail.doubanId);
+        if (!douban.isEmpty() && !otherDouban.isEmpty() && !douban.equals(otherDouban)) return null;
+        String tmdb = sanitizeTmdbKey(old.tmdbKey);
+        if (!tmdb.isEmpty()) {
+            String movie = sanitizeTmdbKey("movie:" + detail.tmdbMovieId);
+            String series = sanitizeTmdbKey("tv:" + detail.tmdbSeriesId);
+            if ((!movie.isEmpty() && !movie.equals(tmdb)) || (!series.isEmpty() && !series.equals(tmdb)))
+                return null;
+        }
+
+        HistoryResumeMatcher.EpisodeMatch match = old.cloudEpisode.isEmpty()
+                ? HistoryResumeMatcher.matchAlternativeEpisode(detail, old)
+                : HistoryResumeMatcher.matchEpisode(detail, old);
+        if (match == null || !Cms.hasEpisodeTarget(match.episode.url)) return null;
+        String name = match.episode.name;
+        if (HistoryResumeMatcher.isTrailerOrExtraName(name)) return null;
+        int ep = HistoryResumeMatcher.extractEpisodeNumber(old.episode);
+        int next = HistoryResumeMatcher.extractEpisodeNumber(name);
+        if ((ep > 0 || next > 0) && ep != next) return null;
+        if (HistoryResumeMatcher.extractPartMarker(old.episode)
+                != HistoryResumeMatcher.extractPartMarker(name)) return null;
+        int season = seasonOf(old.title, old.line, old.episode);
+        int target = seasonOf(detail.title, match.line.name, name);
+        if (season < 0 || target < 0 || Math.max(1, season) != Math.max(1, target)) return null;
+        return match;
+    }
+
+    private static int seasonOf(String title, String line, String episode) {
+        int season = 0;
+        for (int candidate : new int[] {HistoryResumeMatcher.extractSeasonNumber(title),
+                HistoryResumeMatcher.extractExplicitLineSeasonNumber(line),
+                HistoryResumeMatcher.extractSeasonNumber(episode)}) {
+            if (candidate <= 0) continue;
+            if (season != 0 && season != candidate) return -1;
+            season = candidate;
+        }
+        return season;
+    }
+
     static boolean isValidEntry(Entry entry) {
         return entry != null
                 && entry.site != null
@@ -450,10 +508,21 @@ final class WatchHistory {
 
     // The event travels with the exact snapshot on STORAGE_EXECUTOR, not a delayed time window.
     private static final ThreadLocal<Boolean> playbackBoundary = new ThreadLocal<>();
+    // Keep the seek intent attached to its queued snapshot. A previously enqueued
+    // position sample must never consume a later gesture on the same episode.
+    enum Seek { NONE, SINGLE, REMOTE }
+    private static final ThreadLocal<Seek> activeSeek = new ThreadLocal<>();
+    static boolean atUserSeek() { return activeSeek.get() != null; }
+    static boolean atRemoteSeek() { return activeSeek.get() == Seek.REMOTE; }
     private static final ThreadLocal<String> activeCheckpoint = new ThreadLocal<>();
     static String currentCheckpoint() { return activeCheckpoint.get(); }
     static boolean atPlaybackBoundary() { return Boolean.TRUE.equals(playbackBoundary.get()); }
     static Future<String> enqueueUpsert(final Persistence persistence, final Entry entry, final boolean boundary) {
+        return enqueueUpsert(persistence, entry, boundary, Seek.NONE);
+    }
+
+    static Future<String> enqueueUpsert(final Persistence persistence, final Entry entry,
+                                        final boolean boundary, final Seek seek) {
         final Entry snapshot = cloneEntry(entry);
         final long submittedEpoch = RESTORE_EPOCH.get();
         return STORAGE_EXECUTOR.submit(
@@ -485,9 +554,10 @@ final class WatchHistory {
                             }
                             if (updated != null && !updated.equals(current)) {
                                 if (boundary) playbackBoundary.set(Boolean.TRUE);
+                                if (seek != Seek.NONE) activeSeek.set(seek);
                                 activeCheckpoint.set(snapshot.tvCheckpoint);
                                 try { persistence.writeState(updated, historyCorrupted); }
-                                finally { activeCheckpoint.remove(); playbackBoundary.remove(); }
+                                finally { activeSeek.remove(); activeCheckpoint.remove(); playbackBoundary.remove(); }
                             }
                             return updated;
                         }
@@ -942,7 +1012,7 @@ final class WatchHistory {
         List<Entry> entries = read(text);
         newEntry = resolveCard(cloneEntry(newEntry), entries);
         String newKey = newEntry.key();
-        String removeKey = oldKey == null ? "" : oldKey;
+        String removeKey = oldKey == null || crossesManagedSite(oldKey, newEntry.site) ? "" : oldKey;
         Entry prev = null;
         for (Iterator<Entry> it = entries.iterator(); it.hasNext(); ) {
             Entry existing = it.next();
@@ -1088,6 +1158,16 @@ final class WatchHistory {
                 if (!byExactKey.containsKey(s.key)) {
                     byExactKey.put(s.key, s);
                 }
+                if (s.alternateKeys.length > 0 && s.key.startsWith("ct@")) {
+                    int boundary = s.key.indexOf('@', 3);
+                    if (boundary > 3) {
+                        String prefix = s.key.substring(0, boundary + 1);
+                        for (String alt : s.alternateKeys) {
+                            String scoped = prefix + alt;
+                            if (CloudTvManagedSites.matchesStored(s, scoped)) indexNormalized(scoped, s);
+                        }
+                    }
+                }
                 indexNormalized(normalizeBaseSiteKey(s.key), s);
                 if (s.originalKey != null) {
                     indexNormalized(normalizeBaseSiteKey(s.originalKey), s);
@@ -1111,7 +1191,7 @@ final class WatchHistory {
             if (key.isEmpty()) return null;
             Cms.Site exact = byExactKey.get(key);
             if (exact != null) return exact;
-            String norm = normalizeBaseSiteKey(key);
+            String norm = key.startsWith("ct@") ? key : normalizeBaseSiteKey(key);
             if (norm.isEmpty()) return null;
             Cms.Site candidate = byNormalizedKey.get(norm);
             return candidate == AMBIGUOUS ? null : candidate;
@@ -1150,6 +1230,15 @@ final class WatchHistory {
         if (key.isEmpty()) return null;
         for (Cms.Site s : availableSites) {
             if (s != null && key.equals(s.key)) return s;
+        }
+        if (key.startsWith("ct@")) {
+            Cms.Site resolved = null;
+            for (Cms.Site site : availableSites) {
+                if (!CloudTvManagedSites.matchesStored(site, key)) continue;
+                if (resolved != null && resolved != site) return null;
+                resolved = site;
+            }
+            return resolved;
         }
         String norm = normalizeBaseSiteKey(key);
         if (norm.isEmpty()) return null;

@@ -41,7 +41,35 @@ public final class CloudSyncChecks {
         return bos.toByteArray();
     }
 
+    private static void testLanAccountBoundary() throws Exception {
+        JSONArray rows = new JSONArray();
+        JSONObject markers = new JSONObject();
+        for (String site : Arrays.asList("public", "ct@current@one", "ct@other@two", "ct_unattributed")) {
+            rows.put(new JSONObject().put("site", site).put("id", "1").put("title", site)
+                    .put("updated", 1000L).put("position", 42).put("duration", 400));
+            markers.put("add:" + site + "\n1", 1000L);
+            markers.put("hist:" + site + "\n2", 2000L);
+            markers.put("fav:" + site + "\n2", 2000L);
+        }
+        String exported = CloudSync.exportPayload(rows.toString(), rows.toString(), markers.toString(),
+                null, false, 3000L);
+        JSONObject out = new JSONObject(exported);
+        check(!exported.contains("ct@") && !exported.contains("ct_") &&
+                out.getJSONArray("favorites").length() == 1 && out.getJSONArray("watch_history").length() == 1 &&
+                out.getJSONObject("tombstones").length() == 3, "LAN export omits account rows and markers");
+        rows.put(new JSONObject().put("site_key", "ct@own@alias").put("id","alias"));
+        rows.put(new JSONObject().put("siteKey", "ct_unattributed").put("id","legacy"));
+        String peer = new JSONObject().put("history",rows).put("favorites",rows).put("tombstones",markers).toString();
+        for (boolean enabled : new boolean[]{true, false}) {
+            CloudSync.MergeResult merge = CloudSync.merge("[]", "[]", "", null, false, enabled, peer, 3000L);
+            String all = merge.historyJson + merge.favoritesJson + merge.tombstonesJson + merge.payloadJson;
+            check(!all.contains("ct@") && !all.contains("ct_") && merge.favoriteCount == (enabled ? 1 : 0)
+                    && merge.historyCount == (enabled ? 1 : 0), "LAN merge rejects website rows, aliases and markers, history=" + enabled);
+        }
+    }
+
     public static void main(String[] args) throws Exception {
+        testLanAccountBoundary();
         testResolveWebdavFileUrlMatrix();
         testWebdavErrorDiagnostics();
         testHistoryFavoritesAndTombstones();
@@ -1139,7 +1167,6 @@ public final class CloudSyncChecks {
                                 .getMethod("allocateInstance", Class.class)
                                 .invoke(unsafe, MainActivity.class);
         activity.prefs = prefs;
-        activity.privateMode = false;
         return activity;
     }
 

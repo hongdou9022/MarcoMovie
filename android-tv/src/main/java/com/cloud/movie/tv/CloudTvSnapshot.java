@@ -7,7 +7,23 @@ import org.json.JSONObject;
 
 /** Published catalogs are identified by content. Revisions belong to a publishing target. */
 final class CloudTvSnapshot {
-    final String raw, etag;
+    final String raw, etag, playableRaw;
+    private final JSONObject seenRoutes;
+
+    // Route IDs survive provider edits. Never use another ID for a bookmark unless this
+    // account previously received the same playback parameters under that ID.
+    private static String fingerprint(JSONObject site, JSONObject root) throws Exception {
+        if (site.optString("api").trim().isEmpty()) return "";
+        JSONArray tuple = new JSONArray();
+        for (String field : new String[]{"type", "api", "ext", "jar", "playerType"})
+            tuple.put(site.opt(field));
+        tuple.put(root.opt("spider"));
+        byte[] hash = java.security.MessageDigest.getInstance("SHA-256")
+                .digest(tuple.toString().getBytes(java.nio.charset.StandardCharsets.UTF_8));
+        StringBuilder hex = new StringBuilder(64);
+        for (byte b : hash) hex.append(Integer.toHexString((b & 255) + 256).substring(1));
+        return hex.toString();
+    }
     final long revision, savedAt;
     final int count, liveCount;
 
@@ -22,12 +38,38 @@ final class CloudTvSnapshot {
         JSONArray lives = root.has("lives") ? root.getJSONArray("lives") : new JSONArray();
         liveCount = lives.length();
         count = sites.length();
+        JSONObject seen = saved.optJSONObject("seenRoutes");
+        seenRoutes = seen != null ? seen : new JSONObject();
+        boolean filtered = false;
         HashSet<String> keys = new HashSet<>();
         for (int i = 0; i < count; i++) {
             String key = sites.getJSONObject(i).getString("key");
             if (!key.startsWith("ct_") || key.length() == 3 || !keys.add(key))
                 throw new IOException("托管线路身份无效");
+            JSONObject source = sites.getJSONObject(i);
+            String digest = fingerprint(source, root);
+            if (seenRoutes.has(key)) {
+                // Once reused for a different provider this ID is unsafe for automatic migration.
+                if (!digest.equals(seenRoutes.optString(key))) seenRoutes.put(key, "");
+            } else if (seenRoutes.length() < 4096) seenRoutes.put(key, digest);
+            if (source.has("ctAlternates")) {
+                JSONArray trusted = new JSONArray();
+                JSONArray aliases = source.getJSONArray("ctAlternates");
+                for (int n = 0; n < aliases.length(); n++) {
+                    String other = aliases.getString(n);
+                    if (!other.matches("ct_[a-zA-Z0-9_.-]{1,160}") || !keys.add(other))
+                        throw new IOException("托管线路关联冲突");
+                    if (!digest.isEmpty() && digest.equals(seenRoutes.optString(key))
+                            && digest.equals(seenRoutes.optString(other))) trusted.put(other);
+                }
+                if (trusted.length() != aliases.length()) {
+                    filtered = true;
+                    if (trusted.length() > 0) source.put("ctAlternates", trusted);
+                    else source.remove("ctAlternates");
+                }
+            }
         }
+        playableRaw = filtered ? root.toString() : raw;
         for (int i = 0; i < liveCount; i++) {
             JSONObject live = lives.getJSONObject(i);
             String key = live.getString("key");
@@ -77,11 +119,12 @@ final class CloudTvSnapshot {
             throw new IOException("CloudTV 请求失败（" + status + "）");
         }
         return new CloudTvSnapshot(new JSONObject().put("raw", body)
+                .put("seenRoutes", old == null ? null : new JSONObject(old.seenRoutes.toString()))
                 .put("etag", tag).put("revision", revision).put("savedAt", System.currentTimeMillis()));
     }
 
     byte[] encode() throws Exception {
-        return new JSONObject().put("raw", raw).put("etag", etag).put("revision", revision).put("savedAt", savedAt)
+        return new JSONObject().put("raw", raw).put("seenRoutes", seenRoutes).put("etag", etag).put("revision", revision).put("savedAt", savedAt)
                 .toString().getBytes(java.nio.charset.StandardCharsets.UTF_8);
     }
 }

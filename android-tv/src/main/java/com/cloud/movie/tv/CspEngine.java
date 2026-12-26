@@ -394,8 +394,44 @@ public final class CspEngine implements SourceEngine {
     private volatile String warmedUcGrant = "";
     private volatile long warmedUcAt = 0L;
 
+    interface WebsiteGrant {
+        boolean valid();
+        JSONObject panExt(int port) throws Exception;
+    }
+
+    private final WebsiteGrant websiteGrant;
+    private final Object websiteOwner;
+    private volatile boolean websiteClosed;
+    private static final Map<ClassLoader,Object> WEBSITE_OWNERS =
+            Collections.synchronizedMap(new WeakHashMap<ClassLoader,Object>());
+
+    // Nested loaders can surface later via plugin lifecycle callbacks. Keep ownership
+    // for the lifetime of each loader, including after its session has been revoked.
+    static Object websiteOwner(ClassLoader loader) {
+        for (ClassLoader current = loader; current != null; current = current.getParent()) {
+            Object owner = WEBSITE_OWNERS.get(current);
+            if (owner != null) return owner;
+        }
+        return null;
+    }
+
+    private static void markWebsiteLoader(ClassLoader loader, Object owner) {
+        if (loader == null || owner == null || loader == CspEngine.class.getClassLoader()) return;
+        synchronized (WEBSITE_OWNERS) {
+            if (websiteOwner(loader) == null) WEBSITE_OWNERS.put(loader, owner);
+        }
+        ALL_PLUGIN_LOADERS.remove(loader);
+    }
+
     public CspEngine(Application application, Cms.Config config, Cms.Site selected)
             throws Exception {
+        this(application, config, selected, null);
+    }
+
+    CspEngine(Application application, Cms.Config config, Cms.Site selected, WebsiteGrant grant)
+            throws Exception {
+        websiteGrant = grant;
+        websiteOwner = grant == null ? null : new Object();
         app = wrapPluginApplication(application);
         this.config = config;
         site = selected;
@@ -416,14 +452,16 @@ public final class CspEngine implements SourceEngine {
             }
             String resolvedSha = verifiedShaForFile(artifact);
             if (resolvedSha == null) resolvedSha = digest(artifact, "SHA-256");
-            DexClassLoader loader = loader(app, artifact, resolvedSha);
+            if (grant != null && (!primaryJar.equals(requestedJar) || !grant.valid()))
+                throw new IOException("网站网盘授权已变化，请重新选择线路");
+            DexClassLoader loader = loader(app, artifact, resolvedSha, websiteOwner);
             try (InputStream resource = loader.getResourceAsStream("classes.dex")) {
                 if (resource == null && Cms.isHttp(primaryJar.split(";", 2)[0])) {
                     // Only a missing loader resource warrants refreshing a downloaded artifact.
                     evictCachedArtifact(application, primaryJar, artifact, resolvedSha);
                     artifact = obtain(application, primaryJar);
                     resolvedSha = digest(artifact, "SHA-256");
-                    loader = loader(app, artifact, resolvedSha);
+                    loader = loader(app, artifact, resolvedSha, websiteOwner);
                     try (InputStream refreshed = loader.getResourceAsStream("classes.dex")) {
                         if (refreshed == null) throw new IOException("插件类加载器无法读取原始资源");
                     }
@@ -434,24 +472,40 @@ public final class CspEngine implements SourceEngine {
             pluginLock = new Object();
             String className = "com.github.catvod.spider." + site.api.substring(4);
             boolean usingRequestedJar = primaryJar.equals(requestedJar);
-            Map<String, String> approvedCreds =
-                    usingRequestedJar
-                            ? NetdiskCookieSync.approvedCredentials(
-                                    unwrapApplication(app), config, site)
-                            : Collections.<String, String>emptyMap();
             Thread caller = Thread.currentThread();
             ClassLoader previous = caller.getContextClassLoader();
+            java.util.concurrent.locks.ReentrantLock guardInit = null;
             caller.setContextClassLoader(loader);
             try {
                 Class<?> spiderType = loader.loadClass(className);
+                guardInit = CspGuardInit.acquire(spiderType);
+                if (grant != null && !grant.valid())
+                    throw new IOException("网站网盘授权已变化，请重新选择线路");
+                Map<String, String> approvedCreds =
+                        usingRequestedJar
+                                ? NetdiskCookieSync.approvedCredentials(
+                                        unwrapApplication(app), config, site)
+                                : Collections.<String, String>emptyMap();
                 // FTY Guard spiders read files/mybd_cookie during construction, before init().
-                if (usingRequestedJar
-                        && isBaseSpiderGuardClass(spiderType)
+                if (usingRequestedJar && grant == null
+                        && guardInit != null
                         && approvedCreds.containsKey("baidu")) {
                     restoreFtyBaiduSession(
                             unwrapApplication(app), loader, approvedCreds.get("baidu"));
                 }
-                Object candidate = spiderType.getDeclaredConstructor().newInstance();
+                // Credential preparation can outlive a search or its website grant.
+                if (guardInit != null) {
+                    if (grant != null && !grant.valid())
+                        throw new IOException("网站网盘授权已变化，请重新选择线路");
+                    CspGuardInit.checkBudget();
+                    AppLog.i("CspGuardInit", "constructor enter");
+                }
+                Object candidate;
+                try {
+                    candidate = spiderType.getDeclaredConstructor().newInstance();
+                } finally {
+                    if (guardInit != null) AppLog.i("CspGuardInit", "constructor leave");
+                }
                 if (!(candidate instanceof Spider)) throw new IOException("插件父接口与当前宿主不兼容");
                 spider = (Spider) candidate;
                 spider.siteKey = rawSpiderSiteKey(site.key);
@@ -475,7 +529,25 @@ public final class CspEngine implements SourceEngine {
                     if (usingRequestedJar) {
                         Class<?> panClass = findPanClass(candidate, loader, className);
                         if (panClass != null) {
-                            if (verifiedPanAccountStore || !approvedCreds.isEmpty()) {
+                            if (grant != null) {
+                                collectPluginLoaders(loader, spider);
+                                if (websiteOwner(panClass.getClassLoader()) != websiteOwner)
+                                    throw new IOException("插件不支持独立网盘授权");
+                                JSONObject urls = grant.panExt(ProxyAddress.port);
+                                if (urls == null) throw new IOException("网站网盘授权已失效");
+                                String raw = ext == null ? "" : ext.toString().trim();
+                                if (raw.isEmpty() || raw.startsWith("{")) {
+                                    JSONObject merged = raw.isEmpty() ? new JSONObject() : new JSONObject(raw);
+                                    for (Iterator<String> it = urls.keys(); it.hasNext();) {
+                                        String field = it.next();
+                                        merged.put(field, urls.getString(field));
+                                    }
+                                    ext = merged;
+                                } else if (!Modifier.isAbstract(panClass.getModifiers())) {
+                                    Object helper = panClass.getDeclaredConstructor().newInstance();
+                                    if (helper instanceof Spider) ((Spider)helper).init(app, urls.toString());
+                                }
+                            } else if (verifiedPanAccountStore || !approvedCreds.isEmpty()) {
                                 Object panUpdated =
                                         NetdiskCookieSync.panFileExt(app, ext, approvedCreds);
                                 if (panUpdated instanceof JSONObject) {
@@ -514,7 +586,7 @@ public final class CspEngine implements SourceEngine {
                     }
                     String extStr = ext == null ? "" : ext.toString();
                     spider.init(app, extStr);
-                    if (usingRequestedJar && approvedCreds.containsKey("quark")) {
+                    if (usingRequestedJar && grant == null && approvedCreds.containsKey("quark")) {
                         TvFtyQuarkSession.restore(
                                 unwrapApplication(app),
                                 approvedCreds.get("quark"),
@@ -525,16 +597,20 @@ public final class CspEngine implements SourceEngine {
                     }
                 }
             } finally {
+                if (guardInit != null) guardInit.unlock();
                 caller.setContextClassLoader(previous);
             }
-            activeJarDeclaration = primaryJar;
-            activeProxyLoader = loader;
+            if (grant == null) {
+                activeJarDeclaration = primaryJar;
+                activeProxyLoader = loader;
+            }
             collectPluginLoaders(loader, spider);
             syncPluginProxyPort(loader, ProxyAddress.port);
             syncPluginActivity(loader, MainActivity.activeActivity);
             diagnostic("loaded", className, null);
         } catch (Throwable error) {
             Throwable cause = unwrap(error);
+            if (grant != null) throw new IOException("网站授权的网盘插件初始化失败");
             diagnostic("load_failed", site.api, cause);
             String detail = safePluginErrorDetail(cause);
             throw new EngineException(
@@ -544,13 +620,6 @@ public final class CspEngine implements SourceEngine {
                             + "。此来源尚未验证兼容。",
                     cause);
         }
-    }
-
-    private static boolean isBaseSpiderGuardClass(Class<?> clazz) {
-        for (Class<?> c = clazz; c != null && c != Object.class; c = c.getSuperclass()) {
-            if ("com.github.catvod.spider.BaseSpiderGuard".equals(c.getName())) return true;
-        }
-        return false;
     }
 
     private static void restoreFtyBaiduSession(Context context, ClassLoader loader, String cookie) {
@@ -723,13 +792,20 @@ public final class CspEngine implements SourceEngine {
     }
 
     static DexClassLoader loader(Application app, File artifact, String sha) throws Exception {
+        return loader(app, artifact, sha, null);
+    }
+
+    // Pan keeps static drive clients. A grant must not seed the shared per-JAR loader.
+    private static DexClassLoader loader(Application app, File artifact, String sha, Object owner)
+            throws Exception {
+        boolean isolated = owner != null;
         app = wrapPluginApplication(app);
-        DexClassLoader fast = LOADERS.get(sha);
+        DexClassLoader fast = isolated ? null : LOADERS.get(sha);
         if (fast != null) {
             return fast;
         }
         synchronized (lockForArtifactSha(sha)) {
-            DexClassLoader existing = LOADERS.get(sha);
+            DexClassLoader existing = isolated ? null : LOADERS.get(sha);
             if (existing != null) {
                 collectPluginLoaders(existing, null);
                 syncPluginActivity(existing, MainActivity.activeActivity);
@@ -752,6 +828,7 @@ public final class CspEngine implements SourceEngine {
                             optimized.getAbsolutePath(),
                             librarySearchPath,
                             app.getClassLoader());
+            if (isolated) markWebsiteLoader(loader, owner);
             prepareHostStorage(app);
             List<Object> before = lifecycleCallbacks(app);
             // Single-site JARs can implement only Spider.init(Context, String).
@@ -778,8 +855,8 @@ public final class CspEngine implements SourceEngine {
             syncPluginProxyPort(loader, ProxyAddress.port);
             replayForegroundActivity(app, before);
             syncPluginActivity(loader, MainActivity.activeActivity);
-            ALL_PLUGIN_LOADERS.add(loader);
-            LOADERS.put(sha, loader);
+            if (!isolated) ALL_PLUGIN_LOADERS.add(loader);
+            if (!isolated) LOADERS.put(sha, loader);
             return loader;
         }
     }
@@ -1024,6 +1101,16 @@ public final class CspEngine implements SourceEngine {
                 }
             }
         }
+        Object owner = websiteOwner(rootLoader);
+        if (owner != null) {
+            for (ClassLoader child : found) {
+                if (child instanceof dalvik.system.BaseDexClassLoader && !LOADERS.containsValue(child))
+                    markWebsiteLoader(child, owner);
+            }
+            for (Iterator<ClassLoader> it=found.iterator(); it.hasNext();)
+                if (websiteOwner(it.next()) != owner) it.remove();
+            return found;
+        }
         MainActivity active = MainActivity.activeActivity;
         if (active != null) {
             List<Object> cbs = lifecycleCallbacks(active.getApplication());
@@ -1052,6 +1139,8 @@ public final class CspEngine implements SourceEngine {
                 }
             }
         }
+        for (Iterator<ClassLoader> it=found.iterator(); it.hasNext();)
+            if (websiteOwner(it.next()) != null) it.remove();
         ALL_PLUGIN_LOADERS.addAll(found);
         return found;
     }
@@ -1455,7 +1544,8 @@ public final class CspEngine implements SourceEngine {
             ClassLoader dcl = delegate.getClass().getClassLoader();
             if (dcl instanceof dalvik.system.BaseDexClassLoader
                     && dcl != CspEngine.class.getClassLoader()) {
-                ALL_PLUGIN_LOADERS.add(dcl);
+                markWebsiteLoader(dcl, websiteOwner(Thread.currentThread().getContextClassLoader()));
+                if (websiteOwner(dcl) == null) ALL_PLUGIN_LOADERS.add(dcl);
             }
         }
         return new Application.ActivityLifecycleCallbacks() {
@@ -1587,7 +1677,97 @@ public final class CspEngine implements SourceEngine {
     static void resetActiveProxy() {
         activeProxyLoader = null;
         activeJarDeclaration = "";
+        TvCloudShareResolver.clearAllLeases();
+        WebsitePlayback.clear();
         PRIMED_PAN_EXT_BY_CLASS.clear();
+    }
+
+    // A private Pan loader has no generic proxy entry. Each playback result binds an
+    // opaque URL to one immutable request. A caller may only vary the byte range.
+    static final class WebsitePlayback {
+        private static final LinkedHashMap<String, WebsitePlayback> routes = new LinkedHashMap<>();
+        final java.lang.ref.WeakReference<CspEngine> owner;
+        final Map<String,String> query;
+
+        private WebsitePlayback(CspEngine engine, Map<String,String> query) {
+            this.owner = new java.lang.ref.WeakReference<>(engine);
+            this.query = query;
+        }
+
+        static synchronized void clear() { routes.clear(); }
+
+        static synchronized void revoke(CspEngine engine) {
+            for (Iterator<WebsitePlayback> it = routes.values().iterator(); it.hasNext();) {
+                CspEngine current = it.next().owner.get();
+                if (current == null || current == engine) it.remove();
+            }
+        }
+
+        static String bind(CspEngine engine, String raw) throws Exception {
+            JSONObject result = new JSONObject(raw);
+            if (result.has("url")) result.put("url", bindValue(engine, result.opt("url"), 0));
+            return result.toString();
+        }
+
+        private static Object bindValue(CspEngine engine, Object value, int depth) throws Exception {
+            if (depth > 8) throw new IOException("网盘播放结果无效");
+            if (value instanceof JSONArray) {
+                JSONArray array = (JSONArray)value;
+                for (int i=0; i<array.length(); i++) array.put(i, bindValue(engine, array.get(i), depth+1));
+            } else if (value instanceof JSONObject) {
+                JSONObject item = (JSONObject)value;
+                for (String key : new String[]{"url", "urls", "values", "src", "playUrl"})
+                    if (item.has(key)) item.put(key, bindValue(engine, item.get(key), depth+1));
+            } else if (value instanceof String) {
+                String text = ((String)value).trim();
+                if (text.startsWith("[") || text.startsWith("{")) {
+                    Object decoded = new org.json.JSONTokener(text).nextValue();
+                    if (decoded instanceof JSONArray || decoded instanceof JSONObject)
+                        return bindValue(engine, decoded, depth+1);
+                }
+                String url = ProxyAddress.rewrite(text, ProxyAddress.port);
+                if (!url.startsWith(ProxyAddress.base() + "/proxy?")) return value;
+                String rawQuery = new URI(url).getRawQuery();
+                Map<String,String> original = new TreeMap<>(String.CASE_INSENSITIVE_ORDER);
+                for (String pair : rawQuery.split("&")) {
+                    String[] parts = pair.split("=",2);
+                    String key = URLDecoder.decode(parts[0], "UTF-8");
+                    if ("_mm_token".equalsIgnoreCase(key)) continue;
+                    original.put(key, parts.length == 1 ? "" : URLDecoder.decode(parts[1],"UTF-8"));
+                }
+                String ticket = UUID.randomUUID().toString();
+                synchronized (WebsitePlayback.class) {
+                    while (routes.size() >= 128) routes.remove(routes.keySet().iterator().next());
+                    routes.put(ticket, new WebsitePlayback(engine, original));
+                }
+                return ProxyAddress.rewrite("proxy://do=website-play&ticket=" + ticket);
+            }
+            return value;
+        }
+
+        static Object[] resolve(String ticket, String range) throws IOException {
+            WebsitePlayback route;
+            synchronized (WebsitePlayback.class) { route = routes.get(ticket); }
+            CspEngine engine = route == null ? null : route.owner.get();
+            if (engine == null || engine.websiteGrant == null) return null;
+            engine.checkWebsiteGrant();
+            Map<String,String> params = new TreeMap<>(String.CASE_INSENSITIVE_ORDER);
+            params.putAll(route.query);
+            JSONObject headers = new JSONObject();
+            try {
+                if (range != null && range.matches("(?i)bytes=[0-9]{0,19}-[0-9]{0,19}")) {
+                    params.put("Range", range);
+                    headers.put("Range", range);
+                }
+                params.put("request-headers", headers.toString());
+                ClassLoader loader = engine.spider.getClass().getClassLoader();
+                Object[] result = invokeProxyOnLoader(loader, params, engine.websiteOwner);
+                engine.checkWebsiteGrant();
+                return result;
+            } catch (Throwable denied) {
+                throw new IOException("网站网盘播放代理不可用");
+            }
+        }
     }
 
     private static boolean isUsableProxyResult(Object[] res) {
@@ -1603,19 +1783,22 @@ public final class CspEngine implements SourceEngine {
         return true;
     }
 
-    private static Object[] invokeProxyOnLoader(ClassLoader rootLoader, Map<String, String> params)
-            throws Throwable {
+    private static Object[] invokeProxyOnLoader(ClassLoader rootLoader, Map<String, String> params,
+            Object owner) throws Throwable {
+        if (websiteOwner(rootLoader) != owner) return null;
         Throwable last = null;
         Object[] fallbackResult = null;
         String doVal = params == null ? "" : String.valueOf(params.get("do"));
         boolean isDanmuRoute = doVal != null && doVal.toLowerCase(Locale.ROOT).contains("danm");
         for (ClassLoader cl : collectPluginLoaders(rootLoader, null)) {
+            if (websiteOwner(cl) != owner) continue;
             for (String proxyClassName :
                     new String[] {
                         "com.github.catvod.spider.Proxy", "com.github.catvod.spider.ProxyOrigin"
                     }) {
                 try {
                     Class<?> proxyCls = Class.forName(proxyClassName, false, cl);
+                    if (websiteOwner(proxyCls.getClassLoader()) != owner) continue;
                     Method m = proxyCls.getMethod("proxy", Map.class);
                     Object raw = m.invoke(null, params);
                     if (raw instanceof Object[]) {
@@ -1709,11 +1892,12 @@ public final class CspEngine implements SourceEngine {
         Throwable lastError = null;
         Object[] fallbackResult = null;
         for (ClassLoader candidate : candidates) {
+            if (websiteOwner(candidate) != null) continue;
             syncPluginProxyPort(candidate, ProxyAddress.port);
             initPluginProxy(candidate);
             syncPluginActivity(candidate, MainActivity.activeActivity);
             try {
-                Object[] res = invokeProxyOnLoader(candidate, params);
+                Object[] res = invokeProxyOnLoader(candidate, params, null);
                 if (isUsableProxyResult(res)) return res;
                 if (fallbackResult == null && res != null) fallbackResult = res;
             } catch (Throwable t) {
@@ -1739,8 +1923,13 @@ public final class CspEngine implements SourceEngine {
         return call(operation, c, true);
     }
 
+    private void checkWebsiteGrant() throws IOException {
+        if (websiteGrant != null && (websiteClosed || !websiteGrant.valid())) throw new IOException("网站网盘授权已变化");
+    }
+
     private String call(String operation, Call c, boolean cmsObject) throws Exception {
         synchronized (pluginLock) {
+            checkWebsiteGrant();
             try {
                 if ("player".equals(operation)
                         || "detail".equals(operation)
@@ -1748,7 +1937,10 @@ public final class CspEngine implements SourceEngine {
                     syncAllPluginActivities(MainActivity.activeActivity);
                 }
                 String result = c.run();
+                checkWebsiteGrant();
                 if (result == null || result.trim().isEmpty()) throw new IOException("插件返回空结果");
+                if (websiteGrant != null && "player".equals(operation))
+                    result = WebsitePlayback.bind(this, result);
                 if (cmsObject) new JSONObject(result);
                 if ("player".equals(operation) || "action".equals(operation)) {
                     diagnostic(operation + "_ok", site.api, null);
@@ -1756,6 +1948,12 @@ public final class CspEngine implements SourceEngine {
                 return result;
             } catch (Throwable t) {
                 Throwable error = unwrap(t);
+                if (websiteGrant != null) throw new IOException("网站授权插件请求失败");
+                String failure = com.pilipala.source.PluginResponse.formatFailure(error);
+                if (!failure.isEmpty()) {
+                    diagnostic(operation + "_failed", site.api, new IOException(failure));
+                    throw new EngineException(failure, null);
+                }
                 diagnostic(operation + "_failed", site.api, error);
                 throw new EngineException(
                         "扩展来源请求失败：" + error.getClass().getSimpleName() + "。请检查来源或稍后重试。", error);
@@ -1840,7 +2038,7 @@ public final class CspEngine implements SourceEngine {
                 "detail",
                 () -> {
                     ClassLoader spiderLoader = spider.getClass().getClassLoader();
-                    if (spiderLoader instanceof DexClassLoader) {
+                    if (websiteGrant == null && spiderLoader instanceof DexClassLoader) {
                         activeProxyLoader = (DexClassLoader) spiderLoader;
                     }
                     initPluginProxy(spiderLoader);
@@ -2194,8 +2392,8 @@ public final class CspEngine implements SourceEngine {
                 "player",
                 () -> {
                     ClassLoader spiderLoader = spider.getClass().getClassLoader();
-                    lastPlayerLoader = spiderLoader;
-                    if (spiderLoader instanceof DexClassLoader) {
+                    if (websiteGrant == null) lastPlayerLoader = spiderLoader;
+                    if (websiteGrant == null && spiderLoader instanceof DexClassLoader) {
                         activeProxyLoader = (DexClassLoader) spiderLoader;
                     }
                     initPluginProxy(spiderLoader);
@@ -2536,6 +2734,7 @@ public final class CspEngine implements SourceEngine {
 
     public String action(String value) throws Exception {
         synchronized (pluginLock) {
+            checkWebsiteGrant();
             try {
                 syncAllPluginActivities(MainActivity.activeActivity);
                 ensureConfigHomeWarmed();
@@ -2596,6 +2795,7 @@ public final class CspEngine implements SourceEngine {
     @Override
     public String detailAction(String id) throws Exception {
         synchronized (pluginLock) {
+            checkWebsiteGrant();
             try {
                 syncAllPluginActivities(MainActivity.activeActivity);
                 ensureConfigHomeWarmed();
@@ -2622,6 +2822,14 @@ public final class CspEngine implements SourceEngine {
 
     public void close() {
         synchronized (pluginLock) {
+            if (websiteGrant != null) {
+                websiteClosed = true;
+                WebsitePlayback.revoke(this);
+                ClassLoader isolated = spider.getClass().getClassLoader();
+                if (activeProxyLoader == isolated) activeProxyLoader = null;
+                ALL_PLUGIN_LOADERS.remove(isolated);
+                INITIALIZED_PROXY_LOADERS.remove(isolated);
+            }
             try {
                 spider.destroy();
             } catch (Throwable e) {

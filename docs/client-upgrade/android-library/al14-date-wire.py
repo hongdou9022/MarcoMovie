@@ -1,7 +1,8 @@
 """AL14-S3: compare date-scoped wire coordinates to independently normalized Android episode titles."""
 import argparse,json,os,subprocess,tempfile
 from pathlib import Path
-d=Path(__file__).resolve().parent;root=d.parents[2];p=argparse.ArgumentParser();p.add_argument('--label',choices=['before','after'],required=True);args=p.parse_args()
+from al14_android import AndroidProject, evidence
+p=argparse.ArgumentParser();p.add_argument('--label',choices=['before','after'],default='after');args=p.parse_args()
 cases=[
  ('up','2026年12月18日上','explicit','s02-e008'),
  ('down','2026年12月18日下','explicit','s02-e009'),
@@ -15,10 +16,10 @@ cases=[
  ('wholeLegacy','2026年12月18日上','whole','same-old-key')]
 out={}
 for kind,cls,key,fn in [('mobile','MobileEpisodeScope','coordinate','target'),('tv','TvSourceEdition','sourceKey','resolve')]:
- platform=root/('android-'+kind);src=platform/('src/main/java/com/pilipala/marcomovie/'+cls+'.java');jar=platform/'tests/lib/json-20240303.jar'
+ project=AndroidProject(kind);jar=project.json;src=project.source/(cls+'.java')
  with tempfile.TemporaryDirectory()as td:
   j=Path(td)/'DateWire.java'
-  j.write_text('''package com.pilipala.marcomovie; import org.json.*;
+  j.write_text('package '+project.package+'''; import org.json.*;
 class DateWire {public static void main(String[] v)throws Exception {
  JSONArray exc=new JSONArray().put(new JSONObject().put("from","20261218-a").put("to","s02-e008")).put(new JSONObject().put("from","20261218-b").put("to","s02-e009")).put(new JSONObject().put("from","20261218").put("to","episode-8"));
  for(int i=0;i<v.length;i+=3){
@@ -28,10 +29,10 @@ class DateWire {public static void main(String[] v)throws Exception {
  String raw='''+cls+'.'+key+'''(new JSONObject().put("episode",label));String res='''+cls+'.'+fn+'''(src,raw,raw);
  System.out.println(new JSONArray().put(v[i]).put(raw).put(res));}}}''','utf8')
   subprocess.run(['javac','-encoding','UTF-8','-cp',str(jar),'-d',td,str(src),str(j)],check=True)
-  q=subprocess.check_output(['java','-Dfile.encoding=UTF-8','-cp',td+os.pathsep+str(jar),'com.pilipala.marcomovie.DateWire',*[a for c in cases for a in c[:3]]],text=True,encoding='utf8')
+  q=subprocess.check_output(['java','-Dfile.encoding=UTF-8','-cp',td+os.pathsep+str(jar),project.package+'.DateWire',*[a for c in cases for a in c[:3]]],text=True,encoding='utf8')
   raw=[json.loads(z)for z in q.splitlines()];assert len(raw)==len(cases)
   out[kind]=[{'case':v[0],'coordinate':v[1],'actual':v[2],'expected':c[3],'passed':v[2]==c[3]}for c,v in zip(cases,raw)]
-dest=d/f'al14-evidence/date-wire-{args.label}.json'
+dest=evidence(f'date-wire-{args.label}.json')
 if args.label=='before' and dest.is_file():raise SystemExit('Do not overwrite before-fix evidence')
 dest.write_text(json.dumps({'basis':'independent Android real Java coordinate/projector; date wire keys as in Worker v2; synthetic titles, no real device playback', 'platforms':out},indent=2),'utf8')
 bad={k:[z['case']for z in v if not z['passed']]for k,v in out.items()};print(bad)

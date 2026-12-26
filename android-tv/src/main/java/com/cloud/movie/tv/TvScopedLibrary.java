@@ -7,9 +7,29 @@ import org.json.*;
 final class TvScopedLibrary implements SharedPreferences {
     private final SharedPreferences raw;
     private final String owner;private final MainActivity a;
-    TvScopedLibrary(MainActivity a,SharedPreferences raw,String owner){this.a=a;this.raw=raw;this.owner=owner==null?"":owner;}
-    private String activeOwner(){if(a.privateMode)return "";try{return owner.equals(CloudTvTvStation.of(a).accountScope())?owner:"";}catch(Exception signedOut){return "";}}
-    static SharedPreferences wrap(MainActivity a,SharedPreferences raw){try{return new TvScopedLibrary(a,raw,a.privateMode?"":CloudTvTvStation.of(a).accountScope());}catch(Exception signedOut){return new TvScopedLibrary(a,raw,"");}}
+    private final long generation;
+    private TvScopedLibrary(MainActivity a,SharedPreferences raw,String owner,long generation) {
+        this.a=a;this.raw=raw;this.owner=owner;this.generation=generation;
+    }
+    private String activeOwner() {
+        if(a.privateMode||owner.isEmpty())return "";
+        try {
+            CloudTvTvStation session=CloudTvTvStation.of(a);
+            return owner.equals(session.accountScope()) && session.generation()==generation ? owner : "";
+        } catch(Exception signedOut){return "";}
+    }
+    static SharedPreferences wrap(MainActivity a,SharedPreferences raw){
+        CloudTvTvStation session=CloudTvTvStation.of(a);
+        long generation=session.generation();
+        try{return new TvScopedLibrary(a,raw,a.privateMode?"":session.accountScope(),generation);}
+        catch(Exception signedOut){return new TvScopedLibrary(a,raw,"",generation);}
+    }
+    // Use an empty owner on BOTH reads and writes. The ordinary activity view also
+    // contains the current account; a LAN merge must never see or replace those rows.
+    static SharedPreferences forLan(MainActivity a, SharedPreferences raw) {
+        return new TvScopedLibrary(a, raw, "", 0L);
+    }
+
     private String selected(){String scope=activeOwner();return scope.isEmpty()?"":a.getSharedPreferences("cloudtv_tv_selection",0).getString(scope,"");}
     private void select(String key){String scope=activeOwner();if(key==null||scope.isEmpty()||!key.startsWith("ct@"+scope+"@")||a.config==null)return;
         for(Cms.Site item:a.config.sites)if(key.equals(item.key)){a.getSharedPreferences("cloudtv_tv_selection",0).edit().putString(scope,key).apply();return;}}
@@ -27,6 +47,32 @@ final class TvScopedLibrary implements SharedPreferences {
         LastList(String text,String scope,String result){rawText=text;viewer=scope;filtered=result;}
     }
     private volatile LastList last;
+    static final class FavoriteSnapshot {
+        private final String source;
+        final String visible;
+
+        FavoriteSnapshot(String source, String visible) {
+            this.source = source;
+            this.visible = visible;
+        }
+
+        // A scoped view can be regenerated. Compare the backing string without exposing foreign rows.
+        boolean replacedWithSameContent(FavoriteSnapshot latest) {
+            return source != latest.source && source.equals(latest.source);
+        }
+    }
+
+    // Bind the revision and the filtered list in a single preferences read.
+    static FavoriteSnapshot favoriteSnapshot(SharedPreferences prefs) {
+        if (prefs instanceof TvScopedLibrary) {
+            TvScopedLibrary scope = (TvScopedLibrary) prefs;
+            String source = scope.raw.getString(Prefs.FAVORITES, "[]");
+            return new FavoriteSnapshot(source, scope.view(source));
+        }
+        String source = prefs.getString(Prefs.FAVORITES, "[]");
+        return new FavoriteSnapshot(source, source);
+    }
+
     private String view(String src){
         String scope=activeOwner();
         LastList previous=last;
@@ -86,11 +132,21 @@ final class TvScopedLibrary implements SharedPreferences {
                     appendRows(combined,old,owner,false);
                     String result=combined.toString();
                     if(result==null||!owner.equals(activeOwner()))continue;
-                    ViewingLibrary.record(a,owner,e,k,old,combined);
+                    if (!owner.isEmpty()) ViewingLibrary.record(a,owner,e,k,old,combined);
                     e.putString(k,result);
                 }catch(JSONException malformed){ /* Do not erase a recoverable list. */ }
             }
         }
-        public boolean commit(){synchronized(raw){prepare();return e.commit();}}public void apply(){synchronized(raw){prepare();e.apply();}}
+        // Ordinary settings must not queue behind library projection or its disk acknowledgement.
+        // A list merge, in contrast, must stay atomic with the matching outbox changes.
+        public boolean commit(){
+            WorkerPreferences.requireWorker();
+            if(!clear&&changes.isEmpty())return WorkerPreferences.persist(e);
+            synchronized(raw){prepare();return WorkerPreferences.persist(e);}
+        }
+        public void apply(){
+            if(!clear&&changes.isEmpty()){e.apply();return;}
+            synchronized(raw){prepare();e.apply();}
+        }
     }
 }

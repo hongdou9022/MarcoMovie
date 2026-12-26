@@ -1,8 +1,7 @@
 import { DurableObject } from "cloudflare:workers";
 import { type C, type Environ, one, rows, sql, digest, fail } from "./common";
-import { isLivePayload } from "./live.mjs";
 import { getObject, putObject } from "./catalog-storage";
-import { effective } from "./domain.mjs";
+import { subscriptionBody } from "./domain.mjs";
 export const adminTarget = "default";
 export const personal = (id: string) => "user:" + id;
 export async function activeTarget(
@@ -102,19 +101,7 @@ export async function compensate(e: Environ) {
 }
 async function snapshotBody(e: Environ, uid: string) {
   const c = await catalog(e, uid);
-  const idx = new Map(c.items.map((i) => [i.id, i]));
-  const selected = effective(c.items, c.flags).sort(
-    (a: any, b: any) =>
-      (idx.get(a.feedId)?.ordinal ?? 0) - (idx.get(b.feedId)?.ordinal ?? 0) ||
-      a.ordinal - b.ordinal ||
-      a.id.localeCompare(b.id),
-  );
-  const sites: Record<string, unknown>[] = [], lives: Record<string, unknown>[] = [];
-  for (const item of selected) {
-    const entry = { ...JSON.parse(item.payload), key: "ct_" + item.id };
-    (isLivePayload(entry) ? lives : sites).push(entry);
-  }
-  return JSON.stringify({ sites, lives, parses: [] });
+  return subscriptionBody(c.items, c.flags);
 }
 
 export async function publish(e: Environ, t: string, immediate = false) {

@@ -40,15 +40,28 @@ final class MobileTvCloud {
     static void approve(MainActivity a, String raw) {
         CloudTvSession s = CloudTvSession.get(a);
         long gen = s.generation();
-        if (a.privateMode) return;
+        if (!current(a, gen)) return;
         if (s.username().isEmpty()) { a.toast("请先在手机或平板登录 CloudTV"); return; }
-        final String ticket;
-        try { ticket = MobileAccountOrigin.tvTicket(raw, s.service()); }
-        catch (Exception invalid) { a.toast("登录码无效，请确认电视使用同一网站"); return; }
-        job(a, gen, "登录码已失效或网站不可用，请在电视刷新后重试", (session, g) -> {
+        final String origin;
+        try { origin = s.service(); }
+        catch (Exception signedOut) { a.toast("请重新登录网站账号"); return; }
+        boolean local = raw != null && raw.startsWith("cloudtv://login?host=");
+        if (local) a.toast("正在连接电视…");
+        job(a, gen, "网站授权失败，请检查账号和网络后刷新电视登录码", (session, g) -> {
+            if (!current(a,g) || !origin.equals(session.service())) throw new IOException();
+            final String ticket;
+            try {
+                ticket = MobileMarcoClient.loginTicket(raw, origin);
+            } catch (MobileMarcoClient.ConnectFailure | java.net.SocketTimeoutException unavailable) {
+                return "无法连接电视，请确认两端在同一局域网并刷新登录码";
+            } catch (Exception invalid) {
+                return local ? "电视登录码无效或已过期，请在电视刷新后重试" : "登录码无效，请确认电视使用同一网站";
+            }
+            // A slow TV can reply after the user has signed out and signed back in.
+            if (!current(a,g) || !origin.equals(session.service())) throw new IOException();
             session.call(g, "POST", ROOT+"auth/tv/approve", new JSONObject().put("ticket",ticket),null,null).ok();
-            return session.username();
-        }, name -> a.toast("已授权电视登录 " + name));
+            return "已授权电视登录 " + session.username();
+        }, a::toast);
     }
 
     private static SharedPreferences names(MainActivity a) {

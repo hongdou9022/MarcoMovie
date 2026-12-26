@@ -121,7 +121,7 @@ final class TrackingRatingService {
 
     private static String mdblistKey(MainActivity a) {
         MobileWebsiteMetadata w = TmdbService.website(a);
-        return w.ownsList() ? w.listKey : a.secretsPrefs().getString(Prefs.SECRET_MDBLIST_API_KEY, "").trim();
+        return w.listKey;
     }
 
     static boolean hasMdblistKey(MainActivity a) {
@@ -131,8 +131,7 @@ final class TrackingRatingService {
 
     static String mdblistStatusSummary(MainActivity a) {
         MobileWebsiteMetadata w = TmdbService.website(a);
-        if (w.ownsList()) return w.listKey.isEmpty() ? "网站已停用" : "网站已配置";
-        return hasMdblistKey(a) ? "已配置" : "未配置";
+        return w.revision < 0 ? "等待网站同步" : w.listKey.isEmpty() ? "网站未配置" : "网站已配置";
     }
 
     private static String normalizeMdblistBase(String baseUrl) {

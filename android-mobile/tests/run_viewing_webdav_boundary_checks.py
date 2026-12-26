@@ -7,7 +7,7 @@ SRC = ROOT / "src/main/java/com/cloud/movie"
 dialog = (SRC / "CloudSyncDialog.java").read_text(encoding="utf8")
 
 def method(name):
-    match = re.search(r"(?m)^    (?:private |public |static |synchronized )+[\w.<>]+\s+" + name + r"\s*\([^{}]*?\)\s*\{", dialog)
+    match = re.search(r"(?m)^    (?:private |public |static |synchronized )+[\w.<>]+\s+" + name + r"\s*\([^{}]*?\)(?:\s+throws\s+Exception)?\s*\{", dialog)
     assert match, name
     depth = 0
     tokens = re.compile(r'//[^\n]*|/\*[\s\S]*?\*/|"(?:\\.|[^"\\])*"|[{}]')
@@ -30,6 +30,11 @@ assert "runWebdavSyncInternal" not in method("runWebdavSync")
 assert "WebDAV 绑定已停用" in method("lanBindHandler")
 assert "runLanPeerSync" in method("runLanWebdavBindAndSync")
 assert "CloudSync.syncLanPeer" in dialog
+for name in ("mergeAndPersistLocal", "exportCurrentPayload"):
+    body = method(name)
+    assert "MobileScopedLibrary.forLan(a, a.getSharedPreferences(Prefs.FILE, 0))" in body, name
+    assert "prefs = a.prefs" not in body, name
+assert 'syncHist ? prefs.getString(Prefs.SYNC_TOMBSTONES, "") : ""' in method("exportCurrentPayload")
 for name in ("onHistoryDeleted", "onHistoryCleared", "onFavoriteToggled"):
     assert "Tombstones." not in method(name), name
 if ROOT.name == "android-mobile":

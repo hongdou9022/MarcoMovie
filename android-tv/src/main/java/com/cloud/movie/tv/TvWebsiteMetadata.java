@@ -6,19 +6,21 @@ import org.json.JSONObject;
 
 /** Only the TV artwork and episode clients consume this immutable session-scoped profile. */
 final class TvWebsiteMetadata {
-    static final TvWebsiteMetadata LOCAL = new TvWebsiteMetadata();
+    static final TvWebsiteMetadata EMPTY = new TvWebsiteMetadata();
     final String credential, apiProxy, imageProxy, language;
-    final boolean managed;
     final long revision;
 
     private TvWebsiteMetadata() {
-        managed = false;
         revision = -1;
         language = "zh-CN";
         credential = apiProxy = imageProxy = "";
     }
+    String languageName() {
+        return "zh-TW".equals(language) ? "繁體中文" : "en-US".equals(language) ? "English" : "简体中文";
+    }
+
     static TvWebsiteMetadata read(JSONObject value) throws Exception {
-        if (value == null) return LOCAL;
+        if (value == null) return EMPTY;
         return new TvWebsiteMetadata(value);
     }
     private TvWebsiteMetadata(JSONObject value) throws Exception {
@@ -26,9 +28,8 @@ final class TvWebsiteMetadata {
         if (value.getInt("schemaVersion") != 1 || revision < 0 || value.has("mdblist")) throw invalid();
         JSONObject service = value.getJSONObject("tmdb");
         String mode = service.getString("mode");
-        managed = !"local".equals(mode);
         if (!"enabled".equals(mode)) {
-            if ((managed && !"disabled".equals(mode)) || service.has("apiKey")) throw invalid();
+            if (!"disabled".equals(mode) || service.has("apiKey")) throw invalid();
             language = "zh-CN";
             credential = apiProxy = imageProxy = "";
             return;

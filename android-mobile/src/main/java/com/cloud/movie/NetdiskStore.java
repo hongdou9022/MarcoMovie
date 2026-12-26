@@ -61,6 +61,8 @@ final class NetdiskStore {
         void putString(String key, String value);
 
         void remove(String key);
+
+        default boolean websiteManaged(String drive) { return false; }
     }
 
     static final class MemoryStore implements KeyValueStore {
@@ -144,6 +146,60 @@ final class NetdiskStore {
                 context.getApplicationContext()
                         .getSharedPreferences(Prefs.SECRETS_FILE, Context.MODE_PRIVATE);
         return new SharedPrefsStore(sp);
+    }
+
+    static void websiteChanged() {
+        notifyChanged();
+    }
+
+    // The personal library is the only consumer of this overlay. Backup, configuration
+    // export and legacy plug-in synchronization always use the original local store.
+    static KeyValueStore personalStore(MainActivity a) {
+        KeyValueStore local = storeFor(a);
+        return a.privateMode ? local : personalStore(local, CloudTvSession.get(a).drives());
+    }
+
+    static KeyValueStore personalStore(KeyValueStore local, MobileWebsiteDrives profile) {
+        return new KeyValueStore() {
+            @Override public boolean websiteManaged(String drive) {
+                return !profile.active() || profile.has(drive);
+            }
+
+            private String managedDrive(String key) {
+                if (KEY_UC_TV_ENC.equals(key) || KEY_UC_TV_PLAIN.equals(key))
+                    return profile.has(DRIVE_UC_TV) ? DRIVE_UC_TV : null;
+                if ((KEY_LOGGED_OUT_AT_PREFIX + DRIVE_UC).equals(key) && profile.has(DRIVE_UC_TV)) return DRIVE_UC_TV;
+                if (KEY_QUARK_TICKET.equals(key)) return profile.has(DRIVE_QUARK) ? DRIVE_QUARK : null;
+                for (String drive : DEFAULT_ORDER)
+                    if (key.endsWith("_" + drive) && profile.has(drive)) return drive;
+                return null;
+            }
+
+            @Override public String getString(String key, String fallback) {
+                synchronized (profile) {
+                    if (!profile.active()) return fallback;
+                    String drive = managedDrive(key);
+                    if (drive == null) return local.getString(key, fallback);
+                    String initial = fallback;
+                    if (key.equals(KEY_CRED_PREFIX + drive)) {
+                        initial = normalizeCredential(drive, profile.value(drive));
+                    } else if (KEY_UC_TV_PLAIN.equals(key)) initial = profile.value(drive);
+                    String value = profile.cached(key, initial);
+                    return value == null ? fallback : value;
+                }
+            }
+
+            @Override public void putString(String key, String value) {
+                synchronized (profile) {
+                    if (!profile.active()) return;
+                    if (managedDrive(key) != null) profile.cache(key, value);
+                    else if (value == null) local.remove(key);
+                    else local.putString(key, value);
+                }
+            }
+
+            @Override public void remove(String key) { putString(key, null); }
+        };
     }
 
     static String normalizeDriveKey(String raw) {
@@ -454,6 +510,7 @@ final class NetdiskStore {
     static boolean isLoggedIn(KeyValueStore store, String driveKey) {
         String key = normalizeDriveKey(driveKey);
         if (store == null || key.isEmpty()) return false;
+        if (store.websiteManaged(key)) return !getCredential(store, key).isEmpty();
         String enc = store.getString(KEY_CRED_ENC_PREFIX + key, "");
         if (enc != null && !enc.isEmpty()) {
             String cacheKey = SecureStorage.keyEpoch() + "\0" + key + "\0" + enc;

@@ -250,13 +250,12 @@ final class TmdbService {
     private TmdbService() {}
 
     static MobileWebsiteMetadata website(MainActivity a) {
-        if (a == null || a.privateMode || a.isDestroyed()) return MobileWebsiteMetadata.LOCAL;
+        if (a == null || a.privateMode || a.isDestroyed()) return MobileWebsiteMetadata.EMPTY;
         return CloudTvSession.get(a).metadata();
     }
 
     static String language(MainActivity a) {
-        MobileWebsiteMetadata w = website(a);
-        return w.ownsTmdb() ? w.language : a.mobilePrefs().getString(Prefs.TMDB_LANGUAGE,"zh-CN");
+        return website(a).language;
     }
 
     // Take one snapshot for both credential and destination, including during logout/rotation.
@@ -264,25 +263,16 @@ final class TmdbService {
         final String key, base, language;
         Endpoint(MainActivity a) {
             MobileWebsiteMetadata w = website(a);
-            if (w.ownsTmdb()) {
-                key = w.tmdbKey;
-                base = buildApiBase(w.apiProxy);
-                language = w.language;
-            } else {
-                key = a.mobilePrefs().getBoolean(Prefs.TMDB_ENABLED,true)
-                        ? a.secretsPrefs().getString(Prefs.SECRET_TMDB_API_KEY,"").trim() : "";
-                base = buildApiBase(a.mobilePrefs().getString(Prefs.TMDB_API_PROXY,""));
-                language = a.mobilePrefs().getString(Prefs.TMDB_LANGUAGE,"zh-CN");
-            }
+            key = w.tmdbKey;
+            base = buildApiBase(w.apiProxy);
+            language = w.language;
         }
     }
 
     static boolean isConfigured(MainActivity a) {
         if (a == null || a.isTvDevice()) return false;
         MobileWebsiteMetadata w = website(a);
-        if (w.ownsTmdb()) return !w.tmdbKey.isEmpty();
-        return a.mobilePrefs().getBoolean(Prefs.TMDB_ENABLED,true)
-                && !a.secretsPrefs().getString(Prefs.SECRET_TMDB_API_KEY,"").trim().isEmpty();
+        return !w.tmdbKey.isEmpty();
     }
 
     static boolean isAllowedForArtwork(MainActivity a) {
@@ -702,13 +692,13 @@ final class TmdbService {
     static String getApiProxy(MainActivity a) {
         if (a == null) return "";
         MobileWebsiteMetadata w = website(a);
-        return normalizeProxyBase(w.ownsTmdb() ? w.apiProxy : a.mobilePrefs().getString(Prefs.TMDB_API_PROXY, ""));
+        return normalizeProxyBase(w.apiProxy);
     }
 
     static String getImageProxy(MainActivity a) {
         if (a == null) return "";
         MobileWebsiteMetadata w = website(a);
-        return normalizeProxyBase(w.ownsTmdb() ? w.imageProxy : a.mobilePrefs().getString(Prefs.TMDB_IMAGE_PROXY, ""));
+        return normalizeProxyBase(w.imageProxy);
     }
 
     static String apiBase(MainActivity a) {
@@ -744,15 +734,7 @@ final class TmdbService {
     }
 
     static String statusSummary(MainActivity a) {
-        if (a == null) return "未填写";
-        MobileWebsiteMetadata w = website(a);
-        if (w.ownsTmdb()) return w.summary();
-        String key = a.secretsPrefs().getString(Prefs.SECRET_TMDB_API_KEY, "").trim();
-        if (key.isEmpty()) return "未填写";
-        boolean enabled = a.mobilePrefs().getBoolean(Prefs.TMDB_ENABLED, true);
-        if (!enabled) return "已停用";
-        boolean hasProxy = !getApiProxy(a).isEmpty() || !getImageProxy(a).isEmpty();
-        return hasProxy ? "已启用 · 已设反代" : "已启用 · 直连(DoH)";
+        return website(a).summary();
     }
 
     static boolean isOfficialTmdbHost(String host) {

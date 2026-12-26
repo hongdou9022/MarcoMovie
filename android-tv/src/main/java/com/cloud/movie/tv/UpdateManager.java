@@ -16,7 +16,8 @@ import org.json.JSONObject;
 final class UpdateManager {
     static final class Release extends UpdateRelease {
         Release(JSONObject o, String channel, boolean mobile) throws Exception {
-            super(o, channel, mobile);
+            super(o, channel, mobile,
+                    android.os.Process.is64Bit() ? "arm64-v8a" : "armeabi-v7a");
         }
     }
 
@@ -346,9 +347,7 @@ final class UpdateManager {
                     if (cancel) throw new InterruptedIOException();
                     long beforeLen = part.length();
                     message =
-                            (sources[source].startsWith(UpdatePolicy.MIRROR)
-                                            ? "正在从镜像站下载 "
-                                            : "正在从 GitHub 下载 ")
+                            "正在从 CloudTV 下载 "
                                     + r.version;
                     changed();
                     try {

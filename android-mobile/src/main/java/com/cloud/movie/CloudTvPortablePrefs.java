@@ -1,7 +1,6 @@
 package com.cloud.movie;
 import android.content.SharedPreferences;
 import org.json.JSONObject;
-import java.util.Iterator;
 
 /** Wire units are versioned; local UI capability bounds are independent of the six-platform contract. */
 final class CloudTvPortablePrefs {
@@ -12,8 +11,8 @@ final class CloudTvPortablePrefs {
         if(f.has("hardwareDecode")){int before=p.getInt(Prefs.DECODER_MODE,0);boolean allow=f.optBoolean("hardwareDecode",true);
             if(!allow&&before!=2)e.putInt(Prefs.DECODER_MODE,2);else if(allow&&before==2)e.putInt(Prefs.DECODER_MODE,0);}
     }
-    private final MainActivity a;private final CloudTvSession s;
-    CloudTvPortablePrefs(MainActivity a){this.a=a;s=CloudTvSession.get(a);}
+    private final MainActivity a;
+    CloudTvPortablePrefs(MainActivity a){this.a=a;}
     private static Number num(SharedPreferences p,String k,Number d){
         // getAll also materializes the account's history and favorites. Only a
         // legacy numeric type needs that fallback during playback setting changes.
@@ -42,7 +41,4 @@ final class CloudTvPortablePrefs {
        if(f.has("danmuEnabled"))e.putBoolean(Prefs.DANMAKU_DEFAULT,f.getBoolean("danmuEnabled"));
        if(f.has("danmuOpacity"))e.putInt(Prefs.DANMAKU_OPACITY,(int)Math.round(100*f.getDouble("danmuOpacity")));
        if(f.has("theme")){String v=f.getString("theme");a.mobilePrefs().edit().putInt(Prefs.THEME_MODE,"light".equals(v)?1:"dark".equals(v)?2:0).apply();}e.apply();CloudTvDanmuPrefs.apply(a,false,f);}
-    void sync() throws Exception {new MobileAccountSettings(a).sync();}
-    void sync(int choice) throws Exception {sync();}
-    void clear(String owner){new MobileAccountSettings(a).detach();WorkerPreferences.persist(a.getSharedPreferences("cloudtv_pref_baseline",0).edit().remove(owner).remove(owner+".remote"));}
 }

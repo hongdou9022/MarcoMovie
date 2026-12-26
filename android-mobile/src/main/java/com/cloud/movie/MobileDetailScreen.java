@@ -167,7 +167,6 @@ final class MobileDetailScreen {
     private static MobileDetailRoutePicker.DetailRouteSession activeRouteSession;
     private static final Map<Integer, TmdbService.EpisodeStill> activeTmdbEpisodes =
             new HashMap<>();
-    private static final Map<String, String> activeAiEpisodeTitles = new HashMap<>();
     private static volatile String selectedEpisodeLine = "";
     private static volatile String selectedEpisodeLineId = "";
     private static volatile int selectedEpisodeLineIndex = -1;
@@ -2036,7 +2035,6 @@ final class MobileDetailScreen {
         final WatchHistory.Entry remembered;
         final java.util.Map<Integer, Cms.Video> discoveredSeasons;
         final java.util.Map<Integer, String> discoveredLabels;
-        final boolean aiUnlocked;
         final int storedCleanMode;
         final Map<Integer, java.lang.ref.WeakReference<TextView>> numPills = new HashMap<>();
         final Map<Integer, EpisodeCardHolder> cards = new HashMap<>();
@@ -2055,7 +2053,6 @@ final class MobileDetailScreen {
                 WatchHistory.Entry remembered,
                 java.util.Map<Integer, Cms.Video> discoveredSeasons,
                 java.util.Map<Integer, String> discoveredLabels,
-                boolean aiUnlocked,
                 int storedCleanMode) {
             this.lineName = lineName == null ? "" : lineName;
             this.lineId = lineId == null ? "" : lineId;
@@ -2068,7 +2065,6 @@ final class MobileDetailScreen {
             this.remembered = remembered;
             this.discoveredSeasons = discoveredSeasons;
             this.discoveredLabels = discoveredLabels;
-            this.aiUnlocked = aiUnlocked;
             this.storedCleanMode = storedCleanMode;
         }
 
@@ -2323,7 +2319,6 @@ final class MobileDetailScreen {
                                                 true,
                                                 targetLine,
                                                 targetEpIdx,
-                                                state.aiUnlocked,
                                                 state.storedCleanMode);
                                 bindPrimaryPlayButton(
                                         a,
@@ -2447,7 +2442,6 @@ final class MobileDetailScreen {
             boolean userSelected,
             Cms.Line userSelectedLine,
             int userSelectedEpIndex,
-            boolean aiUnlocked,
             int storedCleanMode) {
         return resolvePrimaryPlayAction(
                 video,
@@ -2457,7 +2451,6 @@ final class MobileDetailScreen {
                 userSelectedLine,
                 userSelectedEpIndex,
                 false,
-                aiUnlocked,
                 storedCleanMode);
     }
 
@@ -2469,7 +2462,6 @@ final class MobileDetailScreen {
             Cms.Line userSelectedLine,
             int userSelectedEpIndex,
             boolean awaitingReselection,
-            boolean aiUnlocked,
             int storedCleanMode) {
         if (video == null || video.lines == null || video.lines.isEmpty()) {
             return new PrimaryPlayAction(true, RESELECT_BUTTON_TEXT, null, null, -1, 0);
@@ -2489,7 +2481,7 @@ final class MobileDetailScreen {
                             : 0;
             String label =
                     formatPlayEpisodeLabel(
-                            ep == null ? "" : ep.name, epIdx + 1, aiUnlocked, storedCleanMode);
+                            ep == null ? "" : ep.name, epIdx + 1, storedCleanMode);
             return new PrimaryPlayAction(false, label, userSelectedLine, ep, epIdx, resumePos);
         }
         if (awaitingReselection) {
@@ -2511,7 +2503,7 @@ final class MobileDetailScreen {
                             matched.line, matched.episode, epIdx, remembered);
             String label =
                     formatPlayEpisodeLabel(
-                            matched.episode.name, safeIdx + 1, aiUnlocked, storedCleanMode);
+                            matched.episode.name, safeIdx + 1, storedCleanMode);
             return new PrimaryPlayAction(
                     false, label, matched.line, matched.episode, safeIdx, resumePos);
         }
@@ -2523,7 +2515,7 @@ final class MobileDetailScreen {
         Cms.Episode defEp = defLine.episodes.get(0);
         String label =
                 formatPlayEpisodeLabel(
-                        defEp == null ? "" : defEp.name, 1, aiUnlocked, storedCleanMode);
+                        defEp == null ? "" : defEp.name, 1, storedCleanMode);
         return new PrimaryPlayAction(false, label, defLine, defEp, 0, 0);
     }
 
@@ -2537,7 +2529,6 @@ final class MobileDetailScreen {
             Cms.Line userSelectedLine,
             int userSelectedEpIndex,
             boolean awaitingReselection,
-            boolean aiUnlocked,
             int storedCleanMode) {
         if (video == null || video.lines == null || video.lines.isEmpty()) {
             return new PrimaryPlayAction(true, RESELECT_BUTTON_TEXT, null, null, -1, 0);
@@ -2561,7 +2552,7 @@ final class MobileDetailScreen {
                                 : 0;
                 String label =
                         formatPlayEpisodeLabel(
-                                ep == null ? "" : ep.name, epIdx + 1, aiUnlocked, storedCleanMode);
+                                ep == null ? "" : ep.name, epIdx + 1, storedCleanMode);
                 return new PrimaryPlayAction(false, label, userSelectedLine, ep, epIdx, resumePos);
             }
             if (lineMatch != null && lineMatch.episode != null) {
@@ -2571,14 +2562,14 @@ final class MobileDetailScreen {
                                 lineMatch, remembered);
                 String label =
                         formatPlayEpisodeLabel(
-                                lineMatch.episode.name, epIdx + 1, aiUnlocked, storedCleanMode);
+                                lineMatch.episode.name, epIdx + 1, storedCleanMode);
                 return new PrimaryPlayAction(
                         false, label, userSelectedLine, lineMatch.episode, epIdx, resumePos);
             }
             Cms.Episode firstEp = userSelectedLine.episodes.get(0);
             String label =
                     formatPlayEpisodeLabel(
-                            firstEp == null ? "" : firstEp.name, 1, aiUnlocked, storedCleanMode);
+                            firstEp == null ? "" : firstEp.name, 1, storedCleanMode);
             return new PrimaryPlayAction(false, label, userSelectedLine, firstEp, 0, 0);
         }
         if (awaitingReselection) {
@@ -2607,7 +2598,6 @@ final class MobileDetailScreen {
                         formatPlayEpisodeLabel(
                                 failoverMatch.episode.name,
                                 epIdx + 1,
-                                aiUnlocked,
                                 storedCleanMode);
                 return new PrimaryPlayAction(
                         false,
@@ -2626,7 +2616,6 @@ final class MobileDetailScreen {
                 null,
                 -1,
                 false,
-                aiUnlocked,
                 storedCleanMode);
     }
 
@@ -3016,51 +3005,35 @@ final class MobileDetailScreen {
         }
     }
 
-    /**
-     * Pure-JVM lock-state gate for episode-name cleaning: when AI Lab is locked, masks a stored
-     * mode {@code 2} (AI deep clean) down to {@code 0} (local regex clean) WITHOUT erasing the
-     * persisted preference, so re-unlocking AI Lab automatically restores the user's prior choice.
-     */
-    static int effectiveEpisodeCleanMode(int storedMode, boolean aiUnlocked) {
-        if (storedMode == 2 && !aiUnlocked) return 0;
-        return storedMode;
+    // Older installs may have stored mode 2. Fall back to local cleaning without rewriting it.
+    static int effectiveEpisodeCleanMode(int storedMode) {
+        return storedMode == 1 ? 1 : 0;
     }
 
-    static String episodeCleanPillLabel(int storedMode, boolean aiUnlocked) {
-        int eff = effectiveEpisodeCleanMode(storedMode, aiUnlocked);
-        return eff == 2 ? "AI净化" : (eff == 0 ? "净化" : "原集名");
+    static String episodeCleanPillLabel(int storedMode) {
+        return effectiveEpisodeCleanMode(storedMode) == 0 ? "净化" : "原集名";
     }
 
-    static int nextEpisodeCleanMode(int storedMode, boolean aiUnlocked, boolean aiConfigured) {
-        int eff = effectiveEpisodeCleanMode(storedMode, aiUnlocked);
-        if (!aiUnlocked || !aiConfigured) {
-            return eff == 0 ? 1 : 0;
-        }
-        return eff == 0 ? 2 : (eff == 2 ? 1 : 0);
+    static int nextEpisodeCleanMode(int storedMode) {
+        return 1 - effectiveEpisodeCleanMode(storedMode);
     }
 
     static EpisodeDisplay parseEpisodeDisplay(String rawName, int epNumber) {
         MainActivity act = MainActivity.activeActivity;
-        boolean aiUnlocked = act != null && !act.isTvDevice() && AiBetaGate.isUnlocked(act);
         int storedMode =
                 act != null && !act.isTvDevice()
                         ? act.mobilePrefs().getInt(Prefs.EPISODE_CLEAN_MODE, 0)
                         : 0;
-        return parseEpisodeDisplay(rawName, epNumber, aiUnlocked, storedMode);
+        return parseEpisodeDisplay(rawName, epNumber, storedMode);
     }
 
     static EpisodeDisplay parseEpisodeDisplay(
-            String rawName, int epNumber, boolean aiUnlocked, int storedMode) {
-        int cleanMode = effectiveEpisodeCleanMode(storedMode, aiUnlocked);
+            String rawName, int epNumber, int storedMode) {
+        int cleanMode = effectiveEpisodeCleanMode(storedMode);
         if (cleanMode == 1) {
             String raw =
                     rawName == null || rawName.trim().isEmpty() ? ("E" + epNumber) : rawName.trim();
             return new EpisodeDisplay(raw, null);
-        }
-        if (cleanMode == 2 && rawName != null && activeAiEpisodeTitles.containsKey(rawName)) {
-            EpisodeNameCleaner.CleanedEpisode base =
-                    EpisodeNameCleaner.clean(rawName, "", epNumber);
-            return new EpisodeDisplay(activeAiEpisodeTitles.get(rawName), base.specBadge);
         }
         EpisodeNameCleaner.CleanedEpisode c = EpisodeNameCleaner.clean(rawName, "", epNumber);
         String label =
@@ -3070,37 +3043,14 @@ final class MobileDetailScreen {
         return new EpisodeDisplay(label, c.specBadge);
     }
 
-    /** API-23-safe gate predicate evaluated once per episode-list render pass. */
-    interface GateCheck {
-        boolean isUnlocked();
-    }
-
-    /**
-     * Pure-JVM episode display batch renderer: evaluates {@code gateCheck} strictly ONCE per render
-     * pass regardless of whether the episode list has 50 or 200 items, avoiding O(N) Ed25519
-     * signature verification on the UI thread.
-     */
-    static List<EpisodeDisplay> formatEpisodeDisplaysForRender(
-            List<Cms.Episode> episodes, int storedMode, GateCheck gateCheck) {
-        List<EpisodeDisplay> out = new ArrayList<>();
-        if (episodes == null || episodes.isEmpty()) return out;
-        boolean aiUnlocked = gateCheck != null && gateCheck.isUnlocked();
-        for (int i = 0; i < episodes.size(); i++) {
-            Cms.Episode ep = episodes.get(i);
-            String name = ep == null ? "" : ep.name;
-            out.add(parseEpisodeDisplay(name, i + 1, aiUnlocked, storedMode));
-        }
-        return out;
-    }
-
     static String formatPlayEpisodeLabel(String rawName, int epNumber) {
         return formatPlayEpisodeLabel(parseEpisodeDisplay(rawName, epNumber), epNumber);
     }
 
     static String formatPlayEpisodeLabel(
-            String rawName, int epNumber, boolean aiUnlocked, int storedMode) {
+            String rawName, int epNumber, int storedMode) {
         return formatPlayEpisodeLabel(
-                parseEpisodeDisplay(rawName, epNumber, aiUnlocked, storedMode), epNumber);
+                parseEpisodeDisplay(rawName, epNumber, storedMode), epNumber);
     }
 
     private static final Pattern PLAY_LABEL_CN_EP_PATTERN =
@@ -3911,7 +3861,6 @@ final class MobileDetailScreen {
             activeRouteSession = null;
         }
         activeTmdbEpisodes.clear();
-        activeAiEpisodeTitles.clear();
         resetDetailSelectionState();
         activeVideoDescending = defaultEpisodeDescending();
         if (a.inlinePlayer != null) {
@@ -3975,10 +3924,9 @@ final class MobileDetailScreen {
         scrollView.setTag("detail-scroll");
         scrollView.setFillViewport(true);
         scrollView.setVerticalScrollBarEnabled(false);
-        scrollView
-                .getViewTreeObserver()
-                .addOnScrollChangedListener(
-                        () -> backdropView.setScrollOffset(scrollView.getScrollY()));
+        // A window observer would retain the old detail tree after leaving playback.
+        scrollView.setOnScrollChangeListener(
+                (view, x, y, oldX, oldY) -> backdropView.setScrollOffset(y));
         a.scroll = scrollView;
 
         final ScrollView secondaryScrollView = new ScrollView(a);
@@ -4091,7 +4039,7 @@ final class MobileDetailScreen {
 
         final Runnable onOpenTmdbApi =
                 () ->
-                        MobileSettingsScreen.openTmdbPersonalApiFromDetail(
+                        MobileAccountPage.openMedia(
                                 a,
                                 () -> {
                                     if (a.isFinishing()
@@ -4103,7 +4051,7 @@ final class MobileDetailScreen {
                                 });
         final Runnable onOpenMdblistApi =
                 () ->
-                        MobileRatingBadges.showMdblistApiSheet(
+                        MobileAccountPage.openMedia(
                                 a,
                                 () -> {
                                     if (a.isFinishing()
@@ -5621,7 +5569,6 @@ final class MobileDetailScreen {
                     resetDetailSelectionState();
 
                     // Full-Width Accent Stadium Play Button
-                    final boolean presentAiUnlocked = !a.isTvDevice() && AiBetaGate.isUnlocked(a);
                     final int presentStoredCleanMode =
                             !a.isTvDevice()
                                     ? a.mobilePrefs().getInt(Prefs.EPISODE_CLEAN_MODE, 0)
@@ -5648,7 +5595,6 @@ final class MobileDetailScreen {
                                             explicitLine,
                                             -1,
                                             false,
-                                            presentAiUnlocked,
                                             presentStoredCleanMode);
                         } else {
                             int matchedSameIdx =
@@ -5667,7 +5613,6 @@ final class MobileDetailScreen {
                                             explicitLine,
                                             matchedSameIdx,
                                             false,
-                                            presentAiUnlocked,
                                             presentStoredCleanMode);
                         }
                     } else if (rememberedFromCrossSource) {
@@ -5682,7 +5627,6 @@ final class MobileDetailScreen {
                                         null,
                                         -1,
                                         false,
-                                        presentAiUnlocked,
                                         presentStoredCleanMode);
                     } else {
                         resolvedAction =
@@ -5693,7 +5637,6 @@ final class MobileDetailScreen {
                                         false,
                                         null,
                                         -1,
-                                        presentAiUnlocked,
                                         presentStoredCleanMode);
                     }
                     final PrimaryPlayAction initialPlayAction = resolvedAction;
@@ -5774,7 +5717,6 @@ final class MobileDetailScreen {
                                                 ? initialPlayAction.episode.name
                                                 : remembered.episode,
                                         remEpNum,
-                                        presentAiUnlocked,
                                         presentStoredCleanMode);
                         String bmSummary;
                         if (rememberedFromCrossSource) {
@@ -5839,10 +5781,10 @@ final class MobileDetailScreen {
                         boolean cross = !Objects.equals(latest.site, curSite.key);
                         PrimaryPlayAction action = cross
                                 ? resolveCrossSourcePlayAction(a, curSite, v, defaultLineIdx,
-                                        latest, false, null, -1, false, presentAiUnlocked,
+                                        latest, false, null, -1, false,
                                         presentStoredCleanMode)
                                 : resolvePrimaryPlayAction(v, defaultLineIdx, latest, false,
-                                        null, -1, presentAiUnlocked, presentStoredCleanMode);
+                                        null, -1, presentStoredCleanMode);
                         latestResolvedActionRef[0] = action;
                         bindPrimaryPlayButton(a, curSite, v, playBtn, action, cross);
                         if (cross && action.requiresReselection) return;
@@ -5938,7 +5880,6 @@ final class MobileDetailScreen {
                                         formatPlayEpisodeLabel(
                                                 lateMatch.episode.name,
                                                 epIdx + 1,
-                                                presentAiUnlocked,
                                                 presentStoredCleanMode);
                                 PrimaryPlayAction lateAction =
                                         new PrimaryPlayAction(
@@ -6124,7 +6065,7 @@ final class MobileDetailScreen {
                         return;
                     }
                     loadingState.setVisibility(View.VISIBLE);
-                    loadingState.setText("暂未获取到可播放的剧集资源");
+                    watch.failure("暂未获取到可播放的剧集资源");
                     syncSourceTopPillLabel.run();
                 };
 
@@ -6269,7 +6210,7 @@ final class MobileDetailScreen {
                                         || ticket != a.generation
                                         || a.current != screen
                                         || loadingDetached[0]) return;
-                                loadingState.setText("您已添加的订阅源中暂未找到《" + listing.title + "》的播放资源");
+                                watch.failure("您已添加的订阅源中暂未找到《" + listing.title + "》的播放资源");
                                 detailsBody.removeAllViews();
                                 LinearLayout ctaRow = a.row();
                                 ctaRow.setGravity(Gravity.CENTER);
@@ -6588,7 +6529,7 @@ final class MobileDetailScreen {
                                     return;
                                 }
                                 loadingState.setVisibility(View.VISIBLE);
-                                loadingState.setText(a.message(err));
+                                watch.failure(a.message(err));
                             });
                 }
             }
@@ -6687,7 +6628,7 @@ final class MobileDetailScreen {
             noSrcPlay.setTextColor(p.accentOnFill);
             noSrcPlay.setBackground(MobileTheme.accentPillBg(a, 999));
             boolean signedIn = !CloudTvSession.get(a).username().isEmpty();
-            noSrcPlay.setText(signedIn ? "刷新网站线路" : "登录网站账号");
+            noSrcPlay.setText(signedIn ? "刷新网站线路" : "登录大会员账号");
             MobileMotion.bindPress(noSrcPlay, 0.96f);
             noSrcPlay.setOnClickListener(
                     v -> {
@@ -6700,7 +6641,7 @@ final class MobileDetailScreen {
             DetailPostureHost host = sActiveHost.get();
             if (host!=null && host.watch!=null && host.a==a && host.generation==a.generation)
                 host.watch.accountRequired(signedIn);
-            loadingState.setText(signedIn ? "当前网站订阅中没有可播放《" + targetVideo.title + "》的线路" : "登录网站账号后，即可从已发布的线路匹配《" + targetVideo.title + "》");
+            loadingState.setText(signedIn ? "当前网站订阅中没有可播放《" + targetVideo.title + "》的线路" : "登录大会员账号后，即可从已发布的线路匹配《" + targetVideo.title + "》");
             return;
         }
 
@@ -6766,8 +6707,9 @@ final class MobileDetailScreen {
                                             }
                                             return;
                                         }
-                                        loadingState.setText(
-                                                "您已添加的订阅源中暂未找到《" + targetVideo.title + "》的播放资源");
+                                        String unavailable = "您已添加的订阅源中暂未找到《" + targetVideo.title + "》的播放资源";
+                                        loadingState.setText(unavailable);
+                                        watchResolveFailed(a, unavailable);
                                         TextView searchCta =
                                                 a.text("全源手动搜索", 13.5f, p.accentOnFill);
                                         searchCta.setTypeface(null, Typeface.BOLD);
@@ -7595,10 +7537,6 @@ final class MobileDetailScreen {
         final boolean descending = activeVideoDescending;
         final SeasonMeta curSeason = parseSeasonMeta(video.title);
         final boolean multiEpisode = shouldShowMultiEpisodeTools(total);
-        // Snapshot AI gate state & clean mode ONCE per episode-list render (P1-7: avoid O(N)
-        // Ed25519
-        // signature verifications across 50/200 episodes on the UI thread).
-        final boolean renderAiUnlocked = !a.isTvDevice() && AiBetaGate.isUnlocked(a);
         final int renderStoredCleanMode =
                 !a.isTvDevice() ? a.mobilePrefs().getInt(Prefs.EPISODE_CLEAN_MODE, 0) : 0;
         final boolean rememberedFromCrossSource =
@@ -7631,7 +7569,6 @@ final class MobileDetailScreen {
                                 line,
                                 hasExplicitEpisodeOnLine ? selectedEpisodeIndex : -1,
                                 awaitingExplicitReselection,
-                                renderAiUnlocked,
                                 renderStoredCleanMode)
                         : resolvePrimaryPlayAction(
                                 video,
@@ -7646,7 +7583,6 @@ final class MobileDetailScreen {
                                                         line, remembered)
                                                 : 0),
                                 awaitingExplicitReselection,
-                                renderAiUnlocked,
                                 renderStoredCleanMode);
 
         int activeEpIdx = renderPlayAction.requiresReselection ? -1 : 0;
@@ -7979,12 +7915,10 @@ final class MobileDetailScreen {
                 });
         headerRow.addView(inlineDownload, new LinearLayout.LayoutParams(a.dp(48), a.dp(48)));
 
-        // Episode Name Purifier Pill (Local Regex / AI when unlocked / Raw)
-        final boolean aiUnlocked = renderAiUnlocked;
         final int storedCleanMode = renderStoredCleanMode;
-        final int curCleanMode = effectiveEpisodeCleanMode(storedCleanMode, aiUnlocked);
+        final int curCleanMode = effectiveEpisodeCleanMode(storedCleanMode);
         boolean cleanActive = curCleanMode != 1;
-        String cleanLabel = episodeCleanPillLabel(storedCleanMode, aiUnlocked);
+        String cleanLabel = episodeCleanPillLabel(storedCleanMode);
         LinearLayout cleanBtn = a.row();
         cleanBtn.setTag("episodes-cleaner");
         cleanBtn.setGravity(Gravity.CENTER_VERTICAL);
@@ -8004,44 +7938,8 @@ final class MobileDetailScreen {
         MobileMotion.bindPress(cleanBtn, 0.94f);
         cleanBtn.setOnClickListener(
                 v -> {
-                    boolean nowUnlocked = AiBetaGate.isUnlocked(a);
-                    int nextMode =
-                            nextEpisodeCleanMode(
-                                    storedCleanMode,
-                                    nowUnlocked,
-                                    AiAssistantService.isConfigured(a));
+                    int nextMode = nextEpisodeCleanMode(storedCleanMode);
                     a.mobilePrefs().edit().putInt(Prefs.EPISODE_CLEAN_MODE, nextMode).apply();
-                    if (nextMode == 2 && nowUnlocked) {
-                        a.toast("正在调用 AI 智能净化集名…");
-                        final int cleanTicket = a.generation;
-                        AiAssistantService.cleanEpisodesAsync(
-                                a,
-                                video.title,
-                                line.episodes,
-                                map -> {
-                                    if (a.isFinishing()
-                                            || a.isDestroyed()
-                                            || cleanTicket != a.generation) {
-                                        return;
-                                    }
-                                    activeAiEpisodeTitles.putAll(map);
-                                    int liveLineIdx =
-                                            resolveCurrentDetailLineIndex(a, video, safeLineIdx);
-                                    int livePageIdx =
-                                            resolveCurrentDetailPageIndex(
-                                                    a, video, liveLineIdx, safePage);
-                                    renderMobileEpisodes(
-                                            a,
-                                            site,
-                                            video,
-                                            liveLineIdx,
-                                            livePageIdx,
-                                            panel,
-                                            remembered,
-                                            discoveredSeasons,
-                                            discoveredLabels);
-                                });
-                    }
                     renderMobileEpisodes(
                             a,
                             site,
@@ -8196,7 +8094,6 @@ final class MobileDetailScreen {
                         remembered,
                         discoveredSeasons,
                         discoveredLabels,
-                        renderAiUnlocked,
                         renderStoredCleanMode);
         SELECTION_STATES.put(bodyHost, selectionState);
 
@@ -8271,7 +8168,6 @@ final class MobileDetailScreen {
                                                 true,
                                                 line,
                                                 posIdx,
-                                                renderAiUnlocked,
                                                 renderStoredCleanMode);
                                 if (pickedAction.resumePositionMs == 0
                                         && remembered != null
@@ -8350,7 +8246,7 @@ final class MobileDetailScreen {
             boolean isCurrent = posIdx == activeEpIdx;
             EpisodeDisplay disp =
                     parseEpisodeDisplay(
-                            ep.name, posIdx + 1, renderAiUnlocked, renderStoredCleanMode);
+                            ep.name, posIdx + 1, renderStoredCleanMode);
             String eBadgeText = PlaybackLineSelection.displayLocator(ep.name, posIdx, true);
 
             LinearLayout cardWrap = a.vertical();
@@ -8375,7 +8271,6 @@ final class MobileDetailScreen {
                                         true,
                                         line,
                                         posIdx,
-                                        renderAiUnlocked,
                                         renderStoredCleanMode);
                         if (cardAction.resumePositionMs == 0
                                 && remembered != null
@@ -8852,7 +8747,6 @@ final class MobileDetailScreen {
 
         final Dialog[] dlgRef = {null};
 
-        final boolean gridAiUnlocked = !a.isTvDevice() && AiBetaGate.isUnlocked(a);
         final int gridStoredCleanMode =
                 !a.isTvDevice() ? a.mobilePrefs().getInt(Prefs.EPISODE_CLEAN_MODE, 0) : 0;
         float detailScreenDp =
@@ -8897,7 +8791,6 @@ final class MobileDetailScreen {
                         parseEpisodeDisplay(
                                 line.episodes.get(i).name,
                                 i + 1,
-                                gridAiUnlocked,
                                 gridStoredCleanMode);
                 if (sample.cleanTitle != null && sample.cleanTitle.length() > 11) {
                     hasLongTitles = true;
@@ -8925,7 +8818,7 @@ final class MobileDetailScreen {
             final Cms.Episode ep = line.episodes.get(posIdx);
             boolean isCurrent = (posIdx == precomputedGridMatchedIdx);
             EpisodeDisplay disp =
-                    parseEpisodeDisplay(ep.name, posIdx + 1, gridAiUnlocked, gridStoredCleanMode);
+                    parseEpisodeDisplay(ep.name, posIdx + 1, gridStoredCleanMode);
             if (hasRichEpisodeMeta) {
                 int epNum = resolveEpisodeNumberForStill(ep, posIdx, epOffset, video.title);
                 TmdbService.EpisodeStill tmdbEp = epNum > 0 ? activeTmdbEpisodes.get(epNum) : null;

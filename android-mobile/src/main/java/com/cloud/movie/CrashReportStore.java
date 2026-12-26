@@ -182,7 +182,7 @@ final class CrashReportStore {
         return new File(filesDir, DIR_NAME);
     }
 
-    /** Strips AI secrets, URLs, tokens, cookies, credentials, LAN IPs, and storage paths. */
+    /** Strips secrets, URLs, tokens, cookies, credentials, LAN IPs, and storage paths. */
     static String sanitize(String raw) {
         if (raw == null || raw.isEmpty()) return "";
         String s = AppLog.sanitize(raw);

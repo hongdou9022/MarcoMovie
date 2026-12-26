@@ -61,7 +61,7 @@ final class TvSeries {
     }
     private Cms.Site site(Entry entry) {
         if (!entry.site.isEmpty() && a.config!=null) for (Cms.Site site:a.config.sites)
-            if (entry.site.equals(CloudTvManagedSites.wireKey(site))
+            if (CloudTvManagedSites.matchesPublished(site,entry.site)
                     && CloudTvManagedSites.managed(a,site) && TvWebsiteSources.allowed(site)) return site;
         return null;
     }
@@ -150,7 +150,7 @@ final class TvSeries {
         if (!valid() || video==null || video.title==null) return;
         Entry entry=store.find(video.title);
         if (entry!=null && matches(entry,video) && !entry.site.isEmpty()
-                && entry.site.equals(CloudTvManagedSites.wireKey(site)) && entry.vod.equals(video.id))
+                && CloudTvManagedSites.matchesPublished(site,entry.site) && entry.vod.equals(video.id))
             store.observe(entry,count(video),true);
     }
     boolean save(Entry before,String title,int days,Cms.Site site,Cms.Video video) {

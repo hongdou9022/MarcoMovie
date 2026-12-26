@@ -147,6 +147,8 @@ final class MobileInlinePlayer {
 
     private boolean centerPlayShown;
     private boolean loadingCardShown;
+    private boolean showingBuffering;
+    private long bufferingSince;
     private boolean nextEpShown;
 
     private Cms.Site site;
@@ -181,6 +183,8 @@ final class MobileInlinePlayer {
     private int lastKnownDurMs;
     private int loadSerial;
     private long episodeToken;
+    private long lastManualSwitchMs;
+    private Runnable pendingSwitch;
     private final IntroSkipEvaluator skipEvaluator = new IntroSkipEvaluator();
     private final ProgressCheckpointPolicy checkpointPolicy = new ProgressCheckpointPolicy();
 
@@ -194,6 +198,7 @@ final class MobileInlinePlayer {
                             MobileVodRecovery.resume(player);
                         a.syncAutoPip();
                         int pos = player.getCurrentPosition();
+                        updateBufferingStatus(player.isBuffering());
                         int dur = player.getDuration();
                         danmu.syncSpeed(player);
                         if(site!=null&&video!=null&&rawEpisode!=null){MobileLineJournal.observe(a,player,site.key,video.id,activeLine,rawEpisode.name,1); ViewingLibrary.observeFrame(a,site.key,video.id,rawEpisode.name,player,false);}
@@ -330,7 +335,7 @@ final class MobileInlinePlayer {
 
         boolean initialCompatible =
                 PlaybackController.shouldUseCompatibleVideoOutput(
-                        activity.prefs.getInt(Prefs.VIDEO_OUTPUT, 0),
+                        activity.prefs.getInt(Prefs.VIDEO_OUTPUT, VideoOutput.defaultMode(activity)),
                         activity.prefs.getInt(Prefs.DECODER_MODE, 0) == 2,
                         MpvPlayer.isAvailable()
                                 && activity.prefs.getInt(Prefs.PLAYER_ENGINE, 0)
@@ -829,7 +834,7 @@ final class MobileInlinePlayer {
     }
 
     VideoOutput.RetainedSurface preserveTextureForReparent() {
-        if (closed || !(player instanceof MpvPlayer) || surfaceView == null) return null;
+        if (closed || !VideoOutput.canTransferTexture(player) || surfaceView == null) return null;
         return surfaceView.detachTextureForHandoff();
     }
 
@@ -1397,6 +1402,7 @@ final class MobileInlinePlayer {
     }
 
     private void syncPlayPauseVisual(boolean playing) {
+        if (!playing) updateBufferingStatus(false);
         chromePlaying = playing;
         showChrome(true, false);
         if (a != null && a.inlinePlayer == this) a.syncAutoPip();
@@ -1407,7 +1413,33 @@ final class MobileInlinePlayer {
         setCenterPlayVisible(showCenter);
     }
 
+    // The player can be prepared but waiting for a seek or a later segment.
+    // Use the existing one-second ticker and keep the user's play intent intact.
+    private void updateBufferingStatus(boolean waiting) {
+        if (!waiting || closed || !prepared || player == null || !a.foreground || inSystemPip
+                || userPaused || pausedForBackground || userSeeking || playbackErrored) {
+            bufferingSince = 0;
+            if (showingBuffering) {
+                showingBuffering = false;
+                setLoadingCardVisible(false);
+                scheduleChrome();
+            }
+            return;
+        }
+        long now = android.os.SystemClock.elapsedRealtime();
+        if (bufferingSince == 0) bufferingSince = now;
+        if (!loadingCardShown && now - bufferingSince >= 1000L) {
+            showingBuffering = true;
+            statusLabel.setText("正在缓冲…");
+            retryBtn.setVisibility(View.GONE);
+            loadingCard.setClickable(false);
+            setLoadingCardVisible(true);
+        }
+    }
+
     private void showInlineLoading(String message) {
+        showingBuffering = false;
+        bufferingSince = 0;
         chromePlaying = false;
         showChrome(true, false);
         ucSharePage = "";
@@ -1425,6 +1457,8 @@ final class MobileInlinePlayer {
     }
 
     private void showInlineFailure(String message) {
+        showingBuffering = false;
+        bufferingSince = 0;
         chromePlaying = false;
         chromeLocked = false;
         if (lockShield != null) lockShield.setVisibility(View.GONE);
@@ -1449,6 +1483,8 @@ final class MobileInlinePlayer {
     }
 
     private void hideInlineStatus() {
+        showingBuffering = false;
+        bufferingSince = 0;
         ucSharePage = "";
         if (retryBtn != null) {
             retryBtn.setVisibility(View.GONE);
@@ -1715,6 +1751,15 @@ final class MobileInlinePlayer {
             int epNum,
             Cms.Episode resolved,
             boolean paused) {
+        // Keep the first selection immediate. Only collapse a burst of new episode
+        // choices in this same inline view. Retries, handoffs and auto-next bypass it.
+        boolean manualSwitch = resolved == null && !paused && !completed && !playbackErrored
+                && rawEpisode != null && rawEpisode != ep && site == s && video == v
+                && activeLine == line && s != null && !"live".equals(s.key)
+                && !"download".equals(s.key);
+        long now = android.os.SystemClock.elapsedRealtime();
+        boolean burst = manualSwitch && lastManualSwitchMs != 0 && now - lastManualSwitchMs < 1000L;
+        lastManualSwitchMs = manualSwitch ? now : 0;
         MobileOriginCredits.remember(a,s,v);
         // Persist the outgoing episode's latest position before tearing down its player.
         flushHistoryProgress();
@@ -1844,8 +1889,23 @@ final class MobileInlinePlayer {
                     });
         }
 
-        if (resolved == null) PlaybackController.resolveWithinRequest(a, s, v, line, ep);
-        else playResolved(s, v, resolved);
+        if (resolved != null) {
+            playResolved(s, v, resolved);
+        } else if (!burst) {
+            PlaybackController.resolveWithinRequest(a, s, v, line, ep);
+        } else {
+            final int page = a.generation, serial = a.playbackResolveSerial;
+            final long account = CloudTvSession.get(a).generation();
+            pendingSwitch = () -> {
+                pendingSwitch = null;
+                if (closed || episodeToken != epTok || a.inlinePlayer != this || a.generation != page
+                        || a.playbackResolveSerial != serial || a.activeEpisode != ep
+                        || a.activeLine != line || account != CloudTvSession.get(a).generation()
+                        || a.isFinishing() || a.isDestroyed()) return;
+                PlaybackController.resolveWithinRequest(a, s, v, line, ep);
+            };
+            a.ui.postDelayed(pendingSwitch, 800L);
+        }
     }
 
     /**
@@ -2034,7 +2094,7 @@ final class MobileInlinePlayer {
                             a.miniMode,
                             inSystemPip,
                             surfaceView.usesSurfaceView(),
-                            a.prefs.getInt(Prefs.VIDEO_OUTPUT, 0),
+                            a.prefs.getInt(Prefs.VIDEO_OUTPUT, VideoOutput.defaultMode(a)),
                             this.activeEnginePlan.softwareFallback
                                     || a.prefs.getInt(Prefs.DECODER_MODE, 0) == 2)) {
                 replaceSurfaceOutput(new VideoOutput(a, false), false);
@@ -2325,6 +2385,8 @@ final class MobileInlinePlayer {
                                                             + actualPlan.engineLabel
                                                             + "): "
                                                             + actualPlan.fallbackReason);
+                                            if (effectivePlan.engine != actualPlan.engine && a.foreground)
+                                                a.toast(actualPlan.fallbackReason);
                                         }
                                         if (mp instanceof MpvPlayer
                                                 && surfaceView != null
@@ -2338,7 +2400,7 @@ final class MobileInlinePlayer {
                                                         a.miniMode,
                                                         inSystemPip,
                                                         surfaceView.usesSurfaceView(),
-                                                        a.prefs.getInt(Prefs.VIDEO_OUTPUT, 0),
+                                                        a.prefs.getInt(Prefs.VIDEO_OUTPUT, VideoOutput.defaultMode(a)),
                                                         actualPlan.softwareFallback
                                                                 || a.prefs.getInt(
                                                                                 Prefs.DECODER_MODE,
@@ -2401,7 +2463,7 @@ final class MobileInlinePlayer {
                                                     int danmuStart = a.resumeAt > 0 ? a.resumeAt : p.getCurrentPosition();
                                                     if (a.resumeAt > 0) {
                                                         skipEvaluator.suppressManualIntro();
-                                                        p.seekTo(a.resumeAt);
+                                                        if (!p.atHlsResume(a.resumeAt)) p.seekTo(a.resumeAt);
                                                         a.resumeAt = 0;
                                                     } else if (a.resumeAt < 0) {
                                                         skipEvaluator.suppressManualIntro();
@@ -2428,6 +2490,7 @@ final class MobileInlinePlayer {
                                                 });
                                         bindInlineRuntimeListeners(
                                                 mp, ep, actualPlan, effective, serial);
+                                        mp.setHlsResumeHint(a.resumeAt);
                                         mp.prepareAsync();
                                     } catch (Throwable prepErr) {
                                         if (player == mp) {
@@ -2544,7 +2607,7 @@ final class MobileInlinePlayer {
                     org.json.JSONObject sub = subs.optJSONObject(i);
                     if (sub == null || sub.optString("url").trim().isEmpty()) continue;
                     String id = sub.optString("id", "").trim();
-                    if (id.startsWith("marco_ext_sub_") || id.startsWith("marco_ai_sub_")) {
+                    if (id.startsWith("marco_ext_sub_")) {
                         inlineSubtitlePrefApplied = true;
                         return;
                     }
@@ -2593,7 +2656,9 @@ final class MobileInlinePlayer {
         final Cms.Site siteSnap = site;
         final Cms.Video videoSnap = video;
         final Cms.Line lineSnap = activeLine;
-        MoviePlayer.OnBufferingListener buffering = buf ->
+        MoviePlayer.OnBufferingListener buffering = buf -> {
+                if (closed || player != mp || serial != loadSerial) return;
+                updateBufferingStatus(buf);
                 MobileVodRecovery.event(a, mp, siteSnap, buf,
                     () -> !closed && serial == loadSerial && player == mp && a.inlinePlayer == this
                             && a.foreground && prepared && !userPaused && !pausedForBackground && !userSeeking,
@@ -2616,6 +2681,7 @@ final class MobileInlinePlayer {
                             return;
                         }
                     });
+        };
         mp.setOnBufferingListener(buffering);
         if (mp.isBuffering()) buffering.onBufferingChanged(true);
         applyInlineSubtitleStyle();
@@ -2714,6 +2780,7 @@ final class MobileInlinePlayer {
                                         boolean needsCookieSync =
                                                 !a.privateMode
                                                         && !dk.isEmpty()
+                                                        && !MobileWebsiteDriveAccess.managed(a, dk)
                                                         && NetdiskStore.isLoggedIn(a, dk)
                                                         && !NetdiskCookieSync
                                                                 .authorizedSiteAccounts(a, scope)
@@ -2968,7 +3035,9 @@ final class MobileInlinePlayer {
             flushHistoryProgress();
             Cms.Episode next = activeLine.episodes.get(idx + 1);
             a.resumeAt = 0;
+            lastManualSwitchMs = 0;
             startEpisode(site, video, activeLine, next, tmdbId, isTv, seasonNum, epNum + 1);
+            lastManualSwitchMs = 0;
             return true;
         }
         return false;
@@ -3128,7 +3197,7 @@ final class MobileInlinePlayer {
         } catch (Exception ignored) {
         }
         VideoOutput.RetainedSurface retained =
-                (live instanceof MpvPlayer && surfaceView != null)
+                (VideoOutput.canTransferTexture(live) && surfaceView != null)
                         ? surfaceView.detachTextureForHandoff()
                         : null;
         boolean compatibleOutput =
@@ -3432,6 +3501,11 @@ final class MobileInlinePlayer {
     }
 
     private void releaseInternalPlayer(boolean preserveLeasesForHandoff) {
+        if (pendingSwitch != null) {
+            a.ui.removeCallbacks(pendingSwitch);
+            pendingSwitch = null;
+        }
+        updateBufferingStatus(false);
         chromePlaying = false;
         a.ui.removeCallbacks(fadeChrome);
         danmu.release();
@@ -3547,11 +3621,14 @@ final class MobileInlinePlayer {
         if (a.player == null && !MobileFloatingMiniPlayer.isPlaying(a)) {
             a.getWindow().clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
         }
+        // A live player / source lease can outlive this layer. Its old output cannot.
+        if (surfaceView != null) {
+            surfaceView.discard();
+            surfaceView = null;
+            renderSurface = null;
+        }
         if (container != null && container.getParent() instanceof ViewGroup) {
             ((ViewGroup) container.getParent()).removeView(container);
-        }
-        if (!preserveLeasesForHandoff && surfaceView != null) {
-            surfaceView.release();
         }
         if (hostSlot != null) {
             hostSlot.setVisibility(View.GONE);

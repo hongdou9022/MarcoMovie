@@ -854,14 +854,9 @@ final class MobileShell {
         brandTitle.setTypeface(null, Typeface.BOLD);
         brandTitle.setSingleLine(!compactBrand);
         brandTitle.setMaxLines(compactBrand ? 2 : 1);
-        brandTitle.setContentDescription(a.privateMode ? "退出隐私空间" : "Marco Movie");
+        brandTitle.setContentDescription("CloudTV");
         brandRow.addView(brandTitle);
         brandRow.setMinimumHeight(a.dp(44));
-        brandRow.setOnClickListener(
-                v -> {
-                    if (a.privateMode) PrivacySpace.switchSpace(a, false);
-                    else PrivacySpace.logoTap(a);
-                });
         bar.addView(brandRow, new LinearLayout.LayoutParams(-2, -2));
 
         // Flexible middle slot: keeps `sitePill` right-aligned and guarantees it shrinks/truncates
@@ -1507,12 +1502,12 @@ final class MobileShell {
                     final int ticket = a.generation;
                     final HomeScreen.Snapshot cached =
                             siteSnapshot == null ? null : a.homeData.get(siteSnapshot.key);
-                    if (catSnapshot.isEmpty() && pageSnapshot == 1 && siteSnapshot != null) {
-                        commitLoadingSite(a, siteSnapshot.key);
-                    }
+                    final boolean guardHome =
+                            catSnapshot.isEmpty() && pageSnapshot == 1 && siteSnapshot != null;
                     a.submitPage(
                             () -> {
                                 try {
+                                    if (guardHome) commitLoadingSite(a, siteSnapshot.key);
                                     SourceEngine eng = a.engine(siteSnapshot);
                                     List<Cms.Category> cats = currentCategories;
                                     Cms.Listing list;
@@ -1722,7 +1717,7 @@ final class MobileShell {
                                                 loadMoreBtn.setText("点击重试");
                                             });
                                 } finally {
-                                    if (siteSnapshot != null
+                                    if (guardHome
                                             && siteSnapshot.key.equals(
                                                     a.prefs.getString(Prefs.LOADING_SITE, ""))) {
                                         commitLoadingSite(a, "");
@@ -2088,24 +2083,10 @@ final class MobileShell {
 
         ImageView logo = new ImageView(a);
         logo.setImageResource(R.drawable.logo_mark);
-        logo.setContentDescription(a.privateMode ? "退出隐私空间" : "Marco Movie");
-        logo.setOnClickListener(
-                v -> {
-                    if (a.privateMode) PrivacySpace.switchSpace(a, false);
-                    else PrivacySpace.logoTap(a);
-                });
+        logo.setContentDescription("CloudTV");
         card.addView(logo, new LinearLayout.LayoutParams(a.dp(64), a.dp(64)));
         a.gap(card, 12);
 
-        if (a.privateMode) {
-            addMobileActionBtn(
-                    card,
-                    "退出隐私空间",
-                    0xff1e2724,
-                    MainActivity.WHITE,
-                    () -> PrivacySpace.switchSpace(a, false));
-            a.gap(card, 12);
-        }
 
         TextView heading = a.text("把今晚，留给好故事。", 23, MainActivity.WHITE);
         heading.setTypeface(null, Typeface.BOLD);
@@ -2802,8 +2783,6 @@ final class MobileShell {
                                                     () -> {
                                                         if (searchTicket != searchSerial[0]
                                                                 || a.switchingPrivacy
-                                                                || a.privateMode
-                                                                        != PrivacySpace.active
                                                                 || a.isFinishing()
                                                                 || a.isDestroyed()) return;
                                                         completed[0]++;
@@ -3133,9 +3112,7 @@ final class MobileShell {
                                             .edit()
                                             .putString(
                                                     Prefs.LIVE_LAST_SOURCE_URL,
-                                                    sources.get(idx).url == null
-                                                            ? ""
-                                                            : sources.get(idx).url)
+                                                    sources.get(idx).selectionKey())
                                             .apply();
                                     loadSource[0].run();
                                 });
@@ -3909,7 +3886,11 @@ final class MobileShell {
 
     private static void commitLoadingSite(MainActivity a, String siteKey) {
         if (a == null || a.prefs == null) return;
-        a.prefs.edit().putString(Prefs.LOADING_SITE, siteKey == null ? "" : siteKey).commit();
+        if (!WorkerPreferences.persist(
+                a.prefs.edit().putString(Prefs.LOADING_SITE, siteKey == null ? "" : siteKey))
+                && siteKey != null && !siteKey.isEmpty()) {
+            throw new IllegalStateException("无法保存片源恢复标记，请重试");
+        }
     }
 
     private void styleLibraryPill(TextView pill, boolean active) {
@@ -4108,6 +4089,11 @@ final class MobileShell {
         static final int ICON_ASPECT_RATIO = 54;
         static final int ICON_SPEED_GAUGE = 55;
         static final int ICON_REPEAT_LOOP = 56;
+        static final int ICON_SEARCH_TAB = 57;
+        static final int ICON_PROFILE_TAB = 58;
+        static final int ICON_CAST_TAB = 59;
+        static final int ICON_PUSH_TAB = 60;
+        static final int ICON_HISTORY_TAB = 61;
 
         private final MainActivity a;
         private final int kind;
@@ -4122,6 +4108,19 @@ final class MobileShell {
         static int kindForSetting(String key, String title) {
             String k = key == null ? "" : key;
             String t = title == null ? "" : title;
+            if (k.equals("settings-home-tabs") || k.equals("setting-tv-home-tabs-shortcut")) return ICON_GRID_COLS;
+            if (k.equals("settings-account")) return ICON_PROFILE_TAB;
+            if (k.equals("settings-media")) return ICON_HERO_CARD;
+            if (k.equals("settings-lan")) return ICON_LINK_CODE;
+            if (k.equals("settings-storage")) return ICON_BACKUP_SAFE;
+            if (k.equals("tv-tab-nav-search")) return ICON_SEARCH_TAB;
+            if (k.equals("tv-tab-nav-favorites")) return ICON_PROFILE_TAB;
+            if (k.equals("tv-tab-nav-cast")) return ICON_CAST_TAB;
+            if (k.equals("tv-tab-nav-push")) return ICON_PUSH_TAB;
+            if (k.equals("tv-tab-nav-accounts")) return ICON_NETDISK;
+            if (k.equals("tv-tab-nav-history")) return ICON_HISTORY_TAB;
+            if (k.equals("tv-tab-nav-live")) return ICON_LIVE_TV;
+            if (k.equals("tv-tab-nav-sources")) return ICON_SOURCES;
             if (k.contains("settings-appearance")) return ICON_APPEARANCE;
             if (k.contains("settings-subtitle-danmu")
                     || k.contains("setting-danmu")
@@ -4227,6 +4226,7 @@ final class MobileShell {
                     badgeBg = 0x2606b6d4;
                     strokeColor = 0xff22d3ee;
                     break;
+                case ICON_HISTORY_TAB:
                 case ICON_NETDISK:
                 case ICON_PLUGIN_EXT:
                 case ICON_AUTO_NEXT:
@@ -4235,6 +4235,7 @@ final class MobileShell {
                     badgeBg = 0x2610b981;
                     strokeColor = 0xff34d399;
                     break;
+                case ICON_PROFILE_TAB:
                 case ICON_PLAYBACK:
                 case ICON_ENGINE_CORE:
                 case ICON_SPEED_GAUGE:
@@ -4246,6 +4247,7 @@ final class MobileShell {
                     badgeBg = 0x26f97316;
                     strokeColor = 0xfffb923c;
                     break;
+                case ICON_CAST_TAB:
                 case ICON_APPEARANCE:
                 case ICON_HDR_TUNNEL:
                 case ICON_UI_SCALE:
@@ -4270,6 +4272,7 @@ final class MobileShell {
                     badgeBg = 0x26eab308;
                     strokeColor = 0xfffacc15;
                     break;
+                case ICON_PUSH_TAB:
                 case ICON_DIAGNOSTIC_LOG:
                 case ICON_WALLPAPER:
                     badgeBg = 0x2614b8a6;
@@ -4304,6 +4307,31 @@ final class MobileShell {
             paint.setStrokeJoin(Paint.Join.ROUND);
 
             switch (kind) {
+                case ICON_HISTORY_TAB:
+                    c.drawCircle(cx, cy, a.dp(8), paint);
+                    c.drawLine(cx, cy - a.dp(5), cx, cy, paint);
+                    c.drawLine(cx, cy, cx + a.dp(4), cy + a.dp(2), paint);
+                    break;
+                case ICON_SEARCH_TAB:
+                    c.drawCircle(cx - a.dp(2), cy - a.dp(2), a.dp(6), paint);
+                    c.drawLine(cx + a.dp(2), cy + a.dp(2), cx + a.dp(8), cy + a.dp(8), paint);
+                    break;
+                case ICON_PROFILE_TAB:
+                    c.drawCircle(cx, cy - a.dp(4), a.dp(4), paint);
+                    c.drawArc(new RectF(cx - a.dp(8), cy + a.dp(3), cx + a.dp(8), cy + a.dp(14)),
+                            180, 180, false, paint);
+                    break;
+                case ICON_CAST_TAB:
+                    c.drawRoundRect(new RectF(cx - a.dp(9), cy - a.dp(7), cx + a.dp(9), cy + a.dp(4)),
+                            a.dp(2), a.dp(2), paint);
+                    c.drawLine(cx - a.dp(5), cy + a.dp(8), cx + a.dp(5), cy + a.dp(8), paint);
+                    break;
+                case ICON_PUSH_TAB:
+                    c.drawLine(cx, cy - a.dp(8), cx, cy + a.dp(3), paint);
+                    c.drawLine(cx - a.dp(5), cy - a.dp(2), cx, cy + a.dp(3), paint);
+                    c.drawLine(cx + a.dp(5), cy - a.dp(2), cx, cy + a.dp(3), paint);
+                    c.drawLine(cx - a.dp(8), cy + a.dp(7), cx + a.dp(8), cy + a.dp(7), paint);
+                    break;
                 case ICON_SOURCES:
                     {
                         // 3D stacked layers

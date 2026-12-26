@@ -88,66 +88,149 @@ final class TvScopedFavorite {
     }
 
     static boolean selected(MainActivity a, Cms.Site site, String id) {
-        String favorites = a.prefs.getString(Prefs.FAVORITES, "[]");
-        if (site == null) return false;
-        if (Favorites.contains(favorites, site.key, id)) return true;
-        if (!favorites.contains("@ct_library-only")) return false;
-        try {
-            TvScopedFavorite scope = ViewingLibrary.favoriteScope(a, site.key);
-            if (scope == null) return false;
-            List<Member> targets = scope.members(site, id);
-            if (targets != null) for (Member target : targets) {
-                if (Favorites.contains(favorites, scope.library, target.id)) return true;
-            }
-        } catch (Exception unavailable) { /* no confirmed owner */ }
-        return false;
+        return site != null && Favorites.contains(a.prefs.getString(Prefs.FAVORITES, "[]"), site.key, id);
     }
 
-    boolean choose(Cms.Site site, Cms.Video video, Changed changed) throws Exception {
-        List<Member> targets = members(site, video.id);
-        if (targets == null) return false;
-        if (targets.isEmpty()) { a.toast("此来源待核实，暂不更改收藏"); return true; }
-        String current = a.prefs.getString(Prefs.FAVORITES, "[]");
-        String[] labels = new String[targets.size()];
-        boolean[] selected = new boolean[labels.length];
-        for (int i = 0; i < labels.length; i++) {
-            Member target = targets.get(i);
-            selected[i] = Favorites.contains(current, library, target.id);
-            labels[i] = (selected[i] ? "取消收藏 · " : "加入收藏 · ")
-                    + TvSourceEditor.sourceName(target.source, target.media);
+    // One binding per button. A push may bind its prepared video twice before first paint.
+    static final class Selection {
+        private int serial;
+        private Cms.Site pendingSite;
+        private String pendingId, pendingList;
+
+        void cancel() {
+            serial++;
+            pendingSite = null;
+            pendingId = pendingList = null;
         }
+
+        void bind(MainActivity a, Cms.Site site, String id, boolean direct, Changed changed) {
+            String list = a.prefs.getString(Prefs.FAVORITES, "[]");
+            if (site != null && site == pendingSite && id != null && id.equals(pendingId)
+                    && list.equals(pendingList)) return;
+            cancel();
+            changed.refresh(direct);
+            if (direct || site == null || id == null || !list.contains("@ct_library-only")) return;
+            final TvScopedFavorite scope;
+            try { scope = ViewingLibrary.favoriteScope(a, site.key); }
+            catch (Exception stale) { return; }
+            if (scope == null) return;
+            pendingSite = site;
+            pendingId = id;
+            pendingList = list;
+            int ticket = serial;
+            Object screen = a.current;
+            ViewingLibrary.readFavorite(() -> {
+                boolean found = false;
+                try {
+                    List<Member> items = scope.members(site, id);
+                    if (items != null) for (Member item : items) {
+                        if (Favorites.contains(list, scope.library, item.id)) { found = true; break; }
+                    }
+                } catch (Exception stale) { /* keep the direct result */ }
+                boolean value = found;
+                a.ui.post(() -> {
+                    if (ticket != serial) return;
+                    cancel();
+                    if (!scope.current(screen, site)) return;
+                    if (!list.equals(a.prefs.getString(Prefs.FAVORITES, "[]"))) {
+                        bind(a, site, id, selected(a, site, id), changed);
+                    } else if (value) changed.refresh(true);
+                });
+            });
+        }
+    }
+
+    private boolean current(Object screen, Cms.Site site) {
+        try {
+            guard.check();
+            return a.current == screen && !a.isFinishing() && !a.isDestroyed()
+                    && CloudTvManagedSites.managed(a, site);
+        } catch (Exception stale) {
+            return false;
+        }
+    }
+
+    private void notice(Object screen, Cms.Site site, String message) {
+        a.ui.post(() -> { if (current(screen, site)) a.toast(message); });
+    }
+
+    void choose(Cms.Site site, Cms.Video video, Changed changed, Runnable plain) {
         Object screen = a.current;
-        new TvWebsiteDialog(a).setTitle("选择收藏的影片 · 各版本共用").setItems(labels, (d, i) -> {
+        String vod = video.id;
+        String poster = video.poster == null ? "" : video.poster;
+        ViewingLibrary.readFavorite(() -> {
             try {
-                if (screen != a.current || a.isFinishing() || a.isDestroyed()) return;
-                Member shown = targets.get(i);
-                List<Member> latest = members(site, video.id);
+                List<Member> targets = members(site, vod);
+                if (targets == null) {
+                    a.ui.post(() -> { if (current(screen, site)) plain.run(); });
+                    return;
+                }
+                if (targets.isEmpty()) {
+                    notice(screen, site, "此来源待核实，暂不更改收藏");
+                    return;
+                }
+                String favorites = a.prefs.getString(Prefs.FAVORITES, "[]");
+                String[] labels = new String[targets.size()];
+                boolean[] selected = new boolean[labels.length];
+                for (int i = 0; i < labels.length; i++) {
+                    Member target = targets.get(i);
+                    selected[i] = Favorites.contains(favorites, library, target.id);
+                    labels[i] = (selected[i] ? "取消收藏 · " : "加入收藏 · ")
+                            + TvSourceEditor.sourceName(target.source, target.media);
+                }
+                a.ui.post(() -> {
+                    if (!current(screen, site)) return;
+                    new TvWebsiteDialog(a).setTitle("选择收藏的影片 · 各版本共用").setItems(labels, (d, i) -> {
+                        if (current(screen, site))
+                            confirm(screen, site, vod, poster, targets.get(i), selected[i], changed);
+                    }).show();
+                });
+            } catch (Exception stale) {
+                notice(screen, site, "收藏或来源已变化，请重新选择");
+            }
+        });
+    }
+
+    private void confirm(Object screen, Cms.Site site, String vod, String poster,
+                         Member shown, boolean selected, Changed changed) {
+        // Re-read the exact source and media revisions on the same writer as projection.
+        ViewingLibrary.afterHistory(() -> {
+            try {
+                if (!current(screen, site)) return;
+                List<Member> latest = members(site, vod);
                 if (latest != null) for (Member m : latest) {
                     if (!m.same(shown)) continue;
                     Cms.Video entry = new Cms.Video();
                     entry.id = m.id;
                     entry.title = m.media.getString("title");
-                    entry.poster = video.poster == null ? "" : video.poster;
+                    entry.poster = poster;
                     entry.year = m.media.isNull("year") ? "" : m.media.optString("year");
                     JSONObject ids = m.media.optJSONObject("externalIds");
                     entry.doubanId = ids == null ? "" : ids.optString("douban");
                     synchronized (raw) {
-                        guard.check();
+                        if (!current(screen, site)) return;
                         String now = a.prefs.getString(Prefs.FAVORITES, "[]");
-                        if (Favorites.contains(now, library, m.id) != selected[i]) throw new IOException();
-                        if (!selected[i] && Favorites.read(now).size() >= Favorites.LIMIT) {
-                            a.toast("收藏已满，请先取消部分收藏"); return;
+                        if (Favorites.contains(now, library, m.id) != selected) throw new IOException();
+                        if (!selected && Favorites.read(now).size() >= Favorites.LIMIT) {
+                            notice(screen, site, "收藏已满，请先取消部分收藏"); return;
                         }
                         a.prefs.edit().putString(Prefs.FAVORITES, Favorites.toggle(now, library, entry)).apply();
                     }
-                    CloudSyncDialog.onFavoriteToggled(a, library, m.id, !selected[i]);
-                    changed.refresh(selected(a, site, video.id));
+                    String saved = a.prefs.getString(Prefs.FAVORITES, "[]");
+                    if (Favorites.contains(saved, library, m.id) == selected) throw new IOException();
+                    boolean any = Favorites.contains(saved, site.key, vod);
+                    for (Member item : latest) if (Favorites.contains(saved, library, item.id)) any = true;
+                    final boolean active = any;
+                    a.ui.post(() -> {
+                        if (!current(screen, site)) return;
+                        CloudSyncDialog.onFavoriteToggled(a, library, m.id, !selected);
+                        changed.refresh(active);
+                    });
                     return;
                 }
                 throw new IOException();
-            } catch (Exception stale) { a.toast("收藏或来源已变化，请重新选择"); }
-        }).show();
-        return true;
+            } catch (Exception stale) { notice(screen, site, "收藏或来源已变化，请重新选择"); }
+        });
     }
 
     private Cms.Site available(JSONObject src) {
@@ -184,24 +267,42 @@ final class TvScopedFavorite {
         a.openListing(site, listing);
     }
 
-    boolean recover(Favorites.Entry favorite) throws Exception {
+    private static long recoverySerial; // UI thread only
+
+    boolean recover(Favorites.Entry favorite, Runnable missing) {
         if (!library.equals(favorite.site)) return false;
-        List<Member> options = routes(favorite.id);
-        if (options.isEmpty()) return false;
-        if (options.size() == 1) { open(favorite, options.get(0)); return true; }
-        String[] labels = new String[options.size()];
-        for (int i = 0; i < labels.length; i++) {
-            Member option = options.get(i);
-            labels[i] = TvSourceEditor.sourceName(option.source, option.media);
-        }
-        new TvWebsiteDialog(a).setTitle("选择已核实的来源").setItems(labels, (d,i) -> {
-            try {
-                for (Member item : routes(favorite.id)) {
-                    if (item.same(options.get(i))) { open(favorite, item); return; }
-                }
-                throw new IOException();
-            } catch (Exception stale) { a.toast("来源已变化，请重新选择"); }
-        }).show();
+        loadRoutes(favorite, missing, a.current, ++recoverySerial, null);
         return true;
+    }
+
+    private void loadRoutes(Favorites.Entry favorite, Runnable missing, Object screen, long ticket, Member shown) {
+        ViewingLibrary.readFavorite(() -> {
+            List<Member> rows;
+            try { rows = routes(favorite.id); }
+            catch (Exception stale) { rows = null; }
+            final List<Member> options = rows;
+            a.ui.post(() -> {
+                if (ticket != recoverySerial || a.current != screen || a.isDestroyed() || a.isFinishing()) return;
+                try { guard.check(); } catch (Exception stale) { return; }
+                try {
+                    if (options == null) throw new IOException();
+                    if (shown != null) {
+                        for (Member item : options) if (item.same(shown)) { open(favorite, item); return; }
+                        throw new IOException();
+                    }
+                    if (options.isEmpty()) { missing.run(); return; }
+                    if (options.size() == 1) { open(favorite, options.get(0)); return; }
+                    String[] labels = new String[options.size()];
+                    for (int i = 0; i < labels.length; i++) {
+                        Member option = options.get(i);
+                        labels[i] = TvSourceEditor.sourceName(option.source, option.media);
+                    }
+                    new TvWebsiteDialog(a).setTitle("选择已核实的来源").setItems(labels, (d,i) -> {
+                        if (ticket == recoverySerial && a.current == screen)
+                            loadRoutes(favorite, missing, screen, ticket, options.get(i));
+                    }).show();
+                } catch (Exception stale) { a.toast("来源已变化，请重新选择"); }
+            });
+        });
     }
 }

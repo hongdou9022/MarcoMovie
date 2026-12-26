@@ -1865,7 +1865,7 @@ final class SettingsScreen {
                 Prefs.VIDEO_OUTPUT,
                 new String[] {"保真输出 · HDR 与流畅度优先", "兼容输出 · 支持应用内调色"},
                 new int[] {0, 1},
-                0);
+                VideoOutput.defaultMode(a));
         ints(
                 "播放器",
                 Prefs.PLAYER_ENGINE,

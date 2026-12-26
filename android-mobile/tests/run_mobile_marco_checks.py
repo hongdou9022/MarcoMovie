@@ -20,7 +20,7 @@ def tool(name):
     return shutil.which(name) or name
 
 
-sources = [MOBILE / "MobileMarcoCodec.java", MOBILE / "MobileMarcoClient.java"]
+sources = [MOBILE / "MobileMarcoCodec.java", MOBILE / "MobileMarcoClient.java", MOBILE / "MobileAccountOrigin.java"]
 sources += [TV / f"{name}.java" for name in
             ("MarcoRemoteCodec", "MarcoRemoteCert", "MarcoRemoteServer", "MarcoRemoteMovieModel")]
 sources += [TEST / "MobileMarcoTvHarness.java", TEST / "MobileMarcoClientChecks.java"]

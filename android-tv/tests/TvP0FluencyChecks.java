@@ -579,11 +579,22 @@ public final class TvP0FluencyChecks {
                 "Round7 shouldDeferBackgroundHomeReload defers passive TV Home reloads while scrolling, modal open, or recently interacting");
 
         String cloudSrc = readTvSrc("CloudSyncDialog.java");
+        String viewingSrc = readTvSrc("ViewingLibrary.java");
+        String projection = viewingSrc.substring(viewingSrc.indexOf("private void project()"),
+                viewingSrc.indexOf("private static Set<String> orderPlaybackBoundaries("));
         String sourceCtrlSrc = readTvSrc("SourceController.java");
         String sourcePickerSrc = readTvSrc("SourcePicker.java");
         String catalogSrc = readTvSrc("CatalogScreen.java");
         check(
-                cloudSrc.contains("act.applyBackgroundHomeDataSync(\"cloud_sync\", false)")
+                cloudSrc.contains("ViewingLibrary.show(a, onUpdated)")
+                        && projection.contains("!fav && !previous.equals(projected)")
+                        && projection.contains("historyChanged |= projectHidden(ed, setting+key(")
+                        && projection.contains("historyChanged |= projectHidden(ed, setting+cardRef(")
+                        && projection.indexOf("WorkerPreferences.persist(ed)") >= 0
+                        && projection.indexOf("WorkerPreferences.persist(ed)")
+                                < projection.indexOf("if (historyChanged && screen != null) a.ui.post(")
+                        && projection.contains("a.foreground && currentScreen(screen) && a.current.retainedHome != null")
+                        && projection.contains("a.applyBackgroundHomeDataSync(\"viewing_library\", false)")
                         && cloudSrc.contains("a.deferBackgroundHomeAction(")
                         && sourceCtrlSrc.contains("a.deferBackgroundHomeAction(")
                         && sourceCtrlSrc.contains("a.applyBackgroundHomeDataSync(")

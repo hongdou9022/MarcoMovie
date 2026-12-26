@@ -85,14 +85,12 @@ public final class LiveReReviewProbe extends Instrumentation {
             MainActivity a = activity;
             SharedPreferences originalPrefs = a.prefs;
             Cms.Config originalConfig = a.config;
-            boolean originalPrivateMode = a.privateMode;
             try {
                 runOnMainSync(
                         () -> {
                             if (a.startupIntro != null) a.startupIntro.cancel();
                             a.config = new Cms.Config();
                             a.prefs = fixturePrefs;
-                            a.privateMode = true;
                             if (!coldOnly)
                                 LivePreferences.setGroupCustomOrderKeys(
                                         a, FIRST_GROUP, Collections.emptyList());
@@ -129,7 +127,6 @@ public final class LiveReReviewProbe extends Instrumentation {
                             a.releasePlayer();
                             a.prefs = originalPrefs;
                             a.config = originalConfig;
-                            a.privateMode = originalPrivateMode;
                             a.getWindow()
                                     .clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
                         });

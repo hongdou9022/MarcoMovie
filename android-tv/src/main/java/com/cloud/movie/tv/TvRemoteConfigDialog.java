@@ -133,7 +133,7 @@ final class TvRemoteConfigDialog {
                                 + "• 多仓管理：批量粘贴导入仓库、启停/刷新/切换子仓库\n"
                                 + "• 源管理：搜索筛选、切换当前源、置顶/改分组/编辑/删改恢复\n"
                                 + "• 一键核验与清理：并发检测全源耗时、清理失效源与电视缓存\n"
-                                + "• 全部电视设置：TMDB Key、播放解码、弹幕字幕、外观与云同步",
+                                + "• 电视设置：播放解码、弹幕字幕、外观与云同步",
                         12.5f,
                         0xffcbd6e6);
         features.setLineSpacing(a.dp(3), 1.05f);
@@ -425,10 +425,6 @@ final class TvRemoteConfigDialog {
             s.put("live_udpxy_url", safeStr(all, Prefs.LIVE_UDPXY_URL, ""));
             s.put("live_high_quality", safeBool(all, Prefs.LIVE_HIGH_QUALITY, true));
             s.put("live_merge_sources", safeBool(all, Prefs.LIVE_MERGE_SOURCES, true));
-            // TMDB
-            s.put("tmdb_api_key", TvTmdbArtworkClient.getApiKey(a));
-            s.put("tmdb_api_proxy", TvTmdbArtworkClient.getApiProxy(a));
-            s.put("tmdb_image_proxy", TvTmdbArtworkClient.getImageProxy(a));
             // Playback
             s.put("auto_next", safeBool(all, Prefs.AUTO_NEXT, true));
             s.put("aspect", safeInt(all, Prefs.ASPECT, 0));
@@ -1050,7 +1046,7 @@ final class TvRemoteConfigDialog {
                         }
                         ed.apply();
 
-                        // Dedicated stores: PlayerHudPrefs, TMDB, Danmu, UpdateManager
+                        // Dedicated stores: PlayerHudPrefs, Danmu, UpdateManager
                         if (body.has("player_skip_countdown")) {
                             PlayerHudPrefs.setSkipCountdownEnabled(
                                     a, body.optBoolean("player_skip_countdown", true));
@@ -1062,21 +1058,6 @@ final class TvRemoteConfigDialog {
                         if (body.has("player_start_spec_hud")) {
                             PlayerHudPrefs.setStartSpecHudEnabled(
                                     a, body.optBoolean("player_start_spec_hud", true));
-                        }
-                        if (body.has("tmdb_api_key")
-                                || body.has("tmdb_api_proxy")
-                                || body.has("tmdb_image_proxy")) {
-                            TvTmdbArtworkClient.saveConfig(
-                                    a,
-                                    body.has("tmdb_api_key")
-                                            ? body.optString("tmdb_api_key", "")
-                                            : TvTmdbArtworkClient.getApiKey(a),
-                                    body.has("tmdb_api_proxy")
-                                            ? body.optString("tmdb_api_proxy", "")
-                                            : TvTmdbArtworkClient.getApiProxy(a),
-                                    body.has("tmdb_image_proxy")
-                                            ? body.optString("tmdb_image_proxy", "")
-                                            : TvTmdbArtworkClient.getImageProxy(a));
                         }
                         if (body.has("danmu_enabled")
                                 || body.has("danmu_server_urls")
@@ -1182,15 +1163,5 @@ final class TvRemoteConfigDialog {
             }
         }
 
-        @Override
-        public JSONObject handleTmdbTest(JSONObject body) throws Exception {
-            String key = body.optString("apiKey", "").trim();
-            String proxy = body.optString("apiProxy", "").trim();
-            boolean connected = TvTmdbArtworkClient.testConnectivity(key, proxy);
-            return new JSONObject()
-                    .put("ok", true)
-                    .put("connected", connected)
-                    .put("detail", TvTmdbArtworkClient.getLastProbeError());
-        }
     }
 }

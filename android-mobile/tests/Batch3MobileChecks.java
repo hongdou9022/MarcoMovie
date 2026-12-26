@@ -1003,10 +1003,8 @@ public final class Batch3MobileChecks {
         check(got416, "P5: HTTP 416 surfaced explicitly for partial reset");
 
         // Mobile channel check retained
-        String mobileApkUrl =
-                "https://github.com/Pilipala9919/MarcoMovie/releases/download/android-mobile-v0.7.1/MarcoMovie-0.7.1-android-mobile.apk";
-        String tvApkUrl =
-                "https://github.com/Pilipala9919/MarcoMovie/releases/download/android-tv-v0.7.1/MarcoMovie-0.7.1-android-tv.apk";
+        String mobileApkUrl = UpdatePolicy.artifact("0.7.1", true, testAbi());
+        String tvApkUrl = UpdatePolicy.artifact("0.7.1", false, testAbi());
         String dummySha = sha256Hex("valid-mobile-apk".getBytes(StandardCharsets.UTF_8));
         UpdatePolicy.validate(
                 101, "0.7.1", 23, 1024, dummySha, mobileApkUrl, false, "stable", true);
@@ -1025,18 +1023,11 @@ public final class Batch3MobileChecks {
         final byte[] fullPayload = new byte[100_000];
         for (int i = 0; i < fullPayload.length; i++) fullPayload[i] = (byte) ((i * 31) & 0xff);
         final String fullSha = sha256Hex(fullPayload);
-        final JSONObject releaseJson =
-                new JSONObject()
-                        .put("schema", 1)
-                        .put("platform", "android-mobile")
-                        .put("versionCode", 101)
-                        .put("versionName", "0.7.1")
-                        .put("minSdk", 23)
-                        .put("size", fullPayload.length)
-                        .put("sha256", fullSha)
-                        .put("url", mobileApkUrl)
-                        .put("githubUrl", mobileApkUrl)
-                        .put("prerelease", false);
+        final JSONObject releaseJson = makeDedicatedMobileFeed("0.7.1", 101, 23)
+                .put("channel", "stable");
+        releaseJson.getJSONObject("artifacts").getJSONObject(testAbi())
+                .put("size", fullPayload.length)
+                .put("sha256", fullSha);
         final UpdateManager.Release release =
                 new UpdateManager.Release(releaseJson, "stable", true);
 
@@ -1127,7 +1118,7 @@ public final class Batch3MobileChecks {
                 });
 
         // 3f. Complete temp file with EXPIRED digest (corrupt bytes) -> deletes part & redownloads
-        // from mirror[0]!
+        // from the process-specific CloudTV artifact.
         byte[] corruptFull = Arrays.copyOf(fullPayload, fullPayload.length);
         corruptFull[0] ^= 0x55;
         runUpdateScenario(
@@ -1147,21 +1138,21 @@ public final class Batch3MobileChecks {
                 });
 
         runUpdateScenario(
-                new File(workDir, "u-mirror-fallback"),
+                new File(workDir, "u-same-abi-retry"),
                 release,
                 fullPayload,
                 0,
                 fullSha,
                 fullPayload.length + UpdatePolicy.SPACE_RESERVE_BYTES,
-                "offline-mirror",
+                "retry-once",
                 false,
                 (ok, err, mgr, offsets) ->
                         check(
                                 ok
-                                        && offsets.equals(Arrays.asList(0L, 0L, 0L))
+                                        && offsets.equals(Arrays.asList(0L, 0L))
                                         && mgr.apk().isFile()
                                         && fullSha.equals(UpdateManager.sha(mgr.apk())),
-                                "P5: mobile mirror retries fall back to the same verified GitHub release"));
+                                "P5: transient failure retries the same verified CloudTV release once"));
         // 3g. Bad signature -> rejected, temp deleted, release.apk NOT created!
         runUpdateScenario(
                 new File(workDir, "u-bad-signer"),
@@ -1249,12 +1240,10 @@ public final class Batch3MobileChecks {
         UpdateManager.Connector mockConn =
                 (address, offset) -> {
                     seenOffsets.add(offset);
-                    if ("offline-mirror".equals(mode)) {
-                        if (address.equals(release.downloads[0]))
-                            throw new IOException("mirror offline");
-                        if (!address.equals(release.downloads[1]) || seenOffsets.size() != 3)
-                            throw new AssertionError("Unexpected mobile fallback " + address);
-                    }
+                    if (release.downloads.length != 1 || !address.equals(release.url))
+                        throw new AssertionError("Unexpected mobile artifact " + address);
+                    if ("retry-once".equals(mode) && seenOffsets.size() == 1)
+                        throw new IOException("temporary outage");
                     if ("416-then-200".equals(mode) && offset > 0) {
                         return mockHttpConnection(416, null, -1, new byte[0]);
                     }
@@ -1299,7 +1288,7 @@ public final class Batch3MobileChecks {
     private static HttpURLConnection mockHttpConnection(
             final int status, final String contentRange, final long contentLen, final byte[] body)
             throws IOException {
-        return new HttpURLConnection(new URL("https://marcotv.wlj9919.top/movie/test.apk")) {
+        return new HttpURLConnection(new URL(UpdatePolicy.artifact("0.7.1", true, testAbi()))) {
             @Override
             public void disconnect() {}
 
@@ -1421,6 +1410,12 @@ public final class Batch3MobileChecks {
         File mediaDir = new File(args[0]);
         File workDir = new File(args[1]);
         File srcRoot = new File(args[2]);
+        if (args.length == 4 && "--updates-only".equals(args[3])) {
+            testP5LowSpaceUpdateResume(workDir);
+            testP7UpdaterFalseUpToDateAndAutoCheck(workDir, srcRoot);
+            System.out.println(checks + " mobile updater checks passed, ABI " + testAbi());
+            return;
+        }
         testP1EngineAndLifecycle(srcRoot);
         testP2HlsSeparatedAudio(mediaDir, workDir);
         testP3IntroDbV4Semantics(srcRoot);
@@ -1465,26 +1460,28 @@ public final class Batch3MobileChecks {
         };
     }
 
+    private static String testAbi() {
+        return android.os.Process.is64Bit() ? "arm64-v8a" : "armeabi-v7a";
+    }
+
     private static JSONObject makeDedicatedMobileFeed(String version, int code, int minSdk)
             throws Exception {
-        String name = "MarcoMovie-" + version + "-android-mobile.apk";
-        String sha = new String(new char[64]).replace('\0', 'b');
+        JSONObject artifacts = new JSONObject();
+        for (String abi : new String[] {"arm64-v8a", "armeabi-v7a"}) {
+            artifacts.put(abi, new JSONObject()
+                    .put("size", 1024L)
+                    .put("sha256", new String(new char[64]).replace('\0',
+                            "arm64-v8a".equals(abi) ? 'a' : 'b'))
+                    .put("url", UpdatePolicy.artifact(version, true, abi)));
+        }
         return new JSONObject()
-                .put("schema", 1)
+                .put("schema", 2)
+                .put("channel", "preview")
                 .put("platform", "android-mobile")
                 .put("versionName", version)
                 .put("versionCode", code)
                 .put("minSdk", minSdk)
-                .put("size", 1024L)
-                .put("sha256", sha)
-                .put("url", UpdatePolicy.MIRROR + name)
-                .put(
-                        "githubUrl",
-                        "https://github.com/Pilipala9919/MarcoMovie/releases/download/android-mobile-v"
-                                + version
-                                + "/"
-                                + name)
-                .put("prerelease", false)
+                .put("artifacts", artifacts)
                 .put("notes", "Mobile " + version);
     }
 
@@ -1512,32 +1509,14 @@ public final class Batch3MobileChecks {
         MapPrefs prefsA = new MapPrefs();
         prefsA.edit().putInt("installed_code", 130).apply();
         final List<String> requestedA = new java.util.ArrayList<>();
-        byte[] legacyFrozenBytes =
-                new JSONObject()
-                        .put("schema", 1)
-                        .put("versionCode", 50)
-                        .put("versionName", "0.5.0")
-                        .put("minSdk", 23)
-                        .put("prerelease", false)
-                        .put(
-                                "mobile",
-                                new JSONObject()
-                                        .put("size", 59823888L)
-                                        .put("sha256", new String(new char[64]).replace('\0', 'c'))
-                                        .put("url", UpdatePolicy.downloads("0.5.0", true)[1]))
-                        .toString()
-                        .getBytes(StandardCharsets.UTF_8);
+        List<String> onlyPreview = Arrays.asList(UpdatePolicy.feeds("preview", true));
         UpdateManager mgrA =
                 new UpdateManager(
                         ctxA,
                         prefsA,
                         (address, offset) -> {
                             requestedA.add(address);
-                            if (UpdatePolicy.isLegacyFeedUrl(address)) {
-                                return mockHttpConnection(
-                                        200, null, legacyFrozenBytes.length, legacyFrozenBytes);
-                            }
-                            throw new IOException("transient mirror/github error");
+                            throw new IOException("temporary feed failure");
                         },
                         File::getUsableSpace,
                         (c, f, r) -> {},
@@ -1548,13 +1527,8 @@ public final class Batch3MobileChecks {
                     "P7: fresh UpdateManager starts CHECK_IDLE and auto-checks on screen open");
             mgrA.check(true);
             awaitUpdateIdle(mgrA);
-            boolean hitLegacy = false;
-            for (String u : requestedA) {
-                if (UpdatePolicy.isLegacyFeedUrl(u)) hitLegacy = true;
-            }
             check(
-                    !hitLegacy
-                            && requestedA.size() == 2
+                    requestedA.equals(onlyPreview)
                             && mgrA.checkState == UpdateManager.CHECK_FAILED
                             && !mgrA.message.contains("最新")
                             && mgrA.shouldAutoCheckOnOpen(),
@@ -1591,10 +1565,6 @@ public final class Batch3MobileChecks {
                         prefsA2,
                         (address, offset) -> {
                             requestedA2.add(address);
-                            if (UpdatePolicy.isLegacyFeedUrl(address)) {
-                                return mockHttpConnection(
-                                        200, null, legacyFrozenBytes.length, legacyFrozenBytes);
-                            }
                             throw new IOException("offline");
                         },
                         File::getUsableSpace,
@@ -1608,12 +1578,8 @@ public final class Batch3MobileChecks {
                     "P7: disk-restored offer starts CHECK_UPDATE_AVAILABLE and refreshes once on open");
             mgrA2.checkOnScreenOpen();
             awaitUpdateIdle(mgrA2);
-            boolean hitLegacy2 = false;
-            for (String u : requestedA2) {
-                if (UpdatePolicy.isLegacyFeedUrl(u)) hitLegacy2 = true;
-            }
             check(
-                    !hitLegacy2
+                    requestedA2.equals(onlyPreview)
                             && mgrA2.available != null
                             && "0.7.31".equals(mgrA2.available.version)
                             && mgrA2.checkState == UpdateManager.CHECK_UPDATE_AVAILABLE,
@@ -1622,8 +1588,9 @@ public final class Batch3MobileChecks {
             mgrA2.worker.shutdownNow();
         }
 
-        // 7a3. Legacy device (installedCode <= 50) still rejects non-newer legacy fallback after
-        //      dedicated failure, so an error cannot be disguised as "up to date".
+        // 7a3. An obsolete schema from the current endpoint must fail even on an old client.
+        byte[] oldSchema = makeDedicatedMobileFeed("0.7.31", 131, 23)
+                .put("schema", 1).toString().getBytes(StandardCharsets.UTF_8);
         File dirA3 = new File(base, "legacy-old-device");
         dirA3.mkdirs();
         Context ctxA3 =
@@ -1643,11 +1610,7 @@ public final class Batch3MobileChecks {
                         ctxA3,
                         new MapPrefs(),
                         (address, offset) -> {
-                            if (UpdatePolicy.isLegacyFeedUrl(address)) {
-                                return mockHttpConnection(
-                                        200, null, legacyFrozenBytes.length, legacyFrozenBytes);
-                            }
-                            throw new IOException("dedicated unavailable");
+                            return mockHttpConnection(200, null, oldSchema.length, oldSchema);
                         },
                         File::getUsableSpace,
                         (c, f, r) -> {},
@@ -1657,7 +1620,7 @@ public final class Batch3MobileChecks {
             awaitUpdateIdle(mgrA3);
             check(
                     mgrA3.checkState == UpdateManager.CHECK_FAILED && mgrA3.available == null,
-                    "P7: installedCode=50 rejects non-newer legacy fallback after dedicated feed failure");
+                    "P7: schema 1 cannot advertise a new package to an older installation");
         } finally {
             mgrA3.worker.shutdownNow();
         }
@@ -1703,15 +1666,13 @@ public final class Batch3MobileChecks {
                                     now + UpdateManager.OPEN_RECHECK_COOLDOWN_MS + 1_000L)
                             && mgrB.shouldAutoCheckOnOpen(now - 5_000L),
                     "P7: verified up-to-date honors 30s open cooldown and handles backwards wall-clock jump");
-            // Same-value setPreferGithub is a no-op; switching route clears cooldown
-            mgrB.setPreferGithub(false);
             check(
-                    !mgrB.shouldAutoCheckOnOpen(now + 5_000L),
-                    "P7: no-op setPreferGithub preserves cooldown");
-            mgrB.setPreferGithub(true);
+                    !mgrB.setChannel("mirror") && !mgrB.shouldAutoCheckOnOpen(now + 5_000L),
+                    "P7: unknown channels preserve existing cooldown");
             check(
-                    mgrB.shouldAutoCheckOnOpen(now + 5_000L),
-                    "P7: real route switch clears cooldown for immediate recheck");
+                    mgrB.setChannel("stable") && "stable".equals(mgrB.channel())
+                            && mgrB.shouldAutoCheckOnOpen(now + 5_000L),
+                    "P7: changing channel clears cooldown for immediate recheck");
             // Explicit "off" mode suppresses auto-check on open
             mgrB.setMode("off");
             check(
@@ -1865,7 +1826,8 @@ public final class Batch3MobileChecks {
             File readyApk = mgrE.apk();
             readyApk.getParentFile().mkdirs();
             Files.write(readyApk.toPath(), new byte[1024]);
-            prefsE.edit().putString("download_sha", offerJson.getString("sha256")).apply();
+            prefsE.edit().putString("download_sha", offerJson.getJSONObject("artifacts")
+                    .getJSONObject(testAbi()).getString("sha256")).apply();
             check(
                     mgrE.ready()
                             && !mgrE.shouldAutoCheckOnOpen(

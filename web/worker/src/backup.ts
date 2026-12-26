@@ -113,13 +113,19 @@ async function write(e: Environ, userId: string, state: State, plan: ReturnType<
       ...assignTags(e, chunk, "feed"));
   }
   for (const chunk of batches(plan.lines)) {
-    statements.push(sql(e, `INSERT INTO lines(id,kind,feed_id,identity,name,payload,enabled,ordinal,priority_override,remark)
+    // A backup may restore a recycled ID only to its original logical line.
+    statements.push(sql(e,`INSERT INTO catalog_mutation_guards(token,ok)
+      SELECT ?,0 WHERE EXISTS(SELECT 1 FROM json_each(?) j JOIN recycled_lines r
+        ON r.id=j.value->>'$.id' OR (r.feed_id=j.value->>'$.feedId' AND r.identity=j.value->>'$.identity')
+        WHERE r.id!=j.value->>'$.id' OR r.kind!=j.value->>'$.kind' OR r.feed_id IS NOT j.value->>'$.feedId'
+          OR r.identity!=j.value->>'$.identity')`,id(),chunk),
+      sql(e, `INSERT INTO lines(id,kind,feed_id,identity,name,payload,enabled,ordinal,priority_override,remark)
       SELECT value->>'$.id',value->>'$.kind',value->>'$.feedId',value->>'$.identity',
         value->>'$.payload.name',value->>'$.payload',value->>'$.enabled',value->>'$.ordinal',
         value->>'$.priorityOverride',value->>'$.remark' FROM json_each(?) WHERE true
       ON CONFLICT(id) DO UPDATE SET name=excluded.name,payload=excluded.payload,enabled=excluded.enabled,
         ordinal=excluded.ordinal,priority_override=excluded.priority_override,remark=excluded.remark`, chunk),
-      sql(e, `INSERT INTO line_flags(user_id,line_id,enabled)
+      sql(e, `INSERT OR IGNORE INTO line_flags(user_id,line_id,enabled)
         SELECT d.user_id,j.value->>'$.id',j.value->>'$.enabled' FROM category_defaults d JOIN json_each(?) j
         WHERE d.follow=0 AND d.category=j.value->>'$.kind' AND j.value->>'$.fresh'=1`, chunk),
       sql(e, `DELETE FROM site_configs WHERE line_id IN

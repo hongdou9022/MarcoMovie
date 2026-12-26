@@ -75,6 +75,7 @@ final class MobileWatchPage {
         LinearLayout alternatives=row();
         alternatives.setGravity(Gravity.CENTER);
         retry=stageButton("重试",() -> { if (alive()) {a.resumeAt=0;a.refresh();} });
+        retry.setVisibility(View.GONE);
         alternatives.addView(retry,box(px(76),px(38)));
         alternative=stageButton("切换线路",pick);
         alternatives.addView(alternative,box(px(120),px(38)));
@@ -88,6 +89,18 @@ final class MobileWatchPage {
         FrameLayout.LayoutParams corner=new FrameLayout.LayoutParams(px(48),px(48),Gravity.TOP|Gravity.LEFT);
         corner.topMargin=a.statusBarHeight();
         stage.addView(leave,corner);
+        // The inline player owns all controls while mounted. Its video surface may be
+        // transparent during decoder handoff. Keep the resolver and its buttons out
+        // of both the visible stack and accessibility navigation until it unmounts.
+        slot.setOnHierarchyChangeListener(new ViewGroup.OnHierarchyChangeListener() {
+            private void sync() {
+                int visibility = slot.getChildCount() == 0 ? View.VISIBLE : View.GONE;
+                waiting.setVisibility(visibility);
+                leave.setVisibility(visibility);
+            }
+            @Override public void onChildViewAdded(View parent, View child) { sync(); }
+            @Override public void onChildViewRemoved(View parent, View child) { sync(); }
+        });
         stage.addView(slot,new FrameLayout.LayoutParams(-1,-1));
         scroll=new ScrollView(a);
         scroll.setVerticalScrollBarEnabled(false);
@@ -289,6 +302,7 @@ final class MobileWatchPage {
         }
         busy.setText(clean(video.title));
         status.setText(line==null?"未找到可播放的剧集":episode==null?"请重新选择剧集":"正在准备播放…");
+        retry.setVisibility(line==null ? View.VISIBLE : View.GONE);
         boolean select=line!=null && episode==null;
         alternative.setText(select?"选集":"切换线路");
         alternative.setOnClickListener(v -> { if (select) allEpisodes(); else route.run(); });
@@ -304,13 +318,14 @@ final class MobileWatchPage {
     void failure(String message) {
         if (!alive()) return;
         started=false;
+        retry.setVisibility(View.VISIBLE);
         status.setVisibility(View.VISIBLE);
         status.setText(TextUtils.isEmpty(message) || message.contains("下方网页")
                 ? "未获取到播放地址，请重试或切换线路" : message);
     }
 
     void accountRequired(boolean signedIn) {
-        alternative.setText(signedIn ? "刷新网站线路" : "登录网站账号");
+        alternative.setText(signedIn ? "刷新网站线路" : "登录大会员账号");
         alternative.setOnClickListener(view -> {
             if (!alive()) return;
             if (signedIn) CloudTvMobilePanel.refresh(a, true);
@@ -347,6 +362,7 @@ final class MobileWatchPage {
         if (!alive() || !video.lines.contains(next) || index<0 || index>=next.episodes.size()) return;
         if (!CloudTvManagedSites.playable(a,site)) {a.toast("线路已更新，请重新选择");return;}
         started=true;
+        retry.setVisibility(View.GONE);
         line=next; at=index; episode=next.episodes.get(index);
         MobileDetailScreen.playSelection(a,site,video,line,episode,index,position,landscape,switchLine);
     }

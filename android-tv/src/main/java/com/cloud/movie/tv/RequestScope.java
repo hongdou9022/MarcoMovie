@@ -126,6 +126,12 @@ final class RequestScope {
         if (scope != null) scope.connections.remove(connection);
     }
 
+    // Stop new work immediately and close potentially blocking sockets off the UI thread.
+    void cancelAsync() {
+        cancelled = true;
+        CLOSER.execute(this::cancel);
+    }
+
     void cancel() {
         cancelled = true;
         for (HttpURLConnection connection : connections)

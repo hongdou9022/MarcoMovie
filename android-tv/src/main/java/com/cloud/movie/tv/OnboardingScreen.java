@@ -1081,9 +1081,9 @@ public final class OnboardingScreen extends FrameLayout {
                         zh ? "第 3 幕 · 网站同步与局域网" : "Act 3 · Multi-Device Sync",
                         zh ? "历史、收藏与进度跨端同步" : "Sync History, Favorites & Progress",
                         zh
-                                ? "使用网站账号同步收藏、观看历史与播放进度，"
+                                ? "使用大会员账号同步收藏、观看历史与播放进度，"
                                       + "也可使用同一局域网内的点对点直连。隐私空间与网盘/Emby 登录凭据始终保持本机隔离。"
-                                : "Sync viewing data using your website account, or use"
+                                : "Sync viewing data using your VIP account, or use"
                                       + " cloud-free LAN peer-to-peer transfer. Privacy space and"
                                       + " netdisk/Emby credentials remain strictly device-local.");
 

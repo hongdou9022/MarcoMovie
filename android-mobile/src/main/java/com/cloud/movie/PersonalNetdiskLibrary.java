@@ -2016,6 +2016,7 @@ final class PersonalNetdiskLibrary {
                                 && host.endsWith(".quark.cn");
                 conn = ProxyAddress.openHttpConnection(url);
                 conn.setInstanceFollowRedirects(false);
+                conn.setUseCaches(false);
                 conn.setConnectTimeout(4000);
                 conn.setReadTimeout(4000);
                 conn.setRequestMethod("GET");
@@ -3115,9 +3116,44 @@ final class PersonalNetdiskLibrary {
     // Lease Wrapping & Live Account Guard
     // =========================================================================
 
+    // Do not expose website credentials to the episode/quality JSON or to a media player
+    // that can follow arbitrary redirects. Only the guarded loopback lease may send them.
+    static List<PlayVariant> websiteVariants(String provider, List<PlayVariant> variants)
+            throws IOException {
+        List<PlayVariant> clean = new ArrayList<>();
+        for (PlayVariant variant : variants) {
+            java.net.URI uri;
+            try {
+                uri = new java.net.URI(variant.url);
+            } catch (java.net.URISyntaxException invalid) {
+                continue;
+            }
+            if (!"https".equalsIgnoreCase(uri.getScheme()) || uri.getHost() == null
+                    || uri.getUserInfo() != null || (uri.getPort() != -1 && uri.getPort() != 443))
+                continue;
+            String host = uri.getHost().toLowerCase(Locale.ROOT);
+            boolean official = ("quark".equals(provider) && host.endsWith(".quark.cn"))
+                    || ("uc".equals(provider) && host.endsWith(".uc.cn"))
+                    || ("baidu".equals(provider) && host.endsWith(".baidu.com"));
+            Map<String,String> safe = new LinkedHashMap<>();
+            for (Map.Entry<String,String> header : variant.headers.entrySet()) {
+                if (CloudMediaProxy.isSensitiveHeader(header.getKey())
+                        && !(official && clean.isEmpty() && variant.useProxy)) continue;
+                safe.put(header.getKey(), header.getValue());
+            }
+            clean.add(new PlayVariant(variant.name, variant.url, safe, variant.useProxy));
+        }
+        if (clean.isEmpty()) throw new PersonalCloudException(
+                "resolve_failed", "未获取到安全的 HTTPS 播放地址", false);
+        return clean;
+    }
+
     private ResolvedMedia wrapWithLease(
             final String provider, CloudItem item, List<PlayVariant> variants) throws IOException {
         final String activeAccountId = NetdiskStore.getAccountId(store, provider);
+        boolean website = store.websiteManaged(provider)
+                || ("uc".equals(provider) && store.websiteManaged(NetdiskStore.DRIVE_UC_TV));
+        if (website) variants = websiteVariants(provider, variants);
         PlayVariant primary = variants.get(0);
         CloudMediaProxy.Lease lease = null;
         String effectiveUrl = primary.url;
@@ -3137,6 +3173,7 @@ final class PersonalNetdiskLibrary {
             lease = proxy.createLease(primary.url, primary.headers, guard);
             effectiveUrl = proxy.leaseUrl(lease);
             effectiveHeaders = Collections.emptyMap();
+            if (website) variants.set(0, new PlayVariant(primary.name, effectiveUrl, effectiveHeaders, true));
         }
 
         return new ResolvedMedia(
@@ -3192,6 +3229,7 @@ final class PersonalNetdiskLibrary {
         try {
             conn.setRequestMethod(method);
             conn.setInstanceFollowRedirects(false);
+            conn.setUseCaches(false);
             conn.setConnectTimeout(15_000);
             conn.setReadTimeout(20_000);
             if (headers != null) {
@@ -4098,6 +4136,7 @@ final class PersonalNetdiskLibrary {
             try {
                 conn.setRequestMethod("GET");
                 conn.setInstanceFollowRedirects(false);
+                conn.setUseCaches(false);
                 conn.setConnectTimeout(15_000);
                 conn.setReadTimeout(25_000);
                 boolean sendAuth = true;

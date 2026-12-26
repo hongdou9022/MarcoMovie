@@ -41,7 +41,6 @@ public final class PlayerLockChecks {
             tv.formFactor = TvLayoutPolicy.FORM_TV;
             tv.usableWidth = 1920;
             tv.usableHeight = 1080;
-            tv.privateMode = true;
             MainActivity.Screen playerScreen = new MainActivity.Screen(() -> {});
             playerScreen.player = true;
             tv.current = playerScreen;
@@ -69,7 +68,6 @@ public final class PlayerLockChecks {
             phone.formFactor = TvLayoutPolicy.FORM_PHONE;
             phone.usableWidth = 2400;
             phone.usableHeight = 1080;
-            phone.privateMode = true;
             phone.prepared = true;
             phone.playing = true;
             phone.controlsVisible = true;
@@ -181,7 +179,6 @@ public final class PlayerLockChecks {
             tablet.formFactor = TvLayoutPolicy.FORM_TABLET;
             tablet.usableWidth = 800;
             tablet.usableHeight = 1280;
-            tablet.privateMode = true;
             MainActivity.Screen playerScreen = new MainActivity.Screen(() -> {});
             playerScreen.player = true;
             tablet.current = playerScreen;
@@ -210,7 +207,6 @@ public final class PlayerLockChecks {
             phone.formFactor = TvLayoutPolicy.FORM_PHONE;
             phone.usableWidth = 2400;
             phone.usableHeight = 1080;
-            phone.privateMode = true;
 
             final int[] detailRenders = {0};
             MainActivity.Screen detailScreen = new MainActivity.Screen(() -> detailRenders[0]++);

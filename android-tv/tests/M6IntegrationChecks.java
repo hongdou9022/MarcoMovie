@@ -324,6 +324,16 @@ final class M6IntegrationChecks {
         String mainSrc = readSrc(root, tvDir + "MainActivity.java");
         String regSrc = readSrc(root, tvDir + "TvSettingsRegistry.java");
         String setSrc = readSrc(root, tvDir + "SettingsScreen.java");
+        String account = readSrc(root, tvDir + "TvAccountPage.java");
+        String mediaPanel = account.substring(account.indexOf("} else if (section == MEDIA) {"),
+                account.indexOf("} else if (section == DEVICES || section == REVOKE) devices();"));
+        check(mediaPanel.contains("网站管理员统一配置，所有账号共用")
+                        && !mediaPanel.contains("仅当前账号生效")
+                        && mediaPanel.contains("TvTmdbArtworkClient.statusSummary(a), PURPLE, null)")
+                        && mediaPanel.contains("刷新网站配置")
+                        && mediaPanel.contains("this::refresh")
+                        && !mediaPanel.contains("EditText"),
+                "TV metadata shows the shared administrator configuration with read-only status and refresh");
         String hostSrc = readSrc(root, tvDir + "TvDetailHost.java");
         String detSrc = readSrc(root, tvDir + "TvV17DetailScreen.java");
         String miniSrc = readSrc(root, tvDir + "MiniDetails.java");
@@ -356,14 +366,14 @@ final class M6IntegrationChecks {
                                 TvSettingsRegistry.categoryIdForRowTag("settings-tmdb-artwork")),
                 "TvSettingsRegistry registers settings-tmdb-artwork under CAT_MEDIA");
         check(
-                setSrc.contains("TvTmdbArtworkClient.showSettingsDialog(a, a::refresh)")
+                setSrc.contains("TvAccountPage.openMedia(a)") && !setSrc.contains("tmdbArtworkDialog")
                         && setSrc.contains("\"极简无框影院（默认）\"")
                         && setSrc.contains("\"专业双层无大框仪表面板\"")
                         && setSrc.contains("modernStyle ? \"极简无框影院\" : \"专业双层无大框仪表面板\"")
                         && setSrc.contains("\"顶部极简顶栏（推荐）\"")
                         && setSrc.contains("\"左侧悬浮图标轨\"")
                         && setSrc.contains("final TextView caption = tv ? null :"),
-                "SettingsScreen integrates TMDB QR settings, R3 HUD labels, R6 dock labels, and removes duplicate TV toggle captions");
+                "SettingsScreen integrates website-only TMDB status, R3 HUD labels, R6 dock labels, and removes duplicate TV toggle captions");
 
         // 3. Artwork passthrough & TvArtisticTitleView mounting (R2 + R3 + R4)
         check(

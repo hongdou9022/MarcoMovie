@@ -10,10 +10,10 @@ final class TvSetupGuide {
 
     enum Page {
         SUBSCRIPTION(
-                "网站订阅", "登录网站账号", "使用网站为当前账号分配的订阅线路。",
-                new String[] {"打开「设置 → 账号与设备」", "输入网站地址并登录", "选择网站线路，返回首页浏览"},
-                "SUBSCRIPTIONS", "Sign in to your website", "Use the catalog assigned to your account.",
-                new String[] {"Settings → Account & Devices", "Enter your website address and sign in", "Choose a catalog and return Home"}),
+                "网站订阅", "登录大会员账号", "管理员请登录网页端。电视端使用大会员账号获取订阅线路。",
+                new String[] {"打开「设置 → 账号与设备」", "用已登录的手机扫码，或手动登录", "选择网站线路，返回首页浏览"},
+                "SUBSCRIPTIONS", "Sign in with a VIP account", "Use a VIP account on TV. Admins sign in on the website.",
+                new String[] {"Settings → Account & Devices", "Scan with your signed-in phone or sign in manually", "Choose a catalog and return Home"}),
         EMBY(
                 "个人媒体库",
                 "连接 Emby",
@@ -31,9 +31,9 @@ final class TvSetupGuide {
                 }),
         LIVE(
                 "电视频道", "观看直播", "直播频道随网站订阅更新。",
-                new String[] {"登录网站账号", "在「账号与设备」刷新订阅", "打开「直播」选择可用频道"},
+                new String[] {"登录大会员账号", "在「账号与设备」刷新订阅", "打开「直播」选择可用频道"},
                 "LIVE CHANNELS", "Watch live TV", "Channels come from your website subscription.",
-                new String[] {"Sign in to your website", "Refresh your subscription in Account & Devices", "Open Live and choose a channel"}),
+                new String[] {"Sign in with a VIP account", "Refresh your subscription in Account & Devices", "Open Live and choose a channel"}),
         NETDISK(
                 "网盘与账号",
                 "配置网盘",
@@ -50,7 +50,7 @@ final class TvSetupGuide {
                     "For AList, use Mount AList Drive"
                 }),
         WEBDAV(
-                "观看历史", "跨设备续播", "登录同一网站账号后，可同步收藏、历史与播放进度。",
+                "观看历史", "跨设备续播", "登录同一大会员账号后，可同步收藏、历史与播放进度。",
                 new String[] {"打开「设置 → 账号与设备」", "使用与手机相同的账号登录", "打开「我的 → 观看历史」继续播放"},
                 "WATCH HISTORY", "Continue watching", "Your website account keeps favorites, history and progress in sync.",
                 new String[] {"Settings → Account & Devices", "Sign in with the same account as on your phone", "Open My → Watch History to resume"});

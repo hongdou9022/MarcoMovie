@@ -2426,7 +2426,7 @@ public final class MpvPlayer extends MoviePlayer {
                     if (sub == null || sub.optString("url", "").trim().isEmpty()) continue;
                     if (firstValidSubIdx < 0) firstValidSubIdx = i;
                     String sid = sub.optString("id", "").trim();
-                    if (sid.startsWith("marco_ext_sub_") || sid.startsWith("marco_ai_sub_")) {
+                    if (sid.startsWith("marco_ext_sub_")) {
                         preferredSubIdx = i;
                     }
                 }
@@ -2512,7 +2512,6 @@ public final class MpvPlayer extends MoviePlayer {
     public void bindSubtitles(final SubtitleOverlayView view, final SubtitleListener textCallback) {
         // libmpv renders styled ASS/SRT/PGS subtitles natively on its GPU output.
         if (view != null) {
-            view.setLiveOverrideText(null);
             view.setCues(Collections.emptyList());
         }
         setSubtitleListener(textCallback);
@@ -3738,8 +3737,6 @@ public final class MpvPlayer extends MoviePlayer {
                     notifyBufferingChanged(false);
                     surfaceFrameCount.set(0L);
                     eofReached = false;
-                    activeAppAiTrackSid = -1;
-                    activeAppAiTrackUri = "";
                     cacheEndMs = 0;
                     positionSec = 0;
                     durationSec = 0;
@@ -4232,56 +4229,9 @@ public final class MpvPlayer extends MoviePlayer {
         return sb.toString();
     }
 
-    private volatile int activeAppAiTrackSid = -1;
-    private volatile String activeAppAiTrackUri = "";
-
-    static boolean isAppGeneratedAiMpvTrack(JSONObject track, int activeAiSid, String activeAiUri) {
-        if (track == null || !track.optBoolean("external", false)) return false;
-        int id = track.optInt("id", -1);
-        if (activeAiSid > 0 && id == activeAiSid) return true;
-        String extFile = track.optString("external-filename", "").trim();
-        return activeAiUri != null && !activeAiUri.isEmpty() && activeAiUri.equals(extFile);
-    }
-
-    @Override
-    public boolean isAppGeneratedAiSubtitleTrack(int trackIndex) {
-        if (trackIndex < 0) return false;
-        final int sid = activeAppAiTrackSid;
-        final String uriStr = activeAppAiTrackUri;
-        if (sid <= 0 && (uriStr == null || uriStr.isEmpty())) return false;
-        return onMain(
-                () -> {
-                    List<JSONObject> tracks = mpvTracks(C.TRACK_TYPE_TEXT);
-                    if (trackIndex >= tracks.size()) return false;
-                    return isAppGeneratedAiMpvTrack(tracks.get(trackIndex), sid, uriStr);
-                });
-    }
-
-    /**
-     * Pure-JVM deduplication planner for libmpv external subtitle upsert: emits {@code sub-remove}
-     * ONLY for prior external matching/app-AI tracks (never removing embedded source tracks that
-     * merely carry an "AI " title prefix) followed by a single {@code sub-add ... select} command
-     * so progressive updates and cache hits never duplicate subtitle tracks or trigger reload.
-     */
+    /** Remove only a prior external track at the same path, never a same-named source track. */
     static List<String[]> planExternalSubtitleUpsertCommands(
             List<JSONObject> existingSubTracks, String targetUri, String trackName) {
-        return planExternalSubtitleUpsertCommands(
-                existingSubTracks,
-                targetUri,
-                trackName,
-                -1,
-                "",
-                AiSubtitleTranslator.AI_TRACK_NAME.equals(
-                        trackName == null ? "" : trackName.trim()));
-    }
-
-    static List<String[]> planExternalSubtitleUpsertCommands(
-            List<JSONObject> existingSubTracks,
-            String targetUri,
-            String trackName,
-            int priorAiSid,
-            String priorAiUri,
-            boolean appGeneratedAi) {
         List<String[]> cmds = new ArrayList<>();
         if (targetUri == null || targetUri.trim().isEmpty()) return cmds;
         String safeUri = targetUri.trim();
@@ -4299,12 +4249,7 @@ public final class MpvPlayer extends MoviePlayer {
                         !extFile.isEmpty()
                                 && (extFile.equals(safeUri)
                                         || sameSubtitleTargetPath(extFile, safeUri));
-                // Strictly replace ONLY the exact same file URI OR a track confirmed to be our
-                // prior app-generated AI track (by recorded SID/URI). Never remove same-named
-                // source external tracks or user-imported tracks.
-                boolean priorAppAi =
-                        appGeneratedAi && isAppGeneratedAiMpvTrack(t, priorAiSid, priorAiUri);
-                if (sameFile || priorAppAi) {
+                if (sameFile) {
                     cmds.add(new String[] {"sub-remove", Integer.toString(id)});
                 }
             }
@@ -4319,16 +4264,9 @@ public final class MpvPlayer extends MoviePlayer {
     }
 
     @Override
-    public boolean upsertAiGeneratedSubtitle(
-            Uri subtitle, String name, String mime, boolean reloadMediaSource, Runnable onMounted) {
-        return upsertExternalSubtitleInternal(subtitle, name, mime, onMounted, true);
-    }
-
-    @Override
     public boolean upsertExternalSubtitle(
             Uri subtitle, String name, String mime, boolean reloadMediaSource, Runnable onMounted) {
-        AiSubtitleTranslator.cancelActiveTranslation();
-        return upsertExternalSubtitleInternal(subtitle, name, mime, onMounted, false);
+        return upsertExternalSubtitleInternal(subtitle, name, mime, onMounted);
     }
 
     private static boolean sameSubtitleTargetPath(String a, String b) {
@@ -4347,7 +4285,7 @@ public final class MpvPlayer extends MoviePlayer {
     }
 
     private boolean upsertExternalSubtitleInternal(
-            Uri subtitle, String name, String mime, Runnable onMounted, boolean appGeneratedAi) {
+            Uri subtitle, String name, String mime, Runnable onMounted) {
         return onMain(
                 () -> {
                     checkState();
@@ -4358,10 +4296,7 @@ public final class MpvPlayer extends MoviePlayer {
                             planExternalSubtitleUpsertCommands(
                                     mpvTracks(C.TRACK_TYPE_TEXT),
                                     mpvTarget,
-                                    name,
-                                    activeAppAiTrackSid,
-                                    activeAppAiTrackUri,
-                                    appGeneratedAi);
+                                    name);
                     for (String[] cmd : cmds) {
                         MPVLib.command(cmd);
                     }
@@ -4384,11 +4319,8 @@ public final class MpvPlayer extends MoviePlayer {
                         }
                     }
                     if (matchedSid <= 0) {
-                        if (!appGeneratedAi) {
-                            throw new IllegalStateException(
-                                    "MPV 未能加载该字幕文件，请检查字幕格式或切换 Media3 播放器。");
-                        }
-                        return false;
+                        throw new IllegalStateException(
+                                "MPV 未能加载该字幕文件，请检查字幕格式或切换 Media3 播放器。");
                     }
                     if (!matchedSelected) {
                         try {
@@ -4396,13 +4328,8 @@ public final class MpvPlayer extends MoviePlayer {
                         } catch (Throwable ignored) {
                         }
                     }
-                    if (appGeneratedAi) {
-                        activeAppAiTrackUri = mpvTarget;
-                        activeAppAiTrackSid = matchedSid;
-                    }
                     try {
-                        String trackId =
-                                (appGeneratedAi ? "marco_ai_sub_" : "marco_ext_sub_") + matchedSid;
+                        String trackId = "marco_ext_sub_" + matchedSid;
                         MoviePlayer.upsertSubtitleTrackJson(
                                 options,
                                 rawUriStr,

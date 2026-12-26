@@ -202,7 +202,9 @@ final class MobileDetailRoutePicker {
         List<Cms.Site> secondary = new ArrayList<>();
         Set<String> seenKeys = new LinkedHashSet<>();
         for (Cms.Site cand : allSites) {
-            if (cand == null) {
+            // Only automated film/TV matching uses this candidate set. Manual entry
+            // from the website source picker and an ordinary keyword search remain independent.
+            if (cand == null || isNonFilmEntertainmentSite(cand)) {
                 continue;
             }
             String k = cand.key == null ? "" : cand.key;
@@ -300,7 +302,7 @@ final class MobileDetailRoutePicker {
         if (drive.isEmpty() && !NetdiskStore.isExtendedNetdiskLine(line)) {
             return true;
         }
-        return !drive.isEmpty() && isDriveReadySafe(a, drive);
+        return !drive.isEmpty() && AccountPanel.isDriveReadyForLine(a, site, drive);
     }
 
     static boolean isPlayableWithoutUnconfiguredNetdisk(
@@ -389,7 +391,7 @@ final class MobileDetailRoutePicker {
     private static boolean hasAnyConfiguredNetdiskSafe(MainActivity a) {
         if (a == null) return false;
         try {
-            if (NetdiskStore.loggedInCount(a) > 0 || NetdiskStore.hasUcTvCredential(a)) {
+            if (NetdiskStore.loggedInCount(a) > 0) {
                 return true;
             }
             for (String dk : REAL_CLOUD_DRIVE_KEYS) {

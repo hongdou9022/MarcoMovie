@@ -41,7 +41,98 @@ public final class CloudSyncChecks {
         return bos.toByteArray();
     }
 
+    private static void testLanAccountBoundary() throws Exception {
+        JSONArray rows = new JSONArray();
+        JSONObject markers = new JSONObject();
+        for (String site : Arrays.asList("public", "ct@current@one", "ct@other@two", "ct_unattributed")) {
+            rows.put(new JSONObject().put("site", site).put("id", "1").put("title", site)
+                    .put("updated", 1000L).put("position", 42).put("duration", 400));
+            markers.put("add:" + site + "\n1", 1000L);
+            markers.put("hist:" + site + "\n2", 2000L);
+            markers.put("fav:" + site + "\n2", 2000L);
+        }
+        String exported = CloudSync.exportPayload(rows.toString(), rows.toString(), markers.toString(),
+                null, false, 3000L);
+        JSONObject out = new JSONObject(exported);
+        check(!exported.contains("ct@") && !exported.contains("ct_") &&
+                out.getJSONArray("favorites").length() == 1 && out.getJSONArray("watch_history").length() == 1 &&
+                out.getJSONObject("tombstones").length() == 3, "LAN export omits account rows and markers");
+        rows.put(new JSONObject().put("site_key", "ct@own@alias").put("id","alias"));
+        rows.put(new JSONObject().put("siteKey", "ct_unattributed").put("id","legacy"));
+        String peer = new JSONObject().put("history",rows).put("favorites",rows).put("tombstones",markers).toString();
+        for (boolean enabled : new boolean[]{true, false}) {
+            CloudSync.MergeResult merge = CloudSync.merge("[]", "[]", "", null, false, enabled, peer, 3000L);
+            String all = merge.historyJson + merge.favoritesJson + merge.tombstonesJson + merge.payloadJson;
+            check(!all.contains("ct@") && !all.contains("ct_") && merge.favoriteCount == (enabled ? 1 : 0)
+                    && merge.historyCount == (enabled ? 1 : 0), "LAN merge rejects website rows, aliases and markers, history=" + enabled);
+        }
+    }
+
+    private static void testExplicitLanRemoval() throws Exception {
+        String site = "local", key = site + "\n1";
+        JSONObject item = new JSONObject().put("site", site).put("id", "1").put("title","A")
+                .put("position", 100).put("duration", 400).put("updated", 9500L);
+        JSONArray protectedRows = new JSONArray();
+        for (String name : Arrays.asList("ct@current@site", "ct@other@site", "ct_unowned")) {
+            protectedRows.put(new JSONObject(item.toString()).put("site", name).put("unknown", "keep"));
+        }
+        String list = new JSONArray(protectedRows.toString()).put(item).toString();
+        String prior = new JSONObject().put("add:" + key, 9000L).put("fav:ct@current@site\n1", 1000L).toString();
+        String peer = CloudSync.exportPayload(list, list, prior, null, false, 10_000L);
+        WatchHistory.callOnStorageExecutor(() -> {
+            for (boolean favorite : new boolean[]{true,false}) {
+                String field = favorite ? Prefs.FAVORITES : Prefs.WATCH_HISTORY;
+                InMemorySharedPreferences raw = new InMemorySharedPreferences();
+                synchronized (raw) {
+                    raw.data.put(field, list);
+                    raw.data.put(Prefs.SYNC_TOMBSTONES, prior);
+                    Map<String,?> before = raw.getAll();
+                    for (String wrong : Arrays.asList("ct@current@site\n1", "ct_unowned\n1", "gone\n1")) {
+                        try {
+                            TvLanRemoval.delete(raw, favorite, Collections.singleton(wrong), 500L, () -> true);
+                            throw new AssertionError("accepted non-public or absent item");
+                        } catch (java.io.IOException expected) {}
+                        check(before.equals(raw.getAll()), "reject non-public or absent " + field);
+                    }
+                    AtomicInteger checks = new AtomicInteger();
+                    try {
+                        TvLanRemoval.delete(raw, favorite, Collections.singleton(key), 500L,
+                                () -> checks.getAndIncrement() == 0);
+                        throw new AssertionError("accepted stale callback");
+                    } catch (java.io.IOException expected) {}
+                    check(before.equals(raw.getAll()), "recheck session before committing " + field);
+                    raw.failWrite = true;
+                    try {
+                        TvLanRemoval.delete(raw, favorite, Collections.singleton(key), 500L, () -> true);
+                        throw new AssertionError("failed storage reported success");
+                    } catch (java.io.IOException expected) {}
+                    check(before.equals(raw.getAll()), "failed storage restores list and deletion markers " + field);
+                    raw.failWrite = false;
+                    TvLanRemoval.delete(raw, favorite, Collections.singleton(key), 500L, () -> true);
+                    check(protectedRows.toString().equals(raw.getString(field, "")),
+                            "preserve every account's row and extra fields " + field);
+                    String markers = raw.getString(Prefs.SYNC_TOMBSTONES, "");
+                    check(new JSONObject(markers).getLong("fav:ct@current@site\n1") == 1000L,
+                            "website marker unchanged " + field);
+                    CloudSync.MergeResult merged = CloudSync.merge("[]", "[]", markers, null, false, peer, 11_000L);
+                    CloudSync.MergeResult repeated = CloudSync.merge(merged.historyJson, merged.favoritesJson,
+                            merged.tombstonesJson, null, false, peer, 12_000L);
+                    check(repeated.historyCount == (favorite ? 1 : 0) && repeated.favoriteCount == (favorite ? 0 : 1),
+                            "two stale peer merges do not resurrect deleted " + field);
+                    CloudSync.MergeResult other = CloudSync.merge(new JSONArray().put(item).toString(),
+                            new JSONArray().put(item).toString(), prior, null, false, repeated.payloadJson, 13_000L);
+                    check(other.historyCount == repeated.historyCount && other.favoriteCount == repeated.favoriteCount,
+                            "second peer respects explicit " + field + " deletion");
+                }
+            }
+            return null;
+        });
+    }
+
     public static void main(String[] args) throws Exception {
+        android.os.Looper.getMainLooper();
+        testLanAccountBoundary();
+        testExplicitLanRemoval();
         testResolveWebdavFileUrlMatrix();
         testWebdavErrorDiagnostics();
         testHistoryFavoritesAndTombstones();
@@ -1131,6 +1222,7 @@ public final class CloudSyncChecks {
     private static final class InMemorySharedPreferences implements SharedPreferences {
         final Map<String, Object> data = new HashMap<>();
         final AtomicInteger corruptBackupWrites = new AtomicInteger();
+        boolean failWrite;
 
         @Override
         public Map<String, ?> getAll() {
@@ -1237,7 +1329,7 @@ public final class CloudSyncChecks {
                 @Override
                 public boolean commit() {
                     apply();
-                    return true;
+                    return !failWrite;
                 }
 
                 @Override
@@ -1283,7 +1375,6 @@ public final class CloudSyncChecks {
                                 .getMethod("allocateInstance", Class.class)
                                 .invoke(unsafe, MainActivity.class);
         activity.prefs = prefs;
-        activity.privateMode = false;
         return activity;
     }
 

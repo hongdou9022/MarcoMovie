@@ -42,6 +42,20 @@ public final class PlaybackRouteStats {
         return row != null ? row.optLong(0) : 0L;
     }
 
+    /** Merge two chronological histories, retaining at most the latest sample budget. */
+    public static JSONArray merge(JSONArray left, JSONArray right) {
+        JSONArray result = new JSONArray();
+        int a = 0, b = 0;
+        while (a < left.length() || b < right.length()) {
+            boolean takeLeft = b == right.length() || (a < left.length()
+                    && recordedAt(left, a) <= recordedAt(right, b));
+            int remaining = left.length() + right.length() - a - b;
+            Object row = takeLeft ? left.opt(a++) : right.opt(b++);
+            if (remaining <= MAX_ROWS) result.put(row);
+        }
+        return result;
+    }
+
     private static JSONArray append(SharedPreferences p, String key, long now, Object row) {
         JSONArray previous = load(p, key), kept = new JSONArray();
         for (int i = Math.max(0, previous.length() - MAX_ROWS + 1); i < previous.length(); i++) {

@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 export async function checkCatalogControls({call, db, check, admin, vip}) {
-  const at = admin.accessToken, vt = vip.accessToken;
+  const at = admin, vt = vip.accessToken;
   const batch = (body,token=at)=>call("/api/v2/admin/catalog/batch","PATCH",body,token);
   const catalog = async token => (await call("/api/v2/catalog","GET",undefined,token)).b;
   const site = async suffix => (await call("/api/v2/admin/sites","POST",{site:{

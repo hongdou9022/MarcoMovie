@@ -6487,22 +6487,22 @@ public final class MobileIos077ParityChecks {
 
         MobileDetailScreen.PrimaryPlayAction seriesMissingAct =
                 MobileDetailScreen.resolvePrimaryPlayAction(
-                        r11SeriesOnlyBaidu, 0, bmR11SeriesQuark, false, null, -1, false, 0);
+                        r11SeriesOnlyBaidu, 0, bmR11SeriesQuark, false, null, -1, 0);
         MobileDetailScreen.PrimaryPlayAction seriesUserBaiduAct =
                 MobileDetailScreen.resolvePrimaryPlayAction(
-                        r11SeriesOnlyBaidu, 0, bmR11SeriesQuark, true, r11BaiduS2, 1, false, 0);
+                        r11SeriesOnlyBaidu, 0, bmR11SeriesQuark, true, r11BaiduS2, 1, 0);
         MobileDetailScreen.PrimaryPlayAction seriesPresentQuarkAct =
                 MobileDetailScreen.resolvePrimaryPlayAction(
-                        r11SeriesHasQuark, 0, bmR11SeriesQuark, false, null, -1, false, 0);
+                        r11SeriesHasQuark, 0, bmR11SeriesQuark, false, null, -1, 0);
         MobileDetailScreen.PrimaryPlayAction movieMissingAct =
                 MobileDetailScreen.resolvePrimaryPlayAction(
-                        movieSameSiteOnlyBaidu, 0, bmMovieQuark, false, null, -1, false, 0);
+                        movieSameSiteOnlyBaidu, 0, bmMovieQuark, false, null, -1, 0);
         MobileDetailScreen.PrimaryPlayAction movieUserBaiduAct =
                 MobileDetailScreen.resolvePrimaryPlayAction(
-                        movieSameSiteOnlyBaidu, 0, bmMovieQuark, true, baiduMovieLine, 0, false, 0);
+                        movieSameSiteOnlyBaidu, 0, bmMovieQuark, true, baiduMovieLine, 0, 0);
         MobileDetailScreen.PrimaryPlayAction moviePresentQuarkAct =
                 MobileDetailScreen.resolvePrimaryPlayAction(
-                        movieSameSiteHasQuark, 0, bmMovieQuark, false, null, -1, false, 0);
+                        movieSameSiteHasQuark, 0, bmMovieQuark, false, null, -1, 0);
         check(
                 seriesMissingAct.requiresReselection
                         && MobileDetailScreen.RESELECT_BUTTON_TEXT.equals(
@@ -6542,10 +6542,10 @@ public final class MobileIos077ParityChecks {
         MobileDetailScreen.resetDetailSelectionState();
         MobileDetailScreen.PrimaryPlayAction cardTapQuarkEp1 =
                 MobileDetailScreen.resolvePrimaryPlayAction(
-                        r11SeriesHasQuark, 1, bmR11SeriesQuark, true, r11QuarkS2, 0, false, 0);
+                        r11SeriesHasQuark, 1, bmR11SeriesQuark, true, r11QuarkS2, 0, 0);
         MobileDetailScreen.PrimaryPlayAction cardTapBaiduEp1 =
                 MobileDetailScreen.resolvePrimaryPlayAction(
-                        r11SeriesOnlyBaidu, 0, bmR11SeriesQuark, true, r11BaiduS2, 0, false, 0);
+                        r11SeriesOnlyBaidu, 0, bmR11SeriesQuark, true, r11BaiduS2, 0, 0);
         Cms.Line r12AliS2 = new Cms.Line();
         r12AliS2.lineId = "阿里云·第二季";
         r12AliS2.name = "阿里云·第二季";
@@ -6562,7 +6562,7 @@ public final class MobileIos077ParityChecks {
         r12ThreeLine.lines.addAll(Arrays.asList(r11QuarkS2, r11BaiduS2, r12AliS2));
         MobileDetailScreen.PrimaryPlayAction aliEp2Act =
                 MobileDetailScreen.resolvePrimaryPlayAction(
-                        r12ThreeLine, 2, bmR11SeriesQuark, true, r12AliS2, 1, false, 0);
+                        r12ThreeLine, 2, bmR11SeriesQuark, true, r12AliS2, 1, 0);
         check(
                 !cardTapQuarkEp1.requiresReselection
                         && "第 1 集".equals(cardTapQuarkEp1.buttonLabel)
@@ -6628,16 +6628,16 @@ public final class MobileIos077ParityChecks {
         //     normal first open with no history still resolves directly to Ep 1 @ 0ms.
         MobileDetailScreen.PrimaryPlayAction awaitOtherHist =
                 MobileDetailScreen.resolvePrimaryPlayAction(
-                        r11SeriesHasQuark, 0, bmR11SeriesQuark, false, null, -1, true, false, 0);
+                        r11SeriesHasQuark, 0, bmR11SeriesQuark, false, null, -1, true, 0);
         MobileDetailScreen.PrimaryPlayAction awaitNoHist =
                 MobileDetailScreen.resolvePrimaryPlayAction(
-                        r11SeriesHasQuark, 0, null, false, null, -1, true, false, 0);
+                        r11SeriesHasQuark, 0, null, false, null, -1, true, 0);
         MobileDetailScreen.PrimaryPlayAction awaitMissingHist =
                 MobileDetailScreen.resolvePrimaryPlayAction(
-                        r11SeriesOnlyBaidu, 0, bmR11SeriesQuark, false, null, -1, true, false, 0);
+                        r11SeriesOnlyBaidu, 0, bmR11SeriesQuark, false, null, -1, true, 0);
         MobileDetailScreen.PrimaryPlayAction freshNoHist =
                 MobileDetailScreen.resolvePrimaryPlayAction(
-                        r11SeriesHasQuark, 0, null, false, null, -1, false, false, 0);
+                        r11SeriesHasQuark, 0, null, false, null, -1, false, 0);
         check(
                 awaitOtherHist.requiresReselection
                         && MobileDetailScreen.RESELECT_BUTTON_TEXT.equals(

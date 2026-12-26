@@ -8,6 +8,8 @@ import {capabilities} from "./library/service";
 import {LibraryFault} from "./library/model";
 import { clientRoutes, expire } from "./clients";
 import { mediaSettingsRoutes } from "./media-settings";
+import { driveQrRoutes } from "./drive-qr";
+import { driveSettingsRoutes } from "./drive-settings";
 import { subscriptions } from "./subscriptions";
 import { compensate } from "./publishing";
 import { cleanupObjects } from "./catalog-storage";
@@ -28,6 +30,8 @@ feedRoutes(app);
 backupRoutes(app);
 clientRoutes(app);
 mediaSettingsRoutes(app);
+driveSettingsRoutes(app);
+driveQrRoutes(app);
 libraryRoutes(app);
 app.get("/api/v2/me/capabilities", async (c) =>
   c.json({

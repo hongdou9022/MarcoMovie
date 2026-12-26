@@ -1,5 +1,6 @@
 import { isFeedUrl } from "./feed-url.mjs";
 import { nameFilter, selectLine } from "./domain.mjs";
+export { isLivePayload } from "./domain.mjs";
 
 // Public TVBox playlist addresses only. Keep every live field out of the VOD parser.
 // A signed playlist or login header cannot be safely published on a shareable link.
@@ -31,13 +32,7 @@ export function normalizeLive(raw, base = undefined) {
   return out;
 }
 
-// normalizeSite always constructs a fresh { name, type, api, ... } without a top-level url.
-// Preserve the existing flags, per-feed ownership and order rather than a parallel catalog.
-export function isLivePayload(payload) {
-  return typeof payload?.url === "string" && !Object.hasOwn(payload,"api");
-}
-
-export function appendLives(result, cfg, base, allow, deny, publishable, include = "") {
+export function appendLives(result, cfg, base, allow, deny, publishable, include = "", seenPlayback = new Set()) {
   const list = cfg.lives;
   if (list == null) return;
   if (!Array.isArray(list) || list.length > 500) throw Error("invalid_lives");
@@ -56,14 +51,6 @@ export function appendLives(result, cfg, base, allow, deny, publishable, include
       result.excluded.push({ name: "[已过滤的直播源]", reason:"sensitive" });
       continue;
     }
-    const identity = "live:" + (typeof item?.key === "string" && item.key.trim()
-      ? "key:" + item.key.trim() : "url:" + site.url);
-    const signature = JSON.stringify(site);
-    if (seen.has(identity)) {
-      if (seen.get(identity) !== signature) throw Error("duplicate_key");
-      continue;
-    }
-    seen.set(identity, signature);
-    selectLine(result, filter, identity, site);
+    selectLine(result, filter, item?.key, site, seen, seenPlayback);
   }
 }

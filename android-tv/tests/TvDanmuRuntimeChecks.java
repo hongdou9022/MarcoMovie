@@ -40,6 +40,16 @@ public final class TvDanmuRuntimeChecks {
     }
 
     private static void windows() throws Exception {
+        String canonical = "https://v.youku.com/v_show/id_Xabc_12==.html";
+        check(canonical.equals(TvDanmuRuntime.youkuWindowUrl("https://v.youku.com/video?vid=Xabc_12%3d%3D&from=360")));
+        check(canonical.equals(TvDanmuRuntime.youkuWindowUrl("https://v.youku.com/v_show/id_Xabc_12%3D%3D.html")));
+        check(URL.equals(TvDanmuRuntime.youkuWindowUrl(URL)));
+        for (String badVid : Arrays.asList("a&vid=b", "a%2Fb", "a%253d")) {
+            try {
+                TvDanmuRuntime.youkuWindowUrl("https://v.youku.com/video?vid=" + badVid);
+                throw new AssertionError("ambiguous Youku VID");
+            } catch (IOException expected) {}
+        }
         check(TvDanmuRuntime.supportsWindow(URL));
         check(TvDanmuRuntime.supportsWindow("https://v.qq.com/x/page/q0123456789.html"));
         check(TvDanmuRuntime.supportsWindow("https://v.qq.com/a?vid=q0123456789"));

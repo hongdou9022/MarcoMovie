@@ -62,7 +62,88 @@ public final class TvHistoryCacheAndSpeedChecks {
         return v.lines.get(0).episodes.size();
     }
 
+    private static void checkPublishedAlternate() throws Exception {
+        String owner = new String(new char[64]).replace((char) 0, 'a');
+        String prefix = "ct@" + owner + "@";
+        WatchHistory.Entry old = new WatchHistory.Entry();
+        old.site = prefix + "ct_A";
+        old.id = "42";
+        old.title = "电影甲";
+        old.tmdbKey = "movie:101";
+        old.doubanId = "1234567";
+        old.mediaYear = "2024";
+        old.line = "HD";
+        old.episode = "正片";
+        old.position = 120000;
+        old.duration = 300000;
+        old.updated = System.currentTimeMillis();
+        WatchHistory.Entry other = WatchHistory.cloneEntry(old);
+        other.site = prefix + "ct_B";
+        other.title = "电影乙";
+        other.tmdbKey = other.doubanId = other.mediaYear = "";
+        WatchHistory.PendingMigration pending =
+                new WatchHistory.PendingMigration(old.key(), other.site, old.id);
+        check(!pending.matchesSavedBookmark(other), "managed alternate cannot arm a destructive move");
+        String before = WatchHistory.upsert("[]", old);
+        java.util.List<WatchHistory.Entry> rows = WatchHistory.read(
+                WatchHistory.upsertAndMigrate(before, other, old.key()));
+        check(rows.size() == 2 && rows.get(0).site.equals(other.site)
+                        && rows.get(0).tmdbKey.isEmpty() && rows.get(0).doubanId.isEmpty()
+                        && rows.get(0).mediaYear.isEmpty()
+                        && rows.get(1).key().equals(old.key()) && rows.get(1).tmdbKey.equals("movie:101"),
+                "alias id 42 collision retains original row without inheriting another film's IDs");
+        check(new WatchHistory.PendingMigration("ordinary\n42", "other", old.id)
+                        .matchesTarget("other", old.id), "ordinary unscoped migration remains available");
+
+        Cms.Video detail = new Cms.Video();
+        detail.title = old.title;
+        detail.id = old.id;
+        detail.year = old.mediaYear;
+        detail.tmdbMovieId = "101";
+        detail.doubanId = old.doubanId;
+        Cms.Line line = new Cms.Line();
+        detail.lines.add(line);
+        line.name = old.line;
+        Cms.Episode ep = new Cms.Episode();
+        line.episodes.add(ep);
+        ep.name = old.episode;
+        ep.url = "https://media.invalid/film";
+        HistoryResumeMatcher.EpisodeMatch hit = WatchHistory.alternateResumeMatch(old, detail);
+        check(hit != null && hit.episode == ep && old.resume() == 120000,
+                "same film on a promoted duplicate resumes at its original position");
+        detail.title = other.title;
+        check(WatchHistory.alternateResumeMatch(old, detail) == null, "different title with reused ID");
+        detail.title = old.title;
+        detail.year = "2025";
+        check(WatchHistory.alternateResumeMatch(old, detail) == null, "remake year conflict");
+        detail.year = old.mediaYear;
+        detail.tmdbMovieId = "102";
+        check(WatchHistory.alternateResumeMatch(old, detail) == null, "TMDB identity conflict");
+        detail.tmdbMovieId = "101";
+        detail.doubanId = "9876543";
+        check(WatchHistory.alternateResumeMatch(old, detail) == null, "Douban identity conflict");
+        detail.doubanId = old.doubanId;
+        detail.tmdbMovieId = "";
+        detail.tmdbSeriesId = "101";
+        check(WatchHistory.alternateResumeMatch(old, detail) == null, "same TMDB number in a different namespace");
+        old.tmdbKey = "tv:101";
+        old.episode = "S02E03";
+        ep.name = "S02E03";
+        check(WatchHistory.alternateResumeMatch(old, detail) != null, "same season and episode");
+        ep.name = "S01E03";
+        check(WatchHistory.alternateResumeMatch(old, detail) == null, "wrong season");
+        ep.name = "S02E04";
+        check(WatchHistory.alternateResumeMatch(old, detail) == null, "same index wrong episode");
+        old.episode = ep.name = "第3集";
+        old.line = "第二季";
+        line.name = "第一季";
+        check(WatchHistory.alternateResumeMatch(old, detail) == null, "season in line name is significant");
+        line.name = "第二季";
+        check(WatchHistory.alternateResumeMatch(old, detail) != null, "same explicit line season");
+    }
+
     public static void main(String[] args) throws Exception {
+        checkPublishedAlternate();
         Path root = Paths.get(args.length > 0 ? args[0] : ".").toAbsolutePath().normalize();
 
         // The empty prewarmed history root stays attached behind Home. The first
