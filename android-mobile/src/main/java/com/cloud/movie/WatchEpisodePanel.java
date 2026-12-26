@@ -3,14 +3,11 @@ package com.cloud.movie;
 import android.app.Dialog;
 import android.graphics.Color;
 import android.graphics.Typeface;
-import android.graphics.drawable.ColorDrawable;
 import android.graphics.drawable.GradientDrawable;
 import android.text.TextUtils;
 import android.util.TypedValue;
 import android.view.Gravity;
 import android.view.View;
-import android.view.Window;
-import android.view.WindowManager;
 import android.widget.FrameLayout;
 import android.widget.LinearLayout;
 import android.widget.ScrollView;
@@ -18,14 +15,15 @@ import android.widget.TextView;
 import java.util.ArrayList;
 import java.util.List;
 
-/** Side sheet for landscape VOD. Holds a single page even for very long series. */
-final class WatchEpisodePanel extends Dialog {
+/** Player bottom sheet for landscape VOD. Holds a single page even for very long series. */
+final class WatchEpisodePanel {
+    private MobileBottomSheet.SheetHandle handle;
     private static final int PAGE=50;
     private final MainActivity a;
     private final PlaybackControls controls;
     private final Cms.Line line;
     private final boolean tv;
-    private final int count, current, bg, ink=0xfff2f5fc;
+    private final int count, current, ink=0xfff2f5fc;
     private final float unit;
     private boolean reverse;
     private int page;
@@ -43,10 +41,13 @@ final class WatchEpisodePanel extends Dialog {
         if (a.hideControls!=null) a.ui.removeCallbacks(a.hideControls);
         controls.hideButtonTooltip(true);
         WatchEpisodePanel panel=new WatchEpisodePanel(controls,line,current);
+        panel.handle=MobileBottomSheet.showPlayerHandle(a, "选集", panel.content(), false, null, false);
+        Dialog window=panel.handle.dialog();
+        if (window==null) return;
         controls.dialogOpen=true;
-        controls.activeDialog=panel;
-        panel.setOnDismissListener(dialog -> {
-            if (controls.activeDialog!=panel) return;
+        controls.activeDialog=window;
+        window.setOnDismissListener(dialog -> {
+            if (controls.activeDialog!=window) return;
             controls.activeDialog=null;
             controls.dialogOpen=false;
             if (a.playbackControls==controls && !a.isFinishing() && !a.isDestroyed()) {
@@ -54,13 +55,10 @@ final class WatchEpisodePanel extends Dialog {
                 a.scheduleHide();
             }
         });
-        panel.getWindow().getDecorView().setTag("app-dialog");
-        panel.show();
-        panel.present();
+        panel.render(false);
     }
 
     private WatchEpisodePanel(PlaybackControls controls,Cms.Line line,int current) {
-        super(controls.a,android.R.style.Theme_Material_NoActionBar_Fullscreen);
         this.a=controls.a;
         this.line=line;
         this.controls=controls;
@@ -69,12 +67,8 @@ final class WatchEpisodePanel extends Dialog {
         this.current=current;
         unit=tv ? Math.min(a.windowWidth()/960f,a.windowHeight()/540f)
                 : a.getResources().getDisplayMetrics().density;
-        bg=tv ? 0xff1b2230 : 0xff171a23;
         reverse=a.prefs.getBoolean(Prefs.EPISODES_DESCENDING,false);
         page=displayIndex(Math.max(0,current))/PAGE;
-        requestWindowFeature(Window.FEATURE_NO_TITLE);
-        setCancelable(true);
-        setOwnerActivity(a);
     }
 
     private int displayIndex(int i) { return reverse?count-1-i:i; }
@@ -106,43 +100,19 @@ final class WatchEpisodePanel extends Dialog {
         v.setId(View.generateViewId());
         v.setGravity(Gravity.CENTER);
         v.setFocusable(true);
-        v.setOnClickListener(view->trigger.run());
+        v.setOnClickListener(view -> {
+            if (handle != null && handle.isActive() && controls.activeDialog == handle.dialog()) {
+                trigger.run();
+            }
+        });
         v.setOnFocusChangeListener((view,on)->active(v,selected,cell,on));
         active(v,selected,cell,false);
         return v;
     }
 
-    private void present() {
-        Window window=getWindow();
-        if (window==null) { dismiss();return; }
-        window.setBackgroundDrawable(new ColorDrawable(Color.TRANSPARENT));
-        window.clearFlags(WindowManager.LayoutParams.FLAG_DIM_BEHIND);
-        window.getDecorView().setSystemUiVisibility(View.SYSTEM_UI_FLAG_FULLSCREEN
-                | View.SYSTEM_UI_FLAG_LAYOUT_FULLSCREEN | View.SYSTEM_UI_FLAG_LAYOUT_STABLE
-                | View.SYSTEM_UI_FLAG_HIDE_NAVIGATION | View.SYSTEM_UI_FLAG_IMMERSIVE_STICKY);
-        FrameLayout root=new FrameLayout(a);
-        root.setBackgroundColor(0x50000000);
-        root.setOnClickListener(view->dismiss());
+    private LinearLayout content() {
         LinearLayout sheet=a.vertical();
         sheet.setTag("watch-episodes-sheet");
-        sheet.setGravity(Gravity.CENTER_VERTICAL);
-        sheet.setClickable(true);
-        GradientDrawable surface=tile(bg);
-        float corner=px(17);
-        surface.setCornerRadii(new float[]{corner,corner,0,0,0,0,corner,corner});
-        sheet.setBackground(surface);
-        sheet.setPadding(px(18),px(12),px(18),px(12));
-        int panel=tv?px(354):Math.min(Math.round(a.windowWidth()*.86f),
-                Math.max(px(324),Math.min(px(430),Math.round(a.windowWidth()*.37f))));
-        root.addView(sheet,new FrameLayout.LayoutParams(panel,-1,Gravity.RIGHT));
-        LinearLayout header=a.row();
-        header.setGravity(Gravity.CENTER_VERTICAL);
-        header.addView(text("选集",18,ink,true),new LinearLayout.LayoutParams(0,-2,1));
-        TextView close=action("×",false,true,this::dismiss);
-        close.setTextSize(TypedValue.COMPLEX_UNIT_PX,px(21));
-        close.setContentDescription("关闭选集");
-        header.addView(close,lp(px(38),px(38)));
-        sheet.addView(header,lp(-1,px(44)));
         LinearLayout meta=a.row();
         meta.setGravity(Gravity.CENTER_VERTICAL);
         meta.addView(text("共 "+count+" 集",14,0xffaeb8c9,false),new LinearLayout.LayoutParams(0,-2,1));
@@ -162,7 +132,12 @@ final class WatchEpisodePanel extends Dialog {
             range.setGravity(Gravity.CENTER);
             groups.addView(range,new LinearLayout.LayoutParams(0,-2,1));
             groups.addView(action("下一组",false,true,()->change(1)),lp(px(78),px(36)));
-            sheet.addView(groups,lp(-1,px(46)));
+            // Leave vertical room for episodes on short landscape phones.
+            if (a.windowWidth() >= px(540)) {
+                meta.addView(groups, lp(px(296), px(40)));
+            } else {
+                sheet.addView(groups,lp(-1,px(46)));
+            }
         }
         grid=a.vertical();
         grid.setPadding(0,px(4),0,0);
@@ -170,9 +145,7 @@ final class WatchEpisodePanel extends Dialog {
         scroll.setVerticalScrollBarEnabled(false);
         scroll.addView(grid,new FrameLayout.LayoutParams(-1,-2));
         sheet.addView(scroll,lp(-1,-2));
-        setContentView(root);
-        window.setLayout(-1,-1);
-        render(false);
+        return sheet;
     }
 
     private void change(int delta) {
@@ -182,10 +155,11 @@ final class WatchEpisodePanel extends Dialog {
     }
 
     private void choose(int index) {
+        if (!handle.isActive() || controls.activeDialog!=handle.dialog()) return;
         if (a.playbackControls!=controls || a.activeLine!=line || index<0 || index>=line.episodes.size()) {
-            dismiss();return;
+            handle.dismiss();return;
         }
-        dismiss();
+        handle.dismiss();
         if (index==current) return;
         PlaybackControls.markSleepTimerInPlaceSwitch();
         a.changeEpisode(controls.site,controls.video,line,line.episodes.get(index),0);
@@ -235,7 +209,7 @@ final class WatchEpisodePanel extends Dialog {
         focus=selection!=null ? selection : cells.get(0);
         if (range==null) sort.setNextFocusDownId(focus.getId());
         scroll.post(()->{
-            if (!isShowing() || focus.getParent()==null) return;
+            if (!handle.isActive() || controls.activeDialog!=handle.dialog() || focus.getParent()==null) return;
             if (tv) {
                 if (sorted) sort.requestFocus();
                 else if (!focus.requestFocus()) focus.requestFocusFromTouch();

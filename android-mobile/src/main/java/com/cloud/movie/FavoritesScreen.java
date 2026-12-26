@@ -184,14 +184,16 @@ final class FavoritesScreen {
     }
 
     void manage(Favorites.Entry e, CloudSyncDialog.FavoriteRemoval action) {
-        new AppDialog.Builder(a)
+        new MobileWebsiteDialog(a)
                 .setTitle(e.title)
                 .setItems(
                         new String[] {"打开详情", ViewingLibrary.pinned(a, e.site, e.id) ? "取消置顶" : "置顶收藏", "取消收藏"},
                         (d, n) -> {
                             if (n == 0) open(e);
                             else if (n == 1) { ViewingLibrary.pin(a, e.site, e.id, a::refresh); }
-                            else CloudSyncDialog.removeFavoriteWithTombstone(action, e.site, e.id, a::refresh);
+                            else MobileBottomSheet.showConfirm(a, "取消收藏影片？",
+                                    "将把《" + e.title + "》移出收藏列表。", "取消收藏", true,
+                                    () -> CloudSyncDialog.removeFavoriteWithTombstone(action, e.site, e.id, a::refresh));
                         })
                 .setNegativeButton("返回", null)
                 .show();

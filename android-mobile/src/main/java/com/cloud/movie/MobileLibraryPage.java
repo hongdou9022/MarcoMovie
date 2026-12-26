@@ -96,12 +96,46 @@ final class MobileLibraryPage {
         return (days / 7L) + " 周前";
     }
 
-    static List<MobileEditorialChrome.TopActionSpec> buildLibraryTopActions(final MainActivity a) {
-        List<MobileEditorialChrome.TopActionSpec> specs = new ArrayList<>(1);
+    // Reserve room for the three tabs or the classic title. Drop decorations before labels.
+    static List<MobileEditorialChrome.TopActionSpec> buildLibraryTopActions(
+            MainActivity a, Runnable onRecords, boolean classic, float widthDp, float fontScale) {
+        float scale = Math.max(1f, fontScale);
+        boolean icons = widthDp >= (classic ? 100 + 96 * scale : 120 + 140 * scale);
+        boolean longDrive = classic && widthDp >= 100 + 122 * scale;
+        List<MobileEditorialChrome.TopActionSpec> specs = new ArrayList<>(2);
         specs.add(new MobileEditorialChrome.TopActionSpec(
-                "library-cloud-drives", null, "云盘中心", MobileIcons.IC_FOLDER, "云盘", false,
-                () -> AccountPanel.show(a)));
+                "library-cloud-drives", null, "云盘中心", icons ? MobileIcons.IC_FOLDER : 0,
+                longDrive ? "云盘中心" : "云盘", false, () -> AccountPanel.show(a)));
+        specs.add(new MobileEditorialChrome.TopActionSpec(
+                "library-cloud-sync", null, "同步，记录与同步", icons ? MobileIcons.IC_HISTORY : 0,
+                "同步", true, onRecords));
         return specs;
+    }
+
+    private static View classicAction(MainActivity a, MobileTheme.Palette p,
+            MobileEditorialChrome.TopActionSpec action) {
+        LinearLayout pill = a.row();
+        pill.setTag(action.rootTag);
+        pill.setContentDescription(action.contentDesc);
+        pill.setGravity(Gravity.CENTER);
+        pill.setPadding(a.dp(11), a.dp(7), a.dp(11), a.dp(7));
+        pill.setMinimumHeight(a.dp(36));
+        pill.setFocusable(true);
+        pill.setBackground(MobileTheme.cardBg(a, 999));
+        if (!p.isDark) UiCompat.setElevation(pill, a.dp(2f));
+        int ink = action.accentHighlight ? p.accent : p.textPrimary;
+        TextView label = a.text(action.label, 12.5f, ink);
+        if (action.iconId != 0) {
+            pill.addView(MobileIcons.create(a, action.iconId, 15f, ink),
+                    new LinearLayout.LayoutParams(a.dp(15), a.dp(15)));
+            label.setPadding(a.dp(5), 0, 0, 0);
+        }
+        label.setSingleLine(true);
+        label.setTypeface(null, Typeface.BOLD);
+        pill.addView(label);
+        MobileMotion.bindPress(pill, 0.94f);
+        pill.setOnClickListener(v -> action.onClick.run());
+        return pill;
     }
 
     static void render(final MobileRootShell shell, final FrameLayout container) {
@@ -179,7 +213,16 @@ final class MobileLibraryPage {
                     }
                 };
 
-        // Keep cloud-drive access handy; record actions belong to the history tab.
+        Runnable records = () -> {
+            if (!UiCompat.isAttached(listBody)) return;
+            MobileHistorySettings.showFromLibrary(a, () -> {
+                if (UiCompat.isAttached(listBody)) refreshSubTab.run();
+            });
+        };
+        List<MobileEditorialChrome.TopActionSpec> actions = buildLibraryTopActions(
+                a, records, classicStyle,
+                (stageW - 2 * padH) / a.getResources().getDisplayMetrics().density,
+                a.getResources().getConfiguration().fontScale);
         if (classicStyle) {
             LinearLayout topRow = a.row();
             topRow.setTag("library-classic-header");
@@ -188,28 +231,16 @@ final class MobileLibraryPage {
             title.setTypeface(null, Typeface.BOLD);
             topRow.addView(title, new LinearLayout.LayoutParams(0, -2, 1f));
 
-            LinearLayout cloudPill = a.row();
-            cloudPill.setTag("library-cloud-drives");
-            cloudPill.setGravity(Gravity.CENTER_VERTICAL);
-            cloudPill.setPadding(a.dp(11), a.dp(7), a.dp(12), a.dp(7));
-            cloudPill.setBackground(MobileTheme.cardBg(a, 999));
-            if (!p.isDark) UiCompat.setElevation(cloudPill, a.dp(2f));
-            MobileIcons.IconView driveIcon =
-                    MobileIcons.create(a, MobileIcons.IC_FOLDER, 14f, p.textPrimary);
-            LinearLayout.LayoutParams diLp = new LinearLayout.LayoutParams(a.dp(14), a.dp(14));
-            diLp.rightMargin = a.dp(5);
-            cloudPill.addView(driveIcon, diLp);
-            TextView cloudLbl = a.text("云盘中心", 12.5f, p.textPrimary);
-            cloudLbl.setTypeface(null, Typeface.BOLD);
-            cloudPill.addView(cloudLbl);
-            MobileMotion.bindPress(cloudPill, 0.94f);
-            cloudPill.setOnClickListener(v -> AccountPanel.show(a));
-            topRow.addView(cloudPill);
+            for (int i = 0; i < actions.size(); i++) {
+                LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(-2, -2);
+                if (i > 0) lp.leftMargin = a.dp(8);
+                topRow.addView(classicAction(a, p, actions.get(i)), lp);
+            }
 
             page.addView(topRow, new LinearLayout.LayoutParams(-1, -2));
             a.gap(page, 10);
         } else {
-            shell.setTopBarActions(buildLibraryTopActions(a));
+            shell.setTopBarActions(actions);
         }
 
         LinearLayout segBar =
@@ -378,19 +409,6 @@ final class MobileLibraryPage {
         final List<WatchHistory.Entry> items =
                 CrossSourceHistoryMerger.collapseForDisplay(
                         rawItems, availableSites, CrossSourceHistoryMerger.isEnabled(a));
-        // Keep manual sync and conflict resolution reachable even when there is no local history.
-        if (!a.privateMode) {
-            LinearLayout records = createGroupedListCard(a, p);
-            records.setTag("history-records-sync");
-            String note = CloudTvSession.get(a).username().isEmpty()
-                    ? "登录账号后同步观看记录" : "立即同步、处理冲突或查看网站记录";
-            records.addView(MobileSectionGroup.subtitleNavRow(a, MobileIcons.IC_CLOUD_SYNC, p.accent,
-                    "记录与同步", note, () -> MobileHistorySettings.showFromHistory(a, () -> {
-                        if (UiCompat.isAttached(records)) reload.run();
-                    })));
-            parent.addView(records, new LinearLayout.LayoutParams(-1, -2));
-            a.gap(parent, 12);
-        }
         if (items.isEmpty()) {
             renderEmptyState(
                     a,
@@ -1089,7 +1107,7 @@ final class MobileLibraryPage {
             });
             card.setOnLongClickListener(v -> {
                 boolean pinned = ViewingLibrary.pinned(a, f.site, f.id);
-                new AppDialog.Builder(a).setTitle(f.title)
+                new MobileWebsiteDialog(a).setTitle(f.title)
                     .setItems(new String[]{pinned ? "取消置顶" : "置顶收藏", "取消收藏"}, (dialog, index) -> {
                         if (index == 0) {
                             ViewingLibrary.pin(a, f.site, f.id, reload);
@@ -1304,7 +1322,10 @@ final class MobileLibraryPage {
         MobileTheme.Palette p=MobileTheme.of(a);
         LinearLayout fields=a.vertical();
         fields.setPadding(a.dp(18),a.dp(10),a.dp(18),a.dp(16));
-        android.widget.AutoCompleteTextView title=new android.widget.AutoCompleteTextView(a);
+        MobileBottomSheet.SheetHandle[] sheet = new MobileBottomSheet.SheetHandle[1];
+        android.widget.EditText title = new android.widget.EditText(a);
+        TextView titleError = a.text("请输入剧名", 13, p.danger);
+        titleError.setVisibility(View.GONE);
         if (video==null) {
             title.setSingleLine(true);
             title.setTextColor(p.textPrimary);
@@ -1312,10 +1333,38 @@ final class MobileLibraryPage {
             title.setHint("输入剧名或选择收藏");
             List<String> favorites=new ArrayList<>();
             for (Favorites.Entry f:Favorites.read(a.prefs.getString(Prefs.FAVORITES,"[]"))) favorites.add(f.title);
-            title.setAdapter(new android.widget.ArrayAdapter<>(a,android.R.layout.simple_dropdown_item_1line,favorites));
-            title.setOnClickListener(v -> title.showDropDown());
-            title.setText(existing==null?"":existing.title,false);
-            fields.addView(title,new LinearLayout.LayoutParams(-1,a.dp(48)));
+            title.setText(existing == null ? "" : existing.title);
+            title.setBackgroundTintList(android.content.res.ColorStateList.valueOf(p.accent));
+            fields.addView(title, new LinearLayout.LayoutParams(-1, a.dp(48)));
+            fields.addView(titleError);
+            title.addTextChangedListener(new android.text.TextWatcher() {
+                public void beforeTextChanged(CharSequence s, int start, int count, int after) {}
+                public void onTextChanged(CharSequence s, int start, int before, int count) {
+                    if (s.length() > 0) titleError.setVisibility(View.GONE);
+                }
+                public void afterTextChanged(android.text.Editable s) {}
+            });
+            if (!favorites.isEmpty()) {
+                TextView pick = a.text("从收藏选择", 14, p.accent);
+                pick.setGravity(Gravity.CENTER);
+                pick.setOnClickListener(v -> {
+                    if (!series.valid() || !sheet[0].isActive()) return;
+                    String query = title.getText().toString().trim();
+                    if (existing != null && query.equals(existing.title)) query = "";
+                    List<String> matches = new ArrayList<>();
+                    for (String name : favorites) {
+                        if (name != null && name.contains(query)) matches.add(name);
+                    }
+                    String[] names = (matches.isEmpty() ? favorites : matches).toArray(new String[0]);
+                    new MobileWebsiteDialog(a).setTitle("从收藏选择")
+                            .setItems(names, (d, i) -> {
+                                if (!series.valid() || !sheet[0].isActive()) return;
+                                title.setText(names[i]);
+                                title.setSelection(title.length());
+                            }).setNegativeButton("取消", null).show();
+                });
+                fields.addView(pick, new LinearLayout.LayoutParams(-1, a.dp(44)));
+            }
         }
         String summary=video==null?"长按片单可编辑，播放时可关联片源":"《"+video.title+"》";
         fields.addView(a.text(summary,15,p.textPrimary));
@@ -1342,13 +1391,19 @@ final class MobileLibraryPage {
             week.addView(day,lp);
         }
         week.addView(new View(a),new LinearLayout.LayoutParams(0,1,1));
-        android.app.Dialog[] sheet=new android.app.Dialog[1];
         TextView save=a.text(existing==null?"加入追剧":"保存排期",15,p.accentOnFill);
         save.setGravity(Gravity.CENTER);
         save.setBackground(a.bg(p.accent,14));
         save.setOnClickListener(v->{
+            if (!sheet[0].isActive()) return;
             String name=video==null?title.getText().toString().trim():video.title.trim();
-            if (name.isEmpty()) {title.setError("请输入剧名");return;}
+            if (name.isEmpty()) {
+                if (video == null) {
+                    titleError.setVisibility(View.VISIBLE);
+                    title.requestFocus();
+                } else a.toast("缺少剧名");
+                return;
+            }
             if (!series.save(existing,name,mask[0],site,video)) return;
             sheet[0].dismiss();
             if (video==null) selectedWeekday=0;
@@ -1359,9 +1414,19 @@ final class MobileLibraryPage {
         if (existing!=null) {
             TextView remove=a.text("取消追剧",14,0xffed5252);
             remove.setGravity(Gravity.CENTER);
-            remove.setOnClickListener(v->{series.remove(existing);sheet[0].dismiss();refresh.run();});
+            remove.setOnClickListener(v -> {
+                if (!series.valid() || !sheet[0].isActive()) return;
+                MobileBottomSheet.showConfirm(a, "取消追剧？", "将《" + existing.title + "》移出追剧片单。",
+                        "取消追剧", true, () -> {
+                            if (!series.valid() || !sheet[0].isActive()) return;
+                            series.remove(existing);
+                            sheet[0].dismiss();
+                            refresh.run();
+                        });
+            });
             fields.addView(remove,new LinearLayout.LayoutParams(-1,a.dp(46)));
         }
-        sheet[0]=MobileBottomSheet.show(a,existing==null?"加入追剧":"管理追剧",fields);
+        sheet[0] = MobileBottomSheet.showHandle(a, existing == null ? "加入追剧" : "管理追剧",
+                null, null, null, fields, true);
     }
 }

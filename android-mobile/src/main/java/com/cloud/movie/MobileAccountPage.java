@@ -240,7 +240,7 @@ final class MobileAccountPage extends Dialog {
                 conflictText = row(CONFLICT, "设置冲突", "", "", AMBER, () -> go(CONFLICT));
             updateLabels();
             if (!session.persisted()) hint("仅本次登录，重启后需重新登录。");
-            button("退出登录", true, () -> MobileSettingsActions.logout(a));
+            button("退出登录", true, () -> MobileSettingsActions.logout(a, this));
         } else if (section == SOURCES) {
             Cms.Config cfg = a.config;
             if (!a.cloudCatalogLabel.isEmpty()) hint(a.cloudCatalogLabel);

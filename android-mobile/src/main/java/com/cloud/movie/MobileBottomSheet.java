@@ -127,6 +127,12 @@ final class MobileBottomSheet {
             return dialog;
         }
 
+        // Android keeps isShowing() true during the exit animation.
+        boolean isActive() {
+            return dialog != null && dialog.isShowing()
+                    && (!(dialog instanceof SheetDialog) || !((SheetDialog) dialog).dismissing);
+        }
+
         void setSubtitle(String subtitle) {
             if (subtitleView == null) return;
             String text = subtitle == null ? "" : subtitle;
@@ -436,6 +442,41 @@ final class MobileBottomSheet {
         return new SheetHandle(dlg, subtitleView, actionBtn, dlg::dismissProgrammatically);
     }
 
+    /** Keep the same row for the compact picker and recycled, multiline website lists. */
+    static LinearLayout pickerRow(MainActivity a, MobileTheme.Palette p, String text,
+            boolean active, boolean wrap) {
+        LinearLayout optRow = a.row();
+        optRow.setGravity(Gravity.CENTER_VERTICAL);
+        optRow.setMinimumHeight(a.dp(50));
+        optRow.setPadding(a.dp(14), a.dp(12), a.dp(14), a.dp(12));
+        if (active) {
+            optRow.setBackground(a.bg(p.pillSelectedFill, 12));
+            MobileMotion.bindPress(optRow, 0.985f);
+        } else {
+            MobileSectionGroup.bindPressHighlight(optRow, p.bgPressed);
+        }
+
+        TextView label = a.text(text, 15f, p.textPrimary);
+        label.setTypeface(null, active ? Typeface.BOLD : Typeface.NORMAL);
+        label.setSingleLine(false);
+        if (!wrap) {
+            label.setMaxLines(2);
+            label.setEllipsize(TextUtils.TruncateAt.END);
+        }
+        optRow.addView(label, new LinearLayout.LayoutParams(0, -2, 1f));
+
+        if (active) {
+            MobileIcons.IconView check =
+                    MobileIcons.create(a, MobileIcons.IC_CHECK, 18f, p.accent);
+            check.setStrokeWidthUnits(2.3f);
+            LinearLayout.LayoutParams clp =
+                    new LinearLayout.LayoutParams(a.dp(18), a.dp(18));
+            clp.leftMargin = a.dp(12);
+            optRow.addView(check, clp);
+        }
+        return optRow;
+    }
+
     /** Clean borderless Inset Grouped picker sheet with accent selection + vector checkmark. */
     static Dialog showPicker(
             MainActivity a,
@@ -469,37 +510,11 @@ final class MobileBottomSheet {
                 final int idx = i;
                 final boolean active = idx == selectedIndex;
 
-                LinearLayout optRow = a.row();
-                optRow.setGravity(Gravity.CENTER_VERTICAL);
-                optRow.setMinimumHeight(a.dp(50));
-                optRow.setPadding(a.dp(14), a.dp(12), a.dp(14), a.dp(12));
-                if (active) {
-                    optRow.setBackground(a.bg(p.pillSelectedFill, 12));
-                    MobileMotion.bindPress(optRow, 0.985f);
-                } else {
-                    MobileSectionGroup.bindPressHighlight(optRow, p.bgPressed);
-                }
-
-                TextView label = a.text(options[i], 15f, p.textPrimary);
-                label.setTypeface(null, active ? Typeface.BOLD : Typeface.NORMAL);
-                label.setSingleLine(false);
-                label.setMaxLines(2);
-                label.setEllipsize(TextUtils.TruncateAt.END);
-                optRow.addView(label, new LinearLayout.LayoutParams(0, -2, 1f));
-
-                if (active) {
-                    MobileIcons.IconView check =
-                            MobileIcons.create(a, MobileIcons.IC_CHECK, 18f, p.accent);
-                    check.setStrokeWidthUnits(2.3f);
-                    LinearLayout.LayoutParams clp =
-                            new LinearLayout.LayoutParams(a.dp(18), a.dp(18));
-                    clp.leftMargin = a.dp(12);
-                    optRow.addView(check, clp);
-                }
-
+                LinearLayout optRow = pickerRow(a, p, options[i], active, false);
                 optRow.setOnClickListener(
                         v -> {
-                            if (holder[0] != null) holder[0].dismiss();
+                            if (holder[0] == null || !holder[0].isActive()) return;
+                            holder[0].dismiss();
                             if (onSelect != null) onSelect.accept(idx);
                         });
                 list.addView(optRow, new LinearLayout.LayoutParams(-1, -2));
@@ -525,12 +540,22 @@ final class MobileBottomSheet {
                         onAction == null
                                 ? null
                                 : () -> {
-                                    if (holder[0] != null) holder[0].dismiss();
+                                    if (holder[0] == null || !holder[0].isActive()) return;
+                                    holder[0].dismiss();
                                     onAction.run();
                                 },
                         list,
                         true);
         return holder[0].dialog;
+    }
+
+    static void styleAction(MainActivity a, TextView button, int fill) {
+        button.setTypeface(null, Typeface.BOLD);
+        button.setGravity(Gravity.CENTER);
+        button.setMinimumHeight(a.dp(48));
+        button.setPadding(a.dp(16), a.dp(13), a.dp(16), a.dp(13));
+        button.setBackground(fill == 0 ? MobileTheme.subtleBg(a, 14) : a.bg(fill, 14));
+        MobileMotion.bindPress(button, 0.96f);
     }
 
     /**
@@ -587,20 +612,9 @@ final class MobileBottomSheet {
                         ? confirmLabel.trim()
                         : "确认";
         TextView confirmBtn = a.text(primaryText, 15f, destructive ? 0xFFFFFFFF : p.accentOnFill);
-        confirmBtn.setTypeface(null, Typeface.BOLD);
-        confirmBtn.setGravity(Gravity.CENTER);
-        confirmBtn.setMinimumHeight(a.dp(48));
-        confirmBtn.setPadding(a.dp(16), a.dp(13), a.dp(16), a.dp(13));
-        confirmBtn.setBackground(a.bg(tint, 14));
-        MobileMotion.bindPress(confirmBtn, 0.96f);
-
+        styleAction(a, confirmBtn, tint);
         TextView cancelBtn = a.text("取消", 15f, p.textPrimary);
-        cancelBtn.setTypeface(null, Typeface.BOLD);
-        cancelBtn.setGravity(Gravity.CENTER);
-        cancelBtn.setMinimumHeight(a.dp(48));
-        cancelBtn.setPadding(a.dp(16), a.dp(13), a.dp(16), a.dp(13));
-        cancelBtn.setBackground(MobileTheme.subtleBg(a, 14));
-        MobileMotion.bindPress(cancelBtn, 0.96f);
+        styleAction(a, cancelBtn, 0);
 
         final boolean[] actionConsumed = {false};
         confirmBtn.setOnClickListener(
@@ -626,7 +640,9 @@ final class MobileBottomSheet {
         a.gap(box, 10);
         box.addView(cancelBtn, new LinearLayout.LayoutParams(-1, -2));
 
-        holder[0] = showHandle(a, null, null, null, null, box, false);
+        // A long warning must leave both actions reachable above the IME in split screen.
+        holder[0] = showHandle(a, null, null, null, null, box, true);
+        holder[0].setOnUserDismissInitiated(() -> actionConsumed[0] = true);
         return holder[0].dialog;
     }
 
@@ -690,6 +706,12 @@ final class MobileBottomSheet {
             View content,
             boolean preferSideInLandscape,
             final Runnable onBack) {
+        return showPlayerHandle(a, title, content, preferSideInLandscape, onBack, true);
+    }
+
+    static SheetHandle showPlayerHandle(
+            MainActivity a, String title, View content, boolean preferSideInLandscape,
+            Runnable onBack, boolean allowScroll) {
         if (isActivityGone(a)) {
             return new SheetHandle(null, null, null, null);
         }
@@ -795,7 +817,7 @@ final class MobileBottomSheet {
             sheet.addView(header, hlp);
         }
 
-        attachSheetContent(a, sheet, content, true);
+        attachSheetContent(a, sheet, content, allowScroll);
         sheet.bindInteractiveDismiss(a, scrim, sideMode, dlg::dismissAnimated);
         dlg.attachSheetViews(scrim, sheet);
 
@@ -1060,6 +1082,7 @@ final class MobileBottomSheet {
     private static FrameLayout buildCloseButton(
             MainActivity a, int circleColor, int iconColor, Runnable onClick) {
         FrameLayout btn = new FrameLayout(a);
+        btn.setContentDescription("关闭");
         btn.setBackground(a.bg(circleColor, 999));
         MobileIcons.IconView closeIcon =
                 MobileIcons.create(a, MobileIcons.IC_CLOSE, 14f, iconColor);
@@ -1248,6 +1271,7 @@ final class MobileBottomSheet {
         }
 
         void dismissByUser() {
+            if (dismissing) return;
             fireUserDismissOnce();
             dismissAnimated();
         }
@@ -1379,7 +1403,7 @@ final class MobileBottomSheet {
         private Runnable onDismissRequest;
         private int touchSlop;
         private boolean tracking;
-        private ScrollView touchedScrollBody;
+        private View touchedScrollBody;
         private float downRawX;
         private float downRawY;
         private float startTranslation;
@@ -1434,7 +1458,8 @@ final class MobileBottomSheet {
         }
 
         // Some panels supply their own scroll view below a fixed header.
-        private ScrollView scrollBodyAt(View view, float x, float y) {
+        private View scrollBodyAt(View view, float x, float y) {
+            if (view instanceof android.widget.AbsListView) return view;
             if (!(view instanceof ViewGroup)) return null;
             ViewGroup group = (ViewGroup) view;
             for (int i = group.getChildCount() - 1; i >= 0; i--) {
@@ -1443,7 +1468,7 @@ final class MobileBottomSheet {
                 float cx = x + group.getScrollX() - child.getX();
                 float cy = y + group.getScrollY() - child.getY();
                 if (cx >= 0 && cy >= 0 && cx < child.getWidth() && cy < child.getHeight()) {
-                    ScrollView nested = scrollBodyAt(child, cx, cy);
+                    View nested = scrollBodyAt(child, cx, cy);
                     if (nested != null) return nested;
                 }
             }

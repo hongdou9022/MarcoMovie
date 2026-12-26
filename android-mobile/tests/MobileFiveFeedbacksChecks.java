@@ -1571,11 +1571,25 @@ public final class MobileFiveFeedbacksChecks {
                 hasToggleStyle && !hasPrivacySpace,
                 "TAB_SETTINGS long-press quick menu includes toggle_shell_style and keeps privacy_space excluded");
 
-        List<MobileEditorialChrome.TopActionSpec> actions = MobileLibraryPage.buildLibraryTopActions(null);
-        check(actions.size() == 1 && "云盘".equals(actions.get(0).label)
-                        && "library-cloud-drives".equals(actions.get(0).rootTag)
-                        && actions.get(0).onClick != null,
-                "Mine keeps the cloud shortcut without a global management button");
+        for (boolean classic : new boolean[]{false, true}) {
+            for (int width : new int[]{208, 280, 320, 480, 720, 960}) {
+                for (float scale : new float[]{1f, 1.35f, 2f}) {
+                    int[] clicks = {0};
+                    List<MobileEditorialChrome.TopActionSpec> actions =
+                            MobileLibraryPage.buildLibraryTopActions(null, () -> clicks[0]++,
+                                    classic, width, scale);
+                    check(actions.size() == 2 && actions.get(0).label.startsWith("云盘")
+                                    && "library-cloud-drives".equals(actions.get(0).rootTag)
+                                    && actions.get(0).onClick != null
+                                    && "library-cloud-sync".equals(actions.get(1).rootTag)
+                                    && "同步".equals(actions.get(1).label)
+                                    && actions.get(1).contentDesc.contains("记录与同步"),
+                            "Mine shows sync after drives for classic=" + classic + " width=" + width);
+                    actions.get(1).onClick.run();
+                    check(clicks[0] == 1, "sync invokes the record action exactly once");
+                }
+            }
+        }
         List<String> libraryActions = new ArrayList<>();
         for (MobileRootShell.DockQuickAction action :
                 MobileRootShell.quickActionsForTab(MobileRootShell.TAB_LIBRARY)) {
@@ -1644,8 +1658,8 @@ public final class MobileFiveFeedbacksChecks {
                         && liveSrc.contains("shell.getTopDockClearancePx() + a.dp(8)")
                         && libSrc.contains("\"library-classic-header\"")
                         && libSrc.contains("\"library-cloud-drives\"")
-                        && !libSrc.contains("\"library-cloud-sync\"")
-                        && libSrc.contains("\"history-records-sync\"")
+                        && libSrc.contains("\"library-cloud-sync\"")
+                        && !libSrc.contains("\"history-records-sync\"")
                         && libSrc.contains("shell.getTopDockClearancePx() + a.dp(10)"),
                 "MobileLivePage and MobileLibraryPage provide inline classic headers with full top-dock clearance");
         check(

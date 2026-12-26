@@ -130,7 +130,7 @@ final class MobileEditorialChrome {
             for (int i = 0; i < icons.size(); i++) {
                 boolean acc = accentFlags.get(i);
                 int ink = acc ? accentInk : baseInk;
-                icons.get(i).setTint(ink);
+                if (icons.get(i) != null) icons.get(i).setTint(ink);
                 TextView lbl = labels.get(i);
                 if (lbl != null) lbl.setTextColor(ink);
             }
@@ -168,6 +168,7 @@ final class MobileEditorialChrome {
                 }
                 LinearLayout seg = a.row();
                 seg.setGravity(Gravity.CENTER);
+                seg.setFocusable(true);
                 boolean hasLabel = !sp.label.isEmpty();
                 int hPad = hasLabel ? a.dp(8.5f) : a.dp(9.5f);
                 seg.setPadding(hPad, 0, hPad, 0);
@@ -176,11 +177,15 @@ final class MobileEditorialChrome {
 
                 int ink = sp.accentHighlight ? accentInk : baseInk;
                 float iconDp = hasLabel ? 12.5f : 14.5f;
-                MobileIcons.IconView ic = MobileIcons.create(a, sp.iconId, iconDp, ink);
-                ic.setStrokeWidthUnits(2.0f);
-                LinearLayout.LayoutParams icLp = new LinearLayout.LayoutParams(a.dp(iconDp), a.dp(iconDp));
-                if (hasLabel) icLp.rightMargin = a.dp(3.5f);
-                seg.addView(ic, icLp);
+                MobileIcons.IconView ic = null;
+                if (sp.iconId != 0) {
+                    ic = MobileIcons.create(a, sp.iconId, iconDp, ink);
+                    ic.setStrokeWidthUnits(2.0f);
+                    LinearLayout.LayoutParams icLp =
+                            new LinearLayout.LayoutParams(a.dp(iconDp), a.dp(iconDp));
+                    if (hasLabel) icLp.rightMargin = a.dp(3.5f);
+                    seg.addView(ic, icLp);
+                }
                 holder.icons.add(ic);
                 holder.accentFlags.add(sp.accentHighlight);
 
@@ -336,10 +341,9 @@ final class MobileEditorialChrome {
                 if (i + 1 < PRIMARY_SWIPE_TABS.length) lp.rightMargin = tabGap;
                 tabStrip.addView(tv, lp);
             }
-            headerRow.addView(tabStrip, new LinearLayout.LayoutParams(-2, -2));
-
-
-            headerRow.addView(new View(a), new LinearLayout.LayoutParams(0, 1, 1f));
+            // Measure the right actions first. The tab strip uses the remaining space
+            // and keeps its start alignment even at large font scales in split screen.
+            headerRow.addView(tabStrip, new LinearLayout.LayoutParams(0, -2, 1f));
 
             rightActionsHost = new FrameLayout(a);
             headerRow.addView(rightActionsHost, new LinearLayout.LayoutParams(-2, -2));
@@ -428,6 +432,8 @@ final class MobileEditorialChrome {
                 tv.setTextColor(sel ? activeInk : inactiveInk);
                 tv.setTypeface(null, sel ? Typeface.BOLD : Typeface.NORMAL);
                 tv.setTextSize(sel ? (large ? 18.5f : 17.5f) : (large ? 15f : 14f));
+                tabStrip.labelSizes[i] = tv.getTextSize();
+                tabStrip.labelWidths[i] = tv.getPaint().measureText(PRIMARY_TAB_LABELS[i]);
             }
             tabStrip.setIndicatorColor(barColor);
             if (currentCapsule != null) {
@@ -444,6 +450,8 @@ final class MobileEditorialChrome {
         private final MainActivity a;
         private final Paint paint = new Paint(Paint.ANTI_ALIAS_FLAG);
         private final RectF barRect = new RectF();
+        private final float[] labelSizes = new float[PRIMARY_TAB_LABELS.length];
+        private final float[] labelWidths = new float[PRIMARY_TAB_LABELS.length];
         private final MotionSpring centerSpring;
         private MotionLoop.Step step;
         private int activeIdx = 0;
@@ -457,6 +465,29 @@ final class MobileEditorialChrome {
             paint.setStyle(Paint.Style.FILL);
             paint.setColor(Color.WHITE);
             centerSpring = new MotionSpring(0f, 22f, 0.5f);
+        }
+
+        @Override protected void onMeasure(int widthSpec, int heightSpec) {
+            // The capsule has its natural width. Fit the three tab names together so
+            // a larger system font cannot squeeze the trailing tab down to zero.
+            int room = MeasureSpec.getSize(widthSpec);
+            float textWidth = 0;
+            for (int i = 0; i < getChildCount(); i++) {
+                View child = getChildAt(i);
+                LayoutParams lp = (LayoutParams) child.getLayoutParams();
+                room -= child.getPaddingLeft() + child.getPaddingRight() + lp.rightMargin + 1;
+                textWidth += labelWidths[i];
+            }
+            float scale = MeasureSpec.getMode(widthSpec) == MeasureSpec.UNSPECIFIED || textWidth <= 0
+                    ? 1f : Math.min(1f, Math.max(1, room) / textWidth);
+            for (int i = 0; i < getChildCount(); i++) {
+                TextView label = (TextView) getChildAt(i);
+                float size = labelSizes[i] * scale;
+                if (size > 0 && Math.abs(label.getTextSize() - size) > 0.1f) {
+                    label.setTextSize(android.util.TypedValue.COMPLEX_UNIT_PX, size);
+                }
+            }
+            super.onMeasure(widthSpec, heightSpec);
         }
 
         void setIndicatorColor(int color) {
