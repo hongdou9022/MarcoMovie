@@ -10,6 +10,8 @@ public enum CloudTVRoutes {
         var pixels: Int
         var title: String
         var episode: String
+        var observation: UUID?
+        var delivery: Double?
     }
     public struct Summary {
         public let score: Int
@@ -18,6 +20,7 @@ public enum CloudTVRoutes {
         public let stalls: Int
         public let frame: Int?
         public let pixels: Int?
+        public let deliveryPercent: Int?
     }
     private static let queue = DispatchQueue(label: "com.cloud.movie.route.samples", qos: .utility)
     private static let defaults = UserDefaults(suiteName: "com.cloud.movie.route.stats") ?? .standard
@@ -56,6 +59,7 @@ public enum CloudTVRoutes {
         func unit(_ value: Double) -> Double { min(1, max(0, value)) }
         var wins = 0.0, losses = 0.0, stalls = 0.0, weight = 1.0, searchWeight = 1.0
         var frame = 1.0, frames = 2.0, resolution = 1.0, sizes = 2.0, search = 1.0, searches = 2.0
+        var rate = 1.0, rates = 2.0
         var affinity = 0.5, recent = 0.0
         for item in active(samples, now: now).reversed() {
             if item.kind == .search {
@@ -75,6 +79,10 @@ public enum CloudTVRoutes {
                     frame += w * unit(1 - log(Double(max(300,item.delay)) / 300) / log(8000.0 / 300))
                     frames += w
                 }
+                if let delivery = item.delivery, delivery.isFinite {
+                    rate += w * unit(delivery)
+                    rates += w
+                }
                 if item.pixels > 0 {
                     resolution += w * unit(log(Double(max(360,item.pixels)) / 360) / log(6.0))
                     sizes += w
@@ -93,16 +101,16 @@ public enum CloudTVRoutes {
         if wins + stalls + losses == 0 { return 0.45 + 0.1 * search / searches }
         let success = (wins + 1) / (wins + losses + 2)
         let fluid = (wins + 1) / (wins + stalls + 2)
-        // No comparable throughput counter across engines. Keep the neutral delivery prior.
-        let base = 0.30 * success + 0.25 * fluid + 0.15 * frame / frames + 0.10 + 0.10 * affinity
+        let delivery = 0.10 * (rate / rates)
+        let base = 0.30 * success + 0.25 * fluid + 0.15 * frame / frames + delivery + 0.05 + 0.10 * affinity
         return unit(0.95 * (0.75 * base + 0.25 * resolution / sizes) + 0.05 * search / searches - 0.08 * min(3,recent))
     }
 
     public static func record(_ outcome: Outcome, site: CmsSite, line: String = "", title: String = "",
-                              episode: String = "", delay: Int = -1, pixels: Int = 0, network started: String) {
+                              episode: String = "", delay: Int = -1, pixels: Int = 0, network started: String, observation: UUID? = nil) {
         guard let key = prefix(site, network:started), started == network else { return }
         let now = Date().timeIntervalSince1970
-        let row = Sample(time:now, kind:outcome, delay:delay, pixels:pixels, title:hash(title), episode:hash(episode))
+        let row = Sample(time:now, kind:outcome, delay:delay, pixels:pixels, title:hash(title), episode:hash(episode), observation:observation)
         queue.async {
             let keys = line.isEmpty ? [key] : [key,key + hash(line)]
             for k in keys {
@@ -113,6 +121,24 @@ public enum CloudTVRoutes {
             if all.count > 512 {
                 let sorted = all.map { ($0,read($0).last?.time ?? 0) }.sorted { $0.1 < $1.1 }
                 for key in sorted.prefix(all.count - 512) { defaults.removeObject(forKey:key.0) }
+            }
+        }
+    }
+
+    public static func delivery(bitsPerSecond: Double, mediaBitrate: Double, speed: Double) -> Double? {
+        guard bitsPerSecond.isFinite, mediaBitrate.isFinite, speed.isFinite,
+              bitsPerSecond > 0, mediaBitrate > 0, speed > 0 else { return nil }
+        return min(1, bitsPerSecond / (max(0.25, speed) * mediaBitrate))
+    }
+
+    fileprivate static func attach(_ value: Double, to observation: UUID, site: CmsSite, line: String, started: String) {
+        guard started == network, let key = prefix(site, network:started) else { return }
+        queue.async {
+            for k in Set([key,key + hash(line)]) {
+                var rows = read(k)
+                guard let index = rows.lastIndex(where: { $0.observation == observation && $0.kind == .success }) else { continue }
+                rows[index].delivery = value
+                if let data = try? JSONEncoder().encode(rows) { defaults.set(data, forKey:k) }
             }
         }
     }
@@ -144,7 +170,8 @@ public enum CloudTVRoutes {
         let result = score(rows, now: Date().timeIntervalSince1970)
         return Summary(score:Int((100 * result).rounded()), successes:wins.count,
             failures:rows.filter { $0.kind == .failure }.count, stalls:rows.filter { $0.kind == .stall }.count,
-            frame:wins.last?.delay, pixels:wins.last?.pixels)
+            frame:wins.last?.delay, pixels:wins.last?.pixels,
+            deliveryPercent:wins.last?.delivery.map { Int((min(1, max(0,$0)) * 100).rounded()) })
     }
 
     public static func reset(_ site: CmsSite, completion: @escaping @Sendable () -> Void) {
@@ -162,6 +189,9 @@ public enum CloudTVRoutes {
     private var route: (CmsSite, String, String, String)?
     private var rendered = false
     private var lastStall: TimeInterval = 0
+    private var observation = UUID()
+    private var attempts = 0
+    private var nextSample: TimeInterval = 0
 
     public init() {}
 
@@ -172,8 +202,22 @@ public enum CloudTVRoutes {
         start = ProcessInfo.processInfo.systemUptime
         network = CloudTVRoutes.network
         rendered = false
+        attempts = 0
+        observation = UUID()
         lastStall = 0
         route = (site,line.name,video.id,CloudTVEpisode.key(episode.name) ?? "")
+    }
+
+    public func measure(_ read: @autoclosure () -> Double?) {
+        guard rendered, attempts < 4, let (site,line,_,_) = route else { return }
+        let now = ProcessInfo.processInfo.systemUptime
+        guard now >= nextSample else { return }
+        nextSample = now + 3
+        attempts += 1
+        if let delivery = read() {
+            attempts = 4
+            CloudTVRoutes.attach(delivery, to:observation, site:site, line:line, started:network)
+        }
     }
 
     public func event(_ result: CloudTVRoutes.Outcome, size: CGSize = .zero) {
@@ -183,6 +227,7 @@ public enum CloudTVRoutes {
         case .success:
             guard !rendered else { return }
             rendered = true
+            nextSample = now + 2
         case .failure: route = nil
         case .stall:
             guard rendered, now - lastStall >= 10 else { return }
@@ -191,6 +236,6 @@ public enum CloudTVRoutes {
         }
         let shortEdge = min(size.width, size.height)
         CloudTVRoutes.record(result, site:site, line:line, title:title, episode:episode, delay:Int((now-start)*1000),
-                             pixels:shortEdge.isFinite ? Int(max(0,min(16384,shortEdge))) : 0, network:network)
+                             pixels:shortEdge.isFinite ? Int(max(0,min(16384,shortEdge))) : 0, network:network, observation:observation)
     }
 }

@@ -302,6 +302,12 @@ public final class MarcoAvPlayerEngine: NSObject,
         case unknown
     }
 
+    var cloudTVDelivery: Double? {
+        guard let player = queuePlayer, let event = player.currentItem?.accessLog()?.events.last else { return nil }
+        return CloudTVRoutes.delivery(bitsPerSecond:event.observedBitrate, mediaBitrate:event.indicatedBitrate,
+                                      speed:Double(player.rate))
+    }
+
     private var queuePlayer: AVQueuePlayer?
     private weak var visiblePlayerLayer: AVPlayerLayer?
     private var pipSourceLayer: AVPlayerLayer?

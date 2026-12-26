@@ -314,6 +314,17 @@ public final class MarcoMpvMetalView: UIView {
     private var rawAudioCodecName: String = ""
     private var rawAudioChannelCount: Int = 0
     private var rawAudioChannelsDesc: String = ""
+    var cloudTVDelivery: Double? {
+        #if canImport(MarcoNativeBridges)
+        guard let bridge else { return nil }
+        let bytes = bridge.getPropertyInt64("cache-speed", defaultValue:0)
+        let bitrate = bridge.getPropertyDouble("video-bitrate", defaultValue:0)
+        return CloudTVRoutes.delivery(bitsPerSecond:Double(bytes) * 8, mediaBitrate:bitrate, speed:Double(currentRate))
+        #else
+        return nil
+        #endif
+    }
+
     private var lastDemuxerCacheDurationSec: Double = 0
     private var lastPositionDispatchTime: CFTimeInterval = 0
     private var lastEdrHeadroomRefreshTime: CFTimeInterval = 0

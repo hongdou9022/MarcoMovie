@@ -7162,6 +7162,7 @@ public final class SplitMiniPlayerViewController: UIViewController,
         bufferedMs: Int64
     ) {
         guard !isSessionHandedOffToFullscreen, sharedPlaybackSession.activeEngineMode == .avplayer else { return }
+        routeObservation.measure(engine.cloudTVDelivery)
         sharedPlaybackSession.currentPositionMs = positionMs
         if durationMs > 0 { sharedPlaybackSession.currentDurationMs = durationMs }
         sharedPlaybackSession.currentBufferedMs = bufferedMs
@@ -7301,6 +7302,7 @@ public final class SplitMiniPlayerViewController: UIViewController,
         bufferedMs: Int64
     ) {
         guard !isSessionHandedOffToFullscreen, sharedPlaybackSession.activeEngineMode == .mpv else { return }
+        routeObservation.measure(view.cloudTVDelivery)
         sharedPlaybackSession.currentPositionMs = positionMs
         if durationMs > 0 { sharedPlaybackSession.currentDurationMs = durationMs }
         sharedPlaybackSession.currentBufferedMs = bufferedMs

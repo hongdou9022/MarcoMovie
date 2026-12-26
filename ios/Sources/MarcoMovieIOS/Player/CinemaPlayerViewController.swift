@@ -12691,6 +12691,7 @@ public final class CinemaPlayerViewController: UIViewController,
         bufferedMs: Int64
     ) {
         guard activeEngineMode == .avplayer else { return }
+        routeObservation.measure(engine.cloudTVDelivery)
         handleUnifiedPositionUpdate(positionMs: positionMs, durationMs: durationMs, bufferedMs: bufferedMs)
     }
 
@@ -12935,6 +12936,7 @@ public final class CinemaPlayerViewController: UIViewController,
         bufferedMs: Int64
     ) {
         guard activeEngineMode == .mpv else { return }
+        routeObservation.measure(view.cloudTVDelivery)
         handleUnifiedPositionUpdate(positionMs: positionMs, durationMs: durationMs, bufferedMs: bufferedMs)
     }
 

@@ -38,6 +38,7 @@ final class CloudTVRoutePanel: UITableViewController {
         var parts = ["成功 \(s.successes) 次", "失败 \(s.failures) 次", "缓冲 \(s.stalls) 次"]
         if let ms = s.frame, ms >= 0 { parts.append("最近首帧 \(ms) ms") }
         if let px = s.pixels, px > 0 { parts.append("短边 \(px) px") }
+        if let rate = s.deliveryPercent { parts.append("带宽满足度 \(rate)%") }
         cell.detailTextLabel?.text = parts.joined(separator:" · ")
         return cell
     }

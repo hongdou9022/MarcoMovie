@@ -7,6 +7,19 @@ final class CloudTVRouteTests: XCTestCase {
         .init(time:now - age, kind:kind, delay:330, pixels:1080, title:"movie", episode:"ep-5")
     }
 
+    func testMeasuredDeliveryUsesPlaybackSpeedAndKeepsMissingRatesNeutral() {
+        XCTAssertNil(CloudTVRoutes.delivery(bitsPerSecond:0,mediaBitrate:1000,speed:1))
+        XCTAssertNil(CloudTVRoutes.delivery(bitsPerSecond:.nan,mediaBitrate:1000,speed:1))
+        XCTAssertEqual(CloudTVRoutes.delivery(bitsPerSecond:1000,mediaBitrate:1000,speed:2),0.5)
+        var slow = sample(.success)
+        slow.delivery = 0.1
+        var fast = slow
+        fast.delivery = 1
+        let neutral = CloudTVRoutes.score([sample(.success)],now:now)
+        XCTAssertGreaterThan(CloudTVRoutes.score([fast],now:now),neutral)
+        XCTAssertLessThan(CloudTVRoutes.score([slow],now:now),neutral)
+    }
+
     func testWindowAndConfidence() {
         let many = Array(repeating:sample(.success), count:30) + Array(repeating:sample(.search), count:12)
         let kept = CloudTVRoutes.active(many,now:now)
