@@ -31,6 +31,7 @@ final class CloudTVRecordsPanel: UITableViewController {
         tableView.cellLayoutMarginsFollowReadableWidth = true
         NotificationCenter.default.addObserver(self, selector: #selector(changed), name: .cloudTVLibraryChanged, object: nil)
         NotificationCenter.default.addObserver(self, selector: #selector(changed), name: .cloudTVSessionChanged, object: nil)
+        NotificationCenter.default.addObserver(self, selector: #selector(changed), name: .marcoPrivacyDidChange, object: nil)
         NotificationCenter.default.addObserver(self, selector: #selector(changed), name: .cloudTVSeriesChecked, object: nil)
         perform {
             await self.library.synchronize(owner: self.owner)

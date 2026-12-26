@@ -159,6 +159,18 @@ final class CloudTVLibraryTests: XCTestCase {
         XCTAssertThrowsError(try book.batch(for:book.queue[0],seq:2))
     }
 
+    func testPinSurvivesLocalRoundTripWithoutEnteringPortableFavorites() throws {
+        var item = FavoriteItem(site:site,id:"42",title:"示例",updated:1234)
+        item.cloudTVPin = 3
+        let stored = try JSONDecoder().decode(FavoriteItem.self,from:JSONEncoder().encode(item))
+        XCTAssertEqual(stored.cloudTVPin,3)
+        XCTAssertEqual(stored.updated,1234)
+        XCTAssertNil(stored.toDictionary()["cloudTVPin"])
+        item.site = "manual"
+        let local = try JSONDecoder().decode(FavoriteItem.self,from:JSONEncoder().encode(item))
+        XCTAssertNil(local.cloudTVPin)
+    }
+
     func testScheduleHintsArePublicIdentifiersOnly() {
         let hint = CloudTVSeries(title:"剧",siteKey:site,video:"vod_42",owner:"a",year:"2025")
         XCTAssertEqual(hint.site,"ct_one")

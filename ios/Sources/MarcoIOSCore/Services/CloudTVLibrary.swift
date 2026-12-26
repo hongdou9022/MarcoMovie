@@ -170,7 +170,8 @@ public actor CloudTVLibrary {
     public func observeSeries(owner: String, site: CmsSite, video: CmsVideo,
                               expected: CloudTVSeries? = nil, started: Date = Date()) throws -> Int? {
         try load(owner)
-        guard site.subscriptionId == CloudTVScope.prefix + owner, !site.isEffectivelyPrivate,
+        guard !Task.isCancelled, !IOSStorageManager.shared.isPrivateSpaceActive,
+              site.subscriptionId == CloudTVScope.prefix + owner, !site.isEffectivelyPrivate,
               var book = books[owner],
               let item = book.schedule.items.first(where: { $0.title == video.title.trimmingCharacters(in: .whitespacesAndNewlines) }),
               expected == nil || expected == item, let raw = item.site,

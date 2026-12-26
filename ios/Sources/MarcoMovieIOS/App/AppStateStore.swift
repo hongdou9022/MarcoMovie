@@ -294,6 +294,13 @@ public final class AppStateStore {
             self.refreshCloudTVIfNeeded()
         }
 
+        NotificationCenter.default.addObserver(forName: .marcoPrivacyDidChange, object: self, queue: .main) { [weak self] _ in
+            Task { @MainActor in
+                self?.seriesTask?.cancel()
+                self?.failedSeries.removeAll()
+            }
+        }
+
         NotificationCenter.default.addObserver(forName: .cloudTVLibraryChanged, object: nil, queue: .main) { [weak self] _ in
             Task { @MainActor in
                 NotificationCenter.default.post(name: .marcoStateDidChange, object: self)
@@ -555,6 +562,7 @@ public final class AppStateStore {
 
     public func handleSceneDidEnterBackground() {
         lastBackgroundEnteredAt = Date()
+        seriesTask?.cancel()
         // Keep privacy hygiene strict when moving to background while Privacy Space is locked.
         if !isPrivacySpaceUnlocked {
             PosterImageLoader.shared.purgePrivateMemoryCache()

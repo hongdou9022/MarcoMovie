@@ -131,12 +131,12 @@ public final class CloudTVScope: @unchecked Sendable {
     func publish(_ entities: [CloudTVEntity], owner: String) {
         var next = [String:String]()
         for row in entities where row.kind == "source" && !row.deleted {
-            guard let value = row.value, value.unchangedTimeline,
-                  value.matchType == "confirmed" || value.matchType == "verified",
-                  value.status == nil || value.status == "active",
-                  let line = value.lineId, let vod = value.vodId, let media = value.mediaId else { continue }
+            guard let value = row.value, let line = value.lineId, let vod = value.vodId else { continue }
             let id = CmsSite.canonicalScopedKey(rawKey:"ct_" + line, subscriptionId:Self.prefix + owner) + "\n" + vod
-            next[id] = (next[id] ?? media) == media ? media : ""
+            // An alternate cut or disputed range on the same source also makes a silent swap ambiguous.
+            guard value.unchangedTimeline, value.matchType == "confirmed" || value.matchType == "verified",
+                  let media = value.mediaId, next[id] == nil else { next[id] = ""; continue }
+            next[id] = media
         }
         lock.lock(); defer { lock.unlock() }
         if member == owner { bindings = next }

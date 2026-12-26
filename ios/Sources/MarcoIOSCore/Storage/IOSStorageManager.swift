@@ -2966,7 +2966,9 @@ public final class IOSStorageManager: @unchecked Sendable {
     public func favorites() -> [FavoriteItem] {
         lock.lock()
         defer { lock.unlock() }
-        return favoritesCache.filter { CloudTVScope.shared.acceptsSite($0.site) }
+        let visible = favoritesCache.filter { CloudTVScope.shared.acceptsSite($0.site) }
+        let pins = visible.filter { $0.cloudTVPin != nil }.sorted { ($0.cloudTVPin ?? 11) < ($1.cloudTVPin ?? 11) }
+        return pins.isEmpty ? visible : pins + visible.filter { $0.cloudTVPin == nil }
     }
 
     public func saveFavoritesRaw(_ items: [FavoriteItem]) {
@@ -6219,7 +6221,9 @@ extension IOSStorageManager {
             let site = CmsSite.canonicalScopedKey(rawKey: "ct_" + line, subscriptionId: sub)
             claimed.insert(target)
             if let fav = book.entities["favorite:" + media]?.value {
-                projectedFavorites.append(FavoriteItem(site:site, id:vod, title:title, updated:fav.addedAt ?? 0))
+                var item = FavoriteItem(site:site, id:vod, title:title, updated:fav.addedAt ?? 0)
+                item.cloudTVPin = fav.pinnedRank
+                projectedFavorites.append(item)
             }
             guard let h = history, h.hidden != true, let edition = h.editionId, source.editionId == edition, let ep = h.episodeId,
                   let p = positions[media + "\n" + edition + "\n" + ep], let pos = p.positionMs,
@@ -6241,7 +6245,9 @@ extension IOSStorageManager {
         let posters = Dictionary(favoritesCache.map { ($0.key,$0.poster) }, uniquingKeysWith: { a,_ in a })
         historyCache.removeAll { matches($0.site, $0.id) }
         favoritesCache.removeAll { matches($0.site, $0.id) }
-        for var history in projectedHistory {
+        // Split sources can share a local key. Keep the newest row in the legacy flat list.
+        var historyKeys = Set<String>()
+        for var history in projectedHistory.sorted(by: { $0.updated > $1.updated }) where historyKeys.insert(history.key).inserted {
             if let prior = old[history.key] {
                 history.poster = prior.poster
                 if CloudTVEpisode.key(prior.episode) == CloudTVEpisode.key(history.episode) {
@@ -6253,7 +6259,12 @@ extension IOSStorageManager {
             }
             historyCache.append(history)
         }
-        for var favorite in projectedFavorites {
+        var favoriteKeys = Set<String>()
+        let orderedFavorites = projectedFavorites.sorted { a,b in
+            if a.cloudTVPin != b.cloudTVPin { return (a.cloudTVPin ?? 11) < (b.cloudTVPin ?? 11) }
+            return a.updated > b.updated
+        }
+        for var favorite in orderedFavorites where favoriteKeys.insert(favorite.key).inserted {
             favorite.poster = posters[favorite.key] ?? old[favorite.key]?.poster ?? ""
             favoritesCache.append(favorite)
         }

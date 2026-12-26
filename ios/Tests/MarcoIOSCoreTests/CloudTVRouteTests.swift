@@ -46,6 +46,12 @@ final class CloudTVRouteTests: XCTestCase {
         scope.publish([left,right],owner:"one")
         XCTAssertTrue(scope.sameEdition(site,"1",as:other,"2"))
         XCTAssertFalse(scope.sameEdition(site,"2",as:other,"1"))
+        let alternate = CloudTVEntity(kind:"source",key:"c",revision:2,deleted:false,
+            value:.init(mediaId:"m",lineId:"b",vodId:"2",matchType:"confirmed",editionId:"cut"))
+        for items in [[left,right,alternate],[alternate,left,right]] {
+            scope.publish(items,owner:"one")
+            XCTAssertFalse(scope.sameEdition(site,"1",as:other,"2"))
+        }
         let disputed = CloudTVEntity(kind:"source",key:"b",revision:2,deleted:false,
             value:.init(mediaId:"m",lineId:"b",vodId:"2",matchType:"confirmed",status:"disputed",editionId:"main"))
         scope.publish([left,disputed],owner:"one")

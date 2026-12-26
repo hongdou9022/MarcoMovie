@@ -3771,9 +3771,10 @@ public struct FavoriteItem: Codable, Hashable, Identifiable, Sendable {
     public var poster: String
     public var remarks: String
     public var updated: Int64
+    var cloudTVPin: Int?
 
     private enum CodingKeys: String, CodingKey {
-        case id, site, title, poster, remarks, updated
+        case id, site, title, poster, remarks, updated, cloudTVPin
     }
 
     private enum LegacyCodingKeys: String, CodingKey {
@@ -3808,6 +3809,8 @@ public struct FavoriteItem: Codable, Hashable, Identifiable, Sendable {
         let rawAddedAt = try lc.decodeIfPresent(Int64.self, forKey: .addedAt)
         let upd = rawUpdated ?? rawAddedAt ?? 0
         self.updated = max(0, upd)
+        if site.hasPrefix("sub::cloudtv-managed:"), let rank = try c.decodeIfPresent(Int.self, forKey:.cloudTVPin),
+           (1...10).contains(rank) { cloudTVPin = rank }
     }
 
     public var key: String {
