@@ -585,11 +585,18 @@ public final class TvP0FluencyChecks {
                 .replaceAll("\\s+", " ");
         String notification = viewingSrc.substring(notifyStart, viewingSrc.indexOf("private boolean projectHidden("))
                 .replaceAll("\\s+", " ");
+        String hide = "historyChanged |= projectHidden(ed, setting+\"hidden.\"+label, v);";
+        int libraryOnlyLabel = projection.indexOf("label=LibraryWire.label(site+\"\\n\"+media);");
+        int libraryOnlyHide = projection.indexOf(hide, libraryOnlyLabel);
+        int sourceLabel = projection.indexOf(
+                "label=mapped?LibraryWire.label(site+\"\\n\"+id+\"\\n\"+media):src.label();");
+        int sourceHide = projection.indexOf(hide, sourceLabel);
         check(
                 projection.contains("if (!previous.equals(projected)) { "
                                 + "if (fav) favoritesChanged = true; else historyChanged = true; }")
-                        && projection.contains("historyChanged |= projectHidden(ed, setting+key(")
-                        && projection.contains("historyChanged |= projectHidden(ed, setting+cardRef(")
+                        && libraryOnlyLabel >= 0 && libraryOnlyHide > libraryOnlyLabel
+                        && sourceLabel > libraryOnlyHide && sourceHide > sourceLabel
+                        && sourceHide < projection.indexOf("WorkerPreferences.persist(ed)")
                         && projection.indexOf("WorkerPreferences.persist(ed)") >= 0
                         && projection.indexOf("WorkerPreferences.persist(ed)")
                                 < projection.indexOf("notifyLibraryPage(a.current, historyChanged, favoritesChanged)"),

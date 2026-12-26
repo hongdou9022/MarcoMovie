@@ -177,9 +177,12 @@ public final class MobileSearchTmdbDetailOverhaulChecks {
                 "#5: Landscape, inset-adjusted, and narrow sheet widths fit the measured viewport");
         check(
                 bottomSheet.contains("scroll.setFillViewport(true)")
+                        && bottomSheet.contains("new BottomHost(a, true)")
+                        && bottomSheet.contains("int width = MeasureSpec.getSize(w);")
                         && bottomSheet.contains(
-                                "MeasureSpec.getSize(w) - getPaddingLeft() - getPaddingRight()")
-                        && bottomSheet.contains("boundedWidth(usable, a.dp(48), a.dp(520))"),
+                                "int usable = width - getPaddingLeft() - getPaddingRight();")
+                        && bottomSheet.contains(
+                                "lp.width = card ? boundedWidth(usable, activity.dp(48), activity.dp(520))"),
                 "#5 wiring: MobileBottomSheet clamps width to live viewport minus insets and sets fillViewport");
     }
 
