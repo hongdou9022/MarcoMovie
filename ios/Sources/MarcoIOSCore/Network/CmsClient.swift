@@ -5011,8 +5011,29 @@ public final class CmsClient: @unchecked Sendable {
             let text = ConfigDecoder.decodeText(data)
             return try CmsParser.parseLivePlaylistWithMetadata(text, origin: source.origin, headers: source.headers)
         }
-        let text = try await fetchText(from: rawUrl, headers: source.headers, maxBytes: LiveCatalogParser.maxBytes)
-        return try CmsParser.parseLivePlaylistWithMetadata(text, origin: rawUrl, headers: source.headers)
+        let deadline = ProcessInfo.processInfo.systemUptime + 20
+        for attempt in 0...1 {
+            try Task.checkCancellation()
+            let remaining = deadline - ProcessInfo.processInfo.systemUptime
+            guard remaining > 0 else { break }
+            let headers = attempt == 0 ? source.headers :
+                LiveCatalogParser.mergeHeaders([source.headers,["Accept-Encoding":"identity"]])
+            do {
+                let (bytes, response) = try await fetchRawData(from:rawUrl, headers:headers,
+                    maxBytes:LiveCatalogParser.maxBytes, isPrivate:source.isEffectivelyPrivate,
+                    timeoutOverride:remaining, retryUaFallback:attempt == 0)
+                guard let response else { break }
+                if !LiveIntegrity.complete(response,bytes:bytes.count) {
+                    if response.statusCode == 206 || response.statusCode == 200 { continue }
+                    break
+                }
+                let text = ConfigDecoder.decodeText(bytes, contentType:response.value(forHTTPHeaderField:"Content-Type"))
+                return try CmsParser.parseLivePlaylistWithMetadata(text, origin:rawUrl, headers:source.headers)
+            } catch let error as URLError where attempt == 0 && error.code == .networkConnectionLost {
+                continue
+            }
+        }
+        throw MarcoError.networkFailure("直播目录传输不完整")
     }
 
     // MARK: - Interactive Manual Source Verification (Never Auto-Bypasses CAPTCHA)

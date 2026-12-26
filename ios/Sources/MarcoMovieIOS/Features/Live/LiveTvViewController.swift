@@ -1126,6 +1126,9 @@ public final class LiveTvViewController: UIViewController,
 
     // Catalog, EPG & Probing State
     private var sources: [LiveSource] = []
+    private var directorySource: LiveSource?
+    private var directoryEpoch = UUID()
+    private var rememberedGroups: [LiveSource:String] = [:]
     private var selectedSourceIndex = 0
     private var groups: [LiveGroup] = []
     private var activeEpgUrls: [String] = []
@@ -1232,7 +1235,7 @@ public final class LiveTvViewController: UIViewController,
 
     public func refreshActiveLivePlaylist() {
         MarcoHaptics.selection()
-        loadChannelsForActiveSource()
+        loadChannelsForActiveSource(refreshEPG:true)
     }
 
     public func toggleHideUnreachable() {
@@ -2264,7 +2267,7 @@ public final class LiveTvViewController: UIViewController,
         let isPriv = store.isPrivacySpaceUnlocked
         let liveSources = resolvedSources ?? store.visibleLiveSources()
         let autoCategorize = store.storage.preferences().liveAutoCategorize
-        let sourceSummary = liveSources.map { "\($0.name)|\($0.url)|\($0.inlineContent.count)" }.joined(separator: ";")
+        let sourceSummary = liveSources.map { String($0.hashValue) }.joined(separator: ";")
         let standaloneStamps = store.storage.standaloneLiveSources(isPrivate: isPriv)
             .filter { $0.enabled }
             .map { "\($0.id):\($0.logoTemplate):\($0.updatedAt)" }
@@ -2313,7 +2316,12 @@ public final class LiveTvViewController: UIViewController,
         isProbingChannels = false
         hideProbeProgressBanner()
 
+        loadTask?.cancel()
+        directoryEpoch = UUID()
         sources = store.visibleLiveSources()
+        rememberedGroups = rememberedGroups.filter { sources.contains($0.key) }
+        selectedSourceIndex = directorySource.flatMap { sources.firstIndex(of:$0) } ?? 0
+        if sources.isEmpty { resetDirectory(to:nil) }
         lastAppliedLiveSignature = computeLiveSignature(for: sources)
         lastAppliedHideUnreachable = store.storage.preferences().liveHideUnreachable
         if sources.isEmpty {
@@ -2337,13 +2345,26 @@ public final class LiveTvViewController: UIViewController,
     }
 
     private func activeStandaloneLogoTemplate(for source: LiveSource) -> String {
-        guard source.subscriptionId.hasPrefix("standalone_live:") else { return "" }
+        guard source.subscriptionId.hasPrefix("standalone_live:") else { return source.logoTemplate ?? "" }
         let id = String(source.subscriptionId.dropFirst("standalone_live:".count))
         let isPriv = source.isEffectivelyPrivate || store.isPrivacySpaceUnlocked
         return store.storage.standaloneLiveSources(isPrivate: isPriv).first(where: { $0.id == id })?.logoTemplate ?? ""
     }
 
-    private func loadChannelsForActiveSource() {
+    private func resetDirectory(to source: LiveSource?) {
+        guard source != directorySource else { return }
+        if !isLiveSessionHandedOff, activePreviewChannel != nil { collapseLiveMiniStage(animated:false) }
+        directorySource = source
+        groups = []
+        activeEpgUrls = []
+        epgSchedulesByChannelId = [:]
+        selectedGroupName = source.flatMap { rememberedGroups[$0] } ?? ""
+        applyGroupsAndChannels()
+    }
+
+    private func loadChannelsForActiveSource(refreshEPG: Bool = false) {
+        directoryEpoch = UUID()
+        let epoch = directoryEpoch
         loadTask?.cancel()
         probeTask?.cancel()
         epgLoadTask?.cancel()
@@ -2379,35 +2400,50 @@ public final class LiveTvViewController: UIViewController,
         let logoTemplate = activeStandaloneLogoTemplate(for: source)
         let autoCategorize = store.storage.preferences().liveAutoCategorize
 
+        resetDirectory(to:source)
         loadTask = Task { [weak self] in
-            guard let self = self else { return }
+            guard let self else { return }
+            let parsed: ParsedLivePlaylist
+            var warning: String?
             do {
-                let parsed = try await self.store.cmsClient.fetchLivePlaylistWithMetadata(source: source)
-                guard !Task.isCancelled else { return }
-                let organized = LiveChannelOrganizer.organize(
-                    parsed.groups,
-                    autoCategorize: autoCategorize,
-                    mergeDuplicates: true,
-                    logoTemplate: logoTemplate
-                )
-                self.groups = organized
-                self.activeEpgUrls = parsed.epgUrls
-                self.epgSchedulesByChannelId = [:]
-                if self.selectedGroupName.isEmpty || !organized.contains(where: { $0.name == self.selectedGroupName }) {
-                    self.selectedGroupName = organized.first?.name ?? ""
-                }
-                self.applyGroupsAndChannels()
-                self.preloadEpgForVisibleGroup()
+                let current = try await self.store.cmsClient.fetchLivePlaylistWithMetadata(source:source)
+                guard !current.groups.isEmpty else { throw MarcoError.invalidFormat("直播目录为空") }
+                guard !Task.isCancelled, self.directoryEpoch == epoch else { return }
+                await LiveDirectoryRecovery.shared.save(current,for:source)
+                parsed = current
             } catch {
-                guard !Task.isCancelled else { return }
-                self.groups = []
-                self.activeEpgUrls = []
-                self.applyGroupsAndChannels()
+                guard !Task.isCancelled, self.directoryEpoch == epoch else { return }
+                let cached = await LiveDirectoryRecovery.shared.fallback(for:source)
+                guard !Task.isCancelled, self.directoryEpoch == epoch, CloudTVScope.shared.accepts(source.subscriptionId) else { return }
+                guard let cached else {
+                    let message = self.groups.isEmpty ? "直播列表加载失败，请重试或切换直播源" : "刷新失败，已保留当前列表"
+                    self.showProbeProgressBanner(text:message,fraction:0)
+                    return
+                }
+                parsed = cached
+                warning = "刷新失败，正在使用上次完整列表"
             }
+            guard !Task.isCancelled, self.directoryEpoch == epoch, self.directorySource == source,
+                  CloudTVScope.shared.accepts(source.subscriptionId) else { return }
+            let organized = LiveChannelOrganizer.organize(parsed.groups,autoCategorize:autoCategorize,
+                                                          mergeDuplicates:true,logoTemplate:logoTemplate)
+            self.groups = organized
+            var epg = parsed.epgUrls
+            if let url = source.epg?.trimmingCharacters(in:.whitespacesAndNewlines), !url.isEmpty,
+               !epg.contains(url) { epg.insert(url,at:0) }
+            self.activeEpgUrls = epg
+            self.epgSchedulesByChannelId = [:]
+            if self.selectedGroupName.isEmpty || !organized.contains(where: { $0.name == self.selectedGroupName }) {
+                self.selectedGroupName = organized.first?.name ?? ""
+            }
+            self.applyGroupsAndChannels()
+            if let warning { self.showProbeProgressBanner(text:warning,fraction:0) }
+            self.preloadEpgForVisibleGroup(forceRefresh:refreshEPG)
         }
     }
 
-    private func preloadEpgForVisibleGroup() {
+    private func preloadEpgForVisibleGroup(forceRefresh: Bool = false) {
+        let epoch = directoryEpoch
         epgLoadTask?.cancel()
         guard !activeEpgUrls.isEmpty else { return }
         let epgUrls = activeEpgUrls
@@ -2415,8 +2451,8 @@ public final class LiveTvViewController: UIViewController,
         guard !visibleChannels.isEmpty else { return }
 
         epgLoadTask = Task { [weak self] in
-            await LiveEpgService.shared.loadEpgSources(epgUrls)
-            guard !Task.isCancelled, let self = self else { return }
+            await LiveEpgService.shared.loadEpgSources(epgUrls,forceRefresh:forceRefresh)
+            guard !Task.isCancelled, let self = self, self.directoryEpoch == epoch else { return }
             var loadedMap: [String: EpgChannelSchedule] = [:]
             for ch in visibleChannels.prefix(40) {
                 if Task.isCancelled { return }
@@ -2424,7 +2460,7 @@ public final class LiveTvViewController: UIViewController,
                     loadedMap[ch.id] = sched
                 }
             }
-            guard !Task.isCancelled, !loadedMap.isEmpty else { return }
+            guard !Task.isCancelled, self.directoryEpoch == epoch, !loadedMap.isEmpty else { return }
             for (k, v) in loadedMap {
                 self.epgSchedulesByChannelId[k] = v
             }
@@ -2705,9 +2741,11 @@ public final class LiveTvViewController: UIViewController,
         // Fetch EPG on demand for the active channel if not loaded yet
         if epgSchedulesByChannelId[channel.id] == nil && !activeEpgUrls.isEmpty {
             let epgUrls = activeEpgUrls
+            let epoch = directoryEpoch
             Task { [weak self] in
                 guard let self = self else { return }
                 if let sched = await LiveEpgService.shared.schedule(for: channel, epgUrls: epgUrls) {
+                    guard self.directoryEpoch == epoch, self.activePreviewChannel?.id == channel.id else { return }
                     self.epgSchedulesByChannelId[channel.id] = sched
                     self.updateLiveMiniStageUI()
                     self.updateVisibleChannelCell(channelId: channel.id)
@@ -3231,6 +3269,10 @@ public final class LiveTvViewController: UIViewController,
     }
 
     private func revealLiveVideoFrameIfNeeded() {
+        if let source = directorySource, let channel = activePreviewChannel,
+           (liveSharedSession?.currentPositionMs ?? 0) > 0, rememberedGroups[source] != channel.group {
+            rememberedGroups[source] = channel.group
+        }
         liveStageSpinner.stopAnimating()
         if !liveStageFallbackView.isHidden && liveStageFallbackView.alpha > 0.01 {
             UIView.animate(withDuration: 0.22, animations: {

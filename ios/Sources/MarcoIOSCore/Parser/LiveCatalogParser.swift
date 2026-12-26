@@ -3,7 +3,7 @@
 import Foundation
 
 /// Parsed live TV playlist containing channel groups and extracted EPG URLs (`url-tvg` / `x-tvg-url` / `tvg-url`).
-public struct ParsedLivePlaylist: Hashable, Sendable {
+public struct ParsedLivePlaylist: Codable, Hashable, Sendable {
     public var groups: [LiveGroup]
     public var epgUrls: [String]
 
@@ -509,6 +509,9 @@ public enum LiveCatalogParser {
             }
         }
 
+        if decodedJson == nil && (text.hasPrefix("{") || text.hasPrefix("[")) {
+            throw MarcoError.invalidFormat("直播 JSON 列表不完整")
+        }
         if let jsonObj = decodedJson, jsonObj is [String: Any] || jsonObj is [Any] {
             try parseJsonItem(jsonObj, group: "直播频道", inherited: [:], depth: 0)
         } else {
@@ -576,6 +579,7 @@ public enum LiveCatalogParser {
                 }
 
                 if line.hasPrefix("#EXTINF:") {
+                    guard pendingTitle.isEmpty else { throw MarcoError.invalidFormat("直播频道缺少播放地址") }
                     let chars = Array(line)
                     var quote: Character?
                     var commaPos = -1
@@ -694,6 +698,7 @@ public enum LiveCatalogParser {
                     }
                 }
             }
+            guard pendingTitle.isEmpty else { throw MarcoError.invalidFormat("直播列表末尾缺少播放地址") }
         }
 
         let groups: [LiveGroup] = groupOrder.map { gName in

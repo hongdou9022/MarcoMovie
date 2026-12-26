@@ -1026,7 +1026,9 @@ public enum CmsParser {
                         subscriptionId: subscriptionId,
                         origin: liveOrigin,
                         inlineContent: inlineContent,
-                        plugin: plugin
+                        plugin: plugin,
+                        epg: nonNullString(item["epg"]),
+                        logoTemplate: nonNullString(item["logo"])
                     )
                 )
             }

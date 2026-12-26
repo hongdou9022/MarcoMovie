@@ -2422,6 +2422,8 @@ public struct LiveSource: Codable, Hashable, Identifiable, Sendable {
     public var origin: String
     public var inlineContent: String
     public var plugin: CmsSite?
+    public var epg: String?
+    public var logoTemplate: String?
 
     public init(
         name: String,
@@ -2432,7 +2434,9 @@ public struct LiveSource: Codable, Hashable, Identifiable, Sendable {
         subscriptionId: String = "",
         origin: String = "",
         inlineContent: String = "",
-        plugin: CmsSite? = nil
+        plugin: CmsSite? = nil,
+        epg: String? = nil,
+        logoTemplate: String? = nil
     ) {
         self.name = name
         self.url = url
@@ -2443,6 +2447,8 @@ public struct LiveSource: Codable, Hashable, Identifiable, Sendable {
         self.origin = origin
         self.inlineContent = inlineContent
         self.plugin = plugin
+        self.epg = epg
+        self.logoTemplate = logoTemplate
     }
 
     public var isEffectivelyPrivate: Bool {

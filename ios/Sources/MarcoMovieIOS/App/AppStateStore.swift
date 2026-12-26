@@ -808,7 +808,7 @@ public final class AppStateStore {
         var deduped: [LiveSource] = []
         for source in standalone + mergedLives {
             let normalizedUrl = source.url.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
-            let key = !normalizedUrl.isEmpty ? "url:\(normalizedUrl)" : "id:\(source.id)"
+            let key = source.subscriptionId.hasPrefix(CloudTVScope.prefix) ? "managed:\(source.id)" : !normalizedUrl.isEmpty ? "url:\(normalizedUrl)" : "id:\(source.id)"
             if seenKeys.insert(key).inserted {
                 deduped.append(source)
             }

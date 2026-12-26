@@ -87,6 +87,7 @@ public actor LiveEpgService {
     private let session: URLSession
     private let cacheDirectory: URL?
     private var memoryCache: [String: CachedEpgIndex] = [:]
+    private var failedAt = [String:Date]()
     private var mergedSchedules: [String: EpgChannelSchedule] = [:]
     private var inflightUrls: [String: Task<[String: EpgChannelSchedule], Error>] = [:]
     private var inflightDiyp: [String: Task<EpgChannelSchedule?, Never>] = [:]
@@ -420,6 +421,9 @@ public actor LiveEpgService {
 
         let now = Date()
         if !forceRefresh {
+            if let date = failedAt[trimmed], now.timeIntervalSince(date) < 600 {
+                throw MarcoError.networkFailure("节目单暂不可用，可手动刷新")
+            }
             if let mem = memoryCache[trimmed], now.timeIntervalSince(mem.fetchedAt) < Self.cacheTTL {
                 return mem.schedules
             }
@@ -441,10 +445,7 @@ public actor LiveEpgService {
             req.setValue(Self.defaultUa, forHTTPHeaderField: "User-Agent")
             req.setValue("*/*", forHTTPHeaderField: "Accept")
 
-            let (data, resp) = try await activeSession.marcoData(for: req)
-            guard let http = resp as? HTTPURLResponse, (200...299).contains(http.statusCode) else {
-                throw MarcoError.networkFailure("EPG 请求失败")
-            }
+            let data = try await LiveIntegrity.epg(req,session:activeSession)
             guard data.count <= Self.maxCompressedBytes else {
                 throw MarcoError.invalidFormat("EPG 体积超过限制")
             }
@@ -462,6 +463,7 @@ public actor LiveEpgService {
         do {
             let schedules = try await task.value
             inflightUrls.removeValue(forKey: trimmed)
+            failedAt.removeValue(forKey:trimmed)
             let entry = CachedEpgIndex(fetchedAt: Date(), schedules: schedules)
             memoryCache[trimmed] = entry
             mergeIntoMaster(schedules)
@@ -469,6 +471,7 @@ public actor LiveEpgService {
             return schedules
         } catch {
             inflightUrls.removeValue(forKey: trimmed)
+            if !Task.isCancelled { failedAt[trimmed] = Date() }
             throw error
         }
     }
@@ -494,7 +497,12 @@ public actor LiveEpgService {
         at date: Date = Date()
     ) async -> EpgChannelSchedule? {
         // 1. Check already loaded XMLTV / bulk EPG index first.
-        if let found = lookupInIndex(mergedSchedules, for: channel) {
+        for raw in epgUrls {
+            let key = raw.trimmingCharacters(in:.whitespacesAndNewlines)
+            if let entry = memoryCache[key], Date().timeIntervalSince(entry.fetchedAt) < Self.cacheTTL,
+               let found = lookupInIndex(entry.schedules, for:channel) { return found }
+        }
+        if epgUrls.isEmpty, let found = lookupInIndex(mergedSchedules, for: channel) {
             return found
         }
 
@@ -526,6 +534,7 @@ public actor LiveEpgService {
     public func clearCache() {
         memoryCache.removeAll()
         mergedSchedules.removeAll()
+        failedAt.removeAll()
         if let dir = cacheDirectory {
             try? FileManager.default.removeItem(at: dir)
         }
@@ -606,10 +615,8 @@ public actor LiveEpgService {
             req.httpMethod = "GET"
             req.setValue(Self.defaultUa, forHTTPHeaderField: "User-Agent")
             req.setValue("application/json,*/*;q=0.8", forHTTPHeaderField: "Accept")
-            guard let (data, resp) = try? await activeSession.marcoData(for: req),
-                  let http = resp as? HTTPURLResponse,
-                  (200...299).contains(http.statusCode)
-            else {
+            guard let data = try? await LiveIntegrity.epg(req,session:activeSession),
+                  data.count <= Self.maxCompressedBytes else {
                 return nil
             }
             let parsed = Self.parseDiypJson(data, fallbackChannelName: queryName, referenceDate: date)
