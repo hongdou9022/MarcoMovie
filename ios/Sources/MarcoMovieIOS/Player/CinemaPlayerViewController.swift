@@ -4503,12 +4503,15 @@ public final class CinemaPlayerViewController: UIViewController,
         return line.episodes[currentEpisodeIndex]
     }
 
+    private let routeObservation = CloudTVRouteObservation()
+
     private func openCurrentEpisode(
         startPositionMs: Int64,
         bypassPrewarmer: Bool = false,
         ensureProxiesHealthy: Bool = false,
         qualityPreferenceOverride: String? = nil
     ) {
+        routeObservation.begin(site:context.site, video:context.video, line:currentLine(), episode:currentEpisode(), live:context.isLive)
         foregroundStallWatchdogWorkItem?.cancel()
         foregroundStallWatchdogWorkItem = nil
         needsFreshReopenOnNextPlay = false
@@ -6678,6 +6681,16 @@ public final class CinemaPlayerViewController: UIViewController,
 
     private func switchToLine(index: Int) {
         guard lines.indices.contains(index), index != currentLineIndex else { return }
+        var exactIndex: Int?
+        if !context.isLive, context.site?.subscriptionId.hasPrefix(CloudTVScope.prefix) == true {
+            guard let episode = currentEpisode(), !episode.nameIsGenerated,
+                  let match = CloudTVEpisode.index(episode.name, in: lines[index].episodes) else {
+                showToast("未找到唯一的同集版本，请手动核对")
+                return
+            }
+            persistWatchHistoryIfAllowed(force:true)
+            exactIndex = match
+        }
         let carryPos = currentPositionMs
         let recoveringFromError = !errorOverlaySurface.isHidden || isBuffering
         if recoveringFromError && activeEngineMode == .mpv {
@@ -6686,7 +6699,7 @@ public final class CinemaPlayerViewController: UIViewController,
         currentLineIndex = index
         let epCount = lines[index].episodes.count
         if epCount > 0 {
-            currentEpisodeIndex = min(currentEpisodeIndex, epCount - 1)
+            currentEpisodeIndex = exactIndex ?? min(currentEpisodeIndex, epCount - 1)
         } else {
             currentEpisodeIndex = 0
         }
@@ -6730,7 +6743,7 @@ public final class CinemaPlayerViewController: UIViewController,
             duration: Int(min(currentDurationMs, Int64(Int.max))),
             updated: Int64(Date().timeIntervalSince1970 * 1000)
         )
-        storage.upsertWatchHistory(item, immediate: force)
+        storage.upsertWatchHistory(item, immediate: force, generatedEpisode: ep?.nameIsGenerated ?? true)
     }
 
     private func collectSourceDanmakuCandidates() -> [String] {
@@ -12350,6 +12363,7 @@ public final class CinemaPlayerViewController: UIViewController,
     }
 
     private func showPlaybackError(_ detail: String) {
+        routeObservation.event(.failure)
         if let authIssue = MarcoError.inferNetdiskAuthIssue(from: detail) {
             showNetdiskAuthError(authIssue)
             return
@@ -12697,6 +12711,7 @@ public final class CinemaPlayerViewController: UIViewController,
 
     public func avPlayerEngine(_ engine: MarcoAvPlayerEngine, onBufferingChanged isBuffering: Bool) {
         guard activeEngineMode == .avplayer else { return }
+        if isBuffering { routeObservation.event(.stall) }
         setBufferingOverlay(visible: isBuffering, text: "正在缓冲...")
     }
 
@@ -12733,6 +12748,7 @@ public final class CinemaPlayerViewController: UIViewController,
 
     public func avPlayerEngineDidRenderFirstFrame(_ engine: MarcoAvPlayerEngine) {
         guard activeEngineMode == .avplayer else { return }
+        routeObservation.event(.success, size:playbackSession.refreshNaturalVideoSize())
         playbackSession.isStreamLoaded = true
     }
 
@@ -12923,6 +12939,7 @@ public final class CinemaPlayerViewController: UIViewController,
 
     public func mpvMetalViewDidRenderFirstFrame(_ view: MarcoMpvMetalView) {
         guard activeEngineMode == .mpv else { return }
+        routeObservation.event(.success, size:playbackSession.refreshNaturalVideoSize())
         playbackSession.isStreamLoaded = true
     }
 
@@ -12938,6 +12955,7 @@ public final class CinemaPlayerViewController: UIViewController,
 
     public func mpvMetalView(_ view: MarcoMpvMetalView, onBufferingChanged isBuffering: Bool) {
         guard activeEngineMode == .mpv else { return }
+        if isBuffering { routeObservation.event(.stall) }
         setBufferingOverlay(visible: isBuffering, text: "libmpv 正在缓冲...")
     }
 

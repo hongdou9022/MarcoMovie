@@ -1385,7 +1385,8 @@ public final class IOSStorageManager: @unchecked Sendable {
                 transitionedToPrivateSubIdsCache.insert(nextSub.id)
             }
         }
-        subscriptionsCache = entries
+        subscriptionsCache = entries.filter { !$0.id.hasPrefix(CloudTVScope.prefix) }
+            + previousSubs.filter { $0.id.hasPrefix(CloudTVScope.prefix) }
         pruneParsedSubscriptionCacheLocked()
         syncMetadataTrackersLocked(additionalSubs: previousSubs)
         mutationVersionCounter &+= 1
@@ -1407,6 +1408,7 @@ public final class IOSStorageManager: @unchecked Sendable {
         activeDepotUrl: String = "",
         activeDepotName: String = "",
         depots: [CmsDepot]? = nil,
+        managedOwner: String? = nil,
         nowMs: Int64 = Int64(Date().timeIntervalSince1970 * 1000)
     ) throws -> (entry: SubscriptionEntry, config: CmsConfig) {
         let cleanUrl = url.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -1414,6 +1416,10 @@ public final class IOSStorageManager: @unchecked Sendable {
         let cleanDepotUrl = activeDepotUrl.trimmingCharacters(in: .whitespacesAndNewlines)
         let cleanDepotName = activeDepotName.trimmingCharacters(in: .whitespacesAndNewlines)
         let cleanTargetId = existingTargetId?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        if cleanTargetId.hasPrefix(CloudTVScope.prefix) {
+            guard let managedOwner, cleanTargetId == CloudTVScope.prefix + managedOwner,
+                  CloudTVScope.shared.owner == managedOwner else { throw CloudTVError.accountChanged }
+        }
         let explicitGroup = group?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
         let groupImpliesPrivate = explicitGroup.contains("隐私") || explicitGroup.contains("私密")
 
@@ -1644,12 +1650,15 @@ public final class IOSStorageManager: @unchecked Sendable {
         return (entry, parsed)
     }
 
-    public func removeSubscription(id: String, nowMs: Int64 = Int64(Date().timeIntervalSince1970 * 1000)) {
+    public func removeSubscription(id: String, nowMs: Int64 = Int64(Date().timeIntervalSince1970 * 1000), managedOwner: String? = nil) {
+        if id.hasPrefix(CloudTVScope.prefix) {
+            guard let managedOwner, id == CloudTVScope.prefix + managedOwner, CloudTVScope.shared.owner == managedOwner else { return }
+        }
         lock.lock()
         defer { lock.unlock() }
         let removedTarget = subscriptionsCache.first(where: { $0.id == id })
         syncMetadataTrackersLocked(additionalSubs: removedTarget.map { [$0] } ?? [])
-        if let target = removedTarget,
+        if let target = removedTarget, !target.id.hasPrefix(CloudTVScope.prefix),
            (!target.rawContent.isEmpty || !target.url.isEmpty || !target.warehouseUrl.isEmpty),
            !target.isEffectivelyPrivate
         {
@@ -2808,10 +2817,12 @@ public final class IOSStorageManager: @unchecked Sendable {
         writeCodableAtomically(privateHistoryCache, to: file("private_history.json"))
     }
 
-    public func upsertWatchHistory(_ item: WatchHistoryItem, immediate: Bool = true) {
+    public func upsertWatchHistory(_ item: WatchHistoryItem, immediate: Bool = true, generatedEpisode: Bool = false) {
         if item.site.hasPrefix("sub::cloudtv-managed:") {
             guard item.position > 0, CloudTVScope.shared.acceptsSite(item.site), !isPrivateSpaceActive else { return }
-            CloudTVLibrary.record(.play, site: item.site, vod: item.id, title: item.title, item: item, immediate: immediate)
+            if !generatedEpisode {
+                CloudTVLibrary.record(.play, site: item.site, vod: item.id, title: item.title, item: item, immediate: immediate)
+            }
         }
         let isPrivActive = isPrivateSpaceActive
         lock.lock()
@@ -6140,11 +6151,12 @@ extension IOSStorageManager {
         let sub = CloudTVScope.prefix + owner
         let scope = CloudTVScope.shared
         guard scope.owner == owner else { return book.projected }
+        scope.publish(Array(book.entities.values), owner: owner)
         var sources = [String:[CloudTVEntity.Value]]()
         var positions = [String:CloudTVEntity.Value]()
         for row in book.entities.values {
             guard let value = row.value, let media = value.mediaId, value.editionId == "main" else { continue }
-            if row.kind == "source", let line = value.lineId, let vod = value.vodId,
+            if row.kind == "source", value.status == nil || value.status == "active", let line = value.lineId, let vod = value.vodId,
                CloudTVEpisode.safe(line, limit: 128), CloudTVEpisode.safe(vod, limit: 256) {
                 sources[media, default: []].append(value)
             } else if row.kind == "progress", let episode = value.episodeId {

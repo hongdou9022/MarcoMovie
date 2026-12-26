@@ -661,6 +661,7 @@ public final class SearchViewController: UIViewController,
     private var isSearching = false
     private var totalSitesToSearch = 0
     private var completedSitesCount = 0
+    private var failedSitesCount = 0
     private var keyboardBottomOverlap: CGFloat = 0
 
     private var rawHits: [(site: CmsSite, video: CmsVideo)] = []
@@ -1911,9 +1912,14 @@ public final class SearchViewController: UIViewController,
                 nextIdx += 1
                 group.addTask {
                     let startedAt = Date()
+                    let network = CloudTVRoutes.network
                     do {
                         let found = try await Self.withSiteSearchTimeout(seconds: perSiteTimeoutSeconds) {
                             try await cmsClient.search(site: site, keyword: keyword, page: 1, storage: storage)
+                        }
+                        try Task.checkCancellation()
+                        if !found.isEmpty {
+                            CloudTVRoutes.record(.search, site:site, delay:Int(Date().timeIntervalSince(startedAt) * 1000), network:network)
                         }
                         return .success(site: site, videos: found)
                     } catch let verifyErr as SourceVerificationError {
@@ -1951,6 +1957,8 @@ public final class SearchViewController: UIViewController,
     }
 
     private func clearSearchToZeroState() {
+        searchEpoch &+= 1
+        failedSitesCount = 0
         cancelPendingSearchRefresh()
         searchTask?.cancel()
         for t in retryTasks.values { t.cancel() }
@@ -1971,6 +1979,8 @@ public final class SearchViewController: UIViewController,
     }
 
     private func startStreamingSearch(query: String, preserveAiSuggestions: Bool) {
+        searchEpoch &+= 1
+        failedSitesCount = 0
         cancelPendingSearchRefresh()
         searchTask?.cancel()
         for t in retryTasks.values { t.cancel() }
@@ -2049,7 +2059,6 @@ public final class SearchViewController: UIViewController,
             return
         }
 
-        searchEpoch &+= 1
         let expectedEpoch = searchEpoch
         totalSitesToSearch = targetSites.count
         completedSitesCount = 0
@@ -2074,7 +2083,7 @@ public final class SearchViewController: UIViewController,
                 self.completedSitesCount += 1
                 switch outcome {
                 case .success(let site, let videos):
-                    if site.isEffectivelyPrivate != self.store.isPrivacySpaceUnlocked {
+                    if site.isEffectivelyPrivate != self.store.isPrivacySpaceUnlocked || !CloudTVScope.shared.accepts(site.subscriptionId) {
                         break
                     }
                     if !videos.isEmpty {
@@ -2085,13 +2094,13 @@ public final class SearchViewController: UIViewController,
                         self.scheduleDebouncedSearchRefresh(immediate: wasEmpty)
                     }
                 case .verificationRequired(let site, let message):
-                    if site.isEffectivelyPrivate != self.store.isPrivacySpaceUnlocked {
+                    if site.isEffectivelyPrivate != self.store.isPrivacySpaceUnlocked || !CloudTVScope.shared.accepts(site.subscriptionId) {
                         break
                     }
                     self.pendingVerifications[site.key] = VerificationNotice(site: site, message: message)
                     self.rebuildVerificationBanner()
                 case .failed:
-                    break
+                    self.failedSitesCount += 1
                 }
                 self.updateProgressPill()
             }
@@ -2332,6 +2341,11 @@ public final class SearchViewController: UIViewController,
             progressLabel.text = "已搜索 \(completedSitesCount)/\(totalSitesToSearch) 个片源\(scopeSuffix) · 找到 \(aggregatedGroups.count) 部"
         } else {
             progressSpinner.stopAnimating()
+            let missing = failedSitesCount + pendingVerifications.count
+            if missing > 0 {
+                progressLabel.text = "已找到 \(rawHits.count) 条 · \(missing) 个片源未完成"
+                return
+            }
             progressLabel.text = "搜索完成\(scopeSuffix) · 共 \(aggregatedGroups.count) 部作品（\(rawHits.count) 条片源）"
         }
     }
@@ -2590,8 +2604,17 @@ public final class SearchViewController: UIViewController,
         let isEmptyResults = snapshot.numberOfItems == 0 && !isSearching
         emptyStateView.isHidden = !isEmptyResults
         if isEmptyResults {
+            let missed = failedSitesCount + pendingVerifications.count
+            if totalSitesToSearch == 0 {
+                emptyTitleLabel.text = "没有可搜索的片源"
+                emptySubtitleLabel.text = "检查片源分组，或在账号与设备中刷新网站线路。"
+            } else if missed > 0 {
+                emptyTitleLabel.text = missed == totalSitesToSearch ? "片源未完成搜索" : "已返回的片源没有命中"
+                emptySubtitleLabel.text = "\(missed) 个片源超时、失败或等待验证，可稍后重试。"
+            } else {
             emptyTitleLabel.text = "未找到「\(currentQuery)」相关结果"
             emptySubtitleLabel.text = "可尝试精简关键词、检查片源筛选，或点右上角「AI 找片」语义推荐"
+            }
         }
 
         dataSource.apply(snapshot, animatingDifferences: false)
@@ -2610,6 +2633,12 @@ public final class SearchViewController: UIViewController,
         let privacyToggled = (lastKnownPrivacyUnlocked != isPrivacyUnlocked)
         lastKnownPrivacyUnlocked = isPrivacyUnlocked
 
+        if rawHits.contains(where: { !CloudTVScope.shared.accepts($0.site.subscriptionId) })
+            || pendingVerifications.values.contains(where: { !CloudTVScope.shared.accepts($0.site.subscriptionId) }) {
+            clearSearchToZeroState()
+            syncSearchableSiteSelection(resetAll: true)
+            return
+        }
         let hadCrossSpaceHits = rawHits.contains { $0.site.isEffectivelyPrivate != isPrivacyUnlocked }
         let hadCrossSpacePending = pendingVerifications.values.contains { $0.site.isEffectivelyPrivate != isPrivacyUnlocked }
         if privacyToggled || hadCrossSpaceHits || hadCrossSpacePending {

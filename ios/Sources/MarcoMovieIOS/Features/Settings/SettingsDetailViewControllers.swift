@@ -1151,8 +1151,13 @@ public final class PlaybackSettingsViewController: MarcoBaseSettingsTableControl
         NotificationCenter.default.removeObserver(self)
     }
 
+    @objc private func showCloudRoutes() {
+        navigationController?.pushViewController(CloudTVRoutePanel(store: store), animated:true)
+    }
+
     public override func viewDidLoad() {
         super.viewDidLoad()
+        navigationItem.rightBarButtonItem = UIBarButtonItem(title:"线路评分", style:.plain, target:self, action:#selector(showCloudRoutes))
         NotificationCenter.default.addObserver(
             self,
             selector: #selector(handleExternalStateChanged),

@@ -98,6 +98,7 @@ public final class CloudTVScope: @unchecked Sendable {
     @TaskLocal static var playbackSubscription: String = ""
     private let lock = NSLock()
     private var member: String?
+    private var bindings = [String:String]()
     private var metadata: CloudTVMetadata?
     private var drives = [String:String]()
     public var owner: String? { lock.lock(); defer { lock.unlock() }; return member }
@@ -109,6 +110,7 @@ public final class CloudTVScope: @unchecked Sendable {
 
     func activate(_ id: String?) {
         lock.lock(); defer { lock.unlock() }
+        if member != id { bindings.removeAll() }
         member = id
         metadata = nil
         drives = [:]
@@ -124,6 +126,26 @@ public final class CloudTVScope: @unchecked Sendable {
         lock.lock(); defer { lock.unlock() }
         guard member == owner else { return }
         self.drives = drives
+    }
+
+    func publish(_ entities: [CloudTVEntity], owner: String) {
+        var next = [String:String]()
+        for row in entities where row.kind == "source" && !row.deleted {
+            guard let value = row.value, value.editionId == "main",
+                  value.matchType == "confirmed" || value.matchType == "verified",
+                  value.status == nil || value.status == "active",
+                  let line = value.lineId, let vod = value.vodId, let media = value.mediaId else { continue }
+            let id = CmsSite.canonicalScopedKey(rawKey:"ct_" + line, subscriptionId:Self.prefix + owner) + "\n" + vod
+            next[id] = (next[id] ?? media) == media ? media : ""
+        }
+        lock.lock(); defer { lock.unlock() }
+        if member == owner { bindings = next }
+    }
+
+    public func sameEdition(_ site: String, _ vod: String, as other: String, _ candidate: String) -> Bool {
+        lock.lock(); defer { lock.unlock() }
+        guard member != nil, let media = bindings[site + "\n" + vod], !media.isEmpty else { return false }
+        return bindings[other + "\n" + candidate] == media
     }
 
     public func accepts(_ subscription: String) -> Bool {

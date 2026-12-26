@@ -1821,7 +1821,7 @@ public final class ConfigCenterViewController: UIViewController {
 
         let isPriv = store.isPrivacySpaceUnlocked
         let loggedCount = snapshots.values.filter(\.isLoggedIn).count
-        let visibleSubs = store.storage.subscriptions().filter { $0.isEffectivelyPrivate == isPriv }
+        let visibleSubs = store.storage.subscriptions().filter { !$0.id.hasPrefix(CloudTVScope.prefix) && $0.isEffectivelyPrivate == isPriv }
         let mediaCount = store.storage.embyAccounts(isPrivate: isPriv).count
             + store.storage.mediaLibraryAccounts(isPrivate: isPriv).count
 
@@ -3044,7 +3044,7 @@ public final class SourceConfigCenterDetailViewController: UIViewController {
         }
         let status = NetdiskCredentialSyncBridge.inspectSourceConfigCenter(
             site,
-            subscriptions: store.storage.subscriptions(),
+            subscriptions: store.storage.subscriptions().filter { !$0.id.hasPrefix(CloudTVScope.prefix) },
             storage: store.storage
         )
         currentStatus = status

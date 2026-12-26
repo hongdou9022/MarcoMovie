@@ -1041,6 +1041,8 @@ public final class VideoDetailViewController: UIViewController,
     private var aggregatedSources: [WorkSourceRef]
     private var activeSourceId: String
     private let autoResumeHistory: WatchHistoryItem?
+    private var directPlaybackPending = true
+    private var detailVisible = false
     private let onActorSearch: ((String) -> Void)?
 
     /// Preserved only for rare legacy handoffs (`existingSharedSession != nil`), immediately forwarded to Stage 2.
@@ -1731,6 +1733,7 @@ public final class VideoDetailViewController: UIViewController,
         startPositionMs: Int64? = nil,
         animated: Bool = true
     ) {
+        directPlaybackPending = false
         MarcoHaptics.medium()
 
         let handoffSession: MarcoSharedPlaybackSession?
@@ -1937,6 +1940,8 @@ public final class VideoDetailViewController: UIViewController,
             }
         }
 
+        detailVisible = true
+        if pendingLegacySharedSession == nil { startManagedPlaybackWhenReady() }
         // Seamless legacy handoff if initialized directly with a live shared playback session.
         if pendingLegacySharedSession != nil && !hasHandedOffLegacySession {
             enterStage2MiniPlayer(animated: false)
@@ -1957,6 +1962,7 @@ public final class VideoDetailViewController: UIViewController,
 
     public override func viewWillDisappear(_ animated: Bool) {
         super.viewWillDisappear(animated)
+        detailVisible = false
         if isRegisteredWithTiltDriver {
             isRegisteredWithTiltDriver = false
             DeviceTiltParallaxDriver.shared.unregister(id: tiltDriverId)
@@ -4721,6 +4727,7 @@ public final class VideoDetailViewController: UIViewController,
                     self.trySilentFallbackToNextCandidateSourceIfNeeded()
                     return
                 }
+                self.startManagedPlaybackWhenReady()
                 self.prewarmFocusedEpisode()
                 if self.isLiveRoomDetail {
                     self.aggregationTask?.cancel()
@@ -4779,6 +4786,7 @@ public final class VideoDetailViewController: UIViewController,
         if !hasPlayableEpisodes {
             trySilentFallbackToNextCandidateSourceIfNeeded()
         } else {
+            startManagedPlaybackWhenReady()
             prewarmFocusedEpisode()
         }
     }
@@ -5102,6 +5110,9 @@ public final class VideoDetailViewController: UIViewController,
             preferredLineKeyword: prefLine,
             loggedInDrives: loggedIn
         )
+        if !hasUserExplicitlySelectedLine, hist == nil, prefLine.isEmpty {
+            selectedLineIndex = CloudTVRoutes.preferred(site:activeSite, video:video, fallback:selectedLineIndex, drives:loggedIn)
+        }
         if hasUserExplicitlySelectedLine {
             userSelectedLineSnapshot = SelectedLineSnapshot.capture(from: video.lines, index: selectedLineIndex)
         }
@@ -5221,10 +5232,34 @@ public final class VideoDetailViewController: UIViewController,
         return Array(orderedEpisodeIndices[start..<end])
     }
 
+    private func startManagedPlaybackWhenReady() {
+        guard directPlaybackPending, detailVisible, viewIfLoaded?.window != nil, presentedViewController == nil,
+              !isLiveRoomDetail, !isResolvingCurated, !isExpandingPlaceholder,
+              !Self.isGuidePlaceholderSite(activeSite), !Self.isCuratedOrDoubanPlaceholder(activeSite, video:video),
+              !activeSite.isEffectivelyPrivate, activeSite.subscriptionId.hasPrefix(CloudTVScope.prefix),
+              CloudTVScope.shared.accepts(activeSite.subscriptionId), !hasUserExplicitlySelectedLine,
+              let line = currentActiveLine, !line.episodes.isEmpty else { return }
+        let history = matchingWatchHistory()
+        let target: Int
+        if let history {
+            guard let match = CloudTVEpisode.index(history.episode, in: line.episodes) else {
+                directPlaybackPending = false
+                showAlert(title:"请核对分集", message:"没有唯一匹配的同集版本。已保留进度，请手动选集或换源。")
+                return
+            }
+            target = match
+        } else {
+            target = orderedEpisodeIndices.first ?? 0
+        }
+        enterStage2MiniPlayer(episodeIndex:target, startPositionMs:Int64(history?.resumePosition ?? 0), animated:false)
+    }
+
     private func matchingWatchHistory() -> WatchHistoryItem? {
-        if let explicit = autoResumeHistory { return explicit }
+        if let explicit = autoResumeHistory, explicit.id == video.id,
+           store.storage.matchesSiteKey(explicit.site, site: activeSite) { return explicit }
         return store.storage.watchHistory().first {
-            store.storage.matchesSiteKey($0.site, site: activeSite) && $0.id == video.id
+            (store.storage.matchesSiteKey($0.site, site: activeSite) && $0.id == video.id)
+                || CloudTVScope.shared.sameEdition($0.site,$0.id,as:activeSite.key,video.id)
         }
     }
 
@@ -6010,12 +6045,20 @@ public final class VideoDetailViewController: UIViewController,
         let scopedCandidates = sourcesBelongingToSelectedDepot()
         let pool = scopedCandidates.isEmpty ? aggregatedSources : scopedCandidates
         let eligible = pool.filter { ref in
-            ref.id != activeSourceId
+            (!activeSite.subscriptionId.hasPrefix(CloudTVScope.prefix)
+                || CloudTVScope.shared.sameEdition(activeSite.key,video.id,as:ref.site.key,ref.video.id))
+                && ref.id != activeSourceId
                 && !autoFallbackAttemptedSourceIds.contains(ref.id)
                 && !Self.isGuidePlaceholderSite(ref.site)
                 && !Self.isCuratedOrDoubanPlaceholder(ref.site, video: ref.video)
         }
-        guard !eligible.isEmpty else { return }
+        guard !eligible.isEmpty else {
+            if activeSite.subscriptionId.hasPrefix(CloudTVScope.prefix), viewIfLoaded?.window != nil,
+               presentedViewController == nil, matchingWatchHistory() != nil {
+                showAlert(title:"暂时无法续播", message:"已保留原记录。可在片源栏核对其他版本，或返回搜索。")
+            }
+            return
+        }
 
         let nextCandidate = eligible.first(where: { ref in
             sourceDetailCache[ref.id]?.lines.contains(where: { !$0.episodes.isEmpty }) == true

@@ -354,10 +354,10 @@ public final class AppStateStore {
         }.value
         guard CloudTVScope.shared.owner == owner, cloudRefreshID == requestID else { throw CloudTVError.accountChanged }
         if catalog.sites + catalog.lives == 0 {
-            if old != nil { storage.removeSubscription(id: id) }
+            if old != nil { storage.removeSubscription(id: id, managedOwner: owner) }
         } else {
             _ = try storage.upsertSubscription(id: id, name: "CloudTV", url: "", rawContent: raw,
-                                               group: "CloudTV", isPrivate: false, enabled: true)
+                                               group: "CloudTV", isPrivate: false, enabled: true, managedOwner: owner)
         }
         prefs.set(catalog.seen, forKey: marksKey)
         prefs.set(catalog.aliases, forKey: "cloudtv.aliases." + owner)

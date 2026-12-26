@@ -60,7 +60,11 @@ public actor CloudTVLibrary {
         guard let book = books[owner] else { throw CloudTVError.invalid }
         try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
         let file = root.appendingPathComponent(owner + ".json")
-        try JSONEncoder().encode(book).write(to: file, options: [.atomic, .completeFileProtectionUntilFirstUserAuthentication])
+        var options: Data.WritingOptions = .atomic
+        #if os(iOS)
+        options.insert(.completeFileProtectionUntilFirstUserAuthentication)
+        #endif
+        try JSONEncoder().encode(book).write(to: file, options: options)
     }
 
     static func record(_ kind: CloudTVEdit.Kind, site: String, vod: String, title: String,

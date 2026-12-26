@@ -13,7 +13,7 @@ public enum CloudTVEpisode {
 
     public static func index(_ name: String, in episodes: [CmsEpisode]) -> Int? {
         guard let key = key(name) else { return nil }
-        let matches = episodes.indices.filter { Self.key(episodes[$0].name) == key }
+        let matches = episodes.indices.filter { !episodes[$0].nameIsGenerated && Self.key(episodes[$0].name) == key }
         return matches.count == 1 ? matches.first : nil
     }
 
@@ -70,6 +70,7 @@ struct CloudTVEntity: Codable, Sendable {
         var lineId: String?
         var vodId: String?
         var matchType: String?
+        var status: String?
         var editionId: String?
         var episodeId: String?
         var hidden: Bool?

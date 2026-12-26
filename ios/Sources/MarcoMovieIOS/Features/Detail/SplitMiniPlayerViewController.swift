@@ -3244,6 +3244,10 @@ public final class SplitMiniPlayerViewController: UIViewController,
         guard !targetLine.episodes.isEmpty else { return nil }
         if let sourceLine = sourceLine, sourceLine.episodes.indices.contains(sourceIndex) {
             let srcEp = sourceLine.episodes[sourceIndex]
+            if activeSite.subscriptionId.hasPrefix(CloudTVScope.prefix) {
+                guard !srcEp.nameIsGenerated else { return nil }
+                return CloudTVEpisode.index(srcEp.name, in: targetLine.episodes)
+            }
             let srcNumber = scrapedLineResult.infoForOriginalIndex(sourceIndex)?.resolvedEpisodeNumber
                 ?? extractEpisodeNumber(from: srcEp.name)
             let srcToken = normalizedEpisodeToken(srcEp.name)
@@ -3259,6 +3263,7 @@ public final class SplitMiniPlayerViewController: UIViewController,
                 }
             }
         }
+        if activeSite.subscriptionId.hasPrefix(CloudTVScope.prefix) { return nil }
         if targetLine.episodes.indices.contains(sourceIndex) {
             return sourceIndex
         }
@@ -3435,6 +3440,7 @@ public final class SplitMiniPlayerViewController: UIViewController,
     }
 
     private func handleExhaustedMiniPlaybackFailure(positionMs: Int64, failureReason: String) {
+        routeObservation.event(.failure)
         let currentEpIdx = sharedPlaybackSession.currentEpisodeIndex
         let lowerReason = failureReason.lowercased()
         let isUnknownFormat = hasSeenUnknownFormatForCurrentLoad
@@ -3757,9 +3763,20 @@ public final class SplitMiniPlayerViewController: UIViewController,
         guard !isSessionHandedOffToFullscreen else { return }
         guard let line = currentActiveLine, !line.episodes.isEmpty else { return }
 
+        var carriedPosition: Int64?
         let targetEpIdx: Int
         if let forced = forceEpisodeIndex, line.episodes.indices.contains(forced) {
+            pendingCloudSource = nil
             targetEpIdx = forced
+        } else if let pending = pendingCloudSource, pending.id == activeSourceId {
+            guard let index = CloudTVEpisode.index(pending.name, in:line.episodes) else {
+                showFailoverToast("新片源缺少唯一的同集版本，请手动选集")
+                return
+            }
+            targetEpIdx = index
+            carriedPosition = pending.position
+            focusEpisodeIndex(index)
+            pendingCloudSource = nil
         } else {
             targetEpIdx = targetPlaybackEpisodeIndex()
         }
@@ -3783,10 +3800,12 @@ public final class SplitMiniPlayerViewController: UIViewController,
 
         let hist = matchingWatchHistory()
         let resumeMs: Int64
-        if let explicitPos = startPositionMs {
+        if let explicitPos = carriedPosition ?? startPositionMs {
             resumeMs = max(0, explicitPos)
         } else if !hasTriggeredInitialMiniAutoPlay && initialStartPositionMs > 0 {
             resumeMs = initialStartPositionMs
+        } else if let hist, activeSite.subscriptionId.hasPrefix(CloudTVScope.prefix) {
+            resumeMs = CloudTVEpisode.index(hist.episode, in:line.episodes) == targetEpIdx ? Int64(hist.resumePosition) : 0
         } else if let hist = hist, hist.index == targetEpIdx {
             resumeMs = Int64(max(0, hist.resumePosition))
         } else {
@@ -3839,6 +3858,7 @@ public final class SplitMiniPlayerViewController: UIViewController,
         let targetSite = activeSite
         let targetVideo = effectiveVideoForDisplay
         let liveMode = isLiveRoomDetail
+        routeObservation.begin(site: targetSite, video:targetVideo, line:line, episode:episode, live:liveMode)
         let cmsClient = store.cmsClient
         let storage = store.storage
         let placeholderShareResolver = Self.sharedPlaceholderShareResolver
@@ -5519,6 +5539,7 @@ public final class SplitMiniPlayerViewController: UIViewController,
         return Array(orderedEpisodeIndices[start..<end])
     }
 
+    private let routeObservation = CloudTVRouteObservation()
     private var lastManagedSave: CFTimeInterval = 0
 
     private func persistManagedProgress(force: Bool) {
@@ -5540,12 +5561,13 @@ public final class SplitMiniPlayerViewController: UIViewController,
             subscriptionId: site.subscriptionId, sourceKey: site.sourceKey, index: index,
             position: Int(session.currentPositionMs), duration: Int(session.currentDurationMs),
             updated: Int64(Date().timeIntervalSince1970 * 1000))
-        store.storage.upsertWatchHistory(item, immediate: force)
+        store.storage.upsertWatchHistory(item, immediate: force, generatedEpisode: ep.nameIsGenerated)
     }
 
     private func matchingWatchHistory() -> WatchHistoryItem? {
         store.storage.watchHistory().first {
-            store.storage.matchesSiteKey($0.site, site: activeSite) && $0.id == video.id
+            (store.storage.matchesSiteKey($0.site, site: activeSite) && $0.id == video.id)
+                || CloudTVScope.shared.sameEdition($0.site,$0.id,as:activeSite.key,video.id)
         }
     }
 
@@ -5813,14 +5835,22 @@ public final class SplitMiniPlayerViewController: UIViewController,
         let scopedCandidates = sourcesBelongingToSelectedDepot()
         let pool = scopedCandidates.isEmpty ? aggregatedSources : scopedCandidates
         let eligible = pool.filter { ref in
-            ref.id != activeSourceId
+            (!activeSite.subscriptionId.hasPrefix(CloudTVScope.prefix)
+                || CloudTVScope.shared.sameEdition(activeSite.key,video.id,as:ref.site.key,ref.video.id))
+                && ref.id != activeSourceId
                 && !autoFallbackAttemptedSourceIds.contains(ref.id)
                 && !CspBridge.isGuideOrDirectorySite(ref.site)
                 && !CuratedDiscoveryService.isCuratedSite(ref.site)
                 && !ref.site.isDoubanSearchUtilitySite
                 && !ref.site.isBannerNoticeSite
         }
-        guard !eligible.isEmpty else { return }
+        guard !eligible.isEmpty else {
+            if activeSite.subscriptionId.hasPrefix(CloudTVScope.prefix), viewIfLoaded?.window != nil,
+               presentedViewController == nil, matchingWatchHistory() != nil {
+                showAlert(title:"暂时无法续播", message:"已保留原记录。可在片源栏核对其他版本，或返回搜索。")
+            }
+            return
+        }
 
         let nextCandidate = eligible.first(where: { ref in
             sourceDetailCache[ref.id]?.lines.contains(where: { !$0.episodes.isEmpty }) == true
@@ -6503,6 +6533,8 @@ public final class SplitMiniPlayerViewController: UIViewController,
         }
     }
 
+    private var pendingCloudSource: (id: String, name: String, position: Int64)?
+
     private func switchToSource(_ ref: WorkSourceRef, silent: Bool = false) {
         if !silent {
             MarcoHaptics.selection()
@@ -6525,6 +6557,29 @@ public final class SplitMiniPlayerViewController: UIViewController,
             return
         }
 
+        pendingCloudSource = nil
+        if activeSite.subscriptionId.hasPrefix(CloudTVScope.prefix), !isLiveRoomDetail {
+            // Aggregation by similar title alone never grants silent cross-site resume.
+            guard ref.site.subscriptionId == activeSite.subscriptionId,
+                  !silent || CloudTVScope.shared.sameEdition(activeSite.key,video.id,as:ref.site.key,nextVideo.id) else {
+                showFailoverToast("请核对同剧同季版本后手动换源")
+                return
+            }
+            let session = sharedPlaybackSession
+            let lines = session.currentContext.lines
+            if session.isStreamLoaded, lines.indices.contains(session.currentLineIndex) {
+                let episodes = lines[session.currentLineIndex].episodes
+                guard episodes.indices.contains(session.currentEpisodeIndex),
+                      !episodes[session.currentEpisodeIndex].nameIsGenerated else { return }
+                let name = episodes[session.currentEpisodeIndex].name
+                guard CloudTVEpisode.key(name) != nil else {
+                    showFailoverToast("集号不明确，请手动选集")
+                    return
+                }
+                persistManagedProgress(force:true)
+                pendingCloudSource = (ref.id,name,session.currentPositionMs)
+            }
+        }
         if nextVideo.poster != video.poster {
             initialPosterImage = nil
             currentPosterImage = nil
@@ -6580,6 +6635,15 @@ public final class SplitMiniPlayerViewController: UIViewController,
     private func selectLine(at index: Int) {
         guard index >= 0 && index < video.lines.count else { return }
         MarcoHaptics.selection()
+        var matched: Int?
+        if activeSite.subscriptionId.hasPrefix(CloudTVScope.prefix) {
+            matched = matchingEpisodeIndex(in:video.lines[index], forSourceEpisodeIndex:sharedPlaybackSession.currentEpisodeIndex,
+                                            fromSourceLine:currentActiveLine)
+            if matched == nil {
+                showAlert(title:"未找到同集版本", message:"原进度已保留，请先核对分季和集号。")
+                return
+            }
+        }
         hasUserExplicitlySelectedLine = true
         attemptedLineIndicesForCurrentEpisode.removeAll()
         selectedLineIndex = index
@@ -6592,7 +6656,8 @@ public final class SplitMiniPlayerViewController: UIViewController,
         rebuildMultiSeasonBar()
         renderEpisodesSection()
         renderCompactHeader()
-        autoStartMiniPlayerIfReady(startPositionMs: sharedPlaybackSession.currentPositionMs)
+        if let matched { focusEpisodeIndex(matched) }
+        autoStartMiniPlayerIfReady(forceEpisodeIndex: matched, startPositionMs: sharedPlaybackSession.currentPositionMs)
     }
 
     @objc private func handleToggleEpisodeSort() {
@@ -6970,6 +7035,7 @@ public final class SplitMiniPlayerViewController: UIViewController,
 
     public func avPlayerEngineDidRenderFirstFrame(_ engine: MarcoAvPlayerEngine) {
         guard !isSessionHandedOffToFullscreen, sharedPlaybackSession.activeEngineMode == .avplayer else { return }
+        routeObservation.event(.success, size:sharedPlaybackSession.refreshNaturalVideoSize())
         markMiniStreamLoadedAndRevealVideo()
     }
 
@@ -7001,6 +7067,7 @@ public final class SplitMiniPlayerViewController: UIViewController,
 
     public func avPlayerEngine(_ engine: MarcoAvPlayerEngine, onBufferingChanged isBuffering: Bool) {
         guard !isSessionHandedOffToFullscreen, sharedPlaybackSession.activeEngineMode == .avplayer else { return }
+        if isBuffering { routeObservation.event(.stall) }
         sharedPlaybackSession.isBuffering = isBuffering
         if isBuffering {
             miniLoadingSpinner.startAnimating()
@@ -7105,6 +7172,7 @@ public final class SplitMiniPlayerViewController: UIViewController,
 
     public func mpvMetalViewDidRenderFirstFrame(_ view: MarcoMpvMetalView) {
         guard !isSessionHandedOffToFullscreen, sharedPlaybackSession.activeEngineMode == .mpv else { return }
+        routeObservation.event(.success, size:sharedPlaybackSession.refreshNaturalVideoSize())
         markMiniStreamLoadedAndRevealVideo()
     }
 
@@ -7136,6 +7204,7 @@ public final class SplitMiniPlayerViewController: UIViewController,
 
     public func mpvMetalView(_ view: MarcoMpvMetalView, onBufferingChanged isBuffering: Bool) {
         guard !isSessionHandedOffToFullscreen, sharedPlaybackSession.activeEngineMode == .mpv else { return }
+        if isBuffering { routeObservation.event(.stall) }
         sharedPlaybackSession.isBuffering = isBuffering
         if isBuffering {
             miniLoadingSpinner.startAnimating()
