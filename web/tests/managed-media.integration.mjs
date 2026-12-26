@@ -283,6 +283,16 @@ try{
   assert.equal(changed.data.drives.ali,seed);
   protectedOutput(await api(drives,member,{revision:2,drives:Object.fromEntries(Object.keys(credentials).map(k=>[k,null]))},"PATCH"));
   assert.deepEqual((await api(driveDevice,tv)).data,{schemaVersion:1,revision:3,drives:{}});
+  for(const token of apple){
+    const refreshed=await api(driveDevice,token);
+    assert.deepEqual(refreshed.data.drives,{});
+    const {deviceId}=(await api("me",token)).data;
+    await api("me/devices/"+deviceId,member,{},"DELETE");
+    await api(device,token,undefined,"GET",401);
+    await api(driveDevice,token,undefined,"GET",401,{"If-None-Match":refreshed.headers.get("etag")});
+    await api("me/series-schedule",token,undefined,"GET",401);
+    await api("me/series-schedule",token,{items:[]},"PATCH",401,{"If-Match":'"0"'});
+  }
   console.log("PASS drive credentials, owner isolation, envelope validation, change and removal");
   await checkQr({api,web,viewer,member,db,pad});
   const current=(await api("me",pad)).data;

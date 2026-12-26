@@ -56,4 +56,16 @@ func TestIOSMemberDeviceSettingsAndSchedule(t *testing.T) {
 	if num(accountExpect(t, accountTestCall(h, "GET", schedule, nil, accountBearer(str(other["accessToken"]))), 200)["revision"]) != 0 {
 		t.Fatal("incorrect schedule owner")
 	}
+	for _, login := range []M{phone, pad} {
+		auth := accountBearer(str(login["accessToken"]))
+		settings := accountTestCall(h, "GET", drives+"/device", nil, auth)
+		accountExpect(t, settings, 200)
+		accountExpect(t, accountTestCall(h, "DELETE", "/api/v2/me/devices/"+str(login["deviceId"]), M{}, mh, member.cookies...), 200)
+		auth["If-None-Match"] = settings.header.Get("ETag")
+		for _, path := range []string{media + "/device", drives + "/device", schedule} {
+			accountExpect(t, accountTestCall(h, "GET", path, nil, auth), 401)
+		}
+		auth["If-Match"] = accountRevTag(2)
+		accountExpect(t, accountTestCall(h, "PATCH", schedule, item, auth), 401)
+	}
 }
