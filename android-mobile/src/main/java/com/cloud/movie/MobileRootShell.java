@@ -161,6 +161,8 @@ final class MobileRootShell {
     private int cachedHomeSectionsRev = -1;
     private long cachedHomeHistoryRev = -1L;
     private long cachedLibraryHistoryRev = -1L;
+    private long cachedLibraryFavoritesRev = -1L;
+    private Runnable refreshLibraryList;
     private int cachedLibrarySubTab = -1;
     private int cachedLibraryLayoutMode = -1;
     private int cachedLiveCatalogRev = -1;
@@ -1126,6 +1128,7 @@ final class MobileRootShell {
         if (dynamicPill != null) {
             dynamicPill.refreshState(true);
         }
+        libraryEntered(-1, activeTab);
         if (activeTab == TAB_HOME && renderedHomeSectionsRev != MobileHomeSections.revision()) {
             renderedHomeSectionsRev = MobileHomeSections.revision();
             renderedHistoryRev = WatchHistory.revision();
@@ -1557,7 +1560,11 @@ final class MobileRootShell {
         }
         if (a.current != null) {
             a.current.home = true;
-            a.current.mobileHome = this;
+            MainActivity.Screen page = a.current;
+            page.mobileHome = this;
+            page.historyChanged = page.favoritesChanged = () -> {
+                if (page.mobileHome != null) page.mobileHome.refreshVisibleLibrary();
+            };
         }
         if (a.inlinePlayer != null) {
             a.inlinePlayer.detach();
@@ -1604,6 +1611,8 @@ final class MobileRootShell {
         cachedHomeSectionsRev = -1;
         cachedHomeHistoryRev = -1L;
         cachedLibraryHistoryRev = -1L;
+        cachedLibraryFavoritesRev = -1L;
+        refreshLibraryList = null;
         cachedLibrarySubTab = -1;
         cachedLibraryLayoutMode = -1;
         cachedLiveCatalogRev = -1;
@@ -3080,8 +3089,32 @@ final class MobileRootShell {
     // The segmented control updates the visible page in place. Remember what is actually shown
     // so a later shortcut back to history cannot reuse a cached favorites or downloads page.
     void selectLibrarySubTab(int index) {
+        if (index != librarySubTab && (index == 0 || index == 1)) ViewingLibrary.foreground(a);
         librarySubTab = index;
         cachedLibrarySubTab = index;
+    }
+
+    // A swipe can prepare this slot without ever showing it. Only committed entries request IO.
+    private void libraryEntered(int previous, int next) {
+        if (next != TAB_LIBRARY || previous == TAB_LIBRARY) return;
+        refreshVisibleLibrary();
+        ViewingLibrary.foreground(a);
+    }
+
+    void bindLibraryList(Runnable refresh) {
+        refreshLibraryList = refresh;
+        cachedLibrarySubTab = librarySubTab;
+        cachedLibraryHistoryRev = renderedHistoryRev = WatchHistory.revision();
+        cachedLibraryFavoritesRev = ViewingLibrary.favoritesRevision;
+    }
+
+    private void refreshVisibleLibrary() {
+        if (activeTab != TAB_LIBRARY || refreshLibraryList == null || a.root != shellRoot
+                || a.current == null || a.current.mobileHome != this || a.mobileShell != this) return;
+        if ((librarySubTab == 0 && cachedLibraryHistoryRev != WatchHistory.revision())
+                || (librarySubTab == 1 && cachedLibraryFavoritesRev != ViewingLibrary.favoritesRevision)) {
+            refreshLibraryList.run();
+        }
     }
 
     private boolean isPrimarySlotDirty(int primaryIdx) {
@@ -3160,6 +3193,7 @@ final class MobileRootShell {
         activeTab = targetTab;
         lastPrimaryTab = targetTab;
         lastRenderedTab = targetTab;
+        libraryEntered(prevTab, targetTab);
         MobileShell.syncFromRootTab(targetTab);
         expandDock();
         int primaryIdx = MobileEditorialChrome.indexOfPrimaryTab(targetTab);
@@ -3223,11 +3257,14 @@ final class MobileRootShell {
         }
         int prevTab = lastRenderedTab;
         boolean switched = prevTab >= 0 && prevTab != index;
+        if (prevTab == TAB_LIBRARY && index == TAB_LIBRARY && cachedLibrarySubTab != librarySubTab
+                && (librarySubTab == 0 || librarySubTab == 1)) ViewingLibrary.foreground(a);
         int primaryIdx = MobileEditorialChrome.indexOfPrimaryTab(index);
         boolean wasPrimary = MobileEditorialChrome.indexOfPrimaryTab(prevTab) >= 0;
 
         if (classicChromeStyle) {
             switchTabClassic(index, prevTab, switched, primaryIdx);
+            libraryEntered(prevTab, index);
             return;
         }
 
@@ -3271,6 +3308,7 @@ final class MobileRootShell {
                 swipeHost.setVisibility(View.VISIBLE);
             }
             ensurePrimarySlotRendered(primaryIdx, forceRebuild);
+            libraryEntered(prevTab, index);
             applyPrimaryTabChrome(primaryIdx);
             if (switched && wasPrimary) {
                 swipeHost.animateToPrimaryIndex(primaryIdx);
@@ -3386,6 +3424,7 @@ final class MobileRootShell {
         }
 
         if (contentContainer == null) return;
+        if (index != TAB_LIBRARY) refreshLibraryList = null;
         if (exitingPageView != null) {
             exitingPageView.animate().cancel();
             if (exitingPageView.getParent() == contentContainer) {

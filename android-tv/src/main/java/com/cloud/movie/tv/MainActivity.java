@@ -645,7 +645,7 @@ public final class MainActivity extends Activity {
     FrameLayout root;
     LinearLayout body;
     ScrollView scroll;
-    Screen current;
+    volatile Screen current;
     Cms.Config config;
     android.content.SharedPreferences prefs;
     // Compatibility guards in older player and cast code can never open a legacy namespace.
@@ -1023,6 +1023,7 @@ public final class MainActivity extends Activity {
     static final class Screen {
         MobileShell mobileHome;
         Runnable render;
+        Runnable historyChanged, favoritesChanged;
         String focus, homeReturnFocus;
         int scroll;
         int episodeFocus = -1;
@@ -5073,8 +5074,29 @@ public final class MainActivity extends Activity {
         CatalogScreen.playBookmark(this, site, video, bookmark);
     }
 
+    Runnable libraryResume;
+
+    // Rebind only the list inside the existing page. Re-entering show() would queue another read.
+    Runnable libraryRows(Runnable renderRows) {
+        Screen page = current;
+        return () -> {
+            if (current != page || body == null) return;
+            capture();
+            tvInitialFocus = null;
+            body.removeAllViews();
+            renderRows.run();
+            restore(page);
+        };
+    }
+
     void historyPage() {
         ViewingLibrary.foreground(this);
+        Screen page = current;
+        page.historyChanged = () -> {
+            capture();
+            CatalogScreen.historyPage(this, true);
+            restore(page);
+        };
         CatalogScreen.historyPage(this);
     }
 
@@ -5431,6 +5453,11 @@ public final class MainActivity extends Activity {
         CloudTvTvReceiver.resume(this);
         activeActivity = this;
         foreground = true;
+        if (libraryResume != null) {
+            Runnable refresh = libraryResume;
+            libraryResume = null;
+            refresh.run();
+        }
         if (tvLogin != null) tvLogin.resume();
         startupResumed = true;
         openStartupHomeIfResumed();

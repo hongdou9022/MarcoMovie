@@ -1381,6 +1381,10 @@ final class CatalogScreen {
 
     static void historyPage(MainActivity a) {
         a.renderPage("观看历史", "CONTINUE WATCHING");
+        renderHistoryRows(a);
+    }
+
+    static void renderHistoryRows(MainActivity a) {
         List<WatchHistory.Entry> entries =
                 CrossSourceHistoryMerger.collapseForDisplay(
                         a.watchHistory(),

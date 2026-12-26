@@ -45,7 +45,13 @@ final class TvV17MineScreen {
     }
 
     void show() {
+        ViewingLibrary.foreground(a);
         a.renderPage("", "");
+        a.current.historyChanged = a.current.favoritesChanged = a.libraryRows(this::renderRows);
+        renderRows();
+    }
+
+    private void renderRows() {
         if (a.body != null) {
             a.body.setPadding(a.dp(48), a.dp(22), a.dp(48), a.dp(40));
         }

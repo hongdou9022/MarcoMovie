@@ -1,0 +1,186 @@
+"""Run both Android library writers and projections against disposable JDBC databases.
+
+Only the test driver comes from Maven Central (pinned digest, optional local jar).
+All viewing data and all server replies are synthetic. No Android device required.
+"""
+import argparse
+import hashlib
+import json
+import os
+from pathlib import Path
+import re
+import sqlite3
+import subprocess
+import tempfile
+import urllib.request
+
+from test_cloudtv_library_storage import ROOT, records
+
+BIN = Path(os.getenv("MARCOMOVIE_JDK") or os.environ["JAVA_HOME"]) / "bin"
+FIXTURES = ROOT / "scripts/fixtures/ct55"
+SHA256 = "a3f53a2aa15ae9425a9e793bbe9c8e5288febeb4b65ef5c1a4e80d4c2045cf08"
+MAVEN = "https://repo.maven.apache.org/maven2/org/xerial/sqlite-jdbc/3.50.3.0/sqlite-jdbc-3.50.3.0.jar"
+
+
+def driver(work, local):
+    jar = local.resolve() if local else work / "sqlite-jdbc.jar"
+    if not local:
+        with urllib.request.urlopen(MAVEN, timeout=60) as response:
+            jar.write_bytes(response.read())
+    if hashlib.sha256(jar.read_bytes()).hexdigest() != SHA256:
+        raise ValueError("Unexpected SQLite driver")
+    return jar
+
+
+def compile_client(work, edition, baseline, jar):
+    tv = edition == "tv"
+    package = "com.cloud.movie" + (".tv" if tv else "")
+    android = ROOT / f"android-{edition}"
+    src = android / "src/main/java" / package.replace(".", "/")
+    lib = src / "ViewingLibrary.java"
+    code = (subprocess.check_output(["git", "show", baseline + ":" + lib.relative_to(ROOT).as_posix()],
+                                    cwd=ROOT).decode("utf8") if baseline else lib.read_text("utf8"))
+
+    def section(start, end):
+        left = code.index("    " + start)
+        return code[left:code.index(end, left)]
+
+    def line(start):
+        return section(start, "\n")
+
+    binding = ("Tv" if tv else "") + "ManagedResumeBindings"
+    methods = [
+        line("private String sampleKey("),
+        section("private boolean currentScreen(", "\n    }") + "\n    }",
+        section("private boolean enabled(", "    private void stampSource("),
+        section("private static JSONObject sampleRow(", "    private boolean needsResumeRead("),
+        section("private boolean needsResumeRead(", "\n    }") + "\n    }",
+        section("static void foreground(", "    static boolean pinned("),
+        section("private void submitCurrentSample(", "    private void syncNow("),
+        section("private void syncNow(", "\n    }") + "\n    }",
+        section("private void runAndNotify(", "    static String accountStatus("),
+        section("private static final class Rejected ", "    private JSONObject request("),
+        section("private void open()", "    // Resolve a cloud episode"),
+        line("private String checkpointScope(" if tv else "private String anchorKey("),
+        section("private JSONObject find(", "    private static volatile "),
+        section("private static boolean plainActive(", "    private String knownSeries("),
+        section("private JSONObject scoped(", "    // One bounded, account-scoped checkpoint."),
+        line("private JSONObject envelope("),
+        code[code.index("    private long seq;"):code.rindex("\n}")],
+    ]
+    # The harness owns one activity and serial writer per JVM, and controls the clock.
+    body = "\n".join(methods).replace("new ViewingLibrary(a)", "active")
+    body = body.replace("System.currentTimeMillis()", "nowMs()")
+    body = body.replace("android.database.sqlite.SQLiteStatement", "SQLiteStatement")
+    target = work / (edition + ("-point" if baseline else "-batch"))
+    target.mkdir()
+    fixture = (FIXTURES / "LibraryClient.java").read_text("utf8")
+    fixture = fixture.replace("BIND", binding).replace("DEVICE", edition).replace("    // CLIENT", body)
+    if not baseline and not tv:
+        shell = (src / "MobileRootShell.java").read_text("utf8")
+        page = (src / "MobileLibraryPage.java").read_text("utf8")
+        assert "ViewingLibrary.foreground(" not in page and "shell.bindLibraryList(this)" in page
+        assert "libraryEntered(prevTab, targetTab)" in shell  # committed swipe
+        assert shell.count("libraryEntered(prevTab, index)") == 2  # classic and cached slots
+        assert "libraryEntered(-1, activeTab)" in shell  # retained shell
+        handlers = shell[shell.index("    void selectLibrarySubTab("):shell.index("    private boolean isPrimarySlotDirty(")]
+        shelf = (FIXTURES / "MobileShelf.java").read_text("utf8").replace("        // HANDLERS", handlers)
+        fixture = fixture.replace("    // MOBILE_SHELF", shelf)
+        fixture = fixture.replace("        // MOBILE_ENTRY",
+                                  '        if(args[0].equals("shelf")){active.new Shelf().test();return;}')
+    header = f"package {package};\n"
+    (target / "ViewingLibrary.java").write_text(header + fixture, "utf8")
+    activity = (src / "MainActivity.java").read_text("utf8")
+    rows = activity[activity.index("    Runnable libraryRows("):activity.index("    void releasePlayer()")]
+    favorites = (src / "FavoritesScreen.java").read_text("utf8")
+    show = favorites[favorites.index("    void show()"):favorites.index("    private void renderRows()")]
+    host = (FIXTURES / "Host.java").read_text("utf8").replace("    // ROWS", rows)
+    (target / "Host.java").write_text(header + host.replace("        // FAVORITES", show), "utf8")
+    names = (["TvSourceEdition", "TvOpeningBatch", "TvHistoryRowTarget", "TvActualTransition"] if tv else
+             ["MobileEpisodeScope", "MobileEpisodeBatch", "MobileHistorySelection"])
+    deps = [src / (name + ".java") for name in ("LibraryWire", "WatchResumeGate", binding, *names)]
+    cp = os.pathsep.join(map(str, (target, jar, android / "tests/lib/json-20240303.jar")))
+    subprocess.run([BIN / "javac", "-encoding", "UTF-8", "-cp", cp, "-d", target,
+                    target / "Host.java", target / "ViewingLibrary.java", *deps], cwd=work, check=True)
+
+    def run(task, arg=""):
+        with tempfile.TemporaryDirectory(dir=target) as folder:
+            path = Path(folder) / "library-same-account.db"
+            if task == "bench":
+                seed(path, code, arg)
+                size = path.stat().st_size
+            subprocess.run([BIN / "java", "-Xms512m", "-Xmx512m", "-XX:+UseSerialGC",
+                            "-Djava.io.tmpdir=" + folder, "-cp", cp, package + ".ViewingLibrary",
+                            task, "baseline" if baseline else "current", str(arg)], check=True, cwd=folder, timeout=120)
+            if task == "bench":
+                print(f"{edition} old DB={size} B, indexed DB={path.stat().st_size} B", flush=True)
+                return (Path(folder) / "projection.json").read_bytes()
+
+    return run
+
+
+def seed(path, code, count):
+    statements = re.findall(r'db.execSQL\("([^"\n]*)"\)', code)
+    db = sqlite3.connect(path)
+    try:
+        # Start with an old store lacking media_key. Let the client's open() upgrade it.
+        for prefix in ("CREATE TABLE IF NOT EXISTS entity", "CREATE INDEX IF NOT EXISTS lookup"):
+            db.execute(next(sql for sql in statements if sql.startswith(prefix)))
+        for kind, key, media, ref, rev, value in records(count, 1):
+            item = json.loads(value)
+            n = int(media.split("-")[1])
+            if kind == "progress":
+                item["positionMs"] += n
+                if item["editionId"] == "main":
+                    item["positionMs"] += 50000
+            if kind == "source" and n % 3:
+                item["editionId"] = "cut"
+                ref = ref.replace("\nmain", "\ncut")
+                if n % 3 == 2 or item["lineId"] == "line-0":
+                    item["status"] = "disputed"
+            db.execute("INSERT INTO entity VALUES(?,?,?,?,?,?)",
+                       (kind, key, media, ref, rev, json.dumps(item, ensure_ascii=False, separators=(",", ":"))))
+        db.commit()
+    finally:
+        db.close()
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--jdbc", type=Path)
+    parser.add_argument("--compare-ref", help="also compile the previous ViewingLibrary from this Git ref")
+    parser.add_argument("--media", nargs="+", type=int, default=[1, 99, 100, 101, 1000, 5000])
+    args = parser.parse_args()
+    if any(n < 1 or n > 10000 for n in args.media):
+        parser.error("media counts must be between 1 and 10000")
+    build = ROOT / "android-mobile/build"
+    build.mkdir(parents=True, exist_ok=True)
+    with tempfile.TemporaryDirectory(prefix="ct55-", dir=build) as folder:
+        work = Path(folder)
+        jar = driver(work, args.jdbc)
+        clients = {e: compile_client(work, e, None, jar) for e in ("mobile", "tv")}
+        clients["mobile"]("shelf")
+        transfer = work / "peer.json"
+        for a, b in (("mobile", "tv"), ("tv", "mobile")):
+            clients[a]("publish", transfer)
+            clients[b]("exchange", transfer)
+            clients[a]("receive", transfer)
+        for edition, run in clients.items():
+            run("pages")
+            run("alarm-manual")
+            run("alarm-boundary")
+            run("visible-history")
+            run("visible-favorites")
+            old = compile_client(work, edition, args.compare_ref, jar) if args.compare_ref else None
+            if old:
+                old("baseline", transfer)
+            for size in args.media:
+                reference = old("bench", size) if old else None
+                current = run("bench", size)
+                if old:
+                    assert reference == current, f"{edition} {size} projection changed"
+        print("PASS both clients, synthetic pages, two-way automatic and manual sync, SQLite projection")
+
+
+if __name__ == "__main__":
+    main()

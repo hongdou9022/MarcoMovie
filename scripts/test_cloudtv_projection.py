@@ -33,6 +33,7 @@ class ProjectionCheck {
     static class LibraryPoster { static String cached(Object... args){return "";} }
     static class IdentityHold extends RuntimeException {}
     static class Whole { static boolean covers(JSONObject src,String ep){return true;} }
+    void check(){}
     final Store raw=new Store();
     final String owner="viewer", prefix="ct@viewer@ct_", setting="account.", pending="queue.", PROCESS="run";
     final Map<String,JSONObject> history=new HashMap<>(), favorites=new HashMap<>(), titles=new HashMap<>();
@@ -40,7 +41,8 @@ class ProjectionCheck {
     final BIND index=new BIND(owner,2);
     final int generation=2;
     final Set<String> availableSites=new HashSet<>(), rangedFavorites=new HashSet<>();
-    JSONObject scoped(String line,String id,String edition,JSONObject row){return find("source",line+"\n"+id+"\nmain");}
+    int wireVersion;
+    JSONObject scopedSource(List<JSONObject> hits,JSONObject row){return hits==null ? null : hits.get(0);}
     JSONObject find(String kind,String ref){
         if(kind.equals("progress")){
             if(missingProgress)return null;
@@ -51,10 +53,29 @@ class ProjectionCheck {
             if(ref.equals(node.getString("lineId")+"\nvod\nmain"))return node;
         return null;
     }
+    class Cursor implements AutoCloseable {
+        final String[] args;
+        int index;
+        final String kind;
+        Cursor(String kind,String[] args){this.kind=kind;this.args=args;index=args.length;}
+        boolean moveToNext(){return !(missingProgress && kind.equals("progress")) && --index>=0;}
+        String getString(int i){return i==0 ? args[index] : find(kind,args[index]).toString();}
+        long getLong(int i){return 7;}
+        public void close(){}
+    }
+    class Database {
+        Cursor rawQuery(String sql,String[] args){
+            require(sql.contains("AND ref IN (") && args.length<=100 && args.length>0);
+            require(new HashSet<>(Arrays.asList(args)).size()==args.length);
+            return new Cursor(sql.contains("kind='source'") ? "source" : "progress",args);
+        }
+    }
+    final Database db=new Database();
     boolean missingProgress;
     final List<String> progressReads=new ArrayList<>();
     JSONArray project(int wireVersion) throws Exception {
-        boolean historyChanged=false;
+        this.wireVersion=wireVersion;
+        boolean historyChanged=false,favoritesChanged=false;
         PROJECT
         return new JSONArray(raw.getString(Prefs.WATCH_HISTORY,"[]"));
     }
@@ -268,8 +289,8 @@ for edition in ("mobile", "tv"):
         label += method(wire, "static boolean safe(")
         helpers += next(line for line in library.splitlines() if "private String key(" in line)
         helpers += method(library, "static boolean plainActive(")
-        if tv:
-            helpers += method(library, "boolean projectHidden(")
+        helpers += method(library, "boolean projectHidden(")
+        helpers += library[library.index("private interface ProjectionTarget"):library.index("private void project()")]
         body = library.split("private void project()", 1)[1]
         body = body[body.index("Set<String> pendingProgress"):body.index("if(!WorkerPreferences.persist(ed))")]
         body = body.replace("MobileEpisodeScope.covers", "Whole.covers").replace("TvSourceEdition.covers", "Whole.covers")

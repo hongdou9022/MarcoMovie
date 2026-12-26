@@ -1014,6 +1014,7 @@ public final class MainActivity extends Activity {
     static final class Screen {
         MobileRootShell mobileHome;
         Runnable render;
+        Runnable historyChanged, favoritesChanged;
         String focus, homeReturnFocus;
         int scroll;
         int episodeFocus = -1;
@@ -4463,7 +4464,24 @@ public final class MainActivity extends Activity {
         CatalogScreen.playBookmark(this, site, video, bookmark);
     }
 
+    Runnable libraryResume;
+
+    // Rebind only the list inside the existing page. Re-entering show() would queue another read.
+    Runnable libraryRows(Runnable renderRows) {
+        Screen page = current;
+        return () -> {
+            if (current != page || body == null) return;
+            capture();
+            ImageLoader.detachImageViews(body);
+            body.removeAllViews();
+            renderRows.run();
+            restore(page);
+        };
+    }
+
     void historyPage() {
+        ViewingLibrary.foreground(this);
+        current.historyChanged = libraryRows(() -> CatalogScreen.renderHistoryRows(this));
         CatalogScreen.historyPage(this);
     }
 
@@ -4696,6 +4714,11 @@ public final class MainActivity extends Activity {
         externalActivityPending = false;
         activeActivity = this;
         foreground = true;
+        if (libraryResume != null) {
+            Runnable refresh = libraryResume;
+            libraryResume = null;
+            refresh.run();
+        }
         resumed = true;
         // CloudTV releases do not consume the upstream app’s blocking announcements.
         if (pendingResumeAfterSubtitlePickTicket >= 0) {
