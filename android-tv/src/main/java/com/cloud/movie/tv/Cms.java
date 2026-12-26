@@ -2009,22 +2009,12 @@ public final class Cms {
                     + "emyPxgcYxn/eR44/KJ4EBs+lVDR3veyJm+kXQ99b21/+jh5Xos1AnX5iItreGCc=\n"
                     + "-----END CERTIFICATE-----";
 
-    private static final SSLSocketFactory INITIAL_DEFAULT_SSL_FACTORY =
-            captureInitialDefaultSslFactory();
     private static volatile boolean api23TrustInstalled;
     private static volatile X509TrustManager compositeIsrgTrustManager;
     private static volatile SSLSocketFactory compositeIsrgSocketFactory;
     private static final ThreadLocal<Boolean> IN_DOH_RESOLVE = new ThreadLocal<>();
     private static final java.lang.reflect.Method DUAL_STACK_OPEN = resolveDualStackOpenMethod();
     private static final java.lang.reflect.Method APP_LOG_INFO = resolveAppLogInfoMethod();
-
-    private static SSLSocketFactory captureInitialDefaultSslFactory() {
-        try {
-            return HttpsURLConnection.getDefaultSSLSocketFactory();
-        } catch (Throwable ignored) {
-            return null;
-        }
-    }
 
     private static java.lang.reflect.Method resolveDualStackOpenMethod() {
         try {
@@ -2052,10 +2042,6 @@ public final class Cms {
         } catch (Throwable ignored) {
             return null;
         }
-    }
-
-    static SSLSocketFactory getInitialDefaultSslSocketFactory() {
-        return INITIAL_DEFAULT_SSL_FACTORY;
     }
 
     static SSLSocketFactory getApi23CompositeSocketFactory() {

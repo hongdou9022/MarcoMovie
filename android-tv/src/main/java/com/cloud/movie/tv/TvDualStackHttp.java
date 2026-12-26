@@ -571,32 +571,21 @@ final class TvDualStackHttp {
             }
         }
 
-        private void configureHttpsTrust(OkHttpClient.Builder cb) {
+        private void configureHttpsTrust(OkHttpClient.Builder cb) throws IOException {
             SSLSocketFactory testFactory = testSslSocketFactory;
             X509TrustManager testTm = testTrustManager;
             if (testFactory != null && testTm != null) {
                 cb.sslSocketFactory(testFactory, testTm);
-            } else {
-                SSLSocketFactory defaultNow = HttpsURLConnection.getDefaultSSLSocketFactory();
-                SSLSocketFactory initialDefault = Cms.getInitialDefaultSslSocketFactory();
-                SSLSocketFactory desired =
-                        explicitSslFactory != null
-                                ? explicitSslFactory
-                                : (defaultNow != null
-                                                && defaultNow != initialDefault
-                                                && defaultNow
-                                                        != Cms.getApi23CompositeSocketFactory()
-                                        ? defaultNow
-                                        : null);
-                if (desired != null) {
-                    X509TrustManager tm = extractTrustManager(desired, 0);
-                    if (tm != null) {
-                        cb.sslSocketFactory(desired, tm);
-                    } else {
-                        cb.sslSocketFactory(desired);
-                    }
+            } else if (explicitSslFactory != null) {
+                X509TrustManager tm = extractTrustManager(explicitSslFactory, 0);
+                if (tm == null) {
+                    throw new javax.net.ssl.SSLException("Missing trust manager for explicit TLS factory");
                 }
+                cb.sslSocketFactory(explicitSslFactory, tm);
             }
+            // Keep SharedClients' platform trust (including the pre-24 composite).
+            // A process-wide URLConnection factory can change after a plugin loads.
+            // It is not a per-request override and may have no compatible trust manager.
             if (explicitHostnameVerifier != null) {
                 cb.hostnameVerifier(explicitHostnameVerifier);
             }

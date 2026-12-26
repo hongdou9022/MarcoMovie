@@ -319,6 +319,15 @@ public final class TvDualStackTlsChecks {
             testDualStackAddressOrdering();
             testWireSniAllPaths();
             testDefaultTrustRejectsSelfSignedAndHostnameValidation();
+            // An extension can change the URLConnection default between playback and live TV.
+            // Its fixture factory trusts our test issuer, but the app's own client must not.
+            javax.net.ssl.SSLSocketFactory prior = HttpsURLConnection.getDefaultSSLSocketFactory();
+            try {
+                HttpsURLConnection.setDefaultSSLSocketFactory(clientTrustAB.getSocketFactory());
+                testDefaultTrustRejectsSelfSignedAndHostnameValidation();
+            } finally {
+                HttpsURLConnection.setDefaultSSLSocketFactory(prior);
+            }
             testDualStackIpv4PriorityAndIpv6Fallback();
             testDohHostScopingAndAntiRecursion();
             testCrossOriginRedirectHeaderStrippingAndSni();
@@ -1266,8 +1275,9 @@ public final class TvDualStackTlsChecks {
                         "main",
                         "java",
                         "com",
-                        "pilipala",
-                        "marcomovie");
+                        "cloud",
+                        "movie",
+                        "tv");
         String cmsSrc = new String(Files.readAllBytes(srcDir.resolve("Cms.java")), StandardCharsets.UTF_8);
         String tmdbSrc =
                 new String(
