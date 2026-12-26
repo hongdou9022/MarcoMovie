@@ -111,44 +111,20 @@ final class HistoryResumeMatcher {
         if (line == null || ep == null || bookmark == null) return 0;
         int resume = bookmark.resume();
         if (resume <= 0) return 0;
-        String bmEp = bookmark.episode == null ? "" : bookmark.episode.trim();
-        String candName = ep.name == null ? "" : ep.name.trim();
-        int lineSize = line.episodes != null ? line.episodes.size() : 0;
-
-        boolean bmTrailer = isTrailerOrExtraName(bmEp);
-        boolean candTrailer = isTrailerOrExtraName(candName);
-        if (bmTrailer != candTrailer) return 0;
-
-        int bmPart = extractPartMarker(bmEp);
-        int candPart = extractPartMarker(candName);
-        if (bmPart != candPart) return 0;
-
-        int bmSeason = extractSeasonNumber(bmEp);
-        if (bmSeason <= 0) bmSeason = extractExplicitLineSeasonNumber(bookmark.line);
-        if (bmSeason <= 0) bmSeason = extractSeasonNumber(bookmark.title);
-
-        int candSeason = extractSeasonNumber(candName);
-        if (candSeason <= 0) candSeason = extractExplicitLineSeasonNumber(line.name);
-        if (candSeason <= 0 && video != null) candSeason = extractSeasonNumber(video.title);
-
-        if (bmSeason > 0 && candSeason > 0 && bmSeason != candSeason) return 0;
-        if ((bmSeason > 1 && candSeason <= 0) || (candSeason > 1 && bmSeason <= 0)) return 0;
-
-        int bmEpNum = extractEpisodeNumber(bmEp);
-        int candEpNum = extractEpisodeNumber(candName);
-        if (bmEpNum > 0 && candEpNum > 0) {
-            return bmEpNum == candEpNum ? resume : 0;
+        // Use the same strict identity resolver as startup, scoped to the requested line.
+        // Canonical cloud keys (e.g. s02-e003) must not fall back to a display label or index.
+        Cms.Video scoped = new Cms.Video();
+        if (video != null) {
+            scoped.id = video.id;
+            scoped.title = video.title;
+            scoped.year = video.year;
+            scoped.doubanId = video.doubanId;
+            scoped.tmdbSeriesId = video.tmdbSeriesId;
+            scoped.tmdbMovieId = video.tmdbMovieId;
         }
-        if (bmEpNum > 0 || candEpNum > 0) {
-            return 0;
-        }
-        if (!bmEp.isEmpty() && bmEp.equalsIgnoreCase(candName)) {
-            return resume;
-        }
-        if (lineSize == 1 && looksLikeMovieEpisode(bmEp) && looksLikeMovieEpisode(candName)) {
-            return resume;
-        }
-        return 0;
+        scoped.lines.add(line);
+        EpisodeMatch matched = matchAlternativeEpisode(scoped, bookmark);
+        return matched != null && matched.episode == ep ? resume : 0;
     }
 
     static boolean looksLikeMovieEpisode(String name) {
@@ -184,36 +160,87 @@ final class HistoryResumeMatcher {
         return matchEpisode(video, bookmark, true);
     }
 
+    /** History startup must prove the saved episode, including on its original source. */
+    static EpisodeMatch matchHistoryEpisode(Cms.Video video, WatchHistory.Entry bookmark) {
+        return bookmark != null && !bookmark.cloudEpisode.isEmpty()
+                ? matchEpisode(video, bookmark) : matchAlternativeEpisode(video, bookmark);
+    }
+
+    private static EpisodeMatch cloudEpisode(Cms.Video video, WatchHistory.Entry bookmark) {
+        return ViewingLibrary.cloudMatch(video, bookmark);
+    }
+
+    private static boolean compatibleLabel(String original, String target) {
+        // A loose ordinal can be embedded in a date, combined episode or special.
+        String a = TvSourceEdition.canonical(original, "");
+        String b = TvSourceEdition.canonical(target, "");
+        if (a.startsWith("s") && a.contains("-e")) a = "";
+        if (b.startsWith("s") && b.contains("-e")) b = "";
+        return a.equals(b);
+    }
+
+    private static int identifiedSeason(String title, String line, String episode) {
+        int season = 0;
+        for (int value : new int[] {extractSeasonNumber(title),
+                extractExplicitLineSeasonNumber(line), extractSeasonNumber(episode)}) {
+            if (value <= 0) continue;
+            if (season > 0 && value != season) return -1;
+            season = value;
+        }
+        return season;
+    }
+
     private static EpisodeMatch matchEpisode(
             Cms.Video video, WatchHistory.Entry bookmark, boolean alternative) {
         if (video == null || video.lines == null || video.lines.isEmpty()) return null;
         if (bookmark != null && !bookmark.cloudEpisode.isEmpty()) {
             if (alternative && bookmark.cloudEpisode.startsWith("local-")) return null;
             if(!bookmark.cloudMapping.isEmpty()){if(alternative)return null;return ViewingLibrary.mappedCloudMatch(video,bookmark);}
-            return ViewingLibrary.cloudMatch(video, bookmark);
+            EpisodeMatch cloud = cloudEpisode(video, bookmark);
+            if (cloud == null || !Cms.hasEpisodeTarget(cloud.episode.url)) return null;
+            if (alternative && bookmark.cloudEpisode.startsWith("ep-")
+                    && extractEpisodeNumber(bookmark.episode) > 0
+                    && extractEpisodeNumber(bookmark.episode) != extractEpisodeNumber(cloud.episode.name)) return null;
+            int oldSeason = identifiedSeason(bookmark.title, bookmark.line, bookmark.episode);
+            int newSeason = identifiedSeason(video.title, cloud.line.name, cloud.episode.name);
+            int canonicalSeason = extractSeasonNumber(bookmark.cloudEpisode);
+            if (oldSeason < 0 || newSeason < 0 || (oldSeason > 0 && canonicalSeason > 0
+                    && canonicalSeason != oldSeason)) return null;
+            int expected = canonicalSeason > 0 ? canonicalSeason : oldSeason;
+            return expected == newSeason ? cloud : null;
         }
         String bmLine = bookmark == null || bookmark.line == null ? "" : bookmark.line.trim();
         String bmEp = bookmark == null || bookmark.episode == null ? "" : bookmark.episode.trim();
         int bmIndex = bookmark == null ? 0 : Math.max(0, bookmark.index);
         int bmEpNum = extractEpisodeNumber(bmEp);
         int bmSeason = extractSeasonNumber(bmEp);
-        if (alternative && bmSeason == 0 && bookmark != null) {
-            bmSeason = extractSeasonNumber(bookmark.title);
+        if (alternative && bookmark != null) {
+            bmSeason = identifiedSeason(bookmark.title, bmLine, bmEp);
+            if (bmSeason < 0) return null;
         }
         boolean bmMovieLike =
-                looksLikeMovieEpisode(bmEp) && bmIndex == 0 && (!alternative || bmEpNum == 0);
+                looksLikeMovieEpisode(bmEp) && bmIndex == 0
+                        && (!alternative || !bmEp.isEmpty() && bmEpNum <= 0);
 
         EpisodeMatch best = null;
         for (Cms.Line line : video.lines) {
             if (line == null || line.episodes == null || line.episodes.isEmpty()) continue;
             boolean sameLine = !bmLine.isEmpty() && bmLine.equalsIgnoreCase(line.name);
             int lineCount = line.episodes.size();
-            int lineBonus = sameLine ? 25 : 0;
+            int lineBonus = sameLine ? (alternative ? 35 : 25) : 0;
             if (!sameLine && lineCount > 1) {
                 lineBonus += 4;
             }
             if (!sameLine && looksLikeNetdiskLineName(line.name)) {
                 lineBonus -= 8;
+            }
+
+            EpisodeMatch lineBest = null;
+            int matchedInLine = 0;
+            int playableCount = 0;
+            if (alternative && bmMovieLike) {
+                for (Cms.Episode item : line.episodes)
+                    if (item != null && Cms.hasEpisodeTarget(item.url)) playableCount++;
             }
 
             for (int i = 0; i < lineCount; i++) {
@@ -222,9 +249,14 @@ final class HistoryResumeMatcher {
                 String candName = ep.name == null ? "" : ep.name.trim();
                 int candNum = extractEpisodeNumber(candName);
                 int candSeason = extractSeasonNumber(candName);
+                if (alternative) candSeason = identifiedSeason(video.title, line.name, candName);
                 if (alternative
                         && (!Cms.hasEpisodeTarget(ep.url)
-                                || (bmSeason > 0 && candSeason > 0 && bmSeason != candSeason)
+                                || candSeason < 0
+                                || bmSeason != candSeason
+                                || !compatibleLabel(bmEp, candName)
+                                || extractPartMarker(bmEp) != extractPartMarker(candName)
+                                || isTrailerOrExtraName(bmEp) != isTrailerOrExtraName(candName)
                                 || (bmEpNum > 0 && candNum != bmEpNum))) continue;
                 int score = -1;
 
@@ -238,9 +270,9 @@ final class HistoryResumeMatcher {
                         if (bmSeason > 0 && candSeason > 0) {
                             score += (bmSeason == candSeason) ? 10 : -45;
                         }
-                    } else if (lineCount == 1
-                            && (bmMovieLike
-                                    || (bmEp.isEmpty() && (!alternative || bmIndex == 0)))) {
+                    } else if ((alternative ? playableCount == 1 : lineCount == 1)
+                            && (!alternative || !candName.isEmpty() && candNum <= 0 && looksLikeMovieEpisode(candName))
+                            && (bmMovieLike || !alternative && bmEp.isEmpty())) {
                         // 3. Single-stream movie match across sources
                         score = 82 + lineBonus;
                     } else if (!alternative
@@ -252,10 +284,14 @@ final class HistoryResumeMatcher {
                     }
                 }
 
-                if (score >= 40 && (best == null || score > best.score)) {
-                    best = new EpisodeMatch(line, ep, score);
+                if (score >= 40) {
+                    matchedInLine++;
+                    if (lineBest == null || score > lineBest.score)
+                        lineBest = new EpisodeMatch(line, ep, score);
                 }
             }
+            if (lineBest != null && (!alternative || matchedInLine == 1)
+                    && (best == null || lineBest.score > best.score)) best = lineBest;
         }
 
         if (best != null) return best;

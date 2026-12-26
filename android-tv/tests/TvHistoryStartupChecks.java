@@ -1,0 +1,149 @@
+package com.cloud.movie.tv;
+
+import java.util.ArrayList;
+import java.util.List;
+
+public final class TvHistoryStartupChecks {
+    private static int checks;
+    private static void check(boolean ok, String label) {
+        if (!ok) throw new AssertionError(label);
+        checks++;
+    }
+
+    private static Cms.Line episodes(String line, String... labels) {
+        Cms.Line route = new Cms.Line();
+        route.name = line;
+        for (String label : labels) {
+            Cms.Episode item = new Cms.Episode();
+            item.name = label;
+            item.url = "test-" + label;
+            route.episodes.add(item);
+        }
+        return route;
+    }
+
+    public static void main(String[] args) {
+        WatchHistory.Entry old = new WatchHistory.Entry();
+        old.site = "ct@sample@ct_original";
+        old.id = "original";
+        old.title = "嫁金钗";
+        old.episode = "第03集";
+        old.line = "dyttm3u8";
+        old.index = 2;
+        old.position = 2733000;
+        old.duration = 3255000;
+        old.mediaYear = "2026";
+        Cms.Video video = new Cms.Video();
+        video.title = old.title;
+        video.id = "alternate";
+        video.year = old.mediaYear;
+        Cms.Video work = TvHistoryResumeRecovery.workFor(old);
+        check(TvHistoryResumeRecovery.sameWork(work, video), "same work");
+        video.year = "2019";
+        check(!TvHistoryResumeRecovery.sameWork(work, video), "different remake");
+        video.year = old.mediaYear;
+        old.tmdbKey = "movie:17";
+        video.tmdbMovieId = "21";
+        check(!TvHistoryResumeRecovery.sameWork(TvHistoryResumeRecovery.workFor(old), video), "different movie");
+        old.tmdbKey = "tv:21";
+        check(!TvHistoryResumeRecovery.sameWork(TvHistoryResumeRecovery.workFor(old), video), "typed ID");
+        old.tmdbKey = video.tmdbMovieId = "";
+        Cms.Line spare = episodes("other", "EP03", "EP04");
+        Cms.Line original = episodes(old.line, "第01集", "第03集", "第04集");
+        video.lines.add(spare);
+        video.lines.add(original);
+        HistoryResumeMatcher.EpisodeMatch saved = HistoryResumeMatcher.matchHistoryEpisode(video, old);
+        check(saved.line == original && saved.episode == original.episodes.get(1), "preferred, reordered");
+        original.episodes.remove(1);
+        check(HistoryResumeMatcher.matchHistoryEpisode(video, old).line == spare, "other line has E3");
+        check(HistoryResumeMatcher.resolveCrossSourceEpisodeResumeMs(video, spare, spare.episodes.get(0), 0, old)
+                == 2733000, "same E3");
+        check(HistoryResumeMatcher.resolveCrossSourceEpisodeResumeMs(video, spare, spare.episodes.get(1), 1, old)
+                == 0, "manual E4");
+        video.lines.clear();
+        for (String bad : new String[]{"第04集", "第3集 上", "第3集预告", "S02E03", "第3-4集", "第3.5集", "特别篇3"}) {
+            video.lines.clear();
+            video.lines.add(episodes(old.line, "第01集", "第02集", bad));
+            check(HistoryResumeMatcher.matchHistoryEpisode(video, old) == null, "wrong index " + bad);
+        }
+        video.lines.clear();
+        video.lines.add(episodes("route", "03", "EP03"));
+        check(HistoryResumeMatcher.matchAlternativeEpisode(video, old) == null, "duplicate ordinal");
+        video.lines.get(0).episodes.get(0).url = "待补链";
+        check(HistoryResumeMatcher.matchAlternativeEpisode(video, old).episode.name.equals("EP03"), "unique playable");
+        old.cloudEpisode = "ep-3";
+        check(HistoryResumeMatcher.matchAlternativeEpisode(video, old) != null, "canonical E3");
+        old.cloudEpisode = "local-other";
+        check(HistoryResumeMatcher.matchAlternativeEpisode(video, old) == null, "no local cross-site");
+        old.cloudEpisode = old.episode = "s02-e003";
+        video.lines.clear();
+        video.lines.add(episodes("route", "S01E03", "S02E03"));
+        check(HistoryResumeMatcher.matchAlternativeEpisode(video, old).episode.name.equals("S02E03"), "canonical season");
+        video.title = "嫁金钗 第一季";
+        check(HistoryResumeMatcher.matchAlternativeEpisode(video, old) == null, "conflicting title season");
+        video.title = old.title;
+        old.cloudEpisode = "";
+        old.episode = "正片";
+        old.index = 0;
+        video.lines.clear();
+        video.lines.add(episodes("other", "高清"));
+        check(HistoryResumeMatcher.matchHistoryEpisode(video, old) != null, "renamed single movie");
+        old.episode = "";
+        check(HistoryResumeMatcher.matchHistoryEpisode(video, old) == null, "unknown is not a movie");
+        old.episode = "正片";
+        video.lines.get(0).episodes.add(episodes("unavailable", "备用").episodes.get(0));
+        video.lines.get(0).episodes.get(1).url = "待补链";
+        check(HistoryResumeMatcher.matchHistoryEpisode(video, old) != null, "only playable movie");
+        video.lines.get(0).episodes.get(1).url = "valid";
+        check(HistoryResumeMatcher.matchHistoryEpisode(video, old) == null, "multiple playable streams");
+        video.lines.clear();
+        video.lines.add(episodes("other", "第1集"));
+        check(HistoryResumeMatcher.matchHistoryEpisode(video, old) == null, "movie to series");
+        old.episode = "第03集";
+        old.index = 2;
+        List<Cms.Site> sites = new ArrayList<>();
+        for (int i = 0; i < 23; i++) {
+            Cms.Site site = new Cms.Site();
+            site.key = "sample" + i;
+            sites.add(site);
+        }
+        List<Cms.Site> pool = TvDetailHost.selectPreSearchSources(sites, "sample9", "sample0", sites.size());
+        check(pool.size() == 22 && pool.get(0).key.equals("sample9"), "23 sites, preference and exclusion");
+        Object cfg = new Object();
+        TvHistoryResumeRecovery attempt = new TvHistoryResumeRecovery(old, new TvSearchContext(cfg, false, 1), 4, 100);
+        check(!attempt.context.matches(new Object(), false, 1) && !attempt.context.matches(cfg, false, 2),
+                "catalog switch");
+        for (int i = 0; i < 12; i++) {
+            String site = pool.get(i).key;
+            check(attempt.visit(site, "show") && !attempt.visit(site, "show"), "no duplicate " + i);
+            check(attempt.takeDetail(101 + i), "reach later details " + i);
+        }
+        check(!attempt.takeDetail(200), "bounded remote details");
+        check(attempt.arm("first", video.id, spare, spare.episodes.get(0), 200), "first launch");
+        check(attempt.matches("first", video.id, spare, spare.episodes.get(0)), "pending first launch");
+        check(!attempt.matches("first", video.id, spare, spare.episodes.get(1)), "manual E4 ignored");
+        check(!attempt.arm("first", video.id, spare, spare.episodes.get(0), 202), "no A/B loop");
+        check(attempt.arm("second", video.id, spare, spare.episodes.get(0), 203), "second launch");
+        check(!attempt.matches("first", video.id, spare, spare.episodes.get(0)), "late callback ignored");
+        old.position = 0;
+        check(attempt.original.position == 2733000, "checkpoint clone");
+        Cms.Site second = new Cms.Site();
+        second.key = "second";
+        video.lines.clear();
+        video.lines.add(spare);
+        Cms.Line sibling = episodes("route", "第3集", "第4集");
+        video.lines.add(sibling);
+        check(attempt.follow(second, video, sibling, sibling.episodes.get(0)), "follow same E3");
+        check(!attempt.follow(second, video, spare, spare.episodes.get(1)), "no E4 inheritance");
+        MediaOptions.copyRecoveryState(null, sibling.episodes.get(0));
+        check(attempt.follow(second, video, sibling, sibling.episodes.get(0))
+                && sibling.episodes.get(0).media.optInt("_al14TransferAnchorMs") == 2733000, "restore anchor");
+        int start = TvHistoryResumeRecovery.position(spare.episodes.get(0), attempt.original, false, true);
+        check(start == 2730000 && TvHandoffClock.prerollEnd(start,
+                spare.episodes.get(0).media.optInt("_al14TransferAnchorMs")) == 2733000, "3s floor");
+        check(spare.episodes.get(0).media.optInt("_al14OriginDurationMs") == 3255000, "duration");
+        check(attempt.remaining(30099) == 1 && attempt.remaining(30100) == 0
+                && !attempt.arm("third", video.id, spare, spare.episodes.get(0), 30100), "deadline");
+        System.out.println("PASS TV CT44 history startup (" + checks + " checks)");
+    }
+}

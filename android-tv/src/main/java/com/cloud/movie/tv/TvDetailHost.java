@@ -108,17 +108,26 @@ final class TvDetailHost {
                     screen.selection,a.prefs.getBoolean(Prefs.EPISODES_DESCENDING,false));
             int index = readyLineIndex(video.lines,selection[0]);
             Cms.Line line = index < 0 ? null : video.lines.get(index);
-            Cms.Episode episode = line == null ? null : resolveActiveEpisode(line,saved);
-            if (episode == null) { stage.setSourceFailure("没有可播放的剧集");return; }
-            HistoryResumeMatcher.EpisodeMatch match = saved==null?null:HistoryResumeMatcher.matchEpisode(video,saved);
-            if (saved!=null && match==null && video.lines.size()>0 && line.episodes.size()>1
-                    && saved.episode!=null && !saved.episode.trim().isEmpty()
-                    && !saved.episode.equals(episode.name)) {
+            boolean manual = screen.selection != null && screen.selection.selected;
+            HistoryResumeMatcher.EpisodeMatch match = saved == null ? null
+                    : HistoryResumeMatcher.matchHistoryEpisode(video, saved);
+            if (!manual && saved != null && match == null) {
+                if (a.historyFallbackBookmark != null && !a.historyFallbackInFlight
+                        && CatalogScreen.hasAlternativeHistorySources(a, selected.key)) {
+                    a.historyFallbackBookmark = null;
+                    CatalogScreen.resumeHistoryFromAlternativeSources(a, saved, selected.key,
+                            "原片源未匹配到上次观看的剧集", true);
+                    return;
+                }
                 stage.setSourceFailure("未匹配到上次观看的剧集，请重新选集");
                 stage.select = () -> showEpisodesDialog(a,selected,video,index,selection[1],null);
                 stage.offerEpisodes();
                 return;
             }
+            if (!manual && match != null) line = match.line;
+            Cms.Episode episode = !manual && match != null ? match.episode
+                    : line == null ? null : resolveActiveEpisode(line, saved);
+            if (episode == null) { stage.setSourceFailure("没有可播放的剧集");return; }
             started[0] = true;
             stage.setSourceLoading("正在解析播放地址…");
             stage.showSource(selected.name,episode.name);

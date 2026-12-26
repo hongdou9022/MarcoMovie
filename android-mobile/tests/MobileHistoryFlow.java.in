@@ -1,0 +1,90 @@
+package com.cloud.movie;
+
+// Only the Android host, UI actions and network search boundary are simulated.
+class MainActivity {
+    Object config = new Object();
+    int generation = 5, engineEpoch = 1, resumeAt, retries;
+    boolean prepared, privateMode, historyFallbackInFlight, stopped;
+    WatchHistory.Entry historyFallbackBookmark, requested;
+    MobileHistoryRecovery historyRecovery;
+    Cms.Line activeLine;
+    Cms.Episode activeEpisode;
+    MainActivity ui = this;
+    void removeCallbacks(Runnable r) {}
+    boolean isFinishing() { return false; }
+    boolean isDestroyed() { return false; }
+}
+class CloudTvSession {
+    static CloudTvSession get(MainActivity a) { return new CloudTvSession(); }
+    long generation() { return 1L; }
+}
+class CatalogScreen {
+    static boolean hasAlternativeHistorySources(MainActivity a, String site) { return true; }
+    static void resumeHistoryFromAlternativeSources(MainActivity a, WatchHistory.Entry b,
+            String failed, String reason, boolean replace, Object... prior) {
+        a.requested = b;
+        a.retries++;
+    }
+    /* RETRY */
+    /* FINISH */
+    static void stop(MainActivity a) { finishHistoryLoading(a); }
+}
+class PlaybackController {
+    static void cancelPlaybackResolution(MainActivity a) {}
+    static void failInPlaceSwitchQuiet(MainActivity a, String reason) { a.stopped = true; }
+    /* FAILOVER */
+}
+public final class MobileHistoryFlow {
+    static void check(boolean value) { if (!value) throw new AssertionError(); }
+    public static void main(String[] args) {
+        MainActivity a = new MainActivity();
+        Cms.Site site = new Cms.Site();
+        site.key = "sample";
+        Cms.Video v = new Cms.Video();
+        v.title = "嫁金钗";
+        Cms.Line line = new Cms.Line();
+        line.name = "dyttm3u8";
+        v.lines.add(line);
+        for (String name : new String[]{"第03集", "第04集"}) {
+            Cms.Episode ep = new Cms.Episode();
+            ep.name = name;
+            ep.url = "offline-" + name;
+            line.episodes.add(ep);
+        }
+        a.activeLine = line;
+        a.activeEpisode = line.episodes.get(0);
+        WatchHistory.Entry saved = new WatchHistory.Entry();
+        saved.site = "previous";
+        saved.title = v.title;
+        saved.episode = a.activeEpisode.name;
+        saved.line = line.name;
+        saved.position = 2733000;
+        saved.duration = 3255000;
+        MobileHistoryRecovery round = new MobileHistoryRecovery(saved, a.config, false, 1, 1, 5, 0);
+        a.historyRecovery = round;
+        check(round.arm(site.key, v, line, a.activeEpisode, 5, saved.position, 100));
+        round.enterPage(++a.generation);
+        check(PlaybackController.tryHistoryCrossSourceFailover(a, site, 5000, "failed startup"));
+        check(a.retries == 1 && a.requested.position == saved.position && a.historyFallbackBookmark == null);
+        a.historyFallbackInFlight = true;
+        a.resumeAt = saved.position;
+        CatalogScreen.stop(a);
+        check(a.stopped && !a.historyFallbackInFlight && a.historyRecovery == null
+                && a.historyFallbackBookmark == null && a.resumeAt == 0);
+        a.activeEpisode = line.episodes.get(1);
+        check(!PlaybackController.tryHistoryCrossSourceFailover(a, site, 30000, "manual E4"));
+        a.historyFallbackBookmark = saved; // Even a late legacy bookmark must fail the episode check.
+        a.prepared = true;
+        check(!PlaybackController.tryHistoryCrossSourceFailover(a, site, 30000, "late E3"));
+        check(a.retries == 1 && a.historyFallbackBookmark == null && saved.position == 2733000);
+        a.prepared = false;
+        a.activeEpisode = line.episodes.get(0);
+        a.historyFallbackBookmark = saved;
+        check(PlaybackController.tryHistoryCrossSourceFailover(a, site, 1000, "original startup"));
+        check(a.retries == 2 && a.requested.position == 2733000);
+        a.historyFallbackBookmark = saved;
+        CatalogScreen.historyStartupPrepared(a, site);
+        check(a.historyFallbackBookmark == null);
+        System.out.println("PASS mobile CT44 callback flow (fullscreen, failure, stop, manual E4, late E3)");
+    }
+}

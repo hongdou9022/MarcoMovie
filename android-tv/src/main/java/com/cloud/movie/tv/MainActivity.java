@@ -387,6 +387,7 @@ public final class MainActivity extends Activity {
     int resumeAt;
     WatchHistory.Entry playingBookmark;
     WatchHistory.Entry historyFallbackBookmark;
+    TvHistoryResumeRecovery historyResumeRecovery;
     boolean historyFallbackInFlight;
     WatchHistory.PendingMigration pendingHistoryMigration;
     boolean deferPlayingBookmarkUntilMigrationCommit;
