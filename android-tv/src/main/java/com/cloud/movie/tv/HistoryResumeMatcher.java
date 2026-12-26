@@ -111,8 +111,8 @@ final class HistoryResumeMatcher {
         if (line == null || ep == null || bookmark == null) return 0;
         int resume = bookmark.resume();
         if (resume <= 0) return 0;
-        // Use the same strict identity resolver as startup, scoped to the requested line.
-        // Canonical cloud keys (e.g. s02-e003) must not fall back to a display label or index.
+        // The caller has already identified the work and a specific target line. Only this
+        // progress lookup accepts legacy S01E05 vs EP05. Automatic source selection stays strict.
         Cms.Video scoped = new Cms.Video();
         if (video != null) {
             scoped.id = video.id;
@@ -123,7 +123,7 @@ final class HistoryResumeMatcher {
             scoped.tmdbMovieId = video.tmdbMovieId;
         }
         scoped.lines.add(line);
-        EpisodeMatch matched = matchAlternativeEpisode(scoped, bookmark);
+        EpisodeMatch matched = matchEpisode(scoped, bookmark, true, true);
         return matched != null && matched.episode == ep ? resume : 0;
     }
 
@@ -153,11 +153,11 @@ final class HistoryResumeMatcher {
     }
 
     static EpisodeMatch matchEpisode(Cms.Video video, WatchHistory.Entry bookmark) {
-        return matchEpisode(video, bookmark, false);
+        return matchEpisode(video, bookmark, false, false);
     }
 
     static EpisodeMatch matchAlternativeEpisode(Cms.Video video, WatchHistory.Entry bookmark) {
-        return matchEpisode(video, bookmark, true);
+        return matchEpisode(video, bookmark, true, false);
     }
 
     /** History startup must prove the saved episode, including on its original source. */
@@ -191,7 +191,7 @@ final class HistoryResumeMatcher {
     }
 
     private static EpisodeMatch matchEpisode(
-            Cms.Video video, WatchHistory.Entry bookmark, boolean alternative) {
+            Cms.Video video, WatchHistory.Entry bookmark, boolean alternative, boolean allowImplicitFirstSeason) {
         if (video == null || video.lines == null || video.lines.isEmpty()) return null;
         if (bookmark != null && !bookmark.cloudEpisode.isEmpty()) {
             if (alternative && bookmark.cloudEpisode.startsWith("local-")) return null;
@@ -235,6 +235,15 @@ final class HistoryResumeMatcher {
                 lineBonus -= 8;
             }
 
+            boolean implicitFirst = allowImplicitFirstSeason && bmEpNum > 0 && bmSeason <= 1;
+            if (implicitFirst) {
+                for (Cms.Episode item : line.episodes) {
+                    if (item != null && extractSeasonNumber(item.name) > 1) {
+                        implicitFirst = false;
+                        break;
+                    }
+                }
+            }
             EpisodeMatch lineBest = null;
             int matchedInLine = 0;
             int playableCount = 0;
@@ -253,7 +262,7 @@ final class HistoryResumeMatcher {
                 if (alternative
                         && (!Cms.hasEpisodeTarget(ep.url)
                                 || candSeason < 0
-                                || bmSeason != candSeason
+                                || (bmSeason != candSeason && !(implicitFirst && candSeason <= 1))
                                 || !compatibleLabel(bmEp, candName)
                                 || extractPartMarker(bmEp) != extractPartMarker(candName)
                                 || isTrailerOrExtraName(bmEp) != isTrailerOrExtraName(candName)
