@@ -5065,6 +5065,13 @@ public final class VideoDetailViewController: UIViewController,
     }
 
     private func applyLineSortingAndScrape() {
+        if !store.isPrivacySpaceUnlocked, let owner = CloudTVScope.shared.owner,
+           activeSite.subscriptionId == CloudTVScope.prefix + owner, !video.lines.isEmpty {
+            let opened = Date()
+            Task { [site = activeSite, video] in
+                _ = try? await CloudTVLibrary.shared.observeSeries(owner: owner, site: site, video: video, started: opened)
+            }
+        }
         let prefs = store.storage.preferences()
         let loggedIn = Set(store.storage.loggedInNetdiskDrives(subscription:activeSite.subscriptionId).map { $0.lowercased() })
         video.lines = CmsClient.sortLinesByNetdiskPreference(

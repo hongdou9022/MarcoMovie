@@ -3351,6 +3351,16 @@ public final class CmsClient: @unchecked Sendable {
         return sortedStage1
     }
 
+    /// Check published episode counts without expanding cloud shares or starting playback.
+    public func fetchSeriesListing(site: CmsSite, vod: String, storage: IOSStorageManager) async throws -> CmsVideo {
+        guard site.subscriptionId.hasPrefix(CloudTVScope.prefix), CloudTVScope.shared.accepts(site.subscriptionId),
+              !site.isEffectivelyPrivate, !site.isExternalMediaLibrary else { throw CloudTVError.accountChanged }
+        let effective = await materializeEffectiveSite(site, storage: storage)
+        try Task.checkCancellation()
+        let result = try await fetchRawUnexpandedDetail(site: effective, video: CmsVideo(id: vod, title: ""), storage: storage)
+        return result.video
+    }
+
     private func fetchRawUnexpandedDetail(
         site: CmsSite,
         video: CmsVideo,

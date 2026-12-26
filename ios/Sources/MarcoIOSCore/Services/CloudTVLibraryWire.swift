@@ -302,7 +302,46 @@ public struct CloudTVSeries: Codable, Equatable, Sendable {
     }
 }
 
+public struct CloudTVSeriesObservation: Codable, Sendable {
+    let site: String
+    let vod: String
+    let year: String?
+    public let count: Int
+    public let seen: Int
+    public let checked: Date
+
+    public var unread: Int { max(0, count - seen) }
+
+    func matches(_ item: CloudTVSeries) -> Bool {
+        site == item.site && vod == item.vod && year == item.year
+    }
+}
+
 struct CloudTVSchedule: Codable {
+    // Local observations never enter the schedule PATCH (which contains items only).
+    private(set) var observations: [String: CloudTVSeriesObservation]?
+
+    private mutating func prune() {
+        observations = observations?.filter { name, value in
+            items.contains { $0.title == name && value.matches($0) }
+        }
+    }
+
+    @discardableResult
+    mutating func observe(_ item: CloudTVSeries, video: CmsVideo, opened: Bool, now: Date) -> Int? {
+        guard let site = item.site, let vod = item.vod, items.contains(item),
+              video.id == vod, video.title.trimmingCharacters(in: .whitespacesAndNewlines) == item.title,
+              item.year == nil || video.year.isEmpty || item.year == video.year,
+              let count = video.lines.map(\.episodes.count).max(), count > 0 else { return nil }
+        let previous = observations?[item.title]
+        guard previous.map({ $0.checked <= now }) ?? true else { return nil }
+        let seen = opened ? count : (previous?.seen ?? count)
+        let current = CloudTVSeriesObservation(site: site, vod: vod, year: item.year, count: count, seen: seen, checked: now)
+        if observations == nil { observations = [:] }
+        observations?[item.title] = current
+        return max(0, current.unread - (previous?.unread ?? 0))
+    }
+
     var revision = 0
     var items = [CloudTVSeries]()
     var dirty = Set<String>()
@@ -312,6 +351,7 @@ struct CloudTVSchedule: Codable {
         if !remove { next.append(item) }
         guard next.count <= 200 else { throw CloudTVError.status(413) }
         items = next
+        prune()
         dirty.insert(item.title)
     }
     mutating func merge(_ remote: [CloudTVSeries], revision: Int) throws {
@@ -320,6 +360,7 @@ struct CloudTVSchedule: Codable {
             throw CloudTVError.status(413)
         }
         items = result
+        prune()
         self.revision = revision
     }
 }

@@ -31,7 +31,16 @@ final class CloudTVRecordsPanel: UITableViewController {
         tableView.cellLayoutMarginsFollowReadableWidth = true
         NotificationCenter.default.addObserver(self, selector: #selector(changed), name: .cloudTVLibraryChanged, object: nil)
         NotificationCenter.default.addObserver(self, selector: #selector(changed), name: .cloudTVSessionChanged, object: nil)
-        perform { await self.library.synchronize(owner: self.owner) }
+        NotificationCenter.default.addObserver(self, selector: #selector(changed), name: .cloudTVSeriesChecked, object: nil)
+        perform {
+            await self.library.synchronize(owner: self.owner)
+            self.store.checkSeries(owner: self.owner, force: false)
+        }
+    }
+
+    override func viewWillAppear(_ animated: Bool) {
+        super.viewWillAppear(animated)
+        if status != nil { changed() }
     }
 
     @objc private func filterDay() {
@@ -65,7 +74,8 @@ final class CloudTVRecordsPanel: UITableViewController {
             do { try await action() }
             catch CloudTVError.status(413) { note = "排期最多 200 部，请先移除不再追的作品。" }
             catch { note = "修改未确认，请核对输入或刷新后重试。" }
-            status = try? await library.status(owner: owner)
+            let current = try? await library.status(owner: owner)
+            status = !store.isPrivacySpaceUnlocked && owner == CloudTVLibrary.scheduleOwner ? current : nil
             busy = false
             tableView.reloadData()
         }
@@ -75,7 +85,7 @@ final class CloudTVRecordsPanel: UITableViewController {
 
     override func tableView(_ tableView: UITableView, numberOfRowsInSection section: Int) -> Int {
         switch section {
-        case 0: return 1
+        case 0: return owner == "guest" ? 1 : 2
         case 1: return status?.conflicts.count ?? 0
         default: return 1 + series.count
         }
@@ -102,6 +112,12 @@ final class CloudTVRecordsPanel: UITableViewController {
                 cell.textLabel?.text = "登录 CloudTV"
                 break
             }
+            if path.row == 1 {
+                cell.textLabel?.text = store.checkingSeries ? "正在检查更新…" : "检查追剧更新"
+                let unread = status?.observations.values.filter { $0.unread > 0 }.count ?? 0
+                cell.detailTextLabel?.text = "有更新 \(unread) 部 · 检查失败 \(store.failedSeries.count) 部"
+                break
+            }
             cell.textLabel?.text = busy ? "同步中…" : "立即同步"
             cell.detailTextLabel?.text = "历史、收藏、分集进度和排期 · 待处理 \(status?.pending ?? 0) 项"
         case 1:
@@ -114,7 +130,13 @@ final class CloudTVRecordsPanel: UITableViewController {
                 let item = series[path.row - 1]
                 cell.textLabel?.text = item.title
                 let names = Self.days.enumerated().compactMap { i, name in item.days & (1 << i) != 0 ? name : nil }
-                cell.detailTextLabel?.text = names.isEmpty ? "未定档" : names.joined(separator:"、")
+                var info = [names.isEmpty ? "未定档" : names.joined(separator:"、")]
+                if let checked = status?.observations[item.title] {
+                    if checked.unread > 0 { info.append("新 \(checked.unread) 集") }
+                    info.append("共 \(checked.count) 集")
+                } else { info.append(item.site == nil ? "搜索片名关联片源" : "待检查") }
+                if store.failedSeries.contains(item.title) { info.append("检查失败") }
+                cell.detailTextLabel?.text = info.joined(separator:" · ")
             }
         }
         return cell
@@ -125,7 +147,10 @@ final class CloudTVRecordsPanel: UITableViewController {
         guard !busy else { return }
         if path.section == 0 {
             if owner == "guest" { navigationController?.pushViewController(CloudTVAccountPanel(store:store),animated:true) }
-            else { perform { await self.library.synchronize(owner:self.owner) } }
+            else if path.row == 1 {
+                store.checkSeries(owner: owner, force: true)
+                tableView.reloadData()
+            } else { perform { await self.library.synchronize(owner:self.owner) } }
             return
         }
         if path.section == 1, let issue = status?.conflicts[path.row] {

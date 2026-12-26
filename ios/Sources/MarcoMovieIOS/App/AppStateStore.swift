@@ -9,6 +9,7 @@ import UIKit
 // MARK: - State Broadcast Notifications
 
 public extension Notification.Name {
+    static let cloudTVSeriesChecked = Notification.Name("cloudtv.series.checked")
     static let marcoStateDidChange = Notification.Name("com.cloud.movie.stateDidChange")
     static let marcoSiteDidChange = Notification.Name("com.cloud.movie.siteDidChange")
     static let marcoPrivacyDidChange = Notification.Name("com.cloud.movie.privacyDidChange")
@@ -275,6 +276,11 @@ public final class AppStateStore {
 
         NotificationCenter.default.addObserver(forName: .cloudTVSessionChanged, object: nil, queue: .main) { [weak self] _ in
             Task { @MainActor in
+                self?.seriesTask?.cancel()
+                self?.seriesTicket = UUID()
+                self?.seriesTask = nil
+                self?.failedSeries.removeAll()
+                self?.lastCloudTVRefresh = .distantPast
                 self?.storage.cloudTVSessionChanged()
                 self?.reloadConfig()
             }
@@ -318,6 +324,80 @@ public final class AppStateStore {
     private var lastBackgroundEnteredAt: Date?
     private var foregroundRecoveryTask: Task<Void, Never>?
 
+    private var seriesTask: Task<Void, Never>?
+    private var seriesTicket = UUID()
+    private(set) var failedSeries = Set<String>()
+    var checkingSeries: Bool { seriesTask != nil }
+
+    func checkSeries(owner: String, force: Bool) {
+        guard CloudTVScope.shared.owner == owner, !isPrivacySpaceUnlocked, force || seriesTask == nil else { return }
+        seriesTask?.cancel()
+        let ticket = UUID()
+        seriesTicket = ticket
+        failedSeries.removeAll()
+        seriesTask = Task { @MainActor [weak self] in
+            guard let self else { return }
+            defer {
+                if self.seriesTicket == ticket {
+                    self.seriesTask = nil
+                    NotificationCenter.default.post(name: .cloudTVSeriesChecked, object: nil)
+                }
+            }
+            let library = CloudTVLibrary.shared
+            guard let list = try? await library.status(owner: owner) else { return }
+            var changed = 0
+            @MainActor func valid() -> Bool {
+                !Task.isCancelled && self.seriesTicket == ticket && !self.isPrivacySpaceUnlocked
+                    && CloudTVScope.shared.owner == owner && UIApplication.shared.applicationState != .background
+            }
+            for item in list.series {
+                guard valid() else { return }
+                guard let raw = item.site, let vod = item.vod else { continue }
+                if !force, let last = list.observations[item.title]?.checked,
+                   (0..<1800).contains(Date().timeIntervalSince(last)) { continue }
+                let key = CmsSite.canonicalScopedKey(rawKey: raw, subscriptionId: CloudTVScope.prefix + owner)
+                guard let site = self.storage.resolveSite(matching: key, in: self.visibleAvailableSites()) else {
+                    self.failedSeries.insert(item.title)
+                    continue
+                }
+                let started = Date()
+                do {
+                    let video = try await self.cmsClient.fetchSeriesListing(site: site, vod: vod, storage: self.storage)
+                    guard valid(), self.visibleAvailableSites().contains(site) else { return }
+                    if let new = try await library.observeSeries(owner: owner, site: site, video: video,
+                                                                 expected: item, started: started) {
+                        if new > 0 { changed += 1 }
+                    } else if valid() { self.failedSeries.insert(item.title) }
+                } catch {
+                    guard valid() else { return }
+                    self.failedSeries.insert(item.title)
+                }
+            }
+            guard valid(), changed > 0, let window = self.resolveActiveWindow(from: nil) else { return }
+            let banner = UILabel()
+            banner.text = "  追剧更新 · \(changed) 部有新集  "
+            banner.font = .preferredFont(forTextStyle: .callout)
+            banner.numberOfLines = 0
+            banner.textAlignment = .center
+            banner.textColor = .label
+            banner.backgroundColor = .secondarySystemBackground
+            banner.layer.cornerRadius = 10
+            banner.clipsToBounds = true
+            banner.translatesAutoresizingMaskIntoConstraints = false
+            window.addSubview(banner)
+            let safe = window.safeAreaLayoutGuide
+            NSLayoutConstraint.activate([
+                banner.centerXAnchor.constraint(equalTo: safe.centerXAnchor),
+                banner.widthAnchor.constraint(lessThanOrEqualTo: safe.widthAnchor, constant: -24),
+                banner.heightAnchor.constraint(greaterThanOrEqualToConstant: 44),
+                banner.topAnchor.constraint(equalTo: safe.topAnchor, constant: 8)
+            ])
+            UIAccessibility.post(notification: .announcement, argument: banner.text)
+            UIView.animate(withDuration: 0.3, delay: 3, options: [], animations: { banner.alpha = 0 },
+                           completion: { _ in banner.removeFromSuperview() })
+        }
+    }
+
     private var lastCloudTVRefresh = Date.distantPast
     private var cloudRefreshID: UUID?
 
@@ -330,6 +410,7 @@ public final class AppStateStore {
             _ = try? await self.refreshCloudCatalog(owner: owner)
             _ = await CloudTVAccount.shared.refreshPrivateSettings(owner: owner)
             await CloudTVLibrary.shared.synchronize(owner: owner)
+            self.checkSeries(owner: owner, force: false)
         }
     }
 

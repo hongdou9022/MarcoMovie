@@ -11,6 +11,7 @@ public struct CloudTVLibraryStatus: Sendable {
     public let pending: Int
     public let conflicts: [Issue]
     public let series: [CloudTVSeries]
+    public var observations: [String: CloudTVSeriesObservation] = [:]
 }
 
 private struct LibraryPage: Decodable {
@@ -117,7 +118,7 @@ public actor CloudTVLibrary {
                                         conflicts:[],series:book.schedule.items)
         }
         return CloudTVLibraryStatus(note: notes[owner] ?? "尚未同步", pending: book.queue.count + book.schedule.dirty.count,
-                                    conflicts: issues, series: book.schedule.items)
+                                    conflicts: issues, series: book.schedule.items, observations: book.schedule.observations ?? [:])
     }
 
     public func resolve(_ issue: CloudTVLibraryStatus.Issue, owner: String, keepLocal: Bool) async throws {
@@ -144,6 +145,21 @@ public actor CloudTVLibrary {
         if owner == "guest" { books[owner]?.schedule.dirty.removeAll() }
         try persist(owner)
         if owner != "guest" { await synchronize(owner: owner) }
+    }
+
+    public func observeSeries(owner: String, site: CmsSite, video: CmsVideo,
+                              expected: CloudTVSeries? = nil, started: Date = Date()) throws -> Int? {
+        try load(owner)
+        guard site.subscriptionId == CloudTVScope.prefix + owner, !site.isEffectivelyPrivate,
+              var book = books[owner],
+              let item = book.schedule.items.first(where: { $0.title == video.title.trimmingCharacters(in: .whitespacesAndNewlines) }),
+              expected == nil || expected == item, let raw = item.site,
+              raw == site.rawKey || CloudTVScope.shared.currentKey(raw, owner: owner) == site.rawKey,
+              let delta = book.schedule.observe(item, video: video, opened: expected == nil, now: started)
+        else { return nil }
+        books[owner] = book
+        try persist(owner)
+        return delta
     }
 
     private func object(_ reply: CloudTVRequest.Reply) throws -> [String:Any] {

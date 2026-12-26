@@ -135,6 +135,29 @@ final class CloudTVLibraryTests: XCTestCase {
         XCTAssertNil(unsafe.vod)
     }
 
+    func testSeriesObservationsStayLocalAndRejectStaleChecks() throws {
+        var schedule = try JSONDecoder().decode(CloudTVSchedule.self, from: Data(#"{"items":[],"revision":0,"dirty":[]}"#.utf8))
+        let item = CloudTVSeries(title:"示例", siteKey:site, video:"42", owner:"a", year:"2025")
+        try schedule.change(item, remove:false)
+        var video = CmsVideo(id:"42", title:"示例", year:"2025")
+        let episode = CmsEpisode(name:"第1集", url:"")
+        video.lines = [CmsLine(name:"a", episodes:[episode]), CmsLine(name:"b", episodes:[episode])]
+        let now = Date()
+        XCTAssertEqual(schedule.observe(item, video: video, opened:false, now:now), 0)
+        XCTAssertEqual(schedule.observations?[item.title]?.count, 1)
+        video.lines[1].episodes.append(CmsEpisode(name:"第2集", url:""))
+        XCTAssertEqual(schedule.observe(item, video: video, opened:false, now:now), 1)
+        XCTAssertEqual(schedule.observe(item, video: video, opened:false, now:now), 0)
+        XCTAssertEqual(schedule.observations?[item.title]?.unread, 1)
+        XCTAssertNil(schedule.observe(item, video: video, opened:true, now:now.addingTimeInterval(-10)))
+        XCTAssertEqual(schedule.observe(item, video: video, opened:true, now:now), 0)
+        XCTAssertEqual(schedule.observations?[item.title]?.unread, 0)
+        video.year = "2024"
+        XCTAssertNil(schedule.observe(item, video: video, opened:true, now:now))
+        try schedule.change(item, remove:true)
+        XCTAssertTrue(schedule.observations?.isEmpty == true)
+    }
+
     func testScheduleMergeOnlyReplaysDirtyTitles() throws {
         var schedule = CloudTVSchedule()
         try schedule.change(.init(title:"甲",days:65),remove:false)
