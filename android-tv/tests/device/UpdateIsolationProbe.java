@@ -95,7 +95,8 @@ public final class UpdateIsolationProbe extends Instrumentation {
                 return new File(super.getCacheDir(), "update-isolation-" + id);
             }
         };
-        UpdateManager manager = new UpdateManager(isolated, prefs, connector);
+        // The CI host is x86_64. Simulate the ARM split for this process width.
+        UpdateManager manager = new UpdateManager(isolated, prefs, connector, new String[]{ABI});
         managers.add(manager);
         return manager;
     }

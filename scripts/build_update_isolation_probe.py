@@ -132,6 +132,14 @@ def build_for_single_edition(edition: str, root: Path = ROOT) -> Path:
             if old.is_file():
                 old.unlink()
 
+    # The updater now checks the actual split as well as the feed URL. Keep one
+    # real JNI library in each parse-only candidate from the host build's ABI.
+    with zipfile.ZipFile(meta['unsigned_apk']) as source:
+        library = min((i for i in source.infolist()
+                       if i.filename.startswith('lib/') and i.filename.endswith('.so')),
+                      key=lambda i: i.file_size)
+        native_bytes = source.read(library)
+
     for target in ('tv', 'mobile'):
         target_meta = all_meta[target]
         version = next_version(target_meta['versionName'])
@@ -160,6 +168,8 @@ def build_for_single_edition(edition: str, root: Path = ROOT) -> Path:
             )
             unsigned = out / (name + '-unsigned.apk')
             run(exe(SDK, 'aapt2'), 'link', '-o', unsigned, '--manifest', manifest, '-I', android_jar)
+            with zipfile.ZipFile(unsigned, 'a') as candidate:
+                candidate.writestr(library.filename, native_bytes, zipfile.ZIP_DEFLATED)
             sign(out, meta['module'], unsigned, out / 'assets' / (name + '.apk'), wrong=wrong)
 
     # Verify the mirror's binary manifest reader against real aapt2 output too.

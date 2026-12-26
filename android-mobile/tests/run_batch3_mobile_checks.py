@@ -129,6 +129,7 @@ public class Process {
 """,
         "android/os/Build.java": """package android.os;
 public class Build {
+    public static final String[] SUPPORTED_ABIS = {"arm64-v8a", "armeabi-v7a"};
     public static class VERSION {
         public static final int SDK_INT = 35;
     }

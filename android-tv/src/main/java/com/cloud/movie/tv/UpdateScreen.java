@@ -1427,8 +1427,7 @@ final class UpdateScreen {
         updates.worker.execute(
                 () -> {
                     try {
-                        File apkFile = updates.apk();
-                        UpdateManager.verifyApk(a, apkFile, release);
+                        File apkFile = updates.verifiedDownload(release);
                         String fileName = exportApkFileName(release.version, a.isTvDevice());
                         String savedPath = saveApkToPublicDownloads(a, apkFile, fileName);
                         a.ui.post(
@@ -1451,7 +1450,9 @@ final class UpdateScreen {
                         a.ui.post(
                                 () -> {
                                     updates.busy = false;
-                                    updates.message = "保存安装包失败，请检查存储权限或使用 U 盘 / 局域网安装";
+                                    updates.message = updates.ready()
+                                            ? "保存安装包失败，请检查存储权限或使用 U 盘 / 局域网安装"
+                                            : "安装包校验失败，请重新下载";
                                     refresh();
                                     a.notice("保存到本机下载目录失败：" + a.message(error));
                                 });
@@ -1542,7 +1543,7 @@ final class UpdateScreen {
         updates.worker.execute(
                 () -> {
                     try {
-                        UpdateManager.verifyApk(a, updates.apk(), release);
+                        updates.verifiedDownload(release);
                         a.ui.post(
                                 () -> {
                                     updates.busy = false;

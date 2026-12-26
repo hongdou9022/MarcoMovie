@@ -71,23 +71,37 @@ final class UpdateManager {
     }
 
     final Connector connector;
+    private final String[] supportedAbis;
 
     private UpdateManager(Context c) {
         this(c, c.getSharedPreferences("updates", 0), UpdateManager::open);
     }
 
     UpdateManager(Context c, SharedPreferences preferences, Connector connection) {
+        this(c, preferences, connection, Build.SUPPORTED_ABIS);
+    }
+
+    UpdateManager(Context c, SharedPreferences preferences, Connector connection, String[] abis) {
+        supportedAbis = abis;
         context = c;
         prefs = preferences;
         connector = connection;
         int code = installedCode(c), old = prefs.getInt("installed_code", code);
+        if (code == Integer.MAX_VALUE) {
+            message = "无法读取当前版本，请稍后重试";
+            return;
+        }
         if (code > old) {
             prefs.edit()
                     .putString("result", "已升级至 " + installedVersion(context) + "。" + bridgeNote())
                     .remove("download_sha")
                     .remove("pending_code")
+                    .remove("metadata")
+                    .remove("partial_sha")
+                    .remove("last_attempt")
                     .apply();
             apk().delete();
+            new File(folder(), "release.part").delete();
         } else if (prefs.contains("pending_code"))
             prefs.edit()
                     .putString("result", "上次安装未完成，当前版本仍可使用。可重新选择安装。")
@@ -95,17 +109,18 @@ final class UpdateManager {
                     .apply();
         prefs.edit().putInt("installed_code", code).apply();
         try {
-            available =
-                    new Release(
-                            new JSONObject(prefs.getString("metadata", "")),
-                            channel(),
-                            mobileEdition());
+            available = new Release(new JSONObject(prefs.getString("metadata", "")), channel(), mobileEdition());
         } catch (Exception ignored) {
+            if (prefs.contains("metadata")) clearOffer();
         }
         if (available != null
-                && (available.code <= code || available.minSdk > Build.VERSION.SDK_INT))
-            available = null;
+                && (!supportsAbi(available) || available.code <= code || available.minSdk > Build.VERSION.SDK_INT))
+            clearOffer();
         message = prefs.getString("result", "尚未检查更新");
+    }
+
+    private boolean supportsAbi(Release release) {
+        return Arrays.asList(supportedAbis).contains(release.abi);
     }
 
     static int installedCode(Context c) {
@@ -126,10 +141,11 @@ final class UpdateManager {
                     context.getPackageManager()
                             .getApplicationInfo(
                                     context.getPackageName(), PackageManager.GET_META_DATA);
-            return UpdatePolicy.mobileEdition(
-                    info.metaData == null
-                            ? null
-                            : info.metaData.getString("com.cloud.movie.tv.EDITION"));
+            if (!"com.cloud.movie.tv".equals(context.getPackageName())
+                    || info.metaData == null
+                    || !"tv".equals(info.metaData.getString("com.cloud.movie.tv.EDITION")))
+                throw new IllegalStateException("无法识别安装版本");
+            return false;
         } catch (PackageManager.NameNotFoundException e) {
             throw new IllegalStateException("无法识别安装版本", e);
         }
@@ -210,6 +226,7 @@ final class UpdateManager {
         if (busy || !Arrays.asList("stable", "preview").contains(value)) return false;
         prefs.edit()
                 .putString("channel", value)
+                .remove("pending_code")
                 .remove("metadata")
                 .remove("download_sha")
                 .remove("last_attempt")
@@ -256,12 +273,15 @@ final class UpdateManager {
                         JSONObject data = readRelease(channel);
                         Release r = new Release(data, channel, mobileEdition());
                         if (cancel) throw new InterruptedIOException();
-                        if (!UpdatePolicy.newer(r.code, installedCode(context))) {
+                        int installed = installedCode(context);
+                        if (installed == Integer.MAX_VALUE) throw new IOException("installed version");
+                        if (!UpdatePolicy.newer(r.code, installed)) {
                             clearOffer();
                             message = "当前渠道暂无更高版本（本机 " + installedVersion(context) + "）";
-                        } else if (r.minSdk > Build.VERSION.SDK_INT) {
+                        } else if (!supportsAbi(r) || r.minSdk > Build.VERSION.SDK_INT) {
                             clearOffer();
-                            message = "发现新版，但其系统版本要求不适合本机，已停止下载";
+                            message = !supportsAbi(r) ? "新版不支持当前设备架构，已停止下载"
+                                    : "发现新版，但其系统版本要求不适合本机，已停止下载";
                         } else {
                             available = r;
                             message = "发现新版 " + r.version;
@@ -313,8 +333,9 @@ final class UpdateManager {
 
     private void clearOffer() {
         available = null;
-        prefs.edit().remove("metadata").remove("download_sha").apply();
+        prefs.edit().remove("metadata").remove("download_sha").remove("partial_sha").apply();
         apk().delete();
+        new File(folder(), "release.part").delete();
     }
 
     void cancel() {
@@ -330,10 +351,9 @@ final class UpdateManager {
     }
 
     private void downloadFile(Release r) throws Exception {
-        if (folder().getUsableSpace() < r.size + 16 * 1024 * 1024L) throw new IOException("space");
         File part = new File(folder(), "release.part");
         if (!r.sha.equals(prefs.getString("partial_sha", "")) || part.length() > r.size) {
-            part.delete();
+            if (part.exists() && !part.delete()) throw new IOException("discard stale partial APK");
             prefs.edit().putString("partial_sha", r.sha).apply();
         }
         percent = (int) (part.length() * 100 / r.size);
@@ -346,6 +366,8 @@ final class UpdateManager {
                 for (int attempt = 0; attempt < 2 && part.length() < r.size; attempt++) {
                     if (cancel) throw new InterruptedIOException();
                     long beforeLen = part.length();
+                    if (part.getParentFile().getUsableSpace() < r.size - beforeLen + 16 * 1024 * 1024L)
+                        throw new IOException("space");
                     message =
                             "正在从 CloudTV 下载 "
                                     + r.version;
@@ -399,10 +421,16 @@ final class UpdateManager {
         HttpURLConnection conn = connector.open(address, offset);
         activeConnection = conn;
         try {
+            int status = conn.getResponseCode();
+            if (status == 416 && offset > 0) {
+                if (!part.delete()) throw new IOException("discard invalid range");
+                percent = 0;
+                throw new IOException("restart download");
+            }
             long start =
                     UpdatePolicy.resumeOffset(
                             offset,
-                            conn.getResponseCode(),
+                            status,
                             conn.getHeaderField("Content-Range"),
                             r.size);
             long declared = conn.getContentLength();
@@ -432,6 +460,22 @@ final class UpdateManager {
         } finally {
             activeConnection = null;
             conn.disconnect();
+        }
+    }
+
+    File verifiedDownload(Release release) throws Exception {
+        if (release == null || release != available || !supportsAbi(release)
+                || !(release.preview ? "preview" : "stable").equals(channel()))
+            throw new IOException("update changed");
+        File file = apk();
+        try {
+            verifyApk(context, file, release);
+            return file;
+        } catch (Exception invalid) {
+            // Leave the offer available, but make the next action a fresh download.
+            prefs.edit().remove("download_sha").remove("pending_code").apply();
+            file.delete();
+            throw invalid;
         }
     }
 
@@ -465,18 +509,20 @@ final class UpdateManager {
         if (nextMobile != mobileEdition(c)) throw new IOException("安装包类型不匹配");
         Set<String> a = packageSignatures(current), b = packageSignatures(next);
         if (a.isEmpty() || !a.equals(b)) throw new IOException("signer");
+        UpdatePolicy.verifyNativeAbi(file, r.abi);
     }
 
     @SuppressWarnings("deprecation")
     private static Set<String> packageSignatures(PackageInfo info) {
         if (info == null) return Collections.emptySet();
-        if (Build.VERSION.SDK_INT >= 28 && info.signingInfo != null) {
-            android.content.pm.Signature[] certs =
-                    info.signingInfo.hasMultipleSigners()
-                            ? info.signingInfo.getApkContentsSigners()
-                            : info.signingInfo.getSigningCertificateHistory();
-            Set<String> modern = signatures(certs);
-            if (!modern.isEmpty()) return modern;
+        if (Build.VERSION.SDK_INT >= 28) {
+            if (info.signingInfo == null) return Collections.emptySet();
+            if (info.signingInfo.hasMultipleSigners())
+                return signatures(info.signingInfo.getApkContentsSigners());
+            android.content.pm.Signature[] history = info.signingInfo.getSigningCertificateHistory();
+            // CloudTV requires the exact current signer, even if old certificates overlap.
+            if (history == null || history.length == 0) return Collections.emptySet();
+            return Collections.singleton(history[history.length - 1].toCharsString());
         }
         return signatures(info.signatures);
     }
@@ -522,7 +568,7 @@ final class UpdateManager {
                 c.disconnect();
                 throw e;
             }
-            if (status == 200 || (offset > 0 && status == 206)) return c;
+            if (status == 200 || (offset > 0 && (status == 206 || status == 416))) return c;
             if (status == 301 || status == 302 || status == 303 || status == 307 || status == 308) {
                 String next = c.getHeaderField("Location");
                 c.disconnect();
@@ -541,9 +587,7 @@ final class UpdateManager {
         for (String address : UpdatePolicy.feeds(channel, mobileEdition())) {
             if (cancel) throw new InterruptedIOException();
             try {
-                JSONObject data = new JSONObject(new String(readFeed(address), "UTF-8"));
-                new Release(data, channel, mobileEdition());
-                return data;
+                return new JSONObject(new String(readFeed(address), "UTF-8"));
             } catch (Exception e) {
                 failure = e;
                 if (cancel) throw new InterruptedIOException();
