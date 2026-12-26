@@ -206,6 +206,19 @@ final class CloudTVLibraryTests: XCTestCase {
         XCTAssertEqual(events.last?["episodeId"] as? String,"s03-e001")
         XCTAssertEqual(events.last?["sourceId"] as? String,sid)
         XCTAssertEqual(events.last?["sourceRevision"] as? Int,4)
+        for key in ["s3-e1","s03-e001"] {
+            let oldProgress = CloudTVEntity(kind:"progress",key:key,revision:4,deleted:false,
+                value:.init(mediaId:value.mediaId,sourceId:sid,editionId:"main",episodeId:key,positionMs:9000))
+            book.entities[oldProgress.identity] = oldProgress
+            if key == "s3-e1" {
+                let resumed = try XCTUnwrap(book.batch(for:book.queue[0],seq:2))
+                let wire = try XCTUnwrap(JSONSerialization.jsonObject(with:resumed.data) as? [String:Any])
+                XCTAssertEqual((wire["operations"] as? [[String:Any]])?.last?["episodeId"] as? String,key)
+            } else {
+                XCTAssertThrowsError(try book.batch(for:book.queue[0],seq:2))
+            }
+        }
+        book.entities.removeValue(forKey:"progress:s03-e001")
         book.queue[0].observed = 3
         XCTAssertThrowsError(try book.batch(for:book.queue[0],seq:2))
     }

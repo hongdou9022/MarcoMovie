@@ -242,11 +242,25 @@ struct CloudTVLedger: Codable {
         let source = binding(edit)
         if source == nil && !sources(edit).isEmpty { throw CloudTVError.status(409) }
         if schema == 2, let source, source.revision > edit.observed { throw CloudTVError.status(409) }
-        let episode = source?.value?.canonical(edit.episode) ?? edit.episode
+        let canonical = source?.value?.canonical(edit.episode) ?? edit.episode
         let media = source?.value?.mediaId ?? UUID().uuidString.lowercased()
         let history = entities["history:" + media]
         let favorite = entities["favorite:" + media]
         let edition = source?.value?.editionId ?? "main"
+        // Older devices used unpadded season keys. Continue the existing server coordinate only
+        // if it is unambiguous and round-trips through this binding, including explicit exceptions.
+        var episode = canonical
+        if edit.kind == .play, let value = source?.value, CloudTVEpisode.key(canonical) != nil {
+            var existing = Set<String>()
+            for entity in entities.values where entity.kind == "progress" && !entity.deleted {
+                guard let data = entity.value, data.mediaId == media, data.editionId == edition,
+                      let id = data.episodeId, CloudTVEpisode.key(id) == CloudTVEpisode.key(canonical),
+                      value.local(id) == CloudTVEpisode.key(edit.episode) else { continue }
+                existing.insert(id)
+            }
+            guard existing.count < 2 else { throw CloudTVError.status(409) }
+            episode = existing.first ?? canonical
+        }
         let prior = progress(media, episode, edition: edition)
         let targets = edit.kind == .play ? [history, prior] : [edit.kind == .hide ? history : favorite]
         if targets.contains(where: { ($0?.revision ?? 0) > edit.observed }) {
