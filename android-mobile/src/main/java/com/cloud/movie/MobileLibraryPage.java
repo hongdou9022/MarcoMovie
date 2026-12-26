@@ -106,7 +106,6 @@ final class MobileLibraryPage {
 
     static void render(final MobileRootShell shell, final FrameLayout container) {
         final MainActivity a = shell.a;
-        ViewingLibrary.foreground(a);
         final MobileTheme.Palette p = MobileTheme.of(a);
         final MobilePostureLayout.AdaptiveShellSpec adaptive = shell.currentAdaptiveSpec();
         // Day zero is the account watch list, independent of the public weekly schedule.
@@ -154,6 +153,11 @@ final class MobileLibraryPage {
                         int cur = MobileRootShell.librarySubTab;
                         int prev = lastRenderedSub[0];
                         lastRenderedSub[0] = cur;
+                        View focused = prev == cur ? listBody.findFocus() : null;
+                        Object tag = focused == null ? null : focused.getTag();
+                        int offset = sv.getScrollY();
+                        shell.bindLibraryList(this);
+                        ImageLoader.detachImageViews(listBody);
                         listBody.removeAllViews();
                         if (cur == 0) {
                             renderHistoryList(a, adaptive, effectiveContentW, listBody, this);
@@ -164,7 +168,11 @@ final class MobileLibraryPage {
                         } else {
                             MobileDownloads.render(a, listBody);
                         }
-                        if (prev >= 0 && prev != cur) {
+                        if (prev == cur) {
+                            View target = tag == null ? null : listBody.findViewWithTag(tag);
+                            if (target != null) target.requestFocus();
+                            sv.scrollTo(0, offset);
+                        } else if (prev >= 0) {
                             sv.scrollTo(0, 0);
                             MobileMotion.animatePageSwap(listBody, cur > prev ? 1 : -1, 10f);
                         }
@@ -597,6 +605,7 @@ final class MobileLibraryPage {
         row.setGravity(Gravity.CENTER_VERTICAL);
         row.setPadding(a.dp(12), a.dp(11), a.dp(12), a.dp(11));
         MobileSectionGroup.bindPressHighlight(row, p.bgPressed);
+        row.setTag("history:" + e.key());
         row.setOnClickListener(v -> a.resumeHistory(e));
         row.setOnLongClickListener(
                 v -> {
@@ -749,6 +758,7 @@ final class MobileLibraryPage {
                     cell.addView(sub);
 
                     MobileMotion.bindPress(cell, 0.95f);
+                    cell.setTag("history:" + e.key());
                     cell.setOnClickListener(v -> a.resumeHistory(e));
                     cell.setOnLongClickListener(
                             v -> {
@@ -856,6 +866,7 @@ final class MobileLibraryPage {
                     card.addView(meta, new LinearLayout.LayoutParams(-1, -2));
 
                     MobileMotion.bindPress(card, 0.96f);
+                    card.setTag("history:" + e.key());
                     card.setOnClickListener(v -> a.resumeHistory(e));
                     card.setOnLongClickListener(
                             v -> {
@@ -970,6 +981,7 @@ final class MobileLibraryPage {
         row.setGravity(Gravity.CENTER_VERTICAL);
         row.setPadding(a.dp(12), a.dp(9), a.dp(12), a.dp(9));
         MobileSectionGroup.bindPressHighlight(row, p.bgPressed);
+        row.setTag("history:" + e.key());
         row.setOnClickListener(v -> a.resumeHistory(e));
         row.setOnLongClickListener(
                 v -> {
@@ -1057,6 +1069,7 @@ final class MobileLibraryPage {
             pic.setClipToOutline(true);
             card.addView(pic, new LinearLayout.LayoutParams(-1, Math.round(width * 1.5f)));
             FavoritesScreen.posterWhenVisible(a, f.poster, f.site, f.id, pic);
+            card.setTag("favorite:" + f.key());
             String title = (ViewingLibrary.pinned(a, f.site, f.id) ? "置顶 · " : "") + f.title;
             TextView label = a.text(title, 13f, p.textPrimary);
             label.setSingleLine(true);

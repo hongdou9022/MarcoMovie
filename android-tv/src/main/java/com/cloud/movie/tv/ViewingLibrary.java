@@ -308,30 +308,34 @@ final class ViewingLibrary {
         return age<0 || age>=REMOTE_SEEK_QUIET_MS ? 0 : REMOTE_SEEK_QUIET_MS-age;
     }
     private void schedule(long millis){schedule(millis,false);}
+    // The earliest alarm may be a write. Keep the latest read demand independently
+    // so neither a faster boundary nor an intervening manual sync can erase it.
+    private static final Map<String,Long> readAfter = new HashMap<>();
     private void schedule(long millis,boolean autoRead){
         if(!enabled())return;
-        long lastRead=autoRead?raw.getLong(setting+"last",0):0;
         synchronized(alarms){
             long now=System.currentTimeMillis();
             long when=Math.max(now+millis,Math.max(raw.getLong(setting+"retry",0),
                     raw.getLong(setting+"capabilityRetry",0)));
             String tag=setting+generation;
+            if(autoRead)readAfter.put(tag,raw.getLong(setting+"last",0));
             if(alarms.containsKey(tag)){
                 if(due.get(tag)<=when)return;
                 alarms.get(tag).cancel(false);
             }
             due.put(tag,when);
             alarms.put(tag,IO.schedule(()->{
+                Long baseline;
                 synchronized(alarms){
                     if(!Long.valueOf(when).equals(due.get(tag)))return;
                     alarms.remove(tag);
                     due.remove(tag);
+                    baseline=readAfter.remove(tag);
                 }
-                // A manual update can overtake the queued TV history read. Honor any
-                // new revision and recheck the outbox before skipping a redundant pull.
-                if(autoRead && lastRead!=raw.getLong(setting+"last",0)
-                        && raw.getLong(setting+"hint",0)<=cursor() && !hasWork())return;
-                run();
+                boolean needRead=baseline!=null && (baseline==raw.getLong(setting+"last",0)
+                        || raw.getLong(setting+"hint",0)>cursor());
+                if(baseline!=null && !needRead && !hasWork())return;
+                run(needRead);
             },Math.max(0,when-now),TimeUnit.MILLISECONDS));
         }
     }
@@ -1726,6 +1730,7 @@ final class ViewingLibrary {
                 }finally{db.endTransaction();}
                 // A crash before this commit replays the same idempotent entity changes.
                 if(!WorkerPreferences.persist(raw.edit().putLong(setting+"cursor",high)))throw new IOException();
+                readBack=true;
                 break;
             }
             token=page.getString("nextPage");
@@ -2140,6 +2145,7 @@ final class ViewingLibrary {
         }catch(Exception e){wireVersion=raw.getInt(setting+"wire",1);throw e;}
     }
     private long seq;
+    private boolean readBack;
     private JSONObject prepare(String name,JSONObject edit)throws Exception{
         String kind=edit.getString("type");
         if(kind.equals("manage"))return manageBatch(name,edit);
@@ -2515,8 +2521,8 @@ final class ViewingLibrary {
     }
 
     private void project()throws Exception{
-        Object screen = a.current;
         boolean historyChanged = false;
+        boolean favoritesChanged = false;
         Set<String> availableSites=availableSiteKeys(a,owner);
         check();
         Map<String,JSONObject> titles=new HashMap<>(),history=new HashMap<>(),favorites=new HashMap<>();
@@ -2750,17 +2756,31 @@ final class ViewingLibrary {
                 sortProjectedCards(visible, kind, order, System.currentTimeMillis());
                 for(JSONObject row:visible)out.put(row);
                 String projected = out.toString();
-                if (!fav && !previous.equals(projected)) historyChanged = true;
+                if (!previous.equals(projected)) {
+                    if (fav) favoritesChanged = true;
+                    else historyChanged = true;
+                }
                 ed.putString(field,projected);
             }
             check();
             if(!WorkerPreferences.persist(ed))throw new IOException();
             resumeBindings = index;
         }
-        // Notify only the still-visible home that owned this projection. Its shelf defers
-        // during navigation and keeps focus. Never rebuild a different page after sync.
-        if (historyChanged && screen != null) a.ui.post(() -> {
-            if (a.foreground && currentScreen(screen) && a.current.retainedHome != null)
+        notifyLibraryPage(a.current, historyChanged, favoritesChanged);
+    }
+
+    private void notifyLibraryPage(Object screen, boolean history, boolean favorites) {
+        if (screen == null || (!history && !favorites)) return;
+        a.ui.post(() -> {
+            if (!currentScreen(screen) || !enabled()) return;
+            // A mixed shelf uses the same callback for both kinds. Redraw at most once.
+            Runnable refresh = history ? a.current.historyChanged : null;
+            if (refresh == null && favorites) refresh = a.current.favoritesChanged;
+            if (refresh != null) {
+                if (a.foreground) refresh.run();
+                else a.libraryResume = () -> notifyLibraryPage(screen, history, favorites);
+            }
+            if (history && a.foreground && a.current.retainedHome != null)
                 a.applyBackgroundHomeDataSync("viewing_library", false);
         });
     }
@@ -2840,13 +2860,15 @@ final class ViewingLibrary {
             if(!WorkerPreferences.persist(ed.putBoolean(setting+"eventsOnly",true)))throw new IOException();
         }
     }
-    private void run(){
+    private void run(){run(false);}
+    private void run(boolean needRead){
         if(!enabled())return;
+        readBack=false;
         try{
             check();
             // A pending remote event can predate the latest server cooldown.
             long blockedUntil=Math.max(raw.getLong(setting+"retry",0),raw.getLong(setting+"capabilityRetry",0));
-            if(blockedUntil>System.currentTimeMillis()){schedule(0);return;}
+            if(blockedUntil>System.currentTimeMillis()){schedule(0,needRead);return;}
             retireLegacyTicks();open();wireVersion=raw.getInt(setting+"wire",1);
             long now=System.currentTimeMillis();
             boolean verify=now-raw.getLong(setting+"checked",0)>300000 || !device.equals(raw.getString(setting+"device",""));
@@ -2860,6 +2882,7 @@ final class ViewingLibrary {
                 }
                 JSONObject state=request("me/library/state",null);
                 seq=state.getLong("deviceSeq");
+                readBack=cursor()==state.getLong("revision");
                 if(flight==null && (!raw.contains(setting+"cursor")||cursor()<state.getLong("minRevision")||cursor()>state.getLong("revision")))refresh(true);
                 else if(flight==null && cursor()!=state.getLong("revision"))refresh(false);
                 raw.edit().putInt(setting+"interval",cap==null?90:cap.optInt("progressIntervalSeconds",90)).putLong(setting+"checked",now)
@@ -2897,7 +2920,10 @@ final class ViewingLibrary {
                 if(f.has("secondaries")&&item.getString("stamp").equals(raw.getString(setting+"separateTransition","")))break; // retry the closed episode first, never silently discard either later event
                 if(f.getBoolean("follow"))schedule(500);
             }
+            // prepare() may consume an unchanged position without contacting the server.
+            if(needRead && !readBack)refresh(false);
             project();
+            if(!readBack)return;
             int conflicts=0;
             for(Map.Entry<String,?> e:raw.getAll().entrySet())if(e.getKey().startsWith(pending)&&new JSONObject((String)e.getValue()).has("conflict"))conflicts++;
             raw.edit().putLong(setting+"last",now).remove(setting+"retry").remove(setting+"capabilityRetry").remove(setting+"failures")
@@ -2910,7 +2936,7 @@ final class ViewingLibrary {
                 if(err instanceof Rejected && "snapshot_required".equals(((Rejected)err).body.optString("error")))raw.edit().remove(setting+"checked").apply();
                 int failures=Math.min(6,raw.getInt(setting+"failures",0)+1);
                 raw.edit().putString(setting+"status","未同步，已保留本地数据").putInt(setting+"failures",failures).apply();
-                if(failures<6)schedule((5000L<<failures)+new Random().nextInt(1500));
+                if(failures<6)schedule((5000L<<failures)+new Random().nextInt(1500),needRead);
             }catch(Exception ignored){}
         }finally{if(db!=null)db.close();}
     }

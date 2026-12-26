@@ -51,8 +51,10 @@ def compile_client(work, edition, baseline, jar):
     binding = ("Tv" if tv else "") + "ManagedResumeBindings"
     methods = [
         line("private String sampleKey("),
+        section("private boolean currentScreen(", "\n    }") + "\n    }",
         section("private boolean enabled(", "    private void stampSource("),
         section("private static JSONObject sampleRow(", "    private boolean needsResumeRead("),
+        section("private boolean needsResumeRead(", "\n    }") + "\n    }",
         section("static void foreground(", "    static boolean pinned("),
         section("private void submitCurrentSample(", "    private void syncNow("),
         section("private void syncNow(", "\n    }") + "\n    }",
@@ -74,12 +76,29 @@ def compile_client(work, edition, baseline, jar):
     target.mkdir()
     fixture = (FIXTURES / "LibraryClient.java").read_text("utf8")
     fixture = fixture.replace("BIND", binding).replace("DEVICE", edition).replace("    // CLIENT", body)
+    if not baseline and not tv:
+        shell = (src / "MobileRootShell.java").read_text("utf8")
+        page = (src / "MobileLibraryPage.java").read_text("utf8")
+        assert "ViewingLibrary.foreground(" not in page and "shell.bindLibraryList(this)" in page
+        assert "libraryEntered(prevTab, targetTab)" in shell  # committed swipe
+        assert shell.count("libraryEntered(prevTab, index)") == 2  # classic and cached slots
+        assert "libraryEntered(-1, activeTab)" in shell  # retained shell
+        handlers = shell[shell.index("    void selectLibrarySubTab("):shell.index("    private boolean isPrimarySlotDirty(")]
+        shelf = (FIXTURES / "MobileShelf.java").read_text("utf8").replace("        // HANDLERS", handlers)
+        fixture = fixture.replace("    // MOBILE_SHELF", shelf)
+        fixture = fixture.replace("        // MOBILE_ENTRY",
+                                  '        if(args[0].equals("shelf")){active.new Shelf().test();return;}')
     header = f"package {package};\n"
     (target / "ViewingLibrary.java").write_text(header + fixture, "utf8")
-    (target / "Host.java").write_text(header + (FIXTURES / "Host.java").read_text("utf8"), "utf8")
+    activity = (src / "MainActivity.java").read_text("utf8")
+    rows = activity[activity.index("    Runnable libraryRows("):activity.index("    void releasePlayer()")]
+    favorites = (src / "FavoritesScreen.java").read_text("utf8")
+    show = favorites[favorites.index("    void show()"):favorites.index("    private void renderRows()")]
+    host = (FIXTURES / "Host.java").read_text("utf8").replace("    // ROWS", rows)
+    (target / "Host.java").write_text(header + host.replace("        // FAVORITES", show), "utf8")
     names = (["TvSourceEdition", "TvOpeningBatch", "TvHistoryRowTarget", "TvActualTransition"] if tv else
              ["MobileEpisodeScope", "MobileEpisodeBatch", "MobileHistorySelection"])
-    deps = [src / (name + ".java") for name in ("LibraryWire", binding, *names)]
+    deps = [src / (name + ".java") for name in ("LibraryWire", "WatchResumeGate", binding, *names)]
     cp = os.pathsep.join(map(str, (target, jar, android / "tests/lib/json-20240303.jar")))
     subprocess.run([BIN / "javac", "-encoding", "UTF-8", "-cp", cp, "-d", target,
                     target / "Host.java", target / "ViewingLibrary.java", *deps], cwd=work, check=True)
@@ -140,6 +159,7 @@ def main():
         work = Path(folder)
         jar = driver(work, args.jdbc)
         clients = {e: compile_client(work, e, None, jar) for e in ("mobile", "tv")}
+        clients["mobile"]("shelf")
         transfer = work / "peer.json"
         for a, b in (("mobile", "tv"), ("tv", "mobile")):
             clients[a]("publish", transfer)
@@ -147,6 +167,10 @@ def main():
             clients[a]("receive", transfer)
         for edition, run in clients.items():
             run("pages")
+            run("alarm-manual")
+            run("alarm-boundary")
+            run("visible-history")
+            run("visible-favorites")
             old = compile_client(work, edition, args.compare_ref, jar) if args.compare_ref else None
             if old:
                 old("baseline", transfer)

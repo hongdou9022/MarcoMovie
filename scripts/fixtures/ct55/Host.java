@@ -119,7 +119,10 @@ class Host {
     static class TimerQueue {
         final PriorityQueue<Alarm> queue=new PriorityQueue<>();
         void execute(Runnable r){r.run();}
-        void post(Runnable r){r.run();}
+        boolean defer;
+        final Queue<Runnable> posted=new ArrayDeque<>();
+        void post(Runnable r){if(defer)posted.add(r);else r.run();}
+        void drain(){while(!posted.isEmpty())posted.remove().run();}
         ScheduledFuture<?> schedule(Runnable r,long delay,TimeUnit unit){
             Alarm next=new Alarm(r,now+unit.toMillis(delay));queue.add(next);return next;
         }
@@ -166,7 +169,9 @@ class Host {
         static boolean atPlaybackBoundary(){return boundary;}
         static boolean atUserSeek(){return false;}
         static boolean atRemoteSeek(){return false;}
-        static void bumpRevision(){}
+        static long rev;
+        static void bumpRevision(){rev++;}
+        static long revision(){return rev;}
     }
     static class Cms {
         static class Config {List<Site> sites=new ArrayList<>();}
@@ -180,10 +185,36 @@ class Host {
         static boolean isActive(MainActivity a){return false;}
         static void flushHistory(MainActivity a){throw new AssertionError();}
     }
-    static class Screen {Object retainedHome;}
+    static class Screen {Object retainedHome,mobileHome; Runnable historyChanged,favoritesChanged;}
+    static class Rows {
+        int clears;
+        void removeAllViews(){clears++;}
+    }
+    static class ImageLoader {static void detachImageViews(Rows rows){}}
+    static class CatalogScreen {
+        static void historyPage(MainActivity a){a.draw.run();}
+        static void historyPage(MainActivity a,boolean refresh){require(refresh,"history re-entry");a.draw.run();}
+        static void renderHistoryRows(MainActivity a){a.draw.run();}
+    }
+    static class FavoritesScreen {
+        final MainActivity a;
+        FavoritesScreen(MainActivity activity){a=activity;}
+        void renderRows(){a.draw.run();}
+        // FAVORITES
+    }
     static class MainActivity {
+        Runnable draw;
+        void renderPage(String title,String sub){}
+        final Rows body=new Rows();
+        int captures,restores;
+        Object tvInitialFocus;
+        void capture(){captures++;}
+        void restore(Screen page){require(page==current,"restored wrong screen");restores++;}
+        // ROWS
         final TimerQueue ui=IO;
-        final Screen current=new Screen();
+        Screen current=new Screen();
+        Object root,mobileShell;
+        Runnable libraryResume;
         final Cms.Config config=new Cms.Config();
         boolean foreground=true,privateMode;
         Object player,playingBookmark;

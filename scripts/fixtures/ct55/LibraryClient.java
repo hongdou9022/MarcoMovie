@@ -25,7 +25,6 @@ class ViewingLibrary extends Host {
     Observation observation;
     void check() throws IOException {if(a.privateMode||login!=generation)throw new IOException();}
     void warmResumeBindings(){}
-    boolean currentScreen(Object screen){return a.current==screen;}
     boolean quarantine(JSONObject o){return false;}
     void recordEdition(JSONObject row){require(wireVersion==1,"unexpected edition");}
     void stampSource(JSONObject e,JSONObject row){require(wireVersion==1,"unexpected stamp");}
@@ -180,6 +179,127 @@ class ViewingLibrary extends Host {
         JSONObject card=history.getJSONObject(0);
         require(card.getInt("position")==position && ("ep-"+ep).equals(card.getString("cloudEpisode"))
                 && site.equals(card.getString("site")),"wrong card "+card);
+    }
+
+    void peerEpisode() {
+        JSONObject next=new JSONObject().put("mediaId","show").put("episodeId","ep-2")
+                .put("editionId","main").put("lineId","line").put("episodeLabel","第2集");
+        log.put(change("history","show",new JSONObject(next.toString()).put("watchedAt",now)));
+        log.put(change("progress","ep-2",next.put("positionMs",19000).put("durationMs",90000)
+                .put("updatedAt",now).put("deviceId","peer")));
+    }
+
+    void alarmCheck(boolean manual) throws Exception {
+        bootstrap();
+        event(Prefs.WATCH_HISTORY,row(1,24000),true);
+        IO.advance(250);verifyCard(1,24000,false);
+        long last=raw.getLong(setting+"last",0);
+        require(last==now && !hasWork(),"initial upload");
+        int sent=writes;
+        if(manual){
+            foreground(a);
+            IO.advance(100);
+            manualProgressSync(()->callbacks++);
+            require(callbacks==1 && raw.getLong(setting+"last",0)==now,"manual failed");
+            IO.advance(100);peerEpisode();
+            IO.advance(100);foreground(a);
+            int before=reads;
+            IO.advance(3699);
+            require(reads==before,"early read before the first alarm");
+            IO.advance(1);
+            require(reads==before+1,"new foreground lost after manual sync");
+            verifyCard(2,19000,false);
+        }else{
+            IO.advance(100);
+            log.put(change("favorite","show",new JSONObject().put("mediaId","show").put("addedAt",now)));
+            event(Prefs.WATCH_HISTORY,row(1,24000),true);
+            require(hasWork(),"no duplicate boundary");
+            int before=requests;
+            foreground(a);
+            IO.advance(250);
+            require(requests!=before || raw.getLong(setting+"last",0)==last,"no request advanced last");
+            require(requests==before+1 && raw.getLong(setting+"last",0)==now,"merged read missed 250ms alarm");
+            IO.advance(350);
+            require(requests==before+1,"no read after duplicate boundary");
+            verifyCard(1,24000,true);
+        }
+        int done=requests;
+        IO.advance(8000);
+        require(writes==sent && requests==done && alarms.isEmpty(),"unwanted upload or repeated read");
+        if(!manual){
+            long synced=raw.getLong(setting+"last",0);
+            raw.edit().putString(setting+"status","before duplicate").apply();
+            event(Prefs.WATCH_HISTORY,row(1,24000),true);
+            IO.advance(250);
+            require(needsResumeRead(),"duplicate suppressed a later resume check");
+            require(requests==done && !hasWork() && synced==raw.getLong(setting+"last",0)
+                    && "before duplicate".equals(raw.getString(setting+"status","")),"fake sync on write-only alarm");
+            foreground(a);
+            IO.advance(100);
+            event(Prefs.WATCH_HISTORY,row(1,24000),true);
+            IO.advance(250);
+            require(requests==done+1 && writes==sent && !needsResumeRead(),"earlier boundary lost queued read");
+            IO.advance(4000);
+            require(requests==done+1 && alarms.isEmpty(),"old timer fired twice");
+        }
+        System.out.println(device+(manual?" new foreground after manual":" duplicate boundary with foreground")+" PASS");
+    }
+
+    void visiblePage(boolean history) throws Exception {
+        bootstrap();
+        String kind=history?Prefs.WATCH_HISTORY:Prefs.FAVORITES;
+        a.ui.defer=true;
+        callbacks=-1;
+        a.draw=()->{
+            if(callbacks<0)require(cards(kind).length()==0,"page not empty");
+            else require(cards(kind).length()>0,"redraw before commit");
+            callbacks++;
+        };
+        if(history)a.historyPage();
+        else new FavoritesScreen(a).show();
+        require(callbacks==0 && !alarms.isEmpty(),"initial page read");
+        if(history)peerEpisode();
+        else log.put(change("favorite","show",new JSONObject().put("mediaId","show").put("addedAt",now)));
+        IO.advance(600);
+        require(reads==1 && callbacks==0 && cards(kind).length()==1,"missing read or inline redraw");
+        a.ui.drain();
+        int clears=history && device.equals("tv")?0:1;
+        require(callbacks==1 && a.body.clears==clears && a.captures==1 && a.restores==1,
+                "empty page did not redraw with focus preservation");
+        IO.advance(5000);
+        require(reads==1 && alarms.isEmpty(),"redraw loop");
+        foreground(a);IO.advance(600);a.ui.drain();
+        require(reads==2 && callbacks==1,"unchanged projection redrew");
+        if(history)log.put(change("favorite","show",new JSONObject().put("mediaId","show").put("addedAt",now)));
+        else peerEpisode();
+        foreground(a);IO.advance(4000);a.ui.drain();
+        require(reads==3 && callbacks==1,"unrelated projection redrew");
+
+        // Real projection and delayed UI dispatch, with an intervening page or account change.
+        Screen first=a.current;
+        log.put(change("favorite","show",null));
+        log.put(change("history","show",null));
+        foreground(a);IO.advance(4000);
+        require(!a.ui.posted.isEmpty(),"missing delayed post");
+        a.current=new Screen();
+        a.current.historyChanged=a.current.favoritesChanged=()->{throw new AssertionError("wrong page");};
+        a.ui.drain();
+        a.current=first;
+        first.historyChanged=first.favoritesChanged=()->callbacks++;
+        peerEpisode();
+        foreground(a);IO.advance(4000);
+        require(!a.ui.posted.isEmpty(),"missing account post");
+        login++;a.ui.drain();login=generation;
+        require(callbacks==1,"stale UI callback");
+
+        a.foreground=false;
+        log.put(change("history","show",null));
+        log.put(change("favorite","show",new JSONObject().put("mediaId","show").put("addedAt",now)));
+        foreground(a);IO.advance(4000);a.ui.drain();
+        require(callbacks==1 && a.libraryResume!=null,"background redraw");
+        a.foreground=true;a.libraryResume.run();a.libraryResume=null;a.ui.drain();
+        require(callbacks==2 && alarms.isEmpty(),"missing or duplicate shelf redraw");
+        System.out.println(device+" "+kind+" empty -> visible, unchanged, other list, page, account and resume PASS");
     }
 
     void replay(String mode,Path file,boolean baseline) throws Exception {
@@ -365,10 +485,14 @@ class ViewingLibrary extends Host {
         System.out.println(device+" season scopes, exclusion, changed binding, own receipt and ambiguity passed");
     }
 
+    // MOBILE_SHELF
     public static void main(String[] args) throws Exception {
         active=new ViewingLibrary();
         boolean baseline=args[1].equals("baseline");
+        // MOBILE_ENTRY
         if(args[0].equals("bench"))active.benchmark(Integer.parseInt(args[2]),!baseline);
+        else if(args[0].startsWith("visible-"))active.visiblePage(args[0].equals("visible-history"));
+        else if(args[0].startsWith("alarm-"))active.alarmCheck(args[0].equals("alarm-manual"));
         else if(args[0].equals("pages")){active.pageChecks();active.scopedSamples();}
         else active.replay(args[0],Path.of(args[2]),baseline);
     }

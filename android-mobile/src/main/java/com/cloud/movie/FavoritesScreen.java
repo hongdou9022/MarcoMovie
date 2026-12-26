@@ -60,6 +60,11 @@ final class FavoritesScreen {
     void show() {
         ViewingLibrary.foreground(a);
         a.renderPage("我的收藏", "YOUR COLLECTION");
+        a.current.favoritesChanged = a.libraryRows(this::renderRows);
+        renderRows();
+    }
+
+    private void renderRows() {
         final CloudSyncDialog.FavoriteRemoval action = new CloudSyncDialog.FavoriteRemoval(a);
         List<Favorites.Entry> entries = Favorites.read(action.shown.visible);
         a.paragraph(entries.size() + " / " + Favorites.LIMIT + " 部收藏");

@@ -2614,6 +2614,10 @@ final class CatalogScreen {
     }
 
     static void historyPage(MainActivity a) {
+        historyPage(a, false);
+    }
+
+    static void historyPage(MainActivity a, boolean refreshRows) {
         final long enterNs = SystemClock.elapsedRealtimeNanos();
         final HistoryOpenProfile profile = new HistoryOpenProfile(enterNs);
         lastHistoryOpenProfile = profile;
@@ -2672,7 +2676,9 @@ final class CatalogScreen {
                     obtainOrCreateTvHistoryHost(a, columns, theme, gridH, profile);
             final boolean attachWatcher = !host.layoutWatcherAttached;
             host.layoutWatcherAttached = true;
-            a.presentDirectTvRoot(host.root, host.body, attachWatcher);
+            // Updating a visible grid must not reattach the page or reset its navigation state.
+            final boolean inPlace = refreshRows && a.root == host.root;
+            if (!inPlace) a.presentDirectTvRoot(host.root, host.body, attachWatcher);
             host.ensureHeaderActionsDeferred(a);
             String summaryText = entries.size() + " 部观看记录 · 确认继续观看，长按确认或按菜单键管理";
             host.setSummaryText(summaryText);
@@ -2767,9 +2773,18 @@ final class CatalogScreen {
             } else {
                 host.lastFingerprint = fingerprint;
                 adapter.pendingFreshFocusTag = freshOpen ? expectedFirstTag : null;
+                View anchor = inPlace ? grid.getFocusedChild() : null;
+                int anchorTop = anchor == null ? 0 : host.lm.getDecoratedTop(anchor) - grid.getPaddingTop();
+                int first = inPlace ? host.lm.findFirstVisibleItemPosition() : -1;
+                View firstView = first < 0 ? null : host.lm.findViewByPosition(first);
+                int firstTop = firstView == null ? 0 : host.lm.getDecoratedTop(firstView) - grid.getPaddingTop();
                 adapter.replaceEntries(entries, expectedGen, profile, freshOpen);
                 grid.stopScroll();
-                if (!freshOpen && savedFocusPos > 0) {
+                if (anchor != null && savedFocusPos >= 0) {
+                    host.lm.scrollToPositionWithOffset(savedFocusPos, anchorTop);
+                } else if (firstView != null) {
+                    host.lm.scrollToPositionWithOffset(Math.min(first, entries.size() - 1), firstTop);
+                } else if (!freshOpen && savedFocusPos > 0) {
                     host.lm.scrollToPosition(savedFocusPos);
                 } else {
                     host.lm.scrollToPositionWithOffset(0, 0);

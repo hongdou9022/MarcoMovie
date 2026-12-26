@@ -75,7 +75,7 @@ class ProjectionCheck {
     final List<String> progressReads=new ArrayList<>();
     JSONArray project(int wireVersion) throws Exception {
         this.wireVersion=wireVersion;
-        boolean historyChanged=false;
+        boolean historyChanged=false,favoritesChanged=false;
         PROJECT
         return new JSONArray(raw.getString(Prefs.WATCH_HISTORY,"[]"));
     }
@@ -289,8 +289,7 @@ for edition in ("mobile", "tv"):
         label += method(wire, "static boolean safe(")
         helpers += next(line for line in library.splitlines() if "private String key(" in line)
         helpers += method(library, "static boolean plainActive(")
-        if tv:
-            helpers += method(library, "boolean projectHidden(")
+        helpers += method(library, "boolean projectHidden(")
         helpers += library[library.index("private interface ProjectionTarget"):library.index("private void project()")]
         body = library.split("private void project()", 1)[1]
         body = body[body.index("Set<String> pendingProgress"):body.index("if(!WorkerPreferences.persist(ed))")]
