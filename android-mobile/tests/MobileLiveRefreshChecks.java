@@ -131,9 +131,134 @@ public final class MobileLiveRefreshChecks {
                 "the production prepared callback records the stream selected by automatic failover");
     }
 
+    private static void progressiveMemory() throws Exception {
+        List<LiveCatalog.Source> sources = LiveCatalog.sources(
+                "{\"lives\":[{\"key\":\"ct_progressive\",\"url\":\"https://fixture.invalid/live\"}]}",
+                "https://fixture.invalid/config.json");
+        LiveCatalog.Source source = sources.get(0);
+        LiveCatalog.Catalog complete = LiveCatalog.parse(
+                "#EXTM3U\n#EXTINF:-1 group-title=\"央视\",A\n"
+                        + "https://fixture.invalid/a.m3u8#https://fixture.invalid/a2.m3u8\n"
+                        + "#EXTINF:-1 group-title=\"央视\",B\n"
+                        + "https://fixture.invalid/b.m3u8#https://fixture.invalid/b2.m3u8\n",
+                source.url, Collections.emptyMap());
+        LiveCatalog.Group group = complete.groups.get(0);
+        LiveCatalog.Channel first = group.channels.get(0), remembered = group.channels.get(1);
+        Map<String, String> stored = new LinkedHashMap<>();
+        MainActivity activity = activity(stored);
+        MobileLivePage.saveLastChannel(activity, source, group, 0, remembered, remembered.streams.get(0));
+        String original = stored.get(Prefs.LIVE_LAST_CHANNEL_MAP);
+        MobileLivePage.LiveRelayoutState target = MobileLivePage.rememberedChannel(original, sources, source);
+        MobileLivePage.PreviewChannelMemory memory = new MobileLivePage.PreviewChannelMemory();
+        memory.reset(target);
+        check(!MobileLivePage.rememberPreparedPreviewChannel(activity, memory, false,
+                        source, group, 0, first, first.streams.get(0))
+                        && original.equals(stored.get(Prefs.LIVE_LAST_CHANNEL_MAP)),
+                "first-wave temporary A prepared does not overwrite remembered B");
+        check(!MobileLivePage.rememberPreparedPreviewChannel(activity, memory, false,
+                        source, group, 0, first, first.streams.get(1))
+                        && original.equals(stored.get(Prefs.LIVE_LAST_CHANNEL_MAP)),
+                "temporary A automatic failover still preserves B after UI scroll restore completes");
+        LiveCatalog.Channel alias = parse(target.streamUrl, Collections.emptyMap());
+        alias.name = "A alias";
+        check(!memory.mayRemember(alias, false),
+                "a different channel sharing B's URL cannot confirm remembered B");
+        LiveCatalog.Catalog shared = new LiveCatalog.Catalog();
+        LiveCatalog.Group firstGroup = new LiveCatalog.Group();
+        firstGroup.name = "央视";
+        firstGroup.channels.add(alias);
+        LiveCatalog.Group movedGroup = new LiveCatalog.Group();
+        movedGroup.name = "updated";
+        movedGroup.channels.add(remembered);
+        shared.groups.add(firstGroup);
+        shared.groups.add(movedGroup);
+        check(MobileLivePage.resolveRestoredChannel(shared, 0, target) == remembered
+                        && !MobileLivePage.matchesRememberedPreview(target, alias),
+                "later B in another group wins over temporary A sharing the old stream URL");
+        check(!memory.mayRemember(first, false),
+                "a temporary A player cannot be handed over under B's protected resize snapshot");
+        for (int scroll : new int[] {0, 120}) {
+            MobileLivePage.LiveRelayoutState temporary = new MobileLivePage.LiveRelayoutState(
+                    source.selectionKey(), 0, 0, "央视", "A", scroll, scroll + 10,
+                    0, "央视", "A", first.streams.get(0).url, 0);
+            MobileLivePage.LiveRelayoutState captured = MobileLivePage.protectPendingChannelMemory(temporary, memory);
+            check("B".equals(captured.channelName) && target.streamUrl.equals(captured.streamUrl)
+                            && captured.groupScrollY == scroll && captured.channelScrollY == scroll + 10
+                            && "A".equals(captured.filterQuery),
+                    "phone/tablet relayout preserves pending B independently of temporary preview and scroll " + scroll);
+        }
+        check(memory.pendingTarget() == target && !memory.mayRemember(first, false)
+                        && "B".equals(MobileLivePage.rememberedChannel(
+                                stored.get(Prefs.LIVE_LAST_CHANNEL_MAP), sources, source).channelName),
+                "final wave without B and leaving the page retain the original remembered target");
+        check(MobileLivePage.rememberPreparedPreviewChannel(activity, memory, false,
+                        source, group, 0, remembered, remembered.streams.get(1))
+                        && memory.pendingTarget() == null
+                        && MobileLivePage.rememberedChannel(stored.get(Prefs.LIVE_LAST_CHANNEL_MAP), sources, source)
+                                .streamUrl.endsWith("b2.m3u8"),
+                "later matching B can confirm and persist its working fallback stream");
+        memory.reset(target);
+        check(MobileLivePage.rememberPreparedPreviewChannel(activity, memory, true,
+                        source, group, 0, first, first.streams.get(1))
+                        && memory.pendingTarget() == null
+                        && "A".equals(MobileLivePage.rememberedChannel(
+                                stored.get(Prefs.LIVE_LAST_CHANNEL_MAP), sources, source).channelName),
+                "explicit channel or line choice permits A and clears deferred B");
+        MobileLivePage.LiveRelayoutState selected = new MobileLivePage.LiveRelayoutState(
+                source.selectionKey(), 0, 0, "", "", 0, 0, 0, "", "A", first.streams.get(1).url, 1);
+        check(MobileLivePage.protectPendingChannelMemory(selected, memory) == selected,
+                "explicit fullscreen or relayout retains the user's selected A");
+        memory.reset(new MobileLivePage.LiveRelayoutState("ct_other", 0, 0, "", "", 0, 0,
+                0, "", "D", "https://fixture.invalid/d.m3u8", 0));
+        check(!memory.mayRemember(first, false) && !memory.mayRemember(remembered, false),
+                "switching source resets the pending target to that source's D");
+    }
+
+    private static void refreshedStallDeadline(String root) throws Exception {
+        MobileLivePage.PreviewStallClock clock = new MobileLivePage.PreviewStallClock();
+        clock.begin(true, 1000L);
+        check(clock.remainingMs(10_000L, 4000L) == 7000L,
+                "connect stall records the initial deadline even with one stream");
+        clock.begin(true, 6000L);
+        check(clock.remainingMs(10_000L, 6000L) == 5000L,
+                "catalogue refresh preserves the original remaining connect timeout");
+        clock.begin(true, 11_001L);
+        check(clock.remainingMs(10_000L, 11_001L) == 0L,
+                "a fallback added after the deadline can run immediately");
+        clock.clear();
+        clock.begin(false, 20_000L);
+        clock.begin(false, 23_000L);
+        check(clock.remainingMs(10_000L, 23_000L) == 7000L,
+                "repeated buffer notifications and refreshes do not extend one buffer stall");
+        clock.clear();
+        clock.begin(false, 30_000L);
+        check(clock.remainingMs(10_000L, 30_000L) == 10_000L,
+                "recovered playback starts a new independent stall window");
+        LiveCatalog.Channel old = LiveCatalog.parse(
+                "#EXTM3U\n#EXTINF:-1,A\nhttps://fixture.invalid/a.m3u8#https://fixture.invalid/old-b.m3u8\n",
+                "https://fixture.invalid/list", Collections.emptyMap()).groups.get(0).channels.get(0);
+        LiveCatalog.Channel latest = LiveCatalog.parse(
+                "#EXTM3U\n#EXTINF:-1,A\nhttps://fixture.invalid/a.m3u8#https://fixture.invalid/new-c.m3u8\n",
+                "https://fixture.invalid/list", Collections.emptyMap()).groups.get(0).channels.get(0);
+        int next = LiveQualityPolicy.nextFailoverStreamIndex(0, latest.streams.size(), 0);
+        check(latest.streams.get(next).url.endsWith("new-c.m3u8")
+                        && !latest.streams.get(next).url.equals(old.streams.get(1).url),
+                "refreshed candidates select new C rather than removed old B");
+        String page = new String(Files.readAllBytes(Paths.get(root,
+                "android-mobile/src/main/java/com/cloud/movie/MobileLivePage.java")), StandardCharsets.UTF_8);
+        int armer = page.indexOf("final LiveStallWatchdogArmer armPreviewStallWatchdog");
+        int refresh = page.indexOf("final Runnable refreshPreviewStallWatchdog", armer);
+        String watchdog = page.substring(armer, refresh);
+        check(watchdog.contains("triggerPreviewFailover.trigger(curChannel[0], curStream[0], reason)")
+                        && watchdog.contains("previewStallClock.remainingMs("),
+                "production timeout reads the current catalogue and schedules the original deadline");
+    }
+
     public static void main(String[] args) throws Exception {
         refreshedRequests();
         failoverMemory(args[0]);
+        progressiveMemory();
+        refreshedStallDeadline(args[0]);
         System.out.println("MobileLiveRefreshChecks " + passed + " passed");
     }
 }

@@ -1477,21 +1477,26 @@ final class LiveController {
             LiveSession requestedSession,
             LiveCatalog.Channel requestedChannel,
             int requestedGeneration,
+            long requestedToken,
             LiveSession currentSession,
             int currentGeneration) {
         return requestedSession != null
                 && requestedChannel != null
                 && requestedSession == currentSession
                 && requestedGeneration == currentGeneration
+                && requestedToken == currentSession.epgRequestToken.get()
                 && currentSession.activeChannel() == requestedChannel;
     }
 
     static void showEpgAndCatchupDialog(MainActivity a) {
-        if (a == null || a.liveSession == null || a.liveSession.activeChannel() == null) {
-            if (a != null) a.toast("当前没有可查询节目单的直播频道");
+        if (a == null) return;
+        final LiveSession session = a.liveSession;
+        // Every new action supersedes earlier downloads, including synchronous cache/empty cases.
+        final long requestToken = session != null ? session.epgRequestToken.incrementAndGet() : 0L;
+        if (session == null || session.activeChannel() == null) {
+            a.toast("当前没有可查询节目单的直播频道");
             return;
         }
-        final LiveSession session = a.liveSession;
         final LiveCatalog.Channel channel = session.activeChannel();
         final int ticket = a.generation;
         final PlaybackControls controls = a.playbackControls;
@@ -1516,12 +1521,13 @@ final class LiveController {
                     try {
                         final LiveEpgService.Guide guide = LiveEpgService.load(epgUrl);
                         if (!isCurrentEpgRequest(
-                                session, channel, ticket, a.liveSession, a.generation)) return;
+                                session, channel, ticket, requestToken,
+                                a.liveSession, a.generation)) return;
                         a.ui.post(
                                 () -> {
                                     if (a.isFinishing()
                                             || !isCurrentEpgRequest(
-                                                    session, channel, ticket,
+                                                    session, channel, ticket, requestToken,
                                                     a.liveSession, a.generation)
                                             || controls == null
                                             || a.playbackControls != controls
@@ -1533,12 +1539,13 @@ final class LiveController {
                                 });
                     } catch (Exception ex) {
                         if (!isCurrentEpgRequest(
-                                session, channel, ticket, a.liveSession, a.generation)) return;
+                                session, channel, ticket, requestToken,
+                                a.liveSession, a.generation)) return;
                         a.ui.post(
                                 () -> {
                                     if (a.isFinishing()
                                             || !isCurrentEpgRequest(
-                                                    session, channel, ticket,
+                                                    session, channel, ticket, requestToken,
                                                     a.liveSession, a.generation)
                                             || controls == null
                                             || a.playbackControls != controls

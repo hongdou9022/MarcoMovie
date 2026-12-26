@@ -22,7 +22,15 @@ public final class MobileLiveEpgSessionChecks {
     private static boolean current(
             LiveSession requested, LiveCatalog.Channel channel, int ticket,
             LiveSession active, int generation) {
-        return LiveController.isCurrentEpgRequest(requested, channel, ticket, active, generation);
+        return current(requested, channel, ticket,
+                requested != null ? requested.epgRequestToken.get() : 0L, active, generation);
+    }
+
+    private static boolean current(
+            LiveSession requested, LiveCatalog.Channel channel, int ticket, long requestToken,
+            LiveSession active, int generation) {
+        return LiveController.isCurrentEpgRequest(
+                requested, channel, ticket, requestToken, active, generation);
     }
 
     public static void main(String[] args) {
@@ -75,6 +83,54 @@ public final class MobileLiveEpgSessionChecks {
         check(!current(null, first, 7, null, 7)
                         && !current(refreshed, null, 7, refreshed, 7),
                 "missing request targets are rejected");
+
+        requested.index = 0;
+        long firstRequest = requested.epgRequestToken.incrementAndGet();
+        check(current(requested, first, 7, firstRequest, requested, 7),
+                "the first same-channel EPG request can complete");
+        long repeatedRequest = requested.epgRequestToken.incrementAndGet();
+        check(repeatedRequest > firstRequest
+                        && !current(requested, first, 7, firstRequest, requested, 7)
+                        && current(requested, first, 7, repeatedRequest, requested, 7),
+                "repeating EPG on the same channel accepts only the latest request");
+
+        // Worker completion does not reserve a UI result. A later click supersedes it.
+        boolean queuedSuccessWasCurrent =
+                current(requested, first, 7, repeatedRequest, requested, 7);
+        Runnable queuedSuccess =
+                () -> {
+                    if (current(requested, first, 7, repeatedRequest, requested, 7))
+                        requested.epgGuide = new LiveEpgService.Guide();
+                };
+        long nextRequest = requested.epgRequestToken.incrementAndGet();
+        queuedSuccess.run();
+        check(queuedSuccessWasCurrent
+                        && !current(requested, first, 7, repeatedRequest, requested, 7)
+                        && requested.epgGuide == null,
+                "a success queued before another same-channel click cannot reopen the guide");
+        boolean queuedFailureWasCurrent =
+                current(requested, first, 7, nextRequest, requested, 7);
+        int[] shownFailures = {0};
+        Runnable queuedFailure =
+                () -> {
+                    if (current(requested, first, 7, nextRequest, requested, 7)) shownFailures[0]++;
+                };
+        long latestRequest = requested.epgRequestToken.incrementAndGet();
+        queuedFailure.run();
+        check(queuedFailureWasCurrent
+                        && !current(requested, first, 7, nextRequest, requested, 7)
+                        && current(requested, first, 7, latestRequest, requested, 7)
+                        && shownFailures[0] == 0,
+                "an error queued before another click cannot show a stale failure");
+
+        long cachedGuideAction = requested.epgRequestToken.incrementAndGet();
+        check(!current(requested, first, 7, latestRequest, requested, 7)
+                        && current(requested, first, 7, cachedGuideAction, requested, 7),
+                "a synchronous cached-guide action supersedes an older background result");
+        long noGuideAction = requested.epgRequestToken.incrementAndGet();
+        check(!current(requested, first, 7, cachedGuideAction, requested, 7)
+                        && current(requested, first, 7, noGuideAction, requested, 7),
+                "a synchronous no-guide action also invalidates an older request");
         System.out.println("MobileLiveEpgSessionChecks " + passed + " passed");
     }
 }

@@ -46,6 +46,7 @@ import java.util.zip.ZipEntry;
 import java.util.zip.ZipInputStream;
 import org.json.JSONArray;
 import org.json.JSONObject;
+import org.json.JSONTokener;
 
 /**
  * Pure-Java XMLTV ({@code .xml}, {@code .xml.gz}, {@code .zip}) and DIYP/JSON per-channel EPG
@@ -98,23 +99,25 @@ public final class LiveEpgService {
     static final class Request {
         final String url;
         final Map<String, String> headers;
+        private final Map<String, String> effectiveHeaders;
         final File cacheDir;
 
         Request(String url, Map<String, String> headers, File cacheDir) {
             this.url = url;
             this.headers = Collections.unmodifiableMap(new LinkedHashMap<>(headers));
+            this.effectiveHeaders = epgRequestHeaders(headers);
             this.cacheDir = cacheDir;
         }
 
         @Override public boolean equals(Object other) {
             if (!(other instanceof Request)) return false;
             Request request = (Request) other;
-            return url.equals(request.url) && headers.equals(request.headers)
+            return url.equals(request.url) && effectiveHeaders.equals(request.effectiveHeaders)
                     && java.util.Objects.equals(cacheDir, request.cacheDir);
         }
 
         @Override public int hashCode() {
-            return java.util.Objects.hash(url, headers, cacheDir);
+            return java.util.Objects.hash(url, effectiveHeaders, cacheDir);
         }
     }
 
@@ -205,6 +208,26 @@ public final class LiveEpgService {
         public String dayAndTimeLabel() {
             SimpleDateFormat fmt = new SimpleDateFormat("MM-dd HH:mm", Locale.ROOT);
             return fmt.format(new Date(startMs));
+        }
+    }
+
+    static final class ChannelProgramsResult {
+        final List<Program> programs;
+        final boolean success;
+        final String error;
+
+        private ChannelProgramsResult(List<Program> programs, boolean success, String error) {
+            this.programs = Collections.unmodifiableList(new ArrayList<>(programs));
+            this.success = success;
+            this.error = error;
+        }
+
+        static ChannelProgramsResult success(List<Program> programs) {
+            return new ChannelProgramsResult(programs, true, "");
+        }
+
+        static ChannelProgramsResult failure(String error) {
+            return new ChannelProgramsResult(Collections.emptyList(), false, error);
         }
     }
 
@@ -1112,17 +1135,7 @@ public final class LiveEpgService {
             }
             key.append(normalized.length()).append(':').append(normalized);
         }
-        Map<String, String> normalizedHeaders = new java.util.TreeMap<>();
-        if (headers != null) {
-            for (Map.Entry<String, String> header : headers.entrySet()) {
-                if (header.getKey() == null) continue;
-                String name = header.getKey().toLowerCase(Locale.ROOT);
-                if ("ua".equals(name)) name = "user-agent";
-                if ("referrer".equals(name)) name = "referer";
-                // The downloader applies headers in insertion order; the final case/alias wins.
-                normalizedHeaders.put(name, header.getValue() == null ? "" : header.getValue());
-            }
-        }
+        Map<String, String> normalizedHeaders = new java.util.TreeMap<>(epgRequestHeaders(headers));
         key.append('|');
         for (Map.Entry<String, String> header : normalizedHeaders.entrySet()) {
             String name = header.getKey();
@@ -1131,6 +1144,23 @@ public final class LiveEpgService {
             key.append(value.length()).append(':').append(value);
         }
         return key.toString();
+    }
+
+    private static Map<String, String> epgRequestHeaders(Map<String, String> sourceHeaders) {
+        Map<String, String> headers = new LinkedHashMap<>();
+        headers.put("User-Agent", Cms.USER_AGENT);
+        if (sourceHeaders != null) {
+            for (Map.Entry<String, String> entry : sourceHeaders.entrySet()) {
+                String name = entry.getKey();
+                String key;
+                if ("User-Agent".equalsIgnoreCase(name) || "UA".equalsIgnoreCase(name)) key = "User-Agent";
+                else if ("Referer".equalsIgnoreCase(name) || "Referrer".equalsIgnoreCase(name)) key = "Referer";
+                else continue;
+                if (entry.getValue() == null || entry.getValue().isEmpty()) headers.remove(key);
+                else headers.put(key, entry.getValue());
+            }
+        }
+        return headers;
     }
 
     private static File cacheFile(String url, Map<String, String> headers, File cacheDir) {
@@ -1207,18 +1237,7 @@ public final class LiveEpgService {
         URL next = new URL(urlStr);
         boolean forceDirect = false;
         boolean strippedCustomHeaders = false;
-        Map<String, String> headers = new LinkedHashMap<>();
-        headers.put("User-Agent", Cms.USER_AGENT);
-        if (sourceHeaders != null) {
-            for (Map.Entry<String, String> entry : sourceHeaders.entrySet()) {
-                String key = entry.getKey();
-                if ("User-Agent".equalsIgnoreCase(key) || "UA".equalsIgnoreCase(key)) {
-                    headers.put("User-Agent", entry.getValue());
-                } else if ("Referer".equalsIgnoreCase(key) || "Referrer".equalsIgnoreCase(key)) {
-                    headers.put("Referer", entry.getValue());
-                }
-            }
-        }
+        Map<String, String> headers = epgRequestHeaders(sourceHeaders);
         for (int hop = 0; hop < 6; hop++) {
             boolean fallback = !forceDirect && ProxyAddress.hasActiveHttpProxy(next);
             HttpURLConnection conn =
@@ -1511,16 +1530,35 @@ public final class LiveEpgService {
     /** Parses a DIYP / TVBox JSON EPG payload for a single channel and date. */
     public static List<Program> parseDiypJson(
             String jsonText, String fallbackDateYmd, TimeZone tz) {
-        if (jsonText == null || jsonText.trim().isEmpty()) return Collections.emptyList();
+        return parseDiypJsonResult(jsonText, fallbackDateYmd, tz).programs;
+    }
+
+    static ChannelProgramsResult parseDiypJsonResult(
+            String jsonText, String fallbackDateYmd, TimeZone tz) {
+        if (jsonText == null || jsonText.trim().isEmpty())
+            return ChannelProgramsResult.failure("节目单响应为空");
         TimeZone zone = tz != null ? tz : TimeZone.getDefault();
         try {
             String trimmed = jsonText.trim();
+            if (!(trimmed.startsWith("[") && trimmed.endsWith("]"))
+                    && !(trimmed.startsWith("{") && trimmed.endsWith("}")))
+                return ChannelProgramsResult.failure("节目单响应不完整");
+            JSONTokener tokener = new JSONTokener(trimmed);
+            Object value = tokener.nextValue();
+            if (tokener.nextClean() != 0) return ChannelProgramsResult.failure("节目单格式错误");
             JSONArray arr = null;
             String dateYmd = fallbackDateYmd == null ? "" : fallbackDateYmd.trim();
-            if (trimmed.startsWith("[")) {
-                arr = new JSONArray(trimmed);
-            } else if (trimmed.startsWith("{")) {
-                JSONObject root = new JSONObject(trimmed);
+            if (value instanceof JSONArray) {
+                arr = (JSONArray) value;
+            } else if (value instanceof JSONObject) {
+                JSONObject root = (JSONObject) value;
+                if ((root.has("success") && !root.optBoolean("success", true))
+                        || root.optInt("code", 0) >= 400 || root.optInt("code", 0) < 0
+                        || (root.has("error") && !root.isNull("error")
+                        && !root.optString("error", "").isEmpty()
+                        && !"false".equalsIgnoreCase(root.optString("error"))
+                        && !"0".equals(root.optString("error"))))
+                    return ChannelProgramsResult.failure("节目单服务返回错误");
                 String jsonDate = root.optString("date", root.optString("day", "")).trim();
                 if (!jsonDate.isEmpty()) dateYmd = jsonDate;
                 for (String key : new String[] {"epg_data", "data", "list", "programs", "epg"}) {
@@ -1545,10 +1583,13 @@ public final class LiveEpgService {
                     }
                 }
             }
-            if (arr == null || arr.length() == 0) return Collections.emptyList();
-            return parseJsonProgramArray(arr, dateYmd, zone);
+            if (arr == null) return ChannelProgramsResult.failure("无法识别节目单格式");
+            List<Program> programs = parseJsonProgramArray(arr, dateYmd, zone);
+            if (arr.length() > 0 && programs.isEmpty())
+                return ChannelProgramsResult.failure("节目单条目无效");
+            return ChannelProgramsResult.success(programs);
         } catch (Exception ignored) {
-            return Collections.emptyList();
+            return ChannelProgramsResult.failure("节目单格式错误");
         }
     }
 
@@ -1733,7 +1774,14 @@ public final class LiveEpgService {
             String channelName,
             long dayMidnightMs,
             Map<String, String> headers) {
-        if (templateUrl == null || templateUrl.trim().isEmpty()) return Collections.emptyList();
+        return fetchChannelProgramsResult(templateUrl, tvgId, tvgName, channelName, dayMidnightMs, headers).programs;
+    }
+
+    static ChannelProgramsResult fetchChannelProgramsResult(
+            String templateUrl, String tvgId, String tvgName, String channelName,
+            long dayMidnightMs, Map<String, String> headers) {
+        if (templateUrl == null || templateUrl.trim().isEmpty())
+            return ChannelProgramsResult.failure("节目单地址无效");
         TimeZone zone = TimeZone.getDefault();
         SimpleDateFormat fmt = new SimpleDateFormat("yyyy-MM-dd", Locale.ROOT);
         fmt.setTimeZone(zone);
@@ -1741,16 +1789,6 @@ public final class LiveEpgService {
         String canonical =
                 LiveQualityPolicy.canonicalChannelName(
                         tvgName != null && !tvgName.trim().isEmpty() ? tvgName : channelName);
-        String cacheKey = requestCacheKey(templateUrl, headers)
-                + "|" + compactMatchKey(canonical) + "|" + dateYmd;
-        long now = System.currentTimeMillis();
-        synchronized (CHANNEL_CACHE) {
-            CachedChannelPrograms hit = CHANNEL_CACHE.get(cacheKey);
-            if (hit != null) {
-                long ttl = hit.programs.isEmpty() ? CHANNEL_NEGATIVE_TTL_MS : CHANNEL_CACHE_TTL_MS;
-                if (now - hit.fetchedAt < ttl) return hit.programs;
-            }
-        }
         LinkedHashSet<String> candidates = new LinkedHashSet<>();
         if (tvgName != null && !tvgName.trim().isEmpty()) {
             candidates.add(LiveQualityPolicy.canonicalChannelName(tvgName));
@@ -1773,8 +1811,25 @@ public final class LiveEpgService {
             candidates.add(tvgId.trim());
         }
 
+        StringBuilder identity = new StringBuilder(requestCacheKey(templateUrl, headers));
+        // XMLTV matching also uses tvgId even when a numeric ID is not sent as a query.
+        for (String part : new String[] {dateYmd, tvgId == null ? "" : tvgId.trim()})
+            identity.append('|').append(part.length()).append(':').append(part);
+        for (String candidate : candidates)
+            identity.append('|').append(candidate.length()).append(':').append(candidate);
+        String cacheKey = identity.toString();
+        long now = System.currentTimeMillis();
+        synchronized (CHANNEL_CACHE) {
+            CachedChannelPrograms hit = CHANNEL_CACHE.get(cacheKey);
+            if (hit != null) {
+                long ttl = hit.programs.isEmpty() ? CHANNEL_NEGATIVE_TTL_MS : CHANNEL_CACHE_TTL_MS;
+                if (now - hit.fetchedAt < ttl) return ChannelProgramsResult.success(hit.programs);
+            }
+        }
+
         List<Program> found = Collections.emptyList();
         boolean requestFailed = false;
+        boolean recognized = false;
         int tried = 0;
         for (String queryName : candidates) {
             if (queryName == null || queryName.trim().isEmpty()) continue;
@@ -1796,13 +1851,16 @@ public final class LiveEpgService {
                 String body = decodeXmlBytes(payload, payload.length).trim();
                 List<Program> parsed;
                 if (body.startsWith("{") || body.startsWith("[")) {
-                    parsed = parseDiypJson(body, dateYmd, zone);
-                } else if (body.contains("<programme") || body.contains("<PROGRAMME")) {
+                    ChannelProgramsResult result = parseDiypJsonResult(body, dateYmd, zone);
+                    if (!result.success) throw new IOException(result.error);
+                    parsed = result.programs;
+                } else if (body.matches("(?is).*<tv(?:\\s[^>]*)?>.*</tv>\\s*")) {
                     Guide xmlGuide = parseXmltvString(body, now);
                     parsed = xmlGuide.programsFor(tvgId, tvgName, queryName, now);
                 } else {
-                    parsed = Collections.emptyList();
+                    throw new IOException("无法识别节目单格式");
                 }
+                recognized = true;
                 if (!parsed.isEmpty()) {
                     found = parsed;
                     break;
@@ -1817,12 +1875,14 @@ public final class LiveEpgService {
         // Transport/parser failures say nothing about whether this channel has a schedule.
         // Keep the short negative cache only for successful empty responses so reconnecting
         // can retry immediately after the network or provider recovers.
-        if (!found.isEmpty() || !requestFailed) {
+        boolean success = !found.isEmpty() || (recognized && !requestFailed);
+        if (success) {
             synchronized (CHANNEL_CACHE) {
                 CHANNEL_CACHE.put(cacheKey, new CachedChannelPrograms(found, now));
             }
         }
-        return found;
+        return success ? ChannelProgramsResult.success(found)
+                : ChannelProgramsResult.failure("节目单加载失败，可重试");
     }
 
     /** Enriches a parsed catalog's channels with current EPG program names in place. */
