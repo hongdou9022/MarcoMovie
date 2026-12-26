@@ -26,7 +26,18 @@ STUBS = dict(wave2.EXTRA_RUNTIME_STUBS)
 from run_player_lock_checks import EXTRA_STUBS as PLAYER_FRAMEWORK_STUBS
 STUBS["android/util/LruCache.java"] = PLAYER_FRAMEWORK_STUBS["android/util/LruCache.java"]
 # Android attaches added children to an existing window and detaches removed children.
-STUBS["android/view/ViewGroup.java"] = STUBS["android/view/ViewGroup.java"].replace("child.parent = this;", "if(params!=null) child.setLayoutParams(params); child.parent = this; if(isAttachedToWindow()) child.dispatchAttachedToWindow();").replace("child.parent = null;", "if(child.isAttachedToWindow()) child.dispatchDetachedFromWindow(); child.parent = null;")
+STUBS["android/view/ViewGroup.java"] = STUBS["android/view/ViewGroup.java"].replace(
+    "child.parent = this;",
+    """if (params != null) child.setLayoutParams(params);
+        child.parent = this;
+        if (isAttachedToWindow()) child.dispatchAttachedToWindow();
+        if (hierarchy != null) hierarchy.onChildViewAdded(this, child);""",
+).replace(
+    "child.parent = null;",
+    """if (child.isAttachedToWindow()) child.dispatchDetachedFromWindow();
+            child.parent = null;
+            if (hierarchy != null) hierarchy.onChildViewRemoved(this, child);""",
+)
 
 STUBS["android/view/View.java"] = STUBS["android/view/View.java"].replace(
     "    public interface OnClickListener {\n        void onClick(View v);\n    }\n",
@@ -44,6 +55,10 @@ STUBS["android/view/View.java"] = STUBS["android/view/View.java"].replace(
 
     public interface OnTouchListener {
         boolean onTouch(View v, MotionEvent event);
+    }
+
+    public interface OnScrollChangeListener {
+        void onScrollChange(View v, int x, int y, int oldX, int oldY);
     }
 
     private ViewGroup.LayoutParams layoutParams;
@@ -100,9 +115,14 @@ STUBS["android/view/ViewGroup.java"] = STUBS["android/view/ViewGroup.java"].repl
         }
     }
 
+    public interface OnHierarchyChangeListener {
+        void onChildViewAdded(View parent, View child);
+        void onChildViewRemoved(View parent, View child);
+    }
+    private OnHierarchyChangeListener hierarchy;
+    public void setOnHierarchyChangeListener(OnHierarchyChangeListener l) { hierarchy = l; }
     public void removeAllViews() {
-        for (View c : children) c.parent = null;
-        children.clear();
+        while (!children.isEmpty()) removeView(children.get(children.size() - 1));
     }
 
     public void removeView(View child) {""",
@@ -200,11 +220,23 @@ public class LinearLayout extends ViewGroup {
 STUBS["android/widget/ScrollView.java"] = """package android.widget;
 import android.content.Context;
 public class ScrollView extends FrameLayout {
+    private OnScrollChangeListener listener;
+    private int scrollX, scrollY;
     public ScrollView(Context context) { super(context); }
     public void setFillViewport(boolean f) {}
     public void setVerticalScrollBarEnabled(boolean e) {}
-    public void scrollTo(int x, int y) {}
-    public void smoothScrollTo(int x, int y) {}
+    public void setOnScrollChangeListener(OnScrollChangeListener l) { listener = l; }
+    public int getScrollX() { return scrollX; }
+    public int getScrollY() { return scrollY; }
+    public void scrollTo(int x, int y) {
+        int oldX = scrollX, oldY = scrollY;
+        scrollX = x;
+        scrollY = y;
+        if (listener != null && (x != oldX || y != oldY)) {
+            listener.onScrollChange(this, x, y, oldX, oldY);
+        }
+    }
+    public void smoothScrollTo(int x, int y) { scrollTo(x, y); }
 }
 """
 
@@ -1250,6 +1282,23 @@ public final class MobileDetailPrimaryButtonChecks {
                         line("备用",ep("国语高清","https://fixture.invalid/b.mp4"))),0);
         film.detail(local,film.readyDetailVideo);
         android.os.Handler.flushPending();
+        android.view.ViewGroup stage = (android.view.ViewGroup) film.root.findViewWithTag("watch-stage");
+        android.view.ViewGroup slot = (android.view.ViewGroup) stage.findViewWithTag("detail-inline-slot");
+        View waiting = null, leave = null;
+        for (int i = 0; i < stage.getChildCount(); i++) {
+            View v = stage.getChildAt(i);
+            if (findTextViewContaining(v, "重试") != null) waiting = v;
+            if ("返回".equals(v.getContentDescription())) leave = v;
+        }
+        check(slot != null && waiting != null && leave != null && leave.getVisibility() == View.VISIBLE,
+                "Watch: resolver exposes back");
+        View surface = new View(film);
+        slot.addView(surface);
+        check(leave.getVisibility() == View.GONE && waiting.getVisibility() == View.GONE,
+                "Watch: inline controls cannot overlap resolver actions or its back button");
+        slot.removeView(surface);
+        check(leave.getVisibility() == View.VISIBLE && waiting.getVisibility() == View.VISIBLE,
+                "Watch: leaving the inline surface restores resolver actions and back");
         check(film.root.findViewWithTag("detail-episodes").getVisibility()==View.GONE
                         && film.root.findViewWithTag("watch-episode-0")==null
                         && film.root.findViewWithTag("watch-line-1")!=null,

@@ -693,7 +693,7 @@ final class MobileHomePage {
      * Pure-JVM infinite-scroll pagination gate: triggers next-page fetch automatically while
      * scrolling near the bottom without showing any manual "Load More" button. Supports both
      * explicit {@code pagecount}/{@code total+limit} sources and category spiders that omit {@code
-     * pagecount}, stopping immediately once a page returns zero unseen videos.
+     * pagecount}. Only sources without a known last page stop on zero unseen videos.
      */
     static boolean canAutoLoadNextPage(
             boolean isConfigSite,
@@ -1648,12 +1648,11 @@ final class MobileHomePage {
         gridWrap.setPadding(a.dp(16), a.dp(2), a.dp(16), 0);
         body.addView(gridWrap, new LinearLayout.LayoutParams(-1, -2));
 
-        // Automatic infinite-scroll footer: no manual "Load More" button; stays hidden while idle,
-        // displays a subtle status while auto-fetching the next page, and offers a quiet inline
-        // retry only if a subsequent page request fails.
+        // Normal lists load on scroll. Keep an explicit action for failed or sparse pages.
         final TextView pagingFooter = a.text("", 12f, p.textTertiary);
         pagingFooter.setTag("home-paging-footer");
         pagingFooter.setGravity(Gravity.CENTER);
+        pagingFooter.setMinimumHeight(a.dp(48));
         pagingFooter.setPadding(a.dp(16), a.dp(12), a.dp(16), a.dp(10));
         pagingFooter.setVisibility(View.GONE);
         body.addView(pagingFooter, new LinearLayout.LayoutParams(-1, -2));
@@ -1674,10 +1673,23 @@ final class MobileHomePage {
         final boolean[] exhausted = {false};
         final boolean[] failedNextPage = {false};
         final int[] lastRawFreshCount = {0};
-        final int[] consecutiveEmptyFilterPages = {0};
+        final int[] consecutiveEmptyDisplayPages = {0};
         final int[] reqId = {0};
         final int[] lastFilterBadgeCount = {0};
         final Runnable[] fetchListing = new Runnable[1];
+
+        final Runnable showPagingContinue =
+                () -> {
+                    pagingFooter.setText("已加载到第 " + loadedPage[0] + " 页 · 点此继续加载");
+                    pagingFooter.setTextColor(p.accent);
+                    pagingFooter.setOnClickListener(
+                            v -> {
+                                consecutiveEmptyDisplayPages[0] = 0;
+                                requestedPage[0] = loadedPage[0] + 1;
+                                fetchListing[0].run();
+                            });
+                    pagingFooter.setVisibility(View.VISIBLE);
+                };
 
         final Runnable syncPagingFooter =
                 () -> {
@@ -1701,18 +1713,8 @@ final class MobileHomePage {
                                     fetchListing[0].run();
                                 });
                         pagingFooter.setVisibility(View.VISIBLE);
-                    } else if (!selectedFilters.isEmpty()
-                            && consecutiveEmptyFilterPages[0] >= 4
-                            && !exhausted[0]) {
-                        pagingFooter.setText("已筛选至第 " + loadedPage[0] + " 页 · 点此继续加载");
-                        pagingFooter.setTextColor(p.accent);
-                        pagingFooter.setOnClickListener(
-                                v -> {
-                                    consecutiveEmptyFilterPages[0] = 0;
-                                    requestedPage[0] = loadedPage[0] + 1;
-                                    fetchListing[0].run();
-                                });
-                        pagingFooter.setVisibility(View.VISIBLE);
+                    } else if (consecutiveEmptyDisplayPages[0] >= 4 && !exhausted[0]) {
+                        showPagingContinue.run();
                     } else if (exhausted[0] && loadedPage[0] > 1 && !currentVideos.isEmpty()) {
                         pagingFooter.setText("— 已加载全部资源 —");
                         pagingFooter.setTextColor(p.textTertiary);
@@ -1737,7 +1739,7 @@ final class MobileHomePage {
                     exhausted[0] = false;
                     failedNextPage[0] = false;
                     lastRawFreshCount[0] = 0;
-                    consecutiveEmptyFilterPages[0] = 0;
+                    consecutiveEmptyDisplayPages[0] = 0;
                     pagingFooter.setVisibility(View.GONE);
                     pagingFooter.setOnClickListener(null);
                 };
@@ -1750,10 +1752,7 @@ final class MobileHomePage {
                             || gridWrap.getVisibility() != View.VISIBLE) {
                         return;
                     }
-                    if (!selectedFilters.isEmpty() && consecutiveEmptyFilterPages[0] >= 4) {
-                        return;
-                    }
-                    if (sv.getScrollY() <= 0 && loadedPage[0] >= 3) {
+                    if (consecutiveEmptyDisplayPages[0] >= 4) {
                         return;
                     }
                     boolean categoryMode =
@@ -1780,6 +1779,12 @@ final class MobileHomePage {
                             sv.getHeight(),
                             scrollChild.getBottom(),
                             thresholdPx)) {
+                        return;
+                    }
+                    if (sv.getScrollY() <= 0 && loadedPage[0] >= 3
+                            && consecutiveEmptyDisplayPages[0] == 0) {
+                        // A tablet may still have no scroll range after three short pages.
+                        if (!sv.canScrollVertically(1)) showPagingContinue.run();
                         return;
                     }
                     requestedPage[0] = loadedPage[0] + 1;
@@ -2315,7 +2320,7 @@ final class MobileHomePage {
                                                 if (pageToLoad == 1) {
                                                     seenVideoKeys.clear();
                                                     currentVideos.clear();
-                                                    consecutiveEmptyFilterPages[0] = 0;
+                                                    consecutiveEmptyDisplayPages[0] = 0;
                                                     if (displayedColdCache) {
                                                         ImageLoader.detachImageViews(gridWrap);
                                                         gridWrap.removeAllViews();
@@ -2376,11 +2381,11 @@ final class MobileHomePage {
                                                                     || listing.pageCount > 1;
                                                     pageLoaded[0] = true;
                                                     exhausted[0] =
-                                                            rawFresh.isEmpty()
-                                                                    || (hasExplicitPageCount[0]
-                                                                            && loadedPage[0]
-                                                                                    >= totalPages[
-                                                                                            0]);
+                                                            hasExplicitPageCount[0]
+                                                                    ? loadedPage[0] >= totalPages[0]
+                                                                    : rawFresh.isEmpty();
+                                                    consecutiveEmptyDisplayPages[0] =
+                                                            displayFresh.isEmpty() ? 1 : 0;
                                                     boolean emptyFirst = displayFresh.isEmpty();
                                                     statusView.setVisibility(
                                                             emptyFirst ? View.VISIBLE : View.GONE);
@@ -2390,8 +2395,8 @@ final class MobileHomePage {
                                                     if (emptyFirst) {
                                                         statusView.setText(
                                                                 hasActiveFilters
-                                                                        ? "当前筛选条件下暂无匹配影片"
-                                                                        : "当前分类暂无内容");
+                                                                        ? "已加载的影片中暂无符合筛选条件的内容"
+                                                                        : "暂未找到影片");
                                                     }
                                                     clearFilterBtn.setVisibility(
                                                             emptyFirst && hasActiveFilters
@@ -2424,46 +2429,42 @@ final class MobileHomePage {
                                                                     defsSnapshot,
                                                                     selectedFilters);
                                                     lastRawFreshCount[0] = rawFresh.size();
-                                                    if (rawFresh.isEmpty()) {
-                                                        exhausted[0] = true;
-                                                        totalPages[0] = Math.max(1, loadedPage[0]);
+                                                    // An empty or repeated middle page is not the
+                                                    // end when the source declares later pages.
+                                                    // Advance even on zero additions, otherwise the
+                                                    // automatic retry would request the same page.
+                                                    loadedPage[0] = pageToLoad;
+                                                    if (listing.hasExplicitPageCount
+                                                            || listing.pageCount > pageToLoad) {
+                                                        hasExplicitPageCount[0] = true;
+                                                        totalPages[0] =
+                                                                Math.max(pageToLoad, listing.pageCount);
                                                     } else {
-                                                        loadedPage[0] = pageToLoad;
-                                                        if (listing.hasExplicitPageCount
-                                                                || listing.pageCount > pageToLoad) {
-                                                            hasExplicitPageCount[0] = true;
-                                                            totalPages[0] =
-                                                                    Math.max(
-                                                                            pageToLoad,
-                                                                            listing.pageCount);
-                                                        } else {
-                                                            totalPages[0] =
-                                                                    Math.max(
-                                                                            totalPages[0],
-                                                                            pageToLoad);
-                                                        }
-                                                        if (hasExplicitPageCount[0]
-                                                                && loadedPage[0] >= totalPages[0]) {
-                                                            exhausted[0] = true;
-                                                        }
-                                                        if (!displayFresh.isEmpty()) {
-                                                            consecutiveEmptyFilterPages[0] = 0;
-                                                            currentVideos.addAll(displayFresh);
-                                                            presentVideos(
-                                                                    shell,
-                                                                    site,
-                                                                    displayFresh,
-                                                                    heroHolder,
-                                                                    heroAtmosphereView,
-                                                                    historyWrap,
-                                                                    curatedWrap,
-                                                                    gridWrap,
-                                                                    false,
-                                                                    heroHeightRef[0],
-                                                                    applyHeroLayoutMode[0]);
-                                                        } else if (!selectedFilters.isEmpty()) {
-                                                            consecutiveEmptyFilterPages[0]++;
-                                                        }
+                                                        totalPages[0] = Math.max(totalPages[0], pageToLoad);
+                                                    }
+                                                    exhausted[0] =
+                                                            hasExplicitPageCount[0]
+                                                                    ? loadedPage[0] >= totalPages[0]
+                                                                    : rawFresh.isEmpty();
+                                                    if (!displayFresh.isEmpty()) {
+                                                        consecutiveEmptyDisplayPages[0] = 0;
+                                                        currentVideos.addAll(displayFresh);
+                                                        statusView.setVisibility(View.GONE);
+                                                        clearFilterBtn.setVisibility(View.GONE);
+                                                        presentVideos(
+                                                                shell,
+                                                                site,
+                                                                displayFresh,
+                                                                heroHolder,
+                                                                heroAtmosphereView,
+                                                                historyWrap,
+                                                                curatedWrap,
+                                                                gridWrap,
+                                                                false,
+                                                                heroHeightRef[0],
+                                                                applyHeroLayoutMode[0]);
+                                                    } else {
+                                                        consecutiveEmptyDisplayPages[0]++;
                                                     }
                                                     syncPagingFooter.run();
                                                     if (!exhausted[0]) {

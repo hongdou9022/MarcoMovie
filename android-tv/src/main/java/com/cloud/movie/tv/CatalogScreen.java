@@ -296,6 +296,13 @@ final class CatalogScreen {
                     Cms.Listing list = (Cms.Listing) payload[0];
                     if (list == null || list.videos.isEmpty()) {
                         a.paragraph("这一页没有影片。");
+                        if (list != null) {
+                            View pagingTarget =
+                                    addVideoPaging(a, s, cat, title, page, search, list.pageCount);
+                            // The normal restore path keeps a saved target ahead of this fallback.
+                            a.tvInitialFocus = pagingTarget == null ? backBtn : pagingTarget;
+                            a.restore(a.current);
+                        }
                         return;
                     }
                     int cols =
@@ -412,47 +419,55 @@ final class CatalogScreen {
                                 cards.addView(new View(a), blank);
                             }
                     }
-                    LinearLayout paging = a.row();
-                    paging.setClipChildren(false);
-                    paging.setClipToPadding(false);
-                    paging.setPadding(0, a.dp(8), 0, a.dp(6));
-                    if (page > 1) {
-                        Button prevBtn =
-                                buildHeaderPill(
-                                        a,
-                                        "‹ 上一页",
-                                        "previous",
-                                        () ->
-                                                a.open(
-                                                        new MainActivity.Screen(
-                                                                () ->
-                                                                        videos(
-                                                                                a, s, cat, title,
-                                                                                page - 1, search)),
-                                                        false));
-                        LinearLayout.LayoutParams plp = new LinearLayout.LayoutParams(-2, a.dp(38));
-                        plp.rightMargin = a.dp(12);
-                        paging.addView(prevBtn, plp);
-                    }
-                    if (page < list.pageCount) {
-                        Button nextBtn =
-                                buildHeaderPill(
-                                        a,
-                                        "下一页 ›",
-                                        "next",
-                                        () ->
-                                                a.open(
-                                                        new MainActivity.Screen(
-                                                                () ->
-                                                                        videos(
-                                                                                a, s, cat, title,
-                                                                                page + 1, search)),
-                                                        false));
-                        paging.addView(nextBtn, new LinearLayout.LayoutParams(-2, a.dp(38)));
-                    }
-                    a.body.addView(paging);
+                    addVideoPaging(a, s, cat, title, page, search, list.pageCount);
                     a.restore(a.current);
                 });
+    }
+
+    /** Valid empty pages still need a route to earlier and later pages. */
+    private static View addVideoPaging(
+            MainActivity a,
+            Cms.Site s,
+            String cat,
+            String title,
+            int page,
+            String search,
+            int pageCount) {
+        LinearLayout paging = a.row();
+        paging.setClipChildren(false);
+        paging.setClipToPadding(false);
+        paging.setPadding(0, a.dp(8), 0, a.dp(6));
+        View first = null;
+        if (page > 1) {
+            Button previous =
+                    buildHeaderPill(
+                            a,
+                            "‹ 上一页",
+                            "previous",
+                            () -> a.open(
+                                    new MainActivity.Screen(
+                                            () -> videos(a, s, cat, title, page - 1, search)),
+                                    false));
+            LinearLayout.LayoutParams params = new LinearLayout.LayoutParams(-2, a.dp(38));
+            params.rightMargin = a.dp(12);
+            paging.addView(previous, params);
+            first = previous;
+        }
+        if (page < pageCount) {
+            Button next =
+                    buildHeaderPill(
+                            a,
+                            "下一页 ›",
+                            "next",
+                            () -> a.open(
+                                    new MainActivity.Screen(
+                                            () -> videos(a, s, cat, title, page + 1, search)),
+                                    false));
+            paging.addView(next, new LinearLayout.LayoutParams(-2, a.dp(38)));
+            if (first == null) first = next;
+        }
+        a.body.addView(paging);
+        return first;
     }
 
     static String historyLabel(WatchHistory.Entry e) {

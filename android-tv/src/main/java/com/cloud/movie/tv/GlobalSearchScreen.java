@@ -140,6 +140,7 @@ public final class GlobalSearchScreen implements AutoCloseable {
     boolean tvLeftCollapsed;
     boolean shownOnce;
     boolean pendingRestoredResultFocus;
+    private int resultFocusSerial;
     boolean hasTitleSuggestionsMatched;
     private android.animation.ValueAnimator splitMotion;
     private float splitProgress;
@@ -809,7 +810,7 @@ public final class GlobalSearchScreen implements AutoCloseable {
             a.searchScreen = this;
             closed = false;
             shownOnce = true;
-            pendingRestoredResultFocus = false;
+            cancelResultFocus();
             pageTicket = a.generation;
             a.root = retainedRoot;
             a.body = retainedBody;
@@ -858,9 +859,11 @@ public final class GlobalSearchScreen implements AutoCloseable {
                             focusRestoredCard(idx, pos, off);
                         } else {
                             final int serial = searchSerial;
+                            final int request = ++resultFocusSerial;
                             pendingRestoredResultFocus = true;
                             tvResultRecycler.post(
                                     () -> {
+                                        if (request != resultFocusSerial) return;
                                         pendingRestoredResultFocus = false;
                                         if (!current()
                                                 || serial != searchSerial
@@ -1037,7 +1040,7 @@ public final class GlobalSearchScreen implements AutoCloseable {
         retainedBody = a.isTvDevice() ? a.body : null;
         closed = false;
         shownOnce = true;
-        pendingRestoredResultFocus = false;
+        cancelResultFocus();
         hasTitleSuggestionsMatched = false;
         edited = "";
         syncingInput = false;
@@ -6380,6 +6383,7 @@ public final class GlobalSearchScreen implements AutoCloseable {
     }
 
     void cancelWork() {
+        cancelResultFocus();
         if (sourceDialog != null) sourceDialog.dismiss();
         pageRequests.cancel();
         pageFailureSource = pageFailureReason = "";
@@ -6938,7 +6942,8 @@ public final class GlobalSearchScreen implements AutoCloseable {
         deferredRerankPending = false;
         displayed.clear();
         displayedItems.clear();
-        filterSwitchSerial++;
+        cancelResultFocus();
+        final int filterRequest = ++filterSwitchSerial;
         activeFilter = key;
         shownLimit = sourceLimits.containsKey(key) ? sourceLimits.get(key) : 24;
         renderFilters();
@@ -6966,6 +6971,7 @@ public final class GlobalSearchScreen implements AutoCloseable {
                     () -> {
                         if (current()
                                 && serial == searchSerial
+                                && filterRequest == filterSwitchSerial
                                 && key.equals(activeFilter)
                                 && tvResultAdapter != null
                                 && pos < tvResultAdapter.getItemCount()) {
@@ -6977,7 +6983,8 @@ public final class GlobalSearchScreen implements AutoCloseable {
             final int serial = searchSerial;
             resultScroll.post(
                     () -> {
-                        if (current() && serial == searchSerial && key.equals(activeFilter))
+                        if (current() && serial == searchSerial
+                                && filterRequest == filterSwitchSerial && key.equals(activeFilter))
                             resultScroll.scrollTo(0, scroll);
                     });
         }
@@ -6989,6 +6996,7 @@ public final class GlobalSearchScreen implements AutoCloseable {
 
     private boolean focusSelectedResultsInternal() {
         if (!current()) return false;
+        cancelResultFocus();
         String tag = sourceFocus.get(activeFilter);
         if (tvResultRecycler != null && tvResultRecycler.getVisibility() == View.VISIBLE) {
             if (tag != null && !tag.isEmpty()) {
@@ -7015,88 +7023,69 @@ public final class GlobalSearchScreen implements AutoCloseable {
         return moreResults != null && moreResults.isShown() && moreResults.requestFocus();
     }
 
-    private void focusRestoredCard(final int position, final int restorePos, final int restoreOff) {
-        if (tvResultRecycler == null
-                || tvResultLayout == null
-                || tvResultAdapter == null
-                || position < 0
-                || position >= tvResultAdapter.getItemCount()) return;
-        int targetScrollPos =
-                (restorePos >= 0 && restorePos < tvResultAdapter.getItemCount())
-                        ? restorePos
-                        : position;
-        int targetScrollOff =
-                (restorePos >= 0 && restorePos < tvResultAdapter.getItemCount())
-                        ? restoreOff
-                        : a.dp(8);
-        tvResultLayout.scrollToPositionWithOffset(targetScrollPos, targetScrollOff);
-        RecyclerView.ViewHolder immediate =
-                tvResultRecycler.findViewHolderForAdapterPosition(position);
-        if (immediate != null && immediate.itemView.isShown()) {
-            pendingRestoredResultFocus = false;
-            immediate.itemView.requestFocus();
-            return;
-        }
-        pendingRestoredResultFocus = true;
-        final int serial = searchSerial;
-        tvResultRecycler.post(
-                () -> {
-                    if (!current() || serial != searchSerial || tvResultRecycler == null) {
-                        pendingRestoredResultFocus = false;
-                        return;
-                    }
-                    RecyclerView.ViewHolder bound =
-                            tvResultRecycler.findViewHolderForAdapterPosition(position);
-                    if (bound != null && bound.itemView.isShown()) {
-                        pendingRestoredResultFocus = false;
-                        bound.itemView.requestFocus();
-                        return;
-                    }
-                    tvResultLayout.scrollToPositionWithOffset(position, a.dp(8));
-                    tvResultRecycler.post(
-                            () -> {
-                                pendingRestoredResultFocus = false;
-                                if (!current()
-                                        || serial != searchSerial
-                                        || tvResultRecycler == null) return;
-                                RecyclerView.ViewHolder retryBound =
-                                        tvResultRecycler.findViewHolderForAdapterPosition(position);
-                                if (retryBound != null) retryBound.itemView.requestFocus();
-                            });
-                });
+    private void cancelResultFocus() {
+        resultFocusSerial++;
+        pendingRestoredResultFocus = false;
     }
 
-    private void focusCardAt(final int position) {
+    private void focusRestoredCard(int position, int restorePos, int restoreOff) {
+        focusResultCard(position, true, restorePos, restoreOff);
+    }
+
+    private void focusCardAt(int position) {
+        focusResultCard(position, false, -1, 0);
+    }
+
+    private boolean focusBoundCard(int position, String tag) {
+        RecyclerView.ViewHolder holder = tvResultRecycler.findViewHolderForAdapterPosition(position);
+        return holder != null
+                && tag.equals(holder.itemView.getTag())
+                && holder.itemView.isShown()
+                && holder.itemView.requestFocus();
+    }
+
+    private void focusResultCard(int position, boolean restoring, int restorePos, int restoreOff) {
         if (tvResultRecycler == null
                 || tvResultLayout == null
                 || tvResultAdapter == null
                 || position < 0
                 || position >= tvResultAdapter.getItemCount()) return;
-        RecyclerView.ViewHolder vh = tvResultRecycler.findViewHolderForAdapterPosition(position);
-        if (vh != null && vh.itemView.isShown()) {
-            vh.itemView.requestFocus();
-            return;
-        }
-        tvResultLayout.scrollToPositionWithOffset(position, a.dp(8));
+
+        cancelResultFocus();
+        final int request = resultFocusSerial;
         final int serial = searchSerial;
-        tvResultRecycler.post(
-                () -> {
-                    if (!current() || serial != searchSerial || tvResultRecycler == null) return;
-                    RecyclerView.ViewHolder bound =
-                            tvResultRecycler.findViewHolderForAdapterPosition(position);
-                    if (bound != null) {
-                        bound.itemView.requestFocus();
-                    } else {
-                        tvResultRecycler.post(
-                                () -> {
-                                    if (!current()
-                                            || serial != searchSerial
-                                            || tvResultRecycler == null) return;
-                                    RecyclerView.ViewHolder retryBound =
-                                            tvResultRecycler.findViewHolderForAdapterPosition(
-                                                    position);
-                                    if (retryBound != null) retryBound.itemView.requestFocus();
-                                });
+        final RecyclerView wall = tvResultRecycler;
+        final TvSearchPosterAdapter adapter = tvResultAdapter;
+        final String tag = "global-result:" + adapter.items.get(position).stableKey();
+        if (restoring) {
+            boolean valid = restorePos >= 0 && restorePos < adapter.getItemCount();
+            tvResultLayout.scrollToPositionWithOffset(
+                    valid ? restorePos : position, valid ? restoreOff : a.dp(8));
+        }
+        if (focusBoundCard(position, tag)) return;
+        if (!restoring) tvResultLayout.scrollToPositionWithOffset(position, a.dp(8));
+        pendingRestoredResultFocus = restoring;
+        wall.post(
+                new Runnable() {
+                    boolean retried;
+
+                    @Override
+                    public void run() {
+                        // A filter change or a newer focus request owns the wall and its pending flag.
+                        if (request != resultFocusSerial) return;
+                        pendingRestoredResultFocus = false;
+                        if (!current()
+                                || serial != searchSerial
+                                || wall != tvResultRecycler
+                                || adapter != tvResultAdapter
+                                || tvResultLayout == null) return;
+                        // A late source can reorder items while RecyclerView is binding the card.
+                        int target = adapter.indexOfTag(tag);
+                        if (target < 0 || focusBoundCard(target, tag) || retried) return;
+                        retried = true;
+                        tvResultLayout.scrollToPositionWithOffset(target, a.dp(8));
+                        pendingRestoredResultFocus = restoring;
+                        wall.post(this);
                     }
                 });
     }
