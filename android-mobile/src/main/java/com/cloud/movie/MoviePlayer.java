@@ -2277,6 +2277,9 @@ public class MoviePlayer {
         return onMain(() -> released || exo == null ? 0 : exo.getAudioSessionId());
     }
 
+    /** Identifies a new prepare even when the player, film and episode are reused. */
+    public long getRouteSessionId() { return prepareStarted; }
+
     public long getFirstFrameMs() {
         return firstFrameMs;
     }

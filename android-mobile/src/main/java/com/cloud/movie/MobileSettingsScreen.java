@@ -1278,6 +1278,10 @@ final class MobileSettingsScreen {
                         || !a.mobilePrefs().getBoolean(Prefs.FOLDABLE_TABLETOP_SPLIT_HUD, true);
 
         List<View> tuneRows = new ArrayList<>();
+        View routeScores = MobileSectionGroup.navRow(a, MobileIcons.IC_SPARKLE, TINT_AMBER,
+                "线路评分", "查看本机观测与重置", () -> MobileRouteScores.show(a));
+        routeScores.setTag("ms-route-scores");
+        tuneRows.add(routeScores);
         tuneRows.add(
                 MobileSectionGroup.navRow(
                         a,

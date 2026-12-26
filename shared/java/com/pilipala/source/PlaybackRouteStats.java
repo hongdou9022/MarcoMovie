@@ -49,20 +49,32 @@ public final class PlaybackRouteStats {
         while (a < left.length() || b < right.length()) {
             boolean takeLeft = b == right.length() || (a < left.length()
                     && recordedAt(left, a) <= recordedAt(right, b));
-            int remaining = left.length() + right.length() - a - b;
-            Object row = takeLeft ? left.opt(a++) : right.opt(b++);
-            if (remaining <= MAX_ROWS) result.put(row);
+            result.put(takeLeft ? left.opt(a++) : right.opt(b++));
         }
-        return result;
+        return active(result, System.currentTimeMillis());
     }
 
     private static JSONArray append(SharedPreferences p, String key, long now, Object row) {
-        JSONArray previous = load(p, key), kept = new JSONArray();
-        for (int i = Math.max(0, previous.length() - MAX_ROWS + 1); i < previous.length(); i++) {
+        return active(load(p, key).put(row), now);
+    }
+
+    /** Apply the same age and search budgets to appends, aliases and review output. */
+    public static JSONArray active(JSONArray previous, long now) {
+        JSONArray kept = new JSONArray();
+        ArrayList<Object> recent = new ArrayList<>();
+        int searches = 0;
+        for (int i = previous.length() - 1; i >= 0 && recent.size() < MAX_ROWS; i--) {
             long time = recordedAt(previous, i);
-            if (time >= now - WINDOW && time <= now) kept.put(previous.opt(i));
+            if (time < now - WINDOW || time > now) continue;
+            JSONObject tv = previous.optJSONObject(i);
+            JSONArray mobile = previous.optJSONArray(i);
+            int kind = tv != null ? tv.optInt("k", -1) : mobile == null ? -1 : mobile.optInt(1, -1);
+            // Searching repeatedly must not erase the playback reliability history.
+            if (kind == 3 && ++searches > 6) continue;
+            recent.add(previous.opt(i));
         }
-        return kept.put(row);
+        for (int i = recent.size() - 1; i >= 0; i--) kept.put(recent.get(i));
+        return kept;
     }
 
     public static synchronized void save(SharedPreferences p, String route, String site,
@@ -70,7 +82,7 @@ public final class PlaybackRouteStats {
         SharedPreferences.Editor edit = p.edit();
         Map<String, ?> existing = p.getAll();
         int overflow = existing.size() + (p.contains(route) ? 0 : 1)
-                + (p.contains(site) ? 0 : 1) - MAX_KEYS;
+                + (route.equals(site) || p.contains(site) ? 0 : 1) - MAX_KEYS;
         if (overflow > 0) {
             ArrayList<String> keys = new ArrayList<>(existing.keySet());
             keys.remove(route);
@@ -87,8 +99,9 @@ public final class PlaybackRouteStats {
             });
             for (int i = 0; i < overflow; i++) edit.remove(keys.get(i));
         }
-        edit.putString(route, append(p, route, now, row).toString())
-                .putString(site, append(p, site, now, row).toString()).apply();
+        edit.putString(route, append(p, route, now, row).toString());
+        if (!route.equals(site)) edit.putString(site, append(p, site, now, row).toString());
+        edit.apply();
     }
 
     /** Newest samples carry more weight. Two neutral observations dampen cold starts.
@@ -98,6 +111,8 @@ public final class PlaybackRouteStats {
         double frame = 1, frames = 2, rate = 1, rates = 2, resolution = 1, sizes = 2;
         double title = .5, weight = 1;
         int recentFailures = 0;
+        boolean recovered = false;
+        double search = 1, searches = 2, searchWeight = 1;
         for (int i = rows.length() - 1; i >= 0; i--) {
             JSONArray r = rows.optJSONArray(i);
             JSONObject tv = rows.optJSONObject(i);
@@ -105,39 +120,94 @@ public final class PlaybackRouteStats {
             long age = now - recordedAt(rows, i);
             if (age < 0 || age > WINDOW) continue;
             int outcome = tv != null ? tv.optInt("k", -1) : r.optInt(1, -1);
+            if (outcome == 3) {
+                long delay = tv != null ? tv.optLong("search", -1) : r.optLong(7, -1);
+                if (delay >= 0) {
+                    search += searchWeight * unit(1 - Math.log(Math.max(100, delay) / 100.) / Math.log(100));
+                    searches += searchWeight;
+                    searchWeight *= DECAY;
+                }
+                continue;
+            }
+            if (outcome < 0 || outcome > 2) continue;
+            // An actual later success ends the failure streak. Search and buffering do not.
+            boolean sameFilm = film != null && film.equals(tv != null ? tv.optString("f") : r.optString(4));
+            boolean sameEpisode = sameFilm && episode != null
+                    && episode.equals(tv != null ? tv.optString("e") : r.optString(5));
+            double relevance = film == null ? 1 : (sameEpisode ? 2 : sameFilm ? 1 : .35);
+            double measuredWeight = weight * relevance;
             if (outcome == 1) {
-                wins += weight;
+                recovered = true;
+                wins += measuredWeight;
                 if (film != null && film.equals(tv != null ? tv.optString("f") : r.optString(4))) title = Math.max(title, .5 + weight / 2);
                 long delay = tv != null ? tv.optLong("startup", -1) : r.optLong(2, -1);
                 if (delay >= 0) {
                     // Same logarithmic startup curve as Old's SiteScoreStore.
-                    frame += weight * unit(1 - Math.log(Math.max(300, delay) / 300.) / Math.log(8000. / 300));
-                    frames += weight;
+                    frame += measuredWeight * unit(1 - Math.log(Math.max(300, delay) / 300.) / Math.log(8000. / 300));
+                    frames += measuredWeight;
                 }
                 double throughput = tv != null ? tv.optDouble("delivery", -1) : r.optInt(3, -1) / 100.;
                 if (throughput >= 0) {
-                    rate += weight * unit(throughput);
-                    rates += weight;
+                    rate += measuredWeight * unit(throughput);
+                    rates += measuredWeight;
                 }
                 int pixels = tv != null ? tv.optInt("pixels") : r.optInt(6);
                 if (pixels > 0) {
-                    resolution += weight * unit(Math.log(Math.max(360, pixels) / 360.) / Math.log(6));
-                    sizes += weight;
+                    resolution += measuredWeight * unit(Math.log(Math.max(360, pixels) / 360.) / Math.log(6));
+                    sizes += measuredWeight;
                 }
             } else if (outcome == 2) {
-                stalls += weight;
+                stalls += measuredWeight;
             } else if (outcome == 0) {
-                losses += weight;
-                if (age < 900_000 && episode != null) {
-                    if (++recentFailures >= 2 || (age < 600_000 && episode.equals(tv != null ? tv.optString("e") : r.optString(5)))) return -1;
+                losses += measuredWeight;
+                if (!recovered && age < 900_000) {
+                    recentFailures++;
+                    if (episode != null && (recentFailures >= 2 || (age < 600_000 && sameEpisode))) return -1;
                 }
             }
             weight *= DECAY;
         }
-        if (wins + losses + stalls == 0) return .5;
+        if (wins + losses + stalls == 0) return searches == 2 ? .5 : .45 + .10 * search / searches;
         // Reuse the old six-factor reliability policy and reserve 25% for decoded resolution.
-        return .75 * score((wins + 1) / (wins + losses + 2), (wins + 1) / (wins + stalls + 2),
+        double value = .75 * score((wins + 1) / (wins + losses + 2), (wins + 1) / (wins + stalls + 2),
                 frame / frames, rate / rates, .5, title) + .25 * resolution / sizes;
+        // Search is a small tie-breaker; repeated failures must also demote site-level starts.
+        return unit(.95 * value + .05 * search / searches - .08 * Math.min(3, recentFailures));
+    }
+
+    /** Raw measured averages for the local review screen; absent measurements stay absent. */
+    public static JSONObject summary(JSONArray rows, long now) {
+        JSONObject result = new JSONObject();
+        int wins = 0, failures = 0, stalls = 0, searches = 0, frames = 0, sizes = 0;
+        long startup = 0, search = 0, pixels = 0;
+        for (int i = 0; i < rows.length(); i++) {
+            long age = now - recordedAt(rows, i);
+            if (age < 0 || age > WINDOW) continue;
+            JSONObject tv = rows.optJSONObject(i);
+            JSONArray r = rows.optJSONArray(i);
+            if (tv == null && r == null) continue;
+            int kind = tv != null ? tv.optInt("k", -1) : r.optInt(1, -1);
+            if (kind == 0) failures++;
+            else if (kind == 2) stalls++;
+            else if (kind == 1) {
+                wins++;
+                long delay = tv != null ? tv.optLong("startup", -1) : r.optLong(2, -1);
+                int size = tv != null ? tv.optInt("pixels") : r.optInt(6);
+                if (delay >= 0) { startup += delay; frames++; }
+                if (size > 0) { pixels += size; sizes++; }
+            } else if (kind == 3) {
+                long delay = tv != null ? tv.optLong("search", -1) : r.optLong(7, -1);
+                if (delay >= 0) { search += delay; searches++; }
+            }
+        }
+        try {
+            result.put("score", Math.round(100 * expected(rows, now, null, null)))
+                    .put("wins", wins).put("failures", failures).put("stalls", stalls)
+                    .put("searches", searches).put("startupMs", frames == 0 ? -1 : startup / frames)
+                    .put("searchMs", searches == 0 ? -1 : search / searches)
+                    .put("pixels", sizes == 0 ? -1 : pixels / sizes);
+        } catch (Exception ignored) { }
+        return result;
     }
 
 }

@@ -103,6 +103,7 @@ final class MobileSettingsIndex {
                 "内置 Python 运行引擎",
                 "python py cpython 3.11 脚本 爬虫 高级 调试");
         add(SUB_SOURCES, "ms-https-only", "搜索与直播", "仅允许 HTTPS 插件", "https 安全 插件 限制 高级 调试");
+        add(SUB_PLAYBACK, "ms-route-scores", "播放与手势", "线路评分", "评分 线路 选线 首帧 分辨率 搜索耗时 卡顿 失败 重置");
         add(SUB_PLAYBACK, "ms-zone-gestures", "播放与手势", "全屏分区手势", "左侧 中央 右侧 双击 长按 快进 后退");
         add(SUB_PLAYBACK, "ms-detail-tap", "播放与手势", "点选剧集起播方式", "内嵌 小窗 全屏 竖屏 短剧 详情页 起播");
         add(SUB_PLAYBACK, "ms-ep-clean", "播放与手势", "自动整理清晰集名", "正则 净化 原名 乱码 集名");

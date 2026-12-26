@@ -17,22 +17,49 @@ ANDROID = {
     }""",
     "content/SharedPreferences": """public class SharedPreferences {
         private final java.util.Map<String,String> rows = new java.util.HashMap<>();
+        public String lastWriteThread="";
+        public int mainScans;
+        public java.util.concurrent.CountDownLatch scanEntered, releaseScan;
         public boolean contains(String k){return rows.containsKey(k);}
         public String getString(String k,String d){return rows.getOrDefault(k,d);}
-        public java.util.Map<String,?> getAll(){return new java.util.HashMap<>(rows);}
+        public java.util.Map<String,?> getAll(){
+            if (Thread.currentThread().getName().equals("main")) mainScans++;
+            if(scanEntered!=null && releaseScan!=null){
+                scanEntered.countDown();
+                try{releaseScan.await(3,java.util.concurrent.TimeUnit.SECONDS);}catch(InterruptedException e){Thread.currentThread().interrupt();}
+            }
+            return new java.util.HashMap<>(rows);
+        }
         public Editor edit(){return new Editor();}
         public class Editor {
-            public Editor putString(String k,String v){rows.put(k,v);return this;}
+            public Editor putString(String k,String v){lastWriteThread=Thread.currentThread().getName();rows.put(k,v);return this;}
             public Editor remove(String k){rows.remove(k);return this;}
             public void apply(){}
         }
     }""",
+    "content/ContentResolver": """public class ContentResolver {}""",
+    "provider/Settings": """public class Settings {
+        public static class Global {
+            public static int bootCount=42;
+            public static int getInt(android.content.ContentResolver resolver,String key,int fallback){return bootCount;}
+        }
+    }""",
+    "os/Build": """public class Build { public static class VERSION { public static int SDK_INT=35; } }""",
+    "net/Network": """public class Network {
+        private final String id; public Network(String id){this.id=id;}
+        public String toString(){return id;}
+    }""",
     "net/ConnectivityManager": """public class ConnectivityManager {
-        public boolean metered;
+        public int lookups;
+        public boolean metered, offline, unavailable;
+        public String connection="wifi-one";
+        public Network getActiveNetwork(){return unavailable ? null : new Network(connection);}
         public boolean isActiveNetworkMetered(){return metered;}
-        public NetworkInfo getActiveNetworkInfo(){return new NetworkInfo();}
+        public NetworkInfo getActiveNetworkInfo(){lookups++;return offline ? null : new NetworkInfo();}
     }""",
     "net/NetworkInfo": """public class NetworkInfo {
+        public boolean isConnected(){return true;}
+        public String getExtraInfo(){return "legacy-one";}
         public int getType(){return 1;}
         public String getTypeName(){return "wifi";}
     }""",
@@ -55,8 +82,12 @@ class MainActivity {
     ConnectivityManager network = new ConnectivityManager();
     SharedPreferences getSharedPreferences(String name, int mode){return stats;}
     Object getSystemService(String name){return network;}
+    android.content.ContentResolver getContentResolver(){return new android.content.ContentResolver();}
     boolean available(Cms.Site s){return true;}
     boolean isTvDevice(){return false;}
+    boolean isFinishing(){return false;}
+    Ui ui=new Ui();
+    static class Ui { void post(Runnable action){action.run();} }
     void toast(String s){}
     static class Choice { boolean selected; String line; }
     static class Screen { Choice selection; }
@@ -79,6 +110,8 @@ class Cms {
 class MoviePlayer {
     long delay;
     int size, pos=1200;
+    long routeSession=1;
+    long getRouteSessionId(){return routeSession;}
     MoviePlayer(long d,int h){delay=d;size=h;}
     boolean isPlaying(){return true;}
     int getCurrentPosition(){return pos;}
@@ -118,6 +151,9 @@ class AppDialog {
         Builder(MainActivity a){}
         Builder wrapChoices(){return this;}
         Builder setTitle(String title){return this;}
+        Builder setMessage(String message){return this;}
+        Builder setPositiveButton(String text,java.util.function.BiConsumer<Object,Integer> fn){return this;}
+        Builder setNeutralButton(String text,java.util.function.BiConsumer<Object,Integer> fn){return this;}
         Builder setItems(String[] items, java.util.function.BiConsumer<Object,Integer> fn){return this;}
         Builder setNegativeButton(String text,Object fn){return this;}
         void show(){}
@@ -144,8 +180,13 @@ class Checks {
         passed++;
     }
     static double value(long now,JSONArray samples){return PlaybackRouteStats.expected(samples,now,null,null);}
+    static void awaitWrites(){
+        try { JOURNAL.background(()->{}).get(5,TimeUnit.SECONDS); }
+        catch(Exception e){throw new RuntimeException(e);}
+    }
     static void observe(MainActivity a,MoviePlayer p,Cms.Site site,Cms.Video v,Cms.Line line,int kind){
         JOURNAL.OBSERVE(a,p,site.key,v.id,line,"正片",kind);
+        awaitWrites();
     }
     public static void main(String[] args) throws Exception {
         String body = "Value <!DOCTYPE html> SECRET of type String cannot be converted to JSONObject";
@@ -223,7 +264,7 @@ class Checks {
         int max=0;
         for(Object saved:a.stats.getAll().values()) max=Math.max(max,new JSONArray((String)saved).length());
         check(max==24,"rolling history cap");
-        JOURNAL.unresolved(a,other,v,original,original.episodes.get(0));
+        JOURNAL.unresolved(a,other,v,original,original.episodes.get(0),JOURNAL.network(a)); awaitWrites();
         check(SourcePreferences.lineIndex(a,other,v)==1,"empty parser result demotes failed line");
         Map<String,?> before=a.stats.getAll();
         observe(a,new MoviePlayer(150,2160),new Cms.Site("live"),v,original,1);
@@ -233,6 +274,7 @@ class Checks {
         for(int i=0;i<512;i++) store.edit().putString("entry"+i,"[]").apply();
         PlaybackRouteStats.save(store,"new-route","new-site",now,clear);
         check(store.getAll().size()==512 && store.contains("new-route") && store.contains("new-site"),"bounded keys");
+        CT40
         EXTRA
         System.out.println("PASS JOURNAL ("+passed+" checks)");
     }
@@ -273,13 +315,168 @@ RACE = r"""
 """
 
 
+
+CT40 = r"""
+        check(PlaybackRouteStats.expected(new JSONArray().put(fail).put(fail).put(fast),now,"film","e") >= 0,
+                "CT40 later success ends cooldown");
+        check(PlaybackRouteStats.expected(new JSONArray().put(fail),now,"another-film","e") >= 0,
+                "CT40 another film cannot trigger episode cooldown");
+        check(value(now,new JSONArray().put(fail).put(fail)) < value(now,new JSONArray().put(fail)),
+                "CT40 consecutive failures demote site starts");
+        JSONArray quickSearch = new JSONArray().put(now).put(3).put(-1).put(-1).put("film").put("").put(0).put(100);
+        JSONArray slowSearch = new JSONArray().put(now).put(3).put(-1).put(-1).put("film").put("").put(0).put(9000);
+        check(value(now,new JSONArray().put(quickSearch)) > value(now,new JSONArray().put(slowSearch)),
+                "CT40 measured search tie breaker");
+        check(PlaybackRouteStats.expected(new JSONArray().put(fail).put(quickSearch),now,"film","e") < 0,
+                "CT40 search is not playback recovery");
+        JSONObject measured = PlaybackRouteStats.summary(new JSONArray().put(fast).put(slowSearch).put(stall).put(fail),now);
+        check(measured.optLong("startupMs")==300 && measured.optLong("searchMs")==9000
+                && measured.optInt("pixels")==720 && measured.optInt("failures")==1 && measured.optInt("stalls")==1,
+                "CT40 raw observation summary");
+        check(PlaybackRouteStats.summary(new JSONArray().put(fail),now).optLong("pixels")==-1,
+                "CT40 missing dimensions are not invented");
+        SharedPreferences oneKey = new SharedPreferences();
+        for(int i=0;i<511;i++) oneKey.edit().putString("old"+i,"[]").apply();
+        PlaybackRouteStats.save(oneKey,"search","search",now,quickSearch);
+        check(oneKey.getAll().size()==512,"CT40 site-only search uses one key budget");
+        for(int i=0;i<30;i++) PlaybackRouteStats.save(oneKey,"search","search",now,quickSearch);
+        check(new JSONArray(oneKey.getString("search","[]")).length()==6,"CT40 bounded search budget");
+        PlaybackRouteStats.save(oneKey,"mixed","mixed",now,fast);
+        for(int i=0;i<30;i++) PlaybackRouteStats.save(oneKey,"mixed","mixed",now,quickSearch);
+        check(PlaybackRouteStats.summary(new JSONArray(oneKey.getString("mixed","[]")),now).optInt("wins")==1,
+                "CT40 searches retain playback observations");
+        MainActivity b = new MainActivity();
+        Cms.Site mine = new Cms.Site("ct@mine@ct_main"), theirs = new Cms.Site("ct@theirs@ct_main");
+        Cms.Site promoted = new Cms.Site("ct@mine@ct_promoted");
+        promoted.alternateKeys = new String[]{"ct_main","ct_main","ct_promoted"};
+        check(SourcePreferences.lineIndex(b,mine,v)==0,"CT40 first choice before observations");
+        observe(b,new MoviePlayer(300,2160),mine,v,hd,1);
+        observe(b,new MoviePlayer(6500,480),mine,v,original,1);
+        check(SourcePreferences.lineIndex(b,mine,v)==1,"CT40 measured fast clear line preferred");
+        check(JOURNAL.reviewRoutes(b,mine,JOURNAL.network(b)).length()==2,"CT40 individual route histories available");
+        MoviePlayer retried=new MoviePlayer(300,2160);
+        observe(b,retried,mine,v,hd,0);
+        observe(b,retried,mine,v,hd,1);
+        check(SourcePreferences.lineIndex(b,mine,v)==1,"CT40 same-player retry success restores preferred line");
+        String firstNet=JOURNAL.network(b);
+        JOURNAL.searched(b,mine,v,firstNet,1200); awaitWrites();
+        check(PlaybackRouteStats.summary(JOURNAL.review(b,mine,firstNet),now+10000).optLong("searchMs")==1200,
+                "CT40 search stored separately");
+        check(JOURNAL.review(b,promoted,firstNet).length()==JOURNAL.review(b,mine,firstNet).length(),
+                "CT40 aliases deduplicated");
+        b.network.connection="wifi-two";
+        check(SourcePreferences.lineIndex(b,mine,v)==0,"CT40 two Wi-Fi connections are isolated");
+        String secondNet=JOURNAL.network(b);
+        observe(b,new MoviePlayer(300,2160),mine,v,hd,1);
+        JOURNAL.searched(b,mine,v,firstNet,5); awaitWrites();
+        check(PlaybackRouteStats.summary(JOURNAL.review(b,mine,secondNet),now+10000).optInt("searches")==0,
+                "CT40 network switch discards in-flight search");
+        b.network.connection="wifi-one";
+        observe(b,new MoviePlayer(300,1080),theirs,v,hd,1);
+        int theirsCount=JOURNAL.review(b,theirs,firstNet).length();
+        b.prefs.edit().putString("line","hd").apply();
+        JOURNAL.reset(b,promoted,firstNet);
+        check(JOURNAL.review(b,mine,firstNet).length()==0,"CT40 reset includes promoted aliases");
+        check(JOURNAL.review(b,theirs,firstNet).length()==theirsCount,"CT40 reset preserves other owner");
+        check(JOURNAL.review(b,mine,secondNet).length()>0,"CT40 reset preserves other connection");
+        check("hd".equals(b.prefs.getString("line","")),"CT40 reset preserves manual preference");
+        b.prefs.edit().remove("line").apply();
+        check(SourcePreferences.lineIndex(b,mine,v)==0,"CT40 reset restores initial comparison order");
+        Map<String,?> noNetwork=b.stats.getAll();
+        b.network.unavailable=true;
+        observe(b,new MoviePlayer(300,2160),mine,v,hd,1);
+        JOURNAL.searched(b,mine,v,firstNet,5); awaitWrites();
+        check(b.stats.getAll().equals(noNetwork) && SourcePreferences.lineIndex(b,mine,v)==0,
+                "CT40 unknown connection does not pool observations");
+        b.network.unavailable=false; b.network.offline=true;
+        observe(b,new MoviePlayer(300,2160),mine,v,hd,1);
+        check(b.stats.getAll().equals(noNetwork),"CT40 offline excluded");
+        MainActivity startTarget=new MainActivity();
+        Cms.Video episodes=new Cms.Video();
+        Cms.Line firstRoute=new Cms.Line("A"), secondRoute=new Cms.Line("B");
+        episodes.lines.add(firstRoute);episodes.lines.add(secondRoute);
+        JOURNAL.OBSERVE(startTarget,new MoviePlayer(300,2160),mine.key,episodes.id,firstRoute,"第2集",1);awaitWrites();
+        JOURNAL.unresolved(startTarget,mine,episodes,firstRoute,firstRoute.episodes.get(0),JOURNAL.network(startTarget));awaitWrites();
+        check(SourcePreferences.lineIndex(startTarget,mine,episodes)==1,
+                "CT40 normal first episode start honors that episode's failure despite episode two HD success");
+        startTarget.prefs.edit().putString("line","A").apply();
+        check(SourcePreferences.lineIndex(startTarget,mine,episodes)==0,"CT40 manual line still overrides episode cooldown");
+        JSONArray aliases=new JSONArray().put(fast);
+        JSONArray searchAlias=new JSONArray();for(int i=0;i<24;i++)searchAlias.put(quickSearch);
+        for(int i=0;i<4;i++)aliases=PlaybackRouteStats.merge(aliases,searchAlias);
+        check(PlaybackRouteStats.summary(aliases,now).optInt("wins")==1 && aliases.length()==7,
+                "CT40 alias merges share the six-search budget");
+        MainActivity expired=new MainActivity();observe(expired,new MoviePlayer(300,1080),mine,v,hd,1);
+        for(String key:expired.stats.getAll().keySet())expired.stats.edit().putString(key,
+                new JSONArray().put(new JSONArray().put(now-15L*86400000).put(1)).toString()).apply();
+        check(JOURNAL.review(expired,mine,JOURNAL.network(expired)).length()==0
+                && JOURNAL.reviewRoutes(expired,mine,JOURNAL.network(expired)).length()==0,
+                "CT40 expired review rows and route details are absent");
+        JSONArray expiredReport=new JSONArray().put(EXPIRED_ROW);
+        String report=ROUTE_SCREEN.report(expiredReport,new JSONArray());
+        check(!report.contains("expired-marker") && report.contains("成功 0"),"CT40 report does not list expired observations");
+        MainActivity c=new MainActivity();
+        MoviePlayer fixed=new MoviePlayer(300,1080);
+        observe(c,fixed,mine,v,hd,1);
+        String cnet=JOURNAL.network(c);
+        int reads=c.network.lookups;
+        int scans=c.stats.mainScans;
+        for(int i=0;i<100;i++) observe(c,fixed,mine,v,hd,1);
+        check(c.network.lookups==reads && c.stats.mainScans==scans,"CT40 duplicate UI ticks avoid network lookup and disk scan");
+        c.network.connection="cellular"; c.network.metered=true;
+        observe(c,fixed,mine,v,hd,1);
+        JOURNAL.unresolved(c,mine,v,hd,hd.episodes.get(0),cnet);awaitWrites();
+        check(JOURNAL.review(c,mine,JOURNAL.network(c)).length()==0,"CT40 old first frame and parser failure are not assigned to cellular");
+        c.network.connection="wifi-one"; c.network.metered=false;
+        observe(c,fixed,mine,v,hd,1);
+        check(JOURNAL.review(c,mine,cnet).length()==1,"CT40 Wi-Fi round trip does not repeat original frame");
+        MoviePlayer second=new MoviePlayer(300,1080);
+        observe(c,second,theirs,v,hd,1);
+        int secondRows=JOURNAL.review(c,theirs,cnet).length();
+        JOURNAL.reset(c,mine,cnet);
+        observe(c,second,theirs,v,hd,1);
+        observe(c,fixed,mine,v,hd,1);
+        check(JOURNAL.review(c,theirs,cnet).length()==secondRows,"CT40 resetting A keeps B session deduplication");
+        check(JOURNAL.review(c,mine,cnet).length()==0,"CT40 reset does not replay A's old first frame");
+        MoviePlayer pending=new MoviePlayer(300,1080); pending.pos=0;
+        observe(c,pending,mine,v,original,1);
+        c.network.connection="cellular"; pending.pos=1200;
+        observe(c,pending,mine,v,original,1);
+        c.network.connection="wifi-one";
+        observe(c,pending,mine,v,original,1);
+        check(JOURNAL.review(c,mine,cnet).length()==0,"CT40 pending first frame binds its first connection");
+        c.stats.scanEntered=new CountDownLatch(1);c.stats.releaseScan=new CountDownLatch(1);
+        JOURNAL.OBSERVE(c,new MoviePlayer(300,1080),mine.key,v.id,hd,"正片",1);
+        check(c.stats.scanEntered.await(1,TimeUnit.SECONDS),"CT40 write is queued independently");
+        check(c.stats.lastWriteThread.equals("route-observations"),"CT40 writes use the dedicated queue");
+        c.stats.releaseScan.countDown();awaitWrites();
+        fixed.routeSession++;
+        observe(c,fixed,mine,v,hd,1);
+        check(JOURNAL.review(c,mine,cnet).length()==2,"CT40 new prepare on the same player creates a new observation");
+        String beforeBoot=JOURNAL.network(c);
+        java.lang.reflect.Field boot=JOURNAL.class.getDeclaredField("boot");boot.setAccessible(true);
+        android.provider.Settings.Global.bootCount++;boot.set(null,null);
+        String afterBoot=JOURNAL.network(c);
+        check(!beforeBoot.equals(afterBoot) && JOURNAL.review(c,mine,afterBoot).length()==0,
+                "CT40 reused netId after reboot cannot read prior connection observations");
+        android.provider.Settings.Global.bootCount=-1;boot.set(null,null);
+        String processBucket=JOURNAL.network(c);
+        check(!processBucket.equals(afterBoot) && processBucket.equals(JOURNAL.network(c)),
+                "CT40 unavailable boot counter uses stable process bucket");
+        System.out.println("CT40 comparison: cold=original, measured=hd, other-wifi=original, reset=original");
+"""
+
 def run(tv):
     package = 'com.cloud.movie' + ('.tv' if tv else '')
     project = 'android-tv' if tv else 'android-mobile'
     journal = 'TvRouteHistory' if tv else 'MobileLineJournal'
     source = ROOT / project / 'src/main/java' / package.replace('.', '/')
     checks = CHECKS.replace('JOURNAL', journal).replace('OBSERVE', 'sample' if tv else 'observe')
-    checks = checks.replace('EXTRA', '' if tv else RACE)
+    expired = ('new JSONObject().put("t",now-15L*86400000).put("k",1).put("line","expired-marker")'
+               if tv else 'new JSONArray().put(now-15L*86400000).put(1).put(-1).put(-1).put("").put("").put(0).put(-1).put("expired-marker")')
+    cases = CT40.replace('JOURNAL', journal).replace('OBSERVE', 'sample' if tv else 'observe')
+    cases = cases.replace('EXPIRED_ROW', expired).replace('ROUTE_SCREEN', 'TvRouteScores' if tv else 'MobileRouteScores')
+    checks = checks.replace('CT40', cases).replace('EXTRA', '' if tv else RACE)
     jar = ensure_json_jar()
     with tempfile.TemporaryDirectory() as tmp:
         folder = Path(tmp)
@@ -290,7 +487,8 @@ def run(tv):
         (folder / 'Checks.java').write_text('package ' + package + ';\n' + FIXTURES + checks, encoding='utf8')
         files = [*folder.rglob('*.java'), ROOT / 'shared/java/com/pilipala/source/PlaybackRouteStats.java',
                  ROOT / 'shared/java/com/pilipala/source/PluginResponse.java',
-                 source / (journal + '.java'), source / 'SourcePreferences.java']
+                 source / (journal + '.java'), source / 'SourcePreferences.java',
+                 source / ('TvRouteScores.java' if tv else 'MobileRouteScores.java')]
         if not tv:
             files.append(source / 'CuratedSourceRace.java')
         subprocess.run(['javac', '-encoding', 'UTF-8', '-d', tmp, '-cp', str(jar), *map(str, files)], check=True)

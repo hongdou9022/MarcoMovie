@@ -2909,6 +2909,9 @@ public class MoviePlayer {
         if (dsp != null) dsp.setLoudnessBoostDb(boostDb);
     }
 
+    /** Identifies a new prepare even when the player, film and episode are reused. */
+    public long getRouteSessionId() { return prepareStarted; }
+
     public long getFirstFrameMs() {
         return firstFrameMs;
     }
