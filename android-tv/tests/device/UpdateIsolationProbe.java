@@ -52,8 +52,12 @@ public final class UpdateIsolationProbe extends Instrumentation {
     }
 
     File fixture(String name) throws Exception {
-        File file = new File(getTargetContext().getCacheDir(), "update-isolation-" + name + ".apk");
-        try (InputStream in = getContext().getAssets().open(name + ".apk");
+        return fixture(name, ABI);
+    }
+
+    File fixture(String name, String abi) throws Exception {
+        File file = new File(getTargetContext().getCacheDir(), "update-isolation-" + abi + "-" + name + ".apk");
+        try (InputStream in = getContext().getAssets().open(abi + "/" + name + ".apk");
                 FileOutputStream out = new FileOutputStream(file)) {
             byte[] buffer = new byte[8192];
             for (int n; (n = in.read(buffer)) != -1; ) out.write(buffer, 0, n);
@@ -95,7 +99,8 @@ public final class UpdateIsolationProbe extends Instrumentation {
                 return new File(super.getCacheDir(), "update-isolation-" + id);
             }
         };
-        UpdateManager manager = new UpdateManager(isolated, prefs, connector);
+        // The CI host is x86_64. Simulate the ARM split for this process width.
+        UpdateManager manager = new UpdateManager(isolated, prefs, connector, new String[]{ABI});
         managers.add(manager);
         return manager;
     }
@@ -151,6 +156,16 @@ public final class UpdateIsolationProbe extends Instrumentation {
             JSONObject ownFeed = feed(own, mobile), otherFeed = feed(other, !mobile);
             UpdateManager.verifyApk(c, own, new UpdateManager.Release(ownFeed, "stable", mobile));
             check("same_edition_same_signer_apk_accepted", true);
+            File wrongSplit = fixture(actual, ABI.equals("arm64-v8a") ? "armeabi-v7a" : "arm64-v8a");
+            // The offer, digest, version, edition and signer match. Only the actual native ABI differs.
+            UpdateManager.Release mislabeled =
+                    new UpdateManager.Release(feed(wrongSplit, mobile), "stable", mobile);
+            try {
+                UpdateManager.verifyApk(c, wrongSplit, mislabeled);
+                throw new AssertionError("wrong split accepted");
+            } catch (java.io.IOException error) {
+                check("wrong_split_rejected", "wrong APK split".equals(error.getMessage()));
+            }
             rejected(
                     "opposite_edition_apk_rejected_with_matching_hash",
                     () ->

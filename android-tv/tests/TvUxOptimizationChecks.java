@@ -2221,7 +2221,7 @@ public final class TvUxOptimizationChecks {
                         && updateSrc.contains("直接尝试安装")
                         && updateSrc.contains("exportVerifiedApkToDownloads()")
                         && updateSrc.contains("content://media/external/downloads")
-                        && updateSrc.contains("UpdateManager.verifyApk(a, apkFile, release)")
+                        && updateSrc.contains("File apkFile = updates.verifiedDownload(release)")
                         && updateSrc.contains("launchSystemInstaller()"),
                 "UpdateScreen removes hard block on HyperOS/MiTV, adds direct install +"
                         + " multi-intent fallback + verified Download export");
