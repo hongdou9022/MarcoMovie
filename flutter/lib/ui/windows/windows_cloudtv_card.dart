@@ -45,7 +45,6 @@ class _CloudState extends State<WindowsCloudTvCard> {
       final result = await fn();
       if (mounted) {
         setState(() => message = result);
-        widget.onChanged();
       }
     } on CloudTvPreferenceConflict {
       if (!mounted) return;
@@ -75,86 +74,188 @@ class _CloudState extends State<WindowsCloudTvCard> {
           await service.resolvePreferenceConflict(decision);
           if (mounted) {
             setState(() => message = '冲突已处理');
-            widget.onChanged();
           }
         } catch (_) {
           if (mounted) setState(() => message = '没有完成同步；本机设置保留。');
         }
       }
+    } on CloudFailure catch (failure) {
+      if (mounted) setState(() => message = failure.message);
     } catch (_) {
       if (mounted) setState(() => message = '操作未成功，请检查登录状态、网络和服务地址。');
     } finally {
+      widget.onChanged();
       if (mounted) setState(() => busy = false);
     }
   }
 
+  void signIn() => act(() async {
+        final p = password.text;
+        password.clear();
+        await service.login(url.text, user.text, p);
+        return '已登录并同步 ${await service.sync()} 条线路';
+      });
+
+  void showDevices() => act(() async {
+        final owner = service.catalog!.owner;
+        final list = await service.devices();
+        if (!mounted) return '';
+        final id = await showDialog<String>(
+            context: context,
+            builder: (ctx) => SimpleDialog(
+                  title: const Text('登录设备'),
+                  children: [
+                    for (final d in list)
+                      ListTile(
+                        leading: const Icon(Icons.devices),
+                        title: Text(
+                            "${d['kind']} · ${d['id'].toString().split('-').first}"),
+                        subtitle: Text(
+                            '最近使用 ${DateTime.fromMillisecondsSinceEpoch(d['last_seen'] as int).toLocal().toString().split('.').first}'),
+                        trailing: d['id'] == service.deviceId
+                            ? const Text('本机')
+                            : d['revoked'] == 1 || d['revoked'] == true
+                                ? const Text('已移除')
+                                : TextButton(
+                                    onPressed: () =>
+                                        Navigator.pop(ctx, d['id']),
+                                    child: const Text('移除')),
+                      ),
+                  ],
+                ));
+        if (id == null || !mounted) return '';
+        final confirm = await showDialog<bool>(
+            context: context,
+            builder: (ctx) => AlertDialog(
+                    title: const Text('移除登录设备？'),
+                    content:
+                        Text('设备 ${id.split('-').first} 将退出账号，与它关联的配对也会解除。'),
+                    actions: [
+                      TextButton(
+                          onPressed: () => Navigator.pop(ctx),
+                          child: const Text('取消')),
+                      FilledButton(
+                          onPressed: () => Navigator.pop(ctx, true),
+                          child: const Text('移除')),
+                    ]));
+        if (confirm != true) return '';
+        try {
+          await service.revoke(id, owner);
+        } catch (_) {
+          if (service.catalog?.owner != owner) rethrow;
+          final verified = await service.devices();
+          if (verified.any((d) =>
+              d['id'] == id && d['revoked'] != 1 && d['revoked'] != true))
+            rethrow;
+        }
+        return '设备已移除';
+      });
+
+  void passwordDialog() => act(() async {
+        final owner = service.catalog!.owner;
+        String current = '', next = '';
+        final ok = await showDialog<bool>(
+            context: context,
+            builder: (ctx) => AlertDialog(
+                    title: const Text('修改后需要重新登录'),
+                    content: Column(mainAxisSize: MainAxisSize.min, children: [
+                      TextField(
+                          obscureText: true,
+                          onChanged: (s) => current = s,
+                          decoration: const InputDecoration(labelText: '当前密码')),
+                      TextField(
+                          obscureText: true,
+                          onChanged: (s) => next = s,
+                          decoration: const InputDecoration(
+                              labelText: '新密码（7 至 256 个字符）')),
+                    ]),
+                    actions: [
+                      TextButton(
+                          onPressed: () => Navigator.pop(ctx),
+                          child: const Text('取消')),
+                      FilledButton(
+                          onPressed: () => Navigator.pop(ctx, true),
+                          child: const Text('确认修改')),
+                    ]));
+        if (ok != true) return '';
+        await service.changePassword(current, next, owner);
+        return '密码已修改，请重新登录';
+      });
+
   @override
   Widget build(BuildContext context) => Card(
-    child: Padding(
-      padding: const EdgeInsets.all(20),
-      child: Column(
-        mainAxisSize: MainAxisSize.min,
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          Text(
-            'CloudTV 账号与托管订阅',
-            style: Theme.of(context).textTheme.titleLarge,
-          ),
-          const SizedBox(height: 12),
-          if (!service.loggedIn) ...[
-            TextField(
-              controller: url,
-              decoration: const InputDecoration(labelText: 'HTTPS 服务地址'),
-            ),
-            TextField(
-              controller: user,
-              decoration: const InputDecoration(labelText: '用户名'),
-            ),
-            TextField(
-              controller: password,
-              obscureText: true,
-              decoration: const InputDecoration(labelText: '密码'),
-            ),
-            ElevatedButton(
-              onPressed: busy
-                  ? null
-                  : () => act(() async {
-                      final p = password.text;
-                      password.clear();
-                      await service.login(url.text, user.text, p);
-                      final n = await service.sync();
-                      return '已登录并同步 $n 条线路';
-                    }),
-              child: const Text('登录'),
-            ),
-          ] else ...[
-            Text('当前账号：' + service.username),
-            Wrap(
-              spacing: 8,
-              children: [
-                ElevatedButton(
-                  onPressed: busy
-                      ? null
-                      : () =>
-                            act(() async => '已同步 ${await service.sync()} 条线路'),
-                  child: const Text('更新托管订阅'),
+        child: Padding(
+          padding: const EdgeInsets.all(20),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Text(
+                '账号与设备',
+                style: Theme.of(context).textTheme.titleLarge,
+              ),
+              const SizedBox(height: 12),
+              if (!service.loggedIn) ...[
+                const Text('使用大会员账号登录。登录后使用网站下发的点播和直播，原有本机资料单独保留。'),
+                TextField(
+                  controller: url,
+                  decoration: const InputDecoration(labelText: 'HTTPS 服务地址'),
                 ),
-                TextButton(
-                  onPressed: busy
-                      ? null
-                      : () => act(() async {
-                          await service.logout();
-                          return '已退出，手工订阅未变';
-                        }),
-                  child: const Text('退出账号'),
+                TextField(
+                  controller: user,
+                  decoration: const InputDecoration(labelText: '用户名'),
+                ),
+                TextField(
+                  controller: password,
+                  onSubmitted: (_) => signIn(),
+                  obscureText: true,
+                  decoration: const InputDecoration(labelText: '密码'),
+                ),
+                ElevatedButton(
+                  onPressed: busy ? null : signIn,
+                  child: const Text('登录'),
+                ),
+              ] else ...[
+                Text('大会员 · ${service.username}'),
+                Text(service.origin),
+                if (service.catalog case final profile?) ...[
+                  Text(
+                      '点播 ${profile.config.sites.length} · 直播 ${profile.config.lives.length}'),
+                  Text(profile.mediaStatus),
+                  Text(profile.driveStatus),
+                ],
+                Wrap(
+                  spacing: 8,
+                  children: [
+                    ElevatedButton(
+                      onPressed: busy
+                          ? null
+                          : () => act(
+                              () async => '已同步 ${await service.sync()} 条线路'),
+                      child: const Text('刷新网站订阅'),
+                    ),
+                    OutlinedButton(
+                        onPressed: busy ? null : showDevices,
+                        child: const Text('登录设备')),
+                    TextButton(
+                        onPressed: busy ? null : passwordDialog,
+                        child: const Text('修改密码')),
+                    TextButton(
+                      onPressed: busy
+                          ? null
+                          : () => act(() async {
+                                await service.logout();
+                                return '已退出，手工订阅未变';
+                              }),
+                      child: const Text('退出账号'),
+                    ),
+                  ],
                 ),
               ],
-            ),
-          ],
-          if (busy) const LinearProgressIndicator(),
-          if (message.isNotEmpty) Text(message),
-        ],
-      ),
-    ),
-  );
+              if (busy) const LinearProgressIndicator(),
+              if (message.isNotEmpty) Text(message),
+            ],
+          ),
+        ),
+      );
 }

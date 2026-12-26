@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'windows_catalog.dart';
 import 'dart:convert';
 import 'dart:io';
 import 'dart:isolate';
@@ -128,6 +129,19 @@ class _EpochTrackingPrefs implements SharedPreferences {
 
 /// Persistent preferences and backup serializer compatible with Android `Prefs.java`.
 class StorageService {
+  WindowsCatalog? _windowsCatalog;
+  WindowsCatalog? get windowsCatalog => Platform.isWindows ? _windowsCatalog : null;
+  void useWindowsCatalog(WindowsCatalog? value) {
+    if (!Platform.isWindows) return;
+    _windowsCatalog = value;
+    _invalidateConfigCache();
+    quarkAccounts.invalidate();
+    HeroArtworkCoordinator.instance.updateTmdbConfig(tmdbConfig);
+  }
+
+  Future<void> writeWindowsCache(String name, Map data) =>
+      _atomicWriteFile(name, jsonEncode(data));
+
   static const String syncSchema = 'marco-movie-sync';
   static const int syncVersion = 2;
   static const String defaultSyncFileName = 'marco-movie-sync.json';
@@ -464,6 +478,7 @@ class StorageService {
       QuarkAccountProvider(
         readCredential: () => getNetdiskCred('quark'),
         writeCredential: (value) async {
+          if (windowsCatalog?.drives.containsKey('quark') == true) return;
           await _writeSecret(keyQuarkCookie, value);
           unawaited(
             CatPawHost.instance
@@ -1231,7 +1246,7 @@ class StorageService {
     return _prefs.setString(keyWindowsCatalogViewMode, normalized);
   }
 
-  TmdbUserConfig get tmdbConfig => TmdbUserConfig(
+  TmdbUserConfig get tmdbConfig => windowsCatalog?.tmdb ?? TmdbUserConfig(
         enabled: _prefs.getBool(keyTmdbEnabled) ?? true,
         apiKey: (_prefs.getString(keyTmdbApiKey) ?? '').trim(),
         apiBaseUrl: TmdbUserConfig.normalizeBaseUrl(
@@ -1353,13 +1368,13 @@ class StorageService {
       await writeString(keyCmsAds, jsonEncode(config.ads), 'CMS 广告规则缓存');
     }
   }
-  String get quarkCookie =>
+  String get quarkCookie => windowsCatalog?.drives['quark'] ??
       _credentialCache[keyQuarkCookie] ?? _prefs.getString(keyQuarkCookie) ?? '';
-  String get ucCookie =>
+  String get ucCookie => windowsCatalog?.drives['uc'] ??
       _credentialCache[keyUcCookie] ?? _prefs.getString(keyUcCookie) ?? '';
-  String get baiduCookie =>
+  String get baiduCookie => windowsCatalog?.drives['baidu'] ??
       _credentialCache[keyBaiduCookie] ?? _prefs.getString(keyBaiduCookie) ?? '';
-  String get aliToken =>
+  String get aliToken => windowsCatalog?.drives['ali'] ??
       _credentialCache[keyAliToken] ?? _prefs.getString(keyAliToken) ?? '';
   List<String> get driveOrder {
     const defaults = defaultDriveOrder;
@@ -2730,6 +2745,8 @@ class StorageService {
   }
 
   CmsConfig? loadSavedConfig() {
+    final cloud = windowsCatalog;
+    if (cloud != null) return cloud.config;
     if (_cachedConfig != null) return _cachedConfig;
     final standaloneLives = getStandaloneLiveSources()
         .where((s) => s.enabled)
@@ -2853,7 +2870,8 @@ class StorageService {
   }
 
   CmsConfig? _loadImportedConfig() {
-    final subs = getSubscriptions().where((s) => s.enabled).toList();
+    final subs = getSubscriptions().where((s) => s.enabled &&
+        !(Platform.isWindows && s.id.startsWith('cloudtv-managed:'))).toList();
     final savedDepots = getSavedDepots();
     final aliases = _savedAliases();
     final owners = OhosRuntime.isOhos ? _historyOwners() : const <String, String>{};
@@ -3649,6 +3667,8 @@ class StorageService {
     return firstNonEmptyOrZero();
   }
   String getNetdiskCred(String driveKey) {
+    final managed = windowsCatalog?.drives[driveKey];
+    if (managed != null) return managed;
     switch (driveKey) {
       case 'quark':
         return quarkCookie;
@@ -5843,6 +5863,7 @@ class StorageService {
   }
 
   bool _isLocalOnlySubscription(SubscriptionEntry s) =>
+      (Platform.isWindows && s.id.startsWith('cloudtv-managed:')) ||
       _isLocalFileSubscription(s.url, s.rawContent) ||
       _isEmbyCloudSyncDisabled(s);
 

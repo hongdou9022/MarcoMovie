@@ -3105,7 +3105,7 @@ class _AdaptiveShellState extends State<AdaptiveShell>
     _windowsLiveChannel = null;
     final saved = widget.storage.loadSavedConfig();
     _config = saved;
-    if (saved != null && saved.sites.isNotEmpty) {
+    if (widget.storage.windowsCatalog == null && saved != null && saved.sites.isNotEmpty) {
       final visibleSites = saved.sites
           .where((s) => _privateSessionUnlocked || !s.isEffectivelyPrivate)
           .toList(growable: false);
@@ -4446,7 +4446,10 @@ class _AdaptiveShellState extends State<AdaptiveShell>
           client: widget.client,
           storage: widget.storage,
           initialSources: initialSources,
-          playOnOpen: playOnOpen,
+          playOnOpen: playOnOpen || (Platform.isWindows &&
+              site.subscriptionId.startsWith('cloudtv-managed:') &&
+              !CspBridge.isBannerNoticeSite(site) &&
+              !CuratedDiscoveryService.isCuratedSite(site)),
           initialPoster: painted,
         );
     final usePosterExpand =

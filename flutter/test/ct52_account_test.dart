@@ -1,0 +1,162 @@
+import 'dart:convert';
+import 'dart:io';
+import 'package:flutter_test/flutter_test.dart';
+import 'package:marco_movie/core/windows_catalog.dart';
+import 'package:marco_movie/core/cloudtv_windows.dart';
+import 'package:marco_movie/core/storage_service.dart';
+import 'package:marco_movie/core/secure_credential_store.dart';
+import 'package:shared_preferences/shared_preferences.dart';
+
+const live = {
+  'key': 'ct_live',
+  'name': '测试电视',
+  'url': 'https://live.invalid/list',
+  'ua': 'Player',
+  'epg': 'https://tv.invalid/program'
+};
+const vod = {
+  'key': 'ct_movie',
+  'name': '站点',
+  'api': 'https://vod.invalid/api',
+  'type': 1,
+  'searchable': 0
+};
+
+void main() {
+  TestWidgetsFlutterBinding.ensureInitialized();
+  test(
+      'managed registry validates whole response, scopes identities and retains live-only snapshots',
+      () {
+    final c = WindowsCatalog('owner');
+    void apply(List sites, List lives) =>
+        c.replace(jsonEncode({'sites': sites, 'lives': lives}), '"5"');
+    apply([vod], [live]);
+    expect(c.config.sites.single.key, 'ct@owner@ct_movie');
+    expect(c.config.sites.single.sourceKey, 'ct_movie');
+    expect(c.config.sites.single.searchable, isTrue);
+    apply([
+      {
+        ...vod,
+        'key': 'ct_b',
+        'ctAlternates': ['ct_movie', 'ct_unseen']
+      }
+    ], [
+      live
+    ]);
+    expect(c.aliases, {'ct_movie': 'ct_b'});
+    expect(
+        () => apply([
+              vod
+            ], [
+              {...live, 'key': 'ct_movie'}
+            ]),
+        throwsFormatException);
+    expect(c.config.sites.single.sourceKey, 'ct_b');
+    apply([], [live]);
+    expect(c.config.lives.single.headers['User-Agent'], 'Player');
+    expect(c.config.sites, isEmpty);
+    apply([], []);
+    expect(c.config.lives, isEmpty);
+  });
+  test('account, device, refresh, private settings, cache and logout',
+      () async {
+    final dir = await Directory.systemTemp.createTemp('ct52');
+    addTearDown(() => dir.delete(recursive: true));
+    SharedPreferences.setMockInitialValues({});
+    final vault = InMemorySecureCredentialStore();
+    final storage = StorageService(await SharedPreferences.getInstance(),
+        dataDirectory: dir, secureStore: vault);
+    var role = 'admin',
+        calls = 0,
+        loaded = false,
+        rotations = 0,
+        privateAllowed = false;
+    Future<CloudReply> request(String base, String method, String path,
+        Map<String, dynamic>? data, String? token,
+        {String? etag, String? ifMatch}) async {
+      CloudReply ok(Object value) => CloudReply(200, jsonEncode(value), '"1"');
+      if (path.endsWith('/login')) {
+        expect(data!['clientKind'], 'windows');
+        return ok({
+          'user': {'id': 'fixture', 'username': 'demo', 'role': role},
+          'accessToken': 'old',
+          'refreshToken': 'next',
+          'deviceId': 'desktop'
+        });
+      }
+      if (path.endsWith('/refresh')) {
+        rotations++;
+        return ok({'accessToken': 'valid', 'refreshToken': 'rotated'});
+      }
+      if (token == 'old') return const CloudReply(401, '{}', null);
+      expect(token, 'valid');
+      if (path.endsWith('/config')) {
+        if (loaded) {
+          expect(etag, '"1"');
+          return const CloudReply(304, '', null);
+        }
+        loaded = true;
+        return ok({
+          'sites': [],
+          'lives': [live]
+        });
+      }
+      if (path.endsWith('/device')) {
+        if (!privateAllowed)
+          return const CloudReply(403, '{"error":"wrong_device"}', null);
+        return ok({
+          'revision': 1,
+          'schemaVersion': 1,
+          'tmdb': {
+            'mode': 'enabled',
+            'apiKey': 'synthetic',
+            'language': 'zh-TW'
+          },
+          'drives': {'uc': 'synthetic-uc'}
+        });
+      }
+      if (path.endsWith('/devices'))
+        return ok([
+          {'id': 'desktop'},
+          {'id': 'pad'}
+        ]);
+      if (path.endsWith('/pad')) {
+        expect(method, 'DELETE');
+        calls++;
+        return ok({});
+      }
+      if (path.endsWith('/bootstrap'))
+        return ok({'fields': data!['fields'], 'revision': 1});
+      if (path.endsWith('/logout')) return ok({});
+      throw StateError(path);
+    }
+
+    final svc = CloudTvWindows(storage, request: request);
+    Future<void> login() =>
+        svc.login('https://test.invalid', 'demo', 'simulated');
+    await expectLater(login(), throwsA(isA<CloudFailure>()));
+    role = 'vip';
+    await login();
+    final owner = svc.catalog!.owner;
+    await Future.wait([svc.devices(), svc.devices()]);
+    expect(rotations, 1);
+    expect(await svc.sync(), 1);
+    expect(svc.catalog!.driveStatus, contains('Windows'));
+    privateAllowed = true;
+    expect(await svc.sync(), 1);
+    expect(storage.getNetdiskCred('uc'), 'synthetic-uc');
+    expect(storage.tmdbConfig.language, 'zh-TW');
+    expect(storage.loadSavedConfig()!.lives.single.name, '测试电视');
+    expect(storage.getSubscriptions(), isEmpty);
+    await expectLater(svc.revoke('desktop', owner), throwsStateError);
+    await svc.revoke('pad', owner);
+    expect(calls, 1);
+    await svc.logout();
+    expect(storage.getNetdiskCred('uc'), isEmpty);
+    expect(storage.windowsCatalog, isNull);
+    await login();
+    expect(svc.catalog!.config.lives, hasLength(1));
+    expect(svc.catalog!.drives, isEmpty);
+    await svc.logout();
+  }, skip: !Platform.isWindows);
+}

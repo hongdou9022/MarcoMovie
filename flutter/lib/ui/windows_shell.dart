@@ -2466,8 +2466,10 @@ extension _WindowsShell on _AdaptiveShellState {
     double rowGap = 16.0,
   }) {
     if (_windowsSettings == '背景与外观') return const WindowsAppearanceSettings();
-    if (_windowsSettings == 'CloudTV 账号') return WindowsCloudTvCard(storage: widget.storage, onChanged: () { if (mounted) _updateWindowsState(() {}); });
+    if (_windowsSettings == 'CloudTV 账号') return WindowsCloudTvCard(storage: widget.storage, onChanged: () { if (mounted) _reloadSavedConfig(bypassHomeSnapshot:true); });
     if (_windowsSettings == 'TMDB 与海报') {
+      final profile = widget.storage.windowsCatalog;
+      if (profile != null) return ListTile(title: const Text('网站影视元数据'),subtitle:Text(profile.mediaStatus));
       return WindowsTmdbSettingsCard(
         storage: widget.storage,
         onChanged: () {
