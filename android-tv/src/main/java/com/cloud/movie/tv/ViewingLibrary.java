@@ -2520,13 +2520,52 @@ final class ViewingLibrary {
         }
     }
 
+    // Most TV sources are plain whole-work bindings. Hold the original JSON
+    // only for the edition rules that need it, until the history has been built.
+    private static final class CardSource {
+        final String site, line, vod, sourceId, edition;
+        final JSONObject scoped;
+        private String address;
+
+        CardSource(String prefix, JSONObject value) throws JSONException {
+            line = value.getString("lineId");
+            site = prefix + line;
+            vod = value.getString("vodId");
+            sourceId = value.optString("sourceId");
+            edition = value.optString("editionId","main");
+            scoped = plainActive(value) ? null : value;
+        }
+
+        boolean covers(JSONObject history) {
+            if (!edition.equals(history.optString("editionId","main"))) return false;
+            String episode = history.optString("episodeId");
+            return scoped == null ? !episode.isEmpty() : TvSourceEdition.covers(scoped, episode);
+        }
+
+        String label() {
+            if (address == null) address = LibraryWire.label(site+"\n"+vod);
+            return address;
+        }
+
+        String mapping() throws JSONException {
+            JSONObject local = new JSONObject().put("vodId",vod).put("editionId",edition)
+                    .put("status",scoped.optString("status","active"));
+            if (scoped.has("scope")) local.put("scope",scoped.get("scope"));
+            if (scoped.has("mapping")) local.put("mapping",scoped.get("mapping"));
+            return local.toString();
+        }
+    }
+
+    private static final java.util.regex.Pattern EPISODE_KEY = java.util.regex.Pattern.compile("ep-[0-9]+");
+
     private void project()throws Exception{
         boolean historyChanged = false;
         boolean favoritesChanged = false;
         Set<String> availableSites=availableSiteKeys(a,owner);
         check();
         Map<String,JSONObject> titles=new HashMap<>(),history=new HashMap<>(),favorites=new HashMap<>();
-        Map<String,List<JSONObject>> sources=new HashMap<>();
+        Map<String,List<CardSource>> sources=new HashMap<>();
+        Set<String> rangedFavorites=new HashSet<>();
         TvManagedResumeBindings index = new TvManagedResumeBindings(owner, generation);
         try(Cursor c=db.rawQuery("SELECT kind,media,value FROM entity WHERE kind IN ('media','source','favorite','history') ORDER BY rev,k",null)){
             while(c.moveToNext()){
@@ -2534,15 +2573,23 @@ final class ViewingLibrary {
                 JSONObject v=new JSONObject(c.getString(2));
                 if(kind.equals("source")){
                     if(wireVersion!=2&&!"main".equals(v.getString("editionId")))continue;
-                    List<JSONObject> list=sources.get(media);
-                    if(list==null){list=new ArrayList<>();sources.put(media,list);}
-                    list.add(v);
                     if ("main".equals(v.optString("editionId", "main"))) {
                         String ref = v.getString("lineId") + "\n" + v.getString("vodId") + "\nmain";
                         index.add(ref, media, v.optString("sourceId"), plainActive(v));
                     }
-                }else if(kind.equals("media"))titles.put(media,v);
-                else if(kind.equals("history"))history.put(media,v);
+                    if(wireVersion==2){
+                        // Even a disputed or locally excluded season keeps its own favorite.
+                        JSONObject scope=v.optJSONObject("scope");
+                        if(scope!=null&&!"whole".equals(scope.optString("kind")))rangedFavorites.add(media);
+                        if("disputed".equals(v.optString("status")))continue;
+                    }
+                    List<CardSource> list=sources.get(media);
+                    if(list==null){list=new ArrayList<>(3);sources.put(media,list);}
+                    list.add(new CardSource(prefix,v));
+                }else if(kind.equals("media")){
+                    v.remove("profile"); // the TV cards only read title, year and external IDs
+                    titles.put(media,v);
+                }else if(kind.equals("history"))history.put(media,v);
                 else favorites.put(media,v);
             }
         }
@@ -2629,7 +2676,7 @@ final class ViewingLibrary {
                         if(other!=null&&!sameHistoryEpisode(row,other))pendingProgress.add(progress);
                     }
                     boolean pendingRow=raw.contains(pending+ref)||(!fav&&waitingCards.contains(row.optString("cloudMedia")))||
-                            (!fav&&pendingProgress.contains(pending+key("progress",site,id)));
+                            (!fav&&!pendingProgress.isEmpty()&&pendingProgress.contains(pending+key("progress",site,id)));
                     if(pendingRow||!LibraryWire.safe(id,256)||!raw.contains(setting+"seen."+ref)){
                         keep.add(ref);visible.add(row);
                         if(!fav&&!otherEpisodes.isEmpty()){
@@ -2647,25 +2694,24 @@ final class ViewingLibrary {
                 Map<String,Long> order=new HashMap<>();
                 for(String media:items.keySet()){
                     JSONObject v=items.get(media),title=titles.get(media);
-                    List<JSONObject> list=sources.get(media);
                     if(title==null)continue;
+                    List<CardSource> list=sources.get(media);
                     if(wireVersion==2 && list!=null){
-                        List<JSONObject> candidates=new ArrayList<>();
-                        for(JSONObject src:list){
-                            JSONObject scope=src.optJSONObject("scope");
-                            if(fav&&scope!=null&&!"whole".equals(scope.optString("kind"))){
-                                // A remote-control favorite is for the selected subject, even if a second season uses this VOD.
-                                candidates.clear();
-                                break;
+                        if(fav&&rangedFavorites.contains(media))list=null;
+                        else {
+                            List<CardSource> candidates=new ArrayList<>(list.size());
+                            for(CardSource src:list){
+                                if(raw.getBoolean(setting+"excluded."+src.sourceId,false))continue;
+                                if(fav||src.covers(v))candidates.add(src);
                             }
-                            if("disputed".equals(src.optString("status"))||raw.getBoolean(setting+"excluded."+src.optString("sourceId"),false))continue;
-                            if(fav||(src.optString("editionId","main").equals(v.optString("editionId","main"))
-                                    &&TvSourceEdition.covers(src,v.optString("episodeId"))))candidates.add(src);
+                            list=candidates;
                         }
-                        list=candidates;
                     }
                     if(list==null||list.isEmpty()){
-                        if(wireVersion==2){String site=prefix+"library-only",ref=key(kind,site,media);JSONObject row=cache.get(ref);
+                        if(wireVersion==2){
+                            String site=prefix+"library-only",label=LibraryWire.label(site+"\n"+media);
+                            String ref=kind+"."+label;
+                            JSONObject row=cache.get(ref);
                             // Keep the fields of an unresolved local card as well as its list entry.
                             if(keep.contains(ref)||raw.contains(pending+ref))continue;
                             if(row==null)row=new JSONObject().put("site",site).put("id",media).put("poster",LibraryPoster.cached(raw,owner,site,media));
@@ -2676,12 +2722,12 @@ final class ViewingLibrary {
                             long sort;
                             if(fav){
                                 int rank=v.optInt("pinnedRank");
-                                ed.putInt(setting+key("rank",site,media),rank);
+                                ed.putInt(setting+"rank."+label,rank);
                                 sort=rank==0?v.optLong("addedAt"):Long.MAX_VALUE-rank;
                             }else{
                                 String episode=v.optString("episodeId");
                                 sort=v.optLong("watchedAt");
-                                historyChanged |= projectHidden(ed, setting+key("hidden",site,media), v);
+                                historyChanged |= projectHidden(ed, setting+"hidden."+label, v);
                                 row.put("cloudEpisode",episode).put("episode",episode).put("updated",sort);
                                 progressBatch.card(row, media, v.optString("editionId","main"), episode);
                             }
@@ -2691,20 +2737,21 @@ final class ViewingLibrary {
                         }continue;
                     }
                     if(wireVersion!=2&&!fav&&!"main".equals(v.optString("editionId")))continue;
-                    JSONObject src=null;
+                    CardSource src=null;
                     JSONObject last=history.get(media);
                     String lastLine=last==null?"":last.optString("lineId");
                     boolean pendingMedia=!fav&&waitingCards.contains(media);
-                    for(JSONObject candidate:list){
-                        String site=prefix+candidate.getString("lineId"),id=candidate.getString("vodId");
-                        String ref=key(kind,site,id);
-                        if(!fav&&!plainActive(candidate)&&raw.contains(pending+key(kind,site,id+"\n"+media)))pendingMedia=true;
-                        if(raw.contains(pending+ref)||(!fav&&pendingProgress.contains(pending+key("progress",site,id))))
+                    for(CardSource candidate:list){
+                        String ref=kind+"."+candidate.label();
+                        if(!fav && candidate.scoped!=null && raw.contains(pending+key(kind,candidate.site,candidate.vod+"\n"+media)))
                             pendingMedia=true;
-                        if(last!=null&&last.optString("sourceId").equals(candidate.optString("sourceId"))){
+                        if(raw.contains(pending+ref)||(!fav&&!pendingProgress.isEmpty()
+                                && pendingProgress.contains(pending+"progress."+candidate.label())))
+                            pendingMedia=true;
+                        if(last!=null&&last.optString("sourceId").equals(candidate.sourceId)){
                             src=candidate;
-                        }else if(candidate.getString("lineId").equals(lastLine)){
-                            if(src==null||!lastLine.equals(src.optString("lineId")))src=candidate;
+                        }else if(candidate.line.equals(lastLine)){
+                            if(src==null||!lastLine.equals(src.line))src=candidate;
                         }else if(src==null&&cache.containsKey(ref))src=candidate;
                     }
                     // A pending action on any binding owns the local projection of this media.
@@ -2714,13 +2761,13 @@ final class ViewingLibrary {
                         continue;
                     }
                     if(src==null)src=list.get(0);
-                    if(!availableSites.contains(prefix+src.getString("lineId"))){
-                        for(JSONObject candidate:list)if(availableSites.contains(prefix+candidate.getString("lineId"))){
-                            src=candidate;
-                        }
+                    if(!availableSites.contains(src.site)){
+                        for(CardSource candidate:list)if(availableSites.contains(candidate.site))src=candidate;
                     }
-                    String site=prefix+src.getString("lineId"),id=src.getString("vodId"),ref=key(kind,site,id);
-                    if(wireVersion==2 && !fav && !plainActive(src))ref=key(kind,site,id+"\n"+media);
+                    String site=src.site,id=src.vod;
+                    boolean mapped=wireVersion==2 && !fav && src.scoped!=null;
+                    String label=mapped?LibraryWire.label(site+"\n"+id+"\n"+media):src.label();
+                    String ref=kind+"."+label;
                     if(raw.contains(pending+ref))continue;
                     ed.putBoolean(setting+"seen."+ref,true);
                     JSONObject row=cache.get(ref);
@@ -2733,18 +2780,18 @@ final class ViewingLibrary {
                     if(ids!=null&&ids.has("douban"))row.put("doubanId",ids.getString("douban"));
                     if(fav){
                         int rank=v.optInt("pinnedRank",0);
-                        ed.putInt(setting+key("rank",site,id),rank);
+                        ed.putInt(setting+"rank."+label,rank);
                         order.put(ref,rank>0?Long.MAX_VALUE-rank:v.getLong("addedAt"));
                     }else{
                         row.put("cloudEdition",v.optString("editionId","main")).put("cloudMedia",media);
-                        if(wireVersion==2&&!plainActive(src)){JSONObject local=new JSONObject().put("vodId",src.getString("vodId")).put("editionId",src.optString("editionId","main")).put("status",src.optString("status","active"));for(String f:new String[]{"scope","mapping"})if(src.has(f))local.put(f,src.get(f));row.put("cloudMapping",local.toString());}else row.remove("cloudMapping");
-                        ed.putBoolean(setting+"redirect."+ref,!lastLine.equals(src.getString("lineId")));
-                        historyChanged |= projectHidden(ed, setting+cardRef("hidden",row), v);
+                        if(mapped)row.put("cloudMapping",src.mapping());else row.remove("cloudMapping");
+                        ed.putBoolean(setting+"redirect."+ref,!lastLine.equals(src.line));
+                        historyChanged |= projectHidden(ed, setting+"hidden."+label, v);
                         String ep=v.getString("episodeId");
                         row.put("cloudEpisode",ep);
-                        if(!LibraryWire.episode(row).equals(ep)){
-
-                            row.put("episode",ep.matches("ep-[0-9]+")?"第"+ep.substring(3)+"集":ep.startsWith("local-")?"":ep).put("index",0).put("line","");
+                        // A fresh card has no episode label. Only a local key could match it.
+                        if((!row.has("episode")&&!ep.startsWith("local-")) || !LibraryWire.episode(row).equals(ep)){
+                            row.put("episode",EPISODE_KEY.matcher(ep).matches()?"第"+ep.substring(3)+"集":ep.startsWith("local-")?"":ep).put("index",0).put("line","");
                         }
                         row.put("updated",v.getLong("watchedAt"));
                         progressBatch.card(row, media, v.optString("editionId","main"), ep);
@@ -2753,6 +2800,8 @@ final class ViewingLibrary {
                     if(!keep.contains(ref))visible.add(row);
                 }
                 progressBatch.flush();
+                items.clear();
+                if(!fav){sources.clear();titles.clear();}
                 sortProjectedCards(visible, kind, order, System.currentTimeMillis());
                 for(JSONObject row:visible)out.put(row);
                 String projected = out.toString();
