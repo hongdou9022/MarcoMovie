@@ -45,10 +45,21 @@ public final class TvLiveCatalogRecoveryChecks {
             if ("retry".equals(action)) action = n == 1 ? "cut"
                     : "identity".equals(request.getRequestHeaders().getFirst("Accept-Encoding"))
                             ? "ok" : "offline";
+            if ("resume".equals(action)) {
+                boolean partial = request.getRequestHeaders().containsKey("Range")
+                        || request.getRequestHeaders().containsKey("If-Range");
+                action = n == 1 || partial ? "206" : "new";
+            }
             if ("retry-format".equals(action)) action = n == 1 ? "dangling" : "ok";
             if ("crc-retry".equals(action))
                 action = n == 1 ? "gzip-crc"
                         : "identity".equals(request.getRequestHeaders().getFirst("Accept-Encoding")) ? "new" : "offline";
+            if ("before-status".equals(action)
+                    && !"identity".equals(request.getRequestHeaders().getFirst("Accept-Encoding"))) return;
+            if ("denied".equals(action) || path.startsWith("/refused")) {
+                request.sendResponseHeaders(403, -1);
+                return;
+            }
             if ("offline".equals(action)) {
                 request.sendResponseHeaders(503, -1);
                 return;
@@ -60,6 +71,8 @@ public final class TvLiveCatalogRecoveryChecks {
                     : "{\"epg_data\":[{\"start\":\"12:00\",\"end\":\"12:30\",\"title\":\"恢复\"}]}";
             if ("/healthy".equals(path))
                 body = body.replace("CCTV-1", "CCTV-3").replace("CCTV-2", "CCTV-4");
+            if ("/invalid".equals(path)) body = "<tv><private>";
+            if ("/stale".equals(path)) body = GUIDE.replace("20261211", "20001211");
             if ("dangling".equals(action)) body += "#EXTINF:-1,Missing\n";
             if ("xml-cut".equals(action)) body = GUIDE.replace("</tv>", "");
             if ("xml-bad".equals(action)) body = GUIDE.replace("</title>", "");
@@ -130,6 +143,13 @@ public final class TvLiveCatalogRecoveryChecks {
             check(result.channelCount() == 2 && requests.get() == ("retry".equals(kind) ? 2 : 1),
                     "TV complete response " + kind);
         }
+        LiveCatalog.Source bounded = source.copy();
+        bounded.headers.put("range", "bytes=5-");
+        bounded.headers.put("if-range", "opaque");
+        scenario("resume");
+        check(LiveCatalog.load(bounded).groups.get(0).channels.get(1).streams.get(0).url.endsWith("v2.ts")
+                        && requests.get() == 2 && bounded.headers.containsKey("range"),
+                "TV recovery starts a full GET even if the source provided a media range");
         scenario("classic");
         check(LiveCatalog.load(source).channelCount() == 2, "TV reads CR-separated EXTINF entries");
         scenario("crc-retry");
@@ -221,9 +241,15 @@ public final class TvLiveCatalogRecoveryChecks {
         long now = Instant.parse("2026-12-11T11:00:00Z").toEpochMilli();
         java.lang.reflect.Method publish = LiveController.class.getDeclaredMethod("publishEpg",
                 MainActivity.class, LiveSession.class, String.class, LiveEpgService.Request.class,
-                String.class, LiveEpgService.Guide.class, boolean.class);
+                String.class, LiveEpgService.Guide.class, boolean.class, LiveEpgService.Issue.class);
         publish.setAccessible(true);
         LiveEpgService.Guide[] observed = new LiveEpgService.Guide[1];
+        LiveEpgService.Request denied = new LiveEpgService.Request(url, Collections.emptyMap(), null);
+        session.beginEpgRequest(denied, null);
+        publish.invoke(null, a, session, session.source.selectionKey(), denied, snapshot.cacheKey(), null,
+                true, LiveEpgService.Issue.REFUSED);
+        check(session.epgLoadFailed && session.missingProgramme().contains("拒绝")
+                && session.epgIssue.label.contains("授权"), "TV refusal reaches the inspector and dialog");
         LiveEpgService.Guide preview = null;
         for (String state : new String[] {"empty-guide", "gzip-preview", "ok", "later-preview"}) {
             LiveEpgService.Request request = new LiveEpgService.Request(url, Collections.emptyMap(), null);
@@ -234,7 +260,10 @@ public final class TvLiveCatalogRecoveryChecks {
             scenario(state);
             LiveEpgService.Guide fresh = "later-preview".equals(state) ? preview
                     : LiveEpgService.refresh(url, Collections.emptyMap(), null, now);
-            publish.invoke(null, a, session, session.source.selectionKey(), request, snapshot.cacheKey(), fresh, true);
+            publish.invoke(null, a, session, session.source.selectionKey(), request, snapshot.cacheKey(), fresh, true, null);
+            publish.invoke(null, a, session, session.source.selectionKey(), denied, snapshot.cacheKey(), null,
+                    true, LiveEpgService.Issue.REFUSED);
+            check(session.epgIssue == null, "superseded refusal cannot replace " + state);
             check(observed[0] == session.epgGuide && !session.epgLoading && !session.epgLoadFailed,
                     "TV callback completes with current guide after " + state);
             if ("empty-guide".equals(state)) {
@@ -254,6 +283,16 @@ public final class TvLiveCatalogRecoveryChecks {
                         "complete guide replaces the preview and survives a later preview");
             }
         }
+        LiveEpgService.Guide original = session.epgGuide;
+        LiveCatalog.Channel absent = new LiveCatalog.Channel();
+        absent.name = "CCTV-12";
+        LiveEpgService.Guide unrelated = LiveEpgService.refresh(url, Collections.emptyMap(), null, now, absent);
+        LiveEpgService.Request other = new LiveEpgService.Request(url, Collections.emptyMap(), null);
+        session.beginEpgRequest(other, null);
+        publish.invoke(null, a, session, session.source.selectionKey(), other, snapshot.cacheKey(), unrelated, true, null);
+        check(unrelated.unmatched && session.epgGuide == original
+                        && LiveController.peekCachedGuide(a, session.source) == original,
+                "unmatched manual response leaves a complete TV session and cache intact");
         a.liveSession = null;
     }
 
@@ -367,6 +406,115 @@ public final class TvLiveCatalogRecoveryChecks {
                 "reconnected TV can fetch a fresh schedule");
     }
 
+    private static void diagnostics(File cache) throws Exception {
+        java.util.List<?> events = (java.util.List<?>) Class.forName("android.util.Log").getField("events").get(null);
+        check(events.isEmpty(), "TV live diagnostics default off");
+        System.setProperty("ct60.tv", "true");
+        LiveCatalog.Source source = LiveCatalog.sources(website(true).raw, "").get(0);
+        try {
+            source.url += "?private=secret";
+            source.headers.put("Authorization", "secret");
+            scenario("before-status");
+            LiveCatalog.Catalog full = LiveCatalog.load(source);
+            String output = events.toString();
+            check(full.channelCount() == 2 && output.contains("stage=STATUS reason=EOF")
+                    && output.contains("status=200 retry=1"), "real TV adapter retries before status");
+            for (String kind : new String[] {"cut", "gzip-crc", "dangling", "charset"}) {
+                scenario(kind);
+                try {
+                    LiveCatalog.load(source);
+                    throw new AssertionError("TV accepted damaged content");
+                } catch (IOException expected) {
+                    check(!LiveCatalog.loadFailure(expected).contains("secret")
+                            && !LiveCatalog.loadFailure(expected).contains("响应前"), "sanitized body failure notice");
+                }
+            }
+            long now = Instant.parse("2026-12-11T11:00:00Z").toEpochMilli();
+            String first = base + "refused1";
+            String pair = first + "," + base + "refused2";
+            for (String other : new String[] {"refused2", "invalid", "empty", "finance"}) {
+                scenario("ok");
+                try {
+                    LiveEpgService.Guide result = LiveEpgService.refresh(first + "," + base + other,
+                            Collections.emptyMap(), cache, now);
+                    check(("empty".equals(other) && result.isEmpty()) || ("finance".equals(other) && !result.isEmpty()),
+                            "a valid alternate wins over a 403");
+                    result.reportCoverage(full, now);
+                    result.reportCoverage(full, now + 4 * 3600_000L);
+                } catch (LiveEpgService.GuideFailure failure) {
+                    check(("refused2".equals(other) && failure.issue == LiveEpgService.Issue.REFUSED
+                            && failure.issue.label.contains("授权")) || ("invalid".equals(other)
+                            && failure.issue == LiveEpgService.Issue.PARTIAL), "all refusals vs mixed failure");
+                }
+                check(requests.get() == 2, "TV does not probe rejected guides with different headers");
+            }
+            LiveEpgService.Flights flights = new LiveEpgService.Flights();
+            LiveEpgService.Request request = new LiveEpgService.Request(pair, Collections.emptyMap(), null);
+            AtomicInteger replies = new AtomicInteger();
+            LiveEpgService.Flights.Receiver verify = (guide, complete, issue) -> {
+                if (guide == null && complete && issue == LiveEpgService.Issue.REFUSED) replies.incrementAndGet();
+            };
+            check(flights.join(request, verify) && !flights.join(request, verify), "TV guide errors coalesce");
+            LiveEpgService.loadWithOutcome(null,
+                    () -> LiveEpgService.refresh(pair, Collections.emptyMap(), cache, now),
+                    (guide, complete, issue) -> flights.publish(request, guide, complete, issue));
+            check(replies.get() == 2, "both waiting sessions receive a typed refusal");
+            try {
+                LiveEpgService.refresh(base + "invalid", Collections.emptyMap(), cache, now);
+                throw new AssertionError("malformed TV guide accepted");
+            } catch (LiveEpgService.GuideFailure failure) {
+                check(failure.issue == LiveEpgService.Issue.FORMAT, "format failure independent of refusal");
+            }
+            check(LiveEpgService.parseXmltv("<tv><programme channel='hidden'/></tv>".getBytes(StandardCharsets.UTF_8), now)
+                    .emptyNotice().contains("无效"), "invalid TV rows are not a date miss");
+            check(LiveEpgService.refresh(base + "stale", Collections.emptyMap(), cache, now).emptyNotice().contains("时段"),
+                    "stale programmes outside supported window");
+            String url = base + "guide";
+            LiveEpgService.Guide good = LiveEpgService.refresh(url, Collections.emptyMap(), cache, now);
+            good.reportCoverage(full, now);
+            scenario("denied");
+            try {
+                LiveEpgService.refresh(url, Collections.emptyMap(), cache, now + 1);
+                throw new AssertionError("TV 403 expected");
+            } catch (LiveEpgService.GuideFailure failure) {
+                check(failure.issue == LiveEpgService.Issue.REFUSED && requests.get() == 1
+                        && LiveEpgService.peekMemoryCached(url, now + 2) == good
+                        && !LiveEpgService.readCached(url, cache, now + 2).isEmpty(),
+                        "TV preserves complete RAM and disk after denial");
+            }
+            scenario("new");
+            check("更新节目".equals(LiveEpgService.refresh(url, Collections.emptyMap(), cache, now + 3)
+                    .currentProgram("news", "", "", now).title), "manual XMLTV refresh after recovery");
+            for (String marker : new String[] {"{date}", "%7Bdate%7D"}) {
+                String template = base + "daily?date=" + marker;
+                scenario("206");
+                check(!LiveEpgService.fetchChannelProgramsResult(template, "cctv1.cn", "CCTV1", "CCTV-1",
+                        now, Collections.emptyMap(), true).success && requests.get() == 2,
+                        "date-only template has exactly one retry across three aliases");
+                scenario("denied");
+                LiveEpgService.ChannelProgramsResult rejected = LiveEpgService.fetchChannelProgramsResult(
+                        template, "cctv1.cn", "CCTV1", "CCTV-1", now, Collections.emptyMap(), true);
+                check(!rejected.success && rejected.error.contains("拒绝") && requests.get() == 1,
+                        "per-day denial stops alias probing");
+            }
+            output = events.toString();
+            for (String required : new String[] {"stage=BODY", "stage=HTTP_GZIP", "stage=CHARSET",
+                    "stage=FORMAT", "status=403", "state=REFUSED", "state=PARTIAL", "state=FORMAT",
+                    "state=EMPTY", "state=OUTSIDE_WINDOW", "state=INVALID_ROWS", "state=UNMATCHED",
+                    "state=NO_CURRENT", "checked=2 matched=1 current=1"})
+                check(output.contains(required), "TV diagnostic " + required);
+            for (String forbidden : new String[] {base, "http", "secret", "private", "Authorization", "CCTV",
+                    "完整节目", "更新节目", "财经", "news", "refused1", "Exception", "<tv"})
+                check(!output.contains(forbidden), "TV diagnostics avoid all provider and request content");
+        } finally {
+            System.clearProperty("ct60.tv");
+        }
+        int size = events.size();
+        scenario("ok");
+        LiveCatalog.load(source);
+        check(events.size() == size, "TV log level changes take effect immediately");
+    }
+
     public static void main(String[] args) throws Exception {
         HttpServer server = HttpServer.create(new InetSocketAddress("127.0.0.1", 0), 0);
         base = "http://127.0.0.1:" + server.getAddress().getPort() + "/";
@@ -375,6 +523,7 @@ public final class TvLiveCatalogRecoveryChecks {
         try {
             catalog();
             guide(new File(args[0]));
+            diagnostics(new File(args[0]));
             System.out.println("TvLiveCatalogRecoveryChecks " + passed + " passed");
         } finally {
             server.stop(0);

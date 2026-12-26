@@ -10,6 +10,18 @@ class Handler(BaseHTTPRequestHandler):
         raw=json.dumps(payload).encode('utf-8')
         self.send_response(200);self.send_header('Content-Type','application/json; charset=utf-8');self.send_header('Content-Length',str(len(raw)));self.end_headers();self.wfile.write(raw)
     def do_GET(self):
+        if self.path.startswith("/unfinished"):
+            recovered = self.path.endswith("recover") and self.headers.get("Accept-Encoding") == "identity"
+            body = b"One,first.ts\nTwo,second.ts\n" if recovered else b"Discarded,partial.ts\n"
+            self.send_response(200)
+            self.send_header("Connection", "close")
+            self.send_header("Transfer-Encoding", "chunked")
+            self.end_headers()
+            self.wfile.write(b"%x\r\n%s\r\n" % (len(body), body))
+            if recovered:
+                self.wfile.write(b"0\r\n\r\n")
+            self.close_connection = True
+            return
         if self.path=='/cross':self.send_response(302);self.send_header('Location',f'http://localhost:{self.server.server_port}/headers');self.end_headers()
         elif self.path=='/headers' and (self.headers.get('Authorization') or self.headers.get('Cookie')):self.send_response(403);self.end_headers()
         elif self.path=='/slow':time.sleep(6);self.send_response(503);self.end_headers()

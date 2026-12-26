@@ -39,6 +39,7 @@ public final class TvLiveEpgRecoveryChecks {
         Object dialog = allocate(TvLiveEpgDialog.class);
         Set<Integer> fetched = new HashSet<>();
         field(dialog, "diypFetchedDays", fetched);
+        field(dialog, "refusedDays", new HashSet<Integer>());
         for (String name : new String[] {"diypPendingDays", "diypFailedDays"}) {
             try { field(dialog, name, new HashSet<Integer>()); }
             catch (NoSuchFieldException beforeFix) { }
@@ -71,6 +72,12 @@ public final class TvLiveEpgRecoveryChecks {
         call(dialog, "completePerChannelDay", new Class<?>[] {int.class, LiveEpgService.ChannelProgramsResult.class},
                 2, LiveEpgService.ChannelProgramsResult.failure("failed"));
         check(!fetched.contains(2), "a failed refresh removes completed status so recovery remains possible");
+        call(dialog, "completePerChannelDay", new Class<?>[] {int.class, LiveEpgService.ChannelProgramsResult.class},
+                2, LiveEpgService.ChannelProgramsResult.failure(LiveEpgService.Issue.REFUSED.label));
+        check(((String) call(dialog, "perChannelDayMessage", new Class<?>[] {int.class}, 2)).contains("授权"),
+                "rejected schedule offers an authorized alternative and a manual retry");
+        check((Boolean) call(dialog, "beginPerChannelDay", new Class<?>[] {int.class, boolean.class}, 2, true),
+                "manual retry still works after a denial");
         LiveEpgService.Guide guide = new LiveEpgService.Guide();
         check(TvLiveEpgDialog.scheduleStatus(false, false, false, null, null, true).contains("未提供"),
                 "missing declaration is a distinct state");

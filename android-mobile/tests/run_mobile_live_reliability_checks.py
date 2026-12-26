@@ -28,6 +28,18 @@ def main():
             classes_dir=work_dir / "classes",
             extra_runtime_stubs={
                 "android/app/Activity.java": CACHE_STUB,
+                "android/util/Log.java": """package android.util;
+public final class Log {
+    public static final java.util.List<String> events = new java.util.concurrent.CopyOnWriteArrayList<>();
+    public static boolean isLoggable(String tag, int level) {
+        return "CloudTVLive".equals(tag) && level == 3 && Boolean.getBoolean("ct60.mobile");
+    }
+    public static int d(String tag, String event) {
+        if ("CloudTVLive".equals(tag)) events.add(event);
+        return 0;
+    }
+}
+""",
                 "android/os/Handler.java": """package android.os;
 public class Handler {
     public boolean post(Runnable work) { work.run(); return true; }
