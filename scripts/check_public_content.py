@@ -65,6 +65,15 @@ _REFERENCE_URLS = {
         'https://qrcodeapi.115.com', 'https://login.123pan.com/api/user/qr-code', 'https://www.123pan.com/',
     },
     'web/tests/drive-qr-fixtures.mjs': {'https://115.com/scan/fixture', 'https://yun.123pan.cn/wx-app-login.html'},
+    # The Go handlers use the same fixed QR endpoints as their Worker counterparts.
+    'web-go/drive_qr_uctv.go': {
+        'https://open-api-drive.uc.cn', 'https://api.extscreen.com/ucdrive/token',
+    },
+    'web-go/drive_qr_cloud.go': {'https://pc-api.uc.cn/1/clouddrive/config?pr=UCBrowser&fr=pc'},
+    'web-go/drive_qr_pan.go': {
+        'https://qrcodeapi.115.com', 'https://login.123pan.com/api/user/qr-code', 'https://www.123pan.com/',
+    },
+    'web-go/drive_settings_test.go': {'https://yun.123pan.cn/wx-app-login.html'},
     # Offline checks of the download host boundary and HTTP rejection for website credentials.
     'android-mobile/tests/MobileWebsiteDriveChecks.java': {
         'http://dl.quark.cn/file','https://dl.quark.cn/file','https://dl.quark.cn/hls','https://dl.uc.cn/file',
