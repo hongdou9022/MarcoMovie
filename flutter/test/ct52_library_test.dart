@@ -7,6 +7,7 @@ import 'package:marco_movie/core/cloudtv_windows.dart';
 import 'package:marco_movie/core/models.dart';
 import 'package:marco_movie/core/windows_catalog.dart';
 import 'package:marco_movie/core/windows_library.dart';
+import 'package:marco_movie/core/windows_episode_map.dart';
 
 WindowsCatalog profile() => WindowsCatalog('owner')
   ..replace(
@@ -35,6 +36,185 @@ WatchHistoryEntry h(int position,
         updated: position);
 
 void main() {
+  test(
+      'scope editor accepts multi-season and date series, rejects overlap and different cuts',
+      () {
+    Json media(int i, {String id = '77', String cut = 'cut'}) => {
+          'mediaId': 'film-$i',
+          'revision': i,
+          'season': i,
+          'mediaType': 'series',
+          'externalIds': {'tmdb': id},
+          'profile': {
+            'idProvenance': {
+              'tmdb': {'type': 'series', 'method': 'manual'}
+            },
+            'editions': [
+              {'editionId': 'extra', 'kind': cut, 'label': '特别版'}
+            ]
+          }
+        };
+    final source = <String, dynamic>{'mediaId': 'film-1', 'editionId': 'extra'};
+    final parts = WindowsSourceRules.split(
+        source, 'season', [for (int i = 1; i <= 5; i++) (media(i), '$i')]);
+    expect(parts.length, 5);
+    final season = parts[1];
+    final next = WindowsSourceRules.mapping(
+        season, media(2), '2-8 2 4', 's02-e001 s02-e002');
+    expect(WindowsEpisodeMap.canonical({...season, 'mapping': next}, 's02e08'),
+        's02-e010');
+    for (final other in [
+      media(2, id: '78'),
+      media(2, cut: 'extended'),
+      media(3)
+    ]) {
+      expect(
+          () => WindowsSourceRules.split(
+              source, 'season', [(media(1), '1'), (other, '2')]),
+          throwsFormatException);
+    }
+    expect(
+        () => WindowsSourceRules.split(source, 'absolute',
+            [(media(1), '1-13 1 1'), (media(2), '13-21 2 1')]),
+        throwsFormatException);
+    expect(
+        () => WindowsSourceRules.mapping(
+            season, media(2), '1-12 2 1', 's02-e004 s02-e008'),
+        throwsFormatException);
+    expect(
+        () => WindowsSourceRules.mapping(
+            season, media(2), '1-12 2 1\n14-26 2 11', ''),
+        throwsFormatException);
+    final dates = WindowsSourceRules.split(source, 'date',
+        [(media(1), '20250101-20251231'), (media(2), '20260101-20261231')]);
+    final date = {
+      ...dates.last,
+      'mapping': WindowsSourceRules.mapping(
+          dates.last, media(2), '', '20261218-a s02-e008\n20261218-b s02-e009')
+    };
+    expect(WindowsEpisodeMap.canonical(date, 'd20261218-a'), 's02-e008');
+    expect(WindowsEpisodeMap.local(date, 's02-e009'), 'd20261218-b');
+    expect(WindowsEpisodeMap.canonical(date, 'd20261219-a'), isNull);
+    expect(
+        () => WindowsSourceRules.mapping(
+            dates.last, media(2), '', '20260229-a s02-e008'),
+        throwsFormatException);
+    expect(
+        () => WindowsSourceRules.split(source, 'date',
+            [(media(1), '20250101-20251231'), (media(2), '20251231-20261231')]),
+        throwsFormatException);
+  });
+
+  test(
+      'large paged snapshots publish only complete history and survive reopening',
+      () async {
+    const count = 5000;
+    int pages = 0;
+    late Json saved;
+    final lib = WindowsLibrary(profile(), (data) async {
+      saved = data;
+    }, () {});
+    await lib.sync((method, path, data, {schema, ifMatch}) async {
+      CloudReply reply(Json body) => CloudReply(200, jsonEncode(body), null);
+      if (path.endsWith('capabilities')) {
+        return reply({
+          'librarySync': {'enabled': true}
+        });
+      }
+      if (path.endsWith('state')) {
+        return reply({'deviceSeq': 0, 'revision': 9, 'minRevision': 0});
+      }
+      if (path.endsWith('/sync')) {
+        return reply({
+          'schemaVersion': 1,
+          'changes': [],
+          'hasMore': false,
+          'nextCursor': 9
+        });
+      }
+      expect(lib.history, isEmpty);
+      final from = pages++ * 25, end = from + 25;
+      final changes = <Json>[];
+      void row(String kind, String key, Json value) => changes
+          .add({'kind': kind, 'revision': 9, 'key': key, 'value': value});
+      for (int i = from; i < end; i++) {
+        final base = <String, dynamic>{
+          'mediaId': 'm$i',
+          'editionId': 'main',
+          'episodeId': 'ep-3'
+        };
+        row('media', 'm$i', {'mediaId': 'm$i', 'title': '示例 $i'});
+        row('source', 's$i', {
+          'mediaId': 'm$i',
+          'sourceId': 's$i',
+          'lineId': 'movie',
+          'vodId': 'v$i',
+          'editionId': 'main'
+        });
+        row('history', 'm$i', {...base, 'lineId': 'movie', 'watchedAt': i});
+        row('progress', 'p$i', {
+          ...base,
+          'progressId': 'p$i',
+          'positionMs': i + 1000,
+          'durationMs': 50000
+        });
+      }
+      return reply({
+        'schemaVersion': 1,
+        'changes': changes,
+        'hasMore': end < count,
+        if (end < count) 'nextPage': 'p$end',
+        if (end == count) 'nextCursor': 9
+      });
+    }, 'fixture');
+    expect(pages, 200, reason: lib.status);
+    expect(lib.history, hasLength(count));
+    final restored = WindowsLibrary(profile(), (data) async {}, () {})
+      ..restore(jsonDecode(jsonEncode(saved)));
+    expect(restored.episodes, hasLength(count));
+    expect(restored.history.first.position, 5999);
+    expect(restored.history.last.id, 'v0');
+  });
+
+  test('date, extras, recaps, ranges and seasons have reversible source scopes',
+      () {
+    expect(windowsEpisode(h(1, episode: '2024年02月29日 加更')), 'd20240229-extra');
+    expect(
+        windowsEpisode(h(1, episode: '2023年02月29日 纯享')), startsWith('local-'));
+    expect(windowsEpisode(h(1, episode: '第2季 第3集')), 's02-e003');
+    expect(windowsEpisode(h(1, episode: '特别篇 １')), 'sp-001');
+    expect(windowsEpisode(h(1, episode: '第3至5集')), 'r003-005');
+    expect(windowsEpisode(h(1, episode: '第8.5集')), 'e008-5');
+    expect(windowsEpisode(h(1, episode: '访谈')), startsWith('local-'));
+    final season = {
+      'scope': {'kind': 'season', 'season': 2},
+      'mapping': {
+        'formatVersion': 1,
+        'mode': 'linear',
+        'segments': [
+          {'season': 2, 'from': 13, 'to': 24, 'first': 1}
+        ],
+        'exceptions': []
+      }
+    };
+    expect(WindowsEpisodeMap.canonical(season, 's02e17'), 's02-e005');
+    expect(WindowsEpisodeMap.local(season, 's02-e005'), 's02-e017');
+    expect(WindowsEpisodeMap.canonical(season, 's01e17'), isNull);
+    final day = {
+      'scope': {'kind': 'date', 'from': '20260401', 'to': '20260430'},
+      'mapping': {
+        'formatVersion': 1,
+        'mode': 'date',
+        'segments': [],
+        'exceptions': [
+          {'from': '20260403-extra', 'to': 'sp-001'}
+        ]
+      }
+    };
+    expect(WindowsEpisodeMap.canonical(day, 'd20260403-extra'), 'sp-001');
+    expect(WindowsEpisodeMap.local(day, 'sp-001'), 'd20260403-extra');
+    expect(WindowsEpisodeMap.canonical(day, 'd20260503-extra'), isNull);
+  });
   test(
       'schedule merges only edited titles after 412 and preserves local overrides on 403',
       () async {
@@ -194,6 +374,17 @@ void main() {
     await b.sync(api(1), 'b');
     expect(b.history, isEmpty);
     expect(b.favorites, hasLength(1));
+    await a.record(h(7000, episode: '第08集', vod: 'other'), event: true);
+    await a.sync(api(0), 'a');
+    final other = a.sourceChoices.singleWhere((s) => s['vodId'] == 'other');
+    final target =
+        a.mediaChoices.singleWhere((m) => m['mediaId'] != other['mediaId']);
+    await a.mergeMedia(other, target);
+    await a.sync(api(0), 'a');
+    expect(a.conflicts, isEmpty, reason: a.status);
+    expect(a.mediaChoices, hasLength(1));
+    expect(a.sourceChoices, hasLength(2));
+    expect(a.episodes, hasLength(2));
     final v2 = desktop();
     await v2.sync(api(2), 'v2');
     expect(v2.schema, 2);
@@ -204,13 +395,89 @@ void main() {
     final reloaded = desktop();
     await reloaded.sync(api(2), 'v2');
     expect(reloaded.history.single.position, 10000);
-    expect(reloaded.history.single.episode, 's02e04');
+    expect(reloaded.history.single.episode, 's02-e004');
     expect(await reloaded.clearEpisode(reloaded.episodes.single), true);
     await reloaded.sync(api(2), 'v2');
     expect(reloaded.conflicts, isEmpty, reason: reloaded.status);
     await v2.sync(api(2), 'v2');
     expect(v2.episodes, isEmpty);
     expect(v2.history.single.position, 0);
+    Json sample() =>
+        v2.sourceChoices.singleWhere((e) => e['vodId'] == 'sample');
+    Future<void> sendAction() async {
+      await v2.sync(api(2), 'v2');
+      expect(v2.conflicts, isEmpty, reason: v2.status);
+      expect(v2.pending, isEmpty);
+    }
+
+    final original = sample();
+    await v2.reviewSource(original, 'dispute');
+    await sendAction();
+    expect(sample()['status'], 'disputed');
+    await expectLater(
+        v2.reviewSource(original, 'confirm'), throwsA(isA<CloudFailure>()));
+    await v2.reviewSource(sample(), 'confirm');
+    await sendAction();
+    expect(sample()['status'], 'active');
+    await v2.editMapping(sample(), '', '特别篇1 S02E05');
+    await sendAction();
+    expect(WindowsEpisodeMap.canonical(sample(), 'sp-001'), 's02-e005');
+    await v2.editMapping(sample(), '', '');
+    await sendAction();
+    await v2.editMapping(sample(), '', '2026-04-05上 S02E06');
+    await sendAction();
+    expect(WindowsEpisodeMap.local(sample(), 's02-e006'), 'd20260405-a');
+    await v2.editMapping(sample(), '', '');
+    await sendAction();
+    final media =
+        v2.mediaChoices.singleWhere((m) => m['mediaId'] == sample()['mediaId']);
+    final second =
+        v2.mediaChoices.singleWhere((m) => m['mediaId'] != sample()['mediaId']);
+    await v2.bindSource(v2.catalog.config.sites.single,
+        const CmsVideo(id: 'second', title: '独立站点'), media);
+    await sendAction();
+    expect(v2.boundResume('ct@owner@ct_movie', 'second')?.episode, 's02-e004');
+    await v2.reviewSource(
+        v2.sourceChoices.singleWhere((s) => s['vodId'] == 'second'), 'unbind');
+    await sendAction();
+    expect(v2.sourceChoices.length, 1);
+    await v2
+        .splitSource(sample(), 'absolute', '1-12 1 1', [(second, '13-24 2 1')]);
+    await sendAction();
+    expect(v2.sourceChoices, hasLength(2));
+    await v2.record(h(12345, episode: '第17集'), event: true);
+    await sendAction();
+    expect(v2.episodes.single['mediaId'], second['mediaId']);
+    expect(v2.episodes.single['episodeId'], 's02-e005');
+    final splitSecond =
+        v2.sourceChoices.singleWhere((s) => s['mediaId'] == second['mediaId']);
+    expect(() => v2.editMapping(splitSecond, '13-24 2 2', ''),
+        throwsFormatException);
+    await v2.editMapping(splitSecond, '13-16 2 1\n18-24 2 6', '17 s02-e005');
+    await sendAction();
+    await v2.record(h(23000, episode: '第5集'), event: true);
+    await sendAction();
+    expect(v2.history, hasLength(2));
+    final firstCard = v2.history.singleWhere((h) => h.episode == '第5集');
+    expect(v2.cardMedia(firstCard), media['mediaId']);
+    expect(v2.history.singleWhere((h) => h.episode == '第17集').position, 12345);
+    expect(v2.resumeCard(firstCard.site, 'sample', second['mediaId'])?.episode,
+        '第17集');
+    expect(v2.resumeCard(firstCard.site, 'sample', media['mediaId'])?.position,
+        23000);
+    final site = v2.catalog.config.sites.single;
+    const video = CmsVideo(id: 'sample', title: '分季合辑');
+    expect(await v2.toggle(site, video, media: media['mediaId']), true);
+    await sendAction();
+    expect(v2.favorites, hasLength(2));
+    await v2.toggle(site, video, media: second['mediaId'], removeOnly: true);
+    await v2.remove(firstCard.key, entry: firstCard);
+    await sendAction();
+    expect(v2.history.single.episode, '第17集');
+    expect(v2.resumeCard(firstCard.site, 'sample', media['mediaId'])?.episode,
+        '第1集');
+    expect(v2.cardMedia(v2.favorites.single), media['mediaId']);
+    expect(v2.episodes, hasLength(2));
     final mapped = desktop();
     await mapped.sync(api(3), 'mapped');
     expect(mapped.history.single.episode, '第17集', reason: mapped.status);

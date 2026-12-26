@@ -4,6 +4,7 @@ import 'dart:io';
 import 'dart:math';
 import 'package:crypto/crypto.dart';
 import 'models.dart';
+import 'windows_episode_map.dart';
 
 /// An automatic jump must have one playable target. The ordinal of a missing
 /// episode is not an identifier, particularly after a source reorders its list.
@@ -12,9 +13,14 @@ class WindowsEpisodes {
     final s = raw.trim().toLowerCase();
     if (s == 'feature' || s == '正片') return 'feature';
     final n = RegExp(
-            r'^(?:s(\d{1,3})-?e|第\s*|ep(?:isode)?[- ]*)?(\d{1,5})\s*[集话話期]?$')
+            r'^(?:s(\d{1,3})-?e|第\s*|ep(?:isode)?[- ]*)?(\d{1,6}|1000000)\s*[集话話期]?$')
         .firstMatch(s);
-    if (n == null) return null;
+    if (n == null) {
+      final tag = WindowsEpisodeMap.tag(s);
+      return tag != null && tag.startsWith('s') && tag.contains('-e')
+          ? coordinate(tag)
+          : tag;
+    }
     return 's${int.parse(n[1] ?? '1')}e${int.parse(n[2]!)}';
   }
 

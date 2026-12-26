@@ -10,6 +10,9 @@ import 'models.dart';
 import 'windows_catalog.dart';
 import 'windows_episode_map.dart';
 
+part 'windows_bindings.dart';
+part 'windows_source_rules.dart';
+
 typedef WindowsApi = Future<CloudReply> Function(
     String method, String path, Map<String, dynamic>? data,
     {String? ifMatch, int? schema});
@@ -29,9 +32,11 @@ String windowsEpisode(WatchHistoryEntry h) {
   final name = h.episode.trim().toLowerCase();
   if (name == '正片' || name == 'feature') return 'feature';
   if (RegExp(r'^s\d{1,3}-?e\d{1,5}$').hasMatch(name)) return name;
-  final n =
-      RegExp(r'^(?:第|ep(?:isode)?\s*)?(\d{1,5})[集话話期]?$').firstMatch(name);
+  final n = RegExp(r'^(?:第|ep(?:isode)?\s*)?(\d{1,6}|1000000)[集话話期]?$')
+      .firstMatch(name);
   if (n != null) return 'ep-${int.parse(n[1]!)}';
+  final tagged = WindowsEpisodeMap.tag(name);
+  if (tagged != null) return tagged;
   final bytes = utf8.encode('${h.id}\n${h.episode.trim()}\n${h.index}');
   return 'local-${_uuid(md5.convert(bytes).bytes.toList())}';
 }
@@ -120,8 +125,22 @@ class WindowsLibrary extends ChangeNotifier {
   }
 
   bool _valid(Json src) => WindowsEpisodeMap.supported(src);
-  List<Json> _candidates(String key, String kind, Json row) {
+  // One VOD can supply several films. Keep the upstream ID for playback,
+  // while pinning each card action to its actual library record.
+  final _cards = Expando<String>();
+  String? cardMedia(Object card) => _cards[card];
+  String _card(String key, String? media) =>
+      media != null && (_sources[key]?.length ?? 0) > 1 ? '$key\n$media' : key;
+
+  List<Json> _candidates(String key, String kind, Json row,
+      [String? selected]) {
     final list = _sources[key] ?? [];
+    if (kind != 'play' && selected != null) {
+      return list
+          .where((s) => _valid(s) && s['mediaId'] == selected)
+          .take(1)
+          .toList();
+    }
     if (kind != 'play' || list.isEmpty) return list;
     final episode = windowsEpisode(WatchHistoryEntry.fromJson(row));
     return list
@@ -172,10 +191,11 @@ class WindowsLibrary extends ChangeNotifier {
         final site =
             source == null ? '${catalog.prefix}missing' : _site(source);
         final String id = source?['vodId'] ?? m;
-        final key = '$site\n$id';
+        final key = _card('$site\n$id', m);
         if (kind == 'favorite') {
           fav[key] = FavoriteEntry(
               site: site, id: id, title: title, updated: v['addedAt']);
+          _cards[fav[key]!] = m;
         } else {
           final p = _progress[_coord(v)];
           final String ep = source == null
@@ -192,26 +212,31 @@ class WindowsLibrary extends ChangeNotifier {
               position: p?['completed'] == true ? 0 : p?['positionMs'] ?? 0,
               duration: p?['durationMs'] ?? 0,
               updated: v['watchedAt']);
+          _cards[hist[key]!] = m;
         }
       }
     }
     for (final v in samples.values) {
       final h = WatchHistoryEntry.fromJson(v);
-      hist[h.key] = h;
+      final match = _candidates(h.key, 'play', v);
+      if (match.length == 1) _cards[h] = match.single['mediaId'];
+      hist[_card(h.key, _cards[h])] = h;
     }
     for (final edit in pending.values) {
-      final key = edit['key'];
-      if (edit['kind'] == 'clearEpisode') continue;
+      final key = _card(edit['key'], edit['media']);
+      if (edit['kind'] == 'clearEpisode' || edit['kind'] == 'binding') continue;
       if (edit['kind'] == 'favorite') {
         if (edit['remove'] == true) {
           fav.remove(key);
         } else {
           fav[key] = FavoriteEntry.fromJson(edit['row']);
+          _cards[fav[key]!] = edit['media'];
         }
       } else if (edit['kind'] == 'remove') {
         hist.remove(key);
       } else if (edit['conflict'] != null && !samples.containsKey(key)) {
         hist[key] = WatchHistoryEntry.fromJson(edit['row']);
+        _cards[hist[key]!] = edit['media'];
       }
     }
     history = hist.values.toList()
@@ -222,20 +247,23 @@ class WindowsLibrary extends ChangeNotifier {
   }
 
   bool owns(String site) => active && site.startsWith(catalog.prefix);
-  bool isFavorite(String key) {
-    if (pending['favorite:$key'] case final e?) return e['remove'] != true;
+  bool isFavorite(String key, {String? media}) {
+    if (pending['favorite:${_card(key, media)}'] case final e?) {
+      return e['remove'] != true;
+    }
+    if (media != null) return rows['favorite:$media']?['value'] != null;
     return favorites.any((f) => f.key == key) ||
         (_sources[key] ?? []).any((s) =>
             _valid(s) && rows['favorite:${s['mediaId']}']?['value'] != null);
   }
 
   Future<void> _edit(String target, String key, String kind, Json row,
-      {bool remove = false, bool anchor = false}) async {
+      {bool remove = false, bool anchor = false, String? selected}) async {
     if (!owns(row['site'])) return;
     final old = pending[target];
-    final candidates = _candidates(key, kind, row);
+    final candidates = _candidates(key, kind, row, selected);
     final src = candidates.length == 1 ? candidates.single : null;
-    final media = src?['mediaId'];
+    final media = selected ?? src?['mediaId'];
     final stamp = _uuid();
     final edit = <String, dynamic>{
       'target': target,
@@ -246,7 +274,11 @@ class WindowsLibrary extends ChangeNotifier {
       'remove': remove,
       'observed': old?['observed'] ?? _observations[target] ?? cursor ?? 0,
       if (anchor || old?['anchor'] == true) 'anchor': true,
+      if (selected != null) 'selection': selected,
       'source': src?['sourceId'],
+      if (src != null && schema == 2)
+        'sourceRevision':
+            old?['sourceRevision'] ?? _rev('source', src['sourceId']),
       'media': media,
       if (old?['conflict'] != null) 'conflict': old!['conflict']
     };
@@ -256,7 +288,8 @@ class WindowsLibrary extends ChangeNotifier {
     if (active) scheduleSync();
   }
 
-  Future<bool> toggle(CmsSite site, CmsVideo video) async {
+  Future<bool> toggle(CmsSite site, CmsVideo video,
+      {String? media, bool removeOnly = false}) async {
     final f = FavoriteEntry(
         site: site.key,
         id: video.id,
@@ -264,9 +297,11 @@ class WindowsLibrary extends ChangeNotifier {
         poster: video.poster,
         remarks: video.remarks,
         updated: DateTime.now().millisecondsSinceEpoch);
-    final add = !isFavorite(f.key);
-    await _edit('favorite:${f.key}', f.key, 'favorite', f.toJson(),
-        remove: !add);
+    final add = !isFavorite(f.key, media: media);
+    if (removeOnly && add) return false;
+    await _edit(
+        'favorite:${_card(f.key, media)}', f.key, 'favorite', f.toJson(),
+        remove: !add, selected: media);
     return add;
   }
 
@@ -277,7 +312,10 @@ class WindowsLibrary extends ChangeNotifier {
     final first = _playing != target;
     _playing = target;
     _observations.putIfAbsent(target, () => cursor ?? 0);
-    final prev = samples[key];
+    final match = _candidates(key, 'play', h.toJson());
+    if (match.length == 1) _cards[h] = match.single['mediaId'];
+    final card = _card(key, _cards[h]);
+    final prev = samples[card];
     if (!first &&
         prev != null &&
         prev['position'] == h.position &&
@@ -286,21 +324,23 @@ class WindowsLibrary extends ChangeNotifier {
         !event) {
       return;
     }
-    samples[key] = h.toJson();
+    samples[card] = h.toJson();
     if (first || event) {
       await _edit(target, key, 'play', h.toJson(), anchor: first);
     } else {
-      history = [h, ...history.where((e) => e.key != key)];
+      history = [h, ...history.where((e) => _card(e.key, _cards[e]) != card)];
       notifyListeners();
       await persist();
     }
   }
 
-  Future<void> remove(String key) async {
-    final h = history.where((e) => e.key == key).firstOrNull;
-    if (h == null) return;
-    samples.remove(key);
-    await _edit('remove:$key', key, 'remove', h.toJson());
+  Future<void> remove(String key, {WatchHistoryEntry? entry}) async {
+    final h = entry ?? history.where((e) => e.key == key).firstOrNull;
+    if (h == null || h.key != key || !owns(h.site)) return;
+    final selected = _cards[h];
+    final card = _card(key, selected);
+    samples.remove(card);
+    await _edit('remove:$card', key, 'remove', h.toJson(), selected: selected);
   }
 
   List<Json> get episodes => [
@@ -329,10 +369,16 @@ class WindowsLibrary extends ChangeNotifier {
     if (pending.values.any((e) =>
         e['kind'] == 'play' &&
         e['media'] == p['mediaId'] &&
-        _candidates(e['key'], 'play', e['row']).any((s) =>
-            WindowsEpisodeMap.canonical(
-                s, windowsEpisode(WatchHistoryEntry.fromJson(e['row']))) ==
-            p['episodeId']))) {
+        _candidates(e['key'], 'play', e['row']).any((s) {
+          final h = WatchHistoryEntry.fromJson(e['row']);
+          try {
+            return _wireEpisode(
+                    s, h, windowsEpisode(h), s['mediaId'], s['editionId']) ==
+                p['episodeId'];
+          } on CloudFailure {
+            return true;
+          }
+        }))) {
       return false;
     }
     pending[target] = {
@@ -352,22 +398,27 @@ class WindowsLibrary extends ChangeNotifier {
 
   bool lockedConflict(Json edit) =>
       edit['kind'] == 'clearEpisode' ||
+      edit['kind'] == 'binding' ||
       const {'分集映射超出范围', '影片时长不符，请核对版本', '来源已变更或需确认版本', '本机记录不含可同步的公开标识'}
           .contains(edit['conflict']);
 
   String describeConflict(Json edit) {
+    if (edit['kind'] == 'binding') return '来源或进度与网站不一致，请保留网站记录并重新选择。';
     if (edit['kind'] == 'clearEpisode') return '进度已变化。请保留网站记录，重新选择要清除的单集。';
     if (lockedConflict(edit)) return edit['conflict'] as String;
     if (edit['kind'] != 'play') return '网站与本机的改动不一致，离开此页会保留双方记录。';
     final h = WatchHistoryEntry.fromJson(edit['row']);
     final s = _candidates(h.key, 'play', edit['row']).firstOrNull;
-    final remote = s == null
-        ? null
-        : _progress[jsonEncode([
-            s['mediaId'],
-            s['editionId'],
-            WindowsEpisodeMap.canonical(s, windowsEpisode(h))
-          ])];
+    Json? remote;
+    if (s != null) {
+      try {
+        final episode =
+            _wireEpisode(s, h, windowsEpisode(h), s['mediaId'], s['editionId']);
+        remote = _progress[jsonEncode([s['mediaId'], s['editionId'], episode])];
+      } on CloudFailure {
+        return '来源已变化，请先核对分集和影片版本。';
+      }
+    }
     String clock(int ms) =>
         '${ms ~/ 60000}:${((ms ~/ 1000) % 60).toString().padLeft(2, '0')}';
     final other = remote == null ? '版本待核对' : clock(remote['positionMs']);
@@ -387,7 +438,9 @@ class WindowsLibrary extends ChangeNotifier {
       e['stamp'] = _uuid();
     } else {
       pending.remove(e['target']);
-      if (e['kind'] != 'favorite') samples.remove(e['key']);
+      if (e['kind'] == 'play' || e['kind'] == 'remove') {
+        samples.remove(_card(e['key'], e['media']));
+      }
       _observations.remove(e['target']);
       _playing = null;
     }
@@ -519,7 +572,33 @@ class WindowsLibrary extends ChangeNotifier {
   bool completePlayback(WatchHistoryEntry h) =>
       h.duration > 0 && h.position >= h.duration - min(5000, h.duration ~/ 20);
   int _rev(String kind, String id) => rows['$kind:$id']?['revision'] ?? 0;
+  String _wireEpisode(Json? source, WatchHistoryEntry h, String local,
+      String media, String edition) {
+    final mapped =
+        source == null ? local : WindowsEpisodeMap.canonical(source, local)!;
+    if (schema != 2 ||
+        (source?['scope']?['kind'] ?? 'whole') != 'whole' ||
+        mapped != local ||
+        (source?['mapping']?['mode'] ?? 'identity') != 'identity') {
+      return mapped;
+    }
+    final normalized = WindowsEpisodeMap.tag(h.episode);
+    if (normalized == null || normalized == local) return mapped;
+    if (source != null &&
+        WindowsEpisodeMap.canonical(source, normalized) != normalized) {
+      throw const CloudFailure(409, '分集映射超出范围');
+    }
+    // Existing v1 identity histories must keep writing to the old coordinate.
+    bool exists(String id) =>
+        _progress.containsKey(jsonEncode([media, edition, id]));
+    if (exists(local) && exists(normalized)) {
+      throw const CloudFailure(409, '来源已变更或需确认版本');
+    }
+    return exists(local) ? local : normalized;
+  }
+
   List<Json> _plan(Json edit) {
+    if (edit['kind'] == 'binding') return _planBinding(edit);
     final row = edit['row'] as Json;
     final key = edit['key'];
     if (edit['kind'] == 'clearEpisode') {
@@ -547,6 +626,26 @@ class WindowsLibrary extends ChangeNotifier {
     final String vod = row['id'],
         site = row['site'],
         title = row['title'].trim();
+    if (site == '${catalog.prefix}missing' &&
+        owns(site) &&
+        edit['selection'] == vod &&
+        rows['media:$vod']?['value'] != null &&
+        (edit['kind'] == 'remove' ||
+            edit['kind'] == 'favorite' && edit['remove'] == true)) {
+      final kind = edit['kind'] == 'remove' ? 'history' : 'favorite';
+      if (rows['$kind:$vod']?['value'] == null) return [];
+      final revision = _rev(kind, vod);
+      if (revision > edit['observed']) throw const CloudFailure(409, '网站记录已更新');
+      return [
+        {
+          'type': '$kind.remove',
+          'mediaId': vod,
+          'baseRevision': revision,
+          'observedRevision': edit['observed'],
+          if (kind == 'history') 'clearProgress': false
+        }
+      ];
+    }
     if (!owns(site) ||
         !WindowsCatalog.isLine(site.substring(catalog.prefix.length)) ||
         vod.trim() != vod ||
@@ -559,14 +658,20 @@ class WindowsLibrary extends ChangeNotifier {
         RegExp(r'[\x00-\x1f\x7f]').hasMatch(title)) {
       throw const CloudFailure(409, '本机记录不含可同步的公开标识');
     }
-    final candidates = _candidates(key, edit['kind'], row);
+    final candidates = _candidates(key, edit['kind'], row, edit['selection']);
+    if (candidates.isEmpty && edit['selection'] != null) {
+      throw const CloudFailure(409, '来源已变更或需确认版本');
+    }
     if (candidates.isEmpty && (_sources[key]?.isNotEmpty ?? false)) {
       throw const CloudFailure(409, '分集映射超出范围');
     }
     final source = candidates.firstOrNull;
     if (candidates.length > 1 ||
         source != null && !_valid(source) ||
-        edit['source'] != null && edit['source'] != source?['sourceId']) {
+        edit['source'] != null && edit['source'] != source?['sourceId'] ||
+        source != null &&
+            edit['sourceRevision'] != null &&
+            edit['sourceRevision'] != _rev('source', source['sourceId'])) {
       throw const CloudFailure(409, '来源已变更或需确认版本');
     }
     final String media = source?['mediaId'] ?? _uuid();
@@ -633,8 +738,7 @@ class WindowsLibrary extends ChangeNotifier {
     }
     final h = WatchHistoryEntry.fromJson(row);
     final local = windowsEpisode(h);
-    final episode =
-        source == null ? local : WindowsEpisodeMap.canonical(source, local)!;
+    final episode = _wireEpisode(source, h, local, media, edition);
     final pointer = <String, dynamic>{
       'episodeId': episode,
       'editionId': edition,
@@ -740,8 +844,9 @@ class WindowsLibrary extends ChangeNotifier {
       pending.remove(f['target']);
       if (edit!['kind'] == 'clearEpisode') _sessions.remove(edit['key']);
       if (edit['kind'] == 'play' &&
-          samples[edit['key']]?['updated'] == edit['row']['updated']) {
-        samples.remove(edit['key']);
+          samples[_card(edit['key'], edit['media'])]?['updated'] ==
+              edit['row']['updated']) {
+        samples.remove(_card(edit['key'], edit['media']));
       }
     }
     if (_observations.containsKey(f['target'])) {

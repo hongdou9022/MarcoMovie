@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import '../../core/cloudtv_windows.dart';
 import '../../core/storage_service.dart';
 import '../../core/windows_library.dart';
+import 'windows_sources.dart';
 
 class WindowsRecords extends StatefulWidget {
   const WindowsRecords(
@@ -194,6 +195,10 @@ class _RecordsState extends State<WindowsRecords> {
                       icon: const Icon(Icons.sync),
                       label: const Text('立即同步')),
                   OutlinedButton.icon(
+                      onPressed: () => showWindowsSources(context, library),
+                      icon: const Icon(Icons.link),
+                      label: const Text('来源与分集')),
+                  OutlinedButton.icon(
                       onPressed: episodes,
                       icon: const Icon(Icons.history),
                       label: const Text('分集进度')),
@@ -216,6 +221,7 @@ class _RecordsState extends State<WindowsRecords> {
                               'favorite' => '收藏',
                               'remove' => '移除观看记录',
                               'clearEpisode' => '清除本集进度',
+                              'binding' => '管理来源',
                               _ => conflict['row']['episode']
                             }}'),
                             Text(library.describeConflict(conflict)),

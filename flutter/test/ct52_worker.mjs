@@ -10,7 +10,7 @@ try {
   const v2=await x.user('vip','fixture-v2');
   const devices=[await x.device(user,'windows'),await x.device(user),await x.device(v2,'windows')];
   const id=uid();
-  const seed=await x.request('/api/v2/me/library/sync','POST',{schemaVersion:2,cursor:0,deviceSeq:1,batchId:uid(),operations:[media(id),favorite(id)]},devices[2],{'X-Library-Schema':'2'});
+  const seed=await x.request('/api/v2/me/library/sync','POST',{schemaVersion:2,cursor:0,deviceSeq:1,batchId:uid(),operations:[{...media(id),season:2},favorite(id)]},devices[2],{'X-Library-Schema':'2'});
   if(seed.status!==200)throw Error('seed refused: '+seed.data.error+' '+seed.data.reason);
   const mapped=await x.user('vip','fixture-map');
   devices.push(await x.device(mapped,'windows'));

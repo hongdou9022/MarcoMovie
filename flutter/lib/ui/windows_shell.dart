@@ -576,6 +576,7 @@ extension _WindowsShell on _AdaptiveShellState {
                   isPrivate: _privateSessionUnlocked,
                   compact: compact,
                   onTap: () => _openSyncedMediaEntry(
+                    history: entry,
                     siteKey: entry.site,
                     videoId: entry.id,
                     title: entry.title,
@@ -966,6 +967,7 @@ extension _WindowsShell on _AdaptiveShellState {
       if (!mounted) return;
       if (selected == 'resume') {
         _openSyncedMediaEntry(
+          history: entry,
           siteKey: entry.site,
           videoId: entry.id,
           title: entry.title,
@@ -980,6 +982,7 @@ extension _WindowsShell on _AdaptiveShellState {
       onSecondaryTapDown: openContextMenu,
       child: InkWell(
         onTap: () => _openSyncedMediaEntry(
+          history: entry,
           siteKey: entry.site,
           videoId: entry.id,
           title: entry.title,
@@ -1985,7 +1988,9 @@ extension _WindowsShell on _AdaptiveShellState {
                                     historyPosterByTitle?[item.title] ??
                                     '');
                             return KeyedSubtree(
-                              key: ValueKey('win-hist-${item.site}-${item.id}'),
+                              key: widget.storage.windowsLibrary == null
+                                  ? ValueKey('win-hist-${item.site}-${item.id}')
+                                  : ValueKey((item.key, widget.storage.windowsLibrary!.cardMedia(item))),
                               child: _windowsHistoryCard(
                                 item,
                                 resolvedPosterOverride: resolvedPoster,
@@ -1994,7 +1999,9 @@ extension _WindowsShell on _AdaptiveShellState {
                           }
                           final f = favorites[index];
                           return KeyedSubtree(
-                            key: ValueKey('win-fav-${f.site}-${f.id}'),
+                            key: widget.storage.windowsLibrary == null
+                                ? ValueKey('win-fav-${f.site}-${f.id}')
+                                : ValueKey((f.key, widget.storage.windowsLibrary!.cardMedia(f))),
                             child: _windowsFavoriteCard(f),
                           );
                         },
@@ -2006,6 +2013,7 @@ extension _WindowsShell on _AdaptiveShellState {
   Widget _windowsFavoriteCard(FavoriteEntry f) => InkWell(
         borderRadius: BorderRadius.circular(20),
         onTap: () => _openSyncedMediaEntry(
+            windowsMedia: widget.storage.windowsLibrary?.cardMedia(f),
             siteKey: f.site,
             videoId: f.id,
             title: f.title,
@@ -2040,15 +2048,18 @@ extension _WindowsShell on _AdaptiveShellState {
                       icon: Icon(CupertinoIcons.heart_fill,
                           color: winMuted(context), size: 17),
                       onPressed: () async {
-                        await widget.storage.toggleFavorite(
-                            CmsSite(
-                                key: f.site,
-                                name: '',
-                                type: 0,
-                                api: '',
-                                isPrivate: _privateSessionUnlocked),
-                            CmsVideo(
-                                id: f.id, title: f.title, poster: f.poster));
+                        final site = CmsSite(
+                            key: f.site, name: '', type: 0, api: '',
+                            isPrivate: _privateSessionUnlocked);
+                        final video = CmsVideo(
+                            id: f.id, title: f.title, poster: f.poster);
+                        final library = widget.storage.windowsLibrary;
+                        if (library != null && library.owns(f.site)) {
+                          await library.toggle(site, video,
+                              media: library.cardMedia(f), removeOnly: true);
+                        } else {
+                          await widget.storage.toggleFavorite(site, video);
+                        }
                         if (mounted) _updateWindowsState(() {});
                       }))
             ]),

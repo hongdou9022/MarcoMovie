@@ -2371,7 +2371,12 @@ class _AdaptiveShellState extends State<AdaptiveShell>
   Future<void> _deleteWindowsHistoryEntryWithUndo(
     WatchHistoryEntry entry,
   ) async {
-    await widget.storage.removeWatchHistoryItem(entry.site, entry.id);
+    final library = widget.storage.windowsLibrary;
+    if (library != null && library.owns(entry.site)) {
+      await library.remove(entry.key, entry: entry);
+    } else {
+      await widget.storage.removeWatchHistoryItem(entry.site, entry.id);
+    }
     if (!mounted) return;
     _cachedWatchHistory = widget.storage.getWatchHistory();
     setState(() {});
@@ -2681,6 +2686,7 @@ class _AdaptiveShellState extends State<AdaptiveShell>
   }
   void _openSyncedMediaEntry({
     WatchHistoryEntry? history,
+    String? windowsMedia,
     bool fromLibrary = false,
     required String siteKey,
     required String videoId,
@@ -2726,6 +2732,7 @@ class _AdaptiveShellState extends State<AdaptiveShell>
       _openVideoDetail(
         matched,
         video,
+        windowsMedia: windowsMedia ?? (history == null ? null : widget.storage.windowsLibrary?.cardMedia(history)),
         sourceContext: sourceContext,
         sourceRadius: sourceRadius,
         sourceCardId: sourceCardId,
@@ -4453,6 +4460,7 @@ class _AdaptiveShellState extends State<AdaptiveShell>
   void _openVideoDetail(
     CmsSite site,
     CmsVideo video, {
+    String? windowsMedia,
     BuildContext? sourceContext,
     double sourceRadius = 14.0,
     String? sourceCardId,
@@ -4540,6 +4548,7 @@ class _AdaptiveShellState extends State<AdaptiveShell>
       setState(() => _loadingMore = false);
     }
     Widget detailBuilder(BuildContext _) => DetailScreen(
+          windowsMedia: windowsMedia,
           site: site,
           initialVideo: video,
           client: widget.client,

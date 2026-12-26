@@ -4544,7 +4544,7 @@ class StorageService {
 
   Future<void> clearWatchHistory() {
     final library=windowsLibrary;
-    if(library!=null)return Future.forEach(library.history.toList(),(WatchHistoryEntry h)=>library.remove(h.key));
+    if(library!=null)return Future.forEach(library.history.toList(),(WatchHistoryEntry h)=>library.remove(h.key,entry:h));
     return _runSequentialMutation(() async {
       final existing = _allHistoryCache ?? _readRawWatchHistory();
       final now = DateTime.now().millisecondsSinceEpoch;
