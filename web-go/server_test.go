@@ -8,8 +8,44 @@ import (
 	"testing"
 )
 
+var testSecretNames = [...]string{"BOOTSTRAP_SECRET", "LIBRARY_PAGE_SECRET", "CATALOG_KEY", "METADATA_KEY", "DRIVE_KEY"}
+
+// Keep deployment keys out of temporary stores. Tests that need configured
+// values can explicitly set synthetic ones after creating the directory.
+func isolatedDataDir(t *testing.T) string {
+	t.Helper()
+	for _, name := range testSecretNames {
+		t.Setenv(name, "")
+	}
+	return t.TempDir()
+}
+
+func TestSecretEnvironmentIsolation(t *testing.T) {
+	dir := isolatedDataDir(t)
+	configured := make(map[string]string)
+	for _, name := range testSecretNames {
+		configured[name] = randomKey()
+		t.Setenv(name, configured[name])
+	}
+	t.Run("isolated server", func(t *testing.T) {
+		s := newTestServer(t)
+		for name, value := range configured {
+			if s.Env[name] == "" || s.Env[name] == value {
+				t.Fatalf("expected an independent %s", name)
+			}
+		}
+	})
+	// The child test must restore the parent's explicit synthetic settings.
+	saved := loadSecrets(dir, true)
+	for name, value := range configured {
+		if saved[name] != value {
+			t.Fatalf("explicit %s was not honored", name)
+		}
+	}
+}
+
 func TestFailedUpgradeKeepsLegacyKeys(t *testing.T) {
-	dir := t.TempDir()
+	dir := isolatedDataDir(t)
 	secrets := loadSecrets(dir, true)
 	delete(secrets, "DRIVE_KEY")
 	raw, err := json.Marshal(secrets)
@@ -35,7 +71,7 @@ func TestFailedUpgradeKeepsLegacyKeys(t *testing.T) {
 }
 
 func TestLegacySecretsAddOnlyDriveKey(t *testing.T) {
-	dir := t.TempDir()
+	dir := isolatedDataDir(t)
 	old := loadSecrets(dir, true)
 	delete(old, "DRIVE_KEY")
 	path := filepath.Join(dir, "secrets.json")
@@ -60,8 +96,7 @@ func TestLegacySecretsAddOnlyDriveKey(t *testing.T) {
 }
 
 func TestLegacySecretsRequireOriginalDriveKey(t *testing.T) {
-	t.Setenv("DRIVE_KEY", "")
-	dir := t.TempDir()
+	dir := isolatedDataDir(t)
 	secrets := loadSecrets(dir, true)
 	delete(secrets, "DRIVE_KEY")
 	data, err := json.Marshal(secrets)
@@ -95,7 +130,7 @@ func TestLegacySecretsRequireOriginalDriveKey(t *testing.T) {
 
 func newTestServer(t *testing.T) *Server {
 	t.Helper()
-	dir := t.TempDir()
+	dir := isolatedDataDir(t)
 	env := loadSecrets(dir, true)
 	env["LIBRARY_SYNC_ENABLED"] = "1"
 	db := openDatabase(filepath.Join(dir, "cloudtv.sqlite"), "../web/migrations", env)
@@ -103,7 +138,7 @@ func newTestServer(t *testing.T) *Server {
 	return &Server{DB: db, Env: env}
 }
 func TestPersistence(t *testing.T) {
-	dir := t.TempDir()
+	dir := isolatedDataDir(t)
 	env := loadSecrets(dir, true)
 	path := filepath.Join(dir, "cloudtv.sqlite")
 	db := openDatabase(path, "../web/migrations", env)
