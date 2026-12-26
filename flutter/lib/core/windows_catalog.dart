@@ -4,6 +4,7 @@ import 'artwork/hero_artwork_coordinator.dart';
 import 'cms_parser.dart';
 import 'models.dart';
 import 'windows_routes.dart';
+import 'windows_ratings.dart';
 import 'windows_live.dart';
 
 /// The device snapshot is separate from manual imports, backups and LAN sync.
@@ -22,7 +23,7 @@ class WindowsCatalog {
   final drives = <String, String>{};
   TmdbUserConfig tmdb = const TmdbUserConfig(enabled: false);
   Map<String, bool> ratings = {};
-  String mdblist = '';
+  WindowsRatings? scores;
   String driveStatus = '未读取，使用本机授权';
   String mediaStatus = '尚未取得网站配置';
   static bool managed(CmsSite s) =>
@@ -186,8 +187,10 @@ class WindowsCatalog {
         data['mdblist']?['mode'] == 'enabled' ? data['mdblist']['apiKey'] : '';
     tmdb = next;
     ratings = flags;
-    mdblist = key;
-    mediaStatus =
-        tmdb.isConfigured ? '管理员提供 TMDB · ${tmdb.language}' : '管理员未开启 TMDB';
+    scores = WindowsRatings(next, key, flags);
+    mediaStatus = [
+      tmdb.isConfigured ? '管理员提供 TMDB · ${tmdb.language}' : '管理员未开启 TMDB',
+      if (key.isNotEmpty) 'MDBList 已启用'
+    ].join(' · ');
   }
 }

@@ -186,8 +186,11 @@ extension _WindowsDetail on _DetailScreenState {
     final activeLine = hasLines
         ? _video.lines[_selectedLine.clamp(0, _video.lines.length - 1)]
         : null;
-    final douban = _effectiveDoubanScore();
-    final rt = _effectiveRtScore();
+    final profile = widget.storage.windowsCatalog;
+    final flags = profile?.ratings;
+    final scores = profile?.scores;
+    final douban = flags?['douban'] == false ? null : _effectiveDoubanScore();
+    final rt = flags?['rotten'] == false ? null : _effectiveRtScore();
     final specBadges =
         OhosRuntime.isOhos ? const <MediaBadge>[] : _specBadgesForHero(activeLine);
     final synopsis = _cleanWindowsSynopsis(_effectiveSeriesSynopsis());
@@ -323,6 +326,24 @@ extension _WindowsDetail on _DetailScreenState {
                       fontWeight: FontWeight.w600,
                     ),
                   ),
+                ),
+              if (scores != null && detailArtwork?.identity?.source == 'tmdb')
+                FutureBuilder<Map<String, String>>(
+                  key: ValueKey((scores, detailArtwork!.identity!.externalId)),
+                  future: scores.lookup(detailArtwork.identity!),
+                  builder: (context, snapshot) {
+                    final data = snapshot.data;
+                    if (data == null || widget.storage.windowsCatalog?.scores != scores) {
+                      return const SizedBox.shrink();
+                    }
+                    return Wrap(spacing: 8, runSpacing: 4, children: [
+                      for (final label in ['TMDB', 'MDBList', if (rt == null) '烂番茄'])
+                        if (data[label] != null)
+                          Text('$label ${data[label]}',
+                            style: const TextStyle(color: Color(0xFFE0ECFB),
+                                fontSize: 12, fontWeight: FontWeight.w600)),
+                    ]);
+                  },
                 ),
               if (douban != null && douban >= 2 && douban <= 10)
                 Container(

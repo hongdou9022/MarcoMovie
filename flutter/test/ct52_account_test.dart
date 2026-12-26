@@ -2,6 +2,8 @@ import 'dart:convert';
 import 'dart:io';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:marco_movie/core/windows_catalog.dart';
+import 'package:marco_movie/core/windows_ratings.dart';
+import 'package:marco_movie/core/artwork/hero_artwork_coordinator.dart';
 import 'package:marco_movie/core/cloudtv_windows.dart';
 import 'package:marco_movie/core/storage_service.dart';
 import 'package:marco_movie/core/secure_credential_store.dart';
@@ -24,6 +26,47 @@ const vod = {
 
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
+  test(
+      'administrator ratings are cached by typed identity and respect provider switches',
+      () async {
+    int reads = 0;
+    final ratings = WindowsRatings(
+        const TmdbUserConfig(apiKey: 'fake'), 'synthetic', {'rotten': false},
+        read: (uri, h) async {
+      reads++;
+      if (uri.host == 'api.mdblist.com') {
+        expect(uri.path, '/tmdb/show/42');
+        expect(uri.queryParameters['apikey'], 'synthetic');
+        return {
+          'score': 87,
+          'ratings': [
+            {'source': 'tomatoes', 'value': 99}
+          ]
+        };
+      }
+      expect(uri.path, '/3/tv/42');
+      expect(uri.queryParameters['api_key'], 'fake');
+      return {'id': 42, 'vote_average': 8.3};
+    });
+    ResolvedMediaIdentity identity(String id) => ResolvedMediaIdentity(
+        source: 'tmdb',
+        externalId: id,
+        matchedTitle: 'test',
+        matchedYear: '2023',
+        isTv: true);
+    expect(await ratings.lookup(identity('movie:42')), isEmpty);
+    expect(await ratings.lookup(identity('tv:42')),
+        {'TMDB': '8.3', 'MDBList': '87%'});
+    await ratings.lookup(identity('tv:42'));
+    expect(reads, 2);
+    final disabled = WindowsRatings(
+        const TmdbUserConfig(enabled: false), '', {}, read: (uri, h) async {
+      reads++;
+      return {};
+    });
+    expect(await disabled.lookup(identity('tv:42')), isEmpty);
+    expect(reads, 2);
+  });
   test(
       'managed registry validates whole response, scopes identities and retains live-only snapshots',
       () {
