@@ -726,13 +726,40 @@ public final class DanmuSegmentCache implements AutoCloseable {
         List<DanmuItem> sample = new ArrayList<>(MAX_WINDOW_ITEMS);
         int offset = 0;
         for (int s = 0; s < sizes.length; s++) {
-            for (int i = 0; i < quotas[s]; i++) {
-                int index = i * (sizes[s] - 1) / Math.max(1, quotas[s] - 1);
-                sample.add(ordered.get(offset + index));
-            }
+            if (sizes[s] > 0) sampleSecond(ordered, offset, sizes[s], quotas[s], sample);
             offset += sizes[s];
         }
         return Collections.unmodifiableList(sample);
+    }
+
+    private static void sampleSecond(List<DanmuItem> rows, int start, int count, int take,
+            List<DanmuItem> out) {
+        int end = start + count;
+        int distinct = 1;
+        for (int i = start + 1; i < end && distinct <= take; i++) {
+            if (rows.get(i).timeMs != rows.get(i - 1).timeMs) distinct++;
+        }
+        if (distinct > take || distinct == 1) {
+            for (int i = 0; i < take; i++) {
+                out.add(rows.get(start + i * (count - 1) / Math.max(1, take - 1)));
+            }
+            return;
+        }
+        // Enough places for every timestamp. Don't let a burst at the same
+        // millisecond displace a lone row between the burst and the endpoint.
+        int left = take - distinct;
+        int duplicates = count - distinct;
+        for (int i = start; i < end;) {
+            int next = i + 1;
+            while (next < end && rows.get(next).timeMs == rows.get(i).timeMs) next++;
+            int span = next - i - 1;
+            int extra = duplicates == 0 ? 0 : left * span / duplicates;
+            int first = next == end ? next - extra - 1 : i;
+            for (int j = first; j <= first + extra; j++) out.add(rows.get(j));
+            left -= extra;
+            duplicates -= span;
+            i = next;
+        }
     }
 
     static List<DanmuItem> boundWindowItems(List<DanmuItem> items) {

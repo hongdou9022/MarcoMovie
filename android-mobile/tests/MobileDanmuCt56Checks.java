@@ -89,7 +89,8 @@ public final class MobileDanmuCt56Checks {
         }
         System.out.printf("mobile %s w=%d input=%d firstMs=%d unique=%d peak=%d emptyMs=%d overlap=%d%n",
                 path, w, rows.size(), first, displayed.size(), peak, empty, overlap);
-        if (!baseline) check(first == 200 && empty == 200 && displayed.size() >= 300
+        int minimum = path.startsWith("ct62") ? 28 : 300;
+        if (!baseline) check(first == 200 && empty == 200 && displayed.size() >= minimum
                 && displayed.size() <= rows.size() && overlap == 0, "continuous bounded replay");
         return displayed.size();
     }
@@ -268,6 +269,124 @@ public final class MobileDanmuCt56Checks {
         }
     }
 
+    private static String burst(int from, int count, boolean fixed, String suffix) {
+        StringBuilder json = new StringBuilder("[");
+        for (int i = from; i < from + count; i++) {
+            int ms = fixed ? 10 : 500 + i % 1500;
+            if (i > from) json.append(',');
+            json.append('[').append(ms / 1000.0).append(",1,397876,\"片段").append(ms)
+                    .append("\",\"f").append(i).append("\"]");
+        }
+        return json.append(suffix).append(']').toString();
+    }
+
+    private static void conflict(String dense, String tail, String expected, String wrong) throws Exception {
+        List<String> forward = parallelOrder(dense, tail, false);
+        List<String> reverse = parallelOrder(dense, tail, true);
+        System.out.printf("mobile CT62 %s retained=%s late=%s stable=%s%n", expected,
+                forward.contains(expected), forward.contains(wrong), forward.equals(reverse));
+        if (!baseline) check(forward.size() == 1500 && forward.contains(expected)
+                && !forward.contains(wrong) && forward.equals(reverse), "canonical before sampling");
+    }
+
+    private static void highDensity() throws Exception {
+        conflict(burst(0, 19999, true, ",[0.02,5,1,\"A\",\"x13\"],[0.03,1,2,\"y\",\"y\"]"),
+                "[[29,4,3,\"B\",\"x13\"]]", "x13@20/A", "x13@29000/B");
+        conflict(burst(0, 1800, true, ""), "[[29.996,1,0,\"a\",\"f0\"],"
+                + "[29.997,4,2,\"tail\",\"x3336\"],[29.999,1,0,\"b\",\"f1\"]]",
+                "x3336@29997/tail", "f1@29999/b");
+        StringBuilder end = new StringBuilder(",[0.2,5,397876,\"片段200\",\"head\"]");
+        for (int s = 2; s < 30; s++) {
+            int ms = s == 29 ? 29980 : s * 1000;
+            end.append(",[").append(ms / 1000.0).append(s == 29 ? ",4," : ",1,")
+                    .append("397876,\"片段").append(ms).append("\",\"tail").append(s).append("\"]");
+        }
+        HttpServer server = HttpServer.create(new InetSocketAddress("127.0.0.1", 0), 0);
+        AtomicInteger requests = new AtomicInteger();
+        serve(server, "/api/v2/comment/4", "{\"segments\":[{\"url\":\"/a\",\"endMs\":30000},"
+                + "{\"url\":\"/empty\",\"endMs\":30000},{\"url\":\"/b\",\"endMs\":30000},"
+                + "{\"url\":\"/next\",\"startMs\":30000,\"endMs\":60000}]}", requests);
+        serve(server, "/a", burst(0, 15000, false, ""), requests);
+        serve(server, "/b", burst(15000, 15000, false, end.toString()), requests);
+        serve(server, "/empty", "[]", requests);
+        serve(server, "/next", "[[30,1,1,\"next\",\"next\"]]", requests);
+        serve(server, "/overflow", burst(30000, 31000, false,
+                ",[29.979,1,1,\"late\",\"f0\"],[29.999,1,1,\"late\",\"f9\"]"), requests);
+        serve(server, "/broken", "[", requests);
+        server.start();
+        try {
+            String origin = "http://127.0.0.1:" + server.getAddress().getPort();
+            String ref = DandanplayProvider.encodeBoundEpisodeId(origin, "4");
+            DandanplayProvider provider = new DandanplayProvider(origin, "", "", 1, 0);
+            List<SegmentDescriptor> parts;
+            try (DanmuSegmentCache cache = new DanmuSegmentCache(provider, 0)) {
+                cache.bindSession(ref);
+                cache.onPlaybackTick(0, false);
+                check(cache.awaitIdle(10000) && cache.isWindowCached(0) && requests.get() == 4,
+                        "bounded first fetch with empty part");
+                parts = new ArrayList<>(cache.getCurrentSession().segments);
+                List<DanmuItem> sample = cache.visibleWindowSnapshot(200);
+                if (!baseline) check(sample.size() == 1 && sample.get(0).mode == 5, "visible paused head");
+                List<DanmuItem> rows = provider.fetchWindow(cache.getCurrentSession(), 0, null);
+                check(rows.size() == 1500, "dense mobile budget");
+                describe(rows, false);
+                for (int width : new int[] {720, 1280}) {
+                    playback("ct62-segments", rows, width, width * 9 / 16, cache);
+                    check(cache.awaitIdle(10000), "lookahead done");
+                    int prior = requests.get();
+                    cache.onSeekInitiated();
+                    cache.onSeekSettled(29980);
+                    for (int i = 0; i < 100; i++) cache.onPlaybackTick(29980, false);
+                    check(cache.awaitIdle(5000) && requests.get() == prior, "paused seek stays local");
+                    if (!baseline) check(cache.visibleWindowSnapshot(29980).stream()
+                            .anyMatch(r -> r.mode == 4 && r.id.equals("tail29")), "bottom at tail");
+                    cache.onSeekInitiated();
+                    cache.onSeekSettled(0);
+                    check(cache.awaitIdle(5000) && requests.get() == prior, "hot rewind");
+                }
+            }
+            if (!baseline) {
+                List<DanmuItem> whole = DandanplayProvider.parseDanmuPayload(
+                        burst(0, 30000, false, end.toString()), 20000);
+                check(whole.size() == 20000, "full episode item cap");
+                describe(provider.fetchWindow(new EpisodeSession(ref, false, null, whole), 0, null), false);
+                parts.add(new SegmentDescriptor(0, 30000, "/overflow"));
+                List<String> ids = describe(provider.fetchWindow(new EpisodeSession(ref, true, parts, null), 0, null), true);
+                Collections.reverse(parts);
+                check(ids.equals(describe(provider.fetchWindow(new EpisodeSession(ref, true, parts, null),
+                        0, null), true)), "overflow manifest independence");
+                parts.add(new SegmentDescriptor(0, 30000, "/broken"));
+                int beforeFailure = requests.get();
+                try {
+                    provider.fetchWindow(new EpisodeSession(ref, true, parts, null), 0, null);
+                    throw new AssertionError("a broken part must not produce a complete window");
+                } catch (java.io.IOException expected) {
+                    check(requests.get() == beforeFailure + 5, "no retries on malformed part");
+                }
+            }
+        } finally {
+            server.stop(0);
+        }
+    }
+
+    private static List<String> describe(List<DanmuItem> rows, boolean overflow) {
+        Set<String> ids = new HashSet<>();
+        Set<Long> seconds = new HashSet<>();
+        List<String> signature = new ArrayList<>();
+        long time = -1;
+        for (DanmuItem row : rows) {
+            check(ids.add(row.id) && time <= row.timeMs && !row.text.equals("late"), "ordered unique IDs");
+            time = row.timeMs;
+            seconds.add(time / 1000);
+            signature.add(row.id + "@" + time + "/" + row.text + "/" + row.mode + "/" + row.rgbColor);
+        }
+        System.out.printf("mobile CT62 overflow=%s first=%d last=%d seconds=%d%n",
+                overflow, rows.get(0).timeMs, time, seconds.size());
+        if (!baseline) check(ids.size() == 1500 && seconds.size() == 30 && time == 29980
+                && rows.get(0).timeMs == 200, "sparse tail and both endpoints");
+        return signature;
+    }
+
     private static void boundary() throws Exception {
         String glyphs = "🌙𠮷";
         String xml = "<i><d p=\"0.2,5,25,0\">" + glyphs
@@ -365,6 +484,7 @@ public final class MobileDanmuCt56Checks {
         boundary();
         replay();
         duplicateOverflow();
+        highDensity();
         if (!baseline) overlays();
     }
 }
