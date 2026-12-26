@@ -1,15 +1,15 @@
 FROM --platform=$BUILDPLATFORM node:24-bookworm-slim AS ui
 WORKDIR /src/web
-COPY web/package*.json ./
+COPY web/package.json web/package-lock.json ./
 RUN npm ci --ignore-scripts --no-audit --no-fund
 COPY web/admin ./admin
 COPY web/shared ./shared
-RUN npm run build:admin
+RUN --network=none npm run build:admin
 
 FROM --platform=$BUILDPLATFORM golang:1.26-bookworm AS build
 WORKDIR /src/web-go
 COPY web-go/go.mod web-go/go.sum ./
-RUN go mod download
+RUN go mod download && go mod verify
 COPY web-go/*.go ./
 COPY web/migrations /src/web/migrations
 ENV CGO_ENABLED=0 GOMAXPROCS=4
