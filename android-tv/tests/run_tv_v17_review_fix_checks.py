@@ -68,7 +68,10 @@ class TailHostSlice {
  static class Host {boolean tv=true,playing=true,prepared=true,controlsVisible=false,miniMode=false,countdownEnabled=false;Object markerHost;Gesture touchPlayerGesture=null;final Gesture seekGesture=new Gesture();
   final Player player=new Player();WatchHistory.Entry playingBookmark;final PrefsDouble prefs=new PrefsDouble();final Status playStatus=new Status();
   boolean isTvDevice(){return tv;}void showControls(boolean b){}void toast(String s){} }
- boolean isUserSeeking(){return false;}void recordUserSeek(int x){}boolean step(int x){return false;}
+ int previewMs=-1, userSeekMs=-1;
+ boolean isUserSeeking(){return false;}boolean step(int x){return false;}
+ void updateSeekDisplay(int x){previewMs=x;}
+ void recordUserSeek(int x){userSeekMs=x;updateSeekDisplay(x);}
  boolean step(int direction, boolean automatic) { return step(direction); }
  int displayPosition(int x){return displayOverride>=0?displayOverride:x;}
  int introPosition(int duration){return intro;}long outroPosition(int duration){return tail;}
