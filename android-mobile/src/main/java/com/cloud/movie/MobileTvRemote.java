@@ -172,12 +172,15 @@ final class MobileTvRemote {
         Map<String,Object> payload=MobileMarcoClient.map(args);
         run(a,()->perform(a,d,type,payload));
     }
-    private static Button key(MainActivity a,LinearLayout row,String title,Runnable action) {
+    private static void key(MainActivity a, MobileWebsiteDialog panel, LinearLayout row,
+            String title, Runnable action) {
         Button b=new Button(a);
         b.setText(title);
-        b.setOnClickListener(v->action.run());
+        b.setOnClickListener(v -> {
+            if (panel.isShowing()) action.run();
+            else panel.dismiss();
+        });
         row.addView(b,new LinearLayout.LayoutParams(0,-2,1));
-        return b;
     }
     private static LinearLayout row(MainActivity a,LinearLayout parent) {
         LinearLayout r=new LinearLayout(a);
@@ -186,39 +189,40 @@ final class MobileTvRemote {
         return r;
     }
     private static void controls(MainActivity a,MobileMarcoClient.Device d) {
+        MobileWebsiteDialog panel = new MobileWebsiteDialog(a);
         LinearLayout box=new LinearLayout(a);
         box.setOrientation(LinearLayout.VERTICAL);
         box.setPadding(a.dp(14),a.dp(8),a.dp(14),a.dp(8));
         LinearLayout r=row(a,box);
-        key(a,r,"↑",()->command(a,d,"nav.step","dir","up"));
+        key(a,panel,r,"↑",()->command(a,d,"nav.step","dir","up"));
         r=row(a,box);
-        key(a,r,"←",()->command(a,d,"nav.step","dir","left"));
-        key(a,r,"确认",()->command(a,d,"nav.action","action","confirm"));
-        key(a,r,"→",()->command(a,d,"nav.step","dir","right"));
+        key(a,panel,r,"←",()->command(a,d,"nav.step","dir","left"));
+        key(a,panel,r,"确认",()->command(a,d,"nav.action","action","confirm"));
+        key(a,panel,r,"→",()->command(a,d,"nav.step","dir","right"));
         r=row(a,box);
-        key(a,r,"↓",()->command(a,d,"nav.step","dir","down"));
+        key(a,panel,r,"↓",()->command(a,d,"nav.step","dir","down"));
         r=row(a,box);
-        key(a,r,"返回",()->command(a,d,"nav.action","action","back"));
-        key(a,r,"菜单",()->command(a,d,"nav.action","action","menu"));
-        key(a,r,"设置",()->command(a,d,"nav.action","action","settings"));
+        key(a,panel,r,"返回",()->command(a,d,"nav.action","action","back"));
+        key(a,panel,r,"菜单",()->command(a,d,"nav.action","action","menu"));
+        key(a,panel,r,"设置",()->command(a,d,"nav.action","action","settings"));
         r=row(a,box);
-        key(a,r,"播放",()->command(a,d,"media.command","op","play"));
-        key(a,r,"暂停",()->command(a,d,"media.command","op","pause"));
-        key(a,r,"快退",()->command(a,d,"media.command","op","seekDelta","value",-10000));
-        key(a,r,"快进",()->command(a,d,"media.command","op","seekDelta","value",10000));
+        key(a,panel,r,"播放",()->command(a,d,"media.command","op","play"));
+        key(a,panel,r,"暂停",()->command(a,d,"media.command","op","pause"));
+        key(a,panel,r,"快退",()->command(a,d,"media.command","op","seekDelta","value",-10000));
+        key(a,panel,r,"快进",()->command(a,d,"media.command","op","seekDelta","value",10000));
         r=row(a,box);
-        key(a,r,"文字输入",()->textInput(a,d));
-        key(a,r,"打开搜索",()->search(a,d));
+        key(a,panel,r,"文字输入",()->textInput(a,d));
+        key(a,panel,r,"打开搜索",()->search(a,d));
         r=row(a,box);
-        key(a,r,"关联远程",()->run(a,()->bindIfSignedIn(a,d,true)));
-        key(a,r,"移除本机配对",()->new MobileWebsiteDialog(a).setMessage("移除后需重新扫码配对。远程配对可在管理远程配对中单独解除。")
+        key(a,panel,r,"关联远程",()->run(a,()->bindIfSignedIn(a,d,true)));
+        key(a,panel,r,"移除本机配对",()->new MobileWebsiteDialog(a).setTitle("移除本机配对？").setMessage("移除后需重新扫码配对。远程配对可在管理远程配对中单独解除。")
             .setNegativeButton("取消",null).setPositiveButton("移除",(x,y)->run(a,()->{
                 List<MobileMarcoClient.Device> list=devices(a);
                 for(int i=list.size()-1;i>=0;i--) if(list.get(i).id.equals(d.id)) list.remove(i);
                 save(a,list);
                 message(a,"已移除本机配对");
             })).show());
-        new MobileWebsiteDialog(a).setTitle(d.label).setView(box).setNegativeButton("关闭",null).show();
+        panel.setTitle(d.label).setView(box).setNegativeButton("关闭",null).show();
     }
     private static void textInput(MainActivity a,MobileMarcoClient.Device d) {
         EditText input=new EditText(a);

@@ -15,7 +15,7 @@ final class MobileHistorySettings {
         show(a, updated, true);
     }
 
-    static void showFromHistory(MainActivity a, Runnable updated) {
+    static void showFromLibrary(MainActivity a, Runnable updated) {
         show(a, updated, false);
     }
 
@@ -37,9 +37,8 @@ final class MobileHistorySettings {
         ViewingLibrary.addHistoryActions(a, refreshed, labels, actions, () -> {
             if (!origin.current(a)) return;
             if (labels.isEmpty()) {
-                // No website session. Local actions are already on the history page.
-                MobileAccountPage.open(a);
-                return;
+                labels.add("登录账号以同步观看记录");
+                actions.add(() -> MobileAccountPage.open(a));
             }
             if (includeLocalActions) {
                 labels.add("清空观看历史");
@@ -48,7 +47,7 @@ final class MobileHistorySettings {
                             if (origin.current(a)) CloudSyncDialog.clearHistoryWithTombstone(a, refreshed);
                         }));
             }
-            new MobileWebsiteDialog(a).setTitle("记录与同步")
+            new MobileWebsiteDialog(a).setTitle("同步")
                     .setItems(labels.toArray(new String[0]), (dialog, which) -> {
                         if (origin.current(a)) actions.get(which).run();
                     }).show();

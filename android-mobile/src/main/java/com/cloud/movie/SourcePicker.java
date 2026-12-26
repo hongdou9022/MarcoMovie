@@ -1111,7 +1111,7 @@ final class SourcePicker {
     static void show(MainActivity a) {
         if (MobileWebsiteSources.websiteOnly()) { MobileWebsiteSources.choose(a); return; }
         if(!a.privateMode && !CloudTvSession.get(a).username().isEmpty()) {
-            new android.app.AlertDialog.Builder(a).setTitle("选择片源库").setItems(new String[]{"我的手工片源","CloudTV 托管片源"},(dialog,index)->{
+            new MobileWebsiteDialog(a).setTitle("选择片源库").setItems(new String[]{"我的手工片源","CloudTV 托管片源"},(dialog,index)->{
                 if(index==0)show(a,"全部");else CloudTvMobilePanel.openLibrary(a);
             }).setNegativeButton("取消",null).show();
             return;

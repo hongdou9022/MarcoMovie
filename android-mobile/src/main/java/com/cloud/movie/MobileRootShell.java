@@ -2772,7 +2772,7 @@ final class MobileRootShell {
      * Movie Brand Hub pill — replaces cramped multi-pill headers with one calm control sheet.
      */
     void showUnifiedSourceHubSheet() {
-        new android.app.AlertDialog.Builder(a).setTitle("片源与账号").setItems(
+        new MobileWebsiteDialog(a).setTitle("片源与账号").setItems(
             new String[]{"网站线路","网站账号与设备","网盘账号"},(dialog,which)->{
                 if(which==0)MobileWebsiteSources.choose(a);else if(which==1)CloudTvMobilePanel.show(a);else AccountPanel.show(a);
             }).setNegativeButton("关闭",null).show();

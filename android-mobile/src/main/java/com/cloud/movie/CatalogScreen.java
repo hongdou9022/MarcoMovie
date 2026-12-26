@@ -672,7 +672,7 @@ final class CatalogScreen {
                 return;
             }
             if (!cleanTitle.isEmpty()) {
-                new AppDialog.Builder(a)
+                new MobileWebsiteDialog(a)
                         .setTitle("原片源不在当前订阅中")
                         .setMessage("这条观看记录来自其他设备或旧订阅源，是否在当前片库中全网搜索「" + cleanTitle + "」？")
                         .setPositiveButton("全网搜索", (d, w) -> a.openSearch(cleanTitle))
@@ -776,6 +776,31 @@ final class CatalogScreen {
         resumeHistoryFromAlternativeSources(a, rawBookmark, failedSiteKey, reason, replaceCurrentScreen, null, null);
     }
 
+    /** Each search owns only its progress sheet and, at most, one outstanding decision. */
+    private static final class RecoverySheets {
+        final MainActivity a;
+        final MobileWebsiteDialog progress;
+        private MobileWebsiteDialog choice;
+
+        RecoverySheets(MainActivity a) {
+            this.a = a;
+            progress = new MobileWebsiteDialog(a);
+        }
+
+        MobileWebsiteDialog nextChoice() {
+            if (choice != null) choice.dismiss();
+            choice = new MobileWebsiteDialog(a);
+            return choice;
+        }
+
+        void dismiss() {
+            // Programmatic dismissal never means "continue search".
+            if (choice != null) choice.dismiss();
+            choice = null;
+            progress.dismiss();
+        }
+    }
+
     private static void resumeHistoryFromAlternativeSources(
             MainActivity a, WatchHistory.Entry rawBookmark, String failedSiteKey, String reason,
             boolean replaceCurrentScreen, MobileHistoryRecovery previous, AltHistoryHit review) {
@@ -804,7 +829,7 @@ final class CatalogScreen {
         final java.util.Map<String,Cms.Video> reusableDetails = new java.util.concurrent.ConcurrentHashMap<>();
         if (candidates.isEmpty()) {
             finishHistoryLoading(a);
-            new AppDialog.Builder(a)
+            new MobileWebsiteDialog(a)
                     .setTitle("原片源暂不可用")
                     .setMessage(reason + "，当前没有其他可用片源可自动切换，是否前往全网搜索「" + title + "」？")
                     .setPositiveButton("全网搜索", (d, w) -> a.openSearch(title))
@@ -830,10 +855,12 @@ final class CatalogScreen {
                 a.text(
                         reason + "，正在从其他 " + candidates.size() + " 个片源自动匹配《" + title + "》…",
                         14.5f,
-                        MainActivity.WHITE);
+                        MobileTheme.of(a).textPrimary);
         statusText.setLineSpacing(a.dp(4), 1f);
+        final RecoverySheets sheets = new RecoverySheets(a);
         Runnable cancel = () -> {
             if (!cancelled.compareAndSet(false, true) || resolvedOk.get()) return;
+            sheets.dismiss();
             if (coordRef[0] != null) coordRef[0].close();
             detailSerial[0]++;
             if (detailRequest[0] != null) detailRequest[0].cancel(true);
@@ -844,21 +871,21 @@ final class CatalogScreen {
                 a.historyRecovery = null;
             }
         };
-        final AppDialog progressDialog = new AppDialog.Builder(a)
+        sheets.progress
                 .setTitle("自动切换可用片源")
                 .setView(statusText)
                 .setNegativeButton("取消", (d, w) -> cancel.run())
-                .create();
-        progressDialog.setOnCancelListener(d -> cancel.run());
-        progressDialog.setOnDismissListener(d -> cancel.run());
-        progressDialog.show();
+                .setOnCancelListener(d -> cancel.run())
+                .setOnDismissListener(d -> cancel.run())
+                .show();
+        if (!sheets.progress.isShowing()) { cancel.run(); return; }
 
         // A manual handoff ends this search without marking a decoder as pending.
         final Runnable finishChoice = () -> {
             resolvedOk.set(true);
             if (coordRef[0] != null) coordRef[0].close();
             if (deadline[0] != null) a.ui.removeCallbacks(deadline[0]);
-            if (progressDialog.isShowing()) progressDialog.dismiss();
+            sheets.dismiss();
             a.historyFallbackInFlight = false;
             a.historyFallbackBookmark = null;
             a.historyRecovery = null;
@@ -875,9 +902,8 @@ final class CatalogScreen {
                     if (cancelled.get() || resolvedOk.get()) return;
                     boolean current = recoveryCurrent(a, recovery);
                     cancel.run();
-                    if (progressDialog.isShowing()) progressDialog.dismiss();
                     if (!current) return;
-                    AppDialog.Builder result = new AppDialog.Builder(a)
+                    MobileWebsiteDialog result = new MobileWebsiteDialog(a)
                             .setTitle("未找到可直接续播的备用源")
                             .setMessage(limited[0]
                                     ? "本轮自动查找已到时限或请求上限，原记录与进度已保留。是否打开全网搜索手动挑选？"
@@ -1030,7 +1056,7 @@ final class CatalogScreen {
                                                     detailChecking[0] = false;
                                                     a.ui.post(tryNextHitRef[0]);
                                                 };
-                                                new AppDialog.Builder(a)
+                                                sheets.nextChoice()
                                                         .setTitle("确认收藏来源")
                                                         .setMessage(hit.site.name + " · " + readyVideo.title + "。确认属于同一版本后关联收藏，仅打开详情。")
                                                         .setPositiveButton("关联并查看", (d, w) -> {
@@ -1058,7 +1084,7 @@ final class CatalogScreen {
                                                     detailChecking[0] = false;
                                                     a.ui.post(tryNextHitRef[0]);
                                                 };
-                                                new AppDialog.Builder(a)
+                                                sheets.nextChoice()
                                                         .setTitle("选择已关联片源")
                                                         .setMessage(hit.site.name + " · " + readyVideo.title + " · " + matched.episode.name)
                                                         .setPositiveButton("切换并续播", (d, w) -> {
@@ -1086,7 +1112,7 @@ final class CatalogScreen {
                                                         detailChecking[0] = false;
                                                         a.ui.post(tryNextHitRef[0]);
                                                     };
-                                                    new AppDialog.Builder(a)
+                                                    sheets.nextChoice()
                                                             .setTitle("确认同一版本并续播")
                                                             .setMessage(hit.site.name + " · " + readyVideo.title + " · " + matched.episode.name
                                                                     + "。确认同一版本后，此片源将与原片源共用收藏和分集进度。")
@@ -1107,7 +1133,7 @@ final class CatalogScreen {
                                                             })
                                                             .setNeutralButton("作为其他版本播放",(dialog,which)->{
                                                       if (cancelled.get() || !recoveryCurrent(a, recovery)) return;
-                                                      ViewingLibrary.chooseOtherEdition(a,bookmark,hit.site,readyVideo,()->{
+                                                      ViewingLibrary.chooseOtherEdition(a,bookmark,hit.site,readyVideo,sheets.nextChoice(),()->{
                                                         if (cancelled.get() || !recoveryCurrent(a, recovery)) return;
                                                         finishChoice.run();
                                                         int own = ViewingLibrary.resume(a,hit.site.key,readyVideo.id,matched.episode.name,matched.line.episodes.indexOf(matched.episode));
@@ -1124,7 +1150,7 @@ final class CatalogScreen {
                                                     detailChecking[0] = false;
                                                     a.ui.post(tryNextHitRef[0]);
                                                 };
-                                                new AppDialog.Builder(a)
+                                                sheets.nextChoice()
                                                         .setTitle("确认备用片源")
                                                         .setMessage("无法确认同一版本和剧集。可打开详情手动选择，原进度会保留。")
                                                         .setPositiveButton("查看详情", (d, w) -> {
@@ -1156,7 +1182,7 @@ final class CatalogScreen {
                                                 resolvedOk.set(true);
                                                 a.ui.removeCallbacks(deadline[0]);
                                                 if (coordRef[0] != null) coordRef[0].close();
-                                                if (progressDialog.isShowing()) progressDialog.dismiss();
+                                                sheets.dismiss();
                                                 a.migratingHistoryOldKey = null;
                                                 a.historyFallbackBookmark = null;
                                                 a.historyFallbackInFlight = false;
@@ -1330,7 +1356,7 @@ final class CatalogScreen {
     }
 
     private static void confirmClearHistory(MainActivity a) {
-        new AppDialog.Builder(a)
+        new MobileWebsiteDialog(a)
                 .setTitle("清空观看历史？")
                 .setMessage(a.privateMode ? "清空此空间的观看历史，收藏不受影响。"
                         : "清空当前观看历史，收藏不受影响。已开启观影同步时，账号下的其他设备也会同步删除。")
@@ -1358,25 +1384,32 @@ final class CatalogScreen {
     }
 
     private static void manageHistoryEntry(MainActivity a, WatchHistory.Entry e) {
-        new AppDialog.Builder(a)
+        new MobileWebsiteDialog(a)
                 .setTitle(e.title == null || e.title.isEmpty() ? "观看记录" : e.title)
                 .setItems(
                         new String[] {"继续观看", "移除此记录"},
                         (d, n) -> {
-                            if (n == 0) resumeHistory(a, e);
-                            else {
-                                List<Cms.Site> avail = a.config != null ? a.config.sites : null;
-                                List<String> keys =
-                                        CrossSourceHistoryMerger.matchingKeysForRemoval(
-                                                a.watchHistory(),
-                                                e,
-                                                avail,
-                                                CrossSourceHistoryMerger.isEnabled(a));
-                                CloudSyncDialog.removeHistoriesWithTombstone(a, keys, a::refresh);
+                            if (n == 0) {
+                                resumeHistory(a, e);
+                                return;
                             }
+                            confirmRemoveHistory(a, e);
                         })
                 .setNegativeButton("返回", null)
                 .show();
+    }
+
+    private static void confirmRemoveHistory(MainActivity a, WatchHistory.Entry e) {
+        new MobileWebsiteDialog(a).setTitle("移除观看记录？")
+                .setMessage(a.privateMode ? "移除此空间的这条记录，收藏不受影响。"
+                        : "移除这条记录，保留收藏和下载。开启观影同步时，当前账号的其他设备也会同步删除。")
+                .setNegativeButton("取消", null)
+                .setPositiveButton("移除此记录", (dialog, which) -> {
+                    List<Cms.Site> avail = a.config != null ? a.config.sites : null;
+                    List<String> keys = CrossSourceHistoryMerger.matchingKeysForRemoval(
+                            a.watchHistory(), e, avail, CrossSourceHistoryMerger.isEnabled(a));
+                    CloudSyncDialog.removeHistoriesWithTombstone(a, keys, a::refresh);
+                }).show();
     }
 
     static void historyPage(MainActivity a) {

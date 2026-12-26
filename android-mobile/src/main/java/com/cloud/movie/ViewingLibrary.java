@@ -913,12 +913,13 @@ final class ViewingLibrary {
         String pinned=raw.getString(editionOption(line,vod),"");if(eligible.contains(pinned))return pinned;
         return eligible.size()==1?eligible.iterator().next():"";
     }
-    static void chooseOtherEdition(MainActivity a,WatchHistory.Entry old,Cms.Site site,Cms.Video video,Runnable play,Runnable cancel){
+    static void chooseOtherEdition(MainActivity a,WatchHistory.Entry old,Cms.Site site,Cms.Video video,
+            MobileWebsiteDialog picker,Runnable play,Runnable cancel){
         try{ViewingLibrary s=new ViewingLibrary(a);if(!identityReady(a,site.key)||!old.site.startsWith(s.prefix)){cancel.run();return;}
             final String[] ids={"other-director","other-theatrical","other-extended","other-parts","other-compilation","other-cut"};
             final String[] kinds={"director","theatrical","extended","part","collection","other"};
             final String[] labels={"导演剪辑版","剧场版","加长版","分段版","合集版","其他剪辑版"};
-            new MobileWebsiteDialog(a).setTitle("按其他版本播放 · 收藏共用，进度分开").setItems(labels,(dialog,i)->{
+            picker.setTitle("按其他版本播放 · 收藏共用，进度分开").setItems(labels,(dialog,i)->{
               Object screen=a.current;
               WatchHistory.STORAGE_EXECUTOR.execute(()->{try{s.check();
               String from=LibraryWire.line(old.site,s.owner),to=LibraryWire.line(site.key,s.owner),base=from+"\n"+old.id+"\n"+old.cloudEdition;
@@ -1298,7 +1299,7 @@ final class ViewingLibrary {
                     if(!currentScreen(screen)||!enabled())return;
                     if(cursor()!=shown){a.toast("记录已更新，请重新选择");return;}
                     if(targets.isEmpty()){a.toast("暂无需要合并的离线记录");return;}
-                    new MobileWebsiteDialog(a).setMessage("合并关闭同步期间的 "+targets.size()+" 项本机改动？冲突记录将保留待处理。")
+                    new MobileWebsiteDialog(a).setTitle("合并本机离线记录").setMessage("合并关闭同步期间的 "+targets.size()+" 项本机改动？冲突记录将保留待处理。")
                             .setNegativeButton("取消",null).setPositiveButton("确定",(d,w) -> {
                         if(currentScreen(screen)&&enabled())resolve(true,shown,targets,updated);
                     }).show();
@@ -1846,7 +1847,7 @@ final class ViewingLibrary {
             try{check();String current=raw.getString(setting+"lastTrial","");if(!text.equals(current)){a.toast("检查点已变化，请重新打开");return;}
              if(!p.has("afterRev")){Observation o=observation;if(o!=null&&o.owner.equals(owner)&&o.media.equals(p.optString("media")))synchronized(o){o.abandoned=true;o.ready=false;}
                 raw.edit().putBoolean(setting+"noAuto."+LibraryWire.label(p.getString("to")+"\n"+p.getString("media")),true).remove(setting+"lastTrial").apply();a.toast("已放弃自动关联；已保存的资料未回退");return;}
-             new MobileWebsiteDialog(a).setMessage("仅在云端仍是本次换源写入且来源未变化时恢复。换源前 "+p.getLong("before")/1000+" 秒；换源后 "+p.getLong("after")/1000+" 秒。其他设备已有新值时不会覆盖。")
+             new MobileWebsiteDialog(a).setTitle("恢复换源前进度？").setMessage("仅在云端仍是本次换源写入且来源未变化时恢复。换源前 "+p.getLong("before")/1000+" 秒；换源后 "+p.getLong("after")/1000+" 秒。其他设备已有新值时不会覆盖。")
               .setNegativeButton("取消",null).setPositiveButton("核对并恢复",(x,w)->localEdit(() -> {
                 String key=pending+"restore."+p.getString("stamp");
                 if(!enabled()||!text.equals(raw.getString(setting+"lastTrial",""))||raw.contains(key))

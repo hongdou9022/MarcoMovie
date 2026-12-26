@@ -3213,7 +3213,7 @@ final class MobileSearchPage {
                 Hit source = h.alternatives.get(i);
                 labels[i] = source.site.name + " · " + source.site.key;
             }
-            new android.app.AlertDialog.Builder(a).setTitle("选择来源").setNeutralButton("不是同一部",(dlg,w)->MobileGroupSeparation.choose(a,h.alternatives,h.splitRedraw))
+            new MobileWebsiteDialog(a).setTitle("选择来源").setNeutralButton("不是同一部",(dlg,w)->MobileGroupSeparation.choose(a,h.alternatives,h.splitRedraw))
                     .setItems(labels, (dialog, which) -> {
                         Hit source = h.alternatives.get(which);
                         MobilePosterTransition.openDetailFromCard(
