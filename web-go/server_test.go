@@ -1,11 +1,62 @@
 package main
 
 import (
+	"encoding/json"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
 )
+
+func TestLegacySecretsAddOnlyDriveKey(t *testing.T) {
+	dir := t.TempDir()
+	old := loadSecrets(dir, true)
+	delete(old, "DRIVE_KEY")
+	path := filepath.Join(dir, "secrets.json")
+	data, err := json.Marshal(old)
+	check(err)
+	check(os.WriteFile(path, data, 0600))
+	db := openDatabase(filepath.Join(dir, "cloudtv.sqlite"), "../web/migrations")
+	check(db.Close())
+	upgraded := loadSecrets(dir, true)
+	if len(upgraded["DRIVE_KEY"]) == 0 {
+		t.Fatal("drive key was not provisioned")
+	}
+	for k, v := range old {
+		if upgraded[k] != v {
+			t.Fatalf("legacy key changed: %s", k)
+		}
+	}
+	again := loadSecrets(dir, true)
+	if upgraded["DRIVE_KEY"] != again["DRIVE_KEY"] {
+		t.Fatal("drive key changed on restart")
+	}
+}
+
+func TestLegacySecretsRequireOriginalDriveKey(t *testing.T) {
+	dir := t.TempDir()
+	secrets := loadSecrets(dir, true)
+	delete(secrets, "DRIVE_KEY")
+	data, err := json.Marshal(secrets)
+	check(err)
+	path := filepath.Join(dir, "secrets.json")
+	check(os.WriteFile(path, data, 0600))
+	db := openDatabase(filepath.Join(dir, "cloudtv.sqlite"), "../web/migrations")
+	exec(db, "INSERT INTO users(id,username,role,password_hash,created_at) VALUES('old','old','vip','unused',0)")
+	exec(db, "INSERT INTO account_drive_settings VALUES('old',1,'existing-envelope',0)")
+	check(db.Close())
+	defer func() {
+		if got := recover(); got != "encrypted drive data exists without DRIVE_KEY; restore its original key" {
+			t.Fatalf("unexpected result: %v", got)
+		}
+		after, e := os.ReadFile(path)
+		check(e)
+		if string(after) != string(data) {
+			t.Fatal("modified key file after refusing missing key")
+		}
+	}()
+	loadSecrets(dir, true)
+}
 
 func newTestServer(t *testing.T) *Server {
 	t.Helper()
@@ -77,6 +128,61 @@ func TestUpgradeFromGo0013(t *testing.T) {
 			}
 		}
 		check(db.Close())
+	}
+}
+
+func TestUpgradeFromGo0015(t *testing.T) {
+	const dir = "../web/migrations"
+	path := filepath.Join(t.TempDir(), "cloudtv.sqlite")
+	db := connect(path)
+	exec(db, "CREATE TABLE go_migrations(name TEXT PRIMARY KEY, checksum TEXT NOT NULL)")
+	for _, file := range orderedMigrations(dir) {
+		raw, err := os.ReadFile(file)
+		check(err)
+		script := strings.ReplaceAll(string(raw), "\r\n", "\n")
+		exec(db, script)
+		exec(db, "INSERT INTO go_migrations VALUES(?,?)", filepath.Base(file), digest(script))
+	}
+	exec(db, "INSERT INTO users(id,username,role,password_hash,created_at) VALUES('owner','owner','admin','unused',0),('vip','viewer','vip','unused',0)")
+	exec(db, "INSERT INTO devices(id,user_id,installation,kind,last_seen) SELECT id,id,'fixture','android_tv',0 FROM users")
+	exec(db, `INSERT INTO sessions(id,user_id,device_id,family,version,access_hash,refresh_hash,csrf_hash,access_until,refresh_until)
+ SELECT id,id,id,id,1,id,id,id,0,0 FROM users UNION ALL SELECT 'web','owner',NULL,'web',1,'web','web','web',0,0`)
+	legacy := []M{}
+	for _, key := range []string{"a", "b"} {
+		p := M{"name": key, "type": 1, "api": "https://media.example.invalid/a"}
+		exec(db, "INSERT INTO lines(id,kind,identity,name,payload) VALUES(?,'custom_lines',?,?,?)", key, key, key, stringify(p))
+		p["key"] = "ct_" + key
+		legacy = append(legacy, p)
+	}
+	body := stringify(M{"sites": legacy, "lives": []any{}, "parses": []any{}})
+	putObject(db, "snapshots/legacy", body)
+	exec(db, "INSERT INTO targets(id,revision,published) VALUES('default',8,8)")
+	exec(db, "INSERT INTO snapshots VALUES('default',8,'snapshots/legacy',?,0)", digest(body))
+	check(db.Close())
+
+	db = openDatabase(path, dir)
+	if one(db, "SELECT 1 FROM targets WHERE id='default' AND revision=9 AND published=8") == nil ||
+		one(db, "SELECT 1 FROM outbox WHERE kind='publish' AND entity='default' AND revision=9") == nil {
+		t.Fatal("legacy snapshot wasn't scheduled for republishing")
+	}
+	if one(db, "SELECT 1 FROM sessions WHERE revoked!=(id='owner')") != nil || one(db, "SELECT 1 FROM devices WHERE revoked!=(user_id='owner')") != nil {
+		t.Fatal("expected only legacy administrator device access to be revoked")
+	}
+	s := &Server{DB: db}
+	s.publishDue()
+	snap := one(db, "SELECT object_key,etag FROM snapshots WHERE target_id='default' AND revision=9")
+	if snap == nil || snap["etag"] == digest(body) || getObject(db, "snapshots/legacy") != body {
+		t.Fatal("republish did not create a new immutable snapshot")
+	}
+	sites := parse(getObject(db, str(snap["object_key"]))).(M)["sites"].([]any)
+	if len(sites) != 1 || sites[0].(M)["key"] != "ct_a" || stringify(sites[0].(M)["ctAlternates"]) != `["ct_b"]` {
+		t.Fatalf("legacy snapshot still contains duplicate lines: %v", sites)
+	}
+	check(db.Close())
+	db = openDatabase(path, dir)
+	defer db.Close()
+	if one(db, "SELECT 1 FROM targets WHERE id='default' AND revision=9 AND published=9") == nil || one(db, "SELECT 1 FROM outbox WHERE kind='publish'") != nil {
+		t.Fatal("restart unexpectedly scheduled a second republish")
 	}
 }
 

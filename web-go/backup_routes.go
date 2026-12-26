@@ -36,6 +36,14 @@ func backupWrite(s *Server, tx *sql.Tx, uid string, changes M) {
 	}
 	for _, r := range lines {
 		p := r["payload"].(map[string]any)
+		// Inserting a recycled ID restores its private flags via a trigger.
+		// Never attach those flags to a different logical line.
+		if one(tx, `SELECT 1 FROM recycled_lines
+ WHERE (id=? OR (feed_id=? AND identity=?))
+ AND (id!=? OR kind!=? OR feed_id IS NOT ? OR identity!=?) LIMIT 1`,
+			r["id"], r["feedId"], r["identity"], r["id"], r["kind"], r["feedId"], r["identity"]) != nil {
+			fail(409, "backup_changed")
+		}
 		exec(tx, `INSERT INTO lines(id,kind,feed_id,identity,name,payload,enabled,ordinal,priority_override,remark)
   VALUES(?,?,?,?,?,?,?,?,?,?) ON CONFLICT(id) DO UPDATE SET name=excluded.name,payload=excluded.payload,
   enabled=excluded.enabled,ordinal=excluded.ordinal,priority_override=excluded.priority_override,remark=excluded.remark`,

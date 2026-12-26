@@ -59,6 +59,18 @@ func accountTestLogin(t *testing.T, h http.Handler, name, kind, installation str
 	t.Helper()
 	return accountExpect(t, accountTestCall(h, "POST", "/api/v2/auth/login", M{"username": name, "password": "password123", "clientKind": kind, "installationId": installation}, nil), 200)
 }
+func accountTestWeb(t *testing.T, h http.Handler, name string) (accountTestResponse, map[string]string) {
+	t.Helper()
+	r := accountTestCall(h, "POST", "/api/v2/auth/login", M{"username": name, "password": "password123"}, map[string]string{"Origin": "https://cloudtv.test"})
+	b := accountExpect(t, r, 200)
+	return r, map[string]string{"Origin": "https://cloudtv.test", "X-CSRF-Token": str(b["csrf"])}
+}
+func accountTestAddMember(t *testing.T, h http.Handler, name, kind, installation string) M {
+	t.Helper()
+	r, headers := accountTestWeb(t, h, "owner")
+	accountExpect(t, accountTestCall(h, "POST", "/api/v2/admin/users", M{"username": name, "password": "password123"}, headers, r.cookies...), 201)
+	return accountTestLogin(t, h, name, kind, installation)
+}
 func TestAccountPasswordWireFormat(t *testing.T) {
 	salt := "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
 	want := "pbkdf2-sha256$100000$" + salt + "$0c6cffc62d4faaeab57b17cbd9d2984cc3ae8f069ef9bfd8d7a99994cbdbfa80"
@@ -103,7 +115,7 @@ func TestAccountBrowserCSRFAndRefresh(t *testing.T) {
 }
 func TestAccountTVExchangeOneTime(t *testing.T) {
 	_, h := accountTestSetup(t)
-	phone := accountTestLogin(t, h, "owner", "android_phone", "phone")
+	phone := accountTestAddMember(t, h, "primary", "android_phone", "phone")
 	ticket := accountExpect(t, accountTestCall(h, "POST", "/api/v2/auth/tv/start", M{"installationId": "tv"}, nil), 200)
 	accountExpect(t, accountTestCall(h, "POST", "/api/v2/auth/tv/exchange", ticket, nil), 202)
 	accountExpect(t, accountTestCall(h, "POST", "/api/v2/auth/tv/approve", M{"ticket": ticket["ticket"]}, accountBearer(str(phone["accessToken"]))), 200)
@@ -140,7 +152,7 @@ func TestAccountTVExchangeOneTime(t *testing.T) {
 }
 func TestAccountSettingsAndMedia(t *testing.T) {
 	s, h := accountTestSetup(t)
-	phone := accountTestLogin(t, h, "owner", "android_phone", "phone")
+	phone := accountTestAddMember(t, h, "primary", "android_phone", "phone")
 	auth := accountBearer(str(phone["accessToken"]))
 	prefs := accountExpect(t, accountTestCall(h, "POST", "/api/v2/me/settings/bootstrap", M{"fields": M{"gestures": false}}, auth), 200)
 	if num(prefs["revision"]) != 1 || prefs["fields"].(map[string]any)["gestures"] != false {
@@ -172,9 +184,8 @@ func TestAccountSettingsAndMedia(t *testing.T) {
 func TestAccountLANPush(t *testing.T) {
 	_, h := accountTestSetup(t)
 	accountExpect(t, accountTestCall(h, "POST", "/api/v2/admin/users", M{"username": "viewer", "password": "password123"}, nil), 401)
-	owner := accountTestLogin(t, h, "owner", "android_phone", "owner-phone")
-	accountExpect(t, accountTestCall(h, "POST", "/api/v2/admin/users", M{"username": "viewer", "password": "password123"}, accountBearer(str(owner["accessToken"]))), 201)
-	tv := accountTestLogin(t, h, "viewer", "android_tv", "tv")
+	owner := accountTestAddMember(t, h, "primary", "android_phone", "primary-phone")
+	tv := accountTestAddMember(t, h, "viewer", "android_tv", "tv")
 	mobile, television := accountBearer(str(owner["accessToken"])), accountBearer(str(tv["accessToken"]))
 	grant := accountExpect(t, accountTestCall(h, "POST", "/api/v2/lan-pair-tickets", M{"clientId": "client_1"}, television), 200)
 	accountExpect(t, accountTestCall(h, "POST", "/api/v2/lan-pairs", grant, mobile), 200)

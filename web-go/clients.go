@@ -356,6 +356,7 @@ func (s *Server) expire(ms int64) {
 		exec(tx, "DELETE FROM sessions WHERE refresh_until<=?", ms)
 		exec(tx, "DELETE FROM auth_attempts WHERE bucket<?", ms/60000-5)
 		exec(tx, "DELETE FROM tv_login_tickets WHERE expires_at<=?", ms)
+		exec(tx, "DELETE FROM drive_qr_sessions WHERE expires_at<=?", ms)
 		exec(tx, "DELETE FROM lan_pair_tickets WHERE expires_at<=?", ms)
 	})
 }

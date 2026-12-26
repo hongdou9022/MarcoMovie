@@ -33,6 +33,10 @@ const catalog = {
     { id: "site-2", category: "sites", name: "星河影院", enabled: false, priority: 20, tags: ["剧集"] },
   ],
 };
+const capabilities = { recycleBin: true, driveSettings: true, driveQr: true,
+  sharedMetadata: true, adminWebOnly: true };
+const metadata = { revision: 0, tmdb: { mode: "disabled", configured: false, language: "zh-CN" },
+  mdblist: { mode: "disabled", configured: false }, ratings: { tmdb: true } };
 
 async function mockApi(context, origin, admin) {
   let signedIn = false;
@@ -54,6 +58,8 @@ async function mockApi(context, origin, admin) {
       json = { user: admin, csrf: "synthetic-csrf" };
     } else if (key === "GET me" && signedIn) json = admin;
     else if (key === "GET catalog" && signedIn) json = catalog;
+    else if (key === "GET me/media-settings" && signedIn) json = metadata;
+    else if (key === "GET me/drive-settings" && signedIn) json = { revision: 0, drives: {} };
     else if (key === "POST auth/refresh" || key === "GET me") {
       status = 401;
       json = { error: "unauthenticated" };
@@ -91,7 +97,8 @@ async function toggle(page) {
   await page.locator("[data-theme-toggle]:visible").click();
 }
 
-async function run(browser, origin, viewport, colorScheme, identity = admin) {
+async function run(browser, origin, viewport, colorScheme, identity = admin,
+  { hasRecycle = true, sharedMetadata = true } = {}) {
   const context = await browser.newContext({ viewport, colorScheme });
   try {
     const unexpected = await mockApi(context, origin, identity);
@@ -115,8 +122,9 @@ async function run(browser, origin, viewport, colorScheme, identity = admin) {
     await page.locator('[data-action="login"]').click();
     await page.getByRole("heading", { name: "影视站", exact: true }).waitFor();
     await page.getByText("光影剧场", { exact: true }).waitFor();
-    const hasRecycle = identity.adminApi !== "go-v1";
     assert.equal(await page.locator('[data-page="recycle-bin"]').count(), Number(hasRecycle));
+    assert.equal(await page.locator('[data-page="drives"]').count(), 0, "administrator has no personal drive page");
+    assert.equal(await page.locator('[data-page="devices"]').count(), 0, "administrator has no client device page");
     await checkTheme(page, opposite);
     await checkWidth(page);
     const table = page.locator(".catalog .table-scroll");
@@ -147,10 +155,41 @@ async function run(browser, origin, viewport, colorScheme, identity = admin) {
       await page.getByRole("button", { name: hasRecycle ? "移入回收站" : "删除", exact: true }).click();
       await page.getByText(hasRecycle ? /可从回收站还原/ : /永久删除.*无法恢复/).waitFor();
       await page.getByRole("button", { name: "取消", exact: true }).click();
+      await page.locator('[data-page="metadata"]').click();
+      await page.getByRole("heading", { name: "影视元数据", exact: true }).waitFor();
+      await page.getByText("密钥会下发到" + (sharedMetadata ? "所有大会员" : "当前账号") + "的适用设备", { exact: false }).waitFor();
     }
     assert.deepEqual(errors, [], "Unexpected browser errors");
     assert.deepEqual(unexpected, [], "Unexpected network requests");
     console.log(`PASS ${viewport.width}x${viewport.height}, ${colorScheme} system: login, workspace, theme persistence, navigation, width`);
+  } finally {
+    await context.close();
+  }
+}
+
+async function checkDriveCapabilities(browser, origin, identity, { hasDrives, hasQr }) {
+  const context = await browser.newContext({ viewport: { width: 1440, height: 900 } });
+  try {
+    const unexpected = await mockApi(context, origin, identity), page = await context.newPage();
+    await page.goto(origin);
+    await page.locator('[data-action="login"]').waitFor();
+    await page.getByLabel("用户名", { exact: true }).fill("测试大会员");
+    await page.getByLabel("密码", { exact: true }).fill("synthetic-password");
+    await page.locator('[data-action="login"]').click();
+    await page.getByRole("heading", { name: "影视站", exact: true }).waitFor();
+    assert.equal(await page.locator('[data-page="drives"]').count(), Number(hasDrives));
+    assert.equal(await page.locator('[data-page="recycle-bin"]').count(), 0, "VIP has no administrator recycle bin");
+    assert.equal(await page.locator('[data-page="metadata"]').count(), 0, "VIP cannot edit global metadata");
+    assert.equal(await page.locator('[data-page="devices"]').count(), 1);
+    if (hasDrives) {
+      await page.locator('[data-page="drives"]').click();
+      await page.locator('[data-drive="quark"]').waitFor();
+      assert.equal(await page.locator(".scan-action").count(), hasQr ? 7 : 0);
+      await page.getByRole("button", { name: "配置 夸克网盘", exact: true }).click();
+      await page.getByRole("button", { name: "取消", exact: true }).click();
+    }
+    assert.deepEqual(unexpected, [], "Unexpected capability-page requests");
+    console.log(`PASS VIP drive capabilities: settings=${hasDrives}, qr=${hasQr}`);
   } finally {
     await context.close();
   }
@@ -165,9 +204,25 @@ try {
   const origin = "http://127.0.0.1:" + server.address().port;
   browser = await chromium.launch({ channel: process.env.CLOUDTV_BROWSER_CHANNEL || "msedge", headless: true });
   await run(browser, origin, { width: 1440, height: 900 }, "light");
-  await run(browser, origin, { width: 1440, height: 900 }, "dark", { ...admin, adminApi: "go-v1" });
+  await run(browser, origin, { width: 1440, height: 900 }, "dark", { ...admin, adminApi: "go-v1" },
+    { hasRecycle: false, sharedMetadata: false });
+  await run(browser, origin, { width: 1440, height: 900 }, "light",
+    { ...admin, adminApi: "go-v1", adminCapabilities: capabilities });
+  await run(browser, origin, { width: 1440, height: 900 }, "dark",
+    { ...admin, adminApi: "go-v1", adminCapabilities: { recycleBin: "true", sharedMetadata: 1 } },
+    { hasRecycle: false, sharedMetadata: false });
   await run(browser, origin, { width: 390, height: 844 }, "dark");
   await run(browser, origin, { width: 320, height: 740 }, "light");
+  const vip = { id: "test-vip", username: "测试大会员", role: "vip" };
+  await checkDriveCapabilities(browser, origin, vip, { hasDrives: true, hasQr: true });
+  await checkDriveCapabilities(browser, origin, { ...vip, adminApi: "go-v1" }, { hasDrives: false, hasQr: false });
+  await checkDriveCapabilities(browser, origin,
+    { ...vip, adminApi: "go-v1", adminCapabilities: capabilities }, { hasDrives: true, hasQr: true });
+  await checkDriveCapabilities(browser, origin,
+    { ...vip, adminApi: "go-v1", adminCapabilities: { driveSettings: true } }, { hasDrives: true, hasQr: false });
+  await checkDriveCapabilities(browser, origin,
+    { ...vip, adminApi: "go-v1", adminCapabilities: { driveSettings: "true", driveQr: true } },
+    { hasDrives: false, hasQr: false });
 } finally {
   await browser?.close();
   await new Promise(resolve => server.close(resolve));

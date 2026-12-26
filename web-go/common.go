@@ -22,9 +22,10 @@ import (
 
 type M = map[string]any
 type Server struct {
-	DB            *sql.DB
-	Env           map[string]string
-	FeedTransport http.RoundTripper
+	DB             *sql.DB
+	Env            map[string]string
+	FeedTransport  http.RoundTripper
+	DriveTransport http.RoundTripper
 }
 type C struct {
 	*Server

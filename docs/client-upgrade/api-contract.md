@@ -50,7 +50,7 @@ Android 更新索引独立于账号服务。schema 2 含 platform、channel、ve
 
 ## [CT-24 Go 自托管实现](web-go.md)
 
-> Go 版目前共用管理页和迁移文件，尚未对齐 Worker 的网盘托管、回收站、管理员客户端登录限制及元数据继承规则。以上功能以 Worker 版为准。
+自 [CT-45](android-library/ct45.md) 起，Go 版的登录响应 `user` 和 `GET /api/v2/me` 保留 `adminApi: "go-v1"`，新增 `adminCapabilities` 对象。五项布尔值 `recycleBin`、`driveSettings`、`driveQr`、`sharedMetadata`、`adminWebOnly` 分别声明回收站、个人网盘、网盘扫码、全站继承管理员元数据、管理员仅网页登录。Go 管理页仅在相应值为 `true` 时启用该能力，扫码另需网盘设置能力。缺失标志时维持旧 Go 行为。服务端独立校验会话、角色和设备归属。
 
 `/api/v2/`、`/s/{token}/tvbox.json` 与 `/health` 沿用现有路径。外部 HTTPS 入口按 `PUBLIC_ORIGIN` 生成链接并校验浏览器同源。采集在实际拨号时拒绝私网与保留地址。云端绑定、站点密钥和会话不跨实例共享。
 

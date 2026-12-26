@@ -217,6 +217,9 @@ func (s *Server) siteRoutes(m *http.ServeMux) {
 		s.handle(m, "DELETE "+base+"/{id}", func(c *C) any {
 			c.admin()
 			transaction(c.DB, func(tx *sql.Tx) {
+				if kind == "custom_lines" {
+					archiveLines(tx, "id=? AND kind=?", c.R.PathValue("id"), kind)
+				}
 				if exec(tx, "DELETE FROM lines WHERE id=? AND kind=?", c.R.PathValue("id"), kind) == 0 {
 					fail(404, "not_found")
 				}

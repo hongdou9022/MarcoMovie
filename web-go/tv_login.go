@@ -43,7 +43,7 @@ func (s *Server) tvLoginRoutes(m *http.ServeMux) {
 		did := ""
 		success := false
 		transaction(c.DB, func(tx *sql.Tx) {
-			changed := exec(tx, "UPDATE tv_login_tickets AS t SET consumed_at=?,consume_nonce=? WHERE t.ticket_hash=? AND t.secret_hash=? AND t.expires_at>? AND t.consumed_at IS NULL AND EXISTS(SELECT 1 FROM users u JOIN devices d ON d.id=t.approver_device AND d.user_id=u.id JOIN sessions s ON s.user_id=u.id AND s.device_id=d.id AND s.family=t.approver_family WHERE u.id=t.user_id AND u.enabled=1 AND u.session_version=t.user_version AND d.revoked=0 AND d.kind IN ('android_phone','android_pad','ios_phone','ios_pad') AND s.revoked=0 AND s.version=u.session_version AND s.refresh_until>?) AND NOT EXISTS(SELECT 1 FROM devices d WHERE d.user_id=t.user_id AND d.installation=t.installation AND (d.kind!='android_tv' OR d.revoked!=0))", n, nonce, th, sh, n, n)
+			changed := exec(tx, "UPDATE tv_login_tickets AS t SET consumed_at=?,consume_nonce=? WHERE t.ticket_hash=? AND t.secret_hash=? AND t.expires_at>? AND t.consumed_at IS NULL AND EXISTS(SELECT 1 FROM users u JOIN devices d ON d.id=t.approver_device AND d.user_id=u.id JOIN sessions s ON s.user_id=u.id AND s.device_id=d.id AND s.family=t.approver_family WHERE u.id=t.user_id AND u.role='vip' AND u.enabled=1 AND u.session_version=t.user_version AND d.revoked=0 AND d.kind IN ('android_phone','android_pad','ios_phone','ios_pad') AND s.revoked=0 AND s.version=u.session_version AND s.refresh_until>?) AND NOT EXISTS(SELECT 1 FROM devices d WHERE d.user_id=t.user_id AND d.installation=t.installation AND (d.kind!='android_tv' OR d.revoked!=0))", n, nonce, th, sh, n, n)
 			if changed == 0 {
 				return
 			}
@@ -53,7 +53,7 @@ func (s *Server) tvLoginRoutes(m *http.ServeMux) {
 				fail(410, "ticket_unavailable")
 			}
 			did = str(r["id"])
-			if exec(tx, "INSERT INTO sessions(id,user_id,device_id,family,version,access_hash,refresh_hash,csrf_hash,access_until,refresh_until,revoked) SELECT ?,u.id,?,?,u.session_version,?,?,?,?,?,0 FROM users u WHERE u.id=?", sid, did, id(), digest(access), digest(refresh), digest(csrf), n+900000, n+30*86400000, grant["user_id"]) != 1 {
+			if exec(tx, "INSERT INTO sessions(id,user_id,device_id,family,version,access_hash,refresh_hash,csrf_hash,access_until,refresh_until,revoked) SELECT ?,u.id,?,?,u.session_version,?,?,?,?,?,0 FROM users u WHERE u.id=? AND u.role='vip'", sid, did, id(), digest(access), digest(refresh), digest(csrf), n+900000, n+30*86400000, grant["user_id"]) != 1 {
 				fail(410, "ticket_unavailable")
 			}
 			success = true
@@ -68,7 +68,7 @@ func (s *Server) tvLoginRoutes(m *http.ServeMux) {
 		accountRate(c, "tv-login:approve", str(a["device_id"]), 60)
 		th := digest(tvHex(c.body(2048)["ticket"]))
 		n := now()
-		count := exec(c.DB, "UPDATE tv_login_tickets AS t SET user_id=?,approver_device=?,approver_family=?,user_version=(SELECT session_version FROM users WHERE id=?) WHERE ticket_hash=? AND user_id IS NULL AND consumed_at IS NULL AND expires_at>? AND EXISTS(SELECT 1 FROM sessions s JOIN users u ON u.id=s.user_id JOIN devices d ON d.id=s.device_id AND d.user_id=u.id WHERE s.id=? AND s.user_id=? AND s.device_id=? AND s.revoked=0 AND s.version=u.session_version AND s.access_until>? AND u.enabled=1 AND d.revoked=0 AND d.kind IN ('android_phone','android_pad','ios_phone','ios_pad'))", a["id"], a["device_id"], a["family"], a["id"], th, n, a["session_id"], a["id"], a["device_id"], n)
+		count := exec(c.DB, "UPDATE tv_login_tickets AS t SET user_id=?,approver_device=?,approver_family=?,user_version=(SELECT session_version FROM users WHERE id=?) WHERE ticket_hash=? AND user_id IS NULL AND consumed_at IS NULL AND expires_at>? AND EXISTS(SELECT 1 FROM sessions s JOIN users u ON u.id=s.user_id JOIN devices d ON d.id=s.device_id AND d.user_id=u.id WHERE s.id=? AND s.user_id=? AND s.device_id=? AND s.revoked=0 AND s.version=u.session_version AND s.access_until>? AND u.role='vip' AND u.enabled=1 AND d.revoked=0 AND d.kind IN ('android_phone','android_pad','ios_phone','ios_pad'))", a["id"], a["device_id"], a["family"], a["id"], th, n, a["session_id"], a["id"], a["device_id"], n)
 		if count == 0 {
 			fail(410, "ticket_unavailable")
 		}

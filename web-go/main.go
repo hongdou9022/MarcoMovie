@@ -46,7 +46,7 @@ func loadSecrets(dir string, init bool) map[string]string {
 		if _, e := os.Stat(filepath.Join(dir, "cloudtv.sqlite")); !errors.Is(e, os.ErrNotExist) {
 			panic("database exists without secrets.json; restore its original keys")
 		}
-		secrets := map[string]string{"BOOTSTRAP_SECRET": token(), "LIBRARY_PAGE_SECRET": token(), "CATALOG_KEY": randomKey(), "METADATA_KEY": randomKey()}
+		secrets := map[string]string{"BOOTSTRAP_SECRET": token(), "LIBRARY_PAGE_SECRET": token(), "CATALOG_KEY": randomKey(), "METADATA_KEY": randomKey(), "DRIVE_KEY": randomKey()}
 		for k := range secrets {
 			secrets[k] = getenv(k, secrets[k])
 		}
@@ -63,9 +63,44 @@ func loadSecrets(dir string, init bool) map[string]string {
 	check(json.Unmarshal(b, &secrets))
 	validateSecrets(secrets)
 	for k, v := range secrets {
-		if val := os.Getenv(k); val != "" && val != v {
+		if val := os.Getenv(k); v != "" && val != "" && val != v {
 			panic("configured " + k + " differs from persisted key")
 		}
+	}
+	if init && secrets["DRIVE_KEY"] == "" {
+		// Upgrade the old Go key file once, preserving all original keys.
+		// Existing encrypted drive records require an explicitly restored key.
+		driveKey := os.Getenv("DRIVE_KEY")
+		if driveKey == "" {
+			dbPath := filepath.Join(dir, "cloudtv.sqlite")
+			if _, e := os.Stat(dbPath); e == nil {
+				db := connect(dbPath)
+				hasData := false
+				for _, table := range []string{"account_drive_settings", "drive_qr_sessions"} {
+					if one(db, "SELECT 1 FROM sqlite_master WHERE type='table' AND name=?", table) != nil && one(db, "SELECT 1 FROM "+table+" LIMIT 1") != nil {
+						hasData = true
+					}
+				}
+				check(db.Close())
+				if hasData {
+					panic("encrypted drive data exists without DRIVE_KEY; restore its original key")
+				}
+			} else if !errors.Is(e, os.ErrNotExist) {
+				check(e)
+			}
+			driveKey = randomKey()
+		}
+		secrets["DRIVE_KEY"] = driveKey
+		validateSecrets(secrets)
+		f, e := os.CreateTemp(dir, ".secrets-*.tmp")
+		check(e)
+		defer os.Remove(f.Name())
+		defer f.Close()
+		check(f.Chmod(0600))
+		check(json.NewEncoder(f).Encode(secrets))
+		check(f.Sync())
+		check(f.Close())
+		check(os.Rename(f.Name(), path))
 	}
 	return secrets
 }
@@ -82,6 +117,12 @@ func validateSecrets(m map[string]string) {
 			if err != nil || len(b) != 32 {
 				panic(k + " must encode 32 bytes as base64")
 			}
+		}
+	}
+	if v := m["DRIVE_KEY"]; v != "" {
+		b, err := base64.StdEncoding.DecodeString(v)
+		if err != nil || len(b) != 32 || seen[v] {
+			panic("invalid or reused key: DRIVE_KEY")
 		}
 	}
 }
@@ -165,6 +206,17 @@ func openDatabase(path, migrations string) *sql.DB {
 			exec(tx, script)
 			exec(tx, "INSERT INTO go_migrations VALUES(?,?)", name, hash)
 		}
+		// Older Go releases already recorded 0014 and 0015 but still issued
+		// admin device sessions and published snapshots without deduplication.
+		// Keep the shared SQL history and its checksums immutable.
+		exec(tx, "CREATE TABLE IF NOT EXISTS go_upgrades(name TEXT PRIMARY KEY)")
+		if exec(tx, "INSERT OR IGNORE INTO go_upgrades VALUES('admin-web-and-playback-v1')") == 1 && applied["0015_line_recycle.sql"] != "" {
+			exec(tx, "UPDATE sessions SET revoked=1 WHERE revoked=0 AND device_id IS NOT NULL AND user_id IN (SELECT id FROM users WHERE role='admin')")
+			exec(tx, "UPDATE devices SET revoked=1 WHERE revoked=0 AND user_id IN (SELECT id FROM users WHERE role='admin')")
+			exec(tx, "UPDATE targets SET revision=revision+1,due_at=? WHERE published=revision AND published>0", now())
+			exec(tx, `INSERT OR IGNORE INTO outbox(id,kind,entity,revision,due_at)
+ SELECT id||':'||revision,'publish',id,revision,due_at FROM targets WHERE published<revision`)
+		}
 	})
 	ready = true
 	return db
@@ -216,6 +268,8 @@ func main() {
 	env["LIBRARY_SYNC_ENABLED"] = getenv("LIBRARY_SYNC_ENABLED", "1")
 	env["LIBRARY_IDENTITY_ENABLED"] = getenv("LIBRARY_IDENTITY_ENABLED", "0")
 	env["LIBRARY_IDENTITY_ACCOUNTS"] = os.Getenv("LIBRARY_IDENTITY_ACCOUNTS")
+	env["UC_TV_CLIENT_ID"] = os.Getenv("UC_TV_CLIENT_ID")
+	env["UC_TV_SIGN_KEY"] = os.Getenv("UC_TV_SIGN_KEY")
 	db := openDatabase(filepath.Join(dir, "cloudtv.sqlite"), getenv("MIGRATIONS_DIR", "../web/migrations"))
 	defer db.Close()
 	s := &Server{DB: db, Env: env}

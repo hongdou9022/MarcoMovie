@@ -9,15 +9,16 @@ import (
 
 func TestPublishCoalescingAndRecovery(t *testing.T) {
 	s, h := accountTestSetup(t)
-	login := accountTestLogin(t, h, "owner", "android_phone", "demo")
-	headers := accountBearer(str(login["accessToken"]))
+	login := accountTestCall(h, "POST", "/api/v2/auth/login", M{"username": "owner", "password": "password123"}, map[string]string{"Origin": "https://cloudtv.test"})
+	data := accountExpect(t, login, 200)
+	headers := map[string]string{"Origin": "https://cloudtv.test", "X-CSRF-Token": str(data["csrf"])}
 	api := func(method, path string, body any, status int) M {
-		return accountExpect(t, accountTestCall(h, method, "/api/v2/"+path, body, headers), status)
+		return accountExpect(t, accountTestCall(h, method, "/api/v2/"+path, body, headers, login.cookies...), status)
 	}
 	const config = "me/subscription/config"
 	const sites = "admin/sites"
 	create := func(name string) string {
-		return str(api("POST", sites, M{"site": M{"name": name, "type": 1, "api": "https://media.example.invalid/a"}}, 200)["id"])
+		return str(api("POST", sites, M{"site": M{"name": name, "type": 1, "api": "https://media.example.invalid/" + name}}, 200)["id"])
 	}
 	first := create("测试一")
 	create("测试二")

@@ -73,8 +73,8 @@ func session(c *C) M {
 	if len(t) != 64 {
 		fail(401, "unauthenticated")
 	}
-	u := one(c.DB, "SELECT u.id,u.username,u.role,u.mode_revision,s.id AS session_id,s.csrf_hash,s.family,s.device_id,d.kind FROM sessions s JOIN users u ON s.user_id=u.id LEFT JOIN devices d ON d.id=s.device_id WHERE s.access_hash=? AND s.revoked=0 AND u.enabled=1 AND s.version=u.session_version AND s.access_until>? AND (s.device_id IS NULL OR d.revoked=0)", digest(t), now())
-	if u == nil {
+	u := one(c.DB, "SELECT u.id,u.username,u.role,u.mode_revision,s.id AS session_id,s.csrf_hash,s.family,s.device_id,d.kind FROM sessions s JOIN users u ON s.user_id=u.id LEFT JOIN devices d ON d.id=s.device_id WHERE s.access_hash=? AND s.revoked=0 AND u.enabled=1 AND s.version=u.session_version AND s.access_until>? AND (s.device_id IS NULL OR (u.role='vip' AND d.user_id=s.user_id AND d.revoked=0))", digest(t), now())
+	if u == nil || (u["device_id"] != nil) != (bearer != "") {
 		fail(401, "unauthenticated")
 	}
 	if bearer == "" && c.R.Method != "GET" && c.R.Method != "HEAD" {
@@ -147,6 +147,9 @@ func (s *Server) accountRoutes(m *http.ServeMux) {
 				fail(401, "unauthenticated")
 			}
 			if native {
+				if u["role"] != "vip" {
+					fail(403, "vip_required")
+				}
 				kind := str(b["clientKind"])
 				if !accountKind(kind) {
 					fail(400, "invalid_kind")
@@ -162,7 +165,7 @@ func (s *Server) accountRoutes(m *http.ServeMux) {
 			exec(tx, "INSERT INTO sessions(id,user_id,device_id,family,version,access_hash,refresh_hash,csrf_hash,access_until,refresh_until,revoked) VALUES(?,?,?,?,?,?,?,?,?,?,0)", id(), u["id"], did, id(), u["session_version"], digest(a), digest(r), digest(csrf), now()+900000, now()+30*86400000)
 		})
 		out := accountCredentials(c, a, r, csrf, !native)
-		out["user"] = M{"adminApi": "go-v1", "id": u["id"], "username": u["username"], "role": u["role"]}
+		out["user"] = M{"adminApi": "go-v1", "adminCapabilities": adminCapabilities(), "id": u["id"], "username": u["username"], "role": u["role"]}
 		out["deviceId"] = did
 		return out
 	})
@@ -182,8 +185,8 @@ func (s *Server) accountRoutes(m *http.ServeMux) {
 		if len(t) != 64 {
 			fail(401, "unauthenticated")
 		}
-		v := one(c.DB, "SELECT s.*,u.enabled,u.session_version,d.revoked AS device_revoked FROM sessions s JOIN users u ON u.id=s.user_id LEFT JOIN devices d ON d.id=s.device_id WHERE refresh_hash=?", digest(t))
-		if v == nil {
+		v := one(c.DB, "SELECT s.*,u.enabled,u.role,u.session_version,d.revoked AS device_revoked,d.user_id AS device_owner FROM sessions s JOIN users u ON u.id=s.user_id LEFT JOIN devices d ON d.id=s.device_id WHERE refresh_hash=?", digest(t))
+		if v == nil || (v["device_id"] == nil) != browser || (v["device_id"] != nil && (v["role"] != "vip" || v["device_owner"] != v["user_id"])) {
 			fail(401, "unauthenticated")
 		}
 		if num(v["revoked"]) != 0 {
@@ -196,7 +199,7 @@ func (s *Server) accountRoutes(m *http.ServeMux) {
 		a, r, csrf := token(), token(), token()
 		reused := false
 		transaction(c.DB, func(tx *sql.Tx) {
-			n := exec(tx, "INSERT INTO sessions(id,user_id,device_id,family,version,access_hash,refresh_hash,csrf_hash,access_until,refresh_until,revoked) SELECT ?,user_id,device_id,family,version,?,?,?,?,refresh_until,0 FROM sessions WHERE id=? AND revoked=0 AND EXISTS(SELECT 1 FROM users u WHERE u.id=sessions.user_id AND u.enabled=1 AND u.session_version=sessions.version) AND (device_id IS NULL OR EXISTS(SELECT 1 FROM devices d WHERE d.id=sessions.device_id AND d.revoked=0))", id(), digest(a), digest(r), digest(csrf), now()+900000, v["id"])
+			n := exec(tx, "INSERT INTO sessions(id,user_id,device_id,family,version,access_hash,refresh_hash,csrf_hash,access_until,refresh_until,revoked) SELECT ?,user_id,device_id,family,version,?,?,?,?,refresh_until,0 FROM sessions WHERE id=? AND revoked=0 AND EXISTS(SELECT 1 FROM users u WHERE u.id=sessions.user_id AND u.enabled=1 AND u.session_version=sessions.version AND (sessions.device_id IS NULL OR u.role='vip')) AND (device_id IS NULL OR EXISTS(SELECT 1 FROM devices d WHERE d.id=sessions.device_id AND d.user_id=sessions.user_id AND d.revoked=0))", id(), digest(a), digest(r), digest(csrf), now()+900000, v["id"])
 			if n == 0 {
 				exec(tx, "UPDATE sessions SET revoked=1 WHERE family=?", v["family"])
 				reused = true
@@ -211,7 +214,7 @@ func (s *Server) accountRoutes(m *http.ServeMux) {
 	})
 	s.handle(m, "GET /api/v2/me", func(c *C) any {
 		a := c.Actor
-		out := M{"adminApi": "go-v1", "id": a["id"], "username": a["username"], "role": a["role"], "kind": a["kind"], "deviceId": a["device_id"], "modeRevision": a["mode_revision"]}
+		out := M{"adminApi": "go-v1", "adminCapabilities": adminCapabilities(), "id": a["id"], "username": a["username"], "role": a["role"], "kind": a["kind"], "deviceId": a["device_id"], "modeRevision": a["mode_revision"]}
 		if a["device_id"] != nil && a["kind"] != nil {
 			out["libraryRevision"] = s.libraryRevision(c)
 		}
@@ -363,6 +366,11 @@ func (s *Server) accountRoutes(m *http.ServeMux) {
 	s.clientRoutes(m)
 	s.lanPairRoutes(m)
 	s.mediaSettingsRoutes(m)
+	s.driveSettingsRoutes(m)
+	s.driveQrRoutes(m)
+}
+func adminCapabilities() M {
+	return M{"recycleBin": true, "driveSettings": true, "driveQr": true, "sharedMetadata": true, "adminWebOnly": true}
 }
 func accountKind(k string) bool {
 	switch k {
@@ -380,6 +388,9 @@ func accountMobile(k string) bool {
 }
 func accountDevice(c *C, kinds ...string) M {
 	a := c.Actor
+	if a["role"] != "vip" {
+		fail(403, "vip_required")
+	}
 	if a["device_id"] == nil || str(a["kind"]) == "" {
 		fail(403, "wrong_device")
 	}
