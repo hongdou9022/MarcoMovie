@@ -23,7 +23,7 @@ import org.json.JSONObject;
  * Targeted regression suite covering the 7 Android Mobile/Tablet overhaul items:
  * 1 & 2. Search throughput + 影视仓/OK影视 search semantics (quickSearch, ordering, filtering, digest cache).
  * 3. Fast detail page loading (inline playable fast-path, CuratedSourceRace concurrency + early exit).
- * 4. TMDB reverse proxy settings parity with TV (API proxy, image proxy, DoH bypass, connectivity test).
+ * 4. Website-managed TMDB API and image proxies, DoH, and connectivity diagnostics.
  * 5. Detail synopsis popup/card wrapping & right-edge clipping fixes.
  * 6. "未命名影片" title overwrite prevention (placeholder detection + fallback preservation).
  * 7. Scrollable search lists, append-to-bottom without jump-to-top, and Pause/Resume/Stop controls.
@@ -262,15 +262,24 @@ public final class MobileSearchTmdbDetailOverhaulChecks {
         String settingsSrc = readUtf8(new File(srcRoot, "MobileSettingsScreen.java"));
         String indexSrc = readUtf8(new File(srcRoot, "MobileSettingsIndex.java"));
         String imageLoaderSrc = readUtf8(new File(srcRoot, "ImageLoader.java"));
+        String serviceSrc = readUtf8(new File(srcRoot, "TmdbService.java"));
         check(
-                settingsSrc.contains("tmdb-api-proxy-input")
-                        && settingsSrc.contains("tmdb-image-proxy-input")
-                        && settingsSrc.contains("tmdb-test-btn")
-                        && settingsSrc.contains("TmdbService.testConnectivity(")
+                settingsSrc.contains("ms-web-metadata")
+                        && settingsSrc.contains("MobileAccountPage.openMedia(a)")
+                        && indexSrc.contains("ms-web-metadata")
                         && indexSrc.contains("反代")
+                        && !settingsSrc.contains("tmdb-api-proxy-input")
+                        && !settingsSrc.contains("tmdb-image-proxy-input")
+                        && !settingsSrc.contains("tmdb-test-btn")
+                        && !settingsSrc.contains("TmdbService.testConnectivity("),
+                "#4: settings and search lead to website metadata without local proxy controls");
+        check(
+                serviceSrc.contains("MobileWebsiteMetadata w = website(a)")
+                        && serviceSrc.contains("buildApiBase(w.apiProxy)")
+                        && serviceSrc.contains("normalizeProxyBase(w.imageProxy)")
                         && imageLoaderSrc.contains("TmdbService.rewriteImageUrl(")
                         && imageLoaderSrc.contains("TmdbService.fetchImageBytesWithDoh("),
-                "#4 wiring: Settings UI, SettingsIndex, and ImageLoader fully wired to TMDB proxy + DoH");
+                "#4: API and image loading use website proxy settings and retain DoH support");
     }
 
     private static void testItems1And2SearchSpeedAndLogic(File srcRoot) throws Exception {
