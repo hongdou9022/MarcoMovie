@@ -10,54 +10,8 @@ import java.util.Map;
  * Pure-JVM routing, stable category IDs, legacy title/tag mapping, and focus-fallback policy for
  * the Android TV split-pane settings screen.
  *
- * <p>Migration registry (Old entry / stable ID -> Scope -> New Category -> Return target):
- *
- * <ul>
- *   <li>{@code settings-import} / {@code settings-source-manager} / {@code settings-refresh-subs} /
- *       {@code settings-live-import} / {@code settings-live-epg} / {@code
- *       setting-subscription_auto_update} / {@code settings-depots} (conditional) / {@code
- *       settings-accounts} / {@code settings-alist-mount} / {@code settings-storage-permission} /
- *       {@code setting-search_threads} / {@code setting-search_timeout} / {@code
- *       setting-native_python_enabled} / {@code setting-webview_js_fallback} / {@code
- *       setting-experimental_csp} / {@code setting-only_allow_https_plugins} / {@code
- *       settings-spider-gateway} (non-private) / {@code settings-live-udpxy} / {@code
- *       setting-live_high_quality} / {@code setting-live_merge_sources} -> Global -> {@code
- *       sources} (片源与直播) -> Parent row.
- *   <li>{@code setting-play_speed} / {@code setting-auto_next} / {@code setting-aspect} / {@code
- *       setting-video_skip_records} / {@code setting-player_skip_countdown} / {@code
- *       setting-repeat_mode} / {@code setting-audio_effect} / {@code setting-loudness_boost} /
- *       {@code setting-picture_effect} / {@code setting-player_engine} / {@code
- *       setting-decoder_mode} / {@code setting-video_output} / {@code setting-tunneled_playback} /
- *       {@code setting-hdr_tone_mapping} / {@code setting-anime4k_enabled} / {@code
- *       setting-hls_proxy_enabled} / {@code setting-hls_ad_strip} / {@code setting-media_cache_mb}
- *       / {@code setting-buffer_seconds} / {@code setting-software_audio} / {@code
- *       setting-prefer_aac} / {@code settings-decoders} -> Global playback defaults -> {@code
- *       playback} (播放) -> Parent row.
- *   <li>{@code setting-danmaku_default} / {@code setting-danmu-panel} / {@code
- *       setting-subtitle_size} / {@code setting-subtitle_style} / {@code
- *       setting-audio_track_preference} / {@code setting-danmu-display} / {@code
- *       setting-danmu-style} / {@code setting-danmu-filter} -> Global subtitle & danmu defaults ->
- *       {@code subtitle_danmu} (字幕与弹幕) -> Parent row / Player when opened from player.
- *   <li>{@code setting-tv_dock_position} / {@code
- *       settings-wallpaper} / {@code setting-tv_player_style} / {@code
- *       setting-tv_player_toolbar_order} / {@code setting-ui_scale_percent} / {@code
- *       setting-nav_scale_percent} / {@code setting-home_columns} / {@code
- *       setting-reduced_transparency} / {@code setting-startup_animation} / {@code setting-reduced}
- *       / {@code setting-tv_player_top_right_hud} / {@code setting-player_slim_progress} / {@code
- *       setting-player_start_spec_hud} -> Global UI & remote -> {@code appearance_remote} (外观与遥控)
- *       -> Parent row.
- *   <li>{@code setting-tv-nav-custom}, {@code setting-tv-tabs-show-all} and
- *       {@code setting-tv-tab-nav-*} -> Device navigation -> {@code home_tabs} (首页页签).
- *   <li>{@code settings-history} / {@code settings-cloud-sync} (non-private) / {@code
- *       settings-backup} / {@code settings-restore} / {@code settings-clear-images} / {@code
- *       settings-clear-history} / {@code settings-reset-history} / {@code settings-reset} -> User
- *       data & sync -> {@code data_sync} (数据与同步) -> Parent row (preserves Mine & Settings->History
- *       shortcuts).
- *   <li>{@code settings-update-action} / {@code settings-update-mode} / {@code settings-logs} /
- *       {@code settings-crash-feedback} (non-private) / {@code settings-update-full} / {@code
- *       settings-replay-onboarding} -> App update & diagnostics -> {@code updates_diag} (更新与诊断) ->
- *       Parent row / Actual caller.
- * </ul>
+ * <p>Keep legacy titles and row tags routable when several shortcuts become one
+ * visible control. Only CATEGORIES and SettingsScreen define the current UI.
  */
 final class TvSettingsRegistry {
     static final String CAT_ACCOUNT = "account";
@@ -187,16 +141,10 @@ final class TvSettingsRegistry {
                     "settings-source-manager",
                     "settings-qr-remote-console",
                     "settings-source-check",
-                    "settings-library-view",
                     "settings-refresh-subs",
                     "settings-live-import",
                     "settings-live-epg",
                     "setting-" + Prefs.SUBSCRIPTION_AUTO_UPDATE,
-                    "settings-depots",
-                    "settings-accounts",
-                    "settings-alist-mount",
-                    "settings-storage-permission",
-                    "settings-tmdb-artwork",
                     "setting-" + Prefs.SEARCH_THREADS,
                     "setting-" + Prefs.SEARCH_TIMEOUT,
                     "setting-" + Prefs.NATIVE_PYTHON_ENABLED,
@@ -205,7 +153,6 @@ final class TvSettingsRegistry {
                     "setting-tv-borderline-sources",
                     "setting-" + Prefs.EXPERIMENTAL_CSP,
                     "setting-" + Prefs.ONLY_ALLOW_HTTPS_PLUGINS,
-                    "settings-spider-gateway",
                     "settings-live-udpxy",
                     "setting-" + Prefs.LIVE_HIGH_QUALITY,
                     "setting-live_merge_same_name",
@@ -256,10 +203,7 @@ final class TvSettingsRegistry {
                     "setting-danmu-panel",
                     "setting-" + Prefs.SUBTITLE_SIZE,
                     "setting-" + Prefs.SUBTITLE_STYLE,
-                    "setting-" + Prefs.AUDIO_TRACK_PREFERENCE,
-                    "setting-danmu-display",
-                    "setting-danmu-style",
-                    "setting-danmu-filter"
+                    "setting-" + Prefs.AUDIO_TRACK_PREFERENCE
                 }) {
             r.put(tag, CAT_SUBTITLE_DANMU);
         }
@@ -274,7 +218,6 @@ final class TvSettingsRegistry {
                     "setting-" + Prefs.TV_EPISODE_METADATA,
                     "setting-episode-credits",
                     "setting-" + Prefs.TV_DETAIL_ARTWORK,
-                    "setting-tmdb-artwork",
                     "setting-" + TvHomeRecommendationPolicy.CATEGORY_KEY,
                     "setting-" + TvHomeRecommendationPolicy.GREEN_KEY,
                     "setting-tv-home-tabs-shortcut",
@@ -306,7 +249,6 @@ final class TvSettingsRegistry {
         for (String tag :
                 new String[] {
                     "settings-history",
-                    TvCrossSourceHistoryMerger.SETTING_ROW_TAG,
                     "settings-cloud-sync",
                     "settings-backup",
                     "settings-restore",
@@ -337,7 +279,6 @@ final class TvSettingsRegistry {
         r.put(TvCrossSourceHistoryMerger.SETTING_ROW_TAG, CAT_PLAYBACK);
         r.put("settings-cloudtv-account", CAT_ACCOUNT);
         r.put("settings-cloudtv-media", CAT_MEDIA);
-        r.put("settings-tmdb-artwork", CAT_MEDIA);
         r.put("settings-depots", CAT_ACCOUNT);
         r.put("settings-spider-gateway", CAT_LAN);
         r.put("settings-accounts", CAT_MEDIA);
@@ -371,9 +312,29 @@ final class TvSettingsRegistry {
         return CATEGORIES.get(index);
     }
 
-    static String categoryIdForRowTag(String rowTag) {
+    static String canonicalRowTag(String rowTag) {
         if (rowTag == null) return null;
         String tag = rowTag.trim();
+        switch (tag) {
+            case "setting-danmu-display":
+            case "setting-danmu-style":
+            case "setting-danmu-filter":
+                return "setting-danmu-panel";
+            case "setting-tmdb-artwork":
+            case "settings-tmdb-artwork":
+                return "settings-cloudtv-media";
+            default:
+                return tag;
+        }
+    }
+
+    static String categoryIdForRowTag(String rowTag) {
+        String tag = canonicalRowTag(rowTag);
+        if (tag == null) return null;
+        if (tag.startsWith("tv-bg-mode:") || tag.startsWith("tv-glow-strength:")
+                || tag.startsWith("tv-glow-preset:") || tag.equals("tv-glow-custom-tuner")) {
+            return CAT_APPEARANCE_REMOTE;
+        }
         if (tag.startsWith("setting-tv-tab-nav-")) return CAT_HOME_TABS;
         return ROW_TAG_TO_CATEGORY_ID.get(tag);
     }
@@ -406,7 +367,7 @@ final class TvSettingsRegistry {
             List<String> visibleRowTags, String preferredTag, int preferredIndex) {
         if (visibleRowTags == null || visibleRowTags.isEmpty()) return -1;
         if (preferredTag != null && !preferredTag.isEmpty()) {
-            int exact = visibleRowTags.indexOf(preferredTag);
+            int exact = visibleRowTags.indexOf(canonicalRowTag(preferredTag));
             if (exact >= 0) return exact;
         }
         if (preferredIndex >= 0) {

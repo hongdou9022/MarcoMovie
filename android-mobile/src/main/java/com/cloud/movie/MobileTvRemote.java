@@ -174,7 +174,12 @@ final class MobileTvRemote {
     }
     private static void key(MainActivity a, MobileWebsiteDialog panel, LinearLayout row,
             String title, Runnable action) {
-        Button b=new Button(a);
+        Button b=new Button(panel.getContext());
+        b.setMinWidth(0);
+        b.setMinimumWidth(0);
+        b.setMinimumHeight(a.dp(48));
+        b.setPadding(a.dp(4), a.dp(6), a.dp(4), a.dp(6));
+        b.setSingleLine(false);
         b.setText(title);
         b.setOnClickListener(v -> {
             if (panel.isShowing()) action.run();
@@ -249,15 +254,23 @@ final class MobileTvRemote {
         return false;
     }
     private static void search(MainActivity a,MobileMarcoClient.Device d) {
-        EditText input=new EditText(a);
+        MobileWebsiteDialog dialog = new MobileWebsiteDialog(a);
+        EditText input = new EditText(dialog.getContext());
         input.setSingleLine(true);
         input.setHint("输入搜索词");
-        new MobileWebsiteDialog(a).setTitle("打开电视搜索").setView(input)
-            .setNegativeButton("取消",null).setPositiveButton("打开",(q,j)->{
-                String query=input.getText().toString().trim();
-                if(query.length()>80) { a.toast("搜索词不能超过 80 字"); return; }
-                command(a,d,"page.open","page",MobileMarcoClient.map("kind","search","query",query));
-            }).show();
+        dialog.setTitle("打开电视搜索").setView(input)
+                .setNegativeButton("取消", null).setPositiveButton("打开", null).show();
+        dialog.getButton(android.content.DialogInterface.BUTTON_POSITIVE).setOnClickListener(v -> {
+            if (!dialog.isShowing()) return;
+            String query = input.getText().toString().trim();
+            if (query.length() > 80) {
+                input.setError("搜索词不能超过 80 字");
+                input.requestFocus();
+                return;
+            }
+            dialog.dismiss();
+            command(a, d, "page.open", "page", MobileMarcoClient.map("kind", "search", "query", query));
+        });
     }
     private static void sendLan(MainActivity a,MobileMarcoClient.Device d,JSONObject page) {
         if(!validPage(page)) { a.toast("页面信息无效"); return; }

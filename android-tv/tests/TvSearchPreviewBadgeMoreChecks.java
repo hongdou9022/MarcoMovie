@@ -1834,8 +1834,10 @@ public final class TvSearchPreviewBadgeMoreChecks {
                         && TvSettingsRegistry.CAT_APPEARANCE_REMOTE.equals(
                                 TvSettingsRegistry.categoryIdForRowTag(
                                         "setting-" + Prefs.TV_DETAIL_ARTWORK))
-                        && TvSettingsRegistry.CAT_APPEARANCE_REMOTE.equals(
+                        && TvSettingsRegistry.CAT_MEDIA.equals(
                                 TvSettingsRegistry.categoryIdForRowTag("setting-tmdb-artwork"))
+                        && "settings-cloudtv-media".equals(
+                                TvSettingsRegistry.canonicalRowTag("setting-tmdb-artwork"))
                         && TvSettingsRegistry.CAT_APPEARANCE_REMOTE.equals(
                                 TvSettingsRegistry.categoryIdForRowTag(
                                         "setting-" + TvHomeRecommendationPolicy.CATEGORY_KEY))

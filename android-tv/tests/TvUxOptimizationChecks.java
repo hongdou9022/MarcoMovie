@@ -185,6 +185,32 @@ public final class TvUxOptimizationChecks {
                         && remote == appearance.lastIndexOf("settings-marco-remote")
                         && sound == appearance.lastIndexOf("Prefs.TV_FOCUS_SOUND"),
                 "Phone remote and persistent focus sound share one visible remote section");
+        String subtitle = settings.substring(settings.indexOf("private void tvSubtitleDanmuRows()"),
+                settings.indexOf("private void tvHomeTabRows()"));
+        String media = settings.substring(settings.indexOf("private void tvMediaRows()"),
+                settings.indexOf("private void tvPlaybackRows()"));
+        check(subtitle.contains("setting-danmu-panel") && subtitle.contains("屏蔽规则")
+                        && subtitle.indexOf("this::openDanmuPanelFromSettings") >= 0
+                        && subtitle.indexOf("this::openDanmuPanelFromSettings")
+                                == subtitle.lastIndexOf("this::openDanmuPanelFromSettings")
+                        && media.contains("settings-cloudtv-media") && media.contains("TvAccountPage.openMedia(a)")
+                        && !appearance.contains("TvAccountPage.openMedia(a)"),
+                "CT-64: one remote destination per identical panel with summaries preserved");
+        for (String old : new String[]{"setting-danmu-display", "setting-danmu-style", "setting-danmu-filter",
+                "setting-tmdb-artwork", "settings-tmdb-artwork"}) {
+            boolean danmu = old.startsWith("setting-danmu-");
+            String target = danmu ? "setting-danmu-panel" : "settings-cloudtv-media";
+            check(target.equals(TvSettingsRegistry.canonicalRowTag(old))
+                            && SettingsScreen.resolveTvCategoryIndex(old) == (danmu ? 2 : 6)
+                            && TvSettingsRegistry.resolveNearestVisibleRowIndex(
+                                    Arrays.asList("first", target, "last"), old, 0) == 1,
+                    "CT-64: old row routes to its remaining control: " + old);
+        }
+        for (String tag : new String[]{"tv-bg-mode:1", "tv-glow-strength:75", "tv-glow-preset:2",
+                "tv-glow-custom-tuner", "tv-home-section:hot_movies"}) {
+            check(SettingsScreen.resolveTvCategoryIndex(tag) == TvSettingsRegistry.IDX_APPEARANCE_REMOTE,
+                    "CT-64: grid row maps to appearance: " + tag);
+        }
         String playback = settings.substring(settings.indexOf("private void tvPlaybackRows()"),
                 settings.indexOf("private void openDanmuPanelFromSettings()"));
         check(playback.contains("setting-route-scores") && !playback.contains("settings-marco-remote")

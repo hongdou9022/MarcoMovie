@@ -232,10 +232,6 @@ final class MobileAccountPage extends Dialog {
                 dismiss();
                 MobileTvRemote.scanLogin(a);
             });
-            row(DEVICES, "电视遥控器与推送", "局域网配对和远程推送", "", BLUE, () -> {
-                dismiss();
-                MobileTvRemote.show(a);
-            });
             if (conflicts != null && conflicts.length() > 0)
                 conflictText = row(CONFLICT, "设置冲突", "", "", AMBER, () -> go(CONFLICT));
             updateLabels();
