@@ -3831,6 +3831,7 @@ final class PlaybackControls {
         LinearLayout.LayoutParams swLp = new LinearLayout.LayoutParams(a.dp(46), a.dp(27));
         swLp.leftMargin = a.dp(10);
         row.addView(iosSw, swLp);
+        iosSw.describeRow(row, title);
         MobileMotion.bindPress(row, 0.98f);
         row.setOnClickListener(
                 v -> {

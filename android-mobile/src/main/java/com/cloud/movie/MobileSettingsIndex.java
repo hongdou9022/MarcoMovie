@@ -51,13 +51,13 @@ final class MobileSettingsIndex {
     private static final List<Entry> ALL = new ArrayList<>();
 
     static {
-        add(SUB_SYNC, "ms-tv-remote", "局域网", "电视遥控器与推送", "扫码 登录 配对 电视 遥控器 远程 推送");
-        add(SUB_ACCOUNT, "ms-account", "账号与设备", "账号与设备", "登录大会员账号 网站账号 网站线路 刷新订阅和设置 登录设备 设置冲突 退出登录");
+        add(SUB_SYNC, "ms-tv-remote", "局域网", "电视遥控器与推送", "扫码配对 遥控器 远程配对 远程推送 局域网");
+        add(SUB_ACCOUNT, "ms-account", "账号与设备", "账号与设备", "登录大会员账号 网站账号 网站线路 刷新订阅和设置 登录设备 扫码登录电视 设置冲突 退出登录");
         add(SUB_SOURCES, "ms-search-clean-title", "搜索与直播", "净化搜索结果标题", "本地 搜索 标题 净化");
         add(SUB_PLAYBACK, "ms-cloudtv-resume", "播放与手势", "自动恢复上次播放位置", "续播 进度 恢复");
         add(SUB_SERVICES, "ms-web-metadata", "媒体库与刮削", "影视元数据", "网站影视元数据 TMDB MDBList 评分铭牌 网站 同步 反代 代理 密钥 豆瓣 烂番茄 影片资料 API");
         add(SUB_STORAGE, "ms-watch-history", "存储与关于", "记录与同步",
-                "观影历史 观看历史 观看记录 记录管理 立即同步 冲突处理 处理单集续播冲突 其他冲突 合并本机离线记录 网站记录 来源绑定与纠错");
+                "观影历史 观看历史 观看记录 记录管理 立即同步 冲突处理 处理单集续播冲突 其他冲突 合并本机离线记录 网站记录 来源绑定与纠错 本机暂存 卡顿自动换线 上次换源的进度检查点");
         add(SUB_STORAGE, "ms-clear-search", "存储与关于", "清空搜索历史", "搜索 记录 清理");
         add(SUB_STORAGE, "ms-version", "存储与关于", "当前版本号", "版本 关于");
         add(
@@ -82,7 +82,7 @@ final class MobileSettingsIndex {
                 "首页栏目与展示",
                 "首页 专题 栏目 隐藏 显示 开关 排序 发现 模块 轮播 海报 头图 横幅 继续观看 续播 历史");
         add(SUB_APPEARANCE, "ms-poster-density", "外观与导航", "海报墙排布密度", "海报 列数 紧凑 标准 宽敞 密度 网格");
-        add(SUB_APPEARANCE, "ms-card-subtitle", "外观与导航", "海报下方信息显示", "副标题 角标 海报 标题 清晰度");
+        add(SUB_APPEARANCE, "ms-card-subtitle", "外观与导航", "海报下方信息", "海报下方信息显示 副标题 角标 海报 标题 清晰度");
         add(SUB_SOURCES, "ms-live-epg", "搜索与直播", "直播节目单 (EPG)", "epg xmltv 预告 回看 节目表 节目单");
         add(SUB_SOURCES, "ms-live-hq", "搜索与直播", "直播优先高画质与 IPv6", "ipv6 4k 高清 画质 直播");
         add(SUB_SOURCES, "ms-live-merge", "搜索与直播", "同名频道多线路合并", "同名 合并 多线路 聚合 直播");
@@ -104,11 +104,13 @@ final class MobileSettingsIndex {
                 "内置 Python 运行引擎",
                 "python py cpython 3.11 脚本 爬虫 高级 调试");
         add(SUB_SOURCES, "ms-https-only", "搜索与直播", "仅允许 HTTPS 插件", "https 安全 插件 限制 高级 调试");
+        add(SUB_PLAYBACK, "ms-av-sheet", "播放与手势", "音画增强与缓冲", "进阶观影调校");
+        add(SUB_PLAYBACK, "ms-extra-sheet", "播放与手势", "手势、集名整理与后台", "进阶观影调校");
         add(SUB_PLAYBACK, "ms-route-scores", "播放与手势", "线路评分", "评分 线路 选线 首帧 分辨率 搜索耗时 卡顿 失败 重置");
         add(SUB_PLAYBACK, "ms-zone-gestures", "播放与手势", "全屏分区手势", "左侧 中央 右侧 双击 长按 快进 后退");
         add(SUB_PLAYBACK, "ms-detail-tap", "播放与手势", "点选剧集起播方式", "内嵌 小窗 全屏 竖屏 短剧 详情页 起播");
         add(SUB_PLAYBACK, "ms-ep-clean", "播放与手势", "自动整理清晰集名", "正则 净化 原名 乱码 集名");
-        add(SUB_PLAYBACK, "ms-auto-next", "播放与手势", "播完自动连播下一集", "连播 下一集 自动播放");
+        add(SUB_PLAYBACK, "ms-auto-next", "播放与手势", "播完自动连播", "播完自动连播下一集 连播 下一集 自动播放");
         add(
                 SUB_PLAYBACK,
                 "ms-history-cross-source",
@@ -141,8 +143,8 @@ final class MobileSettingsIndex {
                 SUB_PLAYBACK,
                 "ms-corner-hud",
                 "播放与手势",
-                "播放状态与角落信息",
-                "网速 电量 时间 播放进度 时间进度 分辨率 hud 角标 位置 偏移 拖动 角落 左上 右上 右下 左下 一键关闭 hud隐藏后 保持显示 常显 随hud 随播放控件 显示或隐藏 独立位置");
+                "状态信息与角落位置",
+                "播放状态与角落信息 网速 电量 时间 播放进度 时间进度 分辨率 hud 角标 位置 偏移 拖动 角落 左上 右上 右下 左下 一键关闭 hud隐藏后 保持显示 常显 随hud 随播放控件 显示或隐藏 独立位置");
         add(
                 SUB_PLAYBACK,
                 "ms-artistic-watermark",
@@ -157,7 +159,7 @@ final class MobileSettingsIndex {
                 "播放与手势",
                 "自定义 HUD 按钮",
                 "按钮 排序 工具栏 自定义 添减 添加 移除 隐藏 显示 hud");
-        add(SUB_PLAYBACK, "ms-skip-intro", "播放与手势", "自动跳过剧集片头", "片头 theintrodb introdb 自动跳过");
+        add(SUB_PLAYBACK, "ms-skip-intro", "播放与手势", "自动跳过片头", "自动跳过剧集片头 片头 theintrodb introdb");
         add(SUB_PLAYBACK, "ms-manual-skip", "播放与手势", "跳过片头 / 片尾秒数", "片头 片尾 秒数 跳过");
         add(SUB_PLAYBACK, "ms-pip-bg", "播放与手势", "播放时返回桌面自动画中画", "悬浮小窗 画中画 pip home 自动 桌面");
         add(SUB_PLAYBACK, "ms-bg-audio", "播放与手势", "后台与锁屏继续听剧", "后台 锁屏 音频 听剧");

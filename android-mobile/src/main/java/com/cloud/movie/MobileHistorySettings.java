@@ -34,9 +34,10 @@ final class MobileHistorySettings {
                 MobileRootShell.openTab(a, MobileRootShell.TAB_LIBRARY);
             });
         }
+        int localCount = labels.size();
         ViewingLibrary.addHistoryActions(a, refreshed, labels, actions, () -> {
             if (!origin.current(a)) return;
-            if (labels.isEmpty()) {
+            if (labels.size() == localCount) {
                 labels.add("登录账号以同步观看记录");
                 actions.add(() -> MobileAccountPage.open(a));
             }

@@ -190,6 +190,8 @@ final class TvScrollView extends ScrollView {
     Runnable onMotionSettled;
     boolean focusing, layingOut;
     boolean readingMode;
+    boolean keepVisibleOnRefocus;
+    private int lastRowId = View.NO_ID;
     View readingFooter;
     boolean suppressNextReveal;
     View pinnedTopFoldContainer;
@@ -380,6 +382,19 @@ final class TvScrollView extends ScrollView {
         }
     }
 
+    // A return from a subpage rebuilds the pane with new view IDs. MainActivity.restore
+    // reapplies the captured offset before requesting focus on the tagged row.
+    void rememberRestoredRow(String tag) {
+        View row = tag == null ? null : findViewWithTag(tag);
+        lastRowId = row == null ? View.NO_ID : row.getId();
+    }
+
+    static boolean keepRowPosition(int previousId, int nextId, int top, int bottom,
+            int scrollY, int viewportHeight) {
+        return previousId != View.NO_ID && previousId == nextId && bottom > top
+                && top >= scrollY && bottom <= scrollY + viewportHeight;
+    }
+
     @Override
     public void requestChildFocus(View child, View focused) {
         focusing = true;
@@ -389,6 +404,17 @@ final class TvScrollView extends ScrollView {
             focusing = false;
         }
         if (focusFrame != null) focusFrame.follow(focused);
+        if (keepVisibleOnRefocus && focused != null) {
+            int previousId = lastRowId;
+            lastRowId = focused.getId();
+            if (previousId == lastRowId && motion == null) {
+                tempRect.set(0, 0, focused.getWidth(), focused.getHeight());
+                offsetDescendantRectToMyCoords(focused, tempRect);
+                // Returning from the rail must not apply reading-mode margins a second time.
+                if (keepRowPosition(previousId, lastRowId, tempRect.top, tempRect.bottom,
+                        getScrollY(), getHeight())) return;
+            }
+        }
         reveal(focused);
     }
 

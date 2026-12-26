@@ -105,14 +105,7 @@ final class MobileSectionGroup {
         if (valueText != null && !valueText.isEmpty()) {
             TextView val = a.text(valueText, 13f, p.textTertiary);
             val.setTag("nav-row-value");
-            val.setSingleLine(true);
-            val.setEllipsize(TextUtils.TruncateAt.END);
-            val.setMaxWidth(a.dp(136));
-            val.setGravity(Gravity.RIGHT | Gravity.CENTER_VERTICAL);
-            LinearLayout.LayoutParams vlp = new LinearLayout.LayoutParams(-2, -2);
-            vlp.leftMargin = a.dp(10);
-            vlp.rightMargin = a.dp(6);
-            row.addView(val, vlp);
+            addAdaptiveValue(a, row, val, a.dp(6));
         }
 
         MobileIcons.IconView chevron =
@@ -128,6 +121,43 @@ final class MobileSectionGroup {
             row.setOnClickListener(v -> onClick.run());
         }
         return row;
+    }
+
+    static boolean stackValue(int width, float title, float value, int gap) {
+        return Math.ceil(title) + Math.ceil(value) + gap > width;
+    }
+
+    // Measure the actual column, including split-screen and sheet widths. Keep both
+    // TextViews in the same click target and retain the value tag for live updates.
+    static void addAdaptiveValue(MainActivity a, LinearLayout row, TextView value, int endGap) {
+        TextView label = (TextView) row.getChildAt(row.getChildCount() - 1);
+        row.removeView(label);
+        row.setBaselineAligned(false);
+        int gap = a.dp(10);
+        LinearLayout.LayoutParams titleLp = new LinearLayout.LayoutParams(0, -2, 1f);
+        LinearLayout.LayoutParams valueLp = new LinearLayout.LayoutParams(-2, -2);
+        value.setMaxLines(2);
+        value.setEllipsize(TextUtils.TruncateAt.END);
+        LinearLayout captions = new LinearLayout(a) {
+            @Override protected void onMeasure(int w, int h) {
+                boolean stacked = MeasureSpec.getMode(w) != MeasureSpec.UNSPECIFIED
+                        && stackValue(MeasureSpec.getSize(w),
+                                label.getPaint().measureText(label.getText().toString()),
+                                value.getPaint().measureText(value.getText().toString()), gap);
+                setOrientation(stacked ? VERTICAL : HORIZONTAL);
+                titleLp.width = stacked ? LayoutParams.MATCH_PARENT : 0;
+                titleLp.weight = stacked ? 0f : 1f;
+                valueLp.leftMargin = stacked ? 0 : gap;
+                valueLp.topMargin = stacked ? a.dp(3) : 0;
+                super.onMeasure(w, h);
+            }
+        };
+        captions.setGravity(Gravity.CENTER_VERTICAL);
+        captions.addView(label, titleLp);
+        captions.addView(value, valueLp);
+        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(0, -2, 1f);
+        lp.rightMargin = endGap;
+        row.addView(captions, lp);
     }
 
     /** Two-line label for long account entries; the accessible touch target stays a single row. */
@@ -162,6 +192,7 @@ final class MobileSectionGroup {
         LinearLayout.LayoutParams slp = new LinearLayout.LayoutParams(a.dp(48), a.dp(28));
         slp.leftMargin = a.dp(10);
         row.addView(sw, slp);
+        sw.describeRow(row, title);
 
         bindPressHighlight(row, p.bgPressed);
         row.setOnClickListener(
@@ -194,13 +225,7 @@ final class MobileSectionGroup {
         if (valueText != null && !valueText.isEmpty()) {
             TextView val = a.text(valueText, 13f, p.textTertiary);
             val.setTag("nav-row-value");
-            val.setSingleLine(true);
-            val.setEllipsize(TextUtils.TruncateAt.END);
-            val.setMaxWidth(a.dp(136));
-            val.setGravity(Gravity.RIGHT | Gravity.CENTER_VERTICAL);
-            LinearLayout.LayoutParams vlp = new LinearLayout.LayoutParams(-2, -2);
-            vlp.leftMargin = a.dp(10);
-            row.addView(val, vlp);
+            addAdaptiveValue(a, row, val, 0);
         }
 
         bindPressHighlight(row, p.bgPressed);
@@ -229,7 +254,7 @@ final class MobileSectionGroup {
         wrapper.setGravity(Gravity.CENTER_VERTICAL);
         SegmentedTrackView track =
                 new SegmentedTrackView(a, labels, cellTags, selectedIndex, onSelect);
-        wrapper.addView(track, new LinearLayout.LayoutParams(-1, a.dp(40)));
+        wrapper.addView(track, new LinearLayout.LayoutParams(-1, -2));
         return wrapper;
     }
 
@@ -308,7 +333,7 @@ final class MobileSectionGroup {
 
             setWillNotDraw(false);
             setBackground(MobileTheme.subtleBg(a, 12));
-            setPadding(padPx, padPx, padPx, padPx);
+            setPadding(padPx, 0, padPx, 0);
             setMinimumHeight(a.dp(40));
 
             thumbPaint.setStyle(Paint.Style.FILL);
@@ -316,15 +341,18 @@ final class MobileSectionGroup {
             shadowPaint.setStyle(Paint.Style.FILL);
             shadowPaint.setColor(p.isDark ? 0x26000000 : 0x16000000);
 
+            // The tallest label determines the row height. Each clickable cell fills
+            // it, including the area above and below a shorter neighbour.
             LinearLayout row = a.row();
+            row.setMinimumHeight(a.dp(40));
             row.setGravity(Gravity.CENTER_VERTICAL);
             for (int i = 0; i < count; i++) {
                 final int idx = i;
                 TextView cell = a.text(labels[i], 13.5f, p.textSecondary);
                 cell.setGravity(Gravity.CENTER);
-                cell.setSingleLine(true);
+                cell.setMaxLines(2);
                 cell.setEllipsize(TextUtils.TruncateAt.END);
-                cell.setPadding(a.dp(6), a.dp(7), a.dp(6), a.dp(7));
+                cell.setPadding(a.dp(6), padPx + a.dp(7), a.dp(6), padPx + a.dp(7));
                 cell.setClickable(true);
                 cell.setFocusable(false);
                 if (cellTags != null && i < cellTags.length && cellTags[i] != null) {
@@ -332,9 +360,9 @@ final class MobileSectionGroup {
                 }
                 cell.setOnClickListener(v -> selectIndex(idx, true));
                 cells[i] = cell;
-                row.addView(cell, new LinearLayout.LayoutParams(0, -1, 1f));
+                row.addView(cell, new LinearLayout.LayoutParams(0, LayoutParams.MATCH_PARENT, 1f));
             }
-            addView(row, new FrameLayout.LayoutParams(-1, -1));
+            addView(row, new FrameLayout.LayoutParams(-1, -2, Gravity.CENTER_VERTICAL));
             updateLabelStyles(selectedIndex, false);
         }
 
@@ -394,6 +422,7 @@ final class MobileSectionGroup {
             for (int i = 0; i < count; i++) {
                 boolean active = i == activeIdx;
                 TextView cell = cells[i];
+                cell.setSelected(active);
                 cell.setTextColor(active ? p.textPrimary : p.textSecondary);
                 cell.setTypeface(null, active ? Typeface.BOLD : Typeface.NORMAL);
                 if (fadeInReduced && active) {
@@ -511,6 +540,8 @@ final class MobileSectionGroup {
             final int swatchColor = MobileTheme.ACCENT_COLORS[i];
 
             FrameLayout slot = new FrameLayout(a);
+            slot.setContentDescription(MobileTheme.accentName(i));
+            slot.setSelected(i == current[0]);
             slot.setClickable(true);
             slot.setFocusable(false);
 
@@ -537,7 +568,9 @@ final class MobileSectionGroup {
             slot.setOnClickListener(
                     v -> {
                         if (current[0] == idx) return;
+                        row.getChildAt(current[0]).setSelected(false);
                         current[0] = idx;
+                        slot.setSelected(true);
                         updateSwatchStates(a, rings, checks, current[0], true);
                         if (onSelect != null) onSelect.accept(idx);
                     });
@@ -625,6 +658,7 @@ final class MobileSectionGroup {
         bar.addView(input, new LinearLayout.LayoutParams(0, -2, 1f));
 
         final FrameLayout clearBtn = new FrameLayout(a);
+        clearBtn.setContentDescription("清空搜索内容");
         clearBtn.setBackground(
                 a.bg(MobileTheme.withAlpha(p.textSecondary, p.isDark ? 0x2E : 0x22), 999));
         MobileIcons.IconView closeIcon =
@@ -696,7 +730,7 @@ final class MobileSectionGroup {
         }
 
         TextView label = a.text(title != null ? title : "", 15f, titleColor);
-        label.setSingleLine(true);
+        label.setMaxLines(3);
         label.setEllipsize(TextUtils.TruncateAt.END);
         row.addView(label, new LinearLayout.LayoutParams(0, -2, 1f));
         return row;

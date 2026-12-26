@@ -1320,7 +1320,7 @@ final class MobileLibraryPage {
         if (!series.valid()) return;
         MobileTheme.Palette p=MobileTheme.of(a);
         LinearLayout fields=a.vertical();
-        fields.setPadding(a.dp(18),a.dp(10),a.dp(18),a.dp(16));
+        fields.setPadding(0, a.dp(10), 0, a.dp(16));
         MobileBottomSheet.SheetHandle[] sheet = new MobileBottomSheet.SheetHandle[1];
         android.widget.EditText title = new android.widget.EditText(a);
         TextView titleError = a.text("请输入剧名", 13, p.danger);
@@ -1334,7 +1334,8 @@ final class MobileLibraryPage {
             for (Favorites.Entry f:Favorites.read(a.prefs.getString(Prefs.FAVORITES,"[]"))) favorites.add(f.title);
             title.setText(existing == null ? "" : existing.title);
             title.setBackgroundTintList(android.content.res.ColorStateList.valueOf(p.accent));
-            fields.addView(title, new LinearLayout.LayoutParams(-1, a.dp(48)));
+            title.setMinimumHeight(a.dp(48));
+            fields.addView(title, new LinearLayout.LayoutParams(-1, -2));
             fields.addView(titleError);
             title.addTextChangedListener(new android.text.TextWatcher() {
                 public void beforeTextChanged(CharSequence s, int start, int count, int after) {}
@@ -1362,7 +1363,8 @@ final class MobileLibraryPage {
                                 title.setSelection(title.length());
                             }).setNegativeButton("取消", null).show();
                 });
-                fields.addView(pick, new LinearLayout.LayoutParams(-1, a.dp(44)));
+                pick.setMinimumHeight(a.dp(48));
+                fields.addView(pick, new LinearLayout.LayoutParams(-1, -2));
             }
         }
         String summary=video==null?"长按片单可编辑，播放时可关联片源":"《"+video.title+"》";
@@ -1385,7 +1387,8 @@ final class MobileLibraryPage {
             };
             render.run();
             day.setOnClickListener(v->{mask[0]^=bit;render.run();});
-            LinearLayout.LayoutParams lp=new LinearLayout.LayoutParams(0,a.dp(44),1);
+            day.setMinimumHeight(a.dp(48));
+            LinearLayout.LayoutParams lp=new LinearLayout.LayoutParams(0,-2,1);
             lp.setMargins(a.dp(3),a.dp(3),a.dp(3),a.dp(3));
             week.addView(day,lp);
         }
@@ -1409,9 +1412,10 @@ final class MobileLibraryPage {
             refresh.run();
         });
         a.gap(fields,14);
-        fields.addView(save,new LinearLayout.LayoutParams(-1,a.dp(46)));
+        save.setMinimumHeight(a.dp(48));
+        fields.addView(save,new LinearLayout.LayoutParams(-1,-2));
         if (existing!=null) {
-            TextView remove=a.text("取消追剧",14,0xffed5252);
+            TextView remove=a.text("取消追剧",14,p.danger);
             remove.setGravity(Gravity.CENTER);
             remove.setOnClickListener(v -> {
                 if (!series.valid() || !sheet[0].isActive()) return;
@@ -1423,7 +1427,8 @@ final class MobileLibraryPage {
                             refresh.run();
                         });
             });
-            fields.addView(remove,new LinearLayout.LayoutParams(-1,a.dp(46)));
+            remove.setMinimumHeight(a.dp(48));
+            fields.addView(remove,new LinearLayout.LayoutParams(-1,-2));
         }
         sheet[0] = MobileBottomSheet.showHandle(a, existing == null ? "加入追剧" : "管理追剧",
                 null, null, null, fields, true);
