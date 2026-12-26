@@ -2734,9 +2734,10 @@ final class MobileInlinePlayer {
                         syncPlayPauseVisual(false);
                     }
                 });
+        final boolean[] renewing = {false};
         mp.setOnErrorListener(
                 (p, what, extra) -> {
-                    if (closed || serial != loadSerial || player != mp || isoProbeInFlight) {
+                    if (closed || serial != loadSerial || player != mp || isoProbeInFlight || renewing[0]) {
                         return true;
                     }
                     String libraryHold=MobileVodRecovery.holdMessage(a,site,p,what);if(libraryHold!=null){showInlineFailure(libraryHold);return true;}
@@ -2984,6 +2985,12 @@ final class MobileInlinePlayer {
                                                         + "，已关闭自动切核），请手动切换内核或线路"));
                             };
 
+                    if (rejected && MobileCmsRenewal.start(a, site, video, ep, what, p.libraryHttpStatus(),
+                            prepared, () -> !closed && !prepared && serial == loadSerial
+                                    && player == mp && a.inlinePlayer == this, continueInlineError)) {
+                        renewing[0] = true;
+                        return true;
+                    }
                     if (!unavailable && PlaybackController.shouldProbeIsoOnPlaybackError(
                             site != null && "live".equals(site.key),
                             actualPlan.engine == PlaybackController.ENGINE_MPV,

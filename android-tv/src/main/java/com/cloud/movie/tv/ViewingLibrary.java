@@ -2088,7 +2088,7 @@ final class ViewingLibrary {
         try{ViewingLibrary lib=new ViewingLibrary(a);if(!o.owner.equals(lib.owner)||o.generation!=lib.generation||player==null||player.getFirstFrameMs()<0)return;
          int pos=player.getCurrentPosition(),duration=player.getDuration();long now=android.os.SystemClock.elapsedRealtime();
          synchronized(o){
-          if(o.abandoned||o.ready||duration<=0||Math.abs((long)duration-o.duration)>10000||Math.abs((long)duration-o.duration)>o.duration*.01)return;
+          if(o.abandoned||o.ready||!TvHandoffClock.comparable(o.duration,duration,false))return;
           if(o.clock==0 && pos>1800)o.jumped=true;
           if(o.clock>0){long elapsed=now-o.clock,diff=(long)pos-o.previous;
             if(diff< -300||diff>elapsed*4+1250){o.jumped=true;o.observedMs=0;}

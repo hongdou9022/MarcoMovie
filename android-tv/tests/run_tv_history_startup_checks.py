@@ -33,6 +33,14 @@ if __name__ == "__main__":
             ("    static final class FreshOriginalTarget {", "    private static Cms.Episode findMatchingEpisode("),
         ])
         fixture = (tests / "TvHistoryFlow.java.in").read_text("utf8").replace("/* RENEWAL */", renewal)
+        switcher = (src / "TvInPlayerSourceSwitcher.java").read_text("utf8")
+        manual = switcher[switcher.index("    private static int currentResumePos("):
+                          switcher.index("    private static void warmSourcesInBackground(")]
+        resolution = (switcher[switcher.index("    static final class TargetResolution"):
+                               switcher.index("    private static final AtomicInteger DIALOG_GENERATION")]
+                      + switcher[switcher.index("    static TargetResolution resolveInPlaceSourceTarget("):
+                                 switcher.index("    static Button buildMiniSwitchButton(")])
+        fixture = fixture.replace("/* MANUAL */", resolution + manual)
         flow = work / "TvHistoryFlow.java"
         flow.write_text(fixture.replace("/* HISTORY */", history).replace("/* FAILURE */", failure), "utf8")
         clock = work / "SystemClock.java"

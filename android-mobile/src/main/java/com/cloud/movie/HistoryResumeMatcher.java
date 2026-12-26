@@ -465,7 +465,8 @@ final class HistoryResumeMatcher {
                 int bmPart,
                 boolean bmTrailer) {
             this.lineSize = line != null && line.episodes != null ? line.episodes.size() : 0;
-            int lineSeason = line != null ? extractExplicitLineSeasonNumber(line.name) : -1;
+            int lineSeason = line != null
+                    ? extractExplicitLineSeasonNumber(PlaybackLineSelection.seasonLabel(line)) : -1;
             this.fallbackSeason = firstPositive(lineSeason, videoSeason);
             this.bmEp = bmEp == null ? "" : bmEp;
             this.bmEpKey = bmEpKey == null ? "" : bmEpKey;
@@ -709,8 +710,9 @@ final class HistoryResumeMatcher {
      * transfers progress onto a wrong season, season-unverifiable candidate, or ambiguous duplicate.
      */
     static int resolveFailoverResumePositionMs(EpisodeMatch match, WatchHistory.Entry bookmark) {
-        if (match == null || match.line == null || !playableEpisode(match.episode) || bookmark == null
-                || conflictingBookmarkSeasons(bookmark)) {
+        if (match == null || !PlaybackLineSelection.regularLine(match.line)
+                || !playableEpisode(match.episode) || bookmark == null
+                || !PlaybackLineSelection.regularLabel(bookmark.line) || conflictingBookmarkSeasons(bookmark)) {
             return 0;
         }
         int lineSize = match.line.episodes != null ? match.line.episodes.size() : 0;
@@ -726,7 +728,7 @@ final class HistoryResumeMatcher {
             return 0;
         }
         int bmSeason = resolveBookmarkSeason(bookmark, true);
-        int lineSeason = extractExplicitLineSeasonNumber(match.line.name);
+        int lineSeason = extractExplicitLineSeasonNumber(PlaybackLineSelection.seasonLabel(match.line));
         int candEffSeason =
                 firstPositive(extractSeasonNumber(candName), lineSeason, match.videoSeason);
         if (conflictingSeasons(extractSeasonNumber(candName), lineSeason, match.videoSeason)
@@ -829,39 +831,20 @@ final class HistoryResumeMatcher {
         return matchEpisode(scoped, bookmark, crossSourceFailover);
     }
 
-    /**
-     * Finds the matching episode on {@code targetLine} when switching lines mid-playback, using
-     * episode-number / season / exact-name matching before falling back to index.
-     */
+    /** Manual line changes must identify one playable episode, even for single-item lines. */
     static Cms.Episode findMatchingEpisodeForLineSwitch(
             Cms.Video video, Cms.Line fromLine, Cms.Episode currentEp, Cms.Line targetLine) {
-        if (targetLine == null || targetLine.episodes == null || targetLine.episodes.isEmpty()) {
-            return null;
-        }
-        int curIdx =
-                (fromLine != null && fromLine.episodes != null && currentEp != null)
-                        ? fromLine.episodes.indexOf(currentEp)
-                        : -1;
-        if (currentEp != null) {
-            WatchHistory.Entry synthetic = new WatchHistory.Entry();
-            synthetic.title = video != null ? video.title : "";
-            synthetic.line = fromLine != null ? fromLine.rawName() : "";
-            synthetic.episode = currentEp.name == null ? "" : currentEp.name;
-            synthetic.index = Math.max(0, curIdx);
-            EpisodeMatch matched = matchEpisodeOnSpecificLine(video, targetLine, synthetic, true);
-            if (matched != null && matched.episode != null) {
-                return matched.episode;
-            }
-            // A known episode may disappear or be reordered. An array slot is not its identity.
-            if (extractEpisodeNumber(currentEp.name) > 0 || extractSeasonNumber(currentEp.name) > 0
-                    || extractPartMarker(currentEp.name) > 0 || isTrailerOrExtraName(currentEp.name)) {
-                return null;
-            }
-        }
-        if (curIdx >= 0 && curIdx < targetLine.episodes.size()) {
-            return targetLine.episodes.get(curIdx);
-        }
-        return targetLine.episodes.get(0);
+        if (fromLine == null || currentEp == null || targetLine == null
+                || currentEp.name == null || currentEp.name.trim().isEmpty()
+                || !PlaybackLineSelection.regularLine(fromLine)
+                || !PlaybackLineSelection.regularLine(targetLine)) return null;
+        WatchHistory.Entry selected = new WatchHistory.Entry();
+        selected.title = video != null ? video.title : "";
+        selected.line = PlaybackLineSelection.seasonLabel(fromLine);
+        selected.episode = currentEp.name;
+        selected.index = Math.max(0, fromLine.episodes.indexOf(currentEp));
+        EpisodeMatch match = matchEpisodeOnSpecificLine(video, targetLine, selected, true);
+        return match == null ? null : match.episode;
     }
 
     static int findMatchedLineIndex(Cms.Video video, WatchHistory.Entry bookmark) {
@@ -933,6 +916,8 @@ final class HistoryResumeMatcher {
             Cms.Video video, WatchHistory.Entry bookmark, boolean crossSourceFailover) {
         if (video == null || video.lines == null || video.lines.isEmpty()) return null;
         if (conflictingBookmarkSeasons(bookmark)) return null;
+        if (crossSourceFailover && bookmark != null
+                && !PlaybackLineSelection.regularLabel(bookmark.line)) return null;
         if (bookmark != null && !bookmark.cloudEpisode.isEmpty()) {
             if (crossSourceFailover && bookmark.cloudEpisode.startsWith("local-")) return null;
             if (!bookmark.cloudMapping.isEmpty() && crossSourceFailover) return null;
@@ -940,7 +925,8 @@ final class HistoryResumeMatcher {
                     ? directCloudMatch(video, bookmark) : ViewingLibrary.mappedCloudMatch(video, bookmark);
             if (cloud == null || cloud.line == null || !playableEpisode(cloud.episode)) return null;
             int videoSeason = extractSeasonNumber(video.title);
-            int lineSeason = extractExplicitLineSeasonNumber(cloud.line.name);
+            if (crossSourceFailover && !PlaybackLineSelection.regularLine(cloud.line)) return null;
+            int lineSeason = extractExplicitLineSeasonNumber(PlaybackLineSelection.seasonLabel(cloud.line));
             int episodeSeason = extractSeasonNumber(cloud.episode.name);
             int bookmarkSeason = resolveBookmarkSeason(bookmark, true);
             if (conflictingSeasons(videoSeason, lineSeason, episodeSeason, bookmarkSeason)) return null;
@@ -966,6 +952,7 @@ final class HistoryResumeMatcher {
         EpisodeMatch best = null;
         for (Cms.Line line : video.lines) {
             if (line == null || line.episodes == null || line.episodes.isEmpty()) continue;
+            if (crossSourceFailover && !PlaybackLineSelection.regularLine(line)) continue;
             int lineStrength = lineMatchStrength(line, bookmark);
             boolean driveConflict = !crossSourceFailover && lineStrength < 0;
             // Same-site confirmed drive conflict MUST take strict precedence over same-name /
@@ -1056,7 +1043,7 @@ final class HistoryResumeMatcher {
                 int candEffSeason =
                         firstPositive(extractSeasonNumber(candName), scan.fallbackSeason);
                 if (conflictingSeasons(extractSeasonNumber(candName),
-                        extractExplicitLineSeasonNumber(line.name), videoSeason)) continue;
+                        extractExplicitLineSeasonNumber(PlaybackLineSelection.seasonLabel(line)), videoSeason)) continue;
                 // A seasonless bookmark cannot choose a season merely by matching its ordinal.
                 if (bmSeason <= 0 && candEffSeason > 0
                         && (crossSourceFailover || !scan.isUniqueConfirmedFingerprintAt(i))) continue;
@@ -1145,10 +1132,10 @@ final class HistoryResumeMatcher {
         // Final safe fallback ONLY for single-item movie entries when bookmark has no explicit
         // episode number, season, or split-part marker. Never override a confirmed same-site drive
         // conflict (e.g. original Quark movie vanished and only Baidu remains).
-        if (bmIndex == 0 && bmEpNum <= 0 && bmSeason <= 0 && bmPart == 0 && !bmTrailer) {
+        if (!crossSourceFailover && bmIndex == 0 && bmEpNum <= 0 && bmSeason <= 0 && bmPart == 0 && !bmTrailer) {
             for (Cms.Line line : video.lines) {
                 if (line == null || line.episodes == null || line.episodes.size() != 1) continue;
-                if (!crossSourceFailover && lineMatchStrength(line, bookmark) < 0) continue;
+                if (lineMatchStrength(line, bookmark) < 0) continue;
                 Cms.Episode only = line.episodes.get(0);
                 if (!playableEpisode(only)) continue;
                 String onlyName = only.name == null ? "" : only.name.trim();

@@ -10,10 +10,9 @@ final class TvHandoffClock{
   return initial>=0&&anchor>initial&&initial==Math.max(0,anchor-3000)?anchor:0;
  }
  static boolean comparable(long original,long replacement,boolean knownCut){
-  if(original<=0||replacement<=0)return knownCut;
-  long delta=Math.abs(original-replacement);double ratio=(double)delta/original;
-  if(ratio>.10)return false;
-  return (delta<=10000&&ratio<=.01)||knownCut;
+  if(!knownCut)return original>0&&replacement==original;
+  if(original<=0||replacement<=0)return true;
+  return (double)Math.abs(original-replacement)/original<=.10;
  }
  static int confirmed(Cms.Episode from,Cms.Episode to,int current,int duration){
   int base=from==null||from.media==null?-1:from.media.optInt("_al14TransferAnchorMs",-1);

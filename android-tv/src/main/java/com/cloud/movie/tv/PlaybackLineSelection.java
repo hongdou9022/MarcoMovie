@@ -73,7 +73,10 @@ final class PlaybackLineSelection {
 
     static boolean confirmedTransfer(MainActivity a, String oldSite, String oldVod,
             String newSite, String newVod, String oldEpisode, Cms.Line line, Cms.Episode episode) {
-        if (!managedCrossSource(oldSite, newSite)) return true;
+        // A site can list multiple editions under different VOD IDs.
+        boolean differentVod = oldSite != null && oldSite.startsWith("ct@")
+                && oldSite.equals(newSite) && !java.util.Objects.equals(oldVod, newVod);
+        if (!managedCrossSource(oldSite, newSite) && !differentVod) return true;
         if (oldVod == null || newVod == null || episode == null
                 || !sameEpisode(oldEpisode, episode.name)) return false;
         String key = episodeKey(oldEpisode);
@@ -96,6 +99,15 @@ final class PlaybackLineSelection {
     private static final Pattern SPECIAL_LINE = Pattern.compile(
             "(?i)花絮|预告|片段|片花|先导|特辑|解说|彩蛋|删减|加长|导演剪辑|teaser|preview|trailer");
 
+    static boolean regularLine(Cms.Line line) {
+        return line != null && regularLabel(line.name);
+    }
+
+    static boolean regularLabel(String raw) {
+        return !SPECIAL_LINE.matcher(String.valueOf(raw)).find()
+                && !SPECIAL_LINE.matcher(TvSeriesScraper.cleanLineDisplayName(raw)).find();
+    }
+
     private static String streamLabel(Cms.Line line) {
         if (line == null || line.episodes == null || line.episodes.size() != 1
                 || lineKey(line).isEmpty() || SPECIAL_LINE.matcher(line.name).find()) return "";
@@ -109,8 +121,7 @@ final class PlaybackLineSelection {
 
     // Ordinals alone cannot disambiguate two season-specific lines of the same video.
     static boolean sameLineEdition(String from, String to, String episode) {
-        if (SPECIAL_LINE.matcher(String.valueOf(from)).find()
-                || SPECIAL_LINE.matcher(String.valueOf(to)).find()) return false;
+        if (!regularLabel(from) || !regularLabel(to)) return false;
         int source = HistoryResumeMatcher.extractExplicitLineSeasonNumber(from);
         int target = HistoryResumeMatcher.extractExplicitLineSeasonNumber(to);
         int explicit = HistoryResumeMatcher.extractSeasonNumber(episode);

@@ -111,8 +111,7 @@ final class HistoryResumeMatcher {
         if (line == null || ep == null || bookmark == null) return 0;
         int resume = bookmark.resume();
         if (resume <= 0) return 0;
-        // The caller has already identified the work and a specific target line. Only this
-        // progress lookup accepts legacy S01E05 vs EP05. Automatic source selection stays strict.
+        // A selected line accepts legacy S01E05 vs EP05. Automatic source selection stays strict.
         Cms.Video scoped = new Cms.Video();
         if (video != null) {
             scoped.id = video.id;
@@ -160,6 +159,23 @@ final class HistoryResumeMatcher {
         return matchEpisode(video, bookmark, true, false);
     }
 
+    /** Same-work manual selection permits the legacy implicit first season only. */
+    static Cms.Episode matchSelectedLine(String title, Cms.Line fromLine, Cms.Episode from, Cms.Line target) {
+        if (from == null || from.name == null || from.name.trim().isEmpty() || target == null
+                || !PlaybackLineSelection.regularLine(target)
+                || fromLine != null && !PlaybackLineSelection.regularLine(fromLine)) return null;
+        WatchHistory.Entry selection = new WatchHistory.Entry();
+        selection.title = title;
+        selection.episode = from.name;
+        selection.line = fromLine == null ? "" : fromLine.name;
+        selection.index = fromLine == null ? 0 : Math.max(0, fromLine.episodes.indexOf(from));
+        Cms.Video scoped = new Cms.Video();
+        scoped.title = title;
+        scoped.lines.add(target);
+        EpisodeMatch unique = matchEpisode(scoped, selection, true, true);
+        return unique == null || Cms.pendingLinkNotice(unique.episode.name) ? null : unique.episode;
+    }
+
     /** History startup must prove the saved episode, including on its original source. */
     static EpisodeMatch matchHistoryEpisode(Cms.Video video, WatchHistory.Entry bookmark) {
         return bookmark != null && !bookmark.cloudEpisode.isEmpty()
@@ -193,11 +209,14 @@ final class HistoryResumeMatcher {
     private static EpisodeMatch matchEpisode(
             Cms.Video video, WatchHistory.Entry bookmark, boolean alternative, boolean allowImplicitFirstSeason) {
         if (video == null || video.lines == null || video.lines.isEmpty()) return null;
+        if (alternative && bookmark != null && !PlaybackLineSelection.regularLabel(bookmark.line))
+            return null;
         if (bookmark != null && !bookmark.cloudEpisode.isEmpty()) {
             if (alternative && bookmark.cloudEpisode.startsWith("local-")) return null;
             if(!bookmark.cloudMapping.isEmpty()){if(alternative)return null;return ViewingLibrary.mappedCloudMatch(video,bookmark);}
             EpisodeMatch cloud = cloudEpisode(video, bookmark);
-            if (cloud == null || !Cms.hasEpisodeTarget(cloud.episode.url)) return null;
+            if (cloud == null || !Cms.hasEpisodeTarget(cloud.episode.url)
+                    || alternative && !PlaybackLineSelection.regularLine(cloud.line)) return null;
             if (alternative && bookmark.cloudEpisode.startsWith("ep-")
                     && extractEpisodeNumber(bookmark.episode) > 0
                     && extractEpisodeNumber(bookmark.episode) != extractEpisodeNumber(cloud.episode.name)) return null;
@@ -225,6 +244,7 @@ final class HistoryResumeMatcher {
         EpisodeMatch best = null;
         for (Cms.Line line : video.lines) {
             if (line == null || line.episodes == null || line.episodes.isEmpty()) continue;
+            if (alternative && !PlaybackLineSelection.regularLine(line)) continue;
             boolean sameLine = !bmLine.isEmpty() && bmLine.equalsIgnoreCase(line.name);
             int lineCount = line.episodes.size();
             int lineBonus = sameLine ? (alternative ? 35 : 25) : 0;

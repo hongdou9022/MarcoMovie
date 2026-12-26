@@ -50,3 +50,34 @@ if __name__ == "__main__":
                         os.pathsep.join(map(str, runtime)), "-d", str(lookup), str(test_file), str(clock)], check=True)
         subprocess.run([str(resolve_jdk_bin() / ("java" + SUFFIX)), "-cp",
                         os.pathsep.join(map(str, [lookup, *runtime])), "com.cloud.movie.MobileHistoryLookup"], check=True)
+
+        # Exercise the actual listener dispatch, network refresh and both manual line actions.
+        cms = folder / "cms"
+        cms.mkdir()
+        watch = (src / "MobileWatchPage.java").read_text("utf8")
+        controls = (src / "PlaybackControls.java").read_text("utf8")
+        inline = (src / "MobileInlinePlayer.java").read_text("utf8")
+        choice = controls.index("HistoryResumeMatcher.findMatchingEpisodeForLineSwitch(")
+        end = "a.changeEpisode(site, video, line, targetEp, resumePos);"
+        fixture = (tests / "MobileCmsFlow.java.in").read_text("utf8")
+        for marker, body in {
+            "WATCH": watch[watch.index("    private void switchLine("):watch.index("    private void redrawEpisodes(")],
+            "CONTROLS": controls[controls.rindex("int resumePos = 0;", 0, choice):controls.index(end, choice) + len(end)],
+            "SESSION": playback[playback.index("    static boolean isFullscreenSessionActive("):
+                                playback.index("    /**", playback.index("    static boolean isFullscreenSessionActive("))],
+            "INLINE": inline[inline.index("if (rejected && MobileCmsRenewal.start("):
+                             inline.index("if (!unavailable && PlaybackController.shouldProbeIsoOnPlaybackError(")],
+            "FULL": playback[playback.index("if (rejected && MobileCmsRenewal.start("):
+                             playback.index("if (!unavailable && shouldProbeIsoOnPlaybackError(")],
+        }.items():
+            fixture = fixture.replace("/* " + marker + " */", body)
+        test_file = cms / "MobileCmsFlow.java"
+        test_file.write_text(fixture, "utf8")
+        clock = cms / "SystemClock.java"
+        clock.write_text("package android.os; public class SystemClock { public static long now;"
+                         "public static long elapsedRealtime(){return now;} }", "utf8")
+        subprocess.run([str(resolve_jdk_bin() / ("javac" + SUFFIX)), "-encoding", "UTF-8", "-cp",
+                        os.pathsep.join(map(str, runtime)), "-d", str(cms), str(test_file), str(clock),
+                        str(src / "MobileCmsRenewal.java")], check=True)
+        subprocess.run([str(resolve_jdk_bin() / ("java" + SUFFIX)), "-cp",
+                        os.pathsep.join(map(str, [cms, *runtime])), "com.cloud.movie.MobileCmsFlow"], check=True)

@@ -1126,9 +1126,19 @@ final class PlaybackController {
                 && !path.endsWith(".shtml") && !path.contains("/share/");
     }
 
+    private static Cms.Line uniqueCmsLine(Cms.Video video, String name) {
+        Cms.Line found = null;
+        for (Cms.Line line : video.lines) {
+            if (line == null || !name.equals(line.name)) continue;
+            if (found != null) return null;
+            found = line;
+        }
+        return found;
+    }
+
     // A CMS direct link has no plugin player() to refresh it. Request the same detail once.
     // This runs before ordinary line failover, outside the cross-site search queue.
-    private static boolean refreshRejectedHistoryCms(
+    private static boolean refreshRejectedCms(
             MainActivity a, Cms.Site site, Cms.Video video, Cms.Episode failed,
             int code, int status, int resume, Runnable fallback) {
         WatchHistory.Entry bookmark = a.historyFallbackBookmark;
@@ -1136,11 +1146,25 @@ final class PlaybackController {
         if (status != 403 || !PlaybackFailure.rejectedAtStart(code, status, a.prepared)
                 || !site.supported() || !site.key.startsWith("ct@") || site.isNetdiskSite()
                 || a.historyResumeRecovery != null || a.historyFallbackInFlight
-                || !matchesHistoryFallbackBookmark(a, bookmark, site, video)
+                || video == null || video.id == null || video.id.trim().isEmpty()
+                || bookmark != null && !matchesHistoryFallbackBookmark(a, bookmark, site, video)
                 || failed != a.activeEpisode || failed == null || failed.media == null
                 || !Cms.isHttp(failed.url) || !directCmsStream(site, failed.url)
-                || line == null || failed.media.optBoolean("_freshReResolve")
-                || !matchesHistorySelection(video, line, failed, bookmark)) return false;
+                || line == null || line.name == null || line.name.trim().isEmpty()
+                || uniqueCmsLine(video, line.name) != line || !PlaybackLineSelection.regularLine(line)
+                || failed.media.optBoolean("_freshReResolve")) return false;
+        // A first play or a manual episode change may have no history. Scope the refresh
+        // to the explicit selection without creating a bookmark or starting a new search.
+        WatchHistory.Entry selected = bookmark != null ? bookmark : new WatchHistory.Entry();
+        if (bookmark == null) {
+            selected.title = video.title;
+            selected.line = line.name;
+            selected.episode = failed.name;
+            selected.index = line.episodes.indexOf(failed);
+        }
+        if (!matchesHistorySelection(video, line, failed, selected)
+                || HistoryResumeMatcher.matchSelectedLine(video.title, line, failed, line) != failed)
+            return false;
         try {
             failed.media.put("_freshReResolve", true);
         } catch (org.json.JSONException invalid) {
@@ -1169,10 +1193,11 @@ final class PlaybackController {
                         || session != a.playbackSessionId || player != a.player || a.prepared
                         || a.isFinishing() || a.isDestroyed() || a.historyFallbackBookmark != bookmark
                         || a.activeLine != line || a.activeEpisode != failed
+                        || a.historyResumeRecovery != null || a.historyFallbackInFlight
                         || !context.matches(a.config, a.privateMode, a.engineEpoch)
                         || account != CloudTvTvStation.of(a).generation()) return;
                 FreshOriginalTarget target = SystemClock.elapsedRealtime() < deadline
-                        ? refreshedCmsTarget(site, video, fresh, line, failed, bookmark) : null;
+                        ? refreshedCmsTarget(site, video, fresh, line, failed, selected) : null;
                 if (target == null) {
                     fallback.run();
                     return;
@@ -1202,9 +1227,13 @@ final class PlaybackController {
                 || !TvHistoryResumeRecovery.sameWork(video, fresh)
                 || !TvHistoryResumeRecovery.sameWork(TvHistoryResumeRecovery.workFor(bookmark), fresh))
             return null;
+        if (uniqueCmsLine(video, line.name) != line || uniqueCmsLine(fresh, line.name) == null
+                || HistoryResumeMatcher.matchSelectedLine(video.title, line, failed, line) != failed)
+            return null;
         FreshOriginalTarget target = resolveFreshOriginalTarget(
                 fresh, line, failed, line.name, failed.name, video.title);
         if (target.episode == null || isQrOrAuthPromptLine(target.line, target.episode)
+                || conflictingEpisodeId(failed, target.episode)
                 || !matchesHistorySelection(fresh, target.line, target.episode, bookmark)) return null;
         String url = LocalProxy.rewrite(target.episode.url.trim());
         if (!Cms.isHttp(url) || !directCmsStream(site, url)) return null;
@@ -5269,7 +5298,7 @@ final class PlaybackController {
                                                                                             a,
                                                                                             true);
                                                                                 };
-                                                                if (rejected && refreshRejectedHistoryCms(
+                                                                if (rejected && refreshRejectedCms(
                                                                         a, s, v, ep, what, mp.libraryHttpStatus(),
                                                                         preservedResumePos, continueTerminalError)) {
                                                                     cmsRefreshStarted[0] = true;

@@ -36,6 +36,34 @@ public final class MobileHistoryStartupChecks {
         expect(PlaybackLineSelection.sibling(seasonTwo, seasonOne, seasonOne.episodes.get(0)) != null, "S1 to S1");
         seasonTwo.name = "第一季·花絮";
         expect(PlaybackLineSelection.sibling(seasonTwo, seasonOne, seasonOne.episodes.get(0)) == null, "extras");
+        Cms.Video menu = show("show", "A", "第03集", "第04集");
+        Cms.Line from = menu.lines.get(0);
+        Cms.Line alias = show("show", "B", "第03集", "第04集").lines.get(0);
+        alias.rawName = "预告";
+        alias.episodes.get(0).url = "other-03";
+        alias.episodes.get(1).url = "other-04";
+        menu.lines.add(alias);
+        Cms.Episode playing = from.episodes.get(1);
+        expect(HistoryResumeMatcher.findMatchingEpisodeForLineSwitch(menu, from, playing, alias) == null,
+                "manual: a harmless alias cannot hide a preview");
+        expect(PlaybackLineSelection.sibling(alias, from, playing) == null,
+                "automatic: a harmless alias cannot hide a preview");
+        WatchHistory.Entry previewCheck = new WatchHistory.Entry();
+        previewCheck.title = menu.title; previewCheck.line = "A";
+        previewCheck.episode = "第04集"; previewCheck.position = 73000;
+        expect(HistoryResumeMatcher.matchEpisodeOnSpecificLine(menu, alias, previewCheck, true) == null,
+                "automatic lookup rejects an aliased trailer");
+        alias.rawName = "第二季";
+        expect(PlaybackLineSelection.sibling(alias, from, playing) == null,
+                "automatic: a harmless alias cannot hide another season");
+        alias.rawName = "原始线路";
+        alias.name = "导演剪辑";
+        expect(HistoryResumeMatcher.findMatchingEpisodeForLineSwitch(menu, from, playing, alias) == null
+                && PlaybackLineSelection.sibling(alias, from, playing) == null, "display label conflict");
+        alias.name = "B";
+        expect(HistoryResumeMatcher.findMatchingEpisodeForLineSwitch(menu, from, playing, alias)
+                == alias.episodes.get(1) && PlaybackLineSelection.sibling(alias, from, playing)
+                == alias.episodes.get(1), "ordinary aliases preserve the selected episode");
         long[] now = {0};
         DetailCache cache = new DetailCache(() -> now[0]);
         cache.restore("entry", "old", 840000);
@@ -106,7 +134,9 @@ public final class MobileHistoryStartupChecks {
         MobileHistoryRecovery recovery = new MobileHistoryRecovery(fourthCheckpoint, new Object(), false, 2, 4, 6, 0);
         recovery.observing = true;
         expect(!recovery.acceptsDuration(3151000) && !recovery.acceptsDuration(-1), "trial 52:31 vs 53:08");
-        expect(recovery.acceptsDuration(3178000) && !recovery.acceptsDuration(3177999), "10s tolerance");
+        expect(recovery.acceptsDuration(3188000) && !recovery.acceptsDuration(3187000)
+                && !recovery.acceptsDuration(3188001) && !recovery.acceptsDuration(3178000),
+                "unconfirmed timeline requires an exact duration");
         recovery.observing = false;
         expect(recovery.acceptsDuration(3151000) && !recovery.acceptsDuration(2800000), "confirmed version");
         expect(recovery.outcome(12000, true).contains("详情") && recovery.outcome(30000, true).contains("30"),

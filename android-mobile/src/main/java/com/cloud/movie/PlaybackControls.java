@@ -5242,7 +5242,7 @@ final class PlaybackControls {
         int count = end - start;
         String[] labels = new String[count + 1];
         labels[0] = "切换选集分组（当前 " + (start + 1) + "-" + end + " / 共 " + total + " 集）";
-        int current = episodeIndex();
+        int current = line == a.activeLine ? episodeIndex() : -1;
         int selected = 0;
         for (int i = 0; i < count; i++) {
             int epIndex = start + i;
@@ -5490,6 +5490,7 @@ final class PlaybackControls {
                                     } catch (Exception ignored) {
                                     }
                                 }
+                                if (!a.prepared && a.resumeAt > 0) resumePos = a.resumeAt;
                                 if (resumePos <= 0 && a.playingBookmark != null) {
                                     resumePos = Math.max(0, a.playingBookmark.position);
                                 }
@@ -5497,6 +5498,11 @@ final class PlaybackControls {
                             Cms.Episode targetEp =
                                     HistoryResumeMatcher.findMatchingEpisodeForLineSwitch(
                                             video, a.activeLine, a.activeEpisode, line);
+                            if (targetEp == null && !isLiveMode) {
+                                a.toast("该线路没有可确认的同集，请重新选集");
+                                chooseEpisodePage(line, 0);
+                                return;
+                            }
                             if (targetEp == null) {
                                 int n =
                                         Math.min(

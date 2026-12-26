@@ -80,22 +80,14 @@ final class TvInPlayerSourceSwitcher {
                     ? EmbyMediaSourcePicker.findEpisodeByEmbyItemId(line, fromEmby[0])
                     : null;
         }
-        Cms.Episode preferred =
-                TvSeriesScraper.findMatchingEpisodeAcrossSources(
-                        title, line, targetOv, fromLine, from, fromOv);
-        int expected = from == null ? -1 : TvSeriesScraper.extractEpisodeNumber(from.name);
-        int season = from == null ? -1 : TvSeriesScraper.extractSeasonNumber(from.name);
-        if (eligibleEpisode(preferred, expected, season)) return preferred;
-        for (Cms.Episode e : line.episodes) if (eligibleEpisode(e, expected, season)) return e;
-        return null;
-    }
-
-    private static boolean eligibleEpisode(Cms.Episode ep, int expected, int season) {
-        if (ep == null || Cms.pendingLinkNotice(ep.name) || !Cms.hasEpisodeTarget(ep.url))
-            return false;
-        if (expected > 0 && TvSeriesScraper.extractEpisodeNumber(ep.name) != expected) return false;
-        int targetSeason = TvSeriesScraper.extractSeasonNumber(ep.name);
-        return season <= 0 || targetSeason <= 0 || targetSeason == season;
+        Cms.Episode match = HistoryResumeMatcher.matchSelectedLine(title, fromLine, from, line);
+        if (match == null) return null;
+        if (targetOv != null || fromOv != null) {
+            Cms.Episode mapped = TvSeriesScraper.findMatchingEpisodeAcrossSources(
+                    title, line, targetOv, fromLine, from, fromOv);
+            if (mapped != match) return null;
+        }
+        return match;
     }
 
     static Button buildMiniSwitchButton(MainActivity a, PlaybackControls controls) {
@@ -781,7 +773,7 @@ final class TvInPlayerSourceSwitcher {
                             if (!nextName.isEmpty() && !nextName.equalsIgnoreCase(prevName)) {
                                 a.toast("已切至 " + line.name + " · " + nextName);
                             }
-                            int resumePos = currentResumePos(a, isLiveMode, 0);
+                            int resumePos = currentResumePos(a, isLiveMode, a.resumeAt);
                             PlaybackControls.markSleepTimerInPlaceSwitch();
                             a.changeEpisode(site, video, line, matched, resumePos);
                         }
@@ -855,6 +847,8 @@ final class TvInPlayerSourceSwitcher {
             a.toast("正在读取所选片源，当前播放继续");
         final int ticket = a.generation, session = a.playbackSessionId, epoch = a.engineEpoch;
         final TvSearchContext context = new TvSearchContext(a.config, a.privateMode, epoch);
+        final int serial = a.playbackResolveSerial;
+        final long account = CloudTvTvStation.of(a).generation();
         final Cms.Video fromVideo = controls.video;
         final Cms.Line fromLine = a.activeLine;
         final Cms.Episode fromEpisode =
@@ -873,7 +867,10 @@ final class TvInPlayerSourceSwitcher {
             boolean current() {
                 return selection == SOURCE_SELECTION.get()
                         && ticket == a.generation
-                        && session == a.playbackSessionId
+                        && session == a.playbackSessionId && serial == a.playbackResolveSerial
+                        && a.playbackControls == controls && a.activeLine == fromLine
+                        && (a.activeEpisode != null ? a.activeEpisode : controls.resolved) == fromEpisode
+                        && account == CloudTvTvStation.of(a).generation() && !a.isDestroyed()
                         && context.matches(a.config, a.privateMode, a.engineEpoch)
                         && !a.isFinishing()
                         && a.current != null
@@ -896,7 +893,7 @@ final class TvInPlayerSourceSwitcher {
             void accept(TvDetailHost.SourceCandidate c, Cms.Video detail) {
                 if (!current()) return;
                 if (!TvDetailHost.detailMatchesCandidate(c, detail, attempts)
-                        || !TvDetailHost.sameEdition(fromVideo, detail)
+                        || !TvHistoryResumeRecovery.sameWork(fromVideo, detail)
                         || !Cms.hasReadyLines(detail)) {
                     next();
                     return;
