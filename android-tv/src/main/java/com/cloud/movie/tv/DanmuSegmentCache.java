@@ -706,6 +706,35 @@ public final class DanmuSegmentCache implements AutoCloseable {
         return null;
     }
 
+    /** Sorted, deduplicated rows from a single half-open window spanning multiple parts. */
+    static List<DanmuItem> sampleMergedWindow(List<DanmuItem> ordered, long startMs) {
+        if (ordered.size() <= MAX_WINDOW_ITEMS) return boundWindowItems(ordered);
+        // Share the budget across occupied seconds. Return unused places from sparse seconds
+        // to dense ones, then sample each second once, preserving both ends where possible.
+        int[] sizes = new int[WINDOW_DURATION_MS / 1000];
+        for (DanmuItem row : ordered) sizes[(int) ((row.timeMs - startMs) / 1000)]++;
+        int[] quotas = new int[sizes.length];
+        int left = MAX_WINDOW_ITEMS;
+        while (left > 0) {
+            for (int i = 0; i < sizes.length && left > 0; i++) {
+                if (quotas[i] < sizes[i]) {
+                    quotas[i]++;
+                    left--;
+                }
+            }
+        }
+        List<DanmuItem> sample = new ArrayList<>(MAX_WINDOW_ITEMS);
+        int offset = 0;
+        for (int s = 0; s < sizes.length; s++) {
+            for (int i = 0; i < quotas[s]; i++) {
+                int index = i * (sizes[s] - 1) / Math.max(1, quotas[s] - 1);
+                sample.add(ordered.get(offset + index));
+            }
+            offset += sizes[s];
+        }
+        return Collections.unmodifiableList(sample);
+    }
+
     static List<DanmuItem> boundWindowItems(List<DanmuItem> items) {
         if (items == null || items.isEmpty()) {
             return Collections.emptyList();

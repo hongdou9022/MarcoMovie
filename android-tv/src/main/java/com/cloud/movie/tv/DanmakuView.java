@@ -110,6 +110,11 @@ final class DanmakuView extends View implements AutoCloseable {
 
     private long lastDrawNanos = 0L;
     private long displayCheckNanos;
+    private boolean pausedFramePending;
+    private final Runnable pausedFrame = () -> {
+        pausedFramePending = false;
+        if (enabled && !closed && isShown()) invalidate();
+    };
 
     DanmakuView(Context context, Clock clock) {
         super(context);
@@ -128,6 +133,7 @@ final class DanmakuView extends View implements AutoCloseable {
         enabled = value;
         setVisibility(value ? VISIBLE : GONE);
         if (!value) {
+            cancelPausedFrame();
             lastDrawNanos = 0L;
         } else {
             invalidate();
@@ -309,6 +315,7 @@ final class DanmakuView extends View implements AutoCloseable {
 
     /** Immediately invalidates in-flight loads and wipes all displayed danmu text. */
     void clearAll() {
+        cancelPausedFrame();
         tracedVisible = false;
         request++;
         detachSegmentCache();
@@ -784,6 +791,7 @@ final class DanmakuView extends View implements AutoCloseable {
         if (!enabled || closed) return;
 
         boolean playing = clock.playing();
+        if (playing) cancelPausedFrame();
         if (tvMode && playing) {
             long nowNanos = SystemClock.elapsedRealtimeNanos();
             if (nowNanos >= displayCheckNanos) {
@@ -899,12 +907,23 @@ final class DanmakuView extends View implements AutoCloseable {
     // An initial buffering draw or a paused seek may be the only invalidation from the host.
     private void scheduleFrame(boolean playing) {
         if (!isShown() || closed || !enabled) return;
-        if (playing) postInvalidateOnAnimation();
-        else postInvalidateDelayed(250L);
+        if (playing) {
+            postInvalidateOnAnimation();
+        } else if (!pausedFramePending) {
+            // Extra invalidations (seek, window ready, settings) share the existing deadline.
+            pausedFramePending = postDelayed(pausedFrame, 250L);
+        }
+    }
+
+    private void cancelPausedFrame() {
+        if (!pausedFramePending) return;
+        removeCallbacks(pausedFrame);
+        pausedFramePending = false;
     }
 
     @Override
     protected void onDetachedFromWindow() {
+        cancelPausedFrame();
         lastDrawNanos = 0L;
         smoothClock.reset();
         super.onDetachedFromWindow();
@@ -913,6 +932,7 @@ final class DanmakuView extends View implements AutoCloseable {
     @Override
     public void close() {
         closed = true;
+        cancelPausedFrame();
         request++;
         lastDrawNanos = 0L;
         smoothClock.reset();

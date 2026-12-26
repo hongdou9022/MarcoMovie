@@ -23,6 +23,7 @@ import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 import java.util.Set;
+import java.util.TreeMap;
 import java.util.concurrent.Callable;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.ExecutionException;
@@ -962,23 +963,39 @@ public final class DandanplayProvider implements DanmuProvider {
         if (overlapping.isEmpty()) {
             return Collections.emptyList();
         }
-        List<DanmuItem> collected = new ArrayList<>();
+        // Reduce by ID before sampling the timeline. Eviction must never depend on the
+        // segment's position in the manifest or on a duplicate's (possibly later) time.
+        TreeMap<String, DanmuItem> candidates = new TreeMap<>(SEGMENT_ID_ORDER);
         for (SegmentDescriptor seg : overlapping) {
             if (token != null) token.throwIfCancelled();
             String validUrl = validateSegmentUrl(seg.segmentUrl, bound.origin);
             String body = executeHttp(bound.origin, validUrl, "GET", null, token);
             List<DanmuItem> parsed = parseDanmuPayload(body, MAX_FULL_EPISODE_ITEMS);
-            List<DanmuItem> slice = sliceWindow(parsed, windowStartMs, windowEndMs);
-            if (overlapping.size() == 1) return slice;
-            collected.addAll(slice);
-            // Keep the merge bounded on small heaps, even with many overlapping parts.
-            if (collected.size() > MAX_WINDOW_ITEMS) {
-                List<DanmuItem> unique = sortDedupAndCap(collected, collected.size());
-                collected = new ArrayList<>(DanmuSegmentCache.boundWindowItems(unique));
+            if (overlapping.size() == 1) return sliceWindow(parsed, windowStartMs, windowEndMs);
+            int end = lowerBound(parsed, windowEndMs);
+            for (int i = lowerBound(parsed, windowStartMs); i < end; i++) {
+                DanmuItem row = parsed.get(i);
+                if (candidates.size() == 2 * MAX_WINDOW_ITEMS
+                        && SEGMENT_ID_ORDER.compare(row.id, candidates.lastKey()) > 0) continue;
+                DanmuItem current = candidates.get(row.id);
+                if (current != null && row.timeMs >= current.timeMs) continue;
+                if (current == null && candidates.size() == 2 * MAX_WINDOW_ITEMS) {
+                    candidates.pollLastEntry();
+                }
+                candidates.put(row.id, row);
             }
         }
-        return sortDedupAndCap(collected, MAX_WINDOW_ITEMS);
+        List<DanmuItem> ordered = new ArrayList<>(candidates.values());
+        Collections.sort(ordered, ITEM_ORDER);
+        return DanmuSegmentCache.sampleMergedWindow(ordered, windowStartMs);
     }
+
+    // Retain at most two windows of references across all HTTP responses.
+    private static final Comparator<String> SEGMENT_ID_ORDER = (left, right) -> {
+        int a = Integer.rotateLeft(left.hashCode() * 0x9e3779b9, 11);
+        int b = Integer.rotateLeft(right.hashCode() * 0x9e3779b9, 11);
+        return a == b ? left.compareTo(right) : Integer.compare(a, b);
+    };
 
     private static List<DanmuItem> sliceWindow(
             List<DanmuItem> sortedComments, long windowStartMs, long windowEndMs) {

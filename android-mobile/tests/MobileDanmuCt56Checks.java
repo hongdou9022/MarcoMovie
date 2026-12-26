@@ -9,6 +9,10 @@ import com.sun.net.httpserver.HttpServer;
 import java.net.InetSocketAddress;
 import java.nio.charset.StandardCharsets;
 import java.util.*;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicInteger;
 import org.json.*;
 
@@ -38,8 +42,13 @@ public final class MobileDanmuCt56Checks {
     }
 
     private static void serve(HttpServer server, String path, String body, AtomicInteger requests) {
+        serve(server, path, body, requests, () -> {});
+    }
+
+    private static void serve(HttpServer server, String path, String body, AtomicInteger requests, Runnable before) {
         byte[] bytes = body.getBytes(StandardCharsets.UTF_8);
         server.createContext(path, ex -> {
+            before.run();
             requests.incrementAndGet();
             ex.getRequestBody().close();
             ex.getResponseHeaders().set("Content-Type", "application/json");
@@ -83,6 +92,108 @@ public final class MobileDanmuCt56Checks {
         if (!baseline) check(first == 200 && empty == 200 && displayed.size() >= 300
                 && displayed.size() <= rows.size() && overlap == 0, "continuous bounded replay");
         return displayed.size();
+    }
+
+    private static JSONObject row(int id, int ms) throws JSONException {
+        return new JSONObject().put("cid", "i" + id).put("timeMs", ms).put("text", "行" + ms);
+    }
+
+    // Two workers and a third, empty part: the second response waits until the first has
+    // been consumed and the provider refills the free slot. Keep the manifest fixed.
+    private static List<String> parallelOrder(String dense, String tail, boolean tailFirst) throws Exception {
+        HttpServer server = HttpServer.create(new InetSocketAddress("127.0.0.1", 0), 0);
+        ExecutorService workers = Executors.newFixedThreadPool(2);
+        server.setExecutor(workers);
+        AtomicInteger requests = new AtomicInteger();
+        CountDownLatch refill = new CountDownLatch(1);
+        Runnable wait = () -> {
+            try {
+                check(refill.await(5, TimeUnit.SECONDS), "second part released by refill");
+            } catch (InterruptedException e) {
+                throw new AssertionError(e);
+            }
+        };
+        Runnable ready = () -> {};
+        serve(server, "/a", dense, requests, tailFirst ? wait : ready);
+        serve(server, "/b", tail, requests, tailFirst ? ready : wait);
+        serve(server, "/gate", "[]", requests, refill::countDown);
+        server.start();
+        try {
+            String origin = "http://127.0.0.1:" + server.getAddress().getPort();
+            DandanplayProvider provider = new DandanplayProvider(origin, "", "", 2, 0);
+            EpisodeSession session = new EpisodeSession(DandanplayProvider.encodeBoundEpisodeId(origin, "4"),
+                    true, Arrays.asList(new SegmentDescriptor(0, 30000, "/a"),
+                    new SegmentDescriptor(0, 30000, "/b"), new SegmentDescriptor(0, 30000, "/gate")), null);
+            List<String> rows = new ArrayList<>();
+            for (DanmuItem item : provider.fetchWindow(session, 0, null)) {
+                rows.add(item.id + "@" + item.timeMs + "/" + item.text);
+            }
+            check(requests.get() == 3, "one response per URL");
+            return rows;
+        } finally {
+            refill.countDown();
+            server.stop(0);
+            workers.shutdownNow();
+        }
+    }
+
+    // A single worker also forces serial completion in both manifest orders.
+    private static void duplicateOverflow() throws Exception {
+        HttpServer server = HttpServer.create(new InetSocketAddress("127.0.0.1", 0), 0);
+        AtomicInteger requests = new AtomicInteger();
+        JSONArray dense = new JSONArray();
+        for (int i = 0; i < 1500; i++) dense.put(row(i, i));
+        String tail = new JSONArray().put(row(1500, 2000)).put(row(628, 29000)).toString();
+        List<String> ab = parallelOrder(dense.toString(), tail, false);
+        List<String> ba = parallelOrder(dense.toString(), tail, true);
+        System.out.println("mobile same manifest reordered replies equal=" + ab.equals(ba));
+        if (!baseline) {
+            check(ab.size() == 1500 && ab.equals(ba), "fixed manifest, reversed responses");
+            List<String> tied = parallelOrder("[[0,1,0,\"first\",\"Aa\"]]",
+                    "[[0,1,0,\"last\",\"Aa\"],[0,1,0,\"other\",\"BB\"]]", true);
+            check(tied.equals(Arrays.asList("Aa@0/first", "BB@0/other")), "hash collision and manifest tie");
+        }
+        serve(server, "/dense", dense.toString(), requests);
+        serve(server, "/tail", tail, requests);
+        JSONArray extra = new JSONArray();
+        for (int i = 1501; i < 6000; i++) extra.put(row(i, 3000 + i));
+        serve(server, "/extra", extra.toString(), requests);
+        server.start();
+        try {
+            String origin = "http://127.0.0.1:" + server.getAddress().getPort();
+            DandanplayProvider provider = new DandanplayProvider(origin, "", "", 1, 0);
+            String ref = DandanplayProvider.encodeBoundEpisodeId(origin, "4");
+            List<SegmentDescriptor> parts = new ArrayList<>(Arrays.asList(
+                    new SegmentDescriptor(0, 30000, "/dense"), new SegmentDescriptor(0, 30000, "/tail")));
+            for (int n : new int[] {1501, 6000}) {
+                if (n == 6000) parts.add(new SegmentDescriptor(0, 30000, "/extra"));
+                List<String> previous = null;
+                for (int pass = 0; pass < 2; pass++) {
+                    EpisodeSession session = new EpisodeSession(ref, true, parts, null);
+                    List<DanmuItem> result = provider.fetchWindow(session, 0, null);
+                    List<String> rows = new ArrayList<>();
+                    Set<String> ids = new HashSet<>();
+                    for (DanmuItem item : result) {
+                        check(ids.add(item.id), "one row per ID");
+                        rows.add(item.id + "@" + item.timeMs);
+                    }
+                    System.out.printf("mobile input=%d reversed=%s tail=%s lateDuplicate=%s same=%s%n",
+                            n, pass == 1, rows.get(rows.size() - 1), rows.contains("i628@29000"),
+                            previous == null ? "-" : previous.equals(rows));
+                    if (!baseline) {
+                        check(rows.size() == 1500 && !rows.contains("i628@29000"), "no late resurrection");
+                        if (n == 1501) check(rows.contains("i628@628") && rows.contains("i1500@2000"),
+                                "canonical duplicate and true tail");
+                        if (previous != null) check(previous.equals(rows), "order-independent bounded merge");
+                    }
+                    previous = rows;
+                    Collections.reverse(parts);
+                }
+            }
+            check(requests.get() == 10, "each synthetic part fetched once per manifest");
+        } finally {
+            server.stop(0);
+        }
     }
 
     private static void replay() throws Exception {
@@ -253,6 +364,7 @@ public final class MobileDanmuCt56Checks {
         System.out.println("CT56 mobile " + (baseline ? args[0] : "current"));
         boundary();
         replay();
+        duplicateOverflow();
         if (!baseline) overlays();
     }
 }

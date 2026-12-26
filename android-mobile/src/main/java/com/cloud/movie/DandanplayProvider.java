@@ -25,7 +25,6 @@ import java.util.Locale;
 import java.util.Map;
 import java.util.Set;
 import java.util.TreeMap;
-import java.util.TreeSet;
 import java.util.WeakHashMap;
 import java.util.concurrent.BlockingQueue;
 import java.util.concurrent.Callable;
@@ -1009,6 +1008,24 @@ public final class DandanplayProvider implements DanmuProvider {
         return store.window(overlapping, windowStartMs, windowEndMs, token);
     }
 
+    private static final class RankedComment {
+        final DanmuItem item;
+        final int part;
+
+        RankedComment(DanmuItem item, int part) {
+            this.item = item;
+            this.part = part;
+        }
+    }
+
+    // Only the ID participates in eviction, including the tie-break for hash collisions.
+    // With a monotonically tightening cutoff, a later copy cannot resurrect an evicted ID.
+    private static final Comparator<String> MERGE_ORDER = (a, b) -> {
+        int ah = Integer.rotateLeft(a.hashCode() * 0x9e3779b9, 11);
+        int bh = Integer.rotateLeft(b.hashCode() * 0x9e3779b9, 11);
+        return ah == bh ? a.compareTo(b) : Integer.compare(ah, bh);
+    };
+
     /** Bounded parsed segments shared by overlapping windows of one manifest only. */
     private final class SessionSegments {
         private static final int MAX_RETAINED_SEGMENTS = 6;
@@ -1096,15 +1113,8 @@ public final class DandanplayProvider implements DanmuProvider {
             Runnable wake = () -> ready.offer(""); // Never a valid segment URL.
             Map<String, Segment> pending = new HashMap<>();
             Iterator<String> next = urls.keySet().iterator();
-            Map<String, DanmuItem> byId = new HashMap<>();
-            TreeMap<DanmuItem, Integer> ordered = new TreeMap<>(ITEM_ORDER);
-            // Stable priorities distribute overflow across parts regardless of response order.
-            // Only the bounded merge needs this second index. Single-part windows use stride.
-            TreeSet<DanmuItem> priority = new TreeSet<>((a, b) -> {
-                int ah = Integer.rotateLeft(a.id.hashCode() * 0x9e3779b9, 11);
-                int bh = Integer.rotateLeft(b.id.hashCode() * 0x9e3779b9, 11);
-                return ah == bh ? ITEM_ORDER.compare(a, b) : Integer.compare(ah, bh);
-            });
+            // At most two windows of references, independent of the number of URLs.
+            TreeMap<String, RankedComment> candidates = new TreeMap<>(MERGE_ORDER);
             if (token != null) token.onCancel(wake);
             try {
                 while (next.hasNext() || !pending.isEmpty()) {
@@ -1119,36 +1129,25 @@ public final class DandanplayProvider implements DanmuProvider {
                     Segment segment = pending.remove(url);
                     if (segment.error != null) throw segment.error;
                     if (segment.items == null) throw new IOException("分片弹幕不可用");
-                    List<DanmuItem> slice = sliceWindow(segment.items, start, end);
-                    if (urls.size() == 1) return slice;
-                    // Match the old stable sort on (time, id), breaking ties by manifest order
-                    // even when network responses arrive in reverse.
+                    if (urls.size() == 1) return sliceWindow(segment.items, start, end);
                     int rank = urls.get(url);
-                    for (DanmuItem item : slice) {
-                        DanmuItem old = byId.get(item.id);
-                        if (old != null) {
-                            if (item.timeMs > old.timeMs
-                                    || (item.timeMs == old.timeMs && rank >= ordered.get(old))) {
-                                continue;
-                            }
-                            ordered.remove(old);
-                            priority.remove(old);
+                    // Deduplicate before sampling, even if one part alone exceeds the final cap.
+                    for (DanmuItem item : windowRange(segment.items, start, end)) {
+                        if (candidates.size() == 2 * MAX_WINDOW_ITEMS
+                                && MERGE_ORDER.compare(item.id, candidates.lastKey()) > 0) continue;
+                        RankedComment old = candidates.get(item.id);
+                        if (old != null && (item.timeMs > old.item.timeMs
+                                || (item.timeMs == old.item.timeMs && rank >= old.part))) continue;
+                        if (old == null && candidates.size() == 2 * MAX_WINDOW_ITEMS) {
+                            candidates.pollLastEntry();
                         }
-                        byId.put(item.id, item);
-                        ordered.put(item, rank);
-                        priority.add(item);
-                        if (ordered.size() > MAX_WINDOW_ITEMS) {
-                            DanmuItem drop = priority.last();
-                            while (drop == ordered.firstKey() || drop == ordered.lastKey()) {
-                                drop = priority.lower(drop);
-                            }
-                            priority.remove(drop);
-                            ordered.remove(drop);
-                            byId.remove(drop.id);
-                        }
+                        candidates.put(item.id, new RankedComment(item, rank));
                     }
                 }
-                return new ArrayList<>(ordered.keySet());
+                List<DanmuItem> ordered = new ArrayList<>(candidates.size());
+                for (RankedComment row : candidates.values()) ordered.add(row.item);
+                Collections.sort(ordered, ITEM_ORDER);
+                return DanmuSegmentCache.boundWindowItems(ordered);
             } catch (InterruptedException e) {
                 Thread.currentThread().interrupt();
                 throw new CancelledException("Segment window interrupted");
@@ -1160,6 +1159,11 @@ public final class DandanplayProvider implements DanmuProvider {
     }
 
     private static List<DanmuItem> sliceWindow(
+            List<DanmuItem> sortedComments, long windowStartMs, long windowEndMs) {
+        return DanmuSegmentCache.boundWindowItems(windowRange(sortedComments, windowStartMs, windowEndMs));
+    }
+
+    private static List<DanmuItem> windowRange(
             List<DanmuItem> sortedComments, long windowStartMs, long windowEndMs) {
         if (sortedComments == null || sortedComments.isEmpty()) return Collections.emptyList();
         int lo = 0;
@@ -1177,7 +1181,7 @@ public final class DandanplayProvider implements DanmuProvider {
             else hi = mid;
         }
         // Slice before thinning. A prefix cap erased the second half of busy 30s windows.
-        return DanmuSegmentCache.boundWindowItems(sortedComments.subList(first, lo));
+        return sortedComments.subList(first, lo);
     }
 
     // -------------------------------------------------------------------------

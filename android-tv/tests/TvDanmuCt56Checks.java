@@ -84,6 +84,77 @@ public final class TvDanmuCt56Checks {
         return ids.size();
     }
 
+    private static SegmentDescriptor addPart(HttpServer server, AtomicInteger count, String name,
+            int from, int until, int size) throws JSONException {
+        JSONArray data = new JSONArray();
+        for (int i = 0; i < size; i++) {
+            data.put(new JSONObject().put("cid", name + "-" + i).put("text", name)
+                    .put("timeMs", from + i * (until - from) / size));
+        }
+        route(server, "/" + name, data.toString(), count);
+        return new SegmentDescriptor(from, until, "/" + name);
+    }
+
+    private static void manyParts() throws Exception {
+        HttpServer server = HttpServer.create(new InetSocketAddress("127.0.0.1", 0), 0);
+        AtomicInteger count = new AtomicInteger();
+        List<SegmentDescriptor> equal = new ArrayList<>(), sparse = new ArrayList<>();
+        for (int p = 0; p < 3; p++) {
+            equal.add(addPart(server, count, "part" + p, p * 10000, (p + 1) * 10000, 1500));
+        }
+        route(server, "/dup1", "[[30,5,1,\"甲\",\"Aa\"],[31,5,2,\"晚\",\"BB\"]]", count);
+        route(server, "/dup2", "[[30,5,3,\"乙\",\"Aa\"],[30,5,4,\"早\",\"BB\"]]", count);
+        sparse.add(addPart(server, count, "start", 0, 2000, 1500));
+        for (int s = 2; s < 30; s++) {
+            sparse.add(addPart(server, count, "s" + s, s * 1000, (s + 1) * 1000, 1));
+        }
+        server.start();
+        try {
+            String origin = "http://127.0.0.1:" + server.getAddress().getPort();
+            String ref = DandanplayProvider.encodeBoundEpisodeId(origin, "4");
+            DandanplayProvider provider = new DandanplayProvider(origin, "", "", 2, 0L);
+            for (List<SegmentDescriptor> parts : Arrays.asList(equal, sparse)) {
+                List<String> previous = null;
+                for (int pass = 0; pass < 2; pass++) {
+                    EpisodeSession session = new EpisodeSession(ref, true, parts, null);
+                    List<DanmuItem> result = provider.fetchWindow(session, 0, null);
+                    List<String> ids = new ArrayList<>();
+                    int[] thirds = new int[3];
+                    Set<Long> seconds = new HashSet<>();
+                    long last = -1;
+                    for (DanmuItem item : result) {
+                        require(item.timeMs >= last, "ordered TV output");
+                        last = item.timeMs;
+                        ids.add(item.id);
+                        thirds[(int) (last / 10000)]++;
+                        if (last >= 2000) seconds.add(last / 1000);
+                    }
+                    System.out.printf("TV parts=%d reversed=%s thirds=%s tailSeconds=%d same=%s%n",
+                            parts.size(), pass == 1, Arrays.toString(thirds), seconds.size(),
+                            previous == null ? "-" : previous.equals(ids));
+                    require(ids.size() == 1500 && new HashSet<>(ids).size() == 1500, "TV unique budget");
+                    if (!reference) {
+                        if (parts == equal) require(Arrays.equals(thirds, new int[] {500, 500, 500}),
+                                "no bias toward the last loaded part");
+                        require(seconds.size() == 28, "each sparse second survives");
+                        if (previous != null) require(previous.equals(ids), "same sample in either order");
+                    }
+                    previous = ids;
+                    Collections.reverse(parts);
+                }
+            }
+            EpisodeSession duplicates = new EpisodeSession(ref, true, Arrays.asList(
+                    new SegmentDescriptor(30000, 60000, "/dup1"),
+                    new SegmentDescriptor(30000, 60000, "/dup2")), null);
+            List<DanmuItem> rows = provider.fetchWindow(duplicates, 1, null);
+            require(rows.size() == 2 && "甲".equals(rows.get(0).text) && "早".equals(rows.get(1).text),
+                    "hash collision, same-time manifest tie and earlier duplicate in later part");
+            require(count.get() == 66, "no second HTTP pass to resample");
+        } finally {
+            server.stop(0);
+        }
+    }
+
     private static void customSource() throws Exception {
         String full = data(200, 30010);
         List<DanmuItem> local = new ArrayList<>();
@@ -225,6 +296,7 @@ public final class TvDanmuCt56Checks {
         System.out.println("CT56 TV " + (reference ? args[0] : "current"));
         fixedAndUnicode();
         customSource();
+        manyParts();
         if (!reference) playerBars();
     }
 }
