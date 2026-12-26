@@ -1126,6 +1126,11 @@ public final class LiveTvViewController: UIViewController,
 
     // Catalog, EPG & Probing State
     private var sources: [LiveSource] = []
+    private var liveSet: CloudTVLiveSet?
+    private var liveBookmark: CloudTVLiveBookmark?
+    private var resumeChannel: LiveChannel?
+    private var savedStageGeneration: Int?
+
     private var directorySource: LiveSource?
     private var directoryEpoch = UUID()
     private var rememberedGroups: [LiveSource:String] = [:]
@@ -1597,7 +1602,7 @@ public final class LiveTvViewController: UIViewController,
         }
 
         let probeActionTitle = isProbingChannels ? "停止频道测速" : "刷新全部频道测速"
-        let utilityActions: [UIAction] = [
+        var utilityActions: [UIAction] = [
             UIAction(
                 title: probeActionTitle,
                 image: UIImage(systemName: "speedometer")
@@ -1611,7 +1616,7 @@ public final class LiveTvViewController: UIViewController,
             ) { [weak self] _ in
                 guard let self = self else { return }
                 self.store.storage.updatePreferences { $0.liveAutoCategorize.toggle() }
-                self.lastAppliedLiveSignature = self.computeLiveSignature(for: self.sources)
+                self.lastAppliedLiveSignature = self.computeLiveSignature()
                 self.rebuildSourceDropdownMenu()
                 self.loadChannelsForActiveSource()
             },
@@ -1642,6 +1647,15 @@ public final class LiveTvViewController: UIViewController,
             },
         ]
 
+        if let channel = resumeChannel, let source = directorySource, liveBookmark?.matches(source) == true {
+            utilityActions.insert(UIAction(title: "回到上次频道 · " + channel.name, image: UIImage(systemName: "play.circle")) { [weak self] _ in
+                guard let self, self.directorySource == source, CloudTVScope.shared.accepts(source.subscriptionId),
+                      self.resumeChannel == channel else { return }
+                self.selectedGroupName = channel.group
+                self.applyGroupsAndChannels()
+                self.selectLiveChannel(channel, sourceCardView: nil)
+            }, at: 0)
+        }
         let sourceSection = UIMenu(title: "选择直播源", options: .displayInline, children: sourceActions)
         let utilitySection = UIMenu(title: "", options: .displayInline, children: utilityActions)
         sourcePickerButton.menu = UIMenu(title: "", children: [sourceSection, utilitySection])
@@ -2319,10 +2333,16 @@ public final class LiveTvViewController: UIViewController,
         loadTask?.cancel()
         directoryEpoch = UUID()
         sources = store.visibleLiveSources()
+        let original = sources
+        let owner = store.isPrivacySpaceUnlocked ? nil : CloudTVScope.shared.owner
+        liveSet = CloudTVLiveSet(original, owner: owner)
+        if let liveSet { sources.append(liveSet.directory) }
+        liveBookmark = CloudTVLiveBookmark.read(owner: owner)
         rememberedGroups = rememberedGroups.filter { sources.contains($0.key) }
-        selectedSourceIndex = directorySource.flatMap { sources.firstIndex(of:$0) } ?? 0
+        selectedSourceIndex = directorySource.flatMap { sources.firstIndex(of:$0) }
+            ?? liveBookmark.flatMap { bookmark in sources.firstIndex(where: bookmark.matches) } ?? 0
         if sources.isEmpty { resetDirectory(to:nil) }
-        lastAppliedLiveSignature = computeLiveSignature(for: sources)
+        lastAppliedLiveSignature = computeLiveSignature(for: original)
         lastAppliedHideUnreachable = store.storage.preferences().liveHideUnreachable
         if sources.isEmpty {
             selectedSourceIndex = 0
@@ -2355,6 +2375,7 @@ public final class LiveTvViewController: UIViewController,
         guard source != directorySource else { return }
         if !isLiveSessionHandedOff, activePreviewChannel != nil { collapseLiveMiniStage(animated:false) }
         directorySource = source
+        resumeChannel = nil
         groups = []
         activeEpgUrls = []
         epgSchedulesByChannelId = [:]
@@ -2401,16 +2422,31 @@ public final class LiveTvViewController: UIViewController,
         let autoCategorize = store.storage.preferences().liveAutoCategorize
 
         resetDirectory(to:source)
+        rebuildSourceDropdownMenu()
         loadTask = Task { [weak self] in
             guard let self else { return }
             let parsed: ParsedLivePlaylist
             var warning: String?
             do {
-                let current = try await self.store.cmsClient.fetchLivePlaylistWithMetadata(source:source)
-                guard !current.groups.isEmpty else { throw MarcoError.invalidFormat("直播目录为空") }
+                let current: ParsedLivePlaylist
+                var missing = 0
+                if let set = self.liveSet, source == set.directory {
+                    (current, missing) = try await set.fetch(client: self.store.cmsClient)
+                } else {
+                    current = try await self.store.cmsClient.fetchLivePlaylistWithMetadata(source:source)
+                }
+                guard current.groups.contains(where: { !$0.channels.isEmpty }) else { throw MarcoError.invalidFormat("直播目录为空") }
                 guard !Task.isCancelled, self.directoryEpoch == epoch else { return }
-                await LiveDirectoryRecovery.shared.save(current,for:source)
-                parsed = current
+                if missing == 0 {
+                    await LiveDirectoryRecovery.shared.save(current,for:source)
+                    parsed = current
+                } else if let previous = await LiveDirectoryRecovery.shared.fallback(for: source) {
+                    parsed = previous
+                    warning = "\(missing) 个源加载失败，已保留上次完整列表"
+                } else {
+                    parsed = current
+                    warning = "\(missing) 个源加载失败，暂时显示部分频道"
+                }
             } catch {
                 guard !Task.isCancelled, self.directoryEpoch == epoch else { return }
                 let cached = await LiveDirectoryRecovery.shared.fallback(for:source)
@@ -2428,6 +2464,13 @@ public final class LiveTvViewController: UIViewController,
             let organized = LiveChannelOrganizer.organize(parsed.groups,autoCategorize:autoCategorize,
                                                           mergeDuplicates:true,logoTemplate:logoTemplate)
             self.groups = organized
+            if let saved = self.liveBookmark, saved.matches(source) {
+                self.resumeChannel = saved.resolve(in: organized)
+                if self.selectedGroupName.isEmpty, let channel = self.resumeChannel {
+                    self.selectedGroupName = channel.group
+                }
+            }
+            self.rebuildSourceDropdownMenu()
             var epg = parsed.epgUrls
             if let url = source.epg?.trimmingCharacters(in:.whitespacesAndNewlines), !url.isEmpty,
                !epg.contains(url) { epg.insert(url,at:0) }
@@ -2731,12 +2774,12 @@ public final class LiveTvViewController: UIViewController,
     private func selectLiveChannel(_ channel: LiveChannel, sourceCardView: UIView?, animated: Bool = true) {
         let previousId = activePreviewChannel?.id
         activePreviewChannel = channel
-        activeLineIndex = 0
+        activeLineIndex = resumeChannel == channel ? (liveBookmark?.line(in: channel) ?? 0) : 0
         updateSelectedChannelCells(previousId: previousId, currentId: channel.id)
 
         let wasExpanded = isLiveMiniStageExpanded
         expandLiveMiniStage(from: sourceCardView, animated: animated && !wasExpanded)
-        startLiveMiniStagePlayback(for: channel, lineIndex: 0)
+        startLiveMiniStagePlayback(for: channel, lineIndex: activeLineIndex)
 
         // Fetch EPG on demand for the active channel if not loaded yet
         if epgSchedulesByChannelId[channel.id] == nil && !activeEpgUrls.isEmpty {
@@ -2940,6 +2983,7 @@ public final class LiveTvViewController: UIViewController,
 
         let built = buildLiveLaunchComponents(for: channel, lineIndex: safeLineIdx)
         let session = ensureLiveSharedSession(for: built.context)
+        session.currentPositionMs = 0
         session.setMuted(isLiveMuted)
 
         liveStageFallbackBadge.configure(channel: channel)
@@ -3270,8 +3314,16 @@ public final class LiveTvViewController: UIViewController,
 
     private func revealLiveVideoFrameIfNeeded() {
         if let source = directorySource, let channel = activePreviewChannel,
-           (liveSharedSession?.currentPositionMs ?? 0) > 0, rememberedGroups[source] != channel.group {
+           (liveSharedSession?.currentPositionMs ?? 0) > 0, savedStageGeneration != liveStageGeneration {
             rememberedGroups[source] = channel.group
+            savedStageGeneration = liveStageGeneration
+            if !store.isPrivacySpaceUnlocked, groups.contains(where: { $0.channels.contains(channel) }),
+               let mark = CloudTVLiveBookmark(source: source, channel: channel, index: activeLineIndex) {
+                liveBookmark = mark
+                resumeChannel = channel
+                mark.save(source: source)
+                rebuildSourceDropdownMenu()
+            }
         }
         liveStageSpinner.stopAnimating()
         if !liveStageFallbackView.isHidden && liveStageFallbackView.alpha > 0.01 {
