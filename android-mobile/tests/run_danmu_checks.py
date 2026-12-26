@@ -58,6 +58,7 @@ def main() -> int:
             "-cp",
             str(out_dir) + os.pathsep + str(json_jar),
             "com.cloud.movie.DanmuEngineChecks",
+            *sys.argv[1:],
         ],
         text=True,
         encoding="utf-8",

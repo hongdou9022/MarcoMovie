@@ -178,6 +178,8 @@ class DanmakuView extends View implements AutoCloseable {
     boolean closed, enabled;
     private boolean tracedVisible;
     private long nextLayoutTraceMs;
+    private long visibleAdmissions;
+    private long visibleTraceStartMs;
     boolean tvMode = false;
     boolean showScroll = true;
     boolean showTop = true;
@@ -308,6 +310,7 @@ class DanmakuView extends View implements AutoCloseable {
         legacyItems = items == null ? Collections.<DanmuItem>emptyList() : items;
         rebuildFilteredLegacyItems();
         layoutEngine.reset();
+        resetVisibleTrace();
     }
 
     List<DanmuItem> getFrameItemsForTest() {
@@ -357,6 +360,8 @@ class DanmakuView extends View implements AutoCloseable {
         blockFilter = nextFilter;
         if (segmentCache != null) {
             segmentCache.setTimeOffsetMs(timeOffsetMs);
+            segmentCache.setCommentLifetimeMs(
+                    LayoutEngine.computeScrollDurationMs(tvMode, speedMultiplier));
             segmentCache.setBlockFilter(blockFilter);
             if (offsetChanged) {
                 segmentCache.onPlaybackTick(clock.position(), clock.playing());
@@ -385,7 +390,7 @@ class DanmakuView extends View implements AutoCloseable {
 
     void attachSegmentCache(DanmuSegmentCache cache, Runnable firstFailure) {
         if (cache != null) cancelLegacyLoad();
-        tracedVisible = false;
+        resetVisibleTrace();
         if (segmentCache != null && segmentCache != cache) {
             segmentCache.setListener(null);
         }
@@ -393,6 +398,7 @@ class DanmakuView extends View implements AutoCloseable {
         layoutEngine.reset();
         if (cache != null) {
             cache.setTimeOffsetMs(timeOffsetMs);
+            cache.setCommentLifetimeMs(LayoutEngine.computeScrollDurationMs(tvMode, speedMultiplier));
             cache.setBlockFilter(blockFilter);
             cache.setListener(
                     new DanmuSegmentCache.Listener() {
@@ -441,6 +447,7 @@ class DanmakuView extends View implements AutoCloseable {
     void onSeekSettled(long targetRawPositionMs) {
         smoothClock.reset();
         layoutEngine.reset();
+        resetVisibleTrace();
         if (segmentCache != null) {
             segmentCache.onSeekSettled(targetRawPositionMs);
         }
@@ -754,6 +761,7 @@ class DanmakuView extends View implements AutoCloseable {
                                                         : DanmuSegmentCache.filterItems(
                                                                 converted, blockFilter);
                                         layoutEngine.reset();
+                                        resetVisibleTrace();
                                         listener.loaded(values.size());
                                         invalidate();
                                     }
@@ -794,6 +802,7 @@ class DanmakuView extends View implements AutoCloseable {
                                                         : DanmuSegmentCache.filterItems(
                                                                 converted, blockFilter);
                                         layoutEngine.reset();
+                                        resetVisibleTrace();
                                         listener.loaded(values.size());
                                         invalidate();
                                     }
@@ -809,6 +818,13 @@ class DanmakuView extends View implements AutoCloseable {
 
     private long smoothNow() {
         return smoothClock.sample(clock.position(), clock.playing(), SystemClock.elapsedRealtime());
+    }
+
+    private void resetVisibleTrace() {
+        tracedVisible = false;
+        visibleAdmissions = 0L;
+        visibleTraceStartMs = SystemClock.elapsedRealtime();
+        nextLayoutTraceMs = 0L;
     }
 
     // Compare raw counts in the same 30s interval, before user block rules.
@@ -830,7 +846,8 @@ class DanmakuView extends View implements AutoCloseable {
     void populateLegacyFrameItems(long effectiveMs) {
         frameItems.clear();
         if (effectiveMs < 0L || filteredLegacyItems.isEmpty()) return;
-        long minTimeMs = effectiveMs - DanmuSegmentCache.MAX_COMMENT_LIFETIME_MS;
+        long minTimeMs = effectiveMs - Math.max(DanmuSegmentCache.MAX_COMMENT_LIFETIME_MS,
+                LayoutEngine.computeScrollDurationMs(tvMode, speedMultiplier));
         int lo = firstAtOrAfter(filteredLegacyItems, minTimeMs);
         for (int i = lo; i < filteredLegacyItems.size(); i++) {
             DanmuItem item = filteredLegacyItems.get(i);
@@ -942,10 +959,17 @@ class DanmakuView extends View implements AutoCloseable {
             if (!slot.active || slot.text == null) continue;
             activeDrawn++;
             canvas.drawText(slot.text, slot.x, slot.y, strokePaint);
-            if (!tracedVisible && slot.x < getWidth() && slot.x + slot.widthPx > 0
-                    && slot.y > 0 && slot.y <= getHeight() && isShown()) {
-                tracedVisible = true;
-                MobileDanmuPlayback.trace("phase=visible");
+            if (slot.x < viewW && slot.x + slot.widthPx > 0
+                    && slot.y > 0 && slot.y <= viewH && alpha > 0 && isShown()) {
+                if (!slot.visibleReported) {
+                    slot.visibleReported = true;
+                    visibleAdmissions++;
+                }
+                if (!tracedVisible) {
+                    tracedVisible = true;
+                    MobileDanmuPlayback.trace("phase=visible ms=" + effectiveMs
+                            + " mountWaitMs=" + (SystemClock.elapsedRealtime() - visibleTraceStartMs));
+                }
             }
             ink.draw(
                     canvas,
@@ -971,7 +995,7 @@ class DanmakuView extends View implements AutoCloseable {
                         + " rows=" + LayoutEngine.computeMaxRows(viewH, getPaddingTop(),
                                 bottomSafeInsetPx, area, effectivePxSize, rowCap)
                         + " scroll=" + scrollDurationMs + " candidates=" + frameItems.size()
-                        + " active=" + activeDrawn);
+                        + " active=" + activeDrawn + " visibleAdmissions=" + visibleAdmissions);
             }
         }
         scheduleNextFrame(playing, activeDrawn == 0 && frameItems.isEmpty());
