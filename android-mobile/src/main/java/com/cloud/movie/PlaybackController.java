@@ -750,6 +750,7 @@ final class PlaybackController {
             PluginDialogStyler.watch(a);
         }
         final int serial = a.playbackResolveSerial, ticket = a.generation;
+        final String resolveNetwork = MobileLineJournal.network(a);
         final boolean explicitUserLineChoice =
                 !a.historyFallbackInFlight
                         && MobileDetailScreen.wasLineExplicitlyChosenByUser(a, line);
@@ -979,7 +980,7 @@ final class PlaybackController {
                                             try {
                                                 if (switchedLine) {
                                                     if (ep != null && !looksLikeNetdiskLine(s, line, ep.url)) {
-                                                        MobileLineJournal.unresolved(a, s, v, line, ep);
+                                                        MobileLineJournal.unresolved(a, s, v, line, ep, resolveNetwork);
                                                     }
                                                     MediaOptions.carryLineState(resolved, finalEp);
                                                     a.activeLine = finalLine;
@@ -1122,7 +1123,7 @@ final class PlaybackController {
                                                         return;
                                                     }
                                                     if (!looksLikeNetdiskLine(s, finalLine, finalEp.url)) {
-                                                        MobileLineJournal.unresolved(a, s, v, finalLine, finalEp);
+                                                        MobileLineJournal.unresolved(a, s, v, finalLine, finalEp, resolveNetwork);
                                                     }
                                                     if (tryHistoryCrossSourceFailover(
                                                             a, s, a.resumeAt, "原片源未返回有效播放地址")) {
@@ -1210,7 +1211,7 @@ final class PlaybackController {
                                                     && !SourceController.isConfigOrNetdiskSite(s)
                                                     && !(error instanceof java.util.concurrent.CancellationException)
                                                     && !(error instanceof InterruptedException)) {
-                                                MobileLineJournal.unresolved(a, s, v, line, ep);
+                                                MobileLineJournal.unresolved(a, s, v, line, ep, resolveNetwork);
                                             }
                                             if (tryHistoryCrossSourceFailover(
                                                     a, s, a.resumeAt, "原片源解析失败")) {

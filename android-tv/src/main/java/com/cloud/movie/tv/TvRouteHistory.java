@@ -17,15 +17,69 @@ import org.json.JSONObject;
 
 /** Private, passive VOD observations. No probing, raw identifiers or cloud writes. */
 final class TvRouteHistory {
-    private static final Map<MoviePlayer, String> sampled = new WeakHashMap<>();
+    private static final java.util.concurrent.ExecutorService IO =
+            java.util.concurrent.Executors.newSingleThreadExecutor(r -> {
+                Thread t = new Thread(r, "route-observations"); t.setDaemon(true); return t;
+            });
+    private static final Map<MoviePlayer, Observation> sampled = new WeakHashMap<>();
 
-    private static String network(MainActivity a) {
+    private static final class Observation {
+        final String mark, network;
+        int last = -1;
+        boolean success, stall, discarded;
+        Observation(String mark, String network) { this.mark = mark; this.network = network; }
+        boolean duplicate(int outcome) {
+            return discarded || (outcome == 1 ? success && last != 0 : outcome == 2 ? stall : last == 0);
+        }
+        void claim(int outcome) {
+            last = outcome;
+            if (outcome == 1) success = true;
+            if (outcome == 2) stall = true;
+        }
+    }
+
+    // All disk writes, eviction scans, review and reset share one platform-owned queue.
+    static java.util.concurrent.Future<?> background(Runnable action) { return IO.submit(action); }
+
+    private static final Object BOOT_LOCK = new Object();
+    private static volatile String boot;
+    private static final String PROCESS = java.util.UUID.randomUUID().toString();
+
+    private static String bootScope(MainActivity a) {
+        String cached = boot;
+        if (cached != null) return cached;
+        synchronized (BOOT_LOCK) {
+            if (boot != null) return boot;
+            try {
+                if (android.os.Build.VERSION.SDK_INT >= 24) {
+                    int count = android.provider.Settings.Global.getInt(a.getContentResolver(), "boot_count", -1);
+                    if (count >= 0) return boot = "boot:" + count;
+                }
+            } catch (RuntimeException unavailable) { }
+            // Old/locked-down systems cannot prove a boot identity: use process-only buckets.
+            return boot = "process:" + PROCESS;
+        }
+    }
+
+    // Partition by boot + OS connection, not just Wi-Fi/cellular. Reused netIds never cross boots.
+    // No SSID, IP, carrier or connection handle is persisted in clear text.
+    static String network(MainActivity a) {
         try {
             ConnectivityManager m = (ConnectivityManager) a.getSystemService(Context.CONNECTIVITY_SERVICE);
             NetworkInfo n = m == null ? null : m.getActiveNetworkInfo();
-            return n == null ? "offline" : n.getTypeName() + ":" + m.isActiveNetworkMetered();
+            if (n == null || !n.isConnected()) return null;
+            String connection;
+            if (android.os.Build.VERSION.SDK_INT >= 23) {
+                android.net.Network active = m.getActiveNetwork();
+                if (active == null) return null;
+                connection = active.toString();
+            } else {
+                connection = n.getExtraInfo();
+                if (connection == null || connection.isEmpty() || "<unknown ssid>".equals(connection)) return null;
+            }
+            return LibraryWire.label(bootScope(a) + ":" + n.getType() + ":" + m.isActiveNetworkMetered() + ":" + connection);
         } catch (Exception | LinkageError unavailable) {
-            return "unavailable";
+            return null;
         }
     }
 
@@ -36,12 +90,16 @@ final class TvRouteHistory {
                 && !"live".equals(site) && !"download".equals(site);
     }
 
+    private static String prefix(String site, String net) {
+        return "r2." + net + "." + LibraryWire.label(site) + ".";
+    }
+
     private static String key(String site, String line, String net) {
-        return LibraryWire.label(site + "|" + net + "|" + line);
+        return prefix(site, net) + "line." + LibraryWire.label(line);
     }
 
     private static String siteKey(String site, String net) {
-        return LibraryWire.label("site\n" + site + "\n" + net);
+        return prefix(site, net) + "site";
     }
 
     // A promoted duplicate can use prior observations on this account and network.
@@ -49,16 +107,19 @@ final class TvRouteHistory {
     private static JSONArray samples(SharedPreferences prefs, Cms.Site site, String net, String line) {
         JSONArray rows = PlaybackRouteStats.load(prefs, line == null
                 ? siteKey(site.key, net) : key(site.key, line, net));
+        java.util.Set<String> seen = new java.util.HashSet<>();
+        seen.add(site.key);
         int split = site.key.indexOf("@ct_");
         if (split > 3 && site.key.startsWith("ct@") && site.alternateKeys.length > 0) {
             String owner = site.key.substring(0, split + 1);
             for (String alias : site.alternateKeys) {
                 String other = owner + alias;
+                if (!seen.add(other)) continue;
                 String id = line == null ? siteKey(other, net) : key(other, line, net);
                 if (prefs.contains(id)) rows = PlaybackRouteStats.merge(rows, PlaybackRouteStats.load(prefs, id));
             }
         }
-        return rows;
+        return PlaybackRouteStats.active(rows, System.currentTimeMillis());
     }
 
     private static SharedPreferences prefs(MainActivity a) {
@@ -69,29 +130,60 @@ final class TvRouteHistory {
         return PlaybackRouteStats.score(success, fluency, frame, bandwidth, website, title);
     }
 
-    static void unresolved(MainActivity a, Cms.Site site, Cms.Video video, Cms.Line line, Cms.Episode episode) {
-        if (site != null && video != null && episode != null) {
-            sample(a, null, site.key, video.id, line, episode.name, 0);
+    static void unresolved(MainActivity a, Cms.Site site, Cms.Video video, Cms.Line line,
+            Cms.Episode episode, String startedNetwork) {
+        if (site != null && video != null && episode != null && startedNetwork != null) {
+            record(a, null, site.key, video.id, line, episode.name, 0, startedNetwork);
         }
     }
 
     // 0 = exhausted playback attempt, 1 = playing, 2 = prolonged buffering.
     static void sample(MainActivity a, MoviePlayer player, String site, String vod,
             Cms.Line line, String episode, int outcome) {
+        record(a, player, site, vod, line, episode, outcome, null);
+    }
+
+    private static void record(MainActivity a, MoviePlayer player, String site, String vod,
+            Cms.Line line, String episode, int outcome, String startedNetwork) {
         if (!eligible(a, site) || (player == null && outcome != 0) || line == null || vod == null) return;
         try {
             String route = line.name == null ? "" : line.name;
-            String mark = site + '\t' + vod + '\t' + route + '\t' + episode + '#';
+            String mark = site + '\t' + vod + '\t' + route + '\t' + episode + '#'
+                    + (player == null ? 0 : player.getRouteSessionId());
+            Observation session = null;
+            if (player != null) {
+                synchronized (sampled) {
+                    session = sampled.get(player);
+                    if (session != null && !session.mark.equals(mark)) session = null;
+                    if (session != null && session.duplicate(outcome)) return;
+                }
+            }
+            if (session == null) {
+                Observation fresh = new Observation(mark, startedNetwork == null ? network(a) : startedNetwork);
+                if (player == null) session = fresh;
+                else synchronized (sampled) {
+                    session = sampled.get(player);
+                    if (session == null || !session.mark.equals(mark)) {
+                        session = fresh;
+                        sampled.put(player, session);
+                    }
+                }
+            }
             synchronized (sampled) {
-                String state = player == null ? null : sampled.get(player);
-                if (state != null && state.startsWith(mark)
-                        && (outcome == 1 || state.equals(mark + outcome))) return;
+                if (session.duplicate(outcome) || session.network == null) return;
             }
             long delay = player == null ? -1 : player.getFirstFrameMs();
             if (outcome == 1 && (delay < 0 || !player.isPlaying()
                     || player.getCurrentPosition() < 1000)) return;
-            String net = network(a);
-            if ("offline".equals(net) && outcome != 1) return;
+            String net = session.network;
+            if (!net.equals(network(a))) {
+                synchronized (sampled) { session.discarded = true; }
+                return;
+            }
+            synchronized (sampled) {
+                if (session.duplicate(outcome)) return;
+                session.claim(outcome);
+            }
             int pixels = 0;
             double throughput = -1;
             if (outcome == 1) {
@@ -110,14 +202,96 @@ final class TvRouteHistory {
             long now = System.currentTimeMillis();
             JSONObject row = new JSONObject().put("t", now).put("k", outcome)
                     .put("startup", delay).put("f", LibraryWire.label(vod))
-                    .put("e", LibraryWire.label(vod + "/" + episode)).put("pixels", pixels);
+                    .put("e", LibraryWire.label(vod + "/" + episode)).put("pixels", pixels)
+                    .put("line", displayLine(line));
             if (throughput >= 0) row.put("delivery", throughput);
-            PlaybackRouteStats.save(prefs(a), key(site, route, net), siteKey(site, net), now, row);
-            synchronized (sampled) {
-                if (player != null) sampled.put(player, mark + outcome);
-            }
+            background(() -> {
+                try { PlaybackRouteStats.save(prefs(a), key(site, route, net), siteKey(site, net), now, row); }
+                catch (RuntimeException ignored) { }
+            });
         } catch (Exception ignored) {
             // A released decoder or unavailable preferences cannot break playback.
+        }
+    }
+
+    private static String displayLine(Cms.Line line) {
+        String name = line.name == null ? "未命名线路" : line.name.replace('\n', ' ').replace('\r', ' ');
+        if (name.contains("://")) return "已采样线路";
+        return name.substring(0, Math.min(60, name.length()));
+    }
+
+    // Completed, matching searches only. Cancellation/empty results are not playback failures.
+    static void searched(MainActivity a, Cms.Site site, Cms.Video video, String net, long elapsedMs) {
+        if (site == null || video == null || !eligible(a, site.key) || net == null
+                || !net.equals(network(a)) || elapsedMs < 0) return;
+        try {
+            long now = System.currentTimeMillis();
+            String key = siteKey(site.key, net);
+            Object row = new JSONObject().put("t", now).put("k", 3).put("f", LibraryWire.label(video.id)).put("search", elapsedMs);
+            background(() -> {
+                try { PlaybackRouteStats.save(prefs(a), key, key, now, row); }
+                catch (RuntimeException ignored) { }
+            });
+        } catch (Exception ignored) { }
+    }
+
+    static JSONArray review(MainActivity a, Cms.Site site, String net) {
+        if (site == null || net == null || !eligible(a, site.key)) return new JSONArray();
+        return samples(prefs(a), site, net, null);
+    }
+
+    static JSONArray reviewRoutes(MainActivity a, Cms.Site site, String net) {
+        JSONArray result = new JSONArray();
+        if (site == null || net == null || !eligible(a, site.key)) return result;
+        java.util.Set<String> prefixes = new java.util.HashSet<>();
+        prefixes.add(prefix(site.key, net) + "line.");
+        int split = site.key.indexOf("@ct_");
+        if (split > 3 && site.key.startsWith("ct@")) {
+            String owner = site.key.substring(0, split + 1);
+            for (String alias : site.alternateKeys) prefixes.add(prefix(owner + alias, net) + "line.");
+        }
+        Map<String, JSONArray> histories = new java.util.TreeMap<>();
+        SharedPreferences p = prefs(a);
+        for (String id : p.getAll().keySet()) {
+            for (String prefix : prefixes) if (id.startsWith(prefix)) {
+                String line = id.substring(prefix.length());
+                JSONArray prior = histories.get(line), rows = PlaybackRouteStats.active(
+                        PlaybackRouteStats.load(p, id), System.currentTimeMillis());
+                histories.put(line, prior == null ? rows : PlaybackRouteStats.merge(prior, rows));
+                break;
+            }
+        }
+        for (JSONArray rows : histories.values()) {
+            String name = "已采样线路";
+            if (rows.length() > 0) {
+                JSONObject last = rows.optJSONObject(rows.length() - 1);
+                if (last != null) name = last.optString("line", name);
+            }
+            JSONObject summary = PlaybackRouteStats.summary(rows, System.currentTimeMillis());
+            if (summary.optInt("wins") + summary.optInt("failures") + summary.optInt("stalls") == 0) continue;
+            try { result.put(new JSONObject().put("name", name).put("samples", rows)); }
+            catch (Exception ignored) { }
+        }
+        return result;
+    }
+
+    // Reset only this site's current network bucket, including same-account promoted duplicates.
+    static void reset(MainActivity a, Cms.Site site, String net) {
+        if (site == null || net == null || !eligible(a, site.key)) return;
+        java.util.Set<String> prefixes = new java.util.HashSet<>();
+        prefixes.add(prefix(site.key, net));
+        int split = site.key.indexOf("@ct_");
+        if (split > 3 && site.key.startsWith("ct@")) {
+            String owner = site.key.substring(0, split + 1);
+            for (String alias : site.alternateKeys) prefixes.add(prefix(owner + alias, net));
+        }
+        synchronized (PlaybackRouteStats.class) {
+            SharedPreferences p = prefs(a);
+            SharedPreferences.Editor edit = p.edit();
+            for (String key : p.getAll().keySet()) {
+                for (String prefix : prefixes) if (key.startsWith(prefix)) { edit.remove(key); break; }
+            }
+            edit.apply();
         }
     }
 
@@ -168,6 +342,7 @@ final class TvRouteHistory {
         try {
             String net = network(a), film = LibraryWire.label(String.valueOf(vod.id));
             String ep = episode == null ? null : LibraryWire.label(vod.id + "/" + episode.name);
+            if (net == null) return order;
             long now = System.currentTimeMillis();
             Map<Cms.Line, Double> scores = new HashMap<>();
             for (Iterator<Cms.Line> it = order.iterator(); it.hasNext();) {
@@ -177,7 +352,11 @@ final class TvRouteHistory {
                     continue;
                 }
                 JSONArray rows = samples(prefs(a), site, net, line.name == null ? "" : line.name);
-                double value = PlaybackRouteStats.expected(rows, now, film, ep);
+                // Automatic starts target each candidate's actual first episode. Bookmarks and
+                // explicit selections are resolved by the host before this default-only path.
+                Cms.Episode target = episode == null ? line.episodes.get(0) : episode;
+                String targetEpisode = target == null ? ep : LibraryWire.label(vod.id + "/" + target.name);
+                double value = PlaybackRouteStats.expected(rows, now, film, targetEpisode);
                 if (value < 0 && episode != null) it.remove();
                 else scores.put(line, value);
             }

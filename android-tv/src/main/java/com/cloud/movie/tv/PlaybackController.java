@@ -1744,6 +1744,7 @@ final class PlaybackController {
         showPlaybackLoading(a);
         PluginDialogStyler.watch(a);
         final int serial = a.playbackResolveSerial, ticket = a.generation;
+        final String resolveNetwork = TvRouteHistory.network(a);
         Future<?> request =
                 RequestScope.submit(
                         PLAYER_RESOLVE,
@@ -2285,7 +2286,7 @@ final class PlaybackController {
                                                 MediaOptions.copyRecoveryState(ep, finalEp);
                                                 if (switchedLine) {
                                                     if (ep != null && !looksLikeNetdiskLine(s, line, ep.url)) {
-                                                        TvRouteHistory.unresolved(a, s, v, line, ep);
+                                                        TvRouteHistory.unresolved(a, s, v, line, ep, resolveNetwork);
                                                     }
                                                     finalEp.media.put("_lineHopCount",
                                                             Math.max(1, probes.backups));
@@ -2346,7 +2347,7 @@ final class PlaybackController {
                                                 if (url.isEmpty()) {
                                                     a.changingMiniEpisode = false;
                                                     if (!requiresLogin && !netdisk) {
-                                                        TvRouteHistory.unresolved(a, s, v, finalLine, finalEp);
+                                                        TvRouteHistory.unresolved(a, s, v, finalLine, finalEp, resolveNetwork);
                                                     }
                                                     if (!requiresLogin
                                                             && tryHistoryCrossSourceFailover(
@@ -2411,7 +2412,7 @@ final class PlaybackController {
                                             if (ep != null && !looksLikeNetdiskLine(s, line, ep.url)
                                                     && !(error instanceof java.util.concurrent.CancellationException)
                                                     && !(error instanceof InterruptedException)) {
-                                                TvRouteHistory.unresolved(a, s, v, line, ep);
+                                                TvRouteHistory.unresolved(a, s, v, line, ep, resolveNetwork);
                                             }
                                             if (tryHistoryCrossSourceFailover(
                                                     a, s, v, a.resumeAt, "原片源解析失败")) {

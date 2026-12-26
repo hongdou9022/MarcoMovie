@@ -335,6 +335,9 @@ public final class SystemPlayer extends MoviePlayer {
                 });
     }
 
+    /** Identifies a new prepare even when the player, film and episode are reused. */
+    public long getRouteSessionId() { return prepareStarted; }
+
     @Override
     public long getFirstFrameMs() {
         return firstVideoFrameMs;

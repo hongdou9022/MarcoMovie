@@ -6669,7 +6669,7 @@ final class MobileDetailScreen {
                                                 candidates,
                                                 a.details,
                                                 candidate ->
-                                                        matchPlayable(
+                                                        probeSiteForDetail(
                                                                 a,
                                                                 context,
                                                                 candidate,
@@ -6814,7 +6814,7 @@ final class MobileDetailScreen {
                                     CuratedSourceRace.find(
                                             topSites,
                                             a.details,
-                                            cand -> matchPlayable(a, context, cand, queries, item),
+                                            cand -> probeSiteForDetail(a, context, cand, queries, item),
                                             4500, new MobileLineJournal.Sites(a)::priority);
                             if (hit != null
                                     && context.matchesSession(a.config, a.privateMode)) {
@@ -6843,7 +6843,15 @@ final class MobileDetailScreen {
             List<String> queries,
             Cms.Video targetVideo)
             throws Exception {
-        return matchPlayable(a, context, site, queries, targetVideo);
+        String network = MobileLineJournal.network(a);
+        long started = android.os.SystemClock.elapsedRealtime();
+        CuratedSourceRace.Match result = matchPlayable(a, context, site, queries, targetVideo);
+        RequestScope.checkCurrent();
+        if (result != null && context.matchesSession(a.config, a.privateMode)) {
+            MobileLineJournal.searched(a, site, result.video, network,
+                    android.os.SystemClock.elapsedRealtime() - started);
+        }
+        return result;
     }
 
     private static CuratedSourceRace.Match matchPlayable(

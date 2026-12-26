@@ -1095,6 +1095,7 @@ final class SettingsScreen {
     }
 
     private void tvPlaybackRows() {
+        link("线路评分", "查看当前账号与连接的本机观测及重置", "setting-route-scores", () -> TvRouteScores.show(a));
         toggle("自动恢复上次播放位置", "cloudtv.resume", true, null);
         TvHardwareCapability.syncDisabledPrefsIfNeeded(a, a.prefs);
         TvHardwareCapability.Report hwReport = TvHardwareCapability.probe(a);
