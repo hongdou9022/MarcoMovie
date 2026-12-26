@@ -38,8 +38,14 @@ def compile_client(work, edition, baseline, jar):
     android = ROOT / f"android-{edition}"
     src = android / "src/main/java" / package.replace(".", "/")
     lib = src / "ViewingLibrary.java"
-    code = (subprocess.check_output(["git", "show", baseline + ":" + lib.relative_to(ROOT).as_posix()],
-                                    cwd=ROOT).decode("utf8") if baseline else lib.read_text("utf8"))
+
+    def source(path):
+        if not baseline:
+            return path.read_text("utf8")
+        ref = baseline + ":" + path.relative_to(ROOT).as_posix()
+        return subprocess.check_output(["git", "show", ref], cwd=ROOT).decode("utf8")
+
+    code = source(lib)
 
     def section(start, end):
         left = code.index("    " + start)
@@ -99,21 +105,33 @@ def compile_client(work, edition, baseline, jar):
     (target / "Host.java").write_text(header + host.replace("        // FAVORITES", show), "utf8")
     names = (["TvSourceEdition", "TvOpeningBatch", "TvHistoryRowTarget", "TvActualTransition"] if tv else
              ["MobileEpisodeScope", "MobileEpisodeBatch", "MobileHistorySelection"])
-    deps = [src / (name + ".java") for name in ("LibraryWire", "WatchResumeGate", binding, *names)]
+    deps = []
+    for name in ("LibraryWire", "WatchResumeGate", binding, *names):
+        java = target / (name + ".java")
+        java.write_text(source(src / java.name), "utf8")
+        deps.append(java)
     cp = os.pathsep.join(map(str, (target, jar, android / "tests/lib/json-20240303.jar")))
     subprocess.run([BIN / "javac", "-encoding", "UTF-8", "-cp", cp, "-d", target,
                     target / "Host.java", target / "ViewingLibrary.java", *deps], cwd=work, check=True)
 
+    point = baseline and "class ProjectionBatch " not in code
+    version = "baseline" if point else "reference" if baseline else "current"
+
     def run(task, arg=""):
+        # Only the pre-CT55 client skipped a recent foreground and queried per card.
+        if task == "baseline" and not point:
+            return
         with tempfile.TemporaryDirectory(dir=target) as folder:
             path = Path(folder) / "library-same-account.db"
-            if task == "bench":
+            if task in ("bench", "cached"):
                 seed(path, code, arg)
                 size = path.stat().st_size
             subprocess.run([BIN / "java", "-Xms512m", "-Xmx512m", "-XX:+UseSerialGC",
                             "-Djava.io.tmpdir=" + folder, "-cp", cp, package + ".ViewingLibrary",
-                            task, "baseline" if baseline else "current", str(arg)], check=True, cwd=folder, timeout=120)
-            if task == "bench":
+                            task, version, str(arg)], check=True, cwd=folder, timeout=120)
+            if task == "mixed":
+                return (Path(folder) / "mixed.txt").read_bytes()
+            if task in ("bench", "cached"):
                 print(f"{edition} old DB={size} B, indexed DB={path.stat().st_size} B", flush=True)
                 return (Path(folder) / "projection.json").read_bytes()
 
@@ -151,6 +169,7 @@ def main():
     parser.add_argument("--jdbc", type=Path)
     parser.add_argument("--compare-ref", help="also compile the previous ViewingLibrary from this Git ref")
     parser.add_argument("--media", nargs="+", type=int, default=[1, 99, 100, 101, 1000, 5000])
+    parser.add_argument("--cached", action="store_true", help="also compare refreshes with populated preferences")
     args = parser.parse_args()
     if any(n < 1 or n > 10000 for n in args.media):
         parser.error("media counts must be between 1 and 10000")
@@ -175,11 +194,17 @@ def main():
             old = compile_client(work, edition, args.compare_ref, jar) if args.compare_ref else None
             if old:
                 old("baseline", transfer)
+            mixed = run("mixed")
+            if old:
+                reference = old("mixed")
+                assert reference == mixed, f"{edition} mixed projection or preference keys changed"
             for size in args.media:
-                reference = old("bench", size) if old else None
-                current = run("bench", size)
-                if old:
-                    assert reference == current, f"{edition} {size} projection changed"
+                for task in (("bench", "cached") if args.cached else ("bench",)):
+                    reference = old(task, size) if old else None
+                    current = run(task, size)
+                    if old:
+                        assert reference == current, f"{edition} {task} {size} projection changed"
+                        print(f"{edition} {task} {size}: identical history and favorites ({len(current)} bytes)")
         print("PASS both clients, synthetic pages, two-way automatic and manual sync, SQLite projection")
 
 

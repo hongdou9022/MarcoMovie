@@ -12,10 +12,6 @@ import java.util.*;
 import java.nio.charset.StandardCharsets;
 import org.json.*;
 class ProjectionCheck {
-    static final class LibraryWire {
-        static int count;
-        LABEL
-    }
     HELPERS
     static class Prefs { static final String WATCH_HISTORY="rows", FAVORITES="favorites"; }
     static class Store extends HashMap<String,Object> {
@@ -32,7 +28,6 @@ class ProjectionCheck {
     }
     static class LibraryPoster { static String cached(Object... args){return "";} }
     static class IdentityHold extends RuntimeException {}
-    static class Whole { static boolean covers(JSONObject src,String ep){return true;} }
     void check(){}
     final Store raw=new Store();
     final String owner="viewer", prefix="ct@viewer@ct_", setting="account.", pending="queue.", PROCESS="run";
@@ -76,6 +71,17 @@ class ProjectionCheck {
     JSONArray project(int wireVersion) throws Exception {
         this.wireVersion=wireVersion;
         boolean historyChanged=false,favoritesChanged=false;
+        // Each real project() starts from newly read tables. The fixtures may
+        // project repeatedly after discarding those tables before serialization.
+        Map<String, JSONObject> favorites=new HashMap<>(this.favorites);
+        Map<String, JSONObject> history=new HashMap<>(this.history);
+        Map<String, JSONObject> titles=new HashMap<>(this.titles);
+        Map<String, List<CardSource>> sources=new HashMap<>();
+        for(Map.Entry<String,List<JSONObject>> item:this.sources.entrySet()){
+            List<CardSource> list=new ArrayList<>();
+            for(JSONObject node:item.getValue())list.add(new CardSource(prefix,node));
+            sources.put(item.getKey(),list);
+        }
         PROJECT
         return new JSONArray(raw.getString(Prefs.WATCH_HISTORY,"[]"));
     }
@@ -225,7 +231,7 @@ class ProjectionCheck {
             if(i%2==1)row.put("cloudMapping","mapped").put("cloudMedia","season-"+i);
             if(i%4!=0)row.put("updated",random.nextInt(600));
             rows.add(row);
-            if(i%3==0)order.put(KEY, (long)random.nextInt(300));
+            if(i%3==0)order.put(CARD_REF, (long)random.nextInt(300));
         }
         List<JSONObject> expected=new ArrayList<>(rows);
         LibraryWire.count=0;
@@ -238,7 +244,7 @@ class ProjectionCheck {
         System.out.println(kind+" cards="+rows.size()+" old="+old+" new="+LibraryWire.count);
     }
     long rank(JSONObject row,String kind,Map<String,Long> order,long now) {
-        Long time=order.get(KEY);
+        Long time=order.get(CARD_REF);
         return time!=null ? time : row.optLong("updated",now);
     }
     public static void main(String[] args) throws Exception {
@@ -267,7 +273,8 @@ for edition in ("mobile", "tv"):
         start = code.index(marker)
         return code[start:code.index("\n    }", start) + 6]
 
-    label = method(wire, "static String label(").replace("return ", "count++; return ", 1)
+    wire = wire.split(";", 1)[1].replace("static String label(String s) {",
+                                         "static int count; static String label(String s) { count++;")
     sort = method(library, "void sortProjectedCards(")
     if edition == "tv":
         helpers = method(library, "String tvEntry(") + method(library, "String cardRef(")
@@ -284,16 +291,16 @@ for edition in ("mobile", "tv"):
         binding = ("Tv" if tv else "") + "ManagedResumeBindings"
         bind_java = Path(temp) / (binding + ".java")
         bind_java.write_text((src / bind_java.name).read_text("utf8").split(";", 1)[1], "utf8")
-        label += "".join(method(wire, "static String " + name + "(")
-                         for name in ("line", "episode", "localEpisode"))
-        label += method(wire, "static boolean safe(")
+        wire_java = Path(temp) / "LibraryWire.java"
+        wire_java.write_text(wire, "utf8")
         helpers += next(line for line in library.splitlines() if "private String key(" in line)
         helpers += method(library, "static boolean plainActive(")
         helpers += method(library, "boolean projectHidden(")
         helpers += library[library.index("private interface ProjectionTarget"):library.index("private void project()")]
         body = library.split("private void project()", 1)[1]
         body = body[body.index("Set<String> pendingProgress"):body.index("if(!WorkerPreferences.persist(ed))")]
-        body = body.replace("MobileEpisodeScope.covers", "Whole.covers").replace("TvSourceEdition.covers", "Whole.covers")
+        scope_java = Path(temp) / ("TvSourceEdition.java" if tv else "MobileEpisodeScope.java")
+        scope_java.write_text((src / scope_java.name).read_text("utf8").split(";", 1)[1], "utf8")
         helpers += method(library, "static JSONObject otherEpisodeHistory(")
         helpers += method(library, "static boolean sameHistoryEpisode(")
         assert "otherEpisodeHistory(intent,owner,index," in projection and "sameHistoryEpisode(row,other)" in projection
@@ -301,7 +308,7 @@ for edition in ("mobile", "tv"):
         test = test.replace("MEDIAPROP","sampleMedia" if tv else "capturedMedia")
         test = test.replace("TARGETPROP","sampleTarget" if tv else "capturedEpisode")
         test = test.replace("PROJECT", body).replace("HELPERS", helpers + sort).replace("SharedPreferences.Editor", "Store")
-        java.write_text(test.replace("LABEL", label).replace("KEY",key), "utf8")
+        java.write_text(test.replace("CARD_REF",key), "utf8")
         print(edition, flush=True)
-        subprocess.run([BIN / "javac", "-encoding", "UTF-8", "-cp", jar, java, bind_java], check=True)
+        subprocess.run([BIN / "javac", "-encoding", "UTF-8", "-cp", jar, java, bind_java, scope_java, wire_java], check=True)
         subprocess.run([BIN / "java", "-cp", temp + os.pathsep + str(jar), "ProjectionCheck"], check=True)

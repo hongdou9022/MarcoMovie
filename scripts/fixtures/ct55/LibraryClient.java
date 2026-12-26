@@ -44,15 +44,26 @@ class ViewingLibrary extends Host {
     // CLIENT
 
     JSONArray cards(String field){return new JSONArray(raw.getString(field,"[]"));}
-    void benchmark(int count,boolean batched) throws Exception {
+    // With Serial GC a full collection moves surviving objects into the tenured
+    // pool. Reading the whole heap here would include a fresh allocation buffer.
+    static final MemoryPoolMXBean tenured=ManagementFactory.getMemoryPoolMXBeans().stream()
+            .filter(p->p.getName().equals("Tenured Gen")).findFirst().orElseThrow();
+    static long liveHeap() {
+        System.gc();
+        return tenured.getUsage().getUsed();
+    }
+
+    void benchmark(int count, String version, boolean cached) throws Exception {
+        boolean batched=!version.equals("baseline");
         wireVersion=2;
         open();
         com.sun.management.ThreadMXBean threads=(com.sun.management.ThreadMXBean)ManagementFactory.getThreadMXBean();
         long thread=Thread.currentThread().getId();
         long[] elapsed=new long[5],allocated=new long[5],used=new long[5],progress=new long[5];
         try {
+            if(cached)project();
             for(int i=-2;i<elapsed.length;i++){
-                raw.data.clear();
+                if(!cached)raw.data.clear();
                 db.queries=0;
                 db.progressNanos=0;
                 System.gc();
@@ -84,9 +95,20 @@ class ViewingLibrary extends Host {
             }
             Arrays.sort(elapsed);Arrays.sort(allocated);Arrays.sort(used);Arrays.sort(progress);
             Files.writeString(Path.of("projection.json"),raw.getString(Prefs.WATCH_HISTORY,"")+"\n"+raw.getString(Prefs.FAVORITES,""));
-            System.out.printf(Locale.ROOT,"%s %s n=%d queries=%d max_batch=%d ms=%.2f progress_ms=%.2f allocated=%d heap_pool_peaks=%d SQLite=%s%n",
-                    device,batched?"batch":"point",count,db.queries,db.maxBinds,elapsed[2]/1e6,progress[2]/1e6,allocated[2],used[2],
-                    db.connection.getDatabase().libversion());
+            // One separate pass with the cursor closing and the projection maps still reachable.
+            // Full collections must not affect the timing or allocation samples above.
+            if(!cached)raw.data.clear();
+            long[] retained={-1};
+            db.afterScan=()->retained[0]=liveHeap();
+            long beforeScan=liveHeap();
+            db.queries=0;
+            project();
+            db.afterScan=null;
+            require(retained[0]>=0,"main cursor was not observed");
+            System.out.printf(Locale.ROOT,"%s %s %s n=%d queries=%d max_batch=%d ms=%.3f progress_ms=%.3f allocated=%d heap_pool_peaks=%d scan_live_delta=%d SQLite=%s%n",
+                    device,version,cached?"cached":"cold",count,db.queries,db.maxBinds,elapsed[2]/1e6,progress[2]/1e6,
+                    allocated[2],used[2],retained[0]-beforeScan,db.connection.getDatabase().libversion());
+            if(cached)return;
             // Keep only the main-edition third. Simulate a backlog of old timer
             // samples. Each must resolve its own source and observe the peer revision.
             wireVersion=1;
@@ -435,6 +457,83 @@ class ViewingLibrary extends Host {
         }finally{db.close();}
         System.out.println(device+" page replay, token rejection, duplicate refs, stale sample and missing row passed");
     }
+    // Exercise a legacy snapshot allowed by identity(): a source needs no sourceId
+    // to be stored. It must not poison the scan or authorize resume borrowing.
+    void mixedProjection() throws Exception {
+        bootstrap();
+        peerEpisode();
+        // Before CT55 mobile wrote even unchanged false flags. Start with the
+        // explicit default so both generations have the same preference keys.
+        raw.data.put(setting+key("hidden",site,"vod"),false);
+        log.put(change("source","orphan",new JSONObject().put("mediaId","unlisted")
+                .put("lineId","old").put("vodId","missing").put("editionId","main")));
+        log.put(change("favorite","show",new JSONObject().put("mediaId","show").put("addedAt",now)));
+        open();
+        try {
+            pages(true,null);
+            // Two legacy preference names resolve to one exact progress ref.
+            String sample=new JSONObject().put("row",row(2,11000)).put("ep","ep-2").put("observed",0).toString();
+            raw.data.put(setting+"sample.legacy1",sample);
+            raw.data.put(setting+"sample.legacy2",sample);
+            project();
+            require(db.maxBinds<=1 && !raw.contains(setting+"sample.legacy1") && !raw.contains(setting+"sample.legacy2"),
+                    "duplicate progress binds or missing callbacks");
+            verifyCard(2,19000,true);
+            require(resumeBindings.activeMedia("old\nmissing\nmain","",id->false).isEmpty(),"trusted orphan");
+            require(resumeBindings.activeMedia("line\nvod\nmain","binding",id->false).equals("show"),
+                    "orphan suppressed valid binding");
+            StringBuilder output=new StringBuilder();
+            output.append(cards(Prefs.WATCH_HISTORY)).append('\n').append(cards(Prefs.FAVORITES)).append('\n');
+
+            wireVersion=2;
+            // A disputed range still forces the TV/phone favorite onto its own subject.
+            JSONObject season=new JSONObject().put("kind","season").put("season",2);
+            log.put(change("source","blocked",new JSONObject().put("mediaId","show").put("sourceId","blocked")
+                    .put("lineId","line").put("vodId","vod").put("editionId","main")
+                    .put("status","disputed").put("scope",season)));
+            log.put(change("favorite","show",new JSONObject().put("mediaId","show").put("pinnedRank",2)));
+            for(int i=0;i<3;i++){
+                String media="tie"+i, id="vod"+i;
+                String ep=i==0?LibraryWire.localEpisode(id,"",0):i==1?"s02-e001":"ep-9";
+                log.put(change("media",media,new JSONObject().put("mediaId",media).put("title","合成\"剧\n"+i)
+                        .put("profile",new JSONObject().put("extra",true)).put("year",2025)));
+                JSONObject src=new JSONObject().put("mediaId",media).put("sourceId",id).put("vodId",id)
+                        .put("lineId","line").put("editionId","main");
+                if(i==1)src.put("scope",season).put("mapping",new JSONObject().put("mode","identity"));
+                log.put(change("source",id,src));
+                log.put(change("favorite",media,new JSONObject().put("mediaId",media).put("addedAt",now)));
+                JSONObject h=new JSONObject().put("mediaId",media).put("editionId","main").put("episodeId",ep)
+                        .put("watchedAt",now).put("lineId","offline").put("hidden",true);
+                log.put(change("history",media,h));
+                log.put(change("progress",media,new JSONObject(h.toString()).put("positionMs",100+i)));
+            }
+            pages(true,null);
+            project();
+            require(resumeBindings.activeMedia("line\nvod\nmain","binding",id->false).isEmpty(),"disputed duplicate");
+            require(cards(Prefs.FAVORITES).getJSONObject(0).getString("site").equals(prefix+"library-only"),
+                    "ranged favorite or rank lost");
+            require(raw.getBoolean(setting+key("hidden",site,"vod1\ntie1"),false),"mapped hidden key");
+            require(raw.getBoolean(setting+key("hidden",site,"vod2"),false),"plain hidden key");
+            require(raw.getInt(setting+key("rank",prefix+"library-only","show"),0)==2,"wrong rank key");
+            String retained=setting+"retained.test";
+            raw.data.put(retained,"untouched");
+            raw.data.put(pending+key("history",site,"vod1\ntie1"),"{\"conflict\":\"unresolved\"}");
+            for(int i=0;i<2;i++){
+                project();
+                require("untouched".equals(raw.data.get(retained)),"retained sample modified");
+                output.append(new TreeMap<>(raw.data)).append('\n');
+            }
+            Files.writeString(Path.of("mixed.txt"),output);
+            Map<String,Object> before=new HashMap<>(raw.data);
+            BIND previous=resumeBindings;
+            db.afterScan=()->login++;
+            try {project();throw new AssertionError("cancelled projection committed");}
+            catch(IOException expected){require(login!=generation,"unexpected cancellation");}
+            require(before.equals(raw.data)&&previous==resumeBindings,"changed account was published");
+        } finally {db.close();}
+        System.out.println(device+" legacy orphan, disputed range, tied cards, exact keys and generation guard PASS");
+    }
+
     void scopedSamples() throws Exception {
         wireVersion=2;
         log=new JSONArray();
@@ -490,9 +589,11 @@ class ViewingLibrary extends Host {
         active=new ViewingLibrary();
         boolean baseline=args[1].equals("baseline");
         // MOBILE_ENTRY
-        if(args[0].equals("bench"))active.benchmark(Integer.parseInt(args[2]),!baseline);
+        if(args[0].equals("bench") || args[0].equals("cached"))
+            active.benchmark(Integer.parseInt(args[2]),args[1],args[0].equals("cached"));
         else if(args[0].startsWith("visible-"))active.visiblePage(args[0].equals("visible-history"));
         else if(args[0].startsWith("alarm-"))active.alarmCheck(args[0].equals("alarm-manual"));
+        else if(args[0].equals("mixed"))active.mixedProjection();
         else if(args[0].equals("pages")){active.pageChecks();active.scopedSamples();}
         else active.replay(args[0],Path.of(args[2]),baseline);
     }

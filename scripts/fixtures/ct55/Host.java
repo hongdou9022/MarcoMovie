@@ -26,8 +26,10 @@ class Host {
         long getLong(int i) throws SQLException { return rows.getLong(i + 1); }
         SQLiteDatabase metric;
         long opened;
+        Runnable onClose;
         public void close() throws SQLException {
             statement.close();
+            if(onClose!=null)onClose.run();
             if(metric!=null)metric.progressNanos+=System.nanoTime()-opened;
         }
     }
@@ -48,6 +50,7 @@ class Host {
         boolean commit;
         int queries, maxBinds;
         long progressNanos;
+        Runnable afterScan;
         String batch;
         SQLiteDatabase(File file) throws SQLException {
             connection = (SQLiteConnection) DriverManager.getConnection("jdbc:sqlite:" + file);
@@ -75,9 +78,11 @@ class Host {
             long start=progress?System.nanoTime():0;
             if(sql.contains("kind='progress' AND ref IN (")) {
                 require(args.length>0 && args.length<=100, "unbounded query");
+                if(afterScan!=null)require(new HashSet<>(Arrays.asList(args)).size()==args.length, "duplicate progress bind");
                 if(args.length>maxBinds){batch=sql; maxBinds=args.length;}
             }
             Cursor c=new Cursor(prepare(sql,args));
+            if(afterScan!=null && sql.startsWith("SELECT kind,media,value FROM entity"))c.onClose=afterScan;
             if(progress){c.metric=this;c.opened=start;}
             return c;
         }

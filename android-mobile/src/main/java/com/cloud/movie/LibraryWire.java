@@ -1,11 +1,18 @@
 package com.cloud.movie;
 
 import java.util.*;
+import java.util.regex.Pattern;
 import java.nio.charset.StandardCharsets;
 import org.json.*;
 
 /** v1 uses the published line ID. Never export a local account key, URL or player metadata. */
 final class LibraryWire {
+    // Refresh checks every cached card. Reuse the patterns, never the matchers.
+    private static final Pattern UNSAFE = Pattern.compile("(?s).*[\\x00-\\x1f\\x7f\\\\/?#&=:@|].*");
+    private static final Pattern SEASON = Pattern.compile("(?i)s[0-9]{1,3}e[0-9]{1,5}");
+    private static final Pattern NUMBER = Pattern.compile("(?i)(?:第|ep(?:isode)?\\s*)?[0-9]{1,5}[集话話期]?");
+    private static final Pattern NON_DIGIT = Pattern.compile("[^0-9]");
+
     static String uuid() { return UUID.randomUUID().toString(); }
     static String line(String site, String owner) {
         String prefix = "ct@" + owner + "@ct_";
@@ -13,7 +20,7 @@ final class LibraryWire {
     }
     static boolean safe(String text, int limit) {
         return !text.isEmpty() && text.equals(text.trim()) && text.getBytes(StandardCharsets.UTF_8).length <= limit
-                && !text.matches("(?s).*[\\x00-\\x1f\\x7f\\\\/?#&=:@|].*");
+                && !UNSAFE.matcher(text).matches();
     }
     static String label(String s) {
         return UUID.nameUUIDFromBytes(s.getBytes(StandardCharsets.UTF_8)).toString();
@@ -21,9 +28,9 @@ final class LibraryWire {
     static String episode(JSONObject row) {
         String name = row.optString("episode").trim();
         if (name.equals("正片") || name.equals("feature")) return "feature";
-        if (name.matches("(?i)s[0-9]{1,3}e[0-9]{1,5}")) return name.toLowerCase(Locale.ROOT);
-        if (name.matches("(?i)(?:第|ep(?:isode)?\\s*)?[0-9]{1,5}[集话話期]?")) {
-            String number=name.replaceAll("[^0-9]","");
+        if (SEASON.matcher(name).matches()) return name.toLowerCase(Locale.ROOT);
+        if (NUMBER.matcher(name).matches()) {
+            String number=NON_DIGIT.matcher(name).replaceAll("");
             return "ep-"+Integer.parseInt(number);
         }
         // Unknown season. No chronology inferred from an array index across different sites.
