@@ -4,7 +4,7 @@ import Security
 import CryptoKit
 
 /// iPhone and iPad data station. No cookie jar, system credential lookup, network cache or redirect.
-private final class CloudTVRequest: NSObject, URLSessionDataDelegate, @unchecked Sendable {
+final class CloudTVRequest: NSObject, URLSessionDataDelegate, @unchecked Sendable {
     struct Reply { let status: Int; let etag: String?; let revision: Int; let bytes: Data }
     private var bytes = Data()
     private var reply: HTTPURLResponse?
@@ -50,17 +50,26 @@ private enum CloudTVVault {
 }
 public actor CloudTVAccount {
     public static let shared = CloudTVAccount()
-    private struct Session:Codable {var base:String;var id:String;var username:String;var kind:String;var access:String;var refresh:String}
+    private struct Session:Codable {var base:String;var id:String;var username:String;var kind:String;var access:String;var refresh:String;var deviceId:String?}
     private var current:Session?
     private var installation = UUID().uuidString
     private var generation=0
     private var refreshing:Task<Session,Error>?
     public init(){if let d=CloudTVVault.read("session"){current=try? JSONDecoder().decode(Session.self,from:d)}
         if let d=CloudTVVault.read("installation"),let v=String(data:d,encoding:.utf8){installation=v}else{try? CloudTVVault.save(Data(installation.utf8),"installation")}}
+    public func restoreScope() {
+        if CloudTVScope.shared.owner != owner { CloudTVScope.shared.activate(owner) }
+    }
+    public var deviceId: String? { current?.deviceId }
+    public var origin: String? { current?.base }
     public var username:String? {current?.username}
     public var owner:String? {current.map{SHA256.hash(data:Data(($0.base+"\n"+$0.id).utf8)).map{String(format:"%02x",$0)}.joined()}}
     private func save(_ value:Session?){current=value;if let v=value {do{try CloudTVVault.save(try JSONEncoder().encode(v),"session")}catch{CloudTVVault.erase("session")}}
-        else{CloudTVVault.erase("session")}}
+        else {
+            CloudTVVault.erase("session")
+            CloudTVScope.shared.activate(nil)
+            NotificationCenter.default.post(name: .cloudTVSessionChanged, object: nil)
+        }}
     private static func base(_ raw:String)throws->URL {guard var u=URLComponents(string:raw.trimmingCharacters(in:.whitespacesAndNewlines)),
         u.scheme?.lowercased()=="https",let host=u.host,!host.isEmpty,u.user==nil,u.password==nil,u.query==nil,u.fragment==nil,u.path.isEmpty || u.path=="/" else{throw CloudTVError.invalid}
         u.path="";guard let result=u.url else{throw CloudTVError.invalid};return result}
@@ -77,8 +86,16 @@ public actor CloudTVAccount {
         let k=tablet ? "ios_pad":"ios_phone",b=try Self.base(origin).absoluteString
         let data=try JSONSerialization.data(withJSONObject:["username":username,"password":password,"installationId":installation,"clientKind":k])
         let v=try Self.parse(try await Self.send(b,"/api/v2/auth/login","POST",data))
-        guard marker==generation,let user=v["user"] as? [String:Any],let id=user["id"] as? String,let ac=v["accessToken"] as? String,let rf=v["refreshToken"] as? String else{throw CloudTVError.invalid}
-        save(.init(base:b,id:id,username:username,kind:k,access:ac,refresh:rf))
+        guard marker == generation, let user = v["user"] as? [String:Any],
+              user["role"] as? String == "vip", let id = user["id"] as? String, !id.isEmpty,
+              let device = v["deviceId"] as? String, !device.isEmpty,
+              let ac = v["accessToken"] as? String, !ac.isEmpty,
+              let rf = v["refreshToken"] as? String, !rf.isEmpty else { throw CloudTVError.invalid }
+        let session = Session(base:b, id:id, username:username, kind:k, access:ac, refresh:rf, deviceId:device)
+        try CloudTVVault.save(try JSONEncoder().encode(session), "session")
+        current = session
+        CloudTVScope.shared.activate(owner)
+        NotificationCenter.default.post(name: .cloudTVSessionChanged, object: nil)
     }
     private func authorized(_ path:String,method:String="GET",payload:Data?=nil,etag:String?=nil,matching:String?=nil) async throws -> CloudTVRequest.Reply {
         guard let s=current else{throw CloudTVError.unauthorized};let g=generation
@@ -88,14 +105,94 @@ public actor CloudTVAccount {
         else{if refreshing==nil{refreshing=Task {let data=try JSONSerialization.data(withJSONObject:["refreshToken":s.refresh]);let v=try Self.parse(try await Self.send(s.base,"/api/v2/auth/refresh","POST",data))
             guard let a=v["accessToken"] as? String,let f=v["refreshToken"] as? String else{throw CloudTVError.invalid};var next=s;next.access=a;next.refresh=f;return next}}
             guard let task=refreshing else{throw CloudTVError.unauthorized}
-            do{fresh=try await task.value;guard g==generation else{throw CloudTVError.accountChanged};save(fresh);refreshing=nil}
-            catch{if g==generation{refreshing=nil;if case CloudTVError.status(401)=error{generation+=1;save(nil)}};throw error}}
+            do{fresh=try await task.value;guard g==generation else{throw CloudTVError.accountChanged};if current?.access == s.access { save(fresh);refreshing=nil }}
+            catch{if g==generation{refreshing=nil;if case CloudTVError.status(let code)=error, [401,403].contains(code){generation+=1;save(nil)}};throw error}}
         let again=try await Self.send(fresh.base,path,method,payload,fresh.access,etag,matching);guard g==generation else{throw CloudTVError.accountChanged};return again
     }
+    func request(owner expected: String, path: String, method: String = "GET",
+                 payload: Data? = nil, matching: String? = nil, etag: String? = nil) async throws -> CloudTVRequest.Reply {
+        guard owner == expected else { throw CloudTVError.accountChanged }
+        return try await authorized("/api/v2/me/" + path, method: method, payload: payload, etag: etag, matching: matching)
+    }
+
+    public func registeredDevices() async throws -> [CloudTVDevice] {
+        let reply = try await authorized("/api/v2/me/devices")
+        guard reply.status == 200 else { throw CloudTVError.status(reply.status) }
+        return try JSONDecoder().decode([CloudTVDevice].self, from: reply.bytes)
+    }
+
+    public func revoke(_ id: String, owner expected: String) async throws {
+        guard id != current?.deviceId, UUID(uuidString: id) != nil else { throw CloudTVError.invalid }
+        let reply = try await request(owner: expected, path: "devices/" + id, method: "DELETE")
+        guard (200..<300).contains(reply.status) else { throw CloudTVError.status(reply.status) }
+    }
+
+    public func changePassword(currentPassword: String, newPassword: String, owner expected: String) async throws {
+        let body = try JSONSerialization.data(withJSONObject: ["currentPassword":currentPassword,"newPassword":newPassword])
+        let result = try await request(owner: expected, path: "password", method: "POST", payload: body)
+        _ = try Self.parse(result)
+        generation += 1
+        refreshing?.cancel()
+        refreshing = nil
+        save(nil)
+    }
+
+    public static func televisionTicket(_ raw: String, origin: String) throws -> String {
+        guard let url = URLComponents(string: raw), url.scheme == "cloudtv", url.host == "login",
+              url.user == nil, url.password == nil, url.port == nil, url.fragment == nil, url.path.isEmpty,
+              let fields = url.queryItems, fields.count == 2,
+              let server = fields.first(where: { $0.name == "server" })?.value,
+              try base(server) == base(origin), let ticket = fields.first(where: { $0.name == "ticket" })?.value,
+              ticket.range(of: "^[0-9a-f]{64}$", options: .regularExpression) != nil else { throw CloudTVError.invalid }
+        return ticket
+    }
+
+    public func approveTV(_ raw: String, owner expected: String) async throws {
+        guard let current, owner == expected else { throw CloudTVError.accountChanged }
+        let ticket = try Self.televisionTicket(raw, origin: current.base)
+        let payload = try JSONSerialization.data(withJSONObject: ["ticket":ticket])
+        _ = try Self.parse(try await authorized("/api/v2/auth/tv/approve", method:"POST", payload:payload))
+    }
+
+    public func refreshPrivateSettings(owner expected: String) async -> String {
+        var notes = [String]()
+        for name in ["media", "drive"] {
+            guard owner == expected else { return "登录已变更" }
+            let label = name == "media" ? "管理员元数据" : "个人网盘"
+            do {
+                let reply = try await request(owner: expected, path: name + "-settings/device")
+                guard reply.status == 200 else {
+                    if reply.status == 403 {
+                        if name == "media" { CloudTVScope.shared.apply(nil, owner: expected) }
+                        else { CloudTVScope.shared.apply(drives: [:], owner: expected) }
+                        notes.append(label + "未向本设备开放")
+                        continue
+                    }
+                    throw CloudTVError.status(reply.status)
+                }
+                if name == "media" {
+                    let profile = try JSONDecoder().decode(CloudTVMetadata.self, from: reply.bytes)
+                    guard profile.valid else { throw CloudTVError.invalid }
+                    CloudTVScope.shared.apply(profile, owner: expected)
+                    notes.append("TMDB " + (profile.tmdb.language ?? "未启用"))
+                } else {
+                    let value = try JSONDecoder().decode(CloudTVDrives.self, from: reply.bytes)
+                    guard value.valid else { throw CloudTVError.invalid }
+                    CloudTVScope.shared.apply(drives: value.drives, owner: expected)
+                    notes.append("网站网盘 \(value.drives.count) 项")
+                }
+            } catch { notes.append(label + "刷新失败") }
+        }
+        return notes.joined(separator: " · ")
+    }
+
     public func subscription(etag:String?) async throws -> (owner:String,raw:String?,etag:String?,revision:Int) {
         guard let o=owner else{throw CloudTVError.unauthorized};let r=try await authorized("/api/v2/me/subscription/config",etag:etag)
-        if r.status==304{return(o,nil,etag,r.revision)};let v=try Self.parse(r);guard let sites=v["sites"] as? [[String:Any]],let raw=String(data:r.bytes,encoding:.utf8)else{throw CloudTVError.invalid}
-        let keys=sites.compactMap{$0["key"] as? String};guard keys.count==sites.count,keys.allSatisfy({$0.hasPrefix("ct_")}),Set(keys).count==keys.count else{throw CloudTVError.invalid};return(o,raw,r.etag,r.revision)
+        if r.status == 304, etag != nil { return (o,nil,etag,r.revision) }
+        guard r.status == 200 else { throw CloudTVError.status(r.status) }
+        guard r.revision > 0, let tag = r.etag, !tag.isEmpty,
+              let raw = String(data: r.bytes, encoding: .utf8) else { throw CloudTVError.invalid }
+        return (o,raw,tag,r.revision)
     }
     public func preferences(local:Data,delta:Data,expected:Data?=nil,resolution:Int=0) async throws -> Data {
         guard let s=current else{throw CloudTVError.unauthorized};let originGeneration=generation

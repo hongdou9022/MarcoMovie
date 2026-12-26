@@ -273,6 +273,21 @@ public final class AppStateStore {
         // 6. Wire LAN config server callbacks.
         configureLanServerCallbacks(lanServer)
 
+        NotificationCenter.default.addObserver(forName: .cloudTVSessionChanged, object: nil, queue: .main) { [weak self] _ in
+            Task { @MainActor in
+                self?.storage.cloudTVSessionChanged()
+                self?.reloadConfig()
+            }
+        }
+        Task { @MainActor [weak self] in
+            guard let self else { return }
+            await CloudTVAccount.shared.restoreScope()
+            guard CloudTVScope.shared.owner != nil else { return }
+            self.storage.cloudTVSessionChanged()
+            self.reloadConfig()
+            self.refreshCloudTVIfNeeded()
+        }
+
         // 7. Load merged CMS config (with site overrides applied) & active site without redundant cold-start broadcast.
         reloadConfig(postNotification: false)
 
@@ -297,7 +312,56 @@ public final class AppStateStore {
     private var lastBackgroundEnteredAt: Date?
     private var foregroundRecoveryTask: Task<Void, Never>?
 
+    private var lastCloudTVRefresh = Date.distantPast
+    private var cloudRefreshID: UUID?
+
+    private func refreshCloudTVIfNeeded() {
+        guard let owner = CloudTVScope.shared.owner, !isPrivacySpaceUnlocked,
+              Date().timeIntervalSince(lastCloudTVRefresh) > 90 else { return }
+        lastCloudTVRefresh = Date()
+        Task { @MainActor [weak self] in
+            guard let self else { return }
+            _ = try? await self.refreshCloudCatalog(owner: owner)
+            _ = await CloudTVAccount.shared.refreshPrivateSettings(owner: owner)
+        }
+    }
+
+    func refreshCloudCatalog(owner: String) async throws -> String {
+        let account = CloudTVAccount.shared
+        guard await account.owner == owner else { throw CloudTVError.accountChanged }
+        let requestID = UUID()
+        cloudRefreshID = requestID
+        let id = CloudTVScope.prefix + owner
+        let prefs = UserDefaults.standard
+        let old = storage.subscriptions().first { $0.id == id }
+        let tagKey = "cloudtv.etag." + owner
+        let result = try await account.subscription(etag: old == nil ? nil : prefs.string(forKey: tagKey))
+        guard result.owner == owner, await account.owner == owner, cloudRefreshID == requestID else {
+            throw CloudTVError.accountChanged
+        }
+        guard let raw = result.raw else { return "网站线路未变化" }
+        let marksKey = "cloudtv.routes." + owner
+        let previous = prefs.dictionary(forKey: marksKey) as? [String:String] ?? [:]
+        let catalog = try await Task.detached(priority: .utility) {
+            try CloudTVCatalog(data: Data(raw.utf8), previous: previous)
+        }.value
+        guard CloudTVScope.shared.owner == owner, cloudRefreshID == requestID else { throw CloudTVError.accountChanged }
+        if catalog.sites + catalog.lives == 0 {
+            if old != nil { storage.removeSubscription(id: id) }
+        } else {
+            _ = try storage.upsertSubscription(id: id, name: "CloudTV", url: "", rawContent: raw,
+                                               group: "CloudTV", isPrivate: false, enabled: true)
+        }
+        prefs.set(catalog.seen, forKey: marksKey)
+        prefs.set(catalog.aliases, forKey: "cloudtv.aliases." + owner)
+        prefs.set(result.revision, forKey: "cloudtv.revision." + owner)
+        prefs.set(result.etag, forKey: tagKey)
+        reloadConfig()
+        return "点播 \(catalog.sites) 条 · 直播 \(catalog.lives) 个源"
+    }
+
     public func handleSceneWillEnterForeground() {
+        refreshCloudTVIfNeeded()
         performForegroundRecoveryIfNeeded(fromBecomeActive: false)
     }
 

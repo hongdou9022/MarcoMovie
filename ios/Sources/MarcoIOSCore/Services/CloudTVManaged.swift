@@ -1,0 +1,161 @@
+import Foundation
+import CryptoKit
+
+/// Server IDs are meaningful only inside the authenticated origin + member namespace.
+public struct CloudTVCatalog {
+    public let sites: Int
+    public let lives: Int
+    public let seen: [String:String]
+    public let aliases: [String:String]
+
+    public init(data: Data, previous: [String:String] = [:]) throws {
+        guard let root = try JSONSerialization.jsonObject(with: data) as? [String:Any],
+              let vod = root["sites"] as? [[String:Any]],
+              let live = (root["lives"] ?? []) as? [[String:Any]] else { throw CloudTVError.invalid }
+        var used = Set<String>(), marks = previous, trusted = [String:String]()
+        func register(_ input: Any?) throws -> String {
+            guard let key = input as? String, key.range(of: #"^ct_[a-zA-Z0-9_.-]{1,160}$"#, options: .regularExpression) != nil,
+                  used.insert(key).inserted else { throw CloudTVError.invalid }
+            return key
+        }
+        for entry in vod {
+            let key = try register(entry["key"])
+            guard let others = (entry["ctAlternates"] ?? []) as? [String] else { throw CloudTVError.invalid }
+            var parts: [Any] = ["type","api","ext","jar","playerType"].map { entry[$0] ?? NSNull() }
+            parts.append(root["spider"] ?? NSNull())
+            let bytes = try JSONSerialization.data(withJSONObject: parts, options: .sortedKeys)
+            let hash = SHA256.hash(data: bytes).map { String(format: "%02x", $0) }.joined()
+            let mark = (entry["api"] as? String ?? "").isEmpty ? "" : hash
+            if let old = marks[key], old != mark { marks[key] = "" }
+            else if marks.count < 4096 { marks[key] = mark }
+            for other in others {
+                _ = try register(other)
+                if !mark.isEmpty, marks[key] == mark, previous[other] == mark { trusted[other] = key }
+            }
+        }
+        for entry in live {
+            _ = try register(entry["key"])
+            guard let name = entry["name"] as? String, !name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
+                  let raw = entry["url"] as? String, let url = URLComponents(string: raw),
+                  ["http","https"].contains(url.scheme?.lowercased() ?? ""), !(url.host ?? "").isEmpty,
+                  url.user == nil, url.password == nil, url.query == nil, url.fragment == nil,
+                  Set(entry.keys).isDisjoint(with: ["api","jar","header","headers","channels","groups"])
+            else { throw CloudTVError.invalid }
+        }
+        sites = vod.count
+        lives = live.count
+        seen = marks
+        aliases = trusted
+    }
+}
+
+public struct CloudTVMetadata: Decodable, Sendable {
+    public struct Provider: Decodable, Sendable {
+        public let mode: String
+        let apiKey: String?
+        public let language: String?
+        let apiProxy: String?
+        let imageProxy: String?
+        var valid: Bool {
+            if mode == "disabled" { return apiKey == nil }
+            guard mode == "enabled", !(apiKey ?? "").isEmpty else { return false }
+            return [apiProxy, imageProxy].compactMap { $0 }.allSatisfy { raw in
+                if raw.isEmpty { return true }
+                guard let url = URLComponents(string: raw) else { return false }
+                return url.scheme == "https" && !(url.host ?? "").isEmpty && url.user == nil
+                    && url.password == nil && url.query == nil && url.fragment == nil
+            }
+        }
+    }
+    let schemaVersion: Int
+    public let revision: Int
+    public let tmdb: Provider
+    public let mdblist: Provider?
+    public let ratings: [String:Bool]?
+    var valid: Bool {
+        schemaVersion == 1 && revision >= 0 && tmdb.valid && mdblist?.valid != false
+            && ["zh-CN","zh-TW","en-US"].contains(tmdb.language ?? "zh-CN")
+    }
+}
+
+struct CloudTVDrives: Decodable {
+    let schemaVersion: Int
+    let revision: Int
+    let drives: [String:String]
+    static let names = ["xunlei":"thunder", "yidong":"139", "tianyi":"189", "pan123":"123"]
+    var valid: Bool {
+        schemaVersion == 1 && revision >= 0 && drives.values.allSatisfy {
+            (10...8192).contains($0.utf8.count) && $0.utf8.allSatisfy { (32...126).contains($0) }
+        }
+    }
+}
+
+/// In-memory access for synchronous player callbacks. Neither local Keychain slots nor
+/// exportable preferences, plugin configuration files or subscription JSON receive these values.
+public final class CloudTVScope: @unchecked Sendable {
+    public static let shared = CloudTVScope()
+    public static let prefix = "cloudtv-managed:"
+    @TaskLocal static var playbackSubscription: String = ""
+    private let lock = NSLock()
+    private var member: String?
+    private var metadata: CloudTVMetadata?
+    private var drives = [String:String]()
+    public var owner: String? { lock.lock(); defer { lock.unlock() }; return member }
+    public var profile: CloudTVMetadata? { lock.lock(); defer { lock.unlock() }; return metadata }
+    var language: String {
+        IOSStorageManager.shared.isPrivateSpaceActive ? "zh-CN" : (profile?.tmdb.language ?? "zh-CN")
+    }
+    public var driveCount: Int { lock.lock(); defer { lock.unlock() }; return drives.count }
+
+    func activate(_ id: String?) {
+        lock.lock(); defer { lock.unlock() }
+        member = id
+        metadata = nil
+        drives = [:]
+    }
+
+    func apply(_ value: CloudTVMetadata?, owner: String) {
+        lock.lock(); defer { lock.unlock() }
+        guard member == owner else { return }
+        metadata = value
+    }
+
+    func apply(drives: [String:String], owner: String) {
+        lock.lock(); defer { lock.unlock() }
+        guard member == owner else { return }
+        self.drives = drives
+    }
+
+    public func accepts(_ subscription: String) -> Bool {
+        guard subscription.hasPrefix(Self.prefix) else { return true }
+        return owner.map { subscription == Self.prefix + $0 } ?? false
+    }
+
+    public func acceptsSite(_ site: String) -> Bool {
+        guard let ref = CmsSite.parseScopedKey(site) else { return true }
+        return accepts(ref.subscriptionId)
+    }
+
+    public func credential(_ provider: String, subscription: String) -> String? {
+        lock.lock(); defer { lock.unlock() }
+        guard let member, subscription == Self.prefix + member else { return nil }
+        return drives[CloudTVDrives.names[provider] ?? provider]
+    }
+
+    public func currentKey(_ raw: String, owner: String) -> String {
+        let aliases = UserDefaults.standard.dictionary(forKey: "cloudtv.aliases." + owner)
+        return aliases?[raw] as? String ?? raw
+    }
+}
+
+public struct CloudTVDevice: Decodable, Sendable {
+    public let id: String
+    public let kind: String
+    public let last_seen: Int64
+    public let revoked: Int
+}
+
+public extension Notification.Name {
+    static let cloudTVSessionChanged = Notification.Name("cloudtv.session.changed")
+    static let cloudTVLibraryChanged = Notification.Name("cloudtv.library.changed")
+}

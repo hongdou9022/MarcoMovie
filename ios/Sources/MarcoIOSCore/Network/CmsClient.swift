@@ -3275,7 +3275,9 @@ public final class CmsClient: @unchecked Sendable {
         }
 
         // Unified 5-drive cloud-share expansion pipeline across ALL engines!
-        let (expanded, hadTransientShareError) = await expandMmShareLines(detailed, storage: storage)
+        let (expanded, hadTransientShareError) = await CloudTVScope.$playbackSubscription.withValue(site.subscriptionId) {
+            await expandMmShareLines(detailed, storage: storage)
+        }
         let sorted = sortDetailLines(expanded, storage: storage)
         if !video.id.isEmpty {
             storeDetailCache(siteKey: site.key, videoId: video.id, video: sorted, hadTransientShareError: hadTransientShareError)
@@ -3327,13 +3329,15 @@ public final class CmsClient: @unchecked Sendable {
             }
         }
 
-        let stage1 = await expandMmShareLinesTwoStage(
+        let stage1 = await CloudTVScope.$playbackSubscription.withValue(site.subscriptionId) {
+            await expandMmShareLinesTwoStage(
             detailed,
             storage: storage,
             primaryLimit: primaryLimit,
             stage1TimeoutSeconds: stage1TimeoutSeconds,
             onRemainingExpanded: wrappedOnRemaining
-        )
+            )
+        }
         let sortedStage1 = sortDetailLines(stage1.video, storage: storage)
         if !videoId.isEmpty {
             let pendingFull = stage1.hadTransientError || stage1.remainingShareCount > 0
@@ -6308,7 +6312,8 @@ public final class CmsClient: @unchecked Sendable {
 
         var resolvedNetdisk: ResolvedPlayback
         if let storage = storage {
-            resolvedNetdisk = try await netdiskResolver.resolvePlayback(
+            resolvedNetdisk = try await CloudTVScope.$playbackSubscription.withValue(subscriptionId ?? "") {
+                try await netdiskResolver.resolvePlayback(
                 rawUrl: rawUrl,
                 lineName: lineName,
                 extraHeaders: extraHeaders,
@@ -6319,7 +6324,8 @@ public final class CmsClient: @unchecked Sendable {
                 headerProxy: headerProxy,
                 originalFileName: effectiveFileName,
                 containerHint: effectiveContainerHint
-            )
+                )
+            }
         } else {
             resolvedNetdisk = try await cloudShareClient.resolvePlayback(
                 rawUrl: rawUrl,

@@ -2377,7 +2377,7 @@ public final class TmdbNetworkCoordinator: @unchecked Sendable {
         }
         searchQueryItems.append(contentsOf: [
             URLQueryItem(name: "query", value: queryTitle),
-            URLQueryItem(name: "language", value: "zh-CN"),
+            URLQueryItem(name: "language", value: CloudTVScope.shared.language),
             URLQueryItem(name: "include_adult", value: "false"),
         ])
         searchComps.queryItems = searchQueryItems
@@ -2483,7 +2483,7 @@ public final class TmdbNetworkCoordinator: @unchecked Sendable {
             path: "/search",
             queryItems: [
                 URLQueryItem(name: "query", value: queryTitle),
-                URLQueryItem(name: "language", value: "zh-CN"),
+                URLQueryItem(name: "language", value: CloudTVScope.shared.language),
             ]
         ) else {
             return nil
@@ -2517,7 +2517,7 @@ public final class TmdbNetworkCoordinator: @unchecked Sendable {
         let zhLogosUrl = Self.makeOfficialWebUrl(
             path: "/\(match.mediaType)/\(match.id)/images/logos",
             queryItems: [
-                URLQueryItem(name: "language", value: "zh-CN"),
+                URLQueryItem(name: "language", value: CloudTVScope.shared.language),
                 URLQueryItem(name: "image_language", value: "zh"),
             ]
         )
@@ -4095,7 +4095,7 @@ public final class TmdbNetworkCoordinator: @unchecked Sendable {
                 path: "/search",
                 queryItems: [
                     URLQueryItem(name: "query", value: query),
-                    URLQueryItem(name: "language", value: "zh-CN"),
+                    URLQueryItem(name: "language", value: CloudTVScope.shared.language),
                 ]
             ),
                   let searchHtml = await fetchReadOnlyWebHtml(
@@ -4129,7 +4129,7 @@ public final class TmdbNetworkCoordinator: @unchecked Sendable {
         if let rem = detailTimeout, rem <= 0.15 { return nil }
         guard let detailUrl = Self.makeOfficialWebUrl(
             path: "/\(matched.mediaType)/\(matched.id)",
-            queryItems: [URLQueryItem(name: "language", value: "zh-CN")]
+            queryItems: [URLQueryItem(name: "language", value: CloudTVScope.shared.language)]
         ),
               let detailHtml = await fetchReadOnlyWebHtml(
                   url: detailUrl,
@@ -4197,7 +4197,7 @@ public final class TmdbNetworkCoordinator: @unchecked Sendable {
             }
             items.append(contentsOf: [
                 URLQueryItem(name: "query", value: q),
-                URLQueryItem(name: "language", value: "zh-CN"),
+                URLQueryItem(name: "language", value: CloudTVScope.shared.language),
                 URLQueryItem(name: "include_adult", value: "false"),
             ])
             comps.queryItems = items
@@ -4874,7 +4874,7 @@ public final class TmdbNetworkCoordinator: @unchecked Sendable {
                 path: "/search",
                 queryItems: [
                     URLQueryItem(name: "query", value: "TMDB"),
-                    URLQueryItem(name: "language", value: "zh-CN"),
+                    URLQueryItem(name: "language", value: CloudTVScope.shared.language),
                 ]
             ) else {
                 return ProbeResult(ok: false, statusCode: nil, route: "免 Key 网页", latencyMs: elapsedMs(), message: "探测地址无效")

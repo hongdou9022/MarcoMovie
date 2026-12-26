@@ -2462,11 +2462,6 @@ public final class DanmuSettingsViewController: MarcoBaseSettingsTableController
 // MARK: - 6. 云同步与扫码快传（WebDAV Presets + Connectivity Test + LanConfigServer + QR Bind）
 
 public final class CloudSyncAndLanSettingsViewController: MarcoBaseSettingsTableController {
-    public override func viewDidLoad() {
-        super.viewDidLoad()
-        navigationItem.rightBarButtonItem = UIBarButtonItem(title:"CloudTV", style:.plain, target:self, action:#selector(openCloudTVAccount))
-    }
-    @objc private func openCloudTVAccount() { navigationController?.pushViewController(CloudTVAccountPanel(store:store),animated:true) }
     private static let webDavPresets: [(name: String, url: String, hint: String)] = [
         ("坚果云（Jianguoyun）", "https://dav.jianguoyun.com/dav/MarcoMovie/", "请填写注册邮箱与坚果云「应用专用密码」"),
         ("Nextcloud", "https://nextcloud.example/remote.php/dav/files/username/MarcoMovie/", "替换域名与 username 为您的 Nextcloud 路径"),
@@ -6155,6 +6150,10 @@ public final class AppearanceSettingsViewController: MarcoBaseSettingsTableContr
     }
 
     private func promptTmdbApiKey() {
+        if !store.isPrivacySpaceUnlocked, CloudTVScope.shared.profile != nil {
+            navigationItem.prompt = "影视服务由网站管理员设置"
+            return
+        }
         let hasKey = store.storage.hasTmdbApiKey
         let alert = UIAlertController(
             title: "个人 TMDB API Key（可选）",
@@ -6200,6 +6199,10 @@ public final class AppearanceSettingsViewController: MarcoBaseSettingsTableContr
     }
 
     private func promptTmdbApiMirror() {
+        if !store.isPrivacySpaceUnlocked, CloudTVScope.shared.profile != nil {
+            navigationItem.prompt = "影视服务由网站管理员设置"
+            return
+        }
         let current = store.storage.tmdbApiMirror()
         let alert = UIAlertController(
             title: "TMDB API 镜像（可选）",
@@ -6259,6 +6262,10 @@ public final class AppearanceSettingsViewController: MarcoBaseSettingsTableContr
     }
 
     private func promptTmdbImageMirror() {
+        if !store.isPrivacySpaceUnlocked, CloudTVScope.shared.profile != nil {
+            navigationItem.prompt = "影视服务由网站管理员设置"
+            return
+        }
         let current = store.storage.tmdbImageMirror()
         let alert = UIAlertController(
             title: "TMDB 图片镜像（可选）",
@@ -6609,6 +6616,10 @@ public final class HeroRatingsSettingsViewController: MarcoBaseSettingsTableCont
     }
 
     private func promptTmdbApiKey() {
+        if !store.isPrivacySpaceUnlocked, CloudTVScope.shared.profile != nil {
+            navigationItem.prompt = "影视服务由网站管理员设置"
+            return
+        }
         let hasKey = store.storage.hasTmdbApiKey
         let alert = UIAlertController(
             title: "TMDB API Key（官方免费）",
@@ -6652,6 +6663,10 @@ public final class HeroRatingsSettingsViewController: MarcoBaseSettingsTableCont
     }
 
     private func promptTmdbApiMirror() {
+        if !store.isPrivacySpaceUnlocked, CloudTVScope.shared.profile != nil {
+            navigationItem.prompt = "影视服务由网站管理员设置"
+            return
+        }
         let current = store.storage.tmdbApiMirror()
         let alert = UIAlertController(
             title: "TMDB API 反代镜像（可选）",

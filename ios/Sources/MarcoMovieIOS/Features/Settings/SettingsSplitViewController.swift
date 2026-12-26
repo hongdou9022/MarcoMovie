@@ -17,9 +17,11 @@ public enum SettingsCategory: Int, CaseIterable, Hashable, Sendable {
     case appearance = 7
     case privacy = 8
     case about = 9
+    case account = 10
 
     public var title: String {
         switch self {
+        case .account: return "账号与设备"
         case .sources: return "订阅与片源管理"
         case .netdisk: return "网盘授权与配置中心"
         case .mediaLibrary: return "个人媒体库"
@@ -35,6 +37,7 @@ public enum SettingsCategory: Int, CaseIterable, Hashable, Sendable {
 
     public var subtitle: String {
         switch self {
+        case .account: return "CloudTV 大会员、网站线路、追剧与观影记录"
         case .sources: return "订阅源、多仓切换、蜘蛛网关与运行时"
         case .netdisk: return "夸克 / UC / 阿里 / 百度 / 115 / 迅雷 / 光鸭 / 天翼 / 移动 / 123 / PikPak"
         case .mediaLibrary: return "Emby / Jellyfin / Plex / WebDAV / SMB / AList"
@@ -56,6 +59,7 @@ public enum SettingsCategory: Int, CaseIterable, Hashable, Sendable {
 
     public var symbolName: String {
         switch self {
+        case .account: return "person.crop.circle"
         case .sources: return "globe"
         case .netdisk: return "icloud.fill"
         case .mediaLibrary: return "server.rack"
@@ -71,6 +75,7 @@ public enum SettingsCategory: Int, CaseIterable, Hashable, Sendable {
 
     public var badgeColor: UIColor {
         switch self {
+        case .account: return .systemIndigo
         case .sources: return UIColor(red: 0.04, green: 0.48, blue: 0.92, alpha: 1.0)
         case .netdisk: return UIColor(red: 0.14, green: 0.56, blue: 0.86, alpha: 1.0)
         case .mediaLibrary: return UIColor(red: 0.34, green: 0.38, blue: 0.82, alpha: 1.0)
@@ -85,6 +90,7 @@ public enum SettingsCategory: Int, CaseIterable, Hashable, Sendable {
     }
 
     public static let groupedSections: [(title: String, items: [SettingsCategory])] = [
+        ("CloudTV", [.account]),
         ("资源与云盘", [.sources, .netdisk]),
         ("播放与弹幕", [.playback, .danmu]),
         ("外观与定制", [.appearance]),
@@ -125,6 +131,7 @@ private struct SettingsSearchEntry {
     }
 
     static let index: [SettingsSearchEntry] = [
+        SettingsSearchEntry(title: "账号与设备", subtitle: "大会员、网站线路、记录与同步", category: .account, keywords: ["cloudtv", "登录", "扫码", "电视", "设备", "密码", "元数据", "追剧", "同步", "线路评分"], action: .categoryOnly),
         // 1. 资源与云盘
         SettingsSearchEntry(title: "订阅与片源管理", subtitle: "导入 URL / JSON / 多仓切换与刷新", category: .sources, keywords: ["订阅", "片源", "多仓", "tvbox", "catvod", "json", "source"], action: .categoryOnly),
         SettingsSearchEntry(title: "蜘蛛网关（Spider Gateway）", subtitle: "Android JAR 源转发网关与连通性检测", category: .sources, keywords: ["蜘蛛", "网关", "jar", "spider", "gateway"], action: .categoryOnly),
@@ -616,7 +623,7 @@ public final class SettingsSplitViewController: UIViewController,
                 switch selectedCategory {
                 case .sources, .netdisk, .mediaLibrary, .playback, .danmu, .appearance, .privacy:
                     return true
-                case .cloudSync, .aiLab, .about:
+                case .account, .cloudSync, .aiLab, .about:
                     return false
                 }
             }()
@@ -1199,6 +1206,7 @@ public final class SettingsSplitViewController: UIViewController,
     private func liveStatusText(for category: SettingsCategory) -> String {
         let prefs = store.storage.preferences()
         switch category {
+        case .account: return CloudTVScope.shared.owner == nil ? "登录" : "已登录"
         case .sources:
             let subCount = store.storage.subscriptions().filter {
                 $0.isEffectivelyPrivate == store.isPrivacySpaceUnlocked
@@ -1262,6 +1270,7 @@ public final class SettingsSplitViewController: UIViewController,
 
     private func makeDetailController(for category: SettingsCategory) -> UIViewController {
         switch category {
+        case .account: return CloudTVAccountPanel(store: store)
         case .sources: return SourcesSettingsViewController(store: store)
         case .netdisk: return NetdiskAccountsSettingsViewController(store: store)
         case .mediaLibrary: return MediaLibrarySettingsViewController(store: store)

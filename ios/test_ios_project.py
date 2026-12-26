@@ -445,7 +445,9 @@ class IOSWorkspaceAndPackagingTests(unittest.TestCase):
         self.assertNotIn("-force_load", app_cfgs["Release"].get("OTHER_LDFLAGS", []))
 
     def test_full_mode_ios15_and_ios14_flags(self) -> None:
-        with tempfile.TemporaryDirectory() as tmp:
+        # The generated project uses relative source references. Windows cannot
+        # compute relpath across drive letters when TEMP is on a different disk.
+        with tempfile.TemporaryDirectory(dir=Path(__file__).resolve().parent) as tmp:
             tmp_path = Path(tmp)
 
             # Build mock staged CPython, NodeMobile, and Mpv + companion XCFrameworks

@@ -1372,7 +1372,7 @@ public final class IOSStorageManager: @unchecked Sendable {
     public func subscriptions() -> [SubscriptionEntry] {
         lock.lock()
         defer { lock.unlock() }
-        return subscriptionsCache
+        return subscriptionsCache.filter { CloudTVScope.shared.accepts($0.id) }
     }
 
     public func saveSubscriptions(_ entries: [SubscriptionEntry]) {
@@ -1854,6 +1854,7 @@ public final class IOSStorageManager: @unchecked Sendable {
                 site.rawKey = originalRawKey
                 site.key = canonicalKey
                 site.subscriptionId = sub.id
+                if sub.id.hasPrefix(CloudTVScope.prefix) { site.searchable = true }
                 site.isPrivate = subPriv || site.isEffectivelyPrivate
 
                 let initiallyPrivate = site.isEffectivelyPrivate
@@ -1972,6 +1973,8 @@ public final class IOSStorageManager: @unchecked Sendable {
         }
     }
 
+    public func cloudTVSessionChanged() { bumpConfigVersion() }
+
     public func mergedConfig() -> CmsConfig {
         buildMergedConfig(isPrivateActive: isPrivateSpaceActive, allowCache: true)
     }
@@ -1988,7 +1991,7 @@ public final class IOSStorageManager: @unchecked Sendable {
         }
         syncMetadataTrackersLocked()
         let capturedVersion = configVersion
-        let allSubsSnapshot = subscriptionsCache
+        let allSubsSnapshot = subscriptionsCache.filter { CloudTVScope.shared.accepts($0.id) }
         let livesSnap = standaloneLivesCache
         let pubOverridesSnap = siteOverridesCache
         let pubRemovedSnap = pickerRemovedSitesCache
@@ -2651,7 +2654,7 @@ public final class IOSStorageManager: @unchecked Sendable {
         let knownPrivSites = knownPrivateSiteKeysCache
         lock.unlock()
         return items.filter {
-            isHistoryConfirmedPublic(
+            CloudTVScope.shared.acceptsSite($0.site) && isHistoryConfirmedPublic(
                 $0,
                 config: config,
                 knownPrivSubs: knownPrivSubs,
@@ -2744,7 +2747,7 @@ public final class IOSStorageManager: @unchecked Sendable {
     public func publicWatchHistory() -> [WatchHistoryItem] {
         lock.lock()
         defer { lock.unlock() }
-        return historyCache
+        return historyCache.filter { CloudTVScope.shared.acceptsSite($0.site) }
     }
 
     public func privateWatchHistory() -> [WatchHistoryItem] {
@@ -2925,7 +2928,7 @@ public final class IOSStorageManager: @unchecked Sendable {
     public func favorites() -> [FavoriteItem] {
         lock.lock()
         defer { lock.unlock() }
-        return favoritesCache
+        return favoritesCache.filter { CloudTVScope.shared.acceptsSite($0.site) }
     }
 
     public func saveFavoritesRaw(_ items: [FavoriteItem]) {
@@ -4184,7 +4187,9 @@ public final class IOSStorageManager: @unchecked Sendable {
     }
 
     public func tmdbApiKey() -> String {
-        isPrivateSpaceActive ? privateTmdbApiKey() : publicTmdbApiKey()
+        if isPrivateSpaceActive { return privateTmdbApiKey() }
+        if let profile = CloudTVScope.shared.profile { return profile.tmdb.apiKey ?? "" }
+        return publicTmdbApiKey()
     }
 
     public func saveTmdbApiKey(_ rawKey: String) {
@@ -4328,11 +4333,13 @@ public final class IOSStorageManager: @unchecked Sendable {
     }
 
     public func tmdbApiMirror() -> String {
-        preferences().tmdbApiMirror.trimmingCharacters(in: .whitespacesAndNewlines)
+        if !isPrivateSpaceActive, let profile = CloudTVScope.shared.profile { return profile.tmdb.apiProxy ?? "" }
+        return preferences().tmdbApiMirror.trimmingCharacters(in: .whitespacesAndNewlines)
     }
 
     public func tmdbImageMirror() -> String {
-        preferences().tmdbImageMirror.trimmingCharacters(in: .whitespacesAndNewlines)
+        if !isPrivateSpaceActive, let profile = CloudTVScope.shared.profile { return profile.tmdb.imageProxy ?? "" }
+        return preferences().tmdbImageMirror.trimmingCharacters(in: .whitespacesAndNewlines)
     }
 
     public func setTmdbMirrors(apiMirror: String, imageMirror: String) {
@@ -4856,10 +4863,10 @@ public final class IOSStorageManager: @unchecked Sendable {
         defer { lock.unlock() }
         syncMetadataTrackersLocked()
         return SyncStorageSnapshot(
-            subscriptions: subscriptionsCache,
-            watchHistory: historyCache,
-            favorites: favoritesCache,
-            tombstones: tombstonesCache,
+            subscriptions: subscriptionsCache.filter { !$0.id.hasPrefix(CloudTVScope.prefix) },
+            watchHistory: historyCache.filter { !$0.site.hasPrefix("sub::cloudtv-managed:") },
+            favorites: favoritesCache.filter { !$0.site.hasPrefix("sub::cloudtv-managed:") },
+            tombstones: tombstonesCache.filter { !$0.key.contains(CloudTVScope.prefix) },
             embyAccounts: embyAccountsCache,
             knownPrivateSubscriptionIds: knownPrivateSubscriptionIdsCache,
             knownPrivateSiteKeys: knownPrivateSiteKeysCache,
@@ -4884,10 +4891,10 @@ public final class IOSStorageManager: @unchecked Sendable {
         defer { lock.unlock() }
         syncMetadataTrackersLocked()
         let live = SyncStorageSnapshot(
-            subscriptions: subscriptionsCache,
-            watchHistory: historyCache,
-            favorites: favoritesCache,
-            tombstones: tombstonesCache,
+            subscriptions: subscriptionsCache.filter { !$0.id.hasPrefix(CloudTVScope.prefix) },
+            watchHistory: historyCache.filter { !$0.site.hasPrefix("sub::cloudtv-managed:") },
+            favorites: favoritesCache.filter { !$0.site.hasPrefix("sub::cloudtv-managed:") },
+            tombstones: tombstonesCache.filter { !$0.key.contains(CloudTVScope.prefix) },
             embyAccounts: embyAccountsCache,
             knownPrivateSubscriptionIds: knownPrivateSubscriptionIdsCache,
             knownPrivateSiteKeys: knownPrivateSiteKeysCache,
@@ -4898,10 +4905,14 @@ public final class IOSStorageManager: @unchecked Sendable {
         )
         let outcome = try transform(live)
         let previousSubs = subscriptionsCache
-        subscriptionsCache = outcome.subscriptions
-        historyCache = Array(outcome.watchHistory.prefix(CmsParser.maxHistoryEntries))
-        favoritesCache = Array(outcome.favorites.prefix(CmsParser.maxFavoriteEntries))
-        tombstonesCache = outcome.tombstones
+        subscriptionsCache = outcome.subscriptions.filter { !$0.id.hasPrefix(CloudTVScope.prefix) }
+            + previousSubs.filter { $0.id.hasPrefix(CloudTVScope.prefix) }
+        historyCache = historyCache.filter { $0.site.hasPrefix("sub::cloudtv-managed:") }
+            + outcome.watchHistory.filter { !$0.site.hasPrefix("sub::cloudtv-managed:") }.prefix(CmsParser.maxHistoryEntries)
+        favoritesCache = favoritesCache.filter { $0.site.hasPrefix("sub::cloudtv-managed:") }
+            + outcome.favorites.filter { !$0.site.hasPrefix("sub::cloudtv-managed:") }.prefix(CmsParser.maxFavoriteEntries)
+        tombstonesCache = outcome.tombstones.filter { !$0.key.contains(CloudTVScope.prefix) }
+            .merging(tombstonesCache.filter { $0.key.contains(CloudTVScope.prefix) }) { _, existing in existing }
         embyAccountsCache = outcome.embyAccounts
         pruneParsedSubscriptionCacheLocked()
         syncMetadataTrackersLocked(additionalSubs: previousSubs.filter { prev in
@@ -5041,6 +5052,8 @@ public final class IOSStorageManager: @unchecked Sendable {
     }
 
     public func setNetdiskCredential(_ credential: String, for driveKey: String) throws {
+        // Provider token rotation from a website-backed request must not replace a user's local login.
+        if CloudTVScope.playbackSubscription.hasPrefix(CloudTVScope.prefix) { return }
         if isPrivateSpaceActive {
             try setPrivateNetdiskCredential(credential, for: driveKey)
         } else {
@@ -5104,7 +5117,13 @@ public final class IOSStorageManager: @unchecked Sendable {
     }
 
     public func netdiskCredential(for driveKey: String) -> String {
-        netdiskCredential(for: driveKey, isPrivate: isPrivateSpaceActive)
+        let subscription = CloudTVScope.playbackSubscription
+        if subscription.hasPrefix(CloudTVScope.prefix) {
+            guard !isPrivateSpaceActive, CloudTVScope.shared.accepts(subscription) else { return "" }
+            let provider = NetdiskProvider.fromKey(driveKey)?.rawValue ?? driveKey
+            if let value = CloudTVScope.shared.credential(provider, subscription: subscription) { return value }
+        }
+        return netdiskCredential(for: driveKey, isPrivate: isPrivateSpaceActive)
     }
 
     public func removePublicNetdiskCredential(for provider: NetdiskProvider) throws {
@@ -5268,8 +5287,8 @@ public final class IOSStorageManager: @unchecked Sendable {
         let cfg = buildMergedConfig(isPrivateActive: false, allowCache: false)
         lock.lock()
         let pubSubs = subscriptionsCache.filter { !$0.id.hasPrefix("cloudtv-managed:") }.compactMap { $0.sanitizedForPublicExport() }
-        let safeHist = historyCache.filter { cfg.isPublicDisplayAllowed($0.site) }
-        let safeFavs = favoritesCache.filter { cfg.isPublicDisplayAllowed($0.site) }
+        let safeHist = historyCache.filter { !$0.site.hasPrefix("sub::cloudtv-managed:") && cfg.isPublicDisplayAllowed($0.site) }
+        let safeFavs = favoritesCache.filter { !$0.site.hasPrefix("sub::cloudtv-managed:") && cfg.isPublicDisplayAllowed($0.site) }
         var safePrefs = preferencesCache
         if cfg.isPrivateSiteKey(safePrefs.selectedSiteKey) { safePrefs.selectedSiteKey = "" }
         if cfg.isPrivateSiteKey(safePrefs.preferredSiteKey) { safePrefs.preferredSiteKey = "" }
@@ -5294,7 +5313,8 @@ public final class IOSStorageManager: @unchecked Sendable {
         lock.lock()
         let retainedPrivateSubs = subscriptionsCache.filter { $0.isEffectivelyPrivate }
         let previousSubs = subscriptionsCache
-        subscriptionsCache = decoded.subscriptions + retainedPrivateSubs
+        subscriptionsCache = decoded.subscriptions.filter { !$0.id.hasPrefix(CloudTVScope.prefix) } + retainedPrivateSubs
+            + previousSubs.filter { $0.id.hasPrefix(CloudTVScope.prefix) && !$0.isEffectivelyPrivate }
         pruneParsedSubscriptionCacheLocked()
         syncMetadataTrackersLocked(additionalSubs: previousSubs)
         let privateCfg = Self.buildOwnershipConfig(
@@ -5308,10 +5328,10 @@ public final class IOSStorageManager: @unchecked Sendable {
         )
         let retainedPrivateHist = historyCache.filter { privateCfg.isPrivateSiteKey($0.site) }
         let retainedPrivateFavs = favoritesCache.filter { privateCfg.isPrivateSiteKey($0.site) }
-        let incomingPublicHist = decoded.watchHistory.filter { !privateCfg.isPrivateSiteKey($0.site) }
-        let incomingPublicFavs = decoded.favorites.filter { !privateCfg.isPrivateSiteKey($0.site) }
-        historyCache = Array((incomingPublicHist + retainedPrivateHist).prefix(CmsParser.maxHistoryEntries))
-        favoritesCache = Array((incomingPublicFavs + retainedPrivateFavs).prefix(CmsParser.maxFavoriteEntries))
+        let incomingPublicHist = decoded.watchHistory.filter { !$0.site.hasPrefix("sub::cloudtv-managed:") && !privateCfg.isPrivateSiteKey($0.site) }
+        let incomingPublicFavs = decoded.favorites.filter { !$0.site.hasPrefix("sub::cloudtv-managed:") && !privateCfg.isPrivateSiteKey($0.site) }
+        historyCache = historyCache.filter { $0.site.hasPrefix("sub::cloudtv-managed:") } + Array((incomingPublicHist + retainedPrivateHist).prefix(CmsParser.maxHistoryEntries))
+        favoritesCache = favoritesCache.filter { $0.site.hasPrefix("sub::cloudtv-managed:") } + Array((incomingPublicFavs + retainedPrivateFavs).prefix(CmsParser.maxFavoriteEntries))
         searchHistoryCache = Array(decoded.searchHistory.prefix(24))
         var mergedPrefs = decoded.preferences
         mergedPrefs.iosPlayerToolbarItems = preferencesCache.iosPlayerToolbarItems
