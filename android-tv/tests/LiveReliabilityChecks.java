@@ -15,13 +15,26 @@ import org.json.JSONArray;
 import org.json.JSONObject;
 
 public final class LiveReliabilityChecks {
+    private static int checks;
     public static void main(String[] args) throws Exception {
+        if (args.length > 0) {
+            if ("bad-payload".equals(args[0])) perChannelBadPayloadCanRetry();
+            if ("request-headers".equals(args[0])) equivalentRequestHeaders();
+            if ("channel-candidates".equals(args[0])) channelCandidateIsolation();
+            return;
+        }
         lineMemoryAndWrapping();
         pauseAndStablePlayback();
         sharedGuideRequests();
         guideFailureAndReplacement();
         epgDiskAndTruncation();
-        System.out.println("PASS live retry order, startup timeouts, preferences and XMLTV disk cache");
+        epgRequestCacheIsolation();
+        perChannelHeaderIsolation();
+        perChannelFailureCanRetry();
+        perChannelBadPayloadCanRetry();
+        equivalentRequestHeaders();
+        channelCandidateIsolation();
+        System.out.println("PASS " + checks + " TV live reliability checks: retries, preferences, XMLTV and DIYP recovery");
     }
 
     private static void lineMemoryAndWrapping() throws Exception {
@@ -205,24 +218,24 @@ public final class LiveReliabilityChecks {
             Map<String, String> headers = new HashMap<>();
             headers.put("User-Agent", "Fixture-UA");
             headers.put("Referer", "http://127.0.0.1/source");
-            check(LiveEpgService.readCached(url, cache, now) == null, "new cache misses");
+            check(LiveEpgService.readCached(url, headers, cache, now) == null, "new cache misses");
             check(!LiveEpgService.refresh(url, headers, cache, now).isEmpty(), "network guide loads with source headers");
             File[] files = new File(cache, "live-epg").listFiles();
             check(files != null && files.length == 1 && files[0].getName().matches("[a-f0-9]{40}\\.gz"), "SHA-1 names a gzip disk cache entry");
-            LiveEpgService.Guide hit = LiveEpgService.readCached(url, cache, now + 60_000L);
+            LiveEpgService.Guide hit = LiveEpgService.readCached(url, headers, cache, now + 60_000L);
             check(hit != null && "新闻".equals(hit.currentProgram("test", "", "", now).title)
                     && requests.get() == 1, "reading the disk hit does not issue another HTTP request");
-            check(LiveEpgService.readCached(url, cache, now + 30 * 60_000L) == null, "disk guide expires after 30 minutes");
+            check(LiveEpgService.readCached(url, headers, cache, now + 30 * 60_000L) == null, "disk guide expires after 30 minutes");
             for (int i = 1; i <= 5; i++) {
                 LiveEpgService.refresh(url + "?copy=" + i, headers, cache, now + i * 1_000L);
             }
             File[] retained = new File(cache, "live-epg").listFiles();
-            check(retained != null && retained.length == 4 && LiveEpgService.readCached(url, cache, now) == null,
+            check(retained != null && retained.length == 4 && LiveEpgService.readCached(url, headers, cache, now) == null,
                     "the four newest cache entries remain after adding more sources");
             File newest = java.util.Collections.max(java.util.Arrays.asList(retained),
                     java.util.Comparator.comparingLong(File::lastModified));
             Files.write(newest.toPath(), new byte[] {1, 2, 3});
-            check(LiveEpgService.readCached(url + "?copy=5", cache, now + 6_000L) == null && !newest.exists(),
+            check(LiveEpgService.readCached(url + "?copy=5", headers, cache, now + 6_000L) == null && !newest.exists(),
                     "a corrupt cache entry is removed on read");
             ByteArrayOutputStream out = new ByteArrayOutputStream();
             try (GZIPOutputStream gzip = new GZIPOutputStream(out)) {
@@ -250,7 +263,252 @@ public final class LiveReliabilityChecks {
         return out.toByteArray();
     }
 
+    private static void epgRequestCacheIsolation() throws Exception {
+        File cache = Files.createTempDirectory("live-epg-mirrors").toFile();
+        HttpServer server = HttpServer.create(new InetSocketAddress("127.0.0.1", 0), 0);
+        server.createContext("/guide.xml", request -> {
+            String title = "B".equals(request.getRequestHeaders().getFirst("User-Agent")) ? "B" : "A";
+            byte[] raw = ("<tv><programme channel=\"one\" start=\"20261211100000 +0000\" "
+                    + "stop=\"20261211120000 +0000\"><title>" + title + "</title></programme></tv>")
+                    .getBytes(StandardCharsets.UTF_8);
+            request.sendResponseHeaders(200, raw.length);
+            request.getResponseBody().write(raw);
+            request.close();
+        });
+        server.createContext("/missing", request -> {
+            request.sendResponseHeaders(404, -1);
+            request.close();
+        });
+        server.start();
+        try {
+            String base = "http://127.0.0.1:" + server.getAddress().getPort();
+            long now = Instant.parse("2026-12-11T11:00:00Z").toEpochMilli();
+            String first = base + "/guide.xml," + base + "/missing?a";
+            String changed = base + "/guide.xml," + base + "/missing?b";
+            LiveEpgService.refresh(first, java.util.Collections.emptyMap(), cache, now);
+            check(LiveEpgService.readCached(changed, cache, now) == null,
+                    "changing a fallback EPG mirror cannot reuse another request's disk cache");
+            String url = base + "/guide.xml";
+            Map<String, String> headersA = java.util.Collections.singletonMap("User-Agent", "A");
+            Map<String, String> headersB = java.util.Collections.singletonMap("User-Agent", "B");
+            LiveEpgService.refresh(url, headersA, cache, now);
+            check(LiveEpgService.readCached(url, headersB, cache, now) == null
+                    && LiveEpgService.readStaleCached(url, headersB, cache, now) == null
+                    && !LiveEpgService.isDiskCacheFresh(url, headersB, cache, now)
+                    && LiveEpgService.peekMemoryCached(url, headersB, now) == null,
+                    "changed source headers cannot reuse fresh, stale, or memory XMLTV snapshots");
+            LiveEpgService.refresh(url, headersB, cache, now + 1L);
+            LiveEpgService.Guide memoryA = LiveEpgService.peekMemoryCached(url, headersA, now);
+            check("A".equals(LiveEpgService.readCached(url, headersA, cache, now)
+                            .currentProgram("one", "", "", now).title)
+                    && "B".equals(LiveEpgService.readCached(url, headersB, cache, now)
+                            .currentProgram("one", "", "", now).title)
+                    && (memoryA == null || "A".equals(memoryA.currentProgram("one", "", "", now).title))
+                    && "B".equals(LiveEpgService.peekMemoryCached(url, headersB, now)
+                            .currentProgram("one", "", "", now).title),
+                    "same endpoint preserves independent source snapshots in memory and on disk");
+            check(LiveEpgService.readCached(url,
+                            java.util.Collections.singletonMap("user-agent", "A"), cache, now) != null,
+                    "HTTP header name casing does not split equivalent guide caches");
+            Map<String, String> aThenB = new java.util.LinkedHashMap<>();
+            aThenB.put("User-Agent", "A");
+            aThenB.put("user-agent", "B");
+            Map<String, String> bThenA = new java.util.LinkedHashMap<>();
+            bThenA.put("user-agent", "B");
+            bThenA.put("User-Agent", "A");
+            check("B".equals(LiveEpgService.readCached(url, aThenB, cache, now)
+                            .currentProgram("one", "", "", now).title)
+                    && "A".equals(LiveEpgService.readCached(url, bThenA, cache, now)
+                            .currentProgram("one", "", "", now).title),
+                    "duplicate header casing follows the downloader's final insertion rather than sorted values");
+        } finally {
+            server.stop(0);
+            deleteEpgCache(cache);
+        }
+    }
+
+    private static void perChannelHeaderIsolation() throws Exception {
+        HttpServer server = HttpServer.create(new InetSocketAddress("127.0.0.1", 0), 0);
+        AtomicInteger requests = new AtomicInteger();
+        server.createContext("/diyp", request -> {
+            requests.incrementAndGet();
+            String title = "B".equals(request.getRequestHeaders().getFirst("User-Agent")) ? "B" : "A";
+            byte[] raw = ("{\"epg_data\":[{\"start\":\"10:00\",\"end\":\"12:00\",\"title\":\""
+                    + title + "\"}]}").getBytes(StandardCharsets.UTF_8);
+            request.sendResponseHeaders(200, raw.length);
+            request.getResponseBody().write(raw);
+            request.close();
+        });
+        server.start();
+        try {
+            String url = "http://127.0.0.1:" + server.getAddress().getPort() + "/diyp?ch={name}&date={date}";
+            long now = System.currentTimeMillis();
+            java.util.List<LiveEpgService.Program> a = LiveEpgService.fetchChannelPrograms(
+                    url, "", "", "CCTV-1", now, java.util.Collections.singletonMap("User-Agent", "A"));
+            java.util.List<LiveEpgService.Program> b = LiveEpgService.fetchChannelPrograms(
+                    url, "", "", "CCTV-1", now, java.util.Collections.singletonMap("User-Agent", "B"));
+            check(a.size() == 1 && b.size() == 1 && "A".equals(a.get(0).title)
+                    && "B".equals(b.get(0).title) && requests.get() == 2,
+                    "per-channel EPG separates same-URL sources with different headers");
+        } finally {
+            server.stop(0);
+        }
+    }
+
+    private static void deleteEpgCache(File cache) throws Exception {
+        File folder = new File(cache, "live-epg");
+        File[] files = folder.listFiles();
+        if (files != null) for (File file : files) Files.deleteIfExists(file.toPath());
+        Files.deleteIfExists(folder.toPath());
+        Files.deleteIfExists(cache.toPath());
+    }
+
+    private static void perChannelFailureCanRetry() throws Exception {
+        HttpServer server = HttpServer.create(new InetSocketAddress("127.0.0.1", 0), 0);
+        java.util.concurrent.atomic.AtomicBoolean offline = new java.util.concurrent.atomic.AtomicBoolean(true);
+        AtomicInteger requests = new AtomicInteger();
+        server.createContext("/diyp", request -> {
+            requests.incrementAndGet();
+            if (offline.get()) request.sendResponseHeaders(503, -1);
+            else {
+                byte[] raw = "{\"epg_data\":[{\"start\":\"10:00\",\"end\":\"12:00\",\"title\":\"Recovered\"}]}"
+                        .getBytes(StandardCharsets.UTF_8);
+                request.sendResponseHeaders(200, raw.length);
+                request.getResponseBody().write(raw);
+            }
+            request.close();
+        });
+        server.createContext("/empty", request -> {
+            requests.incrementAndGet();
+            byte[] raw = "{\"epg_data\":[]}".getBytes(StandardCharsets.UTF_8);
+            request.sendResponseHeaders(200, raw.length);
+            request.getResponseBody().write(raw);
+            request.close();
+        });
+        server.start();
+        try {
+            String url = "http://127.0.0.1:" + server.getAddress().getPort() + "/diyp?ch={name}&date={date}";
+            long now = System.currentTimeMillis();
+            check(LiveEpgService.fetchChannelPrograms(url, "", "", "Test", now,
+                    java.util.Collections.emptyMap()).isEmpty(), "provider failure has no usable EPG");
+            int failedRequests = requests.get();
+            offline.set(false);
+            java.util.List<LiveEpgService.Program> recovered = LiveEpgService.fetchChannelPrograms(
+                    url, "", "", "Test", now, java.util.Collections.emptyMap());
+            check(recovered.size() == 1 && "Recovered".equals(recovered.get(0).title)
+                    && requests.get() > failedRequests,
+                    "provider recovery retries immediately rather than keeping a five-minute negative cache");
+            int recoveredRequests = requests.get();
+            LiveEpgService.fetchChannelPrograms(url, "", "", "Test", now, java.util.Collections.emptyMap());
+            check(requests.get() == recoveredRequests, "recovered channel schedule still uses its positive cache");
+            String emptyUrl = url.replace("/diyp?", "/empty?");
+            int beforeEmpty = requests.get();
+            check(LiveEpgService.fetchChannelPrograms(emptyUrl, "", "", "Test", now,
+                    java.util.Collections.emptyMap()).isEmpty()
+                    && LiveEpgService.fetchChannelPrograms(emptyUrl, "", "", "Test", now,
+                    java.util.Collections.emptyMap()).isEmpty()
+                    && requests.get() == beforeEmpty + 1,
+                    "successful empty schedules retain negative caching to avoid repeated requests");
+        } finally {
+            server.stop(0);
+        }
+    }
+
     private static void check(boolean result, String label) {
         if (!result) throw new AssertionError(label);
+        checks++;
+    }
+
+    private static void perChannelBadPayloadCanRetry() throws Exception {
+        for (String invalid : new String[] {"{\"epg_data\":[", "{\"error\":\"unavailable\"}",
+                "<html>service unavailable</html>", "{\"unrelated\":[]}", "{\"epg_data\":[{}]}"}) {
+            HttpServer server = HttpServer.create(new InetSocketAddress("127.0.0.1", 0), 0);
+            java.util.concurrent.atomic.AtomicBoolean recovered = new java.util.concurrent.atomic.AtomicBoolean();
+            server.createContext("/diyp", request -> {
+                String body = recovered.get()
+                        ? "{\"epg_data\":[{\"start\":\"10:00\",\"end\":\"12:00\",\"title\":\"Recovered\"}]}"
+                        : invalid;
+                byte[] raw = body.getBytes(StandardCharsets.UTF_8);
+                request.sendResponseHeaders(200, raw.length);
+                request.getResponseBody().write(raw);
+                request.close();
+            });
+            server.start();
+            try {
+                String url = "http://127.0.0.1:" + server.getAddress().getPort() + "/diyp?ch={name}";
+                long now = System.currentTimeMillis();
+                LiveEpgService.ChannelProgramsResult failed = LiveEpgService.fetchChannelProgramsResult(
+                        url, "", "", "Test", now, java.util.Collections.emptyMap());
+                check(!failed.success && !failed.error.isEmpty() && failed.programs.isEmpty(),
+                        "bad EPG responses expose failure rather than a successful empty schedule");
+                recovered.set(true);
+                java.util.List<LiveEpgService.Program> result = LiveEpgService.fetchChannelPrograms(
+                        url, "", "", "Test", now, java.util.Collections.emptyMap());
+                check(result.size() == 1 && "Recovered".equals(result.get(0).title),
+                        "HTTP 200 malformed/error/HTML EPG must retry after recovery: " + invalid);
+            } finally {
+                server.stop(0);
+            }
+        }
+    }
+
+    private static void equivalentRequestHeaders() {
+        Map<String, String> duplicate = new java.util.LinkedHashMap<>();
+        duplicate.put("User-Agent", "old");
+        duplicate.put("ua", "new");
+        duplicate.put("Referrer", "old-ref");
+        duplicate.put("referer", "new-ref");
+        Map<String, String> canonical = new java.util.LinkedHashMap<>();
+        canonical.put("User-Agent", "new");
+        canonical.put("Referer", "new-ref");
+        LiveEpgService.Request a = new LiveEpgService.Request("http://fixture.invalid/epg", duplicate, null);
+        LiveEpgService.Request b = new LiveEpgService.Request("http://fixture.invalid/epg", canonical, null);
+        check(a.equals(b) && a.hashCode() == b.hashCode(),
+                "EPG flights compare final effective header aliases and duplicate casing");
+        LiveEpgService.Flights flights = new LiveEpgService.Flights();
+        check(flights.join(a, (guide, complete) -> {}) && !flights.join(b, (guide, complete) -> {}),
+                "equivalent final request headers join the same EPG flight");
+        Map<String, String> reversed = new java.util.LinkedHashMap<>();
+        reversed.put("ua", "new");
+        reversed.put("User-Agent", "old");
+        reversed.put("referer", "new-ref");
+        reversed.put("Referrer", "old-ref");
+        check(!a.equals(new LiveEpgService.Request("http://fixture.invalid/epg", reversed, null)),
+                "different final header values remain distinct EPG flights");
+    }
+
+    private static void channelCandidateIsolation() throws Exception {
+        HttpServer server = HttpServer.create(new InetSocketAddress("127.0.0.1", 0), 0);
+        server.createContext("/diyp", request -> {
+            String query = request.getRequestURI().getRawQuery();
+            String title = query.contains("First") ? "First" : query.contains("Second") ? "Second" : "";
+            String body = title.isEmpty() ? "{\"epg_data\":[]}"
+                    : "{\"epg_data\":[{\"start\":\"10:00\",\"title\":\"" + title + "\"}]}";
+            byte[] raw = body.getBytes(StandardCharsets.UTF_8);
+            request.sendResponseHeaders(200, raw.length);
+            request.getResponseBody().write(raw);
+            request.close();
+        });
+        server.start();
+        try {
+            String url = "http://127.0.0.1:" + server.getAddress().getPort() + "/diyp?ch={name}";
+            long now = System.currentTimeMillis();
+            java.util.List<LiveEpgService.Program> first = LiveEpgService.fetchChannelPrograms(
+                    url, "FirstId", "Shared", "First", now, java.util.Collections.emptyMap());
+            java.util.List<LiveEpgService.Program> second = LiveEpgService.fetchChannelPrograms(
+                    url, "SecondId", "Shared", "Second", now, java.util.Collections.emptyMap());
+            check(first.size() == 1 && "First".equals(first.get(0).title)
+                    && second.size() == 1 && "Second".equals(second.get(0).title),
+                    "same tvgName keeps different ordered channel candidates in separate EPG caches");
+            java.util.List<LiveEpgService.Program> firstId = LiveEpgService.fetchChannelPrograms(
+                    url, "FirstId", "Shared", "SharedName", now, java.util.Collections.emptyMap());
+            java.util.List<LiveEpgService.Program> secondId = LiveEpgService.fetchChannelPrograms(
+                    url, "SecondId", "Shared", "SharedName", now, java.util.Collections.emptyMap());
+            check(firstId.size() == 1 && "First".equals(firstId.get(0).title)
+                    && secondId.size() == 1 && "Second".equals(secondId.get(0).title),
+                    "different tvgId fallbacks remain isolated when both display names match");
+        } finally {
+            server.stop(0);
+        }
     }
 }

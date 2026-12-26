@@ -8,6 +8,8 @@ final class LiveSession {
     final LiveCatalog.Catalog catalog;
     final List<LiveCatalog.Channel> channels = new ArrayList<>();
     volatile LiveEpgService.Guide epgGuide;
+    final java.util.concurrent.atomic.AtomicLong epgRequestToken =
+            new java.util.concurrent.atomic.AtomicLong();
     int index = -1;
     String digits = "";
     String currentGroupName = "";

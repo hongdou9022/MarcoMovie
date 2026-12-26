@@ -45,6 +45,8 @@ final class TvLiveEpgDialog {
     private long now;
     private String emptyMessage = "";
     private final java.util.Set<Integer> diypFetchedDays = new java.util.HashSet<>();
+    private final java.util.Set<Integer> diypPendingDays = new java.util.HashSet<>();
+    private final java.util.Set<Integer> diypFailedDays = new java.util.HashSet<>();
 
     private TvLiveEpgDialog(
             MainActivity a, LiveSession session, LiveCatalog.Channel channel, boolean inPlayer) {
@@ -262,10 +264,11 @@ final class TvLiveEpgDialog {
     private void requestGuide(boolean force) {
         if (!LiveController.perChannelEpgTemplate(a, session).isEmpty()) {
             if (force) {
-                diypFetchedDays.clear();
+                diypFetchedDays.remove(day);
+                diypFailedDays.remove(day);
                 tabs[day].requestFocus();
             }
-            fetchPerChannelDay(day, force || rows.isEmpty());
+            fetchPerChannelDay(day, force || rows.isEmpty(), force);
             return;
         }
         if (force) {
@@ -300,19 +303,57 @@ final class TvLiveEpgDialog {
     }
 
     private void fetchPerChannelDay(int targetDay, boolean showLoading) {
-        if (!diypFetchedDays.add(targetDay) && !showLoading) return;
+        fetchPerChannelDay(targetDay, showLoading, false);
+    }
+
+    private void fetchPerChannelDay(int targetDay, boolean showLoading, boolean force) {
+        if (!beginPerChannelDay(targetDay, force)) return;
         if (showLoading) bind(session.epgGuide, true, false, false);
         long midnightMs = dayMidnightMs(targetDay);
-        LiveController.ensureChannelEpgAsync(
+        boolean queued = LiveController.ensureChannelEpgResultAsync(
                 a,
                 session,
                 channel,
                 midnightMs,
-                () -> {
-                    if (modal.isShowing() && a.liveSession == session) {
-                        bind(session.epgGuide, false, false, tabs[day].hasFocus());
-                    }
-                });
+                result -> completePerChannelDay(targetDay, result));
+        if (!queued) completePerChannelDay(targetDay,
+                LiveEpgService.ChannelProgramsResult.failure("节目单请求未能启动"));
+    }
+
+    private boolean beginPerChannelDay(int targetDay, boolean force) {
+        if (diypPendingDays.contains(targetDay) || (!force && diypFetchedDays.contains(targetDay)))
+            return false;
+        diypPendingDays.add(targetDay);
+        diypFailedDays.remove(targetDay);
+        return true;
+    }
+
+    private void completePerChannelDay(int targetDay, LiveEpgService.ChannelProgramsResult result) {
+        diypPendingDays.remove(targetDay);
+        if (result.success) {
+            diypFetchedDays.add(targetDay);
+            diypFailedDays.remove(targetDay);
+        } else {
+            diypFetchedDays.remove(targetDay);
+            diypFailedDays.add(targetDay);
+        }
+        if (modal.isShowing() && a.liveSession == session) {
+            bind(session.epgGuide, false, diypFailedDays.contains(day), tabs[day].hasFocus());
+        }
+    }
+
+    private boolean shouldFetchPerChannelDay(int targetDay) {
+        return !diypFetchedDays.contains(targetDay) && !diypPendingDays.contains(targetDay)
+                && !diypFailedDays.contains(targetDay);
+    }
+
+    private void selectPerChannelDay(int targetDay) {
+        if (day != targetDay) diypFailedDays.remove(targetDay);
+    }
+
+    private String perChannelDayMessage(int targetDay) {
+        return diypFailedDays.contains(targetDay) ? "节目单加载失败，可重试"
+                : diypPendingDays.contains(targetDay) ? "正在加载节目单…" : "该日期暂无节目单";
     }
 
     private void bind(
@@ -338,6 +379,7 @@ final class TvLiveEpgDialog {
     }
 
     private void selectDay(int target, boolean moveFocus) {
+        selectPerChannelDay(target);
         day = target;
         now = System.currentTimeMillis();
         Calendar midnight = Calendar.getInstance();
@@ -368,6 +410,11 @@ final class TvLiveEpgDialog {
             tabs[i].setSelected(i == day);
         }
         rows = next;
+        if (!LiveController.perChannelEpgTemplate(a, session).isEmpty()) {
+            boolean failed = diypFailedDays.contains(day);
+            retry.setVisibility(failed ? View.VISIBLE : View.GONE);
+            emptyMessage = perChannelDayMessage(day);
+        }
         pendingFocus = moveFocus ? (current >= 0 ? current : first) : RecyclerView.NO_POSITION;
         empty.setText(day != today && emptyMessage.startsWith("正在播出") ? "该日期暂无节目单" : emptyMessage);
         empty.setVisibility(rows.isEmpty() ? View.VISIBLE : View.GONE);
@@ -382,7 +429,7 @@ final class TvLiveEpgDialog {
         if (rows.isEmpty()
                 && modal.isShowing()
                 && !LiveController.perChannelEpgTemplate(a, session).isEmpty()
-                && !diypFetchedDays.contains(day)) {
+                && shouldFetchPerChannelDay(day)) {
             fetchPerChannelDay(day, true);
         }
     }

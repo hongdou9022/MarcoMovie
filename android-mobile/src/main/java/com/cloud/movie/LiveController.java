@@ -1473,16 +1473,37 @@ final class LiveController {
         a.playbackControls.choose("直播线路", labels, -1, i -> tuneLive(a, a.liveSession.index, i));
     }
 
+    static boolean isCurrentEpgRequest(
+            LiveSession requestedSession,
+            LiveCatalog.Channel requestedChannel,
+            int requestedGeneration,
+            long requestedToken,
+            LiveSession currentSession,
+            int currentGeneration) {
+        return requestedSession != null
+                && requestedChannel != null
+                && requestedSession == currentSession
+                && requestedGeneration == currentGeneration
+                && requestedToken == currentSession.epgRequestToken.get()
+                && currentSession.activeChannel() == requestedChannel;
+    }
+
     static void showEpgAndCatchupDialog(MainActivity a) {
-        if (a == null || a.liveSession == null || a.liveSession.index < 0) {
-            if (a != null) a.toast("当前没有可查询节目单的直播频道");
+        if (a == null) return;
+        final LiveSession session = a.liveSession;
+        // Every new action supersedes earlier downloads, including synchronous cache/empty cases.
+        final long requestToken = session != null ? session.epgRequestToken.incrementAndGet() : 0L;
+        if (session == null || session.activeChannel() == null) {
+            a.toast("当前没有可查询节目单的直播频道");
             return;
         }
-        final LiveCatalog.Channel channel = a.liveSession.channels.get(a.liveSession.index);
+        final LiveCatalog.Channel channel = session.activeChannel();
+        final int ticket = a.generation;
+        final PlaybackControls controls = a.playbackControls;
         final String userEpg = a.prefs != null ? a.prefs.getString(Prefs.LIVE_EPG_URL, "") : "";
-        final String epgUrl = LiveEpgService.firstEpgUrl(a.liveSession.catalog, userEpg);
-        if (a.liveSession.epgGuide != null) {
-            presentEpgDialog(a, channel, a.liveSession.epgGuide);
+        final String epgUrl = LiveEpgService.firstEpgUrl(session.catalog, userEpg);
+        if (session.epgGuide != null) {
+            presentEpgDialog(a, channel, session.epgGuide);
             return;
         }
         if (epgUrl.isEmpty()) {
@@ -1498,11 +1519,39 @@ final class LiveController {
         a.worker.execute(
                 () -> {
                     try {
-                        LiveEpgService.Guide guide = LiveEpgService.load(epgUrl);
-                        a.liveSession.epgGuide = guide;
-                        a.ui.post(() -> presentEpgDialog(a, channel, guide));
+                        final LiveEpgService.Guide guide = LiveEpgService.load(epgUrl);
+                        if (!isCurrentEpgRequest(
+                                session, channel, ticket, requestToken,
+                                a.liveSession, a.generation)) return;
+                        a.ui.post(
+                                () -> {
+                                    if (a.isFinishing()
+                                            || !isCurrentEpgRequest(
+                                                    session, channel, ticket, requestToken,
+                                                    a.liveSession, a.generation)
+                                            || controls == null
+                                            || a.playbackControls != controls
+                                            || controls.dialogOpen) return;
+                                    // Only commit on the UI thread after rechecking the target.
+                                    // A source/channel switch may happen while this callback waits.
+                                    session.epgGuide = guide;
+                                    presentEpgDialog(a, channel, guide);
+                                });
                     } catch (Exception ex) {
-                        a.ui.post(() -> a.toast("节目单加载失败：" + a.message(ex)));
+                        if (!isCurrentEpgRequest(
+                                session, channel, ticket, requestToken,
+                                a.liveSession, a.generation)) return;
+                        a.ui.post(
+                                () -> {
+                                    if (a.isFinishing()
+                                            || !isCurrentEpgRequest(
+                                                    session, channel, ticket, requestToken,
+                                                    a.liveSession, a.generation)
+                                            || controls == null
+                                            || a.playbackControls != controls
+                                            || controls.dialogOpen) return;
+                                    a.toast("节目单加载失败：" + a.message(ex));
+                                });
                     }
                 });
     }

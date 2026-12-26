@@ -784,7 +784,7 @@ final class LiveController {
         long retryDelay =
                 session.epgGuide == null || session.epgGuide.isEmpty() ? 30_000L : 30 * 60_000L;
         if (!retry && (session.epgGuide == null || session.epgGuide.isEmpty())) {
-            LiveEpgService.Guide memHit = LiveEpgService.peekMemoryCached(epgUrl, now);
+            LiveEpgService.Guide memHit = LiveEpgService.peekMemoryCached(epgUrl, headers, now);
             if (memHit != null && !memHit.isEmpty()) {
                 session.epgGuide = memHit;
                 session.epgLoading = false;
@@ -818,11 +818,11 @@ final class LiveController {
                     () -> {
                         if (!retry
                                 && needsDiskRead
-                                && LiveEpgService.isDiskCacheFresh(epgUrl, cacheDir, now)) {
+                                && LiveEpgService.isDiskCacheFresh(epgUrl, headers, cacheDir, now)) {
                             LiveEpgService.Guide freshDisk =
-                                    LiveEpgService.readCached(epgUrl, cacheDir, now);
+                                    LiveEpgService.readCached(epgUrl, headers, cacheDir, now);
                             if (freshDisk != null && !freshDisk.isEmpty()) {
-                                LiveEpgService.putMemoryCached(epgUrl, freshDisk, now);
+                                LiveEpgService.putMemoryCached(epgUrl, headers, freshDisk, now);
                                 a.ui.post(() -> a.liveEpgFlights.publish(request, freshDisk, true));
                                 return;
                             }
@@ -831,7 +831,7 @@ final class LiveController {
                                 needsDiskRead
                                         ? () ->
                                                 LiveEpgService.readStaleCached(
-                                                        epgUrl, cacheDir, now)
+                                                        epgUrl, headers, cacheDir, now)
                                         : null,
                                 () -> LiveEpgService.refresh(epgUrl, headers, cacheDir, now),
                                 (guide, complete) ->
@@ -860,6 +860,17 @@ final class LiveController {
             LiveCatalog.Channel channel,
             long dayMidnightMs,
             Runnable onUpdated) {
+        return ensureChannelEpgResultAsync(a, session, channel, dayMidnightMs,
+                result -> { if (onUpdated != null) onUpdated.run(); });
+    }
+
+    interface ChannelEpgListener {
+        void receive(LiveEpgService.ChannelProgramsResult result);
+    }
+
+    static boolean ensureChannelEpgResultAsync(
+            MainActivity a, LiveSession session, LiveCatalog.Channel channel,
+            long dayMidnightMs, ChannelEpgListener onUpdated) {
         if (a == null
                 || session == null
                 || channel == null
@@ -884,38 +895,42 @@ final class LiveController {
         try {
             a.pageWorker.submit(
                     () -> {
-                        List<LiveEpgService.Program> programs =
-                                LiveEpgService.fetchChannelPrograms(
+                        LiveEpgService.ChannelProgramsResult result =
+                                LiveEpgService.fetchChannelProgramsResult(
                                         template,
                                         tvgId,
                                         tvgName,
                                         channelName,
                                         targetDayMs,
                                         headers);
-                        if (!programs.isEmpty()) {
-                            String idKey =
-                                    tvgId != null && !tvgId.trim().isEmpty()
-                                            ? tvgId.trim()
-                                            : LiveQualityPolicy.canonicalChannelName(channelName);
-                            List<String> aliases = new ArrayList<>();
-                            if (tvgName != null && !tvgName.trim().isEmpty()) aliases.add(tvgName);
-                            if (channelName != null && !channelName.trim().isEmpty())
-                                aliases.add(channelName);
-                            targetGuide.mergeChannelPrograms(idKey, aliases, programs);
-                        }
-                        if (onUpdated != null) {
-                            a.ui.post(
-                                    () -> {
-                                        if (!a.isFinishing() && a.liveSession == session) {
-                                            onUpdated.run();
-                                        }
-                                    });
-                        }
+                        a.ui.post(() -> {
+                            if (!a.isFinishing()) publishChannelEpgResult(
+                                    session, a.liveSession, channel, targetGuide, result, onUpdated);
+                        });
                     });
             return true;
         } catch (java.util.concurrent.RejectedExecutionException ignored) {
             return false;
         }
+    }
+
+    static boolean publishChannelEpgResult(
+            LiveSession requested, LiveSession current, LiveCatalog.Channel channel,
+            LiveEpgService.Guide targetGuide, LiveEpgService.ChannelProgramsResult result,
+            ChannelEpgListener listener) {
+        if (requested == null || requested != current || channel == null
+                || targetGuide == null || requested.epgGuide != targetGuide) return false;
+        if (result.success && !result.programs.isEmpty()) {
+            String id = channel.id == null ? "" : channel.id.trim();
+            String idKey = id.isEmpty() ? LiveQualityPolicy.canonicalChannelName(channel.name) : id;
+            List<String> aliases = new ArrayList<>();
+            String tvgName = channel.options.get("tvg-name");
+            if (tvgName != null && !tvgName.trim().isEmpty()) aliases.add(tvgName);
+            if (channel.name != null && !channel.name.trim().isEmpty()) aliases.add(channel.name);
+            targetGuide.mergeChannelPrograms(idKey, aliases, result.programs);
+        }
+        if (listener != null) listener.receive(result);
+        return true;
     }
 
     private static String epgUrlFor(MainActivity a, LiveSession session) {
