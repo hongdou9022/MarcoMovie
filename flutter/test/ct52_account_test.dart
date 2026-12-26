@@ -1,7 +1,9 @@
+import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:marco_movie/core/windows_catalog.dart';
+import 'package:marco_movie/core/models.dart';
 import 'package:marco_movie/core/windows_ratings.dart';
 import 'package:marco_movie/core/artwork/hero_artwork_coordinator.dart';
 import 'package:marco_movie/core/cloudtv_windows.dart';
@@ -101,6 +103,113 @@ void main() {
     apply([], []);
     expect(c.config.lives, isEmpty);
   });
+  test(
+      'desktop signs in to a temporary Worker and consumes managed settings and withdrawals',
+      () async {
+    final dir = await Directory.systemTemp.createTemp('ct52-device-');
+    addTearDown(() => dir.delete(recursive: true));
+    SharedPreferences.setMockInitialValues({});
+    final store = StorageService(await SharedPreferences.getInstance(),
+        dataDirectory: dir, secureStore: InMemorySecureCredentialStore());
+    await store.setNetdiskCred('uc', 'fixture-local');
+    final node = await Process.start(
+        'node', ['../flutter/test/ct52_device.mjs'],
+        workingDirectory: '../web');
+    final out = StreamIterator(
+        node.stdout.transform(utf8.decoder).transform(const LineSplitter()));
+    final errors = node.stderr.transform(utf8.decoder).join();
+    addTearDown(() async {
+      await node.stdin.close();
+      await out.cancel();
+      expect(await node.exitCode, 0, reason: await errors);
+    });
+    Future<Map> next() async {
+      if (!await out.moveNext()) throw StateError(await errors);
+      return jsonDecode(out.current);
+    }
+
+    final seed = await next();
+    final requests = <String>[];
+    Future<CloudReply> request(String base, String method, String path,
+        Map<String, dynamic>? data, String? token,
+        {String? etag, String? ifMatch, int? schema}) async {
+      node.stdin.writeln(jsonEncode({
+        'path': path,
+        'method': method,
+        'data': data,
+        'token': token,
+        'etag': etag,
+        'ifMatch': ifMatch,
+        'schema': schema
+      }));
+      final r = await next();
+      requests.add("$method $path ${r['status']}");
+      return CloudReply(r['status'], r['body'], r['etag']);
+    }
+
+    final service = CloudTvWindows(store, request: request);
+    await service.login('https://fixture.invalid', 'desktop', seed['password']);
+    expect(await service.sync(), 2, reason: requests.join('\n'));
+    expect(service.catalog!.config.lives.single.name, '示例直播');
+    expect(service.catalog!.config.sites.single.name, '示例点播');
+    expect(store.tmdbConfig.isConfigured, true, reason: requests.join('\n'));
+    expect(store.tmdbConfig.language, 'zh-TW');
+    expect(store.getNetdiskCred('uc').startsWith('__pus='), true);
+    expect((await service.devices()).map((e) => e['id']),
+        containsAll([seed['phoneId'], service.deviceId]));
+    final records = store.windowsLibrary!;
+    expect(records.cursor, isNotNull, reason: records.status);
+    final site = service.catalog!.config.sites.single;
+    const video = CmsVideo(id: 'desktop-example', title: '临时节目');
+    await records.toggle(site, video);
+    await records.record(
+        WatchHistoryEntry(
+            site: site.key,
+            id: video.id,
+            title: video.title,
+            episode: '第3集',
+            position: 95000,
+            duration: 150000,
+            updated: DateTime.now().millisecondsSinceEpoch),
+        event: true);
+    await records.editSchedule('星期日', 64);
+    await service.syncRecords(service.catalog!, schedule: true);
+    expect(records.scheduleDirty, false, reason: records.scheduleStatus);
+    expect(records.pending, isEmpty, reason: records.status);
+    // Drain the debounced edit before asking the fixture's phone to read.
+    await Future<void>.delayed(const Duration(milliseconds: 350));
+    await service.devices();
+    node.stdin.writeln('{"control":"reset"}');
+    final phone = await next();
+    expect(phone['items'].single['title'], '星期日');
+    final rows = phone['library']['changes'] as List;
+    expect(
+        rows.singleWhere((e) => e['kind'] == 'progress')['value']['positionMs'],
+        95000);
+    expect(
+        rows.singleWhere((e) => e['kind'] == 'history')['value']['episodeId'],
+        'ep-3');
+    expect(rows.any((e) => e['kind'] == 'favorite'), true);
+    expect(await service.sync(), 2);
+    expect(store.getNetdiskCred('uc'), 'fixture-local');
+    expect(store.tmdbConfig.isConfigured, false);
+    expect(service.catalog!.drives, isEmpty);
+    await service.revoke(seed['phoneId'], service.catalog!.owner);
+    final afterRevoke = await service.devices();
+    expect(
+        afterRevoke.singleWhere((d) => d['id'] == seed['phoneId'])['revoked'],
+        1);
+    expect(
+        afterRevoke.singleWhere((d) => d['id'] == service.deviceId)['revoked'],
+        0);
+    await service.logout();
+    expect(store.getNetdiskCred('uc'), 'fixture-local');
+    expect(store.windowsLibrary, isNull);
+    expect(store.windowsCatalog, isNull);
+  },
+      skip: !Platform.isWindows ||
+          !File('../web/node_modules/miniflare/package.json').existsSync(),
+      timeout: const Timeout(Duration(minutes: 2)));
   test('account, device, refresh, private settings, cache and logout',
       () async {
     final dir = await Directory.systemTemp.createTemp('ct52');
