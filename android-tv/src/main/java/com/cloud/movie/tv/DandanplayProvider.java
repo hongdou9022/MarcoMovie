@@ -968,10 +968,13 @@ public final class DandanplayProvider implements DanmuProvider {
             String validUrl = validateSegmentUrl(seg.segmentUrl, bound.origin);
             String body = executeHttp(bound.origin, validUrl, "GET", null, token);
             List<DanmuItem> parsed = parseDanmuPayload(body, MAX_FULL_EPISODE_ITEMS);
-            for (DanmuItem item : parsed) {
-                if (item.timeMs >= windowStartMs && item.timeMs < windowEndMs) {
-                    collected.add(item);
-                }
+            List<DanmuItem> slice = sliceWindow(parsed, windowStartMs, windowEndMs);
+            if (overlapping.size() == 1) return slice;
+            collected.addAll(slice);
+            // Keep the merge bounded on small heaps, even with many overlapping parts.
+            if (collected.size() > MAX_WINDOW_ITEMS) {
+                List<DanmuItem> unique = sortDedupAndCap(collected, collected.size());
+                collected = new ArrayList<>(DanmuSegmentCache.boundWindowItems(unique));
             }
         }
         return sortDedupAndCap(collected, MAX_WINDOW_ITEMS);
@@ -980,22 +983,19 @@ public final class DandanplayProvider implements DanmuProvider {
     private static List<DanmuItem> sliceWindow(
             List<DanmuItem> sortedComments, long windowStartMs, long windowEndMs) {
         if (sortedComments == null || sortedComments.isEmpty()) return Collections.emptyList();
-        int lo = 0;
-        int hi = sortedComments.size();
+        int first = lowerBound(sortedComments, windowStartMs);
+        int end = lowerBound(sortedComments, windowEndMs);
+        return DanmuSegmentCache.boundWindowItems(sortedComments.subList(first, end));
+    }
+
+    private static int lowerBound(List<DanmuItem> rows, long timeMs) {
+        int lo = 0, hi = rows.size();
         while (lo < hi) {
             int mid = (lo + hi) >>> 1;
-            if (sortedComments.get(mid).timeMs < windowStartMs) lo = mid + 1;
+            if (rows.get(mid).timeMs < timeMs) lo = mid + 1;
             else hi = mid;
         }
-        List<DanmuItem> out = new ArrayList<>();
-        for (int i = lo; i < sortedComments.size() && out.size() < MAX_WINDOW_ITEMS; i++) {
-            DanmuItem item = sortedComments.get(i);
-            if (item.timeMs >= windowEndMs) break;
-            if (item.timeMs >= windowStartMs) {
-                out.add(item);
-            }
-        }
-        return out;
+        return lo;
     }
 
     // -------------------------------------------------------------------------
@@ -1237,7 +1237,7 @@ public final class DandanplayProvider implements DanmuProvider {
         if (upper.contains("<!DOCTYPE") || upper.contains("<!ENTITY")) {
             throw new IOException("弹幕 XML 禁止包含外部实体 (DOCTYPE/ENTITY)");
         }
-        String sanitized = stripIllegalXmlChars(content);
+        String sanitized = DanmakuData.stripIllegalXmlChars(content);
         try {
             DocumentBuilderFactory factory = DocumentBuilderFactory.newInstance();
             factory.setExpandEntityReferences(false);
@@ -1277,7 +1277,7 @@ public final class DandanplayProvider implements DanmuProvider {
         try {
             long timeMs = Math.round(Double.parseDouble(p[0].trim()) * 1000.0);
             int mode = normalizeMode(Integer.parseInt(p[1].trim()));
-            int color = Integer.parseInt(p[3].trim()) & 0xFFFFFF;
+            int color = DanmakuData.parseColorValue(p[3], 0xFFFFFF);
             String id = p.length >= 8 ? p[7].trim() : "";
             addNormalized(out, id, timeMs, mode, color, rawText);
         } catch (NumberFormatException ignored) {
@@ -1323,7 +1323,7 @@ public final class DandanplayProvider implements DanmuProvider {
                 try {
                     long timeMs = Math.round(a.getDouble(0) * 1000.0);
                     int mode = normalizeMode(a.optInt(1, 1));
-                    int color = a.optInt(2, 0xFFFFFF) & 0xFFFFFF;
+                    int color = DanmakuData.parseColorValue(a.opt(2), 0xFFFFFF);
                     String text = a.optString(3, "");
                     String id = a.length() > 4 ? stringifyId(a.opt(4)) : "";
                     addNormalized(out, id, timeMs, mode, color, text);
@@ -1341,7 +1341,8 @@ public final class DandanplayProvider implements DanmuProvider {
                         timeMs = Math.round(o.optDouble("time", o.optDouble("t", 0.0)) * 1000.0);
                     }
                     int mode = normalizeMode(o.optInt("mode", 1));
-                    int color = o.optInt("color", o.optInt("rgbColor", 0xFFFFFF)) & 0xFFFFFF;
+                    int color = DanmakuData.parseColorValue(o.opt("color"),
+                            DanmakuData.parseColorValue(o.opt("rgbColor"), 0xffffff));
                     String text = o.optString("m", o.optString("text", o.optString("content", "")));
                     if (o.has("p")) {
                         String pStr = o.optString("p", "");
@@ -1351,7 +1352,7 @@ public final class DandanplayProvider implements DanmuProvider {
                         }
                         if (p.length >= 3) {
                             mode = normalizeMode(Integer.parseInt(p[1].trim()));
-                            color = Integer.parseInt(p[2].trim()) & 0xFFFFFF;
+                            color = DanmakuData.parseColorValue(p[2], 0xFFFFFF);
                         } else if (p.length == 2) {
                             mode = normalizeMode(Integer.parseInt(p[1].trim()));
                         }
@@ -1392,7 +1393,7 @@ public final class DandanplayProvider implements DanmuProvider {
             if (sb.length() >= MAX_TEXT_LENGTH) break;
         }
         String trimmed = sb.toString().trim();
-        return trimmed.length() > MAX_TEXT_LENGTH ? trimmed.substring(0, MAX_TEXT_LENGTH) : trimmed;
+        return DanmakuData.truncateText(trimmed, MAX_TEXT_LENGTH);
     }
 
     private static String syntheticId(long timeMs, int mode, int color, String text) {
@@ -1837,21 +1838,6 @@ public final class DandanplayProvider implements DanmuProvider {
     private static String stringifyId(Object val) {
         if (val == null || val == JSONObject.NULL) return "";
         return String.valueOf(val).trim();
-    }
-
-    private static String stripIllegalXmlChars(String s) {
-        StringBuilder sb = new StringBuilder(s.length());
-        for (int i = 0; i < s.length(); i++) {
-            char ch = s.charAt(i);
-            if (ch == 0x9
-                    || ch == 0xA
-                    || ch == 0xD
-                    || (ch >= 0x20 && ch <= 0xD7FF)
-                    || (ch >= 0xE000 && ch <= 0xFFFD)) {
-                sb.append(ch);
-            }
-        }
-        return sb.toString();
     }
 
     private static String unescapeXml(String raw) {

@@ -29,6 +29,7 @@ def main() -> int:
     src_dir = ROOT / "android-mobile/src/main/java/com/cloud/movie"
     sources = [
         src_dir / "DanmuProvider.java",
+        src_dir / "DanmakuData.java",
         src_dir / "DandanplayProvider.java",
         src_dir / "DanmuSegmentCache.java",
         ROOT / "android-mobile/tests/DanmuEngineChecks.java",

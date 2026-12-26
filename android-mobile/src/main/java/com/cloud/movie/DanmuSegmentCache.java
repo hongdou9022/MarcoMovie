@@ -920,8 +920,6 @@ public final class DanmuSegmentCache implements AutoCloseable {
         private int lastViewW = -1;
         private int lastViewH = -1;
         private float lastFontSizePx = -1f;
-        private float lastTopInsetPx = -1f;
-        private float lastBottomSafeInsetPx = -1f;
 
         public LayoutEngine() {
             for (int i = 0; i < MAX_ACTIVE_SLOTS; i++) {
@@ -938,12 +936,14 @@ public final class DanmuSegmentCache implements AutoCloseable {
                 float fontSizePx,
                 int platformRowCap) {
             int cap = Math.max(MIN_ROWS, Math.min(MAX_SUPPORTED_LANES, platformRowCap));
-            if (viewHeightPx <= 0 || fontSizePx <= 0f) return MIN_ROWS;
+            if (viewHeightPx <= 0 || fontSizePx <= 0f) return 0;
             float clampedArea = Math.max(0.25f, Math.min(1.0f, area));
             // The area and subtitle inset are both limits measured from the viewport.
             // Never scale the already-inset height a second time for the 3/4 preset.
             float height = Math.max(0f, viewHeightPx - Math.max(0f, topInsetPx));
-            float usableH = Math.min(height * clampedArea, height - Math.max(0f, bottomSafeInsetPx));
+            float safeHeight = height - Math.max(0f, bottomSafeInsetPx);
+            if (safeHeight < fontSizePx * LINE_HEIGHT_FACTOR) return 0;
+            float usableH = Math.min(height * clampedArea, safeHeight);
             int computed = (int) Math.floor(usableH / (fontSizePx * LINE_HEIGHT_FACTOR));
             return Math.max(MIN_ROWS, Math.min(cap, computed));
         }
@@ -954,14 +954,16 @@ public final class DanmuSegmentCache implements AutoCloseable {
             return Math.max(2500L, Math.round(base / mult));
         }
 
+        private void clearLane(int lane) {
+            entryClearTimeMs[lane] = Double.NEGATIVE_INFINITY;
+            tailExitTimeMs[lane] = Double.NEGATIVE_INFINITY;
+            prevVelocity[lane] = 0.0;
+            topPinnedUntilMs[lane] = Long.MIN_VALUE;
+            bottomPinnedUntilMs[lane] = Long.MIN_VALUE;
+        }
+
         public void reset() {
-            for (int i = 0; i < MAX_SUPPORTED_LANES; i++) {
-                entryClearTimeMs[i] = Double.NEGATIVE_INFINITY;
-                tailExitTimeMs[i] = Double.NEGATIVE_INFINITY;
-                prevVelocity[i] = 0.0;
-                topPinnedUntilMs[i] = Long.MIN_VALUE;
-                bottomPinnedUntilMs[i] = Long.MIN_VALUE;
-            }
+            for (int i = 0; i < MAX_SUPPORTED_LANES; i++) clearLane(i);
             for (int i = 0; i < MAX_ACTIVE_SLOTS; i++) {
                 slots[i].active = false;
                 slots[i].id = null;
@@ -1095,18 +1097,13 @@ public final class DanmuSegmentCache implements AutoCloseable {
                 reset();
                 return 0;
             }
-            int maxRows =
-                    computeMaxRows(
-                            viewH, topInsetPx, bottomSafeInsetPx, area, fontSizePx, platformRowCap);
-            // Do NOT include maxRows/area here: adaptive TV row steps (6->4->2 / +1 recovery)
-            // must only constrain NEW admissions so already in-flight danmu never reset or
-            // teleport.
-            boolean geometryChanged =
-                    viewW != lastViewW
-                            || viewH != lastViewH
-                            || Math.abs(fontSizePx - lastFontSizePx) > 0.25f
-                            || Math.abs(topInsetPx - lastTopInsetPx) > 0.5f
-                            || Math.abs(bottomSafeInsetPx - lastBottomSafeInsetPx) > 0.5f;
+            // A HUD or subtitle can remove physical lanes mid-flight. Don't replay the whole
+            // window (including previously dropped IDs) whenever an overlay appears or fades.
+            int safeRows = computeMaxRows(viewH, topInsetPx, bottomSafeInsetPx, area,
+                    fontSizePx, MAX_SUPPORTED_LANES);
+            int maxRows = Math.min(safeRows, Math.max(MIN_ROWS, platformRowCap));
+            boolean geometryChanged = viewW != lastViewW || viewH != lastViewH
+                    || Math.abs(fontSizePx - lastFontSizePx) > 0.25f;
             boolean timeJumped =
                     lastEffectiveMs != Long.MIN_VALUE
                             && (effectiveMs < lastEffectiveMs - 100L
@@ -1116,8 +1113,6 @@ public final class DanmuSegmentCache implements AutoCloseable {
                 lastViewW = viewW;
                 lastViewH = viewH;
                 lastFontSizePx = fontSizePx;
-                lastTopInsetPx = topInsetPx;
-                lastBottomSafeInsetPx = bottomSafeInsetPx;
             }
             lastEffectiveMs = effectiveMs;
 
@@ -1131,7 +1126,9 @@ public final class DanmuSegmentCache implements AutoCloseable {
                         (slot.mode == 1 && !showScroll)
                                 || (slot.mode == 5 && !showTop)
                                 || (slot.mode == 4 && !showBottom);
-                if (modeDisabled || age < 0L || age > slot.durationMs) {
+                // Adaptive row caps constrain new entries only. Hard bounds also retire unsafe rows.
+                if (modeDisabled || slot.lane >= safeRows || age < 0L || age >= slot.durationMs) {
+                    if (slot.lane >= safeRows) clearLane(slot.lane);
                     slot.active = false;
                     slot.id = null;
                     slot.text = null;
@@ -1144,7 +1141,7 @@ public final class DanmuSegmentCache implements AutoCloseable {
             // 2. Admit newly arrived candidates
             int itemCap = Math.max(1, Math.min(MAX_ACTIVE_SLOTS, maxOnScreenItems));
             boolean hasEntryFilter = entryBlockFilter != null && !entryBlockFilter.isEmpty();
-            if (candidates != null) {
+            if (maxRows > 0 && candidates != null) {
                 int n = candidates.size();
                 for (int i = 0; i < n; i++) {
                     DanmuItem item = candidates.get(i);
@@ -1156,7 +1153,7 @@ public final class DanmuSegmentCache implements AutoCloseable {
                     if (mode == 4 && !showBottom) continue;
                     long duration =
                             (mode == 4 || mode == 5) ? PINNED_DURATION_MS : scrollDurationMs;
-                    if (age > duration) continue;
+                    if (age >= duration) continue;
                     if (isTrackedOrDropped(item.id)) continue;
                     if (hasEntryFilter && entryBlockFilter.isBlocked(item.text)) {
                         recordDropped(item.id);
@@ -1168,6 +1165,10 @@ public final class DanmuSegmentCache implements AutoCloseable {
                         continue;
                     }
                     float widthPx = measurer.measureWidth(item.text);
+                    if (!(widthPx > 0f)) {
+                        recordDropped(item.id);
+                        continue;
+                    }
                     int blockedRows = blockedRows(mode, item.timeMs, duration);
                     int lane;
                     if (mode == 5) {
