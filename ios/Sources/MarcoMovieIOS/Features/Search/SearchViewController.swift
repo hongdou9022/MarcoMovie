@@ -727,6 +727,8 @@ public final class SearchViewController: UIViewController,
 
     private var collectionView: UICollectionView!
     private var dataSource: UICollectionViewDiffableDataSource<SearchSection, SearchItem>!
+    private let emptyScroll = UIScrollView()
+    private let emptyAction = UIButton(type:.system)
     private let emptyStateView = UIStackView()
     private let emptyTitleLabel = UILabel()
     private let emptySubtitleLabel = UILabel()
@@ -1015,6 +1017,8 @@ public final class SearchViewController: UIViewController,
         let baseBottom: CGFloat = snapshot.usesBottomFloatingDock ? 96.0 : (isRegular ? 36 : 24)
         let extraSafeBottom: CGFloat = (isDuoLayoutActive == true) ? view.safeAreaInsets.bottom : 0.0
         let bottomInset = max(baseBottom + extraSafeBottom, keyboardBottomOverlap + extraSafeBottom + 12)
+        emptyScroll.contentInset.bottom = bottomInset
+        emptyScroll.verticalScrollIndicatorInsets.bottom = bottomInset
         if abs(collectionView.contentInset.bottom - bottomInset) > 0.5 {
             collectionView.contentInset.bottom = bottomInset
             collectionView.verticalScrollIndicatorInsets.bottom = bottomInset
@@ -1544,20 +1548,57 @@ public final class SearchViewController: UIViewController,
         emptySubtitleLabel.font = MarcoTypography.cardSubtitle
         emptySubtitleLabel.textColor = MarcoColors.secondaryText
         emptySubtitleLabel.textAlignment = .center
-        emptySubtitleLabel.numberOfLines = 3
+        emptyTitleLabel.numberOfLines = 0
+        emptySubtitleLabel.numberOfLines = 0
+        emptyTitleLabel.adjustsFontForContentSizeCategory = true
+        emptySubtitleLabel.adjustsFontForContentSizeCategory = true
 
         emptyStateView.addArrangedSubview(icon)
         emptyStateView.addArrangedSubview(emptyTitleLabel)
         emptyStateView.addArrangedSubview(emptySubtitleLabel)
-        view.addSubview(emptyStateView)
-
-        let guide = view.safeAreaLayoutGuide
+        emptyAction.accessibilityIdentifier = "marco.search.empty.action"
+        emptyAction.addTarget(self,action:#selector(handleEmptyAction),for:.touchUpInside)
+        emptyAction.titleLabel?.font = UIFont.preferredFont(forTextStyle:.body)
+        emptyAction.titleLabel?.adjustsFontForContentSizeCategory = true
+        emptyAction.titleLabel?.numberOfLines = 0
+        emptyStateView.addArrangedSubview(emptyAction)
+        emptyScroll.translatesAutoresizingMaskIntoConstraints = false
+        emptyScroll.contentInsetAdjustmentBehavior = .never
+        emptyScroll.keyboardDismissMode = .onDrag
+        emptyScroll.isHidden = true
+        view.addSubview(emptyScroll)
+        emptyScroll.addSubview(emptyStateView)
+        let guide = emptyScroll.contentLayoutGuide
+        let frame = emptyScroll.frameLayoutGuide
+        let center = emptyStateView.centerYAnchor.constraint(equalTo:guide.centerYAnchor,constant:-32)
+        center.priority = .defaultLow
+        let height = guide.heightAnchor.constraint(equalTo:frame.heightAnchor)
+        height.priority = UILayoutPriority(251)
         NSLayoutConstraint.activate([
-            emptyStateView.centerXAnchor.constraint(equalTo: collectionView.centerXAnchor),
-            emptyStateView.centerYAnchor.constraint(equalTo: collectionView.centerYAnchor, constant: -40),
-            emptyStateView.leadingAnchor.constraint(greaterThanOrEqualTo: guide.leadingAnchor, constant: 32),
-            emptyStateView.trailingAnchor.constraint(lessThanOrEqualTo: guide.trailingAnchor, constant: -32),
+            emptyScroll.topAnchor.constraint(equalTo:collectionView.topAnchor),
+            emptyScroll.bottomAnchor.constraint(equalTo:collectionView.bottomAnchor),
+            emptyScroll.leadingAnchor.constraint(equalTo:collectionView.leadingAnchor),
+            emptyScroll.trailingAnchor.constraint(equalTo:collectionView.trailingAnchor),
+            guide.widthAnchor.constraint(equalTo:frame.widthAnchor),
+            guide.heightAnchor.constraint(greaterThanOrEqualTo:frame.heightAnchor),
+            emptyStateView.topAnchor.constraint(greaterThanOrEqualTo:guide.topAnchor,constant:12),
+            emptyStateView.bottomAnchor.constraint(lessThanOrEqualTo:guide.bottomAnchor,constant:-12),
+            emptyStateView.leadingAnchor.constraint(equalTo:guide.leadingAnchor,constant:20),
+            emptyStateView.trailingAnchor.constraint(equalTo:guide.trailingAnchor,constant:-20),
+            emptyAction.heightAnchor.constraint(greaterThanOrEqualToConstant:48),
+            emptyAction.widthAnchor.constraint(equalTo:emptyStateView.widthAnchor),
+            center,height
         ])
+    }
+
+    @objc private func handleEmptyAction() {
+        if !hasPerformedSearch || (totalSitesToSearch > 0 && failedSitesCount + pendingVerifications.count == 0) {
+            searchBar.becomeFirstResponder()
+        } else if totalSitesToSearch == 0 && !store.isPrivacySpaceUnlocked {
+            navigationController?.pushViewController(CloudTVAccountPanel(store:store),animated:true)
+        } else {
+            startStreamingSearch(query:currentQuery,preserveAiSuggestions:true)
+        }
     }
 
     private func configureDataSource() {
@@ -2558,6 +2599,8 @@ public final class SearchViewController: UIViewController,
             }
 
             let isZeroEmpty = snapshot.numberOfItems == 0
+            emptyScroll.isHidden = !isZeroEmpty
+            emptyAction.setTitle("输入关键词",for:.normal)
             emptyStateView.isHidden = !isZeroEmpty
             if isZeroEmpty {
                 emptyTitleLabel.text = "全站片源一键直达"
@@ -2602,9 +2645,13 @@ public final class SearchViewController: UIViewController,
         }
 
         let isEmptyResults = snapshot.numberOfItems == 0 && !isSearching
+        emptyScroll.isHidden = !isEmptyResults
         emptyStateView.isHidden = !isEmptyResults
         if isEmptyResults {
             let missed = failedSitesCount + pendingVerifications.count
+            let action = totalSitesToSearch == 0 && !store.isPrivacySpaceUnlocked ? "账号与设备"
+                : (missed > 0 || totalSitesToSearch == 0 ? "重新搜索" : "修改关键词")
+            emptyAction.setTitle(action,for:.normal)
             if totalSitesToSearch == 0 {
                 emptyTitleLabel.text = "没有可搜索的片源"
                 emptySubtitleLabel.text = "检查片源分组，或在账号与设备中刷新网站线路。"

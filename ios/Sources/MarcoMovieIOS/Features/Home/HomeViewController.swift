@@ -5285,6 +5285,48 @@ private final class HomeTimeoutRaceGate<T: Sendable>: @unchecked Sendable {
     }
 }
 
+struct CatalogPageProgress {
+    var page = 0
+    var upper = 1
+    var emptyRun = 0
+    var failed = false
+    var hasNext: Bool { page > 0 && page < upper }
+    var canAutoLoad: Bool { hasNext && !failed && emptyRun < 4 }
+
+    mutating func accept(requested: Int, reported: Int, total: Int, added: Int) {
+        page = max(requested,reported)
+        upper = max(page,requested == 1 ? total : max(upper,total))
+        emptyRun = added == 0 ? emptyRun + 1 : 0
+        failed = false
+    }
+}
+
+final class CatalogContinueFooter: UICollectionReusableView {
+    static let kind = "marco.home.catalog.next"
+    let button = UIButton(type:.system)
+    var onTap: (() -> Void)?
+
+    override init(frame:CGRect) {
+        super.init(frame:frame)
+        button.translatesAutoresizingMaskIntoConstraints = false
+        button.titleLabel?.font = UIFont.preferredFont(forTextStyle:.body)
+        button.titleLabel?.adjustsFontForContentSizeCategory = true
+        button.titleLabel?.adjustsFontSizeToFitWidth = true
+        button.titleLabel?.minimumScaleFactor = 0.7
+        button.accessibilityIdentifier = Self.kind
+        button.addTarget(self,action:#selector(nextPage),for:.touchUpInside)
+        addSubview(button)
+        NSLayoutConstraint.activate([
+            button.topAnchor.constraint(equalTo:topAnchor),
+            button.bottomAnchor.constraint(equalTo:bottomAnchor),
+            button.centerXAnchor.constraint(equalTo:safeAreaLayoutGuide.centerXAnchor),
+            button.widthAnchor.constraint(equalTo:safeAreaLayoutGuide.widthAnchor,multiplier:0.9)
+        ])
+    }
+    required init?(coder:NSCoder) { return nil }
+    @objc private func nextPage() { onTap?() }
+}
+
 // MARK: - Home View Controller
 
 public final class HomeViewController: UIViewController,
@@ -5604,6 +5646,8 @@ public final class HomeViewController: UIViewController,
     // Paging, Refresh & Silent Hero Metadata Enrichment State
     private var currentPage = 1
     private var pageCount = 1
+    private var categoryProgress = CatalogPageProgress()
+    private var showsContinueFooter = false
     private var isLoadingMore = false
     private var isRefreshing = false
     private var pullRefreshArmed = false
@@ -6825,6 +6869,8 @@ public final class HomeViewController: UIViewController,
         collectionView.register(CuratedMosaicCardCell.self, forCellWithReuseIdentifier: CuratedMosaicCardCell.reuseIdentifier)
         collectionView.register(HomeCategoryPillCell.self, forCellWithReuseIdentifier: HomeCategoryPillCell.reuseIdentifier)
         collectionView.register(HomeCatalogSkeletonCell.self, forCellWithReuseIdentifier: HomeCatalogSkeletonCell.reuseIdentifier)
+        collectionView.register(CatalogContinueFooter.self,forSupplementaryViewOfKind:CatalogContinueFooter.kind,
+                                withReuseIdentifier:CatalogContinueFooter.kind)
         collectionView.register(HomeCatalogStatusCardCell.self, forCellWithReuseIdentifier: HomeCatalogStatusCardCell.reuseIdentifier)
         collectionView.register(
             ShelfHeaderReusableView.self,
@@ -8336,6 +8382,11 @@ public final class HomeViewController: UIViewController,
             if usesPhysicalDuoInsets && kind != .hero {
                 builtSection.contentInsetsReference = .none
             }
+            if kind == .sourceUpdatesGrid && self.showsContinueFooter {
+                let size = NSCollectionLayoutSize(widthDimension:.fractionalWidth(1),heightDimension:.absolute(56))
+                builtSection.boundarySupplementaryItems.append(NSCollectionLayoutBoundarySupplementaryItem(
+                    layoutSize:size,elementKind:CatalogContinueFooter.kind,alignment:.bottom))
+            }
             return builtSection
         }
     }
@@ -8733,6 +8784,17 @@ public final class HomeViewController: UIViewController,
 
         dataSource.supplementaryViewProvider = { [weak self] collectionView, kind, indexPath in
             guard let self = self else { return nil }
+            if kind == CatalogContinueFooter.kind {
+                let footer = collectionView.dequeueReusableSupplementaryView(ofKind:kind,withReuseIdentifier:kind,
+                                                                             for:indexPath) as! CatalogContinueFooter
+                footer.button.setTitle(self.categoryProgress.failed ? "重试下一页" : "点此继续加载",for:.normal)
+                footer.onTap = { [weak self] in
+                    guard let self, !self.isLoadingMore, self.categoryProgress.hasNext else { return }
+                    self.categoryProgress.emptyRun = 0
+                    self.loadCategory(categoryId:self.selectedCategoryId,filters:self.activeFilters,page:self.currentPage + 1)
+                }
+                return footer
+            }
             if kind == HomeHeroPageIndicatorFooterView.elementKind {
                 guard let footer = collectionView.dequeueReusableSupplementaryView(
                     ofKind: kind,
@@ -10054,6 +10116,8 @@ public final class HomeViewController: UIViewController,
     }
 
     private func loadInitialData(isManualSelection: Bool = false) {
+        categoryProgress = CatalogPageProgress()
+        isLoadingMore = false
         loadTask?.cancel()
         heroEnrichmentTask?.cancel()
         loadGeneration &+= 1
@@ -10239,6 +10303,9 @@ public final class HomeViewController: UIViewController,
         }
         if page == 1 {
             loadTask?.cancel()
+            categoryProgress = CatalogPageProgress()
+            currentPage = 1
+            pageCount = 1
             loadGeneration &+= 1
             isHomeFetchInFlight = true
             catalogLoadState = .loading
@@ -10256,7 +10323,7 @@ public final class HomeViewController: UIViewController,
         loadTask = Task { @MainActor [weak self] in
             guard let self = self else { return }
             defer {
-                self.isLoadingMore = false
+                if self.loadGeneration == generation { self.isLoadingMore = false }
                 if page == 1 && self.loadGeneration == generation {
                     self.isHomeFetchInFlight = false
                     self.endPullRefresh()
@@ -10273,10 +10340,9 @@ public final class HomeViewController: UIViewController,
                     )
                 }
                 guard !Task.isCancelled, self.store.activeSite?.key == expectedSiteKey else { return }
-                if page == 1, self.loadGeneration != generation { return }
-
-                self.currentPage = listing.page
-                self.pageCount = listing.pageCount
+                guard self.loadGeneration == generation, self.selectedCategoryId == categoryId,
+                      self.activeFilters == filters, CloudTVScope.shared.accepts(site.subscriptionId) else { return }
+                let oldCount = self.catalogVideos.count
                 if !listing.filters.isEmpty {
                     self.filtersByCategory.merge(listing.filters) { _, new in new }
                 }
@@ -10288,12 +10354,28 @@ public final class HomeViewController: UIViewController,
                     let merged = Self.deduplicateVideos(listing.videos).filter { !existing.contains($0.id) }
                     self.catalogVideos.append(contentsOf: merged)
                 }
+                let added = self.catalogVideos.count - oldCount
+                self.categoryProgress.accept(requested:page,reported:listing.page,total:listing.pageCount,added:added)
+                self.currentPage = self.categoryProgress.page
+                self.pageCount = self.categoryProgress.upper
+                self.catalogLoadState = self.catalogVideos.isEmpty ? .empty : .loaded
                 self.applySnapshot()
+                if added == 0 && self.categoryProgress.canAutoLoad {
+                    DispatchQueue.main.async { [weak self] in
+                        guard let self, self.loadGeneration == generation, !self.isLoadingMore,
+                              self.categoryProgress.canAutoLoad, self.store.activeSite?.key == expectedSiteKey else { return }
+                        self.loadCategory(categoryId:categoryId,filters:filters,page:self.currentPage + 1)
+                    }
+                }
             } catch {
                 if error is CancellationError || Task.isCancelled {
                     return
                 }
-                if page == 1 && self.loadGeneration == generation {
+                guard self.loadGeneration == generation, self.store.activeSite?.key == expectedSiteKey else { return }
+                if page > 1 {
+                    self.categoryProgress.failed = true
+                    self.applySnapshot()
+                } else {
                     let msg = error.localizedDescription.trimmingCharacters(in: .whitespacesAndNewlines)
                     self.catalogLoadState = .failed(
                         msg.isEmpty ? "当前分类加载失败或响应超时，请重试或切换其他片源。" : msg
@@ -10616,7 +10698,10 @@ public final class HomeViewController: UIViewController,
         } else {
             sourceGridIsStatusCard = false
         }
-        let sourceGridLayoutModeChanged = (sourceGridIsStatusCard != lastSourceGridWasStatusCard)
+        let nextFooter = categoryProgress.hasNext && !store.isSimulatorDemoMode
+        let sourceGridLayoutModeChanged = sourceGridIsStatusCard != lastSourceGridWasStatusCard
+            || nextFooter != showsContinueFooter || categoryProgress.failed
+        showsContinueFooter = nextFooter
         lastSourceGridWasStatusCard = sourceGridIsStatusCard
 
         dataSource.apply(snapshot, animatingDifferences: false)
@@ -11100,6 +11185,7 @@ public final class HomeViewController: UIViewController,
               sections[indexPath.section] == .sourceUpdatesGrid,
               !isLoadingMore,
               currentPage < pageCount,
+              categoryProgress.canAutoLoad,
               (!selectedCategoryId.isEmpty || !activeFilters.isEmpty),
               !store.isSimulatorDemoMode
         else { return }
