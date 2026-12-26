@@ -8,6 +8,32 @@ import (
 	"testing"
 )
 
+func TestFailedUpgradeKeepsLegacyKeys(t *testing.T) {
+	dir := t.TempDir()
+	secrets := loadSecrets(dir, true)
+	delete(secrets, "DRIVE_KEY")
+	raw, err := json.Marshal(secrets)
+	check(err)
+	path := filepath.Join(dir, "secrets.json")
+	check(os.WriteFile(path, raw, 0600))
+	dbPath := filepath.Join(dir, "cloudtv.sqlite")
+	db := connect(dbPath)
+	exec(db, "CREATE TABLE go_migrations(name TEXT PRIMARY KEY, checksum TEXT NOT NULL)")
+	exec(db, "INSERT INTO go_migrations VALUES('0001_cloudtv.sql','changed')")
+	check(db.Close())
+	defer func() {
+		if got := recover(); got != "migration history mismatch: 0001_cloudtv.sql" {
+			t.Fatalf("unexpected startup error: %v", got)
+		}
+		after, err := os.ReadFile(path)
+		check(err)
+		if string(after) != string(raw) {
+			t.Fatal("failed migration rewrote the four-key file")
+		}
+	}()
+	check(openDatabase(dbPath, "../web/migrations", loadSecrets(dir, true)).Close())
+}
+
 func TestLegacySecretsAddOnlyDriveKey(t *testing.T) {
 	dir := t.TempDir()
 	old := loadSecrets(dir, true)
@@ -16,7 +42,7 @@ func TestLegacySecretsAddOnlyDriveKey(t *testing.T) {
 	data, err := json.Marshal(old)
 	check(err)
 	check(os.WriteFile(path, data, 0600))
-	db := openDatabase(filepath.Join(dir, "cloudtv.sqlite"), "../web/migrations")
+	db := openDatabase(filepath.Join(dir, "cloudtv.sqlite"), "../web/migrations", loadSecrets(dir, true))
 	check(db.Close())
 	upgraded := loadSecrets(dir, true)
 	if len(upgraded["DRIVE_KEY"]) == 0 {
@@ -34,6 +60,7 @@ func TestLegacySecretsAddOnlyDriveKey(t *testing.T) {
 }
 
 func TestLegacySecretsRequireOriginalDriveKey(t *testing.T) {
+	t.Setenv("DRIVE_KEY", "")
 	dir := t.TempDir()
 	secrets := loadSecrets(dir, true)
 	delete(secrets, "DRIVE_KEY")
@@ -41,9 +68,11 @@ func TestLegacySecretsRequireOriginalDriveKey(t *testing.T) {
 	check(err)
 	path := filepath.Join(dir, "secrets.json")
 	check(os.WriteFile(path, data, 0600))
-	db := openDatabase(filepath.Join(dir, "cloudtv.sqlite"), "../web/migrations")
+	db := openDatabase(filepath.Join(dir, "cloudtv.sqlite"), "../web/migrations", nil)
 	exec(db, "INSERT INTO users(id,username,role,password_hash,created_at) VALUES('old','old','vip','unused',0)")
 	exec(db, "INSERT INTO account_drive_settings VALUES('old',1,'existing-envelope',0)")
+	exec(db, "DELETE FROM go_upgrades")
+	exec(db, "INSERT INTO targets(id,revision,published) VALUES('default',8,8)")
 	check(db.Close())
 	defer func() {
 		if got := recover(); got != "encrypted drive data exists without DRIVE_KEY; restore its original key" {
@@ -54,8 +83,14 @@ func TestLegacySecretsRequireOriginalDriveKey(t *testing.T) {
 		if string(after) != string(data) {
 			t.Fatal("modified key file after refusing missing key")
 		}
+		reopened := connect(filepath.Join(dir, "cloudtv.sqlite"))
+		defer reopened.Close()
+		if one(reopened, "SELECT 1 FROM go_upgrades") != nil || one(reopened, "SELECT 1 FROM outbox") != nil ||
+			one(reopened, "SELECT 1 FROM targets WHERE id='default' AND revision=8 AND published=8") == nil {
+			t.Fatal("refused key upgrade committed the migration marker or a publication")
+		}
 	}()
-	loadSecrets(dir, true)
+	check(openDatabase(filepath.Join(dir, "cloudtv.sqlite"), "../web/migrations", loadSecrets(dir, true)).Close())
 }
 
 func newTestServer(t *testing.T) *Server {
@@ -63,7 +98,7 @@ func newTestServer(t *testing.T) *Server {
 	dir := t.TempDir()
 	env := loadSecrets(dir, true)
 	env["LIBRARY_SYNC_ENABLED"] = "1"
-	db := openDatabase(filepath.Join(dir, "cloudtv.sqlite"), "../web/migrations")
+	db := openDatabase(filepath.Join(dir, "cloudtv.sqlite"), "../web/migrations", env)
 	t.Cleanup(func() { db.Close() })
 	return &Server{DB: db, Env: env}
 }
@@ -71,7 +106,7 @@ func TestPersistence(t *testing.T) {
 	dir := t.TempDir()
 	env := loadSecrets(dir, true)
 	path := filepath.Join(dir, "cloudtv.sqlite")
-	db := openDatabase(path, "../web/migrations")
+	db := openDatabase(path, "../web/migrations", env)
 	exec(db, "INSERT INTO tags VALUES('one','tag','tag')")
 	check(db.Close())
 	again := loadSecrets(dir, true)
@@ -80,7 +115,7 @@ func TestPersistence(t *testing.T) {
 			t.Fatal("lost key", k)
 		}
 	}
-	db = openDatabase(path, "../web/migrations")
+	db = openDatabase(path, "../web/migrations", again)
 	defer db.Close()
 	if one(db, "SELECT name FROM tags WHERE id='one'")["name"] != "tag" {
 		t.Fatal("data lost")
@@ -116,7 +151,7 @@ func TestUpgradeFromGo0013(t *testing.T) {
 	check(db.Close())
 
 	for pass := 1; pass <= 2; pass++ {
-		db = openDatabase(path, dir)
+		db = openDatabase(path, dir, nil)
 		if len(rows(db, "SELECT name FROM go_migrations")) != len(files) ||
 			one(db, "SELECT 1 FROM targets WHERE id='existing' AND revision=9") == nil ||
 			one(db, "SELECT 1 FROM outbox WHERE entity='existing' AND revision=9 AND kind='publish'") == nil {
@@ -160,7 +195,7 @@ func TestUpgradeFromGo0015(t *testing.T) {
 	exec(db, "INSERT INTO snapshots VALUES('default',8,'snapshots/legacy',?,0)", digest(body))
 	check(db.Close())
 
-	db = openDatabase(path, dir)
+	db = openDatabase(path, dir, nil)
 	if one(db, "SELECT 1 FROM targets WHERE id='default' AND revision=9 AND published=8") == nil ||
 		one(db, "SELECT 1 FROM outbox WHERE kind='publish' AND entity='default' AND revision=9") == nil {
 		t.Fatal("legacy snapshot wasn't scheduled for republishing")
@@ -179,7 +214,7 @@ func TestUpgradeFromGo0015(t *testing.T) {
 		t.Fatalf("legacy snapshot still contains duplicate lines: %v", sites)
 	}
 	check(db.Close())
-	db = openDatabase(path, dir)
+	db = openDatabase(path, dir, nil)
 	defer db.Close()
 	if one(db, "SELECT 1 FROM targets WHERE id='default' AND revision=9 AND published=9") == nil || one(db, "SELECT 1 FROM outbox WHERE kind='publish'") != nil {
 		t.Fatal("restart unexpectedly scheduled a second republish")
@@ -191,7 +226,7 @@ func TestMergedMigrationHistoryMismatch(t *testing.T) {
 		t.Run(change, func(t *testing.T) {
 			const dir = "../web/migrations"
 			path := filepath.Join(t.TempDir(), "cloudtv.sqlite")
-			db := openDatabase(path, dir)
+			db := openDatabase(path, dir, nil)
 			exec(db, "UPDATE go_migrations SET "+change+" WHERE name='0012_tv_login.sql'")
 			check(db.Close())
 			defer func() {
@@ -199,7 +234,7 @@ func TestMergedMigrationHistoryMismatch(t *testing.T) {
 					t.Fatalf("unexpected result for %s: %v", change, got)
 				}
 			}()
-			check(openDatabase(path, dir).Close())
+			check(openDatabase(path, dir, nil).Close())
 		})
 	}
 }

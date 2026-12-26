@@ -1,58 +1,16 @@
-// Use a disposable Compose project, or --local for the same checks without Docker.
-import { execFileSync, spawn } from 'node:child_process';
-import { randomBytes } from 'node:crypto';
-import { once } from 'node:events';
-import { mkdtempSync, rmSync } from 'node:fs';
-import { tmpdir } from 'node:os';
-import { join, resolve } from 'node:path';
-import { createInterface } from 'node:readline';
+// Build a disposable Compose project, or --local for the same checks without Docker.
 import assert from 'node:assert/strict';
+import { randomBytes } from 'node:crypto';
 import { setTimeout as wait } from 'node:timers/promises';
+import { fingerprints, legacy, verifyUpgrade } from './docker-fixtures.mjs';
+import { smoke } from './docker-harness.mjs';
 
-const project = 'cloudtvgo-qa-' + randomBytes(10).toString('hex');
-const compose = resolve(import.meta.dirname, 'compose.yaml');
 const local = process.argv.includes('--local');
-let dir, program, child, env;
-async function stopLocal() {
-  if (child && child.exitCode === null && child.signalCode === null) {
-    const exited = once(child, 'exit');
-    child.kill();
-    await exited;
-  }
-}
-async function startLocal() {
-  if (!dir) {
-    dir = mkdtempSync(join(tmpdir(), 'cloudtv-go-smoke-'));
-    program = join(dir, process.platform === 'win32' ? 'smoke.exe' : 'smoke');
-    execFileSync('go', ['build','-o',program,'.'], {cwd:import.meta.dirname,stdio:'inherit'});
-    env = {...process.env, DATA_DIR:dir, LISTEN_ADDR:'127.0.0.1:0', PUBLIC_ORIGIN:'',
-      ADMIN_DIR:resolve(import.meta.dirname,'../web/dist/admin'), MIGRATIONS_DIR:resolve(import.meta.dirname,'../web/migrations'),
-      LIBRARY_SYNC_ENABLED:'1', LIBRARY_IDENTITY_ENABLED:'0', LIBRARY_IDENTITY_ACCOUNTS:''};
-    for (const key of ['BOOTSTRAP_SECRET','LIBRARY_PAGE_SECRET','CATALOG_KEY','METADATA_KEY','DRIVE_KEY','UC_TV_CLIENT_ID','UC_TV_SIGN_KEY']) delete env[key];
-  }
-  await stopLocal();
-  child = spawn(program, [], {cwd:dir,env,stdio:['ignore','ignore','pipe']});
-  const output = createInterface({input:child.stderr});
-  for await (const line of output) {
-    const listening = line.match(/CloudTV listening on (127\.0\.0\.1:\d+)$/);
-    if (listening) return 'http://' + listening[1];
-    console.error(line);
-  }
-  throw Error('Local smoke server failed to start');
-}
-function docker(...args) {
-  return execFileSync('docker', ['compose', '-p', project, '-f', compose, ...args], {
-    encoding: 'utf8',
-    env: {...process.env, BIND_ADDRESS:'127.0.0.1', PORT:'0', PUBLIC_ORIGIN:'',
-      LIBRARY_SYNC_ENABLED:'1', LIBRARY_IDENTITY_ENABLED:'0', LIBRARY_IDENTITY_ACCOUNTS:''}
-  }).trim();
-}
-const secret = () => local ? execFileSync(program,['bootstrap-secret'],{cwd:dir,env,encoding:'utf8'}).trim()
-  : docker('exec', '-T', 'cloudtv', '/cloudtv', 'bootstrap-secret');
-const address = () => 'http://' + docker('port', 'cloudtv', '8080');
+assert.ok(process.argv.slice(2).every(arg => arg === '--local'), 'Usage: node docker-smoke.mjs [--local]');
+const get = (url, options) => fetch(url, {redirect:'error', signal:AbortSignal.timeout(10000), ...options});
 const account = {username:'smoke-admin', password:randomBytes(20).toString('hex')};
 const member = {username:'smoke-vip', password:randomBytes(20).toString('hex')};
-const driveCredential = 'ct45-smoke-' + randomBytes(20).toString('hex');
+const driveCredential = 'ct57-smoke-' + randomBytes(20).toString('hex');
 let origin, session;
 async function request(path, body, auth = session, status = 200, options = {}) {
   const headers = {'Content-Type':'application/json', ...options.headers};
@@ -64,7 +22,7 @@ async function request(path, body, auth = session, status = 200, options = {}) {
     headers.Origin = origin;
     headers['X-CSRF-Token'] = auth.csrf;
   }
-  const r = await fetch(origin + '/api/v2/' + path, {
+  const r = await get(origin + '/api/v2/' + path, {
     method:options.method || (body === undefined ? 'GET' : 'POST'),
     headers, body:JSON.stringify(body)
   });
@@ -91,13 +49,12 @@ async function browserLogin(credentials) {
 }
 async function login() {
   const data = await api('auth/login', {...member, clientKind:'android_phone', installationId:'phone-test'}, null);
-  session = data.accessToken;
-  assert.ok(session);
+  assert.ok(data.accessToken);
   assert.ok(data.deviceId);
   assert.equal(data.user.role, 'vip');
   return data;
 }
-async function checkChannels(adminWeb, memberWeb) {
+async function checkChannels(adminWeb, memberWeb, upgraded = false) {
   assert.equal((await api('me', undefined, adminWeb)).role, 'admin');
   assert.equal((await api('me', undefined, memberWeb)).role, 'vip');
   assert.equal((await api('me')).role, 'vip');
@@ -105,7 +62,9 @@ async function checkChannels(adminWeb, memberWeb) {
   assert.ok(browserToken);
   await api('me', undefined, browserToken, 401);
   await api('me', undefined, {cookie:'__Host-ct-session=' + session}, 401);
-  assert.deepEqual(await api('me/devices', undefined, adminWeb), []);
+  await api('admin/recycle-bin', undefined, memberWeb, 403);
+  const devices = await api('me/devices', undefined, adminWeb);
+  assert.deepEqual(devices.map(d => [d.id,d.revoked]), upgraded ? [['old-tv',1]] : []);
   await api('me/drive-settings', undefined, adminWeb, 403);
   await api('me/drive-settings', undefined, session, 403);
   await api('me/drive-settings/device', undefined, memberWeb, 403);
@@ -113,15 +72,33 @@ async function checkChannels(adminWeb, memberWeb) {
   await api('admin/users', undefined, session, 403);
 }
 
-try {
-  if (!local) docker('up', '--no-build', '-d', '--wait', '--wait-timeout', '40');
-  origin = local ? await startLocal() : address();
-  const bootstrap = secret();
-  const entry = await (await fetch(origin)).text();
+async function saveDrive(web) {
+  const saved = await api('me/drive-settings', {revision:0, drives:{ali:driveCredential}},
+    web, 200, {method:'PATCH'});
+  assert.equal(saved.drives.ali.configured, true);
+  assert.ok(!JSON.stringify(saved).includes(driveCredential), 'browser response disclosed the credential');
+  assert.ok((await api('me/drive-settings/device')).drives.ali === driveCredential);
+}
+
+async function published(revision) {
+  for (let i = 0; i < 60; i++) {
+    const state = await api('me/subscription');
+    assert.equal(state.revision, revision);
+    if (state.publishedRevision === revision) return;
+    await wait(300);
+  }
+  throw Error('Publication timed out for revision ' + revision);
+}
+
+await smoke(local, async app => {
+  app.create('fresh');
+  origin = await app.start();
+  const bootstrap = app.secret(origin);
+  const entry = await (await get(origin)).text();
   assert.ok(entry.includes('CloudTV'));
   const assets = [...entry.matchAll(/(?:href|src)="(\/assets\/[^"]+)"/g)];
   assert.ok(assets.length >= 2);
-  for (const [,path] of assets) assert.equal((await fetch(origin + path)).status, 200);
+  for (const [,path] of assets) assert.equal((await get(origin + path)).status, 200);
   assert.equal((await api('bootstrap/status')).initialized, false);
   await api('bootstrap', account, bootstrap, 201);
   const rejected = await api('auth/login', {...account, clientKind:'android_phone', installationId:'admin-must-not-bind'}, null, 403);
@@ -129,9 +106,16 @@ try {
   const adminWeb = await browserLogin(account);
   await api('admin/users', {...member, role:'vip'}, adminWeb, 201);
   const memberWeb = await browserLogin(member);
-  await login();
+  session = (await login()).accessToken;
   await checkChannels(adminWeb, memberWeb);
-  await api('admin/sites', {site:{name:'Smoke',type:1,api:'https://media.example.invalid/test'}}, adminWeb);
+  await api('me/settings/bootstrap', {fields:{gestures:false, playbackSpeed:1.5}});
+  const preferences = await api('me/settings/android_phone');
+  assert.equal(preferences.fields.playbackSpeed, 1.5);
+  const site = {name:'Smoke',type:1,api:'https://media.example.invalid/test'};
+  const primary = await api('admin/sites', {site, ordinal:1}, adminWeb);
+  const alias = await api('admin/custom-lines', {site:{...site, name:'Alias'}, ordinal:2}, adminWeb);
+  const archived = await api('admin/custom-lines', {site:{...site, name:'Archived'}, ordinal:23}, adminWeb);
+  await api('admin/custom-lines/' + archived.id, undefined, adminWeb, 200, {method:'DELETE'});
   const media = await request('me/media-settings/device');
   const mediaTag = media.headers.get('etag');
   assert.match(mediaTag, /^"media-3-[a-f0-9]{64}"$/);
@@ -142,52 +126,101 @@ try {
   assert.equal((await stale.json()).tmdb.mode, 'disabled');
   await request('me/media-settings/device', undefined, session, 304, {headers:{'If-None-Match':mediaTag}});
   const metadata = await api('me/media-settings', undefined, adminWeb);
-  const savedMetadata = await api('me/media-settings', {revision:metadata.revision, tmdb:{mode:'disabled', apiKey:null}},
+  const mediaKey = randomBytes(16).toString('hex');
+  const savedMetadata = await api('me/media-settings', {revision:metadata.revision, tmdb:{mode:'enabled', apiKey:mediaKey}},
     adminWeb, 200, {method:'PATCH'});
   const inherited = await request('me/media-settings/device', undefined, session, 200, {headers:{'If-None-Match':mediaTag}});
   assert.notEqual(inherited.headers.get('etag'), mediaTag, 'administrator revision must invalidate member metadata');
   assert.equal((await inherited.json()).revision, savedMetadata.revision);
-  const drives = await api('me/drive-settings', undefined, memberWeb);
-  const savedDrives = await api('me/drive-settings', {revision:drives.revision, drives:{ali:driveCredential}},
-    memberWeb, 200, {method:'PATCH'});
-  assert.equal(savedDrives.drives.ali.configured, true);
-  assert.ok(!JSON.stringify(savedDrives).includes(driveCredential), 'browser response must not disclose the credential');
-  const deviceDrives = await api('me/drive-settings/device');
-  assert.equal(deviceDrives.drives.ali, driveCredential);
+  await saveDrive(memberWeb);
   const link = new URL((await api('me/subscription/rotate', {})).url);
   assert.equal(link.origin, origin);
-  if (!local) docker('restart', 'cloudtv');
-  origin = local ? await startLocal() : address();
-  for (let i=0; i<40; i++) {
-    try { if ((await fetch(origin + '/health')).ok) break; } catch {}
-    await wait(250);
+  const pending = await api('me/subscription');
+  assert.ok(pending.revision > pending.publishedRevision, 'expected queued publication before restart');
+
+  async function persisted(revision, {upgraded = false, hasArchive = true} = {}) {
+    assert.ok(bootstrap === app.secret(origin));
+    assert.equal((await api('bootstrap/status')).initialized, true);
+    assert.equal((await api('me')).username, member.username);
+    await checkChannels(adminWeb, memberWeb, upgraded);
+    assert.deepEqual(await api('me/settings/android_phone'), preferences);
+    const media = await api('me/media-settings/device');
+    assert.equal(media.revision, savedMetadata.revision);
+    assert.ok(media.tmdb.apiKey === mediaKey);
+    assert.ok((await api('me/drive-settings/device')).drives.ali === driveCredential);
+    assert.equal((await api('me/drive-settings', undefined, memberWeb)).drives.ali.configured, true);
+    const bin = await api('admin/recycle-bin', undefined, adminWeb);
+    assert.deepEqual(bin.items.map(row => [row.id, row.ordinal]), hasArchive ? [[archived.id,23]] : []);
+    await published(revision);
+    const cfg = await api('me/subscription/config');
+    assert.equal(cfg.sites.length, 1);
+    assert.equal(cfg.sites[0].name, 'Smoke');
+    assert.equal(cfg.sites[0].key, 'ct_' + primary.id);
+    assert.deepEqual(cfg.sites[0].ctAlternates, ['ct_' + alias.id]);
+    const shared = await get(origin + link.pathname);
+    assert.equal(shared.headers.get('x-cloudtv-revision'), String(revision));
+    assert.deepEqual(await shared.json(), cfg);
+    const unchanged = await get(origin + link.pathname, {headers:{'If-None-Match':shared.headers.get('etag')}});
+    assert.equal(unchanged.status, 304);
+    const caps = await api('me/capabilities');
+    assert.equal(caps.librarySync.enabled, true);
+    assert.equal(caps.libraryIdentity.enabled, false);
   }
-  assert.ok(bootstrap === secret());
-  assert.equal((await api('bootstrap/status')).initialized, true);
-  assert.equal((await api('me')).username, member.username);
-  await checkChannels(adminWeb, memberWeb);
-  const restoredDrives = await api('me/drive-settings/device');
-  assert.deepEqual(restoredDrives, deviceDrives, 'saved DRIVE_KEY must still decrypt the member credential after restart');
-  assert.equal((await api('me/drive-settings', undefined, memberWeb)).drives.ali.configured, true);
-  assert.equal((await api('me/media-settings/device')).revision, savedMetadata.revision);
-  await login();
-  for (let i=0; i<50; i++) {
-    if ((await api('me/subscription')).publishedRevision > 0) break;
-    await wait(300);
+
+  origin = await app.start('restart');
+  await persisted(pending.revision);
+  const fresh = await app.backup();
+  console.log('PASS', local ? 'local Go' : 'Compose', 'fresh install, restart, assets, HTTP sessions, settings, media, drive, queued publication and private link');
+
+  for (const version of ['0013','0015']) {
+    const seed = app.fixture();
+    const before = legacy(seed, fresh, version);
+    app.create('upgrade-' + version, app.pack(seed));
+    const backup = await app.backup();
+    assert.deepEqual(fingerprints(backup), fingerprints(seed));
+    origin = await app.start();
+    await api('me', undefined, before.adminToken, 401);
+    if (version === '0013') await saveDrive(memberWeb);
+    await persisted(9, {upgraded:true, hasArchive:version === '0015'});
+    origin = await app.start('recreate');
+    await persisted(9, {upgraded:true, hasArchive:version === '0015'});
+    if (before.qr) {
+      const {id, credential} = before.qr;
+      const qr = 'me/drive-settings/qr/';
+      assert.deepEqual(await api(qr + 'poll', {id}, memberWeb), {status:'confirmed'});
+      const saved = await api(qr + 'save', {id}, memberWeb);
+      assert.ok(!JSON.stringify(saved).includes(credential));
+      await api(qr + 'save', {id}, memberWeb, 410);
+      origin = await app.start('restart');
+      assert.ok((await api('me/drive-settings/device')).drives['123'] === credential);
+      await persisted(9, {upgraded:true});
+      console.log('PASS simulated 123 grant across recreation, single-use save, device read after restart');
+    }
+    verifyUpgrade(await app.backup(), before, 9);
+    console.log('PASS', version, 'upgrade, restart/recreate, migrations, original keys, administrator revocation, immutable r8 and deduplicated r9');
+
+    // Restore to another empty project. Compare every file before the new
+    // binary is allowed to touch it, then repeat the upgrade and HTTP reads.
+    app.create('restore-' + version, app.pack(backup));
+    assert.deepEqual(fingerprints(await app.backup()), fingerprints(seed));
+    origin = await app.start();
+    if (version === '0013') await saveDrive(memberWeb);
+    await persisted(9, {upgraded:true, hasArchive:version === '0015'});
+    if (version === '0015') {
+      const restored = await api('me/drive-settings/device');
+      assert.equal(restored.revision, 1);
+      assert.equal('123' in restored.drives, false);
+      const restore = 'admin/recycle-bin/' + archived.id + '/restore';
+      await api(restore + '?removedAt=0', {}, adminWeb, 409);
+      assert.equal((await api(restore, {}, adminWeb)).id, archived.id);
+      origin = await app.start('restart');
+      const active = await api('admin/custom-lines', undefined, adminWeb);
+      assert.ok(active.some(row => row.id === archived.id && row.ordinal === 23));
+      assert.deepEqual((await api('admin/recycle-bin', undefined, adminWeb)).items, []);
+      console.log('PASS recycle bin stale restore rejected, original ID and ordinal restored after restart');
+    }
+    await login();
+    await app.stop();
+    console.log('PASS', version, 'cold rollback, byte comparison, repeat upgrade and login');
   }
-  const cfg = await api('me/subscription/config');
-  assert.equal(cfg.sites[0].name, 'Smoke');
-  const shared = await fetch(origin + link.pathname);
-  assert.deepEqual(await shared.json(), cfg);
-  const unchanged = await fetch(origin + link.pathname, {headers:{'If-None-Match':shared.headers.get('etag')}});
-  assert.equal(unchanged.status, 304);
-  const caps = await api('me/capabilities');
-  assert.equal(caps.librarySync.enabled, true);
-  assert.equal(caps.libraryIdentity.enabled, false);
-  console.log('PASS', local ? 'local Go' : 'Compose', 'restart, assets, admin web-only, VIP sessions, channel separation, DRIVE_KEY, media-3 ETag, publication, private link and library gates');
-} finally {
-  if (local) {
-    await stopLocal();
-    if (dir) rmSync(dir,{recursive:true,force:true,maxRetries:5});
-  } else docker('down', '--volumes');
-}
+});
