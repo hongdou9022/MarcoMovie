@@ -696,6 +696,9 @@ class CatPawHost {
       final storage = storageOverride ??
           _boundStorage ??
           StorageService(await SharedPreferences.getInstance());
+      // Website authorizations are read on demand. They must never replace
+      // the user's local config files, even on a background plugin refresh.
+      if (storage.windowsCatalog?.drives.isNotEmpty == true) return 0;
       final snap = _extractPanSnapshot(storage);
       final quarkCookie = snap.quarkCookie;
       final ucCookie = snap.ucCookie;

@@ -154,6 +154,16 @@ class DanmuActiveEntry {
 
 /// Collision-free linear kinematics danmu lane allocator (`>= 24px` right-entry & tail-exit gap).
 class DanmuLayoutEngine {
+  DanmuLayoutEngine({this.avoidMixedOverlap=false});
+  final bool avoidMixedOverlap;
+  int _physicalRows=0;
+  bool _occupied(int row,int startMs,{bool pinned=false}){
+    if(!avoidMixedOverlap)return false;
+    final bottom=_physicalRows-1-row;
+    if(row<0||bottom<0)return true;
+    if(row<maxSupportedLanes&&(_topPinnedUntilMs[row]>startMs||(pinned&&_tailExitTimeMs[row]>startMs)))return true;
+    return bottom<maxSupportedLanes&&_bottomPinnedUntilMs[bottom]>startMs;
+  }
   static const int minRows = 2;
   static const int maxSupportedLanes = 24;
   static const double clearancePx = 24.0;
@@ -239,7 +249,7 @@ class DanmuLayoutEngine {
     final vCurr = (viewWidth + textWidth) / durationMs;
     final arriveLeftMs = startMs + (viewWidth / vCurr);
     for (var r = 0; r < rows; r++) {
-      if (startMs < _entryClearTimeMs[r]) continue;
+      if (_occupied(r,startMs) || startMs < _entryClearTimeMs[r]) continue;
       if (vCurr > _prevVelocity[r] && arriveLeftMs < _tailExitTimeMs[r]) {
         continue;
       }
@@ -254,6 +264,7 @@ class DanmuLayoutEngine {
   int allocateTopLane(int startMs, int maxRows) {
     final rows = maxRows.clamp(minRows, maxSupportedLanes);
     for (var r = 0; r < rows; r++) {
+      if (_occupied(r,startMs,pinned:true)) continue;
       if (_topPinnedUntilMs[r] < 0 || startMs >= _topPinnedUntilMs[r]) {
         _topPinnedUntilMs[r] = startMs + pinnedDurationMs;
         return r;
@@ -265,6 +276,7 @@ class DanmuLayoutEngine {
   int allocateBottomLane(int startMs, int maxRows) {
     final rows = maxRows.clamp(minRows, maxSupportedLanes);
     for (var r = 0; r < rows; r++) {
+      if (_occupied(_physicalRows-1-r,startMs,pinned:true)) continue;
       if (_bottomPinnedUntilMs[r] < 0 || startMs >= _bottomPinnedUntilMs[r]) {
         _bottomPinnedUntilMs[r] = startMs + pinnedDurationMs;
         return r;
@@ -300,6 +312,7 @@ class DanmuLayoutEngine {
       return;
     }
 
+    _physicalRows=((viewHeight-topInset-math.max(minBottomSafeInset,bottomSafeInset))/(fontSize*lineHeightFactor)).floor();
     final maxRows = computeMaxRows(
       viewHeight: viewHeight,
       topInset: topInset,
@@ -613,7 +626,7 @@ class DanmuClockInterpolator {
 
 class _DanmuLayerState extends State<DanmuLayer>
     with SingleTickerProviderStateMixin, WidgetsBindingObserver {
-  final DanmuLayoutEngine _layoutEngine = DanmuLayoutEngine();
+  final DanmuLayoutEngine _layoutEngine = DanmuLayoutEngine(avoidMixedOverlap:!kIsWeb&&defaultTargetPlatform==TargetPlatform.windows);
   final DanmuTextPainterPool _painterPool = DanmuTextPainterPool();
   final ValueNotifier<int> _frameTick = ValueNotifier<int>(0);
   late final DanmuClockInterpolator _clock;
@@ -807,7 +820,7 @@ class _DanmuLayerState extends State<DanmuLayer>
     final effectiveMs =
         DanmuSegmentCache.computeEffectiveMs(rawPosMs, widget.settings.timeOffsetMs);
     if (effectiveMs < 0) return const <DanmuItem>[];
-    final minTimeMs = effectiveMs - DanmuSegmentCache.maxCommentLifetimeMs;
+    final minTimeMs = effectiveMs - DanmuSegmentCache.visibleLifetimeMs;
     var lo = 0;
     var hi = widget.items.length;
     while (lo < hi) {

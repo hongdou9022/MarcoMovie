@@ -5,6 +5,7 @@ import 'dart:math';
 
 import 'package:crypto/crypto.dart';
 import 'windows_catalog.dart';
+import 'desktop_webview_js_bridge.dart';
 import 'windows_library.dart';
 
 import 'models.dart';
@@ -98,11 +99,26 @@ class CloudTvWindows {
   String get _snapshot => 'windows-catalog-$_owner.json';
   Future<void> _attach() async {
     if (!loggedIn) {
-      if (catalog != null) storage.useWindowsCatalog(null);
+      if (catalog != null) {
+        storage.useWindowsCatalog(null);
+        await DesktopWebViewJsBridge.instance.selectWindowsAccount('');
+      }
       return;
     }
     if (catalog?.owner == _owner) return;
+    await DesktopWebViewJsBridge.instance.selectWindowsAccount(_owner);
     final profile = WindowsCatalog(_owner);
+    final journal = 'windows-routes-$_owner.json';
+    profile.routes.save = (data) => storage.writeWindowsCache(journal, data);
+    try {
+      final f = File('${storage.dataDirectory.path}/$journal');
+      if (await f.exists()) {
+        final rows = jsonDecode(await f.readAsString())['samples'] as List;
+        profile.routes.samples =
+            rows.whereType<Map<String, dynamic>>().take(600).toList();
+      }
+    } catch (_) {}
+    unawaited(profile.routes.refresh());
     try {
       final file = File('${storage.dataDirectory.path}/$_snapshot');
       if (await file.exists()) {
@@ -173,6 +189,7 @@ class CloudTvWindows {
     _active = null;
     storage.useWindowsCatalog(null);
     await _persist();
+    await DesktopWebViewJsBridge.instance.selectWindowsAccount('');
   }
 
   Future<void> _load() async {

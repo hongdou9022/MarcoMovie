@@ -1116,6 +1116,7 @@ class StorageService {
   }
   String get cardSubtitleMode =>
       _prefs.getString(keyCardSubtitleMode) ?? 'remarks';
+  bool get windowsAutomaticQuality => !_prefs.containsKey(keyPreferredQuality)||preferredQuality=='auto';
   String get preferredQuality =>
       _prefs.getString(keyPreferredQuality) ?? '4k_netdisk';
   bool get autoHardwareQualityEnabled =>

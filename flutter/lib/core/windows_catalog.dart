@@ -3,11 +3,13 @@ import 'package:crypto/crypto.dart';
 import 'artwork/hero_artwork_coordinator.dart';
 import 'cms_parser.dart';
 import 'models.dart';
+import 'windows_routes.dart';
 
 /// The device snapshot is separate from manual imports, backups and LAN sync.
 class WindowsCatalog {
   WindowsCatalog(this.owner);
   final String owner;
+  final routes = WindowsRoutes();
   String get subscription => 'cloudtv-managed:$owner';
   String get prefix => 'ct@$owner@';
   CmsConfig config = const CmsConfig();
@@ -122,6 +124,9 @@ class WindowsCatalog {
         rules: parsed.rules,
         ads: parsed.ads,
         spider: parsed.spider);
+    for (final site in config.sites) {
+      WindowsRoutes.owners[site] = routes;
+    }
     body = raw;
     etag = tag;
     liveInfo

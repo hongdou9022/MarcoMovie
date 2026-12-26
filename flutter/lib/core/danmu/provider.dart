@@ -155,6 +155,15 @@ class DanmuItem {
   }
 }
 
+/// Sample the entire sorted window, including its last timestamp, even when a
+/// provider returns the comments in descending order.
+List<DanmuItem> spreadDanmu(List<DanmuItem> sorted,int cap){
+  if(cap<=0)return const [];
+  if(sorted.length<=cap)return sorted;
+  if(cap==1)return [sorted.first];
+  return List.generate(cap,(i)=>sorted[i*(sorted.length-1)~/(cap-1)],growable:false);
+}
+
 abstract class DanmuProvider {
   Future<List<DanmuCandidate>> matchOrSearch(
     DanmuMatchQuery query, {

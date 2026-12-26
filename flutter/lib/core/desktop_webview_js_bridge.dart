@@ -326,6 +326,19 @@ class DesktopWebViewJsBridge {
     } catch (_) {}
   }
 
+  Future<void> selectWindowsAccount(String digest) async {
+    if (!_isPlatformSupported) return;
+    if (digest.isNotEmpty && !RegExp(r'^[a-f0-9]{64}$').hasMatch(digest)) {
+      throw const FormatException('无效的账号标识');
+    }
+    await closeAll();
+    try {
+      await _channel.invokeMethod<bool>('setAccountScope',digest);
+    } on MissingPluginException {
+      // Widget tests and runners without the optional WebView2 host.
+    }
+  }
+
   Future<void> closeAll() async {
     final server = _proxyServer;
     _proxyServer = null;

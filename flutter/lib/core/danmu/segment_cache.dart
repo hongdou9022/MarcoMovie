@@ -1,6 +1,7 @@
 // Copyright (C) 2026 Pilipala. SPDX-License-Identifier: GPL-3.0-only
 import 'dart:async';
 import 'dart:collection';
+import 'dart:io' show Platform;
 import 'dart:math' as math;
 
 import 'package:flutter/foundation.dart';
@@ -24,6 +25,8 @@ class _RefreshFlight {
 class DanmuSegmentCache extends ChangeNotifier {
   static const int windowDurationMs = 30000;
   static const int maxCommentLifetimeMs = 12000;
+  static int get visibleLifetimeMs=>Platform.isWindows?15200:maxCommentLifetimeMs;
+  int? _lastRawMs;
   static const int prefetchOffsetMs = 18000;
   static const int maxCachedWindows = 24;
   static const int maxWindowItems = 1500;
@@ -113,7 +116,11 @@ class DanmuSegmentCache extends ChangeNotifier {
   }
 
   void setTimeOffsetMs(int offsetMs) {
+    final previous=_timeOffsetMs;
     _timeOffsetMs = offsetMs.clamp(-30000, 30000);
+    if(Platform.isWindows&&previous!=_timeOffsetMs&&_lastRawMs!=null){
+      onPlaybackTick(_lastRawMs!,playing:false);
+    }
     _invalidateSnapshotCache();
     if (!_disposed) notifyListeners();
   }
@@ -191,14 +198,14 @@ class DanmuSegmentCache extends ChangeNotifier {
       }
     }
     final out = <DanmuItem>[];
-    for (var i = lo; i < sorted.length && out.length < maxWindowItems; i++) {
+    for (var i = lo; i < sorted.length && (Platform.isWindows || out.length < maxWindowItems); i++) {
       final item = sorted[i];
       if (item.timeMs >= endMs) break;
       if (item.timeMs >= startMs) {
         out.add(item);
       }
     }
-    return out;
+    return Platform.isWindows?spreadDanmu(out,maxWindowItems):out;
   }
 
   Future<void> bindSession(String boundEpisodeId) async {
@@ -208,6 +215,7 @@ class DanmuSegmentCache extends ChangeNotifier {
     final gen = _bindGeneration;
 
     _boundEpisodeId = boundEpisodeId.trim();
+    _lastRawMs=null;
     _activeSession = null;
     _sessionEpoch = 0;
     _session410RefreshCount = 0;
@@ -253,6 +261,7 @@ class DanmuSegmentCache extends ChangeNotifier {
 
   void onPlaybackTick(int rawPositionMs, {required bool playing}) {
     if (_disposed || OhosRuntime.isOhos || _boundEpisodeId.isEmpty) return;
+    _lastRawMs=rawPositionMs;
     final effectiveMs = computeEffectiveMs(rawPositionMs, _timeOffsetMs);
     final w = computeFetchWindowIndex(effectiveMs);
     _currentPinnedWindow = w;
@@ -281,6 +290,7 @@ class DanmuSegmentCache extends ChangeNotifier {
 
   void onSeekChanged(int targetRawPositionMs) {
     if (_disposed || OhosRuntime.isOhos) return;
+    _lastRawMs=targetRawPositionMs;
     _seeking = true;
     _cancelInFlight(cancelOpen: false);
     final gen = _bindGeneration;
@@ -324,7 +334,7 @@ class DanmuSegmentCache extends ChangeNotifier {
     final pairItems = _cachedPairItems;
     if (pairItems.isEmpty) return const <DanmuItem>[];
 
-    final minTimeMs = effectiveMs - maxCommentLifetimeMs;
+    final minTimeMs = effectiveMs - visibleLifetimeMs;
     var lo = 0;
     var hi = pairItems.length;
     while (lo < hi) {
@@ -556,7 +566,9 @@ class DanmuSegmentCache extends ChangeNotifier {
   }
 
   void _putWindow(int windowIndex, List<DanmuItem> items) {
-    final bounded = items.length > maxWindowItems
+    final bounded = Platform.isWindows&&items.length>maxWindowItems
+        ? List<DanmuItem>.unmodifiable(spreadDanmu(List.of(items)..sort(DanmuItem.compareOrder),maxWindowItems))
+        : items.length > maxWindowItems
         ? List<DanmuItem>.unmodifiable(items.subListSafe(0, maxWindowItems))
         : List<DanmuItem>.unmodifiable(items);
     final prev = _windowCache.remove(windowIndex);

@@ -16,6 +16,7 @@ import '../core/anime4k_controller.dart';
 import '../core/bluray_iso_proxy.dart';
 import '../core/cast_service.dart';
 import '../core/cloudtv_windows.dart';
+import '../core/windows_routes.dart';
 import '../core/catpaw_host.dart';
 import '../core/cms_client.dart';
 import '../core/container_metadata_reader.dart';
@@ -788,6 +789,7 @@ class _PlayerScreenState extends State<PlayerScreen>
   bool _isSliderDragging = false;
   double _sliderDragPosMs = 0;
   int _playSession = 0;
+  WindowsRouteAttempt? _windowsAttempt;
   Completer<void>? _sourceAbort;
   final _cloudMedia = PlayerCloudMediaSession();
   final _localMedia = PlayerLocalMediaSession();
@@ -2676,6 +2678,7 @@ class _PlayerScreenState extends State<PlayerScreen>
         if (_playing &&
             !_buffering &&
             pos.inMilliseconds > _episodeResumeAnchorMs + 250) {
+          _windowsAttempt?.frame(_videoWidth,_videoHeight);
           _markCurrentEpisodePlaybackConfirmed();
         }
         if (_currentEpisodePlaybackConfirmed && !_initialHistoryRecorded) {
@@ -2915,6 +2918,7 @@ class _PlayerScreenState extends State<PlayerScreen>
           buffering: buffering,
           userPaused: _userPausedPlayback,
         );
+        if(!_userPausedPlayback)_windowsAttempt?.buffering(buffering);
         setState(() => _buffering = buffering);
         if (!buffering) {
           _midPlaybackStallTimer?.cancel();
@@ -4604,9 +4608,10 @@ class _PlayerScreenState extends State<PlayerScreen>
     if (_lines.length > 1 && _failedLinesForEpisode.length < 6) {
       _failedLinesForEpisode.add(_lineIndex);
       final totalLines = _lines.length;
+      final order=[for(int i=1;i<totalLines;i++)(_lineIndex+i)%totalLines];
+      final candidates=widget.storage.windowsCatalog?.routes.rank(_activeSite.key,_activeVideo.id,_lines,order,episode:_currentEpisode.name)??order;
       for (int pass = 0; pass < 2; pass++) {
-        for (int step = 1; step < totalLines; step++) {
-          final nextLineIdx = (_lineIndex + step) % totalLines;
+        for (final nextLineIdx in candidates) {
           if (_failedLinesForEpisode.contains(nextLineIdx)) continue;
           final nextLine = _lines[nextLineIdx];
           if (nextLine.episodes.isEmpty) continue;
@@ -4668,6 +4673,7 @@ class _PlayerScreenState extends State<PlayerScreen>
 
   void _failPlayback([Object? error]) {
     if (!mounted) return;
+    _windowsAttempt?.fail();
     _startup.cancel();
     _midPlaybackStallTimer?.cancel();
     _midPlaybackStallEpochsMs.clear();
@@ -4949,6 +4955,10 @@ class _PlayerScreenState extends State<PlayerScreen>
         ? _sourceAbort!
         : (_sourceAbort = Completer<void>());
     final session = ++_playSession;
+    final routes=widget.storage.windowsCatalog?.routes;
+    _windowsAttempt=routes!=null&&!_isLiveStream && widget.storage.windowsLibrary?.owns(_activeSite.key)==true?
+        WindowsRouteAttempt(routes,_activeSite.key,_activeVideo.id,_currentLine,_currentEpisode.name):null;
+    if(_windowsAttempt!=null)unawaited(routes!.refresh());
     if (armPendingPipForThisSession) {
       _armPendingAutoStartPip(session: session, mediaId: null);
     }
@@ -7568,6 +7578,10 @@ class _PlayerScreenState extends State<PlayerScreen>
         conflictSummary: '',
       );
     }
+    if(widget.storage.windowsLibrary?.owns(_activeSite.key)==true){
+      final index=_currentEpisode.nameIsGenerated?null:WindowsEpisodes.find(targetLine,_currentEpisode.name);
+      return (matchedIndex:index,seasonConflict:index==null,conflictSummary:index==null?'未匹配到唯一同集，已保留当前播放，请手动选集':'');
+    }
     final srcInfo = _currentScrapedEpisodeInfo();
     final targetScrape = _scrapeLineEpisodesFor(targetLine);
     if (srcInfo != null) {
@@ -7850,7 +7864,7 @@ class _PlayerScreenState extends State<PlayerScreen>
         : _lastKnownDurationMs;
     final year = (override != null && override.matchedYear.isNotEmpty)
         ? override.matchedYear
-        : widget.video.year;
+        : Platform.isWindows ? _activeVideo.year : widget.video.year;
     final query = DanmuMatchQuery(
       title: effectiveTitle,
       episodeTitle: epInfo != null &&
@@ -8059,6 +8073,7 @@ class _PlayerScreenState extends State<PlayerScreen>
       query = DanmuMatchQuery(
         title: _effectiveScrapeTitle,
         episodeTitle: scrapedEp.danmuEpisodeTitle,
+        year:Platform.isWindows?_activeVideo.year:'',
         episodeIndex:
             scrapedEp.isSpecial ? 0 : scrapedEp.effectiveEpisodeNumber,
         durationSec: effectiveDurMs > 0 ? effectiveDurMs ~/ 1000 : 0,
@@ -8155,7 +8170,8 @@ class _PlayerScreenState extends State<PlayerScreen>
         _matchedDanmuCandidate = best;
         _pendingDanmuCandidates = const <DanmuCandidate>[];
         _danmuBoundForEpisode = true;
-        cache.onPlaybackTick(_position.inMilliseconds, playing: _playing);
+        cache.onPlaybackTick(Platform.isWindows && _position.inMilliseconds==0 ?
+            math.max(_pendingResumeMs,_lastKnownPositionMs):_position.inMilliseconds, playing: _playing);
         if (mounted) setState(() {});
       } catch (_) {
         // Isolated danmu fetch failure must never disturb video playback.
@@ -17918,12 +17934,14 @@ class _PlayerScreenState extends State<PlayerScreen>
 
       late final int matchedEpIndex;
       late final bool shouldInheritProgress;
+      final strictWindows=widget.storage.windowsLibrary?.owns(prevSite.key)==true;
+      final strictIndex=strictWindows&&!_currentEpisode.nameIsGenerated?WindowsEpisodes.find(targetLine,_currentEpisode.name):null;
       if (explicitEpisodeIndex != null) {
         matchedEpIndex =
             explicitEpisodeIndex.clamp(0, targetLine.episodes.length - 1);
         shouldInheritProgress =
-            match.isMatched && match.episodeIndex == matchedEpIndex;
-      } else if (!match.isMatched) {
+            match.isMatched && match.episodeIndex == matchedEpIndex && (!strictWindows||strictIndex==matchedEpIndex);
+      } else if (!match.isMatched || (strictWindows && (strictIndex==null || strictIndex!=match.episodeIndex))) {
         final notice = match.kind == CrossLineEpisodeMatchKind.ambiguous
             ? '「${targetRef.site.name} · ${targetLine.name}」存在多个候选剧集，请手动选择要播放的剧集'
             : '未能在「${targetRef.site.name} · ${targetLine.name}」中唯一匹配当前剧集，请手动选集';

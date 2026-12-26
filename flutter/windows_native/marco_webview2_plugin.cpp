@@ -2980,8 +2980,9 @@ class JsHostManager : public std::enable_shared_from_this<JsHostManager> {
  public:
   JsHostManager(
       RuntimeLoader* loader,
-      flutter::MethodChannel<flutter::EncodableValue>* channel)
-      : loader_(loader), channel_(channel) {}
+      flutter::MethodChannel<flutter::EncodableValue>* channel,
+      std::wstring profile_root)
+      : loader_(loader), channel_(channel), profile_root_(std::move(profile_root)) {}
 
   ~JsHostManager() { Shutdown(); }
 
@@ -3096,9 +3097,9 @@ class JsHostManager : public std::enable_shared_from_this<JsHostManager> {
   }
 
   void Shutdown() {
+    if (shutdown_) return;
     shutdown_ = true;
-    FailAllPending("webview2_shutdown");
-    CleanupControllerOnly();
+    FailInit("webview2_shutdown");
     env_.Reset();
     if (timer_hwnd_) {
       if (tick_timer_id_ != 0) {
@@ -3121,6 +3122,7 @@ class JsHostManager : public std::enable_shared_from_this<JsHostManager> {
 
   RuntimeLoader* loader_;
   flutter::MethodChannel<flutter::EncodableValue>* channel_;
+  const std::wstring profile_root_;
   HWND timer_hwnd_ = nullptr;
   HWND web_hwnd_ = nullptr;
   UINT_PTR tick_timer_id_ = 0;
@@ -3266,7 +3268,7 @@ class JsHostManager : public std::enable_shared_from_this<JsHostManager> {
           return S_OK;
         });
 
-    const std::wstring jshost_dir = GetWebView2UserDataRoot() + L"\\jshost";
+    const std::wstring jshost_dir = profile_root_ + L"\\jshost";
     EnsureDirectoryRecursiveW(jshost_dir);
     if (FAILED(loader_->CreateEnvironment(jshost_dir, env_cb.Get()))) {
       FailInit("webview2_env_create_failed");
@@ -3781,7 +3783,7 @@ class MarcoWebview2Plugin::Impl {
         std::make_unique<flutter::MethodChannel<flutter::EncodableValue>>(
             messenger, "marco_movie/webview_js",
             &flutter::StandardMethodCodec::GetInstance());
-    js_host_ = std::make_shared<JsHostManager>(&loader_, js_channel_.get());
+    js_host_ = std::make_shared<JsHostManager>(&loader_, js_channel_.get(), profile_root_);
     js_channel_->SetMethodCallHandler(
         [this](const flutter::MethodCall<flutter::EncodableValue>& call,
                std::unique_ptr<flutter::MethodResult<flutter::EncodableValue>>
@@ -3818,6 +3820,7 @@ class MarcoWebview2Plugin::Impl {
  private:
   HWND parent_window_ = nullptr;
   RuntimeLoader loader_;
+  std::wstring profile_root_ = GetWebView2UserDataRoot();
   bool shutting_down_ = false;
   uint64_t next_sniff_id_ = 0;
   std::unique_ptr<flutter::MethodChannel<flutter::EncodableValue>>
@@ -3883,7 +3886,7 @@ class MarcoWebview2Plugin::Impl {
             if (!shutting_down_) active_sniffers_.erase(finished_id);
           });
       active_sniffers_[sid] = session;
-      session->Start(&loader_, GetWebView2UserDataRoot());
+      session->Start(&loader_, profile_root_);
       return;
     }
     result->NotImplemented();
@@ -3905,6 +3908,32 @@ class MarcoWebview2Plugin::Impl {
     }
     if (method == "getStatus") {
       result->Success(flutter::EncodableValue(BuildStatusMap(true)));
+      return;
+    }
+    if (method == "setAccountScope") {
+      // Flutter sends only a fixed-size digest. Never interpret the argument
+      // as a path. Keep the existing directory for signed-out desktop use.
+      const auto* scope = std::get_if<std::string>(call.arguments());
+      if (!scope || (!scope->empty() &&
+          (scope->size() != 64 ||
+           scope->find_first_not_of("0123456789abcdef") != std::string::npos))) {
+        result->Error("invalid_scope", "Invalid account scope");
+        return;
+      }
+      auto root = GetWebView2UserDataRoot();
+      if (!scope->empty()) root += L"\\member-" + Utf8ToWide(*scope);
+      if (root != profile_root_) {
+        auto old = std::move(active_sniffers_);
+        active_sniffers_.clear();
+        for (auto& kv : old) {
+          if (kv.second) kv.second->ForceCancel();
+        }
+        js_host_->Shutdown();
+        profile_root_ = std::move(root);
+        js_host_ = std::make_shared<JsHostManager>(&loader_, js_channel_.get(),
+                                                   profile_root_);
+      }
+      result->Success(flutter::EncodableValue(true));
       return;
     }
     if (method == "ensureReady") {

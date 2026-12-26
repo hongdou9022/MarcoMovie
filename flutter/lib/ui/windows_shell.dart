@@ -2530,6 +2530,41 @@ extension _WindowsShell on _AdaptiveShellState {
           context, () => _updateWindowsState(() {}));
     if (_windowsSettings == '播放')
       return Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+        if(widget.storage.windowsCatalog case final profile?) ...[
+          ExpansionTile(
+            title:const Text('线路评分'),
+            subtitle:const Text('本机当前网络 · 自动选线参考，手选和续播优先'),
+            children:[
+              for(final site in profile.config.sites)
+                Builder(builder:(context){
+                  final journal=profile.routes;
+                  final samples=journal.visible.where((s)=>s['site']==site.key);
+                  final last=samples.where((e)=>e['frame']!=null).firstOrNull;
+                  final search=samples.where((e)=>e['search']!=null).firstOrNull;
+                  return ListTile(
+                    title:Text('${site.name} · ${samples.isEmpty?'暂无样本':'${journal.score(site.key)} 分'}'),
+                    subtitle:Text([
+                      if(search!=null)'搜索 ${search['search']} ms',
+                      if(last!=null)'首帧 ${last['frame']} ms · 短边 ${last['height']} px',
+                      '卡顿 ${samples.where((s)=>s['stall']==true).length} 次',
+                      '失败 ${samples.where((s)=>s['failure']==true).length} 次'
+                    ].join(' · ')),
+                    trailing:IconButton(tooltip:'重置此来源',icon:const Icon(Icons.restart_alt),onPressed:samples.isEmpty?null:()async{
+                      final previous=journal.network;
+                      final ok=await showDialog<bool>(context:context,builder:(ctx)=>AlertDialog(
+                        title:Text('重置「${site.name}」当前网络的评分？'),
+                        actions:[TextButton(onPressed:()=>Navigator.pop(ctx),child:const Text('取消')),
+                        FilledButton(onPressed:()=>Navigator.pop(ctx,true),child:const Text('重置'))]));
+                      if(ok==true&&mounted&&widget.storage.windowsCatalog==profile&&previous==journal.network){
+                        await journal.reset(site.key);
+                        if(mounted)_updateWindowsState((){});
+                      }
+                    }));
+                }),
+            ],
+          ),
+          SizedBox(height:rowGap),
+        ],
         _WindowsPlaybackEnhancementGroup(
           storage: widget.storage,
           onChanged: () => _updateWindowsState(() {}),

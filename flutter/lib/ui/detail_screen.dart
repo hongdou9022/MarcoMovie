@@ -1,4 +1,5 @@
 import 'dart:async';
+import '../core/windows_routes.dart';
 import 'dart:io';
 import 'dart:math' as math;
 import 'dart:typed_data';
@@ -1507,6 +1508,15 @@ class _DetailScreenState extends State<DetailScreen> {
   }) {
     if (lines.isEmpty) return 0;
     final picked = widget.storage.pickRecommendedLineIndex(lines);
+    final journal=widget.storage.windowsCatalog?.routes;
+    if(journal!=null && widget.storage.preferredLineName.isEmpty &&
+        widget.storage.windowsAutomaticQuality && !widget.storage.hasCustomDriveOrder) {
+      final order=<int>{picked,...List.generate(lines.length,(i)=>i)}.toList();
+      final ranked=journal.rank((siteOverride??_activeSite).key,_video.id,lines,order);
+      for(final i in ranked){
+        if(lines[i].episodes.isNotEmpty&&_lineUnavailableReason(lines[i],siteOverride:siteOverride)==null)return i;
+      }
+    }
     if (_lineUnavailableReason(lines[picked], siteOverride: siteOverride) ==
         null) {
       return picked;
@@ -3450,7 +3460,9 @@ class _DetailScreenState extends State<DetailScreen> {
         final target = WoggSource.supports(targetSite)
             ? WoggSource.resolveCachedBookmarkTarget(targetSite, targetVideo, bm)
             : null;
-        final matches = WoggSource.supports(targetSite)
+        final matches = widget.storage.windowsLibrary?.owns(targetSite.key)==true
+            ? WindowsEpisodes.find(line,bm.episode,mediaId:bm.effectiveMediaId,exactLabel:bm.line==line.name)==safeEp
+            : WoggSource.supports(targetSite)
             ? target?.$1 == safeLine && target?.$2 == safeEp
             : ((_isIosDetail || OhosRuntime.isOhos)
                 ? _resolvePlayedEpisodeIndexForLine(
@@ -3647,6 +3659,15 @@ class _DetailScreenState extends State<DetailScreen> {
   void _playPrimaryAction(WatchHistoryEntry? bookmark) {
     if (_loading || _video.lines.isEmpty) return;
     final safeSelected = _selectedLine.clamp(0, _video.lines.length - 1);
+    if(bookmark!=null && widget.storage.windowsLibrary?.owns(_activeSite.key)==true && !WoggSource.supports(_activeSite)) {
+      final target=WindowsEpisodes.resume(_video.lines,bookmark,safeSelected,manual:_manualLineSelection!=null);
+      if(target==null){
+        _toast('未找到唯一的同集版本，已保留记录，请手动选集');
+        return;
+      }
+      _openPlayer(target.$1,target.$2,resumeMs:bookmark.resumePosition);
+      return;
+    }
     if (bookmark != null && (WoggSource.supports(_activeSite) || _isIosDetail || OhosRuntime.isOhos)) {
       final target = _iosBookmarkTarget(_video, bookmark);
       if (target == null) {

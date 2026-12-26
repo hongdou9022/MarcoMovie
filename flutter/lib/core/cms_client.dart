@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'windows_routes.dart';
 import 'dart:convert';
 import 'dart:io';
 import 'dart:typed_data';
@@ -4352,6 +4353,10 @@ class CmsClient {
     final runnableSites = <CmsSite>[];
     for (final s in sites) {
       if (!s.supported || !s.searchable) continue;
+      if (Platform.isWindows && WindowsRoutes.owners[s]!=null) {
+        if (seenBackends.add('${s.subscriptionId}:${s.key}')) runnableSites.add(s);
+        continue;
+      }
       if (CspBridge.isDoubanSite(s) ||
           CspBridge.isMyDriveSite(s) ||
           CspBridge.isHuyaSite(s) ||
@@ -4399,6 +4404,9 @@ class CmsClient {
           inFlight < concurrency &&
           nextIndex < runnableSites.length) {
         final site = runnableSites[nextIndex++];
+        final journal=Platform.isWindows?WindowsRoutes.owners[site]:null;
+        final net=journal?.network;
+        final timer=journal==null?null:(Stopwatch()..start());
         inFlight++;
         final abort = Completer<void>();
         requests.add(abort);
@@ -4408,6 +4416,9 @@ class CmsClient {
         runZoned(() => fetchSearch(site, keyword), zoneValues: {_cancelKey: abort})
             .timeout(perSiteTimeout)
             .then((listing) {
+          if(!cancelled && !controller.isClosed && journal!=null) {
+            journal.observe(net!,site.key,search:timer!.elapsedMilliseconds);
+          }
           if (!cancelled && !controller.isClosed && listing.videos.isNotEmpty) {
             controller.add((site, listing.videos));
           }
