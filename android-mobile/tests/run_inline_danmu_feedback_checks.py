@@ -59,7 +59,9 @@ class MoviePlayer {
     float getSpeed() { return 1; }
     int getDuration() { return 60000; }
 }
+class DanmuViewport {}
 class DanmakuView {
+    DanmuViewport viewport;
     boolean closed, enabled;
     long timeOffsetMs;
     interface Clock { int position(); boolean playing(); }

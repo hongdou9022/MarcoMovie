@@ -915,6 +915,10 @@ final class PlaybackControls {
         caption.bottomMargin = a.dp(168);
         mountMediaOverlaysInZOrder(
                 a.playbackLayer, danmaku, new FrameLayout.LayoutParams(-1, -1), subtitle, caption);
+        if (host.playerChrome != null) {
+            danmaku.viewport = new TvDanmuViewport(host.playerChrome.heading, host.playerChrome.dock,
+                    progress, subtitle);
+        }
         DanmuSettingsPanel.DanmuConfig initialDanmuCfg = playbackDanmuConfig();
         lastObservedDanmuServerSignature = danmuServerSignature(initialDanmuCfg);
         danmaku.applyConfig(initialDanmuCfg);

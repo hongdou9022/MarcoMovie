@@ -19,6 +19,7 @@ final class MobileInlineDanmu {
     private final CloudTvSession session;
     private long account;
     private boolean pip;
+    DanmuViewport viewport;
     private DanmakuView view;
     private DanmuSegmentCache cache;
     private CancellationToken customRequest;
@@ -33,8 +34,6 @@ final class MobileInlineDanmu {
         this.owner = owner;
         session = CloudTvSession.get(a);
         layer = new FrameLayout(a);
-        // Controls are a transient overlay. Permanently reserving their height costs
-        // up to two scrolling lanes in a phone's 16:9 inline viewport.
         toggle = new FrameLayout(a);
         toggle.setTag("inline-danmaku-toggle");
         icon = MobileIcons.create(a, MobileIcons.IC_PLAYER_DANMU, 19f, 0xffffffff);
@@ -112,6 +111,7 @@ final class MobileInlineDanmu {
         });
         view = target;
         target.setTag("danmaku-view");
+        target.viewport = viewport;
         target.setPipMode(pip);
         target.applyConfig(cfg);
         layer.addView(target, new FrameLayout.LayoutParams(-1, -1));

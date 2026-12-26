@@ -716,6 +716,7 @@ final class MobileInlinePlayer {
                 expandBtn, new LinearLayout.LayoutParams(activity.dp(32), activity.dp(32)));
 
         videoArea.addView(bottomBar, new FrameLayout.LayoutParams(-1, -2, Gravity.BOTTOM));
+        danmu.viewport = new DanmuViewport(topBar, bottomBar, null, subtitleView);
 
         chrome = new View[] {topScrim, bottomScrim, topBar, bottomBar};
         if (MobilePlayerHudButtons.isToggleEnabled(
