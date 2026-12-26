@@ -94,6 +94,7 @@ final class MobileSearchPage {
         final boolean exactMode;
         private final List<Hit> hits = new ArrayList<>();
         private int doneCount;
+        private int unavailableCount;
         private String status = "";
         private String selectedSiteFilter = "";
         private int resultPage;
@@ -234,6 +235,9 @@ final class MobileSearchPage {
                         + " 条结果";
             }
             if (doneCount >= totalSites) {
+                if (unavailableCount > 0) {
+                    return prefix + unavailableCount + " 个片源未能完成搜索 · 命中 " + hits.size() + " 条结果";
+                }
                 return prefix
                         + "检索完成 "
                         + doneCount
@@ -326,6 +330,17 @@ final class MobileSearchPage {
 
         synchronized String status() {
             return status;
+        }
+
+        private synchronized void recordOutcome(SearchCoordinator.Outcome outcome) {
+            if (outcome == SearchCoordinator.Outcome.RESULT
+                    || outcome == SearchCoordinator.Outcome.EMPTY) return;
+            unavailableCount++;
+            status = buildStatusLocked();
+        }
+
+        synchronized int unavailableCount() {
+            return unavailableCount;
         }
 
         synchronized String selectedSiteFilter() {
@@ -1539,7 +1554,8 @@ final class MobileSearchPage {
             Object curConfig,
             int curEpoch,
             int curGeneration,
-            List<Hit> batch) {
+            List<Hit> batch,
+            SearchCoordinator.Outcome outcome) {
         if (session.owner == null || session.owner.get() != screen || screen == null) return false;
         if (route == Route.EXIT) return false;
         boolean foreground = route == Route.VISIBLE;
@@ -1554,6 +1570,8 @@ final class MobileSearchPage {
                 batch)) {
             return false;
         }
+        // Count only batches accepted for this query and screen, before the final repaint.
+        session.recordOutcome(outcome);
         Runnable update = session.renderer != null ? session.renderer.get() : null;
         if (foreground && update != null) update.run();
         return true;
@@ -1872,7 +1890,7 @@ final class MobileSearchPage {
                             siteFilterChips.clear();
                             resultsStage.removeAllViews();
                             if (session.isComplete()) {
-                                renderZeroHitsEmpty(shell, resultsStage, session.keyword);
+                                renderZeroHitsEmpty(shell, resultsStage, session, input, runSearch[0]);
                             }
                             return;
                         }
@@ -2419,7 +2437,7 @@ final class MobileSearchPage {
                         displayedSession[0] = null;
                         statusText.setText("当前网站没有可搜索的线路");
                         syncSearchControls.run();
-                        renderZeroHitsEmpty(shell, resultsStage, q);
+                        renderZeroHitsEmpty(shell, resultsStage, null, input, runSearch[0]);
                         return;
                     }
 
@@ -2586,7 +2604,8 @@ final class MobileSearchPage {
                                                             a.config,
                                                             a.engineEpoch,
                                                             a.generation,
-                                                            preparedHits);
+                                                            preparedHits,
+                                                            outcome);
                                                     if (session.isComplete()) {
                                                         persistSiteStatsIfDue(
                                                                 a.mobilePrefs(),
@@ -2767,42 +2786,82 @@ final class MobileSearchPage {
     }
 
     private static void renderZeroHitsEmpty(
-            MobileRootShell shell, FrameLayout stage, String keyword) {
+            MobileRootShell shell, FrameLayout stage, SearchSession session,
+            EditText input, Runnable search) {
         MainActivity a = shell.a;
         MobileTheme.Palette p = MobileTheme.of(a);
         LinearLayout box = a.vertical();
         box.setGravity(Gravity.CENTER_HORIZONTAL);
-        box.setPadding(a.dp(24), a.dp(48), a.dp(24), a.dp(48));
+        int bottomPad =
+                shell.isClassicChromeStyle()
+                        ? shell.getBottomDockClearancePx() + a.dp(24)
+                        : a.navigationBarHeight() + a.dp(106);
+        box.setPadding(a.dp(24), a.dp(48), a.dp(24), Math.max(a.dp(48), bottomPad));
 
         FrameLayout badge = MobileIcons.badge(a, MobileIcons.IC_SEARCH, p.textSecondary, 50, 24);
         box.addView(badge, new LinearLayout.LayoutParams(a.dp(50), a.dp(50)));
         a.gap(box, 14);
 
-        String titleStr =
-                (keyword == null || keyword.isEmpty())
-                        ? "暂未找到匹配影片"
-                        : ("未找到与「" + keyword + "」相关的影片");
+        final String titleStr, hintText, label;
+        final Runnable recover;
+        if (session == null) {
+            titleStr = "暂无可搜索的片源";
+            hintText = "请在账号与设备中检查网站线路或刷新订阅";
+            label = "账号与设备";
+            recover = () -> MobileWebsiteSources.account(a);
+        } else if (session.stopped) {
+            titleStr = "搜索已停止";
+            hintText = "部分片源还没有返回结果";
+            label = "重新搜索";
+            recover = search;
+        } else if (session.unavailableCount() > 0) {
+            titleStr = session.unavailableCount() == session.totalSites
+                    ? "所有片源都未能完成搜索"
+                    : "已完成搜索的片源中没有匹配影片";
+            hintText = session.unavailableCount() + " 个片源未能完成搜索，可稍后重试";
+            label = "重新搜索";
+            recover = search;
+        } else {
+            titleStr = session.keyword.isEmpty()
+                    ? "暂未找到匹配影片"
+                    : "未找到与「" + session.keyword + "」相关的影片";
+            hintText = session.exactMode ? "可尝试模糊聚合或修改片名" : "可尝试缩短关键词或换个片名";
+            label = "修改关键词";
+            recover = () -> {
+                input.requestFocus();
+                input.selectAll();
+                showSoftKeyboard(a, input);
+            };
+        }
         TextView head = a.text(titleStr, 15.5f, p.textPrimary);
         head.setTypeface(null, Typeface.BOLD);
         head.setGravity(Gravity.CENTER);
         box.addView(head);
         a.gap(box, 6);
 
-        TextView hint = a.text("可尝试缩短关键词，或切换其他片源后再试", 13f, p.textSecondary);
+        TextView hint = a.text(hintText, 13f, p.textSecondary);
         hint.setGravity(Gravity.CENTER);
         box.addView(hint);
         a.gap(box, 18);
 
-        TextView switchBtn = a.text("切换片源", 13.5f, p.accentOnFill);
-        switchBtn.setTypeface(null, Typeface.BOLD);
-        switchBtn.setGravity(Gravity.CENTER);
-        switchBtn.setPadding(a.dp(22), a.dp(10), a.dp(22), a.dp(10));
-        switchBtn.setBackground(MobileTheme.accentPillBg(a, 999));
-        MobileMotion.bindPress(switchBtn, 0.94f);
-        switchBtn.setOnClickListener(v -> shell.showQuickSourceAndModeSheet());
-        box.addView(switchBtn, new LinearLayout.LayoutParams(-2, -2));
+        TextView action = a.text(label, 13.5f, p.accentOnFill);
+        action.setTypeface(null, Typeface.BOLD);
+        action.setGravity(Gravity.CENTER);
+        action.setMinimumHeight(a.dp(48));
+        action.setPadding(a.dp(22), a.dp(10), a.dp(22), a.dp(10));
+        action.setBackground(MobileTheme.accentPillBg(a, 999));
+        MobileMotion.bindPress(action, 0.94f);
+        action.setOnClickListener(v -> recover.run());
+        box.addView(action, new LinearLayout.LayoutParams(-2, -2));
 
-        stage.addView(box, new FrameLayout.LayoutParams(-1, -2, Gravity.TOP));
+        // Empty results still need scrolling in landscape, split-screen and large text modes.
+        ScrollView scroll = new ScrollView(a);
+        scroll.setTag("search-empty-scroll");
+        scroll.setFillViewport(true);
+        scroll.setVerticalScrollBarEnabled(false);
+        shell.bindScrollBehavior(scroll);
+        scroll.addView(box, new ScrollView.LayoutParams(-1, -2));
+        stage.addView(scroll, new FrameLayout.LayoutParams(-1, -1));
     }
 
     private static void stylePlatformFilterChip(
