@@ -178,7 +178,8 @@ final class CloudSyncDialog {
         for (String key : itemKeys) if (key != null && !key.isEmpty()) keys.add(key);
         if (keys.isEmpty()) return false;
         String next = WatchHistory.removeAll(prefs.getString(Prefs.WATCH_HISTORY, "[]"), keys);
-        if (next != null) prefs.edit().putString(Prefs.WATCH_HISTORY, next).commit();
+        if (next != null && !WorkerPreferences.persist(prefs.edit().putString(Prefs.WATCH_HISTORY, next)))
+            throw new IllegalStateException("无法保存历史记录");
         WatchHistory.bumpRevision();
         return true;
     }
@@ -232,7 +233,8 @@ final class CloudSyncDialog {
             SharedPreferences prefs, boolean privateMode, long clearedAt) {
         if (prefs == null) return 0;
         int count = WatchHistory.read(prefs.getString(Prefs.WATCH_HISTORY, "[]")).size();
-        prefs.edit().putString(Prefs.WATCH_HISTORY, "[]").putBoolean(WatchHistory.CORRUPTED_PREF, false).commit();
+        if (!WorkerPreferences.persist(prefs.edit().putString(Prefs.WATCH_HISTORY, "[]").putBoolean(WatchHistory.CORRUPTED_PREF, false)))
+            throw new IllegalStateException("无法清除历史记录");
         WatchHistory.setCorrupted(false);
         WatchHistory.bumpRevision();
         return count;
@@ -788,9 +790,9 @@ final class CloudSyncDialog {
                                     ed.putString(Prefs.WATCH_HISTORY, json)
                                             .putBoolean(WatchHistory.CORRUPTED_PREF, corrupted));
                 }
-                ed.putString(Prefs.FAVORITES, favoritesJson)
-                        .putString(Prefs.SYNC_TOMBSTONES, tombstonesJson)
-                        .commit();
+                if (!WorkerPreferences.persist(ed.putString(Prefs.FAVORITES, favoritesJson)
+                        .putString(Prefs.SYNC_TOMBSTONES, tombstonesJson)))
+                    throw new IllegalStateException("无法保存合并结果");
             }
         };
     }

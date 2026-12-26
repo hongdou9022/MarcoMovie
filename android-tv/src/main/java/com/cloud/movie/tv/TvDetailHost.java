@@ -2252,9 +2252,45 @@ final class TvDetailHost {
             Cms.Video ready,
             String verifiedBackdrop,
             String verifiedLogoUrl) {
+        show(a,site,listing,ready,verifiedBackdrop,verifiedLogoUrl,null,null,0);
+    }
+
+    static void showPush(MainActivity a,Cms.Site site,Cms.Video video,
+            Cms.Line line,Cms.Episode episode,int position) {
+        show(a,site,video,video,null,null,line,episode,position);
+    }
+
+    private static Cms.Episode pushedEpisodeFor(MainActivity a,MainActivity.Screen screen,
+            Cms.Line line,Cms.Line requestedLine,Cms.Episode requestedEpisode) {
+        if (screen==null || line==null || requestedLine==null || requestedEpisode==null
+                || !Objects.equals(line.name,requestedLine.name)
+                || !Objects.equals(screen.selection.line,line.name)) return null;
+        Cms.Episode found=null;
+        for (int i=0;i<line.episodes.size();i++) {
+            Cms.Episode e=line.episodes.get(i);
+            if (e==null || !Objects.equals(e.name,requestedEpisode.name)) continue;
+            if (found!=null) return null;
+            boolean descending=a.prefs.getBoolean(Prefs.EPISODES_DESCENDING,false);
+            if (EpisodeSelection.pageFor(i,line.episodes.size(),descending)!=screen.selection.page) return null;
+            found=e;
+        }
+        return found;
+    }
+
+    private static void show(
+            MainActivity a,Cms.Site site,Cms.Video listing,Cms.Video ready,
+            String verifiedBackdrop,String verifiedLogoUrl,
+            Cms.Line pushedLine,Cms.Episode pushedEpisode,int pushedPosition) {
         final long paintStart = TvEpisodeFirstPaint.start();
         a.renderPage(listing.title == null ? "详情" : listing.title, "");
         final MainActivity.Screen screen = a.current;
+        if (screen != null && pushedLine != null) {
+            int index=pushedLine.episodes.indexOf(pushedEpisode);
+            int page=EpisodeSelection.pageFor(Math.max(0,index),pushedLine.episodes.size(),
+                    a.prefs.getBoolean(Prefs.EPISODES_DESCENDING,false));
+            screen.selection.select(pushedLine.name,page,pushedLine.episodes.size());
+            if (index>=0) {screen.episodeFocus=index;screen.episodeFocusLine=pushedLine.name;}
+        }
         final int ticket = a.generation;
         final TvSearchContext[] contextRef = {
             new TvSearchContext(a.config, a.privateMode, a.engineEpoch)
@@ -2285,7 +2321,7 @@ final class TvDetailHost {
                         ? initBmRes.bookmark
                         : resolveHistoryFallbackBookmark(
                                 null, a.historyFallbackBookmark, site, initialVideo);
-        final WatchHistory.Entry[] activeBookmark = {initBm};
+        final WatchHistory.Entry[] activeBookmark = {pushedLine == null ? initBm : null};
         final boolean initiallyPlayable = Cms.hasReadyLines(initialVideo);
 
         int[] initSel =
@@ -2295,7 +2331,8 @@ final class TvDetailHost {
                                 a.prefs.getBoolean(Prefs.EPISODES_DESCENDING, false))
                         : new int[] {0, 0};
         Cms.Line initLine = initiallyPlayable ? initialVideo.lines.get(initSel[0]) : null;
-        Cms.Episode initEp = resolveActiveEpisode(initLine, activeBookmark[0]);
+        Cms.Episode initEp = pushedEpisode != null && initLine == pushedLine
+                ? pushedEpisode : resolveActiveEpisode(initLine, activeBookmark[0]);
         String initFileCaption = TvV17DetailScreen.formatEpisodeFileCaption(initLine, initEp);
         String initHistoryCaption =
                 formatHistoryCaption(a, activeBookmark[0], initFileCaption, initBmRes);
@@ -2363,8 +2400,15 @@ final class TvDetailHost {
                                                 a.prefs.getBoolean(
                                                         Prefs.EPISODES_DESCENDING, false));
                                 Cms.Line line = v.lines.get(sel[0]);
-                                Cms.Episode ep = resolveActiveEpisode(line, bm);
+                                Cms.Episode pushed = s == site && Objects.equals(v.id, initialVideo.id)
+                                        ? pushedEpisodeFor(a,screen,line,pushedLine,pushedEpisode) : null;
+                                Cms.Episode ep = pushed != null ? pushed : resolveActiveEpisode(line, bm);
                                 if (ep == null) return;
+                                if (pushed != null) {
+                                    a.resumeAt=pushedPosition>0?pushedPosition:-1;
+                                    a.resolvePlayer(s,v,line,ep);
+                                    return;
+                                }
                                 HistoryResumeMatcher.EpisodeMatch match =
                                         bm == null
                                                 ? null
@@ -2612,6 +2656,7 @@ final class TvDetailHost {
                             && Objects.equals(activeBookmark[0].site, site.key)) {
                         bm = activeBookmark[0];
                     }
+                    if (pushedEpisode != null) bm = null;
                     activeBookmark[0] = bm;
                     boolean playable = hasPlayableLines(resolved);
                     int[] sel =
@@ -2621,10 +2666,14 @@ final class TvDetailHost {
                                             a.prefs.getBoolean(Prefs.EPISODES_DESCENDING, false))
                                     : new int[] {0, 0};
                     Cms.Line activeLine = playable ? resolved.lines.get(sel[0]) : null;
-                    Cms.Episode activeEpisode = resolveActiveEpisode(activeLine, bm);
+                    Cms.Episode selectedPush = pushedEpisodeFor(a, screen, activeLine, pushedLine, pushedEpisode);
+                    Cms.Episode activeEpisode = selectedPush != null ? selectedPush : resolveActiveEpisode(activeLine, bm);
                     String fileCap =
                             TvV17DetailScreen.formatEpisodeFileCaption(activeLine, activeEpisode);
-                    String histCap = formatHistoryCaption(a, bm, fileCap, resolvedBmRes);
+                    String histCap = selectedPush == null ? formatHistoryCaption(a, bm, fileCap, resolvedBmRes)
+                            : "手机推送 · " + selectedPush.name + (pushedPosition > 0
+                                    ? String.format(java.util.Locale.ROOT, " · %02d:%02d", pushedPosition / 60000,
+                                            pushedPosition / 1000 % 60) : "");
                     if (Cms.hasReadyLines(resolved)) {
                         sessionRef[0].upsert(
                                 new SourceCandidate(site, resolved, resolved, 1000, 0L));

@@ -176,7 +176,7 @@ final class HomeDock {
     }
 
     static String[] tvNavLabels() {
-        return new String[] {"首页", "片源", "搜索", "历史", "直播", "我的", "网盘", "投屏", "设置"};
+        return new String[] {"首页", "片源", "搜索", "历史", "直播", "我的", "网盘", "投屏", "获取推送", "设置"};
     }
 
     static String[] tvNavKeys() {
@@ -189,6 +189,7 @@ final class HomeDock {
             "nav-favorites",
             "nav-accounts",
             "nav-cast",
+            "nav-push",
             "nav-settings"
         };
     }
@@ -558,6 +559,9 @@ final class HomeDock {
                     break;
                 case "nav-cast":
                     actions[i] = castAction;
+                    break;
+                case "nav-push":
+                    actions[i] = () -> CloudTvTvReceiver.getPushes(a);
                     break;
                 case "nav-settings":
                     actions[i] = settingsAction;

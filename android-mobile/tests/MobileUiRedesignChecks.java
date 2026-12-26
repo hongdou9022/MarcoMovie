@@ -1868,7 +1868,11 @@ public final class MobileUiRedesignChecks {
                                 .isEmpty()
                         && inlineCastSrc.contains("\"inline-cast\"")
                         && inlineCastSrc.contains("MobileIcons.IC_CAST")
-                        && controlsCastSrc.contains("投屏到电视")
+                        && controlsCastSrc.contains("推送与投屏")
+                        && controlsCastSrc.contains("CloudTvMobilePanel.cast(")
+                        && inlineCastSrc.contains("CloudTvMobilePanel.cast(")
+                        && readUtf8(root, javaBase + "CloudTvMobilePanel.java")
+                                .contains("\"局域网推送\", \"远程推送\", \"投屏（DLNA）\"")
                         && dlnaSrc.contains("showMobileCastDevicePicker(")
                         && dlnaSrc.contains("MobileBottomSheet.show("),
                 "Pillar 8 polish guard: Casting works from inline & fullscreen players with HLS proxy URL unwrapping and Day/Night MobileBottomSheet");

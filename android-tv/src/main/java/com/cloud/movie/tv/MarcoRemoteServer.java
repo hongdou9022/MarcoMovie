@@ -42,6 +42,14 @@ final class MarcoRemoteServer {
 
         Map<String, Object> execute(
                 String cmdType, Map<String, Object> payload, long deadlineMonoMs);
+
+        // The client identity is supplied by the authenticated TLS session.
+        default Map<String, Object> executeForClient(
+                String clientId, String cmdType, Map<String, Object> payload, long deadlineMonoMs) {
+            return execute(cmdType, payload, deadlineMonoMs);
+        }
+
+        default void clientRevoked(String clientId) {}
     }
 
     interface ApprovalCallback {
@@ -1007,7 +1015,12 @@ final class MarcoRemoteServer {
                 continue;
             }
 
-            Map<String, Object> execResult = handler.execute(cmdType, payload, deadlineMonoMs);
+            Map<String, Object> execResult =
+                    handler.executeForClient(session.clientId, cmdType, payload, deadlineMonoMs);
+            if (!isClientStillAuthorized(session.clientId)) {
+                if ("cloud.pair".equals(cmdType)) handler.clientRevoked(session.clientId);
+                return;
+            }
             Map<String, Object> ack = buildAckFromResult(session, rawSeqStr, commandId, execResult);
             recordDedup(dedupCache, commandId, seq, digest, ack);
             sendSessionFrame(session, ack);

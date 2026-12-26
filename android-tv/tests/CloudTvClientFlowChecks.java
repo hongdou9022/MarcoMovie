@@ -9,6 +9,16 @@ public class CloudTvClientFlowChecks {
   String p=e.getRequestURI().getPath().replace("/api/v2/","");String input=new String(e.getRequestBody().readAllBytes(),StandardCharsets.UTF_8);JSONObject body=input.isEmpty()?new JSONObject():new JSONObject(input);
   if(p.equals("auth/login")){if(!"qa-example".equals(body.optString("password")))code=401;else{who=body.getString("username");kind=body.getString("clientKind");token=UUID.randomUUID().toString();result=new JSONObject().put("accessToken",token).put("refreshToken",UUID.randomUUID().toString()).put("deviceId","dev-a").put("user",new JSONObject().put("id",who).put("username",who)).toString();}}
   else if(p.equals("auth/refresh")){rotations++;if(mode.equals("revoked"))code=401;else if(mode.equals("refresh-fault"))code=503;else{token=UUID.randomUUID().toString();result=new JSONObject().put("accessToken",token).put("refreshToken",UUID.randomUUID().toString()).toString();}}
+  else if(p.equals("auth/tv/start")){
+    if(body.getString("installationId").isEmpty()||body.length()!=1)code=400;
+    result=new JSONObject().put("ticket","a".repeat(64)).put("secret","b".repeat(64)).toString();
+  }
+  else if(p.equals("auth/tv/exchange")){
+    if(!body.getString("secret").equals("b".repeat(64))||!body.getString("ticket").equals("a".repeat(64)))code=410;
+    else if(mode.equals("qr-pending"))code=202;
+    else {who="scanned";kind="android_tv";token=UUID.randomUUID().toString();
+      result=new JSONObject().put("accessToken",token).put("refreshToken",UUID.randomUUID().toString()).put("deviceId","dev-a").put("user",new JSONObject().put("id",who).put("username",who)).toString();}
+  }
   else if(!("Bearer "+token).equals(e.getRequestHeaders().getFirst("Authorization")))code=401;
   else if(p.equals("me")){meRequests++;result=new JSONObject().put("id",who).put("kind",kind).put("deviceId","dev-a").put("libraryRevision",17).toString();}
   else if(p.equals("me/devices"))result="[{\"id\":\"dev-a\"},{\"id\":\"dev-b\"}]";
@@ -78,6 +88,22 @@ public class CloudTvClientFlowChecks {
  long old=s.generation();String oldOwner=s.accountScope();android.content.SharedPreferences raw=c.getSharedPreferences("library",0);android.content.SharedPreferences aView=TvScopedLibrary.wrap(c,raw);
  String ka="ct@"+oldOwner+"@ct_A";String list=new JSONArray().put(new JSONObject().put("site",ka)).put(new JSONObject().put("site","local_drive")).toString();
  aView.edit().putString(Prefs.FAVORITES,list).commit();check(new JSONArray(aView.getString(Prefs.FAVORITES,"[]")).length()==2,"own favorite and local row visible");
+ check(oldOwner==s.accountScope(),"TV retains scope across focus changes");
+ JSONArray cards=new JSONArray();
+ for(int i=0;i<200;i++)cards.put(new JSONObject().put("site",ka).put("id","v"+i).put("position",5000+i));
+ cards.put(new JSONObject().put("site","ct@hidden@ct_Z"));
+ raw.edit().putString(Prefs.WATCH_HISTORY,cards.toString()).apply();
+ String dock=aView.getString(Prefs.WATCH_HISTORY,"[]");
+ check(!dock.contains("hidden")&&new JSONArray(dock).length()==200,"TV hides foreign history");
+ boolean reused=true;
+ for(int i=0;i<200;i++)reused&=dock==aView.getString(Prefs.WATCH_HISTORY,"[]");
+ check(reused,"200 consecutive dock reads reuse the filtered list");
+ c.privateMode=true;check("[]".equals(aView.getString(Prefs.WATCH_HISTORY,"[]")),"no dock cache in private mode");c.privateMode=false;
+ aView.edit().putString(Prefs.WATCH_HISTORY,list).apply();
+ check(ViewingLibrary.previous==201&&ViewingLibrary.merged==3,"recorder observes original and merged arrays");
+ check(aView.getString(Prefs.WATCH_HISTORY,"[]").equals(list)&&raw.getString(Prefs.WATCH_HISTORY,"[]").contains("hidden"),"latest episode survives without discarding foreign rows");
+ raw.edit().putString(Prefs.WATCH_HISTORY,"[]").apply();
+ check("[]".equals(aView.getString(Prefs.WATCH_HISTORY,"[]")),"TV notices external history replacement");
  mode="delayed";Thread late=new Thread(()->{try{available(c);throw new AssertionError("stale catalog accepted");}catch(Exception expected){}});final java.util.concurrent.atomic.AtomicBoolean staleError=new java.util.concurrent.atomic.AtomicBoolean();late.setUncaughtExceptionHandler((th,ex)->staleError.set(true));late.start();check(entered.await(5,TimeUnit.SECONDS),"A request reached transport");s.logout();mode="";resume.countDown();late.join(12000);check(!late.isAlive()&&!staleError.get(),"late A request cannot publish or return a cached catalog");check(s.name().isEmpty(),"local logout");s.login(u,"B","qa-example");check(s.metadata().revision<0&&s.metadata().credential.isEmpty(),"no metadata on account switch");check(!oldOwner.equals(s.accountScope())&&disk(c)==0,"no cache inherited");android.content.SharedPreferences bView=TvScopedLibrary.wrap(c,raw);check(!bView.getString(Prefs.FAVORITES,"[]").contains(ka),"other account history/favorites hidden");check(!aView.getString(Prefs.FAVORITES,"[]").contains(ka),"stale activity cannot read old favorites");
  bView.edit().putString(Prefs.FAVORITES,new JSONArray().put(new JSONObject().put("site","ct@"+s.accountScope()+"@ct_A")).put(new JSONObject().put("site","local_drive")).toString()).apply();
  check(raw.getString(Prefs.FAVORITES,"[]").contains(ka),"foreign writes preserve original owner's data");
@@ -86,6 +112,13 @@ public class CloudTvClientFlowChecks {
  check(available(c)==1,"new valid snapshot");mode="refresh-fault";token="expired";check(available(c)==1&&!s.name().isEmpty(),"transient refresh preserves login and catalog");
  mode="revoked";try{available(c);throw new AssertionError("revocation");}catch(IOException ok){check(s.name().isEmpty(),"revoked refresh signs out");}
  mode="";s.login(u,"A","qa-example");s.revoke("dev-a",s.generation());check(s.name().isEmpty(),"confirmed own device revoke signs out");
+ CloudTvTvStation.LoginCode cancelled=s.startCode(u,s.generation());cancelled.cancel();
+ try{s.exchangeCode(cancelled);throw new AssertionError("cancel");}catch(IOException ok){check(s.name().isEmpty(),"cancelled QR");}
+ CloudTvTvStation.LoginCode qr=s.startCode(u,s.generation());
+ check(qr.qr().equals("cloudtv://login?server="+java.net.URLEncoder.encode(u,"UTF-8")+"&ticket="+"a".repeat(64)),"QR contains no exchange secret");
+ mode="qr-pending";check(!s.exchangeCode(qr)&&s.name().isEmpty(),"pending does not sign in");
+ mode="";check(s.exchangeCode(qr)&&s.name().equals("scanned")&&s.persisted(),"QR account established");
+ reset();s=get(c);s.verifyIdentity();check(s.name().equals("scanned")&&s.deviceId().equals("dev-a"),"cold QR session");
  System.out.println("PASS "+passed+" production HTTPS session/cache flow checks · "+"android_tv");
  }finally{server.stop(0);}
  }

@@ -1501,7 +1501,9 @@ public final class MobileBugfixWave2Checks {
         String chromeSrc = readUtf8(new File(srcRoot, "PlayerChrome.java"));
         String overlaySrc = readUtf8(new File(srcRoot, "MobilePlayerOverlay.java"));
         check(
-                inlineSrc.contains("PlaybackController.detachAllPlayerListeners(mp);")
+                inlineSrc.contains("PlaybackEngineCleanup.release(mp);")
+                        && readUtf8(new File(srcRoot, "PlaybackEngineCleanup.java"))
+                                .contains("detachListeners(player);")
                         && inlineSrc.contains("PlaybackController.MEDIA_KEY_MPV_INCOMPATIBLE_DASH")
                         && playCtrlSrc.contains("requiresMpvForBlurayOrM2ts(ep.url, null, ep)")
                         && playCtrlSrc.contains("ep.media.remove(MEDIA_KEY_MPV_INCOMPATIBLE_DASH);")

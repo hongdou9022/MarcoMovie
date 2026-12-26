@@ -1237,6 +1237,7 @@ final class PlaybackController {
                                         });
                             }
                         });
+        a.playbackResolveRequest = request;
         a.pageRequests.add(request);
     }
 
@@ -1598,6 +1599,7 @@ final class PlaybackController {
                                         }
                                     });
                         });
+        a.playbackResolveRequest = request;
         a.pageRequests.add(request);
     }
 
@@ -1618,6 +1620,7 @@ final class PlaybackController {
 
     static void clearPlaybackLoading(MainActivity a) {
         a.playbackResolveSerial++;
+        a.playbackResolveRequest = null;
         if (a.playbackLoading != null) {
             if (a.playbackLoading.getParent() instanceof ViewGroup)
                 ((ViewGroup) a.playbackLoading.getParent()).removeView(a.playbackLoading);
@@ -1628,6 +1631,14 @@ final class PlaybackController {
                 a.playbackLoadingFocus.requestFocus();
             a.playbackLoadingFocus = null;
         }
+    }
+
+    /** Invalidate the old selection before cancelling its network work. */
+    static void cancelPlaybackResolution(MainActivity a) {
+        if (a == null) return;
+        Future<?> request = a.playbackResolveRequest;
+        clearPlaybackLoading(a);
+        if (request != null) request.cancel(true);
     }
 
     static void setPendingLiveHandoff(MainActivity a, LivePlayerHandoff next) {
@@ -1900,6 +1911,7 @@ final class PlaybackController {
 
     static void prepareInPlaceSwitch(MainActivity a, Cms.Line line, Cms.Episode episode) {
         a.fullscreenPlaybackSession++;
+        cancelPlaybackResolution(a);
         String incomingLeaseId =
                 episode != null && episode.media != null
                         ? episode.media.optString("_cloudLeaseId", "")
@@ -1914,12 +1926,13 @@ final class PlaybackController {
         stopWeb(a);
         stopMagnet(a);
         if (a.player != null) {
+            MoviePlayer outgoing = a.player;
+            a.player = null;
             try {
-                a.player.release();
+                PlaybackEngineCleanup.release(outgoing);
             } catch (Exception error) {
                 AppLog.w("PlaybackController", "player.release failed", error);
             }
-            a.player = null;
         }
         String incomingBlurayLeaseId =
                 episode != null && episode.media != null
@@ -2409,21 +2422,8 @@ final class PlaybackController {
     }
 
     static void detachAllPlayerListeners(MoviePlayer mp) {
-        if (mp == null) return;
-        try {
-            mp.setOnPreparedListener(null);
-            mp.setOnCompletionListener(null);
-            mp.setOnVideoSizeChangedListener(null);
-            mp.setOnErrorListener(null);
-            mp.setOnHdrChangedListener(null);
-            mp.setOnBufferingListener(null);
-            mp.setOnTextTracksChangedListener(null);
-            mp.setOnAudioTracksChangedListener(null);
-            mp.setSubtitleListener(null);
-            mp.setCuesListener(null);
-            mp.setOnSeekPositionListener(null);
-        } catch (Throwable ignored) {
-        }
+        MobileVodRecovery.dispose(mp);
+        PlaybackEngineCleanup.detachListeners(mp);
     }
 
     private static LivePlayerHandoff consumeMatchingLiveHandoff(
@@ -3252,13 +3252,8 @@ final class PlaybackController {
         if (a.player != null) {
             MoviePlayer outgoing = a.player;
             a.player = null;
-            detachAllPlayerListeners(outgoing);
             try {
-                outgoing.setSurface(null);
-            } catch (Throwable ignored) {
-            }
-            try {
-                outgoing.release();
+                PlaybackEngineCleanup.release(outgoing);
             } catch (Exception error) {
                 AppLog.w("PlaybackController", "in-place player.release failed", error);
             }
@@ -3804,8 +3799,7 @@ final class PlaybackController {
                         a.playerChrome.setHdrSurfaceActive(hdrSurface);
                     }
                 });
-        ready.setOnBufferingListener(
-                buf -> {
+        MoviePlayer.OnBufferingListener buffering = buf -> {
                     if (isFullscreenSessionActive(a, ticket, sessionId) && a.player == ready) {
                         SeekCommitGuard.forHost(a).buffering = buf;
                         if(s!=null&&!"live".equals(s.key))MobileVodRecovery.event(a,ready,s,buf,
@@ -3835,7 +3829,9 @@ final class PlaybackController {
                             }
                         }
                     }
-                });
+                };
+        ready.setOnBufferingListener(buffering);
+        if (ready.isBuffering()) buffering.onBufferingChanged(true);
         ready.setOnPreparedListener(
                 mp -> {
                     if (!isFullscreenSessionActive(a, ticket, sessionId) || a.player != ready)
@@ -4564,6 +4560,11 @@ final class PlaybackController {
                 || a.player == null
                 || !a.prepared) return;
         a.syncAutoPip();
+        if (a.foreground && a.playing && !a.seekGesture.active
+                && (a.playbackControls == null || !a.playbackControls.isUserSeeking())
+                && !SeekCommitGuard.forHost(a).isPendingSeek()) {
+            MobileVodRecovery.resume(a.player);
+        }
         SourcePreferences.notePlayback(a, a.playbackControls != null ? a.playbackControls.site : null);
         updateInMemoryBookmark(a);
         savePlaybackHistory(a, false);
@@ -4619,7 +4620,8 @@ final class PlaybackController {
             return;
         }
         try {
-            if (a.player.isPlaying()) {
+            if (a.player.isPlaying() || a.playing) {
+                MobileVodRecovery.suspend(a.player);
                 a.player.pause();
                 a.playing = false;
                 cancelFullscreenLiveStallWatchdog(a);
@@ -4632,6 +4634,7 @@ final class PlaybackController {
                     a.player.seekTo(0);
                 a.player.start();
                 a.playing = true;
+                MobileVodRecovery.resume(a.player);
                 if (a.playbackControls != null
                         && a.playbackControls.site != null
                         && "live".equals(a.playbackControls.site.key)
@@ -4678,6 +4681,7 @@ final class PlaybackController {
 
     static void beginSeek(MainActivity a, int direction) {
         if (a.player == null || !a.prepared || a.player.getDuration() <= 0) return;
+        if (!a.seekGesture.active) MobileVodRecovery.suspend(a.player);
         int position = a.seekGesture.active ? a.seekGesture.target : a.player.getCurrentPosition();
         if (!a.seekGesture.active) a.seekStatus = a.playStatus.getText().toString();
         a.seekGesture.begin(
@@ -4719,6 +4723,7 @@ final class PlaybackController {
         a.ui.removeCallbacks(a.seekPulse);
         if (commit && a.player != null && a.prepared) {
             SeekCommitGuard.forHost(a).beginSeek(target);
+            if (a.playbackControls == null) MobileVodRecovery.userSeek(a, a.player);
             a.player.seekTo(target);
             if (a.playbackControls != null) {
                 a.playbackControls.recordUserSeek(target);
@@ -4726,6 +4731,7 @@ final class PlaybackController {
             // Do NOT persist unconfirmed target to WatchHistory before playback reaches & advances
             // at the destination; SeekCommitGuard commits it once confirmed.
         }
+        if (!commit && a.player != null && a.playing) MobileVodRecovery.resume(a.player);
         if (a.playStatus != null) a.playStatus.setText(a.seekStatus);
         if (a.playerChrome != null && a.playerChrome.seekHint != null) {
             a.playerChrome.seekHint.setText("");
@@ -4819,13 +4825,8 @@ final class PlaybackController {
                     a.player = null;
                     a.prepared = false;
                     a.playing = false;
-                    detachAllPlayerListeners(outgoing);
                     try {
-                        outgoing.setSurface(null);
-                    } catch (Throwable ignored) {
-                    }
-                    try {
-                        outgoing.release();
+                        PlaybackEngineCleanup.release(outgoing);
                     } catch (Throwable ignored) {
                     }
                     a.syncAutoPip();
@@ -6254,6 +6255,8 @@ final class PlaybackController {
 
     static void releasePlayer(MainActivity a, String keepCloudLeaseId, String keepBlurayLeaseId) {
         if (a == null) return;
+        cancelPlaybackResolution(a);
+        stopWeb(a);
         // Immediately revoke any in-flight fullscreen PLAYER_INIT session before releasing active
         // resources so delayed background init can never create or start a player after exit.
         a.fullscreenPlaybackSession++;
@@ -6321,12 +6324,13 @@ final class PlaybackController {
         a.playing = false;
         a.syncAutoPip();
         if (a.player != null) {
+            MoviePlayer outgoing = a.player;
+            a.player = null;
             try {
-                a.player.release();
+                PlaybackEngineCleanup.release(outgoing);
             } catch (Exception error) {
                 AppLog.w("PlaybackController", "player.release failed", error);
             }
-            a.player = null;
         }
         String finalBlurayLease =
                 !safeKeepBluray.isEmpty()

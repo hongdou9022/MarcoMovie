@@ -54,6 +54,7 @@ final class MobileSettingsIndex {
     private static final List<Entry> ALL = new ArrayList<>();
 
     static {
+        add(SUB_SYNC, "ms-tv-remote", "局域网", "电视遥控器与推送", "扫码 登录 配对 电视 遥控器 远程 推送");
         add(SUB_ACCOUNT, "ms-account", "账号与设备", "账号与设备", "登录网站账号 网站线路 刷新订阅和设置 登录设备 设置冲突 退出登录");
         add(SUB_SOURCES, "ms-search-clean-title", "搜索与直播", "净化搜索结果标题", "本地 搜索 标题 净化");
         add(SUB_PLAYBACK, "ms-cloudtv-resume", "播放与手势", "自动恢复上次播放位置", "续播 进度 恢复");

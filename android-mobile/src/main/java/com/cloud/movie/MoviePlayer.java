@@ -34,6 +34,8 @@ import java.util.concurrent.TimeUnit;
 /** Small Media3 adapter for the app's existing TV controls. All player access is
  * marshalled to the main looper, including reads made by device instrumentation. */
 public class MoviePlayer {
+    // Player-owned so paused or completed sessions cannot be retained by a static map.
+    MobileVodRecovery.Window vodRecoveryWindow;
     public interface OnPreparedListener {
         void onPrepared(MoviePlayer player);
     }

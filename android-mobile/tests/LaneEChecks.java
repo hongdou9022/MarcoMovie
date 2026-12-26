@@ -430,6 +430,20 @@ public final class LaneEChecks {
     }
 
     private static boolean workerCommit(CommitSite site) {
+        if ("WorkerPreferences.persist".equals(site.classAndMethod)) {
+            String body = site.methodBody.replaceAll("\\s+", "");
+            return body.equals("{Loopermain=Looper.getMainLooper();"
+                    + "if(main!=null&&Thread.currentThread()==main.getThread()){"
+                    + "thrownewIllegalStateException(\"Durablepreferencesrequireabackgroundthread\");}"
+                    + "returneditor.commit();}");
+        }
+        // SharedPreferences.Editor requires synchronous commit forwarding. Only this
+        // exact delegate is accepted. Every actual caller is still audited separately.
+        if ("MobileScopedLibrary.commit".equals(site.classAndMethod)) {
+            return site.methodBody.replaceAll("\\s+", "").equals(
+                    "{if(!clear&&changes.isEmpty())returne.commit();"
+                    + "synchronized(raw){prepare();returne.commit();}}");
+        }
         return "MarkerLegacyCommit.clear".equals(site.classAndMethod)
                 && site.methodBody.indexOf("MarkerClearTask.requireWorker();") >= 0
                 && site.methodBody.indexOf("MarkerClearTask.requireWorker();")
@@ -459,6 +473,12 @@ public final class LaneEChecks {
         }
         check(Files.exists(root), "E1: Android source directory located for .commit() audit");
 
+        check(!auditCommitSites(findCommitSitesByMethod("WorkerPreferences.java",
+                "final class WorkerPreferences { static boolean persist() {return editor.commit();} }")).isEmpty(),
+                "E1: removing the worker-thread guard must fail the audit");
+        check(!auditCommitSites(findCommitSitesByMethod("MobileScopedLibrary.java",
+                "final class MobileScopedLibrary { boolean commit() { writeOther(); return e.commit(); } }")).isEmpty(),
+                "E1: editor class cannot hide unrelated writes");
         List<String> violations = new ArrayList<>();
         Set<String> matchedCrashMethods = new HashSet<>();
         int allowedCrashMarkerCount = 0;

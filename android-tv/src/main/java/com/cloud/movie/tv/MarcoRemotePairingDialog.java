@@ -192,7 +192,7 @@ final class MarcoRemotePairingDialog {
         LinearLayout box = a.vertical();
         box.setGravity(Gravity.CENTER_HORIZONTAL);
 
-        TextView tip = a.text("请打开手机上的 MarcoRemote App 扫描下方二维码，并在电视上点击「允许」。", 13.5f, 0xffd0d6e2);
+        TextView tip = a.text("打开手机「电视遥控器与推送」中的「扫码配对电视」，扫码后在电视上选择「允许」。", 13.5f, 0xffd0d6e2);
         tip.setGravity(Gravity.CENTER);
         tip.setPadding(0, 0, 0, a.dp(10));
         box.addView(tip);
@@ -424,7 +424,7 @@ final class MarcoRemotePairingDialog {
                                         .setMessage(
                                                 "手机「"
                                                         + clientName
-                                                        + "」请求通过加密通道控制 Marco Movie（浏览、搜索、输入与播控）。\n\n确认是您本人的手机后请点击「允许」。")
+                                                        + "」请求通过加密通道控制 Marco Movie（浏览、搜索、输入与播控），并可申请云端远程推送配对。\n\n确认是您本人的手机后请点击「允许」。")
                                         .setPositiveButton(
                                                 "允许",
                                                 new DialogInterface.OnClickListener() {
@@ -437,8 +437,9 @@ final class MarcoRemotePairingDialog {
                                                             // user lands straight on an active
                                                             // browse surface after pairing.
                                                             stopCountdown();
-                                                            dismissQuietly(qrDialog);
+                                                            AppDialog approvedQr = qrDialog;
                                                             qrDialog = null;
+                                                            dismissQuietly(approvedQr);
                                                             dismissQuietly(dashboardDialog);
                                                             dashboardDialog = null;
                                                             a.toast("已允许「" + clientName + "」遥控连接");

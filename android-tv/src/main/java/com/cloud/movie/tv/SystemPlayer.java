@@ -1226,6 +1226,18 @@ public final class SystemPlayer extends MoviePlayer {
         }
     }
 
+    private static void detachCallbacks(MediaPlayer player) {
+        if (player == null) return;
+        player.setOnPreparedListener(null);
+        player.setOnCompletionListener(null);
+        player.setOnVideoSizeChangedListener(null);
+        player.setOnInfoListener(null);
+        player.setOnBufferingUpdateListener(null);
+        player.setOnErrorListener(null);
+        player.setOnSeekCompleteListener(null);
+        player.setOnTimedTextListener(null);
+    }
+
     @Override
     public List<String> mediaBadges() {
         return onMain(
@@ -1269,7 +1281,12 @@ public final class SystemPlayer extends MoviePlayer {
                     // Detach ownership on the event looper before another player can be installed.
                     final MediaPlayer retiring = nativePlayer;
                     nativePlayer = null;
-                    RELEASE_WORKER.execute(
+                    try {
+                        detachCallbacks(retiring);
+                    } catch (RuntimeException failure) {
+                        AppLog.w("SystemPlayer", "Native callback detachment failed", failure);
+                    }
+                    if (retiring != null) RELEASE_WORKER.execute(
                             () -> {
                                 try {
                                     retiring.release();
@@ -1286,6 +1303,12 @@ public final class SystemPlayer extends MoviePlayer {
                     for (File file : captionFiles) file.delete();
                     captionFiles.clear();
                     caption("");
+                    preparedListener = null;
+                    completionListener = null;
+                    sizeListener = null;
+                    errorListener = null;
+                    subtitleListener = null;
+                    cueListener = null;
                     return null;
                 });
     }

@@ -14,7 +14,17 @@ final class CloudTvPortablePrefs {
     }
     private final MainActivity a;private final CloudTvSession s;
     CloudTvPortablePrefs(MainActivity a){this.a=a;s=CloudTvSession.get(a);}
-    private static Number num(SharedPreferences p,String k,Number d){Object v=p.getAll().get(k);return v instanceof Number?(Number)v:d;}
+    private static Number num(SharedPreferences p,String k,Number d){
+        // getAll also materializes the account's history and favorites. Only a
+        // legacy numeric type needs that fallback during playback setting changes.
+        try {
+            if(Prefs.PLAY_SPEED.equals(k))return p.getFloat(k,d.floatValue());
+            return p.getInt(k,d.intValue());
+        } catch(ClassCastException legacy) {
+            Object value=p.getAll().get(k);
+            return value instanceof Number?(Number)value:d;
+        }
+    }
     JSONObject local() throws Exception{
         SharedPreferences p=a.prefs;int theme=num(a.mobilePrefs(),Prefs.THEME_MODE,0).intValue();return CloudTvDanmuPrefs.observe(a,false,new JSONObject()
           .put("resume",p.getBoolean("cloudtv.resume",true)).put("videoEngine",engineName(num(p,Prefs.PLAYER_ENGINE,0).intValue())).put("hardwareDecode",num(p,Prefs.DECODER_MODE,0).intValue()!=2)
@@ -34,5 +44,5 @@ final class CloudTvPortablePrefs {
        if(f.has("theme")){String v=f.getString("theme");a.mobilePrefs().edit().putInt(Prefs.THEME_MODE,"light".equals(v)?1:"dark".equals(v)?2:0).apply();}e.apply();CloudTvDanmuPrefs.apply(a,false,f);}
     void sync() throws Exception {new MobileAccountSettings(a).sync();}
     void sync(int choice) throws Exception {sync();}
-    void clear(String owner){new MobileAccountSettings(a).detach();a.getSharedPreferences("cloudtv_pref_baseline",0).edit().remove(owner).remove(owner+".remote").commit();}
+    void clear(String owner){new MobileAccountSettings(a).detach();WorkerPreferences.persist(a.getSharedPreferences("cloudtv_pref_baseline",0).edit().remove(owner).remove(owner+".remote"));}
 }

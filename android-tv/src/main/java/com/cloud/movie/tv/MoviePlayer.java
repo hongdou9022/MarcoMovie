@@ -413,7 +413,8 @@ public class MoviePlayer {
         if (listener != null) {
             main.post(
                     () -> {
-                        if (!released) listener.onFileOpened(MoviePlayer.this);
+                            if (!released && listener == videoOutputListener)
+                                listener.onFileOpened(MoviePlayer.this);
                     });
         }
     }
@@ -424,7 +425,8 @@ public class MoviePlayer {
         if (listener != null) {
             main.post(
                     () -> {
-                        if (!released) listener.onVideoTrackPresence(MoviePlayer.this, hasVideo);
+                            if (!released && listener == videoOutputListener)
+                                listener.onVideoTrackPresence(MoviePlayer.this, hasVideo);
                     });
         }
     }
@@ -435,7 +437,7 @@ public class MoviePlayer {
         if (listener != null) {
             main.post(
                     () -> {
-                        if (!released) {
+                        if (!released && listener == videoOutputListener) {
                             listener.onFirstFrameRendered(MoviePlayer.this, surface, elapsedMs);
                         }
                     });
@@ -448,7 +450,8 @@ public class MoviePlayer {
         if (listener != null) {
             main.post(
                     () -> {
-                        if (!released) listener.onVideoOutputUnconfirmed(MoviePlayer.this, reason);
+                        if (!released && listener == videoOutputListener)
+                            listener.onVideoOutputUnconfirmed(MoviePlayer.this, reason);
                     });
         }
     }
@@ -460,7 +463,7 @@ public class MoviePlayer {
         if (listener != null) {
             main.post(
                     () -> {
-                        if (!released) {
+                        if (!released && listener == videoOutputListener) {
                             listener.onVideoOutputConfigured(MoviePlayer.this, surface, configured);
                         }
                     });
@@ -494,22 +497,47 @@ public class MoviePlayer {
         void onBufferingChanged(boolean buffering, int percent);
     }
 
+    private final Object bufferingLock = new Object();
+    private int bufferingPercent = -2;
+
     public void setOnBufferingListener(OnBufferingListener listener) {
-        this.bufferingListener = listener;
+        synchronized (bufferingLock) {
+            this.bufferingListener = listener;
+            bufferingPercent = -2;
+        }
     }
 
     protected final void markBaseReleased() {
         released = true;
+        TvPlaybackRecovery.forget(this);
+        bufferingListener = null;
+        playIntentListener = null;
+        preparedListener = null;
+        completionListener = null;
+        sizeListener = null;
+        errorListener = null;
+        videoOutputListener = null;
+        hdrChangedListener = null;
+        textTracksChangedListener = null;
+        audioTracksChangedListener = null;
+        subtitleListener = null;
+        cueListener = null;
     }
 
     protected void notifyBufferingChanged(final boolean buffering, final int percent) {
         if (released) return;
-        bufferingActive = buffering;
-        final OnBufferingListener listener = bufferingListener;
+        final OnBufferingListener listener;
+        synchronized (bufferingLock) {
+            if (bufferingActive == buffering && bufferingPercent == percent) return;
+            bufferingActive = buffering;
+            bufferingPercent = percent;
+            listener = bufferingListener;
+        }
         if (listener != null) {
             main.post(
                     () -> {
-                        if (!released) listener.onBufferingChanged(buffering, percent);
+                        if (!released && listener == bufferingListener)
+                            listener.onBufferingChanged(buffering, percent);
                     });
         }
     }
@@ -3118,13 +3146,21 @@ public class MoviePlayer {
         onMain(
                 () -> {
                     if (!released) {
-                        released = true;
+                        markBaseReleased();
                         main.removeCallbacks(checkDecoderStartup);
                         preparation++;
                         RequestScope current = probeScope;
                         if (current != null) current.cancel();
-                        if (exo != null) exo.release();
-                        releaseDv5GlBridge();
+                        ExoPlayer retiring = exo;
+                        exo = null;
+                        try {
+                            if (retiring != null) retiring.release();
+                        } finally {
+                            releaseDv5GlBridge();
+                            currentSurface = null;
+                            firstFrameRenderedOnCurrentSurface = false;
+                            probeScope = null;
+                        }
                     }
                     return null;
                 });

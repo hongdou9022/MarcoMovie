@@ -14,7 +14,16 @@ final class CloudTvTvPreferences {
             if(!allow&&before!=2)e.putInt(Prefs.DECODER_MODE,2);else if(allow&&before==2)e.putInt(Prefs.DECODER_MODE,0);}
     }
     private static boolean eq(Object a,Object b){if(a instanceof Number&&b instanceof Number)return Double.compare(((Number)a).doubleValue(),((Number)b).doubleValue())==0;return String.valueOf(a).equals(String.valueOf(b));}
-    private static Number n(SharedPreferences p,String k,Number fallback){Object v=p.getAll().get(k);return v instanceof Number?(Number)v:fallback;}
+    private static Number n(SharedPreferences p,String k,Number fallback){
+        // Keep the normal remote-control path independent of the size of the TV library.
+        try{
+            if(Prefs.PLAY_SPEED.equals(k))return p.getFloat(k,fallback.floatValue());
+            return p.getInt(k,fallback.intValue());
+        }catch(ClassCastException oldType){
+            Object v=p.getAll().get(k);
+            return v instanceof Number?(Number)v:fallback;
+        }
+    }
     static JSONObject read(MainActivity a, SharedPreferences p)throws Exception{
         return CloudTvDanmuPrefs.observe(a,true,new JSONObject().put("resume",p.getBoolean("cloudtv.resume",true)).put("videoEngine",engineName(n(p,Prefs.PLAYER_ENGINE,0).intValue())).put("hardwareDecode",n(p,Prefs.DECODER_MODE,0).intValue()!=2).put("playbackSpeed",n(p,Prefs.PLAY_SPEED,1).doubleValue())
           .put("skipIntroSeconds",n(p,Prefs.SKIP_INTRO,0).intValue()).put("skipOutroSeconds",n(p,Prefs.SKIP_OUTRO,0).intValue())

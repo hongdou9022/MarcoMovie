@@ -61,6 +61,7 @@ final class PlaybackController {
 
     static void updateInMemoryBookmark(MainActivity a) {
         if (a.player == null || !a.prepared || a.playingBookmark == null) return;
+        if (a.seekBatch.belongsTo(a.player, a.playbackSessionId)) return;
         try {
             int rawPos = a.player.getCurrentPosition();
             int position =
@@ -1595,6 +1596,7 @@ final class PlaybackController {
     private static void resolvePlayer(
             MainActivity a, Cms.Site s, Cms.Video v, Cms.Line line, Cms.Episode ep, boolean quiet) {
         if (a.playbackLoading != null && !s.supported()) return;
+        finishAndFlushSeek(a);
         a.quietResolveGeneration = quiet ? a.generation : -1;
         a.playbackResolveSerial++;
         MediaOptions.copyRecoveryState(null, ep);
@@ -2728,6 +2730,13 @@ final class PlaybackController {
             Cms.Episode episode,
             int position,
             boolean automatic) {
+        int pendingPosition = pendingSeekPosition(a);
+        if ((position > 0 || line != a.activeLine) && pendingPosition >= 0 && line != null && episode != null
+                && a.activeEpisode != null
+                && PlaybackLineSelection.matching(line, a.activeEpisode) == episode) {
+            position = pendingPosition;
+        }
+        finishAndFlushSeek(a);
         boolean quiet =
                 automatic && a.isTvDevice() && !a.miniMode && a.current != null && a.current.player;
         if (a.playerChrome != null && quiet) {
@@ -2793,6 +2802,7 @@ final class PlaybackController {
     }
 
     static void prepareInPlaceSwitch(MainActivity a, Cms.Line line, Cms.Episode episode) {
+        finishAndFlushSeek(a);
         a.playbackSessionId++;
         a.playbackOutputState = null;
         if (a.playbackControls != null) {
@@ -2806,6 +2816,7 @@ final class PlaybackController {
         stopMagnet(a);
         if (a.player != null) {
             try {
+                TvPlaybackRecovery.forget(a.player);
                 a.player.release();
             } catch (Exception error) {
                 AppLog.w("PlaybackController", "player.release failed", error);
@@ -2945,7 +2956,9 @@ final class PlaybackController {
                 || controls == null
                 || a.miniMode
                 || a.isCast()) return;
+        finishAndFlushSeek(a);
         int position = a.isLive() ? 0 : safeCurrentPosition(a.player);
+        if (a.playbackControls != null) position = a.playbackControls.displayPosition(position);
         if (position <= 0 && !a.isLive()) {
             position = a.resumeAt;
             if (position == 0 && a.playingBookmark != null) position = a.playingBookmark.position;
@@ -3659,7 +3672,7 @@ final class PlaybackController {
                                                                                 != a.playbackSessionId
                                                                         || a.player != ready
                                                                         || a.isFinishing()) return;
-                                                                if(s!=null&&!"live".equals(s.key))TvPlaybackRecovery.event(a,ready,s,buf,()->ticket==a.generation&&sessionId==a.playbackSessionId&&a.player==ready&&a.foreground&&a.prepared&&a.playing&&!ready.isSeekInFlight(),()->{
+                                                                if(s!=null&&!"live".equals(s.key))TvPlaybackRecovery.event(a,ready,s,buf,()->ticket==a.generation&&sessionId==a.playbackSessionId&&a.player==ready&&a.foreground&&a.prepared&&a.playing&&!a.seekGesture.active&&!a.seekBatch.belongsTo(ready,sessionId)&&!ready.isSeekInFlight(),()->{
                                                                     if(!TvPlaybackRecovery.budget(ep,SystemClock.elapsedRealtime(),false))return;
                                                                     TvRouteHistory.sample(a,ready,s.key,v.id,a.activeLine,ep.name,2);
                                                                     FreshOriginalTarget next=nextLineAfterPlaybackFailure(a,s,v,a.activeLine,a.activeEpisode,ep);
@@ -5465,7 +5478,7 @@ final class PlaybackController {
         if (visible && LiveController.isTvLivePlayback(a)) {
             visible = false;
         }
-        if (!visible) finishSeek(a, false);
+        if (!visible) finishAndFlushSeek(a);
         if (visible && !progressOnly) {
             a.seekGestureSerial++;
             if (a.playerChrome != null) a.playerChrome.hideLightSeekCapsuleNow();
@@ -5752,8 +5765,13 @@ final class PlaybackController {
             safeReleasePlayer(failedPlayer);
             return;
         }
+        int intent = a.player == failedPlayer ? pendingSeekPosition(a) : -1;
+        if (a.player == failedPlayer) finishAndFlushSeek(a);
         int savedPos = safeCurrentPosition(failedPlayer);
-        if (savedPos > 0) a.resumeAt = savedPos;
+        if (a.player == failedPlayer && a.playbackControls != null)
+            savedPos = a.playbackControls.displayPosition(savedPos);
+        if (intent >= 0) savedPos = intent;
+        if (savedPos > 0 || intent == 0) a.resumeAt = savedPos;
         if (a.player == failedPlayer) {
             a.player = null;
         }
@@ -5969,6 +5987,7 @@ final class PlaybackController {
 
     static void togglePlayback(MainActivity a) {
         if (a.player == null || !a.prepared) return;
+        finishAndFlushSeek(a);
         if (a.embyReporter == null
                 && a.playbackControls != null
                 && a.playbackControls.site != null
@@ -6044,7 +6063,15 @@ final class PlaybackController {
     static void beginSeek(MainActivity a, int direction) {
         if (a.player == null || !a.prepared || a.player.getDuration() <= 0 || a.isLive()) return;
         boolean startingNew = !a.seekGesture.active;
-        int position = a.seekGesture.active ? a.seekGesture.target : a.player.getCurrentPosition();
+        long now = SystemClock.uptimeMillis();
+        if (!startingNew) a.seekGesture.advance(now);
+        int current = a.player.getCurrentPosition();
+        if (a.playbackControls != null) current = a.playbackControls.displayPosition(current);
+        int position = a.seekGesture.active ? a.seekGesture.target
+                : a.seekBatch.position(a.player, a.playbackSessionId, current);
+        a.ui.removeCallbacks(a.flushSeekBatch);
+        a.seekGestureOwner = a.player;
+        a.seekGestureSession = a.playbackSessionId;
         if (startingNew) {
             a.seekStatus = a.playStatus != null ? a.playStatus.getText().toString() : "";
             a.seekLightCapsuleMode =
@@ -6060,8 +6087,7 @@ final class PlaybackController {
         if (a.playerChrome != null) {
             a.playerChrome.cancelLightSeekCapsuleHide();
         }
-        a.seekGesture.begin(
-                direction, position, a.player.getDuration(), SystemClock.uptimeMillis());
+        a.seekGesture.begin(direction, position, a.player.getDuration(), now);
         if (!a.seekLightCapsuleMode) {
             showControls(a, true, a.isTvDevice() && !a.controlsVisible);
             if (a.playbackControls != null && a.isTvDevice()) {
@@ -6109,6 +6135,86 @@ final class PlaybackController {
         finishSeek(a, commit, false);
     }
 
+    /** Commit only the last target in a burst, while preserving player/session ownership. */
+    private static void queueSeek(MainActivity a, int target) {
+        if (a.player == null || !a.prepared || a.isLive()) return;
+        int duration = a.player.getDuration();
+        if (duration <= 0) return;
+        int bounded = Math.max(0, Math.min(duration, target));
+        int current = a.player.getCurrentPosition();
+        if (a.playbackControls != null) current = a.playbackControls.displayPosition(current);
+        int prior = a.seekBatch.position(a.player, a.playbackSessionId, current);
+        if (bounded == prior) {
+            if (a.seekBatch.belongsTo(a.player, a.playbackSessionId)) {
+                a.ui.removeCallbacks(a.flushSeekBatch);
+                a.ui.postDelayed(a.flushSeekBatch, TvSeekBatch.IDLE_MS);
+            }
+            return;
+        }
+        a.seekBatch.offer(a.player, a.playbackSessionId, bounded, duration);
+        a.ui.removeCallbacks(a.flushSeekBatch);
+        a.ui.postDelayed(a.flushSeekBatch, TvSeekBatch.IDLE_MS);
+    }
+
+    private static int pendingSeekPosition(MainActivity a) {
+        if (a.seekGesture.active && a.player == a.seekGestureOwner
+                && a.playbackSessionId == a.seekGestureSession) {
+            a.seekGesture.advance(SystemClock.uptimeMillis());
+            return a.seekGesture.target;
+        }
+        return a.seekBatch.belongsTo(a.player, a.playbackSessionId)
+                ? a.seekBatch.position(a.player, a.playbackSessionId, 0) : -1;
+    }
+
+    static void flushSeekBatch(MainActivity a) {
+        a.ui.removeCallbacks(a.flushSeekBatch);
+        int target = a.seekBatch.take(a.player, a.playbackSessionId);
+        if (target < 0 || a.player == null || !a.prepared) return;
+        int duration = a.player.getDuration();
+        if (duration <= 0) return;
+        target = Math.min(target, duration);
+        if (!a.player.isSeekInFlight() && a.player.getCurrentPosition() == target) return;
+        if (a.playbackControls != null) a.playbackControls.recordUserSeek(target);
+        else notifyPendingHistoryMigrationSeek(a, target);
+        try {
+            a.player.seekTo(target);
+        } catch (RuntimeException failure) {
+            a.resumeAt = target;
+            AppLog.w("PlaybackController", "seek failed", failure);
+        }
+        if (a.playbackControls != null)
+            a.playbackControls.settleSeekPreview(target, a.player.getDuration());
+        if (a.playingBookmark != null) a.playingBookmark.position = target;
+        savePlaybackHistory(a, true, target);
+    }
+
+    /** Flush before leaving, pausing or replacing the current player. */
+    static void finishAndFlushSeek(MainActivity a) {
+        if (a.seekGesture.active) finishSeek(a, true);
+        flushSeekBatch(a);
+    }
+
+    /** A phone remote sends individual deltas without Android key-up events. */
+    static void remoteSeekDelta(MainActivity a, long delta) {
+        if (a.player == null || !a.prepared || a.isLive()) return;
+        if (a.seekGesture.active) finishSeek(a, true, true);
+        int duration = a.player.getDuration();
+        if (duration <= 0) return;
+        int actual = a.player.getCurrentPosition();
+        int current = a.playbackControls != null ? a.playbackControls.displayPosition(actual) : actual;
+        int prior = a.seekBatch.position(a.player, a.playbackSessionId, current);
+        int target = a.seekBatch.relative(a.player, a.playbackSessionId, current, delta, duration);
+        if (target < 0 || target == prior) return;
+        a.ui.removeCallbacks(a.flushSeekBatch);
+        a.ui.postDelayed(a.flushSeekBatch, TvSeekBatch.IDLE_MS);
+        if (a.playbackControls != null) {
+            a.playbackControls.timeline.setProgress(target);
+            a.playbackControls.updateTouchSeekPreview(target, duration);
+        }
+        if (a.playClock != null) a.playClock.setText(formatTime(target) + " / " + formatTime(duration));
+        if (a.playerChrome != null) a.playerChrome.update();
+    }
+
     private static void finishSeek(MainActivity a, boolean commit, boolean releasedRemoteKey) {
         if (!a.seekGesture.active) return;
         boolean settle =
@@ -6119,15 +6225,18 @@ final class PlaybackController {
         int target = a.seekGesture.target;
         a.seekGesture.cancel();
         a.ui.removeCallbacks(a.seekPulse);
-        if (commit && a.player != null && a.prepared) {
-            if (a.playbackControls != null) a.playbackControls.recordUserSeek(target);
-            else notifyPendingHistoryMigrationSeek(a, target);
-            a.player.seekTo(target);
+        boolean owned = a.player != null && a.player == a.seekGestureOwner
+                && a.playbackSessionId == a.seekGestureSession && a.prepared;
+        a.seekGestureOwner = null;
+        if (commit && owned) {
+            queueSeek(a, target);
+            if (!releasedRemoteKey) flushSeekBatch(a);
             if (settle && a.playbackControls != null) {
                 a.playbackControls.settleSeekPreview(target, a.seekGesture.duration);
             }
-            if (a.playingBookmark != null) a.playingBookmark.position = Math.max(0, target);
-            savePlaybackHistory(a, true);
+        } else if (a.seekBatch.belongsTo(a.player, a.playbackSessionId)) {
+            // Cancel this preview while retaining earlier completed key taps.
+            flushSeekBatch(a);
         }
         boolean light = a.seekLightCapsuleMode;
         int ser = a.seekGestureSerial;
@@ -6659,13 +6768,30 @@ final class PlaybackController {
     }
 
     static void savePlaybackHistory(MainActivity a, boolean force) {
+        savePlaybackHistory(a, force, -1);
+    }
+
+    private static void savePlaybackHistory(MainActivity a, boolean force, int explicitSeek) {
         if (a.privateMode) {
             a.pendingHistoryMigration = null;
             return;
         }
         if (a.player == null || !a.prepared || a.playingBookmark == null) return;
-        TvRouteHistory.sample(a,a.player,a.playingBookmark.site,a.playingBookmark.id,a.activeLine,a.playingBookmark.episode,1);
-        ViewingLibrary.observeFrame(a,a.playingBookmark.site,a.playingBookmark.id,a.playingBookmark.episode,a.player,false);
+        if (a.seekGesture.active) {
+            if (force) finishAndFlushSeek(a);
+            return;
+        }
+        if (a.seekBatch.belongsTo(a.player, a.playbackSessionId)) {
+            if (force) flushSeekBatch(a);
+            return;
+        }
+        if (explicitSeek >= 0) {
+            // Save the user's final target even while the decoder still reports the old clock.
+            a.playingBookmark.position = explicitSeek;
+        } else {
+            TvRouteHistory.sample(a,a.player,a.playingBookmark.site,a.playingBookmark.id,a.activeLine,a.playingBookmark.episode,1);
+            ViewingLibrary.observeFrame(a,a.playingBookmark.site,a.playingBookmark.id,a.playingBookmark.episode,a.player,false);
+        }
         WatchHistory.PendingMigration pending = a.pendingHistoryMigration;
         if (pending != null) {
             if (pending.matchesSavedBookmark(a.playingBookmark)) {
@@ -6676,7 +6802,8 @@ final class PlaybackController {
         }
         if (a.deferPlayingBookmarkUntilMigrationCommit) return;
         updateInMemoryBookmark(a);
-        if (a.playingBookmark.position < 1000 && a.playingBookmark.position == 0) return;
+        if (explicitSeek >= 0) a.playingBookmark.position = explicitSeek;
+        if (a.playingBookmark.position == 0 && explicitSeek < 0) return;
         long now = System.currentTimeMillis();
         if (!force && now - a.lastBookmarkSave < DISK_SAVE_INTERVAL_MS) return;
         a.lastBookmarkSave = now;
@@ -6710,6 +6837,7 @@ final class PlaybackController {
     }
 
     static void releasePlayer(MainActivity a, boolean preserveDanmuScope) {
+        finishAndFlushSeek(a);
         a.playbackSessionId++;
         if (a.liveWatchdog != null) {
             a.liveWatchdog.stop();
@@ -6759,6 +6887,7 @@ final class PlaybackController {
         CrashReportStore.notePlayerState(a, CrashReportStore.ExitPhase.PLAYER_RELEASE);
         if (a.player != null) {
             try {
+                TvPlaybackRecovery.forget(a.player);
                 a.player.release();
             } catch (Exception error) {
                 AppLog.w("PlaybackController", "player.release failed", error);

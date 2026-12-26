@@ -73,7 +73,7 @@ final class CloudTvManagedCatalog {
             synchronized(session){session.assertGeneration(gen);
                 if(reply.status==429){access().edit().putLong("retry."+owner,reply.revision).apply();throw new IOException("网站限制请求频率，请稍后重试");}
                 if(reply.status==403){
-                    if(!access().edit().putBoolean(owner,true).commit())cache(owner).delete();
+                    if(!WorkerPreferences.persist(access().edit().putBoolean(owner,true)))cache(owner).delete();
                     throw new CloudTvSnapshot.AccessDenied();
                 }
                 CloudTvSnapshot data=CloudTvSnapshot.receive(old==null?null:old.data,reply.status,reply.body,reply.etag,reply.revision);
@@ -82,7 +82,7 @@ final class CloudTvManagedCatalog {
                 AtomicFile file=cache(owner);FileOutputStream out=null;
                 try{out=file.startWrite();out.write(data.encode());file.finishWrite(out);}
                 catch(Exception e){if(out!=null)file.failWrite(out);throw e;}
-                if(!access().edit().remove(owner).commit())throw new IOException("无法恢复订阅访问");
+                if(!WorkerPreferences.persist(access().edit().remove(owner)))throw new IOException("无法恢复订阅访问");
                 return next;
             }
         }

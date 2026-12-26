@@ -35,7 +35,7 @@ final class MobileAccountSyncLifecycle {
     private void refresh(){if(a==null||a.privateMode||CloudTvSession.get(a).username().isEmpty())return;CloudTvMobilePanel.refresh(a,false);}
     void resume(MainActivity value){
         if(foreground)pause();a=value;if(a.prefs==null)return;foreground=true;gen++;
-        if(!a.privateMode&&CloudTvSession.get(a).username().isEmpty())new MobileAccountSettings(a).detach();
+        if(!a.privateMode&&CloudTvSession.get(a).username().isEmpty())MobileAccountSettings.detachSignedOutAsync(a,null);
         a.prefs.registerOnSharedPreferenceChangeListener(listener);a.mobilePrefs().registerOnSharedPreferenceChangeListener(listener);
         a.getSharedPreferences(DanmuSettingsPanel.PREFS_FILE,0).registerOnSharedPreferenceChangeListener(listener);
         receiver=new BroadcastReceiver(){public void onReceive(Context c,Intent i){if(!isInitialStickyBroadcast()){ui.removeCallbacks(connected);ui.postDelayed(connected,350);}}};

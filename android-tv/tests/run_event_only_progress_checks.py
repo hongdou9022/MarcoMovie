@@ -4,7 +4,7 @@ import subprocess,tempfile,os
 root=Path(__file__).resolve().parents[1]
 src=(root/"src/main/java/com/cloud/movie/tv/ViewingLibrary.java").read_text("utf8")
 wire=(root/"src/main/java/com/cloud/movie/tv/LibraryWire.java").read_text("utf8")
-branch=src[src.index("boolean first=old==null"):src.index("for(Map.Entry<String,JSONObject> old:prior.entrySet())")]
+branch=src[src.index("if(old!=null && favorites)"):src.index("for(Map.Entry<String,JSONObject> old:prior.entrySet())")]
 branch=branch[:branch.rfind("}")].replace("continue;","return;")
 stub="""import org.json.*;import java.util.*;
 class Probe {
@@ -51,6 +51,12 @@ tail="""
  s.step(row("第2集",622000),row("第2集",1799000),false,false);s.want("progress:1799000");
  JSONObject after=row("特别篇",0);s.step(e,after,false,false);s.want();
  s.step(after,row("第3集",0),false,false);s.want();s.step(row("第3集",0),row("第3集",1000),false,false);s.want("history:1000","progress:1000");
+ s.step(one,one,false,true);s.want();
+ s.step(one,row("第01集",120000),false,true);s.want();
+ s.step(one,row("第9集",120000),false,true);s.want("history:120000","progress:120000");
+ s.step(row("花絮",25000),row("花絮",25000).put("index",1),false,false);s.want("history:25000","progress:25000");
+ seeks.put(s.pending+s.key("progress","s","v")+"."+LibraryWire.episode(one),1L);
+ s.step(one,row("第1集",0),false,true);s.want("progress:0");seeks.clear();
  }
  System.out.println("PASS schemas 1/2 x 3 capability modes: 620 non-upload ticks each; first, favorite, pause, complete, zero and next episode");
  }

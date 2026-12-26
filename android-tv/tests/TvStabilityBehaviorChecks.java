@@ -2915,24 +2915,29 @@ public final class TvStabilityBehaviorChecks {
         String sysSrc =
                 readSrc("android-tv/src/main/java/com/cloud/movie/tv/SystemPlayer.java");
         String mpvSrc = readSrc("android-tv/src/main/java/com/cloud/movie/tv/MpvPlayer.java");
-        int finishIdx = ctrlSrc.indexOf("private static void finishSeek(");
-        int finishEnd = ctrlSrc.indexOf("\n    }", finishIdx);
-        String finishBody =
-                finishIdx >= 0 && finishEnd > finishIdx
-                        ? ctrlSrc.substring(finishIdx, finishEnd)
+        int flushIdx = ctrlSrc.indexOf("static void flushSeekBatch(");
+        int flushEnd = ctrlSrc.indexOf("\n    }", flushIdx);
+        String flushBody =
+                flushIdx >= 0 && flushEnd > flushIdx
+                        ? ctrlSrc.substring(flushIdx, flushEnd)
                         : "";
         int recIdx = controlsSrc.indexOf("void recordUserSeek(");
         int recEnd = controlsSrc.indexOf("\n    }", recIdx);
         String recBody =
                 recIdx >= 0 && recEnd > recIdx ? controlsSrc.substring(recIdx, recEnd) : "";
+        int displayIdx = controlsSrc.indexOf("private void updateSeekDisplay(");
+        int displayEnd = controlsSrc.indexOf("\n    }", displayIdx);
+        String displayBody = displayIdx >= 0 && displayEnd > displayIdx
+                ? controlsSrc.substring(displayIdx, displayEnd) : "";
         check(
-                "Production finishSeek syncs recordUserSeek (preventing stale displayPosition"
+                "Production seek flush syncs recordUserSeek (preventing stale displayPosition"
                         + " override) and resets PendingMigration before player.seekTo",
-                finishBody.indexOf("a.playbackControls.recordUserSeek(target);") >= 0
-                        && finishBody.indexOf("notifyPendingHistoryMigrationSeek(a, target);") >= 0
-                        && finishBody.indexOf("a.player.seekTo(target);")
-                                > finishBody.indexOf("a.playbackControls.recordUserSeek(target);")
-                        && recBody.contains(
+                flushBody.indexOf("a.playbackControls.recordUserSeek(target);") >= 0
+                        && flushBody.indexOf("notifyPendingHistoryMigrationSeek(a, target);") >= 0
+                        && flushBody.indexOf("a.player.seekTo(target);")
+                                > flushBody.indexOf("a.playbackControls.recordUserSeek(target);")
+                        && recBody.contains("updateSeekDisplay(targetMs)")
+                        && displayBody.contains(
                                 "PlaybackController.notifyPendingHistoryMigrationSeek("));
         check(
                 "displayPosition holds stale pre-seek values but never snaps natural post-seek"

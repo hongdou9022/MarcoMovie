@@ -7804,7 +7804,7 @@ final class SettingsScreen {
             boolean persisted = false;
             try {
                 if (syncCommit) {
-                    if (!edit.commit()) {
+                    if (!WorkerPreferences.persist(edit)) {
                         throw new IOException("写入偏好与观看历史失败，已回滚原数据");
                     }
                 } else {

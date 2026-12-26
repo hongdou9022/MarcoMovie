@@ -613,6 +613,9 @@ final class MobileWatchPage {
             names.add("作品刮削与分集校正");actions.add(scrape::performClick);
         }
         if (a.inlinePlayer!=null) {
+            if (!a.privateMode && !a.isCast()) {
+                names.add("推送与投屏");actions.add(a.inlinePlayer::castActiveEpisode);
+            }
             names.add("静音 / 恢复声音");actions.add(a.inlinePlayer::watchMute);
             names.add("短剧模式");actions.add(a.inlinePlayer::watchShortDrama);
             names.add("外部播放");actions.add(a.inlinePlayer::watchExternal);

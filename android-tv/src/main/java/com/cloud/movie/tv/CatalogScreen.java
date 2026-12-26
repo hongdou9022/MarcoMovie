@@ -1208,6 +1208,10 @@ final class CatalogScreen {
                                                 ? HistoryResumeMatcher.matchAlternativeEpisode(
                                                         detail, bookmark)
                                                 : null;
+                                ViewingLibrary.LinkResult continueLink = (confirmedTarget, candidate) -> {
+                                if (cancelled.get() || resolvedOk.get() || a.isFinishing()
+                                        || ticket != a.generation || !ctx.matches(a.config, a.privateMode, a.engineEpoch)) return;
+                                detailChecking[0] = false;
                                 if ("仅恢复收藏来源".equals(reason)) {
                                     if (readyVideo == null || !ViewingLibrary.canConfirm(a, bookmark, hit.site, readyVideo, null)) {
                                         a.ui.post(tryNextHitRef[0]);
@@ -1244,8 +1248,7 @@ final class CatalogScreen {
                                     return;
                                 }
                                 if (readyVideo != null && matched != null && "手动切换片源".equals(reason)
-                                        && hit != chosen[0] && PlaybackLineSelection.confirmedTransfer(a, bookmark.site, bookmark.id,
-                                                hit.site.key, readyVideo.id, bookmark.episode, matched.line, matched.episode)) {
+                                        && hit != chosen[0] && confirmedTarget) {
                                     detailChecking[0] = true;
                                     Runnable next = () -> {
                                         detailChecking[0] = false;
@@ -1264,8 +1267,7 @@ final class CatalogScreen {
                                             .show();
                                     return;
                                 }
-                                boolean confirmedTarget=readyVideo!=null&&matched!=null&&PlaybackLineSelection.confirmedTransfer(a,bookmark.site,bookmark.id,hit.site.key,readyVideo.id,bookmark.episode,matched.line,matched.episode);
-                                boolean observing=!confirmedTarget&&readyVideo!=null&&matched!=null&&ViewingLibrary.beginObservation(a,bookmark,hit.site,readyVideo,matched);
+                                boolean observing=ViewingLibrary.activateObservation(a,candidate);
                                 if(readyVideo!=null&&matched!=null&&!confirmedTarget&&!observing){
                                     if ("原片源播放失败".equals(reason)) {
                                         a.ui.post(tryNextHitRef[0]);
@@ -1402,6 +1404,12 @@ final class CatalogScreen {
                                 } else {
                                     a.ui.post(tryNextHitRef[0]);
                                 }
+                                };
+                                if (readyVideo != null && matched != null) {
+                                    detailChecking[0] = true;
+                                    ViewingLibrary.preparePlaybackLink(a, bookmark, hit.site, readyVideo, matched,
+                                            !"仅恢复收藏来源".equals(reason), continueLink);
+                                } else continueLink.complete(false, null);
                             };
                     if(cachedDetail!=null){verifyDetail.accept(cachedDetail);} else if (HistoryResumeMatcher.matchAlternativeEpisode(hit.video, bookmark) != null) {
                         reusableDetails.put(originKey,hit.video);verifyDetail.accept(hit.video);

@@ -441,6 +441,7 @@ final class PlaybackControls {
     }
 
     void recordUserSeek(int targetMs) {
+        MobileVodRecovery.userSeek(a, a.player);
         ViewingLibrary.userSeek(a,targetMs);
         trackPlayerSeek(targetMs);
     }
@@ -850,6 +851,7 @@ final class PlaybackControls {
                             a.touchPlayerGesture.cancelActiveGesture();
                         }
                         sliderSeeking = true;
+                        MobileVodRecovery.suspend(a.player);
                         onDanmuSeekInitiated();
                         a.finishSeek(false);
                         a.scheduleHide();
@@ -870,6 +872,7 @@ final class PlaybackControls {
                                                         a.player.getDuration()));
                             }
                         } else if (wasDragging) {
+                            if (a.playing) MobileVodRecovery.resume(a.player);
                             onDanmuSeekSettled(
                                     a.player != null && a.prepared
                                             ? a.player.getCurrentPosition()
@@ -4701,8 +4704,8 @@ final class PlaybackControls {
             rows.add(
                     buildMobileMoreToolRow(
                             MobileIcons.IC_CAST,
-                            "投屏到电视",
-                            "搜索局域网",
+                            "推送与投屏",
+                            "发送到电视",
                             () -> {
                                 if (dlgRef[0] != null) dlgRef[0].dismiss();
                                 chooseCastDevice();
@@ -8379,6 +8382,7 @@ final class PlaybackControls {
         if (sleepWarningPill != null) sleepWarningPill.hide();
         if (skipCountdownPill != null) skipCountdownPill.dismissSilently();
         if (a.player != null && a.prepared) {
+            MobileVodRecovery.suspend(a.player);
             try {
                 a.player.pause();
             } catch (Exception ignored) {
@@ -8431,6 +8435,11 @@ final class PlaybackControls {
     }
 
     void chooseCastDevice() {
+        int position = a.player != null && a.prepared ? a.player.getCurrentPosition() : a.resumeAt;
+        CloudTvMobilePanel.cast(a, site, video, a.activeLine, a.activeEpisode, position, this::chooseDlnaDevice);
+    }
+
+    private void chooseDlnaDevice() {
         if (a.privateMode) {
             a.toast("隐私空间已隔离局域网投屏");
             return;

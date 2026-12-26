@@ -2558,6 +2558,14 @@ public final class MpvPlayer extends MoviePlayer {
         markBaseReleased();
         prepared = false;
         pendingPause = null;
+        preparedListener = null;
+        completionListener = null;
+        sizeListener = null;
+        errorListener = null;
+        hdrChangedListener = null;
+        textTracksChangedListener = null;
+        audioTracksChangedListener = null;
+        subtitleListener = null;
         main.removeCallbacksAndMessages(null);
         if (audio != null && focusHeld) {
             audio.abandonAudioFocus(focusChange);

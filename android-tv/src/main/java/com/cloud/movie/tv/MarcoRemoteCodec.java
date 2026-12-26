@@ -76,7 +76,7 @@ final class MarcoRemoteCodec {
                     new HashSet<String>(Arrays.asList("up", "down", "left", "right")));
     static final Set<String> VALID_ACTIONS =
             Collections.unmodifiableSet(
-                    new HashSet<String>(Arrays.asList("confirm", "back", "home", "menu")));
+                    new HashSet<String>(Arrays.asList("confirm", "back", "home", "menu", "settings")));
     static final Set<String> VALID_MEDIA_OPS =
             Collections.unmodifiableSet(
                     new HashSet<String>(

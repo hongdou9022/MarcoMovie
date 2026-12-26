@@ -20,15 +20,57 @@ final class MobileScopedLibrary implements SharedPreferences {
         // No historic account attribution can be proved for old ct_ entries; preserve their bytes but never activate.
         return !site.startsWith("ct_");
     }
-    private String view(String src){String owner=activeOwner();try{JSONArray rows=new JSONArray(src),out=new JSONArray();
-        for(int i=0;i<rows.length();i++){JSONObject row=rows.optJSONObject(i);if(row!=null&&visible(site(row),owner))out.put(row);}
-        return out.toString();}catch(Exception malformed){return "[]";}}
-    private String replaceVisible(String before,String changed){String owner=activeOwner();try{JSONArray rows=new JSONArray(before==null||before.isEmpty()?"[]":before), next=new JSONArray(changed==null||changed.isEmpty()?"[]":changed),out=new JSONArray();
-        for(int i=0;i<next.length();i++){JSONObject row=next.optJSONObject(i);if(row!=null&&visible(site(row),owner))out.put(row);}
-        for(int i=0;i<rows.length();i++){JSONObject row=rows.optJSONObject(i);if(row!=null&&!visible(site(row),owner))out.put(row);}
-        return out.toString();}catch(Exception malformed){return before;}}
-    public Map<String,?> getAll(){Map<String,Object> r=new HashMap<>(raw.getAll());for(String key:new ArrayList<>(r.keySet()))if(key.startsWith("library."))r.remove(key);r.put(Prefs.SELECTED_SITE,selected());for(String k:new String[]{Prefs.WATCH_HISTORY,Prefs.FAVORITES})if(r.get(k) instanceof String)r.put(k,view((String)r.get(k)));return r;}
-    public String getString(String k,String d){if(Prefs.SELECTED_SITE.equals(k))return selected();String v=raw.getString(k,d);return list(k)&&v!=null?view(v):v;}
+    // One immutable projection per list. Compare the actual preferences value, since a
+    // background cloud merge can replace it without going through this wrapper.
+    private static final class Projection {
+        final String source, scope, text;
+        Projection(String source, String scope, String text) {
+            this.source=source; this.scope=scope; this.text=text;
+        }
+    }
+    private volatile Projection history, favorites;
+    private String view(String key, String src) {
+        String scope=activeOwner();
+        boolean playback=Prefs.WATCH_HISTORY.equals(key);
+        Projection hit=playback?history:favorites;
+        if (hit!=null && src==hit.source && scope.equals(hit.scope)) return hit.text;
+        try {
+            JSONArray rows=new JSONArray(src), out=new JSONArray();
+            for(int i=0;i<rows.length();i++){
+                JSONObject row=rows.optJSONObject(i);
+                if(row!=null && visible(site(row),scope)) out.put(row);
+            }
+            String result=out.length()==rows.length()?src:out.toString();
+            if (!scope.equals(activeOwner())) return "[]";
+            Projection fresh=new Projection(src,scope,result);
+            if (playback) history=fresh; else favorites=fresh;
+            return result;
+        } catch(JSONException malformed) {return "[]";}
+    }
+    private void replaceVisible(Editor editor,String key,String changed) {
+        String scope=activeOwner();
+        if (!owner.equals(scope)) return;
+        try {
+            String before=raw.getString(key,"[]");
+            JSONArray rows=new JSONArray(before.isEmpty()?"[]":before);
+            JSONArray next=new JSONArray(changed==null||changed.isEmpty()?"[]":changed), out=new JSONArray();
+            for(int i=0;i<next.length();i++){
+                JSONObject row=next.optJSONObject(i);
+                if(row!=null&&visible(site(row),scope))out.put(row);
+            }
+            for(int i=0;i<rows.length();i++){
+                JSONObject row=rows.optJSONObject(i);
+                if(row!=null&&!visible(site(row),scope))out.put(row);
+            }
+            if(!scope.equals(activeOwner())) return;
+            String merged=out.toString();
+            if(merged==null) return;
+            ViewingLibrary.record(a,scope,editor,key,rows,out);
+            editor.putString(key,merged);
+        } catch(JSONException malformed) { /* Keep the original list and its pending edits. */ }
+    }
+    public Map<String,?> getAll(){Map<String,Object> r=new HashMap<>(raw.getAll());for(String key:new ArrayList<>(r.keySet()))if(key.startsWith("library."))r.remove(key);r.put(Prefs.SELECTED_SITE,selected());for(String k:new String[]{Prefs.WATCH_HISTORY,Prefs.FAVORITES})if(r.get(k) instanceof String)r.put(k,view(k,(String)r.get(k)));return r;}
+    public String getString(String k,String d){if(Prefs.SELECTED_SITE.equals(k))return selected();String v=raw.getString(k,d);return list(k)&&v!=null?view(k,v):v;}
     public Set<String> getStringSet(String k,Set<String>d){return raw.getStringSet(k,d);}
     public int getInt(String k,int d){return raw.getInt(k,d);} public long getLong(String k,long d){return raw.getLong(k,d);}
     public boolean getBoolean(String k,boolean d){return raw.getBoolean(k,d);}public float getFloat(String k,float d){return raw.getFloat(k,d);}
@@ -51,10 +93,29 @@ final class MobileScopedLibrary implements SharedPreferences {
                 for(String k:raw.getAll().keySet())if(!list(k)&&!k.startsWith("library."))e.remove(k);
                 // Only explicit list edits may generate remote deletions.
             }
-            for(Map.Entry<String,String> ent:changes.entrySet()){String k=ent.getKey();if(Prefs.SELECTED_SITE.equals(k)){select(ent.getValue());continue;}String result=replaceVisible(raw.getString(k,"[]"),ent.getValue());if(result!=null){
-                    ViewingLibrary.record(a,activeOwner(),e,k,raw.getString(k,"[]"),result);
-                    e.putString(k,result);
-                }}}
-        public boolean commit(){synchronized(raw){prepare();return e.commit();}}public void apply(){synchronized(raw){prepare();e.apply();}}
+            for(Map.Entry<String,String> ent:changes.entrySet()){
+                if(Prefs.SELECTED_SITE.equals(ent.getKey()))select(ent.getValue());
+                else replaceVisible(e,ent.getKey(),ent.getValue());
+            }
+        }
+        // A playback projection may hold raw while it merges and persists a whole library.
+        // Unrelated settings, including crash markers, must not wait for that monitor.
+        public boolean commit() {
+            if (!clear && changes.isEmpty()) return e.commit();
+            synchronized (raw) {
+                prepare();
+                return e.commit();
+            }
+        }
+        public void apply() {
+            if (!clear && changes.isEmpty()) {
+                e.apply();
+                return;
+            }
+            synchronized (raw) {
+                prepare();
+                e.apply();
+            }
+        }
     }
 }

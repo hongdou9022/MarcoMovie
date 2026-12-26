@@ -11,6 +11,6 @@ for action in ("confirmHistory", "progressChoices", "resolve"):
     assert "runAndNotify(updated)" in body, action
 assert 'remove(setting+"play."+e.getKey())' in library
 projection = library.split("String previousHistory=", 1)[1].split("private void run()", 1)[0]
-assert projection.index("ed.commit()") < projection.index("WatchHistory.bumpRevision()")
+assert projection.index("WorkerPreferences.persist(ed)") < projection.index("WatchHistory.bumpRevision()")
 assert "shell.refreshDynamicPill(false)" in (src / "MobileLibraryPage.java").read_text("utf-8")
 print("PASS viewing sync projection and callback ordering")

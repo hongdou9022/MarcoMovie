@@ -74,6 +74,7 @@ public final class MainActivity extends Activity {
     PlaybackLoading playbackLoading;
     View playbackLoadingFocus;
     int playbackResolveSerial;
+    Future<?> playbackResolveRequest;
     GlobalSearchScreen searchScreen;
     Dialog sourceDialog, accountDialog;
     MagnetStream magnetStream;
@@ -5185,6 +5186,7 @@ public final class MainActivity extends Activity {
         }
         if (player != null && !keepBgPlay)
             try {
+                MobileVodRecovery.suspend(player);
                 pendingResumeAfterSubtitlePickTicket = -1;
                 pendingResumeAfterSubtitlePickUntilMs = 0L;
                 player.pause();

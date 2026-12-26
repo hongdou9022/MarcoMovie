@@ -19,6 +19,7 @@ else:
 head="""
 import java.io.*;import java.util.*;import org.json.*;
 class ProbeQueue {
+ static class WorkerPreferences { static boolean persist(Store edit){return edit.commit();} }
  static class Store {
   final Map<String,Object> m=new HashMap<>(); Map<String,?> getAll(){return new HashMap<>(m);} boolean contains(String k){return m.containsKey(k);}
   String getString(String k,String d){return (String)m.getOrDefault(k,d);} boolean getBoolean(String k,boolean d){return (boolean)m.getOrDefault(k,d);}

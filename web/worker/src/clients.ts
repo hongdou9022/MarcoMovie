@@ -1,4 +1,5 @@
 import { Hono } from "hono";
+import { checkedPage, lanPairRoutes } from "./lan-pairs";
 import {
   type C,
   type AppEnv,
@@ -78,6 +79,7 @@ const ident = (val: any) => {
   return val;
 };
 export function clientRoutes(app: Hono<AppEnv>) {
+  lanPairRoutes(app);
   // One account-wide schedule. Device profiles have independent revisions and
   // bootstrap defaults, so this record never participates in profile inheritance.
   app.get("/api/v2/me/series-schedule", async (c) => {
@@ -324,7 +326,8 @@ export function clientRoutes(app: Hono<AppEnv>) {
   app.post("/api/v2/pushes", async (c) => {
     const a = device(c, mobilenew),
       b = await json(c);
-    const allowed = [
+    const isPage = Object.hasOwn(b, "page");
+    const allowed = isPage ? ["messageId", "targetDeviceId", "page"] : [
       "messageId",
       "targetDeviceId",
       "publishedRevision",
@@ -341,7 +344,8 @@ export function clientRoutes(app: Hono<AppEnv>) {
       fail(400, "invalid_push");
     const msg = ident(b.messageId),
       tv = ident(b.targetDeviceId);
-    const payload = {
+    if (isPage && !/^[A-Za-z0-9_-]{1,128}$/.test(msg)) fail(400, "invalid_identifier");
+    const payload = isPage ? { page: checkedPage(b.page) } : {
       lineId: ident(b.lineId),
       vodId: ident(b.vodId),
       groupId: ident(b.groupId),
@@ -351,20 +355,27 @@ export function clientRoutes(app: Hono<AppEnv>) {
     };
     const p = await one(
       c.env,
-      "SELECT id FROM pairs WHERE mobile_id=? AND tv_id=? AND status='active'",
+      `SELECT p.id,d.user_id AS owner FROM pairs p JOIN devices d ON d.id=p.tv_id JOIN users u ON u.id=d.user_id
+       WHERE p.mobile_id=? AND p.tv_id=? AND p.status='active' AND d.revoked=0 AND u.enabled=1`,
       a.device_id,
       tv,
     );
-    if (!p) fail(403, "unpaired");
+    // LAN grants allow cross-account pages, never legacy direct playback.
+    if (!p || (!isPage && p.owner !== a.id)) fail(403, "unpaired");
+    if (isPage && !await one(c.env, "SELECT 1 FROM lan_pairs WHERE pair_id=?", p.id))
+      fail(403, "lan_pair_required");
     const now = Date.now();
     await sql(
       c.env,
-      `INSERT INTO pushes(id,pair_id,status,payload,created_at,expires_at) SELECT ?,?,'queued',?,?,? WHERE (SELECT COUNT(*) FROM pushes WHERE pair_id=? AND expires_at>? AND status IN('queued','claimed'))<20 ON CONFLICT(id) DO NOTHING`,
+      `INSERT INTO pushes(id,pair_id,status,payload,created_at,expires_at)
+       SELECT ?,p.id,'queued',?,?,? FROM pairs p
+       WHERE p.id=? AND p.status='active'
+       AND (SELECT COUNT(*) FROM pushes WHERE pair_id=p.id AND expires_at>? AND status IN('queued','claimed'))<20
+       ON CONFLICT(id) DO NOTHING`,
       msg,
-      p.id,
       JSON.stringify(payload),
       now,
-      now + 300000,
+      now + (isPage ? 86400000 : 300000),
       p.id,
       now,
     ).run();
@@ -386,7 +397,12 @@ export function clientRoutes(app: Hono<AppEnv>) {
     await expire(c.env.DB, n);
     const r = await one(
       c.env,
-      `UPDATE pushes SET status='claimed',lease_hash=?,lease_until=? WHERE id=(SELECT m.id FROM pushes m JOIN pairs p ON p.id=m.pair_id WHERE p.tv_id=? AND p.status='active' AND m.expires_at>? AND (m.status='queued' OR(m.status='claimed' AND m.lease_until<=?)) ORDER BY m.created_at,m.id LIMIT 1) RETURNING id,payload,expires_at`,
+      `UPDATE pushes SET status='claimed',lease_hash=?,lease_until=? WHERE id=(
+        SELECT m.id FROM pushes m JOIN pairs p ON p.id=m.pair_id
+        WHERE p.tv_id=? AND p.status='active' AND m.expires_at>?
+        AND (m.status='queued' OR(m.status='claimed' AND m.lease_until<=?))
+        ORDER BY json_type(m.payload,'$.page') IS NOT NULL DESC,m.created_at,m.id LIMIT 1
+       ) RETURNING id,payload,expires_at`,
       await digest(lease),
       n + 30000,
       a.device_id,
@@ -417,10 +433,10 @@ export function clientRoutes(app: Hono<AppEnv>) {
             ? "queued"
             : "claimed";
       if (
-        !["played", "rejected", "failed", "queued", "claimed"].includes(
+        !["played", "opened", "rejected", "failed", "queued", "claimed"].includes(
           status,
         ) ||
-        (action === "ack" && !["played", "rejected", "failed"].includes(status))
+        (action === "ack" && !["played", "opened", "rejected", "failed"].includes(status))
       )
         fail(400, "invalid_status");
       const terminal = action === "ack";

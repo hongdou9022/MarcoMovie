@@ -22,10 +22,11 @@ final class TvSeries {
         this.a=a;
         session=CloudTvTvStation.of(a);
         String owner="";
-        synchronized(session) {
-            generation=session.generation();
-            if (!a.privateMode) try { owner=session.accountScope(); } catch(Exception offline) { /* local only */ }
-        }
+        generation=session.generation();
+        if (!a.privateMode) try {
+            owner=session.accountScope();
+            if (generation!=session.generation()) owner="";
+        } catch(Exception offline) { /* local only */ }
         signed=!owner.isEmpty();
         SharedPreferences p=a.getSharedPreferences("series_schedule_v1."+
                 (a.privateMode?"private":signed?owner:"guest"),0);

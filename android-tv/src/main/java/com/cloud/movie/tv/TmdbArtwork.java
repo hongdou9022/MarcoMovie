@@ -61,7 +61,7 @@ final class TmdbArtwork {
                 throw new IllegalArgumentException("请输入有效的 TMDB API Key 或 API Read Access Token");
             e.putString(KEY, SecureStorage.encrypt(value));
         }
-        if (!e.commit()) throw new java.io.IOException("无法保存海报设置");
+        if (!WorkerPreferences.persist(e)) throw new java.io.IOException("无法保存海报设置");
         retryAfter = 0;
         synchronized (cache) {
             cache.clear();

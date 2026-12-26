@@ -190,6 +190,8 @@ final class MobileInlinePlayer {
                 public void run() {
                     if (closed || player == null || !prepared) return;
                     try {
+                        if (a.foreground && !userPaused && !pausedForBackground && !userSeeking)
+                            MobileVodRecovery.resume(player);
                         a.syncAutoPip();
                         int pos = player.getCurrentPosition();
                         int dur = player.getDuration();
@@ -594,6 +596,7 @@ final class MobileInlinePlayer {
                     @Override
                     public void onStartTrackingTouch(SeekBar b) {
                         userSeeking = true;
+                        MobileVodRecovery.suspend(player);
                         danmu.seekStarted();
                     }
 
@@ -602,6 +605,7 @@ final class MobileInlinePlayer {
                         userSeeking = false;
                         if (player != null && prepared) {
                             int target = b.getProgress();
+                            MobileVodRecovery.userSeek(a, player);
                             if (!a.privateMode && !a.switchingPrivacy && site != null
                                     && video != null && activeLine != null && rawEpisode != null
                                     && activeLine.episodes != null) {
@@ -1533,6 +1537,7 @@ final class MobileInlinePlayer {
             pausedForBackground = true;
             userPaused = true;
             if (player != null) {
+                MobileVodRecovery.suspend(player);
                 // Always revoke playback intent even while buffering (when isPlaying() is false)
                 // so completing the buffer in the background can never start audio output.
                 try {
@@ -1615,7 +1620,12 @@ final class MobileInlinePlayer {
         videoArea.post(this::applyInlineAspect);
     }
 
-    private void castActiveEpisode() {
+    void castActiveEpisode() {
+        if (closed) return;
+        CloudTvMobilePanel.cast(a, site, video, activeLine, rawEpisode, captureResumePosition(), this::castDlna);
+    }
+
+    private void castDlna() {
         if (closed) return;
         if (a.privateMode) {
             a.toast("隐私空间已隔离局域网投屏");
@@ -1712,7 +1722,7 @@ final class MobileInlinePlayer {
             danmu.cancel(site, video, rawEpisode);
         }
         // Cancel any in-flight parse from a previously tapped episode so switches feel instant.
-        a.clearPlaybackLoading();
+        PlaybackController.cancelPlaybackResolution(a);
         a.stopWeb();
         // Ensure strict single active playback session before mounting inline player.
         MobileFloatingMiniPlayer.closeIfActive(a, true);
@@ -2300,7 +2310,7 @@ final class MobileInlinePlayer {
                                         mp.setOptions(ep.media);
                                     } catch (Throwable setupErr) {
                                         try {
-                                            mp.release();
+                                            PlaybackEngineCleanup.release(mp);
                                         } catch (Exception ignored) {
                                         }
                                         throw setupErr;
@@ -2355,16 +2365,6 @@ final class MobileInlinePlayer {
                                             mp.setSurface(renderSurface);
                                         }
                                         applyInlineAspect();
-                                        mp.setOnBufferingListener(buf->MobileVodRecovery.event(a,mp,siteSnap,buf,
-            ()->!closed&&serial==loadSerial&&player==mp&&a.foreground&&prepared&&!userPaused&&!pausedForBackground&&!userSeeking,
-            ()->{if(!MobileVodRecovery.budget(ep,android.os.SystemClock.elapsedRealtime(),false)||videoSnap==null||videoSnap.lines==null||lineSnap==null)return;
-                java.util.Set<String> tried=PlaybackLineSelection.tried(ep,lineSnap);
-                MobileLineJournal.observe(a,mp,siteSnap.key,videoSnap.id,lineSnap,ep.name,2);
-                for(Cms.Line alt:MobileLineJournal.ranked(a,siteSnap,videoSnap,lineSnap,rawEpisode,videoSnap.lines)){if(alt==lineSnap||tried.contains(PlaybackLineSelection.lineKey(alt)))continue;Cms.Episode target=PlaybackLineSelection.sibling(alt,lineSnap,rawEpisode);
-                 if(target==null||!PlaybackController.canAutoHopToLine(a,siteSnap,alt,target))continue;
-                 PlaybackLineSelection.markHop(ep,lineSnap,target);MobileVodRecovery.mark(target);int pos=MobileTransferClock.confirmed(ep,target,mp.getCurrentPosition(),mp.getDuration());
-                 a.toast("线路持续卡顿，切换至 "+alt.name);a.resumeAt=pos;startEpisode(siteSnap,videoSnap,alt,target,tmdbId,isTv,seasonNum,epNum,null,false);return;
-                }}));
         mp.setOnPreparedListener(
                                                 p -> {
                                                     if (closed
@@ -2415,6 +2415,7 @@ final class MobileInlinePlayer {
                                                     if (play) {
                                                         userPaused = false;
                                                         p.start();
+                                                        MobileVodRecovery.resume(p);
                                                         syncPlayPauseVisual(true);
                                                         a.ui.removeCallbacks(ticker);
                                                         a.ui.post(ticker);
@@ -2429,19 +2430,14 @@ final class MobileInlinePlayer {
                                                 mp, ep, actualPlan, effective, serial);
                                         mp.prepareAsync();
                                     } catch (Throwable prepErr) {
-                                        PlaybackController.detachAllPlayerListeners(mp);
-                                        try {
-                                            mp.setSurface(null);
-                                        } catch (Throwable ignored) {
-                                        }
-                                        try {
-                                            mp.release();
-                                        } catch (Throwable ignored) {
-                                        }
                                         if (player == mp) {
                                             player = null;
                                             activeEnginePlan = null;
                                             prepared = false;
+                                        }
+                                        try {
+                                            PlaybackEngineCleanup.release(mp);
+                                        } catch (Throwable ignored) {
                                         }
                                         a.ui.removeCallbacks(ticker);
                                         if (a.inlinePlayer == MobileInlinePlayer.this) {
@@ -2594,6 +2590,34 @@ final class MobileInlinePlayer {
             final int serial,
             final boolean preserveExistingSubtitleTrack) {
         inlineSubtitlePrefApplied = preserveExistingSubtitleTrack;
+        final Cms.Site siteSnap = site;
+        final Cms.Video videoSnap = video;
+        final Cms.Line lineSnap = activeLine;
+        MoviePlayer.OnBufferingListener buffering = buf ->
+                MobileVodRecovery.event(a, mp, siteSnap, buf,
+                    () -> !closed && serial == loadSerial && player == mp && a.inlinePlayer == this
+                            && a.foreground && prepared && !userPaused && !pausedForBackground && !userSeeking,
+                    () -> {
+                        if (!MobileVodRecovery.budget(ep, android.os.SystemClock.elapsedRealtime(), false)
+                                || videoSnap == null || videoSnap.lines == null || lineSnap == null) return;
+                        java.util.Set<String> tried = PlaybackLineSelection.tried(ep, lineSnap);
+                        MobileLineJournal.observe(a, mp, siteSnap.key, videoSnap.id, lineSnap, ep.name, 2);
+                        for (Cms.Line alt : MobileLineJournal.ranked(a, siteSnap, videoSnap, lineSnap,
+                                rawEpisode, videoSnap.lines)) {
+                            if (alt == lineSnap || tried.contains(PlaybackLineSelection.lineKey(alt))) continue;
+                            Cms.Episode target = PlaybackLineSelection.sibling(alt, lineSnap, rawEpisode);
+                            if (target == null || !PlaybackController.canAutoHopToLine(a, siteSnap, alt, target)) continue;
+                            PlaybackLineSelection.markHop(ep, lineSnap, target);
+                            MobileVodRecovery.mark(target);
+                            int pos = MobileTransferClock.confirmed(ep, target, mp.getCurrentPosition(), mp.getDuration());
+                            a.toast("线路持续卡顿，切换至 " + alt.name);
+                            a.resumeAt = pos;
+                            startEpisode(siteSnap, videoSnap, alt, target, tmdbId, isTv, seasonNum, epNum, null, false);
+                            return;
+                        }
+                    });
+        mp.setOnBufferingListener(buffering);
+        if (mp.isBuffering()) buffering.onBufferingChanged(true);
         applyInlineSubtitleStyle();
         mp.bindSubtitles(subtitleView, null);
         mp.setOnTextTracksChangedListener(
@@ -2954,6 +2978,7 @@ final class MobileInlinePlayer {
         if (player == null || !prepared) return;
         if (player.isPlaying() || (!userPaused && !completed && !pausedForBackground)) {
             userPaused = true;
+            MobileVodRecovery.suspend(player);
             player.pause();
             syncPlayPauseVisual(false);
             flushHistoryProgress();
@@ -2969,6 +2994,7 @@ final class MobileInlinePlayer {
             userPaused = false;
             pausedForBackground = false;
             player.start();
+            MobileVodRecovery.resume(player);
             syncPlayPauseVisual(true);
             a.ui.removeCallbacks(ticker);
             a.ui.post(ticker);
@@ -2978,6 +3004,7 @@ final class MobileInlinePlayer {
     void pause() {
         if (player != null) {
             userPaused = true;
+            MobileVodRecovery.suspend(player);
             try {
                 player.pause();
             } catch (Exception ignored) {
@@ -3420,11 +3447,12 @@ final class MobileInlinePlayer {
             subtitleView.setCues(Collections.emptyList());
         }
         if (player != null) {
+            MoviePlayer outgoing = player;
+            player = null;
             try {
-                player.release();
+                PlaybackEngineCleanup.release(outgoing);
             } catch (Exception ignored) {
             }
-            player = null;
         }
         if (!preserveLeasesForHandoff) {
             String keepId = resolvedEpisode != null && !closed ? activeBlurayLeaseId() : "";
@@ -3445,6 +3473,7 @@ final class MobileInlinePlayer {
         }
         closingWithTransition = true;
         if (player != null) {
+            MobileVodRecovery.suspend(player);
             try {
                 if (player.isPlaying()) {
                     player.pause();

@@ -215,6 +215,14 @@ final class MobileAccountPage extends Dialog {
             syncText = row(9, "刷新订阅和设置", "", "", TEAL, this::refresh);
             group("设备与偏好");
             countText = row(DEVICES, "登录设备", "", "", BLUE, () -> go(DEVICES));
+            row(DEVICES, "扫码登录电视", "将当前网站账号登录到电视", "", TEAL, () -> {
+                dismiss();
+                MobileTvRemote.scanLogin(a);
+            });
+            row(DEVICES, "电视遥控器与推送", "局域网配对和远程推送", "", BLUE, () -> {
+                dismiss();
+                MobileTvRemote.show(a);
+            });
             if (conflicts != null && conflicts.length() > 0)
                 conflictText = row(CONFLICT, "设置冲突", "", "", AMBER, () -> go(CONFLICT));
             updateLabels();

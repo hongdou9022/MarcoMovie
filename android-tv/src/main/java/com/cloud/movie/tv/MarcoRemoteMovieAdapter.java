@@ -17,6 +17,7 @@ import java.util.Map;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicReference;
+import org.json.JSONObject;
 
 /**
  * Main-thread domain adapter bridging {@link MarcoRemoteServer} Protocol v1.0 commands to
@@ -191,6 +192,34 @@ final class MarcoRemoteMovieAdapter implements MarcoRemoteServer.CommandHandler 
                 makeResult("rejected", "expired", null));
     }
 
+    @Override
+    public Map<String, Object> executeForClient(
+            String clientId, String cmdType, Map<String, Object> payload, long deadlineMonoMs) {
+        if (!"cloud.pair".equals(cmdType)) return execute(cmdType, payload, deadlineMonoMs);
+        Object raw = payload == null ? null : payload.get("server");
+        if (!(raw instanceof String) || ((String)raw).length() > 2048)
+            return makeResult("rejected", "invalid_payload", null);
+        Boolean allowed = runOnUiSync(deadlineMonoMs,
+                () -> !"blocked".equals(computeSurfaceOnUi()) && !a.privateMode,
+                Boolean.FALSE);
+        if (!allowed) return makeResult("rejected", "unsupported_surface", null);
+        try {
+            JSONObject ticket = CloudTvLanBridge.issue(a, clientId, (String)raw);
+            Map<String,Object> data=new LinkedHashMap<>();
+            data.put("code",ticket.getString("code"));
+            data.put("expiresAt",ticket.getLong("expiresAt"));
+            data.put("tvId",ticket.getString("tvId"));
+            return makeResult("applied",null,data);
+        } catch (Exception unavailable) {
+            return makeResult("rejected","unauthorized",null);
+        }
+    }
+
+    @Override
+    public void clientRevoked(String clientId) {
+        CloudTvLanBridge.revoke(a,clientId);
+    }
+
     private interface UiTask<T> {
         T run();
     }
@@ -244,7 +273,7 @@ final class MarcoRemoteMovieAdapter implements MarcoRemoteServer.CommandHandler 
 
     private String computeSurfaceOnUi() {
         if (isActivityDeadOnUi() || !a.foreground) return "blocked";
-        if (PrivacySpace.isPromptOpen()) return "blocked";
+        if (a.privateMode || PrivacySpace.isPromptOpen()) return "blocked";
         if (manager.isPairingOrApprovalDialogShowing()) return "blocked";
         if (a.activeOnboarding != null) return "blocked";
         if (a.current != null && a.current.player && !a.miniMode && a.playerLocked) {
@@ -461,6 +490,19 @@ final class MarcoRemoteMovieAdapter implements MarcoRemoteServer.CommandHandler 
             return makeResult("rejected", "unsupported_surface", null);
         }
 
+        if ("page.open".equals(cmdType)) {
+            Object raw = payload.get("page");
+            if (!(raw instanceof Map)) return makeResult("rejected","invalid_payload",null);
+            try {
+                @SuppressWarnings("unchecked")
+                TvPushPage page=TvPushPage.parse((Map<String, ?>)raw);
+                CloudTvTvPages.receive(a,page);
+                return makeResult("applied",null,null);
+            } catch (IllegalArgumentException invalid) {
+                return makeResult("rejected","invalid_payload",null);
+            }
+        }
+
         Map<String, Object> caps = MarcoRemoteMovieModel.capabilitiesFor(surface, prompt != null);
         List<Object> navCaps = (List<Object>) caps.get("nav");
         List<Object> mediaCaps = (List<Object>) caps.get("mediaControl");
@@ -515,6 +557,8 @@ final class MarcoRemoteMovieAdapter implements MarcoRemoteServer.CommandHandler 
                 dispatchInAppKey(KeyEvent.KEYCODE_DPAD_CENTER);
             } else if ("menu".equals(action)) {
                 dispatchInAppKey(KeyEvent.KEYCODE_MENU);
+            } else if ("settings".equals(action)) {
+                a.open(new MainActivity.Screen(a::settings),true);
             } else {
                 return makeResult("rejected", "unsupported_capability", null);
             }
@@ -625,6 +669,8 @@ final class MarcoRemoteMovieAdapter implements MarcoRemoteServer.CommandHandler 
             if (a.player == null || !a.prepared || a.playbackControls == null) {
                 return makeResult("rejected", "unsupported_surface", null);
             }
+            if ("play".equals(op) || "pause".equals(op) || "toggle".equals(op)
+                    || "seekTo".equals(op)) PlaybackController.finishAndFlushSeek(a);
             if ("play".equals(op)) {
                 if (!a.player.isPlaying()) {
                     PlaybackController.togglePlayback(a);
@@ -651,17 +697,7 @@ final class MarcoRemoteMovieAdapter implements MarcoRemoteServer.CommandHandler 
                 if (!MarcoRemoteCodec.isExactInt(val) || MarcoRemoteCodec.asLong(val) == 0L) {
                     return makeResult("rejected", "invalid_payload", null);
                 }
-                int cur =
-                        Math.max(
-                                0,
-                                a.playbackControls.displayPosition(a.player.getCurrentPosition()));
-                int dur = Math.max(0, a.player.getDuration());
-                long next = (long) cur + MarcoRemoteCodec.asLong(val);
-                if (next < 0L) next = 0L;
-                if (dur > 0 && next > dur) next = dur;
-                int clamped = (int) next;
-                a.playbackControls.recordUserSeek(clamped);
-                a.player.seekTo(clamped);
+                PlaybackController.remoteSeekDelta(a, MarcoRemoteCodec.asLong(val));
                 if (a.playerChrome != null) a.playerChrome.update();
             } else if ("setSpeed".equals(op)) {
                 Object val = payload.get("value");

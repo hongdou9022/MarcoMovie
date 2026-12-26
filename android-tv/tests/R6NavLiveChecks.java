@@ -78,7 +78,7 @@ public final class R6NavLiveChecks {
 
     private static void testNavConfigAndHomeDock() throws Exception {
         List<TvNavConfig.Module> defs = TvNavConfig.defaultModules();
-        check(defs.size() == 9, "TvNavConfig.defaultModules includes 9 modules with nav-sources");
+        check(defs.size() == 10, "TvNavConfig.defaultModules includes push and sources");
         boolean hasSources = false;
         for (TvNavConfig.Module m : defs) {
             if ("nav-sources".equals(m.key)
@@ -89,12 +89,12 @@ public final class R6NavLiveChecks {
         }
         check(hasSources, "TvNavConfig has nav-sources ('片源', HomeDock.ICON_SOURCES)");
 
-        List<TvNavConfig.Module> moved = TvNavConfig.move(defs, 8, 1);
+        List<TvNavConfig.Module> moved = TvNavConfig.move(defs, 9, 1);
         List<TvNavConfig.Module> renamed = TvNavConfig.rename(moved, "nav-sources", "换片源");
         String json = TvNavConfig.toJson(renamed);
         List<TvNavConfig.Module> roundtrip = TvNavConfig.parseJson(json);
         check(
-                roundtrip.size() == 9
+                roundtrip.size() == 10
                         && "nav-settings".equals(roundtrip.get(1).key)
                         && "换片源".equals(roundtrip.get(2).label),
                 "TvNavConfig roundtrips custom order and nav-sources rename");
@@ -107,7 +107,7 @@ public final class R6NavLiveChecks {
             if ("nav-sources".equals(m.key)) restoredSources = true;
         }
         check(
-                repaired.size() == 9 && restoredSources,
+                repaired.size() == 10 && restoredSources,
                 "TvNavConfig.parseJson restores missing nav-sources module from partial JSON");
 
         String emojiTrunc = TvNavConfig.sanitizeLabel("一二三四五六七\uD83C\uDFAC", "默认");
@@ -126,11 +126,11 @@ public final class R6NavLiveChecks {
         String[] labels = HomeDock.tvNavLabels();
         String[] keys = HomeDock.tvNavKeys();
         check(
-                labels.length == 9
-                        && keys.length == 9
+                labels.length == 10
+                        && keys.length == 10
                         && "nav-sources".equals(keys[1])
                         && "片源".equals(labels[1]),
-                "HomeDock.tvNavLabels and tvNavKeys align with 9-module nav-sources layout");
+                "HomeDock.tvNavLabels and tvNavKeys align with push and sources");
 
         HomeDock.AdaptiveTopMetrics m1080 =
                 HomeDock.computeAdaptiveTopMetrics(1920, 1080, 2.0f, 1.0f, 1.0f, 9);

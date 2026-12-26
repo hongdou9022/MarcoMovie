@@ -32,6 +32,13 @@ final class CloudTvSession {
             active.remove("websiteMedia");
             active.remove("mediaTag");
         }
+        if (active != null) try {
+            publishIdentity();
+            persistedState = true;
+        } catch (Exception invalid) {
+            active = null;
+            media = MobileWebsiteMetadata.LOCAL;
+        }
     }
 
     // Runs on the serial preferences worker, separate from the catalog and its public ETag.
@@ -71,15 +78,31 @@ final class CloudTvSession {
         StringBuilder out=new StringBuilder();for(byte b:bytes)out.append(String.format(java.util.Locale.ROOT,"%02x",b&255));return out.toString();
     }
     private void keep() {
-        if(active==null){prefs.edit().remove("sealed").commit();return;}
-        try {String ciphertext=SecureStorage.encrypt(active.toString());if(ciphertext==null||ciphertext.isEmpty())throw new IOException();prefs.edit().putString("sealed",ciphertext).remove("signedOut").commit();}
-        catch(Exception unavailable){prefs.edit().remove("sealed").commit();} // session stays in memory only
+        if(active==null){persistedState=false;WorkerPreferences.persist(prefs.edit().remove("sealed"));return;}
+        String ciphertext;
+        try {ciphertext=SecureStorage.encrypt(active.toString());if(ciphertext==null||ciphertext.isEmpty())throw new IOException();}
+        catch(Exception unavailable){persistedState=false;WorkerPreferences.persist(prefs.edit().remove("sealed"));return;}
+        persistedState=WorkerPreferences.persist(prefs.edit().putString("sealed",ciphertext).remove("signedOut"));
     }
-    synchronized String owner() throws Exception {ensure();return identity(active.getString("origin")+"\n"+active.getString("userId"));}
-    synchronized String username(){return active==null?"":active.optString("username");}
-    synchronized boolean persisted(){return !prefs.getString("sealed","").isEmpty()&&!prefs.getBoolean("signedOut",false);}
-    synchronized String kind() throws Exception {ensure();return active.getString("kind");}
-    synchronized String service() throws Exception {ensure();return active.getString("origin");}
+    // Readers must not wait for credential encryption or a synchronous disk write.
+    private static final class Identity {
+        final String owner, username, kind, service, device;
+        Identity(JSONObject a) throws Exception {
+            service=a.getString("origin");owner=identity(service+"\n"+a.getString("userId"));
+            username=a.getString("username");kind=a.getString("kind");device=a.optString("deviceId","");
+        }
+    }
+    private volatile Identity currentIdentity;
+    private volatile boolean persistedState;
+    private void publishIdentity() throws Exception { currentIdentity=new Identity(active); }
+    private Identity readIdentity() throws IOException {
+        Identity i=currentIdentity;if(i==null)throw new IOException("请先登录 CloudTV");return i;
+    }
+    String owner() throws Exception {return readIdentity().owner;}
+    String username(){Identity i=currentIdentity;return i==null?"":i.username;}
+    boolean persisted(){return persistedState;}
+    String kind() throws Exception {return readIdentity().kind;}
+    String service() throws Exception {return readIdentity().service;}
     private void ensure() throws IOException {if(active==null)throw new IOException("请先登录 CloudTV");}
     private final Object loginLock=new Object();
     private final java.util.Set<HttpURLConnection> requests=java.util.Collections.newSetFromMap(new java.util.concurrent.ConcurrentHashMap<HttpURLConnection,Boolean>());
@@ -87,22 +110,27 @@ final class CloudTvSession {
     void login(String raw,String name,String password) throws Exception {
         synchronized(loginLock){long started;synchronized(this){started=epoch;if(active!=null)throw new IOException("请先退出当前账号");}
         String base=origin(raw),install=prefs.getString("installation",""),kind=prefs.getString("kind","");
-        if(install.isEmpty()){install=UUID.randomUUID().toString();kind=app.getResources().getConfiguration().smallestScreenWidthDp>=600?"android_pad":"android_phone";if(!prefs.edit().putString("installation",install).putString("kind",kind).commit())throw new IOException("无法登记安装实例");}
+        if(install.isEmpty()){install=UUID.randomUUID().toString();kind=app.getResources().getConfiguration().smallestScreenWidthDp>=600?"android_pad":"android_phone";if(!WorkerPreferences.persist(prefs.edit().putString("installation",install).putString("kind",kind)))throw new IOException("无法登记安装实例");}
         Reply r=request(base,"/api/v2/auth/login","POST",new JSONObject().put("username",name.trim()).put("password",password).put("clientKind",kind).put("installationId",install),null,null,null);if(r.status==401)throw new IOException("账号或密码错误，或账号不可用");if(r.status==403)throw new IOException("此设备已被撤销或类型不匹配");r.ok();
         JSONObject b=r.json(),user=b.getJSONObject("user");
         JSONObject next=new JSONObject().put("origin",base).put("userId",user.getString("id")).put("username",user.getString("username")).put("kind",kind)
-            .put("deviceId",required(b,"deviceId")).put("access",required(b,"accessToken")).put("refresh",required(b,"refreshToken"));synchronized(this){if(epoch!=started||active!=null)throw new IOException("登录已取消，请重试");active=next;++epoch;keep();}}
+            .put("deviceId",required(b,"deviceId")).put("access",required(b,"accessToken")).put("refresh",required(b,"refreshToken"));synchronized(this){if(epoch!=started||active!=null)throw new IOException("登录已取消，请重试");active=next;++epoch;keep();publishIdentity();}}
     }
     private volatile long epoch;
     long generation(){return epoch;}
     private void invalidate() {
+        Identity former=currentIdentity;
+        currentIdentity=null;persistedState=false;
         ++epoch;media=MobileWebsiteMetadata.LOCAL;cancelRequests();
-        try { if(active!=null){String key=owner();
+        try { if(active!=null){
             // Clear the durable credential before deleting subsidiary caches.
-            prefs.edit().remove("sealed").putBoolean("signedOut",true).commit();
-            new CloudTvManagedCatalog(app).clear(key);
-            app.getSharedPreferences("cloudtv_pref_baseline",0).edit().remove(key).remove(key+".remote").commit();
-        }}catch(Exception ignored){}finally{active=null;keep();}
+            WorkerPreferences.persist(prefs.edit().remove("sealed").putBoolean("signedOut",true));
+            if(former!=null){
+                String key=former.owner;
+                new CloudTvManagedCatalog(app).clear(key);
+                WorkerPreferences.persist(app.getSharedPreferences("cloudtv_pref_baseline",0).edit().remove(key).remove(key+".remote"));
+            }
+        }}catch(IllegalStateException guard){throw guard;}catch(Exception ignored){}finally{active=null;keep();}
     }
     void logout() {
         final JSONObject former;
@@ -136,14 +164,17 @@ final class CloudTvSession {
         synchronized(this){assertGeneration(gen);if(r.status==401){invalidate();throw new IOException("CloudTV 登录已失效");}}
         return r;
     }
-    synchronized void assertGeneration(long gen)throws IOException{ensure();if(gen!=epoch)throw new IOException("账号已切换");}
+    void assertGeneration(long gen)throws IOException{
+        readIdentity();
+        if(gen!=epoch)throw new IOException("账号已切换");
+    }
     private static String required(JSONObject obj,String key)throws Exception{String s=obj.getString(key);if(s.trim().isEmpty())throw new IOException("账号响应无效");return s;}
-    synchronized String deviceId()throws Exception {ensure();return active.optString("deviceId","");}
+    String deviceId()throws Exception {return readIdentity().device;}
     void verifyIdentity()throws Exception{verifyIdentity(null);}
     void verifyIdentity(MainActivity a)throws Exception{
         long gen=generation();Reply r=call("GET","/api/v2/me",null,null,null);r.ok();JSONObject obj=r.json();
         synchronized(this){assertGeneration(gen);String id=required(obj,"deviceId");if(!active.getString("userId").equals(obj.getString("id"))||!kind().equals(obj.optString("kind"))||(!deviceId().isEmpty()&&!deviceId().equals(id))){invalidate();throw new IOException("账号身份已改变");}
-            if(deviceId().isEmpty()){active.put("deviceId",id);keep();}
+            if(deviceId().isEmpty()){active.put("deviceId",id);keep();publishIdentity();}
             Object value=obj.opt("libraryRevision");
             if(a!=null&&!a.privateMode&&!a.isFinishing()&&!a.isDestroyed()&&value instanceof Number){
                 long revision=((Number)value).longValue();

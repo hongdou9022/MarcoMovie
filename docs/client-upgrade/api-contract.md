@@ -113,7 +113,26 @@ category 为 feeds、subscription_lines、custom_lines、sites。目录项目包
 
 下载成功响应包含 ETag 和 X-CloudTV-Revision，304 无正文。先完成鉴权，再使用对应账号的 ETag。JSON 包含 sites、lives 和 parses。点播与直播可以分别为空，parses 目前为空。每个条目带稳定 key（ct_ 加线路 ID）。空 sites 只清理托管点播，保留 lives 中的直播。两者都空才清除当前账号的托管目录。历史手工数据独立保存。503 pending 时保留上次有效托管快照。删除目录项目时旧快照可能被禁用，等待新版本。
 
-## 设备配对与推送
+## CT-22 扫码登录、局域网关联与节目页推送
+
+路径均相对 `/api/v2`，服务端依赖 [0012](../../web/migrations/0012_tv_login.sql) 和 [0013](../../web/migrations/0013_lan_pairs.sql)。除 start、exchange 外需要当前设备会话。
+
+| 方法与路径 | 约定 |
+| --- | --- |
+| POST /auth/tv/start | TV 提交 installationId，返回 ticket、secret、expiresAt。有效 180 秒，二者分别为独立的 64 位十六进制串。二维码仅含 `cloudtv://login?server=<编码后的 HTTPS 站点>&ticket=<ticket>` |
+| POST /auth/tv/approve | 已登录本站的手机或平板提交 ticket，成功返回 ok。扫码端只向已登录网站发送请求 |
+| POST /auth/tv/exchange | TV 提交 ticket 和 secret，等待时 202，成功时 200 和独立 TV 登录会话，失效时 410。并发只允许一次兑换，兑换时重新核验授权设备和会话 |
+| POST /lan-pair-tickets | TV 提交已确认的局域网 clientId，返回 code、tvId、expiresAt。120 秒内单次使用，由本地加密连接的 cloud.pair 命令交给该手机 |
+| POST /lan-pairs | 手机提交 tvId 和 code，允许同站跨账号，成功返回 tvId 和 active 状态。相同 LAN 身份换绑时清除原关系及待领消息 |
+| GET /lan-pairs | 手机得到 pairId、tvId，电视得到 pairId、clientId、mobileId |
+| DELETE /lan-pairs/:clientId | TV 撤销该设备的云授权及在途关联码。手机调用 DELETE /pairs/:id 解除云配对 |
+| POST /pushes | 手机发送 messageId、targetDeviceId、page，要求当前设备有有效 LAN 关联。只允许 vod 节目页 |
+
+page 包含 kind、lineId（去掉 ct_）、vodId、title、positionMs，groupId 与 episodeId 要么一起提供，要么一起省略。messageId 与 lineId 限 1～128 个 ASCII 字母数字、下划线或连字符。vodId 最多 512 字符，其余文本最多 200 字符，进度为 0～2147483647 毫秒。禁止额外字段和远程控制指令。
+
+每台电视跨配对只保留最新节目页，24 小时有效。重复提交同一 messageId 不重新排队。新页替换已领取或排队的旧页时，将其置为 replaced 并作废租约。沿用下方 claim、renew、release、ack 与状态查询，打开页面回 opened，不能据此认定已播放。旧版直接接播仍限同账号，队列混合时优先领取节目页。TV 首次连通和手动点击时领取，登录弹窗兑换与已有消息续租都不会触发新领取。
+
+## 旧版设备配对与直接接播
 
 | 方法与路径 | 用途及主要字段 |
 | --- | --- |
@@ -124,12 +143,12 @@ category 为 feeds、subscription_lines、custom_lines、sites。目录项目包
 | DELETE /api/v2/pairs/:id | 任一配对设备解除配对 |
 | POST /api/v2/pushes | 手机或平板发送 messageId、targetDeviceId、publishedRevision、lineId、vodId、groupId、episodeId、positionMs |
 | POST /api/v2/pushes/claim | TV 领取消息，message 为 null 或含消息内容、expiresAt、lease |
-| POST /api/v2/pushes/:id/ack | lease、status（played/rejected/failed） |
+| POST /api/v2/pushes/:id/ack | lease、status（played/opened/rejected/failed） |
 | POST /api/v2/pushes/:id/release | lease，返回 queued |
 | POST /api/v2/pushes/:id/renew | lease，延长领取租约 |
 | GET /api/v2/pushes/:id | id、status、finished_at |
 
-仅同账号设备可配对，TV 确认后才激活。标识符最长 128 字符，限制为字母数字、空格和 _ . ( ) -。positionMs、publishedRevision 为非负安全整数。每个配对最多 20 个待处理消息，消息有效 5 分钟，领取租约 30 秒。messageId 重试须保持负载一致。TV 依据当前托管版本和本地可用线路核对后播放，使用 lease 确认，过期返回 409 stale_lease。状态可为 queued、claimed、played、rejected、failed、expired。
+旧 pair-tickets 仅同账号可用，TV 确认后才激活。标识符最长 128 字符，限制为字母数字、空格和 _ . ( ) -。positionMs、publishedRevision 为非负安全整数。每个配对最多 20 个待处理消息，直接接播消息有效 5 分钟，领取租约 30 秒。messageId 重试须保持负载一致。TV 依据当前托管版本和本地可用线路核对后播放，使用 lease 确认，过期返回 409 stale_lease。直接接播状态可为 queued、claimed、played、rejected、failed、expired。
 
 ## 设置
 

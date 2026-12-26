@@ -251,9 +251,11 @@ final class MarcoRemoteManager {
             }
             credentialStore.saveState(kept, revoked);
         }
+        CloudTvLanBridge.revoke(a,clientId);
     }
 
     void revokeAllClients() {
+        List<MarcoRemoteServer.PairedClient> former=listPairedClients();
         MarcoRemoteServer s = server;
         if (s != null) {
             s.revokeAllClients();
@@ -266,6 +268,7 @@ final class MarcoRemoteManager {
             credentialStore.saveState(
                     Collections.<MarcoRemoteServer.PairedClient>emptyList(), revoked);
         }
+        for (MarcoRemoteServer.PairedClient client:former) CloudTvLanBridge.revoke(a,client.clientId);
     }
 
     void registerActiveInput(
@@ -438,6 +441,7 @@ final class MarcoRemoteManager {
                 info.setAttribute("v", "1");
                 info.setAttribute("app", "marcomovie");
                 info.setAttribute("deviceId", s.getDeviceId());
+                info.setAttribute("fp", getFingerprintSha256());
                 info.setAttribute("name", "Marco Movie");
             }
             NsdManager.RegistrationListener regListener =

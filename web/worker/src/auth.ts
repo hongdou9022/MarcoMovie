@@ -1,6 +1,7 @@
 import { Hono } from "hono";
 import { getCookie, setCookie, deleteCookie } from "hono/cookie";
 import { kinds } from "./domain.mjs";
+import { tvLoginPublicRoutes, tvLoginApproveRoutes } from "./tv-login";
 import {
   type C,
   type AppEnv,
@@ -117,6 +118,7 @@ export async function session(c: C) {
   c.set("actor", u as Actor);
 }
 export function authRoutes(app: Hono<AppEnv>) {
+  tvLoginPublicRoutes(app);
   app.get("/api/v2/bootstrap/status", async (c) => {
     const state = await one(c.env,
       "SELECT EXISTS(SELECT 1 FROM bootstrap) OR EXISTS(SELECT 1 FROM users WHERE role='admin') AS initialized");
@@ -292,6 +294,7 @@ export function authRoutes(app: Hono<AppEnv>) {
     await session(c);
     await next();
   });
+  tvLoginApproveRoutes(app);
   app.post("/api/v2/me/password", async (c) => {
     const a = actor(c),
       b = await json(c),

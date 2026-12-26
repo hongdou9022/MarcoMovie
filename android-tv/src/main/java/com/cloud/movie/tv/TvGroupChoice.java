@@ -1,6 +1,8 @@
 package com.cloud.movie.tv;
 import java.util.*;import android.content.SharedPreferences;
+import java.util.concurrent.ExecutorService;import java.util.concurrent.Executors;
 final class TvGroupChoice{
+ private static final ExecutorService disk=Executors.newSingleThreadExecutor(r->new Thread(r,"tv-group-choices"));
  private static String source(TvSearchMatcher.Hit h){return h.hitId().stableKey();}
  private static String ownerOf(MainActivity a){if(a.privateMode)return "";try{return CloudTvTvStation.of(a).accountScope();}catch(Exception noAccount){return "";}}
  private static String pair(String x,String y){String a=x.compareTo(y)<=0?x:y,b=a.equals(x)?y:x;return LibraryWire.label(a.length()+":"+a+b);}
@@ -20,9 +22,18 @@ final class TvGroupChoice{
   String[] labels=new String[hits.size()];for(int i=0;i<labels.length;i++)labels[i]=hits.get(i).site.name+" · "+hits.get(i).video.title;
   new android.app.AlertDialog.Builder(a).setTitle("哪个来源不是同一部？").setItems(labels,(d,i)->{
    if(a.privateMode||!owner.equals(ownerOf(a))||gen!=CloudTvTvStation.of(a).generation())return;
-   SharedPreferences.Editor e=a.getSharedPreferences(Prefs.FILE,0).edit();String id=source(hits.get(i));
-   for(TvSearchMatcher.Hit other:hits)if(!id.equals(source(other)))e.putBoolean("search.exclude."+owner+"."+pair(id,source(other)),true);
-   if(e.commit()&&redraw!=null)redraw.run();
+   String id=source(hits.get(i));List<String> excluded=new ArrayList<>();
+   for(TvSearchMatcher.Hit other:hits)if(!id.equals(source(other)))excluded.add("search.exclude."+owner+"."+pair(id,source(other)));
+   disk.execute(()->{
+    if(a.privateMode||!owner.equals(ownerOf(a))||gen!=CloudTvTvStation.of(a).generation())return;
+    SharedPreferences.Editor e=a.getSharedPreferences(Prefs.FILE,0).edit();
+    for(String key:excluded)e.putBoolean(key,true);
+    boolean saved=WorkerPreferences.persist(e);
+    a.runOnUiThread(()->{
+     if(a.isFinishing()||a.isDestroyed()||a.privateMode||!owner.equals(ownerOf(a))||gen!=CloudTvTvStation.of(a).generation())return;
+     if(saved){if(redraw!=null)redraw.run();}else a.toast("无法保存来源选择，请重试");
+    });
+   });
   }).setNegativeButton("取消",null).show();
  }
 }

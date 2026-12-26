@@ -30,12 +30,21 @@ final class TvAccountSyncLifecycle {
         MainActivity current=a;
         if(!foreground||current==null||current.privateMode||current.isFinishing()||current.isDestroyed()||!online(current))return;
         refresh();
+        CloudTvTvReceiver.connected(current);
         ViewingLibrary.foreground(current);
     };
     private void refresh(){if(a==null||a.privateMode||CloudTvTvStation.of(a).name().isEmpty())return;CloudTvTvReceiver.refresh(a,false);}
     void resume(MainActivity value){
         if(foreground)pause();a=value;if(a.prefs==null)return;foreground=true;gen++;
-        if(!a.privateMode&&CloudTvTvStation.of(a).name().isEmpty())new TvAccountSettings(a).detach();
+        if(!a.privateMode&&CloudTvTvStation.of(a).name().isEmpty()){
+            final MainActivity current=a;
+            final long accountGeneration=CloudTvTvStation.of(current).generation();
+            disk.execute(()->{
+                CloudTvTvStation station=CloudTvTvStation.of(current);
+                if(!current.privateMode&&accountGeneration==station.generation()&&station.name().isEmpty())
+                    new TvAccountSettings(current).detach();
+            });
+        }
         a.prefs.registerOnSharedPreferenceChangeListener(listener);
         a.getSharedPreferences(DanmuSettingsPanel.PREFS_FILE,0).registerOnSharedPreferenceChangeListener(listener);
         receiver=new BroadcastReceiver(){public void onReceive(Context c,Intent i){if(!isInitialStickyBroadcast()){ui.removeCallbacks(connected);ui.postDelayed(connected,350);}}};

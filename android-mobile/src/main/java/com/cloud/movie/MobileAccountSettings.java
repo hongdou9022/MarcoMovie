@@ -7,21 +7,34 @@ import org.json.JSONObject;
 /** Only the edited fields cross the wire. Separate locks serialize HTTP sync and local journal commits. */
 final class MobileAccountSettings {
     private static final Object LOCK=new Object(), SYNC=new Object();
+    private static final java.util.concurrent.ExecutorService CLEANUP=
+            java.util.concurrent.Executors.newSingleThreadExecutor();
     private final MainActivity a;private final CloudTvSession s;private final SharedPreferences store;
     MobileAccountSettings(MainActivity a){this.a=a;this.s=CloudTvSession.get(a);this.store=a.getSharedPreferences("mobile_cloudtv_field_journal",0);}
     private String owner()throws Exception{return s.owner()+"."+s.kind();}
     private JSONObject local()throws Exception{return new CloudTvPortablePrefs(a).local();}
     private void apply(JSONObject f)throws Exception{new CloudTvPortablePrefs(a).apply(f);}
     private void ensure(long gen,SharedPreferences before)throws Exception{s.assertGeneration(gen);if(a.privateMode||before!=a.prefs)throw new IOException("账号或空间已切换");}
-    private void save(String k,MobilePreferenceQueue q)throws IOException{if(!store.edit().putString(k,q.encode()).commit())throw new IOException("无法保存待同步设置");}
+    private void save(String k,MobilePreferenceQueue q)throws IOException{if(!WorkerPreferences.persist(store.edit().putString(k,q.encode())))throw new IOException("无法保存待同步设置");}
+    /** Resume and error callbacks can arrive on the UI thread. Serialize cleanup off it. */
+    static void detachSignedOutAsync(MainActivity a, Runnable completed) {
+        CloudTvSession session=CloudTvSession.get(a);long generation=session.generation();
+        CLEANUP.execute(()->{
+            synchronized(LOCK){
+                if(!a.privateMode&&session.generation()==generation&&session.username().isEmpty())
+                    new MobileAccountSettings(a).detach();
+            }
+            if(completed!=null)a.runOnUiThread(completed);
+        });
+    }
     void detach(){synchronized(LOCK){try{String old=store.getString("overlay","");if(old.isEmpty()||a.privateMode)return;
         JSONObject original=new JSONObject(store.getString("original","{}"));apply(original);
-        store.edit().remove(old).remove("overlay").remove("original").commit();
-    }catch(Exception ignored){/* A durable marker makes cleanup retryable on the next resume. */}}}
+        WorkerPreferences.persist(store.edit().remove(old).remove("overlay").remove("original"));
+    }catch(IllegalStateException guard){throw guard;}catch(Exception ignored){/* A durable marker makes cleanup retryable on the next resume. */}}}
     private MobilePreferenceQueue capture(String key)throws Exception{
         String old=store.getString("overlay","");if(!old.isEmpty()&&!old.equals(key))detach();
         JSONObject obs=local();
-        if(!key.equals(store.getString("overlay",""))&&!store.edit().putString("overlay",key).putString("original",obs.toString()).commit())throw new IOException("无法保存本机偏好");
+        if(!key.equals(store.getString("overlay",""))&&!WorkerPreferences.persist(store.edit().putString("overlay",key).putString("original",obs.toString())))throw new IOException("无法保存本机偏好");
         MobilePreferenceQueue q=new MobilePreferenceQueue(store.getString(key,""));q.observe(obs);save(key,q);return q;
     }
     void changed()throws Exception{if(a.privateMode)return;long gen=s.generation();synchronized(LOCK){s.assertGeneration(gen);capture(owner());}}

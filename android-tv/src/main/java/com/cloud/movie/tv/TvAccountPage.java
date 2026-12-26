@@ -212,6 +212,9 @@ final class TvAccountPage extends Dialog {
             sourceText = row(SOURCES, "网站线路", "", "", BLUE, () -> go(SOURCES));
             syncText = row(9, "刷新订阅和设置", "", "", TEAL, this::refresh);
             group("设备与偏好");
+            button("获取推送", false, () -> { dismiss(); CloudTvTvReceiver.getPushes(a); });
+            button("局域网配对", false, () -> { dismiss(); if(a.marcoRemote!=null)a.marcoRemote.show(); });
+            button("管理云配对", false, () -> CloudTvLanBridge.show(a));
             countText = row(DEVICES, "登录设备", "", "", BLUE, () -> go(DEVICES));
             if (conflicts != null && conflicts.length() > 0)
                 conflictText = row(CONFLICT, "设置冲突", "", "", AMBER, () -> go(CONFLICT));
@@ -420,6 +423,17 @@ final class TvAccountPage extends Dialog {
         gap(body,22);
         group("");
         EditText url=field("网站地址","https://",text|InputType.TYPE_TEXT_VARIATION_URI);
+        button("扫码登录",false,() -> {
+            if (working) return;
+            try {
+                String address=CloudTvTvStation.checkedOrigin(url.getText().toString().trim());
+                TvQrLogin.show(a,address);
+            } catch (Exception invalid) {
+                error.setTextColor(danger);
+                error.setText("请填写有效的 HTTPS 网站根地址");
+                url.requestFocus();
+            }
+        });
         EditText user=field("用户名","输入用户名",text);
         secret=field("密码","输入密码",text|InputType.TYPE_TEXT_VARIATION_PASSWORD);
         secret.setImeOptions(EditorInfo.IME_ACTION_DONE|EditorInfo.IME_FLAG_NO_EXTRACT_UI);

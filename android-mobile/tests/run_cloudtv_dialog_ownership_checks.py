@@ -1,7 +1,9 @@
 """Regression for first-party UI misclassified as unsolicited playback-plugin windows."""
 from pathlib import Path
 root=Path(__file__).resolve().parents[1]/"src/main/java/com/cloud/movie"
-files=['ViewingLibrary', 'CloudTvMobilePanel', 'MobileWebsiteSources',  'MobileSettingsActions']
+files=['ViewingLibrary', 'MobileTvCloud', 'MobileTvRemote', 'MobileWebsiteSources', 'MobileSettingsActions']
+panel=(root/"CloudTvMobilePanel.java").read_text(encoding="utf-8")
+assert "MobileBottomSheet.showPicker(" in panel and "AlertDialog.Builder(" not in panel
 builder='MobileWebsiteDialog'
 for name in files:
  text=(root/(name+".java")).read_text(encoding="utf-8")
@@ -14,7 +16,7 @@ assert page.index("getDecorView().setTag(")<page.index("        show();")
 assert "new AlertDialog.Builder(" not in page and "new android.app.AlertDialog.Builder(" not in page
 assert "Dialog" not in (root/"MobileCloudDevices.java").read_text(encoding="utf-8")
 assert "MobileAccountPage.open(a)" in (root/"CloudTvMobilePanel.java").read_text(encoding="utf-8")
-print("PASS account ownership: four guarded sheet entry points, full-screen account window, device model and native marker")
+print("PASS account ownership: guarded sheets, TV remote, full-screen account window, device model and native marker")
 
 # Prevent new UI/engine code from silently reopening the dormant archival store.
 for module in root.glob("*.java"):

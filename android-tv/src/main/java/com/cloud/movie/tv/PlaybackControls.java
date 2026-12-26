@@ -591,6 +591,8 @@ final class PlaybackControls {
     }
 
     void recordUserSeek(int targetMs) {
+        // Direct seeks supersede any completed remote burst after its final intent is saved.
+        PlaybackController.flushSeekBatch(a);
         ViewingLibrary.userSeek(a,targetMs);
         updateSeekDisplay(targetMs);
     }
@@ -818,14 +820,18 @@ final class PlaybackControls {
     }
 
     int displayPosition(int actualPositionMs) {
+        if (a != null && a.seekBatch.belongsTo(a.player, a.playbackSessionId))
+            return a.seekBatch.position(a.player, a.playbackSessionId, actualPositionMs);
         if (lastSeekTargetMs >= 0) {
             long elapsed = android.os.SystemClock.uptimeMillis() - lastSeekTimeMs;
             boolean seekInFlight = a != null && a.player != null && a.player.isSeekInFlight();
+            // A missing native seek-complete callback must not freeze the clock indefinitely.
+            if (seekInFlight && elapsed < 3500L) return lastSeekTargetMs;
             if (shouldHoldSeekTargetPosition(
                     actualPositionMs, lastSeekTargetMs, elapsed, seekInFlight)) {
                 return lastSeekTargetMs;
             }
-            if (!seekInFlight) {
+            if (!seekInFlight || elapsed >= 3500L) {
                 lastSeekTargetMs = -1;
             }
         }
@@ -1090,7 +1096,7 @@ final class PlaybackControls {
                         }
                         sliderSeeking = true;
                         onDanmuSeekInitiated();
-                        a.finishSeek(false);
+                        PlaybackController.finishAndFlushSeek(a);
                         if (a.prepared && a.player != null)
                             updateTouchSeekPreview(b.getProgress(), a.player.getDuration());
                         a.scheduleHide();
@@ -3926,8 +3932,10 @@ final class PlaybackControls {
     }
 
     void reload(boolean preserve) {
+        PlaybackController.finishAndFlushSeek(a);
         int position =
-                preserve && a.prepared && a.player != null ? a.player.getCurrentPosition() : 0;
+                preserve && a.prepared && a.player != null
+                        ? displayPosition(a.player.getCurrentPosition()) : 0;
         markSleepTimerInPlaceSwitch();
         if (a.activeLine != null && a.activeEpisode != null)
             a.changeEpisode(site, video, a.activeLine, a.activeEpisode, position);

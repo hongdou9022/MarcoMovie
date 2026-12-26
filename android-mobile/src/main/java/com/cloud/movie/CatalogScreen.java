@@ -884,6 +884,15 @@ final class CatalogScreen {
                                                 ? HistoryResumeMatcher.matchEpisodeForFailover(
                                                         playableView, bookmark)
                                                 : null;
+                                // Query the account mirror on the existing detail worker, never in
+                                // the UI callback. Only the winning candidate may activate a trial.
+                                final boolean playable = readyVideo != null && matched != null
+                                        && !"仅恢复收藏来源".equals(reason) && !cancelled.get() && !resolvedOk.get();
+                                final boolean confirmedTarget = playable && PlaybackLineSelection.confirmedTransfer(
+                                        a, bookmark.site, bookmark.id, hit.site.key, readyVideo.id,
+                                        bookmark.episode, matched.line, matched.episode);
+                                final ViewingLibrary.Observation trial = playable && !confirmedTarget
+                                        ? ViewingLibrary.prepareObservation(a,bookmark,hit.site,readyVideo,matched) : null;
                                 a.ui.post(
                                         () -> {
                                             detailChecking[0] = false;
@@ -929,8 +938,7 @@ final class CatalogScreen {
                                                 return;
                                             }
                                             if (readyVideo != null && matched != null && "手动切换片源".equals(reason)
-                                                    && hit != chosen[0] && PlaybackLineSelection.confirmedTransfer(a, bookmark.site, bookmark.id,
-                                                            hit.site.key, readyVideo.id, bookmark.episode, matched.line, matched.episode)) {
+                                                    && hit != chosen[0] && confirmedTarget) {
                                                 detailChecking[0] = true;
                                                 Runnable next = () -> {
                                                     detailChecking[0] = false;
@@ -949,8 +957,7 @@ final class CatalogScreen {
                                                         .show();
                                                 return;
                                             }
-                                            boolean confirmedTarget=readyVideo!=null&&matched!=null&&PlaybackLineSelection.confirmedTransfer(a,bookmark.site,bookmark.id,hit.site.key,readyVideo.id,bookmark.episode,matched.line,matched.episode);
-                                            boolean observing=!confirmedTarget&&readyVideo!=null&&matched!=null&&ViewingLibrary.beginObservation(a,bookmark,hit.site,readyVideo,matched);
+                                            boolean observing=ViewingLibrary.beginObservation(a,trial);
                                             if(readyVideo!=null&&matched!=null&&!confirmedTarget&&!observing){
                                                 if ("原片源播放失败".equals(reason)) {
                                                     a.ui.post(tryNextHitRef[0]);

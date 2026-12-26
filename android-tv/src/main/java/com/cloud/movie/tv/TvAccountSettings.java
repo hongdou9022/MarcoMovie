@@ -13,15 +13,15 @@ final class TvAccountSettings {
     private JSONObject local()throws Exception{return CloudTvTvPreferences.read(a,a.prefs);}
     private void apply(JSONObject f)throws Exception{CloudTvTvPreferences.apply(a,f);}
     private void ensure(long gen,SharedPreferences before)throws Exception{s.assertGeneration(gen);if(a.privateMode||before!=a.prefs)throw new IOException("账号或空间已切换");}
-    private void save(String k,TvPreferenceQueue q)throws IOException{if(!store.edit().putString(k,q.encode()).commit())throw new IOException("无法保存待同步设置");}
+    private void save(String k,TvPreferenceQueue q)throws IOException{if(!WorkerPreferences.persist(store.edit().putString(k,q.encode())))throw new IOException("无法保存待同步设置");}
     void detach(){synchronized(LOCK){try{String old=store.getString("overlay","");if(old.isEmpty()||a.privateMode)return;
         JSONObject original=new JSONObject(store.getString("original","{}"));apply(original);
-        store.edit().remove(old).remove("overlay").remove("original").commit();
+        WorkerPreferences.persist(store.edit().remove(old).remove("overlay").remove("original"));
     }catch(Exception ignored){/* A durable marker makes cleanup retryable on the next resume. */}}}
     private TvPreferenceQueue capture(String key)throws Exception{
         String old=store.getString("overlay","");if(!old.isEmpty()&&!old.equals(key))detach();
         JSONObject obs=local();
-        if(!key.equals(store.getString("overlay",""))&&!store.edit().putString("overlay",key).putString("original",obs.toString()).commit())throw new IOException("无法保存本机偏好");
+        if(!key.equals(store.getString("overlay",""))&&!WorkerPreferences.persist(store.edit().putString("overlay",key).putString("original",obs.toString())))throw new IOException("无法保存本机偏好");
         TvPreferenceQueue q=new TvPreferenceQueue(store.getString(key,""));q.observe(obs);save(key,q);return q;
     }
     void changed()throws Exception{if(a.privateMode)return;long gen=s.generation();synchronized(LOCK){s.assertGeneration(gen);capture(owner());}}

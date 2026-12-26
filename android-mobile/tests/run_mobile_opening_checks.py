@@ -34,6 +34,7 @@ import java.util.*;
 import org.json.*;
 
 class OpeningProbe {
+ static class WorkerPreferences { static boolean persist(Store edit){return edit.commit();} }
     static class Store extends HashMap<String,Object> {
         Store edit(){return this;} boolean commit(){return true;} void apply(){}
         Map<String,?> getAll(){return this;}

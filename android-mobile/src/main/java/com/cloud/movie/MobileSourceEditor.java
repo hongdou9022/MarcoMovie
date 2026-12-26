@@ -16,7 +16,7 @@ import org.json.JSONObject;
 
 /** A draft has no effects until the user confirms the full replacement. */
 final class MobileSourceEditor {
-    interface Save { boolean submit(JSONObject op); }
+    interface Save { void submit(JSONObject op, Runnable saved, Runnable failed); }
     private final MainActivity activity;
     private final JSONObject source, origin;
     private final List<JSONObject> candidates;
@@ -112,7 +112,10 @@ final class MobileSourceEditor {
                 +summary(source.optJSONObject("mapping"))+"\n\n"+changes
                 +"\n\n将替换所选范围的原规则。请确认版本、季号和分集一致。同步后各端生效，收藏与已存进度保留。")
                 .setNegativeButton("返回修改",null).setPositiveButton("确认保存",(d,i)->{
-                    if (save.submit(operation)) draft.dismiss();
+                    android.widget.Button submit = draft.getButton(AlertDialog.BUTTON_POSITIVE);
+                    if (!draft.isShowing() || !submit.isEnabled()) return;
+                    submit.setEnabled(false);
+                    save.submit(operation, draft::dismiss, () -> submit.setEnabled(true));
                 }).show();
     }
 

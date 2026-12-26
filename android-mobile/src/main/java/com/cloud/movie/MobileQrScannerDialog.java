@@ -59,6 +59,7 @@ final class MobileQrScannerDialog {
 
     private final MainActivity a;
     private final ScanCallback callback;
+    private String purpose, instructions;
     private final ExecutorService decodeExec = Executors.newSingleThreadExecutor();
     private final AtomicBoolean decoding = new AtomicBoolean(false);
     private final AtomicBoolean delivered = new AtomicBoolean(false);
@@ -81,6 +82,22 @@ final class MobileQrScannerDialog {
     static void showWithoutCameraCheck(final MainActivity a, final ScanCallback callback) {
         if (a == null || a.isFinishing() || a.isDestroyed() || callback == null) return;
         new MobileQrScannerDialog(a, callback).open();
+    }
+
+    static void showTv(MainActivity a, boolean login, ScanCallback callback) {
+        if (a.isFinishing() || a.isDestroyed() || a.privateMode) return;
+        long generation = CloudTvSession.get(a).generation();
+        a.runWithCameraPermission(() -> {
+            if (a.privateMode || generation != CloudTvSession.get(a).generation()) return;
+            MobileQrScannerDialog scanner = new MobileQrScannerDialog(a, text -> {
+                if (!a.privateMode && generation == CloudTvSession.get(a).generation()) callback.onQrScanned(text);
+            });
+            scanner.purpose = login ? "扫码登录电视" : "扫码配对电视";
+            scanner.instructions = login
+                    ? "只扫描自己电视上的登录码，扫码即授权电视登录当前账号"
+                    : "请扫描同一局域网内电视显示的遥控配对码，再在电视上确认";
+            scanner.open();
+        });
     }
 
     private boolean hasCameraPermission() {
@@ -127,7 +144,7 @@ final class MobileQrScannerDialog {
         topBar.addView(closeBtn);
 
         TextView title = new TextView(a);
-        title.setText("  扫码连接局域网设备");
+        title.setText(purpose == null ? "  扫码连接局域网设备" : "  " + purpose);
         title.setTextColor(Color.WHITE);
         title.setTextSize(16f);
         topBar.addView(title, new LinearLayout.LayoutParams(0, -2, 1f));
@@ -145,7 +162,7 @@ final class MobileQrScannerDialog {
 
         TextView hint = new TextView(a);
         hint.setText(
-                hasCameraPermission()
+                instructions != null ? instructions : hasCameraPermission()
                         ? "请将电视 / 电脑端「局域网接收码」或「扫码配置」二维码放入框内"
                         : "未开启相机权限：可从相册选择二维码图片或从剪贴板粘贴");
         hint.setTextColor(0xffe4e4e7);

@@ -20,13 +20,35 @@ final class TvScopedLibrary implements SharedPreferences {
         // No historic account attribution can be proved for old ct_ entries; preserve their bytes but never activate.
         return !site.startsWith("ct_");
     }
-    private String view(String src){String owner=activeOwner();try{JSONArray rows=new JSONArray(src),out=new JSONArray();
-        for(int i=0;i<rows.length();i++){JSONObject row=rows.optJSONObject(i);if(row!=null&&visible(site(row),owner))out.put(row);}
-        return out.toString();}catch(Exception malformed){return "[]";}}
-    private String replaceVisible(String before,String changed){String owner=activeOwner();try{JSONArray rows=new JSONArray(before==null||before.isEmpty()?"[]":before), next=new JSONArray(changed==null||changed.isEmpty()?"[]":changed),out=new JSONArray();
-        for(int i=0;i<next.length();i++){JSONObject row=next.optJSONObject(i);if(row!=null&&visible(site(row),owner))out.put(row);}
-        for(int i=0;i<rows.length();i++){JSONObject row=rows.optJSONObject(i);if(row!=null&&!visible(site(row),owner))out.put(row);}
-        return out.toString();}catch(Exception malformed){return before;}}
+    // The TV dock and focus callbacks repeatedly request the same list. Retain only
+    // the latest immutable result, never parsed rows or a process-wide activity cache.
+    private static final class LastList {
+        final String rawText, viewer, filtered;
+        LastList(String text,String scope,String result){rawText=text;viewer=scope;filtered=result;}
+    }
+    private volatile LastList last;
+    private String view(String src){
+        String scope=activeOwner();
+        LastList previous=last;
+        if(previous!=null && src==previous.rawText && scope.equals(previous.viewer))return previous.filtered;
+        try {
+            JSONArray rows=new JSONArray(src),out=new JSONArray();
+            for(int i=0;i<rows.length();i++){
+                JSONObject row=rows.optJSONObject(i);
+                if(row!=null&&visible(site(row),scope))out.put(row);
+            }
+            String result=rows.length()==out.length()?src:out.toString();
+            if(!scope.equals(activeOwner()))return "[]";
+            last=new LastList(src,scope,result);
+            return result;
+        } catch(JSONException malformed){return "[]";}
+    }
+    private static void appendRows(JSONArray out,JSONArray rows,String scope,boolean selected){
+        for(int i=0;i<rows.length();i++){
+            JSONObject row=rows.optJSONObject(i);
+            if(row!=null&&visible(site(row),scope)==selected)out.put(row);
+        }
+    }
     public Map<String,?> getAll(){Map<String,Object> r=new HashMap<>(raw.getAll());for(String key:new ArrayList<>(r.keySet()))if(key.startsWith("library."))r.remove(key);r.put(Prefs.SELECTED_SITE,selected());for(String k:new String[]{Prefs.WATCH_HISTORY,Prefs.FAVORITES})if(r.get(k) instanceof String)r.put(k,view((String)r.get(k)));return r;}
     public String getString(String k,String d){if(Prefs.SELECTED_SITE.equals(k))return selected();String v=raw.getString(k,d);return list(k)&&v!=null?view(v):v;}
     public Set<String> getStringSet(String k,Set<String>d){return raw.getStringSet(k,d);}
@@ -51,10 +73,24 @@ final class TvScopedLibrary implements SharedPreferences {
                 for(String k:raw.getAll().keySet())if(!list(k)&&!k.startsWith("library."))e.remove(k);
                 // Only explicit list edits may generate remote deletions.
             }
-            for(Map.Entry<String,String> ent:changes.entrySet()){String k=ent.getKey();if(Prefs.SELECTED_SITE.equals(k)){select(ent.getValue());continue;}String result=replaceVisible(raw.getString(k,"[]"),ent.getValue());if(result!=null){
-                    ViewingLibrary.record(a,activeOwner(),e,k,raw.getString(k,"[]"),result);
+            for(Map.Entry<String,String> ent:changes.entrySet()){
+                String k=ent.getKey();
+                if(Prefs.SELECTED_SITE.equals(k)){select(ent.getValue());continue;}
+                if(!owner.equals(activeOwner()))continue;
+                try{
+                    String original=raw.getString(k,"[]"),updated=ent.getValue();
+                    JSONArray old=new JSONArray(original.isEmpty()?"[]":original);
+                    JSONArray input=new JSONArray(updated==null||updated.isEmpty()?"[]":updated);
+                    JSONArray combined=new JSONArray();
+                    appendRows(combined,input,owner,true);
+                    appendRows(combined,old,owner,false);
+                    String result=combined.toString();
+                    if(result==null||!owner.equals(activeOwner()))continue;
+                    ViewingLibrary.record(a,owner,e,k,old,combined);
                     e.putString(k,result);
-                }}}
+                }catch(JSONException malformed){ /* Do not erase a recoverable list. */ }
+            }
+        }
         public boolean commit(){synchronized(raw){prepare();return e.commit();}}public void apply(){synchronized(raw){prepare();e.apply();}}
     }
 }

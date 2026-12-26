@@ -2041,7 +2041,10 @@ final class MobileSettingsScreen {
     private static void renderSubSyncAndTvConnect(
             MobileRootShell shell, LinearLayout body, final ScrollView sv, String activeHighlightKey) {
         MainActivity a = shell.a;
-        addSection(a, body, "局域网服务", null, Arrays.<View>asList(tagged(
+        addSection(a, body, "电视与局域网", null, Arrays.<View>asList(tagged(
+                MobileSectionGroup.navRow(a, MobileIcons.IC_LIVE, TINT_TEAL,
+                        "电视遥控器与推送", "扫码配对、遥控和远程推送", () -> MobileTvRemote.show(a)),
+                "ms-tv-remote"), tagged(
                 MobileSectionGroup.navRow(a, MobileIcons.IC_LINK, TINT_VIOLET,
                         "局域网爬虫网关 (Spider)", SpiderGatewayDialog.statusSummary(a),
                         () -> SpiderGatewayDialog.show(a, () -> reloadPreservingScroll(shell, sv))),

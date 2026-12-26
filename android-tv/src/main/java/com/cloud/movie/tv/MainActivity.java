@@ -1000,6 +1000,10 @@ public final class MainActivity extends Activity {
     String configOrigin = "";
     TextView playStatus, playClock;
     final SeekGesture seekGesture = new SeekGesture();
+    final TvSeekBatch seekBatch = new TvSeekBatch();
+    MoviePlayer seekGestureOwner;
+    int seekGestureSession;
+    final Runnable flushSeekBatch = () -> PlaybackController.flushSeekBatch(this);
     String seekStatus = "";
     boolean seekLightCapsuleMode;
     int seekGestureSerial;
@@ -1010,6 +1014,8 @@ public final class MainActivity extends Activity {
                 public void run() {
                     if (!seekGesture.active) return;
                     if (player == null
+                            || player != seekGestureOwner
+                            || playbackSessionId != seekGestureSession
                             || !prepared
                             || current == null
                             || !current.player
@@ -5460,6 +5466,7 @@ public final class MainActivity extends Activity {
 
     @Override
     protected void onPause() {
+        PlaybackController.finishAndFlushSeek(this);
         cloudSyncLifecycle.pause();
         CloudTvTvReceiver.pause(this);
         if (pendingLiveOrderSave != null) pendingLiveOrderSave.run();
