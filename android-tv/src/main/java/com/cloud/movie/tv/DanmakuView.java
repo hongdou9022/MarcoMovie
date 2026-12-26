@@ -91,6 +91,8 @@ final class DanmakuView extends View implements AutoCloseable {
 
     boolean closed, enabled;
     private boolean tracedVisible;
+    private long visibleMountWallMs;
+    private long nextRenderTraceWallMs;
     boolean tvMode = false;
     boolean showScroll = true;
     boolean showTop = true;
@@ -212,6 +214,7 @@ final class DanmakuView extends View implements AutoCloseable {
         blockFilter = nextFilter;
         if (segmentCache != null) {
             segmentCache.setTimeOffsetMs(timeOffsetMs);
+            segmentCache.setCommentLifetimeMs(LayoutEngine.computeScrollDurationMs(tvMode, speedMultiplier));
             segmentCache.setBlockFilter(blockFilter);
             if (offsetChanged) {
                 segmentCache.onPlaybackTick(clock.position(), clock.playing());
@@ -240,6 +243,8 @@ final class DanmakuView extends View implements AutoCloseable {
         }
         segmentCache = cache;
         tracedVisible = false;
+        visibleMountWallMs = SystemClock.elapsedRealtime();
+        nextRenderTraceWallMs = 0L;
         comments = Collections.emptyList();
         legacyItems = Collections.emptyList();
         filteredLegacyItems = Collections.emptyList();
@@ -247,12 +252,14 @@ final class DanmakuView extends View implements AutoCloseable {
         layoutEngine.reset();
         if (cache != null) {
             cache.setTimeOffsetMs(timeOffsetMs);
+            cache.setCommentLifetimeMs(LayoutEngine.computeScrollDurationMs(tvMode, speedMultiplier));
             cache.setBlockFilter(blockFilter);
             cache.setListener(
                     new DanmuSegmentCache.Listener() {
                         @Override
                         public void onWindowReady(int windowIndex, int count) {
                             if (closed || segmentCache != cache) return;
+                            TvDanmuPlayback.trace("phase=window window=" + windowIndex + " count=" + count);
                             postInvalidate();
                             if (hostListener != null) {
                                 hostListener.onWindowReady(windowIndex, count);
@@ -357,6 +364,10 @@ final class DanmakuView extends View implements AutoCloseable {
 
     void onSeekSettled(long targetRawPositionMs) {
         layoutEngine.reset();
+        tracedVisible = false;
+        visibleMountWallMs = SystemClock.elapsedRealtime();
+        nextRenderTraceWallMs = 0L;
+        TvDanmuPlayback.trace("phase=seek ms=" + targetRawPositionMs);
         if (segmentCache != null) {
             segmentCache.onSeekSettled(targetRawPositionMs);
         }
@@ -629,6 +640,9 @@ final class DanmakuView extends View implements AutoCloseable {
     }
 
     void load(String url, Map<String, String> headers, Listener listener) {
+        tracedVisible = false;
+        visibleMountWallMs = SystemClock.elapsedRealtime();
+        nextRenderTraceWallMs = 0L;
         final int ticket = ++request;
         loader.execute(
                 () -> {
@@ -675,6 +689,9 @@ final class DanmakuView extends View implements AutoCloseable {
     }
 
     void loadText(String text, Listener listener) {
+        tracedVisible = false;
+        visibleMountWallMs = SystemClock.elapsedRealtime();
+        nextRenderTraceWallMs = 0L;
         final int ticket = ++request;
         loader.execute(
                 () -> {
@@ -732,7 +749,8 @@ final class DanmakuView extends View implements AutoCloseable {
     void populateLegacyFrameItems(long effectiveMs) {
         frameItems.clear();
         if (effectiveMs < 0L || filteredLegacyItems.isEmpty()) return;
-        long minTimeMs = effectiveMs - DanmuSegmentCache.MAX_COMMENT_LIFETIME_MS;
+        long minTimeMs = effectiveMs - Math.max(LayoutEngine.PINNED_DURATION_MS,
+                LayoutEngine.computeScrollDurationMs(tvMode, speedMultiplier));
         int lo = 0;
         int hi = filteredLegacyItems.size();
         while (lo < hi) {
@@ -798,7 +816,7 @@ final class DanmakuView extends View implements AutoCloseable {
         float pxSize = textSize * (scaledDensity > 0f ? scaledDensity : density);
         paint.setTextSize(pxSize);
         strokePaint.setTextSize(pxSize);
-        strokePaint.setStrokeWidth(Math.max(2f, 2.4f * density));
+        strokePaint.setStrokeWidth(LayoutEngine.computeStrokeWidthPx(pxSize, density));
 
         int alpha = Math.max(0, Math.min(255, Math.round(opacity * 255f)));
         strokePaint.setAlpha(Math.min(255, Math.round(alpha * 0.90f)));
@@ -837,7 +855,17 @@ final class DanmakuView extends View implements AutoCloseable {
             if (!tracedVisible && slot.x < getWidth() && slot.x + slot.widthPx > 0
                     && slot.y > 0 && slot.y < getHeight() && alpha > 0) {
                 tracedVisible = true;
-                TvDanmuPlayback.trace("phase=visible");
+                TvDanmuPlayback.trace("phase=visible ms=" + effectiveMs + " mountWaitMs="
+                        + Math.max(0, SystemClock.elapsedRealtime() - visibleMountWallMs));
+            }
+        }
+
+        if (android.util.Log.isLoggable("CloudTvDanmu", android.util.Log.DEBUG)) {
+            long wallMs = SystemClock.elapsedRealtime();
+            if (wallMs >= nextRenderTraceWallMs) {
+                nextRenderTraceWallMs = wallMs + 5000L;
+                TvDanmuPlayback.trace("phase=render ms=" + effectiveMs + " visibleAdmissions="
+                        + layoutEngine.getVisibleAdmissions());
             }
         }
 

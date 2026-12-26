@@ -106,11 +106,13 @@ final class TvDanmuPlayback {
         catalog = new TvDanmuProvider(new TvDanmuProvider.Engine() {
             @Override public JSONObject call(String method, JSONObject args, long timeout,
                     CancellationToken token) throws IOException {
+                trace("phase=engine-call method=" + method);
                 return TvDanmuRuntime.call(app, method, args, timeout, token);
             }
 
             @Override public JSONObject search(JSONObject args, long timeout, CancellationToken token,
                     TvDanmuProvider.Progress progress) throws IOException {
+                trace("phase=engine-call method=search");
                 return TvDanmuRuntime.call(app, "search", args, timeout, token,
                         progress == null ? null : progress::group);
             }

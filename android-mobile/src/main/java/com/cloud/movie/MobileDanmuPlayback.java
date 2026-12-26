@@ -86,11 +86,13 @@ final class MobileDanmuPlayback {
         catalog = new MobileDanmuProvider(new MobileDanmuProvider.Engine() {
             @Override public JSONObject call(String method, JSONObject args, long timeout,
                     CancellationToken token) throws IOException {
+                trace("phase=engine-call method=" + method);
                 return MobileDanmuRuntime.call(app, method, args, timeout, token);
             }
 
             @Override public JSONObject search(JSONObject args, long timeout, CancellationToken token,
                     MobileDanmuProvider.Progress progress) throws IOException {
+                trace("phase=engine-call method=search");
                 return MobileDanmuRuntime.call(app, "search", args, timeout, token,
                         progress == null ? null : progress::group);
             }

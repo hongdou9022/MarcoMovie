@@ -79,6 +79,16 @@ public final class DanmuEngineChecks {
     }
 
     public static void main(String[] args) throws Exception {
+        if (Arrays.asList(args).contains("--render-only")) {
+            testBlockFilterAndReDoS();
+            testMobileInlineDensity();
+            testCollisionFreeLinearKinematics();
+            testTvP90AdaptiveDegradation();
+            testTvPerFrameZeroRepeatFilterAndZeroAllocPast64Min();
+            testTopRowBaselineNearZeroGap();
+            System.out.println("OFFLINE DANMU RENDER CHECKS PASSED (" + passed + " assertions)");
+            return;
+        }
         testDefaultEmptyServerAndCrypto();
         testSourceBindingAndSsrfWhitelist();
         testBlockFilterAndReDoS();
@@ -2052,8 +2062,8 @@ public final class DanmuEngineChecks {
             if ("scr0".equals(s.id)) scrollY = s.y;
         }
         check(
-                Math.abs(topY - 19.2f) < 0.2f && Math.abs(scrollY - 19.2f) < 0.2f,
-                "Row-0 baseline sits snug at top edge (topY="
+                Math.abs(topY - 19.2f) < 0.2f && Math.abs(scrollY - 47.6f) < 0.2f,
+                "Pinned row stays snug at top edge; scroll uses the next physical row (topY="
                         + topY
                         + ", scrollY="
                         + scrollY

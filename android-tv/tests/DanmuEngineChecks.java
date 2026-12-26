@@ -78,12 +78,22 @@ public final class DanmuEngineChecks {
     }
 
     public static void main(String[] args) throws Exception {
+        if (args.length == 1 && "--render-only".equals(args[0])) {
+            testBlockFilterAndReDoS();
+            testCollisionFreeLinearKinematics();
+            testTvP90AdaptiveDegradation();
+            testSpeedBoostMonotonicReAnchorAndModePurge(false);
+            testTvPerFrameZeroRepeatFilterAndZeroAllocPast64Min();
+            testDanmuOwnershipAndStaleRejection();
+            System.out.println("ALL OFFLINE DANMU RENDER CHECKS PASSED (" + passed + " assertions)");
+            return;
+        }
         testDefaultEmptyServerAndCrypto();
         testSourceBindingAndSsrfWhitelist();
         testBlockFilterAndReDoS();
         testCollisionFreeLinearKinematics();
         testTvP90AdaptiveDegradation();
-        testSpeedBoostMonotonicReAnchorAndModePurge();
+        testSpeedBoostMonotonicReAnchorAndModePurge(true);
         testLocalHttpProtocolAndFullEpisodeFallback();
         testBoundaryContinuityNegativeOffsetAndPinning();
         testConcurrent410SingleflightAndCap();
@@ -686,7 +696,7 @@ public final class DanmuEngineChecks {
         check(lane4Recover == 4, "P90 recovery 4->5 preserves in-flight lane continuity");
     }
 
-    private static void testSpeedBoostMonotonicReAnchorAndModePurge() throws Exception {
+    private static void testSpeedBoostMonotonicReAnchorAndModePurge(boolean includeHttp) throws Exception {
         // M2 speed boost (1.0x -> 2.0x -> 1.0x) mid-tick must NEVER jump backwards or wipe danmu
         SmoothClock clock = new SmoothClock();
         clock.setPlaySpeed(2.0f, 10000, true, 0L);
@@ -781,6 +791,7 @@ public final class DanmuEngineChecks {
                 engine.getActiveCount() == 1,
                 "purgeBlocked immediately removes newly blocked active danmu while preserving safe ones");
 
+        if (!includeHttp) return;
         // Cross-language X-Signature rawPath parity on percent-encoded episodeId
         final AtomicReference<String> seenRawPath = new AtomicReference<>();
         final AtomicReference<String> seenTs = new AtomicReference<>();
