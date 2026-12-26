@@ -107,10 +107,22 @@ final class PlaybackLineSelection {
         return FEATURE_STREAM.matcher(descriptor).matches() ? descriptor : "";
     }
 
+    // Ordinals alone cannot disambiguate two season-specific lines of the same video.
+    static boolean sameLineEdition(String from, String to, String episode) {
+        if (SPECIAL_LINE.matcher(String.valueOf(from)).find()
+                || SPECIAL_LINE.matcher(String.valueOf(to)).find()) return false;
+        int source = HistoryResumeMatcher.extractExplicitLineSeasonNumber(from);
+        int target = HistoryResumeMatcher.extractExplicitLineSeasonNumber(to);
+        int explicit = HistoryResumeMatcher.extractSeasonNumber(episode);
+        return explicit > 0 ? (source <= 0 || source == explicit) && (target <= 0 || target == explicit)
+                : source == target;
+    }
+
     static Cms.Episode matchBackup(Cms.Video video, Cms.Line current, Cms.Episode original,
             Cms.Line backup) {
         if (video == null || current == null || backup == null || backup == current
                 || !video.lines.contains(backup) || !video.lines.contains(current)) return null;
+        if (original == null || !sameLineEdition(current.name, backup.name, original.name)) return null;
         Cms.Episode exact = matching(backup, original);
         if (exact != null) return exact;
         String label = streamLabel(current);

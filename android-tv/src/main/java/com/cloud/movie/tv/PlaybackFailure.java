@@ -55,6 +55,18 @@ final class PlaybackFailure {
         return false;
     }
 
+    static boolean rejectedAtStart(int code, int http, boolean prepared) {
+        return !prepared && code == 2004 && (http == 401 || http == 403 || http == 404 || http == 410);
+    }
+
+    static String startReason(int code, int http) {
+        if (code != 2004) return "原片源播放失败";
+        if (http == 401 || http == 403) return "原线路拒绝访问（HTTP " + http + "）";
+        if (http == 404 || http == 410) return "原线路资源不可用（HTTP " + http + "）";
+        if (http >= 300 && http <= 599) return "原线路响应异常（HTTP " + http + "）";
+        return "原线路响应异常（播放器 2004）";
+    }
+
     static String message(int code, int http) {
         return message(code, http, false);
     }

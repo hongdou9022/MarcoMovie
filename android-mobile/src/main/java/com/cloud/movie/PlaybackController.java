@@ -3875,9 +3875,8 @@ final class PlaybackController {
                     if ("live".equals(s.key)) {
                         scheduleFullscreenLiveHealthyReset(a, ticket, sessionId, ready, ep);
                     }
-                    if (a.historyRecovery != null && a.historyRecovery.owns(s.key, v)
-                            && !MobileTransferClock.comparable(a.historyRecovery.bookmark.duration, mp.getDuration(), true)
-                            && CatalogScreen.retryHistoryStartup(a, s)) {
+                    if (a.historyRecovery != null && !CatalogScreen.acceptHistoryPreparation(
+                            a, s, v, mp.getDuration(), android.os.SystemClock.elapsedRealtime())) {
                         a.player = null;
                         PlaybackEngineCleanup.release(ready);
                         return;
@@ -4071,7 +4070,9 @@ final class PlaybackController {
                     cancelFullscreenLiveHealthyReset(a);
                     if (a.markerHost != null) a.markerHost.abort();
                     final int currentPos = mp.getCurrentPosition();
-                    final boolean unavailable = MobileVodRecovery.missingStream(s, mp);
+                    final boolean rejected = s.key.startsWith("ct@") && !s.isNetdiskSite()
+                            && PlaybackFailure.rejectedAtStart(what, mp.libraryHttpStatus(), a.prepared);
+                    final boolean unavailable = MobileVodRecovery.missingStream(s, mp) || rejected;
                     AppLog.w(
                             "PlaybackController",
                             "playerPage error what="
@@ -4259,8 +4260,9 @@ final class PlaybackController {
                                         if (nextLine != null && nextEp != null) {
                                             PlaybackLineSelection.markHop(ep, a.activeLine, nextEp);
                                             MobileVodRecovery.mark(nextEp);
-                                            int anchor = resolveFallbackResumePosition(currentPos, bookmarkPos, a.resumeAt);
-                                            if (unavailable && !a.prepared) {
+                                            int anchor = !a.prepared && a.resumeAt > 0 ? a.resumeAt
+                                                    : resolveFallbackResumePosition(currentPos, bookmarkPos, a.resumeAt);
+                                            if (unavailable && !a.prepared && a.historyFallbackBookmark == null && a.historyRecovery == null) {
                                                 anchor = onMissingStream(a, s, v, nextLine, nextEp, anchor);
                                             }
                                             a.resumeAt = MobileTransferClock.confirmed(ep, nextEp, anchor, mp.getDuration());
@@ -4284,12 +4286,15 @@ final class PlaybackController {
                                     }
                                 }
                                 if (tryHistoryCrossSourceFailover(
-                                        a, s, Math.max(0, mp.getCurrentPosition()), "原片源播放失败")) {
+                                        a, s, Math.max(0, mp.getCurrentPosition()),
+                                        PlaybackFailure.startReason(what, mp.libraryHttpStatus()))) {
+                                    a.player = null;
+                                    PlaybackEngineCleanup.release(ready);
                                     return;
                                 }
                                 stopEmbySession(a);
-                                String failMessage =
-                                        mp.getFailureMessage(what)
+                                String failMessage = rejected ? PlaybackFailure.startReason(what, mp.libraryHttpStatus()) + "，可重试或切换线路"
+                                        : mp.getFailureMessage(what)
                                                 + (autoSwitchKernel ? "" : "（自动切核已关闭）")
                                                 + "（"
                                                 + what

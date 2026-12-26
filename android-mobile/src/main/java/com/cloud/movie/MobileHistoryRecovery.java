@@ -7,10 +7,14 @@ import java.util.Set;
 final class MobileHistoryRecovery {
     static final long TOTAL_MS = 30000L;
     static final long DETAIL_MS = 4000L;
-    static final int MAX_DETAILS = 12;
+    static final int MAX_DETAILS = 12, MAX_STARTS = 12;
     final WatchHistory.Entry bookmark;
     private final Set<String> checked = new LinkedHashSet<>();
-    private int starts;
+    final Set<String> completedSites = new LinkedHashSet<>();
+    final java.util.List<CatalogScreen.AltHistoryHit> pendingHits = new java.util.ArrayList<>();
+    CatalogScreen.AltHistoryHit review;
+    boolean observing;
+    private final Set<String> attempted = new LinkedHashSet<>();
     private int position;
     private Cms.Video targetVideo;
     private final Object config;
@@ -70,8 +74,8 @@ final class MobileHistoryRecovery {
 
     boolean arm(String site, Cms.Video video, Cms.Line line, Cms.Episode episode, int page,
             int resume, long now) {
-        if (remaining(now) == 0 || starts >= 12) return false;
-        starts++;
+        if (remaining(now) == 0 || atStartLimit() || !attempted.add(site + "\n" + video.id))
+            return false;
         targetVideo = video;
         position = resume;
         targetSite = site;
@@ -79,6 +83,24 @@ final class MobileHistoryRecovery {
         targetEpisode = episode;
         this.page = page;
         return true;
+    }
+
+    boolean alreadyStarted(String site, String id) {
+        return attempted.contains(site + "\n" + id);
+    }
+
+    boolean atStartLimit() { return attempted.size() >= MAX_STARTS; }
+
+    boolean acceptsDuration(long duration) {
+        return (duration <= 0 || bookmark.resume() < duration)
+                && MobileTransferClock.comparable(bookmark.duration, duration, !observing);
+    }
+
+    String outcome(long now, boolean limited) {
+        if (remaining(now) == 0) return "自动查找已满 30 秒";
+        if (limited) return atStartLimit() ? "已尝试启动 " + MAX_STARTS + " 个候选"
+                : "已达到 " + MAX_DETAILS + " 次详情请求上限";
+        return "未找到可直接续播的备用源";
     }
 
     void enterPage(int page) { this.page = page; }

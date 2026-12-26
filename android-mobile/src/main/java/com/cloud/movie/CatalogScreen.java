@@ -699,15 +699,26 @@ final class CatalogScreen {
         a.open(new MainActivity.Screen(() -> a.detail(selected, listing)), true);
     }
 
-    private static final class AltHistoryHit {
+    static final class AltHistoryHit {
         final Cms.Site site;
         final Cms.Video video;
         final int score;
 
-        AltHistoryHit(Cms.Site site, Cms.Video video, int score) {
+        final boolean inline;
+        final int siteRank;
+
+        AltHistoryHit(Cms.Site site, Cms.Video video, WatchHistory.Entry bookmark, int siteRank) {
             this.site = site;
             this.video = video;
-            this.score = score;
+            this.siteRank = siteRank;
+            score = HistoryResumeMatcher.scoreTitleMatch(bookmark, video);
+            inline = HistoryResumeMatcher.matchEpisodeForFailover(video, bookmark) != null;
+        }
+
+        static int compare(AltHistoryHit x, AltHistoryHit y) {
+            if (x.inline != y.inline) return x.inline ? -1 : 1;
+            int byTitle = Integer.compare(y.score, x.score);
+            return byTitle != 0 ? byTitle : Integer.compare(x.siteRank, y.siteRank);
         }
     }
 
@@ -726,6 +737,16 @@ final class CatalogScreen {
         a.historyFallbackBookmark = null;
         resumeHistoryFromAlternativeSources(a, recovery.bookmark, recovery.bookmark.site, "备用片源启动失败", true, recovery, null);
         return true;
+    }
+
+    static boolean acceptHistoryPreparation(MainActivity a, Cms.Site site, Cms.Video video, long duration, long now) {
+        MobileHistoryRecovery recovery = a.historyRecovery;
+        if (recovery == null || !recovery.owns(site.key, video)) return true;
+        if (!recoveryCurrent(a, recovery) || !recovery.pending(site.key, a.activeLine, a.activeEpisode))
+            return false;
+        if (recovery.remaining(now) > 0 && recovery.acceptsDuration(duration)) return true;
+        retryHistoryStartup(a, site);
+        return false;
     }
 
     static void historyStartupPrepared(MainActivity a, Cms.Site site) {
@@ -750,6 +771,7 @@ final class CatalogScreen {
         if (videos != null) for (Cms.Video video : videos) {
             if (video == null || video.id == null || video.id.trim().isEmpty()
                     || HistoryResumeMatcher.scoreTitleMatch(bookmark, video) <= 54
+                    || !MobileHistoryRecovery.sameWork(bookmark, video)
                     || !ids.add(video.id)) continue;
             matches.add(video);
         }
@@ -824,7 +846,14 @@ final class CatalogScreen {
         final int[] detailSerial = {0};
         final Runnable[] deadline = new Runnable[1];
         final boolean[] limited = {false};
-        final AltHistoryHit[] unverified = new AltHistoryHit[1];
+        final List<Cms.Site> remainingSites = new ArrayList<>();
+        for (Cms.Site site : candidates) {
+            if (!recovery.completedSites.contains(site.key)) remainingSites.add(site);
+        }
+        for (int i = recovery.pendingHits.size() - 1; i >= 0; i--) {
+            if (!candidates.contains(recovery.pendingHits.get(i).site)) recovery.pendingHits.remove(i);
+        }
+        if (recovery.review != null && !candidates.contains(recovery.review.site)) recovery.review = null;
 
         final TextView statusText =
                 a.text(
@@ -863,11 +892,11 @@ final class CatalogScreen {
             a.historyFallbackBookmark = null;
             a.historyRecovery = null;
         };
-        final List<AltHistoryHit> hits = new ArrayList<>();
-        final int[] finishedCount = {0};
+        final List<AltHistoryHit> hits = recovery.pendingHits;
+        final int[] finishedCount = {candidates.size() - remainingSites.size()};
         final boolean[] detailChecking = {false};
         final AltHistoryHit[] chosen = {null};
-        final boolean[] allDone = {false};
+        final boolean[] allDone = {remainingSites.isEmpty()};
         final Runnable[] tryNextHitRef = new Runnable[1];
 
         final Runnable handleAllExhausted =
@@ -878,16 +907,17 @@ final class CatalogScreen {
                     if (progressDialog.isShowing()) progressDialog.dismiss();
                     if (!current) return;
                     AppDialog.Builder result = new AppDialog.Builder(a)
-                            .setTitle("未找到可直接续播的备用源")
-                            .setMessage(limited[0]
-                                    ? "本轮自动查找已到时限或请求上限，原记录与进度已保留。是否打开全网搜索手动挑选？"
-                                    : "当前订阅中的候选未能确认《" + title + "》的同季同集，原记录与进度已保留。是否打开全网搜索手动挑选？")
+                            .setTitle(recovery.outcome(android.os.SystemClock.elapsedRealtime(), limited[0]))
+                            .setMessage(reason + "。原记录与进度已保留。"
+                                    + (recovery.review == null ? "可全网搜索手动挑选。" : "已有同集候选，请核对版本。"))
                             .setPositiveButton("全网搜索", (d, w) -> a.openSearch(title))
                             .setNegativeButton("保留记录", null);
-                    AltHistoryHit option = unverified[0];
+                    AltHistoryHit option = recovery.review;
                     if (option != null) result.setNeutralButton("核对同集版本", (d, w) -> {
-                        if (!a.isFinishing() && recovery.current(a.config, a.privateMode, a.engineEpoch,
-                                CloudTvSession.get(a).generation(), a.generation))
+                        if (!a.isFinishing() && !a.isDestroyed() && a.historyRecovery == null
+                                && recovery.current(a.config, a.privateMode, a.engineEpoch,
+                                        CloudTvSession.get(a).generation(), a.generation)
+                                && collectAlternativeHistorySites(a, failedSiteKey).contains(option.site))
                             resumeHistoryFromAlternativeSources(a, bookmark, failedSiteKey,
                                     "手动切换片源", replaceCurrentScreen, null, option);
                     });
@@ -905,6 +935,10 @@ final class CatalogScreen {
                             || !ctx.matches(a.config, a.privateMode, a.engineEpoch)) {
                         return;
                     }
+                    if (recovery.atStartLimit() || recovery.remaining(android.os.SystemClock.elapsedRealtime()) == 0) {
+                        deadline[0].run();
+                        return;
+                    }
                     if (hits.isEmpty()) {
                         if (allDone[0]) handleAllExhausted.run();
                         return;
@@ -913,8 +947,7 @@ final class CatalogScreen {
                     final AltHistoryHit hit = hits.remove(0);
                     final String originKey = hit.site.key + "\n" + hit.video.id;
                     final Cms.Video cachedDetail = reusableDetails.get(originKey);
-                    boolean needRemote = cachedDetail == null && HistoryResumeMatcher.matchEpisodeForFailover(
-                            hit.video, bookmark) == null;
+                    boolean needRemote = cachedDetail == null && (hit == review || !hit.inline);
                     if (cachedDetail == null && !recovery.visit(hit.site.key, hit.video.id)) {
                         detailChecking[0] = false; a.ui.post(tryNextHitRef[0]); return;
                     }
@@ -985,7 +1018,6 @@ final class CatalogScreen {
                                     detailVideo = null;
                                 }
                                 if (cancelled.get() || Thread.currentThread().isInterrupted()) return;
-                                if(detailVideo!=null)reusableDetails.put(originKey,detailVideo);
                                 final Cms.Video readyVideo = detailVideo != null
                                         && MobileDetailRoutePicker.isDetailConsistentWithTarget(
                                                 bookmark.title, hit.video, detailVideo, hit.site.name)
@@ -1020,6 +1052,11 @@ final class CatalogScreen {
                                                     || !ctx.matches(
                                                             a.config, a.privateMode, a.engineEpoch))
                                                 return;
+                                            if (recovery.remaining(android.os.SystemClock.elapsedRealtime()) == 0) {
+                                                deadline[0].run();
+                                                return;
+                                            }
+                                            if (readyVideo != null) reusableDetails.put(originKey, readyVideo);
                                             if ("仅恢复收藏来源".equals(reason)) {
                                                 if (readyVideo == null || !ViewingLibrary.canConfirm(a, bookmark, hit.site, readyVideo, null)) {
                                                     a.ui.post(tryNextHitRef[0]);
@@ -1072,11 +1109,15 @@ final class CatalogScreen {
                                                         .show();
                                                 return;
                                             }
+                                            if (matched != null && recovery.alreadyStarted(hit.site.key, readyVideo.id)) {
+                                                a.ui.post(tryNextHitRef[0]);
+                                                return;
+                                            }
                                             boolean observing=ViewingLibrary.beginObservation(a,trial);
                                             if(readyVideo!=null&&matched!=null&&!confirmedTarget&&!observing){
                                                 if (!manual) {
-                                                    if (unverified[0] == null && ViewingLibrary.canConfirm(a, bookmark, hit.site, readyVideo, matched))
-                                                        unverified[0] = new AltHistoryHit(hit.site, readyVideo, hit.score);
+                                                    if (recovery.review == null && ViewingLibrary.canConfirm(a, bookmark, hit.site, readyVideo, matched))
+                                                        recovery.review = hit;
                                                     a.ui.post(tryNextHitRef[0]);
                                                     return;
                                                 }
@@ -1145,6 +1186,7 @@ final class CatalogScreen {
                                                     return;
                                                 }
                                                 recovery.bookmark.position = bookmark.position;
+                                                recovery.observing = observing;
                                                 int position = ViewingLibrary.identityReady(a, hit.site.key)
                                                         ? MobileTransferClock.start(resumePos, -1, true, observing, -1) : resumePos;
                                                 if (!recovery.arm(hit.site.key, readyVideo, matched.line, matched.episode,
@@ -1186,7 +1228,7 @@ final class CatalogScreen {
                                                                 + epHint
                                                                 + posHint);
                                                 recovery.startupDeadline = () -> {
-                                                    if (!recoveryCurrent(a, recovery)) return;
+                                                    if (!recoveryCurrent(a, recovery) || !recovery.owns(hit.site.key, readyVideo)) return;
                                                     PlaybackController.cancelPlaybackResolution(a);
                                                     if (a.inlinePlayer != null) a.inlinePlayer.stopHistoryStartup();
                                                     if (!a.prepared && a.player != null) {
@@ -1239,19 +1281,17 @@ final class CatalogScreen {
                                             if (cancelled.get()
                                                     || resolvedOk.get()
                                                     || !recoveryCurrent(a,recovery)) return;
+                                            if (!recovery.completedSites.add(site.key)) return;
                                             finishedCount[0]++;
                                             // A usable final search hit can return before detail validation.
                                             allDone[0] = finishedCount[0] >= candidates.size();
                                             if (videos != null && !videos.isEmpty()) {
                                                 List<Cms.Video> matches = historyCandidates(bookmark, videos);
                                                 if (!matches.isEmpty()) {
-                                                    for (Cms.Video match : matches) hits.add(new AltHistoryHit(
-                                                            site, match, HistoryResumeMatcher.scoreTitleMatch(bookmark, match)));
-                                                    java.util.Collections.sort(
-                                                            hits,
-                                                            (x, y) ->
-                                                                    Integer.compare(
-                                                                            y.score, x.score));
+                                                    int rank = candidates.indexOf(site);
+                                                    for (Cms.Video match : matches)
+                                                        hits.add(new AltHistoryHit(site, match, bookmark, rank));
+                                                    java.util.Collections.sort(hits, AltHistoryHit::compare);
                                                     if (!detailChecking[0]) {
                                                         tryNextHitRef[0].run();
                                                         return;
@@ -1269,11 +1309,7 @@ final class CatalogScreen {
                                                                 + candidates.size()
                                                                 + "）…");
                                             }
-                                            if (allDone[0]) {
-                                        if (!detailChecking[0]) {
-                                                    tryNextHitRef[0].run();
-                                                }
-                                            }
+                                            if (allDone[0] && !detailChecking[0]) tryNextHitRef[0].run();
                                         }),
                         6000,
                         15000,
@@ -1287,7 +1323,11 @@ final class CatalogScreen {
             allDone[0] = true;
             hits.add(review);
             tryNextHitRef[0].run();
-        } else coordinator.start(candidates, HistoryResumeMatcher.cleanSearchTitle(title));
+        } else {
+            if (!remainingSites.isEmpty())
+                coordinator.start(remainingSites, HistoryResumeMatcher.cleanSearchTitle(title));
+            if (!hits.isEmpty() || allDone[0]) a.ui.post(tryNextHitRef[0]);
+        }
     }
 
     static void playBookmark(

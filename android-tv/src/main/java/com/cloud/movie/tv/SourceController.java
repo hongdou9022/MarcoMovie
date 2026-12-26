@@ -770,18 +770,14 @@ final class SourceController {
                                         return;
                                     }
                                 }
+                                // History and normal opens can join this request. A disk hit cannot
+                                // become the result of a shared network flight.
                                 String raw =
                                         a.detailFlights.get(
                                                 key,
                                                 () -> {
                                                     String cached =
-                                                            usableDetailResponse(
-                                                                    networkOnlyForHistory
-                                                                            ? a.detailCache
-                                                                                    .getFreshNetwork(
-                                                                                            key)
-                                                                            : a.detailCache.get(
-                                                                                    key));
+                                                            usableDetailResponse(a.detailCache.getFreshNetwork(key));
                                                     if (cached != null) return cached;
                                                     long[] phases = new long[2];
                                                     String fetched =
@@ -905,16 +901,7 @@ final class SourceController {
                                                         String cached =
                                                                 skipDetailCache
                                                                         ? null
-                                                                        : usableDetailResponse(
-                                                                                requireFreshNetwork
-                                                                                        ? a
-                                                                                                .detailCache
-                                                                                                .getFreshNetwork(
-                                                                                                        key)
-                                                                                        : a
-                                                                                                .detailCache
-                                                                                                .get(
-                                                                                                        key));
+                                                                        : usableDetailResponse(a.detailCache.getFreshNetwork(key));
                                                         if (cached != null) return cached;
                                                         SourceEngine source =
                                                                 engine(a, site, detailContext);

@@ -38,7 +38,11 @@ class Cms {
 }
 """)
     (pkg / "HistoryResumeMatcher.java").write_text("""package com.cloud.movie;
-class HistoryResumeMatcher { static int extractEpisodeNumber(String s) { return -1; } }
+class HistoryResumeMatcher {
+    static int extractEpisodeNumber(String s) { return -1; }
+    static int extractSeasonNumber(String s) { return 0; }
+    static int extractExplicitLineSeasonNumber(String s) { return 0; }
+}
 """)
     (pkg / "ViewingLibrary.java").write_text("""package com.cloud.movie;
 class MainActivity {}

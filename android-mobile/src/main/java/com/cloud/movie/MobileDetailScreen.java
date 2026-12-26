@@ -6485,7 +6485,8 @@ final class MobileDetailScreen {
                 if (s != null && s.key != null && listing.id != null && !listing.id.isEmpty()) {
                     String cacheKey =
                             a.engineEpoch + ":" + s.key.length() + ":" + s.key + listing.id;
-                    String rawCached = a.detailCache.get(cacheKey);
+                    String rawCached = a.historyFallbackBookmark != null
+                                ? a.detailCache.networkDetail(cacheKey) : a.detailCache.get(cacheKey);
                     if (rawCached != null) {
                         try {
                             List<Cms.Video> parsed = Cms.listing(rawCached).videos;

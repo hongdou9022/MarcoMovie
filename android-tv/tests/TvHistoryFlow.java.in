@@ -33,7 +33,9 @@ class MainActivity {
     PlayerChrome.OverlayState playerChrome = new PlayerChrome.OverlayState();
     List<Cms.Site> sites = new ArrayList<>();
     Object config = new Object(), pendingHistoryMigration, player;
-    int engineEpoch, generation, resumeAt, quietResolveGeneration, launches, requests;
+    int engineEpoch, generation, resumeAt, quietResolveGeneration, launches, requests, searches;
+    boolean fourth, holdLink;
+    Runnable lateLink;
     boolean historyFallbackInFlight, privateMode, loading = true, controls, prepared, empty, hang;
     WatchHistory.Entry historyFallbackBookmark;
     TvHistoryResumeRecovery historyResumeRecovery;
@@ -123,8 +125,16 @@ class TvDetailHost {
     static boolean detailMatchesListing(Cms.Video listing, Cms.Video detail) { return detail != null; }
     static boolean sameEdition(Cms.Video target, Cms.Video detail) { return target.title.equals(detail.title); }
     static List<Cms.Video> searchCardMatches(MainActivity a, Object ctx, Cms.Site site, Cms.Video work, String q) {
+        a.searches++;
         Cms.Video v = new Cms.Video();
         v.title = work.title; v.id = site.key;
+        if (a.fourth && ("source21".equals(site.key) || "source22".equals(site.key))) {
+            Cms.Line route = new Cms.Line();
+            route.name = "spare";
+            Cms.Episode ep = new Cms.Episode();
+            ep.name = "EP04"; ep.url = "sample";
+            route.episodes.add(ep); v.lines.add(route);
+        }
         return Collections.singletonList(v);
     }
 }
@@ -138,7 +148,8 @@ class SourceController {
         line.name = "route";
         Cms.Episode ep = new Cms.Episode();
         ep.url = "test";
-        ep.name = !a.empty && (id.equals("source7") || id.equals("source8")) ? "EP03" : "第04集";
+        ep.name = a.fourth ? "第03集"
+                : !a.empty && (id.equals("source7") || id.equals("source8")) ? "EP03" : "第04集";
         line.episodes.add(ep); v.lines.add(line);
         a.request = new FutureTask<>(() -> null);
         if (a.hang) a.late = () -> ok.accept(v);
@@ -149,10 +160,14 @@ class SourceController {
 class ViewingLibrary {
     interface LinkResult { void complete(boolean confirmed, Object trial); }
     static void preparePlaybackLink(MainActivity a, WatchHistory.Entry old, Cms.Site site, Cms.Video work,
-            HistoryResumeMatcher.EpisodeMatch m, boolean observe, LinkResult done) { done.complete(true, null); }
+            HistoryResumeMatcher.EpisodeMatch m, boolean observe, LinkResult done) {
+        Runnable complete = () -> done.complete(!"source21".equals(site.key), null);
+        if (a.holdLink) a.lateLink = complete;
+        else complete.run();
+    }
     static boolean activateObservation(Object... args) { return false; }
     static boolean identityReady(Object... args) { return true; }
-    static boolean canConfirm(Object... args) { return false; }
+    static boolean canConfirm(Object... args) { return true; }
     static boolean sameMedia(Object... args) { return true; }
     static void bindConfirmed(MainActivity a, Object old, Object site, Object v, Runnable r) { r.run(); }
     static void chooseOtherEdition(MainActivity a, Object old, Object site, Object v, Runnable r, Runnable cancel) { r.run(); }
@@ -160,15 +175,20 @@ class ViewingLibrary {
 }
 class AppDialog {
     static AppDialog progress;
+    static String resultTitle;
+    static BiConsumer<AppDialog,Integer> review;
     Consumer<AppDialog> onDismiss;
     boolean shown;
     static class Builder {
         Builder(MainActivity a) {}
-        Builder setTitle(String value) { return this; }
+        Builder setTitle(String value) { resultTitle = value; return this; }
         Builder setView(TextView v) { return this; }
         Builder setMessage(String value) { return this; }
         Builder setNegativeButton(String value, BiConsumer<AppDialog,Integer> click) { return this; }
-        Builder setNeutralButton(String value, BiConsumer<AppDialog,Integer> click) { return this; }
+        Builder setNeutralButton(String value, BiConsumer<AppDialog,Integer> click) {
+            if ("核对同集版本".equals(value)) review = click;
+            return this;
+        }
         Builder setPositiveButton(String value, BiConsumer<AppDialog,Integer> click) { return this; }
         Builder setOnCancelListener(Consumer<AppDialog> callback) { return this; }
         AppDialog create() { progress = new AppDialog(); return progress; }
@@ -186,6 +206,9 @@ class TvHistoryFlow {
         WatchHistory.Entry e = new WatchHistory.Entry();
         e.site = "original"; e.title = "嫁金钗"; e.id = "show"; e.line = "dyttm3u8";
         e.episode = "第03集"; e.position = 2733000; e.duration = 3255000; e.index = 2;
+        if (a.fourth) {
+            e.episode = "第04集"; e.position = 76000; e.duration = 3188000; e.index = 3;
+        }
         CatalogScreen.resumeHistoryFromAlternativeSources(a, e, e.site, "原片源播放失败", true);
         a.drain();
     }
@@ -217,6 +240,36 @@ class TvHistoryFlow {
         c.hang = true; begin(c); c.fire(30000);
         c.late.run(); c.drain();
         require(!c.loading && c.request.isCancelled() && c.playerChrome.terminalError && c.launches == 0);
-        System.out.println("PASS TV CT44 callback flow (23 sites, retry, budget, timeout, cancel, late delivery)");
+        System.out.println("TV E3 search calls=" + a.searches + ", details=" + a.requests);
+        require(a.searches == 22);
+        MainActivity d = new MainActivity();
+        d.fourth = true;
+        begin(d);
+        require(d.requests == 1 && d.searches == 22 && d.launches == 1);
+        require(d.picked.key.equals("source22") && d.resumeAt == 73000);
+        Runnable obsolete = d.historyResumeRecovery.timeout;
+        require(CatalogScreen.retryHistoryResumeStartup(d, d.picked, d.video));
+        require(!CatalogScreen.retryHistoryResumeStartup(d, d.picked, d.video));
+        obsolete.run();
+        d.drain();
+        require(d.requests == 12 && d.launches == 1 && d.searches == 22);
+        require(AppDialog.resultTitle.contains("详情") && AppDialog.review != null);
+        d.generation++;
+        AppDialog.review.accept(null, 0);
+        d.drain();
+        require(d.requests == 12 && d.launches == 1);
+        MainActivity f = new MainActivity();
+        f.fourth = f.holdLink = true;
+        begin(f);
+        AppDialog.progress.dismiss();
+        f.lateLink.run(); f.drain();
+        require(f.launches == 0 && !f.loading && f.historyResumeRecovery == null);
+        MainActivity g = new MainActivity();
+        g.fourth = g.holdLink = true;
+        begin(g);
+        g.engineEpoch++;
+        g.lateLink.run(); g.drain();
+        require(g.launches == 0);
+        System.out.println("PASS TV CT44/53 callback flow (23 sites, retry, priority, limits, cancel, late delivery)");
     }
 }

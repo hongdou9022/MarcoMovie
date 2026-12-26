@@ -12,7 +12,37 @@ final class TvHistoryResumeRecovery {
     private final Set<String> attempted = new HashSet<>();
     private final long deadline;
     private final Set<String> checked = new HashSet<>();
+    // Search results survive failed decoder starts only within this account/catalog round.
+    final Set<String> searched = new HashSet<>();
+    final java.util.List<CatalogScreen.AltHistoryHit> pending = new java.util.ArrayList<>();
+    CatalogScreen.AltHistoryHit review;
+    boolean observing;
     private int details;
+
+    boolean alreadyStarted(String source, String id) {
+        return attempted.contains(source + "\n" + id);
+    }
+
+    boolean atStartLimit() { return attempted.size() >= MAX_STARTS; }
+
+    boolean acceptsDuration(long duration) {
+        return (duration <= 0 || original.resume() < duration)
+                && TvHandoffClock.comparable(original.duration, duration, !observing);
+    }
+
+    void disarm() {
+        line = null;
+        episode = null;
+        timeout = null;
+    }
+
+    String outcome(long now, boolean limited) {
+        if (remaining(now) == 0) return "已达到 30 秒查找时限";
+        if (limited && atStartLimit()) return "已达到 " + MAX_STARTS + " 次起播上限";
+        if (limited) return "已达到 " + MAX_DETAILS + " 次详情请求上限";
+        return "未找到可直接续播的备用源";
+    }
+
     private Cms.Line line;
     private Cms.Episode episode;
     final long account;
@@ -39,7 +69,7 @@ final class TvHistoryResumeRecovery {
     }
 
     static boolean sameWork(Cms.Video work, Cms.Video candidate) {
-        if (candidate == null) return false;
+        if (work == null || candidate == null) return false;
         // The general TV search filter compares series IDs. History also carries typed movie IDs.
         if (work.tmdbMovieId != null && !work.tmdbMovieId.isEmpty()) {
             if (candidate.tmdbSeriesId != null && !candidate.tmdbSeriesId.isEmpty()) return false;
@@ -64,7 +94,7 @@ final class TvHistoryResumeRecovery {
     }
 
     boolean arm(String source, String id, Cms.Line line, Cms.Episode episode, long now) {
-        if (remaining(now) == 0 || attempted.size() >= MAX_STARTS
+        if (remaining(now) == 0 || atStartLimit()
                 || !attempted.add(source + "\n" + id)) return false;
         site = source;
         video = id;

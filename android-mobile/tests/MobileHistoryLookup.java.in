@@ -1,0 +1,220 @@
+package com.cloud.movie;
+
+import java.util.*;
+import java.util.concurrent.*;
+import java.util.function.*;
+
+class CatalogScreen {
+    static List<Cms.Site> collectAlternativeHistorySites(MainActivity a, String excluded) { return a.sites; }
+    /* LOOKUP */
+}
+
+// Real CMS parsing, episode identity, scheduling and recovery callbacks. No Android process or I/O.
+class MainActivity {
+    static final ThreadLocal<String> ACTIVE_EXTENSION_SITE_KEY = new ThreadLocal<>();
+    static final int WHITE = 0;
+    static class Screen {
+        boolean player = true;
+        Screen(Runnable open) {}
+    }
+    final Screen current = new Screen(null);
+    final List<Cms.Site> sites = new ArrayList<>();
+    final Queue<Runnable> jobs = new ArrayDeque<>();
+    final Map<Runnable,Long> timers = new LinkedHashMap<>();
+    final MainActivity ui = this, details = this;
+    final Prefs prefs = new Prefs();
+    final Object config = new Object();
+    int generation, engineEpoch, resumeAt, searches, requests, launches;
+    boolean historyFallbackInFlight, privateMode, prepared, stopped;
+    String migratingHistoryOldKey;
+    WatchHistory.Entry historyFallbackBookmark;
+    MobileHistoryRecovery historyRecovery;
+    MoviePlayer player;
+    MainActivity inlinePlayer;
+    Cms.Line activeLine;
+    Cms.Episode activeEpisode;
+    Cms.Site selected;
+    FutureTask<Void> queued;
+
+    MainActivity() {
+        for (int i = 1; i <= 22; ++i) {
+            Cms.Site s = new Cms.Site();
+            s.key = s.name = "ct@sample@ct_" + i;
+            sites.add(s);
+        }
+    }
+    void beginBackgroundRace() {}
+    void endBackgroundRace() {}
+    void stopHistoryStartup() {}
+    int dp(int value) { return value; }
+    boolean isFinishing() { return false; }
+    boolean isDestroyed() { return false; }
+    boolean isTvDevice() { return false; }
+    TextView text(String label, float size, int color) { return new TextView(); }
+    void post(Runnable r) { jobs.add(r); }
+    void postDelayed(Runnable r, long delay) { timers.put(r, delay); }
+    void removeCallbacks(Runnable r) { timers.remove(r); }
+    Future<?> submit(Runnable work) {
+        queued = new FutureTask<>(work, null);
+        jobs.add(queued);
+        return queued;
+    }
+    void drain() {
+        int budget = 500;
+        while (!jobs.isEmpty() && --budget > 0) jobs.remove().run();
+        if (budget == 0) throw new AssertionError("unbounded lookup");
+    }
+    void resolvePlayer(Cms.Site site, Cms.Video video, Cms.Line line, Cms.Episode episode) {
+        launches++; selected = site; activeLine = line; activeEpisode = episode;
+    }
+    void open(Screen s, boolean stack) { throw new AssertionError("unexpected navigation"); }
+    void detail(Object... args) {}
+    void openListing(Object... args) {}
+    void openSearch(String title) {}
+    void notice(String message) {}
+    void toast(String message) {}
+}
+class Prefs {
+    static final String SEARCH_THREADS = "threads";
+    int getInt(String key, int def) { return def; }
+}
+class TextView {
+    void setLineSpacing(int px, float mult) {}
+    void setText(String label) {}
+}
+class CloudTvSession {
+    static CloudTvSession get(MainActivity a) { return new CloudTvSession(); }
+    long generation() { return 1; }
+}
+class PlaybackController {
+    static String formatTime(int ms) { return String.valueOf(ms); }
+    static void cancelPlaybackResolution(MainActivity a) {}
+    static void failInPlaceSwitchQuiet(MainActivity a, String reason) { a.stopped = true; }
+}
+class SourceController {
+    static SourceEngine engine(MainActivity a, Cms.Site s, TvSearchContext ctx) { return new SourceEngine(a, s); }
+}
+class SourceEngine {
+    MainActivity host;
+    Cms.Site site;
+    SourceEngine(MainActivity a, Cms.Site s) { host = a; site = s; }
+    String search(String q, int page, boolean quick) throws Exception {
+        host.searches++;
+        return listing(site.key.endsWith("_21") || site.key.endsWith("_22") ? "EP04" : "");
+    }
+    String detail(String id) throws Exception { host.requests++; return listing("第03集"); }
+    String listing(String label) throws Exception {
+        org.json.JSONObject row = new org.json.JSONObject().put("vod_name", "嫁金钗").put("vod_id", site.key);
+        if (!label.isEmpty()) row.put("vod_play_from", "spare").put("vod_play_url", label + "$sample");
+        return new org.json.JSONObject().put("list", new org.json.JSONArray().put(row)).toString();
+    }
+}
+class SearchCoordinator {
+    interface Search { List<Cms.Video> find(Cms.Site site, String q) throws Exception; }
+    interface Result { void accept(Cms.Site s, List<Cms.Video> rows, Object outcome); }
+    Search search;
+    Result result;
+    SearchCoordinator(Search query, Result callback, int timeout, int total, int limit, int threads) {
+        search = query; result = callback;
+    }
+    static void configureThreads(int threads) {}
+    void start(List<Cms.Site> sites, String title) {
+        try {
+            for (Cms.Site site : sites) result.accept(site, search.find(site, title), null);
+        } catch (Exception e) { throw new AssertionError(e); }
+    }
+    void close() {}
+}
+class NetdiskStore {
+    static String detectLineDriveKey(Cms.Line line) { return ""; }
+}
+class PlaybackLineRules {
+    static boolean matchesLine(Cms.Line line, String name) { return name.equals(line.name); }
+}
+class MobileDetailRoutePicker {
+    static boolean isDetailConsistentWithTarget(String title, Cms.Video listing, Cms.Video detail, String name) {
+        return title.equals(detail.title) && listing.id.equals(detail.id);
+    }
+    static Cms.Video filterPlayableLinesView(MainActivity a, Cms.Site site, Cms.Video v) { return v; }
+}
+class ViewingLibrary {
+    static class Observation {}
+    static Observation prepareObservation(Object... args) { return null; }
+    static boolean beginObservation(Object... args) { return false; }
+    static boolean identityReady(Object... args) { return true; }
+    static boolean sameMedia(MainActivity a, String from, String id, String site, String vod) {
+        return site.endsWith("_22");
+    }
+    static boolean canConfirm(Object... args) { return true; }
+    static int resume(Object... args) { return -1; }
+    static void bindConfirmed(MainActivity a, Object old, Object site, Object v, Runnable r) { throw new AssertionError(); }
+    static void chooseOtherEdition(MainActivity a, Object old, Object site, Object v, Runnable r, Runnable cancel) {
+        throw new AssertionError();
+    }
+}
+class AppDialog {
+    static AppDialog progress;
+    static BiConsumer<AppDialog,Integer> review;
+    static String title;
+    Consumer<AppDialog> dismiss;
+    boolean showing;
+    static class Builder {
+        Builder(MainActivity a) {}
+        Builder setTitle(String s) { title = s; return this; }
+        Builder setMessage(String s) { return this; }
+        Builder setView(TextView v) { return this; }
+        Builder setNegativeButton(String s, BiConsumer<AppDialog,Integer> click) { return this; }
+        Builder setPositiveButton(String s, BiConsumer<AppDialog,Integer> click) { return this; }
+        Builder setNeutralButton(String s, BiConsumer<AppDialog,Integer> click) {
+            if ("核对同集版本".equals(s)) review = click;
+            return this;
+        }
+        Builder setOnCancelListener(Consumer<AppDialog> listener) { return this; }
+        AppDialog create() { return progress = new AppDialog(); }
+        void show() {}
+    }
+    void setOnCancelListener(Consumer<AppDialog> listener) {}
+    void setOnDismissListener(Consumer<AppDialog> listener) { dismiss = listener; }
+    void dismiss() { showing = false; dismiss.accept(this); }
+    boolean isShowing() { return showing; }
+    void show() { showing = true; }
+}
+class MobileHistoryLookup {
+    static void test(boolean ok, String message) { if (!ok) throw new AssertionError(message); }
+    static MainActivity begin() {
+        MainActivity a = new MainActivity();
+        WatchHistory.Entry saved = new WatchHistory.Entry();
+        saved.site = "ct@sample@ct_origin"; saved.id = "original"; saved.title = "嫁金钗";
+        saved.episode = "第04集"; saved.line = "dyttm3u8"; saved.position = 76000; saved.duration = 3188000;
+        CatalogScreen.resumeHistoryFromAlternativeSources(a, saved, saved.site, "原片源启动失败", true);
+        return a;
+    }
+    public static void main(String[] args) throws Exception {
+        MainActivity a = begin();
+        a.drain();
+        test(a.requests == 1 && a.launches == 1 && a.resumeAt == 73000, "inline match before slow detail");
+        test(a.selected == a.sites.get(21), "unconfirmed 21 must not autoplay");
+        test(CatalogScreen.retryHistoryStartup(a, a.selected), "startup failure");
+        test(!CatalogScreen.retryHistoryStartup(a, a.selected), "duplicate error");
+        a.drain();
+        test(a.requests == 12 && a.launches == 1 && a.searches == 22 && a.stopped, "one search per site");
+        test(AppDialog.title.contains("详情") && AppDialog.review != null, "preserved review");
+        a.engineEpoch++;
+        AppDialog.review.accept(null, 0);
+        a.drain();
+        test(a.requests == 12 && a.launches == 1, "old review");
+        MainActivity b = begin();
+        while (b.queued == null) b.jobs.remove().run();
+        FutureTask<Void> pending = b.queued;
+        pending.run(); pending.get();
+        AppDialog.progress.dismiss();
+        b.drain();
+        test(b.launches == 0 && b.stopped && b.historyRecovery == null, "late detail after cancellation");
+        MainActivity c = begin();
+        while (c.queued == null) c.jobs.remove().run();
+        c.generation++;
+        c.drain();
+        test(c.launches == 0 && !c.stopped, "replaced page");
+        System.out.println("PASS mobile CT53 lookup (22 searches, 12 details, E4 priority, cancellation and late callbacks)");
+    }
+}
