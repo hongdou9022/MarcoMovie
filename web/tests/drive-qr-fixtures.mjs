@@ -7,7 +7,7 @@ const access=randomBytes(24).toString("hex");
 let tvDevice,starts=0,exchanges=0;
 const hash=(algorithm,text)=>createHash(algorithm).update(text).digest("hex");
 
-// Only the Miniflare outbound mock is used here. Never create a live provider session.
+// Only the Miniflare or Go outbound mock is used here. Never create a live provider session.
 const secret = randomBytes(24).toString("hex");
 const exchange = randomBytes(18).toString("hex");
 const fixture = "scan-fixture";
@@ -79,15 +79,25 @@ export async function provider(req) {
     case "/newlogin/qrcode/generate.do":return reply({content:{data:{
       codeContent:mode==="wrong-host"?"https://redirect.example.invalid/":"https://passport.aliyundrive.com/scan/fixture",
       ck:fixture,t:123}}});
-    case "/newlogin/qrcode/query.do":
+    case "/newlogin/qrcode/query.do": {
       assert.equal(req.method,"POST");
+      assert.match(req.headers.get("content-type"),/^application\/x-www-form-urlencoded/);
+      const form=new URLSearchParams(await req.text());
+      assert.equal(form.get("ck"),fixture);
+      assert.equal(form.get("t"),"123");
       return reply({content:{data:{qrCodeStatus:mode==="scanned"?"SCANED":"CONFIRMED",
         bizExt:btoa(JSON.stringify({pds_login_result:{refreshToken:secret}}))}}});
+    }
     case "/api/1.0/web/1.0/token/":return reply({state:1,data:{qrcode:"https://115.com/scan/fixture",uid:fixture,time:123,sign:fixture}});
     case "/get/status/":
       if(mode==="delayed")await new Promise(resolve=>{resume=resolve;started()});
       return reply({state:true,data:{status:2}});
-    case "/app/1.0/web/1.0/login/qrcode/":return reply({state:1,data:{cookie:{UID:"1",CID:"2",SEID:secret}}});
+    case "/app/1.0/web/1.0/login/qrcode/": {
+      assert.equal(req.method,"POST");
+      assert.match(req.headers.get("content-type"),/^application\/x-www-form-urlencoded/);
+      assert.equal(new URLSearchParams(await req.text()).get("account"),fixture);
+      return reply({state:1,data:{cookie:{UID:"1",CID:"2",SEID:secret}}});
+    }
     case "/api/user/qr-code/generate":return reply({code:0,data:{uniID:fixture,url:"https://yun.123pan.cn/wx-app-login.html"}});
     case "/api/user/qr-code/result":return mode==="denied"?reply({code:0,data:{loginStatus:2}}):reply({code:200,data:{token:secret}});
     default: return new Response(null,{status:403});

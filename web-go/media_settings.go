@@ -32,7 +32,7 @@ type accountMedia struct {
 }
 
 func accountInitialMedia() accountMedia {
-	return accountMedia{TMDB: accountTMDB{Mode: "local", Language: "zh-CN"}, MDBList: accountProvider{Mode: "local"}, Ratings: map[string]bool{"managed": false, "douban": true, "tmdb": true, "mdblist": true, "rotten": true}}
+	return accountMedia{TMDB: accountTMDB{Mode: "disabled", Language: "zh-CN"}, MDBList: accountProvider{Mode: "disabled"}, Ratings: map[string]bool{"managed": true, "douban": true, "tmdb": true, "mdblist": true, "rotten": true}}
 }
 func accountMediaCipher(c *C) cipher.AEAD {
 	key := c.Env["METADATA_KEY"]
@@ -89,6 +89,17 @@ func accountMediaOpen(c *C, uid string, row M) accountMedia {
 	if json.Unmarshal(plain, &p) != nil {
 		fail(503, "metadata_unavailable")
 	}
+	// Retain old encrypted profiles without activating a disabled or local key.
+	if p.TMDB.Mode != "enabled" || p.TMDB.APIKey == "" {
+		p.TMDB.Mode = "disabled"
+	}
+	if p.MDBList.Mode != "enabled" || p.MDBList.APIKey == "" {
+		p.MDBList.Mode = "disabled"
+	}
+	if p.Ratings == nil {
+		p.Ratings = accountInitialMedia().Ratings
+	}
+	p.Ratings["managed"] = true
 	return p
 }
 func accountMediaAllowed(v any, fields ...string) M {
@@ -163,14 +174,11 @@ func accountMediaUpdate(old accountMedia, raw M) accountMedia {
 			m = accountMediaAllowed(part, "mode", "apiKey")
 		}
 		mode, ok := m["mode"].(string)
-		if !ok || (mode != "local" && mode != "enabled" && mode != "disabled") {
+		if !ok || (mode != "enabled" && mode != "disabled") {
 			fail(400, "invalid_metadata")
 		}
-		if mode == "local" {
-			if v, ok := m["apiKey"]; ok && v != nil && v != "" {
-				fail(400, "invalid_metadata")
-			}
-			continue
+		if v, exists := m["apiKey"]; mode == "disabled" && (!exists || v != nil) {
+			fail(400, "invalid_metadata_key")
 		}
 		credential := old.MDBList.APIKey
 		if name == "tmdb" {
@@ -193,7 +201,7 @@ func accountMediaUpdate(old accountMedia, raw M) accountMedia {
 		if name == "tmdb" {
 			min = 16
 		}
-		if len(credential) > 2048 || (credential != "" && (len(credential) < min || !accountMediaKey.MatchString(credential))) || (mode == "enabled" && credential == "") {
+		if len(credential) > 2048 || (credential != "" && (len(credential) < min || !accountMediaKey.MatchString(credential))) || (mode == "enabled") != (credential != "") {
 			fail(400, "invalid_metadata_key")
 		}
 		if name == "mdblist" {
@@ -230,6 +238,9 @@ func accountMediaUpdate(old accountMedia, raw M) accountMedia {
 			}
 			p.Ratings[k] = x
 		}
+		if !p.Ratings["managed"] {
+			fail(400, "invalid_metadata")
+		}
 	} else {
 		p.Ratings = old.Ratings
 	}
@@ -264,6 +275,15 @@ func accountMediaBrowser(c *C) string {
 func accountMediaRow(c *C, uid string) M {
 	return one(c.DB, "SELECT revision,ciphertext,updated_at FROM account_media_settings WHERE user_id=?", uid)
 }
+func privateAndroidOwner(c *C) M {
+	accountMediaTransport(c)
+	// session() only accepts a device session via the bearer channel.
+	return accountDevice(c, "android_phone", "android_pad", "android_tv")
+}
+func privateDeviceTag(c *C, schema string, revision int64) bool {
+	tag := "\"" + schema + "-" + digest(stringify([]any{c.Actor["id"], c.Actor["kind"], revision})) + "\""
+	return accountTag(c, tag)
+}
 func accountDeviceProvider(mode, key string) M {
 	if mode == "enabled" {
 		return M{"mode": mode, "apiKey": key}
@@ -272,6 +292,7 @@ func accountDeviceProvider(mode, key string) M {
 }
 func (s *Server) mediaSettingsRoutes(m *http.ServeMux) {
 	s.handle(m, "GET /api/v2/me/media-settings", func(c *C) any {
+		c.admin()
 		uid := accountMediaBrowser(c)
 		row := accountMediaRow(c, uid)
 		if row == nil {
@@ -281,6 +302,7 @@ func (s *Server) mediaSettingsRoutes(m *http.ServeMux) {
 		return accountMediaDescribe(p, num(row["revision"]), num(row["updated_at"]))
 	})
 	s.handle(m, "PATCH /api/v2/me/media-settings", func(c *C) any {
+		c.admin()
 		uid := accountMediaBrowser(c)
 		b := c.body()
 		current := revision(b["revision"])
@@ -302,19 +324,15 @@ func (s *Server) mediaSettingsRoutes(m *http.ServeMux) {
 		return accountMediaDescribe(next, current+1, n)
 	})
 	s.handle(m, "GET /api/v2/me/media-settings/device", func(c *C) any {
-		accountMediaTransport(c)
-		a := c.Actor
+		a := privateAndroidOwner(c)
 		kind := str(a["kind"])
-		if !strings.HasPrefix(c.R.Header.Get("Authorization"), "Bearer ") || a["device_id"] == nil || (kind != "android_phone" && kind != "android_pad" && kind != "android_tv") {
-			fail(403, "wrong_device")
-		}
-		row := accountMediaRow(c, str(a["id"]))
+		// Member profiles from older Go versions stay stored but never supply devices.
+		row := one(c.DB, "SELECT m.user_id,m.revision,m.ciphertext,m.updated_at FROM users u JOIN account_media_settings m ON m.user_id=u.id WHERE u.role='admin' AND u.enabled=1")
 		rev := num(row["revision"])
-		tag := "\"media-1-" + kind + "-" + stringify(rev) + "\""
-		if accountTag(c, tag) {
+		if privateDeviceTag(c, "media-3", rev) {
 			return nil
 		}
-		p := accountMediaOpen(c, str(a["id"]), row)
+		p := accountMediaOpen(c, str(row["user_id"]), row)
 		tm := accountDeviceProvider(p.TMDB.Mode, p.TMDB.APIKey)
 		if p.TMDB.Mode == "enabled" {
 			tm["apiProxy"] = p.TMDB.APIProxy

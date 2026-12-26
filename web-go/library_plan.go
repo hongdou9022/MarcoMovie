@@ -507,10 +507,10 @@ func (p *libPlan) upsertMedia(o M, r *libRow, obs int64, v2 bool) {
 		}
 	}
 	for _, other := range p.active("media") {
-		if other.Key == m || other.Body["mediaType"] != o["mediaType"] || !libEqual(other.Body["season"], o["season"]) {
+		if other.Key == m || other.Body["mediaType"] != v["mediaType"] || !libEqual(other.Body["season"], v["season"]) {
 			continue
 		}
-		for k, x := range libMap(o["externalIds"]) {
+		for k, x := range libMap(v["externalIds"]) {
 			if libMap(other.Body["externalIds"])[k] == x {
 				p.no("identity_already_bound", other, true)
 			}
@@ -555,6 +555,9 @@ func (p *libPlan) play(o M, r *libRow, nat string, obs int64, ptr M) {
 		mode = libStr(o["intent"])
 	}
 	swap := mode == "takeover" || mode == "restart"
+	if o["durationMs"] == nil && v["durationMs"] != nil && libNum(o["positionMs"]) > libNum(v["durationMs"]) {
+		p.no("duration_mismatch", r, true)
+	}
 	if v != nil && o["durationMs"] != nil && v["durationMs"] != nil {
 		a, b := libNum(o["durationMs"]), libNum(v["durationMs"])
 		delta := a - b

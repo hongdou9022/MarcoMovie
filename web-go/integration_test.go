@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"crypto/tls"
 	"encoding/json"
 	"fmt"
 	"io"
@@ -36,6 +37,7 @@ func TestWebFixture(t *testing.T) {
 		r.Header.Set("X-Fixture-URL", req.URL.String())
 		return http.DefaultTransport.RoundTrip(r)
 	})
+	s.DriveTransport = s.FeedTransport
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
 	done := make(chan struct{})
@@ -58,7 +60,20 @@ func TestWebFixture(t *testing.T) {
 	})
 	ln, err := net.Listen("tcp", "127.0.0.1:0")
 	check(err)
-	server := &http.Server{Handler: mux, ReadHeaderTimeout: 5 * time.Second}
+	handler := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("X-CloudTV-Fixture", "go")
+		if origin := r.Header.Get("X-Fixture-Origin"); origin != "" {
+			dest, err := url.Parse(origin)
+			check(err)
+			r.Host = dest.Host
+			if dest.Scheme == "https" {
+				r.TLS = &tls.ConnectionState{}
+			}
+			r.Header.Del("X-Fixture-Origin")
+		}
+		mux.ServeHTTP(w, r)
+	})
+	server := &http.Server{Handler: handler, ReadHeaderTimeout: 5 * time.Second}
 	go server.Serve(ln)
 	fmt.Println("http://" + ln.Addr().String())
 	io.Copy(io.Discard, os.Stdin)

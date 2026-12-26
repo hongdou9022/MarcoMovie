@@ -41,6 +41,8 @@ func (s *Server) daily(ms int64) {
 }
 func feedFailure(e error) string {
 	switch e.Error() {
+	case "duplicate_or_large":
+		return "feed_limits"
 	case "feed_timeout", "feed_unreachable", "feed_html", "feed_limits", "unapproved_feed", "duplicate_key", "invalid_config":
 		return e.Error()
 	}
@@ -85,8 +87,13 @@ func (s *Server) runFetch(rid string) {
 			if prev == nil {
 				lid := id()
 				added++
-				exec(tx, "INSERT INTO lines(id,kind,feed_id,identity,name,payload,enabled,ordinal) VALUES(?,'subscription_lines',?,?,?,?,1,?)", lid, fid, line.Identity, str(line.Site["name"]), payload, i)
-				exec(tx, "INSERT OR IGNORE INTO line_flags SELECT user_id,?,1 FROM category_defaults WHERE category='subscription_lines' AND follow=0", lid)
+				enabled, priority, remark := any(1), any(nil), any("")
+				if recycled := one(tx, "SELECT id,enabled,priority_override,remark FROM recycled_lines WHERE feed_id=? AND identity=?", fid, line.Identity); recycled != nil {
+					lid = str(recycled["id"])
+					enabled, priority, remark = recycled["enabled"], recycled["priority_override"], recycled["remark"]
+				}
+				exec(tx, "INSERT INTO lines(id,kind,feed_id,identity,name,payload,enabled,ordinal,priority_override,remark) VALUES(?,'subscription_lines',?,?,?,?,?,?,?,?)", lid, fid, line.Identity, str(line.Site["name"]), payload, enabled, i, priority, remark)
+				exec(tx, "INSERT OR IGNORE INTO line_flags SELECT user_id,?,? FROM category_defaults WHERE category='subscription_lines' AND follow=0", lid, enabled)
 			} else if str(prev["payload"]) != payload || num(prev["ordinal"]) != int64(i) {
 				changed++
 				exec(tx, "UPDATE lines SET name=?,payload=?,ordinal=? WHERE id=?", str(line.Site["name"]), payload, i, str(prev["id"]))
@@ -95,6 +102,7 @@ func (s *Server) runFetch(rid string) {
 		for _, o := range old {
 			if !matched[str(o["identity"])] {
 				removed++
+				archiveLines(tx, "id=?", str(o["id"]))
 				exec(tx, "DELETE FROM lines WHERE id=?", str(o["id"]))
 			}
 		}

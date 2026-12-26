@@ -292,6 +292,22 @@ func libPlanRows(db DBTX, u string, b M, st libState) []*libRow {
 	if allProgress {
 		query("kind='progress' AND media IN (SELECT value FROM json_each(?))", idJSON)
 	}
+	// A v2 season edit can complete an identity without resending the prior IDs.
+	if libNum(b["schemaVersion"]) == 2 {
+		for _, op := range ops {
+			o := libMap(op)
+			if o["type"] != "media.upsert" || o["season"] == nil || libNum(o["baseRevision"]) == 0 {
+				continue
+			}
+			if prior := found[libRowKey("media", libStr(o["mediaId"]))]; prior != nil {
+				for k, x := range libMap(prior.Body["externalIds"]) {
+					if libMap(o["externalIds"])[k] == nil {
+						strong = append(strong, libStr(x))
+					}
+				}
+			}
+		}
+	}
 	if len(strong) > 0 {
 		query("kind='media' AND deleted=0 AND (json_extract(body,'$.externalIds.tmdb') IN (SELECT value FROM json_each(?)) OR json_extract(body,'$.externalIds.imdb') IN (SELECT value FROM json_each(?)) OR json_extract(body,'$.externalIds.douban') IN (SELECT value FROM json_each(?)))", libJSON(strong), libJSON(strong), libJSON(strong))
 	}
@@ -439,8 +455,13 @@ func (s *Server) libApply(c *C, b M) M {
 					}(), body, writer, r.Clear, r.Seen)
 			}
 		}
-		for media := range p.Orphans {
-			exec(tx, "INSERT OR IGNORE INTO library_orphans(user_id,media) VALUES(?,?)", u, media)
+		if len(p.Orphans) > 0 {
+			// Inspect the final database state, including episodes outside the planner's working set.
+			exec(tx, `INSERT OR IGNORE INTO library_orphans(user_id,media)
+				SELECT ?,c.key FROM json_each(?) c WHERE NOT EXISTS (
+				 SELECT 1 FROM library_entities e INDEXED BY library_by_media
+				 WHERE e.user_id=? AND e.media=c.key AND e.kind IN ('favorite','history','progress') AND e.deleted=0)`,
+				u, libJSON(p.Orphans), u)
 		}
 		exec(tx, `UPDATE library_state SET revision=?,min_revision=?,favorites=?,pinned=?,history=?,progress=?,history_clear=?,progress_clear=? WHERE user_id=?`,
 			p.S.Revision, p.S.MinRevision, p.S.Favorites, p.S.Pinned, p.S.History, p.S.Progress, p.S.HistoryClear, p.S.ProgressClear, u)

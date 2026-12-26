@@ -2,6 +2,7 @@
 import {createApp,h,cloneVNode,ref,shallowRef,reactive,computed,onMounted,nextTick,watch,useId} from "vue";
 import {brand,icon,itemIcon} from "./icons.js";
 import {browserSession} from "./browser-session.js";
+import {adminFeatures} from "./admin-features.js";
 import {BackupPage} from "./backup-page.js";
 import {pinNames,pinText} from "../../shared/feed-names.mjs";
 import "./style.css";
@@ -132,9 +133,10 @@ createApp({
   const feedRuns=reactive({}), theme=ref(readTheme()), system=matchMedia("(prefers-color-scheme: dark)"), isDark=ref(system.matches);
   const isAdmin=computed(()=>user.value?.role==="admin");
   const isVip=computed(()=>user.value?.role==="vip");
-  // The original self-hosted API deletes lines immediately and stores metadata per account.
+  // Keep old self-hosted semantics unless the server advertises each new feature.
   const goV1=computed(()=>user.value?.adminApi==="go-v1");
-  const canRecycle=k=>!goV1.value&&(k==="custom_lines"||k==="live");
+  const features=computed(()=>adminFeatures(user.value));
+  const canRecycle=k=>features.value.recycleBin&&(k==="custom_lines"||k==="live");
   const listPage=computed(()=>categories.includes(page.value)||page.value==="live"||page.value==="recycle-bin");
   watch(notice,(value,_,cleanup)=>{
     if(!value||!listPage.value)return;
@@ -142,7 +144,7 @@ createApp({
     cleanup(()=>clearTimeout(timer));
   });
   function canOpen(id){
-    if(goV1.value&&(id==="recycle-bin"||id==="drives"))return false;
+    if(id==="recycle-bin"&&!features.value.recycleBin||id==="drives"&&!features.value.driveSettings)return false;
     if(id==="drives"||id==="devices")return isVip.value;
     if(["users","jobs","backup","metadata","recycle-bin"].includes(id))return isAdmin.value;
     return true;
@@ -493,8 +495,8 @@ createApp({
    let done=0;
    return openModal(title,()=>[
     h("p",{class:"lead"},recycle?"确认将所选 "+items.length+" 项移入回收站？发布后客户端将不再收到这些线路，可从回收站还原。":
-       k==="feeds"&&!goV1.value?"确认删除 "+items.length+" 个采集来源？其现有点播和直播线路将一起删除，不进入回收站。已在回收站中的线路不受影响。":
-       goV1.value?"确认永久删除 "+items.length+" 项？关联的采集线路也会删除，无法恢复。":
+       k==="feeds"&&features.value.recycleBin?"确认删除 "+items.length+" 个采集来源？其现有点播和直播线路将一起删除，不进入回收站。已在回收站中的线路不受影响。":
+       goV1.value&&!features.value.recycleBin?"确认永久删除 "+items.length+" 项？关联的采集线路也会删除，无法恢复。":
        "确定移除 "+items.length+" 项？此操作不能撤销。"),
     h("p",{class:"muted"},labels)
    ],async()=>{
@@ -581,7 +583,7 @@ createApp({
       const result=await req("admin/runs/"+enc(runId));if(!active())return;
       if(result.status==="success"){
        const v=safeJSON(result.counts);
-       feedRuns[feedId].message="更新完成：新增 "+(v.added??0)+"，修改 "+(v.changed??0)+"，移除 "+(v.removed??0)+(v.removed&&!goV1.value?" 条至回收站":"")+"（共 "+(v.after??0)+" 条） · "+filterSummary(v);
+       feedRuns[feedId].message="更新完成：新增 "+(v.added??0)+"，修改 "+(v.changed??0)+"，移除 "+(v.removed??0)+(v.removed&&features.value.recycleBin?" 条至回收站":"")+"（共 "+(v.after??0)+" 条） · "+filterSummary(v);
        if(["feeds","subscription_lines","live","jobs","recycle-bin"].includes(page.value))await load();
        return;
       }
@@ -1056,13 +1058,13 @@ createApp({
       ]),
       ...rows.map(d=>{
         const [key,name,format]=d,stored=configured(d),action=stored?"替换":"配置";
-        const scan=stored?"扫码替换":"扫码添加";
+        const scan=stored?"扫码替换":"扫码添加",canScan=scanApps[key]&&features.value.driveQr;
         return h("div",{key,class:"media-option drive-option","data-drive":key},[
           h("div",[h("h3",name),h("p",{class:"muted"},format)]),
           badge(stored?"已配置":"未配置",stored?"configured":"empty"),
           h("div",{class:"credential-actions"},[
-            scanApps[key]?button(scan,()=>scanDrive(p,d,stored),{class:"scan-action","aria-label":scan+" "+name}):null,
-            button(scanApps[key]&&!stored?"手动填写":action,()=>editDrive(p,d,stored),{"aria-label":action+" "+name}),
+            canScan?button(scan,()=>scanDrive(p,d,stored),{class:"scan-action","aria-label":scan+" "+name}):null,
+            button(canScan&&!stored?"手动填写":action,()=>editDrive(p,d,stored),{"aria-label":action+" "+name}),
             stored?button("清除",()=>clearDrive(p,d),{class:"danger","aria-label":"清除 "+name}):null
           ])
         ]);
@@ -1076,7 +1078,7 @@ createApp({
   }
   const currentDrives=p=>isVip.value&&page.value==="drives"&&p===other.value;
   async function scanDrive(p,drive,stored){
-    if(!currentDrives(p)||busy.value||modalBusy.value)return;
+    if(!features.value.driveQr||!currentDrives(p)||busy.value||modalBusy.value)return;
     const [key,name]=drive,app=scanApps[key],account=epoch;
     const exchange=key==="uc_tv";
     const confirm=stored?"确认替换":"确认保存";
@@ -1268,7 +1270,7 @@ createApp({
   const providerNames={tmdb:"TMDB",mdblist:"MDBList"};
   const languages=[["zh-CN","简体中文"],["zh-TW","繁體中文"],["en-US","English"]];
   const ratings=[["douban","豆瓣"],["tmdb","TMDB"],["mdblist","MDBList"],["rotten","烂番茄"]];
-  const mediaAudience=()=>goV1.value?"当前账号":"所有大会员";
+  const mediaAudience=()=>features.value.sharedMetadata?"所有大会员":"当前账号";
   function hasKey(provider){return provider.mode!=="local"&&provider.configured===true}
   function metadataPage(){
     const p=other.value;
@@ -1440,7 +1442,7 @@ createApp({
        h("p",{class:"nav-label"},"片源管理"),...categories.map(navItem),navItem("live"),navItem("preview"),navItem("recycle-bin"),
        h("p",{class:"nav-label"},"系统"),navItem("metadata"),navItem("drives"),navItem("devices"),...(admin?[navItem("users"),navItem("backup"),navItem("jobs")]:[])
       ]),
-      admin?h("div",{class:"sidebar-foot"},goV1.value?"自托管管理台":"客户端仅限大会员登录。"):button([h("i",{"aria-hidden":"true"}),"客户端同步"],async()=>{
+      admin?h("div",{class:"sidebar-foot"},features.value.adminWebOnly?"客户端仅限大会员登录。":"自托管管理台"):button([h("i",{"aria-hidden":"true"}),"客户端同步"],async()=>{
         await choose("devices")();if(page.value==="devices")settingsTab.value="sync";
       },{class:"sidebar-foot",...busyLock()})
    ]);
@@ -1458,8 +1460,8 @@ createApp({
   }
   function workspace(){
    const id=canOpen(page.value)?page.value:"sites",p=pages[id],admin=isAdmin.value,cat=categories.includes(id);
-   const description=goV1.value&&id==="metadata"?"自托管版仅为当前账号设置影视资料、剧照与评分。":
-     goV1.value&&id==="users"?"管理大会员账号、重置密码或删除账号。":p.desc;
+   const description=!features.value.sharedMetadata&&id==="metadata"?"自托管版仅为当前账号设置影视资料、剧照与评分。":
+     !features.value.adminWebOnly&&id==="users"?"管理大会员账号、重置密码或删除账号。":p.desc;
    const count=cat||id==="live"?catalog.value.items.filter(i=>id==="live"?i.live:i.category===id).length:null;
    return h("div",{class:"shell"},[
     sidebar(admin),

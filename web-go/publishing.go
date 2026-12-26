@@ -78,30 +78,34 @@ func dirtyMember(db DBTX, uid string) {
 }
 func snapshotBody(db DBTX, uid string) string {
 	g := catalog(db, uid)
-	items := []M{}
+	groups := map[string][]string{}
 	for _, i := range g.items {
-		if i["kind"] != "feeds" && g.effective(i) {
-			items = append(items, i)
+		if i["kind"] != "feeds" {
+			p := parse(str(i["payload"])).(M)
+			if !isLivePayload(p) {
+				sig := playbackKey(p)
+				groups[sig] = append(groups[sig], "ct_"+str(i["id"]))
+			}
 		}
 	}
-	parentOrder := func(i M) int64 { return num(g.index[str(i["feedId"])]["ordinal"]) }
-	sort.Slice(items, func(i, j int) bool {
-		a, b := items[i], items[j]
-		if x, y := parentOrder(a), parentOrder(b); x != y {
-			return x < y
-		}
-		if x, y := num(a["ordinal"]), num(b["ordinal"]); x != y {
-			return x < y
-		}
-		return str(a["id"]) < str(b["id"])
-	})
 	sites, lives := []M{}, []M{}
-	for _, i := range items {
+	for _, i := range g.selectedLines() {
 		p := parse(str(i["payload"])).(M)
 		p["key"] = "ct_" + str(i["id"])
+		delete(p, "ctAlternates")
 		if isLivePayload(p) {
 			lives = append(lives, p)
 		} else {
+			if keys := groups[playbackKey(p)]; len(keys) > 1 {
+				alternates := []string{}
+				for _, k := range keys {
+					if k != p["key"] {
+						alternates = append(alternates, k)
+					}
+				}
+				sort.Strings(alternates)
+				p["ctAlternates"] = alternates
+			}
 			sites = append(sites, p)
 		}
 	}

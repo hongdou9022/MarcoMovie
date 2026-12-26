@@ -13,7 +13,8 @@ import { tmpdir } from 'node:os';
 import { pathToFileURL } from 'node:url';
 
 const here = import.meta.dirname, web = resolve(here, '../web');
-const suites = ['tv-login.integration', 'lan-push.integration', 'managed-media.integration',
+let goResponses = 0;
+const suites = ['tv-login.integration', 'lan-push.integration', 'managed-media.integration', 'recycle-bin.integration',
   'library.integration', 'library-identity.integration', 'library-identity-boundaries',
   'library-identity-rollout', 'library-races', 'worker.integration'];
 
@@ -57,11 +58,19 @@ export class Miniflare {
     const dir = this.options.d1Persist || process.cwd();
     const file = join(dir, this.options.d1Persist ? 'persistent.db' : randomUUID()+'.db');
     this.sqlite = new DatabaseSync(file);
+    this.databases = new Map([['DB', this.sqlite]]);
     this.sqlite.exec('PRAGMA busy_timeout=10000; PRAGMA journal_mode=WAL; PRAGMA foreign_keys=ON');
     this.upstream = createServer(async (req,res) => {
       try {
-        const fixture = await this.options.outboundService(new Request(req.headers['x-fixture-url'], {headers:req.headers}));
-        res.writeHead(fixture.status, Object.fromEntries(fixture.headers));
+        const chunks=[];
+        for await (const chunk of req) chunks.push(chunk);
+        const fixture = await this.options.outboundService(new Request(req.headers['x-fixture-url'], {
+          method:req.method, headers:req.headers,
+          ...(['GET','HEAD'].includes(req.method)?{}:{body:Buffer.concat(chunks)})
+        }));
+        const headers=Object.fromEntries(fixture.headers);
+        if (fixture.headers.has('set-cookie')) headers['set-cookie']=fixture.headers.getSetCookie();
+        res.writeHead(fixture.status, headers);
         res.end(Buffer.from(await fixture.arrayBuffer()));
       } catch (e) {
         console.error(e.message);
@@ -79,21 +88,38 @@ export class Miniflare {
     })+'\n');
     const output = createInterface({input:this.proc.stdout});
     const [line] = await once(output,'line');
+    if (!/^http:\/\/127\.0\.0\.1:\d+$/.test(line)) throw Error('Go fixture did not return its loopback URL');
     return new URL(line);
   }
-  async getD1Database() { await this.ready; return database(this.sqlite); }
+  async getD1Database(name='DB') {
+    await this.ready;
+    if (!this.options.d1Databases.includes(name)) throw Error('Unknown fixture database '+name);
+    // The two upgrade histories in the TV suite must start from independent empty databases.
+    if (!this.databases.has(name)) {
+      const db=new DatabaseSync(':memory:');
+      db.exec('PRAGMA foreign_keys=ON');
+      this.databases.set(name,db);
+    }
+    return database(this.databases.get(name));
+  }
   async dispatchFetch(input, init) {
     const u = new URL(input);
     // The Go receipt lookup and apply are serialized in one transaction.
     // Stage the competing commit before that transaction starts.
     if (u.pathname.endsWith('/library/sync')) await this.options.serviceBindings?.AFTER_RECEIPT_READ?.();
-    return fetch(new URL(u.pathname+u.search,await this.ready), init);
+    // Preserve the test URL independently of the Origin supplied by the caller.
+    const headers=new Headers(init?.headers);
+    headers.set('X-Fixture-Origin',u.origin);
+    const response=await fetch(new URL(u.pathname+u.search,await this.ready), {...init,headers});
+    if (response.headers.get('x-cloudtv-fixture')!=='go') throw Error('Integration response did not come from Go');
+    goResponses++;
+    return response;
   }
   async dispose() {
     const closed=once(this.proc,'close');
     this.proc.stdin.end();
     await closed;
-    this.sqlite.close();
+    for (const db of this.databases.values()) db.close();
     this.upstream.close();
   }
 }
@@ -121,6 +147,12 @@ if (process.argv[1] && pathToFileURL(process.argv[1]).href===import.meta.url) {
     rmSync(temp,{recursive:true,force:true,maxRetries:5});
   }
 } else {
+  process.once('exit', () => {
+    if (!goResponses) {
+      console.error('Suite completed without a Go HTTP response');
+      process.exitCode=1;
+    }
+  });
   registerHooks({ resolve(name, ctx, next) {
     if(name==='miniflare') return {url:import.meta.url,shortCircuit:true};
     return next(name,ctx);

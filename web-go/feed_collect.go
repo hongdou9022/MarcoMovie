@@ -199,12 +199,29 @@ type feedResult struct {
 }
 
 func feedCounts() map[string]int {
-	return map[string]int{"raw": 0, "keep": 0, "pinned": 0, "blacklist": 0, "not_whitelisted": 0, "sensitive": 0}
+	return map[string]int{"raw": 0, "keep": 0, "pinned": 0, "blacklist": 0, "not_whitelisted": 0, "sensitive": 0, "duplicate": 0}
 }
 func feedNewGroup() feedGroup {
 	return feedGroup{Counts: feedCounts(), Kept: []string{}, Excluded: []M{}}
 }
-func feedSelect(g *feedGroup, site M, identity string, rules M, live bool, result *feedResult) {
+
+type feedSelection struct {
+	keys      map[string]string
+	anonymous map[string]int
+	playback  map[string]bool
+}
+
+func newFeedSelection(playback map[string]bool) *feedSelection {
+	return &feedSelection{keys: map[string]string{}, anonymous: map[string]int{}, playback: playback}
+}
+func feedSelect(g *feedGroup, site M, identity, configPrefix string, explicit bool, selection *feedSelection, rules M, live bool, result *feedResult) error {
+	signature := playbackKey(site)
+	if explicit {
+		if prior, exists := selection.keys[identity]; exists && prior != signature {
+			return errors.New("duplicate_key")
+		}
+		selection.keys[identity] = signature
+	}
 	allow, deny, pin := rules["allowlist"], rules["denylist"], rules["includeList"]
 	if live {
 		allow, deny, pin = rules["liveAllowlist"], rules["liveDenylist"], rules["liveIncludeList"]
@@ -238,6 +255,9 @@ func feedSelect(g *feedGroup, site M, identity string, rules M, live bool, resul
 			}
 		}
 	}
+	if (reason == "pinned" || reason == "keep") && selection.playback[signature] {
+		reason = "duplicate"
+	}
 	if reason == "pinned" {
 		g.Counts["pinned"]++
 		result.Counts["pinned"]++
@@ -246,6 +266,18 @@ func feedSelect(g *feedGroup, site M, identity string, rules M, live bool, resul
 	g.Counts[reason]++
 	result.Counts[reason]++
 	if reason == "keep" {
+		selection.playback[signature] = true
+		if !explicit {
+			if index, exists := selection.anonymous[identity]; exists {
+				prior := &result.Kept[index]
+				if prior.Identity == identity {
+					prior.Identity = configPrefix + playbackKey(prior.Site)
+				}
+				identity = configPrefix + signature
+			} else {
+				selection.anonymous[identity] = len(result.Kept)
+			}
+		}
 		g.Kept = append(g.Kept, name)
 		result.Kept = append(result.Kept, feedLine{identity, site})
 	} else {
@@ -253,6 +285,7 @@ func feedSelect(g *feedGroup, site M, identity string, rules M, live bool, resul
 		g.Excluded = append(g.Excluded, ex)
 		result.Excluded = append(result.Excluded, ex)
 	}
+	return nil
 }
 func feedSensitive(g *feedGroup, result *feedResult, label string) {
 	g.Counts["sensitive"]++
@@ -386,8 +419,10 @@ func feedCollect(s *Server, raw string, rules M, save bool) (*feedResult, error)
 		}
 		return nil, "", "", errors.New("feed_limits")
 	}
-	seenFeedSite := map[string]string{}
 	visited := map[string]bool{}
+	// Nested documents share a refresh scope. Their identities are prefixed by
+	// document, but two aliases of the same playback configuration compete.
+	vodPlayback, livePlayback := map[string]bool{}, map[string]bool{}
 	var load func(string, int, bool) error
 	load = func(raw string, depth int, directory bool) error {
 		u, ok := feedURL(raw)
@@ -425,6 +460,7 @@ func feedCollect(s *Server, raw string, rules M, save bool) (*feedResult, error)
 		}
 		sites, _ := doc["sites"].([]any)
 		lives, _ := doc["lives"].([]any)
+		selection, liveSelection := newFeedSelection(vodPlayback), newFeedSelection(livePlayback)
 		for _, v := range sites {
 			result.Vod.Counts["raw"]++
 			result.Counts["raw"]++
@@ -447,20 +483,13 @@ func feedCollect(s *Server, raw string, rules M, save bool) (*feedResult, error)
 			} else {
 				key = "anonymous:" + stringify([]any{site["type"], site["api"], site["ext"]})
 			}
-			signature := stringify(site)
-			if prior, ok := seenFeedSite[prefix+"|"+key]; ok {
-				if prior != signature {
-					return errors.New("duplicate_key")
-				}
-				continue
+			if err := feedSelect(&result.Vod, site, prefix+"|"+key, prefix+"|config:", strings.TrimSpace(str(m["key"])) != "", selection, rules, false, result); err != nil {
+				return err
 			}
-			seenFeedSite[prefix+"|"+key] = signature
-			feedSelect(&result.Vod, site, prefix+"|"+key, rules, false, result)
 		}
 		if len(lives) > 500 {
 			return errors.New("invalid_config")
 		}
-		liveSeen := map[string]string{}
 		for i, v := range lives {
 			result.Live.Counts["raw"]++
 			result.Counts["raw"]++
@@ -491,15 +520,9 @@ func feedCollect(s *Server, raw string, rules M, save bool) (*feedResult, error)
 				key = "key:" + k
 			}
 			key = "live:" + key
-			sig := stringify(site)
-			if prev, ok := liveSeen[key]; ok {
-				if prev != sig {
-					return errors.New("duplicate_key")
-				}
-				continue
+			if err := feedSelect(&result.Live, site, prefix+"|"+key, prefix+"|live:config:", strings.TrimSpace(str(m["key"])) != "", liveSelection, rules, true, result); err != nil {
+				return err
 			}
-			liveSeen[key] = sig
-			feedSelect(&result.Live, site, prefix+"|"+key, rules, true, result)
 		}
 		urls, _ := doc["urls"].([]any)
 		if len(sites) > 0 || len(urls) == 0 {
@@ -525,7 +548,16 @@ func feedCollect(s *Server, raw string, rules M, save bool) (*feedResult, error)
 		return nil, e
 	}
 	if len(result.Kept) > 5000 {
-		return nil, errors.New("feed_limits")
+		return nil, errors.New("duplicate_or_large")
+	}
+	// Query parameters aren't part of the persistent source identity.
+	// Reject collisions across documents before returning a partial catalog.
+	identities := make(map[string]bool, len(result.Kept))
+	for _, line := range result.Kept {
+		if identities[line.Identity] {
+			return nil, errors.New("duplicate_or_large")
+		}
+		identities[line.Identity] = true
 	}
 	return result, nil
 }

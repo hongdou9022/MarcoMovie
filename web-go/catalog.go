@@ -4,6 +4,7 @@ import (
 	"database/sql"
 	"net/http"
 	"slices"
+	"sort"
 	"strings"
 )
 
@@ -38,9 +39,33 @@ func (g *catalogView) enabled(i M) bool {
 	}
 	return num(i["enabled"]) != 0
 }
-func (g *catalogView) effective(i M) bool {
-	parent := str(i["feedId"])
-	return g.enabled(i) && (parent == "" || g.enabled(g.index[parent]))
+func (g *catalogView) selectedLines() []M {
+	items := []M{}
+	for _, i := range g.items {
+		parent := str(i["feedId"])
+		if i["kind"] != "feeds" && g.enabled(i) && (parent == "" || g.enabled(g.index[parent])) {
+			items = append(items, i)
+		}
+	}
+	sort.Slice(items, func(i, j int) bool {
+		a, b := items[i], items[j]
+		if x, y := num(g.index[str(a["feedId"])]["ordinal"]), num(g.index[str(b["feedId"])]["ordinal"]); x != y {
+			return x < y
+		}
+		if x, y := num(a["ordinal"]), num(b["ordinal"]); x != y {
+			return x < y
+		}
+		return str(a["id"]) < str(b["id"])
+	})
+	selected, seen := []M{}, map[string]bool{}
+	for _, i := range items {
+		sig := playbackKey(parse(str(i["payload"])).(M))
+		if !seen[sig] {
+			seen[sig] = true
+			selected = append(selected, i)
+		}
+	}
+	return selected
 }
 func (g *catalogView) summary(kind string) M {
 	following, total := 0, 0
@@ -78,6 +103,10 @@ func getCatalog(c *C) any {
 	var result M
 	transaction(c.DB, func(tx *sql.Tx) {
 		g := catalog(tx, str(c.Actor["id"]))
+		selected := map[string]bool{}
+		for _, i := range g.selectedLines() {
+			selected[str(i["id"])] = true
+		}
 		marks := map[string][]string{}
 		for _, r := range rows(tx, `SELECT lt.line_id,t.name FROM line_tags lt JOIN tags t ON t.id=lt.tag_id
    UNION ALL SELECT ft.feed_id,t.name FROM feed_tags ft JOIN tags t ON t.id=ft.tag_id ORDER BY name`) {
@@ -88,7 +117,7 @@ func getCatalog(c *C) any {
 		for _, i := range g.items {
 			key := str(i["id"])
 			_, independent := g.flags[key]
-			item := M{"id": key, "category": i["kind"], "name": i["name"], "feedId": i["feedId"], "tags": append([]string{}, marks[key]...), "following": !independent, "enabled": g.enabled(i), "effective": g.effective(i)}
+			item := M{"id": key, "category": i["kind"], "name": i["name"], "feedId": i["feedId"], "tags": append([]string{}, marks[key]...), "following": !independent, "enabled": g.enabled(i), "effective": selected[key] || i["kind"] == "feeds" && g.enabled(i)}
 			if p := str(i["payload"]); p != "" && isLivePayload(parse(p)) {
 				item["live"] = true
 			}
@@ -362,5 +391,6 @@ func (s *Server) subscriptionRoutes(m *http.ServeMux) {
 	s.handle(m, "PATCH /api/v2/admin/catalog/batch", adminBatch)
 	s.handle(m, "PATCH /api/v2/admin/defaults", adminDefaults)
 	s.siteRoutes(m)
+	s.recycleRoutes(m)
 	s.publishRoutes(m)
 }
