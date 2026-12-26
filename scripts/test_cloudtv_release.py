@@ -1,8 +1,9 @@
-"""Offline CT-58 tests. Select Mobile or TV. --built replays local dev APKs on the JVM."""
+"""Offline CT-58 tests. --built uses dev APKs. --probe also checks packaged probe splits."""
 import hashlib
 import json
 import os
 from pathlib import Path
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -11,6 +12,7 @@ from unittest.mock import patch
 from zipfile import ZipFile, ZIP_DEFLATED
 
 import cloudtv_release as ota
+from ct58.fixture import fixture_library
 from ct58.stubs import sources
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -24,6 +26,7 @@ def run(*args, cwd):
 
 class OfflineRelease:
     use_built = False
+    use_probe = False
 
     @classmethod
     def setUpClass(cls):
@@ -86,14 +89,8 @@ class OfflineRelease:
         unsigned = cls.root / 'unsigned.apk'
         aligned = cls.root / 'aligned.apk'
         run(SDK / 'aapt2', 'link', '-o', unsigned, '--manifest', manifest, '-I', cls.sdk_jar, cwd=cls.root)
-        deps = json.loads((cls.module / 'dependencies.json').read_text('utf8'))
-        entry = next(item for item in deps if item['name'] == 'wrapper-android')
-        aar = ROOT / 'tools/java-dependencies' / entry['url'].rsplit('/', 1)[1]
-        if hashlib.sha256(aar.read_bytes()).hexdigest() != entry['sha256']:
-            raise ValueError('unexpected test dependency')
-        with ZipFile(aar) as source, ZipFile(unsigned, 'a') as apk:
-            lib = source.read(f'jni/{lib_abi or abi}/libquickjs-android-wrapper.so')
-            apk.writestr(f'lib/{abi}/libfixture.so', lib, ZIP_DEFLATED)
+        with ZipFile(unsigned, 'a') as apk:
+            apk.writestr(f'lib/{abi}/libfixture.so', fixture_library(cls.edition, lib_abi or abi), ZIP_DEFLATED)
         run(SDK / 'zipalign', '-f', '4', unsigned, aligned, cwd=cls.root)
         signer = [JDK / 'java', '-jar', SDK / 'lib/apksigner.jar']
         run(*signer, 'sign', '--ks', key, '--ks-pass', 'pass:fixture',
@@ -182,6 +179,37 @@ class OfflineRelease:
         with self.assertRaisesRegex(ValueError, 'cannot replace'):
             ota.check_previous(dict(self.feed, channel='stable', artifacts={}))
 
+    def probe_splits(self, host):
+        # Reproduce a 32-bit-only last build with a native-free test host. Never
+        # use a developer's signing configuration or the module's private folder.
+        sandbox = self.root / 'probe'
+        for edition in ('mobile', 'tv'):
+            module = 'android-' + edition
+            for rel in ('src/main/AndroidManifest.xml', 'edition-versions.json'):
+                target = sandbox / module / rel
+                target.parent.mkdir(parents=True, exist_ok=True)
+                shutil.copyfile(ROOT / module / rel, target)
+        for rel in ('tests/device/UpdateIsolationProbe.java', 'build/classes.jar'):
+            target = sandbox / self.platform / rel
+            target.parent.mkdir(parents=True, exist_ok=True)
+            shutil.copyfile(self.module / rel, target)
+        name = 'unsigned-mobile.apk' if self.edition == 'mobile' else 'unsigned.apk'
+        with ZipFile(host) as src, ZipFile(sandbox / self.platform / 'build' / name, 'w') as dst:
+            for entry in src.infolist():
+                if not entry.filename.startswith('META-INF/'):
+                    dst.writestr(entry, src.read(entry))
+        safe_env = {k: v for k, v in os.environ.items() if not k.startswith(
+            ('MARCOMOVIE_SIGNING_', 'MARCOMOVIE_KEY_', 'MARCOMOVIE_STORE_', 'MARCOMOVIE_RELEASE'))}
+        with patch.dict(os.environ, safe_env, clear=True):
+            import build_update_isolation_probe as builder
+            out = builder.build_for_single_edition(self.edition, sandbox)
+        splits = {}
+        with ZipFile(out / f'probe-{self.edition}.apk') as probe:
+            for abi in ota.ABIS:
+                splits[abi] = sandbox / f'{abi}.apk'
+                splits[abi].write_bytes(probe.read(f'assets/{abi}/{self.edition}.apk'))
+        return splits
+
     def test_update_manager(self):
         feed, apks, signer = self.feed, self.apks, self.cert
         if self.use_built:
@@ -191,6 +219,7 @@ class OfflineRelease:
             apks = {abi: ROOT / 'dist' / path.name for abi, path in self.apks.items()}
             report = self.module / 'build' / f'build-validation-{ota.ABIS[0]}.json'
             signer = json.loads(report.read_bytes())['signer_sha256']
+        splits = self.probe_splits(apks['armeabi-v7a']) if self.use_probe else {}
         path = self.root / 'preview.json'
         path.write_text(json.dumps(feed), encoding='utf8')
         src = self.module / 'src/main/java' / self.pkg.replace('.', '/')
@@ -215,7 +244,7 @@ class OfflineRelease:
                     print(run(JDK / 'java', '-Dfile.encoding=UTF-8', f'-Dabi={abi}', f'-Dsdk={api}',
                               '-cp', os.pathsep.join(map(str, [classes, jar])), self.pkg+'.UpgradeChecks',
                               path, apks[abi], apks[other], signer, self.other_cert,
-                              cwd=cwd).strip(), flush=True)
+                              *([splits[abi], splits[other]] if splits else []), cwd=cwd).strip(), flush=True)
 
 
 class Mobile(OfflineRelease, unittest.TestCase):
@@ -230,4 +259,7 @@ if __name__ == '__main__':
     if '--built' in sys.argv:
         sys.argv.remove('--built')
         OfflineRelease.use_built = True
+    if '--probe' in sys.argv:
+        sys.argv.remove('--probe')
+        OfflineRelease.use_probe = True
     unittest.main(verbosity=2)

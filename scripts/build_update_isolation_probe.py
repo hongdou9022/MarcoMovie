@@ -11,6 +11,8 @@ import zipfile
 from prepare_android_tv_platform import prepare as tv_compile_sdk
 from android_build_common import ANDROID, JDK, ROOT, SDK, exe, resolve_signing_key, run
 from sync_movie_mirror import apk_identity
+from android_package_names import SPLIT_ABIS
+from ct58.fixture import fixture_library
 
 PACKAGES = {'tv': 'com.cloud.movie.tv', 'mobile': 'com.cloud.movie'}
 
@@ -124,7 +126,9 @@ def build_for_single_edition(edition: str, root: Path = ROOT) -> Path:
 
     android_jar = tv_compile_sdk() if edition == "tv" else ANDROID
     out = meta['module'] / 'build/update-isolation'
-    (out / 'assets').mkdir(parents=True, exist_ok=True)
+    assets = out / 'split-assets'
+    for abi in SPLIT_ABIS:
+        (assets / abi).mkdir(parents=True, exist_ok=True)
     for sub in ('classes', 'dex', 'classes-' + edition, 'dex-' + edition):
         folder = out / sub
         folder.mkdir(exist_ok=True)
@@ -132,14 +136,8 @@ def build_for_single_edition(edition: str, root: Path = ROOT) -> Path:
             if old.is_file():
                 old.unlink()
 
-    # The updater now checks the actual split as well as the feed URL. Keep one
-    # real JNI library in each parse-only candidate from the host build's ABI.
-    with zipfile.ZipFile(meta['unsigned_apk']) as source:
-        library = min((i for i in source.infolist()
-                       if i.filename.startswith('lib/') and i.filename.endswith('.so')),
-                      key=lambda i: i.file_size)
-        native_bytes = source.read(library)
-
+    # The stripped host can start at either process width regardless of the last --abi build.
+    libraries = {abi: fixture_library(edition, abi) for abi in SPLIT_ABIS}
     for target in ('tv', 'mobile'):
         target_meta = all_meta[target]
         version = next_version(target_meta['versionName'])
@@ -168,21 +166,17 @@ def build_for_single_edition(edition: str, root: Path = ROOT) -> Path:
             )
             unsigned = out / (name + '-unsigned.apk')
             run(exe(SDK, 'aapt2'), 'link', '-o', unsigned, '--manifest', manifest, '-I', android_jar)
-            with zipfile.ZipFile(unsigned, 'a') as candidate:
-                candidate.writestr(library.filename, native_bytes, zipfile.ZIP_DEFLATED)
-            sign(out, meta['module'], unsigned, out / 'assets' / (name + '.apk'), wrong=wrong)
+            for abi, library in libraries.items():
+                split = out / (name + '-' + abi + '-unsigned.apk')
+                split.write_bytes(unsigned.read_bytes())
+                with zipfile.ZipFile(split, 'a') as candidate:
+                    candidate.writestr(f'lib/{abi}/libfixture.so', library, zipfile.ZIP_DEFLATED)
+                sign(out, meta['module'], split, assets / abi / (name + '.apk'), wrong=wrong)
 
-    # Verify the mirror's binary manifest reader against real aapt2 output too.
-    for target in ('tv', 'mobile'):
-        target_meta = all_meta[target]
-        expected_version = next_version(target_meta['versionName'])
-        expected_code = target_meta['versionCode'] + 1
-        identity = apk_identity((out / 'assets' / (target + '.apk')).read_bytes())
-        assert (
-            identity['edition'] == target
-            and identity['versionCode'] == expected_code
-            and identity['versionName'] == expected_version
-        )
+        for abi in SPLIT_ABIS:
+            identity = apk_identity((assets / abi / (target + '.apk')).read_bytes())
+            if (identity['edition'], identity['versionName'], identity['versionCode']) != (target, version, code):
+                raise ValueError(f'Unexpected fixture identity: {target}, {abi}')
 
     manifest = out / 'AndroidManifest.xml'
     probe_package = PACKAGES[edition]
@@ -202,7 +196,7 @@ def build_for_single_edition(edition: str, root: Path = ROOT) -> Path:
         '-I',
         android_jar,
         '-A',
-        out / 'assets',
+        assets,
     )
 
     ed_classes = out / ('classes-' + edition)
@@ -262,18 +256,20 @@ def build_for_single_edition(edition: str, root: Path = ROOT) -> Path:
     sign(out, meta['module'], out / (edition + '-unsigned.apk'), host_apk)
 
     host_signer = apk_cert_sha256(host_apk)
-    positive_signer = apk_cert_sha256(out / 'assets' / (edition + '.apk'))
-    wrong_signer = apk_cert_sha256(out / 'assets' / ('wrong-signer-' + edition + '.apk'))
-    if host_signer != positive_signer:
-        raise RuntimeError(f'{edition} host signer {host_signer} != positive fixture signer {positive_signer}')
-    if host_signer == wrong_signer:
-        raise RuntimeError(f'{edition} wrong-signer fixture accidentally shares host signer {host_signer}')
+    for abi in SPLIT_ABIS:
+        positive_signer = apk_cert_sha256(assets / abi / (edition + '.apk'))
+        wrong_signer = apk_cert_sha256(assets / abi / ('wrong-signer-' + edition + '.apk'))
+        if host_signer != positive_signer:
+            raise RuntimeError(f'{edition} {abi} fixture must match the host signer')
+        if host_signer == wrong_signer:
+            raise RuntimeError(f'{edition} {abi} wrong-signer fixture shares the host signer')
 
     (out / 'scope.json').write_text(
         json.dumps(
             {
                 'scope': 'Production updater and Android package parser only. Native media libraries omitted; no source/decoder/device acceptance. Candidate updates never installed.',
                 'edition': edition,
+                'candidate_abis': SPLIT_ABIS,
                 'editions': [edition],
                 'production_classes_sha256': hashlib.sha256(meta['classes_jar'].read_bytes()).hexdigest(),
                 'fixture_sha256': {edition: hashlib.sha256(host_apk.read_bytes()).hexdigest()},

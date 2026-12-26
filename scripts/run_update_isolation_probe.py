@@ -100,7 +100,8 @@ def main():
         (out / 'results.json').write_text(
             json.dumps({edition: report}, indent=2) + '\n', encoding='utf-8'
         )
-        if report.get('passed') is not True or report.get('checks') != 18 or report.get('edition') != edition:
+        if (report.get('passed') is not True or report.get('checks') != 19
+                or report.get('wrong_split_rejected') is not True or report.get('edition') != edition):
             raise RuntimeError('Update isolation check failed: ' + json.dumps(report))
     print(json.dumps(reports, indent=2))
 

@@ -169,6 +169,18 @@ final class UpdateManager {
             message = "无法读取当前版本，请稍后重试";
             return;
         }
+        if (code <= old && prefs.contains("metadata")) {
+            try {
+                available = new Release(new JSONObject(prefs.getString("metadata", "")), channel(), mobileEdition());
+            } catch (PackageStateUnavailable retry) {
+                message = retry.getMessage();
+                return;
+            } catch (Exception malformed) {
+                available = null;
+            }
+            if (available == null || !supportsAbi(available) || available.code <= code
+                    || available.minSdk > packageEnv.sdkInt()) clearOffer();
+        }
         if (code > old) {
             prefs.edit()
                     .putString(
@@ -188,15 +200,6 @@ final class UpdateManager {
                     .remove("pending_code")
                     .apply();
         prefs.edit().putInt("installed_code", code).apply();
-        try {
-            available = new Release(new JSONObject(prefs.getString("metadata", "")), channel(), mobileEdition());
-        } catch (Exception ignored) {
-            if (prefs.contains("metadata")) clearOffer();
-        }
-        if (available != null
-                && (!supportsAbi(available) || available.code <= code || available.minSdk > packageEnv.sdkInt())) {
-            clearOffer();
-        }
         checkState = available != null ? CHECK_UPDATE_AVAILABLE : CHECK_IDLE;
         message = prefs.getString("result", "尚未检查更新");
     }
@@ -217,20 +220,26 @@ final class UpdateManager {
         return packageEnv.mobileEdition(context);
     }
 
-    private static boolean mobileEdition(Context context) {
-        try {
-            android.content.pm.ApplicationInfo info =
-                    context.getPackageManager()
-                            .getApplicationInfo(
-                                    context.getPackageName(), PackageManager.GET_META_DATA);
-            if (!"com.cloud.movie".equals(context.getPackageName())
-                    || info.metaData == null
-                    || !"mobile".equals(info.metaData.getString("com.cloud.movie.EDITION")))
-                throw new IllegalStateException("无法识别安装版本");
-            return true;
-        } catch (PackageManager.NameNotFoundException e) {
-            throw new IllegalStateException("无法识别安装版本", e);
+    static final class PackageStateUnavailable extends IllegalStateException {
+        PackageStateUnavailable(Exception cause) {
+            super("系统暂时无法读取应用信息，请稍后重试", cause);
         }
+    }
+
+    private static boolean mobileEdition(Context context) {
+        ApplicationInfo info;
+        try {
+            info = context.getPackageManager().getApplicationInfo(
+                    context.getPackageName(), PackageManager.GET_META_DATA);
+        } catch (PackageManager.NameNotFoundException | RuntimeException e) {
+            throw new PackageStateUnavailable(e);
+        }
+        if (info == null) throw new PackageStateUnavailable(null);
+        if (!"com.cloud.movie".equals(context.getPackageName())
+                || info.metaData == null
+                || !"mobile".equals(info.metaData.getString("com.cloud.movie.EDITION")))
+            throw new IllegalStateException("无法识别安装版本");
+        return true;
     }
 
     String channel() {
@@ -427,7 +436,8 @@ final class UpdateManager {
                         }
                     } catch (Exception e) {
                         recordFailureIfNoOffer(startRouteGen);
-                        message = "检查或下载失败，请检查网络后重试；现有版本仍可使用";
+                        message = e instanceof PackageStateUnavailable ? e.getMessage()
+                                : "检查或下载失败，请检查网络后重试；现有版本仍可使用";
                         AppLog.w("UpdateManager", "Check failed", e);
                     } finally {
                         synchronized (UpdateManager.this) {
@@ -468,7 +478,8 @@ final class UpdateManager {
                     } catch (InterruptedIOException e) {
                         message = cancel ? "下载已取消" : "下载超时，已保留进度，可再次下载继续";
                     } catch (Exception e) {
-                        message = "下载或校验失败，未安装。请重试或从官方发布页下载";
+                        message = e instanceof PackageStateUnavailable ? e.getMessage()
+                                : "下载或校验失败，未安装。请重试或从官方发布页下载";
                         AppLog.w("UpdateManager", "Download failed", e);
                     } finally {
                         synchronized (UpdateManager.this) {
@@ -530,6 +541,8 @@ final class UpdateManager {
                 try {
                     apkVerifier.verify(context, part, r);
                     valid = true;
+                } catch (PackageStateUnavailable retry) {
+                    throw retry;
                 } catch (Exception e) {
                     failure = e;
                     if (!part.delete()) throw new IOException("discard invalid APK", e);
@@ -572,6 +585,8 @@ final class UpdateManager {
                         try {
                             apkVerifier.verify(context, part, r);
                             valid = true;
+                        } catch (PackageStateUnavailable retry) {
+                            throw retry;
                         } catch (Exception e) {
                             failure = e;
                             if (!part.delete()) throw new IOException("discard invalid APK", e);
@@ -681,6 +696,8 @@ final class UpdateManager {
         try {
             verifyApk(context, file, release);
             return file;
+        } catch (PackageStateUnavailable retry) {
+            throw retry;
         } catch (Exception invalid) {
             // Leave the offer available, but make the next action a fresh download.
             prefs.edit().remove("download_sha").remove("pending_code").apply();
@@ -691,15 +708,19 @@ final class UpdateManager {
 
     static void verifyApk(Context c, File file, Release r) throws Exception {
         if (file.length() != r.size || !sha(file).equals(r.sha)) throw new IOException("digest");
-        PackageManager pm = c.getPackageManager();
         int flags =
                 Build.VERSION.SDK_INT >= 28
                         ? PackageManager.GET_SIGNING_CERTIFICATES | PackageManager.GET_SIGNATURES
                         : PackageManager.GET_SIGNATURES;
-        PackageInfo next =
-                pm.getPackageArchiveInfo(
-                        file.getAbsolutePath(), flags | PackageManager.GET_META_DATA);
-        PackageInfo current = pm.getPackageInfo(c.getPackageName(), flags);
+        PackageInfo current, next;
+        try {
+            PackageManager pm = c.getPackageManager();
+            current = pm.getPackageInfo(c.getPackageName(), flags);
+            next = pm.getPackageArchiveInfo(file.getAbsolutePath(), flags | PackageManager.GET_META_DATA);
+        } catch (PackageManager.NameNotFoundException | RuntimeException e) {
+            throw new PackageStateUnavailable(e);
+        }
+        if (current == null) throw new PackageStateUnavailable(null);
         if (next == null
                 || !c.getPackageName().equals(next.packageName)
                 || next.versionCode != r.code
@@ -718,7 +739,8 @@ final class UpdateManager {
                                         "com.cloud.movie.EDITION"));
         if (nextMobile != mobileEdition(c)) throw new IOException("安装包类型不匹配");
         Set<String> a = packageSignatures(current), b = packageSignatures(next);
-        if (a.isEmpty() || !a.equals(b)) throw new IOException("signer");
+        if (a.isEmpty()) throw new PackageStateUnavailable(null);
+        if (!a.equals(b)) throw new IOException("signer");
         UpdatePolicy.verifyNativeAbi(file, r.abi);
     }
 

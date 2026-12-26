@@ -26,7 +26,7 @@ public final class UpgradeChecks {
         final List<Long> offsets = new ArrayList<>();
         byte[] body;
         JSONObject feed;
-        boolean offline;
+        boolean offline, resume;
 
         Network(JSONObject feed, byte[] body, boolean mobile) throws Exception {
             this.feed = feed;
@@ -41,13 +41,20 @@ public final class UpgradeChecks {
             if (offline) throw new IOException("offline");
             if (!metadata) offsets.add(offset);
             byte[] bytes = metadata ? feed.toString().getBytes("UTF-8") : body;
+            int start = resume ? (int) offset : 0;
             return new HttpURLConnection(new URL(address)) {
                 public void connect() {}
                 public void disconnect() {}
                 public boolean usingProxy() { return false; }
-                public int getResponseCode() { return offset > 0 ? 416 : 200; }
-                public int getContentLength() { return bytes.length; }
-                public InputStream getInputStream() { return new ByteArrayInputStream(bytes); }
+                public int getResponseCode() { return offset == 0 ? 200 : resume ? 206 : 416; }
+                public String getHeaderField(String key) {
+                    if (start == 0 || !"Content-Range".equals(key)) return null;
+                    return "bytes " + start + "-" + (bytes.length - 1) + "/" + bytes.length;
+                }
+                public int getContentLength() { return bytes.length - start; }
+                public InputStream getInputStream() {
+                    return new ByteArrayInputStream(bytes, start, bytes.length - start);
+                }
             };
         }
     }
@@ -64,6 +71,90 @@ public final class UpgradeChecks {
             throw new AssertionError("accepted " + name);
         } catch (IOException expected) {
             count++;
+        }
+    }
+
+    static void intermediateTvUpgrade(Context ctx, Network net, int code) throws Exception {
+        String sha = net.feed.getJSONObject("artifacts").getJSONObject(ABI).getString("sha256");
+        File folder = new File(ctx.getCacheDir(), "updates");
+        folder.mkdirs();
+        File part = new File(folder, "release.part");
+        for (boolean match : new boolean[]{false, true}) {
+            SharedPreferences state = ctx.getSharedPreferences("intermediate", 0);
+            state.edit().putString("channel", "preview").putString("metadata", net.feed.toString())
+                    .putInt("installed_code", code - 2).putInt("pending_code", code - 1)
+                    .putLong("last_attempt", 1).putString("partial_sha", match ? sha : "obsolete")
+                    .putString("download_sha", "obsolete").apply();
+            Files.write(part.toPath(), Arrays.copyOf(net.body, 50));
+            Files.write(new File(folder, "release.apk").toPath(), new byte[1]);
+            UpdateManager manager = new UpdateManager(ctx, state, net);
+            try {
+                check(manager.available != null && manager.available.code == code
+                        && state.contains("metadata"), "intermediate upgrade lost newer offer");
+                check(!manager.apk().exists() && !state.contains("download_sha")
+                        && !state.contains("pending_code") && !state.contains("last_attempt")
+                        && state.getInt("installed_code", 0) == code - 1, "old install still pending");
+                if (!match) {
+                    check(!part.exists() && !state.contains("partial_sha"), "kept unrelated partial");
+                    continue;
+                }
+                check(part.length() == 50 && sha.equals(state.getString("partial_sha", "")),
+                        "intermediate TV upgrade lost partial");
+                net.resume = true;
+                manager.download();
+                idle(manager);
+                check(net.offsets.equals(Arrays.asList(50L)) && manager.ready()
+                        && UpdateManager.sha(manager.verifiedDownload(manager.available)).equals(sha),
+                        "failed 206 resume after intermediate TV upgrade");
+            } finally {
+                manager.setChannel("stable");
+                manager.worker.shutdownNow();
+                net.offsets.clear();
+                net.resume = false;
+            }
+        }
+    }
+
+    static void temporaryPackageFailure(Context ctx, UpdateManager mgr, Network net) throws Exception {
+        UpdateManager.Release offer = mgr.available;
+        net.offsets.clear();
+        for (boolean app : new boolean[]{false, true}) {
+            ctx.pm.failAppOnce = app;
+            ctx.pm.failPackageOnce = !app;
+            try {
+                mgr.verifiedDownload(offer);
+                throw new AssertionError("returned APK without package state");
+            } catch (UpdateManager.PackageStateUnavailable expected) {
+                check(mgr.ready() && mgr.available == offer && mgr.prefs.contains("metadata")
+                        && offer.sha.equals(mgr.prefs.getString("download_sha", "")), "lost valid APK");
+            }
+            check(mgr.verifiedDownload(offer).isFile(), "cannot retry install or export");
+        }
+        mgr.prefs.edit().putInt("pending_code", offer.code).apply();
+        ctx.pm.failAppOnce = true;
+        UpdateManager cold = new UpdateManager(ctx, ctx.getSharedPreferences("updates", 0), net);
+        try {
+            check(cold.available == null && !cold.ready() && cold.apk().isFile()
+                    && cold.prefs.getInt("pending_code", 0) == offer.code
+                    && cold.prefs.contains("metadata") && offer.sha.equals(cold.prefs.getString("download_sha", "")),
+                    "cold start invalidated cache or exposed an unchecked APK");
+            try {
+                cold.verifiedDownload(offer);
+                throw new AssertionError("stale offer allowed before recovery");
+            } catch (IOException expected) {
+                count++;
+            }
+        } finally {
+            cold.worker.shutdownNow();
+        }
+        UpdateManager retry = new UpdateManager(ctx, ctx.getSharedPreferences("updates", 0), net);
+        try {
+            check(!retry.prefs.contains("pending_code") && retry.ready()
+                    && retry.verifiedDownload(retry.available).isFile() && net.offsets.isEmpty(),
+                    "cold start required redownload after transient error");
+        } finally {
+            retry.worker.shutdownNow();
+            mgr.prefs.edit().remove("pending_code").apply();
         }
     }
 
@@ -89,6 +180,16 @@ public final class UpgradeChecks {
         boolean mobile = "com.cloud.movie".equals(pkg);
         String edition = mobile ? "mobile" : "tv";
         int code = feed.getInt("versionCode");
+        if (args.length == 7) {
+            UpdatePolicy.verifyNativeAbi(new File(args[5]), ABI);
+            count++;
+            try {
+                UpdatePolicy.verifyNativeAbi(new File(args[6]), ABI);
+                throw new AssertionError("accepted opposite probe split");
+            } catch (IOException expected) {
+                check("wrong APK split".equals(expected.getMessage()), "wrong reason for probe rejection");
+            }
+        }
         Context ctx = new Context();
         PackageInfo current = ctx.pm.current, next = ctx.pm.candidate;
         ctx.packageName = current.packageName = next.packageName = pkg;
@@ -104,6 +205,7 @@ public final class UpgradeChecks {
         userData(ctx, mobile, true);
         byte[] bytes = Files.readAllBytes(apk.toPath());
         Network net = new Network(feed, bytes, mobile);
+        if (!mobile) intermediateTvUpgrade(ctx, net, code);
         SharedPreferences prefs = ctx.getSharedPreferences("updates", 0);
         prefs.edit().putString("mode", "notify").putString("channel", "preview").apply();
         UpdateManager unsupported = new UpdateManager(ctx, prefs, net, new String[]{"x86_64"});
@@ -176,12 +278,24 @@ public final class UpgradeChecks {
             check(!mgr.ready() && !mgr.apk().exists() && !part.exists(), "corrupt download promoted");
             net.body = bytes;
             net.offsets.clear();
+            ctx.pm.failAppOnce = true;
+            mgr.download();
+            idle(mgr);
+            check(!mgr.ready() && !mgr.apk().exists() && part.length() == offer.size
+                    && offer.sha.equals(prefs.getString("partial_sha", "")), "failed to retain unverified part");
+            net.offsets.clear();
+            ctx.pm.failAppOnce = true;
+            mgr.download();
+            idle(mgr);
+            check(!mgr.ready() && part.length() == offer.size && net.offsets.isEmpty(),
+                    "invalidated complete part on retry");
             Files.write(part.toPath(), Arrays.copyOf(bytes, 50));
             prefs.edit().putString("partial_sha", offer.sha).apply();
             mgr.download();
             idle(mgr);
             check(net.offsets.equals(Arrays.asList(50L, 0L)) && mgr.ready(), "416 restart");
             check(mgr.verifiedDownload(offer).isFile(), "valid install or export");
+            temporaryPackageFailure(ctx, mgr, net);
             try (RandomAccessFile file = new RandomAccessFile(mgr.apk(), "rw")) {
                 file.write(0);
             }

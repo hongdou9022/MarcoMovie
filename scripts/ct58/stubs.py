@@ -54,12 +54,20 @@ public class PackageInfo {
 public class PackageManager {
     public static final int GET_META_DATA = 128, GET_SIGNING_CERTIFICATES = 134217728, GET_SIGNATURES = 64;
     public static class NameNotFoundException extends Exception {}
+    public boolean failPackageOnce, failAppOnce;
     public PackageInfo current = new PackageInfo(), candidate = new PackageInfo();
     public PackageInfo getPackageInfo(String pkg, int flags) throws NameNotFoundException {
-        if (current == null) throw new NameNotFoundException();
+        if (failPackageOnce || current == null) {
+            failPackageOnce = false;
+            throw new NameNotFoundException();
+        }
         return current;
     }
     public ApplicationInfo getApplicationInfo(String pkg, int flags) throws NameNotFoundException {
+        if (failAppOnce) {
+            failAppOnce = false;
+            throw new NameNotFoundException();
+        }
         return getPackageInfo(pkg, flags).applicationInfo;
     }
     public PackageInfo getPackageArchiveInfo(String path, int flags) { return candidate; }

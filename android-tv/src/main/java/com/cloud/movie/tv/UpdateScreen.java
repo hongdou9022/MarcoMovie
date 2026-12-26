@@ -1450,9 +1450,12 @@ final class UpdateScreen {
                         a.ui.post(
                                 () -> {
                                     updates.busy = false;
-                                    updates.message = updates.ready()
-                                            ? "保存安装包失败，请检查存储权限或使用 U 盘 / 局域网安装"
-                                            : "安装包校验失败，请重新下载";
+                                    if (error instanceof UpdateManager.PackageStateUnavailable)
+                                        updates.message = error.getMessage();
+                                    else
+                                        updates.message = updates.ready()
+                                                ? "保存安装包失败，请检查存储权限或使用 U 盘 / 局域网安装"
+                                                : "安装包校验失败，请重新下载";
                                     refresh();
                                     a.notice("保存到本机下载目录失败：" + a.message(error));
                                 });
@@ -1574,7 +1577,8 @@ final class UpdateScreen {
                         a.ui.post(
                                 () -> {
                                     updates.busy = false;
-                                    updates.message = "安装包校验失败，请重新下载";
+                                    updates.message = error instanceof UpdateManager.PackageStateUnavailable
+                                            ? error.getMessage() : "安装包校验失败，请重新下载";
                                     refresh();
                                 });
                     }
