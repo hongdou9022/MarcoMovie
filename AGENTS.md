@@ -2,7 +2,7 @@
 
 ## CloudTV 客户端升级项目记忆（2026-12-27）
 
-- 后续见[下一阶段计划](docs/client-upgrade/android-library/TODO.md#下一阶段计划)。按用户要求先记录并暂缓播放中途 403 和冷启动卡顿。下一批建议先验线路评分和默认选线，再做三应用弹幕对照。
+- [CT-40～43 合并复测](docs/client-upgrade/android-library/ct40-43.md)已完成四分支合入及 TV 直播连接修复。基线 `384e2336` 已推送，本地实现到 `73dc7f3d`，未再推送。双端隔离包已在专用 MuMu 验证，#2 另安装 PandaTV 参考包，未发布。续办项见[下一阶段计划](docs/client-upgrade/android-library/TODO.md#下一阶段计划)，保留已有观看冲突，按用户要求暂缓点播中途 403/404 和冷启动卡顿。
 
 - 最新 [CT-39 TV 首页页签与续播](docs/client-upgrade/android-library/ct39.md)。TV「设置 → 首页页签」为本机设置，首页、设置固定，其他 8 项可选。原 8787 使用现有协议，双端记录管理支持立即同步。MuMu #3 还原顶部 10 项。12 月 27 日完成 [MuMu 两小时观察](docs/client-upgrade/android-library/ct39.md#两小时观察与手机回读)，自动跨集与手机回读通过，分片 403 后有一次手动重试。真机测试请按[待验证清单](docs/client-upgrade/android-library/待验证.md)回填。
 - [CT-38 切集、续播和旧快照合并](docs/client-upgrade/android-library/ct38.md)。两端分开维护。重测使用原 8787 及隔离 MuMu，未部署、未发布。受控分片结果不能代替真实线路、冷启和 TV 长播，按[待验证清单](docs/client-upgrade/android-library/待验证.md)回填。
