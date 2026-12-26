@@ -39,11 +39,11 @@ final class CloudTVManagedTests: XCTestCase {
     func testTVLocalFrameIsBoundToPrivateAddressAndSite() throws {
         let origin = "https://site.invalid"
         let nonce = String(repeating:"A",count:43)
-        let prefix = "cloudtv://login?host=192.168.1.3&port=8042&fp=" + String(repeating:"a",count:64) + "&nonce="
+        let prefix = "cloudtv://login?host=10.0.2.2&port=8042&fp=" + String(repeating:"a",count:64) + "&nonce="
         let raw = prefix + nonce
         let address = try CloudTVLoginAddress(raw)
-        for bad in ["127.0.0.1","192.168.001.3","169.254.1.1","8.8.8.8","172.32.1.1","localhost"] {
-            XCTAssertThrowsError(try CloudTVLoginAddress(raw.replacingOccurrences(of:"192.168.1.3",with:bad)))
+        for bad in ["127.0.0.1","10.0.002.2","169.254.1.1","203.0.113.8","172.32.1.1","localhost"] {
+            XCTAssertThrowsError(try CloudTVLoginAddress(raw.replacingOccurrences(of:"10.0.2.2",with:bad)))
         }
         XCTAssertThrowsError(try CloudTVLoginAddress(prefix + nonce.dropLast() + "B"))
         XCTAssertThrowsError(try CloudTVLoginAddress(raw + "&nonce=" + nonce))
