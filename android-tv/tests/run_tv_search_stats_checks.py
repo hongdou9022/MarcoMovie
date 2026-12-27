@@ -194,7 +194,14 @@ class GlobalSearchScreen {
     void count(){recount();}
     SCREEN_METHODS
 }
-class TvRouteHistory {static String network(MainActivity a){return a.active;}}
+class TvRouteHistory {
+    static class Scope {
+        final String net;
+        Scope(MainActivity a){net=a.privateMode?null:a.active;}
+        boolean current(MainActivity a){return net!=null && net.equals(a.active);}
+        boolean verified(MainActivity a){return current(a);}
+    }
+}
 class TvDialogFocusCoordinator {static Object peekTopShowingDialog(MainActivity a,Object skip){return null;}}
 class AppDialog {
     static Builder shown;
