@@ -173,9 +173,13 @@ class Host {
     }
     static class HistoryResumeMatcher {static int extractSeasonNumber(String s){throw new AssertionError();}}
     static class WatchHistory {
-        static class Entry { String site,id,episode,tvCheckpoint; int index,position; }
-        static String writingAnchor(){return null;}
-        static String currentCheckpoint(){return null;}
+        static class Entry {
+            String site,id,episode,tvCheckpoint; int index,position;
+            String key(){return site+"\n"+id;}
+        }
+        static String checkpoint;
+        static String writingAnchor(){return checkpoint;}
+        static String currentCheckpoint(){return checkpoint;}
         static boolean boundary;
         static final int LIMIT=200;
         static final TimerQueue STORAGE_EXECUTOR=IO;

@@ -152,7 +152,6 @@ final class ViewingLibrary {
                     String opening=first&&s.raw.getInt(s.setting+"wire",1)==2?LibraryWire.uuid():null;
                     // Revisiting an unresolved episode must not move the peer's history anchor.
                     if((first || s.raw.getBoolean(s.setting+"redirect."+s.key(kind,site,id),false) ||
-                            s.raw.getBoolean(s.setting+s.key("hidden",site,id),false) ||
                             !s.raw.getBoolean(s.setting+"seen."+s.key(kind,site,id),false))
                             && !s.reservedProgress(site,id,ep))
                         s.stage(edit,kind,row,false,s.cursor(),opening);
@@ -253,16 +252,18 @@ final class ViewingLibrary {
             edit.putBoolean(setting+"seen."+k,true); // retire the initial upstream-only card after acknowledgement
             if(change.optBoolean("mapped"))k=key(kind,site,id+"\n"+change.getString("capturedMedia"));
         }
-        if(kind.equals("progress")){
-            String anchor=minimal.optString("_resumeAnchor",row.optString("_resumeAnchor"));
-            if(!anchor.isEmpty())change.put("resumeAnchor",anchor);
-        }
+        String anchor=minimal.optString("_resumeAnchor",row.optString("_resumeAnchor"));
         minimal.remove("_resumeAnchor");
+        if(!remove && !anchor.isEmpty()){
+            String[] parts=anchor.split(":",-1);
+            if(kind.equals("progress") && !parts[0].isEmpty())change.put("resumeAnchor",parts[0]);
+            if(parts.length==3)change.put("resumeRevision",parts[1]).put("resumePosition",parts[2]);
+        }
         Long seekAt=seeks.get(pending+k);
         String queued=raw.getString(pending+k,null);
         if(queued!=null){
             JSONObject prior=new JSONObject(queued);
-            if(kind.equals("history")&&!remove&&prior.has("conflict"))return false;
+            if(kind.equals("history")&&!remove&&(prior.has("conflict")||prior.optBoolean("remove")))return false;
             if(kind.equals("progress")&&(prior.has("conflict")||prior.has("explicit")||prior.optBoolean("awaitingPosition"))){
                 // A new playback boundary is not consent to replace the disputed version.
                 // Keep its current position separately, including a changed season/source.
@@ -1500,8 +1501,12 @@ final class ViewingLibrary {
     // position against the local cloud mirror before any timer or player callback runs.
     static String mobileResumeAnchor(MainActivity a,String site,String id,String name,int index,int position){
         if(position<=0 || !a.prefs.getBoolean("cloudtv.resume",true))return null;
-        String[] origin=new String[1];
-        return position==resume(a,site,id,name,index,origin)?origin[0]:null;
+        String[] origin=new String[2];
+        int saved=resume(a,site,id,name,index,origin);
+        if(origin[1]==null)return null;
+        // The second part is local evidence of a player start, never authority to reclaim progress.
+        String anchor=position==saved && origin[0]!=null?origin[0]:"";
+        return anchor+":"+origin[1]+":"+position;
     }
 
     private String anchorKey(String name){ return PROCESS+"."+generation+"."+name; }
@@ -1513,8 +1518,11 @@ final class ViewingLibrary {
             if(line.isEmpty()||!LibraryWire.safe(id,256))return -1;
             String episode=LibraryWire.episode(new JSONObject().put("id",id).put("episode",name).put("index",index));
             String ref=s.key("progress",site,id)+"."+episode;
-            if(origin!=null&&(!s.enabled() || !s.raw.contains(s.setting+"play."+s.pending+ref)
-                    || s.raw.contains(s.pending+ref)))return -1;
+            if(origin!=null){
+                if(!s.enabled() || s.raw.contains(s.pending+ref))return -1;
+                origin[1]=Long.toString(s.cursor());
+                if(!s.raw.contains(s.setting+"play."+s.pending+ref))return -1;
+            }
             String item=s.raw.getString(s.pending+ref,null);
             JSONObject edit=item==null?null:new JSONObject(item);
             // A disputed event is evidence for the review dialog, not a resume decision.
@@ -2093,6 +2101,11 @@ final class ViewingLibrary {
         JSONObject old=find(kind.equals("pin")?"favorite":kind,kind.equals("progress")?media+"\n"+edition+"\n"+episode:media);
         long rev=old==null?0:old.getLong("_rev");
         boolean follow=false;
+        // A remote removal or episode switch can make a late callback look like a first frame.
+        if(kind.equals("history") && !remove && edit.has("resumeRevision")
+                && edit.optLong("resumeRevision")<(old==null?cursor():rev)){
+            consume(name,edit,null);return null;
+        }
         if(observed>cursor()){consume(name,edit,"待办版本超前，请核对账号");return null;}
         if(rev>observed && raw.getLong(setting+"own."+name,-1)!=rev){
             consume(name,edit,"另一设备有更新");return null;
@@ -2150,6 +2163,8 @@ final class ViewingLibrary {
                     consume(name,edit,null);return null;
                 }
                 ops.put(LibraryWire.play(media,edition,episode,row,old,rev,session,intent));
+                if(old!=null && binding!=null && edit.has("resumeRevision"))
+                    appendResumeHistory(ops,edit,old,binding,observed);
             }
         }
         for(int i=0;i<ops.length();i++){
@@ -2159,6 +2174,38 @@ final class ViewingLibrary {
         if(wireVersion==2)shapeV2(ops,binding,row,observed);
         return new JSONObject().put("request",envelope(cursor(),seq+1,ops))
                 .put("name",name).put("item",edit).put("follow",follow).put("device",device);
+    }
+
+    // An accepted progress change consumes the start revision. Later saves from that player
+    // can no longer move the title, even when another device has since started a different one.
+    private void appendResumeHistory(JSONArray ops,JSONObject edit,JSONObject progress,JSONObject source,long observed)throws Exception{
+        JSONObject row=edit.getJSONObject("row");
+        long start=edit.optLong("resumeRevision",-1),position=edit.optLong("resumePosition",-1);
+        if(start>observed || progress.getLong("_rev")>start || source.getLong("_rev")>start
+                || position<=0 || position!=progress.optLong("positionMs") || row.optLong("position")<=position
+                || edit.has("explicit") || edit.optBoolean("awaitingPosition") || edit.optBoolean("seek")
+                || edit.optBoolean("local") || progress.optBoolean("completed"))return;
+        String media=progress.getString("mediaId"),site=row.getString("site"),id=row.getString("id");
+        if(raw.getString(pending+key("history",site,id),null)!=null
+                || raw.getString(pending+key("history",site,id+"\n"+media),null)!=null)return;
+        JSONObject h=find("history",media);
+        if(h==null || h.optBoolean("hidden") || h.getLong("_rev")>start
+                || !source.getString("lineId").equals(h.optString("lineId"))
+                || !progress.getString("editionId").equals(h.optString("editionId"))
+                || !progress.getString("episodeId").equals(h.optString("episodeId"))
+                || wireVersion==2 && !source.getString("sourceId").equals(h.optString("sourceId")))return;
+        // Compare only server history, never the phone clock or progress timestamps.
+        try(Cursor c=db.rawQuery("SELECT rev,value FROM entity WHERE kind='history' AND rev>? ORDER BY rev DESC",
+                new String[]{Long.toString(h.getLong("_rev"))})){
+            while(c.moveToNext()){
+                if(c.getLong(0)>start)return;
+                JSONObject other=new JSONObject(c.getString(1));
+                if(other.optBoolean("hidden") || other.optLong("watchedAt")<=h.optLong("watchedAt"))continue;
+                ops.put(LibraryWire.op("history.update",media,h.getLong("_rev")).put("lineId",h.getString("lineId"))
+                        .put("editionId",h.getString("editionId")).put("episodeId",h.getString("episodeId")));
+                return;
+            }
+        }
     }
 
     private JSONObject combineOpening(JSONObject front,JSONObject first,JSONArray head)throws Exception{
@@ -2242,8 +2289,20 @@ final class ViewingLibrary {
             else if(error.equals("conflict")||error.equals("identity_conflict"))refresh(false);
             if(receipt==null){
                 if(f.has("secondaries")){if(!WorkerPreferences.persist(raw.edit().putString(setting+"separateTransition",item.getString("stamp")).remove(setting+"flight")))throw new IOException();schedule(0);return;}
-                consume(name,item,error);
-                if (!WorkerPreferences.persist(raw.edit().remove(setting+"flight"))) throw new IOException();return;
+                // Only the optional history operation lost its baseline. The refresh must
+                // show a changed card before retrying the original, still guarded progress.
+                JSONArray sent=request.getJSONArray("operations");
+                boolean retryProgress=false;
+                if(failure.status==409 && error.equals("conflict") && failure.body.optInt("opIndex",-1)==1
+                        && item.has("resumeRevision") && "progress".equals(item.optString("type"))
+                        && sent.length()==2 && "history.update".equals(sent.getJSONObject(1).optString("type"))){
+                    JSONObject h=find("history",sent.getJSONObject(1).getString("mediaId"));
+                    retryProgress=h==null || h.getLong("_rev")>item.getLong("resumeRevision");
+                }
+                if(!retryProgress)consume(name,item,error);
+                if (!WorkerPreferences.persist(raw.edit().remove(setting+"flight"))) throw new IOException();
+                if(retryProgress)schedule(0);
+                return;
             }
         }
         // A failed continuation page is not a rejection of the accepted write.

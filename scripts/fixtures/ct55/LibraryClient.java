@@ -34,8 +34,7 @@ class ViewingLibrary extends Host {
     boolean selectedOwner(String s,String v,String m,String e,String ep){throw new AssertionError();}
     JSONObject favoriteBinding(String s,String v,String ed){throw new AssertionError();}
     JSONObject manageBatch(String name,JSONObject edit){throw new AssertionError();}
-    void shapeV2(JSONArray ops,JSONObject binding,JSONObject row,long observed){throw new AssertionError();}
-    void noteOwnCheckpoint(SharedPreferences.Editor e,JSONObject op,long revision){throw new AssertionError();}
+    // HISTORY_SCENARIOS
 
     // CLIENT
     // SYNC_SCENARIOS
@@ -147,6 +146,7 @@ class ViewingLibrary extends Host {
             expireContinuation=false;
             throw new Rejected(409,"{\"error\":\"snapshot_required\"}");
         }
+        if(historyTest && path.equals("me/library/sync"))return historySync(body);
         if(scenario && path.equals("me/library/sync") && body.getJSONArray("operations").length()!=0)
             return publish(body);
         if(path.equals("me/capabilities"))return new JSONObject().put("librarySync",
@@ -591,6 +591,10 @@ class ViewingLibrary extends Host {
     public static void main(String[] args) throws Exception {
         active=new ViewingLibrary();
         boolean baseline=args[1].equals("baseline");
+        if(args[0].startsWith("history-")){
+            active.historyOrder(args[0],Path.of(args[2]),args[1].equals("current"));
+            return;
+        }
         if(active.scenario(args[0],Path.of(args[2])))return;
         // MOBILE_ENTRY
         if(args[0].equals("bench") || args[0].equals("cached"))
