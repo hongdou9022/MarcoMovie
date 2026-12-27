@@ -15,6 +15,7 @@ from test_playback_route_stats import ANDROID, FIXTURES
 TV = Path('android-tv/src/main/java/com/cloud/movie/tv')
 SHARED = ROOT / 'shared/java/com/pilipala/source'
 BASE = 'd502f39c0717771936c2ff3090b2fd20c4109f78'
+CALLBACK_BASE = 'e749230debd799060de0d7c3e387a86da126da49'
 
 # Count calls by thread, independently of elapsed time. A blocked system service
 # or cold preferences load must not delay the UI or the player.
@@ -55,6 +56,7 @@ mocks['net/ConnectivityManager'] = '''public class ConnectivityManager {
     public int registrations;
     public volatile boolean metered, offline, fail, rejectCallback;
     public volatile String connection="wifi-one";
+    public volatile java.util.concurrent.CountDownLatch reads;
     public void registerDefaultNetworkCallback(NetworkCallback cb){
         android.content.Probe.call("register");
         if(rejectCallback)throw new SecurityException();
@@ -67,6 +69,8 @@ mocks['net/ConnectivityManager'] = '''public class ConnectivityManager {
     public boolean isActiveNetworkMetered(){android.content.Probe.call("metered");return metered;}
     public NetworkInfo getActiveNetworkInfo(){
         android.content.Probe.call("info");
+        java.util.concurrent.CountDownLatch latch=reads;
+        if(latch!=null)latch.countDown();
         if(fail)throw new SecurityException();
         return offline?null:new NetworkInfo();
     }
@@ -187,7 +191,7 @@ class TvRouteIoChecks {
 }'''
 
 
-def run(before):
+def run(before, callback_before):
     jar = ensure_json_jar()
     with tempfile.TemporaryDirectory(dir=ROOT) as tmp:
         folder = Path(tmp)
@@ -198,23 +202,29 @@ def run(before):
         body = 'package com.cloud.movie.tv;\n' + fixture + (baseline if before else '')
         (folder / 'Fixtures.java').write_text(body, encoding='utf8')
         files = [SHARED / 'PlaybackRouteStats.java']
-        for name in ['TvRouteHistory', 'TvRouteScores', 'SourcePreferences', 'PlaybackLineSelection', 'TvSearchStats']:
+        source_names = ['TvRouteHistory', 'TvRouteScores', 'SourcePreferences', 'PlaybackLineSelection', 'TvSearchStats']
+        if not before:
+            source_names.append('TvRouteNetwork')
+            files.append(Path(__file__).with_name('TvRouteIoChecks.java'))
+        for name in source_names:
             src = TV / (name + '.java')
-            if before:
-                raw = subprocess.check_output(['git', 'show', f'{BASE}:{src.as_posix()}'], cwd=ROOT)
+            if before or callback_before:
+                ref = BASE if before else CALLBACK_BASE
+                raw = subprocess.check_output(['git', 'show', f'{ref}:{src.as_posix()}'], cwd=ROOT)
                 (folder / src.name).write_bytes(raw)
             else:
                 files.append(ROOT / src)
-        if not before:
-            files.extend([ROOT / TV / 'TvRouteNetwork.java', Path(__file__).with_name('TvRouteIoChecks.java')])
         subprocess.run(['javac', '-encoding', 'UTF-8', '--release', '8', '-d', tmp, '-cp', str(jar),
                         *files, *folder.rglob('*.java')], check=True, cwd=ROOT)
-        for sdk in (['24'] if before else ['23', '24', '35', '26']):
+        for sdk in (['24'] if before or callback_before else ['23', '24', '35', '26']):
             subprocess.run(['java', '-cp', tmp + os.pathsep + str(jar), 'com.cloud.movie.tv.TvRouteIoChecks',
-                            sdk], check=True, cwd=ROOT, timeout=30)
+                            sdk, 'before' if callback_before else 'after'], check=True, cwd=ROOT, timeout=30)
 
 
 if __name__ == '__main__':
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument('--baseline', action='store_true', help='reproduce synchronous reads at CT-90 base')
-    run(parser.parse_args().baseline)
+    group = parser.add_mutually_exclusive_group()
+    group.add_argument('--baseline', action='store_true', help='reproduce synchronous reads at CT-90 base')
+    group.add_argument('--callback-baseline', action='store_true', help='reproduce early notification at e749230d')
+    args = parser.parse_args()
+    run(args.baseline, args.callback_baseline)
