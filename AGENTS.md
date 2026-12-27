@@ -2,6 +2,8 @@
 
 ## CloudTV 客户端升级项目记忆（2026-12-27）
 
+- [CT-89～93](docs/client-upgrade/android-library/ct89-93.md) 合入 `570d8d6f`。163 组主机入口含一次夹具修正后复测，16 项预检。两台 ARM32 镜像各 54 次方向切换、3 次长按和 11 次移动端短窗布局。MuMu 的上一版合成媒体长播、同集再看和本轮直播撤源恢复分开记录。旧电视首页锁环已修，播放中的模拟器音频耗尽另列 CT-97，真机见待验证。
+
 - [CT-82～88 合并复测](docs/client-upgrade/android-library/ct82-88.md)生产变更至 `5eb211c2`，补测至 `93f15335`。移动端也在 6.0 / 7.0 32 位 ARM 镜像复现、消除观影同步死锁。TV 首登及重开复测通过。160 组主机、16 项预检通过，未发布。CT-51、52 独立，保留原站及两项冲突。见[下轮](docs/client-upgrade/android-library/TODO.md)和[真机](docs/client-upgrade/android-library/待验证.md)。
 
 - [CT-74～81 合并复测](docs/client-upgrade/android-library/ct74-81.md)至 `4ec170ec`，上轮推送 `569e21be`。Android TV 6.0 与 Android 7.0 32 位 ARM 镜像复现并消除登录及重开时的观影同步死锁。主机 154 组和 16 项预检通过，未发布。移动端 API 24 独立复现，优先 CT-82。原 8787 与两项未决冲突保持，CT-51、52 独立。见[待办](docs/client-upgrade/android-library/TODO.md)及[真机回填](docs/client-upgrade/android-library/待验证.md)。

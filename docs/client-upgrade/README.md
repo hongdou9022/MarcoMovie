@@ -1,5 +1,7 @@
 # CloudTV 客户端升级档案
 
+> [CT-89～93](android-library/ct89-93.md) 已验证短窗、两端线路采样、TV 主线程与直播空状态。回环 Go 站完成 CT-80 自然连播、CT-87 直播切换和 CT-88 双向同集再看。回填见[待验证](android-library/待验证.md)。
+
 > [CT-82～88 合并复测](android-library/ct82-88.md)记录双端 Android 6 / 7 登录验证、窄窗引导、搜索统计、同名识别、直播缓存和再次观看排序。
 
 > **2026-12-27 · [CT-74～81 合并复测](android-library/ct74-81.md)**　旧电视系统上首登及已登录重启、双端逐源搜索、配对备注、网络回退及播放器生命周期。后续见[计划](android-library/TODO.md)。
