@@ -566,8 +566,7 @@ final class TouchPlayerGesture implements View.OnTouchListener {
      */
     void syncRuntimeState() {
         if (a.touchPlayerGesture != this) return;
-        boolean inPip = Build.VERSION.SDK_INT >= 24 && a.isInPictureInPictureMode();
-        if (a.miniMode || inPip) {
+        if (a.miniMode || a.inSystemPip) {
             if (fsm.getState() != PlayerGestureStateMachine.State.IDLE
                     || fsm.isAnySpeedOverrideActive()) {
                 cancelWithReason(PlayerGestureStateMachine.InterruptReason.PIP_OR_MINI);
@@ -840,8 +839,7 @@ final class TouchPlayerGesture implements View.OnTouchListener {
                 gestureRight,
                 gestureBottom);
         env.screenLocked = a.playerLocked;
-        boolean inPip = Build.VERSION.SDK_INT >= 24 && a.isInPictureInPictureMode();
-        env.miniOrPip = a.miniMode || inPip;
+        env.miniOrPip = a.miniMode || a.inSystemPip;
         env.liveStream = a.isLive();
         env.prepared = a.prepared;
         PlaybackStateProbe.Snapshot snap =

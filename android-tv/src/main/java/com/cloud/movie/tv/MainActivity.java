@@ -975,6 +975,8 @@ public final class MainActivity extends Activity {
     FrameLayout playbackLayer;
     MiniDetails miniDetails;
     boolean miniMode;
+    // TV does not opt into system PiP. Keep any framework transition separate from MiniDetails.
+    boolean inSystemPip;
     boolean changingMiniEpisode;
     FrameLayout playerOverlay;
     int quietResolveGeneration = -1;
@@ -2111,6 +2113,17 @@ public final class MainActivity extends Activity {
                 | LinkageError ignored) {
             // The playback renderer will perform its usual decoder selection on demand.
         }
+    }
+
+    // API 24 callback. Activity's API 26+ overload also forwards here.
+    @Override
+    public void onPictureInPictureModeChanged(boolean inPip) {
+        if (inSystemPip == inPip) return;
+        inSystemPip = inPip;
+        if (playbackControls == null) return;
+        playbackControls.syncSkipCountdownLifecycle();
+        if (playerChrome != null) playerChrome.syncClockViews();
+        else if (touchPlayerGesture != null) touchPlayerGesture.syncRuntimeState();
     }
 
     @Override
@@ -5475,6 +5488,10 @@ public final class MainActivity extends Activity {
         CloudTvTvReceiver.resume(this);
         activeActivity = this;
         foreground = true;
+        // Reconcile a missing exit only after a real PiP entry. On Android 7 this is a Binder call.
+        if (inSystemPip && Build.VERSION.SDK_INT >= 24 && !isInPictureInPictureMode()) {
+            onPictureInPictureModeChanged(false);
+        }
         if (libraryResume != null) {
             Runnable refresh = libraryResume;
             libraryResume = null;
