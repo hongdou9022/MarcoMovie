@@ -52,23 +52,40 @@ final class MobileSearchStats {
                 && network.equals(MobileLineJournal.network(a));
     }
 
-    private static final class Request {
+    static final class Request {
         volatile long elapsed;
-        volatile boolean ignore, timeout, rejected;
+        private volatile boolean ignore, timeout, rejected;
+        private volatile boolean eligible = true;
+
+        SearchCoordinator.Outcome counted(SearchCoordinator.Outcome outcome) {
+            if (!eligible) return null;
+            // The winning deadline can interrupt the worker before the listener runs.
+            if (outcome == SearchCoordinator.Outcome.TIMEOUT) return outcome;
+            if (ignore || outcome == SearchCoordinator.Outcome.BUSY
+                    || outcome == SearchCoordinator.Outcome.VERIFICATION_REQUIRED) return null;
+            if (timeout) return SearchCoordinator.Outcome.TIMEOUT;
+            return rejected ? SearchCoordinator.Outcome.FAILED : outcome;
+        }
 
         private boolean verification(String text) {
-            return text != null && (text.contains("验证码") || text.contains("drpy_verification_required")
-                    || text.contains("HTTP 401") || text.contains("请登录") || text.contains("需要登录"));
+            if (text == null) return false;
+            String message = text.toLowerCase(java.util.Locale.ROOT);
+            return message.contains("验证码") || message.contains("drpy_verification_required")
+                    || message.contains("请登录") || message.contains("需要登录") || message.contains("先登录")
+                    || message.contains("未登录") || message.contains("登录过期")
+                    || message.contains("http 401") || message.contains("login required")
+                    || message.contains("unauthorized");
         }
 
         // Some sites report a challenge together with a syntactically valid empty list.
         // Inspect the envelope, never video titles. Keep the regular parser and UI outcome.
-        List<Cms.Video> parse(String raw) throws Exception {
+        private List<Cms.Video> parse(String raw) throws Exception {
             String body = raw == null ? "" : raw.trim();
             if (body.startsWith("{")) {
                 JSONObject response = new JSONObject(raw);
                 int code = response.optInt("code");
-                ignore = code == 401 || verification(response.optString("msg"))
+                ignore = code == 401 || "drpy_verification_required".equals(response.optString("code"))
+                        || verification(response.optString("msg"))
                         || verification(response.optString("message")) || verification(response.optString("error"));
                 rejected = code < 0 || (code >= 400 && code < 600) || !response.optBoolean("success", true);
                 return Cms.jsonListing(response).videos;
@@ -80,15 +97,18 @@ final class MobileSearchStats {
             return Cms.listing(raw).videos;
         }
 
-        void failed(Exception error) {
+        private void failed(Exception error) {
             Throwable cause = error;
             for (int i = 0; cause != null && i < 12; i++, cause = cause.getCause()) {
                 if (cause instanceof SocketTimeoutException || cause instanceof TimeoutException) {
                     timeout = true;
+                } else if (cause instanceof InterruptedException || cause instanceof InterruptedIOException
+                        || cause instanceof CancellationException) {
+                    // RequestScope publishes cancellation before interrupting a timed-out fetch.
+                    // A source can also interrupt itself before the deadline.
+                    RequestScope scope = RequestScope.current();
+                    if (scope == null || !scope.cancelled) eligible = false;
                 } else if (cause instanceof SearchCoordinator.VerificationRequiredException
-                        || cause instanceof InterruptedException
-                        || cause instanceof InterruptedIOException
-                        || cause instanceof CancellationException
                         || verification(cause.getMessage())
                         || (cause instanceof CatPawHost.DrpySourceException
                             && "drpy_verification_required".equals(
@@ -101,9 +121,10 @@ final class MobileSearchStats {
 
     // Called only on a cache miss, after the engine was acquired. No UI or queue time.
     List<Cms.Video> measure(Cms.Site site, Callable<String> fetch) throws Exception {
-        if (!current()) return Cms.listing(fetch.call()).videos;
         Request request = new Request();
+        request.eligible = current();
         pending.put(site, request);
+        if (!request.eligible) return Cms.listing(fetch.call()).videos;
         long start = System.nanoTime();
         try {
             return request.parse(fetch.call());
@@ -115,22 +136,20 @@ final class MobileSearchStats {
         }
     }
 
-    // The coordinator owns the deadline. Its interrupt may already have reached the runner.
-    void accept(Cms.Site site, SearchCoordinator.Outcome outcome, boolean matched) {
-        Request request = pending.remove(site);
-        if (request == null || outcome == SearchCoordinator.Outcome.BUSY
-                || outcome == SearchCoordinator.Outcome.VERIFICATION_REQUIRED) return;
-        boolean deadline = outcome == SearchCoordinator.Outcome.TIMEOUT;
-        if (!deadline && request.ignore) return;
-        boolean failed = outcome == SearchCoordinator.Outcome.FAILED || request.rejected;
-        boolean timeout = deadline || (failed && request.timeout);
-        long ms = request.elapsed;
+    // Detach at coordinator completion, before queuing UI work. Engine setup and cache
+    // hits have no request, even if the engine becomes available after a deadline.
+    Request take(Cms.Site site) {
+        return pending.remove(site);
+    }
+
+    void accept(Cms.Site site, SearchCoordinator.Outcome counted, long ms, boolean matched) {
+        if (counted == null) return;
         IO.execute(() -> {
             if (!current()) return;
             SharedPreferences p = store();
             Row row = read(p, site);
-            if (timeout) row.timeouts++;
-            else if (failed) row.failures++;
+            if (counted == SearchCoordinator.Outcome.TIMEOUT) row.timeouts++;
+            else if (counted == SearchCoordinator.Outcome.FAILED) row.failures++;
             else {
                 if (matched) row.hits++;
                 else row.empty++;

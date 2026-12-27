@@ -33,7 +33,6 @@ import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.Future;
-import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicLong;
@@ -95,7 +94,6 @@ final class MobileSearchPage {
         final boolean exactMode;
         private final List<Hit> hits = new ArrayList<>();
         private final String normalizedCacheQuery;
-        private final Map<Cms.Site, Long> requestStarts = new ConcurrentHashMap<>();
         private int doneCount;
         private int unavailableCount;
         private String status = "";
@@ -165,8 +163,6 @@ final class MobileSearchPage {
                         && System.currentTimeMillis() - cached.storedAtMs < SITE_SEARCH_CACHE_TTL_MS) {
                     return cached.videos;
                 }
-                // One job per catalog site in this query. Only a real fetch starts a sample.
-                requestStarts.put(site, System.nanoTime());
                 try {
                     return fetch.search(site, query);
                 } catch (com.pilipala.catpaw.CatPawHost.DrpySourceException error) {
@@ -1103,6 +1099,7 @@ final class MobileSearchPage {
         final SearchSession session;
         final Cms.Site site;
         final SearchCoordinator.Outcome outcome;
+        SearchCoordinator.Outcome counted; // May be revoked before UI delivery.
         private final List<Cms.Video> immutable;
         final List<Hit> hits;
         final long elapsedMs;
@@ -1113,15 +1110,16 @@ final class MobileSearchPage {
                 SearchSession session,
                 Cms.Site site,
                 List<Cms.Video> videos,
-                SearchCoordinator.Outcome outcome) {
+                SearchCoordinator.Outcome outcome,
+                MobileSearchStats.Request request) {
             this.session = session;
             this.site = site;
             this.outcome = outcome;
             // SearchCoordinator already filtered, capped and froze this list.
             immutable = videos;
-            Long start = session.requestStarts.remove(site);
-            elapsedMs =
-                    start == null ? -1L : TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - start);
+            // Keep the UI result intact. Only the observed request can update either metric.
+            counted = request == null ? null : request.counted(outcome);
+            elapsedMs = request == null ? -1L : request.elapsed;
             finishedAtMs = System.currentTimeMillis();
             if (videos.isEmpty()) {
                 hits = Collections.emptyList();
@@ -1133,15 +1131,14 @@ final class MobileSearchPage {
         }
 
         private void recordIfRequested() {
-            if (elapsedMs < 0L) return; // Cache hit or never dispatched.
-            boolean succeeded =
-                    outcome == SearchCoordinator.Outcome.RESULT
-                            || outcome == SearchCoordinator.Outcome.EMPTY;
-            if (!succeeded
-                    && outcome != SearchCoordinator.Outcome.FAILED
-                    && outcome != SearchCoordinator.Outcome.TIMEOUT) return;
-            recordSiteSearchMetric(site.key, elapsedMs, succeeded, finishedAtMs);
-            if (shouldCacheSiteSearchResult(immutable)) {
+            if (counted != null) {
+                boolean succeeded = counted == SearchCoordinator.Outcome.RESULT
+                        || counted == SearchCoordinator.Outcome.EMPTY;
+                recordSiteSearchMetric(site.key, elapsedMs, succeeded, finishedAtMs);
+            }
+            // Sampling eligibility does not change the accepted result or refresh cache hits.
+            if (elapsedMs >= 0 && outcome == SearchCoordinator.Outcome.RESULT
+                    && shouldCacheSiteSearchResult(immutable)) {
                 SITE_SEARCH_CACHE.put(
                         session.cacheKey(site), new CachedSiteVideos(finishedAtMs, immutable));
             }
@@ -2642,13 +2639,19 @@ final class MobileSearchPage {
                                     session.cachedRunner(fetch),
                                     (site, videos, outcome) -> {
                                         SiteBatch batch =
-                                                new SiteBatch(session, site, videos, outcome);
+                                                new SiteBatch(session, site, videos, outcome,
+                                                        stats.take(site));
                                         a.ui.post(
                                                 () -> {
                                                     if (a.isFinishing()
                                                             || a.isDestroyed()
                                                             || a.switchingPrivacy) {
                                                         return;
+                                                    }
+                                                    // The account or connection can change while posted.
+                                                    // Check outside SESSION_LOCK, before touching cooldown.
+                                                    if (batch.counted != null && !stats.current()) {
+                                                        batch.counted = null;
                                                     }
                                                     if (deliverRouteBatch(
                                                             batch,
@@ -2662,7 +2665,8 @@ final class MobileSearchPage {
                                                             a.config,
                                                             a.engineEpoch,
                                                             a.generation)) {
-                                                        stats.accept(site, outcome, !batch.hits.isEmpty());
+                                                        stats.accept(site, batch.counted, batch.elapsedMs,
+                                                                !batch.hits.isEmpty());
                                                         persistSiteStatsIfDue(
                                                                 a.mobilePrefs(),
                                                                 a.privateMode,

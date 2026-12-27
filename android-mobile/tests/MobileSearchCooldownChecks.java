@@ -82,9 +82,15 @@ public final class MobileSearchCooldownChecks {
             long token = MobileSearchPage.beginResolution();
             session = MobileSearchPage.startSession(token, term, false, CONFIG, 1, 5, sites.length);
             session.bind(OWNER, token, 5, () -> {});
+            // The synthetic runner stands in for an acquired engine, after the real cache gate.
+            java.util.Map<Cms.Site, MobileSearchStats.Request> started =
+                    new java.util.concurrent.ConcurrentHashMap<>();
             coordinator = new SearchCoordinator(
-                    session.cachedRunner(fetch),
-                    (s, v, o) -> pending.add(new SiteBatch(session, s, v, o)),
+                    session.cachedRunner((site, query) -> {
+                        started.put(site, new MobileSearchStats.Request());
+                        return fetch.search(site, query);
+                    }),
+                    (s, v, o) -> pending.add(new SiteBatch(session, s, v, o, started.remove(s))),
                     timeout, 10000, 32);
             session.coordinator = coordinator;
             coordinator.start(Arrays.asList(sites), term);

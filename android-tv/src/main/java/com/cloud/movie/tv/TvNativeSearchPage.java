@@ -107,9 +107,42 @@ final class TvNativeSearchPage {
         data.write(bytes);
     }
 
+    // Only observed aggregate searches request these private pipe markers. A closed
+    // pipe before STARTED (queue rejection, engine setup) is not a failed search.
+    private static final int STARTED = -1, AUTH = -2, TIMEOUT = -3, CANCELLED = -4;
+
+    static String observed(OutputStream out, java.util.concurrent.Callable<String> search)
+            throws Exception {
+        DataOutputStream data = new DataOutputStream(out);
+        data.writeInt(STARTED);
+        try {
+            return search.call();
+        } catch (Exception failure) {
+            TvSourceCheck.State state = TvSourceCheck.error(failure);
+            if (state == TvSourceCheck.State.AUTH) data.writeInt(AUTH);
+            else if (state == TvSourceCheck.State.TIMEOUT) data.writeInt(TIMEOUT);
+            else if (TvSearchStats.Page.isCancellation(failure)) data.writeInt(CANCELLED);
+            throw failure;
+        }
+    }
+
     static String read(InputStream in) throws IOException {
+        return read(in, null);
+    }
+
+    static String read(InputStream in, TvSearchStats.Page observation) throws IOException {
         DataInputStream data = new DataInputStream(in);
         int length = data.readInt();
+        if (observation != null && length == STARTED) {
+            observation.started();
+            length = data.readInt();
+            if (length == AUTH) observation.error = TvSourceCheck.State.AUTH;
+            if (length == TIMEOUT) observation.error = TvSourceCheck.State.TIMEOUT;
+            if (length == CANCELLED) observation.cancelled = true;
+            // Preserve the original failed handoff, even for a classified exception.
+            if (length == AUTH || length == TIMEOUT || length == CANCELLED)
+                throw new java.io.EOFException();
+        }
         if (length <= 0 || length > Cms.MAX_JSON) throw new IOException("来源未返回有效的搜索页");
         byte[] bytes = new byte[length];
         data.readFully(bytes);

@@ -1,4 +1,4 @@
-'''CT-75. Real mobile coordinator, measurements and sheet callbacks with local fixtures only.'''
+'''CT-75 / CT-84. Real mobile coordinator, measurements and sheet callbacks with local fixtures only.'''
 from pathlib import Path
 import os
 import subprocess
@@ -10,12 +10,25 @@ src = project / 'src/main/java/com/cloud/movie'
 shared = project.parent / 'shared/java/com/pilipala/source'
 jdk = Path(os.environ.get('MARCOMOVIE_JDK') or os.environ['JAVA_HOME']) / 'bin'
 
-# Keep the production cache and session gates in the chain.
+# Compile the production session, cache, delivery gate and full search lambda together.
 search = (src / 'MobileSearchPage.java').read_text('utf8')
-assert search.index('return cached.videos;') < search.index('return fetch.search(site, query);')
-assert search.count('stats.measure(site,') == 1 and 'session.cachedRunner(fetch)' in search
-assert search.count('stats.accept(') == 1
-assert search.index('if (deliverRouteBatch(') < search.index('stats.accept(site, outcome, !batch.hits.isEmpty())')
+
+
+def section(start, end):
+    offset = search.index(start)
+    return search[offset:search.index(end, offset)]
+
+
+page = '\n'.join([
+    section('static final class Hit {', 'static List<Hit> groupConfirmedHits'),
+    section('static final class SearchSession {', '/**\n     * Pure incremental'),
+    section('private static final long SITE_SEARCH_CACHE_TTL_MS', 'static boolean isNonMediaUtilitySite'),
+    section('static boolean shouldCacheSiteSearchResult', 'static long computePerSourceTimeoutMs'),
+    section('static List<Hit> prepareIncomingSiteBatch', 'private static final Object SESSION_LOCK'),
+    section('private static final Object SESSION_LOCK', 'private MobileSearchPage()'),
+    section('static long beginPage()', 'static SearchSession cachedSessionFor'),
+])
+launch = section('final TvSearchContext searchCtx =', 'session.coordinator = coordinator;')
 for name in ['MobileSettingsIndex', 'MobileSettingsScreen']:
     assert 'ms-search-stats' in (src / (name + '.java')).read_text('utf8')
 
@@ -50,8 +63,19 @@ import java.util.*;
 import java.util.concurrent.*;
 import java.util.concurrent.atomic.*;
 import com.cloud.movie.SearchCoordinator.Outcome;
+import java.lang.ref.WeakReference;
+import org.json.JSONObject;
 
 class MainActivity {
+    static class Screen { boolean mobileDetail; }
+    static final ThreadLocal<String> ACTIVE_EXTENSION_SITE_KEY = new ThreadLocal<>();
+    Screen current=new Screen();
+    ArrayDeque<Screen> back=new ArrayDeque<>();
+    int engineEpoch=1, generation=1;
+    SharedPreferences cooldown=new SharedPreferences();
+    SharedPreferences mobilePrefs(){return cooldown;}
+    void beginBackgroundRace(){}
+    void endBackgroundRace(){}
     boolean privateMode, switchingPrivacy, foreground=true;
     Cms.Config config=new Cms.Config();
     String net="private-network";
@@ -65,7 +89,18 @@ class MainActivity {
     boolean isFinishing(){return false;}
     void toast(String message){}
     Ui ui=new Ui();
-    static class Ui { void post(Runnable r){r.run();} }
+    static class Ui {
+        BlockingQueue<Runnable> queue=new LinkedBlockingQueue<>();
+        void post(Runnable r){
+            if(Thread.currentThread().getName().equals("mobile-search-stats")) r.run();
+            else queue.add(r);
+        }
+        Runnable next()throws Exception{
+            Runnable r=queue.poll(5,TimeUnit.SECONDS);
+            if(r==null)throw new AssertionError("missing search callback");
+            return r;
+        }
+    }
 }
 class CloudTvSession {
     static CloudTvSession user=new CloudTvSession();
@@ -76,9 +111,38 @@ class CloudTvSession {
     String ownerAt(long g){return g==epoch?owner:"";}
 }
 class MobileLineJournal { static String network(MainActivity a){return a.net;} }
-class MobileRootShell {static int activeTab=3,TAB_SETTINGS=3,settingsSubPage=1;}
+class MobileRootShell {static int activeTab=3,TAB_SEARCH=1,TAB_SETTINGS=3,settingsSubPage=1;}
 class UiCompat {static boolean isAttached(View view){return view.attached;}}
+class SourceController {
+    static AtomicInteger calls=new AtomicInteger();
+    static Map<Cms.Site,Callable<String>> sources=new HashMap<>();
+    static Callable<String> reply;
+    static boolean failEngine;
+    static SourceEngine engine(MainActivity a,Cms.Site site,TvSearchContext context)throws Exception{
+        Callable<String> fetch=sources.containsKey(site)?sources.get(site):reply;
+        if(failEngine || fetch==null)throw new java.io.IOException("construction");
+        return (SourceEngine)java.lang.reflect.Proxy.newProxyInstance(SourceEngine.class.getClassLoader(),
+                new Class[]{SourceEngine.class},(o,m,args)->{
+                    if(!m.getName().equals("search"))throw new AssertionError(m);
+                    calls.incrementAndGet();
+                    return fetch.call();
+                });
+    }
+}
 class MobileSearchPage {
+    PAGE_METHODS
+    static SearchSession start(MainActivity a,List<Cms.Site> sites,String q,long perSourceTimeoutMs){
+        MainActivity.Screen owner=a.current;
+        long token=beginResolution();
+        SearchSession session=startSession(token,q,false,a.config,a.engineEpoch,a.generation,sites.size(),true);
+        session.bind(owner,token,a.generation,()->{});
+        long sessionTimeoutMs=6000;
+        int poolCap=4;
+        LAUNCH
+        session.coordinator=coordinator;
+        coordinator.start(sites,q);
+        return session;
+    }
     static List<Cms.Site> collectAvailableSearchableSites(MainActivity a,Cms.Config config){return config.sites;}
 }
 class MobileWebsiteDialog {
@@ -116,12 +180,16 @@ class Check {
     }
     static String hit(){return "{\"list\":[{\"vod_id\":\"private-video\",\"vod_name\":\"验证码影片\"}]}";}
     static String empty(){return "{\"list\":[]}";}
+    static void accept(MobileSearchStats stats,Cms.Site s,Outcome outcome,boolean hits){
+        MobileSearchStats.Request req=stats.take(s);
+        if(req!=null)stats.accept(s,req.counted(outcome),req.elapsed,hits);
+    }
     static void run(Cms.Site s,Callable<String> call,long ms,Outcome expected)throws Exception{
         MobileSearchStats stats=new MobileSearchStats(a);
         CountDownLatch done=new CountDownLatch(1);
         AtomicReference<Outcome> result=new AtomicReference<>();
         try(SearchCoordinator c=new SearchCoordinator((source,q)->stats.measure(source,call),(source,items,out)->{
-            result.set(out);stats.accept(source,out,!items.isEmpty());stats.accept(source,out,true);
+            result.set(out);accept(stats,source,out,!items.isEmpty());accept(stats,source,out,true);
             done.countDown();
         },ms,6000)){
             c.start(Collections.singletonList(s),"private-keyword");
@@ -135,6 +203,131 @@ class Check {
         list.pick.run(null,a.config.sites.indexOf(s));
         MobileWebsiteDialog.shown.reset.run(null,0);
         return MobileBottomSheet.confirm;
+    }
+    static int failures(Cms.Site site){
+        JSONObject data=new JSONObject(a.cooldown.getString("mobile_site_search_stats_v1","{}"));
+        return data.has(site.key)?data.getJSONObject(site.key).optInt("f"):0;
+    }
+    static MobileSearchPage.SearchSession dispatch(Cms.Site s,String q,Callable<String> reply)throws Exception{
+        SourceController.reply=reply;
+        MobileSearchPage.SearchSession session=MobileSearchPage.start(a,Collections.singletonList(s),q,2500);
+        a.ui.next().run();
+        check(session.isComplete(),"accepted");
+        return session;
+    }
+    static void integrated()throws Exception{
+        MobileRootShell.activeTab=MobileRootShell.TAB_SEARCH;
+        Cms.Site x=site("integration");
+        SourceController.failEngine=true;
+        MobileSearchPage.SearchSession noEngine=dispatch(x,"no engine",Check::hit);
+        SourceController.failEngine=false;
+        int construction=failures(x);
+        check(noEngine.unavailableCount()==1 && SourceController.calls.get()==0 && read(x).total()==0,"no request");
+        dispatch(x,"exception",()->{throw new java.io.IOException();});
+        int exception=failures(x);
+        dispatch(x,"bad",()->"{\"code\":503,\"list\":[]}");
+        int bad=failures(x);
+        dispatch(x,"auth",()->"{\"msg\":\"需要验证码\",\"list\":[]}");
+        int auth=failures(x);
+        dispatch(x,"cancel",()->{throw new CancellationException();});
+        int cancelled=failures(x);
+        System.out.println("CT84 mobile: construction/io/503/auth/cancel cooldown="+construction+"/"+exception+
+                "/"+bad+"/"+auth+"/"+cancelled+" calls="+SourceController.calls+" samples="+read(x).total());
+        check(construction==0 && exception==1 && bad==2 && auth==2 && cancelled==2 && read(x).failures==2,
+                "only two dispatched failures; challenge and cancellation preserve cooldown");
+        dispatch(x,"login",()->"{\"message\":\"请先登录\",\"list\":[]}");
+        dispatch(x,"challenge",()->"{\"code\":\"drpy_verification_required\",\"list\":[]}");
+        System.out.println("login/token samples="+read(x).total()+" cooldown="+failures(x));
+        check(read(x).total()==2 && failures(x)==2,"explicit verification envelopes excluded");
+
+        dispatch(x,"broken",()->"{bad");
+        dispatch(x,"socket",()->{throw new java.net.SocketTimeoutException();});
+        check(failures(x)==4 && read(x).timeouts==1 && read(x).failures==3,"parser and timeout");
+        dispatch(x,"empty",Check::empty);
+        check(failures(x)==0 && read(x).empty==1,"real empty recovers cooldown");
+        dispatch(x,"not the title",Check::hit);
+        check(read(x).empty==2 && read(x).hits==0,"exact filter before counting");
+        check(dispatch(x,"验证码影片",Check::hit).hasHits() && read(x).hits==1,"title is not an envelope");
+        int before=SourceController.calls.get();
+        check(dispatch(x,"验证码影片",Check::empty).hasHits() && SourceController.calls.get()==before
+                && read(x).total()==7,"cache preserves hits without sampling");
+        check(dispatch(x,"partial",()->"{\"success\":false,\"list\":[{\"vod_id\":\"v\",\"vod_name\":\"partial\"}]}")
+                .hasHits() && read(x).failures==4 && failures(x)==1,"retain items on explicit error");
+        List<Cms.Site> one=Collections.singletonList(x);
+        SourceController.reply=Check::empty;
+        MobileSearchPage.start(a,one,"old",2500);
+        Runnable old=a.ui.next();
+        dispatch(x,"new",()->{throw new java.io.IOException();});
+        old.run();
+        check(read(x).total()==9 && failures(x)==2,"old queued success cannot overwrite new failure");
+        MobileSearchPage.SearchSession stopped=MobileSearchPage.start(a,one,"stopped",2500);
+        Runnable done=a.ui.next();
+        stopped.stop();done.run();
+        check(read(x).total()==9 && failures(x)==2,"cancelled while queued");
+        dispatch(x,"network",()->{a.net="another";return empty();});
+        check(read(x).total()==0,"no new connection sample");
+        a.net="private-network";
+        dispatch(x,"generation",()->{user.epoch++;return empty();});
+        check(read(x).total()==9 && failures(x)==2,"scope changed before result");
+        SourceController.reply=Check::empty;
+        MobileSearchPage.start(a,one,"held",2500);
+        Runnable held=a.ui.next();a.net="other";held.run();
+        check(read(x).total()==0,"held result cannot move connections");
+        a.net="private-network";
+        check(read(x).total()==9 && failures(x)==2,"connection changed before UI acceptance");
+        CountDownLatch release=new CountDownLatch(1),returned=new CountDownLatch(1);
+        SourceController.reply=()->{
+            try{release.await(5,TimeUnit.SECONDS);}catch(InterruptedException ignored){release.await(5,TimeUnit.SECONDS);}
+            returned.countDown();return hit();
+        };
+        MobileSearchPage.start(a,one,"late",300);
+        a.ui.next().run();
+        int sent=SourceController.calls.get();
+        try{
+            check(dispatch(x,"busy",Check::empty).unavailableCount()==1 && SourceController.calls.get()==sent,
+                    "busy retry did not call search");
+        }finally{release.countDown();}
+        check(returned.await(5,TimeUnit.SECONDS) && read(x).timeouts==2 && failures(x)==3,
+                "late result and busy retry did not double charge");
+        Cms.Site intr=site("intr");
+        dispatch(intr,"interrupted",()->{Thread.currentThread().interrupt();throw new InterruptedException();});
+        check(read(intr).total()==0 && failures(intr)==0,"interrupted engine is not a deadline");
+        mixed();
+        MobileRootShell.activeTab=MobileRootShell.TAB_SETTINGS;
+        MobileSearchStatsSheet.show(a,new View());io(()->null);
+        MobileWebsiteDialog.shown.pick.run(null,a.config.sites.size()-1);
+        check(MobileWebsiteDialog.shown.reset==null && MobileWebsiteDialog.shown.text.contains("未发起")
+                && MobileWebsiteDialog.shown.text.contains("需验证"),"unsampled detail explains exclusions");
+    }
+    static void mixed()throws Exception{
+        List<Cms.Site> sites=new ArrayList<>();
+        org.json.JSONArray items=new org.json.JSONArray();
+        for(int i=0;i<7;i++)items.put(new JSONObject().put("vod_id","v"+i).put("vod_name","sample"));
+        String raw=new JSONObject().put("list",items).toString();
+        for(int i=0;i<23;i++){
+            Cms.Site s=site("mixed-"+i);sites.add(s);
+            Callable<String> fetch=()->raw;
+            if(i==17)fetch=Check::empty;
+            if(i==18)fetch=()->{throw new java.io.IOException();};
+            if(i==19)fetch=()->"{}";
+            if(i==20)fetch=()->{throw new java.net.SocketTimeoutException();};
+            if(i==21)fetch=()->{throw new com.pilipala.catpaw.CatPawHost.DrpySourceException();};
+            if(i==22)fetch=null;
+            SourceController.sources.put(s,fetch);
+        }
+        int before=SourceController.calls.get();
+        MobileSearchPage.SearchSession round=MobileSearchPage.start(a,sites,"sample",2500);
+        for(Cms.Site s:sites)a.ui.next().run();
+        long samples=0;
+        for(int i=0;i<sites.size();i++){
+            MobileSearchStats.Row row=read(sites.get(i));
+            samples+=row.total();
+            check(row.total()==(i<21?1:0) && row.hits==(i<17?1:0),"mixed source "+i);
+        }
+        int calls=SourceController.calls.get()-before;
+        check(round.isComplete() && round.unavailableCount()==5 && round.snapshotHits().size()==119
+                && calls==22 && samples==21,"23 callbacks, 22 requests, 21 samples");
+        System.out.println("CT84 mobile mixed: "+round.status()+" requests="+calls+" samples="+samples);
     }
     public static void main(String[] args)throws Exception{
         check(MobileSettingsIndex.hasUniqueKeys(),"settings key uniqueness");
@@ -160,8 +353,8 @@ class Check {
         check(!saved.contains("private-") && !saved.contains("同名"),"anonymous aggregates only");
 
         MobileSearchStats round=new MobileSearchStats(a);
-        round.accept(x,Outcome.RESULT,true); // cached batch
-        round.measure(x,Check::hit);round.accept(x,Outcome.BUSY,false);
+        accept(round,x,Outcome.RESULT,true); // cached batch
+        round.measure(x,Check::hit);accept(round,x,Outcome.BUSY,false);
         round.measure(x,Check::hit); // session rejected the batch
         run(x,()->{throw new SearchCoordinator.VerificationRequiredException();},2500,Outcome.VERIFICATION_REQUIRED);
         run(x,()->{throw new com.pilipala.catpaw.CatPawHost.DrpySourceException();},2500,Outcome.FAILED);
@@ -172,7 +365,7 @@ class Check {
         AtomicInteger callbacks=new AtomicInteger();
         try(SearchCoordinator c=new SearchCoordinator((s,q)->round.measure(s,()->{
             started.countDown();try{Thread.sleep(5000);}finally{exit.countDown();}return hit();
-        }),(s,v,o)->{callbacks.incrementAndGet();round.accept(s,o,true);})){
+        }),(s,v,o)->{callbacks.incrementAndGet();accept(round,s,o,true);})){
             c.start(Collections.singletonList(x),"private-keyword");
             check(started.await(3,TimeUnit.SECONDS),"started");
         }
@@ -201,7 +394,7 @@ class Check {
         run(x,Check::empty,2500,Outcome.EMPTY);first.run();
         check(read(x).empty==1,"old confirmation after identical replacement");
         MobileSearchStats delayed=new MobileSearchStats(a);
-        delayed.measure(x,Check::hit);a.net="private-network-2";delayed.accept(x,Outcome.RESULT,true);
+        delayed.measure(x,Check::hit);a.net="private-network-2";accept(delayed,x,Outcome.RESULT,true);
         check(read(x).total()==1,"late result cannot move networks");
         a.net="private-network";
         check(read(x).total()==1,"late result cannot write after switching connections");
@@ -213,20 +406,21 @@ class Check {
         run(y,()->"<html>Bad Gateway</html>",2500,Outcome.EMPTY);
         check(read(y).failures==2,"invalid responses do not inflate successes");
         MobileSearchStats exact=new MobileSearchStats(a);
-        exact.measure(x,Check::hit);exact.accept(x,Outcome.RESULT,false);
+        exact.measure(x,Check::hit);accept(exact,x,Outcome.RESULT,false);
         check(read(x).hits==0 && read(x).empty==2,"filtered items count as empty");
         a.privateMode=true;
         check(!new MobileSearchStats(a).current(),"private scope");
         a.privateMode=false;a.net=null;
         check(!new MobileSearchStats(a).current(),"unknown connection");
+        a.net="private-network";integrated();
         a.net="large-catalog";
         MobileSearchStats many=new MobileSearchStats(a);
         Cms.Site last=null;
         for(int i=0;i<4100;i++){
-            last=site("bulk-"+i);many.measure(last,Check::empty);many.accept(last,Outcome.EMPTY,false);
+            last=site("bulk-"+i);many.measure(last,Check::empty);accept(many,last,Outcome.EMPTY,false);
         }
         check(read(last).empty==1 && a.data.getAll().size()<=4096,"bounded store retains latest source");
-        System.out.println("PASS CT75 mobile ("+checks+")\n"+row.summary());
+        System.out.println("PASS CT75/84 mobile ("+checks+")\n"+row.summary());
     }
 }
 '''
@@ -238,9 +432,9 @@ with tempfile.TemporaryDirectory(dir=build, prefix='ct75-') as d:
         path = work / (name + '.java')
         path.parent.mkdir(parents=True, exist_ok=True)
         path.write_text('package ' + name.rsplit('/', 1)[0].replace('/', '.') + ';\n' + code, 'utf8')
-    (work / 'Check.java').write_text(probe, 'utf8')
+    (work / 'Check.java').write_text(probe.replace('PAGE_METHODS',page).replace('LAUNCH',launch), 'utf8')
     jar = ensure_json_jar()
-    names = 'Cms ProxyAddress RequestScope SourceEngine HttpT4Engine LibraryWire SearchCoordinator MobileSettingsIndex MobileSearchStats MobileSearchStatsSheet'
+    names = 'Cms ProxyAddress RequestScope SourceEngine HttpT4Engine LibraryWire SearchCoordinator SearchRanking EpisodeNameCleaner SearchVariants TvSearchContext MobileSettingsIndex MobileSearchStats MobileSearchStatsSheet'
     sources = [src / (name + '.java') for name in names.split()]
     subprocess.run([jdk / 'javac', '-encoding', 'UTF-8', '--release', '8', '-cp', jar, '-d', work,
                     shared / 'Json.java', shared / 'Warehouse.java', *sources, *work.rglob('*.java')], check=True)

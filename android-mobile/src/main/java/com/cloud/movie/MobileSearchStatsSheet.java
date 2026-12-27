@@ -54,8 +54,8 @@ final class MobileSearchStatsSheet {
     private void detail(MobileSearchStats.Row row, String label) {
         if (!current()) return;
         MobileWebsiteDialog detail = new MobileWebsiteDialog(a).setTitle("搜索源统计")
-                .setMessage(label + "\n\n空结果也算响应成功。耗时只计成功响应。"
-                        + "缓存、取消和需验证的请求不计入统计。")
+                .setMessage(label + "\n\n有效空结果算响应成功，耗时只计成功响应。"
+                        + "未发起搜索（如繁忙、引擎未就绪）、缓存、取消和需验证均不计。")
                 .setPositiveButton("返回列表", (d, w) -> { if (current()) load(); });
         if (row.total() > 0) {
             detail.setNeutralButton("重置此源统计", (d, w) -> {
