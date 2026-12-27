@@ -588,6 +588,9 @@ public final class MainActivity extends Activity {
     boolean reduced, prepared, playing, foreground;
     int generation;
     int fullscreenPlaybackSession;
+    final MobilePlayerPreparation fullscreenPreparation = new MobilePlayerPreparation();
+    Runnable fullscreenClock;
+    boolean playbackTicksPaused;
     PlaybackController.InlineReturn fullscreenInlineReturn;
     PlaybackController.LivePlayerHandoff pendingLiveHandoff;
     String inlineReturnLeaseId = "";
@@ -4672,6 +4675,7 @@ public final class MainActivity extends Activity {
         activeActivity = this;
         foreground = true;
         if (windowTracker != null) windowTracker.start();
+        PlaybackController.pausePlaybackTicks(this, false);
         if (player != null) player.onSurfaceVisibilityChanged(true);
         if (inlinePlayer != null) inlinePlayer.onActivityStart();
         MobileFloatingMiniPlayer.onActivityStart(this);
@@ -5136,6 +5140,7 @@ public final class MainActivity extends Activity {
         // fires when the Activity becomes invisible (PiP dismissed via X, screen locked, or
         // backgrounded without PiP). Never treat stale isInPictureInPictureMode() as keepBgPlay.
         boolean keepBgPlay = mobilePrefs().getBoolean(Prefs.BACKGROUND_PLAY, false);
+        PlaybackController.pausePlaybackTicks(this, !keepBgPlay || isFinishing());
         if (!isTvDevice() && (!keepBgPlay || isFinishing())) {
             MobileLivePage.onPageExit();
             MobileLivePage.releasePendingReturnHandoff();

@@ -953,7 +953,9 @@ public final class MainActivity extends Activity {
     TvQrLogin tvLogin;
     TvAccountPage tvAccountPage;
     int generation;
-    int playbackSessionId;
+    volatile int playbackSessionId;
+    FutureTask<Void> playerInit;
+    Runnable playbackClock;
     PlaybackController.StoppedPlayback stoppedTvPlayback;
     int blackScreenRecoveryCount;
     PlaybackOutputState playbackOutputState;
@@ -5634,6 +5636,7 @@ public final class MainActivity extends Activity {
         closeEngines();
         cancelArtwork();
         cancelPageRequests();
+        pageWorker.shutdownNow();
         details.shutdownNow();
         if (startupSourceThread != null) startupSourceThread.interrupt();
         worker.shutdownNow();

@@ -216,9 +216,9 @@ final class MobilePlayerOverlay {
             new Runnable() {
                 @Override
                 public void run() {
-                    if (closed || a.isFinishing() || a.playbackLayer == null) return;
+                    if (closed || a.playbackTicksPaused || a.isFinishing() || a.playbackLayer == null) return;
                     updateHudAndMiniBar();
-                    a.ui.postDelayed(this, 1000);
+                    if (!closed && !a.playbackTicksPaused) a.ui.postDelayed(this, 1000);
                 }
             };
 
@@ -1023,7 +1023,12 @@ final class MobilePlayerOverlay {
             }
         }
 
-        a.ui.post(pulse);
+        syncPulse();
+    }
+
+    void syncPulse() {
+        a.ui.removeCallbacks(pulse);
+        if (!closed && !a.playbackTicksPaused) a.ui.post(pulse);
     }
 
     private TextView makeTelemetryText(float sizeSp, int color, boolean tvClockStyle) {
