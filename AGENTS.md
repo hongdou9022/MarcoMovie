@@ -2,6 +2,8 @@
 
 ## CloudTV 客户端升级项目记忆（2026-12-27）
 
+- [CT-100～103 合并复测](docs/client-upgrade/android-library/ct100-103.md)合至 `fadf3c5a`。手机、平板与 TV 分别修正固定弹幕满轨和收藏等锁、覆盖。236 组回归与 16 项制包预检通过，旧电视首页另见 [CT-74～81](docs/client-upgrade/android-library/ct74-81.md)。两台 MuMu 在隔离站完成收藏互通。接续 CT-104、105 的空列表指引与 TV 直达播放收藏。见[待办](docs/client-upgrade/android-library/TODO.md)及[真机清单](docs/client-upgrade/android-library/待验证.md)。CT-51、52 独立，原 8787 和未决冲突保留。
+
 - [CT-94～99](docs/client-upgrade/android-library/ct94-99.md) 合至 `b3cc1572`。两台 ARM32 镜像各 54 次方向切换、3 次长按、4 次进程重启和 11 项移动端布局通过。播放恢复另用注入条件验证。212 组主机回归、16 项预检通过。待测[家庭电视](docs/client-upgrade/android-library/待验证.md)，下轮分端复查固定弹幕、点播和网盘收藏。
 
 - [CT-89～93](docs/client-upgrade/android-library/ct89-93.md) 合入 `570d8d6f`。163 组主机入口含一次夹具修正后复测，16 项预检。两台 ARM32 镜像各 54 次方向切换、3 次长按和 11 次移动端短窗布局。MuMu 的上一版合成媒体长播、同集再看和本轮直播撤源恢复分开记录。旧电视首页锁环已修，播放中的模拟器音频耗尽另列 CT-97，真机见待验证。
