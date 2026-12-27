@@ -52,6 +52,7 @@ final class PlaybackControls {
     final Cms.Site site;
     final Cms.Video video;
     final Cms.Episode resolved;
+    final TvScopedFavorite.Selection favoriteSelection = new TvScopedFavorite.Selection();
     boolean playWhenPrepared = true;
     final LinearLayout dockOverlay;
     final SeekBar timeline;
@@ -7314,6 +7315,7 @@ final class PlaybackControls {
     }
 
     void more(int initialFocusActionIndex) {
+        if (site == null) return;
         if (LiveController.isTvLivePlayback(a)) {
             moreLiveSettings(initialFocusActionIndex, () -> TvLiveQuickPanel.show(a));
             return;
@@ -7505,6 +7507,7 @@ final class PlaybackControls {
         String decLabel = decMode == 1 ? "硬件解码" : (decMode == 2 ? "软件优先" : "自动");
         int outMode = a.prefs.getInt(Prefs.VIDEO_OUTPUT, 0);
         String outLabel = outMode == 0 ? "保真输出" : "兼容输出";
+        TvPlayerFavorite favorite = TvPlayerFavorite.create(this);
 
         if (a.isTvDevice()) {
             List<TvPlayerMoreSheet.Item> epItems = new ArrayList<>();
@@ -7529,6 +7532,12 @@ final class PlaybackControls {
                 boolean following=new TvSeries(a).followed(video)!=null;
                 epItems.add(TvPlayerMoreSheet.Item.action(tIdx++,following?"管理追剧":"加入追剧",
                         "每周排期与新集检查",this::editSeries));
+            }
+            TvPlayerMoreSheet.Item favoriteItem = null;
+            if (favorite != null) {
+                favoriteItem = TvPlayerMoreSheet.Item.pendingAction(
+                        tIdx++, TvPlayerFavorite.LOADING, "请稍候", favorite);
+                epItems.add(favoriteItem);
             }
             final int tvRestartIdx = tIdx++;
             epItems.add(
@@ -7801,6 +7810,7 @@ final class PlaybackControls {
                 }
             }
             showAppleTvMoreSheet("播放设置", sheetSub, tvSections, initialFocusActionIndex);
+            if (favoriteItem != null) favorite.bind(activeDialog, favoriteItem::updateLabels);
             return;
         }
 
@@ -7827,6 +7837,11 @@ final class PlaybackControls {
             boolean following=new TvSeries(a).followed(video)!=null;
             rows.add(PlayerBubble.Row.item(idx++,following?"管理追剧":"加入追剧",false));
             actions.add(this::editSeries);
+        }
+        final int favoriteRow = rows.size(), favoriteIndex = idx;
+        if (favorite != null) {
+            rows.add(PlayerBubble.Row.itemWithKey(idx++, "favorite", TvPlayerFavorite.LOADING, false, false));
+            actions.add(favorite);
         }
         final int restartIdx = idx++;
         rows.add(PlayerBubble.Row.item(restartIdx, "从头重播（本集）", false));
@@ -7976,19 +7991,14 @@ final class PlaybackControls {
                 initialFocusActionIndex >= 0 && initialFocusActionIndex < actions.size()
                         ? initialFocusActionIndex
                         : 0;
-        showStructuredBubble(
-                "更多",
-                "",
-                rows,
-                safeFocus,
-                i -> {
-                    if (i >= 0 && i < actions.size()) {
-                        actions.get(i).run();
-                    }
-                },
-                "",
-                true,
-                null);
+        PlayerBubble.IntAction choose = i -> {
+            if (i >= 0 && i < actions.size()) actions.get(i).run();
+        };
+        showStructuredBubble("更多", "", rows, safeFocus, choose, "", true, null);
+        if (favorite != null) favorite.bind(activeDialog, (label, detail) -> {
+            rows.set(favoriteRow, PlayerBubble.Row.itemWithKey(favoriteIndex, "favorite", label, false, false));
+            updateStructuredBubble(activeDialog, "更多", "", rows, choose);
+        });
     }
 
     void moreLiveSettings(int selected, Runnable onCancelBack) {

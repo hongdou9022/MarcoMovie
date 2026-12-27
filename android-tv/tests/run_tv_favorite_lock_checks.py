@@ -19,7 +19,7 @@ def section(code, start, stop):
     return code[pos:code.index(stop, pos)]
 
 
-def run(before):
+def run(before, extend=None):
     def read(name):
         path = SRC / (name + ".java")
         if before:
@@ -56,6 +56,9 @@ def run(before):
                        .replace("void show() {}", "static int shows; void show() {shows++;}")))
     files = ["Favorites", "TvScopedFavorite", "TvScopedLibrary", "WorkerPreferences",
              "TvLibraryPreferences", "TvSearchContext", "LibraryWire"]
+    main = "TvFavoriteLockProbe"
+    if extend:
+        source, main = extend(source)
     with tempfile.TemporaryDirectory(prefix="tv-favorite-") as folder:
         out = Path(folder)
         for name in files:
@@ -73,7 +76,7 @@ public class Looper {
         bin_dir = resolve_jdk_bin()
         subprocess.run([bin_dir / ("javac" + SUFFIX), "--release", "8", "-encoding", "UTF-8",
                         "-cp", cp, "-d", out, *out.glob("*.java")], check=True)
-        subprocess.run([bin_dir / ("java" + SUFFIX), "-cp", cp, "com.cloud.movie.tv.TvFavoriteLockProbe",
+        subprocess.run([bin_dir / ("java" + SUFFIX), "-cp", cp, "com.cloud.movie.tv." + main,
                         "base" if before else "current"], check=True, cwd=out, timeout=45)
 
 

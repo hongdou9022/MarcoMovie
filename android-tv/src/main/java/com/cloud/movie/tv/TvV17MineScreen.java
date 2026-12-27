@@ -528,7 +528,7 @@ final class TvV17MineScreen {
         a.gap(a.body, 10);
 
         if (favorites.isEmpty()) {
-            renderEmptyBanner("在影片详情页点击「收藏」即可把心仪影片收录到这里");
+            renderEmptyBanner("点播时，打开「更多 → 剧集与时间」，选择「加入收藏」。");
             return;
         }
 
