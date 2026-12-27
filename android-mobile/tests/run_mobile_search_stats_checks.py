@@ -303,6 +303,33 @@ class Check {
         check(MobileWebsiteDialog.shown.reset==null && MobileWebsiteDialog.shown.text.contains("未发起")
                 && MobileWebsiteDialog.shown.text.contains("需验证"),"unsampled detail explains exclusions");
     }
+    // A coordinator RESULT can contain cards even when the response was rejected.
+    static void retryWithCards(String label,Callable<String> first,long failures,boolean reuse)throws Exception{
+        Cms.Site s=site(label);
+        String query="验证码影片";
+        check(dispatch(s,query,first).hasHits(),label+" keeps the first cards");
+        a.net="private-network";
+        MobileSearchStats.Row row=read(s);
+        check(row.total()==failures && row.failures==failures,label+" samples");
+        int before=SourceController.calls.get();
+        boolean hit=dispatch(s,query,Check::empty).hasHits();
+        check(hit==reuse && SourceController.calls.get()-before==(reuse?0:1),label+" cache retry");
+    }
+    static void cacheChecks()throws Exception{
+        MobileRootShell.activeTab=MobileRootShell.TAB_SEARCH;
+        retryWithCards("partial",()->new JSONObject(hit()).put("success",false).toString(),1,false);
+        retryWithCards("unavailable",()->new JSONObject(hit()).put("code",503).toString(),1,false);
+        retryWithCards("login",()->new JSONObject(hit()).put("code",401).toString(),0,false);
+        retryWithCards("challenge",()->new JSONObject(hit()).put("code","drpy_verification_required").toString(),0,false);
+        retryWithCards("captcha",()->new JSONObject(hit()).put("msg","请输入验证码").toString(),0,false);
+        retryWithCards("interrupted-hit",()->{Thread.currentThread().interrupt();return hit();},0,false);
+        retryWithCards("changed",()->{a.net="another";return hit();},0,false);
+        // A missing network snapshot disables sampling, not successful searches.
+        a.net=null;
+        retryWithCards("unknown-error",()->new JSONObject(hit()).put("code",503).toString(),0,false);
+        a.net=null;
+        retryWithCards("unknown-ok",Check::hit,0,true);
+    }
     static void mixed()throws Exception{
         List<Cms.Site> sites=new ArrayList<>();
         org.json.JSONArray items=new org.json.JSONArray();
@@ -416,7 +443,7 @@ class Check {
         check(!new MobileSearchStats(a).current(),"private scope");
         a.privateMode=false;a.net=null;
         check(!new MobileSearchStats(a).current(),"unknown connection");
-        a.net="private-network";integrated();
+        a.net="private-network";integrated();cacheChecks();
         a.net="large-catalog";
         MobileSearchStats many=new MobileSearchStats(a);
         Cms.Site last=null;

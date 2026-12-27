@@ -57,6 +57,11 @@ final class MobileSearchStats {
         private volatile boolean ignore, timeout, rejected;
         private volatile boolean eligible = true;
 
+        // A valid response can still be cached when the network is unknown at dispatch.
+        boolean acceptsResult() {
+            return !ignore && !timeout && !rejected;
+        }
+
         SearchCoordinator.Outcome counted(SearchCoordinator.Outcome outcome) {
             if (!eligible) return null;
             // The winning deadline can interrupt the worker before the listener runs.
@@ -124,10 +129,12 @@ final class MobileSearchStats {
         Request request = new Request();
         request.eligible = current();
         pending.put(site, request);
-        if (!request.eligible) return Cms.listing(fetch.call()).videos;
         long start = System.nanoTime();
         try {
-            return request.parse(fetch.call());
+            List<Cms.Video> videos = request.parse(fetch.call());
+            // An interrupted engine can return partial items instead of throwing.
+            if (Thread.currentThread().isInterrupted()) request.ignore = true;
+            return videos;
         } catch (Exception error) {
             request.failed(error);
             throw error;
