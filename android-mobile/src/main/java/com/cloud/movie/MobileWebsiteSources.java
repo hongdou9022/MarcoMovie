@@ -46,6 +46,10 @@ final class MobileWebsiteSources {
         String next = startupSelection(cfg, owner, gen, prior, skipped);
         if(!prior.equals(next))state(a).edit().putString(owner,next).apply();
         boolean changed=a.config!=null && (cfg==null||!java.util.Objects.equals(a.config.raw,cfg.raw));
+        if (cfg != null) {
+            cfg.liveOwner = owner;
+            cfg.liveGeneration = gen;
+        }
         boolean liveChanged = changed || (a.config == null && cfg != null);
         a.config=cfg;a.configOrigin="";a.cloudCatalogLabel=label;
         if(changed){if(a.player!=null&&a.cloudPlayingManaged&&!CloudTvManagedSites.playable(a,a.cloudPlayingSite))a.releasePlayer();a.closeEngines();}

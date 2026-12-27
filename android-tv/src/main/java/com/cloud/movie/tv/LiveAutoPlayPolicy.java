@@ -168,8 +168,8 @@ final class LiveAutoPlayPolicy {
 
     static boolean matchesSource(LiveCatalog.Source source, LiveLineMemory.LastSuccessRecord record) {
         if (record == null || source == null) return false;
-        return record.sourceScopeDigest.equals(LiveLineMemory.sourceScopeDigest(source.selectionKey()))
-                || (!source.selectionKey().equals(source.legacySelectionKey())
+        return record.sourceScopeDigest.equals(LiveLineMemory.sourceScopeDigest(source.playbackKey()))
+                || (source.subscription == null && !source.selectionKey().equals(source.legacySelectionKey())
                 && record.sourceScopeDigest.equals(LiveLineMemory.sourceScopeDigest(source.legacySelectionKey())));
     }
 

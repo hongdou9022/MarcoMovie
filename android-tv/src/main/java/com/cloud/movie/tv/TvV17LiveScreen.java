@@ -221,7 +221,7 @@ final class TvV17LiveScreen {
                                 sources,
                                 a.privateMode
                                         ? ""
-                                        : a.prefs.getString(Prefs.LIVE_LAST_SOURCE_URL, ""));
+                                        : LivePreferences.channelState(a).getString(Prefs.LIVE_LAST_SOURCE_URL, ""));
             }
         }
         pageRoot = a.root;
@@ -723,8 +723,9 @@ final class TvV17LiveScreen {
         String legacyKey = "";
         if (shouldResolveRemembered && source != null && !a.privateMode) {
             LiveLineMemory memory = LiveController.lineMemory(a);
-            legacyKey = memory.lastChannel(source.selectionKey());
-            if (legacyKey.isEmpty() && !source.selectionKey().equals(source.legacySelectionKey()))
+            legacyKey = memory.lastChannel(source.playbackKey());
+            if (source.subscription == null && legacyKey.isEmpty()
+                    && !source.selectionKey().equals(source.legacySelectionKey()))
                 legacyKey = memory.lastChannel(source.legacySelectionKey());
         }
         return new PrepareInput(
@@ -952,7 +953,7 @@ final class TvV17LiveScreen {
         adapter.flushOrder();
         resetReorder();
         if (!a.privateMode) {
-            a.prefs.edit().putString(Prefs.LIVE_LAST_SOURCE_URL, source.selectionKey()).apply();
+            LivePreferences.channelState(a).edit().putString(Prefs.LIVE_LAST_SOURCE_URL, source.selectionKey()).apply();
         }
         final int serial = ++loadSerial;
         final int expectedGen = a.generation;

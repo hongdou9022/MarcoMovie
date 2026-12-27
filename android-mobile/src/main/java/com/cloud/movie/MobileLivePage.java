@@ -347,6 +347,7 @@ final class MobileLivePage {
 
     static String sourceStorageKey(LiveCatalog.Source source) {
         if (source == null) return "";
+        if (!source.channelMemoryKey.isEmpty()) return source.channelMemoryKey;
         String url = source.selectionKey().trim();
         if (!url.isEmpty()) return url;
         String name = source.name == null ? "" : source.name.trim();
@@ -454,18 +455,18 @@ final class MobileLivePage {
             return;
         }
         String key = sourceStorageKey(source);
-        if (key.isEmpty()) return;
+        if (key.isEmpty() || !LiveController.currentChoice(a, source)) return;
         String gName = group != null && group.name != null ? group.name : "";
         String stUrl = stream != null && stream.url != null ? stream.url : "";
         int stIdx =
                 stream != null && channel.streams != null
                         ? Math.max(0, channel.streams.indexOf(stream))
                         : 0;
-        String prev = a.prefs.getString(Prefs.LIVE_LAST_CHANNEL_MAP, "");
+        android.content.SharedPreferences memory = LiveController.channelPreferences(a);
+        String prev = memory.getString(Prefs.LIVE_LAST_CHANNEL_MAP, "");
         String next =
                 upsertLastChannelJson(prev, key, gName, groupIndex, channel.name, stUrl, stIdx);
-        a.prefs
-                .edit()
+        memory.edit()
                 .putString(Prefs.LIVE_LAST_CHANNEL_MAP, next)
                 .putString(Prefs.LIVE_LAST_SOURCE_URL, source.selectionKey())
                 .apply();
@@ -474,7 +475,9 @@ final class MobileLivePage {
     static LiveRelayoutState readLastChannelState(
             MainActivity a, List<LiveCatalog.Source> sources, LiveCatalog.Source source) {
         if (a == null || a.privateMode || a.prefs == null || source == null) return null;
-        return rememberedChannel(a.prefs.getString(Prefs.LIVE_LAST_CHANNEL_MAP, ""), sources, source);
+        if (!LiveController.currentChoice(a, source)) return null;
+        return rememberedChannel(LiveController.channelPreferences(a).getString(
+                Prefs.LIVE_LAST_CHANNEL_MAP, ""), sources, source);
     }
 
     static LiveRelayoutState rememberedChannel(
@@ -547,11 +550,11 @@ final class MobileLivePage {
     static void onWebsiteSourcesChanged(MainActivity a) {
         // The subscription observer refreshes the home shell after installation.
         if (a.current != null && a.current.home && MobileRootShell.activeTab == MobileRootShell.TAB_LIVE) {
-            captureForRelayout();
             onPageExit();
             a.liveSession = null;
         }
-        releasePendingReturnHandoff();
+        // A relayout refers to the previous publication. Restore only a bound successful channel.
+        clearRelayoutState();
     }
 
     static void onPageExit() {
@@ -1667,7 +1670,7 @@ final class MobileLivePage {
                     final int myPreviewSeq = previewSeq[0];
                     final LiveCatalog.Channel ch = curChannel[0];
                     final LiveCatalog.Stream st = curStream[0];
-                    if (ch == null || st == null) return;
+                    if (ch == null || st == null || !LiveController.currentChoice(a, curSource[0])) return;
                     final LiveController.PreviewTarget target =
                             LiveController.resolvePreviewStream(a, ch, st);
                     if (target != null && target.stream != null) {
@@ -2882,7 +2885,7 @@ final class MobileLivePage {
         if (requestedIndex >= 0) {
             initialSrcIdx = requestedIndex;
         } else if (restoredState == null && a.prefs != null) {
-            String rememberedUrl = a.prefs.getString(Prefs.LIVE_LAST_SOURCE_URL, "");
+            String rememberedUrl = LiveController.channelPreferences(a).getString(Prefs.LIVE_LAST_SOURCE_URL, "");
             if (rememberedUrl != null && !rememberedUrl.isEmpty()) {
                 int hit = LiveCatalog.findSourceIndex(sources, rememberedUrl);
                 if (hit >= 0) initialSrcIdx = hit;
@@ -3462,7 +3465,7 @@ final class MobileLivePage {
                                     chanSv.scrollTo(0, 0);
                                     if (!a.privateMode && a.prefs != null) {
                                         String u = sources.get(idx).selectionKey();
-                                        a.prefs
+                                        LiveController.channelPreferences(a)
                                                 .edit()
                                                 .putString(
                                                         Prefs.LIVE_LAST_SOURCE_URL,

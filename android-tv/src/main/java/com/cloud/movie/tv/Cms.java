@@ -153,6 +153,8 @@ public final class Cms {
         public final List<String> ads = new ArrayList<>();
         public final List<String> danmakuUrls = new ArrayList<>();
         public String raw;
+        String liveOwner = "";
+        long liveGeneration;
         public String spider;
         public String origin = "", warehouse = "";
         public JSONArray depots = new JSONArray();

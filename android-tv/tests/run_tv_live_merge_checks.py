@@ -16,7 +16,10 @@ EXTRA_STUBS = {
 import android.content.SharedPreferences;
 public class Activity extends android.view.ContextThemeWrapper {
     public boolean isFinishing() { return false; }
+    public static java.util.function.Function<String, SharedPreferences> livePrefs;
+    @Override public android.content.Context getApplicationContext() { return this; }
     @Override public SharedPreferences getSharedPreferences(String name, int mode) {
+        if (livePrefs != null) return livePrefs.apply(name);
         return (SharedPreferences) java.lang.reflect.Proxy.newProxyInstance(
             getClass().getClassLoader(), new Class<?>[]{SharedPreferences.class},
             (p, m, args) -> "merge_same_name".equals(args[0]) ? "false" : args[1]);
@@ -100,10 +103,16 @@ def main():
             classes_dir=classes,
             work_dir=work,
             test_sources=[ROOT / "android-tv/tests/TvLiveMergeChecks.java",
-                          ROOT / "android-tv/tests/TvLiveCatalogRecoveryChecks.java"],
+                          ROOT / "android-tv/tests/TvLiveCatalogRecoveryChecks.java",
+                          ROOT / "android-tv/tests/TvLiveWebsiteChecks.java"],
         )
         run_cp = os.pathsep.join([str(stub_classes)] + [str(p) for p in cp])
         java = str(jdk / ("java" + SUFFIX))
+        subprocess.run(
+            [java, "-Dfile.encoding=UTF-8", "-cp", run_cp,
+             "com.cloud.movie.tv.TvLiveWebsiteChecks", str(work)],
+            cwd=ROOT, check=True,
+        )
         subprocess.run(
             [
                 java,

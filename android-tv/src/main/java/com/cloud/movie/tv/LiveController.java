@@ -293,12 +293,31 @@ final class LiveController {
     }
 
     static void onWebsiteCatalogChanged(MainActivity a) {
-        LiveEpgService.invalidateRequests();
+        clearCatalogCache();
+        TvLiveReturnFocus.clearReturnFocus();
         if (a == null || a.current == null) return;
         // The installation path has already released an invalid managed player.
         if (a.current.liveScreen || (a.current.player && a.player == null && a.liveSession != null))
             a.clearLiveTransientRefs();
         if (a.current.liveScreen) a.refresh();
+    }
+
+    static boolean activeAccount(MainActivity a, Cms.Config config) {
+        if (config == null || config.liveOwner.isEmpty()) return true;
+        CloudTvTvStation station = CloudTvTvStation.of(a);
+        try {
+            return config.liveGeneration == station.generation()
+                    && config.liveOwner.equals(station.accountScope());
+        } catch (Exception signedOut) {
+            return false;
+        }
+    }
+
+    private static boolean currentFeed(MainActivity a, LiveCatalog.Source feed) {
+        if (a == null || feed == null) return false;
+        Cms.Config cfg = a.config;
+        if (feed.subscription == null) return cfg == null || cfg.liveOwner.isEmpty();
+        return feed.subscription == cfg && activeAccount(a, cfg);
     }
 
     private static String subscriptionRevision(MainActivity a) {
@@ -339,7 +358,7 @@ final class LiveController {
     }
 
     static LiveCatalog.Catalog peekCachedCatalog(MainActivity a, LiveCatalog.Source source) {
-        if (source == null) return null;
+        if (!currentFeed(a, source)) return null;
         return peekCachedCatalog(snapshotConfig(a, source));
     }
 
@@ -349,7 +368,7 @@ final class LiveController {
     }
 
     static LiveEpgService.Guide peekCachedGuide(MainActivity a, LiveCatalog.Source source) {
-        if (source == null) return null;
+        if (!currentFeed(a, source)) return null;
         return LIVE_CACHE.peekGuide(catalogCacheKey(a, source), System.currentTimeMillis());
     }
 
@@ -388,20 +407,27 @@ final class LiveController {
     // Both the subscription switcher and playback must resolve relative paths from
     // the very same base; a disabled entry stays visible in the switcher.
     static List<LiveCatalog.Source> subscriptionFeeds(MainActivity a) {
-        if (a == null || a.config == null) return java.util.Collections.emptyList();
-        String origin =
-                a.config.origin != null && !a.config.origin.isEmpty()
-                        ? a.config.origin
-                        : a.configOrigin;
+        Cms.Config config = a == null ? null : a.config;
+        if (config == null || !activeAccount(a, config)) return java.util.Collections.emptyList();
+        String origin = config.origin != null && !config.origin.isEmpty() ? config.origin : a.configOrigin;
         try {
-            return LiveCatalog.sources(a.config.raw, origin);
+            List<LiveCatalog.Source> feeds = LiveCatalog.sources(config.raw, origin);
+            if (!config.liveOwner.isEmpty()) {
+                for (LiveCatalog.Source feed : feeds) {
+                    feed.subscription = config;
+                    feed.playlistDigest = LiveQualityPolicy.sha256Hex(config.liveOwner + "\n"
+                            + feed.selectionKey() + "\n" + feed.url + "\n" + new org.json.JSONObject(feed.headers));
+                }
+            }
+            return feeds;
         } catch (Exception invalid) {
             return java.util.Collections.emptyList();
         }
     }
 
     static List<LiveCatalog.Source> rawSourcesFor(MainActivity a) {
-        if (a == null) return java.util.Collections.emptyList();
+        Cms.Config config = a == null ? null : a.config;
+        if (config == null || !activeAccount(a, config)) return java.util.Collections.emptyList();
         String customJson = ""; // No legacy locally imported playlist.
         String customUrl = "";
         String customName = a.prefs != null ? a.prefs.getString(Prefs.LIVE_NAME, "自定义直播源") : "";
@@ -418,10 +444,10 @@ final class LiveController {
         for (LiveCatalog.Source feed : feeds) {
             if (disabled.isEmpty() || !disabled.contains(liveFeedId(feed))) out.add(feed);
         }
-        if (a.config != null && a.config.sites != null) {
+        if (config.sites != null) {
             java.util.Set<String> seenEmby = new java.util.HashSet<>();
             int insertPos = 0;
-            for (Cms.Site site : a.config.sites) {
+            for (Cms.Site site : config.sites) {
                 if (site == null
                         || site.api == null
                         || !site.api.startsWith(com.pilipala.emby.EmbyLibrary.PREFIX)) continue;
@@ -437,6 +463,7 @@ final class LiveController {
                 embyLive.url = com.pilipala.emby.EmbyLibrary.LIVE_CATALOG_PREFIX + acct;
                 embyLive.origin = embyLive.url;
                 embyLive.owner = "Emby";
+                if (!config.liveOwner.isEmpty()) embyLive.subscription = config;
                 out.add(insertPos++, embyLive);
             }
         }
@@ -456,6 +483,13 @@ final class LiveController {
         merged.name = LiveQualityPolicy.MERGED_SOURCE_NAME;
         merged.url = LiveQualityPolicy.MERGED_SOURCE_URL;
         merged.origin = LiveQualityPolicy.MERGED_SOURCE_URL;
+        merged.subscription = base.get(0).subscription;
+        if (merged.subscription != null) {
+            List<String> members = new ArrayList<>();
+            for (LiveCatalog.Source feed : base) members.add(feed.playbackKey());
+            java.util.Collections.sort(members);
+            merged.playlistDigest = LiveQualityPolicy.sha256Hex(members.toString());
+        }
         out.add(merged);
         out.addAll(base);
         return out;
@@ -642,7 +676,8 @@ final class LiveController {
     private static void requireCurrentSubscription(MainActivity a, CatalogConfigSnapshot snapshot)
             throws IOException {
         RequestScope.checkCurrent();
-        if (a.engineEpoch != snapshot.engineEpoch || !snapshot.subRevision.equals(subscriptionRevision(a)))
+        if (!activeAccount(a, a.config) || a.engineEpoch != snapshot.engineEpoch
+                || !snapshot.subRevision.equals(subscriptionRevision(a)))
             throw new IOException("直播来源已变更");
     }
 
@@ -684,7 +719,7 @@ final class LiveController {
             return new CatalogRefresh(loadCatalog(a, source, snap, force), null);
         } catch (Exception failure) {
             RequestScope.checkCurrent();
-            if (fallback == null || !snap.equals(snapshotConfig(a, source))
+            if (fallback == null || !currentFeed(a, source) || !snap.equals(snapshotConfig(a, source))
                     || !enabledSource(source, rawSourcesFor(a))) throw failure;
             // No commit: failed requests never advance the snapshot's cache lifetime.
             LiveCatalog.Diagnostics.fallback(fallback.channelCount());
@@ -700,7 +735,8 @@ final class LiveController {
             throws Exception {
         final CatalogConfigSnapshot frozen = snap != null ? snap : snapshotConfig(a, source);
         List<LiveCatalog.Source> all = rawSourcesFor(a);
-        if (!enabledSource(source, all) || !source.selectionKey().equals(frozen.sourceKey))
+        if (!currentFeed(a, source) || !enabledSource(source, all)
+                || !source.selectionKey().equals(frozen.sourceKey))
             throw new IOException("已停用或变更的直播源");
         requireCurrentSubscription(a, frozen);
         if (!forceRefresh) {
@@ -781,7 +817,7 @@ final class LiveController {
                 LiveQualityPolicy.deriveSingleSourceCatalog(
                         raw,
                         source != null ? source.name : "",
-                        frozen.sourceKey,
+                        source.playbackKey(),
                         udpxy,
                         hasIpv6,
                         metrics,
@@ -1074,17 +1110,22 @@ final class LiveController {
 
     static LiveLineMemory lineMemory(MainActivity a) {
         android.content.SharedPreferences prefs = a.getSharedPreferences(LiveLineMemory.FILE, 0);
+        Cms.Config config = a.config;
+        android.content.SharedPreferences records = config == null || config.liveOwner.isEmpty()
+                ? prefs : LivePreferences.channelState(a);
         LiveLineMemory memory =
                 new LiveLineMemory(
                         new LiveLineMemory.Store() {
                             @Override
                             public String read(String key) {
-                                return prefs.getString(key, "");
+                                if (LiveLineMemory.deviceSetting(key)) return prefs.getString(key, "");
+                                return activeAccount(a, config) ? records.getString(key, "") : "";
                             }
 
                             @Override
                             public void write(String key, String value) {
-                                prefs.edit().putString(key, value).apply();
+                                if (LiveLineMemory.deviceSetting(key)) prefs.edit().putString(key, value).apply();
+                                else if (activeAccount(a, config)) records.edit().putString(key, value).apply();
                             }
                         });
         if (!memory.hasMergeSameNameSetting()) {
@@ -1323,7 +1364,8 @@ final class LiveController {
             boolean autoPlayLaunch,
             String explicitGroupName) {
         if (channel == null || channel.streams.isEmpty() || a.liveSession == null
-                || a.liveSession.source != source || !a.liveSession.channels.contains(channel)) return false;
+                || !currentFeed(a, source) || a.liveSession.source != source
+                || !a.liveSession.channels.contains(channel)) return false;
         cancelLiveStep(a);
         String udpxy = a.prefs != null ? a.prefs.getString(Prefs.LIVE_UDPXY_URL, "") : "";
         boolean preferHq = a.prefs == null || a.prefs.getBoolean(Prefs.LIVE_HIGH_QUALITY, true);
@@ -1344,7 +1386,7 @@ final class LiveController {
         if (!manual && !autoPlayLaunch && qualityIdx < 0 && !a.privateMode) {
             LiveCatalog.Stream preferredHit =
                     memory.resolvePreferredStream(
-                            sourceScopeKey, resolvedGroupName, channel, qualityLines, udpxy);
+                            source.playbackKey(), resolvedGroupName, channel, qualityLines, udpxy);
             if (preferredHit != null) {
                 stream = preferredHit;
                 a.restoredLiveLine = a.liveSession;
@@ -1547,6 +1589,7 @@ final class LiveController {
         LivePlaybackAttempt attempt = a.pendingLiveAttempt;
         LiveSession session = a.liveSession;
         return attempt != null && session != null && session == attempt.liveSession
+                && currentFeed(a, session.source)
                 && session.index >= 0 && session.index < session.channels.size()
                 && session.channels.get(session.index) == attempt.channel
                 && episode != null && episode.media.optBoolean("live")
@@ -1600,9 +1643,10 @@ final class LiveController {
             ep.media.put("_liveAutoPlaySucceeded", true);
         } catch (Exception ignored) {
         }
+        String playbackKey = attempt.liveSession.source.playbackKey();
         LiveLineMemory.LastSuccessRecord record =
                 LiveLineMemory.buildRecord(
-                        attempt.sourceScopeKey,
+                        playbackKey,
                         attempt.groupName,
                         attempt.channel,
                         attempt.activeStream,
@@ -1612,15 +1656,15 @@ final class LiveController {
         if (record == null || !record.isValid()) return false;
         LiveLineMemory memory = lineMemory(a);
         memory.recordLastSuccess(record);
-        memory.rememberChannel(attempt.sourceScopeKey, record.channelKey);
+        memory.rememberChannel(playbackKey, record.channelKey);
         if (a.prefs != null
                 && attempt.sourceScopeKey != null
                 && !attempt.sourceScopeKey.isEmpty()) {
-            a.prefs.edit().putString(Prefs.LIVE_LAST_SOURCE_URL, attempt.sourceScopeKey).apply();
+            LivePreferences.channelState(a).edit().putString(Prefs.LIVE_LAST_SOURCE_URL, attempt.sourceScopeKey).apply();
         }
         if (attempt.manualSelection && !record.lineDigest.isEmpty()) {
             memory.rememberPreferredStream(
-                    attempt.sourceScopeKey,
+                    playbackKey,
                     attempt.groupName,
                     record.channelKey,
                     record.lineDigest);
