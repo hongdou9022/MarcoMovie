@@ -2542,7 +2542,7 @@ final class PlaybackController {
                                                                                                     s,
                                                                                                     finalLine,
                                                                                                     url),
-                                                                                    false)
+                                                                                    !url.contains("://"))
                                                                     : sourceMessage);
                                                     return;
                                                 }
@@ -2646,6 +2646,13 @@ final class PlaybackController {
     static void resolveCmsWithParser(
             MainActivity a, Cms.Site s, Cms.Video v, Cms.Episode ep, String preferredPrefix) {
         if (a.playbackLoading != null) return;
+        String problem = MediaOptions.addressFailure(ep.url);
+        if (problem != null) {
+            a.changingMiniEpisode = false;
+            if (!tryHistoryCrossSourceFailover(a, s, v, a.resumeAt, problem))
+                failInPlaceSwitch(a, problem);
+            return;
+        }
         showPlaybackLoading(a);
         PluginDialogStyler.watch(a);
         final int serial = a.playbackResolveSerial, ticket = a.generation;
@@ -2831,9 +2838,9 @@ final class PlaybackController {
             return;
         }
         if (!Cms.isMedia(e.url)) {
-            clearPendingHistoryMigration(a);
-            if (a.playerChrome != null) a.playerChrome.setLoading(false);
-            a.notice("这条剧集需要解析或使用了特殊协议，基础版尚未支持。");
+            a.changingMiniEpisode = false;
+            String problem = MediaOptions.addressFailure(e.url);
+            failInPlaceSwitch(a, problem != null ? problem : "未取得可播放的地址，请重试或切换线路");
             return;
         }
         final boolean quiet = a.quietResolveGeneration == a.generation;
@@ -4551,8 +4558,7 @@ final class PlaybackController {
                                                                         extractExternalLoopbackPort(
                                                                                 ep.url);
                                                                 if (failedExtLoopPort > 0
-                                                                        && what >= 2000
-                                                                        && what < 3000) {
+                                                                        && PlaybackFailure.retryableAsIo(what)) {
                                                                     markLoopbackPortUnreachable(
                                                                             failedExtLoopPort);
                                                                     if (tryAdvanceQualityOrLiveStream(
@@ -4627,9 +4633,7 @@ final class PlaybackController {
                                                                                 || mp
                                                                                         .isLastErrorStuckPlayer();
                                                                 if (!unavailable && !"live".equals(s.key)
-                                                                        && ((what >= 2000
-                                                                                        && what
-                                                                                                < 3000)
+                                                                        && (PlaybackFailure.retryableAsIo(what)
                                                                                 || stuckTimeout)
                                                                         && (currentPos > 0
                                                                                 || preservedResumePos

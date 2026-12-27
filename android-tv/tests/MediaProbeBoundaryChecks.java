@@ -83,6 +83,15 @@ public final class MediaProbeBoundaryChecks {
                             return;
                         }
                         byte[] body = "#EXTM3U\n#EXT-X-ENDLIST\n".getBytes(StandardCharsets.UTF_8);
+                        if (path.equals("/watch") || path.equals("/feed.mp4")) {
+                            boolean video = path.equals("/watch");
+                            byte[] payload = (video ? "\000\000\000\030ftypisom" : "{\"error\":\"fixture\"}")
+                                    .getBytes(StandardCharsets.UTF_8);
+                            x.getResponseHeaders().set("Content-Type", video ? "application/json" : "video/mp4");
+                            x.sendResponseHeaders(200, payload.length);
+                            x.getResponseBody().write(payload);
+                            return;
+                        }
                         if (path.equals("/slow")) {
                             x.getResponseHeaders().set("Content-Type", "application/octet-stream");
                             x.sendResponseHeaders(200, 100);
@@ -119,6 +128,10 @@ public final class MediaProbeBoundaryChecks {
         String root = "http://127.0.0.1:" + server.getAddress().getPort();
         Map<String, String> headers = new HashMap<>();
         try {
+            check("video/mp4".equals(MediaContentProbe.probe(new URL(root + "/watch"), headers, "test", null)),
+                    "MP4 startup signature takes priority over JSON MIME");
+            check(MediaContentProbe.probe(new URL(root + "/feed.mp4"), headers, "test", null) == null,
+                    "an API response cannot establish media by suffix or declared MIME");
             check(
                     MediaContentProbe.probe(new URL(root + "/invalid-total"), headers, "test", null)
                             == null,

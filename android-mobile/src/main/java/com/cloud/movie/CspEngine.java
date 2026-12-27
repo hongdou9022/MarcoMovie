@@ -3537,27 +3537,29 @@ public final class CspEngine implements SourceEngine {
                                 }
                                 return FtyBaiduStream.route(this, flag, trimmed);
                             }
-                            if (Cms.isHttp(trimmed)
-                                    || Cms.isMedia(trimmed)
-                                    || trimmed.startsWith("magnet:?")) {
-                                return new JSONObject()
-                                        .put("url", trimmed)
-                                        .put("parse", 0)
-                                        .toString();
-                            }
                         }
                     }
-                    String fallbackId = id == null ? "" : id.trim();
-                    if (!fallbackId.isEmpty()
-                            && (Cms.isMedia(fallbackId) || fallbackId.startsWith("magnet:?"))) {
-                        return new JSONObject().put("url", fallbackId).put("parse", 0).toString();
-                    }
-                    if (lastError != null) {
-                        if (lastError instanceof Exception) throw (Exception) lastError;
-                        throw new IOException(lastError);
-                    }
-                    return new JSONObject().put("url", "").put("parse", 0).toString();
+                    return unstructuredPlayerResult(raw, id, lastError);
                 });
+    }
+
+    static String unstructuredPlayerResult(String raw, String id, Throwable lastError)
+            throws Exception {
+        String value = raw == null ? "" : raw.trim();
+        if (value.isEmpty()) {
+            if (lastError instanceof Exception) throw (Exception) lastError;
+            if (lastError != null) throw new IOException(lastError);
+            // A no-op player may leave an already playable episode unchanged.
+            value = id == null ? "" : id.trim();
+        }
+        String problem = MediaOptions.playbackProblem(value);
+        JSONObject result = new JSONObject().put("parse", 0);
+        if (problem != null) return result.put("url", "").put("msg", problem).toString();
+        if (Cms.isMedia(value) || value.startsWith("magnet:?"))
+            return result.put("url", value).toString();
+        if (raw != null && !raw.trim().isEmpty())
+            result.put("msg", "来源未返回可播放的地址，请重试或切换线路");
+        return result.put("url", "").toString();
     }
 
     public String action(String value) throws Exception {

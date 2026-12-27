@@ -318,13 +318,21 @@ class TvHistoryFlow {
     static final AtomicInteger SOURCE_SELECTION = new AtomicInteger();
     /* MANUAL */
     static void manualSwitch() {
-        for (String scenario : new String[]{"valid", "new account", "serial", "episode", "other choice",
+        for (String scenario : new String[]{"valid", "protocol", "page", "new account", "serial", "episode", "other choice",
                 "other controls", "movie ID", "episode part", "edition", "new player", "cancel", "timeout", "playing", "new choice"}) {
             MainActivity a = cms(1);
-            a.historyFallbackBookmark = null;
+            boolean failedLaunch = "protocol".equals(scenario) || "page".equals(scenario);
+            if (!failedLaunch) a.historyFallbackBookmark = null;
             a.playbackControls.video = a.video;
             a.playbackControls.site = a.picked;
             a.resumeAt = 73000;
+            WatchHistory.Entry saved = a.historyFallbackBookmark;
+            if (failedLaunch) {
+                String problem = MediaOptions.addressFailure("protocol".equals(scenario) ? "tvbox-xg:fixture" : "<html>fixture");
+                PlaybackController.failInPlaceSwitch(a, problem);
+                require(a.controls && a.playerChrome.terminalError && !a.playerChrome.loading
+                        && a.playerChrome.controlsMustStayVisible && a.resumeAt == 73000 && saved.position == 76000);
+            }
             TvDetailHost.SourceCandidate picked = new TvDetailHost.SourceCandidate();
             picked.site = a.sites.get(0);
             picked.listing.id = a.refreshed.id;
@@ -361,7 +369,8 @@ class TvHistoryFlow {
             if ("edition".equals(scenario)) a.refreshed.lines.get(0).name = "B【预告合集】";
             a.late.run();
             a.late.run();
-            boolean success = "valid".equals(scenario) || "playing".equals(scenario) || "new choice".equals(scenario);
+            boolean success = failedLaunch || "valid".equals(scenario) || "playing".equals(scenario) || "new choice".equals(scenario);
+            if (failedLaunch) require(saved.position == 76000);
             require(a.launches == (success ? 1 : 0) && a.resumeAt == ("playing".equals(scenario) ? 78765 : 73000));
             require(a.delayed.isEmpty());
         }

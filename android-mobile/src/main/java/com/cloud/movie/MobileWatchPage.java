@@ -484,7 +484,8 @@ final class MobileWatchPage {
             showGrid(candidate);
             return;
         }
-        int position = a.inlinePlayer == null ? 0 : a.inlinePlayer.captureResumePosition();
+        int position = a.inlinePlayer != null ? a.inlinePlayer.captureResumePosition()
+                : a.activeLine == line && a.activeEpisode == episode ? a.resumeAt : 0;
         choose(candidate, candidate.episodes.indexOf(target), Math.max(0, position), true);
     }
 

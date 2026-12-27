@@ -26,6 +26,11 @@ final class PlaybackFailure {
         return netdisk ? "网盘线路返回的地址无法直接播放，可重试或切换线路" : "来源返回的播放协议暂不支持，请切换其他线路";
     }
 
+    // An invalid Content-Type (2003) does not establish a connection failure.
+    static boolean retryableAsIo(int code) {
+        return code >= 2000 && code < 3000 && code != 2003;
+    }
+
     static boolean decoderFallback(int code) {
         return code == 4001
                 || code == 4002
@@ -60,6 +65,7 @@ final class PlaybackFailure {
     }
 
     static String startReason(int code, int http) {
+        if (code == 2003 || (code >= 3001 && code <= 3004)) return message(code, http);
         if (code != 2004) return "原片源播放失败";
         if (http == 401 || http == 403) return "原线路拒绝访问（HTTP " + http + "）";
         if (http == 404 || http == 410) return "原线路资源不可用（HTTP " + http + "）";
@@ -75,6 +81,7 @@ final class PlaybackFailure {
         if (tlsError) return "HTTPS 安全证书或 TLS 握手失败（旧系统证书链可能不支持此源），请切换其他线路或检查电视系统时间。";
         if (http == 401 || http == 403) return "服务拒绝访问。可能是登录、权限或临时链接失效，请刷新线路或检查账号。";
         if (http == 404 || http == 410) return "播放链接已失效或内容不存在，请刷新线路。";
+        if (code == 2003) return "线路响应的内容类型无法播放，请重试或手动换线。";
         if (code >= 2000 && code < 3000) return "媒体连接失败。请检查网络或刷新线路重试。";
         if (code >= 3000 && code < 4000) return "返回的数据无法识别为可播放媒体，请尝试其他线路。";
         if (code >= 4000 && code < 5000) return "当前设备与解码组件无法处理这段媒体。可尝试其他编码或较低清晰度的版本。";

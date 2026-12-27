@@ -1035,7 +1035,8 @@ final class PlaybackController {
                                                             a, s, v, finalLine, finalEp, true);
                                                     return;
                                                 }
-                                                if (url.isEmpty() && finalEp.url != null) {
+                                                String spiderMsg = MediaOptions.playerMessage(finalResult);
+                                                if (url.isEmpty() && finalEp.url != null && spiderMsg.isEmpty()) {
                                                     String fallbackEpUrl =
                                                             LocalProxy.rewrite(finalEp.url.trim());
                                                     if (Cms.isMedia(fallbackEpUrl)
@@ -1057,7 +1058,7 @@ final class PlaybackController {
                                                                 : "")) {
                                                     parseFlag = 1;
                                                 }
-                                                if (parseFlag != 0 || jxFlag != 0) {
+                                                if (!url.isEmpty() && (parseFlag != 0 || jxFlag != 0)) {
                                                     String playPrefix =
                                                             Cms.optSafeString(
                                                                             finalResult,
@@ -1161,19 +1162,6 @@ final class PlaybackController {
                                                             a, s, a.resumeAt, "原片源未返回有效播放地址")) {
                                                         return;
                                                     }
-                                                    String spiderMsg =
-                                                            Cms.optSafeString(
-                                                                            finalResult,
-                                                                            "msg",
-                                                                            Cms.optSafeString(
-                                                                                    finalResult,
-                                                                                    "message",
-                                                                                    Cms
-                                                                                            .optSafeString(
-                                                                                                    finalResult,
-                                                                                                    "tip",
-                                                                                                    "")))
-                                                                    .trim();
                                                     if (looksLikeNetdiskLine(
                                                             s, finalLine, finalEp.url)) {
                                                         logNetdiskResolve(s, finalResult, "empty");
@@ -1211,7 +1199,9 @@ final class PlaybackController {
                                                                 "该网盘线路需要扫码授权，扫码完成后将自动同步配置中心并继续播放。");
                                                     } else {
                                                         failInPlaceSwitch(
-                                                                a, "来源返回的播放协议暂不支持，请切换其他线路");
+                                                                a, url.contains("://")
+                                                                        ? "来源返回的播放协议暂不支持，请切换其他线路"
+                                                                        : "未取得可播放的地址，请重试或切换线路");
                                                     }
                                                     return;
                                                 }
@@ -1538,6 +1528,12 @@ final class PlaybackController {
     static void resolveCmsWithParser(
             MainActivity a, Cms.Site s, Cms.Video v, Cms.Episode ep, String preferredPrefix) {
         if (a.playbackLoading != null) return;
+        String problem = MediaOptions.playbackProblem(ep.url);
+        if (problem != null) {
+            a.changingMiniEpisode = false;
+            if (!tryHistoryCrossSourceFailover(a, s, a.resumeAt, problem)) failInPlaceSwitch(a, problem);
+            return;
+        }
         showPlaybackLoading(a);
         if (SourceController.isConfigOrNetdiskSite(s)) {
             PluginDialogStyler.allowInteractivePluginUi();
@@ -1802,8 +1798,9 @@ final class PlaybackController {
         }
         if (!Cms.isMedia(e.url)) {
             releaseUnusedPendingLiveHandoff(a);
-            if (a.playerChrome != null) a.playerChrome.setLoading(false);
-            a.notice("这条剧集需要解析或使用了特殊协议，基础版尚未支持。");
+            a.changingMiniEpisode = false;
+            String problem = MediaOptions.playbackProblem(e.url);
+            failInPlaceSwitch(a, problem != null ? problem : "未取得可播放的地址，请重试或切换线路");
             return;
         }
         if (EditionImpl.interceptResolvedPlayback(a, s, v, e)) {
@@ -4085,7 +4082,9 @@ final class PlaybackController {
                     cancelFullscreenLiveStallWatchdog(a);
                     cancelFullscreenLiveHealthyReset(a);
                     if (a.markerHost != null) a.markerHost.abort();
-                    final int currentPos = mp.getCurrentPosition();
+                    final int reportedPos = mp.getCurrentPosition();
+                    final int currentPos = recoveryPosition(
+                            a.prepared || "live".equals(s.key), reportedPos, a.resumeAt);
                     final boolean rejected = s.key.startsWith("ct@") && !s.isNetdiskSite()
                             && PlaybackFailure.rejectedAtStart(what, mp.libraryHttpStatus(), a.prepared);
                     final boolean unavailable = MobileVodRecovery.missingStream(s, mp) || rejected;
@@ -4107,9 +4106,9 @@ final class PlaybackController {
                                 }
                                 if (!unavailable && !"live".equals(s.key)
                                         && !MobileDownloads.DOWNLOAD_SITE_KEY.equals(s.key)
-                                        && ((what >= 2000 && what < 3000)
+                                        && ((what >= 2000 && what < 3000 && what != 2003)
                                                 || (ready instanceof MpvPlayer && what == -1))
-                                        && (currentPos > 0
+                                        && (reportedPos > 0
                                                 || (a.activeLine != null
                                                         && !NetdiskStore
                                                                 .detectLineDriveKey(a.activeLine)
@@ -5854,6 +5853,11 @@ final class PlaybackController {
         return a == null
                 || a.isTvDevice()
                 || a.mobilePrefs().getBoolean(Prefs.AUTO_SWITCH_KERNEL, true);
+    }
+
+    // A decoder can report a small positive timestamp before it applies the pending seek.
+    static int recoveryPosition(boolean prepared, int reported, int pending) {
+        return !prepared && pending > 0 ? pending : reported;
     }
 
     static int resolveFallbackResumePosition(

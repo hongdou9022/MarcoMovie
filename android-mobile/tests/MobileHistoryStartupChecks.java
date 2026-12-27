@@ -2,6 +2,8 @@ package com.cloud.movie;
 
 import java.util.Arrays;
 import java.util.List;
+import org.json.JSONArray;
+import org.json.JSONObject;
 
 public final class MobileHistoryStartupChecks {
     private static int checks;
@@ -27,7 +29,84 @@ public final class MobileHistoryStartupChecks {
         return v;
     }
 
-    public static void main(String[] args) {
+    private static void verifyMediaResults() throws Exception {
+        Cms.Site site = new Cms.Site();
+        site.name = "荐片┃P2P";
+        site.api = "https://fixture.test/catalog";
+        Cms.Episode original = show("show", "VIP", "第04集").lines.get(0).episodes.get(0);
+        original.url = "https://fixture.test/entry";
+        original.media.put("_al14TransferAnchorMs", 76000);
+        String good = "https://fixture.test/watch?next=tvbox-xg:sample";
+        for (String url : new String[] {good, "https://fixture.test/video.m3u8", "rtsp://fixture.test/a",
+                "rtmp://fixture.test/a", "file:///fixture.mp4", "content://fixture/4", "magnet:?xt=fixture"}) {
+            JSONObject response = new JSONObject(CspEngine.unstructuredPlayerResult(url, original.url, null));
+            Cms.Episode resolved = MediaOptions.episode(site, original, response);
+            expect(url.equals(resolved.url) && resolved.media.optInt("_al14TransferAnchorMs") == 76000,
+                    "ordinary result and pending resume");
+            expect(url.equals(new JSONObject(CspEngine.unstructuredPlayerResult("", url, null)).getString("url")),
+                    "no-op direct fallback");
+        }
+        for (String[] sample : new String[][] {
+                {"TVBOX-XG:fixture", "协议"}, {" xgplay://fixture", "协议"}, {"ftp://fixture/a", "FTP"},
+                {"\ufeff <!DOCTYPE html><body>fixture", "网页"}, {"<hTmL lang='zh'>fixture", "网页"},
+                {"<header>fixture</header>", "数据"}, {"<error>fixture</error>", "数据"}}) {
+            String bad = sample[0], kind = sample[1];
+            JSONObject failed = new JSONObject(CspEngine.unstructuredPlayerResult(bad, original.url, null));
+            expect(failed.getString("url").isEmpty() && !MediaOptions.playerMessage(failed).isEmpty()
+                    && failed.getString("msg").contains(kind) && !failed.toString().contains("fixture"),
+                    "explicit failure never plays its input or exposes the body");
+            for (Object raw : new Object[]{bad, new JSONArray().put(bad),
+                    new JSONArray().put("高清").put(bad), new JSONObject().put("url", bad)}) {
+                try {
+                    MediaOptions.episode(site, original, new JSONObject().put("url", raw).put("parse", 1));
+                    throw new AssertionError("invalid value was routed to a parser");
+                } catch (java.io.IOException rejected) {
+                    String hint = SourceController.message(rejected);
+                    expect(hint.contains(kind) && hint.contains("切换") && !hint.contains("fixture"),
+                            "safe terminal hint");
+                }
+            }
+            for (JSONArray mixed : new JSONArray[]{
+                    new JSONArray().put(new JSONObject().put("url", bad)).put(new JSONObject().put("url", good)),
+                    new JSONArray().put("高清").put(bad).put("普通").put(good),
+                    new JSONArray().put(bad).put(good)}) {
+                Cms.Episode resolved = MediaOptions.episode(site, original, new JSONObject().put("url", mixed));
+                expect(good.equals(resolved.url) && resolved.media.getJSONArray("qualities").length() == 1,
+                        "unusable quality must not displace a working direct candidate");
+            }
+        }
+        site.name = "奶酪┃秒播";
+        String hls = "https://fixture.test/dyttm3u8/master.m3u8";
+        expect(hls.equals(MediaOptions.episode(site, original, new JSONObject().put("url", hls)).url),
+                "regular playlist with a different site label");
+        String catalog = com.pilipala.source.PluginResponse.formatFailure(
+                new org.json.JSONException("Value <!DOCTYPE html>fixture"));
+        expect(catalog.contains("网页") && catalog.contains("切换") && !catalog.contains("fixture"),
+                "catalog page before detail has no playback protocol");
+        site.name = "文采┃秒播";
+        String page = "https://fixture.test/player.html";
+        expect(page.equals(MediaOptions.episode(site, original,
+                new JSONObject().put("url", page).put("parse", 1)).url), "configured page resolver");
+        expect(MediaOptions.playerMessage(new JSONObject().put("msg", "ok")).isEmpty()
+                && !MediaOptions.playerMessage(new JSONObject().put("message", "请先登录")).isEmpty(), "message gate");
+        expect(!MediaOptions.playerMessage(new JSONObject().put("msg", "<html>fixture")).contains("fixture"),
+                "structured message does not echo document");
+        expect(MediaOptions.episode(site, original, new JSONObject().put("parse", 1)
+                .put("playUrl", "https://fixture.test/parser?url=")).url.isEmpty(), "parser prefix is not media");
+        expect(original.media.getInt("_al14TransferAnchorMs") == 76000
+                && original.url.endsWith("/entry"), "failed attempts leave original selection intact");
+        expect(PlaybackController.recoveryPosition(false, 50, 73000) == 73000
+                && PlaybackController.recoveryPosition(false, 0, 73000) == 73000
+                && PlaybackController.recoveryPosition(true, 4000, 73000) == 4000,
+                "unprepared decoder cannot replace the pending position, keep deliberate rewind");
+        expect(PlaybackFailure.message(2003, 0).contains("内容类型")
+                && PlaybackFailure.startReason(3001, 0).contains("媒体")
+                && !PlaybackFailure.startReason(3001, 0).contains("网页")
+                && PlaybackFailure.message(2001, 0).contains("连接"), "content vs network errors");
+    }
+
+    public static void main(String[] args) throws Exception {
+        verifyMediaResults();
         Cms.Line chain = show("show", "test", "A", "B", "C").lines.get(0);
         int hop = MobileTransferClock.confirmed(chain.episodes.get(0), chain.episodes.get(1), 76000, 3188000);
         int nextHop = MobileTransferClock.confirmed(chain.episodes.get(1), chain.episodes.get(2), hop, -1);

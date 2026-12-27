@@ -14,6 +14,8 @@ import java.util.List;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicLong;
 import java.util.concurrent.atomic.AtomicReference;
+import org.json.JSONArray;
+import org.json.JSONObject;
 
 /**
  * Pure JVM regression checks for:
@@ -94,6 +96,77 @@ public final class TvPlaybackMultiSourceChecks {
             if (reply instanceof Exception) throw (Exception) reply;
             return (String) reply;
         }
+    }
+
+    private static void testMediaResponses() throws Exception {
+        Cms.Site source = new Cms.Site();
+        source.name = "荐片┃P2P";
+        source.api = "https://fixture.test/catalog";
+        Cms.Episode original = new Cms.Episode();
+        original.name = "EP04";
+        original.url = "https://fixture.test/entry";
+        original.media.put("_al14TransferAnchorMs", 76000);
+        String stream = "https://fixture.test/v.m3u8?refer=tvbox-xg:sample";
+        for (String address : new String[]{stream, "https://fixture.test/media?id=4", "file:///fixture.mp4",
+                "content://fixture/a", "rtsp://fixture.test/a", "rtmp://fixture.test/a", "udp://fixture.test:1234"}) {
+            PlayerFixture fixture = new PlayerFixture(address);
+            JSONObject result = new JSONObject(CspEngine.resolveSpiderPlayer(fixture, "VIP", original.url));
+            Cms.Episode resolved = PlaybackController.pluginEpisode(source, original, result);
+            check(address.equals(resolved.url) && fixture.calls == 1
+                    && resolved.media.getInt("_al14TransferAnchorMs") == 76000, "supported route");
+        }
+        String[][] cases = {{"tvbox-xg:fixture", "协议"}, {"XgPlay://fixture", "协议"},
+                {"\ufeff <HTML lang='zh'>fixture", "网页"}, {"<!doctype html><title>fixture", "网页"},
+                {"ftp://fixture/a", "FTP"}, {"<error>fixture</error>", "数据"},
+                {"<header>fixture</header>", "数据"}};
+        for (String[] sample : cases) {
+            String raw = sample[0], kind = sample[1];
+            PlayerFixture fixture = new PlayerFixture(raw);
+            JSONObject result = new JSONObject(CspEngine.resolveSpiderPlayer(fixture, "VIP", original.url));
+            check(fixture.calls == 1 && result.getString("url").isEmpty()
+                    && result.getString("msg").contains(kind) && !result.toString().contains("fixture"),
+                    "raw result is not a message, player input or direct fallback");
+            for (Object value : new Object[]{raw, new JSONArray().put(raw),
+                    new JSONArray().put("原画").put(raw), new JSONObject().put("url", raw)}) {
+                try {
+                    PlaybackController.pluginEpisode(source, original, new JSONObject().put("url", value).put("jx", 1));
+                    throw new AssertionError("invalid address accepted");
+                } catch (IOException rejected) {
+                    String hint = SourceController.message(rejected);
+                    check(hint.contains("切换") && hint.contains(kind) && !hint.contains("fixture"),
+                            "safe parser failure");
+                }
+            }
+            for (JSONArray choices : new JSONArray[]{
+                    new JSONArray().put(raw).put(stream),
+                    new JSONArray().put("原画").put(raw).put("高清").put(stream),
+                    new JSONArray().put(new JSONObject().put("url", raw)).put(new JSONObject().put("url", stream))}) {
+                Cms.Episode selected = PlaybackController.pluginEpisode(source, original, new JSONObject().put("url", choices));
+                check(stream.equals(selected.url) && selected.media.getJSONArray("qualities").length() == 1,
+                        "retain ordinary alternative");
+            }
+        }
+        source.name = "奶酪┃秒播";
+        PlayerFixture ordinary = new PlayerFixture("https://fixture.test/dyttm3u8/index.m3u8");
+        JSONObject hls = new JSONObject(CspEngine.resolveSpiderPlayer(ordinary, "dyttm3u8", original.url));
+        check(PlaybackController.pluginEpisode(source, original, hls).url.endsWith("/index.m3u8"),
+                "ordinary playlist without a VIP line");
+        source.name = "文采┃秒播";
+        String catalog = com.pilipala.source.PluginResponse.formatFailure(
+                new IOException(new org.json.JSONException("Value <html>fixture")));
+        check(catalog.contains("网页") && !catalog.contains("协议") && !catalog.contains("fixture"),
+                "catalog failure before a player is involved");
+        String page = "https://fixture.test/player.html";
+        check(page.equals(PlaybackController.pluginEpisode(source, original,
+                new JSONObject().put("url", page).put("parse", 1)).url), "parser still receives a page URL");
+        check(original.media.getInt("_al14TransferAnchorMs") == 76000 && original.url.endsWith("/entry"),
+                "original resume and input held");
+        check(!PlaybackFailure.retryableAsIo(2003) && PlaybackFailure.retryableAsIo(2002),
+                "wrong content type does not mark the proxy unreachable");
+        check(PlaybackFailure.message(2003, 0).contains("内容类型")
+                && PlaybackFailure.message(2003, 0, true).contains("TLS")
+                && PlaybackFailure.startReason(3002, 0).contains("媒体")
+                && !PlaybackFailure.startReason(3002, 0).contains("网页"), "media response vs TLS and decoder");
     }
 
     private static void testSpiderShareResponse() throws Exception {
@@ -5436,6 +5509,7 @@ public final class TvPlaybackMultiSourceChecks {
         testR7ReworkContracts();
         testNetdiskSharePages();
         testSpiderShareResponse();
+        testMediaResponses();
         testLightSeekCapsuleContracts();
         testMinimalistSpeedMonitorContracts();
         testClassicTwoTierToolbarContracts();
