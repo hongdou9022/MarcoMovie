@@ -7217,11 +7217,8 @@ final class MobileDetailScreen {
         String year = "";
         for (String cand : new String[] {tmdbYear, doubanYear, v == null ? "" : v.year}) {
             if (isPlaceholderMeta(cand)) continue;
-            Matcher m = Pattern.compile("((?:19|20)\\d{2})").matcher(cand);
-            if (m.find()) {
-                year = m.group(1);
-                break;
-            }
+            year = MobileTitleMatch.extractFourDigitYear(cand);
+            if (!year.isEmpty()) break;
         }
 
         // Prefer authoritative TMDB localized countries or Douban countries whenever CMS area is
@@ -9026,9 +9023,13 @@ final class MobileDetailScreen {
             Cms.Video v,
             double resolvedDouban,
             int resolvedRtPercent) {
-        ImmersivePoster.Ratings local = ImmersivePoster.extractImmediateRatings(v);
-        double dbScore = resolvedDouban >= 2.0 ? resolvedDouban : local.douban;
-        int rtPct = resolvedRtPercent > 0 ? resolvedRtPercent : local.rtPercent;
+        // Legacy badges apply the upper bounds only when deciding visibility.
+        boolean hasDouban = resolvedDouban >= 2.0;
+        boolean hasRt = resolvedRtPercent > 0;
+        ImmersivePoster.Ratings local =
+                hasDouban && hasRt ? null : ImmersivePoster.extractImmediateRatings(v);
+        double dbScore = hasDouban ? resolvedDouban : local.douban;
+        int rtPct = hasRt ? resolvedRtPercent : local.rtPercent;
         if (dbScore >= 2.0 && dbScore <= 9.9) {
             doubanBadge.setText(String.format(Locale.US, "豆瓣 %.1f", dbScore));
             doubanBadge.setVisibility(View.VISIBLE);

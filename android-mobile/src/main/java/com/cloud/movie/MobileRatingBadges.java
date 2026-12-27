@@ -58,16 +58,23 @@ final class MobileRatingBadges {
             mdblistSettled = false;
         }
 
-        double effectiveDouban(Cms.Video v) {
-            if (doubanScore >= 2.0 && doubanScore <= 9.9) return doubanScore;
-            ImmersivePoster.Ratings local = ImmersivePoster.extractImmediateRatings(v);
-            return (local.douban >= 2.0 && local.douban <= 9.9) ? local.douban : 0.0;
+        Scores effectiveScores(Cms.Video video, boolean showDouban, boolean showRt) {
+            boolean needDb = showDouban && !(doubanScore >= 2.0 && doubanScore <= 9.9);
+            boolean needRt = showRt && !(rtPercent >= 1 && rtPercent <= 100);
+            // One snapshot for this render only. A later render must see any new metadata.
+            ImmersivePoster.Ratings local =
+                    needDb || needRt ? ImmersivePoster.extractImmediateRatings(video) : null;
+            return new Scores(needDb ? local.douban : doubanScore, needRt ? local.rtPercent : rtPercent);
         }
+    }
 
-        int effectiveRtPercent(Cms.Video v) {
-            if (rtPercent >= 1 && rtPercent <= 100) return rtPercent;
-            ImmersivePoster.Ratings local = ImmersivePoster.extractImmediateRatings(v);
-            return (local.rtPercent >= 1 && local.rtPercent <= 100) ? local.rtPercent : -1;
+    static final class Scores {
+        final double douban;
+        final int rtPercent;
+
+        Scores(double db, int rt) {
+            douban = db >= 2.0 && db <= 9.9 ? db : 0.0;
+            rtPercent = rt >= 1 && rt <= 100 ? rt : -1;
         }
     }
 
@@ -199,8 +206,11 @@ final class MobileRatingBadges {
                                 onSettingsChanged);
 
         // 1. 豆瓣评分 (Keyless, borderless custom icon + numeric score)
-        if (isDoubanEnabled(a)) {
-            double db = st.effectiveDouban(video);
+        boolean showDouban = isDoubanEnabled(a);
+        boolean showRt = isRtEnabled(a);
+        Scores scores = st.effectiveScores(video, showDouban, showRt);
+        if (showDouban) {
+            double db = scores.douban;
             if (db >= 2.0 && db <= 9.9) {
                 View badge =
                         createBadgePill(
@@ -292,8 +302,8 @@ final class MobileRatingBadges {
         }
 
         // 5. 烂番茄指数 (Keyless best-effort + official boost via MDBList API)
-        if (isRtEnabled(a)) {
-            int rt = st.effectiveRtPercent(video);
+        if (showRt) {
+            int rt = scores.rtPercent;
             if (rt >= 1 && rt <= 100) {
                 int rtKind = rt >= 60 ? KIND_RT_FRESH : KIND_RT_ROTTEN;
                 View badge =
@@ -428,8 +438,9 @@ final class MobileRatingBadges {
         LinearLayout body = a.vertical();
         body.setPadding(a.dp(2), a.dp(4), a.dp(2), a.dp(8));
 
-        double db = st.effectiveDouban(video);
-        int rt = st.effectiveRtPercent(video);
+        Scores scores = st.effectiveScores(video, true, true);
+        double db = scores.douban;
+        int rt = scores.rtPercent;
 
         // 4 primary score cards
         addScoreDetailRow(
