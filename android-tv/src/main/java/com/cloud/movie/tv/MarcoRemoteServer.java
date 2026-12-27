@@ -81,12 +81,16 @@ final class MarcoRemoteServer {
         final String clientName;
         final String credentialSha256;
         final long pairedAtEpochSec;
+        // Local only. A new grant can reuse both clientId and the same clock second.
+        final String localPairId;
 
         PairedClient(
                 String clientId,
                 String clientName,
                 String credentialSha256,
-                long pairedAtEpochSec) {
+                long pairedAtEpochSec,
+                String localPairId) {
+            this.localPairId = localPairId;
             this.clientId = clientId;
             this.clientName = clientName;
             this.credentialSha256 = credentialSha256;
@@ -123,6 +127,7 @@ final class MarcoRemoteServer {
         final long epoch;
         final String clientId;
         final String clientName;
+        final PairedClient grant;
         final SSLSocket socket;
         final Object writeLock = new Object();
         final OutputStream out;
@@ -131,13 +136,14 @@ final class MarcoRemoteServer {
         ActiveSession(
                 String sessionId,
                 long epoch,
-                String clientId,
+                PairedClient grant,
                 String clientName,
                 SSLSocket socket,
                 OutputStream out) {
             this.sessionId = sessionId;
             this.epoch = epoch;
-            this.clientId = clientId;
+            this.grant = grant;
+            this.clientId = grant.clientId;
             this.clientName = clientName;
             this.socket = socket;
             this.out = out;
@@ -701,6 +707,8 @@ final class MarcoRemoteServer {
         long pairedAt = System.currentTimeMillis() / 1000L;
         List<PairedClient> updatedClients = null;
         String finalReject = null;
+        boolean replaced = false;
+        ActiveSession previous = null;
         synchronized (stateLock) {
             pairApprovalInFlight = false;
             if (!approved) {
@@ -723,8 +731,14 @@ final class MarcoRemoteServer {
                 cred = MarcoRemoteCodec.generateToken32b();
                 String credHash = MarcoRemoteCodec.sha256Hex(cred);
                 revokedClientIds.remove(clientId);
-                pairedClients.put(
-                        clientId, new PairedClient(clientId, clientName, credHash, pairedAt));
+                PairedClient next = new PairedClient(
+                        clientId, clientName, credHash, pairedAt, MarcoRemoteCodec.randomHex128());
+                replaced = pairedClients.put(clientId, next) != null;
+                if (activeSession != null && clientId.equals(activeSession.clientId)) {
+                    previous = activeSession;
+                    previous.closed = true;
+                    activeSession = null;
+                }
                 persistLocked();
                 updatedClients = new ArrayList<PairedClient>(pairedClients.values());
             }
@@ -734,6 +748,13 @@ final class MarcoRemoteServer {
             sendReject(out, "pair.rejected", finalReject);
             return;
         }
+
+        // Retire the previous TV grant before the new phone can request a cloud link.
+        if (previous != null) {
+            closeQuietlyAsync(previous.socket);
+            if (listener != null) listener.onSessionStateChanged(false, clientId, previous.clientName);
+        }
+        if (replaced) handler.clientRevoked(clientId);
 
         Map<String, Object> respPayload = new LinkedHashMap<String, Object>();
         respPayload.put("deviceId", deviceId);
@@ -811,7 +832,7 @@ final class MarcoRemoteServer {
                 }
                 epochCounter++;
                 String sid = MarcoRemoteCodec.randomHex128();
-                created = new ActiveSession(sid, epochCounter, clientId, clientName, socket, out);
+                created = new ActiveSession(sid, epochCounter, stored, clientName, socket, out);
                 activeSession = created;
             }
         }
@@ -1001,9 +1022,9 @@ final class MarcoRemoteServer {
                 return;
             }
 
-            // Re-verify client was not revoked mid-session before executing domain side effect.
-            if (!isClientStillAuthorized(session.clientId)) {
-                return;
+            // The same clientId may already have a different pairing or connection.
+            synchronized (stateLock) {
+                if (session.closed || activeSession != session) return;
             }
 
             long deadlineMonoMs = receivedMonoMs + deadlineMs;
@@ -1017,7 +1038,7 @@ final class MarcoRemoteServer {
 
             Map<String, Object> execResult =
                     handler.executeForClient(session.clientId, cmdType, payload, deadlineMonoMs);
-            if (!isClientStillAuthorized(session.clientId)) {
+            if (!isClientStillAuthorized(session)) {
                 if ("cloud.pair".equals(cmdType)) handler.clientRevoked(session.clientId);
                 return;
             }
@@ -1027,9 +1048,9 @@ final class MarcoRemoteServer {
         }
     }
 
-    private boolean isClientStillAuthorized(String clientId) {
+    private boolean isClientStillAuthorized(ActiveSession session) {
         synchronized (stateLock) {
-            return pairedClients.containsKey(clientId);
+            return pairedClients.get(session.clientId) == session.grant;
         }
     }
 
