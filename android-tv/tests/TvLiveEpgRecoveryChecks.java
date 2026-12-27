@@ -90,6 +90,13 @@ public final class TvLiveEpgRecoveryChecks {
                 "matched channel communicates selected-day gaps");
         check(TvLiveEpgDialog.scheduleStatus(false, false, false, "内嵌", null, true).contains("内嵌"),
                 "inline programme survives an absent XMLTV declaration");
+        check(TvLiveEpgDialog.retainedNotice(true, true, true, false).contains("拒绝")
+                        && TvLiveEpgDialog.retainedNotice(true, true, true, false).contains("保留")
+                        && TvLiveEpgDialog.retainedNotice(true, false, false, false).isEmpty(),
+                "403 with existing rows explains retention and clears after recovery");
+        check(TvLiveEpgDialog.retainedNotice(false, true, true, false).isEmpty()
+                        && TvLiveEpgDialog.retainedNotice(true, false, false, true).contains("截断"),
+                "no duplicate empty-state warning and preview remains labelled");
         controllerResults();
         System.out.println("PASS " + checks + " TV EPG dialog recovery checks");
     }

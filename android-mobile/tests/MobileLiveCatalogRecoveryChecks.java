@@ -72,6 +72,7 @@ public final class MobileLiveCatalogRecoveryChecks {
                 request.sendResponseHeaders(403, -1);
                 return;
             }
+            if ("disconnect".equals(action)) return;
             if ("status".equals(action) && !"identity".equals(request.getRequestHeaders().getFirst("Accept-Encoding")))
                 return;
             if ("unavailable".equals(action)) {
@@ -95,6 +96,24 @@ public final class MobileLiveCatalogRecoveryChecks {
                 text = "<tv><programme channel=\"CCTV-1\" start=\"" + date.format(new java.util.Date(now - 60000))
                         + "\" stop=\"" + date.format(new java.util.Date(now + 60000))
                         + "\"><title>恢复节目</title></programme></tv>";
+            }
+            if ("/east".equals(path) || "/west".equals(path)) {
+                boolean west = "/west".equals(path);
+                text = "#EXTM3U x-tvg-url=\"" + base + (west ? "xml" : "denied") + "\"\n"
+                        + "#EXTINF:-1 tvg-id=\"1\"" + (west ? " catchup=\"append\" catchup-days=\"2\""
+                        + " catchup-source=\"?from={utc}&len={duration}\"" : "") + ",CCTV-2\n"
+                        + "#EXTVLCOPT:http-referrer=" + base + (west ? "west" : "east") + "\n"
+                        + (west ? "west.ts" : "east.ts") + "\n";
+            }
+            if ("/xml".equals(path)) {
+                text = "<tv><channel id='1'><display-name>中央一套</display-name></channel>"
+                        + "<channel id='f'><display-name>央视二套</display-name></channel>"
+                        + "<programme channel='1' start='20261211000000Z'><title>错台</title></programme>"
+                        + "<programme channel='f' start='20261211073000 +08:00'><title>早间</title></programme>"
+                        + "<programme channel='f' start='20261211000000Z' stop='20261211010000 UTC'><title>财经</title></programme>"
+                        + "<programme channel='f' start='20261211020000Z' stop='20261211010000Z'><title>逆序</title></programme>"
+                        + "<programme channel='f' start='20261211030000Z' stop='invalid'><title>坏时间</title></programme>"
+                        + "<programme channel='f' start='20261211010000Z' stop='20261211020000Z'><title>下期</title></programme></tv>";
             }
             if ("txt-cut".equals(action)) text = "CCTV-1,first.ts\nCCTV-2,";
             if ("cr".equals(action)) text = text.replace('\n', '\r');
@@ -187,6 +206,12 @@ public final class MobileLiveCatalogRecoveryChecks {
         scenario("good");
         LiveCatalog.Catalog good = LiveController.loadCatalog(a, source, true);
         check(good.channelCount() == 2, "both channels loaded");
+        scenario("disconnect");
+        Waves down = new Waves();
+        check(LiveController.loadCatalogProgressive(a, source, true, down) == good
+                && down.failure != null && LiveCatalog.loadFailure(down.failure).contains("响应前")
+                && LiveController.peekCachedCatalog(a, source) == good,
+                "both GETs lost before HTTP status keep the last complete mobile catalogue");
         check(LiveCatalog.toSnapshotJson(good, 1).isEmpty(), "snapshot cap cannot persist a complete-looking prefix");
         long until = System.nanoTime() + 3_000_000_000L;
         while (LiveController.readDiskSnapshot(a, source) == null && System.nanoTime() < until)
@@ -223,10 +248,17 @@ public final class MobileLiveCatalogRecoveryChecks {
             Thread.sleep(10);
         scenario("short");
         LiveCatalog.Catalog partial = LiveController.loadCatalog(a, merged, true);
-        check(partial.channelCount() == 2 && reads.get() == 3, "healthy sibling survives broken directory");
+        check(partial.channelCount() == 2 && reads.get() == 3 && partial.missingSources == 1
+                        && LiveCatalog.toSnapshotJson(partial, 10).isEmpty(),
+                "healthy sibling survives a broken directory without persisting an incomplete list");
         check(LiveController.peekCachedCatalog(a, merged) == complete
                         && LiveController.readDiskSnapshot(a, merged).channelCount() == 4,
                 "partial aggregate cannot replace full RAM or disk snapshots");
+        scenario("good");
+        LiveCatalog.Catalog repaired = LiveController.loadCatalog(a, merged, true);
+        check(repaired.channelCount() == 4 && repaired.missingSources == 0
+                        && LiveController.peekCachedCatalog(a, merged) == repaired,
+                "recovered aggregate replaces the complete snapshot and clears the missing-source warning");
         int previousRevision = LiveController.catalogRevision();
         scenario("updated");
         Waves changing = new Waves() {
@@ -430,6 +462,13 @@ public final class MobileLiveCatalogRecoveryChecks {
         check(!LiveEpgService.isRecentlyFailed(url, System.currentTimeMillis())
                         && LiveEpgService.isRecentlyFailed(base + "other-guide", System.currentTimeMillis()),
                 "manual retry clears only the requested guide's failure");
+        LiveSession owner = a.liveSession;
+        LiveCatalog.Channel row = catalog.groups.get(0).channels.get(0);
+        long stale = owner.epgRequestToken.getAndIncrement();
+        row.options.put("epg", "新节目");
+        LiveController.publishCatalogGuide(a, source, catalog, owner.epgGuide, LiveController.catalogRevision(),
+                owner, stale, () -> { throw new AssertionError("obsolete repaint"); });
+        check("新节目".equals(row.options.get("epg")), "late prewarm cannot replace a newer channel label");
     }
 
     private static void diagnostics(MainActivity a) throws Exception {
@@ -533,6 +572,150 @@ public final class MobileLiveCatalogRecoveryChecks {
         check(events.size() == count, "restoring the tag disables tracing in the same process");
     }
 
+    private static void replay(MainActivity a) throws Exception {
+        scenario("good");
+        a.config = config("east", "west");
+        LiveCatalog.Source merged = new LiveCatalog.Source();
+        merged.url = LiveQualityPolicy.MERGED_SOURCE_URL;
+        LiveCatalog.Catalog catalog = LiveController.loadCatalog(a, merged, true);
+        LiveCatalog.Channel channel = catalog.groups.get(0).channels.get(0);
+        List<String> urls = LiveEpgService.guideUrls(catalog, "");
+        check(catalog.channelCount() == 1 && channel.streams.size() == 2 && urls.size() == 2,
+                "two M3Us merge one channel with both XMLTV declarations");
+        long now = java.time.Instant.parse("2026-12-11T00:15:00Z").toEpochMilli();
+        scenario("blocked");
+        try {
+            LiveEpgService.loadGuide(urls, channel, true, false, now);
+            throw new AssertionError("expected two refusals");
+        } catch (IOException expected) {
+            check(reads.get() == 2 && LiveEpgService.failureMessage(expected).contains("拒绝"),
+                    "403 on both declared XMLTV sources, no alternate header probe");
+        }
+        scenario("good");
+        LiveEpgService.Guide guide = LiveEpgService.loadGuide(urls, channel, true, false, now);
+        check(reads.get() == 2 && !LiveEpgService.isRecentlyFailed(base + "xml", now),
+                "same address recovered after manual refresh, other mirror still refused");
+        check(LiveEpgService.parseXmltvTime("20261211081500 +08:00") == now
+                && LiveEpgService.parseXmltvTime("20261210184500 -0530") == now
+                && LiveEpgService.parseXmltvTime("20261211001500Z") == now,
+                "explicit XMLTV offsets and Z agree across midnight on a non-UTC device");
+        check(LiveEpgService.parseXmltvTime("20260230101500 +0800") == 0
+                && LiveEpgService.parseXmltvTime("20261211001500 +0160") == 0,
+                "impossible dates and offsets cannot roll into the valid programme window");
+        check(guide.programsFor("1", "", channel.name).size() == 3
+                && "财经".equals(guide.currentProgram("1", "", channel.name, now).title)
+                && guide.upcomingPrograms("1", "", channel.name, now, 6).size() == 1,
+                "only valid shows survive an ID collision and a missing stop");
+        List<LiveEpgService.Program> past = guide.pastPrograms("1", "", channel.name, now, 2);
+        check(past.size() == 1 && past.get(0).stopMs == now - 900000L, "adjacent start closes previous show");
+        LiveCatalog.Channel restored = LiveCatalog.fromSnapshotJson(
+                LiveCatalog.toSnapshotJson(catalog, 10)).groups.get(0).channels.get(0);
+        int east = restored.streams.get(0).url.endsWith("east.ts") ? 0 : 1;
+        LiveEpgService.Replay replay = LiveEpgService.resolveReplay(restored, east, "", past.get(0), now);
+        check(replay != null && replay.stream == restored.streams.get(1 - east)
+                && (base + "west").equals(replay.stream.headers.get("Referer"))
+                && replay.url.equals(base + "west.ts?from=" + (past.get(0).startMs / 1000L) + "&len=1800"),
+                "disk restore keeps the preferred live-only line separate from the replay template and headers");
+        check(LiveEpgService.resolveReplay(restored, east, "", past.get(0), now + 2 * 86400000L) == null
+                && LiveEpgService.resolveReplay(restored, east, "", guide.currentProgram("1", "", channel.name, now), now) == null,
+                "expired and live programmes have no replay action");
+        String same = "#EXTM3U\n#EXTINF:-1,CCTV-2\n" + base + "dup.ts\n"
+                + "#EXTINF:-1 catchup=\"append\" catchup-days=\"2\" catchup-source=\"&s={utc}\",CCTV-2\n"
+                + base + "dup.ts\n";
+        LiveCatalog.Catalog duplicates = LiveQualityPolicy.mergeChannelsInCatalog(
+                LiveCatalog.parse(same, base, Collections.emptyMap()), "", false, Collections.emptyMap(), false);
+        LiveCatalog.Channel two = duplicates.groups.get(0).channels.get(0);
+        LiveEpgService.Replay picked = LiveEpgService.resolveReplay(two, 0, "", past.get(0), now);
+        check(two.streams.size() == 2 && picked != null
+                        && picked.url.equals(base + "dup.ts?s=" + past.get(0).startMs / 1000L),
+                "equal live URLs can have distinct replay options");
+        org.json.JSONObject old = new org.json.JSONObject(LiveCatalog.toSnapshotJson(duplicates, 10));
+        old.remove("lineReplay");
+        org.json.JSONObject row = old.getJSONArray("g").getJSONObject(0).getJSONArray("c").getJSONObject(0);
+        row.put("o", new org.json.JSONObject().put("catchup-source", "?s={utc}").put("catchup", "append"));
+        for (int i = 0; i < 2; i++) row.getJSONArray("s").getJSONObject(i).remove("o");
+        LiveCatalog.Channel legacy = LiveCatalog.fromSnapshotJson(old.toString()).groups.get(0).channels.get(0);
+        check(legacy.streams.size() == 2 && LiveEpgService.resolveReplay(legacy, 0, "", past.get(0), now) == null,
+                "legacy snapshot keeps live lines without guessing archive ownership");
+    }
+
+    private static void lateResponses(MainActivity a) throws Exception {
+        HttpServer origin = HttpServer.create(new InetSocketAddress("127.0.0.1", 0), 0);
+        java.util.concurrent.ExecutorService pool = java.util.concurrent.Executors.newFixedThreadPool(3);
+        origin.setExecutor(pool);
+        String local = "http://127.0.0.1:" + origin.getAddress().getPort() + "/";
+        long now = java.time.Instant.parse("2026-12-11T11:00:00Z").toEpochMilli();
+        a.config = config("slow");
+        a.config.raw = a.config.raw.replace(base, local);
+        LiveCatalog.Source source = LiveController.rawSourcesFor(a).get(0);
+        origin.start();
+        try {
+            for (String path : new String[] {"slow", "xml", "refusal", "revoked"}) {
+                java.util.concurrent.CountDownLatch started = new java.util.concurrent.CountDownLatch(1);
+                java.util.concurrent.CountDownLatch finish = new java.util.concurrent.CountDownLatch(1);
+                AtomicInteger n = new AtomicInteger();
+                boolean list = path.equals("slow");
+                String url = local + path;
+                origin.createContext("/" + path, request -> {
+                    try {
+                        boolean first = n.incrementAndGet() == 1;
+                        if (first) {
+                            started.countDown();
+                            if (!finish.await(8, java.util.concurrent.TimeUnit.SECONDS)) return;
+                            if (path.equals("refusal")) {
+                                request.sendResponseHeaders(403, -1);
+                                return;
+                            }
+                        }
+                        String body = list ? (first ? ONE : GOOD)
+                                : "<tv><programme channel='x' start='20261211100000Z'><title>"
+                                    + (first ? "old" : "new") + "</title></programme></tv>";
+                        byte[] data = body.getBytes(StandardCharsets.UTF_8);
+                        request.sendResponseHeaders(200, data.length);
+                        request.getResponseBody().write(data);
+                    } catch (InterruptedException stopped) {
+                        Thread.currentThread().interrupt();
+                    } finally { request.close(); }
+                });
+                java.util.concurrent.Future<?> old = pool.submit(() -> {
+                    if (list) return LiveController.loadCatalog(a, source, true);
+                    try { return LiveEpgService.refresh(url, now); }
+                    catch (IOException denied) {
+                        if (!path.equals("refusal") || !LiveEpgService.failureMessage(denied).contains("拒绝"))
+                            throw denied;
+                        return null;
+                    }
+                });
+                check(started.await(5, java.util.concurrent.TimeUnit.SECONDS), "first request reached fixture " + path);
+                Object current;
+                try {
+                    if (path.equals("revoked")) {
+                        a.config = config("healthy");
+                        LiveController.onWebsiteSourcesChanged(a);
+                        current = null;
+                    } else current = list ? LiveController.loadCatalog(a, source, true) : LiveEpgService.refresh(url, now);
+                } finally { finish.countDown(); }
+                old.get(5, java.util.concurrent.TimeUnit.SECONDS);
+                if (list) {
+                    check(current == LiveController.peekCachedCatalog(a, source)
+                            && ((LiveCatalog.Catalog) current).channelCount() == 2,
+                            "late prewarm cannot overwrite refreshed catalogue");
+                    long deadline = System.nanoTime() + 3_000_000_000L;
+                    while (LiveController.LIVE_EXECUTOR.getActiveCount() != 0 && System.nanoTime() < deadline)
+                        Thread.sleep(10);
+                    check(LiveController.readDiskSnapshot(a, source).channelCount() == 2,
+                            "late prewarm cannot overwrite refreshed disk snapshot");
+                } else {
+                    check(current == LiveEpgService.peekCached(url, now) && !LiveEpgService.isRecentlyFailed(url, now),
+                            "stale response cannot overwrite guide or start a cooldown: " + path);
+                }
+            }
+        } finally {
+            origin.stop(0);
+            pool.shutdownNow();
+        }
+    }
+
     public static void main(String[] args) throws Exception {
         HttpServer server = HttpServer.create(new InetSocketAddress("127.0.0.1", 0), 0);
         base = "http://127.0.0.1:" + server.getAddress().getPort() + "/";
@@ -545,6 +728,9 @@ public final class MobileLiveCatalogRecoveryChecks {
             mapping(a);
             refreshGuide(a);
             diagnostics(a);
+            java.util.TimeZone.setDefault(java.util.TimeZone.getTimeZone("GMT+05:45"));
+            replay(a);
+            lateResponses(a);
             System.out.println("MobileLiveCatalogRecoveryChecks " + passed + " passed");
         } finally {
             server.stop(0);

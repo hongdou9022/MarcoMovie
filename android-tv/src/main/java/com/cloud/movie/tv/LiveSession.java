@@ -50,6 +50,29 @@ final class LiveSession {
     int index = -1;
     private String activeGroupName = "";
     private LiveCatalog.Channel pendingStep;
+    private LiveCatalog.Stream returnStream;
+
+    // A replay can start on the guide screen, before any live channel has been tuned.
+    void enterReplay(LiveCatalog.Channel channel, int liveLine) {
+        int target = channels.indexOf(channel);
+        if (target < 0) return;
+        pendingStep = null;
+        if (index != target) returnStream = null;
+        index = target;
+        syncActiveGroupForChannel(channel);
+        if (liveLine >= 0 && liveLine < channel.streams.size())
+            returnStream = channel.streams.get(liveLine);
+    }
+
+    LiveCatalog.Stream returnStreamFor(LiveCatalog.Channel channel) {
+        return index >= 0 && index < channels.size() && channel == channels.get(index)
+                && channel.streams.contains(returnStream) ? returnStream : null;
+    }
+
+    void leaveReplay() {
+        returnStream = null;
+    }
+
     String digits = "";
 
     void addEpgListener(EpgListener listener) {

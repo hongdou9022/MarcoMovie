@@ -4817,6 +4817,8 @@ final class PlaybackControls {
                         org.json.JSONObject qObj = qualities.optJSONObject(qChoice);
                         if (qObj != null) {
                             String nextUrl = qObj.optString("url", "");
+                            if (isLiveMode && (a.playbackControls != this
+                                    || !LiveController.ownsLiveAttempt(a, resolved))) return;
                             String qName = qObj.optString("name", "画质 " + (qChoice + 1));
                             if (!nextUrl.isEmpty()) {
                                 int curPos =
@@ -4848,7 +4850,7 @@ final class PlaybackControls {
                                 if (LiveQualityPolicy.isEmbyLiveUrl(nextUrl)) {
                                     if (isLiveMode) {
                                         PlaybackController.syncLiveSessionStream(
-                                                a, nextUrl, nextUrl);
+                                                a, nextUrl, nextUrl, qObj.optInt("_liveStreamIndex", -1));
                                     }
                                     LiveController.playEmbyLiveAsync(
                                             a, site, video, resolved, nextUrl);
@@ -4856,7 +4858,7 @@ final class PlaybackControls {
                                     resolved.url = LocalProxy.rewrite(nextUrl);
                                     if (isLiveMode) {
                                         PlaybackController.syncLiveSessionStream(
-                                                a, nextUrl, resolved.url);
+                                                a, nextUrl, resolved.url, qObj.optInt("_liveStreamIndex", -1));
                                     }
                                     a.playerPage(site, video, resolved);
                                 }
@@ -5432,6 +5434,8 @@ final class PlaybackControls {
                         org.json.JSONObject qObj = finalQualities.optJSONObject(qChoice);
                         if (qObj != null) {
                             String nextUrl = qObj.optString("url", "");
+                            if (isLiveMode && (a.playbackControls != this
+                                    || !LiveController.ownsLiveAttempt(a, resolved))) return;
                             String qName = qObj.optString("name", "画质 " + (qChoice + 1));
                             if (!nextUrl.isEmpty()) {
                                 int curPos =
@@ -5463,7 +5467,7 @@ final class PlaybackControls {
                                 if (LiveQualityPolicy.isEmbyLiveUrl(nextUrl)) {
                                     if (isLiveMode) {
                                         PlaybackController.syncLiveSessionStream(
-                                                a, nextUrl, nextUrl);
+                                                a, nextUrl, nextUrl, qObj.optInt("_liveStreamIndex", -1));
                                     }
                                     LiveController.playEmbyLiveAsync(
                                             a, site, video, resolved, nextUrl);
@@ -5471,7 +5475,7 @@ final class PlaybackControls {
                                     resolved.url = LocalProxy.rewrite(nextUrl);
                                     if (isLiveMode) {
                                         PlaybackController.syncLiveSessionStream(
-                                                a, nextUrl, resolved.url);
+                                                a, nextUrl, resolved.url, qObj.optInt("_liveStreamIndex", -1));
                                     }
                                     a.playerPage(site, video, resolved);
                                 }
