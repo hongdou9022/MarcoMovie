@@ -1,5 +1,7 @@
 # CloudTV 客户端升级档案
 
+> **2026-12-27 · [CT-60～66 合并复测](android-library/ct60-66.md)**　两端直播、起播与续播、高密弹幕、大库内存、设置交互、Docker 回滚和安卓原位升级。[剩余事项](android-library/TODO.md)和[真机回填](android-library/待验证.md)单列。
+
 > **2026-12-26 · [CT-37 电视免填网站扫码与 MuMu 复测](android-library/ct37.md)**　同一局域网下，TV 登录页左侧自动出码，已登录的手机或平板扫码带入网站和账号。异网扫码仍可选。原 8787 已补齐两项电视互联迁移。
 
 > **2026-12-26 · [CT-25 双 Web 管理台](change-log.md)**　Worker 和 Go 共用蓝白与深色界面。点击右上角太阳或月亮切换，在账户菜单恢复跟随系统。[验收用例](acceptance-tests.md)
