@@ -200,6 +200,11 @@ final class MobileSettingsScreen {
             MobileAccountPage.open(shell.a);
             return;
         }
+        if (subPage == 0) {
+            shell.returnToSettingsOverview();
+            return;
+        }
+        shell.rememberSettingsOverview();
         shell.a.pendingSettingsScrollY = -1;
         MobileRootShell.settingsSubPage = subPage;
         MobileRootShell.settingsHighlightKey = highlightKey == null ? "" : highlightKey;
@@ -234,15 +239,15 @@ final class MobileSettingsScreen {
 
         FrameLayout backBtn = new FrameLayout(a);
         backBtn.setContentDescription("返回设置");
-        backBtn.setBackground(MobileTheme.subtleBg(a, 999));
+        backBtn.setBackground(MobileIcons.insetDisc(a, MobileTheme.subtleBg(a, 999), 36));
         MobileIcons.IconView backIcon =
                 MobileIcons.create(a, MobileIcons.IC_BACK, 18f, p.textPrimary);
         backIcon.setStrokeWidthUnits(2.2f);
         backBtn.addView(backIcon, new FrameLayout.LayoutParams(a.dp(18), a.dp(18), Gravity.CENTER));
         MobileMotion.bindPress(backBtn, 0.90f);
         backBtn.setOnClickListener(v -> openSubPage(shell, 0, ""));
-        LinearLayout.LayoutParams bLp = new LinearLayout.LayoutParams(a.dp(36), a.dp(36));
-        bLp.rightMargin = a.dp(12);
+        LinearLayout.LayoutParams bLp = new LinearLayout.LayoutParams(a.dp(48), a.dp(48));
+        bLp.rightMargin = a.dp(6);
         navRow.addView(backBtn, bLp);
 
         String subTitle =
@@ -362,7 +367,7 @@ final class MobileSettingsScreen {
             FrameLayout backBtn = new FrameLayout(a);
             backBtn.setTag("settings-back-btn");
             backBtn.setContentDescription("返回");
-            backBtn.setBackground(MobileTheme.unifiedChromeBg(a, false, 999f));
+            backBtn.setBackground(MobileIcons.insetDisc(a, MobileTheme.unifiedChromeBg(a, false, 999f), 36));
             MobileIcons.IconView backIc =
                     MobileIcons.create(a, MobileIcons.IC_BACK, 17f, p.textPrimary);
             backIc.setStrokeWidthUnits(2.1f);
@@ -370,8 +375,8 @@ final class MobileSettingsScreen {
                     backIc, new FrameLayout.LayoutParams(a.dp(17), a.dp(17), Gravity.CENTER));
             MobileMotion.bindPress(backBtn, 0.90f);
             backBtn.setOnClickListener(v -> shell.returnFromOverlayTab());
-            LinearLayout.LayoutParams bkLp = new LinearLayout.LayoutParams(a.dp(36), a.dp(36));
-            bkLp.rightMargin = a.dp(12);
+            LinearLayout.LayoutParams bkLp = new LinearLayout.LayoutParams(a.dp(48), a.dp(48));
+            bkLp.rightMargin = a.dp(6);
             headerRow.addView(backBtn, bkLp);
         }
 
@@ -419,7 +424,8 @@ final class MobileSettingsScreen {
 
                     @Override
                     public void afterTextChanged(Editable s) {
-                        String q = s == null ? "" : s.toString().trim();
+                        shell.settingsQuery = s == null ? "" : s.toString();
+                        String q = shell.settingsQuery.trim();
                         if (q.isEmpty()) {
                             if (inSearchMode[0]) {
                                 inSearchMode[0] = false;
@@ -485,6 +491,11 @@ final class MobileSettingsScreen {
                         }
                     }
                 });
+
+        if (!shell.settingsQuery.isEmpty()) {
+            searchInput.setText(shell.settingsQuery);
+            searchInput.setSelection(searchInput.length());
+        }
 
         // Adaptive 1-column (phone) vs 2-column (unfolded foldable / landscape tablet) overview
         LinearLayout leftCol = groupsBox;
@@ -718,7 +729,7 @@ final class MobileSettingsScreen {
                         "主题强调色",
                         MobileTheme.accentName(curAccent)),
                 new LinearLayout.LayoutParams(-1, -2));
-        LinearLayout swatches =
+        ViewGroup swatches =
                 MobileSectionGroup.accentSwatchRow(
                         a,
                         curAccent,

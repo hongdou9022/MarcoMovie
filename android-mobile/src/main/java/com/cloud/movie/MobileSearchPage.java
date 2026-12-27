@@ -1587,6 +1587,13 @@ final class MobileSearchPage {
         }
     }
 
+    // Let search history and filters scroll independently of the results. Reserve
+    // half a short viewport (up to three touch rows) above the floating dock.
+    static int controlsHeightLimit(int available, int dock, int target) {
+        int usable = Math.max(0, available - dock);
+        return Math.min(available, Math.max(target, usable - Math.min(3 * target, usable / 2)));
+    }
+
     static void render(final MobileRootShell shell, final FrameLayout container) {
         final MainActivity a = shell.a;
         final MobileTheme.Palette p = MobileTheme.of(a);
@@ -1651,15 +1658,35 @@ final class MobileSearchPage {
                 });
         container.addView(page, new FrameLayout.LayoutParams(-1, -1));
 
+        final int bottomPad =
+                shell.isClassicChromeStyle()
+                        ? (shell.getBottomDockClearancePx() + a.dp(24))
+                        : (a.navigationBarHeight() + a.dp(106));
+        ScrollView controlsViewport = new ScrollView(a) {
+            @Override protected void onMeasure(int w, int h) {
+                if (MeasureSpec.getMode(h) == MeasureSpec.AT_MOST) {
+                    int limit = controlsHeightLimit(MeasureSpec.getSize(h), bottomPad, a.dp(48));
+                    h = MeasureSpec.makeMeasureSpec(limit, MeasureSpec.AT_MOST);
+                }
+                super.onMeasure(w, h);
+            }
+        };
+        LinearLayout controls = a.vertical();
+        controlsViewport.addView(controls, new ScrollView.LayoutParams(-1, -2));
+        page.addView(controlsViewport, new LinearLayout.LayoutParams(-1, -2));
+
         // 1. Borderless Search Input Row (Overlay Back + Search Bar + Paste + Search CTA)
         LinearLayout searchRow = a.row();
         searchRow.setGravity(Gravity.CENTER_VERTICAL);
+        searchRow.setBaselineAligned(false);
+        int toolbarWidth = shell.getContentStageWidthPx() - padH * 2;
+        boolean narrowToolbar = toolbarWidth < a.dp(304);
 
         if (!shell.isClassicChromeStyle()) {
             FrameLayout backChip = new FrameLayout(a);
             backChip.setTag("search-back-btn");
             backChip.setContentDescription("返回");
-            backChip.setBackground(MobileTheme.unifiedChromeBg(a, false, 999f));
+            backChip.setBackground(MobileIcons.insetDisc(a, MobileTheme.unifiedChromeBg(a, false, 999f), 38));
             MobileIcons.IconView backIc =
                     MobileIcons.create(a, MobileIcons.IC_BACK, 16.5f, p.textPrimary);
             backIc.setStrokeWidthUnits(2.1f);
@@ -1667,14 +1694,14 @@ final class MobileSearchPage {
                     backIc, new FrameLayout.LayoutParams(a.dp(16.5f), a.dp(16.5f), Gravity.CENTER));
             MobileMotion.bindPress(backChip, 0.90f);
             backChip.setOnClickListener(v -> shell.returnFromOverlayTab());
-            LinearLayout.LayoutParams bkLp = new LinearLayout.LayoutParams(a.dp(38), a.dp(38));
-            bkLp.rightMargin = a.dp(8);
+            LinearLayout.LayoutParams bkLp = new LinearLayout.LayoutParams(a.dp(48), a.dp(48));
+            bkLp.rightMargin = a.dp(4);
             searchRow.addView(backChip, bkLp);
         }
 
         final EditText input = new EditText(a);
         LinearLayout searchBar = MobileSectionGroup.searchBar(a, input, "搜索电影、剧集、动漫、演员…", null);
-        searchRow.addView(searchBar, new LinearLayout.LayoutParams(0, a.dp(42), 1f));
+        searchRow.addView(searchBar, new LinearLayout.LayoutParams(0, -2, 1f));
 
         FrameLayout pasteChip = new FrameLayout(a);
         pasteChip.setBackground(MobileTheme.subtleBg(a, 14));
@@ -1684,21 +1711,24 @@ final class MobileSearchPage {
         pasteChip.addView(
                 pasteIcon, new FrameLayout.LayoutParams(a.dp(17), a.dp(17), Gravity.CENTER));
         MobileMotion.bindPress(pasteChip, 0.92f);
-        LinearLayout.LayoutParams pLp = new LinearLayout.LayoutParams(a.dp(40), a.dp(42));
-        pLp.leftMargin = a.dp(8);
-        searchRow.addView(pasteChip, pLp);
+        LinearLayout.LayoutParams pLp = new LinearLayout.LayoutParams(a.dp(48), a.dp(48));
+        pLp.leftMargin = a.dp(narrowToolbar ? 0 : 8);
+        if (!narrowToolbar) searchRow.addView(pasteChip, pLp);
 
-        TextView goBtn = a.text("搜索", 13.5f, p.accentOnFill);
+        TextView goBtn = a.text("搜索", 13.5f, MobileTheme.readableText(p.accentOnFill, p.accent));
         goBtn.setTypeface(null, Typeface.BOLD);
         goBtn.setGravity(Gravity.CENTER);
-        goBtn.setPadding(a.dp(16), 0, a.dp(16), 0);
+        goBtn.setMinWidth(a.dp(48));
+        goBtn.setMinimumHeight(a.dp(48));
+        int goPad = narrowToolbar ? 0 : a.dp(12);
+        goBtn.setPadding(goPad, 0, goPad, 0);
         goBtn.setBackground(MobileTheme.accentPillBg(a, 14));
         MobileMotion.bindPress(goBtn, 0.94f);
-        LinearLayout.LayoutParams goLp = new LinearLayout.LayoutParams(-2, a.dp(42));
-        goLp.leftMargin = a.dp(8);
+        LinearLayout.LayoutParams goLp = new LinearLayout.LayoutParams(-2, -2);
+        goLp.leftMargin = a.dp(narrowToolbar ? 4 : 8);
         searchRow.addView(goBtn, goLp);
 
-        page.addView(searchRow, new LinearLayout.LayoutParams(-1, -2));
+        controls.addView(searchRow, new LinearLayout.LayoutParams(-1, -2));
 
         // 1b. Fuzzy vs Exact Match mode toggle row (原 7: 精准搜索模式)
         final boolean[] exactMode = {
@@ -1709,35 +1739,49 @@ final class MobileSearchPage {
         modeRow.setPadding(0, a.dp(10), 0, a.dp(2));
 
         final TextView fuzzyPill = a.text("模糊聚合", 12.5f, p.textPrimary);
-        fuzzyPill.setSingleLine(true);
-        fuzzyPill.setPadding(a.dp(13), a.dp(6), a.dp(13), a.dp(6));
+        fuzzyPill.setGravity(Gravity.CENTER);
+        fuzzyPill.setMinHeight(a.dp(48));
+        fuzzyPill.setPadding(a.dp(8), a.dp(4), a.dp(8), a.dp(4));
         MobileMotion.bindPress(fuzzyPill, 0.94f);
-        LinearLayout.LayoutParams fLp = new LinearLayout.LayoutParams(-2, -2);
+        LinearLayout.LayoutParams fLp = narrowToolbar
+                ? new LinearLayout.LayoutParams(0, -2, 1f) : new LinearLayout.LayoutParams(-2, -2);
         fLp.rightMargin = a.dp(8);
         modeRow.addView(fuzzyPill, fLp);
 
         final TextView exactPill = a.text("精准匹配", 12.5f, p.textPrimary);
-        exactPill.setSingleLine(true);
-        exactPill.setPadding(a.dp(13), a.dp(6), a.dp(13), a.dp(6));
+        exactPill.setGravity(Gravity.CENTER);
+        exactPill.setMinHeight(a.dp(48));
+        exactPill.setPadding(a.dp(8), a.dp(4), a.dp(8), a.dp(4));
         MobileMotion.bindPress(exactPill, 0.94f);
-        LinearLayout.LayoutParams eLp = new LinearLayout.LayoutParams(-2, -2);
+        LinearLayout.LayoutParams eLp = narrowToolbar
+                ? new LinearLayout.LayoutParams(0, -2, 1f) : new LinearLayout.LayoutParams(-2, -2);
         eLp.rightMargin = a.dp(8);
         modeRow.addView(exactPill, eLp);
 
-        final TextView modeHint = a.text("", 11.5f, p.textTertiary);
+        final TextView modeHint = a.text("", 11.5f, p.textSecondary);
         modeHint.setSingleLine(true);
         modeHint.setEllipsize(TextUtils.TruncateAt.END);
-        modeRow.addView(modeHint, new LinearLayout.LayoutParams(0, -2, 1f));
+        // In a narrow split keep the field editable even with the clear action visible.
+        if (narrowToolbar) modeRow.addView(pasteChip, pLp);
+        else modeRow.addView(modeHint, new LinearLayout.LayoutParams(0, -2, 1f));
 
-        page.addView(modeRow, new LinearLayout.LayoutParams(-1, -2));
+        controls.addView(modeRow, new LinearLayout.LayoutParams(-1, -2));
+        if (narrowToolbar) {
+            modeHint.setSingleLine(false);
+            controls.addView(modeHint, new LinearLayout.LayoutParams(-1, -2));
+        }
 
+        int selectedInk = MobileTheme.readableText(p.accent, MobileTheme.blend(
+                p.bgCanvas, p.accent, (p.pillSelectedFill >>> 24) / 255f));
         final Runnable updateModePills =
                 () -> {
                     boolean exact = exactMode[0];
-                    fuzzyPill.setTextColor(!exact ? p.accent : p.textSecondary);
+                    fuzzyPill.setSelected(!exact);
+                    exactPill.setSelected(exact);
+                    fuzzyPill.setTextColor(!exact ? selectedInk : p.textSecondary);
                     fuzzyPill.setTypeface(null, !exact ? Typeface.BOLD : Typeface.NORMAL);
                     fuzzyPill.setBackground(MobileTheme.pillBg(a, !exact, 999));
-                    exactPill.setTextColor(exact ? p.accent : p.textSecondary);
+                    exactPill.setTextColor(exact ? selectedInk : p.textSecondary);
                     exactPill.setTypeface(null, exact ? Typeface.BOLD : Typeface.NORMAL);
                     exactPill.setBackground(MobileTheme.pillBg(a, exact, 999));
                     modeHint.setText(exact ? "仅保留原始完整片名完全一致的结果" : "精确命中优先 · 跨源聚合");
@@ -1747,7 +1791,7 @@ final class MobileSearchPage {
         // 2. History chips + status row
         final LinearLayout historySection = a.vertical();
         historySection.setPadding(0, a.dp(10), 0, a.dp(4));
-        page.addView(historySection, new LinearLayout.LayoutParams(-1, -2));
+        controls.addView(historySection, new LinearLayout.LayoutParams(-1, -2));
 
         LinearLayout statusRow = a.row();
         statusRow.setGravity(Gravity.CENTER_VERTICAL);
@@ -1783,7 +1827,7 @@ final class MobileSearchPage {
         stBtnLp.leftMargin = a.dp(6);
         statusRow.addView(stopBtn, stBtnLp);
 
-        page.addView(statusRow, new LinearLayout.LayoutParams(-1, -2));
+        controls.addView(statusRow, new LinearLayout.LayoutParams(-1, -2));
 
         // 3. Results area (either Top Filter Pills + Vertical Scroll, or Left Sidebar + Right List)
         final FrameLayout resultsStage = new FrameLayout(a);
@@ -1806,10 +1850,6 @@ final class MobileSearchPage {
         final int[] mountedStageWidth = {0};
         final int[] mountedSidebarWidth = {0};
         final Runnable[] runSearch = new Runnable[1];
-        final int bottomPad =
-                shell.isClassicChromeStyle()
-                        ? (shell.getBottomDockClearancePx() + a.dp(24))
-                        : (a.navigationBarHeight() + a.dp(106));
 
         final Runnable syncSearchControls =
                 () -> {
@@ -2312,6 +2352,10 @@ final class MobileSearchPage {
 
                         TextView clear = a.text("清空", 12.5f, p.danger);
                         clear.setTypeface(null, Typeface.BOLD);
+                        clear.setContentDescription("清空搜索历史");
+                        clear.setGravity(Gravity.CENTER);
+                        clear.setMinWidth(a.dp(48));
+                        clear.setMinHeight(a.dp(48));
                         MobileMotion.bindPress(clear, 0.94f);
                         clear.setOnClickListener(
                                 v ->
@@ -2339,6 +2383,9 @@ final class MobileSearchPage {
                         LinearLayout pills = a.row();
                         for (final String kw : hist) {
                             TextView chip = a.text(kw, 12.5f, p.textPrimary);
+                            chip.setMinWidth(a.dp(48));
+                            chip.setMinHeight(a.dp(48));
+                            chip.setGravity(Gravity.CENTER);
                             chip.setPadding(a.dp(13), a.dp(6), a.dp(13), a.dp(6));
                             chip.setBackground(MobileTheme.subtleBg(a, 999));
                             MobileMotion.bindPress(chip, 0.94f);
@@ -3518,15 +3565,17 @@ final class MobileSearchPage {
                             filterText[0] = "";
                             pageIndex[0] = 0;
                         });
-        filterRow.addView(siteFilterBar, new LinearLayout.LayoutParams(0, a.dp(38), 1f));
+        filterRow.addView(siteFilterBar, new LinearLayout.LayoutParams(0, -2, 1f));
 
         final TextView onlySelChip = a.text("仅看已选", 11.5f, p.textSecondary);
-        onlySelChip.setSingleLine(true);
+        filterRow.setBaselineAligned(false);
+        onlySelChip.setMaxWidth(a.dp(104));
+        onlySelChip.setMinHeight(a.dp(48));
         onlySelChip.setGravity(Gravity.CENTER);
         onlySelChip.setPadding(a.dp(10), 0, a.dp(10), 0);
         onlySelChip.setBackground(MobileTheme.pillBg(a, false, 999));
         MobileMotion.bindPress(onlySelChip, 0.94f);
-        LinearLayout.LayoutParams osLp = new LinearLayout.LayoutParams(-2, a.dp(38));
+        LinearLayout.LayoutParams osLp = new LinearLayout.LayoutParams(-2, -2);
         osLp.leftMargin = a.dp(8);
         filterRow.addView(onlySelChip, osLp);
         content.addView(filterRow, new LinearLayout.LayoutParams(-1, -2));
@@ -3564,6 +3613,7 @@ final class MobileSearchPage {
                     int selCnt = draftKeys.size();
                     countTv.setText("已选 " + selCnt + " 个片源（共 " + scopeSites.size() + " 个可搜源）");
                     onlySelChip.setText(selCnt > 0 ? ("仅看已选 (" + selCnt + ")") : "仅看已选");
+                    onlySelChip.setSelected(onlySelected[0]);
                     onlySelChip.setTextColor(onlySelected[0] ? p.accent : p.textSecondary);
                     onlySelChip.setTypeface(
                             null, onlySelected[0] ? Typeface.BOLD : Typeface.NORMAL);
@@ -3837,16 +3887,18 @@ final class MobileSearchPage {
                             filterText[0] = "";
                             pageIndex[0] = 0;
                         });
-        filterRow.addView(siteFilterBar, new LinearLayout.LayoutParams(0, a.dp(38), 1f));
+        filterRow.addView(siteFilterBar, new LinearLayout.LayoutParams(0, -2, 1f));
 
         final TextView onlySelChip = a.text("仅看已选", 11.5f, p.textSecondary);
         onlySelChip.setTag("search-scope-only-selected-btn");
-        onlySelChip.setSingleLine(true);
+        filterRow.setBaselineAligned(false);
+        onlySelChip.setMaxWidth(a.dp(104));
+        onlySelChip.setMinHeight(a.dp(48));
         onlySelChip.setGravity(Gravity.CENTER);
         onlySelChip.setPadding(a.dp(10), 0, a.dp(10), 0);
         onlySelChip.setBackground(MobileTheme.pillBg(a, false, 999));
         MobileMotion.bindPress(onlySelChip, 0.94f);
-        LinearLayout.LayoutParams osLp = new LinearLayout.LayoutParams(-2, a.dp(38));
+        LinearLayout.LayoutParams osLp = new LinearLayout.LayoutParams(-2, -2);
         osLp.leftMargin = a.dp(8);
         filterRow.addView(onlySelChip, osLp);
 
@@ -3875,6 +3927,7 @@ final class MobileSearchPage {
                         selectionStatusTv.setText("当前未限定固定源（将检索全部 " + scopeSites.size() + " 个可用片源）");
                     }
                     onlySelChip.setText(selSites > 0 ? ("仅看已选 (" + selSites + ")") : "仅看已选");
+                    onlySelChip.setSelected(onlySelected[0]);
                     onlySelChip.setTextColor(onlySelected[0] ? p.accent : p.textSecondary);
                     onlySelChip.setTypeface(null, onlySelected[0] ? Typeface.BOLD : Typeface.NORMAL);
                     onlySelChip.setBackground(MobileTheme.pillBg(a, onlySelected[0], 999));

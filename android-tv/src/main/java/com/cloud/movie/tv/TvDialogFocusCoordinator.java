@@ -4,7 +4,6 @@ package com.cloud.movie.tv;
 
 import android.app.Dialog;
 import android.view.View;
-import android.view.ViewGroup;
 import android.view.Window;
 import java.lang.ref.WeakReference;
 import java.util.ArrayDeque;
@@ -241,52 +240,27 @@ final class TvDialogFocusCoordinator {
         if (dialog == null) return;
         Window w = dialog.getWindow();
         final View decor = w == null ? null : w.getDecorView();
-        Runnable apply =
-                () -> {
-                    if (!safeIsShowing(dialog)) return;
-                    if (preferred != null
-                            && isViewAttached(preferred)
-                            && isViewVisible(preferred)
-                            && preferred.isFocusable()) {
-                        if (!preferred.hasFocus()) {
-                            preferred.requestFocus();
-                        }
-                        return;
-                    }
-                    if (safeCurrentFocus(dialog) != null) return;
-                    View fallback = findFirstFocusable(decor);
-                    if (fallback != null) {
-                        fallback.requestFocus();
-                    }
-                };
-        if (preferred != null && preferred.isFocusable()) {
+        // Dialog.show can return before attachment. Seed focus in the new decor so
+        // the system default cannot replace the requested action during first layout.
+        if (preferred != null && preferred.getRootView() == decor && preferred.isFocusable()
+                && isViewEnabled(preferred) && !preferred.hasFocus()) {
             preferred.requestFocus();
         }
-        if (decor != null) {
-            decor.post(apply);
-        }
-    }
-
-    static View findFirstFocusable(View root) {
-        if (root == null) return null;
-        ArrayList<View> focusables = new ArrayList<>();
-        try {
-            root.addFocusables(focusables, View.FOCUS_FORWARD);
-        } catch (Throwable ignored) {
-        }
-        for (View v : focusables) {
-            if (v != null && v != root && isViewVisible(v) && v.isFocusable() && isViewEnabled(v)) {
-                return v;
-            }
-        }
-        if (root instanceof ViewGroup) {
-            ViewGroup vg = (ViewGroup) root;
-            for (int i = 0; i < vg.getChildCount(); i++) {
-                View found = findFirstFocusable(vg.getChildAt(i));
-                if (found != null) return found;
-            }
-        }
-        return null;
+        if (decor == null) return;
+        decor.post(
+                () -> {
+                    // A user may already have moved to another control before the first frame.
+                    if (!safeIsShowing(dialog) || isRestorable(safeCurrentFocus(dialog))) return;
+                    if (isRestorable(preferred) && preferred.getRootView() == decor
+                            && preferred.requestFocus()) return;
+                    ArrayList<View> focusables = new ArrayList<>();
+                    decor.addFocusables(focusables, View.FOCUS_FORWARD);
+                    for (View v : focusables) {
+                        if (v != decor && v != preferred && isRestorable(v) && v.requestFocus()) {
+                            return;
+                        }
+                    }
+                });
     }
 
     private static boolean isRestorable(View v) {
@@ -326,7 +300,7 @@ final class TvDialogFocusCoordinator {
                     boolean finishing = safeIsFinishing(a);
                     Dialog topShowing = peekTopShowingDialog(a, dialog);
                     boolean newerDialogOnTop = topShowing != null && topShowing != parentDialog;
-                    boolean hasParent = parentDialog != null;
+                    boolean hasParent = token.parentDialogRef != null;
                     boolean parentShowing = hasParent && safeIsShowing(parentDialog);
                     boolean sameGen = a.generation == token.originGeneration;
                     View originView =
@@ -361,25 +335,18 @@ final class TvDialogFocusCoordinator {
                     }
                 };
 
-        // Attempt an immediate restore AND a post-frame restore after WindowManager finishes
-        // transferring window focus back from the dismissed Dialog window (Android 9 TV guard).
+        // Restore once eagerly. Later frames only repair lost focus, e.g. after the
+        // window transfer or a parent rebuild. Never undo a newer D-pad selection.
         restorePass.run();
         if (a.ui != null) {
-            a.ui.post(restorePass);
-            a.ui.postDelayed(
-                    () -> {
-                        if (safeIsFinishing(a)) return;
-                        Dialog topShowing = peekTopShowingDialog(a, dialog);
-                        if (topShowing != null && topShowing != parentDialog) return;
-                        View cur =
-                                parentDialog != null && safeIsShowing(parentDialog)
-                                        ? safeCurrentFocus(parentDialog)
-                                        : safeActivityFocus(a);
-                        if (cur == null) {
-                            restorePass.run();
-                        }
-                    },
-                    48L);
+            Runnable repair = () -> {
+                if (safeIsShowing(dialog)) return; // The same picker was shown again.
+                View current = token.parentDialogRef != null
+                        ? safeCurrentFocus(parentDialog) : safeActivityFocus(a);
+                if (!isRestorable(current)) restorePass.run();
+            };
+            a.ui.post(repair);
+            a.ui.postDelayed(repair, 48L);
         }
     }
 }

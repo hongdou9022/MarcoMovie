@@ -122,11 +122,13 @@ final class MobileEditorialChrome {
 
         void applyPolarity(MainActivity a, boolean overDarkHero) {
             MobileTheme.Palette p = MobileTheme.of(a);
-            root.setBackground(MobileTheme.unifiedChromeBg(a, overDarkHero, 999f));
+            root.setBackground(new android.graphics.drawable.InsetDrawable(
+                    MobileTheme.unifiedChromeBg(a, overDarkHero, 999f), 0, a.dp(6), 0, a.dp(6)));
+            root.setPadding(a.dp(3), 0, a.dp(3), 0);
             UiCompat.setElevation(root, overDarkHero ? 0f : a.dp(p.isDark ? 4f : 2.5f));
             int baseInk = MobileTheme.unifiedChromeInk(p, overDarkHero);
             int divColor = MobileTheme.unifiedChromeDivider(p, overDarkHero);
-            int accentInk = overDarkHero ? 0xFF7DD3FC : p.accent;
+            int accentInk = overDarkHero ? 0xFF7DD3FC : MobileTheme.readableText(p.accent, p.bgCanvas);
             for (int i = 0; i < icons.size(); i++) {
                 boolean acc = accentFlags.get(i);
                 int ink = acc ? accentInk : baseInk;
@@ -154,7 +156,7 @@ final class MobileEditorialChrome {
 
         UnifiedActionCapsule holder = new UnifiedActionCapsule(capsule);
         int baseInk = MobileTheme.unifiedChromeInk(p, overDarkHero);
-        int accentInk = overDarkHero ? 0xFF7DD3FC : p.accent;
+        int accentInk = overDarkHero ? 0xFF7DD3FC : MobileTheme.readableText(p.accent, p.bgCanvas);
         int divColor = MobileTheme.unifiedChromeDivider(p, overDarkHero);
 
         if (specs != null) {
@@ -170,7 +172,8 @@ final class MobileEditorialChrome {
                 seg.setGravity(Gravity.CENTER);
                 seg.setFocusable(true);
                 boolean hasLabel = !sp.label.isEmpty();
-                int hPad = hasLabel ? a.dp(8.5f) : a.dp(9.5f);
+                // Text-only actions already have a 48dp target. Use the spare width for tabs.
+                int hPad = hasLabel ? a.dp(sp.iconId == 0 ? 2f : 8.5f) : a.dp(9.5f);
                 seg.setPadding(hPad, 0, hPad, 0);
                 if (sp.rootTag != null) seg.setTag(sp.rootTag);
                 if (sp.contentDesc != null) seg.setContentDescription(sp.contentDesc);
@@ -206,7 +209,8 @@ final class MobileEditorialChrome {
                         v -> {
                             if (sp.onClick != null) sp.onClick.run();
                         });
-                capsule.addView(seg, new LinearLayout.LayoutParams(-2, a.dp(32)));
+                seg.setMinimumWidth(a.dp(48));
+                capsule.addView(seg, new LinearLayout.LayoutParams(-2, a.dp(48)));
             }
         }
         holder.applyPolarity(a, overDarkHero);
@@ -315,31 +319,30 @@ final class MobileEditorialChrome {
             setClickable(false);
 
             headerRow = a.row();
+            headerRow.setBaselineAligned(false);
             headerRow.setGravity(Gravity.CENTER_VERTICAL);
             int padH = a.dp(adaptive.horizontalPaddingDp);
-            headerRow.setPadding(padH, topInsetPx + a.dp(6), padH, a.dp(10));
+            headerRow.setPadding(padH, topInsetPx, padH, a.dp(4));
 
             tabStrip = new TabStripTrack(a);
             tabStrip.setGravity(Gravity.CENTER_VERTICAL);
             boolean large = adaptive.widthDp >= 600f;
-            int tabGap = a.dp(large ? 18 : 13);
             for (int i = 0; i < PRIMARY_SWIPE_TABS.length; i++) {
                 final int tabId = PRIMARY_SWIPE_TABS[i];
                 TextView tv = a.text(PRIMARY_TAB_LABELS[i], large ? 16.5f : 15f, Color.WHITE);
                 tv.setTag("mobile-nav:" + tabId);
+                tv.setMinimumHeight(a.dp(48));
                 tv.setIncludeFontPadding(false);
                 tv.setSingleLine(true);
                 tv.setGravity(Gravity.CENTER);
-                tv.setPadding(a.dp(2), a.dp(6), a.dp(2), a.dp(8));
+                tv.setPadding(0, a.dp(6), 0, a.dp(8));
                 MobileMotion.bindPress(tv, 0.92f);
                 tv.setOnClickListener(
                         v -> {
                             if (this.listener != null) this.listener.onTabSelected(tabId);
                         });
                 tabLabels[i] = tv;
-                LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(-2, -2);
-                if (i + 1 < PRIMARY_SWIPE_TABS.length) lp.rightMargin = tabGap;
-                tabStrip.addView(tv, lp);
+                tabStrip.addView(tv, new LinearLayout.LayoutParams(-2, -2));
             }
             // Measure the right actions first. The tab strip uses the remaining space
             // and keeps its start alignment even at large font scales in split screen.
@@ -358,7 +361,7 @@ final class MobileEditorialChrome {
             if (safe == topInsetPx) return;
             topInsetPx = safe;
             int padH = a.dp(adaptive.horizontalPaddingDp);
-            headerRow.setPadding(padH, topInsetPx + a.dp(6), padH, a.dp(10));
+            headerRow.setPadding(padH, topInsetPx, padH, a.dp(4));
         }
 
         int getBarHeightPx() {
@@ -387,7 +390,7 @@ final class MobileEditorialChrome {
             rightActionsHost.addView(
                     currentCapsule.root,
                     new FrameLayout.LayoutParams(
-                            -2, a.dp(36), Gravity.CENTER_VERTICAL | Gravity.RIGHT));
+                            -2, a.dp(48), Gravity.CENTER_VERTICAL | Gravity.RIGHT));
         }
 
         void setRightBrandHub(Runnable onTap, Runnable onLongPress) {
@@ -429,6 +432,7 @@ final class MobileEditorialChrome {
             for (int i = 0; i < tabLabels.length; i++) {
                 boolean sel = (i == activeIdx);
                 TextView tv = tabLabels[i];
+                tv.setSelected(sel);
                 tv.setTextColor(sel ? activeInk : inactiveInk);
                 tv.setTypeface(null, sel ? Typeface.BOLD : Typeface.NORMAL);
                 tv.setTextSize(sel ? (large ? 18.5f : 17.5f) : (large ? 15f : 14f));
@@ -443,6 +447,14 @@ final class MobileEditorialChrome {
                 currentBrandHub.applyPolarity(a, overHero);
             }
         }
+    }
+
+    // Include the spacing in the hit area. Equal cells keep the indicator and
+    // adjacent targets stable as the selected label changes weight and size.
+    static int tabCellWidth(int available, int target, int spacing, float[] widths) {
+        int natural = target;
+        for (float width : widths) natural = Math.max(natural, (int) Math.ceil(width) + spacing);
+        return Math.min(natural, available / widths.length);
     }
 
     /** Smooth spring-gliding underline track beneath the persistent Editorial module tabs. */
@@ -468,21 +480,14 @@ final class MobileEditorialChrome {
         }
 
         @Override protected void onMeasure(int widthSpec, int heightSpec) {
-            // The capsule has its natural width. Fit the three tab names together so
-            // a larger system font cannot squeeze the trailing tab down to zero.
-            int room = MeasureSpec.getSize(widthSpec);
-            float textWidth = 0;
-            for (int i = 0; i < getChildCount(); i++) {
-                View child = getChildAt(i);
-                LayoutParams lp = (LayoutParams) child.getLayoutParams();
-                room -= child.getPaddingLeft() + child.getPaddingRight() + lp.rightMargin + 1;
-                textWidth += labelWidths[i];
-            }
-            float scale = MeasureSpec.getMode(widthSpec) == MeasureSpec.UNSPECIFIED || textWidth <= 0
-                    ? 1f : Math.min(1f, Math.max(1, room) / textWidth);
+            int available = MeasureSpec.getMode(widthSpec) == MeasureSpec.UNSPECIFIED
+                    ? Integer.MAX_VALUE : MeasureSpec.getSize(widthSpec);
+            int cell = tabCellWidth(available, a.dp(48), a.dp(12), labelWidths);
+            int textRoom = Math.max(1, cell - a.dp(4) - 1);
             for (int i = 0; i < getChildCount(); i++) {
                 TextView label = (TextView) getChildAt(i);
-                float size = labelSizes[i] * scale;
+                label.getLayoutParams().width = cell;
+                float size = labelSizes[i] * Math.min(1f, textRoom / Math.max(1f, labelWidths[i]));
                 if (size > 0 && Math.abs(label.getTextSize() - size) > 0.1f) {
                     label.setTextSize(android.util.TypedValue.COMPLEX_UNIT_PX, size);
                 }

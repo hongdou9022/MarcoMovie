@@ -106,6 +106,9 @@ final class MobileRootShell {
     static int librarySubTab = 0;
     static int settingsSubPage = 0;
     static String settingsHighlightKey = "";
+    // Never persist settings searches or mix the overview offset with a subpage offset.
+    String settingsQuery = "";
+    private int settingsOverviewY = -1;
     static String pendingSearchKeyword = "";
     private static int pendingRelayoutTab = -1;
     private static int pendingRelayoutScrollY = -1;
@@ -1064,6 +1067,10 @@ final class MobileRootShell {
             }
         }
         MobileRootShell shell = new MobileRootShell(a);
+        if (activeTab == TAB_SETTINGS && a.mobileShell != null) {
+            shell.settingsQuery = a.mobileShell.settingsQuery;
+            shell.settingsOverviewY = a.mobileShell.settingsOverviewY;
+        }
         a.mobileShell = shell;
         shell.render();
     }
@@ -1225,15 +1232,26 @@ final class MobileRootShell {
         }
     }
 
+    void rememberSettingsOverview() {
+        if (activeTab == TAB_SETTINGS && settingsSubPage == 0) {
+            settingsOverviewY = settingsScrollY(getActivePageContainer());
+        }
+    }
+
+    void returnToSettingsOverview() {
+        a.pendingSettingsScrollY = settingsOverviewY;
+        settingsOverviewY = -1;
+        settingsSubPage = 0;
+        settingsHighlightKey = "";
+        switchTab(TAB_SETTINGS);
+    }
+
     boolean handleBack() {
         if (dismissQuickMenu(true)) {
             return true;
         }
         if (activeTab == TAB_SETTINGS && settingsSubPage != 0) {
-            a.pendingSettingsScrollY = -1;
-            settingsSubPage = 0;
-            settingsHighlightKey = "";
-            switchTab(TAB_SETTINGS);
+            returnToSettingsOverview();
             return true;
         }
         if (!classicChromeStyle && (activeTab == TAB_SETTINGS || activeTab == TAB_SEARCH)) {
@@ -1497,6 +1515,16 @@ final class MobileRootShell {
             View hit = root.findViewWithTag("search-result-scroll");
             return hit instanceof ScrollView ? hit.getScrollY() : 0;
         }
+        return tab == TAB_SETTINGS ? settingsScrollY(root) : findFirstScrollY(root);
+    }
+
+    private static int settingsScrollY(View root) {
+        // During the classic cross-swap, the outgoing page may still be scrolled
+        // behind the new settings page. Only the incoming top child owns the offset.
+        if (root instanceof ViewGroup && !(root instanceof ScrollView)) {
+            ViewGroup host = (ViewGroup) root;
+            if (host.getChildCount() > 0) root = host.getChildAt(host.getChildCount() - 1);
+        }
         return findFirstScrollY(root);
     }
 
@@ -1537,7 +1565,7 @@ final class MobileRootShell {
 
     void render(boolean isThemeSwitch) {
         if (activeTab == TAB_SETTINGS && a.pendingSettingsScrollY < 0 && contentContainer != null) {
-            int curScroll = findFirstScrollY(getActivePageContainer());
+            int curScroll = settingsScrollY(getActivePageContainer());
             if (curScroll > 0) {
                 a.pendingSettingsScrollY = curScroll;
             }
@@ -2683,6 +2711,7 @@ final class MobileRootShell {
                 UiWidgets.showMobileImportDialog(a);
                 break;
             case "manage_sources":
+                rememberSettingsOverview();
                 settingsSubPage = MobileSettingsIndex.SUB_SOURCES;
                 switchTab(TAB_SETTINGS);
                 break;
@@ -2729,6 +2758,7 @@ final class MobileRootShell {
                 applyShellChromeStyle(toggledShellChromeStyle(resolveShellChromeStyle(a)), null);
                 break;
             case "settings_playback":
+                rememberSettingsOverview();
                 settingsSubPage = MobileSettingsIndex.SUB_PLAYBACK;
                 switchTab(TAB_SETTINGS);
                 break;
@@ -3074,9 +3104,7 @@ final class MobileRootShell {
     private void onDockTabTapped(int index) {
         if (index == activeTab && lastRenderedTab == index && contentContainer != null) {
             if (index == TAB_SETTINGS && settingsSubPage != 0) {
-                a.pendingSettingsScrollY = -1;
-                settingsSubPage = 0;
-                switchTab(TAB_SETTINGS);
+                returnToSettingsOverview();
                 return;
             }
             scrollActivePageToTop();
@@ -3252,7 +3280,9 @@ final class MobileRootShell {
             MobileLivePage.onPageExit();
             MobileLivePage.releasePendingReturnHandoff();
         }
-        if (activeTab == TAB_SETTINGS && index != TAB_SETTINGS) {
+        if ((activeTab == TAB_SETTINGS || lastRenderedTab == TAB_SETTINGS) && index != TAB_SETTINGS) {
+            settingsQuery = "";
+            settingsOverviewY = -1;
             a.pendingSettingsScrollY = -1;
         }
         int prevTab = lastRenderedTab;

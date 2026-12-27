@@ -42,15 +42,16 @@ final class CatalogScreen {
 
         FrameLayout backBtn = new FrameLayout(a);
         backBtn.setTag(backTag);
-        backBtn.setBackground(MobileTheme.subtleBg(a, 999));
+        backBtn.setContentDescription("返回");
+        backBtn.setBackground(MobileIcons.insetDisc(a, MobileTheme.subtleBg(a, 999), 36));
         MobileIcons.IconView backIc =
                 MobileIcons.create(a, MobileIcons.IC_BACK, 18f, p.textPrimary);
         backIc.setStrokeWidthUnits(2.2f);
         backBtn.addView(backIc, new FrameLayout.LayoutParams(a.dp(18), a.dp(18), Gravity.CENTER));
         MobileMotion.bindPress(backBtn, 0.90f);
         backBtn.setOnClickListener(v -> a.onBackPressed());
-        LinearLayout.LayoutParams bLp = new LinearLayout.LayoutParams(a.dp(36), a.dp(36));
-        bLp.rightMargin = a.dp(12);
+        LinearLayout.LayoutParams bLp = new LinearLayout.LayoutParams(a.dp(48), a.dp(48));
+        bLp.rightMargin = a.dp(6);
         bar.addView(backBtn, bLp);
 
         LinearLayout titleCol = a.vertical();
@@ -71,15 +72,16 @@ final class CatalogScreen {
         if (onSearch != null) {
             FrameLayout searchBtn = new FrameLayout(a);
             searchBtn.setTag("search");
-            searchBtn.setBackground(MobileTheme.subtleBg(a, 999));
+            searchBtn.setContentDescription("搜索");
+            searchBtn.setBackground(MobileIcons.insetDisc(a, MobileTheme.subtleBg(a, 999), 36));
             MobileIcons.IconView searchIc =
                     MobileIcons.create(a, MobileIcons.IC_SEARCH, 17f, p.textPrimary);
             searchBtn.addView(
                     searchIc, new FrameLayout.LayoutParams(a.dp(17), a.dp(17), Gravity.CENTER));
             MobileMotion.bindPress(searchBtn, 0.90f);
             searchBtn.setOnClickListener(v -> onSearch.run());
-            LinearLayout.LayoutParams sLp = new LinearLayout.LayoutParams(a.dp(36), a.dp(36));
-            sLp.leftMargin = a.dp(8);
+            LinearLayout.LayoutParams sLp = new LinearLayout.LayoutParams(a.dp(48), a.dp(48));
+            sLp.leftMargin = a.dp(2);
             bar.addView(searchBtn, sLp);
         }
 

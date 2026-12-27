@@ -32,7 +32,7 @@ assert '{"内封/外挂轨", "在线字幕"}' in player
 assert "wrapper.addView(track, new LinearLayout.LayoutParams(-1, -2))" in groups
 track = groups.split("SegmentedTrackView(", 2)[-1].split("View cellAt(", 1)[0]
 assert "setPadding(padPx, 0, padPx, 0)" in track
-assert "cell.setMaxLines(2)" in track and "row.setMinimumHeight(a.dp(40))" in track
+assert "cell.setMaxLines(2)" in track and "row.setMinimumHeight(a.dp(48))" in track
 assert "row.addView(cell, new LinearLayout.LayoutParams(0, LayoutParams.MATCH_PARENT, 1f))" in track
 assert "addView(row, new FrameLayout.LayoutParams(-1, -2," in track
 assert "cell.setOnClickListener(v -> selectIndex(idx, true))" in track
