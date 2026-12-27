@@ -18,8 +18,8 @@ import org.json.JSONObject;
 /** Private, passive VOD observations. No probing, raw identifiers or cloud writes. */
 final class TvRouteHistory {
     static final String PREFS = "tv.al14.route.stats";
-    private static final java.util.concurrent.ExecutorService IO =
-            java.util.concurrent.Executors.newSingleThreadExecutor(r -> {
+    private static final java.util.concurrent.ScheduledExecutorService IO =
+            java.util.concurrent.Executors.newSingleThreadScheduledExecutor(r -> {
                 Thread t = new Thread(r, "route-observations"); t.setDaemon(true); return t;
             });
     private static final Map<MoviePlayer, Observation> sampled = new WeakHashMap<>();
@@ -42,6 +42,10 @@ final class TvRouteHistory {
 
     // All disk writes, eviction scans, review and reset share one platform-owned queue.
     static java.util.concurrent.Future<?> background(Runnable action) { return IO.submit(action); }
+
+    static java.util.concurrent.Future<?> delayed(Runnable action, long delayMs) {
+        return IO.schedule(action, delayMs, java.util.concurrent.TimeUnit.MILLISECONDS);
+    }
 
     private static final Object BOOT_LOCK = new Object();
     private static volatile String boot;
@@ -85,8 +89,9 @@ final class TvRouteHistory {
         Monitor source = monitor;
         if (source != null) return source.current();
         try {
-            return readNetwork((ConnectivityManager) a.getSystemService(Context.CONNECTIVITY_SERVICE),
+            Reading reading = readNetwork((ConnectivityManager) a.getSystemService(Context.CONNECTIVITY_SERVICE),
                     a.getContentResolver());
+            return reading == null ? null : reading.key;
         } catch (RuntimeException | LinkageError unavailable) {
             return null;
         }
@@ -120,8 +125,13 @@ final class TvRouteHistory {
         }
     }
 
+    static final class Reading {
+        final String handle, key;
+        Reading(String handle, String key) { this.handle = handle; this.key = key; }
+    }
+
     // Worker only. Reject mixed observations if the default changes during the query.
-    static String readNetwork(ConnectivityManager m, android.content.ContentResolver resolver) {
+    static Reading readNetwork(ConnectivityManager m, android.content.ContentResolver resolver) {
         try {
             android.net.Network active = m == null ? null : m.getActiveNetwork();
             if (active == null) return null;
@@ -129,7 +139,8 @@ final class TvRouteHistory {
             if (n == null || !n.isConnected()) return null;
             String bucket = bootScope(resolver) + ":" + n.getType() + ":" + m.isActiveNetworkMetered() + ":" + active;
             android.net.Network end = m.getActiveNetwork();
-            return end != null && active.toString().equals(end.toString()) ? LibraryWire.label(bucket) : null;
+            return end != null && active.toString().equals(end.toString())
+                    ? new Reading(active.toString(), LibraryWire.label(bucket)) : null;
         } catch (RuntimeException | LinkageError unavailable) {
             return null;
         }
