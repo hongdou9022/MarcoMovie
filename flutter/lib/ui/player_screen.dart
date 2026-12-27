@@ -16,6 +16,7 @@ import '../core/anime4k_controller.dart';
 import '../core/bluray_iso_proxy.dart';
 import '../core/cast_service.dart';
 import '../core/windows_routes.dart';
+import '../core/windows_library.dart' show WindowsPlaybackStart;
 import '../core/catpaw_host.dart';
 import '../core/cms_client.dart';
 import '../core/container_metadata_reader.dart';
@@ -793,6 +794,7 @@ class _PlayerScreenState extends State<PlayerScreen>
   double _sliderDragPosMs = 0;
   int _playSession = 0;
   WindowsRouteAttempt? _windowsAttempt;
+  WindowsPlaybackStart? _windowsPlayback;
   Completer<void>? _sourceAbort;
   final _cloudMedia = PlayerCloudMediaSession();
   final _localMedia = PlayerLocalMediaSession();
@@ -5038,6 +5040,9 @@ class _PlayerScreenState extends State<PlayerScreen>
     final effectiveResumeMs =
         _isLiveStream ? 0 : (resumeMs ?? history?.resumePosition ?? 0);
     _intendedStartPositionMs = effectiveResumeMs > 0 ? effectiveResumeMs : 0;
+    final library = widget.storage.windowsLibrary;
+    _windowsPlayback = !_isLiveStream && library != null && library.owns(_activeSite.key)
+        ? WindowsPlaybackStart(library, _intendedStartPositionMs) : null;
     _hasVideoOutputForSession = false;
     _pendingResumeMs = _intendedStartPositionMs;
     _episodeResumeAnchorMs = _pendingResumeMs;
@@ -5542,8 +5547,7 @@ class _PlayerScreenState extends State<PlayerScreen>
         }
       }
     }
-    await widget.storage.upsertWatchHistory(
-      WatchHistoryEntry(
+    final entry = WatchHistoryEntry(
         site: _activeSite.key,
         sourceId: _usesOhosAvPlayer ? _activeSite.historySourceId : '',
         id: _activeVideo.id,
@@ -5557,7 +5561,17 @@ class _PlayerScreenState extends State<PlayerScreen>
         position: effectivePosMs,
         duration: effectiveDurMs,
         updated: DateTime.now().millisecondsSinceEpoch,
-      ),
+      );
+    final playback = _windowsPlayback;
+    if (playback != null && _activeSite.key.startsWith('ct@')) {
+      if (widget.storage.windowsLibrary == playback.library) {
+        await playback.library.record(entry, event: immediate, playback: playback,
+            video: WoggSource.supports(_activeSite) ? null : _activeVideo);
+      }
+      return;
+    }
+    await widget.storage.upsertWatchHistory(
+      entry,
       immediate: immediate,
       triggerSync: triggerSync,
       syncImmediate: syncImmediate,

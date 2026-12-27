@@ -344,6 +344,7 @@ void main() {
     });
     int writes = 0;
     bool drop = true;
+    final historyUpdates = <Json>[];
     WindowsApi api(int index) => (method, path, data, {schema, ifMatch}) async {
           node.stdin.writeln(jsonEncode({
             'index': index,
@@ -357,6 +358,9 @@ void main() {
           final r = jsonDecode(lines.current) as List;
           if ((data?['operations'] ?? []).isNotEmpty) {
             writes++;
+            historyUpdates.addAll((data!['operations'] as List)
+                .cast<Json>()
+                .where((op) => op['type'] == 'history.update'));
             if (drop && r[0] == 200) {
               drop = false;
               throw const SocketException('reply lost');
@@ -582,6 +586,47 @@ void main() {
     expect(a.shows['桌面日程']?['days'], 9);
     await mapped.syncSchedule(api(3));
     expect(mapped.shows, isEmpty);
+
+    // A new opening of the same episode may promote it exactly once.
+    await a.record(h(18000, vod: 'rewatch'), event: true);
+    await a.sync(api(0), 'a');
+    await a.record(h(21000, vod: 'later'), event: true);
+    await a.sync(api(0), 'a');
+    await b.sync(api(1), 'b');
+    expect(b.history.first.id, 'later');
+    historyUpdates.clear();
+    const replayedVideo = CmsVideo(id: 'rewatch', title: '合成剧');
+    await b.record(h(23000, vod: 'rewatch'),
+        event: true, video: const CmsVideo(id: 'rewatch', title: '另一部'));
+    expect(b.pending, isEmpty);
+    final wrongStart = WindowsPlaybackStart(b, 12000);
+    await b.record(h(22000, vod: 'rewatch'),
+        event: true, playback: wrongStart, video: replayedVideo);
+    await b.sync(api(1), 'b');
+    expect(b.history.first.id, 'later', reason: b.status);
+    expect(historyUpdates, isEmpty);
+    final rewatch = WindowsPlaybackStart(a, 18000);
+    await a.sync(api(0), 'a');
+    expect(a.history.first.id, 'later');
+    await a.record(h(25000, vod: 'rewatch'),
+        event: true, playback: rewatch, video: replayedVideo);
+    await a.sync(api(0), 'a');
+    expect(a.conflicts, hasLength(1));
+    expect(historyUpdates, isEmpty);
+    await a.resolve(a.conflicts.single['stamp'], false);
+    final fresh = WindowsPlaybackStart(a, 22000);
+    await a.record(h(26000, vod: 'rewatch'),
+        event: true, playback: fresh, video: replayedVideo);
+    await a.sync(api(0), 'a');
+    expect(a.conflicts, isEmpty, reason: a.status);
+    expect(historyUpdates, hasLength(1), reason: a.status);
+    await a.record(h(27000, vod: 'rewatch'),
+        event: true, playback: fresh, video: replayedVideo);
+    await a.sync(api(0), 'a');
+    expect(historyUpdates, hasLength(1));
+    await b.sync(api(1), 'b');
+    expect(b.history.first.id, 'rewatch');
+    expect(b.history.first.position, 27000);
   },
       skip: !File('../web/node_modules/miniflare/package.json').existsSync(),
       timeout: const Timeout(Duration(minutes: 2)));

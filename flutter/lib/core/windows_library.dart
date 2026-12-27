@@ -42,6 +42,14 @@ String windowsEpisode(WatchHistoryEntry h) {
   return 'local-${_uuid(md5.convert(bytes).bytes.toList())}';
 }
 
+/// The start belongs to a single player opening, even on same-episode replays.
+class WindowsPlaybackStart {
+  WindowsPlaybackStart(this.library, this.position)
+      : observed = library.cursor ?? 0;
+  final WindowsLibrary library;
+  final int position, observed;
+}
+
 /// The server receives only explicitly constructed operations. Local samples,
 /// interrupted batches and individual unresolved edits have separate lifetimes.
 class WindowsLibrary extends ChangeNotifier {
@@ -60,6 +68,7 @@ class WindowsLibrary extends ChangeNotifier {
   final pending = <String, Json>{};
   final samples = <String, Json>{};
   String? _playing;
+  WindowsPlaybackStart? _playback;
   final _observations = <String, int>{};
   final _sessions = <String, String>{};
   final _scheduleEdits = <String, dynamic>{};
@@ -265,7 +274,7 @@ class WindowsLibrary extends ChangeNotifier {
   }
 
   Json _makeEdit(String target, String key, String kind, Json row,
-      {bool remove = false, bool anchor = false, String? selected}) {
+      {bool remove = false, String? selected}) {
     final old = pending[target];
     final candidates = _candidates(key, kind, row, selected);
     final src = candidates.length == 1 ? candidates.single : null;
@@ -279,7 +288,6 @@ class WindowsLibrary extends ChangeNotifier {
       'row': row,
       'remove': remove,
       'observed': old?['observed'] ?? _observations[target] ?? cursor ?? 0,
-      if (anchor || old?['anchor'] == true) 'anchor': true,
       if (selected != null) 'selection': selected,
       'source': src?['sourceId'],
       if (src != null && schema == 2)
@@ -292,7 +300,7 @@ class WindowsLibrary extends ChangeNotifier {
   }
 
   Future<void> _edit(String target, String key, String kind, Json row,
-      {bool anchor = false, String? selected}) async {
+      {String? selected}) async {
     if (!owns(row['site'])) return;
     if (pending[target]?['conflict'] != null) {
       // Keep the exact edit the user must review. Later playback only
@@ -301,8 +309,7 @@ class WindowsLibrary extends ChangeNotifier {
       await persist();
       return;
     }
-    pending[target] =
-        _makeEdit(target, key, kind, row, anchor: anchor, selected: selected);
+    pending[target] = _makeEdit(target, key, kind, row, selected: selected);
     project();
     await persist();
     if (active) scheduleSync();
@@ -377,14 +384,28 @@ class WindowsLibrary extends ChangeNotifier {
     });
   }
 
-  Future<void> record(WatchHistoryEntry h, {required bool event}) async {
+  Future<void> record(WatchHistoryEntry h,
+      {required bool event,
+      WindowsPlaybackStart? playback,
+      CmsVideo? video}) async {
+    if (playback != null && playback.library != this) return;
     if (!owns(h.site) || h.position <= 0) return;
     final key = h.key;
     final target = 'play:$key\n${windowsEpisode(h)}';
-    final first = _playing != target;
-    _playing = target;
-    _observations.putIfAbsent(target, () => cursor ?? 0);
     final match = _candidates(key, 'play', h.toJson());
+    if (video != null &&
+        match.length == 1 &&
+        (!matchesVideo(h, video) ||
+            !WindowsEpisodes.sameLine(video.title, '', h.line))) {
+      status = '影片或版本已变化，已保留原进度，请核对来源';
+      notifyListeners();
+      return;
+    }
+    final first = _playing != target || _playback != playback;
+    _playing = target;
+    _playback = playback;
+    if (first && playback != null) _observations[target] = playback.observed;
+    _observations.putIfAbsent(target, () => cursor ?? 0);
     if (match.length == 1) _cards[h] = match.single['mediaId'];
     final card = _card(key, _cards[h]);
     final prev = samples[card];
@@ -398,7 +419,15 @@ class WindowsLibrary extends ChangeNotifier {
     }
     samples[card] = h.toJson();
     if (first || event) {
-      await _edit(target, key, 'play', h.toJson(), anchor: first);
+      final year = int.tryParse(video?.year.trim() ?? '');
+      await _edit(target, key, 'play', {
+        ...h.toJson(),
+        if (year != null && year >= 1888 && year <= 2100) 'year': year,
+        if (playback != null && playback.position > 0) ...{
+          'startMs': playback.position,
+          'startRevision': playback.observed,
+        }
+      });
     } else {
       history = [h, ...history.where((e) => _card(e.key, _cards[e]) != card)];
       notifyListeners();
@@ -710,6 +739,36 @@ class WindowsLibrary extends ChangeNotifier {
     return exists(local) ? local : normalized;
   }
 
+  // Do not promote an unchanged pointer unless this player advanced from
+  // the observed position and there is a newer visible title to move past.
+  bool _promote(Json row, Json? old, Json? previous, Json? source,
+      int historyRevision, int progressRevision) {
+    final observed = row['startRevision'], start = row['startMs'];
+    if (old == null ||
+        previous == null ||
+        source == null ||
+        observed is! int ||
+        start is! int ||
+        start <= 0 ||
+        row['position'] <= start ||
+        previous['positionMs'] != start ||
+        previous['completed'] == true ||
+        old['hidden'] == true ||
+        old['watchedAt'] is! int ||
+        historyRevision > observed ||
+        progressRevision > observed ||
+        _rev('source', source['sourceId']) > observed ||
+        old['sourceId'] != null && old['sourceId'] != source['sourceId']) {
+      return false;
+    }
+    return _values('history').any((other) =>
+        other['mediaId'] != old['mediaId'] &&
+        other['hidden'] != true &&
+        other['watchedAt'] is int &&
+        other['watchedAt'] > old['watchedAt'] &&
+        _rev('history', other['mediaId']) <= observed);
+  }
+
   List<Json> _plan(Json edit) {
     if (edit['kind'] == 'binding') return _planBinding(edit);
     final row = edit['row'] as Json;
@@ -808,7 +867,7 @@ class WindowsLibrary extends ChangeNotifier {
       ops.add({
         ...op('media.upsert', 0),
         'title': title,
-        'year': null,
+        'year': row['year'],
         'season': null,
         'mediaType': 'other',
         'externalIds': {}
@@ -899,17 +958,17 @@ class WindowsLibrary extends ChangeNotifier {
         : !takeover && complete
             ? 'progress.complete'
             : 'progress.update';
-    if (!takeover) {
-      final old = rows['history:$media']?['value'];
-      if (old == null ||
-          old['episodeId'] != episode ||
-          old['lineId'] != line ||
-          old['hidden'] == true ||
-          old['editionId'] != edition ||
-          edit['anchor'] == true) {
-        ops.add(
-            {...op('history.update', historyRev), ...pointer, 'lineId': line});
-      }
+    final old = rows['history:$media']?['value'];
+    final changed = old == null ||
+        old['episodeId'] != episode ||
+        old['lineId'] != line ||
+        old['hidden'] == true ||
+        old['editionId'] != edition;
+    if (changed
+        ? !takeover
+        : _promote(row, old, previous, source, historyRev, rev)) {
+      ops.add(
+          {...op('history.update', historyRev), ...pointer, 'lineId': line});
     }
     ops.add({
       ...op(type, rev),
