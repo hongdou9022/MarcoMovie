@@ -11,6 +11,7 @@ from pathlib import Path
 import re
 import sqlite3
 import subprocess
+import sys
 import tempfile
 import urllib.request
 
@@ -61,6 +62,9 @@ def compile_client(work, edition, baseline, jar):
         section("private boolean enabled(", "    private static JSONObject sampleRow("),
         section("private static JSONObject sampleRow(", "    private boolean needsResumeRead("),
         section("private boolean needsResumeRead(", "\n    }") + "\n    }",
+        section("static List<WatchHistory.Entry> continuing(", "\n    }") + "\n    }",
+        section("private void shapeV2(", "    private void negotiate("),
+        section("private void noteOwnCheckpoint(", "\n    }") + "\n    }",
         section("static void foreground(", "    static boolean pinned("),
         section("private void submitCurrentSample(", "    private void syncNow("),
         section("private void syncNow(", "\n    }") + "\n    }",
@@ -86,6 +90,10 @@ def compile_client(work, edition, baseline, jar):
     target.mkdir()
     fixture = (FIXTURES / "LibraryClient.java").read_text("utf8")
     fixture = fixture.replace("    // SYNC_SCENARIOS", (FIXTURES / "SyncScenarios.java").read_text("utf8"))
+    history = (FIXTURES / "HistoryOrder.java").read_text("utf8")
+    checkpoint = ("markTvResume(a, entry); return entry.tvCheckpoint;" if tv else
+                  "return mobileResumeAnchor(a, site, id, entry.episode, entry.index, position);")
+    fixture = fixture.replace("    // HISTORY_SCENARIOS", history.replace("// CHECKPOINT", checkpoint))
     fixture = fixture.replace("BIND", binding).replace("DEVICE", edition).replace("    // CLIENT", body)
     if not baseline and not tv:
         shell = (src / "MobileRootShell.java").read_text("utf8")
@@ -169,13 +177,41 @@ def seed(path, code, count):
         db.close()
 
 
+def release_queue(work, edition, jar):
+    """Use the actual application's storage executor and card readers on the projected JSON."""
+    compile_client(work, edition, None, jar)("history-local", work / "peer.json")
+    sys.path.insert(0, str(ROOT / f"android-{edition}/tests"))
+    from android_compile_support import compile_real_android_sources
+
+    tv = edition == "tv"
+    package = "com.cloud.movie" + (".tv" if tv else "")
+    probe = (FIXTURES / "HistoryQueue.java").read_text("utf8")
+    probe = probe.replace("FIELD", "tvCheckpoint" if tv else "resumeAnchor")
+    probe = probe.replace("CURRENT", "currentCheckpoint" if tv else "writingAnchor")
+    probe = probe.replace("MERGER", ("Tv" if tv else "") + "CrossSourceHistoryMerger")
+    start = "PlaybackController.cloneBookmark(card)"
+    if not tv:
+        start = ('inline ? WatchHistory.buildPlaybackEntry(card.site,card.id,card.title,"","line","","",'
+                 'card.episode,"",card.index,card.position,card.duration,card.updated,card) : ' + start)
+        probe = probe.replace("// INLINE", "new HistoryQueue().release(rows,true);")
+    java = work / "HistoryQueue.java"
+    java.write_text(f"package {package};\n" + probe.replace("PLAYING", start), "utf8")
+    cp = compile_real_android_sources(work / "classes", work, [java])
+    subprocess.run([BIN / "java", "-cp", os.pathsep.join(map(str, cp)), package + ".HistoryQueue",
+                    work / "preferences.json"], cwd=work, check=True, timeout=30)
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--jdbc", type=Path)
     parser.add_argument("--compare-ref", help="also compile the previous ViewingLibrary from this Git ref")
     parser.add_argument("--media", nargs="+", type=int, default=[1, 99, 100, 101, 1000, 5000])
     parser.add_argument("--cached", action="store_true", help="also compare refreshes with populated preferences")
-    parser.add_argument("--sync-only", action="store_true", help="only run the CT-67 host scenarios")
+    mode = parser.add_mutually_exclusive_group()
+    mode.add_argument("--history-queue", choices=("mobile", "tv"), help="CT-88 full Java release and display probe")
+    mode.add_argument("--history-only", action="store_true",
+                      help="run CT-88 only, optionally reproduce the regression with --compare-ref 60587fa9")
+    mode.add_argument("--sync-only", action="store_true", help="only run the CT-67 host scenarios")
     args = parser.parse_args()
     if any(n < 1 or n > 10000 for n in args.media):
         parser.error("media counts must be between 1 and 10000")
@@ -184,8 +220,30 @@ def main():
     with tempfile.TemporaryDirectory(prefix="ct55-", dir=build) as folder:
         work = Path(folder)
         jar = driver(work, args.jdbc)
+        if args.history_queue:
+            release_queue(work, args.history_queue, jar)
+            return
         clients = {e: compile_client(work, e, None, jar) for e in ("mobile", "tv")}
         transfer = work / "peer.json"
+        if not args.sync_only:
+            def history(sides):
+                for a, b in (("mobile", "tv"), ("tv", "mobile")):
+                    sides[a]("history-local", transfer)
+                    sides[a]("history-restart", transfer)
+                    sides[b]("history-read", transfer)
+                    sides[a]("history-seed", transfer)
+                    sides[b]("history-peer", transfer)
+                    sides[b]("history-restart", transfer)
+                    sides[a]("history-read", transfer)
+                    sides[a]("history-v2", transfer)
+
+            if args.history_only and args.compare_ref:
+                history({e: compile_client(work, e, args.compare_ref, jar) for e in clients})
+            history(clients)
+            for run in clients.values():
+                run("history-guards")
+            if args.history_only:
+                return
         for a, b in (("mobile", "tv"), ("tv", "mobile")):
             clients[a]("conflicted", transfer)
             clients[b]("peer", transfer)
