@@ -56,6 +56,8 @@ import 'windows/windows_cloudtv_card.dart';
 import 'windows/windows_records.dart';
 import '../core/cloudtv_windows.dart';
 import '../core/windows_live.dart';
+import '../core/windows_routes.dart' show WindowsSearchScope;
+import 'windows/windows_search_stats.dart';
 import 'windows/windows_programs.dart';
 import 'windows_title_bar.dart';
 import '../core/wogg_source.dart';
@@ -888,6 +890,7 @@ class _AdaptiveShellState extends State<AdaptiveShell>
   final Map<String, String> _searchNotices = {};
   final Map<String, CmsSite> _searchVerificationSites = {};
   String _searchKeyword = '';
+  bool _windowsExactSearch = false;
   String _searchSiteFilterKey = '';
   bool _searchPerformed = false;
   bool _searching = false;
@@ -4094,7 +4097,12 @@ class _AdaptiveShellState extends State<AdaptiveShell>
     final trimmed = keyword.trim();
     if (trimmed.isEmpty || _config == null) return;
     final epoch = ++_searchEpoch;
+    final profile = widget.storage.windowsCatalog;
     await _searchSubscription?.cancel();
+    if (profile != null) {
+      await profile.routes.refresh();
+      if (!mounted || epoch != _searchEpoch || widget.storage.windowsCatalog != profile) return;
+    }
     _searchSubscription = null;
     await widget.storage.addSearchKeyword(
       trimmed,
@@ -4120,7 +4128,7 @@ class _AdaptiveShellState extends State<AdaptiveShell>
       _searchPerformed = true;
     });
     _notifySearchUi();
-    _searchSubscription = widget.client
+    Stream<(CmsSite,List<CmsVideo>)> start() => widget.client
         .searchAcrossSites(
           orderedSites,
           trimmed,
@@ -4135,8 +4143,13 @@ class _AdaptiveShellState extends State<AdaptiveShell>
             });
             _notifySearchUi();
           },
-        )
-        .listen(
+        );
+    final catalog = profile?.config;
+    final scope = profile == null ? null : WindowsSearchScope(
+        () => mounted && epoch == _searchEpoch && widget.storage.windowsCatalog == profile &&
+            identical(catalog, profile.config),
+        exact: _windowsExactSearch);
+    _searchSubscription = (scope == null ? start() : scope.run(start)).listen(
           (batch) {
             if (!mounted || epoch != _searchEpoch) return;
             final (site, videos) = batch;

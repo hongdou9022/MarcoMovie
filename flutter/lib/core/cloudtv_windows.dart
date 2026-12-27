@@ -108,7 +108,9 @@ class CloudTvWindows {
     try {
       final f = File('${storage.dataDirectory.path}/$journal');
       if (await f.exists()) {
-        final rows = jsonDecode(await f.readAsString())['samples'] as List;
+        final data = jsonDecode(await f.readAsString());
+        profile.routes.searchBook.restore(data['searchStats']);
+        final rows = data['samples'] as List;
         profile.routes.samples =
             rows.whereType<Map<String, dynamic>>().take(600).toList();
       }

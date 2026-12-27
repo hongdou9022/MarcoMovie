@@ -2215,12 +2215,13 @@ class CmsParser {
     return '';
   }
 
-  static CmsListing parseListing(String rawJson) {
+  static CmsListing parseListing(String rawJson, {void Function(Map<String,dynamic>? value)? observeEnvelope}) {
     final trimmed = rawJson.trimLeft();
     if (trimmed.startsWith('<')) {
       return _parseXmlListing(trimmed);
     }
     final decoded = jsonDecode(stripJsonComments(rawJson));
+    observeEnvelope?.call(decoded is Map<String,dynamic> ? decoded : null);
     if (decoded is! Map<String, dynamic>) return const CmsListing();
     final page = int.tryParse((decoded['page'] ??
                 (decoded['data'] is Map ? (decoded['data'] as Map)['page'] : null) ??

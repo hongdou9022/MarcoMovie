@@ -1942,6 +1942,35 @@ class CmsClient {
     );
     return CspBridge.mergeChildListings(children, page);
   }
+  static final _windowsSearchAttempt = Object();
+  static CmsListing _parseSearch(String raw) {
+    final attempt = Zone.current[_windowsSearchAttempt] as WindowsSearchAttempt?;
+    if (attempt == null) return CmsParser.parseListing(raw);
+    return CmsParser.parseListing(raw, observeEnvelope:(decoded) {
+      if (decoded == null) {
+        attempt.envelope = WindowsSearchOutcome.failure;
+        return;
+      }
+      try {
+        final msg = [decoded['msg'], decoded['message'], decoded['error'], decoded['errmsg']].join(' ');
+        final status = [decoded['code'], decoded['status']].map((s)=>s.toString());
+        if (status.contains('401') || status.contains('403') ||
+            RegExp('验证码|人机验证|captcha|verification_required',caseSensitive:false).hasMatch(msg)) {
+          attempt.envelope = WindowsSearchOutcome.ignore;
+        } else {
+          final list = CmsParser.extractRawVideoList(decoded);
+          if (list is! List || status.any((s)=>(int.tryParse(s)??0)>=400)) {
+            attempt.envelope = WindowsSearchOutcome.failure;
+          } else {
+            _validateCmsJsonEnvelope(decoded,hasVideos:list.isNotEmpty);
+          }
+        }
+      } catch (_) {
+        attempt.envelope = WindowsSearchOutcome.failure;
+      }
+    });
+  }
+
   Future<CmsListing> fetchSearch(
     CmsSite site,
     String keyword, {
@@ -1954,11 +1983,11 @@ class CmsClient {
         'wd': keyword.trim(),
         'pg': page,
       });
-      return CmsParser.parseListing(_wrapJsEpisodeIds(raw, scheme: 'mmgw'));
+      return _parseSearch(_wrapJsEpisodeIds(raw, scheme: 'mmgw'));
     }
     if (_isHttpT4(site)) {
       final raw = await _callT4(site, {'wd': keyword.trim(), 'quick': 'false', 'pg': '$page'});
-      return CmsParser.parseListing(_wrapJsEpisodeIds(raw, scheme: 'mmt4'));
+      return _parseSearch(_wrapJsEpisodeIds(raw, scheme: 'mmt4'));
     }
     if (site.isEmby) return (await EmbyLibrary.open(site)).list('', keyword, page);
     if (PersonalCloudLibrary.isSupportedSite(site)) {
@@ -1973,7 +2002,7 @@ class CmsClient {
       return ExternalMediaLibrary.list(site, '', keyword, page);
     }
     if (_usesJs(site)) {
-      return CmsParser.parseListing(await _callJs(site, 'search', [keyword, false, page]));
+      return _parseSearch(await _callJs(site, 'search', [keyword, false, page]));
     }
     if (site.isM3uVodApi) {
       final content = await _resolveM3uVodPayload(site);
@@ -1999,7 +2028,7 @@ class CmsClient {
       ).toString(),
       headers: site.headers,
     );
-    return CmsParser.parseListing(raw);
+    return _parseSearch(raw);
   }
   /// Match a catalogue-only item to a playable item from the user's visible
   /// subscriptions, or recover a same-site sibling card on a netdisk source
@@ -4392,6 +4421,7 @@ class CmsClient {
     int maxConcurrency = defaultSearchConcurrency,
     void Function(CmsSite site, Object error)? onSourceError,
   }) {
+    final scope = Platform.isWindows ? WindowsSearchScope.current : null;
     late final StreamController<(CmsSite, List<CmsVideo>)> controller;
     bool cancelled = false;
     final requests = <Completer<void>>{};
@@ -4459,31 +4489,35 @@ class CmsClient {
           nextIndex < runnableSites.length) {
         final site = runnableSites[nextIndex++];
         final journal=Platform.isWindows?WindowsRoutes.owners[site]:null;
-        final net=journal?.network;
-        final timer=journal==null?null:(Stopwatch()..start());
+        final attempt = scope == null ? null : journal?.searchBook.begin(scope, site.key, keyword);
+        final hit = attempt?.cached();
         inFlight++;
         final abort = Completer<void>();
         requests.add(abort);
         final perSiteTimeout = Duration(
           seconds: (_usesJs(site) || site.isCatPaw) ? 20 : 12,
         );
-        runZoned(() => fetchSearch(site, keyword), zoneValues: {_cancelKey: abort})
-            .timeout(perSiteTimeout)
-            .then((listing) {
-          if(!cancelled && !controller.isClosed && journal!=null) {
-            journal.observe(net!,site.key,search:timer!.elapsedMilliseconds);
-          }
-          if (!cancelled && !controller.isClosed && listing.videos.isNotEmpty) {
-            controller.add((site, listing.videos));
-          }
+        final response = hit != null
+            ? Future.value(CmsListing(videos: hit))
+            : runZoned(() => fetchSearch(site, keyword), zoneValues: {
+                _cancelKey: abort, if (attempt != null) _windowsSearchAttempt: attempt
+              });
+        response.timeout(perSiteTimeout).then((listing) {
+          if (cancelled || controller.isClosed || scope?.accepts()==false) return;
+          final videos = hit ?? attempt?.delivered(listing.videos) ?? listing.videos;
+          if (videos.isNotEmpty) controller.add((site, videos));
         }).catchError((Object error) {
-          if (!cancelled && !controller.isClosed) onSourceError?.call(site, error);
+          if (cancelled || controller.isClosed || scope?.accepts()==false) return;
+          attempt?.error(error, verification: needsSourceVerification(site,error));
+          onSourceError?.call(site, error);
         }).whenComplete(() {
           if (!abort.isCompleted) abort.complete();
           requests.remove(abort);
           inFlight--;
           if (cancelled || controller.isClosed) return;
-          if (nextIndex < runnableSites.length) {
+          if (scope?.accepts() == false) {
+            controller.close();
+          } else if (nextIndex < runnableSites.length) {
             pump();
           } else if (inFlight <= 0 && !controller.isClosed) {
             controller.close();

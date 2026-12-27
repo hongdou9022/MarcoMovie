@@ -2707,6 +2707,8 @@ extension _WindowsShell on _AdaptiveShellState {
     if (_windowsSettings == '播放')
       return Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
         if(widget.storage.windowsCatalog case final profile?) ...[
+          WindowsSearchStats(profile:profile),
+          SizedBox(height:rowGap),
           ExpansionTile(
             title:const Text('线路评分'),
             subtitle:const Text('本机当前网络 · 自动选线参考，手选和续播优先'),
@@ -3094,6 +3096,16 @@ extension _WindowsShell on _AdaptiveShellState {
                           }
                           _runGlobalSearch(kw);
                         })),
+                if (widget.storage.windowsCatalog != null)
+                  IconButton(
+                    tooltip: _windowsExactSearch ? '精准匹配已开启，点击改为普通搜索' : '仅匹配完整片名',
+                    isSelected:_windowsExactSearch,
+                    icon:const Icon(Icons.manage_search),
+                    selectedIcon:Icon(Icons.manage_search,color:Theme.of(context).colorScheme.primary),
+                    onPressed:(){
+                      _updateWindowsState(()=>_windowsExactSearch=!_windowsExactSearch);
+                      if(_searchPerformed) _runGlobalSearch(_searchController.text);
+                    }),
                 WinButton('搜索',
                     selected: true,
                     onPressed: () => _runGlobalSearch(_searchController.text)),

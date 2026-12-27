@@ -130,6 +130,7 @@ class WindowsCatalog {
     for (final site in config.sites) {
       WindowsRoutes.owners[site] = routes;
     }
+    routes.searchBook.invalidate();
     body = raw;
     etag = tag;
     aggregate = WindowsLive.aggregate(liveSources, subscription);
@@ -151,6 +152,9 @@ class WindowsCatalog {
     if (values.values
         .any((v) => !RegExp(r'^[\x20-\x7e]{10,8192}$').hasMatch(v))) {
       throw const FormatException();
+    }
+    if (values.length != drives.length || values.entries.any((e)=>drives[e.key]!=e.value)) {
+      routes.searchBook.invalidate();
     }
     drives
       ..clear()

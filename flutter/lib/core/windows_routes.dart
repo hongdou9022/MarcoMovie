@@ -6,6 +6,8 @@ import 'package:crypto/crypto.dart';
 import 'models.dart';
 import 'windows_episode_map.dart';
 
+part 'windows_search.dart';
+
 /// An automatic jump must have one playable target. The ordinal of a missing
 /// episode is not an identifier, particularly after a source reorders its list.
 class WindowsEpisodes {
@@ -81,10 +83,18 @@ String _digest(String text) =>
 /// Only locally hashed media and network identifiers are retained.
 class WindowsRoutes {
   static final owners = Expando<WindowsRoutes>();
-  String network = '';
+  late final searchBook = WindowsSearchBook(this);
+  String _network = '';
+  String get network => _network;
+  set network(String value) {
+    if (_network != value) searchBook.invalidate();
+    _network = value;
+  }
+
   List<RouteRow> samples = [];
   Future<void> Function(Map<String, dynamic>)? save;
-  Future<void> _tail = Future.value();
+  Future<void>? _flushing;
+  bool _dirty = false;
   int _epoch = 0;
   static Future<String> fingerprint() async {
     try {
@@ -114,10 +124,20 @@ class WindowsRoutes {
   }
 
   Future<void> _flush() {
-    final data = {'samples': samples.toList()};
-    return _tail = _tail.then((_) async {
-      await save?.call(data);
-    }).catchError((Object _) {});
+    _dirty = true;
+    return _flushing ??= Future<void>.microtask(() async {
+      try {
+        while (_dirty) {
+          _dirty = false;
+          await save?.call(
+              {'samples': samples.toList(), 'searchStats': searchBook.dump()});
+        }
+      } catch (_) {
+        // Local measurements must never prevent a search or playback.
+      } finally {
+        _flushing = null;
+      }
+    });
   }
 
   void observe(String started, String site,

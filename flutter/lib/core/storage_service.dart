@@ -138,6 +138,7 @@ class StorageService {
     if (!Platform.isWindows) return;
     final changed = _windowsCatalog != value;
     if (changed) {
+      _windowsCatalog?.routes.searchBook.invalidate();
       windowsLibrary?.active = false;
       windowsLibrary = library;
     }
@@ -149,7 +150,8 @@ class StorageService {
   }
 
   Future<void> writeWindowsCache(String name, Map data) async {
-    final large = data['rows'] is Map && data['rows'].length > 200;
+    final large = data['rows'] is Map && data['rows'].length > 200 ||
+        data['searchStats'] is List && data['searchStats'].length > 200;
     final text = large ? await compute(_encodeWindowsSnapshot, data) : jsonEncode(data);
     await _atomicWriteFile(name, text);
   }
