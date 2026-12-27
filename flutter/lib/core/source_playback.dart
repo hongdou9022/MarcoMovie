@@ -1,8 +1,30 @@
 import 'dart:convert';
+import 'dart:io' show Platform;
 import 'models.dart';
 
 /// Normalizes the Spider protocol's URL, alternating label/URL and object forms.
 class SourcePlayback {
+  // Reject known non-media responses before they can become parser inputs,
+  // fallback URLs or the display label of the following quality.
+  static String? windowsMediaIssue(String raw) {
+    if (!Platform.isWindows) return null;
+    final text = raw.trimLeft();
+    if (_privateScheme.hasMatch(text)) {
+      return '当前线路返回专用播放协议，Windows 暂不支持，请切换线路';
+    }
+    if (_ftp.hasMatch(text)) return '当前线路返回 FTP 地址，请切换线路';
+    if (text.startsWith('<')) {
+      return _html.hasMatch(text)
+          ? '当前线路返回网页，请切换线路'
+          : '当前线路返回标记数据，请切换线路';
+    }
+    return null;
+  }
+
+  static final _privateScheme = RegExp(r'^(?:tvbox-xg|xgplay):', caseSensitive: false);
+  static final _ftp = RegExp(r'^ftps?:', caseSensitive: false);
+  static final _html = RegExp(r'^<(?:!doctype\s+html|html|head|body)\b', caseSensitive: false);
+
   static Map<String, String> headersForOrigin(Map<String, String> sourceHeaders,
       Uri? sourceOrigin, Uri? target) {
     final sameOrigin = sourceOrigin != null && target != null &&
@@ -59,6 +81,7 @@ class SourcePlayback {
       return value is Map ? value.map((k,v)=>MapEntry(k.toString(),v.toString())) : {};
     }
     final explicit = headers(raw['header'] ?? raw['headers']);
+    String? firstIssue;
     final choices = <CmsEpisode>[];
     final seen = <String>{};
     ({String url, Uri uri, Map<String, String> inlineHeaders})? parseCandidate(
@@ -161,6 +184,11 @@ class SourcePlayback {
             }
           } catch (_) {}
         }
+        final issue = windowsMediaIssue(trimmed);
+        if (issue != null) {
+          firstIssue ??= issue;
+          return;
+        }
         final candidate = parseCandidate(trimmed);
         if (candidate != null) {
           final isCatPaw = candidate.url.startsWith('catpaw://');
@@ -187,14 +215,14 @@ class SourcePlayback {
             '${value['name'] ?? value['label'] ?? name}',{...extra,...headers(value['header'] ?? value['headers'])});
       } else if (value is List) {
         for (var i=0;i<value.length;i++) {
-          if (value[i] is String && !valid(value[i]) && i+1<value.length && valid(value[i+1])) {
+          if (value[i] is String && windowsMediaIssue(value[i]) == null && !valid(value[i]) && i+1<value.length && valid(value[i+1])) {
             await add(value[i+1],value[i].toString(),extra);i++;
           } else {await add(value[i],'画质 ${choices.length+1}',extra);}
         }
       }
     }
     await add(raw['url'] ?? raw['urls'],'默认画质',{});
-    if (choices.isEmpty) throw const FormatException('来源没有返回可播放的媒体地址');
+    if (choices.isEmpty) throw FormatException(firstIssue ?? '来源没有返回可播放的媒体地址');
     return CmsEpisode(
       name: episode.name,
       url: choices.first.url,

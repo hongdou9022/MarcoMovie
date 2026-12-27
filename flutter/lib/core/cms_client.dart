@@ -3838,6 +3838,8 @@ class CmsClient {
     final payload = Map<String, dynamic>.from(rawPayload);
     final rawUrlObj = payload['url'];
     final rawUrl = rawUrlObj is String ? rawUrlObj.trim() : '';
+    final issue = SourcePlayback.windowsMediaIssue(rawUrl);
+    if (issue != null) throw FormatException(issue);
     if (rawUrl.isNotEmpty && _isDirectStreamUrl(rawUrl)) {
       payload['parse'] = 0;
       payload['jx'] = 0;
@@ -4004,6 +4006,8 @@ class CmsClient {
     List<String> ads = const [],
   }) async {
     site = site.resolvedAdapterSite;
+    final issue = SourcePlayback.windowsMediaIssue(episode.url);
+    if (issue != null) throw FormatException(issue);
     if (episode.url.startsWith('mmshare://') ||
         episode.url.toLowerCase().startsWith('push://') ||
         ResilientHttpClient.cloudProviderForShare(episode.url) != null) {
@@ -4209,6 +4213,8 @@ class CmsClient {
       );
       if (shareResolved != null) return shareResolved;
     }
+    final resolvedIssue = SourcePlayback.windowsMediaIssue(resolved.url);
+    if (resolvedIssue != null) throw FormatException(resolvedIssue);
     final unsupportedPushOrShare = _unsupportedPushOrShareReason(resolved.url);
     final resolvedUri = Uri.tryParse(resolved.url);
     final ownedLocalProxy = resolvedUri != null &&

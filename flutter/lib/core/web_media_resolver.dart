@@ -363,6 +363,8 @@ class WebMediaResolver {
     List<CmsParse> parses = const [],
   }) {
     final raw = episode.url.trim();
+    final issue = SourcePlayback.windowsMediaIssue(raw);
+    if (issue != null) return issue;
     if (raw.isEmpty) {
       return '当前剧集缺少有效播放地址';
     }

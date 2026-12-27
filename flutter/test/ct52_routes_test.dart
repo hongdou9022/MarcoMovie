@@ -1,4 +1,8 @@
+import 'dart:io';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:marco_movie/core/cms_client.dart';
+import 'package:marco_movie/core/source_playback.dart';
+import 'package:marco_movie/core/web_media_resolver.dart';
 import 'package:marco_movie/core/models.dart';
 import 'package:marco_movie/core/windows_routes.dart';
 import 'package:marco_movie/core/work_aggregation.dart';
@@ -8,6 +12,51 @@ CmsLine line(String name, List<String> items) => CmsLine(name: name, episodes: [
         CmsEpisode(name: s, url: 'https://video.invalid/$s')
     ]);
 void main() {
+  test('CT77 invalid protocol and markup never become labels or parser inputs',
+      () async {
+    const original = CmsEpisode(name: '第5集', url: 'https://tv.invalid/id');
+    const site = CmsSite(
+        key: 'site',
+        name: '测试',
+        type: 1,
+        api: 'https://tv.invalid',
+        playUrl: 'https://parser.invalid/');
+    const good = 'https://tv.invalid/movie?target=xgplay:fixture';
+    Future<CmsEpisode> decode(Object value) => SourcePlayback.decode(
+        {'url': value}, original,
+        localUrl: (s) async => throw StateError('unexpected local resolution'));
+    for (final pair in const {
+      ' TVBOX-XG:fixture': '专用播放协议',
+      'xgplay:fixture': '专用播放协议',
+      'ftp://tv.invalid/fixture': 'FTP',
+      '<!doctype HTML>fixture': '网页',
+      '<xml>fixture</xml>': '标记数据',
+    }.entries) {
+      final ep = CmsEpisode(name: '正片', url: pair.key);
+      final reason = WebMediaResolver.episodeUnavailableReason(ep, site: site);
+      expect(reason, contains(pair.value));
+      expect(reason, isNot(contains('fixture')));
+      final exception = throwsA(isA<FormatException>()
+          .having((e) => e.message, 'public message', reason));
+      await expectLater(
+          CmsClient().resolveEpisodeForPlayback(site, ep), exception);
+      await expectLater(
+          decode([
+            {'url': pair.key}
+          ]),
+          exception);
+      final playable = await decode([pair.key, good]);
+      expect(playable.url, good);
+      expect(playable.variants.single.name, isNot(contains('fixture')));
+      final alternating = await decode(['坏', pair.key, '原画', good]);
+      expect(alternating.variants.single.name, '原画');
+    }
+    expect(
+        SourcePlayback.windowsMediaIssue(
+            'https://tv.invalid/watch?next=tvbox-xg:abc'),
+        isNull);
+  }, skip: !Platform.isWindows);
+
   test('CT86 a reused ID or variant cannot inherit a main episode', () {
     const film = CmsVideo(id: 'vod', title: '寻星 第二季', year: '2024');
     const collection = CmsVideo(id: 'vod', title: '寻星');
