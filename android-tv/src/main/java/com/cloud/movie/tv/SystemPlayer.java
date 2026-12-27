@@ -47,7 +47,8 @@ public final class SystemPlayer extends MoviePlayer {
     private volatile Surface currentSurface;
     private volatile boolean firstFrameRenderedOnCurrentSurface;
     private volatile Boolean hasVideoTrack;
-    private int width, height, captionVersion;
+    private int width, height;
+    private Runnable clearCaption;
     private volatile int bufferedPercent = -1;
     private float speed = 1;
     private volatile String lastError = "";
@@ -120,6 +121,9 @@ public final class SystemPlayer extends MoviePlayer {
                                                     MediaOptions.subtitleMime(
                                                             track.optString("url"),
                                                             track.optString("mimeType")));
+                                        } catch (RejectedExecutionException busy) {
+                                            lastError = "外挂字幕加载任务过多，请稍后重试";
+                                            break;
                                         } catch (RuntimeException unsupported) {
                                             lastError = "系统播放器仅支持外挂SRT字幕；其他格式请选择Media3";
                                         }
@@ -215,14 +219,14 @@ public final class SystemPlayer extends MoviePlayer {
                         if (!textMime(mime)) return;
                         String text = new String(data.getData(), StandardCharsets.UTF_8);
                         owner.caption(plainCaption(text));
-                        int version = owner.captionVersion;
-                        owner.main.postDelayed(
-                                () -> {
-                                    if (!owner.released
-                                            && owner.prepared
-                                            && version == owner.captionVersion) owner.caption("");
-                                },
-                                Math.max(100, data.getDurationUs() / 1000));
+                        if (owner.released) return;
+                        owner.clearCaption = new Runnable() {
+                            @Override public void run() {
+                                if (owner.clearCaption == this && !owner.released && owner.prepared)
+                                    owner.caption("");
+                            }
+                        };
+                        owner.main.postDelayed(owner.clearCaption, Math.max(100, data.getDurationUs() / 1000));
                     },
                     owner.main);
         }
@@ -1055,6 +1059,37 @@ public final class SystemPlayer extends MoviePlayer {
                 });
     }
 
+    // A single options array can request many tracks. Keep file/network reads off the UI
+    // thread and let an outgoing player surrender its waiting slots immediately.
+    private static final ThreadPoolExecutor SUBTITLE_READS = new ThreadPoolExecutor(
+            2, 2, 25, TimeUnit.SECONDS, new ArrayBlockingQueue<>(32), r -> {
+                Thread t = new Thread(r, "system-subtitle-load");
+                t.setDaemon(true);
+                return t;
+            });
+    static {
+        SUBTITLE_READS.allowCoreThreadTimeOut(true);
+    }
+    private final List<FutureTask<Void>> subtitleLoads = new ArrayList<>();
+
+    private synchronized void queueSubtitle(Runnable load) {
+        if (released) return;
+        for (int i = subtitleLoads.size() - 1; i >= 0; i--) {
+            if (subtitleLoads.get(i).isDone()) subtitleLoads.remove(i);
+        }
+        FutureTask<Void> task = new FutureTask<>(load, null);
+        SUBTITLE_READS.execute(task);
+        subtitleLoads.add(task);
+    }
+
+    private synchronized void cancelSubtitleLoads() {
+        for (FutureTask<Void> task : subtitleLoads) {
+            task.cancel(false);
+            SUBTITLE_READS.remove(task);
+        }
+        subtitleLoads.clear();
+    }
+
     @Override
     public void addExternalSubtitle(Uri uri, String name, String declaredMime) {
         String type = MediaOptions.subtitleMime(uri.toString(), declaredMime);
@@ -1066,9 +1101,9 @@ public final class SystemPlayer extends MoviePlayer {
                     if (!prepared) throw new IllegalStateException("请等待视频开始播放");
                     return null;
                 });
-        Thread load =
-                new Thread(
+        queueSubtitle(
                         () -> {
+                            if (released) return;
                             File file = null;
                             boolean posted = false;
                             try {
@@ -1128,10 +1163,7 @@ public final class SystemPlayer extends MoviePlayer {
                             } finally {
                                 if (!posted && file != null) file.delete();
                             }
-                        },
-                        "system-subtitle-load");
-        load.setDaemon(true);
-        load.start();
+                        });
     }
 
     private InputStream subtitleInput(Uri uri) throws IOException {
@@ -1218,7 +1250,10 @@ public final class SystemPlayer extends MoviePlayer {
     }
 
     private void caption(CharSequence text) {
-        captionVersion++;
+        if (clearCaption != null) {
+            main.removeCallbacks(clearCaption);
+            clearCaption = null;
+        }
         if (subtitleListener != null) subtitleListener.text(text == null ? "" : text);
         if (cueListener != null) {
             List<Cue> cues =
@@ -1302,7 +1337,9 @@ public final class SystemPlayer extends MoviePlayer {
                             });
                     if (audio != null && focusHeld) audio.abandonAudioFocus(focusChange);
                     focusHeld = false;
-                    main.removeCallbacksAndMessages(null);
+                    // Pending mounts own temporary files. Let them see released and clean up.
+                    // caption("") below removes only the pending expiry.
+                    cancelSubtitleLoads();
                     for (File file : captionFiles) file.delete();
                     captionFiles.clear();
                     caption("");

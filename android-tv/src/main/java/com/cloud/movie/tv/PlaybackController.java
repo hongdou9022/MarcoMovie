@@ -22,6 +22,8 @@ import java.util.Locale;
 import java.util.Map;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Future;
+import java.util.concurrent.FutureTask;
+import java.util.concurrent.ThreadPoolExecutor;
 
 /**
  * Playback resolution (direct, plugin/JS player, web resolver, magnet stream), player page
@@ -31,9 +33,9 @@ import java.util.concurrent.Future;
 final class PlaybackController {
     private static final ExecutorService PLAYER_RESOLVE =
             createBoundedDaemonPool(6, "player-resolve");
-    private static final ExecutorService PLAYER_INIT = createBoundedDaemonPool(1, "player-init");
+    private static final ThreadPoolExecutor PLAYER_INIT = createBoundedDaemonPool(1, "player-init");
 
-    private static ExecutorService createBoundedDaemonPool(int maxThreads, final String name) {
+    private static ThreadPoolExecutor createBoundedDaemonPool(int maxThreads, final String name) {
         java.util.concurrent.ThreadPoolExecutor pool =
                 new java.util.concurrent.ThreadPoolExecutor(
                         maxThreads,
@@ -48,6 +50,28 @@ final class PlaybackController {
                         });
         pool.allowCoreThreadTimeOut(true);
         return pool;
+    }
+
+    private static void cancelPlayerInit(MainActivity a) {
+        if (a.playerInit == null) return;
+        // Let any in-flight native work finish and use the existing session/lease checks.
+        a.playerInit.cancel(false);
+        PLAYER_INIT.remove(a.playerInit);
+        a.playerInit = null;
+    }
+
+    private static void submitPlayerInit(MainActivity a, Runnable work) {
+        cancelPlayerInit(a);
+        a.playerInit = new FutureTask<>(work, null);
+        PLAYER_INIT.execute(a.playerInit);
+    }
+
+    private static void postPlayerHandoff(Runnable task) {
+        // This callback owns a native player until it either attaches or releases it.
+        // MainActivity.onDestroy clears a.ui, so delivery must survive that purge.
+        if (!new android.os.Handler(android.os.Looper.getMainLooper()).post(task)) {
+            throw new IllegalStateException("Player handoff rejected");
+        }
     }
 
     static final ExecutorService STORAGE_EXECUTOR = WatchHistory.STORAGE_EXECUTOR;
@@ -3563,7 +3587,7 @@ final class PlaybackController {
                                     && a.isTvDevice()
                                     && !"live".equals(s.key)
                                     && !ep.media.optBoolean("live");
-                    PLAYER_INIT.execute(
+                    submitPlayerInit(a,
                             () -> {
                                 MoviePlayer candidate = null;
                                 final String[] mountedIsoLease = new String[1];
@@ -3752,7 +3776,7 @@ final class PlaybackController {
                                     candidate.setOptions(ep.media);
                                     final MoviePlayer ready = candidate;
                                     final boolean notifiedMpvFallback = mpvBusyFallback[0];
-                                    a.ui.post(
+                                    postPlayerHandoff(
                                             () -> {
                                                 if (ticket != a.generation
                                                         || sessionId != a.playbackSessionId
@@ -5814,9 +5838,10 @@ final class PlaybackController {
 
     static void scheduleHide(MainActivity a) {
         if (a.hideControls != null) a.ui.removeCallbacks(a.hideControls);
+        int sessionId = a.playbackSessionId;
         a.hideControls =
                 () -> {
-                    if (a.prepared
+                    if (sessionId == a.playbackSessionId && a.prepared
                             && a.playing
                             && (a.playbackOutputState == null
                                     || !a.playbackOutputState.reportedStalled)
@@ -5830,6 +5855,11 @@ final class PlaybackController {
     static final String STALLED_NO_PICTURE_MESSAGE = "检测到视频流未正常出画，请切换播放器内核或输出方式后重试";
 
     private static void detachPlayer(MainActivity a) {
+        cancelPlayerInit(a);
+        if (a.playbackClock != null) a.ui.removeCallbacks(a.playbackClock);
+        a.playbackClock = null;
+        if (a.hideControls != null) a.ui.removeCallbacks(a.hideControls);
+        a.hideControls = null;
         MoviePlayer old = a.player;
         a.player = null;
         a.prepared = false;
@@ -6270,7 +6300,11 @@ final class PlaybackController {
             if (a.playerChrome != null) a.playerChrome.update();
         } catch (Exception ignored) {
         }
-        a.ui.postDelayed(() -> clock(a, ticket, sessionId, surface, activeSurface, s, v, ep), 1000);
+        // A tick can itself trigger an episode switch.
+        if (ticket != a.generation || sessionId != a.playbackSessionId || a.player == null) return;
+        if (a.playbackClock != null) a.ui.removeCallbacks(a.playbackClock);
+        a.playbackClock = () -> clock(a, ticket, sessionId, surface, activeSurface, s, v, ep);
+        a.ui.postDelayed(a.playbackClock, 1000);
     }
 
     static void togglePlayback(MainActivity a) {

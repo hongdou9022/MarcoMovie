@@ -19,7 +19,6 @@ import java.util.Locale;
 import java.util.Map;
 import java.util.WeakHashMap;
 import java.util.concurrent.ExecutorService;
-import java.util.concurrent.Executors;
 import java.util.concurrent.Future;
 import org.json.JSONArray;
 import org.json.JSONObject;
@@ -30,31 +29,25 @@ import org.json.JSONObject;
  * history bookmark persistence extracted from {@link MainActivity}.
  */
 final class PlaybackController {
-    static final ExecutorService PLAYER_RESOLVE = createPlayerResolveExecutor();
+    static final ExecutorService PLAYER_RESOLVE = createPlayerPool(8, "player-resolve");
+    static final ExecutorService PLAYER_INIT = createPlayerPool(1, "player-init");
 
-    private static ExecutorService createPlayerResolveExecutor() {
+    private static ExecutorService createPlayerPool(int threads, String name) {
         java.util.concurrent.ThreadPoolExecutor exec =
                 new java.util.concurrent.ThreadPoolExecutor(
-                        8,
-                        8,
+                        threads,
+                        threads,
                         30L,
                         java.util.concurrent.TimeUnit.SECONDS,
                         new java.util.concurrent.LinkedBlockingQueue<Runnable>(),
                         r -> {
-                            Thread t = new Thread(r, "player-resolve");
+                            Thread t = new Thread(r, name);
                             t.setDaemon(true);
                             return t;
                         });
         exec.allowCoreThreadTimeOut(true);
         return exec;
     }
-    static final ExecutorService PLAYER_INIT =
-            Executors.newSingleThreadExecutor(
-                    r -> {
-                        Thread t = new Thread(r, "player-init");
-                        t.setDaemon(true);
-                        return t;
-                    });
     static final ExecutorService STORAGE_EXECUTOR = WatchHistory.STORAGE_EXECUTOR;
     private static final long DISK_SAVE_INTERVAL_MS = 15000L;
     private static final Map<MainActivity, Boolean> SHORT_DRAMA_SESSIONS =
@@ -1953,6 +1946,7 @@ final class PlaybackController {
 
     static void prepareInPlaceSwitch(MainActivity a, Cms.Line line, Cms.Episode episode) {
         a.fullscreenPlaybackSession++;
+        clearFullscreenTasks(a);
         cancelPlaybackResolution(a);
         String incomingLeaseId =
                 episode != null && episode.media != null
@@ -3283,8 +3277,7 @@ final class PlaybackController {
         final int ticket = a.generation;
         final int sessionId = ++a.fullscreenPlaybackSession;
         ISO_PROBE_IN_FLIGHT.remove(a);
-        cancelFullscreenLiveStallWatchdog(a);
-        cancelFullscreenLiveHealthyReset(a);
+        clearFullscreenTasks(a);
         OnlineSubtitleDanmakuService.cancelPendingSelection();
         if (a.playbackControls.subtitle != null) {
             a.playbackControls.subtitle.setCues(Collections.emptyList());
@@ -3501,7 +3494,7 @@ final class PlaybackController {
                     final String lineNameSnap =
                             lineSnap != null && lineSnap.name != null ? lineSnap.name : "";
                     final String lineRawNameSnap = lineSnap != null ? lineSnap.rawName() : "";
-                    PLAYER_INIT.execute(
+                    a.fullscreenPreparation.submit(PLAYER_INIT,
                             () -> {
                                 try {
                                     final Map<String, String> mediaHeaders =
@@ -3682,8 +3675,10 @@ final class PlaybackController {
                                                                     fsDrive,
                                                                     "baidu".equals(fsDrive),
                                                                     fsIso);
-                                                    if (prepareTimeoutMs > 0L) {
-                                                        a.ui.postDelayed(
+                                                    if (prepareTimeoutMs > 0L && !a.prepared
+                                                            && a.player == ready
+                                                            && isFullscreenSessionActive(a, ticket, sessionId)) {
+                                                        a.fullscreenPreparation.watch(a.ui,
                                                                 () -> {
                                                                     if (!isFullscreenSessionActive(
                                                                                     a, ticket,
@@ -3882,6 +3877,7 @@ final class PlaybackController {
                         return;
                     if (ep.media != null && ep.media.has("_liveAttemptId")
                             && !LiveController.ownsLiveAttempt(a, ep)) return;
+                    a.fullscreenPreparation.clear(a.ui);
                     cancelFullscreenLiveStallWatchdog(a);
                     if ("live".equals(s.key)) {
                         scheduleFullscreenLiveHealthyReset(a, ticket, sessionId, ready, ep);
@@ -4610,9 +4606,10 @@ final class PlaybackController {
 
     static void scheduleHide(MainActivity a) {
         if (a.hideControls != null) a.ui.removeCallbacks(a.hideControls);
+        int session = a.fullscreenPlaybackSession;
         a.hideControls =
                 () -> {
-                    if (a.prepared
+                    if (session == a.fullscreenPlaybackSession && a.prepared
                             && a.playing
                             && (a.playbackControls == null || !a.playbackControls.dialogOpen))
                         showControls(a, false);
@@ -4620,15 +4617,46 @@ final class PlaybackController {
         a.ui.postDelayed(a.hideControls, 5000);
     }
 
+    private static void clearFullscreenTasks(MainActivity a) {
+        a.fullscreenPreparation.clear(a.ui);
+        cancelFullscreenLiveStallWatchdog(a);
+        cancelFullscreenLiveHealthyReset(a);
+        if (a.fullscreenClock != null) a.ui.removeCallbacks(a.fullscreenClock);
+        a.fullscreenClock = null;
+        if (a.hideControls != null) a.ui.removeCallbacks(a.hideControls);
+        a.hideControls = null;
+    }
+
+    // A stopped, paused player has no progress to sample. PiP and background audio keep ticking.
+    static void pausePlaybackTicks(MainActivity a, boolean paused) {
+        if (paused == a.playbackTicksPaused) return;
+        a.playbackTicksPaused = paused;
+        if (a.mobilePlayerOverlay != null) a.mobilePlayerOverlay.syncPulse();
+        if (a.fullscreenClock == null) return;
+        a.ui.removeCallbacks(a.fullscreenClock);
+        if (!paused) a.ui.post(a.fullscreenClock);
+    }
+
     static void clock(MainActivity a, int ticket) {
         clock(a, ticket, a != null ? a.fullscreenPlaybackSession : 0);
     }
 
     static void clock(MainActivity a, int ticket, int sessionId) {
-        if (ticket != a.generation
-                || sessionId != a.fullscreenPlaybackSession
-                || a.player == null
-                || !a.prepared) return;
+        if (ticket != a.generation || sessionId != a.fullscreenPlaybackSession) return;
+        if (a.fullscreenClock != null) a.ui.removeCallbacks(a.fullscreenClock);
+        a.fullscreenClock = new Runnable() {
+            @Override public void run() {
+                if (this != a.fullscreenClock || a.playbackTicksPaused
+                        || ticket != a.generation || sessionId != a.fullscreenPlaybackSession
+                        || a.player == null || !a.prepared) return;
+                tickClock(a);
+                if (this == a.fullscreenClock && !a.playbackTicksPaused) a.ui.postDelayed(this, 1000);
+            }
+        };
+        a.fullscreenClock.run();
+    }
+
+    private static void tickClock(MainActivity a) {
         a.syncAutoPip();
         if (a.foreground && a.playing && !a.seekGesture.active
                 && (a.playbackControls == null || !a.playbackControls.isUserSeeking())
@@ -4670,7 +4698,6 @@ final class PlaybackController {
             if (a.foldableTabletop != null) a.foldableTabletop.onPlaybackTick();
         } catch (Exception ignored) {
         }
-        a.ui.postDelayed(() -> clock(a, ticket, sessionId), 1000);
     }
 
     static void togglePlayback(MainActivity a) {
@@ -4895,6 +4922,7 @@ final class PlaybackController {
             }
             if (onPlayerScreen) {
                 ++a.fullscreenPlaybackSession;
+                clearFullscreenTasks(a);
                 if (a.player != null) {
                     MoviePlayer outgoing = a.player;
                     a.player = null;
@@ -6332,8 +6360,7 @@ final class PlaybackController {
         // Immediately revoke any in-flight fullscreen PLAYER_INIT session before releasing active
         // resources so delayed background init can never create or start a player after exit.
         a.fullscreenPlaybackSession++;
-        cancelFullscreenLiveStallWatchdog(a);
-        cancelFullscreenLiveHealthyReset(a);
+        clearFullscreenTasks(a);
         ISO_PROBE_IN_FLIGHT.remove(a);
         a.fullscreenInlineReturn = null;
         String safeKeepCloud = keepCloudLeaseId == null ? "" : keepCloudLeaseId;

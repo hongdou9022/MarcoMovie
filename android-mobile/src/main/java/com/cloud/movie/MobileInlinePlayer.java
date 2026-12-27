@@ -183,6 +183,7 @@ final class MobileInlinePlayer {
     private int lastKnownPosMs;
     private int lastKnownDurMs;
     private int loadSerial;
+    private final MobilePlayerPreparation preparation = new MobilePlayerPreparation();
     private long episodeToken;
     private long lastManualSwitchMs;
     private Runnable pendingSwitch;
@@ -2280,7 +2281,7 @@ final class MobileInlinePlayer {
         final String lineRawNameSnap = lineSnap != null ? lineSnap.rawName() : "";
         showInlineLoading("正在加载视频…");
 
-        a.worker.execute(
+        preparation.submit(a.worker,
                 () -> {
                     try {
                         final Map<String, String> headers =
@@ -2443,6 +2444,7 @@ final class MobileInlinePlayer {
                                                             || player != mp) {
                                                         return;
                                                     }
+                                                    preparation.clear(a.ui);
                                                     if (a.historyRecovery != null && !CatalogScreen.acceptHistoryPreparation(
                                                             a, site, video, p.getDuration(), android.os.SystemClock.elapsedRealtime())) {
                                                         releaseInternalPlayer();
@@ -2530,8 +2532,9 @@ final class MobileInlinePlayer {
                                     long prepareTimeoutMs =
                                             PlaybackController.resolveVodPrepareTimeoutMs(
                                                     streamDrive(), baiduReader, isoStream);
-                                    if (prepareTimeoutMs > 0L) {
-                                        a.ui.postDelayed(
+                                    if (prepareTimeoutMs > 0L && !prepared && !closed
+                                            && serial == loadSerial && player == mp) {
+                                        preparation.watch(a.ui,
                                                 () -> {
                                                     if (closed
                                                             || prepared
@@ -3536,6 +3539,7 @@ final class MobileInlinePlayer {
     }
 
     private void releaseInternalPlayer(boolean preserveLeasesForHandoff) {
+        preparation.clear(a.ui);
         if (pendingSwitch != null) {
             a.ui.removeCallbacks(pendingSwitch);
             pendingSwitch = null;
