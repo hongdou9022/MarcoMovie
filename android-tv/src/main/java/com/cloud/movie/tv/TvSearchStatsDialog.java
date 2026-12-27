@@ -80,8 +80,8 @@ final class TvSearchStatsDialog {
         TvSearchStats.Source item = rows.get(index);
         AppDialog.Builder dialog = new AppDialog.Builder(a)
                 .setTitle((index + 1) + ". " + item.site.name)
-                .setMessage(item.detail() + "\n\n按实际请求的页数统计。空结果算响应成功，"
-                        + "耗时只计成功响应。取消和需验证的请求不计入统计。")
+                .setMessage(item.detail() + "\n\n按实际请求页数统计。有效空页算成功，耗时只计成功响应。"
+                        + "未发起请求、缓存、取消和需验证均不计。")
                 .setNegativeButton("返回列表", (d, w) -> page(rows, index))
                 .setOnCancelListener(d -> page(rows, index))
                 .setDefaultFocusButton(DialogInterface.BUTTON_NEGATIVE);

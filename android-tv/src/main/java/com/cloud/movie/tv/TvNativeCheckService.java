@@ -259,9 +259,12 @@ public final class TvNativeCheckService extends Service {
                                                 () -> {
                                                     RequestScope.configureSearchBudget(
                                                             Math.max(1500L, remainingMs), true);
-                                                    return source.search(
-                                                            data.getString("term"),
-                                                            data.getInt("page"));
+                                                    java.util.concurrent.Callable<String> search =
+                                                            () -> source.search(data.getString("term"),
+                                                                    data.getInt("page"));
+                                                    return data.getBoolean("observeSearch")
+                                                            ? TvNativeSearchPage.observed(stream, search)
+                                                            : search.call();
                                                 });
                                 if (TvNativeSearchPage.canRun(
                                         until, android.os.SystemClock.elapsedRealtime()))

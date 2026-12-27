@@ -56,16 +56,25 @@ final class TvSearchStats {
                 && connection != null && connection.equals(TvRouteHistory.network(a));
     }
 
-    private static final class Page {
-        volatile long elapsed;
+    static final class Page {
+        private volatile long startedAt;
+        private boolean worker;
+        private volatile long elapsed;
         volatile TvSourceCheck.State error;
         volatile boolean cancelled;
 
-        Cms.Listing parse(String raw) throws Exception {
+        private boolean requiresVerification(JSONObject json) {
+            String required = "drpy_verification_required";
+            return required.equals(json.optString("code")) || required.equals(json.optString("error"))
+                    || required.equals(json.optString("message")) || required.equals(json.optString("msg"));
+        }
+
+        private Cms.Listing parse(String raw) throws Exception {
             String body = raw == null ? "" : raw.trim();
             JSONObject json = body.startsWith("{") ? new JSONObject(raw) : null;
             try {
                 if (json == null) TvSourceCheck.checkText(body);
+                else if (requiresVerification(json)) error = TvSourceCheck.State.AUTH;
                 else TvSourceCheck.checkStatus(json);
             } catch (java.io.IOException status) {
                 // Preserve normal search delivery even if an error envelope includes a list.
@@ -73,55 +82,103 @@ final class TvSearchStats {
             }
             return json == null ? Cms.listing(raw) : Cms.jsonListing(json);
         }
+
+        void waitForWorker() {
+            worker = true;
+        }
+
+        void started() {
+            startedAt = System.nanoTime();
+        }
+
+        static boolean isCancellation(Throwable cause) {
+            for (int i = 0; cause != null && i < 12; i++, cause = cause.getCause()) {
+                if (cause instanceof InterruptedException || cause instanceof CancellationException
+                        || (cause instanceof InterruptedIOException
+                                && !(cause instanceof SocketTimeoutException))) return true;
+            }
+            return false;
+        }
+
+        Cms.Listing fetch(Callable<String> call) throws Exception {
+            if (!worker) started();
+            try {
+                return parse(call.call());
+            } catch (Exception failure) {
+                if (error == null) error = TvSourceCheck.error(failure);
+                // A timer publishes scope cancellation before interrupting the call.
+                RequestScope scope = RequestScope.current();
+                if ((scope == null || !scope.cancelled) && isCancellation(failure)) cancelled = true;
+                throw failure;
+            } finally {
+                if (startedAt != 0) elapsed = TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - startedAt);
+            }
+        }
     }
 
-    // One coordinator can fetch several pages for a single press of "more".
-    Cms.Listing fetch(Cms.Site site, Callable<String> call) throws Exception {
-        if (!current()) return Cms.listing(call.call());
-        Page page = new Page();
+    // Reserve the slot before engine setup so a failure there cannot be charged to
+    // the preceding (already parsed) page. Only a started request is a sample.
+    Page begin(Cms.Site site) {
+        boolean valid = current();
         synchronized (requests) {
+            // An empty list marks a revoked multi-page operation. Even if the original
+            // connection returns, a later page must not donate its hit to an earlier one.
+            if (!valid) {
+                requests.put(site, Collections.emptyList());
+                return null;
+            }
             List<Page> pages = requests.get(site);
             if (pages == null) requests.put(site, pages = new ArrayList<>());
+            else if (pages.isEmpty()) return null;
+            Page page = new Page();
             pages.add(page);
-        }
-        long start = System.nanoTime();
-        try {
-            return page.parse(call.call());
-        } catch (Exception error) {
-            if (page.error == null) page.error = TvSourceCheck.error(error);
-            page.cancelled = error instanceof InterruptedException || error instanceof CancellationException
-                    || (error instanceof InterruptedIOException && !(error instanceof SocketTimeoutException));
-            throw error;
-        } finally {
-            page.elapsed = TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - start);
+            return page;
         }
     }
 
-    // Called after the owner, query and result slots have accepted this callback.
+    // nextVideos stops on the first page with additions. A challenge or failure on
+    // that last page must not erase prior responses, or turn prior errors into successes.
     void accept(Cms.Site site, SearchCoordinator.Outcome outcome, boolean newHits) {
         List<Page> pages;
         synchronized (requests) {
             pages = requests.remove(site);
         }
-        if (pages == null || outcome == SearchCoordinator.Outcome.BUSY
-                || outcome == SearchCoordinator.Outcome.VERIFICATION_REQUIRED) return;
-        Page last = pages.get(pages.size() - 1);
-        boolean deadline = outcome == SearchCoordinator.Outcome.TIMEOUT;
-        if (!deadline && (last.error == TvSourceCheck.State.AUTH || last.cancelled)) return;
-        boolean failed = outcome == SearchCoordinator.Outcome.FAILED || last.error != null;
-        boolean timeout = deadline || (failed && last.error == TvSourceCheck.State.TIMEOUT);
-        // nextVideos stops at the first page with additions. Every preceding fetch was empty.
-        int responses = pages.size() - (failed || deadline ? 1 : 0);
-        int hits = newHits && !failed && !deadline ? 1 : 0;
+        if (pages == null || outcome == SearchCoordinator.Outcome.BUSY) return;
+        long responses = 0, hits = 0, failures = 0, timeouts = 0, millis = 0;
+        for (int i = 0; i < pages.size(); i++) {
+            Page page = pages.get(i);
+            if (page.startedAt == 0 || page.cancelled) continue;
+            boolean last = i == pages.size() - 1;
+            if (last && outcome == SearchCoordinator.Outcome.TIMEOUT) {
+                timeouts++;
+            } else if (page.error == TvSourceCheck.State.AUTH
+                    || (last && outcome == SearchCoordinator.Outcome.VERIFICATION_REQUIRED)) {
+                continue;
+            } else if (page.error == TvSourceCheck.State.TIMEOUT) {
+                timeouts++;
+            } else if (page.error != null || (last && outcome == SearchCoordinator.Outcome.FAILED)) {
+                failures++;
+            } else {
+                responses++;
+                millis += page.elapsed;
+                if (last && newHits) hits++;
+            }
+        }
+        if (responses + failures + timeouts == 0) return;
+        record(site, responses, hits, failures, timeouts, millis);
+    }
+
+    private void record(Cms.Site site, long responses, long hits, long failures,
+            long timeouts, long millis) {
         IO.execute(() -> {
             if (!current()) return;
             SharedPreferences prefs = store();
             Source source = load(prefs, site);
             source.success += responses;
             source.hits += hits;
-            if (timeout) source.timeouts++;
-            else if (failed) source.failures++;
-            for (int i = 0; i < responses; i++) source.millis += pages.get(i).elapsed;
+            source.timeouts += timeouts;
+            source.failures += failures;
+            source.millis += millis;
             SharedPreferences.Editor edit = prefs.edit();
             if (source.snapshot.isEmpty()) evictOldest(prefs, edit);
             edit.putString(source.key, source.encode()).apply();

@@ -142,7 +142,7 @@ public final class SearchEmptyCheck {
         return s;
     }
     static boolean deliver(SearchSession s, Outcome outcome) {
-        SiteBatch batch=new SiteBatch(s,new Cms.Site(),Collections.emptyList(),outcome);
+        SiteBatch batch=new SiteBatch(s,new Cms.Site(),Collections.emptyList(),outcome,null);
         return MobileSearchPage.deliverRouteBatch(batch,owner,MobileSearchPage.Route.VISIBLE,
                 false,config,1,5);
     }
@@ -176,7 +176,7 @@ public final class SearchEmptyCheck {
         recovery(partial,"已完成搜索的片源中没有匹配影片","重新搜索");
         SearchSession stopped=session("term",2);
         check(!deliver(partial,Outcome.TIMEOUT) && partial.unavailableCount()==1,"old query ignores late failures");
-        SiteBatch exited=new SiteBatch(stopped,new Cms.Site(),Collections.emptyList(),Outcome.FAILED);
+        SiteBatch exited=new SiteBatch(stopped,new Cms.Site(),Collections.emptyList(),Outcome.FAILED,null);
         check(!MobileSearchPage.deliverRouteBatch(exited,owner,MobileSearchPage.Route.EXIT,
                 false,config,1,5),"exited page ignores failures");
         check(stopped.stop() && !deliver(stopped,Outcome.FAILED) && stopped.unavailableCount()==0,
@@ -185,7 +185,7 @@ public final class SearchEmptyCheck {
         SearchSession hits=session("term",2);
         Cms.Site site=new Cms.Site();site.key="fixture";
         Cms.Video video=new Cms.Video();video.id="v";video.title="term";
-        SiteBatch hit=new SiteBatch(hits,site,Collections.singletonList(video),Outcome.RESULT);
+        SiteBatch hit=new SiteBatch(hits,site,Collections.singletonList(video),Outcome.RESULT,null);
         check(MobileSearchPage.deliverRouteBatch(hit,owner,MobileSearchPage.Route.UNDER_DETAIL,
                 false,config,1,6)
                 && deliver(hits,Outcome.TIMEOUT) && hits.unavailableCount()==1 && hits.hasHits()
