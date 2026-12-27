@@ -5129,6 +5129,7 @@ public final class MainActivity extends Activity {
             CloudSyncDialog.pushOnExit(this);
         }
         foreground = false;
+        if (mobilePlayerOverlay != null) mobilePlayerOverlay.resetHudSamples();
         resumed = false;
         pendingExpandFloatingOnPipResume = false;
         pendingKeepFloatingOnPipExit = false;

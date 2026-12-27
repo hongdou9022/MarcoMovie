@@ -1,18 +1,12 @@
 package com.cloud.movie;
 
-import android.content.Context;
-import android.content.Intent;
-import android.content.IntentFilter;
 import android.graphics.Canvas;
 import android.graphics.Paint;
 import android.graphics.RadialGradient;
 import android.graphics.Shader;
 import android.graphics.Typeface;
 import android.graphics.drawable.GradientDrawable;
-import android.net.TrafficStats;
-import android.os.BatteryManager;
 import android.os.Build;
-import android.os.SystemClock;
 import android.view.Gravity;
 import android.view.MotionEvent;
 import android.view.View;
@@ -170,8 +164,8 @@ final class MobilePlayerOverlay {
     private boolean appliedLongProgressSlot;
     private boolean slotWidthsInitialized;
     private String lastHudProgressKey = "";
-    private long lastRxBytes = -1;
-    private long lastRxTimeMs = 0;
+    private MobileHudSample pendingSample;
+    private MobileHudSample lastSample;
     private String lastSampledNetSpeed = "";
     private long episodeToken = 1L;
     private final IntroSkipEvaluator skipEvaluator = new IntroSkipEvaluator();
@@ -1094,14 +1088,7 @@ final class MobilePlayerOverlay {
     /** Immediately synchronizes idle capsule, artistic watermark and mini progress bar when HUD visibility toggles. */
     void syncControlsVisibility() {
         if (closed || a.isFinishing()) return;
-        int mask = a.mobilePrefs().getInt(Prefs.PLAYER_CORNER_HUD, 7);
-        int bat = queryBatteryPercent();
-        boolean charging = isBatteryCharging();
-        String nowClock = clockFmt.format(new Date());
-        if (a.playerChrome != null) {
-            a.playerChrome.updateMobileTopStatus(nowClock, bat, charging, lastSampledNetSpeed);
-        }
-        renderIdleCornerCapsule(mask, lastSampledNetSpeed, bat, charging, nowClock);
+        refreshHudStatus(false);
         boolean prevControls = lastControlsVisibleForWatermark;
         lastControlsVisibleForWatermark = a.controlsVisible;
         if (prevControls && !a.controlsVisible) {
@@ -1507,13 +1494,6 @@ final class MobilePlayerOverlay {
         if (closed || a.isFinishing()) return;
         updateCapsuleSafeMargins();
         syncControlsVisibility();
-        if (a.playerChrome != null) {
-            a.playerChrome.updateMobileTopStatus(
-                    clockFmt.format(new Date()),
-                    queryBatteryPercent(),
-                    isBatteryCharging(),
-                    lastSampledNetSpeed);
-        }
     }
 
     void startPositionDragMode() {
@@ -1737,26 +1717,26 @@ final class MobilePlayerOverlay {
         }
     }
 
-    private void renderIdleCornerCapsule(
-            int mask, String netSpeed, int bat, boolean charging, String nowClock) {
+    private boolean showCornerCapsule(int mask) {
         int anchor = clampAnchor(a.mobilePrefs().getInt(Prefs.PLAYER_CORNER_HUD_ANCHOR, 0));
         int offX = clampOffsetXDp(a.mobilePrefs().getInt(Prefs.PLAYER_CORNER_HUD_OFFSET_X, 0));
         int offY = clampOffsetYDp(a.mobilePrefs().getInt(Prefs.PLAYER_CORNER_HUD_OFFSET_Y, 0));
         boolean customPos = hasCustomCornerHudPosition(anchor, offX, offY);
         boolean followControlsHide =
                 a.mobilePrefs().getBoolean(Prefs.PLAYER_CORNER_HUD_FOLLOW_CONTROLS, false);
-        if (a.miniMode
-                || (a.foldableTabletop != null && a.foldableTabletop.isTabletopActive())
-                || !shouldShowCornerHud(
+        return !a.miniMode
+                && !(a.foldableTabletop != null && a.foldableTabletop.isTabletopActive())
+                && shouldShowCornerHud(
                         a.controlsVisible,
                         mask,
                         a.playerLocked,
                         customPos,
                         adjustingPosition,
-                        followControlsHide)) {
-            setIdleCapsuleVisible(false);
-            return;
-        }
+                        followControlsHide);
+    }
+
+    private void renderIdleCornerCapsule(
+            int mask, String netSpeed, int bat, boolean charging, String nowClock) {
         applyPipAdaptiveScalingNow();
 
         boolean showProgress = (mask & Prefs.HUD_PROGRESS) != 0 && !a.isLive();
@@ -1938,19 +1918,7 @@ final class MobilePlayerOverlay {
     }
 
     private void updateHudAndMiniBar() {
-        int mask = a.mobilePrefs().getInt(Prefs.PLAYER_CORNER_HUD, 7);
-        String sampledSpeed = sampleNetSpeed();
-        if (!sampledSpeed.isEmpty()) {
-            lastSampledNetSpeed = sampledSpeed;
-        }
-        int bat = queryBatteryPercent();
-        boolean charging = isBatteryCharging();
-        String nowClock = clockFmt.format(new Date());
-
-        if (a.playerChrome != null) {
-            a.playerChrome.updateMobileTopStatus(nowClock, bat, charging, sampledSpeed);
-        }
-        renderIdleCornerCapsule(mask, sampledSpeed, bat, charging, nowClock);
+        refreshHudStatus(true);
         updateWatermarkVisibility(true);
 
         int dur = 0;
@@ -2002,49 +1970,77 @@ final class MobilePlayerOverlay {
         sb.append(item);
     }
 
-    private String sampleNetSpeed() {
-        long now = SystemClock.elapsedRealtime();
-        long rx = TrafficStats.getUidRxBytes(android.os.Process.myUid());
-        if (rx == TrafficStats.UNSUPPORTED) rx = TrafficStats.getTotalRxBytes();
-        if (rx <= 0) return "";
-        String out = "";
-        if (lastRxBytes > 0 && now > lastRxTimeMs) {
-            long bytesPerSec = ((rx - lastRxBytes) * 1000L) / Math.max(1L, now - lastRxTimeMs);
-            out = formatNetSpeed(bytesPerSec);
+    private int visibleSampleFields(int mask, boolean cornerVisible) {
+        if (closed || a.mobilePlayerOverlay != this || a.playbackLayer == null
+                || !a.foreground || a.playbackTicksPaused || a.isFinishing() || a.destroying) {
+            return 0;
         }
-        lastRxBytes = rx;
-        lastRxTimeMs = now;
-        return out;
+        if (!cornerVisible) {
+            if (!a.controlsVisible || a.playerLocked || a.miniMode
+                    || (a.foldableTabletop != null && a.foldableTabletop.isTabletopActive())
+                    || a.playerChrome == null
+                    || a.playerChrome.progressOnlyMode || a.playerChrome.mobileTopStatusRow == null) {
+                return 0;
+            }
+            mask = a.playerChrome.mobileTopStatusMask();
+        }
+        return mask & (Prefs.HUD_NET_SPEED | Prefs.HUD_BATTERY);
     }
 
-    private int queryBatteryPercent() {
-        try {
-            BatteryManager bm = (BatteryManager) a.getSystemService(Context.BATTERY_SERVICE);
-            if (bm != null) {
-                int cap = bm.getIntProperty(BatteryManager.BATTERY_PROPERTY_CAPACITY);
-                if (cap >= 0 && cap <= 100) return cap;
-            }
-        } catch (Throwable ignored) {
-        }
-        return -1;
+    void resetHudSamples() {
+        if (pendingSample != null) pendingSample.cancel();
+        pendingSample = lastSample = null;
+        lastSampledNetSpeed = "";
     }
 
-    private boolean isBatteryCharging() {
-        try {
-            Intent intent =
-                    a.registerReceiver(null, new IntentFilter(Intent.ACTION_BATTERY_CHANGED));
-            if (intent != null) {
-                int status = intent.getIntExtra(BatteryManager.EXTRA_STATUS, -1);
-                return status == BatteryManager.BATTERY_STATUS_CHARGING
-                        || status == BatteryManager.BATTERY_STATUS_FULL;
-            }
-        } catch (Throwable ignored) {
+    private void refreshHudStatus(boolean pulse) {
+        int mask = a.mobilePrefs().getInt(Prefs.PLAYER_CORNER_HUD, 7);
+        boolean cornerVisible = showCornerCapsule(mask);
+        int fields = visibleSampleFields(mask, cornerVisible);
+        MobileHudSample current = pendingSample != null ? pendingSample : lastSample;
+        if (current != null && !current.matches(a, fields)) resetHudSamples();
+        if (fields != 0 && pendingSample == null
+                && (lastSample == null || (pulse && !lastSample.tooSoonForSpeed()))) {
+            pendingSample = MobileHudSample.start(a, this, fields);
         }
-        return false;
+        renderHudStatus(mask, cornerVisible);
+    }
+
+    void acceptHudSample(MobileHudSample sample) {
+        if (sample != pendingSample) return;
+        int mask = a.mobilePrefs().getInt(Prefs.PLAYER_CORNER_HUD, 7);
+        boolean cornerVisible = showCornerCapsule(mask);
+        if (!sample.matches(a, visibleSampleFields(mask, cornerVisible))) {
+            resetHudSamples();
+            return;
+        }
+        pendingSample = null;
+        String speed = sample.speedSince(lastSample);
+        boolean changed = !speed.equals(lastSampledNetSpeed)
+                || sample.battery != (lastSample == null ? -1 : lastSample.battery)
+                || (lastSample != null && sample.charging != lastSample.charging);
+        lastSample = sample;
+        lastSampledNetSpeed = speed;
+        if (changed) renderHudStatus(mask, cornerVisible);
+    }
+
+    private void renderHudStatus(int mask, boolean cornerVisible) {
+        int bat = lastSample == null ? -1 : lastSample.battery;
+        boolean charging = lastSample != null && lastSample.charging;
+        String nowClock = clockFmt.format(new Date());
+        if (a.playerChrome != null) {
+            a.playerChrome.updateMobileTopStatus(nowClock, bat, charging, lastSampledNetSpeed);
+        }
+        if (cornerVisible) {
+            renderIdleCornerCapsule(mask, lastSampledNetSpeed, bat, charging, nowClock);
+        } else {
+            setIdleCapsuleVisible(false);
+        }
     }
 
     void detach() {
         closed = true;
+        resetHudSamples();
         stopPositionDragMode(false);
         a.ui.removeCallbacks(pulse);
         a.ui.removeCallbacks(watermarkFadeTask);
