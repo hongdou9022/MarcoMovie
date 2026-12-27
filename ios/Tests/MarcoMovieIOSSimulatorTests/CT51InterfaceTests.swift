@@ -5,6 +5,33 @@ import UIKit
 @testable import MarcoMovieIOS
 
 final class CT51InterfaceTests: XCTestCase {
+    func testPlaybackMetricsYieldToTimeAndProgressOnNarrowScreens() {
+        XCTAssertEqual(PlaybackMetrics.text(bytes: 1024, battery: "86%", width: 320), "")
+        XCTAssertEqual(PlaybackMetrics.text(bytes: 1024, battery: "86%", width: 390), "86%")
+        XCTAssertEqual(PlaybackMetrics.text(bytes: .nan, battery: "86%", width: 700), "86%")
+        XCTAssertTrue(PlaybackMetrics.text(bytes: 2000000, battery: "86%", width: 740).contains("/s"))
+    }
+
+    @MainActor
+    func testPreviewRowsRespectSharedGridAndSubtitleCeiling() {
+        let view = DanmakuMetalLayerView(frame: CGRect(x: 0, y: 0, width: 440, height: 180))
+        let subtitle = UIView(frame: CGRect(x: 0, y: 70, width: 440, height: 100))
+        view.addSubview(subtitle)
+        view.subtitleObstacle = subtitle
+        view.applySettings(DanmuSettings(enabled: true, displayArea: 1, fontSize: 20))
+        view.sendLocalPreviewDanmaku("置顶", mode: .top)
+        view.sendLocalPreviewDanmaku("置底", mode: .bottom)
+        view.sendLocalPreviewDanmaku("滚动", mode: .scroll)
+        let drawn = (view.layer.sublayers ?? []).compactMap { $0 as? CATextLayer }.filter { !$0.isHidden }
+        XCTAssertEqual(drawn.count, 1)
+        XCTAssertLessThanOrEqual(drawn.first?.frame.maxY ?? .infinity, subtitle.frame.minY)
+        view.clear()
+        view.frame.size.height = 55
+        view.layoutIfNeeded()
+        view.sendLocalPreviewDanmaku("短窗", mode: .bottom)
+        XCTAssertTrue((view.layer.sublayers ?? []).compactMap { $0 as? CATextLayer }.allSatisfy(\.isHidden))
+    }
+
     func testCategoryAdvancesPastEmptyAndDuplicatePagesButStopsAfterFour() {
         var state = CatalogPageProgress()
         state.accept(requested:1,reported:1,total:8,added:20)

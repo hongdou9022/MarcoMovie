@@ -302,10 +302,17 @@ public final class MarcoAvPlayerEngine: NSObject,
         case unknown
     }
 
+    private static let accessLogQueue: OperationQueue = {
+        let queue = OperationQueue()
+        queue.maxConcurrentOperationCount = 1
+        queue.qualityOfService = .utility
+        return queue
+    }()
+    private(set) var cloudTVBytesPerSecond: Double = 0
+    private var indicatedBitrate: Double = 0
     var cloudTVDelivery: Double? {
-        guard let player = queuePlayer, let event = player.currentItem?.accessLog()?.events.last else { return nil }
-        return CloudTVRoutes.delivery(bitsPerSecond:event.observedBitrate, mediaBitrate:event.indicatedBitrate,
-                                      speed:Double(player.rate))
+        CloudTVRoutes.delivery(bitsPerSecond: cloudTVBytesPerSecond * 8, mediaBitrate: indicatedBitrate,
+                               speed: Double(queuePlayer?.rate ?? 0))
     }
 
     private var queuePlayer: AVQueuePlayer?
@@ -1859,6 +1866,21 @@ public final class MarcoAvPlayerEngine: NSObject,
         }
 
         let center = NotificationCenter.default
+        itemNotificationTokens.append(center.addObserver(
+            forName: .AVPlayerItemNewAccessLogEntry, object: item, queue: nil
+        ) { [weak self, weak item] _ in
+            Self.accessLogQueue.addOperation { [weak self, weak item] in
+                guard let event = item?.accessLog()?.events.last else { return }
+                let bytes = event.observedBitrate / 8
+                let bitrate = event.indicatedBitrate
+                DispatchQueue.main.async { [weak self, weak item] in
+                    guard let self, let item, self.currentSessionId == sessionId,
+                          self.queuePlayer?.currentItem === item else { return }
+                    self.cloudTVBytesPerSecond = bytes
+                    self.indicatedBitrate = bitrate
+                }
+            }
+        })
         itemNotificationTokens.append(
             center.addObserver(
                 forName: .AVPlayerItemDidPlayToEndTime,
@@ -2299,6 +2321,8 @@ public final class MarcoAvPlayerEngine: NSObject,
     }
 
     private func cleanupItemObservers() {
+        cloudTVBytesPerSecond = 0
+        indicatedBitrate = 0
         cancelFirstFrameWatchdog()
         fatalErrorLogCount = 0
         lastProcessedErrorLogEventCount = 0

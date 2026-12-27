@@ -650,6 +650,10 @@ public final class CinemaPlayerViewController: UIViewController,
     private let alwaysProgressLabel = UILabel()
     private let alwaysClockDivider = UIView()
     private let alwaysClockLabel = UILabel()
+    private let playbackMetricsLabel = UILabel()
+    private var batteryLease: PlaybackBatteryLease?
+    private var batteryText = ""
+    private var nextMetricsUpdate: TimeInterval = 0
 
     private let skipBannerSurface = MarcoGlassSurfaceView(style: .chrome, cornerRadius: 18, isInteractive: true)
     private let skipBannerLabel = UILabel()
@@ -1092,6 +1096,7 @@ public final class CinemaPlayerViewController: UIViewController,
     public override func viewDidAppear(_ animated: Bool) {
         super.viewDidAppear(animated)
         isViewCurrentlyVisible = true
+        syncBatteryMonitoring()
         syncPlayerScreenAwakeGuard()
         becomeFirstResponder()
         if UIDevice.current.userInterfaceIdiom == .phone && !context.demoPreviewMode {
@@ -1222,11 +1227,13 @@ public final class CinemaPlayerViewController: UIViewController,
         updateStageLayoutForPresentationMode()
         updateScrimFramesForCurrentPosture()
         updatePlayerClearLogoLayout()
+        refreshPlaybackMetrics(force: true)
     }
 
     public override func viewWillDisappear(_ animated: Bool) {
         super.viewWillDisappear(animated)
         isViewCurrentlyVisible = false
+        syncBatteryMonitoring()
         syncPlayerScreenAwakeGuard()
         clearLogoAutoFadeWorkItem?.cancel()
         if isBeingDismissed || isMovingFromParent {
@@ -3862,6 +3869,13 @@ public final class CinemaPlayerViewController: UIViewController,
         alwaysClockLabel.shadowColor = UIColor.black.withAlphaComponent(0.85)
         alwaysClockLabel.shadowOffset = CGSize(width: 0, height: 1)
 
+        playbackMetricsLabel.font = MarcoTypography.monospacedDigits(size: 12, weight: .medium)
+        playbackMetricsLabel.textColor = UIColor.white.withAlphaComponent(0.88)
+        playbackMetricsLabel.shadowColor = UIColor.black.withAlphaComponent(0.85)
+        playbackMetricsLabel.shadowOffset = CGSize(width: 0, height: 1)
+        playbackMetricsLabel.isHidden = true
+        playbackMetricsLabel.accessibilityIdentifier = "cloudtv.player.metrics"
+        alwaysClockStack.addArrangedSubview(playbackMetricsLabel)
         alwaysClockStack.addArrangedSubview(alwaysLiveDotView)
         alwaysClockStack.setCustomSpacing(5, after: alwaysLiveDotView)
         alwaysClockStack.addArrangedSubview(alwaysProgressLabel)
@@ -12670,6 +12684,7 @@ public final class CinemaPlayerViewController: UIViewController,
         clockUpdateTimer?.invalidate()
         clockUpdateTimer = nil
         alwaysShowClock = storage.preferences().playerAlwaysShowClock
+        syncBatteryMonitoring()
         let snapshot = activePostureSnapshot ?? resolvedPostureSnapshot()
         let showNow = alwaysShowClock && !isAnyInlineAdjustPanelVisible && (snapshot.isDuoTabletop || !isHudVisible)
         alwaysClockSurface.isHidden = !showNow
@@ -12696,8 +12711,37 @@ public final class CinemaPlayerViewController: UIViewController,
         alwaysClockLabel.text = Self.clockFormatter.string(from: Date())
     }
 
+    private func syncBatteryMonitoring() {
+        guard alwaysShowClock, isViewCurrentlyVisible, !context.demoPreviewMode else {
+            batteryLease = nil
+            batteryText = ""
+            playbackMetricsLabel.isHidden = true
+            return
+        }
+        if batteryLease == nil {
+            batteryLease = PlaybackBatteryLease { [weak self] text in
+                self?.batteryText = text
+                self?.nextMetricsUpdate = 0
+            }
+        }
+        refreshPlaybackMetrics(force: true)
+    }
+
+    private func refreshPlaybackMetrics(force: Bool = false) {
+        guard batteryLease != nil else { return }
+        let now = ProcessInfo.processInfo.systemUptime
+        guard force || now >= nextMetricsUpdate else { return }
+        nextMetricsUpdate = now + 1
+        let width = view.safeAreaLayoutGuide.layoutFrame.width
+        let speed = activeEngineMode == .avplayer ? avEngine.cloudTVBytesPerSecond : mpvMetalView.cloudTVBytesPerSecond
+        let text = PlaybackMetrics.text(bytes: speed, battery: batteryText, width: width)
+        if playbackMetricsLabel.text != text { playbackMetricsLabel.text = text }
+        playbackMetricsLabel.isHidden = text.isEmpty
+    }
+
     private func updateAlwaysClockPlaybackTime() {
         guard alwaysShowClock else { return }
+        refreshPlaybackMetrics()
         if context.isLive {
             let liveKey = "LIVE"
             guard lastAlwaysClockProgressKey != liveKey else { return }
@@ -13169,6 +13213,7 @@ public final class CinemaPlayerViewController: UIViewController,
         sleepTickTimer = nil
         clockUpdateTimer?.invalidate()
         clockUpdateTimer = nil
+        batteryLease = nil
         liveEpgTimer?.invalidate()
         liveEpgTimer = nil
         activePresentedMenuCount = 0

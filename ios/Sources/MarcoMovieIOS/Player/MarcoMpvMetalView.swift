@@ -314,15 +314,11 @@ public final class MarcoMpvMetalView: UIView {
     private var rawAudioCodecName: String = ""
     private var rawAudioChannelCount: Int = 0
     private var rawAudioChannelsDesc: String = ""
+    private(set) var cloudTVBytesPerSecond: Double = 0
+    private var observedVideoBitrate: Double = 0
     var cloudTVDelivery: Double? {
-        #if canImport(MarcoNativeBridges)
-        guard let bridge else { return nil }
-        let bytes = bridge.getPropertyInt64("cache-speed", defaultValue:0)
-        let bitrate = bridge.getPropertyDouble("video-bitrate", defaultValue:0)
-        return CloudTVRoutes.delivery(bitsPerSecond:Double(bytes) * 8, mediaBitrate:bitrate, speed:Double(currentRate))
-        #else
-        return nil
-        #endif
+        CloudTVRoutes.delivery(bitsPerSecond: cloudTVBytesPerSecond * 8,
+                               mediaBitrate: observedVideoBitrate, speed: Double(currentRate))
     }
 
     private var lastDemuxerCacheDurationSec: Double = 0
@@ -1695,6 +1691,8 @@ public final class MarcoMpvMetalView: UIView {
     #endif
 
     private func resetDecodedTrackSpecState(clearProbeHints: Bool = false) {
+        cloudTVBytesPerSecond = 0
+        observedVideoBitrate = 0
         lastVideoWidth = 0
         lastVideoHeight = 0
         videoSize = .zero
@@ -3069,6 +3067,10 @@ public final class MarcoMpvMetalView: UIView {
                 )
             }
 
+        case "cache-speed":
+            cloudTVBytesPerSecond = (value as? NSNumber)?.doubleValue ?? 0
+        case "video-bitrate":
+            observedVideoBitrate = (value as? NSNumber)?.doubleValue ?? 0
         case "video-params/w":
             if let w = (value as? NSNumber)?.int64Value, w > 0 {
                 lastVideoWidth = w

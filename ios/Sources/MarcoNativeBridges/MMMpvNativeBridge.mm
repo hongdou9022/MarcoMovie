@@ -351,6 +351,8 @@ static void MMMpvRenderUpdateCallback(void *cbCtx) {
     mpv_observe_property(_mpv, 31, "video-out-params/primaries", MPV_FORMAT_STRING);
     mpv_observe_property(_mpv, 32, "sub-text", MPV_FORMAT_STRING);
     mpv_observe_property(_mpv, 33, "sub-visibility", MPV_FORMAT_FLAG);
+    mpv_observe_property(_mpv, 34, "cache-speed", MPV_FORMAT_INT64);
+    mpv_observe_property(_mpv, 35, "video-bitrate", MPV_FORMAT_DOUBLE);
 
     __block int rcStatus = -1;
     dispatch_sync(_renderQueue, ^{
@@ -625,6 +627,7 @@ static void MMMpvRenderUpdateCallback(void *cbCtx) {
             auto lastTimePosEmit = SteadyClock::time_point::min();
             auto lastCacheDurEmit = SteadyClock::time_point::min();
             auto lastVfFpsEmit = SteadyClock::time_point::min();
+            SteadyClock::time_point nextMetric[2] = {};
             double lastTimePosSec = -1.0;
             double lastVfFpsVal = -1.0;
             std::string lastSubText;
@@ -649,6 +652,7 @@ static void MMMpvRenderUpdateCallback(void *cbCtx) {
                 @autoreleasepool {
                     switch (ev->event_id) {
                         case MPV_EVENT_START_FILE:
+                            nextMetric[0] = nextMetric[1] = SteadyClock::time_point::min();
                             lastTimePosEmit = SteadyClock::time_point::min();
                             lastCacheDurEmit = SteadyClock::time_point::min();
                             lastVfFpsEmit = SteadyClock::time_point::min();
@@ -699,6 +703,12 @@ static void MMMpvRenderUpdateCallback(void *cbCtx) {
                                 const char *rawPropName = prop->name ? prop->name : "";
                                 const uint64_t userdata = ev->reply_userdata;
 
+                                if (userdata == 34 || userdata == 35) {
+                                    auto &next = nextMetric[userdata - 34];
+                                    const auto now = SteadyClock::now();
+                                    if (prop->data && now < next) break;
+                                    next = prop->data ? now + std::chrono::seconds(1) : SteadyClock::time_point::min();
+                                }
                                 // Throttle high-frequency tick properties before ObjC allocation or main-queue dispatch.
                                 if (userdata == 1 || std::strcmp(rawPropName, "time-pos") == 0) {
                                     if (prop->data && prop->format == MPV_FORMAT_DOUBLE) {
