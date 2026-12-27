@@ -91,6 +91,52 @@ console.log(JSON.stringify([read([]),read(['a']),read(['a','b']),read(['a','b','
             self.assertIn("offerCloudSourceSearch", source)
             self.assertIn("playManagedOnOpen:", source)
 
+    def test_ct102_ui_favorite_entrypoints_and_private_file_boundaries(self):
+        for source in ("Features/Detail/SplitMiniPlayerViewController.swift",
+                       "Features/Detail/VideoDetailViewController.swift",
+                       "Features/Home/HomeViewController.swift", "Player/CinemaPlayerViewController.swift",
+                       "Features/Library/LibraryViewController.swift",
+                       "Features/Library/NetdiskAndMediaBrowserViewController.swift"):
+            page = (APP / source).read_text("utf-8")
+            self.assertIn(".changeFavorite(from:", page, source)
+            self.assertNotIn(".toggleFavorite(", page, source)
+        state = (APP / "App/AppStateStore.swift").read_text("utf-8")
+        self.assertIn("favoriteWrites.insert(intent.key).inserted", state)
+        self.assertIn("await CloudTVLibrary.shared.changeFavorite", state)
+        self.assertIn("storage.isCurrentFavorite(intent)", state)
+        fields = (CORE / "Models/MarcoModels.swift").read_text("utf-8").split(
+            "public struct FavoriteItem", 1)[1].split("public init(", 1)[0]
+        for value in ("pickCode", "driveId", "mmcloudlib", "accessToken", "rawRef"):
+            self.assertNotIn(value, fields)
+
+    def test_ct100_shared_renderer_and_native_metric_observers(self):
+        overlay = (APP / "Player/DanmakuMetalLayerView.swift").read_text("utf-8")
+        self.assertIn("DanmuLanePlanner.rowCount", overlay)
+        self.assertIn("planner.occupy(", overlay)
+        self.assertIn("nextPinIndex = lowerBound(pins", overlay)
+        self.assertNotIn("Int.random(", overlay)
+        self.assertNotIn("allowOverflowFallback", overlay)
+        bridge = (IOS / "Sources/MarcoNativeBridges/MMMpvNativeBridge.mm").read_text("utf-8")
+        mpv = (APP / "Player/MarcoMpvMetalView.swift").read_text("utf-8")
+        props = re.findall(r'mpv_observe_property\(_mpv, (\d+), "([^"]+)"', bridge)
+        self.assertEqual(len(props), len(set(number for number, _ in props)))
+        for field in ("cache-speed", "video-bitrate"):
+            self.assertIn(field, dict(props).values())
+            self.assertIn(f'case "{field}":', mpv)
+            self.assertNotRegex(mpv, rf'getProperty\w+\("{field}"')
+
+    def test_ct94_search_delivery_is_the_only_ordinary_stats_writer(self):
+        page = (APP / "Features/Search/SearchViewController.swift").read_text("utf-8")
+        lane = page.split("func runSiteSearchLane", 1)[1].split("func clearSearchToZeroState", 1)[0]
+        self.assertNotIn("CloudTVRoutes.record", lane)
+        self.assertNotIn("CloudTVSearchStats", lane)
+        self.assertLess(page.index("resultCache.result("), page.index("let handleOutcome:"))
+        accepted = page.split("let handleOutcome:", 1)[1].split("searchTask = Task", 1)[0]
+        self.assertLess(accepted.index("scope.accepts(source)"), accepted.index("resultCache.store("))
+        self.assertIn("videos.isEmpty ? .empty : .hit", accepted)
+        self.assertIn("timeout ? .timeout : .failure", accepted)
+        self.assertNotIn("CloudTVSearchStats", accepted.split("case .verificationRequired", 1)[1].split("case .failed", 1)[0])
+
     def test_library_wire_fields(self):
         schema = json.loads((ROOT / "web/contracts/library-v1.json").read_text("utf-8"))
         operations = schema["components"]["schemas"]["LibraryOperation"]["oneOf"]
@@ -189,6 +235,21 @@ assert.equal(rows.filter(r=>r.kind==='source'&&r.body.scope.kind==='date').lengt
 const seasons=Array.from({length:5},(_,index)=>({...part(index?other:mediaId,0,0),scope:{kind:'season',season:index+1}}));
 tx([op('source.split',revision,{...sid,parts:seasons})],'iphone',2);
 assert.equal(rows.filter(r=>r.kind==='source'&&r.body.scope.kind==='season').length,5);
+// The picker identifies a work by mediaId even when a single site/vod spans both.
+const favorite=id=>rows.find(r=>r.kind==='favorite'&&r.key===id);
+assert.equal(state.favorites,1);
+const originalOther=favorite(other).rev;
+tx([op('favorite.add',0)],'iphone',2);
+assert.equal(state.favorites,2);
+assert.equal(favorite(other).rev,originalOther);
+const prior=favorite(mediaId).rev;
+tx([op('favorite.remove',prior)],'ipad',2);
+assert.equal(state.favorites,1);
+assert.equal(favorite(other).rev,originalOther);
+assert.throws(()=>tx([op('favorite.add',prior,{observedRevision:prior})],'iphone',2));
+tx([op('favorite.add',favorite(mediaId).rev)],'iphone',2);
+assert.equal(state.favorites,2);
+assert.equal(favorite(other).rev,originalOther);
 [state,rows]=beforeSplit;
 assert.throws(()=>tx([op('source.split',revision,{...sid,parts:[part(mediaId,1,10),part(other,10,21)]})],'ipad',2));
 const mapping={formatVersion:1,mode:'linear',segments:[{from:1,to:12,season:1,first:1},{from:13,to:24,season:2,first:1}],
