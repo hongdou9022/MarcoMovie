@@ -6,6 +6,7 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 import java.nio.file.Paths;
 import java.util.List;
+import java.util.Locale;
 
 /** Offline JVM verification for OnboardingScreen and FirstPlayGestureHint state machines. */
 public final class OnboardingStateChecks {
@@ -19,6 +20,31 @@ public final class OnboardingStateChecks {
     }
 
     public static void main(String[] args) throws Exception {
+        Locale original = Locale.getDefault();
+        java.lang.reflect.Method language = OnboardingScreen.class.getDeclaredMethod("isChineseLocale");
+        language.setAccessible(true);
+        try {
+            for (Locale locale : new Locale[] {Locale.CHINA, Locale.TAIWAN, Locale.US, Locale.FRANCE}) {
+                Locale.setDefault(locale);
+                boolean zh = (boolean) language.invoke(null);
+                String[] copy = OnboardingScreen.actSubtitles(zh);
+                check(copy[0].contains(locale.getLanguage().equals("zh") ? "账号与设备" : "Account & Devices"),
+                        "Account path follows device locale " + locale);
+                check(copy[2].contains(zh ? "灵动胶囊" : "floating pill"), "Explain both navigation styles");
+                check(copy[3].contains(zh ? "上下滑" : "up or down"), "Vertical volume/brightness gestures");
+            }
+        } finally {
+            Locale.setDefault(original);
+        }
+        OnboardingScreen.MemoryStore existing = new OnboardingScreen.MemoryStore();
+        existing.putInt("onboarding_done_version", 1);
+        check(!OnboardingScreen.Controller.shouldShowOnLaunch(existing), "Keep v1 completions");
+        OnboardingScreen.Controller.resetForReplay(existing);
+        OnboardingScreen.Controller replay = new OnboardingScreen.Controller(existing);
+        check(replay.isFirstAct() && replay.nextAct(), "Explicit replay starts on website catalog");
+        replay.complete(false);
+        check(!OnboardingScreen.Controller.shouldShowOnLaunch(existing), "Replay completion persists");
+
         // 1. Fresh launch state and 5-act navigation
         OnboardingScreen.MemoryStore store = new OnboardingScreen.MemoryStore();
         check(
