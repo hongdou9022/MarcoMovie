@@ -869,12 +869,8 @@ final class MobileDetailScreen {
                 int padL = Math.max(hPad, safeL + a.dp(12));
                 int padR = Math.max(hPad, safeR + a.dp(12));
                 int targetInlineW = spec.windowWidthPx;
-                int targetInlineH =
-                        Math.max(
-                                a.dp(180),
-                                Math.min(
-                                        Math.round(spec.windowHeightPx * 0.48f),
-                                        Math.round(targetInlineW * 9f / 16f) + safeT));
+                int targetInlineH = MobileWatchPage.inlineHeight(a, targetInlineW,
+                        spec.windowHeightPx, safeT, a.navigationBarHeight(), false);
                 rebindLiveInlinePlayer(a, inlineSlot, targetInlineW, targetInlineH, safeT);
                 lowerBody.setPadding(padL, 0, padR, safeB + a.dp(40));
                 if (inlineSheetRef[0] != null) {
@@ -984,7 +980,7 @@ final class MobileDetailScreen {
                                             Math.round(leftW * 9f / 16f) + a.dp(88)));
                     int inlineLeftH =
                             Math.max(
-                                    a.dp(150),
+                                    Math.max(a.dp(150), safeT + a.dp(96)),
                                     Math.min(
                                             Math.round(spec.windowHeightPx * 0.52f),
                                             Math.round(leftW * 9f / 16f) + safeT));
@@ -1125,7 +1121,7 @@ final class MobileDetailScreen {
                     if (playingInline) {
                         inlineSlot.setVisibility(View.VISIBLE);
                         topMediaPane.addView(inlineSlot, new FrameLayout.LayoutParams(-1, -1));
-                        rebindLiveInlinePlayer(a, inlineSlot, spec.windowWidthPx, topH, 0);
+                        rebindLiveInlinePlayer(a, inlineSlot, spec.windowWidthPx, topH, safeT);
                     } else {
                         inlineSlot.setVisibility(View.GONE);
                         if (immersiveBackdrop != null) {
@@ -1389,12 +1385,8 @@ final class MobileDetailScreen {
                     if (playingInline) {
                         inlineSlot.setVisibility(View.VISIBLE);
                         int targetInlineW = spec.windowWidthPx;
-                        int targetInlineH =
-                                Math.max(
-                                        a.dp(180),
-                                        Math.min(
-                                                Math.round(spec.windowHeightPx * 0.48f),
-                                                Math.round(targetInlineW * 9f / 16f) + safeT));
+                        int targetInlineH = MobileWatchPage.inlineHeight(a, targetInlineW,
+                                spec.windowHeightPx, safeT, a.navigationBarHeight(), false);
                         rebindLiveInlinePlayer(a, inlineSlot, targetInlineW, targetInlineH, safeT);
                         beforeInlineScroll[0] = Math.max(beforeInlineScroll[0], savedPrimaryY);
                         scrollView.setVisibility(View.GONE);
@@ -2903,26 +2895,21 @@ final class MobileDetailScreen {
                     && host.generation == a.generation) {
                 host.syncInlineDisplayState();
             }
-        } else if (host != null && host.a == a && host.activeSpec != null) {
-            int safeT = Math.max(getStatusBarHeight(a), host.activeSpec.combinedSafeInsetsPx.top);
-            int targetW =
-                    host.currentLayoutKind == DETAIL_KIND_TWO_PANE
-                            ? Math.max(a.dp(180), host.lastHeroStageWidthPx)
-                            : host.activeSpec.windowWidthPx;
-            int targetH =
-                    host.currentLayoutKind == DETAIL_KIND_TABLETOP
-                            ? Math.max(a.dp(180), host.activeSpec.detailTopMediaPaneHeightPx)
-                            : Math.max(
-                                    a.dp(180),
-                                    Math.min(
-                                            Math.round(host.activeSpec.windowHeightPx * 0.48f),
-                                            Math.round(targetW * 9f / 16f) + safeT));
-            rebindLiveInlinePlayer(
-                    a,
-                    slot,
-                    targetW,
-                    targetH,
-                    host.currentLayoutKind == DETAIL_KIND_TABLETOP ? 0 : safeT);
+        } else if (host != null && host.a == a && host.generation == a.generation
+                && host.activeSpec != null && !host.inSystemPip) {
+            if (host.watch != null) {
+                host.syncInlineDisplayState();
+            } else {
+                // Keep the existing surface attached when reusing a legacy pane.
+                MobilePostureLayout.Spec spec = host.activeSpec;
+                int safeT = Math.max(getStatusBarHeight(a), spec.combinedSafeInsetsPx.top);
+                boolean pane = host.currentLayoutKind == DETAIL_KIND_TWO_PANE
+                        || host.currentLayoutKind == DETAIL_KIND_TABLETOP;
+                int targetW = pane ? host.lastHeroStageWidthPx : spec.windowWidthPx;
+                int targetH = pane ? host.lastHeroStageHeightPx : MobileWatchPage.inlineHeight(
+                        a, targetW, spec.windowHeightPx, safeT, a.navigationBarHeight(), false);
+                rebindLiveInlinePlayer(a, slot, targetW, targetH, safeT);
+            }
         }
         return a.inlinePlayer;
     }

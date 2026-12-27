@@ -591,14 +591,21 @@ final class MobileInlinePlayer {
     final MainActivity a;
     final List<InlineCall> calls = new ArrayList<>();
 
+    int boundWidth, boundHeight, boundTop;
+
     MobileInlinePlayer(MainActivity activity, FrameLayout slot, Runnable onClosed) {
         this.a = activity;
+        if (!activity.exerciseLegacyControls) slot.setVisibility(android.view.View.VISIBLE);
     }
 
     void detach() {}
     int captureResumePosition() { return 36000; }
     boolean isClosed() { return false; }
-    void rebindHostSlot(FrameLayout slot, int width, int height, int inset) {}
+    void rebindHostSlot(FrameLayout slot, int width, int height, int inset) {
+        boundWidth = width;
+        boundHeight = height;
+        boundTop = inset;
+    }
 
     void startEpisode(
             Cms.Site s,
@@ -782,10 +789,11 @@ public final class MainActivity extends Activity {
     SharedPreferences secretsPrefs() { return secretPrefsObj; }
     List<WatchHistory.Entry> watchHistory() { return new ArrayList<>(historyEntries); }
     int dp(float v) { return Math.round(v * 3f); }
-    int windowWidth() { return 1080; }
-    int windowHeight() { return 2400; }
-    int statusBarHeight() { return 96; }
-    int navigationBarHeight() { return 72; }
+    int windowW = 1080, windowH = 2400, top = 96, bottom = 72;
+    int windowWidth() { return windowW; }
+    int windowHeight() { return windowH; }
+    int statusBarHeight() { return top; }
+    int navigationBarHeight() { return bottom; }
     void applyMobileSystemBars(boolean a, boolean b) {}
     void clearPlaybackLoading() {}
     void cancelArtwork() {}
@@ -1308,6 +1316,35 @@ public final class MobileDetailPrimaryButtonChecks {
         film.root.findViewWithTag("watch-line-1").performClick();
         android.os.Handler.flushPending();
         check(film.playCalls.size()==2, "Watch: switching the movie line starts it exactly once");
+
+        // PlaybackController restores the detail while restoringWatchPlayer is true,
+        // then obtains the inline player after clearing that flag. Replay this order.
+        MainActivity returned = new MainActivity();
+        returned.exerciseLegacyControls = false;
+        returned.setupForTest(local, Collections.emptyList(), film.readyDetailVideo, 0);
+        returned.windowW = 960; returned.windowH = 720; returned.top = 192; returned.bottom = 0;
+        returned.current = new MainActivity.Screen(() -> {});
+        returned.restoringWatchPlayer = true;
+        MobileDetailScreen.show(returned, local, film.readyDetailVideo, film.readyDetailVideo);
+        returned.restoringWatchPlayer = false;
+        View restoredStage = returned.root.findViewWithTag("watch-stage");
+        MobileInlinePlayer inline = MobileDetailScreen.obtainInlinePlayer(returned);
+        check(inline.boundTop == 192 && inline.boundHeight == 480
+                        && restoredStage.getLayoutParams().height == inline.boundHeight,
+                "B4: first bind after fullscreen shares the restored short stage");
+        for (int[] bounds : new int[][]{{720,540,144,144,276}, {1080,2400,0,72,608},
+                {960,720,192,0,480}, {2400,3840,192,72,1542}}) {
+            returned.windowW = bounds[0]; returned.windowH = bounds[1];
+            returned.top = bounds[2]; returned.bottom = bounds[3];
+            MobileDetailScreen.relayoutForCurrentPosture(returned);
+            check(inline.boundHeight == bounds[4] && inline.boundTop == bounds[2]
+                            && inline.boundWidth == bounds[0] && inline.boundHeight == restoredStage.getLayoutParams().height,
+                    "B4: live relayout " + bounds[0] + "x" + bounds[1] + " height=" + inline.boundHeight);
+            check(MobileDetailScreen.obtainInlinePlayer(returned) == inline
+                            && inline.boundHeight == bounds[4] && inline.boundTop == bounds[2]
+                            && returned.playCalls.isEmpty(),
+                    "B4: reusing the active player retains watch bounds without restarting the episode");
+        }
 
         MainActivity direct = new MainActivity();
         direct.exerciseLegacyControls = false;

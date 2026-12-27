@@ -20,7 +20,8 @@ final class MobileWatchPage {
     private final MobileTheme.Palette colors;
     private final LinearLayout page, body, lines, episodes;
     private final ScrollView scroll;
-    private final FrameLayout stage, slot;
+    private final FrameLayout stage, slot, leave;
+    private final ScrollView resolver;
     private final TextView title, facts, status, busy, lineCount, episodeTotal, season, episodeNote;
     private final TextView favoriteText, currentEpisode, nextEpisode, alternative;
     private final LinearLayout note, noteHeader, epBar, sources;
@@ -62,7 +63,6 @@ final class MobileWatchPage {
         stage.setTag("watch-stage");
         page.addView(stage,box(-1,px(218)));
         LinearLayout waiting=a.vertical();
-        waiting.setGravity(Gravity.CENTER_HORIZONTAL);
         busy=text(clean(video.title),15,Color.WHITE,true);
         busy.setGravity(Gravity.CENTER);
         waiting.addView(busy,box(-1,-2));
@@ -76,13 +76,17 @@ final class MobileWatchPage {
         alternatives.setGravity(Gravity.CENTER);
         retry=stageButton("重试",() -> { if (alive()) {a.resumeAt=0;a.refresh();} });
         retry.setVisibility(View.GONE);
-        alternatives.addView(retry,box(px(76),px(38)));
+        alternatives.addView(retry,box(px(70),px(38)));
         alternative=stageButton("切换线路",pick);
-        alternatives.addView(alternative,box(px(120),px(38)));
+        alternatives.addView(alternative,box(px(116),px(38)));
         waiting.addView(alternatives,box(-1,-2));
-        stage.addView(waiting,new FrameLayout.LayoutParams(-1,-2,Gravity.CENTER));
+        resolver=new ScrollView(a);
+        resolver.setFillViewport(true);
+        waiting.setGravity(Gravity.CENTER);
+        resolver.addView(waiting,new ScrollView.LayoutParams(-1,-2));
+        stage.addView(resolver,new FrameLayout.LayoutParams(-1,-1));
         View back=MobileIcons.view(a,MobileIcons.IC_BACK,19,Color.WHITE);
-        FrameLayout leave=new FrameLayout(a);
+        leave=new FrameLayout(a);
         leave.addView(back,new FrameLayout.LayoutParams(px(20),px(20),Gravity.CENTER));
         leave.setContentDescription("返回");
         leave.setOnClickListener(v -> a.onBackPressed());
@@ -95,7 +99,7 @@ final class MobileWatchPage {
         slot.setOnHierarchyChangeListener(new ViewGroup.OnHierarchyChangeListener() {
             private void sync() {
                 int visibility = slot.getChildCount() == 0 ? View.VISIBLE : View.GONE;
-                waiting.setVisibility(visibility);
+                resolver.setVisibility(visibility);
                 leave.setVisibility(visibility);
             }
             @Override public void onChildViewAdded(View parent, View child) { sync(); }
@@ -257,18 +261,34 @@ final class MobileWatchPage {
         return image;
     }
 
+    // Keep the normal 16:9 cap. In a short window share the usable space between
+    // the controls and at least one scrollable row, even on return from fullscreen.
+    static int inlineHeight(MainActivity a, int width, int height, int top, int bottom, boolean watch) {
+        int preferred = Math.min(Math.round(width * 9f / 16) + top,
+                Math.round(height * (watch ? .52f : .48f)));
+        int room = Math.max(0, height - top - bottom);
+        int reserved = Math.min(a.dp(48), Math.max(0, room - a.dp(44)));
+        int minimum = watch ? top + a.dp(96) : Math.max(a.dp(180), top + a.dp(96));
+        return Math.min(Math.max(preferred, minimum), top + room - reserved);
+    }
+
     void layout(MobilePostureLayout.Spec spec) {
         if (spec == null || !alive()) return;
         width=spec.windowWidthPx;
         height=spec.windowHeightPx;
-        int inset=a.statusBarHeight();
+        int inset=Math.max(a.statusBarHeight(),spec.combinedSafeInsetsPx.top);
+        int bottom=a.navigationBarHeight();
         landscape=width>height && !restoring;
         int mediaHeight=landscape && a.inlinePlayer==null ? height :
-                Math.min(Math.round(width*9f/16)+inset,Math.round(height*.52f));
+                inlineHeight(a,width,height,inset,bottom,true);
+        FrameLayout.LayoutParams corner=(FrameLayout.LayoutParams)leave.getLayoutParams();
+        if (corner.topMargin!=inset) {corner.topMargin=inset;leave.setLayoutParams(corner);}
+        resolver.setPadding(px(48),inset,Math.min(px(48),Math.max(0,width-px(236))),
+                mediaHeight==height ? bottom : 0);
         ViewGroup.LayoutParams lp=stage.getLayoutParams();
         if (lp.height!=mediaHeight) {lp.height=mediaHeight;stage.setLayoutParams(lp);}
         int side=Math.max(px(16),(width-px(710))/2);
-        body.setPadding(side,px(6),side,px(16)+a.navigationBarHeight());
+        body.setPadding(side,px(6),side,px(16)+bottom);
         int cells=Math.max(3,Math.min(10,(width-2*side+px(7))/px(56)));
         if (columns!=cells) {columns=cells;redrawEpisodes();}
         if (a.inlinePlayer!=null && !a.inlinePlayer.isClosed())
@@ -637,6 +657,8 @@ final class MobileWatchPage {
             names.add("作品刮削与分集校正");actions.add(scrape::performClick);
         }
         if (a.inlinePlayer!=null) {
+            Runnable mini=a.inlinePlayer.compactWindowAction();
+            if (mini!=null) {names.add("悬浮小窗");actions.add(mini);}
             if (!a.privateMode && !a.isCast()) {
                 names.add("推送与投屏");actions.add(a.inlinePlayer::castActiveEpisode);
             }
