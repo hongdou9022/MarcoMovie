@@ -1691,6 +1691,7 @@ class _PlayerScreenState extends State<PlayerScreen>
   final Set<String> _failedQualityUrls = <String>{};
   bool _liveDirectFallbackTried = false;
   bool _activeEpisodeUsedLocalProxy = false;
+  LiveSource? _windowsLiveOrigin;
   bool _liveSessionHasProgress = false;
   _LiveStartupPhase _liveStartupPhase = _LiveStartupPhase.tracksUnknown;
   int _liveSessionVideoOutputCount = 0;
@@ -1796,6 +1797,7 @@ class _PlayerScreenState extends State<PlayerScreen>
     }
     _activeSite = widget.site;
     if (Platform.isWindows && widget.site.subscriptionId.startsWith('cloudtv-managed:')) {
+      _windowsLiveOrigin = widget.storage.windowsCatalog?.liveById(widget.site.subscriptionId);
       widget.storage.windowsAccountChanged.addListener(_leaveExpiredWindowsSession);
     }
     _activeVideo = WoggSource.normalizeCachedVideoLabels(
@@ -2695,9 +2697,9 @@ class _PlayerScreenState extends State<PlayerScreen>
       if (_isLiveStream && pos > Duration.zero && !_liveSessionHasProgress) {
         _liveSessionHasProgress = true;
         final channel = _activeLiveChannel;
-        if (widget.storage.windowsCatalog != null && channel != null) {
-          unawaited(widget.storage.rememberWindowsChannel(
-              _activeSite.subscriptionId, channel));
+        final source = _windowsLiveOrigin;
+        if (source != null && channel != null) {
+          unawaited(widget.storage.rememberWindowsChannel(source, channel));
         }
       }
       final liveReady = _liveSessionReadyForDisplay;

@@ -4286,6 +4286,8 @@ class _AdaptiveShellState extends State<AdaptiveShell>
 
     final managed = Platform.isWindows && WindowsLive.managed(source);
     final catalog = widget.storage.windowsCatalog;
+    bool currentSource() => !managed || widget.storage.windowsCatalog?.ownsLive(source) == true;
+    if (!currentSource()) return;
     final aggregate = source == catalog?.aggregate;
     final cached = managed || !forceRefresh
         ? widget.storage.loadLiveSnapshot(source)
@@ -4347,6 +4349,7 @@ class _AdaptiveShellState extends State<AdaptiveShell>
       );
       if (!mounted ||
           epoch != _liveEpoch ||
+          !currentSource() ||
           _selectedLiveSource != sourceIndex) {
         return;
       }
@@ -4389,6 +4392,7 @@ class _AdaptiveShellState extends State<AdaptiveShell>
       if (!mounted ||
           abort.isCompleted ||
           epoch != _liveEpoch ||
+          !currentSource() ||
           _selectedLiveSource != sourceIndex) {
         return;
       }

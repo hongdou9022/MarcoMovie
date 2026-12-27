@@ -14,12 +14,24 @@ class WindowsLive {
   static bool managed(LiveSource source) =>
       source.subscriptionId.startsWith('cloudtv-managed:');
 
+  static String signature(String key, String url, Map<String, String> headers) {
+    final keys = headers.keys.toList()..sort();
+    return sha256
+        .convert(utf8.encode(jsonEncode([
+          key,
+          url,
+          for (final k in keys) [k, headers[k]]
+        ])))
+        .toString();
+  }
+
   static LiveSource? aggregate(List<LiveSource> sources, String subscription) {
     if (sources.length < 2) return null;
-    final id = sha256.convert(utf8.encode(jsonEncode([
+    final members = [
       for (final source in sources.take(6))
-        [source.subscriptionId, source.url, source.headers]
-    ])));
+        signature(source.subscriptionId, source.url, source.headers)
+    ]..sort();
+    final id = sha256.convert(utf8.encode(jsonEncode(members)));
     return LiveSource(
         name: '智能聚合', url: '', subscriptionId: '$subscription:aggregate-$id');
   }

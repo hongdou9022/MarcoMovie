@@ -2226,6 +2226,7 @@ extension _WindowsShell on _AdaptiveShellState {
         epoch == _liveEpoch &&
         revision == _windowsLiveRevision &&
         profile == widget.storage.windowsCatalog &&
+        (profile == null || profile.ownsLive(source)) &&
         channel == _windowsLiveChannel &&
         line == _windowsLiveLine;
     if (template.isEmpty || profile == null) return;
@@ -2311,6 +2312,9 @@ extension _WindowsShell on _AdaptiveShellState {
   Widget _windowsLive(double pad) {
     final sources = _visibleLives;
     final profile = widget.storage.windowsCatalog;
+    if (sources.isEmpty && profile != null && profile.body == null)
+      return _windowsEmpty('直播目录尚未加载', '请在账号与设备中刷新订阅。',
+          button: '账号与设备', action: _windowsAccount);
     if (sources.isEmpty && profile != null)
       return _windowsEmpty('网站暂无直播', '请在账号与设备中刷新订阅。',
           button: '账号与设备', action: _windowsAccount);
@@ -2379,6 +2383,7 @@ extension _WindowsShell on _AdaptiveShellState {
                                 initialLiveChannel: selected,
                                 onWindowsLiveSelection:profile==null?null:(next,index){
                                   if (!mounted || _windowsLiveChannel==null || profile!=widget.storage.windowsCatalog ||
+                                      !profile.ownsLive(current) ||
                                       (_windowsLiveChannel==next && _windowsLiveLine==index))return;
                                   _updateWindowsState((){
                                     _windowsLiveChannel=next;

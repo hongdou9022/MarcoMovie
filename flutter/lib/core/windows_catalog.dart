@@ -31,7 +31,19 @@ class WindowsCatalog {
   static bool isLine(String key) =>
       RegExp(r'^ct_[a-zA-Z0-9_-]{1,128}$').hasMatch(key);
 
+  LiveSource? liveById(String id) {
+    if (aggregate?.subscriptionId == id) return aggregate;
+    return config.lives.where((s) => s.subscriptionId == id).firstOrNull;
+  }
+
+  bool ownsLive(LiveSource source) =>
+      identical(liveById(source.subscriptionId), source);
+
   void replace(String raw, String? tag) {
+    if (raw == body) {
+      etag = tag;
+      return;
+    }
     final root = jsonDecode(raw) as Map;
     final sites = root['sites'] as List;
     final lives = (root['lives'] ?? const []) as List;
@@ -104,9 +116,7 @@ class WindowsCatalog {
           source.plugin != null) {
         throw const FormatException('直播地址无效');
       }
-      final id = '$subscription:${item['key']}';
-      details[id] = item;
-      liveSources.add(source.copyWith(subscriptionId: id, headers: {
+      final headers = <String, String>{
         for (final field in const {
           'ua': 'User-Agent',
           'referer': 'Referer',
@@ -115,7 +125,11 @@ class WindowsCatalog {
           if (item[field.key] is String &&
               !RegExp(r'[\r\n]').hasMatch(item[field.key]))
             field.value: item[field.key],
-      }));
+      };
+      final key = '$subscription:${item['key']}';
+      final id = '$key:${WindowsLive.signature(key, source.url, headers)}';
+      details[id] = item;
+      liveSources.add(source.copyWith(subscriptionId: id, headers: headers));
     }
     config = CmsConfig(
         sites: [
@@ -153,7 +167,8 @@ class WindowsCatalog {
         .any((v) => !RegExp(r'^[\x20-\x7e]{10,8192}$').hasMatch(v))) {
       throw const FormatException();
     }
-    if (values.length != drives.length || values.entries.any((e)=>drives[e.key]!=e.value)) {
+    if (values.length != drives.length ||
+        values.entries.any((e) => drives[e.key] != e.value)) {
       routes.searchBook.invalidate();
     }
     drives

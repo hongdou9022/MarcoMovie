@@ -2700,19 +2700,38 @@ class StorageService {
     _invalidateConfigCache();
   }
 
-  String get windowsLastSource => windowsCatalog == null
-      ? ''
-      : _prefs.getString('windows.live.${windowsCatalog!.owner}') ?? '';
-  String windowsLastChannel(String id) =>
-      _prefs.getString('windows.channel.$id') ?? '';
-  Future<void> rememberWindowsChannel(String id, LiveChannel channel) async {
+  String get windowsLastSource {
     final profile = windowsCatalog;
-    if (profile == null || !profile.liveInfo.containsKey(id)) return;
-    await _prefs.setString('windows.live.${profile.owner}', id);
-    await _prefs.setString(
-        'windows.channel.$id', jsonEncode([channel.group, channel.name]));
+    if (profile == null) return '';
+    final id = _prefs.getString('windows.live.${profile.owner}');
+    return profile.liveInfo.containsKey(id) ? id! : '';
   }
+
+  String windowsLastChannel(String id) =>
+      windowsCatalog?.liveInfo.containsKey(id) == true
+          ? _prefs.getString('windows.channel.$id') ?? ''
+          : '';
+
+  Future<void> rememberWindowsChannel(LiveSource source, LiveChannel channel) async {
+    final profile = windowsCatalog;
+    if (profile == null || !profile.ownsLive(source)) return;
+    final id = source.subscriptionId;
+    await _prefs.setString('windows.channel.$id', jsonEncode([channel.group, channel.name]));
+    if (windowsCatalog == profile && profile.ownsLive(source)) {
+      await _prefs.setString('windows.live.${profile.owner}', id);
+    }
+  }
+
+  bool _canUseLiveSnapshot(LiveSource source) =>
+      !Platform.isWindows ||
+      !source.subscriptionId.startsWith('cloudtv-managed:') ||
+      windowsCatalog?.ownsLive(source) == true;
+
   String _liveSnapshotKey(LiveSource source) {
+    if (Platform.isWindows && source.subscriptionId.startsWith('cloudtv-managed:')) {
+      // Managed IDs already cover owner, line, playlist and effective headers.
+      return '$keyLiveSnapshotPrefix${sha256.convert(utf8.encode(source.subscriptionId))}';
+    }
     final sortedHeaders = source.headers.entries.toList()
       ..sort((a, b) => a.key.compareTo(b.key));
     final headerSig = [
@@ -2736,6 +2755,7 @@ class StorageService {
   }
 
   List<LiveGroup>? loadLiveSnapshot(LiveSource source) {
+    if (!_canUseLiveSnapshot(source)) return null;
     final raw = _prefs.getString(_liveSnapshotKey(source));
     if (raw == null || raw.trim().isEmpty) return null;
     try {
@@ -2764,7 +2784,7 @@ class StorageService {
     LiveSource source,
     List<LiveGroup> groups,
   ) async {
-    if (groups.isEmpty) return;
+    if (groups.isEmpty || !_canUseLiveSnapshot(source)) return;
     try {
       final encoded = jsonEncode({
         'updatedAt': DateTime.now().millisecondsSinceEpoch,
@@ -2776,6 +2796,7 @@ class StorageService {
   }
 
   Future<void> clearLiveSnapshot(LiveSource source) async {
+    if (!_canUseLiveSnapshot(source)) return;
     await _prefs.remove(_liveSnapshotKey(source));
   }
 

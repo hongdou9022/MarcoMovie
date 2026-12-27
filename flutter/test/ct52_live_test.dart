@@ -89,6 +89,11 @@ void main() {
         isNot(WindowsLive.aggregate(sources.reversed.toList(), 'owner')!
             .subscriptionId));
     int count = 0;
+    expect(
+        WindowsLive.aggregate(
+                sources.take(6).toList().reversed.toList(), 'owner')!
+            .subscriptionId,
+        id);
     final result = await WindowsLive.combine(sources, (source) async {
       count++;
       if (source.name == '2') throw const FormatException();
@@ -129,17 +134,23 @@ void main() {
     expect(WindowsLive.managed(source), true);
     const channel =
         LiveChannel(name: '频道', group: '测试', urls: ['https://tv.invalid/live']);
-    await storage.rememberWindowsChannel(source.subscriptionId, channel);
+    await storage.rememberWindowsChannel(source, channel);
     await storage.saveLiveSnapshot(source, const [
       LiveGroup(name: '测试', channels: [channel])
     ]);
     await storage.saveLiveSnapshot(source, const []);
     final other = login('account2');
-    await storage.rememberWindowsChannel(source.subscriptionId, channel);
+    await storage.rememberWindowsChannel(source, channel);
     expect(storage.windowsLastSource, '');
     expect(storage.windowsLastChannel(other.subscriptionId), '');
     expect(storage.loadLiveSnapshot(other), isNull);
+    expect(storage.loadLiveSnapshot(source), isNull);
+    expect(storage.windowsLastChannel(source.subscriptionId), '');
     final back = login('account1');
+    expect(storage.loadLiveSnapshot(source), isNull);
+    await storage.clearLiveSnapshot(source);
+    await storage.rememberWindowsChannel(
+        source, const LiveChannel(name: '迟到', group: '旧', urls: ['old']));
     expect(storage.windowsLastSource, back.subscriptionId);
     expect(storage.windowsLastChannel(back.subscriptionId),
         jsonEncode(['测试', '频道']));
@@ -154,6 +165,62 @@ void main() {
         DateTime.now().subtract(const Duration(days: 8)).millisecondsSinceEpoch;
     await prefs.setString(key, jsonEncode(data));
     expect(storage.loadLiveSnapshot(back), isNull);
+  }, skip: !Platform.isWindows);
+
+  test(
+      'published live identity survives a rename but expires on removal or new playback settings',
+      () async {
+    SharedPreferences.setMockInitialValues({});
+    final dir = await Directory.systemTemp.createTemp('ct52source');
+    addTearDown(() => dir.delete(recursive: true));
+    final storage = StorageService(await SharedPreferences.getInstance(),
+        dataDirectory: dir, secureStore: InMemorySecureCredentialStore());
+    final profile = WindowsCatalog('a');
+    storage.useWindowsCatalog(profile);
+    LiveSource publish(
+        {String name = 'a', String path = 'a', String agent = 'a'}) {
+      profile.replace(
+          jsonEncode({
+            'sites': [],
+            'lives': [
+              {
+                'key': 'ct_one',
+                'name': name,
+                'url': 'https://tv.invalid/$path',
+                'ua': agent
+              }
+            ]
+          }),
+          null);
+      return profile.config.lives.single;
+    }
+
+    final first = publish();
+    expect(identical(first, publish()), isTrue);
+    const channel =
+        LiveChannel(name: '频道', group: '组', urls: ['https://tv.invalid/live']);
+    await storage.rememberWindowsChannel(first, channel);
+    await storage.saveLiveSnapshot(first, const [
+      LiveGroup(name: '组', channels: [channel])
+    ]);
+    final renamed = publish(name: 'b');
+    expect(storage.windowsLastSource, renamed.subscriptionId);
+    expect(storage.loadLiveSnapshot(renamed), isNotEmpty);
+    expect(storage.loadLiveSnapshot(first), isNull);
+    for (final change in [
+      () => publish(path: 'new'),
+      () => publish(agent: 'other')
+    ]) {
+      final source = change();
+      expect(storage.windowsLastSource, isEmpty);
+      expect(storage.windowsLastChannel(source.subscriptionId), isEmpty);
+      expect(storage.loadLiveSnapshot(source), isNull);
+    }
+    final back = publish();
+    profile.replace('{"sites":[],"lives":[]}', null);
+    expect(storage.loadLiveSnapshot(back), isNull);
+    expect(storage.windowsLastChannel(back.subscriptionId), isEmpty);
+    expect(storage.windowsLastSource, isEmpty);
   }, skip: !Platform.isWindows);
 
   test('DIYP variants, multi-channel guide, trailing fragments, and midnight',
