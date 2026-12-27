@@ -1099,7 +1099,7 @@ final class CatalogScreen {
                                                 };
                                                 sheets.nextChoice()
                                                         .setTitle("确认收藏来源")
-                                                        .setMessage(hit.site.name + " · " + readyVideo.title + "。确认属于同一版本后关联收藏，仅打开详情。")
+                                                        .setMessage(hit.site.name + " · " + readyVideo.title + "。请确认是同一版本。关联收藏后将打开播放页，影片可能自动播放。")
                                                         .setPositiveButton("关联并查看", (d, w) -> {
                                                             if (cancelled.get() || !recoveryCurrent(a, recovery)) return;
                                                             ViewingLibrary.bindConfirmed(a, bookmark, hit.site, readyVideo, () -> {

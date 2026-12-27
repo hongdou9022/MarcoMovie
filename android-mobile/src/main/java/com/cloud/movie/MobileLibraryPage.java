@@ -31,6 +31,8 @@ import java.util.Map;
  * MobileBottomSheet#showConfirm} destructive guards, and 1-tap empty-state CTAs.
  */
 final class MobileLibraryPage {
+    static final String FAVORITE_GUIDE = "点开海报，在播放器下方点「收藏」星标。全屏时先点左上角返回。";
+
     static final int HISTORY_LAYOUT_LIST = 0;
     static final int HISTORY_LAYOUT_GRID = 1;
     static final int HISTORY_LAYOUT_CARDS = 2;
@@ -1067,7 +1069,7 @@ final class MobileLibraryPage {
         parent.addView(count);
         if (favorites.isEmpty()) {
             renderEmptyState(a, parent, MobileIcons.IC_HEART, p.danger, "暂无收藏影片",
-                    "看到喜欢的影视作品，点一下详情页右上角爱心即可收藏",
+                    FAVORITE_GUIDE,
                     "去发现影片", () -> MobileRootShell.openTab(a, MobileRootShell.TAB_HOME));
             return;
         }
