@@ -2309,6 +2309,7 @@ public final class CinemaPlayerViewController: UIViewController,
 
         // 4. Cinema pure-text borderless subtitle overlay (transparent container, no backdrop box)
         subtitleBackdropView.translatesAutoresizingMaskIntoConstraints = false
+        danmakuView.subtitleObstacle = subtitleBackdropView
         subtitleBackdropView.backgroundColor = .clear
         subtitleBackdropView.layer.cornerRadius = 0
         subtitleBackdropView.isHidden = true

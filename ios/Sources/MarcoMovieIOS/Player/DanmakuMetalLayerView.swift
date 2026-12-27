@@ -33,16 +33,22 @@ public final class DanmakuMetalLayerView: UIView {
         let mode: DanmuMode
         let laneIndex: Int
         let width: CGFloat
-        let height: CGFloat
         var x: CGFloat
-        let y: CGFloat
         let velocityPxPerSec: CGFloat
-        var remainingPinnedSec: CFTimeInterval
+        let startMs: Int64
+        let contested: Bool
+        let visibleMs: Int64
+        let endMs: Int64
     }
 
     private static let maxPoolSize = 96
     private static let maxSimultaneousActive = 90
-    private static let horizontalLaneGap: CGFloat = 28.0
+    /// The subtitle is hosted outside this layer in both fullscreen and portrait layouts.
+    weak var subtitleObstacle: UIView?
+    private var lastRows: Int?
+    private var lastRenderedMs: Int64?
+    private var pins = [DanmuComment]()
+    private var nextPinIndex = 0
     private static let topSafeInset: CGFloat = 10.0
     private static let bottomSafeInset: CGFloat = 64.0
 
@@ -53,7 +59,7 @@ public final class DanmakuMetalLayerView: UIView {
             isHidden = !isDanmakuEnabled
             if !isDanmakuEnabled {
                 recycleAllActiveNodes()
-            } else if !comments.isEmpty {
+            } else if loadedCommentCount > 0 {
                 seekCursor(toMs: currentInterpolatedTimeMs())
             }
             updateDisplayLinkActivity()
@@ -61,7 +67,7 @@ public final class DanmakuMetalLayerView: UIView {
     }
 
     public var loadedCommentCount: Int {
-        comments.count
+        comments.count + pins.count
     }
 
     private var comments: [DanmuComment] = []
@@ -75,7 +81,6 @@ public final class DanmakuMetalLayerView: UIView {
     private var recycledLayers: [CATextLayer] = []
 
     private var displayLink: CADisplayLink?
-    private var lastFrameTimestamp: CFTimeInterval = 0
 
     private var isExternallyPaused: Bool = false
     private var isAppBackgrounded: Bool = false
@@ -131,7 +136,6 @@ public final class DanmakuMetalLayerView: UIView {
                 queue: .main
             ) { [weak self] _ in
                 self?.isAppBackgrounded = false
-                self?.lastFrameTimestamp = 0
                 self?.updateDisplayLinkActivity()
             }
         )
@@ -161,7 +165,6 @@ public final class DanmakuMetalLayerView: UIView {
             }
             lastCanvas = bounds.size
         }
-        realignPinnedNodesAfterBoundsChange()
     }
 
     // MARK: - Public API
@@ -171,9 +174,17 @@ public final class DanmakuMetalLayerView: UIView {
         recycleAllActiveNodes()
         blockFilter = DanmuBlockFilter(rules: settings.blockRules)
         original = DanmuSegmentCache.normalized(newComments)
-        comments = original.filter { !blockFilter.shouldBlock($0.text) }
+        rebuildTracks()
         seekCursor(toMs: currentInterpolatedTimeMs())
         updateDisplayLinkActivity()
+    }
+
+    private func rebuildTracks() {
+        comments.removeAll(keepingCapacity: true)
+        pins.removeAll(keepingCapacity: true)
+        for item in original where !blockFilter.shouldBlock(item.text) {
+            if item.mode == .scroll { comments.append(item) } else { pins.append(item) }
+        }
     }
 
     /// Synchronizes playback clock with the active player engine; automatically detects seeks.
@@ -204,13 +215,14 @@ public final class DanmakuMetalLayerView: UIView {
         guard isExternallyPaused != paused else { return }
         isExternallyPaused = paused
         if !paused {
-            lastFrameTimestamp = 0
             playbackAnchorHostTime = CACurrentMediaTime()
         }
         updateDisplayLinkActivity()
     }
 
     public func clear() {
+        pins.removeAll()
+        nextPinIndex = 0
         original.removeAll()
         comments.removeAll()
         measuredSizes.removeAll()
@@ -230,24 +242,16 @@ public final class DanmakuMetalLayerView: UIView {
         settings = newSettings
         blockFilter = DanmuBlockFilter(rules: newSettings.blockRules)
 
-        CATransaction.begin()
-        CATransaction.setDisableActions(true)
-        let alpha = Float(newSettings.opacity)
-        for node in activeNodes {
-            node.layer.opacity = alpha
-            switch node.mode {
-            case .scroll:
-                node.layer.isHidden = !newSettings.showScroll
-            case .top:
-                node.layer.isHidden = !newSettings.showTop
-            case .bottom:
-                node.layer.isHidden = !newSettings.showBottom
+        for node in activeNodes { node.layer.opacity = Float(newSettings.opacity) }
+        let hiddenModes = activeNodes.contains {
+            switch $0.mode {
+            case .scroll: return !newSettings.showScroll
+            case .top: return !newSettings.showTop
+            case .bottom: return !newSettings.showBottom
             }
         }
-        CATransaction.commit()
-
-        if blockRulesChanged { comments = original.filter { !blockFilter.shouldBlock($0.text) } }
-        if blockRulesChanged || offsetChanged || geometryChanged {
+        if blockRulesChanged { rebuildTracks() }
+        if hiddenModes || blockRulesChanged || offsetChanged || geometryChanged {
             recycleAllActiveNodes()
             seekCursor(toMs: currentInterpolatedTimeMs())
         }
@@ -268,7 +272,11 @@ public final class DanmakuMetalLayerView: UIView {
             colorRgb: colorRgb,
             text: text
         )
-        spawnCommentIfPossible(comment, allowOverflowFallback: true)
+        let now = max(lastRenderedMs ?? effectiveMs, effectiveMs)
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        spawnCommentIfPossible(comment, now: now, start: now, rows: usableRows, allowWait: false)
+        CATransaction.commit()
         updateDisplayLinkActivity()
     }
 
@@ -290,7 +298,6 @@ public final class DanmakuMetalLayerView: UIView {
     private func invalidateDisplayLink() {
         displayLink?.invalidate()
         displayLink = nil
-        lastFrameTimestamp = 0
     }
 
     private func updateDisplayLinkActivity() {
@@ -298,126 +305,102 @@ public final class DanmakuMetalLayerView: UIView {
             && !isExternallyPaused
             && !isAppBackgrounded
             && window != nil
-            && isPlaybackPlaying && (!comments.isEmpty || !activeNodes.isEmpty)
+            && isPlaybackPlaying && (loadedCommentCount > 0 || !activeNodes.isEmpty)
 
         if shouldRun {
             ensureDisplayLink()
             if displayLink?.isPaused == true {
-                lastFrameTimestamp = 0
                 displayLink?.isPaused = false
             }
         } else {
             displayLink?.isPaused = true
-            lastFrameTimestamp = 0
         }
     }
 
     // MARK: - Frame Stepping (120Hz)
 
-    fileprivate func stepFrame(_ link: CADisplayLink) {
-        let now = link.timestamp
-        let dt: CFTimeInterval
-        if lastFrameTimestamp <= 0 {
-            dt = 1.0 / 60.0
-        } else {
-            dt = min(max(now - lastFrameTimestamp, 0.001), 0.05)
-        }
-        lastFrameTimestamp = now
+    private var effectiveMs: Int64 {
+        Int64(DanmuSegmentCache.computeEffectiveMs(
+            rawPositionMs: Int(currentInterpolatedTimeMs()), timeOffsetMs: settings.timeOffsetMs
+        ))
+    }
 
+    private var pitch: CGFloat { ceil(CGFloat(settings.fontSize) * 1.42) + 6 }
+
+    private var usableRows: Int {
+        var bottom = Self.bottomSafeInset
+        if let obstacle = subtitleObstacle, !obstacle.isHidden, obstacle.window === window {
+            let rect = convert(obstacle.bounds, from: obstacle)
+            if rect.intersects(bounds) { bottom = max(bottom, bounds.maxY - rect.minY + 6) }
+        }
+        return DanmuLanePlanner.rowCount(height: bounds.height, top: Self.topSafeInset,
+                                          bottom: bottom, area: settings.displayArea,
+                                          pitch: pitch, limit: settings.maxRows)
+    }
+
+    fileprivate func stepFrame(_ link: CADisplayLink) {
         guard isDanmakuEnabled && isPlaybackPlaying && !isExternallyPaused && !isAppBackgrounded else {
             updateDisplayLinkActivity()
             return
         }
-
-        let viewWidth = bounds.width
-        guard viewWidth > 40 && bounds.height > 40 else { return }
-
-        // 1. Emit due comments up to current interpolated playback timestamp.
-        if isPlaybackPlaying && !comments.isEmpty {
-            let currentMs = currentInterpolatedTimeMs()
-            let effectiveMs = Int64(
-                DanmuSegmentCache.computeEffectiveMs(
-                    rawPositionMs: Int(currentMs),
-                    timeOffsetMs: settings.timeOffsetMs
-                )
-            )
-            let budget = max(6,min(16,Int(bounds.height / max(16,CGFloat(settings.fontSize) * 2))))
-            var inspected = 0
-            while nextCommentIndex < comments.count && inspected < budget {
-                inspected += 1
-                let candidate = comments[nextCommentIndex]
-                let commentTimeMs = Int64(candidate.timeMs)
-                if commentTimeMs > effectiveMs {
-                    break
-                }
-                nextCommentIndex += 1
-                // Skip stale comments older than 1.2s behind the effective playhead.
-                if effectiveMs >= 0 && effectiveMs - commentTimeMs <= 1_200 {
-                    spawnCommentIfPossible(candidate, allowOverflowFallback: false)
-                }
-            }
-        }
-
-        // 2. Advance active CATextLayer positions with zero implicit animations.
+        let rows = usableRows
+        let clock = effectiveMs
+        // Ignore minor player clock corrections. Explicit seeks reset the presentation clock.
+        let now = max(lastRenderedMs ?? clock, clock)
+        lastRenderedMs = now
         CATransaction.begin()
         CATransaction.setDisableActions(true)
-
-        var writeIdx = 0
-        for readIdx in 0..<activeNodes.count {
-            var node = activeNodes[readIdx]
-            var alive = true
-
-            switch node.mode {
-            case .scroll:
-                node.x -= node.velocityPxPerSec * CGFloat(dt)
-                if node.x + node.width < -16.0 {
-                    alive = false
-                } else {
-                    node.layer.frame = CGRect(
-                        x: node.x,
-                        y: node.y,
-                        width: node.width,
-                        height: node.height
-                    )
-                }
-
-            case .top, .bottom:
-                node.remainingPinnedSec -= dt
-                if node.remainingPinnedSec <= 0 {
-                    alive = false
-                } else {
-                    let centeredX = floor((viewWidth - node.width) * 0.5)
-                    node.x = centeredX
-                    node.layer.frame = CGRect(
-                        x: centeredX,
-                        y: node.y,
-                        width: node.width,
-                        height: node.height
-                    )
-                }
-            }
-
-            if alive {
-                activeNodes[writeIdx] = node
-                writeIdx += 1
-            } else {
+        defer { CATransaction.commit() }
+        var count = 0
+        var hasContestedPin = false
+        for index in activeNodes.indices {
+            var node = activeNodes[index]
+            guard node.endMs > now, node.laneIndex < rows, bounds.width > 40 else {
                 recycleLayer(node.layer)
+                continue
             }
+            if node.mode == .scroll {
+                node.x = bounds.width - node.velocityPxPerSec * CGFloat(now - node.startMs) / 1_000
+                node.layer.frame.origin.x = node.x
+            } else {
+                node.layer.isHidden = now < node.visibleMs
+                if node.contested { hasContestedPin = true }
+            }
+            activeNodes[count] = node
+            count += 1
         }
-        if writeIdx < activeNodes.count {
-            activeNodes.removeSubrange(writeIdx..<activeNodes.count)
+        if count < activeNodes.count { activeNodes.removeSubrange(count...) }
+        guard rows > 0, bounds.width > 40 else { lastRows = 0; return }
+        if lastRows == 0 { seekCursor(toMs: currentInterpolatedTimeMs()) }
+        lastRows = rows
+
+        // The two cursors let a pin due in this frame win over an as-yet undrawn
+        // scroll without evicting an existing layer or rescanning earlier segments.
+        let budget = max(6, min(16, rows + 2))
+        var allowWait = !hasContestedPin
+        for _ in 0..<min(4, budget / 2) where nextPinIndex < pins.count {
+            let pin = pins[nextPinIndex]
+            let start = Int64(pin.timeMs)
+            guard start <= now else { break }
+            nextPinIndex += 1
+            guard now - start <= DanmuLanePlanner.pinLifetimeMs - DanmuLanePlanner.minimumReadMs,
+                  pin.mode == .top ? settings.showTop : settings.showBottom else { continue }
+            spawnCommentIfPossible(pin, now: now, start: start, rows: rows, allowWait: allowWait)
+            allowWait = false
         }
-
-        CATransaction.commit()
-
-        if !isPlaybackPlaying && activeNodes.isEmpty {
-            updateDisplayLinkActivity()
+        for _ in 0..<budget where nextCommentIndex < comments.count {
+            let candidate = comments[nextCommentIndex]
+            let start = Int64(candidate.timeMs)
+            guard start <= now else { break }
+            nextCommentIndex += 1
+            if now - start <= 1_200 {
+                spawnCommentIfPossible(candidate, now: now, start: now, rows: rows, allowWait: false)
+            }
         }
     }
 
-    // MARK: - Spawning & Multi-Lane Collision Avoidance
-
-    private func spawnCommentIfPossible(_ comment: DanmuComment, allowOverflowFallback: Bool) {
+    private func spawnCommentIfPossible(_ comment: DanmuComment, now: Int64, start: Int64,
+                                        rows: Int, allowWait: Bool) {
         guard activeNodes.count < Self.maxSimultaneousActive else { return }
         switch comment.mode {
         case .scroll where !settings.showScroll: return
@@ -442,162 +425,30 @@ public final class DanmakuMetalLayerView: UIView {
         }
         let itemWidth = ceil(measured.width) + 12.0
         let itemHeight = ceil(max(measured.height, fontSize * 1.32)) + 4.0
-        let laneHeight = ceil(fontSize * 1.42) + 6.0
-
-        let usableHeight = max(laneHeight, bounds.height * CGFloat(settings.displayArea) - Self.topSafeInset)
-        let maxLanes = min(settings.maxRows, max(1, Int(floor(usableHeight / laneHeight))))
-        let viewWidth = bounds.width
-
-        switch comment.mode {
-        case .scroll:
-            let baseDuration = max(4.2, min(11.0, (7.6 / max(0.5, settings.speedMultiplier))))
-            // Longer comments travel slightly faster so screen crossing time feels uniform.
-            let velocity = (viewWidth + itemWidth) / CGFloat(baseDuration)
-            guard let lane = allocateScrollLane(
-                maxLanes: maxLanes,
-                incomingWidth: itemWidth,
-                incomingVelocity: velocity,
-                viewWidth: viewWidth,
-                allowOverflowFallback: allowOverflowFallback
-            ) else {
-                return
-            }
-            let y = Self.topSafeInset + CGFloat(lane) * laneHeight
-            let textLayer = dequeueLayer()
-            configure(layer: textLayer, attributedString: attributed, alignment: .left)
-
-            CATransaction.begin()
-            CATransaction.setDisableActions(true)
-            textLayer.frame = CGRect(x: viewWidth + 8.0, y: y, width: itemWidth, height: itemHeight)
-            CATransaction.commit()
-
-            activeNodes.append(
-                ActiveDanmakuNode(
-                    layer: textLayer,
-                    mode: .scroll,
-                    laneIndex: lane,
-                    width: itemWidth,
-                    height: itemHeight,
-                    x: viewWidth + 8.0,
-                    y: y,
-                    velocityPxPerSec: velocity,
-                    remainingPinnedSec: 0
-                )
-            )
-
-        case .top:
-            let pinnedLanes = max(1, min(maxLanes, 5))
-            guard let lane = allocatePinnedLane(mode: .top, maxLanes: pinnedLanes) else { return }
-            let y = Self.topSafeInset + CGFloat(lane) * laneHeight
-            let x = floor((viewWidth - itemWidth) * 0.5)
-            let holdSec = min(5.5, max(2.6, 4.0 / max(0.5, settings.speedMultiplier)))
-
-            let textLayer = dequeueLayer()
-            configure(layer: textLayer, attributedString: attributed, alignment: .center)
-
-            CATransaction.begin()
-            CATransaction.setDisableActions(true)
-            textLayer.frame = CGRect(x: x, y: y, width: itemWidth, height: itemHeight)
-            CATransaction.commit()
-
-            activeNodes.append(
-                ActiveDanmakuNode(
-                    layer: textLayer,
-                    mode: .top,
-                    laneIndex: lane,
-                    width: itemWidth,
-                    height: itemHeight,
-                    x: x,
-                    y: y,
-                    velocityPxPerSec: 0,
-                    remainingPinnedSec: holdSec
-                )
-            )
-
-        case .bottom:
-            let bottomMaxLanes = max(1, min(settings.maxRows, 4))
-            guard let lane = allocatePinnedLane(mode: .bottom, maxLanes: bottomMaxLanes) else { return }
-            let y = max(
-                Self.topSafeInset,
-                bounds.height - Self.bottomSafeInset - CGFloat(lane + 1) * laneHeight
-            )
-            let x = floor((viewWidth - itemWidth) * 0.5)
-            let holdSec = min(5.5, max(2.6, 4.0 / max(0.5, settings.speedMultiplier)))
-
-            let textLayer = dequeueLayer()
-            configure(layer: textLayer, attributedString: attributed, alignment: .center)
-
-            CATransaction.begin()
-            CATransaction.setDisableActions(true)
-            textLayer.frame = CGRect(x: x, y: y, width: itemWidth, height: itemHeight)
-            CATransaction.commit()
-
-            activeNodes.append(
-                ActiveDanmakuNode(
-                    layer: textLayer,
-                    mode: .bottom,
-                    laneIndex: lane,
-                    width: itemWidth,
-                    height: itemHeight,
-                    x: x,
-                    y: y,
-                    velocityPxPerSec: 0,
-                    remainingPinnedSec: holdSec
-                )
-            )
+        guard rows > 0, itemHeight <= pitch else { return }
+        let scrolling = comment.mode == .scroll
+        let seconds = max(4.2, min(11, 7.6 / max(0.5, settings.speedMultiplier)))
+        let speed = scrolling ? (bounds.width + itemWidth) / CGFloat(seconds) : 0
+        let end = start + (scrolling ? Int64(seconds * 1_000) : DanmuLanePlanner.pinLifetimeMs)
+        var planner = DanmuLanePlanner(width: bounds.width, rows: rows, textWidth: itemWidth,
+                                       speed: speed, remainingMs: end - now)
+        for node in activeNodes {
+            planner.occupy(row: node.laneIndex, x: node.x, textWidth: node.width,
+                           speed: node.velocityPxPerSec, remainingMs: node.endMs - now)
         }
-    }
-
-    private func allocateScrollLane(
-        maxLanes: Int,
-        incomingWidth: CGFloat,
-        incomingVelocity: CGFloat,
-        viewWidth: CGFloat,
-        allowOverflowFallback: Bool
-    ) -> Int? {
-        for lane in 0..<maxLanes {
-            // Find the rightmost active scrolling node currently occupying `lane`.
-            var rightmost: ActiveDanmakuNode?
-            for node in activeNodes where node.mode == .scroll && node.laneIndex == lane {
-                if let existing = rightmost {
-                    if (node.x + node.width) > (existing.x + existing.width) {
-                        rightmost = node
-                    }
-                } else {
-                    rightmost = node
-                }
-            }
-            guard let prev = rightmost else {
-                return lane
-            }
-            let prevTailX = prev.x + prev.width
-            // Condition 1: previous comment's tail must already have entered screen with margin.
-            guard prevTailX <= viewWidth - Self.horizontalLaneGap else {
-                continue
-            }
-            // Condition 2: if incoming is faster than previous, ensure no catch-up before exit.
-            if incomingVelocity > prev.velocityPxPerSec {
-                let prevRemainingExitSec = max(0, prevTailX) / max(1.0, prev.velocityPxPerSec)
-                let catchupDistance = viewWidth - prevTailX - Self.horizontalLaneGap
-                let catchupTime = catchupDistance / (incomingVelocity - prev.velocityPxPerSec)
-                if catchupTime < prevRemainingExitSec {
-                    continue
-                }
-            }
-            return lane
-        }
-        return allowOverflowFallback ? Int.random(in: 0..<max(1, maxLanes)) : nil
-    }
-
-    private func allocatePinnedLane(mode: DanmuMode, maxLanes: Int) -> Int? {
-        var occupied = Set<Int>()
-        for node in activeNodes where node.mode == mode {
-            occupied.insert(node.laneIndex)
-        }
-        for lane in 0..<maxLanes where !occupied.contains(lane) {
-            return lane
-        }
-        return nil
+        guard let placement = planner.placement(bottom: comment.mode == .bottom, allowWait: allowWait)
+        else { return }
+        let y = Self.topSafeInset + CGFloat(placement.row) * pitch
+        let x = scrolling ? bounds.width : floor((bounds.width - itemWidth) / 2)
+        let textLayer = dequeueLayer()
+        configure(layer: textLayer, attributedString: attributed, alignment: scrolling ? .left : .center)
+        textLayer.isHidden = placement.waitMs > 0
+        textLayer.frame = CGRect(x: x, y: y, width: itemWidth, height: itemHeight)
+        activeNodes.append(ActiveDanmakuNode(
+            layer: textLayer, mode: comment.mode, laneIndex: placement.row, width: itemWidth,
+            x: x, velocityPxPerSec: speed, startMs: scrolling ? now : start,
+            contested: placement.waitMs > 0, visibleMs: now + placement.waitMs, endMs: end
+        ))
     }
 
     // MARK: - Layer Pool & Styling
@@ -645,6 +496,7 @@ public final class DanmakuMetalLayerView: UIView {
     }
 
     private func recycleAllActiveNodes() {
+        lastRenderedMs = nil
         guard !activeNodes.isEmpty else { return }
         CATransaction.begin()
         CATransaction.setDisableActions(true)
@@ -652,26 +504,6 @@ public final class DanmakuMetalLayerView: UIView {
             recycleLayer(node.layer)
         }
         activeNodes.removeAll(keepingCapacity: true)
-        CATransaction.commit()
-    }
-
-    private func realignPinnedNodesAfterBoundsChange() {
-        guard !activeNodes.isEmpty, bounds.width > 40 else { return }
-        let viewWidth = bounds.width
-        CATransaction.begin()
-        CATransaction.setDisableActions(true)
-        for idx in 0..<activeNodes.count {
-            if activeNodes[idx].mode == .top || activeNodes[idx].mode == .bottom {
-                let centeredX = floor((viewWidth - activeNodes[idx].width) * 0.5)
-                activeNodes[idx].x = centeredX
-                activeNodes[idx].layer.frame = CGRect(
-                    x: centeredX,
-                    y: activeNodes[idx].y,
-                    width: activeNodes[idx].width,
-                    height: activeNodes[idx].height
-                )
-            }
-        }
         CATransaction.commit()
     }
 
@@ -709,17 +541,17 @@ public final class DanmakuMetalLayerView: UIView {
                 timeOffsetMs: settings.timeOffsetMs
             )
         )
-        var low = 0
-        var high = comments.count
-        while low < high {
-            let mid = (low + high) >> 1
-            let commentTimeMs = Int64(comments[mid].timeMs)
-            if commentTimeMs < effectiveTargetMs - 250 {
-                low = mid + 1
-            } else {
-                high = mid
+        func lowerBound(_ track: [DanmuComment], _ threshold: Int64) -> Int {
+            var low = 0
+            var high = track.count
+            while low < high {
+                let mid = (low + high) >> 1
+                if Int64(track[mid].timeMs) < threshold { low = mid + 1 } else { high = mid }
             }
+            return low
         }
-        nextCommentIndex = low
+        nextPinIndex = lowerBound(pins, effectiveTargetMs - DanmuLanePlanner.pinLifetimeMs
+                                   + DanmuLanePlanner.minimumReadMs)
+        nextCommentIndex = lowerBound(comments, effectiveTargetMs - 250)
     }
 }
