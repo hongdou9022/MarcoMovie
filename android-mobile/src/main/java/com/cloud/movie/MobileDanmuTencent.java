@@ -142,15 +142,23 @@ final class MobileDanmuTencent {
      * Reserve its temporal endpoints so a busy prefix cannot hide a sparse beginning/tail. */
     private static final class WindowSample {
         final ArrayList<JSONObject> rows = new ArrayList<>(WINDOW_ITEMS);
+        private static final int BIN_MS = 100;
+        private final JSONObject[] anchors = new JSONObject[30000 / BIN_MS];
+        private final long start;
         final Random random;
         long count, firstMs = Long.MAX_VALUE, lastMs = Long.MIN_VALUE;
         JSONObject first, last;
 
-        WindowSample(long start) { random = new Random(start); }
+        WindowSample(long start) {
+            this.start = start;
+            random = new Random(start);
+        }
 
         void add(JSONObject row, long ms) {
             if (ms < firstMs) { firstMs = ms; first = row; }
             if (ms > lastMs) { lastMs = ms; last = row; }
+            int bin = (int) (ms - start) / BIN_MS;
+            if (anchors[bin] == null) anchors[bin] = row;
             ++count;
             if (rows.size() < WINDOW_ITEMS) rows.add(row);
             else {
@@ -165,8 +173,32 @@ final class MobileDanmuTencent {
                 if (rows.get(0).optLong("time_offset") > firstMs) rows.set(0, first);
                 int end = rows.size() - 1;
                 if (rows.get(end).optLong("time_offset") < lastMs) rows.set(end, last);
+                if (count > WINDOW_ITEMS) restoreGaps();
             }
             return rows;
+        }
+
+        // The reservoir favours busy timestamps. Only replace redundant entries if a
+        // nonempty 100 ms bin was lost. Skip both temporal endpoints. At most 300 bins
+        // compete for 1500 places, so a single pass over donors always suffices.
+        private void restoreGaps() {
+            int[] counts = new int[anchors.length];
+            for (JSONObject row : rows) counts[binOf(row)]++;
+            int donor = 1;
+            boolean changed = false;
+            for (int i = 0; i < anchors.length; i++) {
+                if (anchors[i] == null || counts[i] != 0) continue;
+                while (counts[binOf(rows.get(donor))] <= WINDOW_ITEMS / anchors.length) donor++;
+                counts[binOf(rows.get(donor))]--;
+                rows.set(donor++, anchors[i]);
+                changed = true;
+            }
+            if (changed) Collections.sort(rows,
+                    (a, b) -> Long.compare(a.optLong("time_offset"), b.optLong("time_offset")));
+        }
+
+        private int binOf(JSONObject row) {
+            return (int) (row.optLong("time_offset") - start) / BIN_MS;
         }
     }
 

@@ -193,9 +193,35 @@ public final class TvDanmuRenderChecks {
         engine.reset();
         check(!(Boolean) has.invoke(engine, "id-17999"), "Seek reset clears the hash table");
     }
+    private static void crossingPin() {
+        // 1920 px screen, 240 px text, 1/3 px/ms. A scroll is clear of the centred
+        // pin with 24 px left at 2448 ms from entry or exit, including late backfill.
+        for (int pin : new int[]{4, 5}) for (boolean scrollFirst : new boolean[]{false, true}) {
+            int boundary = scrollFirst ? 4032 : 1552;
+            for (int delta : new int[]{-1, 0, 1}) {
+                DanmuItem earlier = new DanmuItem("first", 0, scrollFirst ? 1 : pin, 0xffffff, "甲");
+                DanmuItem later = new DanmuItem("last", boundary + delta, scrollFirst ? pin : 1, 0, "乙");
+                for (boolean late : new boolean[]{false, true}) {
+                    LayoutEngine engine = new LayoutEngine();
+                    List<DanmuItem> both = Arrays.asList(earlier, later);
+                    if (late) frame(engine, later.timeMs, Collections.singletonList(later), 1, .75f,
+                            6480, text -> 240, null);
+                    int active = frame(engine, later.timeMs, both, 1, .75f, 6480, text -> 240, null);
+                    changed(active == (delta < 0 ? 1 : 2), "Entry and exit keep 24px, including late replies");
+                    if (active == 2) {
+                        frame(engine, (scrollFirst ? 6480 : 4000) - 1, both, 1, .75f, 6480, text -> 240, null);
+                        check(Math.abs(engine.getSlots()[0].x - engine.getSlots()[1].x) >= 263.99,
+                                "No collision as pin or scroll disappears");
+                    }
+                }
+            }
+        }
+    }
+
     public static void main(String[] args) throws Exception {
         denseBurst();
         mixedAreaAndStyle();
+        crossingPin();
         replay30SecondsAndCache();
         slowSeekAndEpisodeCancellation();
         hashEviction();

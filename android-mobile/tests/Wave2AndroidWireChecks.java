@@ -1868,6 +1868,32 @@ public final class Wave2AndroidWireChecks {
         } finally {
             negative.close();
         }
+
+        // A filtered item must not wake the overlay. Use the calibrated media clock and
+        // the video rate, independently of the speed at which the text crosses the view.
+        MutablePlaybackClock idle = new MutablePlaybackClock(0, true);
+        try (RecordingDanmakuView waiting = new RecordingDanmakuView(ctx, idle)) {
+            waiting.layout(0, 0, 720, 405);
+            waiting.dispatchAttachedToWindow();
+            waiting.enabled(true);
+            waiting.setLegacyItems(Arrays.asList(
+                    new DanmuItem("skip", 140, 1, 0, "屏蔽"),
+                    new DanmuItem("first", 200, 5, 0xffcc00, "首条")));
+            waiting.setBlockFilter(BlockFilter.compile(Collections.singletonList("屏蔽")));
+            Canvas frame = new Canvas();
+            waiting.draw(frame);
+            checkEq(120, (int) waiting.lastDelayMs, "danmaku.idle.maximumDelay");
+            waiting.setTimeOffsetMs(120);
+            waiting.draw(frame);
+            checkEq(80, (int) waiting.lastDelayMs, "danmaku.idle.nextUnblockedDeadline");
+            waiting.setPlaySpeed(2f);
+            waiting.draw(frame);
+            checkEq(40, (int) waiting.lastDelayMs, "danmaku.idle.doubleVideoRate");
+            checkEq(0, frame.drawTextCount, "danmaku.idle.neverEarly");
+            waiting.setTimeOffsetMs(190);
+            waiting.draw(frame);
+            checkEq(1, waiting.animationFrames, "danmaku.idle.nearDeadlineRequestsNextFrame");
+        }
     }
 
     private static void testDanmuColorRendering() {

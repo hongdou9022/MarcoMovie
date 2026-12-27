@@ -21,6 +21,7 @@ final class MobileDanmuProvider implements DanmuProvider {
     }
 
     private static final int WINDOW = 30_000;
+    private static final java.util.regex.Pattern RGB = java.util.regex.Pattern.compile("#[a-fA-F0-9]{6}");
     private final Engine engine;
     private static final class Slot<T> {
         final long created = System.nanoTime();
@@ -416,7 +417,7 @@ final class MobileDanmuProvider implements DanmuProvider {
             int mode=row.optInt("mode",0);
             String color=row.optString("color","");
             int rgb=0xffffff;
-            if(color.matches("#[a-fA-F0-9]{6}"))rgb=Integer.parseInt(color.substring(1),16);
+            if(RGB.matcher(color).matches())rgb=Integer.parseInt(color.substring(1),16);
             else if(row.opt("color") instanceof Number)rgb=row.optInt("color",rgb);
             long when=Math.round(seconds*1000);
             out.add(new DanmuItem(when+":"+i,when,mode==1?4:mode==2?5:1,rgb,text));
