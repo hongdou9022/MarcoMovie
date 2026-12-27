@@ -1,5 +1,7 @@
 # CloudTV 客户端升级档案
 
+> [CT-94～99](android-library/ct94-99.md) 合并复测涵盖 Android 6.0、7.0 保留登录重启、点播恢复、网速与电量、搜索缓存及三端离线弹幕。家庭电视回填见[待验证](android-library/待验证.md)。
+
 > [CT-89～93](android-library/ct89-93.md) 已验证短窗、两端线路采样、TV 主线程与直播空状态。回环 Go 站完成 CT-80 自然连播、CT-87 直播切换和 CT-88 双向同集再看。回填见[待验证](android-library/待验证.md)。
 
 > [CT-82～88 合并复测](android-library/ct82-88.md)记录双端 Android 6 / 7 登录验证、窄窗引导、搜索统计、同名识别、直播缓存和再次观看排序。
