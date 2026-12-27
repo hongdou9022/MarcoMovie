@@ -1,5 +1,6 @@
 package com.cloud.movie;
 
+import com.cloud.movie.SearchCoordinator.Outcome;
 import com.sun.net.httpserver.HttpExchange;
 import com.sun.net.httpserver.HttpServer;
 import java.io.ByteArrayOutputStream;
@@ -576,12 +577,57 @@ public final class MobileDetailOverhaulChecks {
                 "#4C: CspEngine.isBlankOrEmptyPayload treats empty JSON list payloads as empty so !quick / 3-arg fallback executes");
 
         String cmsSrc = readUtf8(new File(srcRoot, "Cms.java"));
-        String searchSrc = readUtf8(new File(srcRoot, "MobileSearchPage.java"));
         check(
                 cmsSrc.contains("new String[] {MOBILE_USER_AGENT, TVBOX_USER_AGENT}")
-                        && cmsSrc.contains("RequestScope.boundedTimeoutMs(9000, 2000)")
-                        && searchSrc.contains("if (shouldCacheSiteSearchResult(immutable))"),
-                "#4C wiring: Cms searchFast preserves TVBOX_USER_AGENT & 9s read budget, MobileSearchPage guards SITE_SEARCH_CACHE");
+                        && cmsSrc.contains("RequestScope.boundedTimeoutMs(9000, 2000)"),
+                "#4C wiring: Cms searchFast preserves TVBOX_USER_AGENT & 9s read budget");
+
+        checkSiteCache("hit", oneHit, Outcome.RESULT, 25L, true);
+        checkSiteCache("zero ms", oneHit, Outcome.RESULT, 0L, true);
+        checkSiteCache("negative ms", oneHit, Outcome.RESULT, -1L, false);
+        checkSiteCache("cache replay", oneHit, Outcome.RESULT, null, false);
+        checkSiteCache("empty", Collections.emptyList(), Outcome.EMPTY, 1L, false);
+        checkSiteCache("empty result", Collections.emptyList(), Outcome.RESULT, 1L, false);
+        checkSiteCache("no exact hit", Collections.singletonList(makePlayable("v2", "其他影片")),
+                Outcome.RESULT, 1L, false);
+        // Keep items present so an empty-list guard alone cannot satisfy these cases.
+        for (Outcome outcome : Arrays.asList(Outcome.EMPTY, Outcome.FAILED, Outcome.TIMEOUT,
+                Outcome.VERIFICATION_REQUIRED, Outcome.BUSY)) {
+            checkSiteCache(outcome.name(), oneHit, outcome, 1L, false);
+        }
+    }
+
+    private static void checkSiteCache(String label, List<Cms.Video> videos, Outcome outcome,
+            Long elapsedMs, boolean expectHit) throws Exception {
+        Cms.Site site = new Cms.Site();
+        site.key = "4C-" + label;
+        Object config = new Object();
+        MainActivity.Screen owner = new MainActivity.Screen(() -> {});
+        long token = MobileSearchPage.beginResolution();
+        MobileSearchPage.SearchSession session =
+                MobileSearchPage.startSession(token, "泥面人", false, config, 1, 1, 1, true);
+        MobileSearchStats.Request request = null;
+        if (elapsedMs != null) {
+            request = new MobileSearchStats.Request();
+            request.elapsed = elapsedMs;
+        }
+        MobileSearchPage.SiteBatch batch =
+                new MobileSearchPage.SiteBatch(session, site, videos, outcome, request);
+        boolean accepted = session.bind(owner, token, 1, () -> {})
+                && MobileSearchPage.deliverRouteBatch(
+                        batch, owner, MobileSearchPage.Route.VISIBLE, false, config, 1, 1);
+
+        MobileSearchPage.SearchSession retry = MobileSearchPage.startSession(
+                MobileSearchPage.beginResolution(), session.keyword, false, config, 1, 1, 1, true);
+        AtomicInteger calls = new AtomicInteger();
+        List<Cms.Video> result = retry.cachedRunner((s, q) -> {
+            calls.incrementAndGet();
+            return Collections.emptyList();
+        }).search(site, retry.keyword);
+        check(accepted && session.isComplete() && (expectHit
+                        ? calls.get() == 0 && result.equals(videos)
+                        : calls.get() == 1 && result.isEmpty()),
+                "#4C: " + label + (expectHit ? " reuses the hit" : " fetches again"));
     }
 
     private static void writeProtoVarint(ByteArrayOutputStream out, long value) {

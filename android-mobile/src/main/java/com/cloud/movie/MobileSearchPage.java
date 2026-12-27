@@ -1100,6 +1100,7 @@ final class MobileSearchPage {
         final Cms.Site site;
         final SearchCoordinator.Outcome outcome;
         SearchCoordinator.Outcome counted; // May be revoked before UI delivery.
+        private boolean cacheable;
         private final List<Cms.Video> immutable;
         final List<Hit> hits;
         final long elapsedMs;
@@ -1119,6 +1120,7 @@ final class MobileSearchPage {
             immutable = videos;
             // Keep the UI result intact. Only the observed request can update either metric.
             counted = request == null ? null : request.counted(outcome);
+            cacheable = request != null && request.acceptsResult();
             elapsedMs = request == null ? -1L : request.elapsed;
             finishedAtMs = System.currentTimeMillis();
             if (videos.isEmpty()) {
@@ -1136,9 +1138,9 @@ final class MobileSearchPage {
                         || counted == SearchCoordinator.Outcome.EMPTY;
                 recordSiteSearchMetric(site.key, elapsedMs, succeeded, finishedAtMs);
             }
-            // Sampling eligibility does not change the accepted result or refresh cache hits.
-            if (elapsedMs >= 0 && outcome == SearchCoordinator.Outcome.RESULT
-                    && shouldCacheSiteSearchResult(immutable)) {
+            // An error or challenge can still supply displayable cards. Never replay them.
+            if (cacheable && elapsedMs >= 0 && outcome == SearchCoordinator.Outcome.RESULT
+                    && !hits.isEmpty() && shouldCacheSiteSearchResult(immutable)) {
                 SITE_SEARCH_CACHE.put(
                         session.cacheKey(site), new CachedSiteVideos(finishedAtMs, immutable));
             }
@@ -2652,6 +2654,7 @@ final class MobileSearchPage {
                                                     // Check outside SESSION_LOCK, before touching cooldown.
                                                     if (batch.counted != null && !stats.current()) {
                                                         batch.counted = null;
+                                                        batch.cacheable = false;
                                                     }
                                                     if (deliverRouteBatch(
                                                             batch,
