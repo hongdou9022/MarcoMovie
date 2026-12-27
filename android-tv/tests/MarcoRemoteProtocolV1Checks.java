@@ -635,7 +635,7 @@ public final class MarcoRemoteProtocolV1Checks {
     }
 
     @SuppressWarnings("unchecked")
-    private static String pairClient(
+    static String pairClient(
             MarcoRemoteServer server, int port, String fp, String clientId, String clientName)
             throws Exception {
         MarcoRemoteServer.PairWindowInfo win = server.openPairWindow("127.0.0.1", true);
@@ -652,7 +652,7 @@ public final class MarcoRemoteProtocolV1Checks {
         }
     }
 
-    private static SSLSocket connectPinned(String host, int port, String expectedFp)
+    static SSLSocket connectPinned(String host, int port, String expectedFp)
             throws Exception {
         SSLContext ctx = SSLContext.getInstance("TLS");
         ctx.init(
@@ -698,7 +698,7 @@ public final class MarcoRemoteProtocolV1Checks {
         return f;
     }
 
-    private static Map<String, Object> authHelloFrame(
+    static Map<String, Object> authHelloFrame(
             String clientId, String cred, String clientName, String platform) {
         Map<String, Object> p = new LinkedHashMap<String, Object>();
         p.put("clientId", clientId);
@@ -763,6 +763,7 @@ public final class MarcoRemoteProtocolV1Checks {
                         "MarcoRemoteMovieModel.java",
                         "MarcoRemoteMovieAdapter.java",
                         "MarcoRemotePairingDialog.java",
+                        "TvPairNotes.java",
                         "MarcoRemoteManager.java");
         for (String name : newFiles) {
             String src =
