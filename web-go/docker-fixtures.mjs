@@ -99,3 +99,54 @@ export function verifyUpgrade(dir, before, revision) {
     db.close();
   }
 }
+
+// Only inspect a disposable extraction. Never construct or repair the historical store.
+export function checkHistory(dir, before, upgraded, previous) {
+  const secrets = keys(dir);
+  assert.equal(Object.keys(secrets).length, upgraded ? 5 : 4);
+  assert.equal(new Set(Object.values(secrets)).size, upgraded ? 5 : 4);
+  assert.equal(Buffer.from(secrets.DRIVE_KEY || '', 'base64').length, upgraded ? 32 : 0);
+  for (const [name,value] of Object.entries(previous?.secrets || {})) assert.ok(secrets[name] === value);
+  const db = new DatabaseSync(database(dir), {readOnly:true});
+  try {
+    assert.deepEqual(rows(db,'PRAGMA integrity_check'), [['ok']]);
+    assert.deepEqual(rows(db,'PRAGMA foreign_key_check'), []);
+    const original = history.filter(s => s.slice(0,4) < '0012' || /^001[23]_(tv_login|lan_pairs)\.sql:/.test(s));
+    assert.equal(original.length, 13);
+    assert.deepEqual(rows(db,'SELECT name,checksum FROM go_migrations ORDER BY rowid').map(r => r.join(':')),
+      upgraded ? [...original,...history.filter(s => !original.includes(s))] : original);
+    if (upgraded) assert.deepEqual(rows(db,'SELECT name FROM go_upgrades'), [['admin-web-and-playback-v1']]);
+    else assert.deepEqual(rows(db,"SELECT name FROM sqlite_master WHERE name IN ('go_upgrades','account_drive_settings','recycled_lines')"), []);
+    assert.deepEqual(rows(db,'SELECT id FROM devices WHERE revoked=1'), upgraded ? [[before.device]] : []);
+    assert.deepEqual(rows(db,'SELECT device_id FROM sessions WHERE revoked=1'), upgraded ? [[before.device]] : []);
+    const rev = before.revision + Number(upgraded);
+    assert.deepEqual(rows(db,'SELECT id,revision,published FROM targets'), [['default',rev,rev]]);
+    const snapshots = checkSnapshots(db, before, upgraded, previous?.snapshots);
+    assert.deepEqual(rows(db,"SELECT id FROM outbox WHERE kind='publish'"), []);
+    return {secrets, snapshots};
+  } finally {
+    db.close();
+  }
+}
+
+// The old publisher may already have flushed an earlier revision between writes.
+// Preserve the actual cold history and require exactly one additional publication.
+export function checkSnapshots(db, before, upgraded, previous) {
+  const snapshots = rows(db,"SELECT revision,object_key,etag,created_at FROM snapshots WHERE target_id='default' ORDER BY revision");
+  assert.equal(snapshots.at(-1)?.[0], before.revision + Number(upgraded));
+  if (previous) {
+    assert.deepEqual(snapshots.slice(0,previous.length), previous);
+    assert.equal(snapshots.length, previous.length + Number(upgraded && previous.at(-1)[0] === before.revision));
+  }
+  const chunks = db.prepare('SELECT part,parts,body FROM catalog_chunks WHERE object_key=? ORDER BY part');
+  let original;
+  for (const [revision,key,etag] of snapshots) {
+    const parts = chunks.all(key);
+    assert.ok(parts.length && parts.every((p,i) => p.part === i && p.parts === parts.length));
+    const body = parts.map(p => p.body).join('');
+    assert.equal(sha(body), etag);
+    if (revision === before.revision) original = JSON.parse(body);
+  }
+  assert.deepEqual(original, before.config);
+  return snapshots;
+}

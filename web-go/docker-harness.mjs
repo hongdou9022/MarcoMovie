@@ -1,9 +1,9 @@
 // Only disposable projects. No caller-supplied volume, image, URL or data directory.
 import assert from 'node:assert/strict';
 import { execFileSync, spawn } from 'node:child_process';
-import { randomBytes } from 'node:crypto';
+import { createHash, randomBytes } from 'node:crypto';
 import { once } from 'node:events';
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { createInterface } from 'node:readline';
@@ -11,11 +11,11 @@ import { setTimeout as wait } from 'node:timers/promises';
 
 const here = import.meta.dirname;
 const root = resolve(here, '..');
-const flags = {PUBLIC_ORIGIN:'', LIBRARY_SYNC_ENABLED:'1', LIBRARY_IDENTITY_ENABLED:'0',
+export const flags = {PUBLIC_ORIGIN:'', LIBRARY_SYNC_ENABLED:'1', LIBRARY_IDENTITY_ENABLED:'0',
   LIBRARY_IDENTITY_ACCOUNTS:'', UC_TV_CLIENT_ID:'', UC_TV_SIGN_KEY:''};
-const archive = {maxBuffer:32 * 1024 * 1024};
+export const archive = {maxBuffer:32 * 1024 * 1024};
 const pack = dir => execFileSync('tar', ['-C', dir, '-cf', '-', '.'], archive);
-const unpack = (dir, input) => execFileSync('tar', ['-C', dir, '-xf', '-'], {...archive, input});
+export const unpack = (dir, input) => execFileSync('tar', ['-C', dir, '-xf', '-'], {...archive, input});
 
 export function localEndpoint(host) {
   if (!/^unix:\/\/\/[^/]\S*$/.test(host) &&
@@ -26,6 +26,8 @@ export function localEndpoint(host) {
 }
 
 export function loopback(address) {
+  assert.ok(process.env.NODE_USE_ENV_PROXY !== '1' && !process.execArgv.includes('--use-env-proxy') &&
+    !process.env.NODE_OPTIONS?.includes('--use-env-proxy'), 'Disable Node environment proxy for loopback smoke tests');
   const port = Number(/^127\.0\.0\.1:(\d+)$/.exec(address)?.[1]);
   assert.ok(port > 0 && port <= 65535 && port !== 8787, 'Unexpected smoke endpoint');
   return 'http://127.0.0.1:' + port;
@@ -55,12 +57,34 @@ export function checkCompose(config, project, image) {
   for (const [key, value] of Object.entries(flags)) assert.ok(service.environment[key] === value, key);
 }
 
-function localProcess(tmp) {
+// The original must stay old. Once either copy is upgraded it cannot be
+// selected by the old reader, even if the test sequence is edited later.
+export function storageSelector(select) {
+  const versions = new Map();
+  return (role, name, fresh = false, input) => {
+    assert.ok(role === 'old' || role === 'current');
+    assert.ok(['seed','upgrade','restore'].includes(name));
+    assert.equal(fresh, !versions.has(name));
+    assert.equal(!!input, fresh && name !== 'seed');
+    if (name === 'seed' || (fresh && name === 'restore')) assert.equal(role, 'old');
+    if (name === 'upgrade' || versions.get(name) === 'current') assert.equal(role, 'current');
+    const result = select(role, name, fresh, input);
+    versions.set(name, role);
+    return result;
+  };
+}
+
+export function localProcess(tmp, source = root, dataRoot = tmp) {
   const program = join(tmp, process.platform === 'win32' ? 'smoke.exe' : 'smoke');
-  const env = {...process.env, ...flags, LISTEN_ADDR:'127.0.0.1:0',
-    ADMIN_DIR:join(root,'web/dist/admin'), MIGRATIONS_DIR:join(root,'web/migrations')};
-  for (const key of ['BOOTSTRAP_SECRET','LIBRARY_PAGE_SECRET','CATALOG_KEY','METADATA_KEY','DRIVE_KEY']) delete env[key];
-  execFileSync('go', ['build','-trimpath','-o', program,'.'], {cwd:here, stdio:'inherit', env});
+  const env = {...process.env, ...flags, GOWORK:'off', GOFLAGS:'', LISTEN_ADDR:'127.0.0.1:0',
+    ADMIN_DIR:join(source,'web/dist/admin'), MIGRATIONS_DIR:join(source,'web/migrations')};
+  for (const key of Object.keys(env)) {
+    if (/^(BOOTSTRAP_SECRET|LIBRARY_PAGE_SECRET|CATALOG_KEY|METADATA_KEY|DRIVE_KEY)$/i.test(key)) delete env[key];
+  }
+  execFileSync('go', ['build','-trimpath','-buildvcs=false','-o', program,'.'], {cwd:join(source,'web-go'), stdio:'pipe', env});
+  const digest = () => createHash('sha256').update(readFileSync(program)).digest('hex');
+  const id = digest();
+  function select(name) { env.DATA_DIR = join(dataRoot, name); }
   let child;
   async function stop() {
     if (child && child.exitCode === null && child.signalCode === null) {
@@ -70,20 +94,21 @@ function localProcess(tmp) {
     }
   }
   return {
+    id, select,
     create(name, input) {
-      env.DATA_DIR = join(tmp, name);
+      select(name);
       mkdirSync(env.DATA_DIR);
       if (input) unpack(env.DATA_DIR, input);
     },
     async start() {
       await stop();
+      assert.equal(digest(), id, 'Local executable changed');
       child = spawn(program, [], {cwd:tmp, env, stdio:['ignore','ignore','pipe']});
       const timeout = setTimeout(() => child.kill(), 30000);
       try {
         for await (const line of createInterface({input:child.stderr})) {
           const listening = line.match(/CloudTV listening on (\S+)$/);
           if (listening) return loopback(listening[1]);
-          console.error(line);
         }
         throw Error('Local smoke server failed to start');
       } finally {
@@ -98,15 +123,13 @@ function localProcess(tmp) {
   };
 }
 
-function composeProject(tmp) {
-  const prefix = 'cloudtv-qa-' + randomBytes(10).toString('hex');
-  const image = prefix + ':smoke', helper = prefix + ':ui';
+export function localDocker() {
   // Inspect only local CLI metadata, then pin the endpoint for every daemon call.
   let host = process.env.DOCKER_HOST;
   if (!host) {
     try {
       host = execFileSync('docker', ['context','inspect','--format','{{.Endpoints.docker.Host}}'],
-        {encoding:'utf8'}).trim();
+        {encoding:'utf8', stdio:'pipe'}).trim();
     } catch (err) {
       if (err.code !== 'ENOENT') throw err;
       throw Error('Docker CLI unavailable. Install a local Linux engine or use --local for process checks.');
@@ -117,7 +140,14 @@ function composeProject(tmp) {
   for (const k of Object.keys(env)) {
     if (/^(DOCKER_|COMPOSE_|BUILDX_|BUILDKIT_)/i.test(k)) delete env[k];
   }
-  Object.assign(env, flags, {DOCKER_HOST:host, COMPOSE_BAKE:'false', CLOUDTV_IMAGE:image,
+  return {...env, DOCKER_HOST:host};
+}
+
+function composeProject(tmp) {
+  const prefix = 'cloudtv-qa-' + randomBytes(10).toString('hex');
+  const image = prefix + ':smoke', helper = prefix + ':ui';
+  const env = localDocker();
+  Object.assign(env, flags, {COMPOSE_BAKE:'false', CLOUDTV_IMAGE:image,
     BIND_ADDRESS:'127.0.0.1', PORT:'0'});
   const empty = join(tmp, 'empty.env');
   writeFileSync(empty, '');
@@ -172,6 +202,19 @@ function composeProject(tmp) {
   };
 }
 
+export async function waitHealthy(origin, signal) {
+  for (let i = 0; i < 40; i++) {
+    let ready = false;
+    try {
+      const health = await fetch(origin + '/health', {redirect:'error', signal:AbortSignal.timeout(1000)});
+      ready = health.ok && (await health.json()).service === 'cloudtv';
+    } catch {}
+    if (ready) return;
+    await wait(250, undefined, {signal});
+  }
+  throw Error('CloudTV did not become healthy');
+}
+
 export async function smoke(local, test) {
   const tmp = mkdtempSync(join(tmpdir(), 'cloudtv-go-smoke-'));
   let app;
@@ -181,19 +224,9 @@ export async function smoke(local, test) {
       create: app.create, stop: app.stop,
       async start(mode) {
         const origin = await app.start(mode);
-        for (let i = 0; i < 40; i++) {
-          let ready = false;
-          try {
-            const health = await fetch(origin + '/health', {redirect:'error', signal:AbortSignal.timeout(1000)});
-            ready = health.ok && (await health.json()).service === 'cloudtv';
-          } catch {}
-          if (ready) {
-            app.command('healthcheck', origin);
-            return origin;
-          }
-          await wait(250);
-        }
-        throw Error('CloudTV did not become healthy');
+        await waitHealthy(origin);
+        app.command('healthcheck', origin);
+        return origin;
       },
       secret: origin => app.command('bootstrap-secret', origin),
       async backup() {

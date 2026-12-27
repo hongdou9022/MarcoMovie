@@ -63,7 +63,7 @@ Compose 默认只绑定回环地址。若在 NAS 或服务器上运行，可先�
 
 ## 源码部署的升级与回滚
 
-以下为本地 Docker Engine、Compose v2 和 POSIX shell 操作示例。命令从仓库根目录执行，沿用现有项目名和环境。若原来用了 `-p`，把相同参数加到 `station` 函数中。若指定了 `--env-file`，两个函数都要带上原配置文件路径。数据卷备份包含全部密钥，请选加密存储上的私有目录，避免经日志或文本管道传输。以下示例使用同一终端保留变量。
+以下命令会操作现有站点。只验证升级流程时，使用[跨版本隔离演练](#跨版本隔离演练)。实际运维示例要求本地 Docker Engine、Compose v2 和 POSIX shell。命令从仓库根目录执行，沿用现有项目名和环境。若原来用了 `-p`，把相同参数加到 `station` 函数中。若指定了 `--env-file`，两个函数都要带上原配置文件路径。数据卷备份包含全部密钥，请选加密存储上的私有目录，避免经日志或文本管道传输。以下示例使用同一终端保留变量。
 
 **停机前**记录当前镜像和实际卷名。先构建用于读写 tar 的辅助镜像，使用 Dockerfile 的 Node 构建阶段。正式镜像没有 shell。
 
@@ -76,11 +76,17 @@ test -n "$id"
 volume=$(docker inspect -f '{{range .Mounts}}{{if eq .Destination "/data"}}{{.Name}}{{end}}{{end}}' "$id")
 test -n "$volume"
 docker volume inspect "$volume" >/dev/null
-stamp=$(date -u +%Y%m%d%H%M%S)
+old_id=$(docker inspect -f '{{.Image}}' "$id")
+stamp=$(date -u +%Y%m%d%H%M%S)-$(od -An -N 8 -tx1 /dev/urandom | tr -d ' ')
 previous=cloudtv-before:$stamp
 helper=cloudtv-volume:$stamp
-docker image tag "$(docker inspect -f '{{.Image}}' "$id")" "$previous"
+for tag in "$previous" "$helper"; do
+  taken=$(docker image ls -aq --filter "reference=$tag")
+  test -z "$taken"
+done
+docker image tag "$old_id" "$previous"
 docker build --target ui -f web-go/Dockerfile -t "$helper" .
+helper_id=$(docker image inspect -f '{{.Id}}' "$helper")
 ```
 
 **冷备份**先停止写入。将 `BACKUP_DIR` 设为已准备好的备份目录绝对路径。保存原项目名、配置、原镜像标识和卷名，密钥和归档一起按私密数据保管。
@@ -89,8 +95,9 @@ docker build --target ui -f web-go/Dockerfile -t "$helper" .
 backup="${BACKUP_DIR:?}/cloudtv-$stamp.tar"
 test ! -e "$backup"
 station stop cloudtv
-docker run --rm --read-only --network none --cap-drop ALL --user 65532:65532 \
-  --mount "type=volume,src=$volume,dst=/data,readonly" --entrypoint tar "$helper" \
+test "$(docker inspect -f '{{.State.Status}}:{{.State.ExitCode}}' "$id")" = exited:0
+docker run --rm --pull never --read-only --network none --cap-drop ALL --user 65532:65532 \
+  --mount "type=volume,src=$volume,dst=/data,readonly" --entrypoint tar "$helper_id" \
   -C /data -cf - . > "$backup"
 tar -tf "$backup" ./secrets.json ./cloudtv.sqlite
 ```
@@ -103,21 +110,30 @@ recovery() {
   CLOUDTV_IMAGE="$previous" PORT=0 BIND_ADDRESS=127.0.0.1 \
     docker compose -p "$restore" -f web-go/compose.yaml "$@"
 }
-recovery create --no-build --pull never cloudtv
 target="${restore}_data"
 test "$target" != "$volume"
-docker volume inspect "$target" >/dev/null
-docker run --rm -i --read-only --network none --cap-drop ALL --user 65532:65532 \
-  --mount "type=volume,src=$target,dst=/data" --entrypoint sh "$helper" \
+label="label=com.docker.compose.project=$restore"
+used=$(docker container ls -aq --filter "$label")
+nets=$(docker network ls -q --filter "$label")
+vols=$(docker volume ls -q --filter "name=$target")
+test -z "$used$nets$vols"
+test "$(docker image inspect -f '{{.Id}}' "$previous")" = "$old_id"
+recovery create --no-build --pull never cloudtv
+restore_id=$(recovery ps -aq cloudtv)
+test "$(docker inspect -f '{{.Image}}' "$restore_id")" = "$old_id"
+test "$(docker inspect -f '{{range .Mounts}}{{if eq .Destination "/data"}}{{.Name}}{{end}}{{end}}' "$restore_id")" = "$target"
+test "$(docker volume inspect -f '{{index .Labels "com.docker.compose.project"}}' "$target")" = "$restore"
+docker run --rm --pull never -i --read-only --network none --cap-drop ALL --user 65532:65532 \
+  --mount "type=volume,src=$target,dst=/data" --entrypoint sh "$helper_id" \
   -ec 'test -z "$(ls -A /data)"; tar -C /data --no-same-owner --same-permissions -xf -' < "$backup"
-docker run --rm -i --read-only --network none --cap-drop ALL --user 65532:65532 \
-  --mount "type=volume,src=$target,dst=/data,readonly" --entrypoint tar "$helper" \
+docker run --rm --pull never -i --read-only --network none --cap-drop ALL --user 65532:65532 \
+  --mount "type=volume,src=$target,dst=/data,readonly" --entrypoint tar "$helper_id" \
   -C /data -df - < "$backup"
 ```
 
 **升级**用 `station up -d --build --wait` 更新原站。核对 `station exec -T cloudtv /cloudtv healthcheck`、原有登录、设备设置、订阅修订和回收站。迁移报错时保留原始文件，按完整文件名核对 SQL，勿手改摘要。库中已有网盘数据但缺少网盘密钥时，须恢复原密钥。
 
-**回滚**先 `station stop cloudtv` 并保留升级后的卷，再用 `recovery up -d --no-build --pull never --wait` 启动已恢复的旧镜像和旧卷副本。用 `recovery port cloudtv 8080` 核对回环映射，按原有 `PUBLIC_ORIGIN` 核对同源访问后再切换入口。回滚到备份时刻会缺少此后的新写入。不要直接让旧版进程打开升级后的库。
+**回滚**先 `station stop cloudtv` 并保留升级后的卷，再用 `docker start "$restore_id"` 启动已核对镜像 ID 和恢复卷的旧容器。确认 `docker inspect -f '{{.State.Health.Status}}' "$restore_id"` 返回 `healthy`，用 `recovery port cloudtv 8080` 核对回环映射，按原有 `PUBLIC_ORIGIN` 核对同源访问后再切换入口。回滚到备份时刻会缺少此后的新写入。不要直接让旧版进程打开升级后的库。再次升级前应停止恢复站点，为回滚后的新写入另做整卷冷备，在独立卷上复验，再决定切换。
 
 ## 开发与验证
 
@@ -144,3 +160,32 @@ node docker-smoke.mjs
 ```
 
 第一条检查隔离规则，有 Docker Compose CLI 时还会离线校验默认配置和临时项目。第二条使用本机 Go 和已构建的管理台。第三条需要本机 Linux 容器引擎、Compose v2 和 BuildKit，会构建独立应用镜像和辅助镜像，创建随机项目、临时命名卷、随机回环端口，退出时只清理本轮项目和镜像标签。拒绝 TCP、SSH 和远端命名管道，不读取站点 `.env`。两种模式都用合成数据做新装、停止备份、旧库升级、重启、回滚到独立副本和再次升级。旧数据来自 0013、0015 的 SQL 夹具，未运行历史二进制。实测范围见 [CT-57](../docs/client-upgrade/android-library/ct57.md) 和 [CT-45](../docs/client-upgrade/android-library/ct45.md)。
+
+### 跨版本隔离演练
+
+在包含历史提交的完整 Git 仓库里进入 `web-go/`。两种模式都需要 Git、Node.js 24 和宿主机 `tar`。临时目录要有足够空间放构建输入、合成站点和备份。关闭 Node 的环境代理。命令不接收站点、卷名、标签或端口参数。
+
+| 命令 | 前提与结果 |
+| --- | --- |
+| `node --test docker-harness.test.mjs docker-rollback.test.mjs` | 规则、模拟 Docker 响应、故障清理及快照检查。没有 Compose CLI 时仅跳过 Compose 配置用例。 |
+| `node docker-rollback.mjs --local` | Go 工具链、可用的 Go 模块以及两个锁文件对应的 npm 缓存。分别离线安装前端依赖并跳过安装脚本，构建两版页面和 Go 程序，使用三个临时目录。 |
+| `node docker-rollback.mjs` | 本机 Linux 容器引擎、Docker CLI、默认 BuildKit 构建器和系统可发现的 Buildx。需有两版 Dockerfile 所需的基础镜像、依赖下载条件或可复用构建缓存。直接使用 Docker CLI，无需 Compose。 |
+
+脚本从 Git 对象导出 `13972d389edfdf54521ce4effa2019d2b550a772` 和当前 `HEAD` 的白名单输入，分别使用各自的 Dockerfile、管理台和 SQL。先提交要验证的构建输入，未跟踪文件不会进入镜像。旧版来自仓库源码重建，不能据此确认任何已发布镜像的内容。
+
+容器路径只接受本机套接字或本机 Docker 命名管道，使用临时 CLI 配置、随机回环端口和引擎分配的新卷。依据 BuildKit 的 `--metadata-file` 构建元数据 与引擎返回的完整 ID、提交和本轮标签核对镜像。运行时禁止拉取，根只读，以 UID/GID 65532 写入 `/data`。辅助容器断网，备份时卷只读。新版要求新卷为 0700。旧镜像初始化的测试空卷若为 0755，核对属主后由该 UID 收紧到 0700。已有部署的卷权限不随镜像更新改变。
+
+1. 旧程序经 HTTP 创建合成管理员与会员，保存设备设置、加密元数据、两条等价线路和分享订阅。停机后归档整个卷。
+2. 将冷备解到第一个空副本，启动前比对所有文件摘要。新版迁移 13 → 17，原四项密钥保持，补第五项。验证登录、旧会话、管理员设备撤销、订阅去重及重启后模拟网盘配置。
+3. 保留已升级卷。将同一份冷备恢复到另一个空卷，用第一次的旧镜像 ID 启动并重新登录，核对原两条线路和全部旧快照，再切换到新版。两次升级都在同一容器 ID 上停启复测，最后核对原卷与第一次升级卷未变化。
+
+脚本正常结束或报错时清理本轮容器、卷和无标签镜像。收到中断信号后会在可退出的检查点进入清理。若宿主断电或强制终止，用输出中 `Docker scope` 后的完整 `io.cloudtv.ct65.run=…` 设置 `scope`，只在原本机引擎逐项列出残留。
+
+```sh
+test -n "${scope:?}"
+docker container ls -a --no-trunc --filter "label=$scope"
+docker volume ls --filter "label=$scope"
+docker image ls -a --no-trunc --filter "label=$scope"
+```
+
+逐一核对完整 ID、本轮标签、卷挂载与镜像引用，仅按容器、卷、无标签镜像的顺序处理确认属于本轮的残留。归属不明时保留，不运行全局清理。结果与边界见 [CT-65](../docs/client-upgrade/android-library/ct65.md)。
