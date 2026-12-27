@@ -10,6 +10,19 @@ import urllib.request
 import xml.etree.ElementTree as ET
 import zipfile
 
+from android_build_cli import parse_build_args
+from android_package_names import SPLIT_ABIS as ALL_ABIS, compatibility_alias, package_name
+
+
+def requested_abi(argv=None):
+    return parse_build_args(__doc__, argv).abi
+
+
+# android_build_common reads signing properties at import time.
+if __name__ == '__main__':
+    cli_abi = requested_abi()
+
+
 from android_build_common import (
     ANDROID,
     DIST,
@@ -23,7 +36,6 @@ from android_build_common import (
     run,
     signing_key_alias,
 )
-from android_package_names import compatibility_alias, package_name
 from build_catpaw_android import assets_for_package, build as build_catpaw, toolchain
 import build_python_android
 from build_python_android import TARGETS as PYTHON_TARGETS, build_for_module as build_python_module
@@ -34,22 +46,12 @@ import io
 MODULE = ROOT / 'android-mobile'
 SRC = MODULE / 'src/main'
 BUILD = MODULE / 'build'
-ALL_ABIS = ('armeabi-v7a', 'arm64-v8a')
 ABIS = ALL_ABIS
 
 
-def requested_abi():
-    argv = sys.argv[1:]
-    for i, arg in enumerate(argv):
-        if arg == '--abi' and i + 1 < len(argv):
-            return argv[i + 1].strip()
-        if arg.startswith('--abi='):
-            return arg.split('=', 1)[1].strip()
-    return os.environ.get('MARCOMOVIE_ABI', '').strip()
-
-
-def build_selected_abis():
-    abi = requested_abi()
+def build_selected_abis(abi=None):
+    if abi is None:
+        abi = requested_abi()
     if not abi:
         results = []
         for item in ALL_ABIS:
@@ -567,9 +569,9 @@ def build_one_abi(abi):
     return result
 
 
-def main():
-    return build_selected_abis()
+def main(abi=None):
+    return build_selected_abis(abi)
 
 
 if __name__ == '__main__':
-    main()
+    main(cli_abi)
