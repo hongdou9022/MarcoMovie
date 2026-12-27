@@ -34,6 +34,7 @@ final class ViewingLibrary {
     private final long generation;
     private final String owner, device, prefix, pending, setting;
     private final SharedPreferences raw;
+    private final Object writeLock;
     private SQLiteDatabase db;
 
     private ViewingLibrary(MainActivity a) throws Exception {
@@ -48,6 +49,7 @@ final class ViewingLibrary {
         setting="library."+owner+".";
         pending=setting+"edit.";
         raw=a.getSharedPreferences(Prefs.FILE,0);
+        writeLock=MobileScopedLibrary.writeLock(raw);
         check();
     }
 
@@ -420,7 +422,7 @@ final class ViewingLibrary {
         }catch(Exception ex){a.toast("请先登录网站");}
     }
     private void submitCurrentSample() throws Exception {
-        synchronized(raw){
+        synchronized(writeLock){
             check();
             JSONObject last=null; String lastKey=null;
             for(Map.Entry<String,?> e:raw.getAll().entrySet())if(e.getKey().startsWith(setting+"sample.")){
@@ -614,7 +616,7 @@ final class ViewingLibrary {
         WatchHistory.STORAGE_EXECUTOR.execute(() -> {
             String problem = null;
             try {
-                synchronized (raw) {
+                synchronized (writeLock) {
                     check();
                     edit.write();
                 }
@@ -1651,7 +1653,7 @@ final class ViewingLibrary {
         pages(false,null);
     }
     private void consume(String name,JSONObject item,String conflict)throws Exception{
-        synchronized(raw){
+        synchronized(writeLock){
             String current=raw.getString(name,null);
             if(current==null || !new JSONObject(current).getString("stamp").equals(item.getString("stamp")))return;
             SharedPreferences.Editor e=raw.edit();
@@ -1797,7 +1799,7 @@ final class ViewingLibrary {
                     boolean incompatible=!prev.isEmpty()&&!douban.isEmpty()&&!prev.equals(douban);
                     if(!mt.isEmpty()&&!tmdb.isEmpty()&&(type.equals("movie")||type.equals("series")))incompatible|=!((type.equals("movie")?"movie:":"tv:")+mt).equals(tmdb);
                     if(!incompatible||"disputed".equals(src.optString("status"))||raw.getBoolean(setting+"excluded."+sid,false))continue;
-                    synchronized (raw) {
+                    synchronized (writeLock) {
                     check();
                     if (raw.getBoolean(setting+"excluded."+sid,false)) continue;
                     String name=pending+"sourceChoice."+sid,k=LibraryWire.label(ref+"\n"+ownerMedia);
@@ -1959,7 +1961,7 @@ final class ViewingLibrary {
             observation = candidate;
             if (candidate.checkpoint != null) WatchHistory.STORAGE_EXECUTOR.execute(() -> {
                 try {
-                    synchronized (lib.raw) {
+                    synchronized (lib.writeLock) {
                         lib.check();
                         if (observation != candidate || candidate.revision!=lib.cursor()) return;
                         if (!WorkerPreferences.persist(lib.raw.edit().putString(lib.setting+"lastTrial",candidate.checkpoint)))
@@ -2266,7 +2268,7 @@ final class ViewingLibrary {
                 e.putString(setting+"play."+sessionKey,op.getString("playSessionId"));
             }
         }
-        if(partList!=null){synchronized(raw){for(int j=-1;j<partList.length();j++){JSONObject part=j<0?null:partList.getJSONObject(j);String n=part==null?name:part.getString("name");JSONObject previous=part==null?item:new JSONObject(part.getString("original"));e.putLong(setting+"own."+n,revision);String present=raw.getString(n,null);if(present!=null&&new JSONObject(present).optString("stamp").equals(previous.getString("stamp")))e.remove(n);}if(!WorkerPreferences.persist(e.remove(setting+"separateTransition")))throw new IOException();}return;}
+        if(partList!=null){synchronized(writeLock){for(int j=-1;j<partList.length();j++){JSONObject part=j<0?null:partList.getJSONObject(j);String n=part==null?name:part.getString("name");JSONObject previous=part==null?item:new JSONObject(part.getString("original"));e.putLong(setting+"own."+n,revision);String present=raw.getString(n,null);if(present!=null&&new JSONObject(present).optString("stamp").equals(previous.getString("stamp")))e.remove(n);}if(!WorkerPreferences.persist(e.remove(setting+"separateTransition")))throw new IOException();}return;}
         if("manage".equals(item.optString("type"))){
             String action=item.optString("action");
             JSONObject target=item.optJSONObject("row");
@@ -2281,7 +2283,7 @@ final class ViewingLibrary {
         if("restoreTrial".equals(item.optString("action"))&&item.has("row")){JSONObject existing=new JSONObject(raw.getString(setting+"lastTrial","{}"));if(existing.optString("stamp").equals(item.getJSONObject("row").optString("stamp")))e.remove(setting+"lastTrial");}
         if("confirmSource".equals(item.optString("action"))&&item.has("row")){JSONObject changed=item.getJSONObject("row");e.remove(setting+"excluded."+changed.getString("sourceId"));if(changed.has("exclusionKey"))e.remove(setting+"noAuto."+changed.getString("exclusionKey"));}
         if(!f.getBoolean("follow"))consume(name,item,null);
-        else synchronized(raw){
+        else synchronized(writeLock){
             String current=raw.getString(name,null);
             if(current!=null){
                 JSONObject waiting=new JSONObject(current);
@@ -2503,7 +2505,7 @@ final class ViewingLibrary {
                 else favorites.put(media,v);
             }
         }
-        synchronized(raw){
+        synchronized(writeLock){
             check();
             Set<String> pendingProgress=new HashSet<>(), waitingMedia=new HashSet<>();
             // A single preference snapshot covers pending operations and timer samples.
@@ -2528,7 +2530,8 @@ final class ViewingLibrary {
             // After a process restart a newer remote progress/deletion wins, not an old timer sample.
             ProjectionBatch sourceBatch = new ProjectionBatch(true);
             ProjectionBatch progressBatch = new ProjectionBatch(false);
-            SharedPreferences.Editor samples=raw.edit();
+            // Retire samples only with the projection that supersedes them.
+            SharedPreferences.Editor ed=raw.edit();
             for(Map.Entry<String,?> entry:projectionState.entrySet())if(entry.getKey().startsWith(setting+"sample.")){
                 JSONObject sample=new JSONObject((String)entry.getValue()), row=sample.getJSONObject("row");
                 String site=row.getString("site"),id=row.getString("id"),ep=sample.getString("ep");
@@ -2547,7 +2550,7 @@ final class ViewingLibrary {
                         // A receipt for our own anchor may postdate the local timer sample.
                         boolean peerAdvanced=progressRev>sample.optLong("observed") && progressRev!=ownAck;
                         if(!current && (hist==null||progress==null||peerAdvanced||!target.equals(hist.optString("episodeId")))){
-                            samples.remove(entry.getKey());return;
+                            ed.remove(entry.getKey());return;
                         }
                         if(media!=null && sample.optBoolean("mapped"))waitingMedia.add(media);
                         else pendingProgress.add(pending+ref);
@@ -2558,8 +2561,6 @@ final class ViewingLibrary {
             }
             sourceBatch.flush();
             progressBatch.flush();
-            samples.apply();
-            SharedPreferences.Editor ed=raw.edit();
             String previousFavorites=raw.getString(Prefs.FAVORITES,"[]");
             String previousHistory=raw.getString(Prefs.WATCH_HISTORY,"[]");
             for(String kind:new String[]{"favorite","history"}){
@@ -2799,7 +2800,7 @@ final class ViewingLibrary {
         names.clear();names.addAll(ordered);
     }
     private void retireLegacyTicks() throws Exception {
-        synchronized(raw){
+        synchronized(writeLock){
             check();
             if(raw.getBoolean(setting+"eventsOnly",false))return;
             String flight=raw.getString(setting+"flight","");
@@ -2869,7 +2870,7 @@ final class ViewingLibrary {
                 if(f==null)continue;
                 if(!enabled())return;
                 f=combineTransition(f);
-                synchronized(raw){
+                synchronized(writeLock){
                     if(!data.equals(raw.getString(k,null))||!transitionStillPending(f))continue;
                     if(!WorkerPreferences.persist(raw.edit().putString(setting+"flight",f.toString())))throw new IOException();
                 }

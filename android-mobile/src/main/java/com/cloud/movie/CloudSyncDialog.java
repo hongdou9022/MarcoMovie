@@ -386,7 +386,7 @@ final class CloudSyncDialog {
         WatchHistory.STORAGE_EXECUTOR.execute(() -> {
             if (!action.current()) return;
             try {
-                synchronized (a.getSharedPreferences(Prefs.FILE, 0)) {
+                synchronized (MobileScopedLibrary.writeLock(a.getSharedPreferences(Prefs.FILE, 0))) {
                     if (!action.current()) return;
                     MobileScopedLibrary.FavoriteSnapshot latest = MobileScopedLibrary.favoriteSnapshot(action.prefs);
                     String next = action.shown.replacedWithSameContent(latest) ? null

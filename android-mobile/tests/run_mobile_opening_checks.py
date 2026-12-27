@@ -93,6 +93,7 @@ class OpeningProbe {
             .put("deviceSeq",req.getLong("deviceSeq")).put("appliedRevision",11));
     }
     final Store raw=new Store();
+    final Object writeLock=raw;
     final Map<String,Long> seeks=new HashMap<>();
     final String owner="qa",device="pad",prefix="ct@qa@ct_",site=prefix+"line",setting="qa.",pending=setting+"edit.";
     final String PROCESS="opening-probe";

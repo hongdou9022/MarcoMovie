@@ -94,6 +94,7 @@ class ViewingLibrary {
     boolean currentScreen(Object screen){return a.current==screen;}
     final MainActivity a=new MainActivity();
     final SharedPreferences raw=new SharedPreferences();
+    final Object writeLock=raw;
     static final Map<String,Long> seeks=new HashMap<>();
     static final long REMOTE_SEEK_QUIET_MS=1250L;
     static class MobileOriginCredits {static JSONObject get(Object a,String s,String id){return new JSONObject();}}
