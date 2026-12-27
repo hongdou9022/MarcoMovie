@@ -44,7 +44,7 @@ def prepare(platform, channel, notes, dev):
     directory = ROOT / platform
     version = json.loads((directory / 'edition-versions.json').read_text('utf8'))[platform]
     name, code = version['versionName'], version['versionCode']
-    require(type(code) is int and 0 < code <= 0x7fffffff and isinstance(name, str)
+    require(type(code) is int and 0 < code < 0x7fffffff and isinstance(name, str)
             and name.isascii() and len(name) <= 48 and '..' not in name
             and re.fullmatch(r'[0-9]+\.[0-9]+\.[0-9]+(?:-[a-zA-Z0-9.]+)?', name), 'invalid version')
     tag = f'cloudtv-{platform}-v{name}'

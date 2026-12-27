@@ -92,7 +92,8 @@ final class UpdatePolicy {
             boolean preview,
             String channel,
             boolean mobile) {
-        if (code <= 0
+        // The updater reserves MAX_VALUE for an unreadable installed version.
+        if (code <= 0 || code == Integer.MAX_VALUE
                 || version == null
                 || !version.matches("[0-9]+\\.[0-9]+\\.[0-9]+(?:-[a-zA-Z0-9.]+)?")
                 || version.length() > 48
@@ -138,7 +139,7 @@ final class UpdatePolicy {
     }
 
     static boolean newer(int offered, int installed) {
-        return offered > installed;
+        return offered < Integer.MAX_VALUE && offered > installed;
     }
 
     static long resumeOffset(long requested, int status, String range, long size)

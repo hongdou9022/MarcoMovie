@@ -74,7 +74,7 @@ public final class UpgradeChecks {
         }
     }
 
-    static void intermediateTvUpgrade(Context ctx, Network net, int code) throws Exception {
+    static void intermediateUpgrade(Context ctx, Network net, int code) throws Exception {
         String sha = net.feed.getJSONObject("artifacts").getJSONObject(ABI).getString("sha256");
         File folder = new File(ctx.getCacheDir(), "updates");
         folder.mkdirs();
@@ -99,19 +99,31 @@ public final class UpgradeChecks {
                     continue;
                 }
                 check(part.length() == 50 && sha.equals(state.getString("partial_sha", "")),
-                        "intermediate TV upgrade lost partial");
+                        "intermediate upgrade lost partial");
                 net.resume = true;
                 manager.download();
                 idle(manager);
                 check(net.offsets.equals(Arrays.asList(50L)) && manager.ready()
                         && UpdateManager.sha(manager.verifiedDownload(manager.available)).equals(sha),
-                        "failed 206 resume after intermediate TV upgrade");
+                        "failed 206 resume after intermediate upgrade");
             } finally {
                 manager.setChannel("stable");
                 manager.worker.shutdownNow();
                 net.offsets.clear();
                 net.resume = false;
             }
+        }
+        SharedPreferences cache = ctx.getSharedPreferences("complete", 0);
+        cache.edit().putString("channel", "preview").putString("metadata", net.feed.toString())
+                .putInt("installed_code", code - 2).putString("download_sha", sha).apply();
+        Files.write(new File(folder, "release.apk").toPath(), net.body);
+        UpdateManager restored = new UpdateManager(ctx, cache, net);
+        try {
+            check(restored.ready() && restored.verifiedDownload(restored.available).isFile()
+                    && net.offsets.isEmpty(), "intermediate upgrade lost verified newer APK");
+        } finally {
+            restored.setChannel("stable");
+            restored.worker.shutdownNow();
         }
     }
 
@@ -205,7 +217,7 @@ public final class UpgradeChecks {
         userData(ctx, mobile, true);
         byte[] bytes = Files.readAllBytes(apk.toPath());
         Network net = new Network(feed, bytes, mobile);
-        if (!mobile) intermediateTvUpgrade(ctx, net, code);
+        intermediateUpgrade(ctx, net, code);
         SharedPreferences prefs = ctx.getSharedPreferences("updates", 0);
         prefs.edit().putString("mode", "notify").putString("channel", "preview").apply();
         UpdateManager unsupported = new UpdateManager(ctx, prefs, net, new String[]{"x86_64"});
@@ -222,6 +234,16 @@ public final class UpgradeChecks {
             mgr.check(true);
             idle(mgr);
             check(mgr.available == null && !mgr.ready(), "foreign channel");
+            net.feed = new JSONObject(feed.toString()).put("versionCode", Integer.MAX_VALUE);
+            mgr.check(true);
+            idle(mgr);
+            check(mgr.available == null && !UpdatePolicy.newer(Integer.MAX_VALUE, code),
+                    "reserved installed-version sentinel offered");
+            net.feed = new JSONObject(feed.toString()).put("versionCode", Integer.MAX_VALUE - 1);
+            mgr.check(true);
+            idle(mgr);
+            check(mgr.available != null && mgr.available.code == Integer.MAX_VALUE - 1,
+                    "last usable version rejected");
             net.feed = new JSONObject(feed.toString()).put("versionCode", code - 2);
             mgr.check(true);
             idle(mgr);
@@ -248,6 +270,13 @@ public final class UpgradeChecks {
             reject(ctx, apk, offer, "unrelated signer");
             next.sign(args[3]);
             if (android.os.Build.VERSION.SDK_INT >= 28) {
+                next.versionCodeMajor = 1;
+                reject(ctx, apk, offer, "truncated candidate version");
+                next.versionCodeMajor = 0;
+                current.versionCodeMajor = 1;
+                reject(ctx, apk, offer, "truncated installed version");
+                check(UpdateManager.installedCode(ctx) == Integer.MAX_VALUE, "unsupported installed version");
+                current.versionCodeMajor = 0;
                 next.signingInfo.history = new android.content.pm.Signature[]{
                     new android.content.pm.Signature(args[3]), new android.content.pm.Signature(args[4])};
                 reject(ctx, apk, offer, "only a past certificate matches");

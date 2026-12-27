@@ -138,9 +138,14 @@ final class UpdateManager {
         return Arrays.asList(supportedAbis).contains(release.abi);
     }
 
+    private static long packageCode(PackageInfo info) {
+        return Build.VERSION.SDK_INT >= 28 ? info.getLongVersionCode() : info.versionCode;
+    }
+
     static int installedCode(Context c) {
         try {
-            return c.getPackageManager().getPackageInfo(c.getPackageName(), 0).versionCode;
+            long code = packageCode(c.getPackageManager().getPackageInfo(c.getPackageName(), 0));
+            return code > 0 && code < Integer.MAX_VALUE ? (int) code : Integer.MAX_VALUE;
         } catch (Exception e) {
             return Integer.MAX_VALUE;
         }
@@ -523,8 +528,9 @@ final class UpdateManager {
         if (current == null) throw new PackageStateUnavailable(null);
         if (next == null
                 || !c.getPackageName().equals(next.packageName)
-                || next.versionCode != r.code
-                || next.versionCode <= current.versionCode
+                || packageCode(next) != r.code
+                || packageCode(current) <= 0
+                || packageCode(next) <= packageCode(current)
                 || !r.version.equals(next.versionName)
                 || next.applicationInfo == null
                 || (Build.VERSION.SDK_INT >= 24

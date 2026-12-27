@@ -36,7 +36,8 @@ public class Signature {
     'android/content/pm/PackageInfo': '''
 public class PackageInfo {
     public String packageName, versionName;
-    public int versionCode;
+    public int versionCode, versionCodeMajor;
+    public long getLongVersionCode() { return ((long) versionCodeMajor << 32) | (versionCode & 0xffffffffL); }
     public ApplicationInfo applicationInfo = new ApplicationInfo();
     public Signature[] signatures;
     public SigningInfo signingInfo = new SigningInfo();
