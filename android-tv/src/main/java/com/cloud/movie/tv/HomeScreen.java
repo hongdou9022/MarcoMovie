@@ -1265,8 +1265,7 @@ final class HomeScreen {
             UiCompat.setDefaultFocusHighlightEnabled(filterToggle, false);
             filterToggle.setOnFocusChangeListener((v, f) -> styleFilterToggle(f));
             styleFilterToggle(false);
-            filterToggle.setVisibility(
-                    SourceController.isConfigOrNetdiskSite(site) ? View.GONE : View.VISIBLE);
+            filterToggle.setVisibility(View.GONE);
             LinearLayout.LayoutParams filterSize =
                     new LinearLayout.LayoutParams(-2, a.dp(Math.round(34 * navScale)));
             filterSize.leftMargin = a.dp(10);
@@ -1671,10 +1670,7 @@ final class HomeScreen {
             if (libraryAction.hasFocus()) source.requestFocus();
             libraryAction.setVisibility(View.GONE);
         }
-        if (filterToggle != null) {
-            filterToggle.setVisibility(
-                    SourceController.isConfigOrNetdiskSite(site) ? View.GONE : View.VISIBLE);
-        }
+        updateFilterToggle();
         wireNavigation();
         if (snapshot == null || snapshot.recommendationsPending) loadHome();
         else if (!state.ready && !state.category.isEmpty()) loadCategory(true);
@@ -1932,11 +1928,7 @@ final class HomeScreen {
             source.setText(nextSite.name);
             source.setContentDescription("当前片源：" + nextSite.name + "，按确认键切换");
         }
-        if (filterToggle != null) {
-            filterToggle.setVisibility(
-                    SourceController.isConfigOrNetdiskSite(nextSite) ? View.GONE : View.VISIBLE);
-            updateFilterToggle();
-        }
+        updateFilterToggle();
         if (filters != null) filters.removeAllViews();
         tabs.clear();
         tabIds.clear();
@@ -2578,6 +2570,7 @@ final class HomeScreen {
         busy = true;
         status.setVisibility(View.VISIBLE);
         status.setText("正在整理片单…");
+        if (more.hasFocus() && source.isShown()) source.requestFocus();
         more.setVisibility(View.GONE);
         final int reqGeneration = ticket;
         final int token = ++request;
@@ -2613,25 +2606,7 @@ final class HomeScreen {
                                         }
                                         if (!active() || token != request || reqSite != site)
                                             return;
-                                        busy = false;
-                                        status.setVisibility(View.VISIBLE);
-                                        status.setText("线路响应超时，请重试或切换其他线路");
-                                        more.setText("重新加载");
-                                        more.setVisibility(View.VISIBLE);
-                                        wireNavigation();
-                                        if (pendingSwitchAnchor != null
-                                                && pendingSwitchAnchor.canApplyFocus(
-                                                        ticket,
-                                                        sourceSwitchSerial,
-                                                        site == null ? "" : site.key,
-                                                        hasModalDialogOpen())) {
-                                            alignSwitchAnchorIfActive(true);
-                                        } else if (source != null
-                                                && source.isShown()
-                                                && (pendingSwitchAnchor == null
-                                                        || !pendingSwitchAnchor.userMovedFocus)) {
-                                            source.requestFocus();
-                                        }
+                                        showHomeFailure("线路响应超时，请重试或切换其他线路");
                                     });
                         },
                         LIBRARY_HOME_BUDGET_MS,
@@ -2759,35 +2734,7 @@ final class HomeScreen {
                                             }
                                             if (!active() || token != request || reqSite != site)
                                                 return;
-                                            busy = false;
-                                            status.setText(a.message(e));
-                                            more.setText("重新加载");
-                                            more.setVisibility(View.VISIBLE);
-                                            wireNavigation();
-                                            if (pendingSwitchAnchor != null
-                                                    && pendingSwitchAnchor.canApplyFocus(
-                                                            ticket,
-                                                            sourceSwitchSerial,
-                                                            site == null ? "" : site.key,
-                                                            hasModalDialogOpen())) {
-                                                alignSwitchAnchorIfActive(true);
-                                            } else if (source != null
-                                                    && source.isShown()
-                                                    && (pendingSwitchAnchor == null
-                                                            || !pendingSwitchAnchor
-                                                                    .userMovedFocus)) {
-                                                View curFocus = a.getCurrentFocus();
-                                                boolean focusInLibrary =
-                                                        curFocus == null
-                                                                || curFocus == a.root
-                                                                || sourceLibraryHost == null
-                                                                || isViewInside(
-                                                                        curFocus,
-                                                                        sourceLibraryHost);
-                                                if (focusInLibrary) {
-                                                    source.requestFocus();
-                                                }
-                                            }
+                                            showHomeFailure(a.message(e));
                                         });
                             } finally {
                                 watchdog.cancel(false);
@@ -2795,6 +2742,26 @@ final class HomeScreen {
                             }
                         });
         submittedFuture.set(future);
+    }
+
+    private void showHomeFailure(String message) {
+        busy = false;
+        status.setVisibility(View.VISIBLE);
+        status.setText(message);
+        more.setText("重新加载");
+        more.setVisibility(View.VISIBLE);
+        wireNavigation();
+        if (a.isOwnModalDialogShowing()) return;
+        if (pendingSwitchAnchor != null
+                && pendingSwitchAnchor.canApplyFocus(
+                        ticket, sourceSwitchSerial, site == null ? "" : site.key, false)) {
+            alignSwitchAnchorIfActive(true);
+        } else if (!a.hasUsableHomeFocus()
+                && source != null
+                && source.isShown()
+                && (pendingSwitchAnchor == null || !pendingSwitchAnchor.userMovedFocus)) {
+            source.requestFocus();
+        }
     }
 
     private static void traceSourcePhase(String phase) {
@@ -5914,7 +5881,7 @@ final class HomeScreen {
 
     void updateFilterToggle() {
         if (filterToggle == null || state == null) return;
-        boolean show = !SourceController.isConfigOrNetdiskSite(site);
+        boolean show = snapshot != null && !SourceController.isConfigOrNetdiskSite(site);
         filterToggle.setVisibility(show ? View.VISIBLE : View.GONE);
         if (!show) return;
         String base =
@@ -7272,7 +7239,8 @@ final class HomeScreen {
                     "home-history:0",
                     "home-curated-drama:0",
                     "home-tab:0",
-                    "source-switcher"
+                    "source-switcher",
+                    "home-personal-history"
                 };
         for (String tag : tags) {
             View target = a.root.findViewWithTag(tag);
@@ -7359,7 +7327,7 @@ final class HomeScreen {
         if (sourceLibraryVisible) {
             return tabs.isEmpty() ? source : selectedTab();
         }
-        return null;
+        return personalHistory;
     }
 
     void wireNavigation() {
@@ -7509,7 +7477,9 @@ final class HomeScreen {
         source.setNextFocusUpId(sourceUpId);
         source.setOnKeyListener(
                 historyCards.isEmpty() && aboveHistoryId == View.NO_ID ? revealTopBarOnUp : null);
-        source.setNextFocusDownId(selectedTab().getId());
+        // Until the first category arrives selectedTab() is the source button itself.
+        int libraryDownId = tabs.isEmpty() && more.isShown() ? more.getId() : selectedTab().getId();
+        source.setNextFocusDownId(libraryDownId);
         boolean filterToggleShown = filterToggle != null && filterToggle.isShown();
         if (filterToggleShown) {
             source.setNextFocusRightId(filterToggle.getId());
@@ -7544,7 +7514,7 @@ final class HomeScreen {
         View firstFilterChip = inlineExpanded ? inlineFilters.entryChip(0) : null;
         if (filterToggleShown) {
             filterToggle.setNextFocusDownId(
-                    firstFilterChip != null ? firstFilterChip.getId() : selectedTab().getId());
+                    firstFilterChip != null ? firstFilterChip.getId() : libraryDownId);
         }
         for (int r = 0; r < filters.lines.size(); r++) {
             List<View> line = filters.lines.get(r);
@@ -8300,7 +8270,7 @@ final class HomeScreen {
         final long entryNs =
                 tracePerf ? (a.perfKeyEntryNs > 0L ? a.perfKeyEntryNs : beforeFocusNs) : 0L;
         final String fromTag = tracePerf ? String.valueOf(focus.getTag()) : null;
-        target.requestFocus();
+        if (!target.isEnabled() || !target.requestFocus()) return false;
         final long afterFocusNs = tracePerf ? System.nanoTime() : 0L;
         String tag = String.valueOf(target.getTag());
         if (key == android.view.KeyEvent.KEYCODE_DPAD_UP

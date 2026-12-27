@@ -1551,8 +1551,11 @@ public final class MainActivity extends Activity {
         if (NetdiskCookieSync.recordObservedPluginPref(name)) {
             AppLog.i("CspEngine", "activity opened SharedPreferences: " + name);
         }
-        return CspEngine.wrapObservedSharedPreferences(
-                name, super.getSharedPreferences(name, mode));
+        SharedPreferences file = super.getSharedPreferences(name, mode);
+        if (Build.VERSION.SDK_INT < 26 && Prefs.FILE.equals(name)) {
+            file = TvLibraryPreferences.forFile(file);
+        }
+        return CspEngine.wrapObservedSharedPreferences(name, file);
     }
 
     @Override
@@ -3466,10 +3469,25 @@ public final class MainActivity extends Activity {
      */
     View tvInitialFocus;
 
+    private int homeKeySequence;
+
+    boolean hasUsableHomeFocus() {
+        View focus = getCurrentFocus();
+        return focus != null && focus != root && focus != scroll && focus.isAttachedToWindow()
+                && focus.isShown() && focus.isEnabled() && focus.isFocusable()
+                && !isInsideBlockedDescendant(focus);
+    }
+
     void restore(Screen s) {
+        int page = generation;
+        int keys = homeKeySequence;
         ui.post(
                 () -> {
                     if (current != s) return;
+                    // A refresh can reuse the Screen. Respect navigation since this render.
+                    if (s.home && isTvDevice()
+                            && (generation != page
+                                    || (keys != homeKeySequence && hasUsableHomeFocus()))) return;
                     if (scroll != null && scroll.getScrollY() != s.scroll) {
                         scroll.scrollTo(0, s.scroll);
                         if (homeDock != null && s.home) {
@@ -5241,6 +5259,7 @@ public final class MainActivity extends Activity {
             return searchScreen.handleMenuKey(event);
         }
         if (current != null && current.home) {
+            if (event.getAction() == KeyEvent.ACTION_DOWN) homeKeySequence++;
             int key = event.getKeyCode();
             if (key == KeyEvent.KEYCODE_MENU) {
                 homeKeys.reset();
