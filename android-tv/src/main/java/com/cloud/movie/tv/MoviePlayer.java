@@ -4,6 +4,7 @@ import android.content.Context;
 import android.net.Uri;
 import android.os.Handler;
 import android.os.Looper;
+import android.os.SystemClock;
 import android.view.Surface;
 
 import androidx.media3.common.C;
@@ -13,6 +14,7 @@ import androidx.media3.common.MimeTypes;
 import androidx.media3.common.PlaybackException;
 import androidx.media3.common.Player;
 import androidx.media3.common.VideoSize;
+import androidx.media3.common.util.StuckPlayerException;
 import androidx.media3.common.util.Util;
 import androidx.media3.datasource.DefaultDataSource;
 import androidx.media3.datasource.okhttp.OkHttpDataSource;
@@ -654,6 +656,66 @@ public class MoviePlayer {
 
     private CueListener cueListener;
 
+    // Media3 reports underruns independently of network buffering. Only count a cluster
+    // while the demuxer still has media ahead, in the same preparation and seek.
+    private int bufferedUnderruns, audioRebuffers;
+    boolean audioRecoveryPending;
+    private long firstUnderrunAt, lastUnderrunAt, minBufferedMs;
+    private long underrunStartMs;
+    private boolean stuckPlaying;
+
+    private void observeAudioUnderrun(long now, long positionMs, long bufferedMs) {
+        if (released || android.os.Build.VERSION.SDK_INT > 25 || ijkMode || dv5GlToneMap
+                || !readySent || !loadControl.progressiveVod || !exo.getPlayWhenReady()
+                || exo.getPlaybackSuppressionReason() != Player.PLAYBACK_SUPPRESSION_REASON_NONE
+                || exo.getPlaybackParameters().speed != 1f || exo.getPlayerError() != null
+                || isSeekInFlight() || bufferedMs < 3000 || positionMs < 0) {
+            bufferedUnderruns = 0;
+            return;
+        }
+        androidx.media3.common.Format video = exo.getVideoFormat();
+        androidx.media3.common.Format audio = exo.getAudioFormat();
+        if (video == null || audio == null || hdrVideo || dolbyVisionTrackDetected
+                || !MimeTypes.VIDEO_MP4.equals(video.containerMimeType)
+                || !MimeTypes.VIDEO_H264.equals(video.sampleMimeType)
+                || !MimeTypes.AUDIO_AAC.equals(audio.sampleMimeType)
+                || video.drmInitData != null || audio.drmInitData != null
+                || video.cryptoType != C.CRYPTO_TYPE_NONE || audio.cryptoType != C.CRYPTO_TYPE_NONE) {
+            bufferedUnderruns = 0;
+            return;
+        }
+        if (bufferedUnderruns == 0 || positionMs < underrunStartMs
+                || positionMs - underrunStartMs > 5000 || now - lastUnderrunAt > 5000) {
+            firstUnderrunAt = now;
+            audioRebuffers = 0;
+            minBufferedMs = bufferedMs;
+            underrunStartMs = positionMs;
+            bufferedUnderruns = 0;
+        }
+        lastUnderrunAt = now;
+        minBufferedMs = Math.min(minBufferedMs, bufferedMs);
+        bufferedUnderruns++;
+    }
+
+    // Alternating READY and BUFFERING resets Media3's stuck-playing timer. Require
+    // sustained underruns and repeated rebuffers with ample media at normal speed.
+    boolean hasSustainedAudioUnderruns() {
+        return bufferedUnderruns >= 8 && audioRebuffers >= 8 && minBufferedMs >= 10_000
+                && lastUnderrunAt - firstUnderrunAt >= 20_000;
+    }
+
+    boolean hasBufferedAudioStall(int positionMs, boolean failed) {
+        if (released || positionMs < underrunStartMs || positionMs - underrunStartMs > 5000
+                || lastTlsError || lastHttpStatus != 0) return false;
+        if (failed) return stuckPlaying && bufferedUnderruns >= 3 && minBufferedMs >= 3000;
+        return hasSustainedAudioUnderruns() && SystemClock.elapsedRealtime() - lastUnderrunAt <= 3000
+                && exo.getPlayerError() == null && exo.getPlayWhenReady()
+                && exo.getPlaybackSuppressionReason() == Player.PLAYBACK_SUPPRESSION_REASON_NONE
+                && exo.getPlaybackParameters().speed == 1f && exo.getTotalBufferedDuration() >= 10_000
+                && (exo.getPlaybackState() == Player.STATE_READY
+                        || exo.getPlaybackState() == Player.STATE_BUFFERING);
+    }
+
     protected volatile boolean lastStuckPlayer;
 
     public boolean isLastErrorStuckPlayer() {
@@ -866,6 +928,13 @@ public class MoviePlayer {
                                 }
 
                                 @Override
+                                public void onAudioUnderrun(EventTime time, int bufferSize,
+                                        long bufferSizeMs, long elapsedSinceLastFeedMs) {
+                                    observeAudioUnderrun(time.realtimeMs, time.currentPlaybackPositionMs,
+                                            time.totalBufferedDurationMs);
+                                }
+
+                                @Override
                                 public void onAudioDecoderInitialized(
                                         EventTime time,
                                         String name,
@@ -958,6 +1027,7 @@ public class MoviePlayer {
                                 @Override
                                 public void onPlayWhenReadyChanged(
                                         boolean playWhenReady, int reason) {
+                                    if (!playWhenReady) bufferedUnderruns = 0;
                                     notifyPlayIntent(playWhenReady);
                                 }
 
@@ -984,6 +1054,10 @@ public class MoviePlayer {
                                 public void onPlaybackStateChanged(int state) {
                                     if (released) return;
                                     if (state == Player.STATE_BUFFERING && readySent) {
+                                        if (bufferedUnderruns > 0 && !bufferingActive) {
+                                            minBufferedMs = Math.min(minBufferedMs, exo.getTotalBufferedDuration());
+                                            audioRebuffers++;
+                                        }
                                         notifyBufferingChanged(true, -1);
                                     } else if (state == Player.STATE_READY) {
                                         loadControl.finishInitialTransfer();
@@ -1215,9 +1289,11 @@ public class MoviePlayer {
                                     lastHttpStatus = 0;libraryRetryAfterSeconds=0;
                                     failedOwnedSegment = false;
                                     lastTlsError = PlaybackFailure.isTlsError(error);
-                                    lastStuckPlayer =
-                                            error.errorCode == PlaybackException.ERROR_CODE_TIMEOUT
-                                                    || isStuckPlayerCause(error);
+                                    lastStuckPlayer = isStuckPlayerCause(error);
+                                    stuckPlaying = error.errorCode == PlaybackException.ERROR_CODE_TIMEOUT
+                                            && error.getCause() instanceof StuckPlayerException
+                                            && ((StuckPlayerException) error.getCause()).stuckType
+                                                    == StuckPlayerException.STUCK_PLAYING_NO_PROGRESS;
                                     for (Throwable cause = error;
                                             cause != null;
                                             cause = cause.getCause())
@@ -1627,6 +1703,8 @@ public class MoviePlayer {
                     videoInitFailure.clear();
                     hardwareInitFailed = false;
                     decoderStartupStall.reset();
+                    bufferedUnderruns = 0;
+                    stuckPlaying = lastStuckPlayer = false;
                     main.removeCallbacks(checkDecoderStartup);
                     resetSeekClockState();
                     exoPendingSeekGen = 0L;
@@ -2269,6 +2347,7 @@ public class MoviePlayer {
                     int clamped = Math.max(0, ms);
                     int prePos = milliseconds(exo.getCurrentPosition());
                     loadControl.finishInitialTransfer();
+                    bufferedUnderruns = 0;
                     exoPendingSeekGen = beginSeek(clamped, prePos);
                     exoSeekDiscontinuitySeen = false;
                     exo.seekTo(clamped);
