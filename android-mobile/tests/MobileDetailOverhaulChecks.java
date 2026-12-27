@@ -617,17 +617,21 @@ public final class MobileDetailOverhaulChecks {
                 && MobileSearchPage.deliverRouteBatch(
                         batch, owner, MobileSearchPage.Route.VISIBLE, false, config, 1, 1);
 
-        MobileSearchPage.SearchSession retry = MobileSearchPage.startSession(
-                MobileSearchPage.beginResolution(), session.keyword, false, config, 1, 1, 1, true);
-        AtomicInteger calls = new AtomicInteger();
-        List<Cms.Video> result = retry.cachedRunner((s, q) -> {
-            calls.incrementAndGet();
-            return Collections.emptyList();
-        }).search(site, retry.keyword);
-        check(accepted && session.isComplete() && (expectHit
-                        ? calls.get() == 0 && result.equals(videos)
-                        : calls.get() == 1 && result.isEmpty()),
-                "#4C: " + label + (expectHit ? " reuses the hit" : " fetches again"));
+        // Also read in fuzzy mode so the exact read filter cannot mask an invalid write.
+        for (boolean exact : new boolean[] {true, false}) {
+            MobileSearchPage.SearchSession retry = MobileSearchPage.startSession(
+                    MobileSearchPage.beginResolution(), session.keyword, false, config, 1, 1, 1, exact);
+            AtomicInteger calls = new AtomicInteger();
+            List<Cms.Video> result = retry.cachedRunner((s, q) -> {
+                calls.incrementAndGet();
+                return Collections.emptyList();
+            }).search(site, retry.keyword);
+            check(accepted && session.isComplete() && (expectHit
+                            ? calls.get() == 0 && result.equals(videos)
+                            : calls.get() == 1 && result.isEmpty()),
+                    "#4C: " + label + (expectHit ? " reuses the hit" : " fetches again")
+                            + (exact ? " (exact)" : " (fuzzy)"));
+        }
     }
 
     private static void writeProtoVarint(ByteArrayOutputStream out, long value) {

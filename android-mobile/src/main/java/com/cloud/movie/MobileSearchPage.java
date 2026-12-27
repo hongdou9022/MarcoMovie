@@ -161,7 +161,14 @@ final class MobileSearchPage {
                 CachedSiteVideos cached = SITE_SEARCH_CACHE.get(cacheKey(site));
                 if (cached != null
                         && System.currentTimeMillis() - cached.storedAtMs < SITE_SEARCH_CACHE_TTL_MS) {
-                    return cached.videos;
+                    if (!exactMode) return cached.videos;
+                    // The shared list may contain only fuzzy hits. Keep it for fuzzy searches
+                    // but fetch again if exact filtering would leave this site empty.
+                    for (Cms.Video video : cached.videos) {
+                        if (SearchRanking.isExactTitleMatch(video.title, keyword)) {
+                            return cached.videos;
+                        }
+                    }
                 }
                 try {
                     return fetch.search(site, query);

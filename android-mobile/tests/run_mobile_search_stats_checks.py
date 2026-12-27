@@ -136,9 +136,12 @@ class SourceController {
 class MobileSearchPage {
     PAGE_METHODS
     static SearchSession start(MainActivity a,List<Cms.Site> sites,String q,long perSourceTimeoutMs){
+        return start(a,sites,q,perSourceTimeoutMs,true);
+    }
+    static SearchSession start(MainActivity a,List<Cms.Site> sites,String q,long perSourceTimeoutMs,boolean exact){
         MainActivity.Screen owner=a.current;
         long token=beginResolution();
-        SearchSession session=startSession(token,q,false,a.config,a.engineEpoch,a.generation,sites.size(),true);
+        SearchSession session=startSession(token,q,false,a.config,a.engineEpoch,a.generation,sites.size(),exact);
         session.bind(owner,token,a.generation,()->{});
         long sessionTimeoutMs=6000;
         int poolCap=4;
@@ -213,8 +216,11 @@ class Check {
         return data.has(site.key)?data.getJSONObject(site.key).optInt("f"):0;
     }
     static MobileSearchPage.SearchSession dispatch(Cms.Site s,String q,Callable<String> reply)throws Exception{
+        return dispatch(s,q,reply,true);
+    }
+    static MobileSearchPage.SearchSession dispatch(Cms.Site s,String q,Callable<String> reply,boolean exact)throws Exception{
         SourceController.reply=reply;
-        MobileSearchPage.SearchSession session=MobileSearchPage.start(a,Collections.singletonList(s),q,2500);
+        MobileSearchPage.SearchSession session=MobileSearchPage.start(a,Collections.singletonList(s),q,2500,exact);
         a.ui.next().run();
         check(session.isComplete(),"accepted");
         return session;
@@ -330,6 +336,38 @@ class Check {
         a.net=null;
         retryWithCards("unknown-ok",Check::hit,0,true);
     }
+    static void modeChecks()throws Exception{
+        String q="验证码影片";
+        String sequel="{\"list\":[{\"vod_id\":\"sequel\",\"vod_name\":\"验证码影片2\"}]}";
+        Cms.Site s=site("fuzzy-only");
+        int before=SourceController.calls.get();
+        check(dispatch(s,q,()->sequel,false).hasHits(),"fuzzy search keeps sequel");
+        check(!dispatch(s,q,()->sequel).hasHits() && SourceController.calls.get()==before+2,
+                "exact search fetches when only a sequel is cached");
+        check(dispatch(s,q,Check::hit).hasHits() && SourceController.calls.get()==before+3,
+                "second exact search finds a newly available title");
+        check(dispatch(s,q,Check::empty).hasHits() && SourceController.calls.get()==before+3,
+                "exact hit replaces fuzzy-only cache");
+        MobileSearchStats.Row row=read(s);
+        check(row.hits==2 && row.empty==1 && row.total()==3,"only real mode-switch requests count");
+
+        Cms.Site kept=site("keep-fuzzy");
+        before=SourceController.calls.get();
+        check(dispatch(kept,q,()->sequel,false).hasHits(),"seed fuzzy-only list");
+        check(!dispatch(kept,q,Check::empty).hasHits(),"exact refresh is empty");
+        check(dispatch(kept,q,Check::empty,false).hasHits() && SourceController.calls.get()==before+2
+                && read(kept).empty==1,"empty exact refresh leaves useful fuzzy results intact");
+
+        Cms.Site both=site("mixed-titles");
+        JSONObject mixed=new JSONObject(sequel);
+        mixed.getJSONArray("list").put(new JSONObject(hit()).getJSONArray("list").get(0));
+        before=SourceController.calls.get();
+        check(dispatch(both,q,mixed::toString,false).snapshotHits().size()==2,"fuzzy has both titles");
+        check(dispatch(both,q,Check::empty).snapshotHits().size()==1,"exact keeps only matching card");
+        check(dispatch(both,q,Check::empty,false).snapshotHits().size()==2
+                && SourceController.calls.get()==before+1 && read(both).total()==1,
+                "switching modes reuses the complete list when an exact hit is present");
+    }
     static void mixed()throws Exception{
         List<Cms.Site> sites=new ArrayList<>();
         org.json.JSONArray items=new org.json.JSONArray();
@@ -443,7 +481,7 @@ class Check {
         check(!new MobileSearchStats(a).current(),"private scope");
         a.privateMode=false;a.net=null;
         check(!new MobileSearchStats(a).current(),"unknown connection");
-        a.net="private-network";integrated();cacheChecks();
+        a.net="private-network";integrated();cacheChecks();modeChecks();
         a.net="large-catalog";
         MobileSearchStats many=new MobileSearchStats(a);
         Cms.Site last=null;
