@@ -1,0 +1,472 @@
+package com.cloud.movie.tv;
+
+import java.util.*;
+import java.util.concurrent.*;
+
+/** Controlled page transitions, source and view tree. The runner inserts the production methods. */
+public class HomeReturnProbe {
+    static int checks;
+    static void check(boolean ok, String why) {
+        if (!ok) throw new AssertionError(why);
+        checks++;
+    }
+    static class Clock {
+        static long now = 100000;
+        static long elapsedRealtime() {return now;}
+    }
+    static class Timer extends FutureTask<Void> implements ScheduledFuture<Void> {
+        Timer(Runnable task) {super(task, null);}
+        public long getDelay(TimeUnit unit) {return 0;}
+        public int compareTo(Delayed other) {return 0;}
+    }
+    static class Queue {
+        Deque<Runnable> work = new ArrayDeque<>();
+        void post(Runnable r) {work.add(r);}
+        void postDelayed(Runnable r, long delay) {post(r);}
+        void removeCallbacks(Runnable r) {work.remove(r);}
+        void drain() {
+            for (int i=0; !work.isEmpty(); i++) {
+                if (i>=15) throw new AssertionError("unbounded queue");
+                work.remove().run();
+            }
+        }
+    }
+    static class View {
+        static final int VISIBLE=0, GONE=8;
+        static View focus;
+        int visibility=VISIBLE, y;
+        String tag, text="";
+        boolean enabled=true, attached=true;
+        View parent;
+        Map<String,View> children = new HashMap<>();
+        View(View p, String name) {
+            parent=p; tag=name;
+            for (; p!=null; p=p.parent) p.children.put(name, this);
+        }
+        View getParent(){return parent;}
+        String getTag(){return tag;}
+        View findViewWithTag(String s){return children.get(s);}
+        boolean isShown(){return attached && visibility==VISIBLE && (parent==null || parent.isShown());}
+        boolean isEnabled(){return enabled;}
+        boolean isFocusable(){return enabled;}
+        boolean isAttachedToWindow(){return attached;}
+        boolean hasFocus(){return focus==this;}
+        boolean requestFocus(){focus=this; return true;}
+        void setVisibility(int v){visibility=v;}
+        int getVisibility(){return visibility;}
+        int getScrollY(){return y;}
+        void scrollTo(int x, int y){this.y=y;}
+        void setText(String label){text=label;}
+        String getText(){return text;}
+        void postDelayed(Runnable r,long delay){}
+        void postOnAnimation(Runnable r){r.run();}
+        void syncScrollYImmediate(int sy){}
+    }
+    static class Cms {
+        static class Site {String key="line", api="fixture.test";}
+        static class Category {String id;}
+        static class Video {}
+        static class Listing {List<Video> videos=new ArrayList<>(); int pageCount=1;}
+        static List<Category> categories(String raw){return new ArrayList<>();}
+        static Listing listing(String raw){return new Listing();}
+    }
+    static class CloudTvManagedSites {
+        static boolean managed(MainActivity a, Cms.Site s){return a.authorized && !a.privateMode;}
+    }
+    static class TvWebsiteSources {
+        static boolean valid(MainActivity a,Cms.Site s){return a.installed==s && a.allowed;}
+    }
+    static class Prefs {
+        static final String LOADING_SITE="guard", SELECTED_SITE="site";
+        String selected="line", guard="";
+        String getString(String key,String fallback){return selected;}
+        Prefs edit(){return this;}
+        Prefs putString(String key,String value){guard=value; return this;}
+        void apply(){}
+    }
+    static class Screen {
+        Runnable render;
+        String focus="nav-settings", explicitlySelectedHomeSite;
+        int scroll=317;
+        boolean home=true;
+        HomeReturnProbe retainedHome;
+        State homeState;
+    }
+    static class MainActivity {
+        static class Screen extends HomeReturnProbe.Screen {
+            Screen(){}
+            Screen(Runnable home){}
+        }
+        int reopened;
+        void home(){reopened++;}
+        void open(Screen page,boolean back){reopened++;}
+        static final long TV_STARTUP_QUIET_WINDOW_MS=1000;
+        Screen current=new Screen();
+        Queue ui=new Queue(), pages=new Queue();
+        int generation=1, engineEpoch=1, submitted;
+        int width=1280, height=720;
+        float fontScale=1;
+        boolean privateMode, reduced=true, authorized=true, allowed=true, modal, finishing;
+        Cms.Site installed;
+        final Prefs prefs=new Prefs();
+        String crashRecoveredDeferredSite="";
+        View root,body,scroll,homeDock,autoFocus;
+        HomeAmbient homeAmbient;
+        final Map<String,Snapshot> homeData=new HashMap<>();
+        HomeSourceSwitchAnchor.LoadingGuardTracker loadingGuard=new HomeSourceSwitchAnchor.LoadingGuardTracker();
+        boolean isTvDevice(){return true;}
+        boolean isFinishing(){return finishing;}
+        boolean isDestroyed(){return false;}
+        int windowWidth(){return width;}
+        int windowHeight(){return height;}
+        MainActivity getResources(){return this;}
+        MainActivity getConfiguration(){return this;}
+        void preparePage(boolean home){generation++; current.home=home;}
+        void presentRoot(View root, boolean keep){root.attached=true;}
+        long beginColdStartupTask(String reason){return 1L;}
+        void endColdStartupTask(String reason,long start,long t){}
+        boolean isRecentlyInteracting(long t){return false;}
+        boolean isOwnModalDialogShowing(){return modal;}
+        View getCurrentFocus(){return View.focus;}
+        boolean hasUsableHomeFocus(){return View.focus!=null && View.focus.isShown();}
+        static View findVisibleFocusableByTag(View root, String s){return null;}
+        List<WatchHistory.Entry> displayWatchHistory(){return new ArrayList<>();}
+        String message(Throwable t){return t.getMessage();}
+        Executor worker=Runnable::run;
+        Future<?> submitPage(Runnable r){
+            submitted++;
+            FutureTask<Void> f=new FutureTask<>(r,null);
+            pages.post(f); return f;
+        }
+    }
+    static class WatchHistory {static class Entry {}}
+    static class ViewingLibrary {
+        static List<WatchHistory.Entry> continuing(MainActivity a,List<WatchHistory.Entry> list){return list;}
+    }
+    static class TvHomeSections {
+        static final int ID_CONTINUE_WATCHING=0, ID_HOT_DRAMAS=1;
+        static boolean isVisible(MainActivity a,int id){return true;}
+        static boolean shouldExpandContinueWatchingFullRow(boolean h,boolean d,boolean has){return false;}
+        static int maxContinueWatchingCards(boolean e){return 2;}
+    }
+    static class TvCuratedHome {
+        static class Catalog {boolean live;}
+        interface Callback {void loaded(Catalog c);}
+        static boolean isMemoryCatalogStale(){return false;}
+        static boolean sameCatalogVisuals(Catalog a,Catalog b){return false;}
+        static void loadAsync(MainActivity a,Callback cb){}
+    }
+    static class HomeAmbient {
+        void setNavigationPaused(boolean b){} void setStagePaused(boolean b){}
+        void setScrollReveal(float r){} static float computeScrollReveal(int y,int h){return 0;}
+    }
+    static class PlaybackControls {static void resetTvSessionSpeed(){}}
+    static class SourceController {static boolean isConfigOrNetdiskSite(Cms.Site s){return false;}}
+    static class RequestScope {
+        static void configureSearchBudget(long ms,boolean b){}
+        static void checkCurrent(){}
+        static void submit(Executor worker,Runnable r){worker.execute(r);}
+        static long remainingBudgetMs(){return 0;}
+    }
+    static class SourceGate {static void markWedged(Thread t){}}
+    static class AppLog {static void w(String tag,String text,Throwable e){}}
+    static class SourceEngine {
+        String homeVideos(){return "";}
+        String category(String name,int page){return "";}
+    }
+
+    final MainActivity a=new MainActivity();
+    MainActivity.Screen owner=a.current;
+    boolean awaitingLibraryOpen;
+    long retryLibraryAtMs;
+    // COOLDOWN
+    Cms.Site site=new Cms.Site();
+    State state=new State(site.key);
+    Snapshot snapshot;
+    View retainedRoot=new View(null,"root"), retainedScroll=new View(retainedRoot,"scroll"),
+         retainedBody=new View(retainedScroll,"body"), retainedDock=new View(retainedRoot,"nav-settings"),
+         sourceLibraryHost=new View(retainedBody,"host"), source=new View(sourceLibraryHost,"source-switcher"),
+         libraryAction=new View(sourceLibraryHost,"home-open-source-library"),
+         more=new View(sourceLibraryHost,"home-load-more"), status=new View(sourceLibraryHost,"status"),
+         filterToggle=new View(sourceLibraryHost,"filters"), earlier=new View(sourceLibraryHost,"earlier"), content=new View(sourceLibraryHost,"grid"),
+         curatedHost=new View(retainedBody,"curated"), curatedFirstShelfHost=curatedHost,
+         personalHistory=new View(retainedBody,"history"), other=new View(retainedRoot,"other");
+    int retainedWidth=a.width, retainedHeight=a.height, retainedEngineEpoch=a.engineEpoch;
+    float retainedFontScale=a.fontScale;
+    Map<String,String> style=new HashMap<>(), retainedAppearance=new HashMap<>();
+    Map<String,String> appearance(){return new HashMap<>(style);}
+    HomeAmbient ambient;
+    TvCuratedHome.Catalog curatedCatalog=new TvCuratedHome.Catalog();
+    String lastCuratedHistorySig="", pendingFocus;
+    HomeSourceSwitchAnchor pendingSwitchAnchor;
+    int sourceSwitchSerial, gridEpoch, ticket=1, request, curatedHeroHeightPx, COLUMNS=5;
+    int historyChanges, wires, renders, categoryLoads, writes;
+    boolean categoryFirst;
+    static class Inline {void render(){}}
+    Inline inlineFilters;
+    static final long LIBRARY_SILENT_REFRESH_BUDGET_MS=10000;
+    boolean busy, navigationBusy, viewportPostersDeferred, fail, pendingAutoLoadMoreOnSettle;
+    Runnable pendingAutoOpenLibrary, pendingTabSwitch;
+    ScheduledFuture<?> activeLoadWatchdog;
+    List<List<View>> rows=new ArrayList<>();
+    HomeReturnProbe backfillState=this, LIBRARY_WATCHDOG=this;
+    static final long LIBRARY_HOME_BUDGET_MS=14000, LIBRARY_HOME_VIDEOS_PROBE_MS=4000;
+    Timer schedule(Runnable task,long delay,TimeUnit u){return new Timer(task);}
+    boolean consumeForResume(){return false;}
+    void completeColdMovieShelf(){} void historySection(){}
+    boolean greenHomeRecommendations(){return false;}
+    List<View> selectCuratedDramas(TvCuratedHome.Catalog c,boolean green){return new ArrayList<>();}
+    List<WatchHistory.Entry> selectCuratedRecentHistory(List<WatchHistory.Entry> l,boolean p,int n){return l;}
+    String buildCuratedHistorySignature(List<WatchHistory.Entry> entries){return "changed";}
+    void renderCuratedFirstShelfRow(TvCuratedHome.Catalog c){historyChanges++;lastCuratedHistorySig="S:changed";}
+    void renderCuratedSection(TvCuratedHome.Catalog c){}
+    void cancelGrid(){gridEpoch++;}
+    void appendCards(int drawn,int epoch,boolean append){}
+    void resumeVisibleMissingPosters(View root){} void resumeMissingPosters(View root){}
+    void syncBackdropScrollState(int sy){}
+    void wireNavigation(){wires++;}
+    void alignSwitchAnchorIfActive(boolean b){}
+    boolean hasModalDialogOpen(){return a.modal;}
+    void detachPendingAnchorLayoutListener(){}
+    View firstVisibleCuratedFocusTarget(){return personalHistory;}
+    int windowEnd(){return state.videos.size();}
+    void showWindow(int n){throw new AssertionError("unexpected paging");}
+    int windowSize(){return 120;}
+    void updateFilterToggle(){}
+    void enqueuePostNavigationUi(Runnable r){a.ui.post(r);}
+    boolean sameSnapshotContent(Snapshot from,Snapshot to){return false;}
+    void loadCategory(boolean first){categoryLoads++;categoryFirst=first;busy=true;request++;}
+    void traceSourcePhase(String name){}
+    void clean(List<Cms.Video> videos){}
+    void commitLoadingSite(MainActivity a,String key){}
+    boolean deferPluginLibrary(boolean h,boolean s,Cms.Site site){return false;}
+    void writeDiskSnapshot(MainActivity a,String key,Snapshot data){writes++;}
+    SourceEngine libraryEngine(Cms.Site site){return new SourceEngine();}
+    String libraryHome(SourceEngine e){if(fail)throw new IllegalStateException("offline");return "test";}
+    Cms.Listing parseHomeListing(String raw){Cms.Listing l=new Cms.Listing();l.videos.add(new Cms.Video());return l;}
+    void renderSnapshot(){renders++;state.snapshot=snapshot;state.ready=true;status.setVisibility(View.GONE);}
+
+    HomeReturnProbe(){
+        state.engineEpoch=retainedEngineEpoch;
+        a.installed=site; a.current.homeState=state;
+        // RETAIN
+        a.root=retainedRoot; a.scroll=retainedScroll; a.body=retainedBody;
+        more.setVisibility(View.GONE); libraryAction.setVisibility(View.GONE);
+        retainedDock.requestFocus();
+    }
+    void leave(){
+        // A page change cancels its Future. Queued UI callbacks can still arrive.
+        for (Runnable page:a.pages.work) ((Future<?>)page).cancel(true);
+        a.generation++;
+        a.root=new View(null,"settings");
+        a.root.requestFocus();
+        retainedScroll.y=0;
+    }
+    void settle(){a.pages.drain(); a.ui.drain();}
+    void clickMore(){
+        // RETRY
+    }
+    void offline(){
+        fail=true;loadHome();settle();
+        check(!busy && !state.ready && more.isShown() && "offline".equals(status.text),"failure fixture");
+    }
+    void savedCategory(boolean ready) {
+        snapshot=state.snapshot=new Snapshot(new ArrayList<>(),new ArrayList<>(),"",3);
+        state.category="chosen"; state.selectedFilters.put("year","2024");
+        state.ready=ready;
+        state.page=ready?2:1;
+        state.pages=3;
+        busy=true; activeLoadWatchdog=new Timer(()->{});
+    }
+    // METHODS
+
+    static void recovery() {
+        HomeReturnProbe h=new HomeReturnProbe();
+        h.offline();
+        Clock.now+=29999;
+        h.leave(); check(h.resume(),"cooldown return"); h.a.ui.drain();
+        check(h.a.submitted==1 && h.more.isShown(),"no early recovery");
+        Clock.now++;
+        h.fail=false;
+        h.leave();check(h.resume(),"reconnect");
+        check(h.more.isShown() && h.a.submitted==1,"visible retry before delayed dispatch");
+        h.a.ui.drain(); h.settle();
+        check(h.a.submitted==2 && h.state.ready && h.retainedDock.hasFocus(),"one recovery after cooldown");
+
+        h=new HomeReturnProbe();h.offline();Clock.now+=31000;
+        h.owner.focus=h.more.tag;
+        h.leave();check(h.resume(),"return to retry");h.a.ui.drain();
+        check(h.more.hasFocus() && h.a.submitted==1,"preserve retry focus");
+        h.owner.focus=h.retainedDock.tag;
+        h.leave();check(h.resume(),"return before key");h.more.requestFocus();h.a.ui.drain();
+        check(h.more.hasFocus() && h.a.submitted==1,"do not hide newly focused retry");
+        h.leave();check(h.resume(),"manual beats scheduled");h.clickMore();h.a.ui.drain();
+        check(h.busy && h.a.submitted==2,"do not double-submit");
+
+        h=new HomeReturnProbe();h.loadHome();h.leave();
+        check(h.resume(),"interrupted");h.a.ui.drain();
+        check(h.busy && h.a.submitted==2,"one replacement request");
+        for(int i=0;i<3;i++){h.leave();check(h.resume(),"interrupted repeat");h.a.ui.drain();}
+        check(!h.busy && h.a.submitted==2 && h.more.isShown(),"bounded cancellation fallback");
+        h.clickMore();h.settle();
+        check(h.state.ready && h.a.submitted==3 && h.a.prefs.guard.isEmpty(),"recover from fallback");
+
+        h=new HomeReturnProbe();h.loadHome();((Timer)h.activeLoadWatchdog).run();h.settle();
+        check(h.more.isShown() && !h.busy && h.status.text.contains("超时"),"watchdog");
+        h.leave();check(h.resume(),"timeout return");h.a.ui.drain();
+        check(h.a.submitted==1 && h.more.isShown() && h.retainedDock.hasFocus(),"timeout cooldown");
+        h=new HomeReturnProbe();h.scheduleAutoOpenSourceLibrary();h.leave();h.a.ui.drain();
+        check(h.resume(),"expired unstarted deferred open");
+        h.a.modal=true;h.triggerAutoOpenSourceLibraryNow();h.a.modal=false;
+        h.a.ui.drain();h.settle();
+        check(h.a.submitted==1 && h.state.ready,"modal does not consume deferred open");
+
+        h=new HomeReturnProbe();h.a.crashRecoveredDeferredSite=h.site.key;h.offerSourceLibrary();
+        h.leave();check(h.resume(),"crash recovery manual");h.a.ui.drain();
+        check(h.libraryAction.isShown() && h.a.submitted==0,"no automatic plugin restart");
+        h.openSourceLibrary();h.settle();
+        check(h.state.ready && h.a.crashRecoveredDeferredSite.isEmpty(),"user opens source");
+        h=new HomeReturnProbe();h.sourceLibraryHost.visibility=View.GONE;h.leave();
+        check(h.resume() && h.a.submitted==0 && h.pendingAutoOpenLibrary==null,"hidden library");
+        h=new HomeReturnProbe();h.savedCategory(false);h.snapshot.recommendationsPending=true;
+        h.leave();check(h.resume(),"partial snapshot / interrupted manual category");h.a.ui.drain();
+        check(h.categoryLoads==1 && h.categoryFirst && h.a.submitted==0
+                && "chosen".equals(h.state.category) && "2024".equals(h.state.selectedFilters.get("year")),
+                "resume selected category with filters, not home");
+        h=new HomeReturnProbe();h.savedCategory(false);h.leave();check(h.resume(),"category interrupted");
+        h.leave();check(h.resume(),"category interrupted again");
+        h.a.ui.drain();
+        check(h.categoryLoads==1 && h.categoryFirst && h.a.submitted==0,"one category recovery");
+        h=new HomeReturnProbe();h.savedCategory(true);h.leave();
+        check(h.resume(),"interrupted pagination");h.a.ui.drain();
+        check(h.state.ready && h.state.categoryFailed && h.more.isShown() && !h.busy
+                && h.state.page==2 && h.categoryLoads==0,"previous page retained with retry");
+        h.clickMore();check(h.categoryLoads==1 && !h.categoryFirst,"retry next page");
+    }
+
+    static void stale() {
+        HomeReturnProbe h=new HomeReturnProbe();
+        h.site.api="mock";h.a.reduced=false;
+        h.loadHome(); h.a.pages.drain(); // success already posted
+        h.leave();check(h.resume(),"return with queued old success");
+        h.a.ui.drain();
+        check(h.busy && h.renders==0 && h.writes==0 && h.a.homeData.isEmpty(),"old result dropped");
+        h.settle();check(h.renders==1 && h.writes==1 && h.state.ready,"current result accepted");
+        Snapshot saved=h.snapshot;
+        h.refreshHomeSilently();h.leave();check(h.resume(),"return during silent refresh");
+        h.a.ui.drain();
+        check(h.snapshot==saved && h.a.homeData.get(h.site.key)==saved && h.writes==1,"old silent result dropped");
+        h.refreshHomeSilently();h.a.ui.drain();
+        check(h.snapshot!=saved && h.writes==2,"current silent refresh accepted");
+
+        h=new HomeReturnProbe();h.loadHome();
+        Timer oldDeadline=(Timer)h.activeLoadWatchdog;
+        h.leave();check(h.resume(),"old deadline survives interruption");
+        h.triggerAutoOpenSourceLibraryNow();
+        oldDeadline.run();
+        h.a.ui.drain();
+        check(!oldDeadline.isCancelled() && h.busy && h.a.loadingGuard.isOwner(h.site.key,h.ticket,h.request)
+                && !h.more.isShown(),"late deadline cannot clear new load");
+        h=new HomeReturnProbe();h.loadHome();((Timer)h.activeLoadWatchdog).run();
+        h.leave();check(h.resume(),"queued old timeout");
+        h.triggerAutoOpenSourceLibraryNow();
+        h.a.ui.drain();
+        check(h.busy && h.a.loadingGuard.isOwner(h.site.key,h.ticket,h.request)
+                && !h.more.isShown(),"stale timeout cannot clear new load");
+        h.settle();check(h.renders==1 && h.state.ready,"late timeout rejected");
+
+        h=new HomeReturnProbe();h.fail=true;h.loadHome();h.a.pages.drain();h.leave();
+        check(h.resume(),"queued old failure");
+        h.fail=false;h.a.ui.drain();h.settle();
+        check(h.state.ready && !h.more.isShown(),"late failure rejected");
+        h=new HomeReturnProbe();h.offline();h.leave();h.a.installed=new Cms.Site();
+        check(!h.resume(),"replacement catalog");
+        h.owner.render.run();check(h.a.reopened==1,"rebuild uses the current website catalog");
+        h=new HomeReturnProbe();h.loadHome();h.a.pages.drain();h.a.installed=new Cms.Site();h.a.ui.drain();
+        check(h.renders==0 && h.a.homeData.isEmpty(),"replaced source result");
+        h=new HomeReturnProbe();h.loadHome();h.a.pages.drain();h.a.authorized=false;h.a.ui.drain();
+        check(h.renders==0 && h.a.homeData.isEmpty(),"revoked account result");
+        h=new HomeReturnProbe();h.loadHome();h.a.pages.drain();h.a.engineEpoch++;h.a.ui.drain();
+        check(h.renders==0 && !h.busy && h.more.isShown(),"engine change cannot leave spinner");
+        h.clickMore();
+        check(h.a.reopened==1 && h.a.submitted==1,"stale retry re-resolves website selection");
+        h=new HomeReturnProbe();h.scheduleAutoOpenSourceLibrary();
+        h.a.prefs.selected="elsewhere";h.a.ui.drain();
+        check(h.a.submitted==0,"deferred dispatch rechecks selection");
+
+        h=new HomeReturnProbe();h.offline();h.restoreFocus();h.leave();
+        check(h.resume(),"stale focus return");h.retainedScroll.y=413;
+        h.a.ui.drain();check(h.retainedScroll.y==413,"old focus callback cannot change scroll");
+        h.restoreFocus();h.other.requestFocus();h.a.ui.drain();
+        check(h.other.hasFocus() && h.retainedScroll.y==413,"respect newer navigation");
+    }
+
+    interface Change {void apply(HomeReturnProbe h);}
+    static void reject(String name,Change change) {
+        HomeReturnProbe h=new HomeReturnProbe(); h.offline(); h.leave(); change.apply(h);
+        View old=h.a.root; int page=h.a.generation;
+        check(!h.resume() && h.a.root==old && h.a.generation==page && h.a.submitted==1,name);
+    }
+    static void invalid() {
+        reject("empty shell",h->h.more.visibility=View.GONE);
+        reject("unknown loading state",h->h.retryLibraryAtMs=0);
+        reject("unrenderable snapshot",h->h.snapshot=h.state.snapshot=new Snapshot(null,null,"",1));
+        reject("retry unavailable",h->h.more.enabled=false);
+        reject("missing source",h->h.source.parent=null);
+        reject("orphan scroll",h->h.retainedScroll.parent=null);
+        reject("unknown busy",h->{h.busy=true;h.activeLoadWatchdog=null;});
+        reject("hidden with no content",h->{h.sourceLibraryHost.visibility=View.GONE;h.personalHistory.enabled=false;});
+        reject("new screen",h->{h.a.current=new MainActivity.Screen();h.a.current.retainedHome=h;h.a.current.homeState=h.state;});
+        reject("non-home",h->h.owner.home=false);
+        reject("owner replaced",h->h.owner.retainedHome=null);
+        reject("state replaced",h->h.owner.homeState=new State(h.site.key));
+        reject("snapshot replaced",h->h.state.snapshot=new Snapshot(null,null,"",1));
+        reject("explicit selection",h->h.owner.explicitlySelectedHomeSite=h.site.key);
+        reject("selection",h->h.a.prefs.selected="second");
+        reject("same key / new subscription",h->h.a.installed=new Cms.Site());
+        reject("revoked",h->h.a.allowed=false);
+        reject("account",h->h.a.authorized=false);
+        reject("private",h->h.a.privateMode=true);
+        reject("finishing",h->h.a.finishing=true);
+        reject("engine",h->h.a.engineEpoch++);
+        reject("width",h->h.a.width++);
+        reject("height",h->h.a.height++);
+        reject("scale",h->h.a.fontScale=1.1f);
+        reject("theme",h->h.style.put("theme","new"));
+        reject("navigation",h->h.style.put("tv_nav_custom","new"));
+        reject("sections",h->h.style.put("tv_home_sections","new"));
+    }
+
+    public static void main(String[] args) {
+        HomeReturnProbe h=new HomeReturnProbe();
+        h.loadHome(); h.settle(); h.leave();
+        check(h.resume() && h.a.root==h.retainedRoot && h.a.submitted==1, "ready fast path");
+        check(h.retainedDock.hasFocus() && h.retainedScroll.y==317 && h.historyChanges==1,"ready focus/history");
+        boolean base="base".equals(args[0]);
+        for (int mode=0; mode<3; mode++) {
+            h=new HomeReturnProbe();
+            if (mode==0) h.offline();
+            if (mode==1) h.loadHome();
+            if (mode==2) h.scheduleAutoOpenSourceLibrary();
+            h.leave();
+            boolean reused=h.resume();
+            check(reused!=base,"return "+mode+" expected reuse="+!base);
+            System.out.println(args[0]+" "+new String[]{"failed","in-flight","deferred"}[mode]+" reuse="+reused);
+            if (!base) {
+                check(h.a.root==h.retainedRoot && h.retainedDock.hasFocus() && h.retainedScroll.y==317,"focus/scroll");
+                check(h.historyChanges==1,"refresh continue-watching");
+                h.a.ui.drain();h.settle();
+                if (mode==0) check(h.more.isShown() && !h.busy && h.a.submitted==1,"keep retry");
+                else check(h.state.ready && !h.busy && h.a.submitted==(mode==1?2:1),"bounded recovery");
+            }
+        }
+        if(base) return;
+        h=new HomeReturnProbe(); h.offline();
+        for(int i=0;i<3;i++){h.leave();check(h.resume(),"offline return");h.a.ui.drain();}
+        check(h.a.submitted==1 && h.more.isShown() && "offline".equals(h.status.text),"no retry loop");
+        h.more.requestFocus(); h.fail=false; h.clickMore(); h.clickMore(); h.settle();
+        check(h.state.ready && h.a.submitted==2 && h.source.hasFocus(),"manual retry immediately, once");
+        recovery(); stale(); invalid();
+        System.out.println("PASS "+checks+" CT-106 checks");
+    }
+}

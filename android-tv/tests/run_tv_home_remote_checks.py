@@ -27,7 +27,8 @@ def run(before):
     wire = method(home, "void wireNavigation(int firstRow)")
     load = method(home, "void loadHome()")
     timeout = load[load.index("loadHome watchdog timed out"):]
-    timeout = between(timeout, "if (!active() || token != request", "\n                                    });")
+    guard = "if (!active() || token != request" if before else "if (!acceptsLibraryResult("
+    timeout = between(timeout, guard, "\n                                    });")
     # Include the real guard, timeout body, retry action and UI part of loadHome;
     # stop before dispatching any work to an actual source.
     snippets = {
@@ -38,7 +39,12 @@ def run(before):
                 + between(wire, "int aboveGridId =", "if (personalHistory != null && personalFavorites != null)"),
         "HOME": "".join(method(home, name) for name in (
             "View selectedTab()", "View topTarget()", "void updateFilterToggle()", "static boolean navigationKey(")),
-        "FAILURE": "" if before else method(home, "private void showHomeFailure("),
+        "FAILURE": "" if before else (
+            "long retryLibraryAtMs, LIBRARY_RETURN_RETRY_MS = 30000L;\n"
+            + "boolean ensureCurrentLibrary(){return active();}\n"
+            + method(home, "private boolean acceptsLibraryResult(")
+            + method(home, "private void showLibraryRetry(").replace("android.os.SystemClock.elapsedRealtime()", "1L")
+            + method(home, "private void showHomeFailure(")),
         "RESTORE": method(activity, "void restore(") + ("" if before else method(activity, "boolean hasUsableHomeFocus()")),
         "INPUT": between(method(activity, "public boolean dispatchKeyEvent(").split(
             "if (current != null && current.home) {")[-1], "\n", "int key = event.getKeyCode();"),
