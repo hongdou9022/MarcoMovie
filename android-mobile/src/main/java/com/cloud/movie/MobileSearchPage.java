@@ -980,7 +980,7 @@ final class MobileSearchPage {
         return out;
     }
 
-    private static List<Cms.Site> collectAvailableSearchableSites(
+    static List<Cms.Site> collectAvailableSearchableSites(
             MainActivity a, Cms.Config cfg) {
         List<Cms.Site> out = new ArrayList<>();
         if (a == null || cfg == null || cfg.sites == null) return out;
@@ -2536,6 +2536,7 @@ final class MobileSearchPage {
                             new TvSearchContext(a.config, a.privateMode, a.engineEpoch);
                     final boolean filterSpam = false;
                     final String normalizedCacheQuery = SearchRanking.normalizeFuzzyTitle(q);
+                    final MobileSearchStats stats = new MobileSearchStats(a);
 
                     final SearchCoordinator coordinator =
                             new SearchCoordinator(
@@ -2564,15 +2565,9 @@ final class MobileSearchPage {
                                         MainActivity.ACTIVE_EXTENSION_SITE_KEY.set(site.key);
                                         a.beginBackgroundRace();
                                         try {
-                                            List<Cms.Video> vids =
-                                                    Cms.listing(
-                                                                    SourceController.engine(
-                                                                                    a, site,
-                                                                                    searchCtx)
-                                                                            .search(
-                                                                                    query, 1,
-                                                                                    quick))
-                                                            .videos;
+                                            SourceEngine engine = SourceController.engine(a, site, searchCtx);
+                                            List<Cms.Video> vids = stats.measure(site,
+                                                    () -> engine.search(query, 1, quick));
                                             long elapsedMs =
                                                     TimeUnit.NANOSECONDS.toMillis(
                                                             System.nanoTime() - startNs);
@@ -2639,7 +2634,7 @@ final class MobileSearchPage {
                                                             || a.switchingPrivacy) {
                                                         return;
                                                     }
-                                                    deliverRouteBatch(
+                                                    if (deliverRouteBatch(
                                                             session,
                                                             owner,
                                                             route(
@@ -2652,7 +2647,9 @@ final class MobileSearchPage {
                                                             a.engineEpoch,
                                                             a.generation,
                                                             preparedHits,
-                                                            outcome);
+                                                            outcome)) {
+                                                        stats.accept(site, outcome, !preparedHits.isEmpty());
+                                                    }
                                                     if (session.isComplete()) {
                                                         persistSiteStatsIfDue(
                                                                 a.mobilePrefs(),

@@ -948,6 +948,9 @@ final class MobileSettingsScreen {
                         new int[] {4, 6, 10, 14},
                         10,
                         false));
+        searchRows.add(tagged(MobileSectionGroup.navRow(
+                a, MobileIcons.IC_SEARCH, TINT_TEAL, "搜索源统计", "查看与重置",
+                () -> MobileSearchStatsSheet.show(a, sv)), "ms-search-stats"));
         addSection(a, body, "聚合搜索", null, searchRows);
 
         // Collapsible Section ④: 高级与扩展内核 (progressive disclosure)

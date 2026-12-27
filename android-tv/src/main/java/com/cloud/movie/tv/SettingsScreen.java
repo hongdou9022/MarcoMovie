@@ -1016,6 +1016,9 @@ final class SettingsScreen {
                         : "当前：" + epgAddr,
                 "settings-live-epg",
                 () -> SourceController.showEpgDialog(a));
+        tvSectionHeader("聚合搜索");
+        link("搜索源统计", "查看本机当前账号与连接的响应、命中和耗时", "setting-search-stats",
+                () -> TvSearchStatsDialog.show(a, () -> tvSelectedCategory == TV_CAT_SOURCES));
         Runnable buildAdvancedRows =
                 () -> {
                     tvSectionHeader("高级");

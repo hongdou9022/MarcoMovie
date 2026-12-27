@@ -4069,7 +4069,10 @@ public final class Cms {
             }
             return l;
         }
-        JSONObject o = new JSONObject(json);
+        return jsonListing(new JSONObject(json));
+    }
+
+    static Listing jsonListing(JSONObject o) throws Exception {
         if (!o.has("list") && o.optJSONObject("data") != null) {
             o = o.getJSONObject("data");
         }

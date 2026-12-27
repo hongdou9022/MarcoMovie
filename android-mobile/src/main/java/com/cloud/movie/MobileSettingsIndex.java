@@ -93,6 +93,7 @@ final class MobileSettingsIndex {
                 "直播卡顿自动换源超时",
                 "直播 卡顿 缓冲 超时 自动换源 换线 切换 线路 秒数 自定义");
         add(SUB_SOURCES, "ms-search-sidebar", "搜索与直播", "搜索页左侧片源筛选栏", "侧边栏 顶部 搜索 平台");
+        add(SUB_SOURCES, "ms-search-stats", "搜索与直播", "搜索源统计", "片源 响应 成功率 命中 耗时 失败 超时 重置");
         add(SUB_SOURCES, "ms-search-threads", "搜索与直播", "聚合搜索并发片源数", "并发 线程 搜索 速度");
         add(SUB_SOURCES, "ms-live-udpxy", "搜索与直播", "组播转单播 (udpxy)", "udpxy rtp 组播 单播 路由器 代理 高级 调试");
         add(SUB_SOURCES, "ms-ext-csp", "搜索与直播", "启用来源扩展", "jar csp 插件 扩展 爬虫 高级 调试");
