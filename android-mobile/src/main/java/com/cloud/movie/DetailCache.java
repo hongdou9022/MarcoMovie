@@ -16,7 +16,10 @@ final class DetailCache {
         final long time;
         final int size;
 
-        Entry(String r, long t, int bytes) {
+        final boolean network;
+
+        Entry(String r, long t, int bytes, boolean network) {
+            this.network = network;
             raw = r;
             time = t;
             size = bytes;
@@ -38,7 +41,8 @@ final class DetailCache {
     synchronized String get(String key) {
         Entry e = entries.get(key);
         if (e == null) return null;
-        if (clock.getAsLong() - e.time >= TTL_MS) {
+        long age = clock.getAsLong() - e.time;
+        if (age < 0 || age >= TTL_MS) {
             entries.remove(key);
             chars -= e.size;
             return null;
@@ -47,9 +51,23 @@ final class DetailCache {
     }
 
     synchronized void put(String key, String raw) {
+        store(key, raw, 0, true);
+    }
+
+    synchronized String networkDetail(String key) {
+        String raw = get(key);
+        return raw != null && entries.get(key).network ? raw : null;
+    }
+
+    synchronized void restore(String key, String raw, long ageMs) {
+        if (ageMs < 0 || ageMs >= TTL_MS || networkDetail(key) != null) return;
+        store(key, raw, ageMs, false);
+    }
+
+    private void store(String key, String raw, long ageMs, boolean network) {
         if (raw == null || (long) raw.length() + key.length() > MAX_CHARS) return;
         int size = raw.length() + key.length();
-        Entry previous = entries.put(key, new Entry(raw, clock.getAsLong(), size));
+        Entry previous = entries.put(key, new Entry(raw, clock.getAsLong() - ageMs, size, network));
         if (previous != null) chars -= previous.size;
         chars += size;
         Iterator<Entry> i = entries.values().iterator();

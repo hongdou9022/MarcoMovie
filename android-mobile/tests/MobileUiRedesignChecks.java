@@ -3254,6 +3254,29 @@ public final class MobileUiRedesignChecks {
                         && MobileBottomSheet.boundedWidth(48, 32, 520) == 36
                         && MobileBottomSheet.boundedWidth(-1, 48, 520) == 0,
                 "Dialog width respects measured cutout, split-screen and landscape bounds");
+        check(MobileSectionGroup.stackValue(158, 90, 86, 10)
+                        && !MobileSectionGroup.stackValue(186, 90, 86, 10)
+                        && MobileSectionGroup.stackValue(186, 90.2f, 86, 10),
+                "CT-64: narrow columns and font changes stack before clipping titles");
+        check(MobileBottomSheet.legacyImeBottom(48, 48) == 0
+                        && MobileBottomSheet.legacyImeBottom(0, 48) == 0
+                        && MobileBottomSheet.legacyImeBottom(260, 48) == 260
+                        && MobileBottomSheet.legacyImeBottom(260, 0) == 260,
+                "CT-64: legacy IME inset covers navigation too");
+        for (int width : new int[]{800, 320, 560, 559, 800}) {
+            boolean card = MobileBottomSheet.shouldUseCenteredSheetCard(width, 640, 1f);
+            check(card == (width >= 560), "CT-64: width-only resize " + width);
+            for (int ime : new int[]{0, 260, 0}) {
+                for (int nav : new int[]{0, 48}) {
+                    int margin = MobileBottomSheet.bottomMargin(card, nav, ime, 16);
+                    int padding = MobileBottomSheet.bottomPadding(card, nav, ime, 16);
+                    check(margin == (card && ime == 0 ? nav + 16 : 0)
+                                    && margin + padding + ime == Math.max(ime, nav) + 16
+                                            + (card && ime == 0 ? 16 : 0),
+                            "CT-64: one keyboard or navigation inset, no stale card gap");
+                }
+            }
+        }
         // Item 1: Safe sheet height & compact subtitle HUD adjuster width
         check(
                 MobileBottomSheet.computeSafeSheetMaxHeightPx(1080, 120, 60)

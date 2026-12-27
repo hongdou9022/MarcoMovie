@@ -628,6 +628,10 @@ final class PlaybackControls {
                                         a.prefs.getInt(Prefs.SUBTITLE_BOTTOM, 24)));
         mountMediaOverlaysInZOrder(
                 a.playbackLayer, danmaku, new FrameLayout.LayoutParams(-1, -1), subtitle, caption);
+        if (host.playerChrome != null) {
+            danmaku.viewport = new DanmuViewport(host.playerChrome.heading, host.playerChrome.dock,
+                    progress, subtitle);
+        }
         DanmuSettingsPanel.DanmuConfig initialDanmuCfg =
                 DanmuSettingsPanel.loadConfig(a, a.isTvDevice());
         lastObservedDanmuServerSignature = danmuServerSignature(initialDanmuCfg);
@@ -3827,6 +3831,7 @@ final class PlaybackControls {
         LinearLayout.LayoutParams swLp = new LinearLayout.LayoutParams(a.dp(46), a.dp(27));
         swLp.leftMargin = a.dp(10);
         row.addView(iosSw, swLp);
+        iosSw.describeRow(row, title);
         MobileMotion.bindPress(row, 0.98f);
         row.setOnClickListener(
                 v -> {
@@ -4812,6 +4817,8 @@ final class PlaybackControls {
                         org.json.JSONObject qObj = qualities.optJSONObject(qChoice);
                         if (qObj != null) {
                             String nextUrl = qObj.optString("url", "");
+                            if (isLiveMode && (a.playbackControls != this
+                                    || !LiveController.ownsLiveAttempt(a, resolved))) return;
                             String qName = qObj.optString("name", "画质 " + (qChoice + 1));
                             if (!nextUrl.isEmpty()) {
                                 int curPos =
@@ -4843,7 +4850,7 @@ final class PlaybackControls {
                                 if (LiveQualityPolicy.isEmbyLiveUrl(nextUrl)) {
                                     if (isLiveMode) {
                                         PlaybackController.syncLiveSessionStream(
-                                                a, nextUrl, nextUrl);
+                                                a, nextUrl, nextUrl, qObj.optInt("_liveStreamIndex", -1));
                                     }
                                     LiveController.playEmbyLiveAsync(
                                             a, site, video, resolved, nextUrl);
@@ -4851,7 +4858,7 @@ final class PlaybackControls {
                                     resolved.url = LocalProxy.rewrite(nextUrl);
                                     if (isLiveMode) {
                                         PlaybackController.syncLiveSessionStream(
-                                                a, nextUrl, resolved.url);
+                                                a, nextUrl, resolved.url, qObj.optInt("_liveStreamIndex", -1));
                                     }
                                     a.playerPage(site, video, resolved);
                                 }
@@ -5238,7 +5245,7 @@ final class PlaybackControls {
         int count = end - start;
         String[] labels = new String[count + 1];
         labels[0] = "切换选集分组（当前 " + (start + 1) + "-" + end + " / 共 " + total + " 集）";
-        int current = episodeIndex();
+        int current = line == a.activeLine ? episodeIndex() : -1;
         int selected = 0;
         for (int i = 0; i < count; i++) {
             int epIndex = start + i;
@@ -5427,6 +5434,8 @@ final class PlaybackControls {
                         org.json.JSONObject qObj = finalQualities.optJSONObject(qChoice);
                         if (qObj != null) {
                             String nextUrl = qObj.optString("url", "");
+                            if (isLiveMode && (a.playbackControls != this
+                                    || !LiveController.ownsLiveAttempt(a, resolved))) return;
                             String qName = qObj.optString("name", "画质 " + (qChoice + 1));
                             if (!nextUrl.isEmpty()) {
                                 int curPos =
@@ -5458,7 +5467,7 @@ final class PlaybackControls {
                                 if (LiveQualityPolicy.isEmbyLiveUrl(nextUrl)) {
                                     if (isLiveMode) {
                                         PlaybackController.syncLiveSessionStream(
-                                                a, nextUrl, nextUrl);
+                                                a, nextUrl, nextUrl, qObj.optInt("_liveStreamIndex", -1));
                                     }
                                     LiveController.playEmbyLiveAsync(
                                             a, site, video, resolved, nextUrl);
@@ -5466,7 +5475,7 @@ final class PlaybackControls {
                                     resolved.url = LocalProxy.rewrite(nextUrl);
                                     if (isLiveMode) {
                                         PlaybackController.syncLiveSessionStream(
-                                                a, nextUrl, resolved.url);
+                                                a, nextUrl, resolved.url, qObj.optInt("_liveStreamIndex", -1));
                                     }
                                     a.playerPage(site, video, resolved);
                                 }
@@ -5486,6 +5495,7 @@ final class PlaybackControls {
                                     } catch (Exception ignored) {
                                     }
                                 }
+                                if (!a.prepared && a.resumeAt > 0) resumePos = a.resumeAt;
                                 if (resumePos <= 0 && a.playingBookmark != null) {
                                     resumePos = Math.max(0, a.playingBookmark.position);
                                 }
@@ -5493,6 +5503,11 @@ final class PlaybackControls {
                             Cms.Episode targetEp =
                                     HistoryResumeMatcher.findMatchingEpisodeForLineSwitch(
                                             video, a.activeLine, a.activeEpisode, line);
+                            if (targetEp == null && !isLiveMode) {
+                                a.toast("该线路没有可确认的同集，请重新选集");
+                                chooseEpisodePage(line, 0);
+                                return;
+                            }
                             if (targetEp == null) {
                                 int n =
                                         Math.min(

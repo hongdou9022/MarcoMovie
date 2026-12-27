@@ -73,7 +73,10 @@ final class PlaybackLineSelection {
 
     static boolean confirmedTransfer(MainActivity a, String oldSite, String oldVod,
             String newSite, String newVod, String oldEpisode, Cms.Line line, Cms.Episode episode) {
-        if (!managedCrossSource(oldSite, newSite)) return true;
+        // A site can list multiple editions under different VOD IDs.
+        boolean differentVod = oldSite != null && oldSite.startsWith("ct@")
+                && oldSite.equals(newSite) && !java.util.Objects.equals(oldVod, newVod);
+        if (!managedCrossSource(oldSite, newSite) && !differentVod) return true;
         if (oldVod == null || newVod == null || episode == null
                 || !sameEpisode(oldEpisode, episode.name)) return false;
         String key = episodeKey(oldEpisode);
@@ -94,7 +97,23 @@ final class PlaybackLineSelection {
     private static final Pattern FEATURE_STREAM = Pattern.compile(
             "(?:hd|bd|dvd|4k|720p|1080p|2160p|蓝光|超清|高清|正片)(?:国语|普通话|粤语|英语|中字|双语|中英双字)?");
     private static final Pattern SPECIAL_LINE = Pattern.compile(
-            "(?i)花絮|预告|片段|片花|先导|特辑|解说|彩蛋|删减|加长|导演剪辑|teaser|preview|trailer");
+            "(?i)花絮|预告|特[别別]篇|番外|片段|片花|先导|特辑|解说|彩蛋|删减|加长|导演剪辑|导演版|精简版|剪辑版|director['’]?s?[ ._-]+cut|extended[ ._-]+cut|teaser|preview|trailer");
+
+    static boolean regularLine(Cms.Line line) {
+        return line != null && regularLabel(line.name);
+    }
+
+    static boolean regularLabel(String raw) {
+        return !SPECIAL_LINE.matcher(String.valueOf(raw)).find()
+                && !SPECIAL_LINE.matcher(TvSeriesScraper.cleanLineDisplayName(raw)).find();
+    }
+
+    // Compare the original labels before TV display cleanup can hide the edition.
+    static boolean compatibleLabels(String saved, String current) {
+        if (saved != null && saved.equalsIgnoreCase(current)) return true;
+        return !SPECIAL_LINE.matcher(String.valueOf(saved)).find()
+                && !SPECIAL_LINE.matcher(String.valueOf(current)).find();
+    }
 
     private static String streamLabel(Cms.Line line) {
         if (line == null || line.episodes == null || line.episodes.size() != 1
@@ -107,12 +126,24 @@ final class PlaybackLineSelection {
         return FEATURE_STREAM.matcher(descriptor).matches() ? descriptor : "";
     }
 
+    // Ordinals alone cannot disambiguate two season-specific lines of the same video.
+    static boolean sameLineEdition(String from, String to, String episode) {
+        if (!regularLabel(from) || !regularLabel(to)) return false;
+        int source = HistoryResumeMatcher.extractExplicitLineSeasonNumber(from);
+        int target = HistoryResumeMatcher.extractExplicitLineSeasonNumber(to);
+        int explicit = HistoryResumeMatcher.extractSeasonNumber(episode);
+        return explicit > 0 ? (source <= 0 || source == explicit) && (target <= 0 || target == explicit)
+                : source == target;
+    }
+
     static Cms.Episode matchBackup(Cms.Video video, Cms.Line current, Cms.Episode original,
             Cms.Line backup) {
         if (video == null || current == null || backup == null || backup == current
                 || !video.lines.contains(backup) || !video.lines.contains(current)) return null;
+        if (original == null || !sameLineEdition(current.name, backup.name, original.name)) return null;
         Cms.Episode exact = matching(backup, original);
-        if (exact != null) return exact;
+        // A fresh detail may reconstruct the selected object between decoder attempts.
+        if (exact != null) return matching(current, original) == null ? null : exact;
         String label = streamLabel(current);
         if (label.isEmpty() || lineKey(current).equals(lineKey(backup))
                 || current.episodes.get(0) != original || !label.equals(streamLabel(backup))) return null;

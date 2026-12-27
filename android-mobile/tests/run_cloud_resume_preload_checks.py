@@ -118,6 +118,7 @@ class ViewingLibrary {
     }
     boolean enabled(){return a.enabled;}
     void schedule(long delay){a.scheduled++;}
+    void schedule(long delay,boolean autoRead){verify(autoRead);schedule(delay);}
     void check() throws IOException {
         if(!a.owner.equals(owner)||generation!=a.generation)throw new IOException();
     }

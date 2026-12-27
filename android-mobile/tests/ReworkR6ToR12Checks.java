@@ -293,7 +293,8 @@ public final class ReworkR6ToR12Checks {
 
         // Subsequent intentional re-favorite via toggleFavoriteWithTombstoneSync succeeds
         boolean refaved =
-                CloudSyncDialog.toggleFavoriteWithTombstoneSync(prefs, false, "site", v, 2000L);
+                WatchHistory.callOnStorageExecutor(() ->
+                        CloudSyncDialog.toggleFavoriteWithTombstoneSync(prefs, false, "site", v, 2000L));
         check(
                 refaved
                         && Favorites.contains(prefs.getString(Prefs.FAVORITES, "[]"), "site", "v")
@@ -306,7 +307,8 @@ public final class ReworkR6ToR12Checks {
         check(CloudSync.Tombstones.read(afterSkew).get("fav:site\nv") > 2000L,
                 "R6: duplicate delete with an older clock cannot weaken removal");
         for (String site : new String[]{"ct@owner@source", "ct_legacy"}) {
-            CloudSyncDialog.toggleFavoriteWithTombstoneSync(prefs, false, site, v, 4000L);
+            WatchHistory.callOnStorageExecutor(() ->
+                    CloudSyncDialog.toggleFavoriteWithTombstoneSync(prefs, false, site, v, 4000L));
             CloudSyncDialog.removeFavoriteWithTombstoneSync(prefs, false, site, "v", 5000L);
             check(afterSkew.equals(prefs.getString(Prefs.SYNC_TOMBSTONES, "")),
                     "R6: account and unattributed favorites never write LAN markers");
@@ -2360,6 +2362,7 @@ public final class ReworkR6ToR12Checks {
             System.out.println(checks + " R12 checks passed");
             System.exit(0);
         }
+        android.os.Looper.getMainLooper(); // Bind the UI thread before testing the durable writer.
         testR6IdempotentUnfavorite(srcRoot);
         if (args.length == 4 && "--favorite-only".equals(args[3])) {
             System.out.println(checks + " R6 checks passed");

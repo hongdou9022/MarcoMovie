@@ -52,6 +52,13 @@ public final class UpdateEditionChecks {
                     rejects("swapped ABI", () -> new UpdateRelease(data,channel,mobile,abi));
                     artifacts.getJSONObject(abi).put("url", r.url);
                 }
+                for (Object bad : new Object[]{"200", 200.5, 4294967496L, 0, -1}) {
+                    JSONObject invalid = new JSONObject(data.toString()).put("versionCode", bad);
+                    rejects("invalid versionCode", () -> new UpdateRelease(invalid,channel,mobile,abis[0]));
+                }
+                JSONObject invalidSize = new JSONObject(data.toString());
+                invalidSize.getJSONObject("artifacts").getJSONObject(abis[0]).put("size", 12345.75);
+                rejects("fractional size", () -> new UpdateRelease(invalidSize,channel,mobile,abis[0]));
                 rejects("no ABI match", () -> new UpdateRelease(data,channel,mobile,"x86_64"));
                 rejects("no legacy redirects", () -> new UpdateRelease(data.put("schema",1),channel,mobile,abis[0]));
             }

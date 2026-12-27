@@ -16,11 +16,14 @@ final class DanmakuData {
         float cachedTextSize;
     }
 
-    private static String stripIllegalXmlChars(String s) {
+    static String stripIllegalXmlChars(String s) {
         StringBuilder sb = new StringBuilder(s.length());
         for (int i = 0; i < s.length(); i++) {
             char ch = s.charAt(i);
-            if (ch == 0x9
+            if (Character.isHighSurrogate(ch) && i + 1 < s.length()
+                    && Character.isLowSurrogate(s.charAt(i + 1))) {
+                sb.append(ch).append(s.charAt(++i));
+            } else if (ch == 0x9
                     || ch == 0xA
                     || ch == 0xD
                     || (ch >= 0x20 && ch <= 0xD7FF)
@@ -47,7 +50,7 @@ final class DanmakuData {
                 .replace("&#39;", "'");
     }
 
-    private static int parseColorValue(Object raw, int fallback) {
+    static int parseColorValue(Object raw, int fallback) {
         if (raw == null || raw == JSONObject.NULL) return fallback;
         if (raw instanceof Number) {
             return (int) (((Number) raw).longValue() & 0xFFFFFFL);
@@ -77,12 +80,16 @@ final class DanmakuData {
                     return (r << 16) | (g << 8) | b;
                 }
             }
-            if (s.matches("[0-9]+")) {
-                return (int) (Long.parseLong(s) & 0xFFFFFFL);
+            // Most XML colors are decimal. Preserve signed ARGB and avoid compiling a regex
+            // for every comment in a full response.
+            for (int i = 0; i < s.length(); i++) {
+                char digit = s.charAt(i);
+                if (i == 0 && (digit == '-' || digit == '+')) continue;
+                if (digit < '0' || digit > '9') {
+                    return s.length() == 6 ? Integer.parseInt(s, 16) & 0xffffff : fallback;
+                }
             }
-            if (s.matches("[0-9a-fA-F]{6}")) {
-                return (int) (Long.parseLong(s, 16) & 0xFFFFFFL);
-            }
+            return (int) (Long.parseLong(s) & 0xFFFFFFL);
         } catch (Exception ignored) {
         }
         return fallback;
@@ -137,7 +144,7 @@ final class DanmakuData {
         double sec = parseDoubleValue(p[0], -1d);
         if (sec < 0d || Double.isNaN(sec) || Double.isInfinite(sec)) return null;
         Comment c = new Comment();
-        c.time = (long) (sec * 1000d);
+        c.time = Math.round(sec * 1000d);
         c.mode = parseModeValue(p[1], 1, false);
         c.color = parseColorValue(p.length >= 4 ? p[3] : p[2], 0xffffff);
         c.text = text;
@@ -228,7 +235,7 @@ final class DanmakuData {
                         if (a.length() < 3) continue;
                         double sec = parseDoubleValue(a.opt(0), -1d);
                         if (sec < 0d || Double.isNaN(sec) || Double.isInfinite(sec)) continue;
-                        c.time = (long) (sec * 1000d);
+                        c.time = Math.round(sec * 1000d);
                         if (a.length() >= 5) {
                             // Standard dmku / DPlayer 5-tuple: [time, mode, color, author, text]
                             boolean dplayerNumeric = a.opt(1) instanceof Number;
@@ -250,16 +257,18 @@ final class DanmakuData {
                         }
                     } else if (item instanceof JSONObject) {
                         JSONObject o = (JSONObject) item;
-                        double sec =
-                                parseDoubleValue(
-                                        o.has("time")
-                                                ? o.opt("time")
-                                                : (o.has("t") ? o.opt("t") : o.opt("timepoint")),
-                                        0d);
-                        c.time = (long) (sec * 1000d);
+                        // A local file or direct URL may use the same millisecond clock as the
+                        // segmented service. Never collapse the entire episode into frame zero.
+                        boolean millis = !o.isNull("timeMs");
+                        Object rawTime = millis ? o.opt("timeMs") : o.has("time") ? o.opt("time")
+                                : o.has("t") ? o.opt("t") : o.opt("timepoint");
+                        double time = parseDoubleValue(rawTime, -1d);
+                        c.time = time >= 0 && !Double.isInfinite(time)
+                                ? Math.round(millis ? time : time * 1000d) : -1L;
                         Object rawMode = o.has("mode") ? o.opt("mode") : o.opt("type");
                         c.mode = parseModeValue(rawMode, 1, false);
-                        c.color = parseColorValue(o.opt("color"), 0xffffff);
+                        c.color = parseColorValue(o.isNull("color") ? o.opt("rgbColor") : o.opt("color"),
+                                0xffffff);
                         String body = "";
                         for (String tk :
                                 new String[] {"text", "m", "content", "txt", "msg", "v", "body"}) {
@@ -276,7 +285,7 @@ final class DanmakuData {
                             String[] p = o.optString("p", "").split(",");
                             if (p.length >= 1) {
                                 double pSec = parseDoubleValue(p[0], -1d);
-                                if (pSec >= 0d) c.time = (long) (pSec * 1000d);
+                                if (pSec >= 0d && !Double.isInfinite(pSec)) c.time = Math.round(pSec * 1000d);
                             }
                             if (p.length > 2) {
                                 String s1 = p[1].trim();
@@ -292,7 +301,7 @@ final class DanmakuData {
                                 } else {
                                     int v1 = parseModeValue(s1, 1, false);
                                     int v2 = parseColorValue(s2, 0xffffff);
-                                    if (v1 <= 8 && v2 > 8) {
+                                    if (v1 <= 8 && (v2 > 8 || v2 == 0)) {
                                         c.mode = v1;
                                         c.color = v2;
                                     } else {
@@ -313,10 +322,18 @@ final class DanmakuData {
         return out;
     }
 
+    // The bound is in UTF-16 units. Avoid a replacement glyph at the cutoff.
+    static String limitText(String text, int limit) {
+        int end = Math.min(limit, text.length());
+        if (end > 0 && Character.isHighSurrogate(text.charAt(end - 1))) end--;
+        return text.substring(0, end);
+    }
+
     static void add(List<Comment> out, Comment c) {
         if (c.time < 0 || c.text == null || c.text.trim().isEmpty()) return;
         c.text = c.text.replaceAll("[\\p{Cntrl}]", " ");
-        if (c.text.length() > 180) c.text = c.text.substring(0, 180);
+        c.text = limitText(c.text, 180);
+        if (c.text.trim().isEmpty()) return;
         out.add(c);
     }
 }

@@ -38,9 +38,9 @@ public final class Cms {
             new ConcurrentHashMap<>();
     private static final ConcurrentHashMap<String, DohCacheEntry> GLOBAL_DOH_CACHE =
             new ConcurrentHashMap<>();
-    private static final ExecutorService DOH_EXECUTOR =
-            Executors.newFixedThreadPool(
-                    4,
+    private static final ThreadPoolExecutor DOH_EXECUTOR =
+            new ThreadPoolExecutor(
+                    4, 4, 30L, TimeUnit.SECONDS, new LinkedBlockingQueue<Runnable>(64),
                     r -> {
                         Thread t = new Thread(r, "cms-doh");
                         t.setDaemon(true);
@@ -244,6 +244,9 @@ public final class Cms {
         public final List<String> flags = new ArrayList<>();
         public final List<String> danmakuUrls = new ArrayList<>();
         public String raw;
+        // Bound by the website installer, never read from the subscription JSON.
+        String liveOwner = "";
+        long liveGeneration;
         public String spider;
         public String origin = "", warehouse = "";
         public JSONArray depots = new JSONArray();
@@ -2303,6 +2306,15 @@ public final class Cms {
         }
     }
 
+    private static boolean isTlsValidationFailure(Throwable err) {
+        for (int i = 0; err != null && i < 10; i++, err = err.getCause()) {
+            if (err instanceof SSLPeerUnverifiedException || err instanceof SSLHandshakeException
+                    || err instanceof java.security.cert.CertificateException
+                    || err instanceof java.security.cert.CertPathValidatorException) return true;
+        }
+        return false;
+    }
+
     private static boolean isCancellationException(Throwable err, RequestScope parentScope) {
         if (parentScope != null && parentScope.cancelled) return true;
         return err instanceof InterruptedIOException && !(err instanceof SocketTimeoutException);
@@ -2433,6 +2445,7 @@ public final class Cms {
         }
 
         final RequestScope raceScope = new RequestScope();
+        if (parentScope != null) raceScope.deadlineNano = parentScope.deadlineNano;
         final Thread callerThread = Thread.currentThread();
         final java.util.concurrent.atomic.AtomicBoolean cancelledByParent =
                 new java.util.concurrent.atomic.AtomicBoolean(false);
@@ -2460,7 +2473,8 @@ public final class Cms {
                         ? dohRaceSubmitWaitMsOverride
                         : Math.min(connectTimeoutMs, 1500L);
         final long submitDeadlineNs =
-                System.nanoTime() + TimeUnit.MILLISECONDS.toNanos(waitBudgetMs);
+                System.nanoTime() + TimeUnit.MILLISECONDS.toNanos(
+                        Math.min(waitBudgetMs, RequestScope.remainingBudgetMs()));
 
         DohRaceOutcome fallbackHtmlOr403 = null;
         NonRetryableFetchException firstFatal = null;
@@ -2568,7 +2582,9 @@ public final class Cms {
             for (int i = collectedCount; i < futures.size(); i++) {
                 if (parentScope != null) parentScope.check();
                 if (Thread.currentThread().isInterrupted()) throw new InterruptedIOException();
-                Future<DohRaceOutcome> done = completedQueue.take();
+                Future<DohRaceOutcome> done =
+                        completedQueue.poll(RequestScope.remainingBudgetMs(), TimeUnit.MILLISECONDS);
+                if (done == null) throw new SocketTimeoutException("Request deadline exceeded");
                 if (parentScope != null) parentScope.check();
                 DohRaceOutcome out = extractRaceOutcome(done, parentScope);
                 if (out == null) continue;
@@ -2719,6 +2735,7 @@ public final class Cms {
             for (int round = 0; round < maxRounds; round++) {
                 RequestScope.checkCurrent();
                 if (round > 0) {
+                    if (RequestScope.remainingBudgetMs() <= 250) break;
                     try {
                         Thread.sleep(250L);
                     } catch (InterruptedException ie) {
@@ -2970,20 +2987,22 @@ public final class Cms {
             String defaultUa,
             boolean rejectHtml)
             throws Exception {
+        // The local proxy and the direct route are attempts of the same form submission.
+        boolean[] bodyWritten = {false};
         try {
-            return fetchInternalCore(address, headers, form, defaultUa, rejectHtml);
+            return fetchInternalCore(address, headers, form, defaultUa, rejectHtml, bodyWritten);
         } catch (Exception err) {
             boolean retryableProxyFailure =
                     err instanceof ConnectException
                             || err instanceof SocketTimeoutException
                             || (err instanceof HttpStatusException
                                     && ((HttpStatusException) err).status >= 500);
-            if (retryableProxyFailure
+            if (retryableProxyFailure && !bodyWritten[0]
                     && !Thread.currentThread().isInterrupted()
                     && (RequestScope.current() == null || !RequestScope.current().cancelled)) {
                 String unwrapped = unwrapLocalProxyForwardUrl(address);
                 if (unwrapped != null && !unwrapped.equals(address)) {
-                    return fetchInternalCore(unwrapped, headers, form, defaultUa, rejectHtml);
+                    return fetchInternalCore(unwrapped, headers, form, defaultUa, rejectHtml, bodyWritten);
                 }
             }
             throw err;
@@ -2995,7 +3014,8 @@ public final class Cms {
             Map<String, String> headers,
             Map<String, String> form,
             String defaultUa,
-            boolean rejectHtml)
+            boolean rejectHtml,
+            boolean[] bodyWritten)
             throws Exception {
         if (!isHttp(address)) throw new IOException("只支持 HTTP(S) 地址");
         RequestScope.checkCurrent();
@@ -3044,9 +3064,6 @@ public final class Cms {
 
         Exception firstFailure;
         boolean directGotHtml = false;
-        // Track whether a non-idempotent POST body has started transmission across direct, UA
-        // fallback, and DoH phases. Once true, never resend on 403 or post-send read failures.
-        final boolean[] bodyWritten = {false};
         final boolean searchFast = RequestScope.isSearchFastFail();
         final int directConnectTimeout =
                 searchFast ? RequestScope.boundedTimeoutMs(5500, 1500) : 12000;
@@ -3103,6 +3120,7 @@ public final class Cms {
                         && (directGotHtml
                                 || (!(firstFailure instanceof UnknownHostException)
                                         && !(firstFailure instanceof ConnectException)
+                                        && !(firstFailure instanceof NoRouteToHostException)
                                         && !(firstFailure instanceof SocketTimeoutException)));
         String[] fallbackUas =
                 searchFast
@@ -3110,8 +3128,9 @@ public final class Cms {
                         : new String[] {
                             MOBILE_USER_AGENT, TVBOX_USER_AGENT, SAFARI_USER_AGENT, USER_AGENT
                         };
-        if (tryUaFallback && (!searchFast || RequestScope.remainingBudgetMs() > 1800)) {
+        if (tryUaFallback) {
             for (String candidateUa : fallbackUas) {
+                if (searchFast && RequestScope.remainingBudgetMs() <= 1800) break;
                 if (candidateUa.equals(primaryUa)) continue;
                 RequestScope.checkCurrent();
                 int uaConnectTimeout =
@@ -3388,9 +3407,12 @@ public final class Cms {
             }
             boolean canFallbackDirect =
                     !forceDirect && dohOverride == null && hasActiveHttpProxy(next);
+            RequestScope.checkCurrent();
+            int remaining = RequestScope.remainingBudgetMs();
+            if (remaining <= 0) throw new SocketTimeoutException("Request deadline exceeded");
             HttpURLConnection c = openConnectionWithOverride(next, dohOverride, forceDirect);
-            c.setConnectTimeout(connectTimeoutMs);
-            c.setReadTimeout(readTimeoutMs);
+            c.setConnectTimeout(Math.min(connectTimeoutMs, remaining));
+            c.setReadTimeout(Math.min(readTimeoutMs, remaining));
             c.setInstanceFollowRedirects(false);
             c.setRequestProperty("User-Agent", effectiveUa != null ? effectiveUa : USER_AGENT);
             for (Map.Entry<String, String> e : forwarded.entrySet()) {
@@ -3611,6 +3633,11 @@ public final class Cms {
                     throw bodyErr;
                 }
                 return responseBody;
+            } catch (IOException failure) {
+                if (!(failure instanceof NonRetryableFetchException) && isTlsValidationFailure(failure)) {
+                    throw new NonRetryableFetchException(failure);
+                }
+                throw failure;
             } finally {
                 RequestScope.detach(c);
                 if (extraParentScope != null) extraParentScope.detachConnection(c);
@@ -3684,116 +3711,99 @@ public final class Cms {
      * global resolvers are unreachable or overridden by unit tests.
      */
     static List<InetAddress> resolveViaGlobalDoh(String hostname) {
-        if (dohEndpoints != DEFAULT_DOH_ENDPOINTS) {
-            return resolveViaDoh(hostname);
-        }
-        if (hostname == null) return Collections.emptyList();
-        String trimmed = hostname.trim();
-        if (trimmed.isEmpty() || shouldBypassDoh(trimmed)) return Collections.emptyList();
-        final String asciiHost;
-        try {
-            asciiHost = IDN.toASCII(trimmed).toLowerCase(Locale.ROOT);
-        } catch (IllegalArgumentException e) {
-            return Collections.emptyList();
-        }
-        long now = System.currentTimeMillis();
-        DohCacheEntry cached = GLOBAL_DOH_CACHE.get(asciiHost);
-        if (cached != null && cached.expireAtMs > now) {
-            return cached.addresses;
-        }
-        CompletionService<DohQueryResult> race = new ExecutorCompletionService<>(DOH_EXECUTOR);
-        List<Future<DohQueryResult>> futures = new ArrayList<>(GLOBAL_DOH_ENDPOINTS.length);
-        for (final String endpoint : GLOBAL_DOH_ENDPOINTS) {
-            futures.add(race.submit(() -> queryDohEndpoint(endpoint, asciiHost)));
-        }
-        long deadlineNs = System.nanoTime() + TimeUnit.MILLISECONDS.toNanos(4000);
-        try {
-            for (int i = 0; i < futures.size(); i++) {
-                long remainingNs = deadlineNs - System.nanoTime();
-                if (remainingNs <= 0) break;
-                Future<DohQueryResult> done = race.poll(remainingNs, TimeUnit.NANOSECONDS);
-                if (done == null) break;
-                try {
-                    DohQueryResult res = done.get();
-                    if (res != null && !res.addresses.isEmpty()) {
-                        long ttlMs =
-                                Math.max(
-                                        MIN_DOH_TTL_MS,
-                                        Math.min(MAX_DOH_TTL_MS, res.ttlSeconds * 1000L));
-                        if (GLOBAL_DOH_CACHE.size() >= MAX_DOH_CACHE_ENTRIES) {
-                            GLOBAL_DOH_CACHE.clear();
-                        }
-                        List<InetAddress> immutable =
-                                Collections.unmodifiableList(new ArrayList<>(res.addresses));
-                        GLOBAL_DOH_CACHE.put(
-                                asciiHost,
-                                new DohCacheEntry(immutable, System.currentTimeMillis() + ttlMs));
-                        return immutable;
-                    }
-                } catch (Exception ignored) {
-                }
-            }
-        } catch (InterruptedException e) {
-            Thread.currentThread().interrupt();
-        } finally {
-            for (Future<DohQueryResult> f : futures) f.cancel(true);
-        }
-        return resolveViaDoh(hostname);
+        if (dohEndpoints != DEFAULT_DOH_ENDPOINTS) return resolveViaDoh(hostname);
+        long deadline = resolverDeadline();
+        List<InetAddress> addresses =
+                resolveViaDoh(hostname, GLOBAL_DOH_ENDPOINTS, GLOBAL_DOH_CACHE, deadline);
+        return addresses.isEmpty()
+                ? resolveViaDoh(hostname, dohEndpoints, DOH_CACHE, deadline)
+                : addresses;
     }
 
     static List<InetAddress> resolveViaDoh(String hostname) {
-        if (hostname == null) return Collections.emptyList();
-        String trimmed = hostname.trim();
-        if (trimmed.isEmpty() || shouldBypassDoh(trimmed)) return Collections.emptyList();
+        return resolveViaDoh(hostname, dohEndpoints, DOH_CACHE, resolverDeadline());
+    }
+
+    private static long resolverDeadline() {
+        return System.nanoTime()
+                + TimeUnit.MILLISECONDS.toNanos(Math.min(4000, RequestScope.remainingBudgetMs()));
+    }
+
+    private static boolean resolverStopped(long deadline) {
+        RequestScope scope = RequestScope.current();
+        return Thread.currentThread().isInterrupted()
+                || (scope != null && scope.cancelled)
+                || deadline - System.nanoTime() <= 0;
+    }
+
+    private static List<InetAddress> resolveViaDoh(
+            String hostname, String[] endpoints, ConcurrentHashMap<String, DohCacheEntry> cache,
+            long deadline) {
+        if (hostname == null || resolverStopped(deadline)) return Collections.emptyList();
         final String asciiHost;
         try {
-            asciiHost = IDN.toASCII(trimmed).toLowerCase(Locale.ROOT);
+            asciiHost = IDN.toASCII(hostname.trim()).toLowerCase(Locale.ROOT);
         } catch (IllegalArgumentException e) {
             return Collections.emptyList();
         }
-        long now = System.currentTimeMillis();
-        DohCacheEntry cached = DOH_CACHE.get(asciiHost);
-        if (cached != null && cached.expireAtMs > now) {
+        if (shouldBypassDoh(asciiHost)) return Collections.emptyList();
+        DohCacheEntry cached = cache.get(asciiHost);
+        if (cached != null && cached.expireAtMs > System.currentTimeMillis()) {
             return cached.addresses;
         }
-        String[] endpoints = dohEndpoints;
-        if (endpoints == null || endpoints.length == 0) return Collections.emptyList();
-        CompletionService<DohQueryResult> race = new ExecutorCompletionService<>(DOH_EXECUTOR);
-        List<Future<DohQueryResult>> futures = new ArrayList<>(endpoints.length);
-        for (final String endpoint : endpoints) {
-            futures.add(race.submit(() -> queryDohEndpoint(endpoint, asciiHost)));
-        }
-        long deadlineNs = System.nanoTime() + TimeUnit.MILLISECONDS.toNanos(4000);
+
+        // Interrupt alone does not release a blocked URLConnection. Close only this lookup's
+        // sockets when the caller cancels, the budget expires, or another endpoint answers.
+        RequestScope lookup = new RequestScope();
+        BlockingQueue<FutureTask<DohQueryResult>> done = new LinkedBlockingQueue<>();
+        List<FutureTask<DohQueryResult>> tasks = new ArrayList<>(endpoints.length);
+        Runnable cancel = lookup::cancel;
+        RequestScope.onCancel(cancel);
         try {
-            for (int i = 0; i < futures.size(); i++) {
-                long remainingNs = deadlineNs - System.nanoTime();
-                if (remainingNs <= 0) break;
-                Future<DohQueryResult> done = race.poll(remainingNs, TimeUnit.NANOSECONDS);
-                if (done == null) break;
+            for (String endpoint : endpoints) {
+                if (resolverStopped(deadline)) break;
+                FutureTask<DohQueryResult> task = new FutureTask<DohQueryResult>(
+                        () -> lookup.call(() -> queryDohEndpoint(endpoint, asciiHost, deadline))) {
+                    @Override protected void done() { done.offer(this); }
+                };
                 try {
-                    DohQueryResult res = done.get();
-                    if (res != null && !res.addresses.isEmpty()) {
-                        long ttlMs =
-                                Math.max(
-                                        MIN_DOH_TTL_MS,
-                                        Math.min(MAX_DOH_TTL_MS, res.ttlSeconds * 1000L));
-                        if (DOH_CACHE.size() >= MAX_DOH_CACHE_ENTRIES) {
-                            evictDohCache(System.currentTimeMillis());
-                        }
-                        List<InetAddress> immutable =
-                                Collections.unmodifiableList(new ArrayList<>(res.addresses));
-                        DOH_CACHE.put(
-                                asciiHost,
-                                new DohCacheEntry(immutable, System.currentTimeMillis() + ttlMs));
-                        return immutable;
+                    DOH_EXECUTOR.execute(task);
+                    tasks.add(task);
+                } catch (RejectedExecutionException busy) {
+                    break;
+                }
+            }
+            int pending = tasks.size();
+            while (pending > 0 && !resolverStopped(deadline)) {
+                long wait = Math.min(deadline - System.nanoTime(), TimeUnit.MILLISECONDS.toNanos(50));
+                FutureTask<DohQueryResult> finished = done.poll(wait, TimeUnit.NANOSECONDS);
+                if (finished == null) continue;
+                pending--;
+                try {
+                    DohQueryResult res = finished.get();
+                    if (res == null || res.addresses.isEmpty() || resolverStopped(deadline)) continue;
+                    long ttlMs = Math.max(
+                            MIN_DOH_TTL_MS, Math.min(MAX_DOH_TTL_MS, res.ttlSeconds * 1000L));
+                    if (cache.size() >= MAX_DOH_CACHE_ENTRIES) {
+                        if (cache == DOH_CACHE) evictDohCache(System.currentTimeMillis());
+                        else cache.clear();
                     }
-                } catch (Exception ignored) {
+                    List<InetAddress> result =
+                            Collections.unmodifiableList(new ArrayList<>(res.addresses));
+                    cache.put(asciiHost, new DohCacheEntry(result, System.currentTimeMillis() + ttlMs));
+                    return result;
+                } catch (ExecutionException ignored) {
                 }
             }
         } catch (InterruptedException e) {
             Thread.currentThread().interrupt();
         } finally {
-            for (Future<DohQueryResult> f : futures) f.cancel(true);
+            RequestScope.offCancel(cancel);
+            lookup.cancel();
+            for (FutureTask<?> task : tasks) {
+                task.cancel(true);
+                DOH_EXECUTOR.remove(task);
+            }
         }
         return Collections.emptyList();
     }
@@ -3823,9 +3833,16 @@ public final class Cms {
 
     private static boolean shouldBypassDoh(String host) {
         String lower = host.toLowerCase(Locale.ROOT);
-        if ("localhost".equals(lower)
+        if (lower.endsWith(".")) lower = lower.substring(0, lower.length() - 1);
+        if (lower.indexOf('.') <= 0
                 || lower.endsWith(".localhost")
                 || lower.endsWith(".local")
+                || lower.endsWith(".localdomain")
+                || lower.endsWith(".lan")
+                || lower.endsWith(".home")
+                || lower.endsWith(".internal")
+                || lower.equals("home.arpa")
+                || lower.endsWith(".home.arpa")
                 || lower.contains(":")) {
             return true;
         }
@@ -3861,19 +3878,22 @@ public final class Cms {
                 && (raw[3] & 0xff) == 255;
     }
 
-    private static DohQueryResult queryDohEndpoint(String endpoint, String asciiHost)
+    private static DohQueryResult queryDohEndpoint(String endpoint, String asciiHost, long deadline)
             throws Exception {
         byte[] wireQuery = buildDnsWireQuery(asciiHost, 1);
         String encoded = encodeBase64UrlNoPad(wireQuery);
         String urlStr = endpoint + (endpoint.contains("?") ? "&dns=" : "?dns=") + encoded;
         boolean allowLoopback = isLoopbackEndpoint(endpoint);
+        int timeout = (int) Math.min(3500, TimeUnit.NANOSECONDS.toMillis(deadline - System.nanoTime()));
+        if (timeout <= 0) return null;
         HttpURLConnection conn = openHttpConnection(new URL(urlStr), allowLoopback);
-        conn.setConnectTimeout(3500);
-        conn.setReadTimeout(3500);
+        conn.setConnectTimeout(timeout);
+        conn.setReadTimeout(timeout);
         conn.setInstanceFollowRedirects(true);
         conn.setRequestProperty("Accept", "application/dns-message, application/dns-json;q=0.8");
         conn.setRequestProperty("User-Agent", USER_AGENT);
         try {
+            RequestScope.attach(conn);
             if (conn.getResponseCode() != 200) return null;
             byte[] payload;
             try (InputStream in = conn.getInputStream();
@@ -3894,6 +3914,7 @@ public final class Cms {
             }
             return parseDnsWireResponse(payload, asciiHost, allowLoopback);
         } finally {
+            RequestScope.detach(conn);
             conn.disconnect();
         }
     }
@@ -4455,7 +4476,10 @@ public final class Cms {
             }
             return l;
         }
-        JSONObject o = new JSONObject(json);
+        return jsonListing(new JSONObject(json));
+    }
+
+    static Listing jsonListing(JSONObject o) throws Exception {
         if (!o.has("list") && o.optJSONObject("data") != null) {
             o = o.getJSONObject("data");
         }
@@ -4628,9 +4652,12 @@ public final class Cms {
             }
             boolean canFallbackDirect =
                     !forceDirect && dohOverride == null && hasActiveHttpProxy(cur);
+            RequestScope.checkCurrent();
+            int remaining = RequestScope.remainingBudgetMs();
+            if (remaining <= 0) throw new SocketTimeoutException("Request deadline exceeded");
             HttpURLConnection c = openConnectionWithOverride(cur, dohOverride, forceDirect);
-            c.setConnectTimeout(connectTimeoutMs);
-            c.setReadTimeout(readTimeoutMs);
+            c.setConnectTimeout(Math.min(connectTimeoutMs, remaining));
+            c.setReadTimeout(Math.min(readTimeoutMs, remaining));
             c.setInstanceFollowRedirects(false);
             for (Map.Entry<String, String> e : forwarded.entrySet()) {
                 c.setRequestProperty(e.getKey(), e.getValue());
@@ -4775,6 +4802,7 @@ public final class Cms {
             return mc;
         } catch (IOException firstErr) {
             if (Thread.currentThread().isInterrupted()
+                    || isTlsValidationFailure(firstErr)
                     || isLoopbackUrlHost(startUrl.getHost())
                     || shouldBypassDoh(startUrl.getHost())) {
                 throw firstErr;

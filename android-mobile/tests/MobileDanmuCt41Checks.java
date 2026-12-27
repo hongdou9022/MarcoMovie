@@ -365,6 +365,47 @@ public final class MobileDanmuCt41Checks {
         }
     }
 
+    private static void seekLifetime() throws Exception {
+        FakeProvider provider = new FakeProvider();
+        try (DanmuSegmentCache cache = new DanmuSegmentCache(provider, 0)) {
+            Method setter;
+            try { setter = DanmuSegmentCache.class.getMethod("setCommentLifetimeMs", long.class); }
+            catch (NoSuchMethodException legacy) { if (baseline) return; throw legacy; }
+            setter.invoke(cache, LayoutEngine.computeScrollDurationMs(false, 1.5f));
+            cache.bindSession("resume");
+            cache.onSeekSettled(38000);
+            idle(cache);
+            metric("ct69_resume", "requestsAt38s", provider.requests.size());
+            check(provider.requests.equals(Collections.singletonList("resume#1")), "Skip expired tail");
+            setter.invoke(cache, LayoutEngine.computeScrollDurationMs(false, .5f));
+            cache.onPlaybackTick(38000, true);
+            idle(cache);
+            check(has(cache.visibleWindowSnapshot(38000), "resume#0:tail"), "Slower speed restores the tail");
+            setter.invoke(cache, 3800L);
+            check(has(cache.visibleWindowSnapshot(32999), "resume#0:tail"), "Keep at least the pin duration");
+        }
+    }
+
+    private static void sharedLane() {
+        // At 1/6 px per ms, 1656 ms of travel fits either side of a 120 px pin with 24 px left.
+        for (int fixed : new int[]{4, 5}) for (boolean pinFirst : new boolean[]{false, true}) {
+            for (int delta : new int[]{-1, 0, 1}) {
+                int at = (pinFirst ? 2344 : 3384) + delta;
+                List<DanmuItem> pair = new ArrayList<>();
+                pair.add(item("first", 0, pinFirst ? fixed : 1, "甲"));
+                pair.add(item("second", at, pinFirst ? 1 : fixed, "乙"));
+                LayoutEngine e = new LayoutEngine();
+                for (int t : new int[]{0, 2000, at, (pinFirst ? 4000 : 5040) - 1}) {
+                    e.step(t, pair, 720, 405, 22, 0, 56, 1, 1, 120, 5040, true, true, true, s -> 120);
+                    if (t < at) continue;
+                    check(e.getActiveCount() == (delta < 0 ? 1 : 2), "One millisecond clearance boundary");
+                    if (e.getActiveCount() == 2)
+                        check(Math.abs(e.getSlots()[0].x - e.getSlots()[1].x) >= 143.99, "Pin clearance");
+                }
+            }
+        }
+    }
+
     public static void main(String[] args) throws Exception {
         baseline = args.length > 0 && args[0].equals("--baseline");
         denseReplay();
@@ -376,6 +417,8 @@ public final class MobileDanmuCt41Checks {
         requestsAndRewind();
         episodeSwitch();
         slowTail();
+        seekLifetime();
+        sharedLane();
         metric("summary", "assertions", assertions, "baselineDeviations", baselineDeviations);
         System.out.println(baseline ? "BASELINE METRICS ONLY" : "PASS CT41 MOBILE OFFLINE CHECKS (" + assertions + " assertions)");
     }

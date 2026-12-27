@@ -1,7 +1,7 @@
 package com.cloud.movie;
 
-import android.app.AlertDialog;
 import android.content.Context;
+import android.content.DialogInterface;
 import android.text.InputFilter;
 import android.text.InputType;
 import android.widget.Button;
@@ -95,24 +95,25 @@ final class MobileSourceEditor {
         return button;
     }
 
-    private interface Preview { void open(AlertDialog dialog) throws JSONException; }
+    private interface Preview { void open(MobileWebsiteDialog dialog) throws JSONException; }
 
-    private void edit(MobileWebsiteDialog builder, LinearLayout form, String name, Preview onPreview) {
-        AlertDialog dialog=builder.setTitle(name).setView(form).setNegativeButton("取消",null)
+    private void edit(MobileWebsiteDialog dialog, LinearLayout form, String name, Preview onPreview) {
+        dialog.setTitle(name).setView(form).setNegativeButton("取消",null)
                 .setPositiveButton("核对",null).show();
-        dialog.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener(v->{
+        dialog.getButton(DialogInterface.BUTTON_POSITIVE).setOnClickListener(v->{
+            if (!dialog.isShowing()) return;
             try { onPreview.open(dialog); }
             catch (IllegalArgumentException invalid) { activity.toast(invalid.getMessage()); }
             catch (JSONException stale) { activity.toast("来源资料不完整，请重新同步"); }
         });
     }
 
-    private void confirm(AlertDialog draft, JSONObject operation, String changes) {
+    private void confirm(MobileWebsiteDialog draft, JSONObject operation, String changes) {
         new MobileWebsiteDialog(activity).setTitle("核对来源变更").setMessage(title+"\n\n现有规则"
                 +summary(source.optJSONObject("mapping"))+"\n\n"+changes
                 +"\n\n将替换所选范围的原规则。请确认版本、季号和分集一致。同步后各端生效，收藏与已存进度保留。")
                 .setNegativeButton("返回修改",null).setPositiveButton("确认保存",(d,i)->{
-                    Button submit = draft.getButton(AlertDialog.BUTTON_POSITIVE);
+                    Button submit = draft.getButton(DialogInterface.BUTTON_POSITIVE);
                     if (!draft.isShowing() || !submit.isEnabled()) return;
                     submit.setEnabled(false);
                     save.submit(operation, draft::dismiss, () -> {

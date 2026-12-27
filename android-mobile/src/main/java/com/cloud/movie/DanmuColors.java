@@ -11,6 +11,7 @@ final class DanmuColors {
     final int mode;
     final String hex;
     private final int[] stops;
+    private final int gradientOutline;
 
     private DanmuColors(int mode, int[] colors) {
         this.mode = mode;
@@ -21,6 +22,9 @@ final class DanmuColors {
             out.append(String.format(Locale.ROOT, "#%06X", color & 0xffffff));
         }
         hex = out.toString();
+        int brightest = 0;
+        for (int stop : stops) brightest = Math.max(brightest, brightness(stop));
+        gradientOutline = brightest < 105000 ? 0xffffff : 0;
     }
 
     static DanmuColors parse(int mode, String text) {
@@ -56,6 +60,16 @@ final class DanmuColors {
         if (mode == ORIGINAL) return source | 0xff000000;
         if (mode == ROTATE) return stops[(ordinal & Integer.MAX_VALUE) % stops.length];
         return mode == SOLID ? stops[0] : 0xffffffff;
+    }
+
+    private static int brightness(int color) {
+        return ((color >> 16) & 255) * 299 + ((color >> 8) & 255) * 587 + (color & 255) * 114;
+    }
+
+    // Change the outline, never the selected fill or alpha. Retain the dark stroke for mixed ramps.
+    int outline(int source, int ordinal) {
+        if (mode == GRADIENT) return gradientOutline;
+        return brightness(color(source, ordinal)) < 105000 ? 0xffffff : 0;
     }
 
     int[] gradientStops() {

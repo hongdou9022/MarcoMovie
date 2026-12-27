@@ -39,6 +39,7 @@ public final class TvLiveEpgRecoveryChecks {
         Object dialog = allocate(TvLiveEpgDialog.class);
         Set<Integer> fetched = new HashSet<>();
         field(dialog, "diypFetchedDays", fetched);
+        field(dialog, "refusedDays", new HashSet<Integer>());
         for (String name : new String[] {"diypPendingDays", "diypFailedDays"}) {
             try { field(dialog, name, new HashSet<Integer>()); }
             catch (NoSuchFieldException beforeFix) { }
@@ -71,6 +72,31 @@ public final class TvLiveEpgRecoveryChecks {
         call(dialog, "completePerChannelDay", new Class<?>[] {int.class, LiveEpgService.ChannelProgramsResult.class},
                 2, LiveEpgService.ChannelProgramsResult.failure("failed"));
         check(!fetched.contains(2), "a failed refresh removes completed status so recovery remains possible");
+        call(dialog, "completePerChannelDay", new Class<?>[] {int.class, LiveEpgService.ChannelProgramsResult.class},
+                2, LiveEpgService.ChannelProgramsResult.failure(LiveEpgService.Issue.REFUSED.label));
+        check(((String) call(dialog, "perChannelDayMessage", new Class<?>[] {int.class}, 2)).contains("授权"),
+                "rejected schedule offers an authorized alternative and a manual retry");
+        check((Boolean) call(dialog, "beginPerChannelDay", new Class<?>[] {int.class, boolean.class}, 2, true),
+                "manual retry still works after a denial");
+        LiveEpgService.Guide guide = new LiveEpgService.Guide();
+        check(TvLiveEpgDialog.scheduleStatus(false, false, false, null, null, true).contains("未提供"),
+                "missing declaration is a distinct state");
+        check(TvLiveEpgDialog.scheduleStatus(true, false, false, null, guide, true).contains("没有记录"),
+                "empty XMLTV is distinct from a failed request");
+        guide.addProgram("one", new LiveEpgService.Program("A", "", 1L, 2L));
+        check(TvLiveEpgDialog.scheduleStatus(true, false, false, null, guide, true).contains("匹配"),
+                "unmatched channel is distinct from an empty date");
+        check(TvLiveEpgDialog.scheduleStatus(true, false, false, null, guide, false).contains("日期"),
+                "matched channel communicates selected-day gaps");
+        check(TvLiveEpgDialog.scheduleStatus(false, false, false, "内嵌", null, true).contains("内嵌"),
+                "inline programme survives an absent XMLTV declaration");
+        check(TvLiveEpgDialog.retainedNotice(true, true, true, false).contains("拒绝")
+                        && TvLiveEpgDialog.retainedNotice(true, true, true, false).contains("保留")
+                        && TvLiveEpgDialog.retainedNotice(true, false, false, false).isEmpty(),
+                "403 with existing rows explains retention and clears after recovery");
+        check(TvLiveEpgDialog.retainedNotice(false, true, true, false).isEmpty()
+                        && TvLiveEpgDialog.retainedNotice(true, false, false, true).contains("截断"),
+                "no duplicate empty-state warning and preview remains labelled");
         controllerResults();
         System.out.println("PASS " + checks + " TV EPG dialog recovery checks");
     }

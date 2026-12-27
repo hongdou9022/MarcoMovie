@@ -386,8 +386,10 @@ final class CloudTvTvStation {
     static final class Library {
         final List<Cms.Site> sites;
         final String suffix;
+        final boolean noLiveFeeds;
 
-        Library(Cms.Config config, String suffix) {
+        Library(Cms.Config config, CloudTvSnapshot snapshot, String suffix) {
+            this.noLiveFeeds = snapshot != null && snapshot.liveCount == 0;
             this.sites = config == null ? new ArrayList<>() : new ArrayList<>(config.sites);
             this.suffix = suffix;
         }
@@ -396,12 +398,12 @@ final class CloudTvTvStation {
     Library available() throws Exception {
         long g=generation();try {
             sync(g);
-            synchronized(this){assertGeneration(g);return new Library(catalog, "");}
+            synchronized(this){assertGeneration(g);return new Library(catalog, snapshot, "");}
         } catch (CloudTvSnapshot.AccessDenied denied) {
             throw denied;
         } catch (Exception offline) {
             synchronized(this){assertGeneration(g);if (snapshot == null) throw offline;
-            return new Library(catalog, " · " + snapshot.cacheLabel());}
+            return new Library(catalog, snapshot, " · " + snapshot.cacheLabel());}
         }
     }
     Cms.Site site(String line,long required)throws Exception{return site(line,required,generation());}

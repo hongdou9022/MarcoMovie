@@ -1,6 +1,6 @@
 services:
   cloudtv:
-    image: cloudtv-web-go:local
+    image: ${CLOUDTV_IMAGE:-cloudtv-web-go:local}
     build:
       context: ..
       dockerfile: web-go/Dockerfile
@@ -8,6 +8,8 @@ services:
     ports:
       - "${BIND_ADDRESS:-127.0.0.1}:${PORT:-8080}:8080"
     environment:
+      UC_TV_CLIENT_ID: "${UC_TV_CLIENT_ID:-}"
+      UC_TV_SIGN_KEY: "${UC_TV_SIGN_KEY:-}"
       PUBLIC_ORIGIN: "${PUBLIC_ORIGIN:-}"
       LIBRARY_SYNC_ENABLED: "${LIBRARY_SYNC_ENABLED:-1}"
       LIBRARY_IDENTITY_ENABLED: "${LIBRARY_IDENTITY_ENABLED:-0}"

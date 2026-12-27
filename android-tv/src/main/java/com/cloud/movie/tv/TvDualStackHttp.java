@@ -26,7 +26,12 @@ import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 import java.util.Objects;
+import java.util.concurrent.CancellationException;
+import java.util.concurrent.ExecutionException;
+import java.util.concurrent.FutureTask;
 import java.util.concurrent.LinkedBlockingQueue;
+import java.util.concurrent.RejectedExecutionException;
+import java.util.concurrent.TimeoutException;
 import java.util.concurrent.ThreadPoolExecutor;
 import java.util.concurrent.TimeUnit;
 import javax.net.ssl.HostnameVerifier;
@@ -117,14 +122,57 @@ final class TvDualStackHttp {
                 }
             };
 
+    // A platform lookup may outlive the search even after Call.cancel(). Confine only
+    // deadline-bound lookups to a finite pool; keep ordinary system resolution unchanged.
+    private static final class SearchDns {
+        static final ThreadPoolExecutor WORKERS = workers();
+
+        private static ThreadPoolExecutor workers() {
+            ThreadPoolExecutor pool = new ThreadPoolExecutor(
+                    8, 8, 30L, TimeUnit.SECONDS, new LinkedBlockingQueue<Runnable>(32),
+                    r -> {
+                        Thread thread = new Thread(r, "tv-search-dns");
+                        thread.setDaemon(true);
+                        return thread;
+                    });
+            pool.allowCoreThreadTimeOut(true);
+            return pool;
+        }
+
+        static List<InetAddress> lookup(Dns system, String hostname) throws UnknownHostException {
+            FutureTask<List<InetAddress>> task = new FutureTask<>(() -> system.lookup(hostname));
+            Runnable cancel = () -> task.cancel(true);
+            RequestScope.onCancel(cancel);
+            try {
+                if (RequestScope.remainingBudgetMs() <= 0) throw new TimeoutException();
+                WORKERS.execute(task);
+                return task.get(RequestScope.remainingBudgetMs(), TimeUnit.MILLISECONDS);
+            } catch (ExecutionException error) {
+                Throwable cause = error.getCause();
+                if (cause instanceof UnknownHostException) throw (UnknownHostException) cause;
+                if (cause instanceof RuntimeException) throw (RuntimeException) cause;
+                throw (UnknownHostException) new UnknownHostException("DNS failed").initCause(cause);
+            } catch (InterruptedException | TimeoutException | CancellationException
+                    | RejectedExecutionException error) {
+                if (error instanceof InterruptedException) Thread.currentThread().interrupt();
+                throw (UnknownHostException) new UnknownHostException("DNS stopped").initCause(error);
+            } finally {
+                RequestScope.offCancel(cancel);
+                task.cancel(true);
+                WORKERS.remove(task);
+            }
+        }
+    }
+
     private static final Dns DUAL_STACK_SYSTEM_DNS =
             hostname -> {
                 if (hostname == null || hostname.trim().isEmpty()) {
                     throw new UnknownHostException("hostname == null");
                 }
                 Dns delegate = systemLookupDelegate;
-                List<InetAddress> raw =
-                        (delegate != null ? delegate : Dns.SYSTEM).lookup(hostname);
+                List<InetAddress> raw = RequestScope.remainingBudgetMs() == Long.MAX_VALUE
+                        ? delegate.lookup(hostname)
+                        : SearchDns.lookup(delegate, hostname);
                 return Cms.orderDualStackAddresses(raw);
             };
 
@@ -473,6 +521,13 @@ final class TvDualStackHttp {
                     .readTimeout(effRead, TimeUnit.MILLISECONDS)
                     .writeTimeout(effRead, TimeUnit.MILLISECONDS);
 
+            long remaining = RequestScope.remainingBudgetMs();
+            if (remaining <= 0) {
+                executionFailure = new java.net.SocketTimeoutException("Request deadline exceeded");
+                throw executionFailure;
+            }
+            if (remaining < Integer.MAX_VALUE) cb.callTimeout(remaining, TimeUnit.MILLISECONDS);
+
             if (hasPinned) {
                 cb.dns(
                         new ScopedHostDns(
@@ -530,8 +585,19 @@ final class TvDualStackHttp {
                                 contentType != null && !contentType.trim().isEmpty()
                                         ? contentType
                                         : "application/x-www-form-urlencoded; charset=UTF-8");
-                RequestBody body = RequestBody.create(payload, mt);
                 String sendMethod = "GET".equals(upperMethod) ? "POST" : upperMethod;
+                // CMS handles redirects explicitly. A buffered form must not be replayed
+                // inside OkHttp (for example on a 503 with Retry-After: 0).
+                RequestBody body = new RequestBody() {
+                    @Override public MediaType contentType() { return mt; }
+                    @Override public long contentLength() { return payload.length; }
+                    @Override public void writeTo(okio.BufferedSink sink) throws IOException {
+                        sink.write(payload);
+                    }
+                    @Override public boolean isOneShot() {
+                        return !followRedirects && "POST".equals(sendMethod);
+                    }
+                };
                 rb.method(sendMethod, body);
             } else if ("HEAD".equals(upperMethod)) {
                 rb.head();

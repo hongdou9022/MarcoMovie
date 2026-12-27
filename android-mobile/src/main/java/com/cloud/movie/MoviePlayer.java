@@ -733,9 +733,10 @@ public class MoviePlayer {
                                 public void onRenderedFirstFrame(
                                         EventTime time, Object output, long renderTimeMs) {
                                     MobileDanmuPlayback.trace("phase=video-frame");
-                                    firstFrameMs =
-                                            android.os.SystemClock.elapsedRealtime()
-                                                    - prepareStarted;
+                                    // Seeking or reattaching a surface can render another first frame.
+                                    if (firstFrameMs < 0) {
+                                        firstFrameMs = android.os.SystemClock.elapsedRealtime() - prepareStarted;
+                                    }
                                     notifyCurrentVideoSizeIfValid();
                                 }
                             });
@@ -1313,6 +1314,8 @@ public class MoviePlayer {
                     check();
                     if (uri == null) throw new IllegalStateException("No media item");
                     final int ticket = ++preparation;
+                    lastHttpStatus = 0;
+                    libraryRetryAfterSeconds = 0;
                     RequestScope previousScope = probeScope;
                     if (previousScope != null) previousScope.cancel();
                     final RequestScope scope = new RequestScope();

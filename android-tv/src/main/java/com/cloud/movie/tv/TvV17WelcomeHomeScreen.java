@@ -37,7 +37,11 @@ final class TvV17WelcomeHomeScreen {
             PlaybackControls.resetTvSessionSpeed();
         }
         a.renderPage("", "", true);
-        if (a.current != null) a.current.home = true;
+        if (a.current != null) {
+            a.current.home = true;
+            a.current.retainedHome = null;
+            a.current.homeState = null;
+        }
 
         int leftPad = a.homeDock != null ? a.homeDock.leftSafeInsetPx() : a.dp(44);
         int rightPad = a.homeDock != null ? a.homeDock.rightSafeInsetPx() : a.dp(44);
@@ -215,12 +219,7 @@ final class TvV17WelcomeHomeScreen {
         footer.addView(note, new LinearLayout.LayoutParams(0, -2, 1f));
         a.body.addView(footer, new LinearLayout.LayoutParams(-1, -2));
 
-        a.ui.post(
-                () -> {
-                    if (firstPrimary.isAttachedToWindow()) {
-                        firstPrimary.requestFocus();
-                    }
-                });
+        a.tvInitialFocus = firstPrimary;
     }
 
     private void addPill(LinearLayout row, View pill, boolean withGap) {

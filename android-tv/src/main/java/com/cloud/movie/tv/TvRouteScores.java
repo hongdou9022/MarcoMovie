@@ -8,16 +8,18 @@ import org.json.JSONObject;
 
 /** Remote-control entry with a separate TV dialog and object telemetry format. */
 final class TvRouteScores {
-    private static boolean current(MainActivity a, Cms.Config config, String net) {
-        return !a.isFinishing() && !a.privateMode && a.config == config && net.equals(TvRouteHistory.network(a));
+    private static boolean current(MainActivity a, TvRouteHistory.Scope scope) {
+        return !a.isFinishing() && scope.current(a);
     }
 
     static void show(MainActivity a) {
         final Cms.Config config = a.config;
-        final String net = TvRouteHistory.network(a);
+        final TvRouteHistory.Scope scope = new TvRouteHistory.Scope(a);
+        final String net = scope.net;
         if (a.privateMode || config == null || net == null) { a.toast("当前账号或网络暂无可用评分"); return; }
         final List<Cms.Site> sites = new ArrayList<>(config.sites);
         TvRouteHistory.background(() -> {
+            if (!scope.verified(a)) return;
             List<Cms.Site> visible = new ArrayList<>();
             List<String> labels = new ArrayList<>();
             List<String> reports = new ArrayList<>();
@@ -30,29 +32,29 @@ final class TvRouteScores {
                 reports.add(report(rows, TvRouteHistory.reviewRoutes(a, site, net)));
             }
             a.ui.post(() -> {
-                if (!current(a, config, net)) return;
+                if (!current(a, scope)) return;
                 if (visible.isEmpty()) { a.toast("当前账号与连接尚无评分，播放后可查看"); return; }
                 new AppDialog.Builder(a).wrapChoices().setTitle("线路评分 · 当前账号与连接")
                         .setItems(labels.toArray(new String[0]),
-                                (d, index) -> detail(a, config, net, visible.get(index), reports.get(index)))
+                                (d, index) -> detail(a, scope, visible.get(index), reports.get(index)))
                         .setNegativeButton("返回", null).show();
             });
         });
     }
 
-    private static void detail(MainActivity a, Cms.Config config, String net, Cms.Site site, String report) {
-        if (!current(a, config, net)) return;
+    private static void detail(MainActivity a, TvRouteHistory.Scope scope, Cms.Site site, String report) {
+        if (!current(a, scope)) return;
         new AppDialog.Builder(a).setTitle(site.name + " · 线路评分").setMessage(report)
                 .setPositiveButton("关闭", null)
                 .setNeutralButton("重置此源评分", (d, w) -> {
-                    if (!current(a, config, net)) return;
+                    if (!current(a, scope)) return;
                     new AppDialog.Builder(a).setTitle("重置此源评分")
                             .setMessage("清除此源及其同账号备用来源在当前连接的评分。播放历史和手选偏好保留。")
                             .setNegativeButton("取消", null)
                             .setPositiveButton("重置", (confirm, which) -> TvRouteHistory.background(() -> {
-                                if (!current(a, config, net)) return;
-                                TvRouteHistory.reset(a, site, net);
-                                a.ui.post(() -> { if (current(a, config, net)) { a.toast("已重置此源当前连接评分"); show(a); } });
+                                if (!current(a, scope) || !scope.verified(a)) return;
+                                TvRouteHistory.reset(a, site, scope.net);
+                                a.ui.post(() -> { if (current(a, scope)) { a.toast("已重置此源当前连接评分"); show(a); } });
                             })).show();
                 }).show();
     }

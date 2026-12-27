@@ -409,26 +409,36 @@ final class TvSourceCheck {
                 || s.contains("http 401");
     }
 
+    static void checkStatus(JSONObject json) throws IOException {
+        String message =
+                json.optString("msg")
+                        + " "
+                        + json.optString("message")
+                        + " "
+                        + json.optString("error");
+        int code = json.optInt("code");
+        if (code == 401 || requiresAuth(message))
+            throw new SearchCoordinator.VerificationRequiredException();
+        if ((code >= 400 && code < 600) || code < 0 || !json.optBoolean("success", true))
+            throw new IOException("搜索接口返回错误状态");
+    }
+
+    static void checkText(String body) throws IOException {
+        if (body.startsWith("<") && !XML_LIST.matcher(body).find()) {
+            throw new IOException("无有效搜索列表");
+        }
+        if (!body.startsWith("<") && requiresAuth(body))
+            throw new SearchCoordinator.VerificationRequiredException();
+    }
+
     static List<Cms.Video> parse(String raw) throws Exception {
         String body = raw == null ? "" : raw.trim();
         if (body.startsWith("{")) {
             JSONObject json = new JSONObject(body);
-            String message =
-                    json.optString("msg")
-                            + " "
-                            + json.optString("message")
-                            + " "
-                            + json.optString("error");
-            int code = json.optInt("code");
-            if (code == 401 || requiresAuth(message))
-                throw new SearchCoordinator.VerificationRequiredException();
-            if ((code >= 400 && code < 600) || code < 0 || !json.optBoolean("success", true))
-                throw new IOException("搜索接口返回错误状态");
-        } else if (body.startsWith("<") && !XML_LIST.matcher(body).find()) {
-            throw new IOException("无有效搜索列表");
+            checkStatus(json);
+        } else {
+            checkText(body);
         }
-        if (!body.startsWith("{") && !body.startsWith("<") && requiresAuth(body))
-            throw new SearchCoordinator.VerificationRequiredException();
         return Cms.listing(body).videos;
     }
 }

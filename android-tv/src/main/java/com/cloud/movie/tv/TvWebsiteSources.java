@@ -25,6 +25,10 @@ final class TvWebsiteSources {
         if(!prior.equals(next))state(a).edit().putString(owner,next).apply();
         boolean changed=a.config!=null && (cfg==null||!java.util.Objects.equals(a.config.raw,cfg.raw));
         boolean liveContextChanged=a.config!=cfg;
+        if (cfg != null) {
+            cfg.liveOwner = owner;
+            cfg.liveGeneration = gen;
+        }
         a.config=cfg;a.configOrigin="";a.cloudCatalogLabel=label;
         if(changed){if(a.player!=null&&a.cloudPlayingManaged&&!CloudTvManagedSites.playable(a,a.cloudPlayingSite))a.releasePlayer();a.closeEngines();}
         if(liveContextChanged)LiveController.onWebsiteCatalogChanged(a);

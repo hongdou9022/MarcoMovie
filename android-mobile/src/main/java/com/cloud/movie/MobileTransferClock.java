@@ -10,15 +10,30 @@ final class MobileTransferClock{
   return position==start(previous,-1,true,false,-1)?previous:0;
  }
  static boolean comparable(long original,long replacement,boolean knownCut){
-  if(original<=0||replacement<=0)return knownCut;
-  long delta=Math.abs(original-replacement);double ratio=(double)delta/original;
-  if(ratio>.10)return false;
-  return (delta<=10000&&ratio<=.01)||knownCut;
+  if(!knownCut)return original>0&&original==replacement;
+  return original<=0||replacement<=0||(double)Math.abs(original-replacement)/original<=.10;
  }
- static int confirmed(Cms.Episode from,Cms.Episode to,int current,int duration){
-  int base=from==null||from.media==null?-1:from.media.optInt("_al14TransferAnchorMs",-1);
-  int result=start(current,base,true,false,-1);
-  try{if(to!=null&&to.media!=null){to.media.put("_al14TransferAnchorMs",Math.max(current,base>=current&&base-current<=3000?base:current));to.media.put("_al14OriginDurationMs",duration);}}catch(Exception ignored){}
-  return result;
+ static boolean acceptsTransfer(Cms.Episode episode, int duration) {
+     if (episode.media == null || !episode.media.has("_al14OriginDurationMs")) return true;
+     int anchor = episode.media.optInt("_al14TransferAnchorMs", 0);
+     return (duration <= 0 || anchor < duration)
+             && comparable(episode.media.optInt("_al14OriginDurationMs"), duration, true);
+ }
+
+ static int confirmed(Cms.Episode from, Cms.Episode to, int current, int duration) {
+     int anchor = current;
+     if (from != null && from.media != null) {
+         int previous = from.media.optInt("_al14TransferAnchorMs", -1);
+         if (previous >= current && previous - current <= 3000) anchor = previous;
+         // A failed intermediate decoder may never have reported its duration.
+         if (duration <= 0) duration = from.media.optInt("_al14OriginDurationMs", 0);
+     }
+     if (to != null && to.media != null) {
+         try {
+             to.media.put("_al14TransferAnchorMs", anchor);
+             to.media.put("_al14OriginDurationMs", duration);
+         } catch (org.json.JSONException ignored) {}
+     }
+     return start(current, anchor, true, false, -1);
  }
 }

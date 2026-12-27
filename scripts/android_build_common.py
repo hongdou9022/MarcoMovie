@@ -3,6 +3,8 @@ from pathlib import Path
 import os
 import subprocess
 
+from android_release_identity import RELEASE_SIGNER_SHA256
+
 ROOT = Path(__file__).resolve().parents[1]
 DIST = ROOT / 'dist'
 JDK = Path(os.environ.get('MARCOMOVIE_JDK', os.environ.get('JAVA_HOME', 'missing-jdk')))
@@ -55,9 +57,6 @@ _apply_signing_properties()
 
 def signing_key_alias():
     return ENV.get('MARCOMOVIE_KEY_ALIAS') or 'marcomovie'
-
-
-RELEASE_SIGNER_SHA256 = '2549f01e89c41201ea171847048228c6df79a7c57fff2ec9a439195c757a80de'
 
 
 def exe(parent, name):

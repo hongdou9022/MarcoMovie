@@ -1,14 +1,12 @@
+# Never re-include the parent directories: that also admits data/ and .env.
 **
-!web/
 !web/package.json
 !web/package-lock.json
-!web/admin/
-!web/admin/**
-!web/shared/
-!web/shared/**
-!web/migrations/
+!web/admin/index.html
+!web/admin/src/*.js
+!web/admin/src/*.css
+!web/shared/*.mjs
 !web/migrations/*.sql
-!web-go/
 !web-go/go.mod
 !web-go/go.sum
 !web-go/*.go

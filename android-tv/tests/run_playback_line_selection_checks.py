@@ -39,10 +39,17 @@ class Cms {
 }
 """)
     (pkg / "HistoryResumeMatcher.java").write_text("""package com.cloud.movie.tv;
-class HistoryResumeMatcher { static int extractEpisodeNumber(String s) { return -1; } }
+class HistoryResumeMatcher {
+    static int extractEpisodeNumber(String s) { return -1; }
+    static int extractSeasonNumber(String s) { return 0; }
+    static int extractExplicitLineSeasonNumber(String s) { return 0; }
+}
 """)
     (pkg / "ViewingLibrary.java").write_text("""package com.cloud.movie.tv;
 class MainActivity {}
+class TvSeriesScraper {
+    static String cleanLineDisplayName(String raw) { return raw == null ? "" : raw.trim(); }
+}
 class ViewingLibrary {
     static boolean sameMedia(MainActivity a,String os,String ov,String ns,String nv) { return "confirmed".equals(nv); }
 }
@@ -69,6 +76,8 @@ class SelectionCheck {
         line.episodes.add(ep("2"));
         check(PlaybackLineSelection.matching(line,ep("EP02")) == null);
         line.episodes.remove(1);
+        check(!PlaybackLineSelection.confirmedTransfer(null,"ct@a","old","ct@a","unlinked","EP02",line,line.episodes.get(0)));
+        check(PlaybackLineSelection.confirmedTransfer(null,"ct@a","old","ct@a","confirmed","EP02",line,line.episodes.get(0)));
         check(PlaybackLineSelection.confirmedTransfer(null,"ct@a","old","ct@b","confirmed","2",line,line.episodes.get(0)));
         check(!PlaybackLineSelection.confirmedTransfer(null,"ct@a","old","ct@b","unknown","2",line,line.episodes.get(0)));
         check(!PlaybackLineSelection.confirmedTransfer(null,"ct@a","old","ct@b","confirmed","3",line,line.episodes.get(0)));

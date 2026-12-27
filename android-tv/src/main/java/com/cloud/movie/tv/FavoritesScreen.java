@@ -104,6 +104,11 @@ final class FavoritesScreen {
     void show() {
         ViewingLibrary.foreground(a);
         a.renderPage("", "");
+        a.current.favoritesChanged = a.libraryRows(this::renderRows);
+        renderRows();
+    }
+
+    private void renderRows() {
         int padHPx = a.dp(48);
         a.body.setPadding(padHPx, a.dp(24), padHPx, a.dp(36));
         a.body.setClipChildren(false);

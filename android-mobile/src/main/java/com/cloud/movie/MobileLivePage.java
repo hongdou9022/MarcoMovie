@@ -347,6 +347,7 @@ final class MobileLivePage {
 
     static String sourceStorageKey(LiveCatalog.Source source) {
         if (source == null) return "";
+        if (!source.channelMemoryKey.isEmpty()) return source.channelMemoryKey;
         String url = source.selectionKey().trim();
         if (!url.isEmpty()) return url;
         String name = source.name == null ? "" : source.name.trim();
@@ -454,18 +455,18 @@ final class MobileLivePage {
             return;
         }
         String key = sourceStorageKey(source);
-        if (key.isEmpty()) return;
+        if (key.isEmpty() || !LiveController.currentChoice(a, source)) return;
         String gName = group != null && group.name != null ? group.name : "";
         String stUrl = stream != null && stream.url != null ? stream.url : "";
         int stIdx =
                 stream != null && channel.streams != null
                         ? Math.max(0, channel.streams.indexOf(stream))
                         : 0;
-        String prev = a.prefs.getString(Prefs.LIVE_LAST_CHANNEL_MAP, "");
+        android.content.SharedPreferences memory = LiveController.channelPreferences(a);
+        String prev = memory.getString(Prefs.LIVE_LAST_CHANNEL_MAP, "");
         String next =
                 upsertLastChannelJson(prev, key, gName, groupIndex, channel.name, stUrl, stIdx);
-        a.prefs
-                .edit()
+        memory.edit()
                 .putString(Prefs.LIVE_LAST_CHANNEL_MAP, next)
                 .putString(Prefs.LIVE_LAST_SOURCE_URL, source.selectionKey())
                 .apply();
@@ -474,7 +475,9 @@ final class MobileLivePage {
     static LiveRelayoutState readLastChannelState(
             MainActivity a, List<LiveCatalog.Source> sources, LiveCatalog.Source source) {
         if (a == null || a.privateMode || a.prefs == null || source == null) return null;
-        return rememberedChannel(a.prefs.getString(Prefs.LIVE_LAST_CHANNEL_MAP, ""), sources, source);
+        if (!LiveController.currentChoice(a, source)) return null;
+        return rememberedChannel(LiveController.channelPreferences(a).getString(
+                Prefs.LIVE_LAST_CHANNEL_MAP, ""), sources, source);
     }
 
     static LiveRelayoutState rememberedChannel(
@@ -547,11 +550,11 @@ final class MobileLivePage {
     static void onWebsiteSourcesChanged(MainActivity a) {
         // The subscription observer refreshes the home shell after installation.
         if (a.current != null && a.current.home && MobileRootShell.activeTab == MobileRootShell.TAB_LIVE) {
-            captureForRelayout();
             onPageExit();
             a.liveSession = null;
         }
-        releasePendingReturnHandoff();
+        // A relayout refers to the previous publication. Restore only a bound successful channel.
+        clearRelayoutState();
     }
 
     static void onPageExit() {
@@ -875,6 +878,9 @@ final class MobileLivePage {
         if (ch == null || ch.streams == null || ch.streams.isEmpty()) return null;
         if (saved != null) {
             if (!saved.streamUrl.isEmpty()) {
+                if (saved.streamIndex >= 0 && saved.streamIndex < ch.streams.size()
+                        && saved.streamUrl.equals(ch.streams.get(saved.streamIndex).url))
+                    return ch.streams.get(saved.streamIndex);
                 for (LiveCatalog.Stream st : ch.streams) {
                     if (st != null && saved.streamUrl.equals(st.url)) {
                         return st;
@@ -1050,6 +1056,65 @@ final class MobileLivePage {
         return specs;
     }
 
+    enum EmptyState {
+        GUEST("登录后查看直播频道", "请在「设置 → 账号与设备」登录大会员账号"),
+        EXPIRED("登录已失效", "请在「设置 → 账号与设备」重新登录"),
+        DENIED("网站未授权读取订阅", "请在「设置 → 账号与设备」确认账号和访问权限"),
+        UNKNOWN("尚未确认网站直播频道", "可在「设置 → 账号与设备」点「刷新订阅和设置」"),
+        UNAVAILABLE("网站订阅加载失败", "请检查网络，在「设置 → 账号与设备」点「刷新订阅和设置」"),
+        CACHED("缓存中没有直播频道", "联网后，在「设置 → 账号与设备」点「刷新订阅和设置」"),
+        EMPTY("网站尚未提供直播频道", "网站启用直播源后，可在「设置 → 账号与设备」点「刷新订阅和设置」");
+
+        final String title, hint;
+
+        EmptyState(String title, String hint) {
+            this.title = title;
+            this.hint = hint;
+        }
+    }
+
+    // Both an empty publication and a missing subscription have a null Config.
+    // Keep only the UI outcome, never the payload or a reference back to the activity.
+    private static final WeakHashMap<MainActivity, LiveNotice> notices = new WeakHashMap<>();
+
+    private static final class LiveNotice {
+        final long generation;
+        final EmptyState state;
+
+        LiveNotice(long generation, EmptyState state) {
+            this.generation = generation;
+            this.state = state;
+        }
+    }
+
+    static EmptyState emptyState(MainActivity a, List<LiveCatalog.Source> sources) {
+        if (!sources.isEmpty()) return null;
+        CloudTvSession session = CloudTvSession.get(a);
+        if (session.username().isEmpty()) {
+            return CloudTvMobilePanel.expiredGeneration == session.generation()
+                    ? EmptyState.EXPIRED : EmptyState.GUEST;
+        }
+        LiveNotice notice = notices.get(a);
+        if (notice == null || notice.generation != session.generation()) return EmptyState.UNKNOWN;
+        return notice.state;
+    }
+
+    static void subscriptionResult(MainActivity a, long generation,
+            CloudTvManagedCatalog.Snapshot snapshot, boolean denied, boolean same) {
+        if (generation != CloudTvSession.get(a).generation()) return;
+        if (snapshot != null && snapshot.data.liveCount > 0) {
+            notices.remove(a);
+            return;
+        }
+        EmptyState next = denied ? EmptyState.DENIED : snapshot == null ? EmptyState.UNAVAILABLE
+                : snapshot.fromCache ? EmptyState.CACHED : EmptyState.EMPTY;
+        LiveNotice previous = notices.put(a, new LiveNotice(generation, next));
+        if (same && (previous == null || previous.generation != generation || previous.state != next)
+                && a.current != null && a.current.home
+                && MobileRootShell.activeTab == MobileRootShell.TAB_LIVE
+                && LiveController.sourcesFor(a).isEmpty()) a.refresh();
+    }
+
     static void render(final MobileRootShell shell, final FrameLayout container) {
         final MainActivity a = shell.a;
         final MobileTheme.Palette p = MobileTheme.of(a);
@@ -1075,7 +1140,10 @@ final class MobileLivePage {
             page.addView(a.text("该直播源已停用或已更新，请刷新网站线路", 16f, p.textPrimary));
             return;
         }
-        if (sources.isEmpty()) {
+        EmptyState state = emptyState(a, sources);
+        if (state != null) {
+            // The swipe host must re-evaluate an empty slot after a background refresh.
+            page.setTag(null);
             a.syncAutoPip();
             releasePendingReturnHandoff();
             if (!classicStyle) {
@@ -1096,13 +1164,13 @@ final class MobileLivePage {
             page.addView(badge, new LinearLayout.LayoutParams(a.dp(54), a.dp(54)));
             a.gap(page, 16);
 
-            TextView titleEmpty = a.text("网站尚未提供直播频道", 18, p.textPrimary);
+            TextView titleEmpty = a.text(state.title, 18, p.textPrimary);
             titleEmpty.setTypeface(null, Typeface.BOLD);
             titleEmpty.setGravity(Gravity.CENTER);
             page.addView(titleEmpty);
             a.gap(page, 8);
 
-            TextView hint = a.text("登录后会展示网站提供的直播频道", 13.5f, p.textSecondary);
+            TextView hint = a.text(state.hint, 13.5f, p.textSecondary);
             hint.setGravity(Gravity.CENTER);
             page.addView(hint);
             a.gap(page, 22);
@@ -1111,7 +1179,7 @@ final class MobileLivePage {
             return;
         }
 
-        // 1. Editorial top bar OR Classic inline Live header row (电视直播 + 导入源 + 刷新)
+        // 1. Editorial top bar OR Classic inline Live header row (电视直播 + 刷新)
         final Runnable[] refreshActionRef = {null};
         if (!classicStyle) {
             shell.setTopBarActions(
@@ -1131,6 +1199,14 @@ final class MobileLivePage {
                         : (shell.getPersistentTopBarHeightPx() + a.dp(6)),
                 0,
                 0);
+
+        // The preview and the source/search rows can exceed the whole split window.
+        // Keep the system/dock clearance fixed and let the catalogue scroll underneath.
+        ScrollView viewport = new ScrollView(a);
+        viewport.setFillViewport(true);
+        page.addView(viewport, new LinearLayout.LayoutParams(-1, -1));
+        LinearLayout catalogue = a.vertical();
+        viewport.addView(catalogue, new ScrollView.LayoutParams(-1, -2));
 
         if (classicStyle) {
             LinearLayout topRow = a.row();
@@ -1156,7 +1232,7 @@ final class MobileLivePage {
                         if (refreshActionRef[0] != null) refreshActionRef[0].run();
                     });
             topRow.addView(refreshBtn, new LinearLayout.LayoutParams(a.dp(34), a.dp(34)));
-            page.addView(topRow, new LinearLayout.LayoutParams(-1, -2));
+            catalogue.addView(topRow, new LinearLayout.LayoutParams(-1, -2));
         }
 
         final EditText filterInput = new EditText(a);
@@ -1172,6 +1248,7 @@ final class MobileLivePage {
         // Adaptive stage host: Two-Pane Studio on foldables/tablets/landscape, stacked on portrait phone
         LinearLayout leftStudioPane = null;
         LinearLayout rightStudioPane = null;
+        LinearLayout.LayoutParams studioParams = new LinearLayout.LayoutParams(-1, 0, 1f);
         if (twoPaneStudio) {
             LinearLayout studioRow = a.row();
             studioRow.setPadding(padH, 0, padH, 0);
@@ -1181,7 +1258,7 @@ final class MobileLivePage {
             lpL.rightMargin = a.dp(14);
             studioRow.addView(leftStudioPane, lpL);
             studioRow.addView(rightStudioPane, new LinearLayout.LayoutParams(0, -1, 1f));
-            page.addView(studioRow, new LinearLayout.LayoutParams(-1, 0, 1f));
+            catalogue.addView(studioRow, studioParams);
 
             rightStudioPane.addView(searchBar, new LinearLayout.LayoutParams(-1, a.dp(40)));
             a.gap(rightStudioPane, 8);
@@ -1192,7 +1269,7 @@ final class MobileLivePage {
             header.setPadding(padH, 0, padH, a.dp(4));
             header.addView(searchBar, new LinearLayout.LayoutParams(-1, a.dp(40)));
             header.addView(srcHsv, new LinearLayout.LayoutParams(-1, -2));
-            page.addView(header, new LinearLayout.LayoutParams(-1, -2));
+            catalogue.addView(header, new LinearLayout.LayoutParams(-1, -2));
         }
 
         // 2. 16:9 Inline Live Stage (cinema dark video box in both Day & Night)
@@ -1223,7 +1300,7 @@ final class MobileLivePage {
         } else {
             LinearLayout.LayoutParams stageLp = new LinearLayout.LayoutParams(-1, stageH);
             stageLp.setMargins(padH, a.dp(4), padH, a.dp(10));
-            page.addView(liveStage, stageLp);
+            catalogue.addView(liveStage, stageLp);
         }
 
         final FrameLayout previewSurfaceHost = new FrameLayout(a);
@@ -1664,7 +1741,7 @@ final class MobileLivePage {
                     final int myPreviewSeq = previewSeq[0];
                     final LiveCatalog.Channel ch = curChannel[0];
                     final LiveCatalog.Stream st = curStream[0];
-                    if (ch == null || st == null) return;
+                    if (ch == null || st == null || !LiveController.currentChoice(a, curSource[0])) return;
                     final LiveController.PreviewTarget target =
                             LiveController.resolvePreviewStream(a, ch, st);
                     if (target != null && target.stream != null) {
@@ -2836,17 +2913,6 @@ final class MobileLivePage {
                                     MobileFloatingMiniPlayer.closeIfActive(a, true);
                                 }
                                 curStream[0] = ch.streams.get(idx);
-                                int saveGIdx =
-                                        a.liveSession != null
-                                                ? a.liveSession.findGroupIndexForChannel(ch)
-                                                : 0;
-                                saveLastChannel(
-                                        a,
-                                        curSource[0],
-                                        curPreviewGroup[0],
-                                        Math.max(0, saveGIdx),
-                                        ch,
-                                        curStream[0]);
                                 startPreview.run();
                             });
                 });
@@ -2854,17 +2920,20 @@ final class MobileLivePage {
         // 3. Dual-Column Group Sidebar + Channel List (stacked below stage on portrait phone,
         // or hosted in the right studio pane on unfolded foldables & landscape tablets)
         LinearLayout dualPane = a.row();
-        if (twoPaneStudio && rightStudioPane != null) {
-            rightStudioPane.addView(dualPane, new LinearLayout.LayoutParams(-1, 0, 1f));
-        } else {
-            page.addView(dualPane, new LinearLayout.LayoutParams(-1, 0, 1f));
-        }
-
         int bottomPad =
                 classicStyle
                         ? (shell.getBottomDockClearancePx() + a.dp(24))
                         : (a.navigationBarHeight() + a.dp(116));
+        // Explicit base heights keep both inner lists bounded in the scroll pass.
+        // fillViewport distributes any remaining height to the weighted pane as before.
+        if (twoPaneStudio && rightStudioPane != null) {
+            studioParams.height = stageH + a.dp(72) + bottomPad;
+            rightStudioPane.addView(dualPane, new LinearLayout.LayoutParams(-1, 0, 1f));
+        } else {
+            catalogue.addView(dualPane, new LinearLayout.LayoutParams(-1, a.dp(96) + bottomPad, 1f));
+        }
         ScrollView groupSv = new ScrollView(a);
+        groupSv.setNestedScrollingEnabled(true);
         groupSv.setVerticalScrollBarEnabled(false);
         final LinearLayout groupCol = a.vertical();
         groupCol.setPadding(twoPaneStudio ? 0 : padH, a.dp(2), a.dp(6), bottomPad);
@@ -2872,6 +2941,7 @@ final class MobileLivePage {
         dualPane.addView(groupSv, new LinearLayout.LayoutParams(a.dp(twoPaneStudio ? 96 : 106), -1));
 
         ScrollView chanSv = new ScrollView(a);
+        chanSv.setNestedScrollingEnabled(true);
         chanSv.setVerticalScrollBarEnabled(false);
         final LinearLayout chanCol = a.vertical();
         chanCol.setPadding(a.dp(4), a.dp(2), twoPaneStudio ? 0 : padH, bottomPad);
@@ -2890,7 +2960,7 @@ final class MobileLivePage {
         if (requestedIndex >= 0) {
             initialSrcIdx = requestedIndex;
         } else if (restoredState == null && a.prefs != null) {
-            String rememberedUrl = a.prefs.getString(Prefs.LIVE_LAST_SOURCE_URL, "");
+            String rememberedUrl = LiveController.channelPreferences(a).getString(Prefs.LIVE_LAST_SOURCE_URL, "");
             if (rememberedUrl != null && !rememberedUrl.isEmpty()) {
                 int hit = LiveCatalog.findSourceIndex(sources, rememberedUrl);
                 if (hit >= 0) initialSrcIdx = hit;
@@ -3166,12 +3236,6 @@ final class MobileLivePage {
                                     curChannel[0] = ch;
                                     curStream[0] = ch.streams.get(0);
                                     unappliedRelayout[0] = null;
-                                    int saveGIdx =
-                                            catHolder[0] != null
-                                                    ? catHolder[0].groups.indexOf(grp)
-                                                    : grpIdx[0];
-                                    saveLastChannel(
-                                            a, curSource[0], grp, saveGIdx, ch, curStream[0]);
                                     startPreview.run();
                                     syncActiveChannelInPlace.run();
                                     MobileMotion.popBounce(holder.trailingSlot);
@@ -3185,11 +3249,6 @@ final class MobileLivePage {
                                             ch == curChannel[0] && curStream[0] != null
                                                     ? curStream[0]
                                                     : ch.streams.get(0);
-                                    int saveGIdx =
-                                            catHolder[0] != null
-                                                    ? catHolder[0].groups.indexOf(grp)
-                                                    : grpIdx[0];
-                                    saveLastChannel(a, curSource[0], grp, saveGIdx, ch, targetSt);
                                     enterFullscreenForChannel.accept(ch, targetSt);
                                     return true;
                                 });
@@ -3481,7 +3540,7 @@ final class MobileLivePage {
                                     chanSv.scrollTo(0, 0);
                                     if (!a.privateMode && a.prefs != null) {
                                         String u = sources.get(idx).selectionKey();
-                                        a.prefs
+                                        LiveController.channelPreferences(a)
                                                 .edit()
                                                 .putString(
                                                         Prefs.LIVE_LAST_SOURCE_URL,
@@ -3527,6 +3586,8 @@ final class MobileLivePage {
                                     return;
                                 }
                                 page.setTag(LIVE_CATALOG_READY_TAG);
+                                if (isFinal && catalog.missingSources > 0)
+                                    a.toast(catalog.missingSources + " 个直播源未加载，已显示可用频道");
                                 boolean hadCatalogBefore = catHolder[0] != null;
                                 String prevBrowseGrpName =
                                         (hadCatalogBefore
@@ -3661,6 +3722,13 @@ final class MobileLivePage {
                                                             || (!activeUrl.isEmpty()
                                                                     && channelHasStreamUrl(
                                                                             rebound, activeUrl));
+                                            if (catalog.missingSources > 0
+                                                    && !matchesRememberedPreview(synth, rebound)) {
+                                                // Revisit the missing selection when its feed recovers.
+                                                userExplicitlyPickedChannel[0] = false;
+                                                if (previewMemory.pendingTarget() == null)
+                                                    previewMemory.reset(synth);
+                                            }
                                             boolean wasPreviewActive =
                                                     inlineLivePlayer[0] != null
                                                             || previewConnecting[0];

@@ -588,6 +588,9 @@ public final class MainActivity extends Activity {
     boolean reduced, prepared, playing, foreground;
     int generation;
     int fullscreenPlaybackSession;
+    final MobilePlayerPreparation fullscreenPreparation = new MobilePlayerPreparation();
+    Runnable fullscreenClock;
+    boolean playbackTicksPaused;
     PlaybackController.InlineReturn fullscreenInlineReturn;
     PlaybackController.LivePlayerHandoff pendingLiveHandoff;
     String inlineReturnLeaseId = "";
@@ -1014,6 +1017,7 @@ public final class MainActivity extends Activity {
     static final class Screen {
         MobileRootShell mobileHome;
         Runnable render;
+        Runnable historyChanged, favoritesChanged;
         String focus, homeReturnFocus;
         int scroll;
         int episodeFocus = -1;
@@ -1670,6 +1674,7 @@ public final class MainActivity extends Activity {
             applyMobileSystemBars(false);
         }
         prefs = MobileScopedLibrary.wrap(this,getSharedPreferences(Prefs.FILE, MODE_PRIVATE));
+        MobileRouteConnection.start(this);
         final int priorBootCrashes = recordStartupBootGuard(getCacheDir());
         if (isTvDevice() && !prefs.getBoolean("tv_top_nav_default_v1", false)) {
             prefs.edit()
@@ -4463,7 +4468,24 @@ public final class MainActivity extends Activity {
         CatalogScreen.playBookmark(this, site, video, bookmark);
     }
 
+    Runnable libraryResume;
+
+    // Rebind only the list inside the existing page. Re-entering show() would queue another read.
+    Runnable libraryRows(Runnable renderRows) {
+        Screen page = current;
+        return () -> {
+            if (current != page || body == null) return;
+            capture();
+            ImageLoader.detachImageViews(body);
+            body.removeAllViews();
+            renderRows.run();
+            restore(page);
+        };
+    }
+
     void historyPage() {
+        ViewingLibrary.foreground(this);
+        current.historyChanged = libraryRows(() -> CatalogScreen.renderHistoryRows(this));
         CatalogScreen.historyPage(this);
     }
 
@@ -4654,6 +4676,7 @@ public final class MainActivity extends Activity {
         activeActivity = this;
         foreground = true;
         if (windowTracker != null) windowTracker.start();
+        PlaybackController.pausePlaybackTicks(this, false);
         if (player != null) player.onSurfaceVisibilityChanged(true);
         if (inlinePlayer != null) inlinePlayer.onActivityStart();
         MobileFloatingMiniPlayer.onActivityStart(this);
@@ -4690,12 +4713,18 @@ public final class MainActivity extends Activity {
     @Override
     protected void onResume() {
         super.onResume();
+        MobileRouteConnection.resume();
         ViewingLibrary.foreground(this);
         cloudSyncLifecycle.resume(this);
         if (layoutReady && prefs != null) CloudTvMobilePanel.foreground(this);
         externalActivityPending = false;
         activeActivity = this;
         foreground = true;
+        if (libraryResume != null) {
+            Runnable refresh = libraryResume;
+            libraryResume = null;
+            refresh.run();
+        }
         resumed = true;
         // CloudTV releases do not consume the upstream app’s blocking announcements.
         if (pendingResumeAfterSubtitlePickTicket >= 0) {
@@ -5100,6 +5129,7 @@ public final class MainActivity extends Activity {
             CloudSyncDialog.pushOnExit(this);
         }
         foreground = false;
+        if (mobilePlayerOverlay != null) mobilePlayerOverlay.resetHudSamples();
         resumed = false;
         pendingExpandFloatingOnPipResume = false;
         pendingKeepFloatingOnPipExit = false;
@@ -5113,6 +5143,7 @@ public final class MainActivity extends Activity {
         // fires when the Activity becomes invisible (PiP dismissed via X, screen locked, or
         // backgrounded without PiP). Never treat stale isInPictureInPictureMode() as keepBgPlay.
         boolean keepBgPlay = mobilePrefs().getBoolean(Prefs.BACKGROUND_PLAY, false);
+        PlaybackController.pausePlaybackTicks(this, !keepBgPlay || isFinishing());
         if (!isTvDevice() && (!keepBgPlay || isFinishing())) {
             MobileLivePage.onPageExit();
             MobileLivePage.releasePendingReturnHandoff();

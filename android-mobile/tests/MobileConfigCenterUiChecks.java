@@ -277,9 +277,14 @@ public final class MobileConfigCenterUiChecks {
         String playSrc = readUtf8(new File(srcRoot, "PlaybackController.java"));
         String refreshSrc = readUtf8(new File(eventRoot, "RefreshEvent.java"));
 
+        // Poster taps now dispatch through openListing for both playable and action cards.
+        String listing = mainSrc.substring(mainSrc.indexOf("void openListing("), mainSrc.indexOf("void dropRedirect()"));
         check(
-                mainSrc.contains("shouldBypassDetailTransition")
-                        && transSrc.contains("a.shouldBypassDetailTransition(site, video)")
+                transSrc.contains("a.openListing(site, video)")
+                        && listing.contains("SourceController.isConfigOrNetdiskActionCard(s, v)")
+                        && listing.indexOf("SourceController.sourceAction(this, s, v.id, true)") >= 0
+                        && listing.indexOf("SourceController.sourceAction(this, s, v.id, true)")
+                                < listing.indexOf("open(new Screen(() -> detail(s, v))")
                         && homeSrc.contains("a.shouldBypassDetailTransition(site, v)")
                         && homeSrc.contains("shell.reloadCategory ="),
                 "MobilePosterTransition & MobileHomePage bypass Detail cleanly and wire shell.reloadCategory");

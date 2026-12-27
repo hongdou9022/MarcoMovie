@@ -82,7 +82,7 @@ public class CloudTvClientFlowChecks {
      try {
          Future<?> writer=pool.submit(()->{
              synchronized(session) {
-                 synchronized(raw) {
+                 synchronized(MobileScopedLibrary.writeLock(raw)) {
                      busy.countDown();
                      release.await(8,TimeUnit.SECONDS);
                  }

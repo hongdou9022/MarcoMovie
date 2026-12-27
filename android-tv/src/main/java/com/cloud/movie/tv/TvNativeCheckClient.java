@@ -93,20 +93,28 @@ final class TvNativeCheckClient implements AutoCloseable {
     static Cms.Listing fetchPage(
             MainActivity activity, TvSearchContext scope, Cms.Site site, String term, int page)
             throws Exception {
+        return fetchPage(activity, scope, site, term, page, null);
+    }
+
+    static Cms.Listing fetchPage(MainActivity activity, TvSearchContext scope, Cms.Site site,
+            String term, int page, TvSearchStats stats) throws Exception {
         Cms.Config snapshot = activity.config;
         if (!scope.matches(snapshot, activity.privateMode, activity.engineEpoch)
                 || Thread.currentThread().isInterrupted()) throw new InterruptedException();
-        String raw;
+        TvSearchStats.Page observation = stats == null ? null : stats.begin(site);
+        java.util.concurrent.Callable<String> fetch;
         if (activity.isTvDevice() && useWorker(activity, snapshot, site)) {
+            if (observation != null) observation.waitForWorker();
             if (!activity.prefs.getBoolean(Prefs.EXPERIMENTAL_CSP, true))
                 throw new IOException("此来源的扩展插件已关闭");
             TvNativeCheckClient client = acquireSharedPageClient(activity);
-            raw =
+            fetch = () ->
                     client.searchPage(
                             snapshot,
                             site,
                             term,
                             page,
+                            observation,
                             () ->
                                     scope.matches(
                                             activity.config,
@@ -116,11 +124,15 @@ final class TvNativeCheckClient implements AutoCloseable {
             SourceEngine direct = SourceController.engine(activity, site, scope);
             if (!scope.matches(activity.config, activity.privateMode, activity.engineEpoch)
                     || Thread.currentThread().isInterrupted()) throw new InterruptedException();
-            raw = direct.search(term, page);
+            fetch = () -> direct.search(term, page);
         }
-        if (!scope.matches(activity.config, activity.privateMode, activity.engineEpoch)
-                || Thread.currentThread().isInterrupted()) throw new InterruptedException();
-        return Cms.listing(raw);
+        java.util.concurrent.Callable<String> guarded = () -> {
+            String raw = fetch.call();
+            if (!scope.matches(activity.config, activity.privateMode, activity.engineEpoch)
+                    || Thread.currentThread().isInterrupted()) throw new InterruptedException();
+            return raw;
+        };
+        return observation == null ? Cms.listing(guarded.call()) : observation.fetch(guarded);
     }
 
     private static final class Binding implements ServiceConnection {
@@ -175,7 +187,8 @@ final class TvNativeCheckClient implements AutoCloseable {
     }
 
     private String searchPage(
-            Cms.Config config, Cms.Site site, String term, int page, Current scope)
+            Cms.Config config, Cms.Site site, String term, int page,
+            TvSearchStats.Page observation, Current scope)
             throws Exception {
         Messenger target = ensureRemote();
         if (target == null) throw new IOException("来源搜索进程未能连接");
@@ -189,6 +202,7 @@ final class TvNativeCheckClient implements AutoCloseable {
         Bundle data = TvNativeCheckService.request(config, site);
         data.putString("term", term);
         data.putInt("page", page);
+        if (observation != null) data.putBoolean("observeSearch", true);
         long budgetMs = RequestScope.remainingBudgetMs();
         long waitMs =
                 budgetMs > 0L && budgetMs < 30_000L
@@ -246,7 +260,7 @@ final class TvNativeCheckClient implements AutoCloseable {
                                     await();
                                     return super.read(b, off, n);
                                 }
-                            });
+                            }, observation);
             completed = true;
             if (android.util.Log.isLoggable("MarcoSearchIPC", android.util.Log.DEBUG))
                 android.util.Log.d("MarcoSearchIPC", "page received");

@@ -23,6 +23,8 @@ public final class LiveReliabilityChecks {
             if ("channel-candidates".equals(args[0])) channelCandidateIsolation();
             return;
         }
+        doubleDigitGuideAliases();
+        commaGuideUrls();
         lineMemoryAndWrapping();
         pauseAndStablePlayback();
         sharedGuideRequests();
@@ -35,6 +37,66 @@ public final class LiveReliabilityChecks {
         equivalentRequestHeaders();
         channelCandidateIsolation();
         System.out.println("PASS " + checks + " TV live reliability checks: retries, preferences, XMLTV and DIYP recovery");
+    }
+
+    private static void doubleDigitGuideAliases() throws Exception {
+        String[] names = {"十", "十一", "十二", "十三", "十四", "十五", "十六", "十七"};
+        long now = Instant.parse("2026-12-11T11:00:00Z").toEpochMilli();
+        for (int number = 10; number <= 17; number++) {
+            String name = "CCTV-" + number;
+            String xml = "<tv><channel id=\"" + number + "\"><display-name>中央" + names[number - 10]
+                    + "套</display-name></channel><programme channel=\"" + number
+                    + "\" start=\"20261211100000 +0000\" stop=\"20261211120000 +0000\">"
+                    + "<title>节目</title></programme></tv>";
+            LiveEpgService.Guide guide = LiveEpgService.parseXmltv(xml.getBytes(StandardCharsets.UTF_8), now);
+            LiveCatalog.Channel row = LiveCatalog.parse("#EXTM3U\n#EXTINF:-1 tvg-id=\"" + number
+                    + "\"," + name + "\nstream.ts", null, java.util.Collections.emptyMap())
+                    .groups.get(0).channels.get(0);
+            check(guide.currentProgram(row.id, "", row.name, now) != null
+                            && guide.currentProgram("", "", row.name, now) != null,
+                    "TV Chinese channel alias matches " + name + " with and without ID");
+            check(guide.currentProgram(row.id, "", "CCTV-1", now) == null
+                            && guide.currentProgram(row.id, "", "CCTV-" + (number - 1), now) == null,
+                    "TV rejects numeric ID conflicts for " + name);
+        }
+    }
+
+    private static void commaGuideUrls() throws Exception {
+        HttpServer server = HttpServer.create(new InetSocketAddress("127.0.0.1", 0), 0);
+        server.createContext("/g", exchange -> {
+            try {
+                if (!"channels=1,2".equals(exchange.getRequestURI().getRawQuery())) {
+                    exchange.sendResponseHeaders(400, -1);
+                    return;
+                }
+                byte[] guide = ("<tv><programme channel=\"1\" start=\"20261211100000 +0000\">"
+                        + "<title>节目</title></programme></tv>").getBytes(StandardCharsets.UTF_8);
+                exchange.sendResponseHeaders(200, guide.length);
+                exchange.getResponseBody().write(guide);
+            } finally { exchange.close(); }
+        });
+        server.start();
+        try {
+            String base = "http://127.0.0.1:" + server.getAddress().getPort() + "/";
+            String single = base + "g?channels=1,2";
+            String second = base + "a,b.xml";
+            check(single.equals(LiveEpgService.firstEpgUrl(null, single)), "TV keeps comma inside user URL");
+            check((single + "," + second).equals(LiveEpgService.normalizeEpgUrlForStorage(single + ", " + second)),
+                    "TV storage preserves comma queries and paths across multiple mirrors");
+            LiveCatalog.Catalog list = new LiveCatalog.Catalog();
+            list.origin = base;
+            list.options.put("url-tvg", "./g?channels=1,2,./a,b.xml");
+            check(LiveEpgService.candidateEpgUrls(list, "").equals(java.util.Arrays.asList(single, second)),
+                    "TV resolves complete relative URLs with literal commas");
+            long now = Instant.parse("2026-12-11T11:00:00Z").toEpochMilli();
+            LiveEpgService.Guide loaded = LiveEpgService.refresh(single, java.util.Collections.emptyMap(), null, now);
+            check(!loaded.isEmpty() && LiveEpgService.peekMemoryCached(single, now) == loaded,
+                    "TV sends the original channel query and can look up its guide");
+            check(LiveEpgService.peekMemoryCached(base + "g?channels=1", now) == null,
+                    "TV cannot share the guide with the shorter query");
+        } finally {
+            server.stop(0);
+        }
     }
 
     private static void lineMemoryAndWrapping() throws Exception {

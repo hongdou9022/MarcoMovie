@@ -618,8 +618,18 @@ final class UiWidgets {
             return checked;
         }
 
+        private Runnable updateRowDescription;
+
+        // HUD master and child switches also change each other without a row click.
+        void describeRow(View row, String title) {
+            updateRowDescription = () -> row.setContentDescription(
+                    title + (isChecked() ? "，已开启" : "，已关闭"));
+            updateRowDescription.run();
+        }
+
         void setChecked(boolean next, boolean animate) {
             this.checked = next;
+            if (updateRowDescription != null) updateRowDescription.run();
             float target = next ? 1f : 0f;
             if (animator != null) {
                 animator.cancel();

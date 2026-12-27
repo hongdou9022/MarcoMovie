@@ -1275,6 +1275,9 @@ final class HomeDock {
                 fallback = a.root.findViewWithTag("home-tab:0");
             if (fallback == null || !fallback.isShown())
                 fallback = a.root.findViewWithTag("source-switcher");
+            if ((fallback == null || !fallback.isShown())
+                    && a.current != null && a.current.retainedHome != null)
+                fallback = a.current.retainedHome.topTarget();
             target = navigation.restore(a.root, fallback);
         }
         if (target == null) target = a.root.findViewWithTag("primary");

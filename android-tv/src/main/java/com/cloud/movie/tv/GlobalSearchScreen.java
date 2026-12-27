@@ -5651,13 +5651,14 @@ public final class GlobalSearchScreen implements AutoCloseable {
                                 preferredSearchSite,
                                 android.os.SystemClock.elapsedRealtime())
                         : sources;
+        final TvSearchStats stats = new TvSearchStats(a);
         final SearchCoordinator[] sessionOwner = new SearchCoordinator[1];
         sessionOwner[0] =
                 new SearchCoordinator(
                         (site, keyword) -> {
                             long started = android.os.SystemClock.elapsedRealtime();
                             try {
-                                return firstPage(context, site, query, batches, initialPerSource);
+                                return firstPage(context, site, query, batches, initialPerSource, stats);
                             } finally {
                                 latency.put(
                                         site.key,
@@ -5731,6 +5732,9 @@ public final class GlobalSearchScreen implements AutoCloseable {
                                                             effectiveOutcome,
                                                             pages);
                                             results.put(site.key, source);
+                                            if (coordinator == sessionOwner[0]) {
+                                                stats.accept(site, effectiveOutcome, !source.videos.isEmpty());
+                                            }
                                             boolean evicted =
                                                     TvSearchBudget.enforceGlobalResultsCapByItems(
                                                             results,
@@ -5845,7 +5849,8 @@ public final class GlobalSearchScreen implements AutoCloseable {
             Cms.Site site,
             String query,
             TvSearchBudget.BatchHandoff batches,
-            int maxRetained)
+            int maxRetained,
+            TvSearchStats stats)
             throws Exception {
         if (!a.isTvDevice()) {
             List<Cms.Video> raw = searchSource(site, query);
@@ -5858,7 +5863,7 @@ public final class GlobalSearchScreen implements AutoCloseable {
                         query,
                         Collections.singletonList(query),
                         TvSearchMatcher.queryRelevantMatcher(query),
-                        (term, page) -> fetchSearchPage(context, site, term, page),
+                        (term, page) -> fetchSearchPage(context, site, term, page, stats),
                         maxRetained,
                         0);
         if (!batches.put(site.key, pages)) {
@@ -5867,10 +5872,10 @@ public final class GlobalSearchScreen implements AutoCloseable {
         return pages.videos;
     }
 
-    Cms.Listing fetchSearchPage(TvSearchContext context, Cms.Site site, String term, int page)
-            throws Exception {
+    Cms.Listing fetchSearchPage(TvSearchContext context, Cms.Site site, String term, int page,
+            TvSearchStats stats) throws Exception {
         try {
-            return TvNativeCheckClient.fetchPage(a, context, site, term, page);
+            return TvNativeCheckClient.fetchPage(a, context, site, term, page, stats);
         } catch (com.pilipala.catpaw.CatPawHost.DrpySourceException error) {
             if ("drpy_verification_required".equals(error.code))
                 throw new SearchCoordinator.VerificationRequiredException();
@@ -6108,6 +6113,7 @@ public final class GlobalSearchScreen implements AutoCloseable {
         final java.util.concurrent.atomic.AtomicReference<TvSearchPages> completed =
                 new java.util.concurrent.atomic.AtomicReference<>();
         pageFailureSource = pageFailureReason = "";
+        final TvSearchStats stats = new TvSearchStats(a);
         final SearchCoordinator[] owner = new SearchCoordinator[1];
         owner[0] =
                 new SearchCoordinator(
@@ -6116,7 +6122,7 @@ public final class GlobalSearchScreen implements AutoCloseable {
                                     source.pages.nextVideos(
                                             TvSearchMatcher.queryRelevantMatcher(query),
                                             (term, page) ->
-                                                    fetchSearchPage(context, site, term, page),
+                                                    fetchSearchPage(context, site, term, page, stats),
                                             stepCap,
                                             globalCap);
                             completed.set(next);
@@ -6138,6 +6144,8 @@ public final class GlobalSearchScreen implements AutoCloseable {
                                                 renderResults();
                                                 return;
                                             }
+                                            stats.accept(site, outcome, next != null
+                                                    && next.videos.size() > source.pages.videos.size());
                                             if (next != null
                                                     && (outcome == SearchCoordinator.Outcome.RESULT
                                                             || outcome
@@ -6238,10 +6246,11 @@ public final class GlobalSearchScreen implements AutoCloseable {
         final int globalCap = TvSearchBudget.globalCap(tvDevice, lowRam);
         if (retrySource != null) retrySource.setEnabled(false);
         if (emptyResult != null) emptyResult.setText("正在重新搜索此源…");
+        final TvSearchStats stats = new TvSearchStats(a);
         final SearchCoordinator[] retryOwner = new SearchCoordinator[1];
         retryOwner[0] =
                 new SearchCoordinator(
-                        (site, ignored) -> firstPage(context, site, query, batches, stepCap),
+                        (site, ignored) -> firstPage(context, site, query, batches, stepCap, stats),
                         (site, videos, outcome) ->
                                 a.ui.post(
                                         () -> {
@@ -6295,6 +6304,8 @@ public final class GlobalSearchScreen implements AutoCloseable {
                                                                     : retained,
                                                             effectiveOutcome,
                                                             pages));
+                                            stats.accept(site, effectiveOutcome,
+                                                    retained != null && !retained.isEmpty());
                                             boolean evicted =
                                                     TvSearchBudget.enforceGlobalResultsCapByItems(
                                                             results,

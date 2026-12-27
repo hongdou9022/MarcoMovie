@@ -191,6 +191,20 @@ final class MobileTheme {
         return (a << 24) | (r << 16) | (g << 8) | b;
     }
 
+    /** Preserve the preferred tint where possible on opaque UI surfaces. */
+    static int readableText(int ink, int surface) {
+        if (com.pilipala.glass.GlassworkMaterial.contrast(ink, surface) >= 4.5) return ink;
+        int end = com.pilipala.glass.GlassworkMaterial.contrast(0xFFFFFFFF, surface) >= 4.5
+                ? 0xFFFFFFFF : 0xFF000000;
+        for (int step = 1; step < 10; step++) {
+            int candidate = blend(ink, end, step / 10f);
+            if (com.pilipala.glass.GlassworkMaterial.contrast(candidate, surface) >= 4.5) {
+                return candidate;
+            }
+        }
+        return end;
+    }
+
     static int computeAccentOnFill(int accentColor) {
         int r = (accentColor >> 16) & 0xFF;
         int g = (accentColor >> 8) & 0xFF;

@@ -128,7 +128,7 @@ final class LibraryPoster {
                     return;
                 }
                 String url = video.poster;
-                synchronized (prefs) {
+                synchronized (MobileScopedLibrary.writeLock(prefs)) {
                     SharedPreferences.Editor edit = prefs.edit().putString("library." + key, url);
                     String previous = prefs.getString(Prefs.WATCH_HISTORY, "[]");
                     for (String field : new String[]{Prefs.FAVORITES, Prefs.WATCH_HISTORY}) {

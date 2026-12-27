@@ -10,15 +10,27 @@ final class TvHandoffClock{
   return initial>=0&&anchor>initial&&initial==Math.max(0,anchor-3000)?anchor:0;
  }
  static boolean comparable(long original,long replacement,boolean knownCut){
-  if(original<=0||replacement<=0)return knownCut;
-  long delta=Math.abs(original-replacement);double ratio=(double)delta/original;
-  if(ratio>.10)return false;
-  return (delta<=10000&&ratio<=.01)||knownCut;
+  if(!knownCut)return original>0&&replacement==original;
+  if(original<=0||replacement<=0)return true;
+  return (double)Math.abs(original-replacement)/original<=.10;
  }
- static int confirmed(Cms.Episode from,Cms.Episode to,int current,int duration){
-  int base=from==null||from.media==null?-1:from.media.optInt("_al14TransferAnchorMs",-1);
-  int result=start(current,base,true,false,-1);
-  try{if(to!=null&&to.media!=null){to.media.put("_al14TransferAnchorMs",Math.max(current,base>=current&&base-current<=3000?base:current));to.media.put("_al14OriginDurationMs",duration);}}catch(Exception ignored){}
-  return result;
+ static boolean acceptsTransfer(Cms.Episode target, int duration) {
+     if (target.media == null || duration <= 0 || !target.media.has("_al14OriginDurationMs")) return true;
+     return target.media.optInt("_al14TransferAnchorMs") < duration
+             && comparable(target.media.optInt("_al14OriginDurationMs"), duration, true);
+ }
+
+ static int confirmed(Cms.Episode from, Cms.Episode to, int current, int duration) {
+     org.json.JSONObject prior = from == null ? null : from.media;
+     int base = prior == null ? -1 : prior.optInt("_al14TransferAnchorMs", -1);
+     if (to != null && to.media != null) {
+         // Keep the last measured duration when a backup failed before preparation.
+         int measured = duration > 0 || prior == null ? duration : prior.optInt("_al14OriginDurationMs");
+         try {
+             to.media.put("_al14TransferAnchorMs", base >= current && base - current <= 3000 ? base : current);
+             to.media.put("_al14OriginDurationMs", measured);
+         } catch (org.json.JSONException ignored) {}
+     }
+     return start(current, base, true, false, -1);
  }
 }

@@ -10,6 +10,7 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 import java.nio.file.Paths;
 import java.util.List;
+import java.util.Locale;
 
 /** Offline JVM verification for OnboardingScreen and FirstPlayGestureHint state machines. */
 public final class OnboardingStateChecks {
@@ -79,6 +80,27 @@ public final class OnboardingStateChecks {
     }
 
     public static void main(String[] args) throws Exception {
+        Locale original = Locale.getDefault();
+        java.lang.reflect.Method language = OnboardingScreen.class.getDeclaredMethod("isChineseLocale");
+        language.setAccessible(true);
+        try {
+            for (Locale locale : new Locale[] {Locale.CHINA, Locale.TAIWAN, Locale.US, Locale.FRANCE}) {
+                Locale.setDefault(locale);
+                boolean zh = (boolean) language.invoke(null);
+                String last = TvSetupGuide.page(4).title(zh);
+                check(last.equals(locale.getLanguage().equals("zh") ? "跨设备续播" : "Continue watching"),
+                        "TV language follows locale " + locale);
+                TvAppleGuideStageView.ChapterInfo engine = TvAppleGuideStageView.getPlayerChapter(1, zh);
+                TvAppleGuideStageView.ChapterInfo sleep = TvAppleGuideStageView.getPlayerChapter(4, zh);
+                check(engine.buttonKey.equals("more") && engine.detail.contains(zh ? "播放器内核" : "Player Engine"),
+                        "More opens player engine selection");
+                check(sleep.buttonKey.equals("more") && sleep.detail.contains(zh ? "停止" : "stop playback"),
+                        "Sleep timer stops playback");
+            }
+        } finally {
+            Locale.setDefault(original);
+        }
+
         // 1. Fresh launch state and 5-act navigation
         OnboardingScreen.MemoryStore store = new OnboardingScreen.MemoryStore();
         check(
@@ -115,13 +137,13 @@ public final class OnboardingStateChecks {
         check(
                 OnboardingScreen.TV_SETUP_STEP_COUNT == 5,
                 "TV guide has five read-only walkthrough pages");
-        check(tv.isFirstAct() && !tv.isLastAct(), "TV starts with subscription import");
+        check(tv.isFirstAct() && !tv.isLastAct(), "TV starts with website sign-in");
         TvSetupGuide.Page[] sequence = {
             TvSetupGuide.Page.SUBSCRIPTION,
             TvSetupGuide.Page.EMBY,
             TvSetupGuide.Page.LIVE,
             TvSetupGuide.Page.NETDISK,
-            TvSetupGuide.Page.WEBDAV
+            TvSetupGuide.Page.WEBSITE_SYNC
         };
         for (int i = 0; i < sequence.length; i++) {
             TvSetupGuide.Page page = TvSetupGuide.page(i);
@@ -144,9 +166,9 @@ public final class OnboardingStateChecks {
                     "No sample URLs or automatic endpoints " + i);
             if (i < sequence.length - 1) check(tv.nextAct(), "Step forward " + i);
         }
-        check(tv.isLastAct() && !tv.nextAct(), "Legacy linear act progression ends at WebDAV");
+        check(tv.isLastAct() && !tv.nextAct(), "Legacy linear act progression ends at website sync");
         check(!tv.handleBack() && tv.getCurrentAct() == 3, "Back returns to previous TV chapter");
-        check(TvSetupGuide.nextManual(0, -1) == 4, "Left wraps from subscriptions to WebDAV");
+        check(TvSetupGuide.nextManual(0, -1) == 4, "Left wraps from subscriptions to website sync");
         check(TvSetupGuide.nextManual(4, 1) == 0, "Right wraps back to subscriptions");
         check(TvSetupGuide.nextManual(2, 0) == 2, "No direction leaves the active page");
         verifyWelcomeRemoteKeys();
@@ -225,7 +247,9 @@ public final class OnboardingStateChecks {
         OnboardingScreen.Controller.resetForReplay(freshStore);
         check(!firstTv.needsTvWelcome(true, false), "Replay reset never alters painted marker");
         OnboardingScreen.MemoryStore doneBeforeWelcome = new OnboardingScreen.MemoryStore();
-        OnboardingScreen.Controller.markCompleted(doneBeforeWelcome);
+        doneBeforeWelcome.putInt("onboarding_done_version", 1);
+        check(!OnboardingScreen.Controller.shouldShowOnLaunch(doneBeforeWelcome),
+                "A pre-existing v1 completion still suppresses the tour");
         check(
                 !new OnboardingScreen.Controller(
                                 doneBeforeWelcome, OnboardingScreen.TV_SETUP_STEP_COUNT)

@@ -1,0 +1,194 @@
+import java.util.*;
+import java.lang.ref.WeakReference;
+
+// Only model app focus, explicit links and the UI queue. No Android layout or window manager.
+class HomeRemoteProbe {
+    static boolean before;
+    static void check(boolean ok,String what){if(!ok)throw new AssertionError(what);}
+    static void compare(boolean fixed,String what){
+        check(fixed!=before,what);
+        System.out.println((before?"BASE unmet: ":"PASS ")+what);
+    }
+
+    static class KeyEvent {
+        static final int ACTION_DOWN=0,ACTION_UP=1,KEYCODE_BACK=4,KEYCODE_DPAD_UP=19,KEYCODE_DPAD_DOWN=20,
+                KEYCODE_DPAD_LEFT=21,KEYCODE_DPAD_RIGHT=22;
+        int key,action;
+        KeyEvent(int key){this.key=key;}
+        int getAction(){return action;}
+        int getRepeatCount(){return 0;} long getDownTime(){return 1;}
+        boolean isCanceled(){return false;}
+        int getKeyCode(){return key;}
+    }
+    interface ViewParent {ViewParent getParent();}
+    static class Rect {Rect(int... bounds){}}
+    static class View implements ViewParent {
+        static final int NO_ID=-1,VISIBLE=0,GONE=8,FOCUS_FORWARD=2;
+        static final List<View> views=new ArrayList<>();
+        static View focus;
+        String tag; int id=views.size(),up=-1,down=-1,left=-1,right=-1,visibility,scrollY;
+        boolean refuse; View parent;
+        View(String name){tag=name;views.add(this);}
+        View findViewWithTag(String name){for(View v:views)if(name.equals(v.tag))return v;return null;}
+        View findViewById(int id){return views.get(id);}
+        boolean requestFocus(){if(!isShown()||refuse)return false; focus=this;return true;}
+        void setVisibility(int v){visibility=v;if(!isShown()&&hasFocus())focus=null;}
+        boolean hasFocus(){return focus==this;}
+        boolean isShown(){return visibility==VISIBLE;}
+        boolean isFocusable(){return true;}
+        boolean isEnabled(){return true;}
+        boolean isAttachedToWindow(){return true;}
+        boolean isSelected(){return false;}
+        int getVisibility(){return visibility;}
+        int getId(){return id;}
+        String getTag(){return tag;}
+        public ViewParent getParent(){return parent;}
+        int getNextFocusUpId(){return up;}       void setNextFocusUpId(int i){up=i;}
+        int getNextFocusDownId(){return down;}   void setNextFocusDownId(int i){down=i;}
+        int getNextFocusLeftId(){return left;}   void setNextFocusLeftId(int i){left=i;}
+        int getNextFocusRightId(){return right;} void setNextFocusRightId(int i){right=i;}
+        int getScrollY(){return scrollY;} void scrollTo(int x,int y){scrollY=y;}
+        void setText(String s){} void setOnKeyListener(Object o){} void setContentDescription(String s){}
+        void addFocusables(List<View> list,int d){} void requestRectangleOnScreen(Rect r,boolean b){}
+        int getWidth(){return 0;} int getHeight(){return 0;}
+    }
+    static class TvScrollView extends View {
+        boolean suppressNextReveal;
+        TvScrollView(){super("scroll");}
+    }
+    static class Queue extends ArrayDeque<Runnable>{void post(Runnable r){add(r);} void drain(){while(!isEmpty())remove().run();}}
+    static class Screen {
+        boolean home=true; int scroll; String focus,homeReturnFocus;
+        HomeScreen retainedHome,homeState,retainedSearch;
+    }
+    static class MainActivity {
+        final Queue ui=new Queue(); int generation,homeKeySequence; boolean modal; long perfKeyEntryNs;
+        Screen current=new Screen(); Dock homeDock=new Dock(this);
+        View root=new View("root"),body=root,scroll=new TvScrollView(),tvInitialFocus,autoFocus;
+        View getCurrentFocus(){return View.focus;}
+        boolean isTvDevice(){return true;} boolean isOwnModalDialogShowing(){return modal;}
+        boolean isInsideBlockedDescendant(View v){return false;}
+        View findVisibleFocusableByTag(View root,String tag){return null;}
+        static boolean isHomePerfLogEnabled(){return false;}
+        int dp(int n){return n;} void smoothHomeScroll(int y){}
+        void keyDown(KeyEvent event){
+            // INPUT
+        }
+        // RESTORE
+    }
+    // NAV
+    static class Dock {
+        final MainActivity a; boolean topMode=true,horizontal=true,bottomMode,tvLeft;
+        View[] items; HorizontalPress horizontalPress=new HorizontalPress();
+        WeakReference<View> menuReturnRef; TvV17Navigation navigation=new TvV17Navigation();
+        Dock(MainActivity a){this.a=a;}
+        void syncScrollYImmediate(int y){} boolean isInViewport(View scroller,View v){return true;}
+        // DOCK
+    }
+    static class SourceController {static boolean isConfigOrNetdiskSite(Cms.Site site){return false;}}
+    static class Cms {static class Site {String key="fixture";}}
+    static class Snapshot {boolean recommendationsPending;}
+    static class State {boolean filtersExpanded; String category=""; Map<String,String> selectedFilters=new HashMap<>();}
+    static class Inline {
+        View expandButton; List<List<View>> rows;
+        boolean expanded(){return false;} boolean summaryShown(){return false;} View entryChip(int i){return null;}
+    }
+    static class Anchor {
+        boolean userMovedFocus;
+        boolean canApplyFocus(int n,int s,String k,boolean modal){return !modal&&!userMovedFocus;}
+    }
+    static class HomeScreen {
+        final MainActivity a=new MainActivity();
+        final View source=new View("source-switcher"),more=new View("home-load-more"),earlier=new View("earlier"),
+                filterToggle=new View("home-filters"),status=new View("status"),dock=new View("nav-home");
+        View libraryAction,curatedHeroBtn;
+        List<View> historyCards=new ArrayList<>(),tabs=new ArrayList<>(),activeHeroList;
+        List<List<View>> rows=new ArrayList<>(); Map<View,String> tabIds=new HashMap<>();
+        int ticket,request,sourceSwitchSerial,curatedHeroIndex,perfKeySeq;
+        Object pendingGrid; boolean busy;
+        Cms.Site site=new Cms.Site(); Anchor pendingSwitchAnchor; Snapshot snapshot; State state=new State();
+        boolean active(){return true;} boolean hasModalDialogOpen(){return a.modal;}
+        void alignSwitchAnchorIfActive(boolean b){source.requestFocus();}
+        void styleFilterToggle(boolean active){} void beginNavigation(){} void maybeAutoLoadMore(){}
+        boolean hasPendingVideoFocus(String tag){return false;} boolean hasPendingRestoredResultFocus(){return false;}
+        boolean moveBetweenShelves(View focus,int key){return false;} boolean flushNextGridRowForFocus(){return false;}
+        static boolean carouselHandlesKey(int k,int n,int i,boolean left){return false;}
+        static void logKeyAndObserveTargetDraw(Object... args){}
+        HomeScreen(){
+            a.current.retainedHome=this;
+            a.homeDock.items=new View[]{dock,new View("nav-settings")};
+            source.parent=more.parent=filterToggle.parent=a.scroll;
+            earlier.setVisibility(View.GONE); more.setVisibility(View.GONE);
+        }
+        void wireNavigation(){
+            int sourceUpId=dock.id,aboveHistoryId=-1,lastInlineRow=-1;
+            Inline inlineFilters=null; Object revealTopBarOnUp=null;
+            // WIRE
+        }
+        void timeout(int token,Cms.Site reqSite){
+            // TIMEOUT
+        }
+        void clickMore(){
+            // RETRY
+        }
+        void welcome(View firstPrimary){
+            // WELCOME
+        }
+        boolean key(int code){
+            KeyEvent event=new KeyEvent(code); a.keyDown(event);
+            return a.homeDock.key(event)||navigationKey(a,event);
+        }
+        // LOAD
+        // HOME
+        // FAILURE
+    }
+
+    public static void main(String[] args){
+        before="base".equals(args[0]);
+        HomeScreen h=new HomeScreen();MainActivity a=h.a;
+        h.updateFilterToggle();
+        compare(!h.filterToggle.isShown(),"no inert filter while loading");
+        h.wireNavigation(); h.source.requestFocus(); h.loadHome();
+        check(h.key(19)&&h.dock.hasFocus(),"Up during loading");
+        check(h.key(22)&&a.homeDock.items[1].hasFocus()&&h.key(21)&&h.dock.hasFocus(),"dock left/right");
+        h.timeout(1,h.site); check(h.busy&&!h.more.isShown(),"ignore obsolete timeout");
+        h.timeout(0,h.site);
+        compare(h.dock.hasFocus(),"timeout leaves dock focused");
+        h.source.requestFocus(); check(h.key(20),"Down dispatched");
+        compare(h.more.hasFocus(),"Down reaches retry before categories");
+        h.more.requestFocus(); check(h.key(19)&&h.source.hasFocus(),"Up from retry");
+        h.more.requestFocus();
+        check(!h.key(23)&&!h.key(4),"OK and Back fall through to Android");
+        h.clickMore();
+        compare(h.source.hasFocus()&&h.busy&&!h.more.isShown(),"retry hands focus back to source");
+        a.modal=true; View.focus=null; h.timeout(0,h.site);
+        compare(View.focus==null,"modal owns focus on failure");
+        a.modal=false; h.timeout(0,h.site);check(h.source.hasFocus(),"recover absent focus");
+        h.snapshot=new Snapshot(); h.updateFilterToggle();
+        View tab=new View("home-tab:0");h.tabs.add(tab);h.wireNavigation();
+        check(h.filterToggle.isShown()&&h.key(22)&&h.filterToggle.hasFocus()&&h.key(21)&&h.source.hasFocus(),"filter links");
+        check(h.key(20)&&tab.hasFocus(),"category precedes retry");
+        h.source.requestFocus(); tab.refuse=true;
+        compare(!h.key(20),"rejected focus falls through");
+        tab.setVisibility(View.GONE);h.source.setVisibility(View.GONE);h.dock.requestFocus();
+        View personal=new View("home-personal-history");
+        KeyEvent back=new KeyEvent(4);
+        check(a.homeDock.key(back)&&h.dock.hasFocus(),"Back down stays in dock");
+        back.action=KeyEvent.ACTION_UP;
+        check(a.homeDock.key(back),"Back up handled by dock");
+        compare(personal.hasFocus(),"Back returns to personal shortcut without shelves");
+        h.dock.requestFocus();
+        check(h.key(20),"dock down");
+        compare(personal.hasFocus(),"Down returns to personal shortcut without shelves");
+        View primary=new View("primary"); h.welcome(primary);a.restore(a.current);a.ui.drain();
+        check(primary.hasFocus(),"empty welcome first focus");
+        compare(a.current.retainedHome==null,"empty welcome clears previous home");
+        h.welcome(primary);a.restore(a.current);h.dock.requestFocus();h.key(22);a.ui.drain();
+        compare(a.homeDock.items[1].hasFocus(),"welcome and restore preserve newer remote input");
+        a.current.focus="primary";a.current.scroll=72;
+        a.restore(a.current);a.generation++;h.dock.requestFocus();a.scroll.scrollY=0;a.ui.drain();
+        compare(h.dock.hasFocus()&&a.scroll.scrollY==0,"ignore stale restore on same screen");
+        a.restore(a.current);a.ui.drain();
+        check(primary.hasFocus()&&a.scroll.scrollY==72,"settings return restores focus and scroll");
+    }
+}

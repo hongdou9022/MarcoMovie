@@ -2,7 +2,19 @@
 
 ## CloudTV 客户端升级项目记忆（2026-12-27）
 
-- [CT-44～50 合并复测](docs/client-upgrade/android-library/ct44-50.md)已合入本地 New，上一轮已推送到 `047a787c`，本轮开发包来自 `421dca66`，尚未推送、部署或发布。手机「我的 → 观影历史 → 记录与同步」，TV「播放设置」与「外观与遥控」。原 8787 沿用，Go 用隔离夹具。MuMu 已双向回读，保留未决冲突。TV 第 4 集重试 2004、综合直播单源和同版弹幕对照未闭环。见[后续计划](docs/client-upgrade/android-library/TODO.md)和[真机补测](docs/client-upgrade/android-library/待验证.md)。
+- [CT-94～99](docs/client-upgrade/android-library/ct94-99.md) 合至 `b3cc1572`。两台 ARM32 镜像各 54 次方向切换、3 次长按、4 次进程重启和 11 项移动端布局通过。播放恢复另用注入条件验证。212 组主机回归、16 项预检通过。待测[家庭电视](docs/client-upgrade/android-library/待验证.md)，下轮分端复查固定弹幕、点播和网盘收藏。
+
+- [CT-89～93](docs/client-upgrade/android-library/ct89-93.md) 合入 `570d8d6f`。163 组主机入口含一次夹具修正后复测，16 项预检。两台 ARM32 镜像各 54 次方向切换、3 次长按和 11 次移动端短窗布局。MuMu 的上一版合成媒体长播、同集再看和本轮直播撤源恢复分开记录。旧电视首页锁环已修，播放中的模拟器音频耗尽另列 CT-97，真机见待验证。
+
+- [CT-82～88 合并复测](docs/client-upgrade/android-library/ct82-88.md)生产变更至 `5eb211c2`，补测至 `93f15335`。移动端也在 6.0 / 7.0 32 位 ARM 镜像复现、消除观影同步死锁。TV 首登及重开复测通过。160 组主机、16 项预检通过，未发布。CT-51、52 独立，保留原站及两项冲突。见[下轮](docs/client-upgrade/android-library/TODO.md)和[真机](docs/client-upgrade/android-library/待验证.md)。
+
+- [CT-74～81 合并复测](docs/client-upgrade/android-library/ct74-81.md)至 `4ec170ec`，上轮推送 `569e21be`。Android TV 6.0 与 Android 7.0 32 位 ARM 镜像复现并消除登录及重开时的观影同步死锁。主机 154 组和 16 项预检通过，未发布。移动端 API 24 独立复现，优先 CT-82。原 8787 与两项未决冲突保持，CT-51、52 独立。见[待办](docs/client-upgrade/android-library/TODO.md)及[真机回填](docs/client-upgrade/android-library/待验证.md)。
+
+- [CT-67～73 合并复测](docs/client-upgrade/android-library/ct67-73.md)至 `86da2e92`，上轮已随 `d59a6167` 推送。双端 146 组、16 项预检、MuMu 播放与直播、Web Go 本机验证通过。复用原 8787，保留两项冲突，未发布。下轮优先 Android 7.0 登录进首页后遥控无响应和 Android 6.0 兼容，见[待办](docs/client-upgrade/android-library/TODO.md)与[待验证](docs/client-upgrade/android-library/待验证.md)。CT-51、52 独立。
+
+- [CT-60～66 合并复测](docs/client-upgrade/android-library/ct60-66.md)已合入本地 New。上轮已推送到 `21a530a7`。第一批验证到 `196d1ae8` 后启动第二批。当前四个开发包来自 `64abbe86`，TV 安装器探针修正 `84b9ff42`。144 组回归、16 项本地预检、MuMu 双端独立三版覆盖和 Linux 离线跨镜像回滚通过。复用原 8787，网盘仅模拟，保留两项未决冲突。综合直播响应前断开、XMLTV 403、不同剪辑弹幕、完整联网构建与实体设备仍待验证。本轮未推送、部署或发布。CT-51、52 独立。见[待办](docs/client-upgrade/android-library/TODO.md)和[真机清单](docs/client-upgrade/android-library/待验证.md)。
+- [CT-53～59 合并复测](docs/client-upgrade/android-library/ct53-59.md)已合入本地 New。该轮开发包来自 `9362eeba`，后随 `21a530a7` 推送，未部署或发布。手机「我的」云盘右侧为「同步」，底部弹窗标题也叫「同步」，设置保留「记录与同步」。MuMu 双向回读第 4 集至 04:44 / 53:08，原冲突未处理。复用原 8787，网盘只用模拟授权。该轮待验项的后续结果见 CT-60～66。CT-51、52 独立。见[待办](docs/client-upgrade/android-library/TODO.md)及[真机清单](docs/client-upgrade/android-library/待验证.md)。
+- [CT-44～50 合并复测](docs/client-upgrade/android-library/ct44-50.md)已合入本地 New，上一轮已推送到 `047a787c`，该轮开发包来自 `421dca66`，已随 `656d4db4` 推送，未部署或发布。当时手机「我的 → 观影历史 → 记录与同步」，TV「播放设置」与「外观与遥控」。原 8787 沿用，Go 用隔离夹具。MuMu 已双向回读，保留未决冲突。TV 第 4 集重试 2004、综合直播单源和同版弹幕对照未闭环。见[后续计划](docs/client-upgrade/android-library/TODO.md)和[真机补测](docs/client-upgrade/android-library/待验证.md)。
 - [CT-40～43 合并复测](docs/client-upgrade/android-library/ct40-43.md)已完成四分支合入及 TV 直播连接修复。基线 `384e2336` 已推送，原本地实现到 `73dc7f3d`，已随 `047a787c` 推送。双端隔离包已在专用 MuMu 验证，#2 另安装 PandaTV 参考包，未发布。续办项见[下一阶段计划](docs/client-upgrade/android-library/TODO.md#下一阶段计划)，保留已有观看冲突，按用户要求暂缓点播中途 403/404 和冷启动卡顿。
 
 - 最新 [CT-39 TV 首页页签与续播](docs/client-upgrade/android-library/ct39.md)。TV「设置 → 首页页签」为本机设置，首页、设置固定，其他 8 项可选。原 8787 使用现有协议，双端记录管理支持立即同步。MuMu #3 还原顶部 10 项。12 月 27 日完成 [MuMu 两小时观察](docs/client-upgrade/android-library/ct39.md#两小时观察与手机回读)，自动跨集与手机回读通过，分片 403 后有一次手动重试。真机测试请按[待验证清单](docs/client-upgrade/android-library/待验证.md)回填。

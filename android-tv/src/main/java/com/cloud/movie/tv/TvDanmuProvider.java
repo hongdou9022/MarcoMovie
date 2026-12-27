@@ -22,6 +22,7 @@ final class TvDanmuProvider implements DanmuProvider {
 
     private static final int WINDOW = 30_000;
     private static final int PER_WINDOW = 600;
+    private static final java.util.regex.Pattern RGB = java.util.regex.Pattern.compile("#[a-fA-F0-9]{6}");
     private final Engine engine;
     private static final class Slot<T> {
         final long created = System.nanoTime();
@@ -405,14 +406,9 @@ final class TvDanmuProvider implements DanmuProvider {
             token.throwIfCancelled();
             for (Map.Entry<Integer,List<DanmuItem>> entry : slices.entrySet()) {
                 List<DanmuItem> rows = entry.getValue();
-                if (rows.size() > PER_WINDOW) {
-                    // Keep the whole time range, including a resume near the end of a busy window.
-                    List<DanmuItem> sample = new ArrayList<>(PER_WINDOW);
-                    for (int i = 0; i < PER_WINDOW; i++)
-                        sample.add(rows.get(i * (rows.size() - 1) / (PER_WINDOW - 1)));
-                    rows = sample;
-                }
-                entry.setValue(Collections.unmodifiableList(rows));
+                // A second stride through the bridge sample can erase a sparse middle.
+                entry.setValue(rows.size() <= PER_WINDOW ? Collections.unmodifiableList(rows)
+                        : DanmuSegmentCache.sampleWindow(rows, (long) entry.getKey() * WINDOW, PER_WINDOW));
                 windows.put(ref + "#" + entry.getKey(), entry.getValue());
             }
             List<DanmuItem> result=slices.get(index);
@@ -442,7 +438,7 @@ final class TvDanmuProvider implements DanmuProvider {
             int mode=row.optInt("mode",0);
             String color=row.optString("color","");
             int rgb=0xffffff;
-            if(color.matches("#[a-fA-F0-9]{6}"))rgb=Integer.parseInt(color.substring(1),16);
+            if(RGB.matcher(color).matches())rgb=Integer.parseInt(color.substring(1),16);
             else if(row.opt("color") instanceof Number)rgb=row.optInt("color",rgb);
             long when=Math.round(seconds*1000);
             out.add(new DanmuItem(when+":"+i,when,mode==1?4:mode==2?5:1,rgb,text));

@@ -76,7 +76,7 @@ class DanmuSettingsPanel {
     static DanmuConfig loadConfig(MainActivity a,boolean tv,String id){return a.settings;}
 }
 class MainActivity extends Context {
-    boolean privateMode,switchingPrivacy;
+    boolean privateMode,switchingPrivacy,live,cast;
     static class Config {List<String> danmakuUrls=Collections.emptyList();}
     final Config config=new Config();
     final DanmuSettingsPanel.DanmuConfig settings=new DanmuSettingsPanel.DanmuConfig();
@@ -85,7 +85,7 @@ class MainActivity extends Context {
     final TvDanmuRuntime runtime=new TvDanmuRuntime();
     static class Ui extends LinkedBlockingQueue<Runnable> {void post(Runnable r){add(r);}}
     final Ui ui=new Ui();
-    boolean isLive(){return false;} boolean isCast(){return false;}
+    boolean isLive(){return live;} boolean isCast(){return cast;}
     boolean isFinishing(){return false;} boolean isDestroyed(){return false;}
     SharedPreferences getSharedPreferences(String k,int mode){return prefs;}
     Context getApplicationContext(){return this;}
@@ -175,6 +175,20 @@ public class TvPlaybackProbe implements AutoCloseable {
         }
     }
     public static void main(String[] args)throws Exception{
+        try(TvPlaybackProbe test=new TvPlaybackProbe(30,150)){
+            for(int mode=0;mode<2;mode++){
+                test.a.live=mode==0;
+                test.a.cast=mode==1;
+                check(!test.playback.available(test.site,test.video,test.ep)
+                        && test.playback.attach(test.owner,test.site,test.video,test.line,test.ep,
+                                0,0,null)==null,"live/cast cannot start built-in danmu");
+            }
+            check(test.runtime.windows.isEmpty(),"no built-in live/cast window");
+            test.a.cast=false;
+            test.start(0);test.awaitReply().run();
+            check(test.deliveries==1 && test.runtime.windows.equals(Collections.singletonList("qq0")),
+                    "VOD can attach after live/cast");
+        }
         compare(2,150,false,false,true);compare(30,150,false,false,false);
         compare(8,5,false,false,false);compare(1,4,false,false,true);
         compare(7,100,true,false,false);compare(5,100,false,true,false);
@@ -208,7 +222,7 @@ public class TvPlaybackProbe implements AutoCloseable {
             }
             late.run();check(test.deliveries==0,"stale callback "+action);
         }
-        System.out.println("PASS TV gated preview, dense early return, sparse/IO fallback, direct comparison, manual, close/switch/account");
+        System.out.println("PASS TV live/cast gate, VOD preview, dense early return, sparse/IO fallback, direct comparison, manual, close/switch/account");
     }
 }
 """

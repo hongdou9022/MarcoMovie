@@ -180,7 +180,10 @@ final class TvCompactSetup extends FrameLayout {
             row.setOrientation(LinearLayout.HORIZONTAL);
             TextView number = label(12, ACCENT, true);
             number.setText("0" + (i + 1));
-            row.addView(number, new LinearLayout.LayoutParams(dp(28), LayoutParams.WRAP_CONTENT));
+            number.setMinWidth(dp(28));
+            number.setPadding(0, 0, dp(6), 0);
+            row.addView(number, new LinearLayout.LayoutParams(
+                    LayoutParams.WRAP_CONTENT, LayoutParams.WRAP_CONTENT));
             TextView stepLabel = label(14, INK, false);
             stepLabel.setTag("tv-setup-instruction-" + i);
             row.addView(stepLabel, new LinearLayout.LayoutParams(0, LayoutParams.WRAP_CONTENT, 1));
@@ -243,6 +246,15 @@ final class TvCompactSetup extends FrameLayout {
         pinnedExitHost.setVisibility(GONE);
         pinnedExitHost.setBackgroundColor(0xff101115);
         pinnedExitHost.setPadding(dp(34), dp(8), dp(34), dp(17));
+        // The pinned action can grow after the first measure when a large label wraps.
+        pinnedExitHost.addOnLayoutChangeListener((v, l, t, r, b, ol, ot, or, ob) -> {
+            if (v.getVisibility() != VISIBLE) return;
+            int bottom = Math.max(dp(87), b - t);
+            if (bottom != scroll.getPaddingBottom()) {
+                scroll.setPadding(scroll.getPaddingLeft(), scroll.getPaddingTop(),
+                        scroll.getPaddingRight(), bottom);
+            }
+        });
         addView(
                 pinnedExitHost,
                 new LayoutParams(
@@ -353,6 +365,7 @@ final class TvCompactSetup extends FrameLayout {
             focusInitialAction();
             if (!gaveInitialFocus) post(initialFocus);
         }
+        if (step != position && pinnedExitHost.getVisibility() == VISIBLE) scroll.scrollTo(0, 0);
         step = position;
         TvSetupGuide.Page page = TvSetupGuide.page(step);
         armedKeyDown = -1;
