@@ -93,15 +93,20 @@ final class TvNativeCheckClient implements AutoCloseable {
     static Cms.Listing fetchPage(
             MainActivity activity, TvSearchContext scope, Cms.Site site, String term, int page)
             throws Exception {
+        return fetchPage(activity, scope, site, term, page, null);
+    }
+
+    static Cms.Listing fetchPage(MainActivity activity, TvSearchContext scope, Cms.Site site,
+            String term, int page, TvSearchStats stats) throws Exception {
         Cms.Config snapshot = activity.config;
         if (!scope.matches(snapshot, activity.privateMode, activity.engineEpoch)
                 || Thread.currentThread().isInterrupted()) throw new InterruptedException();
-        String raw;
+        java.util.concurrent.Callable<String> fetch;
         if (activity.isTvDevice() && useWorker(activity, snapshot, site)) {
             if (!activity.prefs.getBoolean(Prefs.EXPERIMENTAL_CSP, true))
                 throw new IOException("此来源的扩展插件已关闭");
             TvNativeCheckClient client = acquireSharedPageClient(activity);
-            raw =
+            fetch = () ->
                     client.searchPage(
                             snapshot,
                             site,
@@ -116,11 +121,15 @@ final class TvNativeCheckClient implements AutoCloseable {
             SourceEngine direct = SourceController.engine(activity, site, scope);
             if (!scope.matches(activity.config, activity.privateMode, activity.engineEpoch)
                     || Thread.currentThread().isInterrupted()) throw new InterruptedException();
-            raw = direct.search(term, page);
+            fetch = () -> direct.search(term, page);
         }
-        if (!scope.matches(activity.config, activity.privateMode, activity.engineEpoch)
-                || Thread.currentThread().isInterrupted()) throw new InterruptedException();
-        return Cms.listing(raw);
+        java.util.concurrent.Callable<String> guarded = () -> {
+            String raw = fetch.call();
+            if (!scope.matches(activity.config, activity.privateMode, activity.engineEpoch)
+                    || Thread.currentThread().isInterrupted()) throw new InterruptedException();
+            return raw;
+        };
+        return stats == null ? Cms.listing(guarded.call()) : stats.fetch(site, guarded);
     }
 
     private static final class Binding implements ServiceConnection {

@@ -1008,7 +1008,7 @@ final class MobileSearchPage {
         return out;
     }
 
-    private static List<Cms.Site> collectAvailableSearchableSites(
+    static List<Cms.Site> collectAvailableSearchableSites(
             MainActivity a, Cms.Config cfg) {
         List<Cms.Site> out = new ArrayList<>();
         if (a == null || cfg == null || cfg.sites == null) return out;
@@ -2618,16 +2618,16 @@ final class MobileSearchPage {
                                     searchable.size(), perSourceTimeoutMs, poolCap);
                     final TvSearchContext searchCtx =
                             new TvSearchContext(a.config, a.privateMode, a.engineEpoch);
+                    final MobileSearchStats stats = new MobileSearchStats(a);
                     final SearchCoordinator.Runner fetch =
                             (site, query) -> {
                                 String prevExtSite = MainActivity.ACTIVE_EXTENSION_SITE_KEY.get();
                                 MainActivity.ACTIVE_EXTENSION_SITE_KEY.set(site.key);
                                 a.beginBackgroundRace();
                                 try {
-                                    return Cms.listing(
-                                                    SourceController.engine(a, site, searchCtx)
-                                                            .search(query, 1, site.quickSearch))
-                                            .videos;
+                                    SourceEngine engine = SourceController.engine(a, site, searchCtx);
+                                    return stats.measure(site,
+                                            () -> engine.search(query, 1, site.quickSearch));
                                 } finally {
                                     a.endBackgroundRace();
                                     if (prevExtSite == null) {
@@ -2662,6 +2662,7 @@ final class MobileSearchPage {
                                                             a.config,
                                                             a.engineEpoch,
                                                             a.generation)) {
+                                                        stats.accept(site, outcome, !batch.hits.isEmpty());
                                                         persistSiteStatsIfDue(
                                                                 a.mobilePrefs(),
                                                                 a.privateMode,

@@ -144,6 +144,7 @@ final class TvSettingsRegistry {
                     "settings-refresh-subs",
                     "settings-live-import",
                     "settings-live-epg",
+                    "setting-search-stats",
                     "setting-" + Prefs.SUBSCRIPTION_AUTO_UPDATE,
                     "setting-" + Prefs.SEARCH_THREADS,
                     "setting-" + Prefs.SEARCH_TIMEOUT,
