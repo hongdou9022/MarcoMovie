@@ -29,6 +29,7 @@ import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
+import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.Future;
@@ -93,6 +94,8 @@ final class MobileSearchPage {
         final int totalSites;
         final boolean exactMode;
         private final List<Hit> hits = new ArrayList<>();
+        private final String normalizedCacheQuery;
+        private final Map<Cms.Site, Long> requestStarts = new ConcurrentHashMap<>();
         private int doneCount;
         private int unavailableCount;
         private String status = "";
@@ -140,6 +143,7 @@ final class MobileSearchPage {
             this.querySeq = querySeq;
             this.pageToken = pageToken;
             this.keyword = keyword == null ? "" : keyword;
+            normalizedCacheQuery = SearchRanking.normalizeFuzzyTitle(this.keyword);
             this.privateMode = privateMode;
             this.config = config;
             this.engineEpoch = engineEpoch;
@@ -147,6 +151,30 @@ final class MobileSearchPage {
             this.totalSites = Math.max(0, totalSites);
             this.exactMode = exactMode;
             this.status = (exactMode ? "精准匹配：正在并发检索 " : "正在并发检索 ") + this.totalSites + " 个片源…";
+        }
+
+        private String cacheKey(Cms.Site site) {
+            return engineEpoch + ":" + (privateMode ? "1" : "0") + ":" + site.key + ":"
+                    + (site.quickSearch ? "q" : "f") + ":" + normalizedCacheQuery;
+        }
+
+        SearchCoordinator.Runner cachedRunner(SearchCoordinator.Runner fetch) {
+            return (site, query) -> {
+                CachedSiteVideos cached = SITE_SEARCH_CACHE.get(cacheKey(site));
+                if (cached != null
+                        && System.currentTimeMillis() - cached.storedAtMs < SITE_SEARCH_CACHE_TTL_MS) {
+                    return cached.videos;
+                }
+                // One job per catalog site in this query. Only a real fetch starts a sample.
+                requestStarts.put(site, System.nanoTime());
+                try {
+                    return fetch.search(site, query);
+                } catch (com.pilipala.catpaw.CatPawHost.DrpySourceException error) {
+                    if ("drpy_verification_required".equals(error.code))
+                        throw new SearchCoordinator.VerificationRequiredException();
+                    throw error;
+                }
+            };
         }
 
         // Navigation, batch delivery and rebinding all run on the UI thread.
@@ -1070,6 +1098,56 @@ final class MobileSearchPage {
                         }
                     });
 
+    /** Snapshot the winning coordinator callback before queuing work on the UI thread. */
+    static final class SiteBatch {
+        final SearchSession session;
+        final Cms.Site site;
+        final SearchCoordinator.Outcome outcome;
+        private final List<Cms.Video> immutable;
+        final List<Hit> hits;
+        final long elapsedMs;
+        final long finishedAtMs;
+        private boolean delivered; // Guarded by SESSION_LOCK.
+
+        SiteBatch(
+                SearchSession session,
+                Cms.Site site,
+                List<Cms.Video> videos,
+                SearchCoordinator.Outcome outcome) {
+            this.session = session;
+            this.site = site;
+            this.outcome = outcome;
+            // SearchCoordinator already filtered, capped and froze this list.
+            immutable = videos;
+            Long start = session.requestStarts.remove(site);
+            elapsedMs =
+                    start == null ? -1L : TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - start);
+            finishedAtMs = System.currentTimeMillis();
+            if (videos.isEmpty()) {
+                hits = Collections.emptyList();
+            } else {
+                List<Hit> rawHits = new ArrayList<>(videos.size());
+                for (Cms.Video video : videos) rawHits.add(new Hit(site, video));
+                hits = prepareIncomingSiteBatch(rawHits, session.keyword, session.exactMode, false);
+            }
+        }
+
+        private void recordIfRequested() {
+            if (elapsedMs < 0L) return; // Cache hit or never dispatched.
+            boolean succeeded =
+                    outcome == SearchCoordinator.Outcome.RESULT
+                            || outcome == SearchCoordinator.Outcome.EMPTY;
+            if (!succeeded
+                    && outcome != SearchCoordinator.Outcome.FAILED
+                    && outcome != SearchCoordinator.Outcome.TIMEOUT) return;
+            recordSiteSearchMetric(site.key, elapsedMs, succeeded, finishedAtMs);
+            if (shouldCacheSiteSearchResult(immutable)) {
+                SITE_SEARCH_CACHE.put(
+                        session.cacheKey(site), new CachedSiteVideos(finishedAtMs, immutable));
+            }
+        }
+    }
+
     /** Runtime per-site speed & health tracker to schedule fast, healthy sites first. */
     static final class SiteSearchStats {
         long emaMs;
@@ -1082,8 +1160,8 @@ final class MobileSearchPage {
     private static final AtomicBoolean SITE_STATS_HYDRATED = new AtomicBoolean(false);
     private static final AtomicLong LAST_SITE_STATS_PERSIST_MS = new AtomicLong(0L);
 
-    private static final java.util.concurrent.ConcurrentHashMap<String, SiteSearchStats>
-            SITE_STATS = new java.util.concurrent.ConcurrentHashMap<>();
+    private static final ConcurrentHashMap<String, SiteSearchStats> SITE_STATS =
+            new ConcurrentHashMap<>();
 
     static void hydrateSiteStatsIfNeeded(SharedPreferences prefs) {
         if (prefs == null || !SITE_STATS_HYDRATED.compareAndSet(false, true)) return;
@@ -1155,7 +1233,8 @@ final class MobileSearchPage {
         }
     }
 
-    static void recordSiteSearchMetric(String siteKey, long elapsedMs, boolean succeeded) {
+    private static void recordSiteSearchMetric(
+            String siteKey, long elapsedMs, boolean succeeded, long finishedAtMs) {
         if (siteKey == null || siteKey.isEmpty()) return;
         SiteSearchStats st = SITE_STATS.get(siteKey);
         if (st == null) {
@@ -1168,9 +1247,10 @@ final class MobileSearchPage {
                 long clamped = Math.max(20L, Math.min(30_000L, elapsedMs));
                 st.emaMs = st.emaMs <= 0L ? clamped : ((st.emaMs * 2L + clamped) / 3L);
                 st.consecutiveFailures = 0;
+                st.lastFailureAtMs = 0L;
             } else {
                 st.consecutiveFailures = Math.min(10, st.consecutiveFailures + 1);
-                st.lastFailureAtMs = System.currentTimeMillis();
+                st.lastFailureAtMs = finishedAtMs;
             }
         }
     }
@@ -1253,7 +1333,7 @@ final class MobileSearchPage {
         return clampedSec * 1000L;
     }
 
-    private static int siteSearchTier(
+    static int siteSearchTier(
             Cms.Site s, String preferredSiteKey, Set<String> warmSiteKeys, long now) {
         SiteSearchStats st = s.key == null ? null : SITE_STATS.get(s.key);
         boolean coolingDown = false;
@@ -1547,31 +1627,35 @@ final class MobileSearchPage {
     }
 
     static boolean deliverRouteBatch(
-            SearchSession session,
+            SiteBatch batch,
             MainActivity.Screen screen,
             Route route,
             boolean curPrivate,
             Object curConfig,
             int curEpoch,
-            int curGeneration,
-            List<Hit> batch,
-            SearchCoordinator.Outcome outcome) {
+            int curGeneration) {
+        SearchSession session = batch.session;
         if (session.owner == null || session.owner.get() != screen || screen == null) return false;
         if (route == Route.EXIT) return false;
         boolean foreground = route == Route.VISIBLE;
         // A detail page has its own generation. While the owning screen is behind it, update
         // only this query’s model. The normal generation guard applies again after rebind.
-        if (!acceptBatchIfCurrent(
-                session,
-                curPrivate,
-                curConfig,
-                curEpoch,
-                foreground ? curGeneration : session.generation,
-                batch)) {
-            return false;
+        synchronized (SESSION_LOCK) {
+            if (batch.delivered) return false;
+            if (!acceptBatchIfCurrent(
+                    session,
+                    curPrivate,
+                    curConfig,
+                    curEpoch,
+                    foreground ? curGeneration : session.generation,
+                    batch.hits)) {
+                return false;
+            }
+            // A superseding query must not slip between acceptance and the cache/health write.
+            batch.delivered = true;
+            session.recordOutcome(batch.outcome);
+            batch.recordIfRequested();
         }
-        // Count only batches accepted for this query and screen, before the final repaint.
-        session.recordOutcome(outcome);
         Runnable update = session.renderer != null ? session.renderer.get() : null;
         if (foreground && update != null) update.run();
         return true;
@@ -2534,104 +2618,31 @@ final class MobileSearchPage {
                                     searchable.size(), perSourceTimeoutMs, poolCap);
                     final TvSearchContext searchCtx =
                             new TvSearchContext(a.config, a.privateMode, a.engineEpoch);
-                    final boolean filterSpam = false;
-                    final String normalizedCacheQuery = SearchRanking.normalizeFuzzyTitle(q);
-
+                    final SearchCoordinator.Runner fetch =
+                            (site, query) -> {
+                                String prevExtSite = MainActivity.ACTIVE_EXTENSION_SITE_KEY.get();
+                                MainActivity.ACTIVE_EXTENSION_SITE_KEY.set(site.key);
+                                a.beginBackgroundRace();
+                                try {
+                                    return Cms.listing(
+                                                    SourceController.engine(a, site, searchCtx)
+                                                            .search(query, 1, site.quickSearch))
+                                            .videos;
+                                } finally {
+                                    a.endBackgroundRace();
+                                    if (prevExtSite == null) {
+                                        MainActivity.ACTIVE_EXTENSION_SITE_KEY.remove();
+                                    } else {
+                                        MainActivity.ACTIVE_EXTENSION_SITE_KEY.set(prevExtSite);
+                                    }
+                                }
+                            };
                     final SearchCoordinator coordinator =
                             new SearchCoordinator(
-                                    (site, query) -> {
-                                        boolean quick = site.quickSearch;
-                                        String cacheKey =
-                                                searchCtx.engineEpoch
-                                                        + ":"
-                                                        + (session.privateMode ? "1" : "0")
-                                                        + ":"
-                                                        + site.key
-                                                        + ":"
-                                                        + (quick ? "q" : "f")
-                                                        + ":"
-                                                        + normalizedCacheQuery;
-                                        CachedSiteVideos cached = SITE_SEARCH_CACHE.get(cacheKey);
-                                        long nowMs = System.currentTimeMillis();
-                                        if (cached != null
-                                                && (nowMs - cached.storedAtMs)
-                                                        < SITE_SEARCH_CACHE_TTL_MS) {
-                                            return cached.videos;
-                                        }
-                                        long startNs = System.nanoTime();
-                                        String prevExtSite =
-                                                MainActivity.ACTIVE_EXTENSION_SITE_KEY.get();
-                                        MainActivity.ACTIVE_EXTENSION_SITE_KEY.set(site.key);
-                                        a.beginBackgroundRace();
-                                        try {
-                                            List<Cms.Video> vids =
-                                                    Cms.listing(
-                                                                    SourceController.engine(
-                                                                                    a, site,
-                                                                                    searchCtx)
-                                                                            .search(
-                                                                                    query, 1,
-                                                                                    quick))
-                                                            .videos;
-                                            long elapsedMs =
-                                                    TimeUnit.NANOSECONDS.toMillis(
-                                                            System.nanoTime() - startNs);
-                                            recordSiteSearchMetric(site.key, elapsedMs, true);
-                                            List<Cms.Video> immutable =
-                                                    vids == null || vids.isEmpty()
-                                                            ? Collections.<Cms.Video>emptyList()
-                                                            : Collections.unmodifiableList(
-                                                                    new ArrayList<>(vids));
-                                            if (shouldCacheSiteSearchResult(immutable)) {
-                                                synchronized (SESSION_LOCK) {
-                                                    if (session == activeSession
-                                                            && session.isActive()) {
-                                                        SITE_SEARCH_CACHE.put(
-                                                                cacheKey,
-                                                                new CachedSiteVideos(
-                                                                        System.currentTimeMillis(),
-                                                                        immutable));
-                                                    }
-                                                }
-                                            }
-                                            return immutable;
-                                        } catch (Exception err) {
-                                            long elapsedMs =
-                                                    TimeUnit.NANOSECONDS.toMillis(
-                                                            System.nanoTime() - startNs);
-                                            recordSiteSearchMetric(site.key, elapsedMs, false);
-                                            throw err;
-                                        } finally {
-                                            a.endBackgroundRace();
-                                            if (prevExtSite == null) {
-                                                MainActivity.ACTIVE_EXTENSION_SITE_KEY.remove();
-                                            } else {
-                                                MainActivity.ACTIVE_EXTENSION_SITE_KEY.set(
-                                                        prevExtSite);
-                                            }
-                                        }
-                                    },
+                                    session.cachedRunner(fetch),
                                     (site, videos, outcome) -> {
-                                        if (outcome == SearchCoordinator.Outcome.TIMEOUT
-                                                || outcome == SearchCoordinator.Outcome.FAILED) {
-                                            recordSiteSearchMetric(
-                                                    site.key, perSourceTimeoutMs, false);
-                                        }
-                                        final List<Hit> preparedHits;
-                                        if (videos != null && !videos.isEmpty()) {
-                                            List<Hit> rawHits = new ArrayList<>(videos.size());
-                                            for (Cms.Video v : videos) {
-                                                rawHits.add(new Hit(site, v));
-                                            }
-                                            preparedHits =
-                                                    prepareIncomingSiteBatch(
-                                                            rawHits,
-                                                            session.keyword,
-                                                            session.exactMode,
-                                                            filterSpam);
-                                        } else {
-                                            preparedHits = Collections.emptyList();
-                                        }
+                                        SiteBatch batch =
+                                                new SiteBatch(session, site, videos, outcome);
                                         a.ui.post(
                                                 () -> {
                                                     if (a.isFinishing()
@@ -2639,8 +2650,8 @@ final class MobileSearchPage {
                                                             || a.switchingPrivacy) {
                                                         return;
                                                     }
-                                                    deliverRouteBatch(
-                                                            session,
+                                                    if (deliverRouteBatch(
+                                                            batch,
                                                             owner,
                                                             route(
                                                                     owner,
@@ -2650,19 +2661,11 @@ final class MobileSearchPage {
                                                             a.privateMode,
                                                             a.config,
                                                             a.engineEpoch,
-                                                            a.generation,
-                                                            preparedHits,
-                                                            outcome);
-                                                    if (session.isComplete()) {
+                                                            a.generation)) {
                                                         persistSiteStatsIfDue(
                                                                 a.mobilePrefs(),
                                                                 a.privateMode,
-                                                                true);
-                                                    } else {
-                                                        persistSiteStatsIfDue(
-                                                                a.mobilePrefs(),
-                                                                a.privateMode,
-                                                                false);
+                                                                session.isComplete());
                                                     }
                                                 });
                                     },
