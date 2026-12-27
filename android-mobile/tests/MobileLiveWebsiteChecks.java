@@ -97,9 +97,9 @@ public final class MobileLiveWebsiteChecks {
         LiveCatalog.Group group = catalog.groups.get(0);
         LiveCatalog.Channel watched = group.channels.get(1);
         MobileLivePage.saveLastChannel(a, src, group, 0, watched, watched.streams.get(0));
-        long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(5);
-        while (LiveController.readDiskSnapshot(a, src) == null && System.nanoTime() < deadline) Thread.sleep(10);
-        check(LiveController.readDiskSnapshot(a, src) != null, "saved complete disk copy");
+        MobileLiveCatalogRecoveryChecks.awaitSnapshotWrites();
+        LiveCatalog.Catalog saved = LiveController.readDiskSnapshot(a, src);
+        check(saved != null && saved.channelCount() == 2, "saved complete disk copy");
 
         // Simulate process-local memory loss without calling clearCatalogCache (also deletes disk).
         Field cache = LiveController.class.getDeclaredField("CATALOG_CACHE");
