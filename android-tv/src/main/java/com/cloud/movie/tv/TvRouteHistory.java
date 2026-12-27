@@ -355,6 +355,10 @@ final class TvRouteHistory {
                 // Automatic starts target each candidate's actual first episode. Bookmarks and
                 // explicit selections are resolved by the host before this default-only path.
                 Cms.Episode target = episode == null ? line.episodes.get(0) : episode;
+                if (episode != null && rows.length() > 0) {
+                    // Look up the measured episode on this route, including reordered lists.
+                    target = PlaybackLineSelection.matching(line, episode);
+                }
                 String targetEpisode = target == null ? ep : LibraryWire.label(vod.id + "/" + target.name);
                 double value = PlaybackRouteStats.expected(rows, now, film, targetEpisode);
                 if (value < 0 && episode != null) it.remove();

@@ -99,12 +99,13 @@ class Cms {
     static class Config { List<Site> sites = new ArrayList<>(); }
     static class Site { String[] alternateKeys={}; String name, key, api="", originalApi=""; Site(String k){key=name=k;} }
     static class Video { String id="movie-secret"; List<Line> lines = new ArrayList<>(); }
-    static class Episode { String name="正片", url="episode"; }
+    static class Episode { String name="正片", url="episode"; JSONObject media = new JSONObject(); }
     static class Line {
         String name;
         List<Episode> episodes = Arrays.asList(new Episode());
         Line(String n){name=n;}
         String rawName(){return name;}
+        String lineId(){return name;}
     }
 }
 class MoviePlayer {
@@ -123,7 +124,13 @@ class MoviePlayer {
     JSONObject playbackTelemetry(){return decoderDiagnostics();}
 }
 class LibraryWire { static String label(String s){return UUID.nameUUIDFromBytes(s.getBytes()).toString();} }
-class PlaybackLineSelection { static String lineKey(Cms.Line line){return line.name;} }
+class HistoryResumeMatcher {
+    static int extractEpisodeNumber(String value){return 0;}
+    static int extractSeasonNumber(String value){return 0;}
+    static int extractExplicitLineSeasonNumber(String value){return 0;}
+}
+class TvSeriesScraper { static String cleanLineDisplayName(String value){return value;} }
+class ViewingLibrary { static boolean sameMedia(Object... args){return false;} }
 class MobileDownloads { static final String DOWNLOAD_SITE_KEY="download"; }
 class Prefs { static final String PREFERRED_SITE="site", SELECTED_SITE="selected", PREFERRED_LINE="line"; }
 class PlaybackLineRules {
@@ -401,6 +408,28 @@ CT40 = r"""
                 "CT40 normal first episode start honors that episode's failure despite episode two HD success");
         startTarget.prefs.edit().putString("line","A").apply();
         check(SourcePreferences.lineIndex(startTarget,mine,episodes)==0,"CT40 manual line still overrides episode cooldown");
+        MainActivity recovery = new MainActivity();
+        Cms.Episode sourceEp = firstRoute.episodes.get(0), backupEp = secondRoute.episodes.get(0);
+        sourceEp.name = "第04集";
+        backupEp.name = "EP04";
+        JOURNAL.unresolved(recovery, mine, episodes, secondRoute, backupEp, JOURNAL.network(recovery));
+        awaitWrites();
+        check(!RECOVERY_ORDER.contains(secondRoute), "CT68 EP04 failure blocks recovery from 第04集");
+        sourceEp.name = "第05集";
+        check(RECOVERY_ORDER.contains(secondRoute), "CT68 another episode unaffected");
+        sourceEp.name = "第04集";
+        MoviePlayer session = new MoviePlayer(420, 1080);
+        for (int step = 0; step < 7200; step++) {
+            session.pos = 2000 + step * 1000;
+            JOURNAL.OBSERVE(recovery, session, mine.key, episodes.id, secondRoute, backupEp.name, 1);
+        }
+        awaitWrites();
+        check(RECOVERY_ORDER.contains(secondRoute), "CT68 actual retry success restores EP04");
+        check(JOURNAL.review(recovery, mine, JOURNAL.network(recovery)).length() == 2,
+                "CT68 two hours of ticks yield one additional success");
+        System.out.printf(Locale.ROOT, "CT68 generic scores 6000ms/720p=%.2f 300ms/720p=%.2f 300ms/2160p=%.2f%n",
+                100 * value(now, new JSONArray().put(slow)), 100 * value(now, new JSONArray().put(fast)),
+                100 * value(now, new JSONArray().put(clear)));
         JSONArray aliases=new JSONArray().put(fast);
         JSONArray searchAlias=new JSONArray();for(int i=0;i<24;i++)searchAlias.put(quickSearch);
         for(int i=0;i<4;i++)aliases=PlaybackRouteStats.merge(aliases,searchAlias);
@@ -476,6 +505,9 @@ def run(tv):
                if tv else 'new JSONArray().put(now-15L*86400000).put(1).put(-1).put(-1).put("").put("").put(0).put(-1).put("expired-marker")')
     cases = CT40.replace('JOURNAL', journal).replace('OBSERVE', 'sample' if tv else 'observe')
     cases = cases.replace('EXPIRED_ROW', expired).replace('ROUTE_SCREEN', 'TvRouteScores' if tv else 'MobileRouteScores')
+    order = ('TvRouteHistory.prioritize(recovery,mine,episodes,sourceEp,episodes.lines)' if tv else
+             'MobileLineJournal.ranked(recovery,mine,episodes,firstRoute,sourceEp,episodes.lines)')
+    cases = cases.replace('RECOVERY_ORDER', order)
     checks = checks.replace('CT40', cases).replace('EXTRA', '' if tv else RACE)
     jar = ensure_json_jar()
     with tempfile.TemporaryDirectory() as tmp:
@@ -487,7 +519,7 @@ def run(tv):
         (folder / 'Checks.java').write_text('package ' + package + ';\n' + FIXTURES + checks, encoding='utf8')
         files = [*folder.rglob('*.java'), ROOT / 'shared/java/com/pilipala/source/PlaybackRouteStats.java',
                  ROOT / 'shared/java/com/pilipala/source/PluginResponse.java',
-                 source / (journal + '.java'), source / 'SourcePreferences.java',
+                 source / (journal + '.java'), source / 'SourcePreferences.java', source / 'PlaybackLineSelection.java',
                  source / ('TvRouteScores.java' if tv else 'MobileRouteScores.java')]
         if not tv:
             files.append(source / 'CuratedSourceRace.java')

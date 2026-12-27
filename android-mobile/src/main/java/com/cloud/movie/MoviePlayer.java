@@ -733,9 +733,10 @@ public class MoviePlayer {
                                 public void onRenderedFirstFrame(
                                         EventTime time, Object output, long renderTimeMs) {
                                     MobileDanmuPlayback.trace("phase=video-frame");
-                                    firstFrameMs =
-                                            android.os.SystemClock.elapsedRealtime()
-                                                    - prepareStarted;
+                                    // Seeking or reattaching a surface can render another first frame.
+                                    if (firstFrameMs < 0) {
+                                        firstFrameMs = android.os.SystemClock.elapsedRealtime() - prepareStarted;
+                                    }
                                     notifyCurrentVideoSizeIfValid();
                                 }
                             });

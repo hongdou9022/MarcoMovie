@@ -353,7 +353,9 @@ final class MobileLineJournal {
                 JSONArray rows = samples(prefs(a), site, net, PlaybackLineSelection.lineKey(line));
                 // Automatic starts target each candidate's actual first episode. Bookmarks and
                 // explicit selections are resolved by the host before this default-only path.
-                Cms.Episode target = episode == null ? line.episodes.get(0) : episode;
+                // Observations use the local label. EP04 and 第04集 can be the same selection.
+                Cms.Episode target = episode == null ? line.episodes.get(0)
+                        : rows.length() == 0 ? null : PlaybackLineSelection.matching(line, episode);
                 String targetEpisode = target == null ? ep : LibraryWire.label(vod.id + "\n" + target.name);
                 double value = PlaybackRouteStats.expected(rows, now, film, targetEpisode);
                 if (value < 0 && failed != null) it.remove();

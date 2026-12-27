@@ -843,6 +843,12 @@ final class HistoryResumeMatcher {
         selected.line = PlaybackLineSelection.seasonLabel(fromLine);
         selected.episode = currentEp.name;
         selected.index = Math.max(0, fromLine.episodes.indexOf(currentEp));
+        // A unique target cannot disambiguate two playable copies of the selected episode.
+        if (fromLine != targetLine) {
+            EpisodeMatch source = matchEpisodeOnSpecificLine(video, fromLine, selected, true);
+            if (source == null || (fromLine.episodes.contains(currentEp) && source.episode != currentEp))
+                return null;
+        }
         EpisodeMatch match = matchEpisodeOnSpecificLine(video, targetLine, selected, true);
         return match == null ? null : match.episode;
     }

@@ -99,7 +99,7 @@ final class PlaybackLineSelection {
     private static final Pattern MOVIE_LABEL = Pattern.compile(
             "^(hd|bd|dvd|4k|720p|1080p|2160p|高清|超清|蓝光|正片)(国语|普通话|粤语|英语|中字|双语|中英双字)?版?$");
     private static final Pattern EXTRA = Pattern.compile(
-            "(?i)预告|花絮|片段|彩蛋|先导|特辑|解说|片花|删减|加长|导演剪辑|trailer|teaser|preview");
+            "(?i)预告|花絮|片段|彩蛋|先导|特辑|解说|片花|删减|加长|导演剪辑|精简版|导演版|剪辑版|extended[ ._-]+cut|director[’']?s?[ ._-]+cut|trailer|teaser|preview");
 
     static boolean regularLabel(String name) {
         return !EXTRA.matcher(String.valueOf(name)).find();
@@ -136,7 +136,8 @@ final class PlaybackLineSelection {
                 return null;
         } else if (fromSeason != toSeason) return null;
         Cms.Episode exact = matching(target, episode);
-        if (exact != null) return exact;
+        // A resolver can reconstruct the episode. Require a unique playable origin by key.
+        if (exact != null) return matching(current, episode) != null ? exact : null;
         if (current.episodes == null || target.episodes.size() != 1
                 || lineKey(current).equals(lineKey(target))) return null;
         String key = featureLabel(current, episode);

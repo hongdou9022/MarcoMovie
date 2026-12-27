@@ -2451,7 +2451,7 @@ final class MobileInlinePlayer {
                                                     prepared = true;
                                                     CatalogScreen.historyStartupPrepared(a, site);
                                                     MobileDanmuPlayback.trace("phase=video-prepared");
-                        if(ep.media!=null&&ep.media.has("_al14OriginDurationMs")&&!MobileTransferClock.comparable(ep.media.optInt("_al14OriginDurationMs"),p.getDuration(),true)){
+                        if (!MobileTransferClock.acceptsTransfer(ep, p.getDuration())) {
                             a.resumeAt=0;
                             resumeFloor=0;resumeAnchor=null;
                             a.toast("版本时长不一致，未沿用播放时间");

@@ -191,6 +191,8 @@ final class TvInPlayerSourceSwitcher {
             final boolean explicitScanning,
             final String focusedLabel) {
         if (a == null || controls == null) return;
+        // Reopening and backing out of the menu must not commit an earlier pending choice.
+        cancelPendingSelection(controls);
         final int openGen = DIALOG_GENERATION.incrementAndGet();
         final boolean[] explicitScanningRef = {explicitScanning};
         final String[] lastSignature = {""};
@@ -823,12 +825,18 @@ final class TvInPlayerSourceSwitcher {
         return Math.max(0, fallbackMs);
     }
 
+    static void cancelPendingSelection(PlaybackControls controls) {
+        if (controls.cancelSourceSelection != null) controls.cancelSourceSelection.run();
+    }
+
     private static void switchToSourceInPlace(
             final MainActivity a,
             final PlaybackControls controls,
             final TvDetailHost.SourceCandidate picked,
             final int selection) {
         if (a == null || controls == null || picked == null || picked.site == null) return;
+        cancelPendingSelection(controls);
+        final MoviePlayer player = a.player;
         List<TvDetailHost.SourceCandidate> attempts = new ArrayList<>();
         attempts.add(picked);
         List<TvDetailHost.SourceCandidate> otherMatches = new ArrayList<>();
@@ -868,7 +876,7 @@ final class TvInPlayerSourceSwitcher {
                 return selection == SOURCE_SELECTION.get()
                         && ticket == a.generation
                         && session == a.playbackSessionId && serial == a.playbackResolveSerial
-                        && a.playbackControls == controls && a.activeLine == fromLine
+                        && a.playbackControls == controls && a.player == player && a.activeLine == fromLine
                         && (a.activeEpisode != null ? a.activeEpisode : controls.resolved) == fromEpisode
                         && account == CloudTvTvStation.of(a).generation() && !a.isDestroyed()
                         && context.matches(a.config, a.privateMode, a.engineEpoch)
@@ -884,10 +892,39 @@ final class TvInPlayerSourceSwitcher {
                     return;
                 }
                 TvDetailHost.SourceCandidate c = attempts.get(index++);
-                if (Cms.hasReadyLines(c.effectiveVideo())) accept(c, c.effectiveVideo());
-                else
-                    a.loadDetail(
-                            c.site, c.listing.id, detail -> accept(c, detail), ignored -> next());
+                if (Cms.hasReadyLines(c.effectiveVideo())) {
+                    accept(c, c.effectiveVideo());
+                    return;
+                }
+                // The old player keeps running while we try this candidate. Retire the request
+                // before moving to a sibling so even an already posted reply loses ownership.
+                class Detail implements Runnable {
+                    final long deadline = android.os.SystemClock.elapsedRealtime() + TvHistoryResumeRecovery.DETAIL_MS;
+                    java.util.concurrent.Future<?> request;
+                    final Runnable cancel = () -> finish(null, true);
+
+                    @Override public void run() { finish(null, false); }
+
+                    void finish(Cms.Video detail, boolean cancelled) {
+                        if (controls.cancelSourceSelection != cancel) return;
+                        controls.cancelSourceSelection = null;
+                        a.ui.removeCallbacks(this);
+                        boolean expired = android.os.SystemClock.elapsedRealtime() >= deadline;
+                        if (request != null && (cancelled || expired || detail == null)) request.cancel(true);
+                        if (cancelled || !current()) return;
+                        if (detail == null || expired) next();
+                        else accept(c, detail);
+                    }
+                }
+                Detail pending = new Detail();
+                controls.cancelSourceSelection = pending.cancel;
+                a.ui.postDelayed(pending, TvHistoryResumeRecovery.DETAIL_MS);
+                try {
+                    pending.request = SourceController.loadDetail(a, c.site, c.listing.id,
+                            detail -> pending.finish(detail, false), ignored -> pending.run(), false, true);
+                } catch (java.util.concurrent.RejectedExecutionException rejected) {
+                    pending.run();
+                }
             }
 
             void accept(TvDetailHost.SourceCandidate c, Cms.Video detail) {

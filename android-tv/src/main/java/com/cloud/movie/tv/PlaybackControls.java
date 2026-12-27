@@ -129,6 +129,7 @@ final class PlaybackControls {
     private Runnable pendingTooltipHide;
     Dialog activeDialog;
     SearchCoordinator sourceWarmCoordinator;
+    Runnable cancelSourceSelection;
     final Set<String> scannedSwitchSites = new HashSet<>();
     TvInPlayerSourceSwitcher.WarmListener sourceWarmListener;
     View menuAnchor;
@@ -423,6 +424,7 @@ final class PlaybackControls {
     }
 
     void onSwitchingAway() {
+        TvInPlayerSourceSwitcher.cancelPendingSelection(this);
         oneShotDanmu = false;
         cancelSourceWarmup();
         a.tvDanmu.cancel(danmuOwner);

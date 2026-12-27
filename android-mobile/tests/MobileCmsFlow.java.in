@@ -18,7 +18,10 @@ class MainActivity extends AbstractExecutorService {
     int generation, engineEpoch, playbackResolveSerial, fullscreenPlaybackSession, loadSerial;
     int launches, failures, requests, choices, grids, position, resumeAt = 73000;
     long account = 1;
-    boolean closed, privateMode, prepared, historyFallbackInFlight;
+    boolean closed, privateMode, prepared, historyFallbackInFlight, miniMode, live, cast;
+    int detachments;
+    boolean isLive() { return live; }
+    boolean isCast() { return cast; }
     Future<?> playbackResolveRequest;
     MobileHistoryRecovery historyRecovery;
     WatchHistory.Entry historyFallbackBookmark, playingBookmark;
@@ -120,6 +123,16 @@ class CloudTvSession {
     long generation() { return account; }
 }
 class PlaybackController {
+    static void prepareInPlaceSwitch(MainActivity a, Cms.Line line, Cms.Episode ep) {
+        if (a.activeLine != a.line || a.activeEpisode != a.episode || a.player == null)
+            throw new AssertionError("detached after changing outgoing identity");
+        a.fullscreenPlaybackSession++;
+        a.player = null;
+        a.detachments++;
+    }
+    /* HANDOFF */
+        // Stop at the first recovery action, before dispatching the next resolver.
+    }
     static String formatTime(int ms) { return String.valueOf(ms); }
     static void openPlayer(MainActivity a, Cms.Site s, Cms.Video v, Cms.Episode ep) {
         if (a.site != s || v != a.video) throw new AssertionError("replaced selection");
@@ -152,9 +165,16 @@ public final class MobileCmsFlow {
         check(!a.reject(inline, a.opened) && a.resumeAt == 73000, "second rejection");
         check(!inline || a.historyFallbackBookmark.position == 76000, "checkpoint");
         for (String invalid : new String[]{"old", "episode", "duplicate", "half", "id", "year", "line",
-                "parser", "unavailable", "timeout", "deadline"}) {
+                "parser", "unavailable", "timeout", "deadline", "missing ID", "multiple rows"}) {
             MainActivity b = new MainActivity(type);
             b.history();
+            if ("missing ID".equals(invalid)) b.response = b.response.replace("show", "");
+            if ("multiple rows".equals(invalid)) {
+                org.json.JSONObject data = new org.json.JSONObject(b.response);
+                org.json.JSONArray rows = data.getJSONArray("list");
+                rows.put(rows.get(0));
+                b.response = data.toString();
+            }
             if ("old".equals(invalid)) b.response = b.detail("EP04", "1");
             if ("episode".equals(invalid)) b.response = b.detail("EP05", "2");
             if ("duplicate".equals(invalid)) b.response = b.response.replace("第03集", "第04集");
@@ -209,6 +229,13 @@ public final class MobileCmsFlow {
         check(MobileCmsRenewal.renewed(c.video, c.line, c.episode, detail, null) == null, "conflicting ID");
         renewed.media.put("episodeId", "first");
         check(MobileCmsRenewal.renewed(c.video, c.line, c.episode, detail, null) == renewed, "stable ID");
+        c.episode.media.put("file_id", "cut-a");
+        renewed.media.put("fileId", "cut-b");
+        check(MobileCmsRenewal.renewed(c.video, c.line, c.episode, detail, null) == null,
+                "CT68 same episode ID must not hide a changed file ID");
+        renewed.media.put("fileId", "cut-a");
+        check(MobileCmsRenewal.renewed(c.video, c.line, c.episode, detail, null) == renewed,
+                "CT68 matching file and episode IDs");
         detail.lines.add(detail.lines.get(0));
         check(MobileCmsRenewal.renewed(c.video, c.line, c.episode, detail, null) == null, "duplicate fresh line");
         for (int http : new int[]{0, 401, 404, 410, 429, 503}) {
@@ -242,7 +269,30 @@ public final class MobileCmsFlow {
         a.pick(b, inline);
         check(a.choices == 1 && a.opened == b.episodes.get(0) && a.position == 73000, "same episode");
     }
+    static void handoff() throws Exception {
+        MainActivity a = new MainActivity(1);
+        Cms.Line next = Cms.listing(a.response).videos.get(0).lines.get(0);
+        Cms.Episode target = next.episodes.get(1);
+        PlaybackController.resolveWithinRequest(a, a.site, a.video, next, target);
+        check(a.detachments == 0, "inline owner handles its own cleanup");
+        a.inlinePlayer = null;
+        PlaybackController.resolveWithinRequest(a, a.site, a.video, a.line, a.episode);
+        check(a.detachments == 0, "same selection is not a hop");
+        a.live = true;
+        PlaybackController.resolveWithinRequest(a, a.site, a.video, next, target);
+        a.live = false;
+        a.cast = true;
+        PlaybackController.resolveWithinRequest(a, a.site, a.video, next, target);
+        check(a.detachments == 0, "live and cast own their outputs");
+        a.cast = false;
+        PlaybackController.resolveWithinRequest(a, a.site, a.video, next, target);
+        PlaybackController.resolveWithinRequest(a, a.site, a.video, next, target);
+        check(a.detachments == 1 && a.player == null && a.fullscreenPlaybackSession == 1
+                && a.resumeAt == 73000, "retire fullscreen once even if resolution never completes");
+    }
+
     public static void main(String[] args) throws Exception {
+        handoff();
         for (boolean inline : new boolean[]{true, false}) {
             for (int type : new int[]{0,1}) renewal(inline, type);
             manual(inline);

@@ -808,6 +808,20 @@ final class SourceController {
         return parseUsableDetail(raw) != null ? raw : null;
     }
 
+    static Cms.Video networkDetail(String raw, Cms.Site site, String id, boolean forcedRecovery)
+            throws Exception {
+        Cms.Listing listing = Cms.listing(raw);
+        if (listing.videos.isEmpty()) throw new IOException("来源没有返回影片详情");
+        Cms.Video result = listing.videos.get(0);
+        // A recovery request has to prove the original work before the normal missing-ID
+        // fallback and before writing either cache. Browse and plugin responses keep their policy.
+        if (forcedRecovery && site != null && site.key != null && site.key.startsWith("ct@")
+                && site.supported() && !site.isNetdiskSite()
+                && (listing.videos.size() != 1 || id == null || id.trim().isEmpty() || !id.equals(result.id)))
+            throw new IOException("无法唯一确认原站作品，已保留观看记录");
+        return result;
+    }
+
     static Cms.Video parseUsableDetail(String raw) {
         if (raw == null) return null;
         try {
@@ -924,10 +938,7 @@ final class SourceController {
                                 if (Thread.currentThread().isInterrupted()) return;
                                 Cms.Video video = cachedVideo;
                                 if (video == null) {
-                                    Cms.Listing listing = Cms.listing(raw);
-                                    if (listing.videos.isEmpty())
-                                        throw new IOException("来源没有返回影片详情");
-                                    video = listing.videos.get(0);
+                                    video = networkDetail(raw, site, id, refresh && requireFreshNetwork);
                                 }
                                 timing.parsed = SystemClock.elapsedRealtime();
                                 final Cms.Video resolvedVideo = video;

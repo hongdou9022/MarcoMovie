@@ -28,6 +28,17 @@ public final class MobileHistoryStartupChecks {
     }
 
     public static void main(String[] args) {
+        Cms.Line chain = show("show", "test", "A", "B", "C").lines.get(0);
+        int hop = MobileTransferClock.confirmed(chain.episodes.get(0), chain.episodes.get(1), 76000, 3188000);
+        int nextHop = MobileTransferClock.confirmed(chain.episodes.get(1), chain.episodes.get(2), hop, -1);
+        expect(nextHop == 73000 && chain.episodes.get(2).media.optInt("_al14TransferAnchorMs") == 76000,
+                "CT68 no cumulative rewind");
+        expect(chain.episodes.get(2).media.optInt("_al14OriginDurationMs") == 3188000,
+                "CT68 keep duration across failed preparation");
+        expect(MobileTransferClock.acceptsTransfer(chain.episodes.get(2), 3188000)
+                && !MobileTransferClock.acceptsTransfer(chain.episodes.get(2), 2800000), "CT68 chain cut length");
+        MobileTransferClock.confirmed(null, chain.episodes.get(2), 3150000, 3188000);
+        expect(!MobileTransferClock.acceptsTransfer(chain.episodes.get(2), 3149000), "CT68 shorter than anchor");
         Cms.Line seasonOne = show("old", "第一季", "第04集").lines.get(0);
         Cms.Line seasonTwo = show("next", "第二季", "EP04").lines.get(0);
         expect(PlaybackLineSelection.sibling(seasonTwo, seasonOne, seasonOne.episodes.get(0)) == null,
@@ -64,6 +75,25 @@ public final class MobileHistoryStartupChecks {
         expect(HistoryResumeMatcher.findMatchingEpisodeForLineSwitch(menu, from, playing, alias)
                 == alias.episodes.get(1) && PlaybackLineSelection.sibling(alias, from, playing)
                 == alias.episodes.get(1), "ordinary aliases preserve the selected episode");
+        Cms.Episode rebuilt = show("show", "A", "第04集").lines.get(0).episodes.get(0);
+        expect(PlaybackLineSelection.sibling(alias, from, rebuilt) == alias.episodes.get(1),
+                "CT68 a refreshed decoder selection can recover from a unique source");
+        expect(HistoryResumeMatcher.findMatchingEpisodeForLineSwitch(menu, from, rebuilt, alias)
+                == alias.episodes.get(1), "CT68 detached selection still matches the unique source");
+        Cms.Video repeatedFrom = show("show", "A", "第04集", "EP04");
+        Cms.Line ambiguous = repeatedFrom.lines.get(0);
+        Cms.Episode repeatedFourth = ambiguous.episodes.get(1);
+        expect(PlaybackLineSelection.sibling(alias, ambiguous, repeatedFourth) == null,
+                "CT68 automatic hop from duplicate original episode");
+        expect(HistoryResumeMatcher.findMatchingEpisodeForLineSwitch(repeatedFrom, ambiguous,
+                repeatedFourth, alias) == null, "CT68 manual switch from duplicate original episode");
+        for (String special : new String[]{"B·精简版", "B【导演版】", "B 剪辑版", "B Extended Cut"}) {
+            alias.rawName = special;
+            expect(PlaybackLineSelection.sibling(alias, from, playing) == null
+                    && HistoryResumeMatcher.findMatchingEpisodeForLineSwitch(menu, from, playing, alias) == null,
+                    "CT68 incompatible cut: " + special);
+        }
+        alias.rawName = "原始线路";
         long[] now = {0};
         DetailCache cache = new DetailCache(() -> now[0]);
         cache.restore("entry", "old", 840000);
