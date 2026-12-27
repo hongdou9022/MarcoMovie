@@ -698,6 +698,9 @@ final class CrashReportStore {
             final int output =
                     activity.prefs != null ? activity.prefs.getInt(Prefs.VIDEO_OUTPUT, 0) : 0;
             final ExitPhase effectivePhase = isPrivate ? ExitPhase.HOME_READY : phase;
+            // A retained mini-player or cast session can finish init after onStop cleared its marker.
+            // Sample foreground on the caller thread, before queuing the disk write.
+            if (effectivePhase == ExitPhase.PLAYER_OPENING && !activity.foreground) return;
             final Context appContext = activity.getApplicationContext();
             final boolean isTv = activity.isTvDevice();
             EXIT_STATE_POOL.execute(
