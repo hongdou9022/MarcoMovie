@@ -21,6 +21,7 @@ method = library[library.index("    static HistoryResumeMatcher.EpisodeMatch clo
 method += library[library.index("    static boolean canConfirm("):library.index("    static void bindConfirmed(")]
 patterns = selection[selection.index("    private static final Pattern SEASON_EP"):selection.index("    private PlaybackLineSelection()")]
 key = selection[selection.index("    static String episodeKey("):selection.index("    static boolean managedCrossSource(")]
+key += selection[selection.index("    private static final Pattern SPECIAL_LINE"):selection.index("    private static String streamLabel(")]
 scope = root / "TvSourceEdition.java"
 bindings = root / "TvManagedResumeBindings.java"
 json_jar = Path(__file__).resolve().parent / "lib/json-20240303.jar"
@@ -31,11 +32,12 @@ package com.cloud.movie.tv;
 import java.util.*;
 import java.util.regex.*;
 class MainActivity {}
+class TvSeriesScraper { static String cleanLineDisplayName(String s){return s == null ? "" : s;} }
 class CloudTvManagedSites { static boolean managed(MainActivity a, Cms.Site s){return s != null;} }
 class Cms {
     static class Site {}
     static boolean hasEpisodeTarget(String u) { return u != null && !u.isEmpty(); }
-    static class Video { String id="id",title="series",year="2026",doubanId="123456",tmdbSeriesId="",tmdbMovieId=""; List<Line> lines=new ArrayList<>(); }
+    static class Video { String id="id",title="series",tag="",year="2026",doubanId="123456",tmdbSeriesId="",tmdbMovieId=""; List<Line> lines=new ArrayList<>(); }
     static class Line { String name; List<Episode> episodes=new ArrayList<>(); }
     static class Episode { String name,url; Episode(String n,String u){name=n;url=u;} }
 }

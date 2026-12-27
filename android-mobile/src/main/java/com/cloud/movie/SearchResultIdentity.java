@@ -25,9 +25,15 @@ final class SearchResultIdentity {
     private static java.util.Set<String> names(String list){java.util.Set<String> r=new java.util.HashSet<>();for(String n:clean(list).split("[,，、/;；|]+")){n=n.trim();if(n.length()>0&&!"未知".equals(n)&&!"暂无".equals(n)&&!"unknown".equals(n))r.add(n);}return r;}
     private static boolean overlap(String a,String b,int n){java.util.Set<String> x=names(a);x.retainAll(names(b));return x.size()>=n;}
     private static boolean extra(Cms.Video v){return (clean(v.title)+" "+clean(v.tag)).matches(".*(?:访谈|采访|预告|花絮|总集篇|幕后|特典|trailer|interview|making.of).*");}
+    private static final java.util.regex.Pattern EDITION_TAG = java.util.regex.Pattern.compile(
+            "番外|特[别別]篇|导演版|导演剪辑|剪辑版|精简版|加长版|director[’']?s?[ ._-]+cut|extended[ ._-]+cut");
+    private static String editionTag(Cms.Video v) {
+        String tag = clean(v.tag);
+        return EDITION_TAG.matcher(tag).find() ? tag : "";
+    }
     static boolean same(Cms.Video a,Cms.Video b){
         if(a==null||b==null||extra(a)!=extra(b)||title(a).isEmpty()||!title(a).equals(title(b)))return false;
-        int s=season(a);if(s!=season(b))return false;
+        int s=season(a);if(s!=season(b)||!editionTag(a).equals(editionTag(b)))return false;
         String ax=id(a.doubanId,"\\d{5,12}"),bx=id(b.doubanId,"\\d{5,12}"),at=id(a.tmdbSeriesId,"[1-9]\\d{0,9}"),bt=id(b.tmdbSeriesId,"[1-9]\\d{0,9}"),am=id(a.tmdbMovieId,"[1-9]\\d{0,9}"),bm=id(b.tmdbMovieId,"[1-9]\\d{0,9}");
         String ay=id(a.year,"(?:19|20)\\d{2}"),by=id(b.year,"(?:19|20)\\d{2}");
         if(clash(ax,bx)||clash(at,bt)||clash(am,bm)||clash(ay,by)||!at.isEmpty()&&!bm.isEmpty()||!am.isEmpty()&&!bt.isEmpty())return false;

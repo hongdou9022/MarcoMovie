@@ -183,6 +183,59 @@ class ProjectionCheck {
         else require(next.getString("title").equals("cloud season") && !next.has("mediaYear") && !next.has("doubanId"));
         require(progressReads.isEmpty());
     }
+    void checkOwner(String line, String vod) throws Exception {
+        progressReads.clear();
+        JSONArray recent=project(2);
+        JSONArray saved=new JSONArray(raw.getString(Prefs.FAVORITES,"[]"));
+        require(recent.length()==1 && saved.length()==1);
+        for(JSONObject card:new JSONObject[]{recent.getJSONObject(0),saved.getJSONObject(0)}){
+            require((prefix+line).equals(card.getString("site")) && vod.equals(card.getString("id")));
+            require("123456".equals(card.getString("doubanId")));
+        }
+        JSONObject row=recent.getJSONObject(0);
+        require("work".equals(row.getString("cloudMedia")) && row.getInt("position")==8500);
+        require(progressReads.equals(Collections.singletonList("work\nmain\nep-5")));
+    }
+    void sourceWithdrawal() throws Exception {
+        titles.put("work",new JSONObject().put("title","Same title")
+                .put("externalIds",new JSONObject().put("douban","123456")));
+        favorites.put("work",new JSONObject().put("mediaId","work").put("addedAt",70));
+        history.put("work",new JSONObject().put("mediaId","work").put("lineId","A")
+                .put("episodeId","ep-5").put("editionId","main").put("watchedAt",90).put("sourceId","sA"));
+        List<JSONObject> bindings=new ArrayList<>();
+        sources.put("work",bindings);
+        for(String line:new String[]{"A","B"}){
+            availableSites.add(prefix+line);
+            bindings.add(new JSONObject().put("sourceId","s"+line).put("lineId",line).put("vodId","vod")
+                    .put("mediaId","work").put("matchType","confirmed").put("editionId","main"));
+        }
+        checkOwner("A","vod");
+        availableSites.remove(prefix+"A");
+        checkOwner("B","vod");
+        availableSites.remove(prefix+"B");
+        checkOwner("A","vod"); // no online replacement, keep the original card
+        availableSites.add(prefix+"B");
+        checkOwner("B","vod");
+        availableSites.add(prefix+"A");
+        checkOwner("A","vod");
+
+        // Local exclusion takes effect even before a revised snapshot removes the bad binding.
+        raw.putBoolean(setting+"excluded.sA",true);
+        checkOwner("B","vod");
+        JSONObject removed=bindings.remove(0);
+        history.get("work").remove("sourceId");
+        titles.put("other",new JSONObject().put("title","Same title")
+                .put("externalIds",new JSONObject().put("douban","654321")));
+        sources.put("other",Collections.singletonList(removed.put("mediaId","other").put("sourceId","newA")));
+        checkOwner("B","vod");
+        raw.putBoolean(setting+"excluded.sB",true);
+        checkOwner("library-only","work");
+        bindings.clear();
+        checkOwner("library-only","work");
+        bindings.add(new JSONObject().put("sourceId","newB").put("lineId","B").put("vodId","new")
+                .put("mediaId","work").put("editionId","main"));
+        checkOwner("B","new");
+    }
     static void conflicts() throws Exception {
         BIND index = new BIND("viewer", 2);
         String ref="source\nvod\nmain";
@@ -252,6 +305,8 @@ class ProjectionCheck {
             new ProjectionCheck().libraryOnly(pending,missing);
         for(boolean pending : new boolean[]{true,false})new ProjectionCheck().libraryOnlyFavorite(pending);
         System.out.println("6 library-only edition/progress/favorite and pending-edit projections passed");
+        new ProjectionCheck().sourceWithdrawal();
+        System.out.println("10 source withdrawal, recovery, exclusion and ownership projections passed");
         conflicts();
         for(int version:new int[]{1,2})for(int bits=0;bits<8;bits++)
             new ProjectionCheck().combinations(version,(bits&1)!=0,(bits&2)!=0,(bits&4)!=0);

@@ -99,10 +99,20 @@ final class PlaybackLineSelection {
     private static final Pattern MOVIE_LABEL = Pattern.compile(
             "^(hd|bd|dvd|4k|720p|1080p|2160p|高清|超清|蓝光|正片)(国语|普通话|粤语|英语|中字|双语|中英双字)?版?$");
     private static final Pattern EXTRA = Pattern.compile(
-            "(?i)预告|花絮|片段|彩蛋|先导|特辑|解说|片花|删减|加长|导演剪辑|精简版|导演版|剪辑版|extended[ ._-]+cut|director[’']?s?[ ._-]+cut|trailer|teaser|preview");
+            "(?i)预告|花絮|番外|特[别別]篇|片段|彩蛋|先导|特辑|解说|片花|删减|加长|导演剪辑|精简版|导演版|剪辑版|extended[ ._-]+cut|director[’']?s?[ ._-]+cut|trailer|teaser|preview");
 
     static boolean regularLabel(String name) {
         return !EXTRA.matcher(String.valueOf(name)).find();
+    }
+
+    // Identical saved cuts can reopen. A bare ordinal cannot cross an explicit cut or extra.
+    static boolean compatibleLabels(String saved, String current) {
+        return (saved != null && saved.equalsIgnoreCase(current)) || (regularLabel(saved) && regularLabel(current));
+    }
+
+    static boolean compatibleLine(String saved, Cms.Line line) {
+        if (regularLabel(saved)) return regularLine(line);
+        return saved.equalsIgnoreCase(line.name) && saved.equalsIgnoreCase(line.rawName());
     }
 
     static boolean regularLine(Cms.Line line) {

@@ -41,6 +41,10 @@ if __name__ == "__main__":
         callbacks = catalog[catalog.index("    static final class AltHistoryHit"):
                             catalog.index("    static void playBookmark(")]
         fixture = (tests / "MobileHistoryLookup.java.in").read_text("utf8")
+        library = (src / "ViewingLibrary.java").read_text("utf8")
+        guard = library[library.index("    static boolean compatibleCloudMetadata("):
+                        library.index("    static void bindConfirmed(")]
+        fixture = fixture.replace("class ViewingLibrary {", "class ViewingLibrary {\n" + guard)
         test_file = lookup / "MobileHistoryLookup.java"
         test_file.write_text(fixture.replace("/* LOOKUP */", callbacks), "utf8")
         clock = lookup / "SystemClock.java"

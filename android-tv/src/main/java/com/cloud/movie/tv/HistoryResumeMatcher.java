@@ -243,6 +243,8 @@ final class HistoryResumeMatcher {
             int expected = canonicalSeason > 0 ? canonicalSeason : oldSeason;
             return expected == newSeason ? cloud : null;
         }
+        if (bookmark != null && bookmark.site != null && bookmark.site.startsWith("ct@")
+                && !ViewingLibrary.compatibleCloudMetadata(bookmark, video)) return null;
         String bmLine = bookmark == null || bookmark.line == null ? "" : bookmark.line.trim();
         String bmEp = bookmark == null || bookmark.episode == null ? "" : bookmark.episode.trim();
         int bmIndex = bookmark == null ? 0 : Math.max(0, bookmark.index);
@@ -298,6 +300,7 @@ final class HistoryResumeMatcher {
                         && ((!sourceLabelsOnly && !Cms.hasEpisodeTarget(ep.url))
                                 || candSeason < 0
                                 || (bmSeason != candSeason && !(implicitFirst && candSeason <= 1))
+                                || !PlaybackLineSelection.compatibleLabels(bmEp, candName)
                                 || !compatibleLabel(bmEp, candName)
                                 || extractPartMarker(bmEp) != extractPartMarker(candName)
                                 || isTrailerOrExtraName(bmEp) != isTrailerOrExtraName(candName)

@@ -897,7 +897,10 @@ final class ViewingLibrary {
         return compatibleCloudMetadata(old, video);
     }
 
-    private static boolean compatibleCloudMetadata(WatchHistory.Entry old, Cms.Video video) {
+    static boolean compatibleCloudMetadata(WatchHistory.Entry old, Cms.Video video) {
+        if (!PlaybackLineSelection.compatibleLabels(old.title, video.title)
+                || (!PlaybackLineSelection.regularLabel(video.tag)
+                    && !video.tag.equalsIgnoreCase(old.line))) return false;
         String typed = old.tmdbKey == null ? "" : old.tmdbKey.toLowerCase(Locale.ROOT);
         String series = video.tmdbSeriesId == null ? "" : video.tmdbSeriesId;
         String movie = video.tmdbMovieId == null ? "" : video.tmdbMovieId;
@@ -1389,7 +1392,8 @@ final class ViewingLibrary {
         HistoryResumeMatcher.EpisodeMatch best = null;
         for (Cms.Line line : video.lines) {
             if (line == null || line.episodes == null) continue;
-            if (cloudSeason(video.title, line.name, season) != oldSeason) continue;
+            if (!PlaybackLineSelection.compatibleLine(entry.line, line)
+                    || cloudSeason(video.title, PlaybackLineSelection.seasonLabel(line), season) != oldSeason) continue;
             Cms.Episode found = null;
             boolean ambiguous = false;
             for (int i = 0; i < line.episodes.size(); i++) {
@@ -1443,8 +1447,16 @@ final class ViewingLibrary {
         try{
           JSONObject context=new JSONObject(entry.cloudMapping);
           if(video==null||!video.id.equals(context.getString("vodId"))||!entry.cloudEdition.equals(context.optString("editionId","main"))||"disputed".equals(context.optString("status"))||entry.cloudEpisode.isEmpty())return null;
+          // A verified numbering rule cannot override a changed work or a conflicting season.
+          if (!compatibleCloudMetadata(entry, video)) return null;
+          int season = Math.max(0, HistoryResumeMatcher.extractSeasonNumber(entry.cloudEpisode));
+          int savedSeason = cloudSeason(entry.title, entry.line, season);
+          if (savedSeason < 0) return null;
           HistoryResumeMatcher.EpisodeMatch best=null;
-          for(Cms.Line line:video.lines){Cms.Episode hit=null;boolean duplicate=false;
+          for(Cms.Line line:video.lines){
+            if (line == null || !PlaybackLineSelection.compatibleLine(entry.line, line)
+                    || cloudSeason(video.title, PlaybackLineSelection.seasonLabel(line), season) != savedSeason) continue;
+            Cms.Episode hit=null;boolean duplicate=false;
             for(int i=0;i<line.episodes.size();i++){Cms.Episode ep=line.episodes.get(i);if(ep==null||ep.url==null||ep.url.trim().isEmpty()||"待补链".equals(ep.url)||ep.name==null)continue;
               JSONObject row=new JSONObject().put("id",video.id).put("index",i).put("episode",ep.name);
               String candidate=MobileEpisodeScope.target(context,MobileEpisodeScope.coordinate(row),MobileEpisodeScope.nice(ep.name,LibraryWire.episode(row)));

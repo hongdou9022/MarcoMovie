@@ -41,6 +41,10 @@ if __name__ == "__main__":
                       + switcher[switcher.index("    static TargetResolution resolveInPlaceSourceTarget("):
                                  switcher.index("    static Button buildMiniSwitchButton(")])
         fixture = fixture.replace("/* MANUAL */", resolution + manual)
+        library = (src / "ViewingLibrary.java").read_text("utf8")
+        guard = library[library.index("    static boolean compatibleCloudMetadata("):
+                        library.index("    static void bindConfirmed(")]
+        fixture = fixture.replace("class ViewingLibrary {", "class ViewingLibrary {\n" + guard)
         flow = work / "TvHistoryFlow.java"
         flow.write_text(fixture.replace("/* HISTORY */", history).replace("/* FAILURE */", failure), "utf8")
         clock = work / "SystemClock.java"
