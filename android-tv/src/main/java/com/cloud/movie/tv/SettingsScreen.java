@@ -110,6 +110,7 @@ final class SettingsScreen {
     private View tvActiveCategoryButton;
     private View tvFirstRightControl;
     private FrameLayout tvRightHost;
+    private int tvRowWidth;
     private TvScrollView tvActiveScroll;
     private TvScrollView tvRailScroll;
     private int tvSelectedCategory = TV_CAT_ACCOUNT;
@@ -168,7 +169,10 @@ final class SettingsScreen {
         int padTop = Math.min(a.dp(24), winH / 18);
         int padBottom = Math.min(a.dp(20), winH / 22);
         int innerW = winW - padH * 2;
-        int headerH = a.dp(42);
+        TextView heading = a.text("设置", 30, TvV17Theme.TEXT);
+        heading.setTypeface(null, Typeface.BOLD);
+        heading.measure(View.MeasureSpec.UNSPECIFIED, View.MeasureSpec.UNSPECIFIED);
+        int headerH = Math.max(a.dp(42), heading.getMeasuredHeight());
         int headerGap = a.dp(16);
         int columnsH = Math.max(1, winH - padTop - padBottom - headerH - headerGap);
         int navW = Math.min(a.dp(274), innerW * 31 / 100);
@@ -183,8 +187,6 @@ final class SettingsScreen {
 
         // Fixed Top Apple tvOS Header Row (Title + Live Clock)
         FrameLayout headerBar = new FrameLayout(a);
-        TextView heading = a.text("设置", 30, TvV17Theme.TEXT);
-        heading.setTypeface(null, Typeface.BOLD);
         headerBar.addView(
                 heading,
                 new FrameLayout.LayoutParams(-2, -2, Gravity.START | Gravity.CENTER_VERTICAL));
@@ -347,6 +349,9 @@ final class SettingsScreen {
         pane.setClipChildren(false);
         pane.setClipToPadding(false);
         pane.setPadding(a.dp(8), a.dp(4), a.dp(16), a.dp(56));
+        tvRowWidth = tvRightHost.getLayoutParams().width
+                - tvRightHost.getPaddingLeft() - tvRightHost.getPaddingRight()
+                - pane.getPaddingLeft() - pane.getPaddingRight();
         return pane;
     }
 
@@ -803,6 +808,14 @@ final class SettingsScreen {
         }
     }
 
+    private static boolean tvLabelsFit(int available, TextView... labels) {
+        for (TextView label : labels) {
+            available -= label.getCompoundPaddingLeft() + label.getCompoundPaddingRight()
+                    + (int) Math.ceil(label.getPaint().measureText(label.getText().toString()));
+        }
+        return available >= 0;
+    }
+
     void link(String title, String detail, String key, Runnable action) {
         if ("settings-import".equals(key)||"settings-source-manager".equals(key)||"settings-live-import".equals(key)
             ||"settings-qr-remote-console".equals(key)||"settings-refresh-subs".equals(key)||"settings-depots".equals(key)||"settings-source-check".equals(key))return;
@@ -819,15 +832,24 @@ final class SettingsScreen {
         iconLp.rightMargin = a.dp(tv ? 16 : 14);
         row.addView(icon, iconLp);
 
+        final TextView titleView = a.text(title, tv ? 16 : 17, MainActivity.WHITE);
+        titleView.setTypeface(null, Typeface.BOLD);
+        final TextView chevron = a.text("›", 22, 0x88ebebf5);
+        chevron.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);
         boolean inlineValue =
                 tv
                         && a.getResources().getConfiguration().fontScale <= 1.15f
                         && detail != null
                         && !detail.isEmpty()
-                        && detail.length() <= 20;
+                        && detail.length() <= 20 && detail.indexOf('\n') < 0;
+        TextView candidate = inlineValue ? a.text(detail, 14, 0xb8ebebf5) : null;
+        if (candidate != null) {
+            candidate.setPadding(a.dp(10), 0, a.dp(8), 0);
+            int available = tvRowWidth - row.getPaddingLeft() - row.getPaddingRight()
+                    - iconLp.width - iconLp.rightMargin;
+            inlineValue = tvLabelsFit(available, titleView, candidate, chevron);
+        }
         LinearLayout copy = a.vertical();
-        final TextView titleView = a.text(title, tv ? 16 : 17, MainActivity.WHITE);
-        titleView.setTypeface(null, Typeface.BOLD);
         copy.addView(titleView);
         final TextView caption;
         if (!inlineValue && detail != null && !detail.isEmpty()) {
@@ -841,14 +863,12 @@ final class SettingsScreen {
 
         final TextView rightValue;
         if (inlineValue) {
-            rightValue = a.text(detail, 14, 0xb8ebebf5);
+            rightValue = candidate;
             rightValue.setSingleLine(true);
-            rightValue.setPadding(a.dp(10), 0, a.dp(8), 0);
             row.addView(rightValue);
         } else {
             rightValue = null;
         }
-        final TextView chevron = a.text("›", 22, 0x88ebebf5);
         row.addView(chevron);
         row.setTag(key);
         row.setId(View.generateViewId());
@@ -2432,6 +2452,14 @@ final class SettingsScreen {
         countBadge.setSingleLine(true);
         countBadge.setPadding(a.dp(10), a.dp(4), a.dp(10), a.dp(4));
         countBadge.setBackground(TvV17Surface.rounded(0x24ffffff, a.dp(999), 0x30ffffff, a.dp(1)));
+        int available = tvRowWidth - card.getPaddingLeft() - card.getPaddingRight();
+        if (!tvLabelsFit(available - a.dp(8), titleView, countBadge)) {
+            head.setOrientation(LinearLayout.VERTICAL);
+            LinearLayout.LayoutParams titleLp = (LinearLayout.LayoutParams) titleView.getLayoutParams();
+            titleLp.width = -1;
+            titleLp.weight = 0;
+            countBadge.setSingleLine(false);
+        }
         head.addView(countBadge, new LinearLayout.LayoutParams(-2, -2));
         card.addView(head, new LinearLayout.LayoutParams(-1, -2));
 
@@ -2441,7 +2469,17 @@ final class SettingsScreen {
         card.addView(subView, new LinearLayout.LayoutParams(-1, -2));
 
         java.util.List<TvHomeSections.SectionSpec> specs = TvHomeSections.ALL_SPECS;
+        TextView probe = a.text("", 14f, MainActivity.WHITE);
+        probe.setTypeface(null, Typeface.BOLD);
         int cols = 2;
+        int labelWidth = (available - a.dp(12)) / 2 - a.dp(18) - a.dp(12) - a.dp(44) - a.dp(10);
+        for (TvHomeSections.SectionSpec spec : specs) {
+            probe.setText(spec.title);
+            if (!tvLabelsFit(labelWidth, probe)) {
+                cols = 1;
+                break;
+            }
+        }
         int totalRows = (specs.size() + cols - 1) / cols;
         final int idleStrokePx = Math.max(1, a.dp(1));
         for (int r = 0; r < totalRows; r++) {
@@ -2472,8 +2510,7 @@ final class SettingsScreen {
                 final TextView nameTv =
                         a.text(spec.title, 14f, enabled[0] ? MainActivity.WHITE : 0x99d0d6e4);
                 nameTv.setTypeface(null, Typeface.BOLD);
-                nameTv.setSingleLine(true);
-                nameTv.setEllipsize(android.text.TextUtils.TruncateAt.END);
+                nameTv.setSingleLine(false);
                 capsule.addView(nameTv, new LinearLayout.LayoutParams(0, -2, 1f));
 
                 final MobileShell.IosSwitchView capsuleSwitch =
@@ -2523,7 +2560,8 @@ final class SettingsScreen {
                             countBadge.setText(TvHomeSections.summaryLabel(a));
                         });
 
-                LinearLayout.LayoutParams cLp = new LinearLayout.LayoutParams(0, a.dp(46), 1f);
+                capsule.setMinimumHeight(a.dp(46));
+                LinearLayout.LayoutParams cLp = new LinearLayout.LayoutParams(0, -2, 1f);
                 if (c > 0) cLp.leftMargin = a.dp(12);
                 row.addView(capsule, cLp);
                 registerTvGridControl(row, capsule);
@@ -4473,12 +4511,7 @@ final class SettingsScreen {
         row.addView(toggleSwitch, switchLp);
 
         row.setTag("setting-" + key);
-        if (tv
-                && (tab != null
-                        || Prefs.TV_FOCUS_SOUND.equals(key)
-                        || Prefs.TV_EPISODE_CARDS.equals(key)
-                        || Prefs.TV_SEEK_PREVIEW.equals(key)
-                        || TvHomeRecommendationPolicy.GREEN_KEY.equals(key))) {
+        if (tv) {
             row.setAccessibilityDelegate(
                     new View.AccessibilityDelegate() {
                         @Override
@@ -4486,11 +4519,11 @@ final class SettingsScreen {
                                 View v, android.view.accessibility.AccessibilityNodeInfo info) {
                             super.onInitializeAccessibilityNodeInfo(v, info);
                             info.setClassName("android.widget.Switch");
-                            info.setContentDescription(title);
+                            info.setContentDescription(noteView == null ? title
+                                    : title + "，" + noteView.getText());
                             info.setCheckable(true);
                             info.setEnabled(!hwLocked);
-                            info.setChecked(tab != null ? toggleSwitch.isChecked()
-                                    : !hwLocked && a.prefs.getBoolean(key, effectiveDefault));
+                            info.setChecked(toggleSwitch.isChecked());
                         }
                     });
         }

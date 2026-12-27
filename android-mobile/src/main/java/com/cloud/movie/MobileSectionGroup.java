@@ -334,7 +334,7 @@ final class MobileSectionGroup {
             setWillNotDraw(false);
             setBackground(MobileTheme.subtleBg(a, 12));
             setPadding(padPx, 0, padPx, 0);
-            setMinimumHeight(a.dp(40));
+            setMinimumHeight(a.dp(48));
 
             thumbPaint.setStyle(Paint.Style.FILL);
             thumbPaint.setColor(p.bgCard);
@@ -344,7 +344,7 @@ final class MobileSectionGroup {
             // The tallest label determines the row height. Each clickable cell fills
             // it, including the area above and below a shorter neighbour.
             LinearLayout row = a.row();
-            row.setMinimumHeight(a.dp(40));
+            row.setMinimumHeight(a.dp(48));
             row.setGravity(Gravity.CENTER_VERTICAL);
             for (int i = 0; i < count; i++) {
                 final int idx = i;
@@ -523,15 +523,53 @@ final class MobileSectionGroup {
         }
     }
 
-    /** Row of 6 circular accent color swatches with outer ring + pop-bouncing checkmark on selected. */
-    static LinearLayout accentSwatchRow(
-            MainActivity a, int selectedPreset, PlayerBubble.IntAction onSelect) {
-        LinearLayout row = a.row();
-        row.setGravity(Gravity.CENTER_VERTICAL);
-        row.setPadding(a.dp(10), a.dp(12), a.dp(10), a.dp(12));
+    static int swatchColumns(int width, int target, int count) {
+        int columns = Math.min(count, Math.max(1, width / Math.max(1, target)));
+        while (columns > 1 && count % columns != 0) columns--;
+        return Math.max(1, columns);
+    }
 
+    // Keep the same six views, selection and accessibility order on width-only resizes.
+    private static final class SwatchGrid extends ViewGroup {
+        private final int target;
+        private int columns;
+
+        SwatchGrid(MainActivity a) {
+            super(a);
+            target = a.dp(48);
+            setPadding(0, a.dp(6), 0, a.dp(6));
+        }
+
+        @Override protected void onMeasure(int w, int h) {
+            int count = getChildCount();
+            int width = resolveSize(target * count, w);
+            if (MeasureSpec.getMode(w) == MeasureSpec.AT_MOST) width = MeasureSpec.getSize(w);
+            columns = swatchColumns(width, target, count);
+            for (int i = 0; i < count; i++) {
+                int col = i % columns;
+                int cell = (col + 1) * width / columns - col * width / columns;
+                getChildAt(i).measure(MeasureSpec.makeMeasureSpec(cell, MeasureSpec.EXACTLY),
+                        MeasureSpec.makeMeasureSpec(target, MeasureSpec.EXACTLY));
+            }
+            int rows = count / columns;
+            setMeasuredDimension(width, resolveSize(getPaddingTop() + rows * target + getPaddingBottom(), h));
+        }
+
+        @Override protected void onLayout(boolean changed, int l, int t, int r, int b) {
+            for (int i = 0; i < getChildCount(); i++) {
+                int left = (i % columns) * (r - l) / columns;
+                int top = getPaddingTop() + (i / columns) * target;
+                View slot = getChildAt(i);
+                slot.layout(left, top, left + slot.getMeasuredWidth(), top + target);
+            }
+        }
+    }
+
+    static ViewGroup accentSwatchRow(
+            MainActivity a, int selectedPreset, PlayerBubble.IntAction onSelect) {
+        ViewGroup row = new SwatchGrid(a);
         final int count = MobileTheme.ACCENT_COUNT;
-        final int[] current = {selectedPreset >= 0 && selectedPreset < count ? selectedPreset : 0};
+        final int[] current = {selectedPreset >= 0 && selectedPreset < count ? selectedPreset : -1};
         final FrameLayout[] rings = new FrameLayout[count];
         final MobileIcons.IconView[] checks = new MobileIcons.IconView[count];
 
@@ -568,14 +606,14 @@ final class MobileSectionGroup {
             slot.setOnClickListener(
                     v -> {
                         if (current[0] == idx) return;
-                        row.getChildAt(current[0]).setSelected(false);
+                        if (current[0] >= 0) row.getChildAt(current[0]).setSelected(false);
                         current[0] = idx;
                         slot.setSelected(true);
                         updateSwatchStates(a, rings, checks, current[0], true);
                         if (onSelect != null) onSelect.accept(idx);
                     });
 
-            row.addView(slot, new LinearLayout.LayoutParams(0, a.dp(42), 1f));
+            row.addView(slot);
         }
 
         updateSwatchStates(a, rings, checks, current[0], false);
@@ -617,14 +655,22 @@ final class MobileSectionGroup {
             MainActivity a, EditText outInput, String hint, Runnable onClear) {
         final MobileTheme.Palette p = MobileTheme.of(a);
         final GradientDrawable barBg = MobileTheme.subtleBg(a, 14);
-        final LinearLayout bar = a.row();
-        bar.setBackground(barBg);
-        bar.setGravity(Gravity.CENTER_VERTICAL);
-        bar.setMinimumHeight(a.dp(42));
-        bar.setPadding(a.dp(12), 0, a.dp(8), 0);
-
         MobileIcons.IconView searchIcon =
-                MobileIcons.create(a, MobileIcons.IC_SEARCH, 17f, p.textTertiary);
+                MobileIcons.create(a, MobileIcons.IC_SEARCH, 17f, p.textSecondary);
+        final LinearLayout bar = new LinearLayout(a) {
+            @Override protected void onMeasure(int w, int h) {
+                // In a crowded toolbar reserve the editable field before decoration.
+                boolean tight = MeasureSpec.getMode(w) != MeasureSpec.UNSPECIFIED
+                        && MeasureSpec.getSize(w) < a.dp(160);
+                searchIcon.setVisibility(tight ? GONE : VISIBLE);
+                setPadding(a.dp(tight ? 6 : 12), 0, 0, 0);
+                super.onMeasure(w, h);
+            }
+        };
+        bar.setBackground(barBg);
+        bar.setBaselineAligned(false);
+        bar.setGravity(Gravity.CENTER_VERTICAL);
+        bar.setMinimumHeight(a.dp(48));
         LinearLayout.LayoutParams ilp = new LinearLayout.LayoutParams(a.dp(17), a.dp(17));
         ilp.rightMargin = a.dp(9);
         bar.addView(searchIcon, ilp);
@@ -635,7 +681,8 @@ final class MobileSectionGroup {
         }
         input.setBackgroundColor(Color.TRANSPARENT);
         input.setHint(hint != null ? hint : "");
-        input.setHintTextColor(p.textTertiary);
+        input.setHintTextColor(MobileTheme.readableText(p.textSecondary, p.bgSubtle));
+        input.setMinimumHeight(a.dp(48));
         input.setTextColor(p.textPrimary);
         input.setTextSize(14.5f);
         input.setSingleLine(true);
@@ -651,7 +698,7 @@ final class MobileSectionGroup {
                         searchIcon.setTint(p.accent);
                     } else {
                         barBg.setStroke(0, Color.TRANSPARENT);
-                        searchIcon.setTint(p.textTertiary);
+                        searchIcon.setTint(p.textSecondary);
                     }
                     bar.invalidate();
                 });
@@ -659,13 +706,15 @@ final class MobileSectionGroup {
 
         final FrameLayout clearBtn = new FrameLayout(a);
         clearBtn.setContentDescription("清空搜索内容");
-        clearBtn.setBackground(
+        FrameLayout clearPlate = new FrameLayout(a);
+        clearPlate.setBackground(
                 a.bg(MobileTheme.withAlpha(p.textSecondary, p.isDark ? 0x2E : 0x22), 999));
         MobileIcons.IconView closeIcon =
                 MobileIcons.create(a, MobileIcons.IC_CLOSE, 11f, p.textSecondary);
         closeIcon.setStrokeWidthUnits(2.3f);
-        clearBtn.addView(
+        clearPlate.addView(
                 closeIcon, new FrameLayout.LayoutParams(a.dp(11), a.dp(11), Gravity.CENTER));
+        clearBtn.addView(clearPlate, new FrameLayout.LayoutParams(a.dp(24), a.dp(24), Gravity.CENTER));
         MobileMotion.bindPress(clearBtn, 0.90f);
         boolean initialHasText = input.getText() != null && input.getText().length() > 0;
         clearBtn.setVisibility(initialHasText ? View.VISIBLE : View.GONE);
@@ -674,8 +723,7 @@ final class MobileSectionGroup {
                     input.setText("");
                     if (onClear != null) onClear.run();
                 });
-        LinearLayout.LayoutParams clp = new LinearLayout.LayoutParams(a.dp(24), a.dp(24));
-        clp.leftMargin = a.dp(6);
+        LinearLayout.LayoutParams clp = new LinearLayout.LayoutParams(a.dp(48), -1);
         bar.addView(clearBtn, clp);
 
         input.addTextChangedListener(

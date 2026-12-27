@@ -128,6 +128,12 @@ final class MobileIcons {
         return d;
     }
 
+    /** Keep the visible disc small while the parent owns a full touch target. */
+    static android.graphics.drawable.Drawable insetDisc(
+            MainActivity a, android.graphics.drawable.Drawable disc, int sizeDp) {
+        return new android.graphics.drawable.InsetDrawable(disc, a.dp((48 - sizeDp) / 2f));
+    }
+
     /** Softly tinted rounded-square icon badge (zero stroke). */
     static FrameLayout badge(
             MainActivity a, int icon, int badgeTintColor, int boxSizeDp, int iconSizeDp) {

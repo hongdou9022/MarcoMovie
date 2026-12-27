@@ -119,11 +119,12 @@ final class MobileLibraryPage {
         pill.setContentDescription(action.contentDesc);
         pill.setGravity(Gravity.CENTER);
         pill.setPadding(a.dp(11), a.dp(7), a.dp(11), a.dp(7));
-        pill.setMinimumHeight(a.dp(36));
+        pill.setMinimumHeight(a.dp(48));
+        pill.setMinimumWidth(a.dp(48));
         pill.setFocusable(true);
         pill.setBackground(MobileTheme.cardBg(a, 999));
         if (!p.isDark) UiCompat.setElevation(pill, a.dp(2f));
-        int ink = action.accentHighlight ? p.accent : p.textPrimary;
+        int ink = action.accentHighlight ? MobileTheme.readableText(p.accent, p.bgCard) : p.textPrimary;
         TextView label = a.text(action.label, 12.5f, ink);
         if (action.iconId != 0) {
             pill.addView(MobileIcons.create(a, action.iconId, 15f, ink),
@@ -451,6 +452,7 @@ final class MobileLibraryPage {
             FrameLayout chip = new FrameLayout(a);
             chip.setTag("history-layout-btn-" + mode);
             chip.setContentDescription(HISTORY_LAYOUT_NAMES[mode]);
+            chip.setSelected(sel);
             if (sel) {
                 chip.setBackground(MobileTheme.cardBg(a, 999));
                 if (!p.isDark) UiCompat.setElevation(chip, a.dp(1.5f));
