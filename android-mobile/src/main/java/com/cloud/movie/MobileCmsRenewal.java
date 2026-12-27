@@ -28,13 +28,26 @@ final class MobileCmsRenewal {
                 && HistoryResumeMatcher.findMatchingEpisodeForLineSwitch(video, line, episode, line) == episode;
     }
 
-    private static String stableId(Cms.Episode episode) {
-        if (episode.media == null) return "";
-        for (String key : new String[]{"episode_id", "episodeId", "file_id", "fileId", "fid", "share_file_id"}) {
-            String value = episode.media.optString(key, "").trim();
-            if (!value.isEmpty()) return key.replace("_", "").toLowerCase(java.util.Locale.ROOT) + ":" + value;
+    // An unchanged episode ID can point at another file after the catalog rotates.
+    private static boolean compatibleIds(Cms.Episode original, Cms.Episode replacement) {
+        String[] keys = {"episode_id", "episodeId", "file_id", "fileId", "fid", "share_file_id"};
+        java.util.Map<String, String> ids = new java.util.HashMap<>();
+        String primary = null;
+        for (Cms.Episode episode : new Cms.Episode[]{original, replacement}) {
+            if (episode.media == null) continue;
+            String first = null;
+            for (String key : keys) {
+                String value = episode.media.optString(key, "").trim();
+                if (value.isEmpty()) continue;
+                String kind = key.replace("_", "").toLowerCase(java.util.Locale.ROOT);
+                if (first == null) first = kind;
+                String known = ids.put(kind, value);
+                if (known != null && !known.equals(value)) return false;
+            }
+            if (primary != null && first != null && !primary.equals(first)) return false;
+            primary = first;
         }
-        return "";
+        return true;
     }
 
     static Cms.Episode renewed(Cms.Video original, Cms.Line line, Cms.Episode failed,
@@ -55,8 +68,7 @@ final class MobileCmsRenewal {
         Cms.Episode next = HistoryResumeMatcher.findMatchingEpisodeForLineSwitch(
                 original, line, failed, target);
         if (next == null || next.url == null) return null;
-        String prior = stableId(failed), candidate = stableId(next);
-        if (!prior.isEmpty() && !candidate.isEmpty() && !prior.equals(candidate)) return null;
+        if (!compatibleIds(failed, next)) return null;
         next.url = MediaOptions.stripInlineHeaders(next.url, next.headers);
         if (!direct(next.url)) return null;
         try {

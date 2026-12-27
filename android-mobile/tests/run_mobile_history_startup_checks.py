@@ -61,6 +61,8 @@ if __name__ == "__main__":
         end = "a.changeEpisode(site, video, line, targetEp, resumePos);"
         fixture = (tests / "MobileCmsFlow.java.in").read_text("utf8")
         for marker, body in {
+            "HANDOFF": playback[playback.index("    static void resolveWithinRequest("):
+                                playback.index("        if (a.historyRecovery != null && !a.historyRecovery.followLine")],
             "WATCH": watch[watch.index("    private void switchLine("):watch.index("    private void redrawEpisodes(")],
             "CONTROLS": controls[controls.rindex("int resumePos = 0;", 0, choice):controls.index(end, choice) + len(end)],
             "SESSION": playback[playback.index("    static boolean isFullscreenSessionActive("):

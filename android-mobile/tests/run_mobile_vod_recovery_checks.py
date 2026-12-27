@@ -34,7 +34,7 @@ controller = (SRC / "PlaybackController.java").read_text("utf-8")
 inline = (SRC / "MobileInlinePlayer.java").read_text("utf-8")
 switch = controller.split("static void prepareInPlaceSwitch(", 1)[1].split("private static final java.util.WeakHashMap", 1)[0]
 assert switch.index("cancelPlaybackResolution(a)") < switch.index("PlaybackEngineCleanup.release(outgoing)")
-assert switch.index("a.player = null") < switch.index("PlaybackEngineCleanup.release(outgoing)")
+assert switch.index("savePlaybackHistory(a, true)") < switch.index("a.player = null") < switch.index("PlaybackEngineCleanup.release(outgoing)")
 cancel = controller.split("static void cancelPlaybackResolution(", 1)[1].split("\n    }", 1)[0]
 assert cancel.index("clearPlaybackLoading(a)") < cancel.index("request.cancel(true)")
 start = inline.split("void startEpisode(", 2)[2].split("void adoptLivePlayer(", 1)[0]

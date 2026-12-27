@@ -171,6 +171,15 @@ final class HistoryResumeMatcher {
         selection.index = fromLine == null ? 0 : Math.max(0, fromLine.episodes.indexOf(from));
         Cms.Video scoped = new Cms.Video();
         scoped.title = title;
+        if (fromLine != null && target != fromLine) {
+            scoped.lines.add(fromLine);
+            // Plugin playback may supply a resolved copy while its catalog still has blank URLs.
+            // Check label uniqueness on the source only. Targets always need a playable address.
+            boolean resolvedCopy = !fromLine.episodes.contains(from) && Cms.hasEpisodeTarget(from.url);
+            EpisodeMatch origin = matchEpisode(scoped, selection, true, true, resolvedCopy);
+            if (origin == null || (!resolvedCopy && origin.episode != from)) return null;
+            scoped.lines.clear();
+        }
         scoped.lines.add(target);
         EpisodeMatch unique = matchEpisode(scoped, selection, true, true);
         return unique == null || Cms.pendingLinkNotice(unique.episode.name) ? null : unique.episode;
@@ -208,6 +217,12 @@ final class HistoryResumeMatcher {
 
     private static EpisodeMatch matchEpisode(
             Cms.Video video, WatchHistory.Entry bookmark, boolean alternative, boolean allowImplicitFirstSeason) {
+        return matchEpisode(video, bookmark, alternative, allowImplicitFirstSeason, false);
+    }
+
+    private static EpisodeMatch matchEpisode(
+            Cms.Video video, WatchHistory.Entry bookmark, boolean alternative,
+            boolean allowImplicitFirstSeason, boolean sourceLabelsOnly) {
         if (video == null || video.lines == null || video.lines.isEmpty()) return null;
         if (alternative && bookmark != null && !PlaybackLineSelection.regularLabel(bookmark.line))
             return null;
@@ -269,7 +284,7 @@ final class HistoryResumeMatcher {
             int playableCount = 0;
             if (alternative && bmMovieLike) {
                 for (Cms.Episode item : line.episodes)
-                    if (item != null && Cms.hasEpisodeTarget(item.url)) playableCount++;
+                    if (item != null && (sourceLabelsOnly || Cms.hasEpisodeTarget(item.url))) playableCount++;
             }
 
             for (int i = 0; i < lineCount; i++) {
@@ -280,7 +295,7 @@ final class HistoryResumeMatcher {
                 int candSeason = extractSeasonNumber(candName);
                 if (alternative) candSeason = identifiedSeason(video.title, line.name, candName);
                 if (alternative
-                        && (!Cms.hasEpisodeTarget(ep.url)
+                        && ((!sourceLabelsOnly && !Cms.hasEpisodeTarget(ep.url))
                                 || candSeason < 0
                                 || (bmSeason != candSeason && !(implicitFirst && candSeason <= 1))
                                 || !compatibleLabel(bmEp, candName)

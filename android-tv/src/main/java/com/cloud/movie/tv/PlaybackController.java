@@ -1722,15 +1722,34 @@ final class PlaybackController {
     private static boolean conflictingEpisodeId(Cms.Episode original, Cms.Episode candidate) {
         String prior = extractStableEpisodeId(original);
         String current = extractStableEpisodeId(candidate);
-        return !prior.isEmpty() && !current.isEmpty() && !prior.equals(current);
+        if (prior.isEmpty() || current.isEmpty()) return false;
+        if (!prior.equals(current)) return true;
+        // Check secondary file metadata too. An episode can keep its ID across different cuts.
+        for (String[] aliases : EPISODE_ID_FIELDS) {
+            String known = "";
+            for (Cms.Episode item : new Cms.Episode[]{original, candidate}) {
+                for (String key : aliases) {
+                    String value = Cms.optSafeString(item.media, key, "").trim();
+                    if (value.isEmpty()) continue;
+                    if (!known.isEmpty() && !value.equals(known)) return true;
+                    known = value;
+                }
+            }
+        }
+        return false;
     }
+
+    private static final String[][] EPISODE_ID_FIELDS = {
+        {"episode_id", "episodeId"}, {"file_id", "fileId"}, {"fid"}, {"share_file_id"}
+    };
 
     static String extractStableEpisodeId(Cms.Episode ep) {
         if (ep == null || ep.media == null) return "";
-        String[] keys = {"episode_id", "episodeId", "file_id", "fileId", "fid", "share_file_id"};
-        for (String key : keys) {
-            String val = Cms.optSafeString(ep.media, key, "").trim();
-            if (!val.isEmpty()) return key.replace("_", "").toLowerCase(Locale.ROOT) + ":" + val;
+        for (String[] aliases : EPISODE_ID_FIELDS) {
+            for (String key : aliases) {
+                String val = Cms.optSafeString(ep.media, key, "").trim();
+                if (!val.isEmpty()) return aliases[0].replace("_", "") + ":" + val;
+            }
         }
         return "";
     }
@@ -4110,7 +4129,7 @@ final class PlaybackController {
                                                                     }
                                                                 }
                                                                 a.prepared = true;
-                                                                if(ep.media!=null && ep.media.has("_al14OriginDurationMs")&&!TvHandoffClock.comparable(ep.media.optInt("_al14OriginDurationMs"),mp.getDuration(),true)){
+                                                                if (!TvHandoffClock.acceptsTransfer(ep, mp.getDuration())) {
                                                                     a.resumeAt=0;
                                                                     if(a.playingBookmark!=null){a.playingBookmark.position=0;a.playingBookmark.prerollEnd=0;a.playingBookmark.tvCheckpoint=null;}
                                                                     android.widget.Toast.makeText(a,"版本时长不一致，未自动续播",android.widget.Toast.LENGTH_LONG).show();

@@ -22,7 +22,37 @@ public final class TvHistoryStartupChecks {
         return route;
     }
 
-    public static void main(String[] args) {
+    private static void verifyDetailIdentity(Cms.Site site) throws Exception {
+        String row = "{\"vod_id\":\"show\",\"vod_name\":\"样本\"}";
+        String noId = "{\"list\":[{\"vod_name\":\"样本\"}]}";
+        String detail = "{\"list\":[" + row + "]}";
+        check("show".equals(SourceController.networkDetail(detail, site, "show", true).id),
+                "CT68 forced refresh returned the requested ID");
+        for (String raw : new String[]{noId, detail.replace("show", "other"),
+                "{\"list\":[" + row + "," + row + "]}"}) {
+            try {
+                SourceController.networkDetail(raw, site, "show", true);
+                throw new AssertionError("unverified CMS detail accepted");
+            } catch (java.io.IOException expected) {
+                check(true, "CT68 reject missing, wrong or duplicate CMS identity");
+            }
+        }
+        check(SourceController.networkDetail(noId, site, "show", false).id.isEmpty(),
+                "CT68 normal browsing retains its missing-ID fallback");
+    }
+
+    public static void main(String[] args) throws Exception {
+        Cms.Line chain = episodes("test", "A", "B", "C");
+        int firstStart = TvHandoffClock.confirmed(chain.episodes.get(0), chain.episodes.get(1), 76000, 3188000);
+        int secondStart = TvHandoffClock.confirmed(chain.episodes.get(1), chain.episodes.get(2), firstStart, 0);
+        check(secondStart == 73000 && chain.episodes.get(2).media.optInt("_al14TransferAnchorMs") == 76000,
+                "CT68 failed preparation must not add another preroll");
+        check(chain.episodes.get(2).media.optInt("_al14OriginDurationMs") == 3188000,
+                "CT68 failed decoder has no duration, preserve original cut evidence");
+        check(TvHandoffClock.acceptsTransfer(chain.episodes.get(2), 3188000)
+                && !TvHandoffClock.acceptsTransfer(chain.episodes.get(2), 1500000), "CT68 chain cut length");
+        TvHandoffClock.confirmed(null, chain.episodes.get(2), 3090000, 3188000);
+        check(!TvHandoffClock.acceptsTransfer(chain.episodes.get(2), 3090000), "CT68 anchor beyond stream");
         Cms.Video seasons = new Cms.Video();
         Cms.Line first = episodes("第一季", "第04集");
         Cms.Line secondSeason = episodes("第二季", "EP04");
@@ -62,6 +92,33 @@ public final class TvHistoryStartupChecks {
                 && HistoryResumeMatcher.matchSelectedLine("样本", main, main.episodes.get(1), hiddenPreview) == null
                 && PlaybackLineSelection.matchBackup(menu, main, main.episodes.get(1), hiddenPreview) == null,
                 "cleaned display B cannot hide the raw trailer suffix");
+        Cms.Line ambiguous = episodes("A", "第04集", "EP04");
+        Cms.Line alternate = episodes("B", "第04集");
+        Cms.Video switchMenu = new Cms.Video();
+        switchMenu.lines.add(ambiguous);
+        switchMenu.lines.add(alternate);
+        Cms.Episode selectedFourth = ambiguous.episodes.get(0);
+        check(PlaybackLineSelection.matchBackup(switchMenu, ambiguous, selectedFourth, alternate) == null,
+                "CT68 duplicate episode on the original route");
+        check(HistoryResumeMatcher.matchSelectedLine("样本", ambiguous, selectedFourth, alternate) == null,
+                "CT68 manual switch from ambiguous original");
+        Cms.Episode copy = episodes("resolved", "第04集").episodes.get(0);
+        for (Cms.Episode original : ambiguous.episodes) original.url = "";
+        check(HistoryResumeMatcher.matchSelectedLine("样本", ambiguous, copy, alternate) == null,
+                "CT68 unresolved duplicate origin still ambiguous");
+        ambiguous.episodes.remove(1);
+        check(HistoryResumeMatcher.matchSelectedLine("样本", ambiguous, copy, alternate) == alternate.episodes.get(0),
+                "CT68 uniquely resolved copy backed by a catalog label");
+        alternate.episodes.get(0).url = "";
+        check(HistoryResumeMatcher.matchSelectedLine("样本", ambiguous, copy, alternate) == null,
+                "CT68 target still requires a playable URL");
+        for (String cut : new String[]{"B·精简版", "B【导演版】", "B 剪辑版", "B Extended Cut"}) {
+            hiddenPreview.name = cut;
+            check(HistoryResumeMatcher.matchSelectedLine("样本", main, main.episodes.get(1), hiddenPreview) == null
+                    && PlaybackLineSelection.matchBackup(menu, main, main.episodes.get(1), hiddenPreview) == null,
+                    "CT68 alternate cut: " + cut);
+        }
+        hiddenPreview.name = "B【预告合集】";
         WatchHistory.Entry manual = new WatchHistory.Entry();
         manual.title = "样本"; manual.line = "A"; manual.episode = "第04集"; manual.position = 73000;
         Cms.Video previewOnly = new Cms.Video();
@@ -97,6 +154,7 @@ public final class TvHistoryStartupChecks {
         cms.type = 1;
         cms.api = "https://fixture.test/catalog";
         cms.key = "ct@fixture@ct_origin";
+        verifyDetailIdentity(cms);
         WatchHistory.Entry savedSeason = new WatchHistory.Entry();
         savedSeason.title = originalWork.title;
         savedSeason.id = originalWork.id = freshWork.id = "same-video";
@@ -108,6 +166,15 @@ public final class TvHistoryStartupChecks {
         renamed.url = "https://fixture.test/media.m3u8?v=2";
         check(PlaybackController.refreshedCmsTarget(cms, originalWork, freshWork, originalFourth,
                 fourth, savedSeason) != null, "production CMS renewal, same S2E04 with changed query");
+        try {
+            fourth.media.put("fileId", "original");
+            renamed.media.put("file_id", "alternate");
+            check(PlaybackController.refreshedCmsTarget(cms, originalWork, freshWork, originalFourth,
+                    fourth, savedSeason) == null, "CT68 episode ID matches but file changed");
+            renamed.media.put("file_id", "original");
+            check(PlaybackController.refreshedCmsTarget(cms, originalWork, freshWork, originalFourth,
+                    fourth, savedSeason) != null, "CT68 episode and file aliases match");
+        } catch (Exception e) { throw new AssertionError(e); }
         freshWork.tmdbSeriesId = "23";
         check(PlaybackController.refreshedCmsTarget(cms, originalWork, freshWork, originalFourth,
                 fourth, savedSeason) == null, "CMS conflict with saved TMDB ID");

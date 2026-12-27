@@ -580,6 +580,13 @@ final class PlaybackController {
 
     static void resolveWithinRequest(
             MainActivity a, Cms.Site s, Cms.Video v, Cms.Line line, Cms.Episode ep) {
+        // A fullscreen automatic hop bypasses changeEpisode. Retire the outgoing session
+        // before changing its line identity, including when the next resolver stalls or fails.
+        if (a.player != null && a.current != null && a.current.player && a.inlinePlayer == null
+                && !a.miniMode && !a.isLive() && !a.isCast() && !"live".equals(s.key)
+                && (a.activeLine != line || a.activeEpisode != ep)) {
+            prepareInPlaceSwitch(a, line, ep);
+        }
         if (a.historyRecovery != null && !a.historyRecovery.followLine(s.key, v, line, ep)) {
             if (a.historyRecovery.startupDeadline != null)
                 a.ui.removeCallbacks(a.historyRecovery.startupDeadline);
@@ -3882,7 +3889,7 @@ final class PlaybackController {
                         return;
                     }
                     a.prepared = true;
-                    if(ep.media!=null && ep.media.has("_al14OriginDurationMs") && !MobileTransferClock.comparable(ep.media.optInt("_al14OriginDurationMs"),mp.getDuration(),true)){
+                    if (!MobileTransferClock.acceptsTransfer(ep, mp.getDuration())) {
                         a.resumeAt=0;
                         if(a.playingBookmark!=null){a.playingBookmark.position=0;a.playingBookmark.resumeFloor=0;a.playingBookmark.resumeAnchor=null;}
                         android.widget.Toast.makeText(a,"两条线路时长差异过大，未沿用原播放时间",android.widget.Toast.LENGTH_LONG).show();

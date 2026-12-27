@@ -104,10 +104,6 @@ class MainActivity {
     void open(Screen s, boolean back) { throw new AssertionError("unexpected detail autoplay"); }
     void detail(Object... data) {}
     void openListing(Object... data) {}
-    void loadDetail(Cms.Site site, String id, Consumer<Cms.Video> success, Consumer<Throwable> failure) {
-        requests++;
-        late = () -> success.accept(refreshed);
-    }
     void changeEpisode(Cms.Site site, Cms.Video v, Cms.Line line, Cms.Episode ep, int ms) {
         playbackResolveSerial++;
         resumeAt = ms;
@@ -149,7 +145,12 @@ class SearchCoordinator {
     }
     void close() {}
 }
+class MoviePlayer {
+    int position;
+    int getCurrentPosition() { return position; }
+}
 class PlaybackControls {
+    Runnable cancelSourceSelection;
     Cms.Video video;
     Cms.Site site;
     Cms.Episode resolved;
@@ -209,6 +210,11 @@ class SourceController {
             Consumer<Throwable> error, boolean refresh, boolean fresh) {
         a.requests++;
         if (a.refreshed != null) {
+            if (!refresh && fresh && site != a.picked) {
+                a.request = new FutureTask<>(() -> null);
+                a.late = () -> ok.accept(a.refreshed);
+                return a.request;
+            }
             if (!refresh || !fresh || !id.equals(a.video.id) || site != a.picked) throw new AssertionError();
             a.request = new FutureTask<>(() -> null);
             a.late = () -> ok.accept(a.refreshed);
@@ -313,7 +319,7 @@ class TvHistoryFlow {
     /* MANUAL */
     static void manualSwitch() {
         for (String scenario : new String[]{"valid", "new account", "serial", "episode", "other choice",
-                "other controls", "movie ID", "episode part", "edition"}) {
+                "other controls", "movie ID", "episode part", "edition", "new player", "cancel", "timeout", "playing", "new choice"}) {
             MainActivity a = cms(1);
             a.historyFallbackBookmark = null;
             a.playbackControls.video = a.video;
@@ -322,12 +328,30 @@ class TvHistoryFlow {
             TvDetailHost.SourceCandidate picked = new TvDetailHost.SourceCandidate();
             picked.site = a.sites.get(0);
             picked.listing.id = a.refreshed.id;
+            if ("playing".equals(scenario)) {
+                a.prepared = true;
+                a.player = new MoviePlayer();
+                a.player.position = 76000;
+            }
             switchToSourceInPlace(a, a.playbackControls, picked, SOURCE_SELECTION.incrementAndGet());
             require(a.requests == 1 && a.launches == 0);
+            if ("playing".equals(scenario)) a.player.position = 78765;
+            if ("cancel".equals(scenario)) cancelPendingSelection(a.playbackControls);
+            if ("timeout".equals(scenario)) a.fire(4000);
+            if ("cancel".equals(scenario) || "timeout".equals(scenario))
+                require(a.request.isCancelled() && a.delayed.isEmpty());
+            if ("new choice".equals(scenario)) {
+                Runnable stale = a.late;
+                Future<?> first = a.request;
+                switchToSourceInPlace(a, a.playbackControls, picked, SOURCE_SELECTION.incrementAndGet());
+                stale.run();
+                require(first.isCancelled() && a.launches == 0 && a.requests == 2);
+            }
             if ("new account".equals(scenario)) a.account++;
             if ("serial".equals(scenario)) a.playbackResolveSerial++;
             if ("episode".equals(scenario)) a.activeEpisode = new Cms.Episode();
             if ("other choice".equals(scenario)) SOURCE_SELECTION.incrementAndGet();
+            if ("new player".equals(scenario)) a.player = new MoviePlayer();
             if ("other controls".equals(scenario)) a.playbackControls = new PlaybackControls();
             if ("movie ID".equals(scenario)) {
                 a.video.tmdbMovieId = "123";
@@ -337,7 +361,9 @@ class TvHistoryFlow {
             if ("edition".equals(scenario)) a.refreshed.lines.get(0).name = "B【预告合集】";
             a.late.run();
             a.late.run();
-            require(a.launches == ("valid".equals(scenario) ? 1 : 0) && a.resumeAt == 73000);
+            boolean success = "valid".equals(scenario) || "playing".equals(scenario) || "new choice".equals(scenario);
+            require(a.launches == (success ? 1 : 0) && a.resumeAt == ("playing".equals(scenario) ? 78765 : 73000));
+            require(a.delayed.isEmpty());
         }
         System.out.println("PASS TV CT61 manual source selection and stale detail delivery");
     }

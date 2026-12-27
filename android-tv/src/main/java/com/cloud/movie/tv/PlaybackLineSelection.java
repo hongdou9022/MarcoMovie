@@ -97,7 +97,7 @@ final class PlaybackLineSelection {
     private static final Pattern FEATURE_STREAM = Pattern.compile(
             "(?:hd|bd|dvd|4k|720p|1080p|2160p|蓝光|超清|高清|正片)(?:国语|普通话|粤语|英语|中字|双语|中英双字)?");
     private static final Pattern SPECIAL_LINE = Pattern.compile(
-            "(?i)花絮|预告|片段|片花|先导|特辑|解说|彩蛋|删减|加长|导演剪辑|teaser|preview|trailer");
+            "(?i)花絮|预告|片段|片花|先导|特辑|解说|彩蛋|删减|加长|导演剪辑|导演版|精简版|剪辑版|director['’]?s?[ ._-]+cut|extended[ ._-]+cut|teaser|preview|trailer");
 
     static boolean regularLine(Cms.Line line) {
         return line != null && regularLabel(line.name);
@@ -135,7 +135,8 @@ final class PlaybackLineSelection {
                 || !video.lines.contains(backup) || !video.lines.contains(current)) return null;
         if (original == null || !sameLineEdition(current.name, backup.name, original.name)) return null;
         Cms.Episode exact = matching(backup, original);
-        if (exact != null) return exact;
+        // A fresh detail may reconstruct the selected object between decoder attempts.
+        if (exact != null) return matching(current, original) == null ? null : exact;
         String label = streamLabel(current);
         if (label.isEmpty() || lineKey(current).equals(lineKey(backup))
                 || current.episodes.get(0) != original || !label.equals(streamLabel(backup))) return null;
