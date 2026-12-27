@@ -39,6 +39,7 @@ final class MobileRouteScoreSheet {
         }
         final List<Cms.Site> sites = new ArrayList<>(config.sites);
         MobileLineJournal.background(() -> {
+            if (!MobileLineJournal.verify(a, net)) return;
             List<Cms.Site> visible = new ArrayList<>();
             List<String> labels = new ArrayList<>();
             List<String> reports = new ArrayList<>();

@@ -107,6 +107,7 @@ class MobileLineJournal {
     static int resets;
     static String net="A";
     static String network(MainActivity a) {return net;}
+    static boolean verify(MainActivity a,String value) {return value.equals(net);}
     static void background(Runnable job) {job.run();}
     static JSONArray review(MainActivity a,Cms.Site s,String n) {return new JSONArray();}
     static JSONArray reviewRoutes(MainActivity a,Cms.Site s,String n) {return new JSONArray();}
