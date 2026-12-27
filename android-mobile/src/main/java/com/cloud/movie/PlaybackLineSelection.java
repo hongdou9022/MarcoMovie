@@ -74,7 +74,10 @@ final class PlaybackLineSelection {
 
     static boolean confirmedTransfer(MainActivity a, String oldSite, String oldVod,
             String newSite, String newVod, String oldEpisode, Cms.Line line, Cms.Episode episode) {
-        if (!managedCrossSource(oldSite, newSite)) return true;
+        // A moved item on the same managed site still needs a verified media binding.
+        boolean differentItem = oldSite != null && oldSite.startsWith("ct@")
+                && oldSite.equals(newSite) && !java.util.Objects.equals(oldVod, newVod);
+        if (!differentItem && !managedCrossSource(oldSite, newSite)) return true;
         if (oldVod == null || newVod == null || episode == null
                 || !sameEpisode(oldEpisode, episode.name)) return false;
         String key = episodeKey(oldEpisode);
@@ -96,12 +99,37 @@ final class PlaybackLineSelection {
     private static final Pattern MOVIE_LABEL = Pattern.compile(
             "^(hd|bd|dvd|4k|720p|1080p|2160p|高清|超清|蓝光|正片)(国语|普通话|粤语|英语|中字|双语|中英双字)?版?$");
     private static final Pattern EXTRA = Pattern.compile(
-            "(?i)预告|花絮|片段|彩蛋|先导|特辑|解说|片花|删减|加长|导演剪辑|trailer|teaser|preview");
+            "(?i)预告|花絮|番外|特[别別]篇|片段|彩蛋|先导|特辑|解说|片花|删减|加长|导演剪辑|精简版|导演版|剪辑版|extended[ ._-]+cut|director[’']?s?[ ._-]+cut|trailer|teaser|preview");
+
+    static boolean regularLabel(String name) {
+        return !EXTRA.matcher(String.valueOf(name)).find();
+    }
+
+    // Identical saved cuts can reopen. A bare ordinal cannot cross an explicit cut or extra.
+    static boolean compatibleLabels(String saved, String current) {
+        return (saved != null && saved.equalsIgnoreCase(current)) || (regularLabel(saved) && regularLabel(current));
+    }
+
+    static boolean compatibleLine(String saved, Cms.Line line) {
+        if (regularLabel(saved)) return regularLine(line);
+        return saved.equalsIgnoreCase(line.name) && saved.equalsIgnoreCase(line.rawName());
+    }
+
+    static boolean regularLine(Cms.Line line) {
+        if (line == null || !regularLabel(line.rawName()) || !regularLabel(line.name)) return false;
+        int raw = HistoryResumeMatcher.extractExplicitLineSeasonNumber(line.rawName());
+        int display = HistoryResumeMatcher.extractExplicitLineSeasonNumber(line.name);
+        return raw <= 0 || display <= 0 || raw == display;
+    }
+
+    static String seasonLabel(Cms.Line line) {
+        return HistoryResumeMatcher.extractExplicitLineSeasonNumber(line.rawName()) > 0
+                ? line.rawName() : line.name;
+    }
 
     private static String featureLabel(Cms.Line line, Cms.Episode ep) {
         if (line == null || ep == null || ep.name == null || line.episodes.size() != 1
-                || line.episodes.get(0) != ep || lineKey(line).isEmpty()
-                || EXTRA.matcher(String.valueOf(line.name)).find()) return "";
+                || line.episodes.get(0) != ep || lineKey(line).isEmpty()) return "";
         String label = ep.name.toLowerCase(Locale.ROOT).trim().replace(" ", "");
         Matcher m = MOVIE_LABEL.matcher(label);
         return m.matches() ? m.group(1) + (m.group(2) == null ? "" : m.group(2)) : "";
@@ -109,9 +137,18 @@ final class PlaybackLineSelection {
 
     static Cms.Episode sibling(Cms.Line target, Cms.Line current, Cms.Episode episode) {
         if (target == null || target == current || target.episodes == null) return null;
+        if (episode == null || !regularLine(target) || !regularLine(current)) return null;
+        int fromSeason = HistoryResumeMatcher.extractExplicitLineSeasonNumber(seasonLabel(current));
+        int toSeason = HistoryResumeMatcher.extractExplicitLineSeasonNumber(seasonLabel(target));
+        int episodeSeason = HistoryResumeMatcher.extractSeasonNumber(episode.name);
+        if (episodeSeason > 0) {
+            if (fromSeason > 0 && fromSeason != episodeSeason || toSeason > 0 && toSeason != episodeSeason)
+                return null;
+        } else if (fromSeason != toSeason) return null;
         Cms.Episode exact = matching(target, episode);
-        if (exact != null) return exact;
-        if (current == null || current.episodes == null || target.episodes.size() != 1
+        // A resolver can reconstruct the episode. Require a unique playable origin by key.
+        if (exact != null) return matching(current, episode) != null ? exact : null;
+        if (current.episodes == null || target.episodes.size() != 1
                 || lineKey(current).equals(lineKey(target))) return null;
         String key = featureLabel(current, episode);
         Cms.Episode alternative = target.episodes.get(0);

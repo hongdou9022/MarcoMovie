@@ -37,6 +37,7 @@ class ConflictRetentionProbe {
     static class WatchHistory {static String writingAnchor(){return "";}}
     static class MobileOriginCredits {static JSONObject get(Object a,String s,String i){return new JSONObject();}}
     final Store raw=new Store();
+    final Object writeLock=raw;
     final Map<String,Long> seeks=new HashMap<>();
     final String owner="synthetic",setting="account.",pending=setting+"edit.";
     static final String PROCESS="test-process";

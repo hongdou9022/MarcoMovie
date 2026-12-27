@@ -94,6 +94,7 @@ public class ReviewProbe {
     }
     Host a=new Host();
     SharedPreferences raw=new SharedPreferences();
+    Object writeLock=raw;
     String setting="owner.",pending=setting+"edit.";
     String key=pending+"progress.title.ep-1",sample="sample.title",sourceKey=pending+"sourceChoice.s";
     long revision=18;
@@ -119,6 +120,7 @@ public class ReviewProbe {
     }
     void reset()throws Exception{
         raw=new SharedPreferences();
+        writeLock=raw;
         syncs=0;allowed=valid=true;
         DIALOG.current=null;DIALOG.labels=null;DIALOG.title=DIALOG.message=null;
         raw.data.put(setting+"wire",2);

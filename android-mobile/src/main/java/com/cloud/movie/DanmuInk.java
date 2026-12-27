@@ -32,6 +32,10 @@ final class DanmuInk {
         }
     }
 
+    int outline(int source, int ordinal) {
+        return colors.outline(source, ordinal);
+    }
+
     void draw(
             Canvas canvas,
             Paint paint,

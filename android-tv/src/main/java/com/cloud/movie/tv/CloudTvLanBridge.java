@@ -73,7 +73,7 @@ final class CloudTvLanBridge {
         }
         if (queued) {
             CloudTvTvReceiver.cancelForPairRevocation(a);
-            a.runOnUiThread(()->a.toast("本地配对已撤销，云授权将在联网后解除"));
+            a.runOnUiThread(()->a.toast("旧配对已失效，联网后将解除对应云授权"));
             retry(a);
         }
     }
@@ -119,6 +119,19 @@ final class CloudTvLanBridge {
         });
     }
 
+    private static synchronized long revision() {
+        return revocation;
+    }
+
+    static String phoneLabel(MainActivity a, TvPairNotes notes, String scope, String id) {
+        // A remote-only record is never matched by name or by its visible suffix.
+        if (notes != null && notes.owns(scope) && prefs(a).getBoolean("link." + scope + "." + id, false)) {
+            MarcoRemoteServer.PairedClient c = notes.find(id);
+            if (c != null) return notes.label(c);
+        }
+        return "手机 · " + TvPairNotes.tail(id);
+    }
+
     static void show(MainActivity a) {
         CloudTvTvStation s=CloudTvTvStation.of(a);
         long gen=s.generation();
@@ -126,23 +139,34 @@ final class CloudTvLanBridge {
             try {
                 if (!flush(a,gen)) throw new IllegalStateException();
                 String scope=s.accountScope();
+                long before = revision();
                 JSONArray rows=s.api(gen,"lan-pairs","GET",null,null).array();
                 a.runOnUiThread(()->{
                     if (a.isDestroyed() || a.isFinishing() || a.privateMode || gen!=s.generation()) return;
+                    if (before != revision()) {a.toast("配对已变更，请重新打开");return;}
+                    TvPairNotes notes = a.marcoRemote == null ? null : a.marcoRemote.pairNotes();
                     ArrayList<String> ids=new ArrayList<>(),labels=new ArrayList<>();
                     for(int i=0;i<rows.length();i++) {
                         JSONObject row=rows.optJSONObject(i);
                         String id=row==null?"":row.optString("clientId");
                         if (!clientId(id)) continue;
-                        ids.add(id);labels.add("手机 · "+id.substring(id.length()-6));
+                        ids.add(id);
+                        labels.add(phoneLabel(a, notes, scope, id));
                     }
                     if (ids.isEmpty()) {a.toast("暂无云配对设备");return;}
                     new TvWebsiteDialog(a).setTitle("云配对设备").setItems(labels.toArray(new String[0]),(d,i)->{
                         String id=ids.get(i);
-                        new TvWebsiteDialog(a).setTitle("解除云配对").setMessage("解除后手机无法远程推送，局域网遥控仍可使用。")
+                        if (gen != s.generation() || a.privateMode) return;
+                        if (before != revision()) {a.toast("配对已变更，请重新打开");return;}
+                        new TvWebsiteDialog(a).setTitle("解除云配对")
+                            .setMessage("解除「" + labels.get(i) + "」的云配对？解除后不能远程推送，局域网遥控和本机备注保留。")
                             .setNegativeButton("取消",null).setPositiveButton("解除",(q,j)->io.execute(()->{
                                 try {
                                     synchronized (flushLock) {
+                                        if (before != revision()) {
+                                            feedback(a,s,gen,"配对已变更，请重新打开");
+                                            return;
+                                        }
                                         s.api(gen,"lan-pairs/"+id,"DELETE",null,null).ok();
                                         s.assertGeneration(gen);
                                         synchronized (CloudTvLanBridge.class) {

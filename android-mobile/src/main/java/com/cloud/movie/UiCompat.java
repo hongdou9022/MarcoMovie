@@ -2,6 +2,7 @@ package com.cloud.movie;
 
 import android.content.res.ColorStateList;
 import android.graphics.Paint;
+import android.graphics.Rect;
 import android.graphics.drawable.ColorDrawable;
 import android.graphics.drawable.Drawable;
 import android.graphics.drawable.StateListDrawable;
@@ -11,6 +12,7 @@ import android.util.StateSet;
 import android.view.View;
 import android.view.ViewPropertyAnimator;
 import android.view.Window;
+import android.view.WindowInsets;
 import android.widget.EditText;
 import android.widget.SeekBar;
 import java.io.IOException;
@@ -34,6 +36,27 @@ final class UiCompat {
     private static volatile boolean tlsInitialized;
 
     private UiCompat() {}
+
+    /** Edge-to-edge mobile content. A cutout can occupy the same edge as a system bar. */
+    @SuppressWarnings("deprecation")
+    static Rect systemBarInsets(WindowInsets insets) {
+        if (Build.VERSION.SDK_INT >= 30) {
+            android.graphics.Insets bars =
+                    insets.getInsets(WindowInsets.Type.systemBars() | WindowInsets.Type.displayCutout());
+            return new Rect(bars.left, bars.top, bars.right, bars.bottom);
+        }
+        Rect bars = new Rect(
+                insets.getSystemWindowInsetLeft(), insets.getSystemWindowInsetTop(),
+                insets.getSystemWindowInsetRight(), insets.getSystemWindowInsetBottom());
+        if (Build.VERSION.SDK_INT >= 28 && insets.getDisplayCutout() != null) {
+            android.view.DisplayCutout cutout = insets.getDisplayCutout();
+            bars.left = Math.max(bars.left, cutout.getSafeInsetLeft());
+            bars.top = Math.max(bars.top, cutout.getSafeInsetTop());
+            bars.right = Math.max(bars.right, cutout.getSafeInsetRight());
+            bars.bottom = Math.max(bars.bottom, cutout.getSafeInsetBottom());
+        }
+        return bars;
+    }
 
     static boolean equals(Object a, Object b) {
         return a == b || (a != null && a.equals(b));

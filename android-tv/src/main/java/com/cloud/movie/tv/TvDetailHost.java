@@ -1732,7 +1732,7 @@ final class TvDetailHost {
                                         Prefs.SEARCH_THREADS, INLINE_PRE_SEARCH_CONCURRENCY))));
         final SearchCoordinator.Runner search =
                 (site, q) -> {
-                    String network = TvRouteHistory.network(a);
+                    TvRouteHistory.Scope network = new TvRouteHistory.Scope(a);
                     long t0 = System.nanoTime();
                     List<Cms.Video> res =
                             bindFirstPlayable
@@ -1750,7 +1750,7 @@ final class TvDetailHost {
                     RequestScope.checkCurrent();
                     if (!session.cancelled.get() && context.matches(a.config, a.privateMode, a.engineEpoch)
                             && res != null && !res.isEmpty()) {
-                        TvRouteHistory.searched(a, site, res.get(0), network, elapsedMs);
+                        TvRouteHistory.searched(a, site, res.get(0), network.networkIfCurrent(a), elapsedMs);
                     }
                     return res;
                 };
@@ -2463,7 +2463,7 @@ final class TvDetailHost {
                                     a.toast("正在匹配可播放片源，稍后即可收藏");
                                     return;
                                 }
-                                DetailScreen.toggleFavorite(a, activeSite[0], activeVideo[0], holder[0]::setFavorite);
+                                holder[0].toggleFavorite(activeSite[0], activeVideo[0]);
                             }
 
                             public void synopsis() {
@@ -3329,7 +3329,7 @@ final class TvDetailHost {
                                     a.toast("正在匹配可播放片源，稍后即可收藏");
                                     return;
                                 }
-                                DetailScreen.toggleFavorite(a, activeSite[0], activeVideo[0], holder[0]::setFavorite);
+                                holder[0].toggleFavorite(activeSite[0], activeVideo[0]);
                             }
 
                             public void synopsis() {

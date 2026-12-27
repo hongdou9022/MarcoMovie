@@ -663,6 +663,42 @@ public final class LiveQualityPolicy {
         return out;
     }
 
+    static String optionIgnoreCase(Map<String, String> map, String key) {
+        if (map == null || key == null) return "";
+        for (Map.Entry<String, String> e : map.entrySet()) {
+            if (e.getKey() != null && e.getKey().equalsIgnoreCase(key) && e.getValue() != null) {
+                return e.getValue().trim();
+            }
+        }
+        return "";
+    }
+
+    private static final String[] REPLAY_KEYS = {"catchup", "catchup-source", "catchup-days"};
+
+    private static void copyChannelMetadata(LiveCatalog.Channel target, LiveCatalog.Channel row) {
+        for (Map.Entry<String, String> entry : row.options.entrySet()) {
+            boolean replay = false;
+            for (String key : REPLAY_KEYS) if (key.equalsIgnoreCase(entry.getKey())) replay = true;
+            if (!replay) target.options.put(entry.getKey(), entry.getValue());
+        }
+    }
+
+    // Keep the row's replay contract on its own line through ranking and disk round trips.
+    private static LiveCatalog.Stream mergedStream(LiveCatalog.Stream stream, LiveCatalog.Channel row,
+            String udpxy, Set<List<?>> seen) {
+        LiveCatalog.Stream copy = new LiveCatalog.Stream();
+        copy.url = stream.url;
+        copy.headers.putAll(stream.headers);
+        copy.options.putAll(stream.options);
+        for (String key : REPLAY_KEYS) {
+            String value = optionIgnoreCase(row.options, key);
+            if (!value.isEmpty() && optionIgnoreCase(copy.options, key).isEmpty())
+                copy.options.put(key, value);
+        }
+        return seen.add(java.util.Arrays.asList(rewriteMulticastUrl(stream.url.trim(), udpxy),
+                copy.headers, copy.options)) ? copy : null;
+    }
+
     private static final class IndexedStream {
         final LiveCatalog.Stream stream;
         final int originalIndex;
@@ -752,15 +788,14 @@ public final class LiveQualityPolicy {
             groupMap.put(preset, g);
         }
         Map<String, LiveCatalog.Channel> channelByCanonical = new LinkedHashMap<>();
-        Map<String, Set<String>> seenUrlsByCanonical = new LinkedHashMap<>();
+        Map<String, Set<List<?>>> seenStreamsByCanonical = new LinkedHashMap<>();
 
+        Set<String> guideSpecs = new java.util.LinkedHashSet<>();
         if (inputs != null) {
             for (NamedCatalog named : inputs) {
                 if (named == null || named.catalog == null) continue;
-                if (!merged.options.containsKey("x-tvg-url")
-                        && named.catalog.options.containsKey("x-tvg-url")) {
-                    merged.options.put("x-tvg-url", named.catalog.options.get("x-tvg-url"));
-                }
+                String guide = LiveCatalog.guideSpec(named.catalog.options, named.catalog.origin);
+                if (!guide.isEmpty()) guideSpecs.add(guide);
                 for (LiveCatalog.Group srcGroup : named.catalog.groups) {
                     for (LiveCatalog.Channel srcCh : srcGroup.channels) {
                         if (srcCh.streams.isEmpty()) continue;
@@ -773,9 +808,9 @@ public final class LiveQualityPolicy {
                             target.name = canon;
                             target.id = srcCh.id;
                             target.logo = srcCh.logo;
-                            target.options.putAll(srcCh.options);
+                            copyChannelMetadata(target, srcCh);
                             channelByCanonical.put(mergeKey, target);
-                            seenUrlsByCanonical.put(mergeKey, new HashSet<>());
+                            seenStreamsByCanonical.put(mergeKey, new HashSet<>());
                             LiveCatalog.Group grp = groupMap.get(targetGroupName);
                             if (grp == null) {
                                 grp = new LiveCatalog.Group();
@@ -797,29 +832,17 @@ public final class LiveQualityPolicy {
                                             || target.options.get("epg").trim().isEmpty())) {
                                 target.options.put("epg", incomingEpg.trim());
                             }
-                            for (String optKey :
-                                    new String[] {
-                                        "tvg-name", "catchup", "catchup-source", "catchup-days"
-                                    }) {
-                                String incomingVal = srcCh.options.get(optKey);
-                                if (incomingVal != null
-                                        && !incomingVal.trim().isEmpty()
-                                        && (!target.options.containsKey(optKey)
-                                                || target.options.get(optKey).trim().isEmpty())) {
-                                    target.options.put(optKey, incomingVal.trim());
-                                }
-                            }
+                            String alias = srcCh.options.get("tvg-name");
+                            if (alias != null && !alias.trim().isEmpty()
+                                    && optionIgnoreCase(target.options, "tvg-name").isEmpty())
+                                target.options.put("tvg-name", alias.trim());
                         }
-                        Set<String> seenUrls = seenUrlsByCanonical.get(mergeKey);
+                        Set<List<?>> seen = seenStreamsByCanonical.get(mergeKey);
                         String rawBadgeHint = extractStaticQualityTag(srcCh.name, "");
                         for (LiveCatalog.Stream s : srcCh.streams) {
                             if (s == null || s.url == null || s.url.trim().isEmpty()) continue;
-                            String dedupKey = rewriteMulticastUrl(s.url.trim(), udpxyBase);
-                            if (!seenUrls.add(dedupKey)) continue;
-                            LiveCatalog.Stream copy = new LiveCatalog.Stream();
-                            copy.url = s.url;
-                            copy.headers.putAll(s.headers);
-                            copy.options.putAll(s.options);
+                            LiveCatalog.Stream copy = mergedStream(s, srcCh, udpxyBase, seen);
+                            if (copy == null) continue;
                             StringBuilder lbl = new StringBuilder();
                             if (!named.sourceName.isEmpty()) lbl.append(named.sourceName);
                             if (s.label != null && !s.label.trim().isEmpty()) {
@@ -837,6 +860,7 @@ public final class LiveQualityPolicy {
             }
         }
 
+        if (!guideSpecs.isEmpty()) merged.options.put("x-tvg-url", LiveCatalog.joinGuides(guideSpecs));
         for (LiveCatalog.Group g : groupMap.values()) {
             if (g.channels.isEmpty()) continue;
             if ("央视频道".equals(g.name)) {
@@ -898,7 +922,7 @@ public final class LiveQualityPolicy {
 
         Map<String, LiveCatalog.Group> groupMap = new LinkedHashMap<>();
         Map<String, LiveCatalog.Channel> channelByCanonical = new LinkedHashMap<>();
-        Map<String, Set<String>> seenUrlsByCanonical = new LinkedHashMap<>();
+        Map<String, Set<List<?>>> seenStreamsByCanonical = new LinkedHashMap<>();
 
         for (LiveCatalog.Group srcGroup : input.groups) {
             if (srcGroup == null) continue;
@@ -916,9 +940,9 @@ public final class LiveQualityPolicy {
                     target.name = canon;
                     target.id = srcCh.id;
                     target.logo = srcCh.logo;
-                    target.options.putAll(srcCh.options);
+                    copyChannelMetadata(target, srcCh);
                     channelByCanonical.put(mergeKey, target);
-                    seenUrlsByCanonical.put(mergeKey, new HashSet<>());
+                    seenStreamsByCanonical.put(mergeKey, new HashSet<>());
                     LiveCatalog.Group grp = groupMap.get(grpName);
                     if (grp == null) {
                         grp = new LiveCatalog.Group();
@@ -944,27 +968,17 @@ public final class LiveQualityPolicy {
                                     || target.options.get("epg").trim().isEmpty())) {
                         target.options.put("epg", incomingEpg.trim());
                     }
-                    for (String optKey :
-                            new String[] {"tvg-name", "catchup", "catchup-source", "catchup-days"}) {
-                        String incomingVal = srcCh.options.get(optKey);
-                        if (incomingVal != null
-                                && !incomingVal.trim().isEmpty()
-                                && (!target.options.containsKey(optKey)
-                                        || target.options.get(optKey).trim().isEmpty())) {
-                            target.options.put(optKey, incomingVal.trim());
-                        }
-                    }
+                    String alias = srcCh.options.get("tvg-name");
+                    if (alias != null && !alias.trim().isEmpty()
+                            && optionIgnoreCase(target.options, "tvg-name").isEmpty())
+                        target.options.put("tvg-name", alias.trim());
                 }
-                Set<String> seenUrls = seenUrlsByCanonical.get(mergeKey);
+                Set<List<?>> seen = seenStreamsByCanonical.get(mergeKey);
                 String rawBadgeHint = extractStaticQualityTag(srcCh.name, "");
                 for (LiveCatalog.Stream s : srcCh.streams) {
                     if (s == null || s.url == null || s.url.trim().isEmpty()) continue;
-                    String dedupKey = rewriteMulticastUrl(s.url.trim(), udpxyBase);
-                    if (!seenUrls.add(dedupKey)) continue;
-                    LiveCatalog.Stream copy = new LiveCatalog.Stream();
-                    copy.url = s.url;
-                    copy.headers.putAll(s.headers);
-                    copy.options.putAll(s.options);
+                    LiveCatalog.Stream copy = mergedStream(s, srcCh, udpxyBase, seen);
+                    if (copy == null) continue;
                     if (s.label != null && !s.label.trim().isEmpty()) {
                         copy.label = s.label.trim();
                     } else if (!rawBadgeHint.isEmpty()) {

@@ -10,10 +10,15 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 from android_compile_support import SUFFIX, compile_real_android_sources, resolve_jdk_bin
 
 ROOT = Path(__file__).resolve().parents[2]
-CHECKS = ("MobileLiveRefreshChecks", "MobileLiveEpgSessionChecks", "MobileLiveCatalogRecoveryChecks")
+CHECKS = ("MobileLiveWebsiteChecks", "MobileLiveRefreshChecks", "MobileLiveEpgSessionChecks", "MobileLiveCatalogRecoveryChecks")
 CACHE_STUB = """package android.app;
 public class Activity extends android.view.ContextThemeWrapper {
+    @Override public android.content.Context getApplicationContext() { return this; }
+    @Override public android.content.SharedPreferences getSharedPreferences(String name, int mode) {
+        return com.cloud.movie.MobileLiveWebsiteChecks.preferences(name);
+    }
     public boolean isFinishing() { return false; }
+    public android.view.View getCurrentFocus() { return null; }
     public java.io.File getCacheDir() { return new java.io.File(System.getProperty("live.cache")); }
 }
 """
@@ -28,6 +33,18 @@ def main():
             classes_dir=work_dir / "classes",
             extra_runtime_stubs={
                 "android/app/Activity.java": CACHE_STUB,
+                "android/util/Log.java": """package android.util;
+public final class Log {
+    public static final java.util.List<String> events = new java.util.concurrent.CopyOnWriteArrayList<>();
+    public static boolean isLoggable(String tag, int level) {
+        return "CloudTVLive".equals(tag) && level == 3 && Boolean.getBoolean("ct60.mobile");
+    }
+    public static int d(String tag, String event) {
+        if ("CloudTVLive".equals(tag)) events.add(event);
+        return 0;
+    }
+}
+""",
                 "android/os/Handler.java": """package android.os;
 public class Handler {
     public boolean post(Runnable work) { work.run(); return true; }

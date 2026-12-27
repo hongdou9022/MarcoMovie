@@ -580,21 +580,38 @@ public final class TvP0FluencyChecks {
 
         String cloudSrc = readTvSrc("CloudSyncDialog.java");
         String viewingSrc = readTvSrc("ViewingLibrary.java");
-        String projection = viewingSrc.substring(viewingSrc.indexOf("private void project()"),
-                viewingSrc.indexOf("private static Set<String> orderPlaybackBoundaries("));
+        int notifyStart = viewingSrc.indexOf("private void notifyLibraryPage(");
+        String projection = viewingSrc.substring(viewingSrc.indexOf("private void project()"), notifyStart)
+                .replaceAll("\\s+", " ");
+        String notification = viewingSrc.substring(notifyStart, viewingSrc.indexOf("private boolean projectHidden("))
+                .replaceAll("\\s+", " ");
+        String hide = "historyChanged |= projectHidden(ed, setting+\"hidden.\"+label, v);";
+        int libraryOnlyLabel = projection.indexOf("label=LibraryWire.label(site+\"\\n\"+media);");
+        int libraryOnlyHide = projection.indexOf(hide, libraryOnlyLabel);
+        int sourceLabel = projection.indexOf(
+                "label=mapped?LibraryWire.label(site+\"\\n\"+id+\"\\n\"+media):src.label();");
+        int sourceHide = projection.indexOf(hide, sourceLabel);
+        check(
+                projection.contains("if (!previous.equals(projected)) { "
+                                + "if (fav) favoritesChanged = true; else historyChanged = true; }")
+                        && libraryOnlyLabel >= 0 && libraryOnlyHide > libraryOnlyLabel
+                        && sourceLabel > libraryOnlyHide && sourceHide > sourceLabel
+                        && sourceHide < projection.indexOf("WorkerPreferences.persist(ed)")
+                        && projection.indexOf("WorkerPreferences.persist(ed)") >= 0
+                        && projection.indexOf("WorkerPreferences.persist(ed)")
+                                < projection.indexOf("notifyLibraryPage(a.current, historyChanged, favoritesChanged)"),
+                "Round7 separates history and favorite changes and persists the projection before notifying the page");
+        check(
+                notification.contains("if (screen == null || (!history && !favorites)) return;")
+                        && notification.contains("a.ui.post(() -> { if (!currentScreen(screen) || !enabled()) return;")
+                        && notification.contains("if (history && a.foreground && a.current.retainedHome != null) "
+                                + "a.applyBackgroundHomeDataSync(\"viewing_library\", false)"),
+                "Round7 checks the current page on the UI thread and refreshes retained Home only for foreground history changes");
         String sourceCtrlSrc = readTvSrc("SourceController.java");
         String sourcePickerSrc = readTvSrc("SourcePicker.java");
         String catalogSrc = readTvSrc("CatalogScreen.java");
         check(
                 cloudSrc.contains("ViewingLibrary.show(a, onUpdated)")
-                        && projection.contains("!fav && !previous.equals(projected)")
-                        && projection.contains("historyChanged |= projectHidden(ed, setting+key(")
-                        && projection.contains("historyChanged |= projectHidden(ed, setting+cardRef(")
-                        && projection.indexOf("WorkerPreferences.persist(ed)") >= 0
-                        && projection.indexOf("WorkerPreferences.persist(ed)")
-                                < projection.indexOf("if (historyChanged && screen != null) a.ui.post(")
-                        && projection.contains("a.foreground && currentScreen(screen) && a.current.retainedHome != null")
-                        && projection.contains("a.applyBackgroundHomeDataSync(\"viewing_library\", false)")
                         && cloudSrc.contains("a.deferBackgroundHomeAction(")
                         && sourceCtrlSrc.contains("a.deferBackgroundHomeAction(")
                         && sourceCtrlSrc.contains("a.applyBackgroundHomeDataSync(")

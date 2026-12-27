@@ -32,6 +32,66 @@ def find_android_jar() -> Path:
     raise SystemExit("Set MARCOMOVIE_ANDROID_JAR to a valid android.jar")
 
 
+def check_guide_canvas(out: Path, android_jar: Path) -> None:
+    # Only the JVM runtime substitutes these graphics calls. Compile the real View against the SDK.
+    stubs = {
+        "os/SystemClock": "public class SystemClock { public static long now; public static long uptimeMillis(){return now;} }",
+        "view/View": """public class View {
+            public View(android.content.Context c){} public void setFocusable(boolean v){}
+            public void setClickable(boolean v){} public void setEnabled(boolean v){}
+            public void setImportantForAccessibility(int i){} public void invalidate(){}
+            public int getWidth(){return 440;} public int getHeight(){return 300;}
+            protected void onDraw(android.graphics.Canvas c){} public boolean isShown(){return false;}
+        }""",
+        "graphics/Matrix": """public class Matrix {
+            public void setScale(float a,float b){} public boolean postTranslate(float x,float y){return true;}
+        }""",
+        "graphics/Shader": "public class Shader { public enum TileMode { CLAMP } }",
+        "graphics/RadialGradient": """public class RadialGradient extends Shader {
+            public RadialGradient(float x,float y,float r,int[] c,float[] s,TileMode t){}
+            public void setLocalMatrix(Matrix m){}
+        }""",
+        "graphics/Path": """public class Path {
+            public void reset(){} public void moveTo(float a,float b){} public void lineTo(float a,float b){}
+            public void close(){}
+        }""",
+        "graphics/Typeface": "public class Typeface { public static Typeface create(String s,int i){return null;} }",
+        "graphics/Paint": """public class Paint {
+            public enum Style { FILL, STROKE } public enum Cap { ROUND } public enum Join { ROUND }
+            public Paint(int i){} public void setStyle(Style s){} public void setColor(int c){}
+            public void setStrokeCap(Cap c){} public void setStrokeJoin(Join j){} public void setStrokeWidth(float w){}
+            public Shader setShader(Shader s){return s;} public Typeface setTypeface(Typeface t){return t;}
+            public void setTextSize(float s){size=s;} float size;
+            public float measureText(String t){return size*t.length();}
+        }""",
+        "graphics/Canvas": """public class Canvas {
+            public final java.util.List<String> labels = new java.util.ArrayList<>();
+            public int save(){return 1;} public void restore(){}
+            public void translate(float x,float y){} public void scale(float x,float y){}
+            public void drawRect(float a,float b,float c,float d,Paint p){}
+            public void drawPath(Path path,Paint p){} public void drawCircle(float x,float y,float r,Paint p){}
+            public void drawLine(float a,float b,float c,float d,Paint p){}
+            public void drawText(String s,float x,float y,Paint p){
+                if(x < 0 || x + p.measureText(s) > 440.1f || y < p.size || y > 300) throw new AssertionError(s);
+                labels.add(s);
+            }
+        }""",
+    }
+    fixture = out / "canvas"
+    fixture.mkdir(exist_ok=True)
+    sources = []
+    for name, body in stubs.items():
+        package, cls = name.split("/")
+        f = fixture / (cls + ".java")
+        f.write_text(f"package android.{package}; {body}", encoding="utf-8")
+        sources.append(str(f))
+    subprocess.run([tool("javac"), "-encoding", "UTF-8", "-cp", f"{out}{os.pathsep}{android_jar}",
+                    "-d", str(fixture), *sources, str(Path(__file__).with_name("TvGuideCanvasChecks.java"))],
+                   check=True)
+    subprocess.run([tool("java"), "-cp", os.pathsep.join(map(str, (fixture, out, android_jar))),
+                    "com.cloud.movie.tv.TvGuideCanvasChecks"], check=True)
+
+
 def main() -> int:
     brand_master = ROOT / "docs/images/brand-horizontal-dark.png"
     tv_lockup = ROOT / "android-tv/src/main/res/drawable-nodpi/tv_setup_brand_lockup.png"
@@ -70,6 +130,26 @@ def main() -> int:
     if not dispatch_start < interception < quick_exit:
         raise SystemExit("First-launch press must be captured before app Back shortcuts")
     onboarding = (java / "OnboardingScreen.java").read_text(encoding="utf-8")
+    guide = (java / "TvSetupGuide.java").read_text(encoding="utf-8")
+    player = (java / "TvAppleGuideStageView.java").read_text(encoding="utf-8")
+    for target, labels in {
+        "TvSettingsRegistry": ["账号与设备", "媒体库与刮削"],
+        "SettingsScreen": ["片库视图", "网盘与账号", "挂载 AList 网盘 / 媒体库"],
+        "TvAccountPage": ["扫码登录电视", "刷新订阅和设置"],
+        "TvMediaLibraryPicker": ["连接 Emby（扫码 / 手动配置）"],
+        "TvEmbyConnectDialog": ["改为电视手动填写", "连接并保存"],
+        "TvNavConfig": ["直播", "我的"],
+        "TvV17MineScreen": ["观看历史"],
+        "PlaybackControls": ["线路 / 画质", "播放器内核", "解码方式", "片头片尾", "定时关闭"],
+    }.items():
+        implementation = (java / (target + ".java")).read_text(encoding="utf-8")
+        copy = player if target == "PlaybackControls" else guide + demo_text
+        for label in labels:
+            if label not in implementation or label not in copy:
+                raise SystemExit(f"Check TV guide against {target}: {label}")
+    if any(term in onboarding.lower() for term in (
+            "privacy space", "隐私空间", "webdav", "import config", "导入配置", "关于与帮助", "about & help")):
+        raise SystemExit("Legacy walkthrough must not advertise retired configuration or replay paths")
     welcome = tv_text.split("private final class WelcomeStage", 1)[1].split(
         "private void updateWelcomeBreath", 1
     )[0]
@@ -162,6 +242,7 @@ def main() -> int:
         ],
         check=True,
     )
+    check_guide_canvas(out, android_jar)
     return 0
 
 

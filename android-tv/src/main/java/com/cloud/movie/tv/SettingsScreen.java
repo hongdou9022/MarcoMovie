@@ -62,7 +62,7 @@ final class SettingsScreen {
     }
 
     /**
-     * Apple tvOS-style 6-category split-view settings shell backed by stable IDs in {@link
+     * Remote-controlled split-view settings shell backed by stable IDs in {@link
      * TvSettingsRegistry}.
      */
     static final int TV_CAT_ACCOUNT = TvSettingsRegistry.IDX_ACCOUNT;
@@ -110,7 +110,9 @@ final class SettingsScreen {
     private View tvActiveCategoryButton;
     private View tvFirstRightControl;
     private FrameLayout tvRightHost;
+    private int tvRowWidth;
     private TvScrollView tvActiveScroll;
+    private TvScrollView tvRailScroll;
     private int tvSelectedCategory = TV_CAT_ACCOUNT;
     private int tvBuildingCategory = -1;
     private boolean tvDirectEntryMode = false;
@@ -167,7 +169,10 @@ final class SettingsScreen {
         int padTop = Math.min(a.dp(24), winH / 18);
         int padBottom = Math.min(a.dp(20), winH / 22);
         int innerW = winW - padH * 2;
-        int headerH = a.dp(42);
+        TextView heading = a.text("设置", 30, TvV17Theme.TEXT);
+        heading.setTypeface(null, Typeface.BOLD);
+        heading.measure(View.MeasureSpec.UNSPECIFIED, View.MeasureSpec.UNSPECIFIED);
+        int headerH = Math.max(a.dp(42), heading.getMeasuredHeight());
         int headerGap = a.dp(16);
         int columnsH = Math.max(1, winH - padTop - padBottom - headerH - headerGap);
         int navW = Math.min(a.dp(274), innerW * 31 / 100);
@@ -182,8 +187,6 @@ final class SettingsScreen {
 
         // Fixed Top Apple tvOS Header Row (Title + Live Clock)
         FrameLayout headerBar = new FrameLayout(a);
-        TextView heading = a.text("设置", 30, TvV17Theme.TEXT);
-        heading.setTypeface(null, Typeface.BOLD);
         headerBar.addView(
                 heading,
                 new FrameLayout.LayoutParams(-2, -2, Gravity.START | Gravity.CENTER_VERTICAL));
@@ -222,6 +225,7 @@ final class SettingsScreen {
         columns.addView(tvRightHost, new LinearLayout.LayoutParams(rightW, columnsH));
 
         final TvScrollView railScroll = new TvScrollView(a);
+        tvRailScroll = railScroll;
         railScroll.setTag("tv-settings-left-rail-scroll");
         railScroll.setFocusFrameEnabled(false);
         railScroll.setFocusable(false);
@@ -242,8 +246,18 @@ final class SettingsScreen {
         // Use the available height where possible. Larger font scales can still scroll.
         int rowHeight = Math.max(a.dp(34), Math.min(a.dp(50),
                 (columnsH - a.dp(98)) / TV_CAT_COUNT - a.dp(3)));
+        TextView probe = a.text("", 15.5f, MainActivity.WHITE);
+        probe.setTypeface(null, Typeface.BOLD);
+        float widest = 0;
         for (TvSettingsRegistry.CategorySpec spec : TvSettingsRegistry.CATEGORIES) {
-            tvCategory(railList, spec.index, spec.title, spec.navTag, rowHeight);
+            widest = Math.max(widest, probe.getPaint().measureText(spec.title));
+        }
+        int iconSize = Math.min(a.dp(30), rowHeight - a.dp(8));
+        int textSpace = navW - navigation.getPaddingLeft() - navigation.getPaddingRight()
+                - railList.getPaddingLeft() - railList.getPaddingRight() - a.dp(14) - a.dp(16);
+        if (widest + iconSize + a.dp(12) > textSpace) iconSize = 0;
+        for (TvSettingsRegistry.CategorySpec spec : TvSettingsRegistry.CATEGORIES) {
+            tvCategory(railList, spec.index, spec.title, spec.navTag, rowHeight, iconSize);
         }
         // Keep vertical navigation strictly inside the left rail (never leaks into right pane)
         for (int i = 0; i < TV_CAT_COUNT; i++) {
@@ -279,7 +293,7 @@ final class SettingsScreen {
             final View activeCat = tvActiveCategoryButton;
             railScroll.post(
                     () -> {
-                        if (activeCat.isAttachedToWindow() && activeCat.hasFocus()) {
+                        if (activeCat.isAttachedToWindow() && activeCat == tvActiveCategoryButton) {
                             railScroll.reveal(activeCat);
                         }
                     });
@@ -321,6 +335,7 @@ final class SettingsScreen {
     private TvScrollView createTvRightScroll() {
         TvScrollView scroller = new TvScrollView(a);
         scroller.readingMode = true;
+        scroller.keepVisibleOnRefocus = true;
         scroller.setFocusFrameEnabled(false);
         scroller.setFillViewport(true);
         scroller.setVerticalScrollBarEnabled(false);
@@ -334,6 +349,9 @@ final class SettingsScreen {
         pane.setClipChildren(false);
         pane.setClipToPadding(false);
         pane.setPadding(a.dp(8), a.dp(4), a.dp(16), a.dp(56));
+        tvRowWidth = tvRightHost.getLayoutParams().width
+                - tvRightHost.getPaddingLeft() - tvRightHost.getPaddingRight()
+                - pane.getPaddingLeft() - pane.getPaddingRight();
         return pane;
     }
 
@@ -487,7 +505,8 @@ final class SettingsScreen {
     private void updateTvCategoryRenderBinding(int catIndex) {
         if (a.current == null) return;
         final String catId = TvSettingsRegistry.specAt(catIndex).id;
-        a.current.render = () -> new SettingsScreen(a).openTvCategoryById(catId, null, false);
+        final boolean direct = tvDirectEntryMode;
+        a.current.render = () -> new SettingsScreen(a).openTvCategoryById(catId, null, direct);
     }
 
     private View resolveTargetRightControl(int catIndex) {
@@ -505,7 +524,7 @@ final class SettingsScreen {
                 visibleTags.add(v.getTag() instanceof String ? (String) v.getTag() : "");
             }
         }
-        if (visibleControls.isEmpty()) return tvCategoryFirstControls[catIndex];
+        if (visibleControls.isEmpty()) return null;
         String catId = TvSettingsRegistry.specAt(catIndex).id;
         String savedTag = TV_LAST_ROW_TAG_BY_CAT.get(catId);
         Integer savedIdxObj = TV_LAST_ROW_IDX_BY_CAT.get(catId);
@@ -520,8 +539,8 @@ final class SettingsScreen {
         if (catIndex < 0 || catIndex >= TV_CAT_COUNT) return;
         View catBtn = tvCategoryViews.get(catIndex);
         View target = resolveTargetRightControl(catIndex);
-        if (catBtn != null && target != null) {
-            catBtn.setNextFocusRightId(target.getId());
+        if (catBtn != null) {
+            catBtn.setNextFocusRightId(target == null ? catBtn.getId() : target.getId());
         }
         if (catIndex == tvSelectedCategory) {
             tvFirstRightControl = target;
@@ -567,7 +586,8 @@ final class SettingsScreen {
             tvActiveScroll = targetScroll;
             a.scroll = targetScroll;
             a.body = tvCategoryPanes[catIndex];
-            if (targetScroll.getScrollY() != 0) targetScroll.scrollTo(0, 0);
+            // Cached panes already hold their own scroll offset. Keep it aligned with
+            // the row remembered by the rail, including when returning from a shortcut.
             targetScroll.setVisibility(View.VISIBLE);
             targetScroll.setFocusable(true);
             targetScroll.setDescendantFocusability(android.view.ViewGroup.FOCUS_AFTER_DESCENDANTS);
@@ -587,6 +607,7 @@ final class SettingsScreen {
         }
         View targetControl = resolveTargetRightControl(catIndex);
         if (moveFocusToRight && targetControl != null) {
+            if (tvRailScroll != null) tvRailScroll.reveal(tvActiveCategoryButton);
             targetControl.requestFocus();
         }
     }
@@ -627,7 +648,8 @@ final class SettingsScreen {
         }
     }
 
-    void tvCategory(LinearLayout parent, final int catIndex, String title, String tag, int rowHeight) {
+    void tvCategory(LinearLayout parent, final int catIndex, String title, String tag,
+            int rowHeight, int iconSize) {
         final LinearLayout row = a.row();
         row.setGravity(Gravity.CENTER_VERTICAL);
         row.setPadding(a.dp(14), 0, a.dp(16), 0);
@@ -638,17 +660,17 @@ final class SettingsScreen {
         row.setClickable(true);
         a.pressFeedback(row);
 
-        MobileShell.SettingIconView icon =
-                new MobileShell.SettingIconView(
-                        a, MobileShell.SettingIconView.kindForSetting(tag, title));
-        int iconSize = Math.min(a.dp(30), rowHeight - a.dp(8));
-        LinearLayout.LayoutParams iconLp = new LinearLayout.LayoutParams(iconSize, iconSize);
-        iconLp.rightMargin = a.dp(12);
-        row.addView(icon, iconLp);
+        if (iconSize > 0) {
+            MobileShell.SettingIconView icon = new MobileShell.SettingIconView(
+                    a, MobileShell.SettingIconView.kindForSetting(tag, title));
+            LinearLayout.LayoutParams iconLp = new LinearLayout.LayoutParams(iconSize, iconSize);
+            iconLp.rightMargin = a.dp(12);
+            row.addView(icon, iconLp);
+        }
 
         final TextView label = a.text(title, 15.5f, MainActivity.WHITE);
         label.setTypeface(null, Typeface.BOLD);
-        label.setSingleLine(true);
+        row.setMinimumHeight(rowHeight);
         row.addView(label, new LinearLayout.LayoutParams(0, -2, 1f));
 
         final boolean reducedTrans = a.prefs.getBoolean(Prefs.REDUCED_TRANSPARENCY, false);
@@ -691,7 +713,7 @@ final class SettingsScreen {
                     rowSpring.setFocused(focused);
                 });
         row.setOnClickListener(v -> switchTvCategoryInPlace(catIndex, true));
-        LinearLayout.LayoutParams size = new LinearLayout.LayoutParams(-1, rowHeight);
+        LinearLayout.LayoutParams size = new LinearLayout.LayoutParams(-1, -2);
         size.bottomMargin = a.dp(3);
         parent.addView(row, size);
         if (catIndex == tvSelectedCategory) tvActiveCategoryButton = row;
@@ -786,6 +808,14 @@ final class SettingsScreen {
         }
     }
 
+    private static boolean tvLabelsFit(int available, TextView... labels) {
+        for (TextView label : labels) {
+            available -= label.getCompoundPaddingLeft() + label.getCompoundPaddingRight()
+                    + (int) Math.ceil(label.getPaint().measureText(label.getText().toString()));
+        }
+        return available >= 0;
+    }
+
     void link(String title, String detail, String key, Runnable action) {
         if ("settings-import".equals(key)||"settings-source-manager".equals(key)||"settings-live-import".equals(key)
             ||"settings-qr-remote-console".equals(key)||"settings-refresh-subs".equals(key)||"settings-depots".equals(key)||"settings-source-check".equals(key))return;
@@ -802,15 +832,24 @@ final class SettingsScreen {
         iconLp.rightMargin = a.dp(tv ? 16 : 14);
         row.addView(icon, iconLp);
 
+        final TextView titleView = a.text(title, tv ? 16 : 17, MainActivity.WHITE);
+        titleView.setTypeface(null, Typeface.BOLD);
+        final TextView chevron = a.text("›", 22, 0x88ebebf5);
+        chevron.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);
         boolean inlineValue =
                 tv
                         && a.getResources().getConfiguration().fontScale <= 1.15f
                         && detail != null
                         && !detail.isEmpty()
-                        && detail.length() <= 20;
+                        && detail.length() <= 20 && detail.indexOf('\n') < 0;
+        TextView candidate = inlineValue ? a.text(detail, 14, 0xb8ebebf5) : null;
+        if (candidate != null) {
+            candidate.setPadding(a.dp(10), 0, a.dp(8), 0);
+            int available = tvRowWidth - row.getPaddingLeft() - row.getPaddingRight()
+                    - iconLp.width - iconLp.rightMargin;
+            inlineValue = tvLabelsFit(available, titleView, candidate, chevron);
+        }
         LinearLayout copy = a.vertical();
-        final TextView titleView = a.text(title, tv ? 16 : 17, MainActivity.WHITE);
-        titleView.setTypeface(null, Typeface.BOLD);
         copy.addView(titleView);
         final TextView caption;
         if (!inlineValue && detail != null && !detail.isEmpty()) {
@@ -824,14 +863,12 @@ final class SettingsScreen {
 
         final TextView rightValue;
         if (inlineValue) {
-            rightValue = a.text(detail, 14, 0xb8ebebf5);
+            rightValue = candidate;
             rightValue.setSingleLine(true);
-            rightValue.setPadding(a.dp(10), 0, a.dp(8), 0);
             row.addView(rightValue);
         } else {
             rightValue = null;
         }
-        final TextView chevron = a.text("›", 22, 0x88ebebf5);
         row.addView(chevron);
         row.setTag(key);
         row.setId(View.generateViewId());
@@ -933,18 +970,25 @@ final class SettingsScreen {
 
     void openTvCategoryById(String categoryIdOrLegacy, String targetRowTag, boolean directEntry) {
         tvDirectEntryMode = directEntry;
-        int idx = TvSettingsRegistry.resolveCategoryIndex(categoryIdOrLegacy);
+        String wanted = TvSettingsRegistry.canonicalRowTag(targetRowTag);
+        String rowCategory = TvSettingsRegistry.categoryIdForRowTag(wanted);
+        int idx = TvSettingsRegistry.resolveCategoryIndex(
+                rowCategory == null ? categoryIdOrLegacy : rowCategory);
         TvSettingsRegistry.CategorySpec spec = TvSettingsRegistry.specAt(idx);
         page(spec.title, spec.subtitle);
         renderTvCategoryRows(idx);
         syncTvCategoryRightFocusLink(idx);
         updateTvCategoryRenderBinding(idx);
-        if (targetRowTag != null && !targetRowTag.trim().isEmpty()) {
-            final String wanted = targetRowTag.trim();
+        if (wanted != null && !wanted.isEmpty()) {
+            final int ticket = a.generation;
+            final FrameLayout host = tvRightHost;
             if (a.current != null) a.current.focus = wanted;
             a.ui.post(
                     () -> {
-                        View target = MainActivity.findVisibleFocusableByTag(a.root, wanted);
+                        if (a.isFinishing() || a.generation != ticket || !host.isAttachedToWindow()
+                                || tvSelectedCategory != idx || a.current == null
+                                || !wanted.equals(a.current.focus)) return;
+                        View target = MainActivity.findVisibleFocusableByTag(host, wanted);
                         if (target != null) {
                             target.requestFocus();
                         } else {
@@ -952,6 +996,9 @@ final class SettingsScreen {
                             if (fallback != null) fallback.requestFocus();
                         }
                     });
+        } else if (a.current != null && a.current.focus != null) {
+            a.current.focus = TvSettingsRegistry.canonicalRowTag(a.current.focus);
+            tvActiveScroll.rememberRestoredRow(a.current.focus);
         }
     }
 
@@ -969,6 +1016,9 @@ final class SettingsScreen {
                         : "当前：" + epgAddr,
                 "settings-live-epg",
                 () -> SourceController.showEpgDialog(a));
+        tvSectionHeader("聚合搜索");
+        link("搜索源统计", "查看本机当前账号与连接的响应、命中和耗时", "setting-search-stats",
+                () -> TvSearchStatsDialog.show(a, () -> tvSelectedCategory == TV_CAT_SOURCES));
         Runnable buildAdvancedRows =
                 () -> {
                     tvSectionHeader("高级");
@@ -1277,8 +1327,12 @@ final class SettingsScreen {
         // Row 1: 自动加载片源弹幕
         toggle("自动加载片源弹幕", "片源自带弹幕可独立使用，无需配置自定义服务（以后播放沿用）", Prefs.DANMAKU_DEFAULT, true, null);
         DanmuSettingsPanel.DanmuConfig dmCfg = DanmuSettingsPanel.loadConfig(a, a.isTvDevice());
-        String dmSummary = DanmuSettingsPanel.formatConfigSummary(dmCfg);
-        link("弹幕服务与偏好", dmSummary, "setting-danmu-panel", this::openDanmuPanelFromSettings);
+        int ruleCount = dmCfg.blockRules != null ? dmCfg.blockRules.size() : 0;
+        String dmSummary = DanmuSettingsPanel.formatConfigSummary(dmCfg)
+                + " · 不透明度 " + Math.round(dmCfg.opacity * 100f) + "%"
+                + " · 偏移 " + String.format(java.util.Locale.ROOT, "%+.1fs", dmCfg.timeOffsetMs / 1000f)
+                + " · " + ruleCount + " 条屏蔽规则";
+        link("弹幕服务、样式与屏蔽", dmSummary, "setting-danmu-panel", this::openDanmuPanelFromSettings);
         int subSize = Prefs.clampSubtitleSize(a.prefs.getInt(Prefs.SUBTITLE_SIZE, 45));
         int subBottom = Prefs.clampSubtitleBottom(a.prefs.getInt(Prefs.SUBTITLE_BOTTOM, 24));
         int subStyle = Prefs.clampSubtitleStyle(a.prefs.getInt(Prefs.SUBTITLE_STYLE, 0));
@@ -1305,33 +1359,6 @@ final class SettingsScreen {
                 new int[] {0, 1, 2},
                 0);
 
-        tvSectionHeader("弹幕外观与过滤");
-        link(
-                "弹幕显示区域与密度",
-                "区域 "
-                        + Math.round(dmCfg.displayArea * 100f)
-                        + "% · 同屏上限 "
-                        + dmCfg.maxRows
-                        + " 行（进入弹幕面板调节）",
-                "setting-danmu-display",
-                this::openDanmuPanelFromSettings);
-        link(
-                "弹幕字号、透明度与时间偏移",
-                "字号 "
-                        + Math.round(dmCfg.fontSizeSp)
-                        + " · 透明度 "
-                        + Math.round(dmCfg.opacity * 100f)
-                        + "% · 偏移 "
-                        + String.format(
-                                java.util.Locale.ROOT, "%+.1fs", dmCfg.timeOffsetMs / 1000f),
-                "setting-danmu-style",
-                this::openDanmuPanelFromSettings);
-        int ruleCount = dmCfg.blockRules != null ? dmCfg.blockRules.size() : 0;
-        link(
-                "弹幕屏蔽词与过滤规则",
-                (ruleCount == 0 ? "未设屏蔽规则" : ("已设 " + ruleCount + " 条屏蔽规则")) + " · 滚动/顶部/底部弹幕开关",
-                "setting-danmu-filter",
-                this::openDanmuPanelFromSettings);
         a.paragraph("片源自带弹幕、插件推送弹幕与本地弹幕文件均可独立使用，无需配置自定义服务地址；填写自定义服务后仅在片源未提供弹幕时参与匹配。");
     }
 
@@ -1401,8 +1428,6 @@ final class SettingsScreen {
         if (appHwReport.disabledFeatureCount() > 0) {
             a.paragraph("硬件自动适配：" + appHwReport.snapshot.summaryLabel() + " · 不满足条件的高负载项已自动关闭并置灰。");
         }
-        if (!a.privateMode) link("TMDB 高清横版海报", TvTmdbArtworkClient.statusSummary(a),
-                "setting-tmdb-artwork", () -> TvAccountPage.openMedia(a));
         toggle(
                 "在线补充分集资料",
                 "公开剧集缺少资料时，查询 TMDB 或 TVmaze；个人媒体库沿用自身资料",
@@ -2430,6 +2455,14 @@ final class SettingsScreen {
         countBadge.setSingleLine(true);
         countBadge.setPadding(a.dp(10), a.dp(4), a.dp(10), a.dp(4));
         countBadge.setBackground(TvV17Surface.rounded(0x24ffffff, a.dp(999), 0x30ffffff, a.dp(1)));
+        int available = tvRowWidth - card.getPaddingLeft() - card.getPaddingRight();
+        if (!tvLabelsFit(available - a.dp(8), titleView, countBadge)) {
+            head.setOrientation(LinearLayout.VERTICAL);
+            LinearLayout.LayoutParams titleLp = (LinearLayout.LayoutParams) titleView.getLayoutParams();
+            titleLp.width = -1;
+            titleLp.weight = 0;
+            countBadge.setSingleLine(false);
+        }
         head.addView(countBadge, new LinearLayout.LayoutParams(-2, -2));
         card.addView(head, new LinearLayout.LayoutParams(-1, -2));
 
@@ -2439,14 +2472,23 @@ final class SettingsScreen {
         card.addView(subView, new LinearLayout.LayoutParams(-1, -2));
 
         java.util.List<TvHomeSections.SectionSpec> specs = TvHomeSections.ALL_SPECS;
+        TextView probe = a.text("", 14f, MainActivity.WHITE);
+        probe.setTypeface(null, Typeface.BOLD);
         int cols = 2;
+        int labelWidth = (available - a.dp(12)) / 2 - a.dp(18) - a.dp(12) - a.dp(44) - a.dp(10);
+        for (TvHomeSections.SectionSpec spec : specs) {
+            probe.setText(spec.title);
+            if (!tvLabelsFit(labelWidth, probe)) {
+                cols = 1;
+                break;
+            }
+        }
         int totalRows = (specs.size() + cols - 1) / cols;
         final int idleStrokePx = Math.max(1, a.dp(1));
         for (int r = 0; r < totalRows; r++) {
             LinearLayout row = a.row();
             row.setClipChildren(false);
             row.setClipToPadding(false);
-            LinearLayout prevCapsule = null;
             for (int c = 0; c < cols; c++) {
                 int idx = r * cols + c;
                 if (idx >= specs.size()) {
@@ -2471,8 +2513,7 @@ final class SettingsScreen {
                 final TextView nameTv =
                         a.text(spec.title, 14f, enabled[0] ? MainActivity.WHITE : 0x99d0d6e4);
                 nameTv.setTypeface(null, Typeface.BOLD);
-                nameTv.setSingleLine(true);
-                nameTv.setEllipsize(android.text.TextUtils.TruncateAt.END);
+                nameTv.setSingleLine(false);
                 capsule.addView(nameTv, new LinearLayout.LayoutParams(0, -2, 1f));
 
                 final MobileShell.IosSwitchView capsuleSwitch =
@@ -2522,16 +2563,11 @@ final class SettingsScreen {
                             countBadge.setText(TvHomeSections.summaryLabel(a));
                         });
 
-                LinearLayout.LayoutParams cLp = new LinearLayout.LayoutParams(0, a.dp(46), 1f);
+                capsule.setMinimumHeight(a.dp(46));
+                LinearLayout.LayoutParams cLp = new LinearLayout.LayoutParams(0, -2, 1f);
                 if (c > 0) cLp.leftMargin = a.dp(12);
                 row.addView(capsule, cLp);
-                if (c == 0) {
-                    registerTvRightControl(capsule);
-                } else if (prevCapsule != null) {
-                    prevCapsule.setNextFocusRightId(capsule.getId());
-                    capsule.setNextFocusLeftId(prevCapsule.getId());
-                }
-                prevCapsule = capsule;
+                registerTvGridControl(row, capsule);
             }
             LinearLayout.LayoutParams rowLp = new LinearLayout.LayoutParams(-1, -2);
             if (r + 1 < totalRows) rowLp.bottomMargin = a.dp(10);
@@ -2541,6 +2577,16 @@ final class SettingsScreen {
         LinearLayout.LayoutParams cardLp = new LinearLayout.LayoutParams(-1, -2);
         cardLp.bottomMargin = a.dp(18);
         a.body.addView(card, cardLp);
+    }
+
+    private void registerTvGridControl(LinearLayout row, View control) {
+        registerTvRightControl(control);
+        int column = row.indexOfChild(control);
+        if (column > 0) {
+            View previous = row.getChildAt(column - 1);
+            previous.setNextFocusRightId(control.getId());
+            control.setNextFocusLeftId(previous.getId());
+        }
     }
 
     private void addStudioGridPill(LinearLayout row, Button pill, int column) {
@@ -2601,7 +2647,7 @@ final class SettingsScreen {
                                 applyTvBackgroundMode(targetMode);
                             });
             addStudioGridPill(modeRow, pill, i % 2);
-            if (i == 0) registerTvRightControl(pill);
+            registerTvGridControl(modeRow, pill);
         }
 
         // Strength pills when glow is active
@@ -2631,7 +2677,7 @@ final class SettingsScreen {
                                     a.refresh();
                                 });
                 addStudioGridPill(strengthRow, sb, i);
-                if (i == 0) registerTvRightControl(sb);
+                registerTvGridControl(strengthRow, sb);
             }
             studioCard.addView(strengthRow, new LinearLayout.LayoutParams(-1, -2));
         }
@@ -2661,7 +2707,8 @@ final class SettingsScreen {
                             mode == Prefs.BG_MODE_GRADIENT
                                     && currentPreset == HomeAmbient.PRESET_CUSTOM,
                             this::showCustomGlowTunerDialog);
-            themeHead.addView(customBtn, new LinearLayout.LayoutParams(-2, a.dp(38)));
+            themeHead.addView(customBtn, new LinearLayout.LayoutParams(-2, -2));
+            registerTvRightControl(customBtn);
             themeCard.addView(themeHead, new LinearLayout.LayoutParams(-1, -2));
             a.gap(themeCard, 16);
 
@@ -2684,7 +2731,7 @@ final class SettingsScreen {
                     LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(0, -2, 1f);
                     if (c < 2) lp.rightMargin = a.dp(14);
                     gridRow.addView(swatch, lp);
-                    if (c == 0) registerTvRightControl(swatch);
+                    registerTvGridControl(gridRow, swatch);
                 }
                 LinearLayout.LayoutParams rowLp = new LinearLayout.LayoutParams(-1, -2);
                 if (r == 0) rowLp.bottomMargin = a.dp(14);
@@ -4467,12 +4514,7 @@ final class SettingsScreen {
         row.addView(toggleSwitch, switchLp);
 
         row.setTag("setting-" + key);
-        if (tv
-                && (tab != null
-                        || Prefs.TV_FOCUS_SOUND.equals(key)
-                        || Prefs.TV_EPISODE_CARDS.equals(key)
-                        || Prefs.TV_SEEK_PREVIEW.equals(key)
-                        || TvHomeRecommendationPolicy.GREEN_KEY.equals(key))) {
+        if (tv) {
             row.setAccessibilityDelegate(
                     new View.AccessibilityDelegate() {
                         @Override
@@ -4480,11 +4522,11 @@ final class SettingsScreen {
                                 View v, android.view.accessibility.AccessibilityNodeInfo info) {
                             super.onInitializeAccessibilityNodeInfo(v, info);
                             info.setClassName("android.widget.Switch");
-                            info.setContentDescription(title);
+                            info.setContentDescription(noteView == null ? title
+                                    : title + "，" + noteView.getText());
                             info.setCheckable(true);
                             info.setEnabled(!hwLocked);
-                            info.setChecked(tab != null ? toggleSwitch.isChecked()
-                                    : !hwLocked && a.prefs.getBoolean(key, effectiveDefault));
+                            info.setChecked(toggleSwitch.isChecked());
                         }
                     });
         }

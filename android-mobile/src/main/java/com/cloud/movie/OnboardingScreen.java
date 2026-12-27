@@ -11,6 +11,7 @@ import android.graphics.Color;
 import android.graphics.DashPathEffect;
 import android.graphics.Paint;
 import android.graphics.Path;
+import android.graphics.Rect;
 import android.graphics.RectF;
 import android.graphics.Typeface;
 import android.graphics.drawable.GradientDrawable;
@@ -30,6 +31,7 @@ import android.view.Window;
 import android.view.WindowInsetsController;
 import android.widget.FrameLayout;
 import android.widget.LinearLayout;
+import android.widget.ScrollView;
 import android.widget.TextView;
 import java.io.ByteArrayOutputStream;
 import java.io.IOException;
@@ -49,7 +51,7 @@ import org.json.JSONObject;
  * Redesigned minimalist, linear-animated interactive 5-act onboarding for Android Mobile / Tablet:
  *
  * <ol>
- *   <li><b>01 · YOUR SOURCES</b>: Interactive linear link pulse snapping your own subscription into
+ *   <li><b>01 · WEBSITE CATALOG</b>: Interactive linear link pulse previewing a website subscription in
  *       a clean cinema library (zero built-in streams).
  *   <li><b>02 · FLUID MOTION</b>: Tap miniature poster cards to experience the live dual poster +
  *       Dock-to-sheet expand &amp; return choreography.
@@ -332,7 +334,7 @@ public final class OnboardingScreen extends FrameLayout {
     /** Pure-JVM act eyebrow metadata for verification & UI rendering. */
     static String[] actEyebrows() {
         return new String[] {
-            "01 · YOUR SOURCES",
+            "01 · WEBSITE CATALOG",
             "02 · FLUID MOTION",
             "03 · DOCK SHORTCUTS",
             "04 · GESTURE PLAYER",
@@ -344,34 +346,34 @@ public final class OnboardingScreen extends FrameLayout {
     static String[] actTitles(boolean zh) {
         if (zh) {
             return new String[] {
-                "账号连接，自动同步", "海报铺开，选集自然升起", "底栏长按，高频功能直达", "沉浸手势，倍速随心掌控", "昼夜随心，即刻启程"
+                "登录网站，获取线路", "轻点海报看演示", "经典悬浮快捷菜单", "手势控制播放", "选择外观"
             };
         }
         return new String[] {
-            "Your Own Sources, Purely",
-            "Fluid Poster & Sheet Motion",
-            "Long-Press Dock Shortcuts",
-            "Effortless Gesture Playback",
-            "Tailored Day & Night"
+            "Your website catalog",
+            "Preview a poster",
+            "Classic shortcuts",
+            "Playback gestures",
+            "Choose a theme"
         };
     }
 
     static String[] actSubtitles(boolean zh) {
         if (zh) {
             return new String[] {
-                "登录大会员账号后，将自动载入该账号有权使用的线路。",
-                "轻点任意海报卡片，封面与底栏将同步过渡至详情页；按返回即优雅缩回原位。",
-                "长按或按住上滑底栏任意按钮，滑动松手即可一键切换片源、切日夜模式或直达下载。",
-                "左滑调亮度、右滑调音量、长按屏幕 2.0× 倍速播放，单手即可轻松操控。",
-                "支持跟随系统、浅色日间与深色夜间，随时可在设置中自由调整。"
+                "登录大会员账号后自动获取网站线路。可在「设置 → 账号与设备」查看或刷新。",
+                "点上方海报展开预览，再点一次收起。可播放的影片默认直接播放。",
+                "长按上图的导航图标，上滑预览快捷操作。使用灵动胶囊时，可长按「搜索」或「设置」。",
+                "在左侧上下滑调亮度，右侧上下滑调音量。按住中间体验 2 倍速。",
+                "选择跟随系统、浅色或深色，再挑选主题色。"
             };
         }
         return new String[] {
-            "Sign in to your VIP account to load your authorized catalog.",
-            "Tap any poster card below to preview the synchronized hero & dock-to-sheet transition.",
-            "Hold or slide up on any dock tab to preview instant deep-feature quick actions.",
-            "Swipe left for brightness, right for volume, or hold center for 2.0x boost.",
-            "Pick your preferred Day/Night theme and accent color right here."
+            "Sign in with a VIP account. View or refresh your catalog in Settings → Account & Devices.",
+            "Tap a poster above to expand it. Tap again to close. Playable titles normally start right away.",
+            "Hold a tab above and slide up to preview shortcuts. With the floating pill, hold Search or Settings.",
+            "Slide up or down on the left for brightness or on the right for volume. Hold the center for 2× speed.",
+            "Choose System, Light or Dark and pick an accent color."
         };
     }
 
@@ -380,6 +382,7 @@ public final class OnboardingScreen extends FrameLayout {
     private final boolean zh;
     private final Callbacks callbacks;
     private final FrameLayout backgroundSlot;
+    private final ScrollView viewport;
     private final LinearLayout rootCol;
     private final LinearLayout progressBarRow;
     private final TextView skipBtn;
@@ -446,15 +449,37 @@ public final class OnboardingScreen extends FrameLayout {
 
         this.rootCol = new LinearLayout(context);
         rootCol.setOrientation(LinearLayout.VERTICAL);
-        rootCol.setPadding(dp(22), topInset + dp(14), dp(22), bottomInset + dp(20));
-        addView(rootCol, new LayoutParams(-1, -1));
+        rootCol.setPadding(dp(22), dp(14), dp(22), dp(20));
+        viewport = new ScrollView(context) {
+            @Override protected void onMeasure(int w, int h) {
+                // Fill tall windows via the existing stage weight, without a second text pass.
+                int room = Math.max(0, MeasureSpec.getSize(h) - getPaddingTop() - getPaddingBottom());
+                if (rootCol.getMinimumHeight() != room) rootCol.setMinimumHeight(room);
+                super.onMeasure(w, h);
+            }
+
+            @Override protected void onAttachedToWindow() {
+                super.onAttachedToWindow();
+                requestApplyInsets();
+            }
+        };
+        viewport.setPadding(0, topInset, 0, bottomInset);
+        viewport.setOnApplyWindowInsetsListener((v, insets) -> {
+            Rect bars = UiCompat.systemBarInsets(insets);
+            v.setPadding(bars.left, bars.top, bars.right, bars.bottom);
+            return insets;
+        });
+        viewport.addView(rootCol, new LayoutParams(-1, -2));
+        addView(viewport, new LayoutParams(-1, -1));
 
         // 1. Minimalist Top Linear Progress Segments + Subtle Skip
         LinearLayout topBar = new LinearLayout(context);
+        topBar.setBaselineAligned(false);
         topBar.setOrientation(LinearLayout.HORIZONTAL);
         topBar.setGravity(Gravity.CENTER_VERTICAL);
 
         this.progressBarRow = new LinearLayout(context);
+        progressBarRow.setBaselineAligned(false);
         progressBarRow.setOrientation(LinearLayout.HORIZONTAL);
         progressBarRow.setGravity(Gravity.CENTER_VERTICAL);
         LinearLayout.LayoutParams pbLp = new LinearLayout.LayoutParams(0, dp(24), 1f);
@@ -472,8 +497,9 @@ public final class OnboardingScreen extends FrameLayout {
         rootCol.addView(topBar, new LinearLayout.LayoutParams(-1, -2));
 
         // 2. Interactive Linear-Vector Showcase Canvas (generous airy hero centerpiece)
+        // The whole guide shares one scroll container in short or large-text windows.
         this.stageHost = new FrameLayout(context);
-        LinearLayout.LayoutParams stageLp = new LinearLayout.LayoutParams(-1, 0, 1f);
+        LinearLayout.LayoutParams stageLp = new LinearLayout.LayoutParams(-1, dp(240), 1f);
         stageLp.topMargin = dp(16);
         stageLp.bottomMargin = dp(16);
         rootCol.addView(stageHost, stageLp);
@@ -503,7 +529,7 @@ public final class OnboardingScreen extends FrameLayout {
         sLp.topMargin = dp(8);
         copyCol.addView(subtitleTv, sLp);
 
-        // Optional contextual inline controls (e.g., Act 1 Import Pill, Act 5 Theme & Accent)
+        // Optional contextual inline controls (e.g., Act 1 Account Pill, Act 5 Theme & Accent)
         this.controlsSlot = new LinearLayout(context);
         controlsSlot.setOrientation(LinearLayout.VERTICAL);
         LinearLayout.LayoutParams ctrlLp = new LinearLayout.LayoutParams(-1, -2);
@@ -513,9 +539,7 @@ public final class OnboardingScreen extends FrameLayout {
         rootCol.addView(copyCol, new LinearLayout.LayoutParams(-1, -2));
 
         // 4. Clean Bottom Navigation Controls (Back + Stadium Primary CTA)
-        LinearLayout bottomRow = new LinearLayout(context);
-        bottomRow.setOrientation(LinearLayout.HORIZONTAL);
-        bottomRow.setGravity(Gravity.CENTER_VERTICAL);
+        LinearLayout bottomRow = new ActionRow(context, dp(10), true);
         LinearLayout.LayoutParams botLp = new LinearLayout.LayoutParams(-1, -2);
         botLp.topMargin = dp(20);
 
@@ -525,6 +549,7 @@ public final class OnboardingScreen extends FrameLayout {
         prevBtn.setTypeface(null, Typeface.BOLD);
         prevBtn.setGravity(Gravity.CENTER);
         prevBtn.setPadding(dp(18), 0, dp(18), 0);
+        prevBtn.setMinHeight(dp(48));
         bindPressScale(prevBtn, 0.94f);
         prevBtn.setOnClickListener(
                 v -> {
@@ -532,14 +557,13 @@ public final class OnboardingScreen extends FrameLayout {
                         renderCurrentAct(-1);
                     }
                 });
-        LinearLayout.LayoutParams prevLp = new LinearLayout.LayoutParams(-2, dp(48));
-        prevLp.rightMargin = dp(10);
-        bottomRow.addView(prevBtn, prevLp);
+        bottomRow.addView(prevBtn, new LinearLayout.LayoutParams(-2, -2));
 
         this.nextBtn = new TextView(context);
         nextBtn.setTextSize(TypedValue.COMPLEX_UNIT_SP, 15f);
         nextBtn.setTypeface(null, Typeface.BOLD);
         nextBtn.setGravity(Gravity.CENTER);
+        nextBtn.setMinHeight(dp(48));
         bindPressScale(nextBtn, 0.96f);
         nextBtn.setOnClickListener(
                 v -> {
@@ -549,7 +573,7 @@ public final class OnboardingScreen extends FrameLayout {
                         finishOnboarding(false);
                     }
                 });
-        bottomRow.addView(nextBtn, new LinearLayout.LayoutParams(0, dp(48), 1f));
+        bottomRow.addView(nextBtn, new LinearLayout.LayoutParams(0, -2, 1f));
         rootCol.addView(bottomRow, botLp);
 
         // Subtle horizontal swipe gesture on text/header area to step between acts
@@ -579,6 +603,43 @@ public final class OnboardingScreen extends FrameLayout {
                 });
 
         renderCurrentAct(0);
+    }
+
+    /** Keep the original two-button row unless one of the labels would be squeezed out. */
+    private static final class ActionRow extends LinearLayout {
+        private final int gap;
+        private final boolean fillEnd;
+
+        ActionRow(Context context, int gap, boolean fillEnd) {
+            super(context);
+            this.gap = gap;
+            this.fillEnd = fillEnd;
+            setBaselineAligned(false);
+            setGravity(Gravity.CENTER_VERTICAL);
+        }
+
+        @Override protected void onMeasure(int w, int h) {
+            TextView first = (TextView) getChildAt(0);
+            TextView last = (TextView) getChildAt(1);
+            boolean stack = first.getVisibility() != GONE
+                    && labelWidth(first) + gap + labelWidth(last) > MeasureSpec.getSize(w);
+            setOrientation(stack ? VERTICAL : HORIZONTAL);
+            LayoutParams start = (LayoutParams) first.getLayoutParams();
+            start.rightMargin = stack ? 0 : gap;
+            start.bottomMargin = stack ? gap : 0;
+            if (fillEnd) {
+                start.width = stack ? -1 : -2;
+                LayoutParams end = (LayoutParams) last.getLayoutParams();
+                end.width = stack ? -1 : 0;
+                end.weight = stack ? 0f : 1f;
+            }
+            super.onMeasure(w, h);
+        }
+
+        private static int labelWidth(TextView label) {
+            return label.getCompoundPaddingLeft() + label.getCompoundPaddingRight()
+                    + (int) Math.ceil(label.getPaint().measureText(label.getText().toString()));
+        }
     }
 
     /** Preserved hook: mobile onboarding keeps its clean Day/Night editorial canvas. */
@@ -858,6 +919,7 @@ public final class OnboardingScreen extends FrameLayout {
         int act = controller.getCurrentAct();
         boolean changed = lastActIndex != act;
         lastActIndex = act;
+        if (changed) viewport.scrollTo(0, 0);
 
         Palette p = resolvePalette();
         applyThemeChrome();
@@ -869,7 +931,7 @@ public final class OnboardingScreen extends FrameLayout {
         prevBtn.setVisibility(controller.isFirstAct() ? View.GONE : View.VISIBLE);
         nextBtn.setText(
                 controller.isLastAct()
-                        ? (zh ? "开启 Marco Movie" : "Get Started")
+                        ? (zh ? "开始使用" : "Get Started")
                         : (zh ? "继续" : "Continue"));
 
         // Mount interactive 120fps linear vector showcase for this act
@@ -897,7 +959,7 @@ public final class OnboardingScreen extends FrameLayout {
         controlsSlot.removeAllViews();
         if (act == 0) {
             TextView importGhost = new TextView(getContext());
-            importGhost.setText(zh ? "登录大会员账号 →" : "Sign in with VIP →");
+            importGhost.setText(zh ? "账号与设备 →" : "Account & Devices →");
             importGhost.setTextSize(TypedValue.COMPLEX_UNIT_SP, 13.5f);
             importGhost.setTypeface(null, Typeface.BOLD);
             importGhost.setTextColor(p.accent);
@@ -946,6 +1008,7 @@ public final class OnboardingScreen extends FrameLayout {
 
         // Minimalist 3-way segmented control: Follow System | Light | Dark
         LinearLayout seg = new LinearLayout(ctx);
+        seg.setBaselineAligned(false);
         seg.setOrientation(LinearLayout.HORIZONTAL);
         seg.setPadding(dp(3), dp(3), dp(3), dp(3));
         GradientDrawable trackBg = new GradientDrawable();
@@ -983,6 +1046,7 @@ public final class OnboardingScreen extends FrameLayout {
         // Compact minimalist 8-accent swatch row
         int curAccent = mp.getInt(PREF_ACCENT_PRESET, 0);
         LinearLayout swatchRow = new LinearLayout(ctx);
+        swatchRow.setBaselineAligned(false);
         swatchRow.setOrientation(LinearLayout.HORIZONTAL);
         swatchRow.setGravity(Gravity.CENTER_VERTICAL);
         for (int i = 0; i < ACCENT_PRESETS.length; i++) {
@@ -1011,16 +1075,15 @@ public final class OnboardingScreen extends FrameLayout {
         swLp.topMargin = dp(8);
         controlsSlot.addView(swatchRow, swLp);
 
-        // Quick secondary action row: Import source | Reduced motion chip
-        LinearLayout utilRow = new LinearLayout(ctx);
-        utilRow.setOrientation(LinearLayout.HORIZONTAL);
-        utilRow.setGravity(Gravity.CENTER_VERTICAL);
+        // Quick secondary action row: Account | Reduced motion chip
+        LinearLayout utilRow = new ActionRow(ctx, dp(8), false);
         LinearLayout.LayoutParams uLp = new LinearLayout.LayoutParams(-1, -2);
         uLp.topMargin = dp(6);
 
         TextView impChip = new TextView(ctx);
-        impChip.setText(zh ? "登录大会员账号" : "VIP account");
+        impChip.setText(zh ? "账号与设备" : "Account");
         impChip.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12.5f);
+        impChip.setGravity(Gravity.CENTER);
         impChip.setTypeface(null, Typeface.BOLD);
         impChip.setTextColor(p.accent);
         impChip.setPadding(dp(12), dp(7), dp(12), dp(7));
@@ -1033,9 +1096,7 @@ public final class OnboardingScreen extends FrameLayout {
                 v -> {
                     if (callbacks != null) callbacks.onImportConfig("");
                 });
-        LinearLayout.LayoutParams icLp = new LinearLayout.LayoutParams(-2, -2);
-        icLp.rightMargin = dp(8);
-        utilRow.addView(impChip, icLp);
+        utilRow.addView(impChip, new LinearLayout.LayoutParams(-2, -2));
 
         boolean rm = controller.isReduceMotion();
         TextView rmChip = new TextView(ctx);
@@ -1043,6 +1104,7 @@ public final class OnboardingScreen extends FrameLayout {
                 rm
                         ? (zh ? "减弱动效：已开" : "Reduced Motion: On")
                         : (zh ? "减弱动效：关闭" : "Reduced Motion: Off"));
+        rmChip.setGravity(Gravity.CENTER);
         rmChip.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12.5f);
         rmChip.setTextColor(rm ? p.accent : p.textSecondary);
         rmChip.setPadding(dp(12), dp(7), dp(12), dp(7));
@@ -1121,6 +1183,28 @@ public final class OnboardingScreen extends FrameLayout {
         private float morphAnim = 0f;
 
         // Act 3 interactive state: touch/slide mini dock quick menu
+        // Match the four example tabs in MobileRootShell.quickActionsForTab, including row count.
+        private static final String[] TABS_ZH = {"发现", "直播", "我的", "设置"};
+        private static final String[] TABS_EN = {"Home", "Live", "My", "Settings"};
+        private final String[][] dockMenus;
+
+        private static String[][] classicMenus(boolean zh, boolean dark) {
+            if (zh) {
+                return new String[][] {
+                    {"切换片源", "片源管理", "回到顶部"},
+                    {"节目单设置", "刷新频道"},
+                    {"观看历史", "我的收藏", "离线下载"},
+                    {dark ? "切换浅色日间" : "切换深色夜间", "切换灵动胶囊样式", "播放与画质"}
+                };
+            }
+            return new String[][] {
+                {"Switch source", "Manage sources", "Back to top"},
+                {"Guide settings", "Refresh channels"},
+                {"Watch history", "Favorites", "Downloads"},
+                {dark ? "Use light mode" : "Use dark mode", "Use floating pill", "Playback & quality"}
+            };
+        }
+
         private int activeDockTab = 0;
         private boolean dockMenuOpen = true;
         private float dockMenuAnim = 0f;
@@ -1146,6 +1230,7 @@ public final class OnboardingScreen extends FrameLayout {
                 Runnable onStepPulse) {
             super(ctx);
             this.act = act;
+            this.dockMenus = act == 2 ? classicMenus(zh, p.isDark) : null;
             this.p = p;
             this.zh = zh;
             this.reduced = reduced;
@@ -1242,6 +1327,9 @@ public final class OnboardingScreen extends FrameLayout {
             float y = ev.getY();
             int w = getWidth(), h = getHeight();
             if (w <= 0 || h <= 0) return false;
+            if (action == MotionEvent.ACTION_DOWN && (act == 2 || act == 3) && getParent() != null) {
+                getParent().requestDisallowInterceptTouchEvent(true);
+            }
 
             if (act == 0) {
                 if (action == MotionEvent.ACTION_UP) {
@@ -1269,10 +1357,14 @@ public final class OnboardingScreen extends FrameLayout {
             }
             if (act == 2) {
                 if (action == MotionEvent.ACTION_DOWN || action == MotionEvent.ACTION_MOVE) {
-                    float dockY = h * 0.78f;
-                    if (y >= dockY - dp(24)) {
-                        int nextTab =
-                                Math.max(0, Math.min(3, (int) ((x - w * 0.14f) / (w * 0.18f))));
+                    float topOfDock = dockTop(h);
+                    if (y >= topOfDock && y <= topOfDock + dp(44)) {
+                        if (action == MotionEvent.ACTION_DOWN) {
+                            getParent().requestDisallowInterceptTouchEvent(true);
+                        }
+                        float dockW = dockWidth(w);
+                        float left = (w - dockW) * .5f;
+                        int nextTab = Math.max(0, Math.min(3, (int) ((x - left) * 4 / dockW)));
                         if (nextTab != activeDockTab) {
                             activeDockTab = nextTab;
                             hoveredQuickIdx = 0;
@@ -1280,21 +1372,12 @@ public final class OnboardingScreen extends FrameLayout {
                         }
                         dockMenuOpen = true;
                     } else if (dockMenuOpen) {
-                        float menuTop = h * 0.24f;
-                        float menuBot = h * 0.62f;
-                        if (y >= menuTop && y <= menuBot) {
-                            int idx =
-                                    Math.max(
-                                            0,
-                                            Math.min(
-                                                    2,
-                                                    (int)
-                                                            (((y - menuTop) / (menuBot - menuTop))
-                                                                    * 3f)));
-                            if (idx != hoveredQuickIdx) {
-                                hoveredQuickIdx = idx;
-                                haptic(HapticFeedbackConstants.CLOCK_TICK);
-                            }
+                        int count = dockMenus[activeDockTab].length;
+                        float top = menuBottom(h) - dp(6) - count * dp(33);
+                        int idx = (int) ((y - top) / dp(33));
+                        if (y >= top && idx < count && idx != hoveredQuickIdx) {
+                            hoveredQuickIdx = idx;
+                            haptic(HapticFeedbackConstants.CLOCK_TICK);
                         }
                     }
                     if (reduced) dockMenuAnim = dockMenuOpen ? 1f : 0f;
@@ -1305,6 +1388,9 @@ public final class OnboardingScreen extends FrameLayout {
             if (act == 3) {
                 if (action == MotionEvent.ACTION_DOWN) {
                     lastTouchY = y;
+                    if (x < w * 0.32f || x > w * 0.68f) {
+                        getParent().requestDisallowInterceptTouchEvent(true);
+                    }
                     if (x < w * 0.32f) {
                         activeGestureSide = -1;
                     } else if (x > w * 0.68f) {
@@ -1380,8 +1466,16 @@ public final class OnboardingScreen extends FrameLayout {
             }
         }
 
+        private void fitText(String label, float available) {
+            float width = text.measureText(label);
+            if (width > available && available > 0) {
+                text.setTextSize(text.getTextSize() * available / width);
+            }
+        }
+
         private void drawInteractiveHintChip(Canvas canvas, float w, float h, String label) {
             text.setTextSize(dp(11.5f));
+            fitText(label, w - dp(40));
             float tw = text.measureText(label);
             float pw = tw + dp(24);
             float ph = dp(26);
@@ -1402,7 +1496,7 @@ public final class OnboardingScreen extends FrameLayout {
             float frameW = Math.min(w * 0.74f, dp(248));
             float frameL = cx - frameW * 0.5f;
 
-            // Top minimalist URL capsule
+            // Top minimalist website capsule
             float pillW = Math.min(w * 0.66f, dp(216));
             float pillH = dp(36);
             r2.set(
@@ -1419,15 +1513,13 @@ public final class OnboardingScreen extends FrameLayout {
 
             text.setTextSize(dp(11.5f));
             text.setColor(blendColors(p.textSecondary, p.accent, sourceAnim));
-            canvas.drawText(
-                    sourceConnected
-                            ? (zh ? "✓  自有片源已接入" : "✓  Source Connected")
-                            : "CloudTV · 网站订阅",
-                    cx,
-                    pillY + dp(4),
-                    text);
+            String status = sourceConnected
+                    ? (zh ? "演示 · 线路已载入" : "Demo · Catalog loaded")
+                    : (zh ? "CloudTV · 网站订阅" : "CloudTV · Website");
+            fitText(status, pillW - dp(16));
+            canvas.drawText(status, cx, pillY + dp(4), text);
 
-            // Vertical animated linear beam connecting URL capsule -> Library Frame
+            // Vertical animated linear beam connecting website capsule -> Library Frame
             float lineTop = pillY + pillH * 0.5f + dp(6);
             float lineBot = frameTop - dp(6);
             stroke.setStrokeWidth(dp(1.4f));
@@ -1489,7 +1581,7 @@ public final class OnboardingScreen extends FrameLayout {
                     h,
                     sourceConnected
                             ? (zh ? "再次轻点重置演示" : "Tap again to reset")
-                            : (zh ? "轻点画布 · 体验接入片源" : "Tap canvas to simulate import"));
+                            : (zh ? "轻点预览网站线路" : "Tap to preview the catalog"));
         }
 
         private void drawAct2DualMotion(Canvas canvas, int w, int h) {
@@ -1614,11 +1706,23 @@ public final class OnboardingScreen extends FrameLayout {
                             : (zh ? "点击任意海报卡片 · 预览双动效" : "Tap a card to preview morph"));
         }
 
+        private float dockWidth(int w) {
+            return Math.min(w * 0.78f, dp(248));
+        }
+
+        private float dockTop(int h) {
+            return Math.min(h * 0.68f, h - dp(96));
+        }
+
+        private float menuBottom(int h) {
+            return dockTop(h) - dp(14) + dp(12) * (1f - dockMenuAnim);
+        }
+
         private void drawAct3DockShortcuts(Canvas canvas, int w, int h) {
-            float dockW = Math.min(w * 0.78f, dp(248));
+            float dockW = dockWidth(w);
             float dockH = dp(44);
             float dockL = (w - dockW) * 0.5f;
-            float dockT = h * 0.68f;
+            float dockT = dockTop(h);
 
             // Floating Dock pill
             r2.set(dockL, dockT, dockL + dockW, dockT + dockH);
@@ -1628,46 +1732,32 @@ public final class OnboardingScreen extends FrameLayout {
             stroke.setColor(withAlpha(p.textTertiary, 0x55));
             canvas.drawRoundRect(r2, dockH * 0.5f, dockH * 0.5f, stroke);
 
-            String[] tabs =
-                    zh
-                            ? new String[] {"发现", "直播", "我的", "设置"}
-                            : new String[] {"Home", "Live", "Lib", "Set"};
+            String[] tabs = zh ? TABS_ZH : TABS_EN;
             float cellW = dockW / 4f;
             float activeCx = dockL + (activeDockTab + 0.5f) * cellW;
             for (int i = 0; i < 4; i++) {
                 float cx = dockL + (i + 0.5f) * cellW;
                 boolean sel = i == activeDockTab;
                 if (sel) {
-                    r2.set(cx - dp(22), dockT + dp(6), cx + dp(22), dockT + dockH - dp(6));
+                    float half = Math.min(dp(26), cellW * 0.5f);
+                    r2.set(cx - half, dockT + dp(6), cx + half, dockT + dockH - dp(6));
                     fill.setColor(p.pillSelectedFill);
                     canvas.drawRoundRect(r2, dp(16), dp(16), fill);
                 }
                 text.setTextSize(dp(11f));
+                fitText(tabs[i], cellW - dp(6));
                 text.setColor(sel ? p.accent : p.textSecondary);
                 canvas.drawText(tabs[i], cx, dockT + dockH * 0.62f, text);
             }
 
             // Floating Quick-Action Popover unfolding right above the active tab
             if (dockMenuAnim > 0.02f) {
-                String[][] menuItems =
-                        zh
-                                ? new String[][] {
-                                    {"切换片源", "搜索", "回到顶部"},
-                                    {"直播频道", "节目单设置", "刷新频道"},
-                                    {"观看历史", "我的收藏", "离线下载"},
-                                    {"切换日夜模式", "播放与画质", "隐私空间"}
-                                }
-                                : new String[][] {
-                                    {"Switch Source", "Search", "Top"},
-                                    {"Channels", "EPG", "Refresh"},
-                                    {"History", "Favorites", "Downloads"},
-                                    {"Day / Night", "Playback", "Privacy"}
-                                };
-                String[] rows = menuItems[activeDockTab % menuItems.length];
-                float menuW = dp(148);
-                float menuH = dp(112);
+                String[] rows = dockMenus[activeDockTab];
+                float menuW = Math.min(w - dp(32), dp(148));
+                float rowH = dp(33);
+                float menuH = rows.length * rowH + dp(12);
                 float mL = Math.max(dp(16), Math.min(w - menuW - dp(16), activeCx - menuW * 0.5f));
-                float mB = dockT - dp(14) + dp(12) * (1f - dockMenuAnim);
+                float mB = menuBottom(h);
                 float mT = mB - menuH;
 
                 r2.set(mL, mT, mL + menuW, mB);
@@ -1677,8 +1767,7 @@ public final class OnboardingScreen extends FrameLayout {
                 stroke.setColor(withAlpha(p.accent, 0x80));
                 canvas.drawRoundRect(r2, dp(16), dp(16), stroke);
 
-                float rowH = (menuH - dp(12)) / 3f;
-                for (int r = 0; r < 3; r++) {
+                for (int r = 0; r < rows.length; r++) {
                     float rt = mT + dp(6) + r * rowH;
                     boolean hov = r == hoveredQuickIdx;
                     if (hov) {
@@ -1687,13 +1776,14 @@ public final class OnboardingScreen extends FrameLayout {
                         canvas.drawRoundRect(r2, dp(10), dp(10), fill);
                     }
                     text.setTextSize(dp(12f));
+                    fitText(rows[r], menuW - dp(20));
                     text.setColor(hov ? p.accent : p.textPrimary);
                     canvas.drawText(rows[r], mL + menuW * 0.5f, rt + rowH * 0.64f, text);
                 }
             }
 
             drawInteractiveHintChip(
-                    canvas, w, h, zh ? "按住底部图标并上下滑动体验" : "Touch & slide dock tabs above");
+                    canvas, w, h, zh ? "按住图标上滑预览" : "Hold a tab and slide up");
         }
 
         private void drawAct4GesturePlayer(Canvas canvas, int w, int h) {
@@ -1760,7 +1850,7 @@ public final class OnboardingScreen extends FrameLayout {
                     canvas,
                     w,
                     h,
-                    zh ? "滑左右调亮度音量 · 按住中间 2.0× 加速" : "Drag sides or hold center for 2.0x");
+                    zh ? "两侧上下滑 · 按住中间加速" : "Slide the sides · Hold for 2×");
         }
 
         private void drawSideMeter(

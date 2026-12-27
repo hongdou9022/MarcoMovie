@@ -19,7 +19,7 @@ final class MobileGroupSeparation{
   String owner=ownerOf(a);long gen=CloudTvSession.get(a).generation();
   if(a.privateMode||owner==null||!owner.matches("[a-f0-9]{64}"))return;
   String[] labels=new String[hits.size()];for(int i=0;i<labels.length;i++)labels[i]=hits.get(i).site.name+" · "+hits.get(i).video.title;
-  new android.app.AlertDialog.Builder(a).setTitle("哪个来源不是同一部？").setItems(labels,(d,i)->{
+  new MobileWebsiteDialog(a).setTitle("哪个来源不是同一部？").setItems(labels,(d,i)->{
    if(a.privateMode||!owner.equals(ownerOf(a))||gen!=CloudTvSession.get(a).generation())return;
    String id=source(hits.get(i));List<String> keys=new ArrayList<>();
    for(MobileSearchPage.Hit other:hits)if(!id.equals(source(other)))keys.add("search.exclude."+owner+"."+pair(id,source(other)));

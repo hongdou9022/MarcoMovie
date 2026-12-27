@@ -10,50 +10,70 @@ final class TvSetupGuide {
 
     enum Page {
         SUBSCRIPTION(
-                "网站订阅", "登录大会员账号", "管理员请登录网页端。电视端使用大会员账号获取订阅线路。",
-                new String[] {"打开「设置 → 账号与设备」", "用已登录的手机扫码，或手动登录", "选择网站线路，返回首页浏览"},
-                "SUBSCRIPTIONS", "Sign in with a VIP account", "Use a VIP account on TV. Admins sign in on the website.",
-                new String[] {"Settings → Account & Devices", "Scan with your signed-in phone or sign in manually", "Choose a catalog and return Home"}),
-        EMBY(
-                "个人媒体库",
-                "连接 Emby",
-                "让你已有的 Emby 媒体库出现在电视上。",
+                "网站订阅", "登录大会员账号", "登录后自动获取网站线路。管理员请在网页上登录。",
                 new String[] {
-                    "设置 → 媒体库与刮削 → 片库视图", "选择「媒体库」→「连接 Emby（在此电视登录）」", "回到该页面后用自己的服务器信息登录"
+                    "打开「设置 → 账号与设备」",
+                    "手动登录，或用已登录的手机扫码",
+                    "手机上选「账号与设备 → 扫码登录电视」"
                 },
-                "YOUR MEDIA LIBRARY",
-                "Connect Emby",
-                "Bring an existing Emby server’s library to your TV.",
+                "SUBSCRIPTIONS", "VIP sign-in", "Sign in to load your website catalog. Admins sign in on the web.",
+                new String[] {
+                    "Open Settings → Account & Devices",
+                    "Sign in on TV or scan with a signed-in phone",
+                    "On your phone, use Account & Devices → Scan to sign in"
+                }),
+        EMBY(
+                "个人媒体库", "连接 Emby", "在电视上浏览自己的 Emby 媒体库。",
+                new String[] {
+                    "打开「设置 → 媒体库与刮削 → 片库视图」",
+                    "选择「媒体库 → 连接 Emby（扫码 / 手动配置）」",
+                    "用同网手机扫码，或选「改为电视手动填写」"
+                },
+                "YOUR MEDIA LIBRARY", "Connect Emby", "Browse your own Emby library on TV.",
                 new String[] {
                     "Settings → Media & Metadata → Library View",
-                    "Media Libraries → Connect Emby",
-                    "Use your own server details there"
+                    "Choose Media Library → Connect Emby",
+                    "Scan on the same Wi-Fi or enter details on TV"
                 }),
         LIVE(
                 "电视频道", "观看直播", "直播频道随网站订阅更新。",
-                new String[] {"登录大会员账号", "在「账号与设备」刷新订阅", "打开「直播」选择可用频道"},
-                "LIVE CHANNELS", "Watch live TV", "Channels come from your website subscription.",
-                new String[] {"Sign in with a VIP account", "Refresh your subscription in Account & Devices", "Open Live and choose a channel"}),
-        NETDISK(
-                "网盘与账号",
-                "配置网盘",
-                "登录入口由订阅源提供；已有 AList 则可单独挂载。",
                 new String[] {
-                    "设置 → 媒体库与刮削 → 网盘与账号", "若订阅提供登录入口，选择对应网盘", "已有 AList：选择「挂载 AList 网盘 / 媒体库」"
+                    "打开「设置 → 账号与设备」",
+                    "登录后选择「刷新订阅和设置」",
+                    "回到首页，打开「直播」选择频道"
                 },
-                "CLOUD DRIVES",
-                "Set up a cloud drive",
-                "Sign-in options depend on your subscription. AList is a separate mount.",
+                "LIVE CHANNELS", "Watch live TV", "Your website subscription supplies the channels.",
                 new String[] {
-                    "Settings → Media & Metadata → Cloud Drives & Accounts",
-                    "Choose a provider if your subscription supports it",
-                    "For AList, use Mount AList Drive"
+                    "Open Settings → Account & Devices",
+                    "Sign in and select Refresh subscription and settings",
+                    "Go Home and choose a channel in Live"
                 }),
-        WEBDAV(
-                "观看历史", "跨设备续播", "登录同一大会员账号后，可同步收藏、历史与播放进度。",
-                new String[] {"打开「设置 → 账号与设备」", "使用与手机相同的账号登录", "打开「我的 → 观看历史」继续播放"},
-                "WATCH HISTORY", "Continue watching", "Your website account keeps favorites, history and progress in sync.",
-                new String[] {"Settings → Account & Devices", "Sign in with the same account as on your phone", "Open My → Watch History to resume"});
+        NETDISK(
+                "网盘与账号", "配置网盘", "优先使用网站授权。未配置的网盘可在本机授权。",
+                new String[] {
+                    "打开「设置 → 媒体库与刮削」",
+                    "在「网盘与账号」查看或授权网盘",
+                    "使用 AList 时，选「挂载 AList 网盘 / 媒体库」"
+                },
+                "CLOUD DRIVES", "Cloud drives", "Website settings take priority. Sign in here for other drives.",
+                new String[] {
+                    "Open Settings → Media & Metadata",
+                    "View or link drives in Drives & Accounts",
+                    "For AList, choose Mount AList Drive / Library"
+                }),
+        WEBSITE_SYNC(
+                "观看历史", "跨设备续播", "网站可同步同一大会员账号的收藏、历史与播放进度。",
+                new String[] {
+                    "打开「设置 → 账号与设备」",
+                    "在各设备登录同一网站账号",
+                    "在「我的 → 观看历史」选择影片续播"
+                },
+                "WATCH HISTORY", "Continue watching", "Your website can sync favorites, history and progress.",
+                new String[] {
+                    "Open Settings → Account & Devices",
+                    "Use the same VIP account on the same website",
+                    "Pick a title in My → Watch History to resume"
+                });
 
         private final String eyebrowZh;
         private final String titleZh;

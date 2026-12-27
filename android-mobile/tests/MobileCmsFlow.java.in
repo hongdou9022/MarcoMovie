@@ -1,0 +1,313 @@
+package com.cloud.movie;
+
+import android.os.SystemClock;
+import java.util.*;
+import java.util.concurrent.*;
+
+// The real controller callbacks run on two deterministic queues. No HTTP or Android process.
+class MainActivity extends AbstractExecutorService {
+    static final ThreadLocal<String> ACTIVE_EXTENSION_SITE_KEY = new ThreadLocal<>();
+    static class Screen { boolean player = true; }
+    final Screen current = new Screen();
+    final MainActivity ui = this, details = this, a = this;
+    final DetailCache detailCache = new DetailCache();
+    final Queue<Runnable> jobs = new ArrayDeque<>();
+    final Cms.Site site = new Cms.Site();
+    final Object config = new Object();
+    MainActivity inlinePlayer = this, player = this;
+    int generation, engineEpoch, playbackResolveSerial, fullscreenPlaybackSession, loadSerial;
+    int launches, failures, requests, choices, grids, position, resumeAt = 73000;
+    long account = 1;
+    boolean closed, privateMode, prepared, historyFallbackInFlight, miniMode, live, cast;
+    int detachments;
+    boolean isLive() { return live; }
+    boolean isCast() { return cast; }
+    Future<?> playbackResolveRequest;
+    MobileHistoryRecovery historyRecovery;
+    WatchHistory.Entry historyFallbackBookmark, playingBookmark;
+    Cms.Video video;
+    Cms.Line activeLine, line;
+    Cms.Episode activeEpisode, episode, opened;
+    String response;
+    Runnable timer;
+
+    MainActivity(int type) throws Exception {
+        site.type = type;
+        site.api = "https://fixture.test/catalog";
+        site.key = "ct@sample@ct_origin";
+        video = Cms.listing(detail("第04集", "1")).videos.get(0);
+        activeLine = line = video.lines.get(0);
+        activeEpisode = episode = line.episodes.get(1);
+        response = detail("EP04", "2");
+        detailCache.put(key(), "stale");
+    }
+    String key() { return engineEpoch + ":" + site.key.length() + ":" + site.key + video.id; }
+    String detail(String label, String version) throws Exception {
+        org.json.JSONObject row = new org.json.JSONObject().put("vod_name", "样本").put("vod_id", "show")
+                .put("vod_year", "2026").put("vod_play_from", "A").put("vod_play_url",
+                "第03集$https://fixture.test/3.mp4#" + label + "$https://fixture.test/movie.m3u8?v=" + version);
+        return new org.json.JSONObject().put("list", new org.json.JSONArray().put(row)).toString();
+    }
+    void history() {
+        WatchHistory.Entry old = historyFallbackBookmark = new WatchHistory.Entry();
+        old.site = site.key; old.id = video.id; old.title = video.title; old.line = line.name;
+        old.episode = episode.name; old.position = 76000; old.duration = 3188000;
+    }
+    public void execute(Runnable r) { jobs.add(r); }
+    public void shutdown() {}
+    public List<Runnable> shutdownNow() { return Collections.emptyList(); }
+    public boolean isShutdown() { return false; }
+    public boolean isTerminated() { return false; }
+    public boolean awaitTermination(long t, TimeUnit unit) { return false; }
+    void post(Runnable r) { jobs.add(r); }
+    void postDelayed(Runnable r, long ms) {
+        if (ms != 4000 || timer != null) throw new AssertionError("deadline");
+        timer = r;
+    }
+    void removeCallbacks(Runnable r) { if (timer == r) timer = null; }
+    void drain() { while (!jobs.isEmpty()) jobs.remove().run(); }
+    boolean isDestroyed() { return false; }
+    boolean isFinishing() { return false; }
+    int libraryHttpStatus() { return 403; }
+    int captureResumePosition() { return resumeAt; }
+    int getCurrentPosition() { return 73000; }
+    int episodeIndex() { return 1; }
+    void toast(String message) {}
+    void markSleepTimerInPlaceSwitch() {}
+    void showGrid(Cms.Line candidate) { grids++; }
+    void chooseEpisodePage(Cms.Line candidate, int page) { grids++; }
+    void choose(Cms.Line candidate, int index, int ms, boolean manual) {
+        if (!manual) throw new AssertionError("manual choice");
+        changeEpisode(site, video, candidate, candidate.episodes.get(index), ms);
+    }
+    void changeEpisode(Cms.Site s, Cms.Video v, Cms.Line target, Cms.Episode ep, int ms) {
+        choices++; opened = ep; position = ms;
+    }
+    /* WATCH */
+    void pick(Cms.Line line, boolean inline) {
+        if (inline) { switchLine(line); return; }
+        boolean isLiveMode = false;
+        /* CONTROLS */
+    }
+    /* SESSION */
+    boolean reject(boolean inline, Cms.Episode ep) {
+        int serial = loadSerial, ticket = generation, sessionId = fullscreenPlaybackSession, what = 2004;
+        boolean rejected = true;
+        boolean[] renewing = {false};
+        MainActivity mp = player, p = player, ready = player;
+        Cms.Site s = site;
+        Cms.Video v = video;
+        Runnable continueInlineError = () -> failures++, continueErrorHandling = continueInlineError;
+        if (inline) {
+            /* INLINE */
+        } else {
+            /* FULL */
+        }
+        return false;
+    }
+}
+class NetdiskStore {
+    static String detectLineDriveKey(Cms.Line line) { return ""; }
+}
+class PlaybackLineRules {
+    static boolean matchesLine(Cms.Line line, String name) { return name.equals(line.rawName()); }
+}
+class CloudTvManagedSites {
+    static boolean matchesStored(Cms.Site site, String key) { return site.key.equals(key); }
+}
+class CloudTvSession {
+    long account;
+    static CloudTvSession get(MainActivity a) {
+        CloudTvSession s = new CloudTvSession(); s.account = a.account; return s;
+    }
+    long generation() { return account; }
+}
+class PlaybackController {
+    static void prepareInPlaceSwitch(MainActivity a, Cms.Line line, Cms.Episode ep) {
+        if (a.activeLine != a.line || a.activeEpisode != a.episode || a.player == null)
+            throw new AssertionError("detached after changing outgoing identity");
+        a.fullscreenPlaybackSession++;
+        a.player = null;
+        a.detachments++;
+    }
+    /* HANDOFF */
+        // Stop at the first recovery action, before dispatching the next resolver.
+    }
+    static String formatTime(int ms) { return String.valueOf(ms); }
+    static void openPlayer(MainActivity a, Cms.Site s, Cms.Video v, Cms.Episode ep) {
+        if (a.site != s || v != a.video) throw new AssertionError("replaced selection");
+        a.launches++; a.opened = ep;
+    }
+}
+class SourceController {
+    MainActivity a;
+    static SourceController engine(MainActivity a, Cms.Site s, TvSearchContext ctx) {
+        SourceController result = new SourceController(); result.a = a; return result;
+    }
+    String detail(String id) {
+        if (!"show".equals(id)) throw new AssertionError("changed video");
+        a.requests++;
+        if (a.response == null) throw new IllegalStateException("offline");
+        return a.response;
+    }
+}
+public final class MobileCmsFlow {
+    static void check(boolean ok, String reason) { if (!ok) throw new AssertionError(reason); }
+    static void renewal(boolean inline, int type) throws Exception {
+        MainActivity a = new MainActivity(type);
+        if (inline) a.history();
+        check(a.reject(inline, a.episode), "renewal");
+        Runnable oldTimer = a.timer;
+        a.drain(); oldTimer.run();
+        check(a.requests == 1 && a.launches == 1 && a.failures == 0 && a.timer == null, "one refresh");
+        check(a.opened != a.activeEpisode && a.opened.url.endsWith("v=2")
+                && a.response.equals(a.detailCache.networkDetail(a.key())), "renewed network response");
+        check(!a.reject(inline, a.opened) && a.resumeAt == 73000, "second rejection");
+        check(!inline || a.historyFallbackBookmark.position == 76000, "checkpoint");
+        for (String invalid : new String[]{"old", "episode", "duplicate", "half", "id", "year", "line",
+                "parser", "unavailable", "timeout", "deadline", "missing ID", "multiple rows"}) {
+            MainActivity b = new MainActivity(type);
+            b.history();
+            if ("missing ID".equals(invalid)) b.response = b.response.replace("show", "");
+            if ("multiple rows".equals(invalid)) {
+                org.json.JSONObject data = new org.json.JSONObject(b.response);
+                org.json.JSONArray rows = data.getJSONArray("list");
+                rows.put(rows.get(0));
+                b.response = data.toString();
+            }
+            if ("old".equals(invalid)) b.response = b.detail("EP04", "1");
+            if ("episode".equals(invalid)) b.response = b.detail("EP05", "2");
+            if ("duplicate".equals(invalid)) b.response = b.response.replace("第03集", "第04集");
+            if ("half".equals(invalid)) b.response = b.detail("第04集 上", "2");
+            if ("id".equals(invalid)) b.response = b.response.replace("show", "other");
+            if ("year".equals(invalid)) b.response = b.response.replace("2026", "2025");
+            if ("line".equals(invalid)) b.response = b.response.replace("\"A\"", "\"B\"");
+            if ("parser".equals(invalid)) b.response = b.response.replace("m3u8", "html");
+            if ("unavailable".equals(invalid)) b.response = null;
+            check(b.reject(inline, b.episode), invalid);
+            if ("timeout".equals(invalid)) {
+                Future<?> request = b.playbackResolveRequest;
+                b.timer.run();
+                check(request.isCancelled(), "cancel HTTP");
+            }
+            if ("deadline".equals(invalid)) SystemClock.now += 4000;
+            b.drain();
+            check(b.launches == 0 && b.failures == 1 && b.timer == null && b.historyFallbackBookmark.position == 76000
+                    && "stale".equals(b.detailCache.networkDetail(b.key())), invalid);
+        }
+        for (int i = 0; i < 8; i++) {
+            MainActivity b = new MainActivity(type);
+            check(b.reject(inline, b.episode), "pending");
+            b.jobs.remove().run();
+            Runnable late = b.jobs.remove();
+            if (i == 0) b.generation++;
+            if (i == 1) b.account++;
+            if (i == 2) b.playbackResolveSerial++;
+            if (i == 3) b.activeEpisode = b.line.episodes.get(0);
+            if (i == 4) b.activeLine = new Cms.Line();
+            if (i == 5) { b.fullscreenPlaybackSession++; b.loadSerial++; }
+            if (i == 6) b.prepared = true;
+            if (i == 7) b.timer.run();
+            late.run(); late.run();
+            check(b.launches == 0 && b.timer == null && b.failures == (i == 7 ? 1 : 0), "late " + i);
+        }
+        MainActivity c = new MainActivity(type);
+        c.video.lines.add(0, Cms.listing(c.response).videos.get(0).lines.get(0));
+        check(!c.reject(inline, c.episode), "duplicate original line");
+        c.video.lines.remove(0);
+        c.activeLine.episodes.add(0, Cms.listing(c.response).videos.get(0).lines.get(0).episodes.get(1));
+        check(!c.reject(inline, c.episode) && c.jobs.isEmpty(), "duplicate original episode");
+        c.activeLine.episodes.remove(0);
+        Cms.Video detail = Cms.listing(c.response).videos.get(0);
+        Cms.Episode renewed = detail.lines.get(0).episodes.get(1);
+        String fresh = renewed.url;
+        renewed.url = c.episode.url + "#section";
+        check(MobileCmsRenewal.renewed(c.video, c.line, c.episode, detail, null) == null, "fragment only");
+        renewed.url = fresh;
+        c.episode.media.put("episode_id", "first");
+        renewed.media.put("episodeId", "other");
+        check(MobileCmsRenewal.renewed(c.video, c.line, c.episode, detail, null) == null, "conflicting ID");
+        renewed.media.put("episodeId", "first");
+        check(MobileCmsRenewal.renewed(c.video, c.line, c.episode, detail, null) == renewed, "stable ID");
+        c.episode.media.put("file_id", "cut-a");
+        renewed.media.put("fileId", "cut-b");
+        check(MobileCmsRenewal.renewed(c.video, c.line, c.episode, detail, null) == null,
+                "CT68 same episode ID must not hide a changed file ID");
+        renewed.media.put("fileId", "cut-a");
+        check(MobileCmsRenewal.renewed(c.video, c.line, c.episode, detail, null) == renewed,
+                "CT68 matching file and episode IDs");
+        detail.lines.add(detail.lines.get(0));
+        check(MobileCmsRenewal.renewed(c.video, c.line, c.episode, detail, null) == null, "duplicate fresh line");
+        for (int http : new int[]{0, 401, 404, 410, 429, 503}) {
+            check(!MobileCmsRenewal.start(c, c.site, c.video, c.episode, 2004, http,
+                    false, () -> true, () -> c.failures++), "not a 403");
+        }
+        check(!MobileCmsRenewal.start(c, c.site, c.video, c.episode, 2004, 403,
+                true, () -> true, () -> c.failures++), "already prepared");
+        c.history();
+        c.historyRecovery = new MobileHistoryRecovery(c.historyFallbackBookmark, c.config, false, 0, 1, 0, 0);
+        check(!c.reject(inline, c.episode) && c.jobs.isEmpty(), "do not extend alternative budget");
+    }
+    static void manual(boolean inline) throws Exception {
+        MainActivity a = new MainActivity(1);
+        a.prepared = true;
+        for (String label : new String[]{"第05集", "第04集 上", "第04集 预告", "S02E04"}) {
+            Cms.Line target = Cms.listing(a.detail(label, "2")).videos.get(0).lines.get(0);
+            target.episodes.remove(0);
+            a.pick(target, inline);
+            check(a.choices == 0, label);
+        }
+        Cms.Line b = Cms.listing(a.response).videos.get(0).lines.get(0);
+        b.name = "B"; b.rawName = "预告";
+        b.episodes.get(0).url = "different-03";
+        b.episodes.get(1).name = "第04集";
+        a.video.lines.add(b);
+        a.pick(b, inline);
+        check(a.choices == 0 && a.grids == 5, "preview behind alias B");
+        b.rawName = "普通";
+        Collections.reverse(b.episodes);
+        a.pick(b, inline);
+        check(a.choices == 1 && a.opened == b.episodes.get(0) && a.position == 73000, "same episode");
+        a.prepared = false;
+        a.inlinePlayer = a.player = null;
+        a.history();
+        a.pick(b, inline);
+        check(a.choices == 2 && a.position == 73000 && a.historyFallbackBookmark.position == 76000,
+                "manual same-episode switch after a failed launch without a decoder");
+        if (inline) {
+            a.activeEpisode = a.line.episodes.get(0);
+            a.pick(b, true);
+            check(a.position == 0, "do not borrow another episode's pending position");
+        }
+    }
+    static void handoff() throws Exception {
+        MainActivity a = new MainActivity(1);
+        Cms.Line next = Cms.listing(a.response).videos.get(0).lines.get(0);
+        Cms.Episode target = next.episodes.get(1);
+        PlaybackController.resolveWithinRequest(a, a.site, a.video, next, target);
+        check(a.detachments == 0, "inline owner handles its own cleanup");
+        a.inlinePlayer = null;
+        PlaybackController.resolveWithinRequest(a, a.site, a.video, a.line, a.episode);
+        check(a.detachments == 0, "same selection is not a hop");
+        a.live = true;
+        PlaybackController.resolveWithinRequest(a, a.site, a.video, next, target);
+        a.live = false;
+        a.cast = true;
+        PlaybackController.resolveWithinRequest(a, a.site, a.video, next, target);
+        check(a.detachments == 0, "live and cast own their outputs");
+        a.cast = false;
+        PlaybackController.resolveWithinRequest(a, a.site, a.video, next, target);
+        PlaybackController.resolveWithinRequest(a, a.site, a.video, next, target);
+        check(a.detachments == 1 && a.player == null && a.fullscreenPlaybackSession == 1
+                && a.resumeAt == 73000, "retire fullscreen once even if resolution never completes");
+    }
+
+    public static void main(String[] args) throws Exception {
+        handoff();
+        for (boolean inline : new boolean[]{true, false}) {
+            for (int type : new int[]{0,1}) renewal(inline, type);
+            manual(inline);
+        }
+        System.out.println("PASS mobile CT61 CMS renewal, timeout, stale callbacks and manual line controls");
+    }
+}

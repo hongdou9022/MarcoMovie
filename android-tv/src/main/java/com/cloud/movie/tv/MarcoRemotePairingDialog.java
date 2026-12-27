@@ -4,12 +4,16 @@ import android.content.DialogInterface;
 import android.graphics.Bitmap;
 import android.graphics.Color;
 import android.graphics.drawable.GradientDrawable;
+import android.text.InputFilter;
+import android.text.TextUtils;
 import android.view.Gravity;
 import android.view.View;
 import android.widget.Button;
+import android.widget.EditText;
 import android.widget.ImageView;
 import android.widget.LinearLayout;
 import android.widget.TextView;
+import com.cloud.movie.tv.MarcoRemoteServer.PairedClient;
 import java.util.List;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.TimeUnit;
@@ -31,6 +35,8 @@ final class MarcoRemotePairingDialog {
     private AppDialog dashboardDialog;
     private AppDialog qrDialog;
     private AppDialog devicesDialog;
+    private AppDialog deviceAction;
+    private boolean savingNote;
     private AppDialog approvalDialog;
     private Runnable countdownTicker;
 
@@ -43,6 +49,7 @@ final class MarcoRemotePairingDialog {
         return isShowing(dashboardDialog)
                 || isShowing(qrDialog)
                 || isShowing(devicesDialog)
+                || isShowing(deviceAction)
                 || isShowing(approvalDialog);
     }
 
@@ -52,6 +59,8 @@ final class MarcoRemotePairingDialog {
         approvalDialog = null;
         dismissQuietly(qrDialog);
         qrDialog = null;
+        dismissQuietly(deviceAction);
+        deviceAction = null;
         dismissQuietly(devicesDialog);
         devicesDialog = null;
         dismissQuietly(dashboardDialog);
@@ -305,7 +314,7 @@ final class MarcoRemotePairingDialog {
         dismissQuietly(devicesDialog);
 
         List<MarcoRemoteServer.PairedClient> clients = manager.listPairedClients();
-        String activeId = manager.getActiveClientId();
+        TvPairNotes notes = manager.pairNotes();
 
         LinearLayout panel = a.vertical();
         if (clients.isEmpty()) {
@@ -313,20 +322,13 @@ final class MarcoRemotePairingDialog {
             empty.setPadding(0, a.dp(8), 0, a.dp(8));
             panel.addView(empty);
         } else {
-            for (final MarcoRemoteServer.PairedClient c : clients) {
-                boolean isOnline = c.clientId.equals(activeId);
-                String label = c.clientName + (isOnline ? "（当前已连接）" : "") + "  ·  点击撤销授权";
-                Button rowBtn =
-                        a.navButton(
-                                label,
-                                "marco-remote-revoke-" + c.clientId,
-                                new Runnable() {
-                                    @Override
-                                    public void run() {
-                                        confirmRevokeSingle(c);
-                                    }
-                                });
-                addActionRow(panel, rowBtn);
+            for (PairedClient c : clients) {
+                Button row = a.navButton(rowLabel(notes, c), "marco-remote-device-" + c.localPairId,
+                        () -> showDeviceMenu(notes, c));
+                row.setSingleLine(false);
+                row.setMaxLines(2);
+                row.setEllipsize(TextUtils.TruncateAt.END);
+                addActionRow(panel, row);
             }
         }
 
@@ -346,7 +348,7 @@ final class MarcoRemotePairingDialog {
                     new DialogInterface.OnClickListener() {
                         @Override
                         public void onClick(DialogInterface d, int w) {
-                            confirmRevokeAll();
+                            confirmRevokeAll(notes, clients);
                         }
                     });
         }
@@ -363,40 +365,125 @@ final class MarcoRemotePairingDialog {
         dialog.show();
     }
 
-    private void confirmRevokeSingle(final MarcoRemoteServer.PairedClient client) {
-        new AppDialog.Builder(a)
-                .setTitle("撤销手机授权")
-                .setMessage("确定撤销「" + client.clientName + "」的遥控权限吗？撤销后该手机将立即断开，需重新扫码配对。")
-                .setPositiveButton(
-                        "确认撤销",
-                        new DialogInterface.OnClickListener() {
-                            @Override
-                            public void onClick(DialogInterface d, int w) {
-                                manager.revokeClient(client.clientId);
-                                a.toast("已撤销「" + client.clientName + "」的授权");
-                                showPairedDevicesDialog();
-                            }
-                        })
-                .setNegativeButton("取消", null)
-                .show();
+    private String rowLabel(TvPairNotes notes, PairedClient client) {
+        return (client.clientId.equals(manager.getActiveClientId()) ? "已连接 · " : "")
+                + notes.label(client);
     }
 
-    private void confirmRevokeAll() {
-        new AppDialog.Builder(a)
-                .setTitle("清空全部已配对手机")
-                .setMessage("确定清空全部已配对手机吗？所有手机将立即失去连接权限，需重新扫码。")
-                .setPositiveButton(
-                        "全部清空",
-                        new DialogInterface.OnClickListener() {
-                            @Override
-                            public void onClick(DialogInterface d, int w) {
-                                manager.revokeAllClients();
-                                a.toast("已清空全部已配对手机");
-                                showPairedDevicesDialog();
-                            }
-                        })
+    private boolean validSelection(TvPairNotes notes, PairedClient client) {
+        if (a.isFinishing() || a.isDestroyed() || !a.foreground || !notes.current()) return false;
+        if (notes.paired(client)) return true;
+        a.toast("配对已变更，请重新选择");
+        showPairedDevicesDialog();
+        return false;
+    }
+
+    private void showDeviceAction(AppDialog.Builder builder) {
+        AppDialog dialog = builder.create();
+        dialog.setOnDismissListener(d -> {
+            if (deviceAction == dialog) deviceAction = null;
+        });
+        deviceAction = dialog;
+        dialog.show();
+    }
+
+    private void showDeviceMenu(TvPairNotes notes, PairedClient client) {
+        if (!validSelection(notes, client)) return;
+        if (!notes.canEdit()) {
+            confirmRevokeSingle(notes, client);
+            return;
+        }
+        showDeviceAction(new AppDialog.Builder(a)
+                .setTitle("管理已配对手机")
+                .setMessage(notes.label(client))
+                .setItems(new String[] {"编辑本机备注", "撤销授权"}, (d, index) -> {
+                    if (!validSelection(notes, client)) return;
+                    if (index == 0) editNote(notes, client);
+                    else confirmRevokeSingle(notes, client);
+                })
+                .setNegativeButton("返回", null));
+    }
+
+    private void editNote(TvPairNotes notes, PairedClient client) {
+        if (savingNote) {
+            a.toast("正在保存，请稍后重试");
+            return;
+        }
+        EditText input = new EditText(a);
+        input.setSingleLine(true);
+        input.setTextColor(MainActivity.WHITE);
+        input.setHintTextColor(MainActivity.MUTED);
+        input.setHint("输入备注（最多 " + TvPairNotes.LIMIT + " 字）");
+        input.setFilters(new InputFilter[] {new InputFilter.LengthFilter(TvPairNotes.LIMIT)});
+        input.setText(notes.read(client));
+        input.setSelection(input.length());
+        AppDialog.Builder editor = new AppDialog.Builder(a)
+                .setTitle("编辑本机备注")
+                .setMessage("尾号 " + notes.identifier(client) + " · 原名："
+                        + TvPairNotes.clean(client.clientName, 64)
+                        + "\n仅在本机当前网站和账号下显示，留空保存可清空备注。")
+                .setView(input)
                 .setNegativeButton("取消", null)
-                .show();
+                .setPositiveButton("保存", (d, w) -> saveNote(notes, client, input.getText().toString()));
+        if (input.length() != 0) {
+            editor.setNeutralButton("清空备注", (d, w) -> saveNote(notes, client, ""));
+        }
+        showDeviceAction(editor);
+    }
+
+    private void saveNote(TvPairNotes notes, PairedClient client, String input) {
+        if (savingNote || !validSelection(notes, client)) return;
+        AppDialog list = devicesDialog;
+        savingNote = true;
+        a.worker.execute(() -> {
+            boolean saved = notes.save(client, input);
+            a.ui.post(() -> {
+                savingNote = false;
+                if (devicesDialog != list || !isShowing(list) || !validSelection(notes, client)) return;
+                if (!saved) {
+                    a.toast("备注保存失败，请重试");
+                    return;
+                }
+                Button row = list.getWindow().getDecorView().findViewWithTag(
+                        "marco-remote-device-" + client.localPairId);
+                if (row != null) row.setText(rowLabel(notes, client));
+                a.toast(notes.read(client).isEmpty() ? "已清空本机备注" : "已保存本机备注");
+            });
+        });
+    }
+
+    private void confirmRevokeSingle(TvPairNotes notes, PairedClient client) {
+        showDeviceAction(new AppDialog.Builder(a)
+                .setTitle("撤销手机授权")
+                .setMessage("确定撤销「" + notes.label(client)
+                        + "」的遥控权限吗？该手机将立即断开，备注会清除，需重新扫码配对。")
+                .setPositiveButton("确认撤销", (d, w) -> {
+                    if (!validSelection(notes, client)) return;
+                    manager.revokeClient(client.clientId);
+                    a.toast("已撤销手机授权");
+                    showPairedDevicesDialog();
+                })
+                .setDefaultFocusButton(DialogInterface.BUTTON_NEGATIVE)
+                .setNegativeButton("取消", null));
+    }
+
+    private void confirmRevokeAll(TvPairNotes notes, List<PairedClient> clients) {
+        showDeviceAction(new AppDialog.Builder(a)
+                .setTitle("清空全部已配对手机")
+                .setMessage("确定清空全部已配对手机及其备注吗？所有手机将立即失去连接权限，需重新扫码。")
+                .setPositiveButton("全部清空", (d, w) -> {
+                    if (!notes.current() || !a.foreground || a.isFinishing() || a.isDestroyed()) return;
+                    for (PairedClient c : clients) if (!validSelection(notes, c)) return;
+                    if (clients.size() != manager.listPairedClients().size()) {
+                        showPairedDevicesDialog();
+                        return;
+                    }
+                    manager.revokeAllClients();
+                    a.toast("已清空全部已配对手机");
+                    showPairedDevicesDialog();
+                })
+                .setDefaultFocusButton(DialogInterface.BUTTON_NEGATIVE)
+                .setNegativeButton("取消", null));
     }
 
     /**

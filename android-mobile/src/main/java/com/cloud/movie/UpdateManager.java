@@ -118,28 +118,21 @@ final class UpdateManager {
     }
 
     final Connector connector;
+    private final String[] supportedAbis;
     final SpaceProvider spaceProvider;
     final ApkVerifier apkVerifier;
     final PackageEnv packageEnv;
 
     private UpdateManager(Context c) {
-        this(
-                c,
-                c.getSharedPreferences("updates", 0),
-                UpdateManager::open,
-                File::getUsableSpace,
-                UpdateManager::verifyApk,
-                SYSTEM_ENV);
+        this(c, c.getSharedPreferences("updates", 0), UpdateManager::open);
     }
 
     UpdateManager(Context c, SharedPreferences preferences, Connector connection) {
-        this(
-                c,
-                preferences,
-                connection,
-                File::getUsableSpace,
-                UpdateManager::verifyApk,
-                SYSTEM_ENV);
+        this(c, preferences, connection, Build.SUPPORTED_ABIS);
+    }
+
+    UpdateManager(Context c, SharedPreferences preferences, Connector connection, String[] abis) {
+        this(c, preferences, connection, File::getUsableSpace, UpdateManager::verifyApk, SYSTEM_ENV, abis);
     }
 
     UpdateManager(
@@ -158,6 +151,13 @@ final class UpdateManager {
             SpaceProvider space,
             ApkVerifier verifier,
             PackageEnv env) {
+        this(c, preferences, connection, space, verifier, env, Build.SUPPORTED_ABIS);
+    }
+
+    private UpdateManager(
+            Context c, SharedPreferences preferences, Connector connection,
+            SpaceProvider space, ApkVerifier verifier, PackageEnv env, String[] abis) {
+        supportedAbis = abis;
         context = c;
         prefs = preferences;
         connector = connection;
@@ -165,45 +165,68 @@ final class UpdateManager {
         apkVerifier = verifier != null ? verifier : UpdateManager::verifyApk;
         packageEnv = env != null ? env : SYSTEM_ENV;
         int code = packageEnv.installedCode(c), old = prefs.getInt("installed_code", code);
+        if (code == Integer.MAX_VALUE) {
+            message = "无法读取当前版本，请稍后重试";
+            return;
+        }
+        if (prefs.contains("metadata")) {
+            try {
+                available = new Release(new JSONObject(prefs.getString("metadata", "")), channel(), mobileEdition());
+            } catch (PackageStateUnavailable retry) {
+                message = retry.getMessage();
+                return;
+            } catch (Exception malformed) {
+                available = null;
+            }
+            if (available == null || !supportsAbi(available) || available.code <= code
+                    || available.minSdk > packageEnv.sdkInt()) clearOffer();
+        } else if (code > old) {
+            clearOffer();
+        }
         if (code > old) {
+            // An intermediate manual install may leave a newer download in progress.
+            if (available != null) {
+                File partial = new File(folder(), "release.part");
+                if (!available.sha.equals(prefs.getString("partial_sha", ""))
+                        || !partial.isFile() || partial.length() == 0 || partial.length() > available.size) {
+                    prefs.edit().remove("partial_sha").apply();
+                    partial.delete();
+                }
+                if (!available.sha.equals(prefs.getString("download_sha", ""))
+                        || !apk().isFile() || apk().length() != available.size) {
+                    prefs.edit().remove("download_sha").apply();
+                    apk().delete();
+                }
+            }
             prefs.edit()
                     .putString(
                             "result",
                             "已升级至 " + packageEnv.installedVersion(context) + "。" + bridgeNote())
-                    .remove("download_sha")
-                    .remove("partial_sha")
                     .remove("pending_code")
-                    .remove("metadata")
                     .remove("last_attempt")
                     .apply();
-            apk().delete();
-            new File(folder(), "release.part").delete();
         } else if (prefs.contains("pending_code"))
             prefs.edit()
                     .putString("result", "上次安装未完成，当前版本仍可使用。可重新选择安装。")
                     .remove("pending_code")
                     .apply();
         prefs.edit().putInt("installed_code", code).apply();
-        try {
-            available =
-                    new Release(
-                            new JSONObject(prefs.getString("metadata", "")),
-                            channel(),
-                            mobileEdition());
-        } catch (Exception ignored) {
-        }
-        if (available != null
-                && (available.code <= code || available.minSdk > packageEnv.sdkInt())) {
-            available = null;
-            prefs.edit().remove("metadata").apply();
-        }
         checkState = available != null ? CHECK_UPDATE_AVAILABLE : CHECK_IDLE;
         message = prefs.getString("result", "尚未检查更新");
     }
 
+    private boolean supportsAbi(Release release) {
+        return Arrays.asList(supportedAbis).contains(release.abi);
+    }
+
+    private static long packageCode(PackageInfo info) {
+        return Build.VERSION.SDK_INT >= 28 ? info.getLongVersionCode() : info.versionCode;
+    }
+
     static int installedCode(Context c) {
         try {
-            return c.getPackageManager().getPackageInfo(c.getPackageName(), 0).versionCode;
+            long code = packageCode(c.getPackageManager().getPackageInfo(c.getPackageName(), 0));
+            return code > 0 && code < Integer.MAX_VALUE ? (int) code : Integer.MAX_VALUE;
         } catch (Exception e) {
             return Integer.MAX_VALUE;
         }
@@ -213,19 +236,26 @@ final class UpdateManager {
         return packageEnv.mobileEdition(context);
     }
 
-    private static boolean mobileEdition(Context context) {
-        try {
-            android.content.pm.ApplicationInfo info =
-                    context.getPackageManager()
-                            .getApplicationInfo(
-                                    context.getPackageName(), PackageManager.GET_META_DATA);
-            return UpdatePolicy.mobileEdition(
-                    info.metaData == null
-                            ? null
-                            : info.metaData.getString("com.cloud.movie.EDITION"));
-        } catch (PackageManager.NameNotFoundException e) {
-            throw new IllegalStateException("无法识别安装版本", e);
+    static final class PackageStateUnavailable extends IllegalStateException {
+        PackageStateUnavailable(Exception cause) {
+            super("系统暂时无法读取应用信息，请稍后重试", cause);
         }
+    }
+
+    private static boolean mobileEdition(Context context) {
+        ApplicationInfo info;
+        try {
+            info = context.getPackageManager().getApplicationInfo(
+                    context.getPackageName(), PackageManager.GET_META_DATA);
+        } catch (PackageManager.NameNotFoundException | RuntimeException e) {
+            throw new PackageStateUnavailable(e);
+        }
+        if (info == null) throw new PackageStateUnavailable(null);
+        if (!"com.cloud.movie".equals(context.getPackageName())
+                || info.metaData == null
+                || !"mobile".equals(info.metaData.getString("com.cloud.movie.EDITION")))
+            throw new IllegalStateException("无法识别安装版本");
+        return true;
     }
 
     String channel() {
@@ -313,6 +343,7 @@ final class UpdateManager {
         if (busy || !Arrays.asList("stable", "preview").contains(value)) return false;
         prefs.edit()
                 .putString("channel", value)
+                .remove("pending_code")
                 .remove("metadata")
                 .remove("download_sha")
                 .remove("last_attempt")
@@ -379,17 +410,20 @@ final class UpdateManager {
                         JSONObject data = readRelease(channel);
                         Release r = new Release(data, channel, mobileEdition());
                         if (cancel) throw new InterruptedIOException();
-                        if (!UpdatePolicy.newer(r.code, packageEnv.installedCode(context))) {
+                        int installed = packageEnv.installedCode(context);
+                        if (installed == Integer.MAX_VALUE) throw new IOException("installed version");
+                        if (!UpdatePolicy.newer(r.code, installed)) {
                             clearOffer();
                             recordCheckOutcome(CHECK_UP_TO_DATE, startRouteGen);
                             message =
                                     "当前已是最新版本（本机 "
                                             + packageEnv.installedVersion(context)
                                             + "）";
-                        } else if (r.minSdk > packageEnv.sdkInt()) {
+                        } else if (!supportsAbi(r) || r.minSdk > packageEnv.sdkInt()) {
                             clearOffer();
                             recordCheckOutcome(CHECK_INCOMPATIBLE, startRouteGen);
-                            message = "发现新版，但其系统版本要求不适合本机，已停止下载";
+                            message = !supportsAbi(r) ? "新版不支持当前设备架构，已停止下载"
+                                    : "发现新版，但其系统版本要求不适合本机，已停止下载";
                         } else {
                             available = r;
                             recordCheckOutcome(CHECK_UPDATE_AVAILABLE, startRouteGen);
@@ -418,7 +452,8 @@ final class UpdateManager {
                         }
                     } catch (Exception e) {
                         recordFailureIfNoOffer(startRouteGen);
-                        message = "检查或下载失败，请检查网络后重试；现有版本仍可使用";
+                        message = e instanceof PackageStateUnavailable ? e.getMessage()
+                                : "检查或下载失败，请检查网络后重试；现有版本仍可使用";
                         AppLog.w("UpdateManager", "Check failed", e);
                     } finally {
                         synchronized (UpdateManager.this) {
@@ -459,7 +494,8 @@ final class UpdateManager {
                     } catch (InterruptedIOException e) {
                         message = cancel ? "下载已取消" : "下载超时，已保留进度，可再次下载继续";
                     } catch (Exception e) {
-                        message = "下载或校验失败，未安装。请重试或从官方发布页下载";
+                        message = e instanceof PackageStateUnavailable ? e.getMessage()
+                                : "下载或校验失败，未安装。请重试或从官方发布页下载";
                         AppLog.w("UpdateManager", "Download failed", e);
                     } finally {
                         synchronized (UpdateManager.this) {
@@ -473,8 +509,9 @@ final class UpdateManager {
 
     private void clearOffer() {
         available = null;
-        prefs.edit().remove("metadata").remove("download_sha").apply();
+        prefs.edit().remove("metadata").remove("download_sha").remove("partial_sha").apply();
         apk().delete();
+        new File(folder(), "release.part").delete();
     }
 
     void cancel() {
@@ -520,6 +557,8 @@ final class UpdateManager {
                 try {
                     apkVerifier.verify(context, part, r);
                     valid = true;
+                } catch (PackageStateUnavailable retry) {
+                    throw retry;
                 } catch (Exception e) {
                     failure = e;
                     if (!part.delete()) throw new IOException("discard invalid APK", e);
@@ -562,6 +601,8 @@ final class UpdateManager {
                         try {
                             apkVerifier.verify(context, part, r);
                             valid = true;
+                        } catch (PackageStateUnavailable retry) {
+                            throw retry;
                         } catch (Exception e) {
                             failure = e;
                             if (!part.delete()) throw new IOException("discard invalid APK", e);
@@ -663,21 +704,44 @@ final class UpdateManager {
         return conn.getContentLength();
     }
 
+    File verifiedDownload(Release release) throws Exception {
+        if (release == null || release != available || !supportsAbi(release)
+                || !(release.preview ? "preview" : "stable").equals(channel()))
+            throw new IOException("update changed");
+        File file = apk();
+        try {
+            verifyApk(context, file, release);
+            return file;
+        } catch (PackageStateUnavailable retry) {
+            throw retry;
+        } catch (Exception invalid) {
+            // Leave the offer available, but make the next action a fresh download.
+            prefs.edit().remove("download_sha").remove("pending_code").apply();
+            file.delete();
+            throw invalid;
+        }
+    }
+
     static void verifyApk(Context c, File file, Release r) throws Exception {
         if (file.length() != r.size || !sha(file).equals(r.sha)) throw new IOException("digest");
-        PackageManager pm = c.getPackageManager();
         int flags =
                 Build.VERSION.SDK_INT >= 28
                         ? PackageManager.GET_SIGNING_CERTIFICATES | PackageManager.GET_SIGNATURES
                         : PackageManager.GET_SIGNATURES;
-        PackageInfo next =
-                pm.getPackageArchiveInfo(
-                        file.getAbsolutePath(), flags | PackageManager.GET_META_DATA);
-        PackageInfo current = pm.getPackageInfo(c.getPackageName(), flags);
+        PackageInfo current, next;
+        try {
+            PackageManager pm = c.getPackageManager();
+            current = pm.getPackageInfo(c.getPackageName(), flags);
+            next = pm.getPackageArchiveInfo(file.getAbsolutePath(), flags | PackageManager.GET_META_DATA);
+        } catch (PackageManager.NameNotFoundException | RuntimeException e) {
+            throw new PackageStateUnavailable(e);
+        }
+        if (current == null) throw new PackageStateUnavailable(null);
         if (next == null
                 || !c.getPackageName().equals(next.packageName)
-                || next.versionCode != r.code
-                || next.versionCode <= current.versionCode
+                || packageCode(next) != r.code
+                || packageCode(current) <= 0
+                || packageCode(next) <= packageCode(current)
                 || !r.version.equals(next.versionName)
                 || next.applicationInfo == null
                 || (Build.VERSION.SDK_INT >= 24
@@ -692,19 +756,22 @@ final class UpdateManager {
                                         "com.cloud.movie.EDITION"));
         if (nextMobile != mobileEdition(c)) throw new IOException("安装包类型不匹配");
         Set<String> a = packageSignatures(current), b = packageSignatures(next);
-        if (a.isEmpty() || !a.equals(b)) throw new IOException("signer");
+        if (a.isEmpty()) throw new PackageStateUnavailable(null);
+        if (!a.equals(b)) throw new IOException("signer");
+        UpdatePolicy.verifyNativeAbi(file, r.abi);
     }
 
     @SuppressWarnings("deprecation")
     private static Set<String> packageSignatures(PackageInfo info) {
         if (info == null) return Collections.emptySet();
-        if (Build.VERSION.SDK_INT >= 28 && info.signingInfo != null) {
-            android.content.pm.Signature[] certs =
-                    info.signingInfo.hasMultipleSigners()
-                            ? info.signingInfo.getApkContentsSigners()
-                            : info.signingInfo.getSigningCertificateHistory();
-            Set<String> modern = signatures(certs);
-            if (!modern.isEmpty()) return modern;
+        if (Build.VERSION.SDK_INT >= 28) {
+            if (info.signingInfo == null) return Collections.emptySet();
+            if (info.signingInfo.hasMultipleSigners())
+                return signatures(info.signingInfo.getApkContentsSigners());
+            android.content.pm.Signature[] history = info.signingInfo.getSigningCertificateHistory();
+            // CloudTV requires the exact current signer, even if old certificates overlap.
+            if (history == null || history.length == 0) return Collections.emptySet();
+            return Collections.singleton(history[history.length - 1].toCharsString());
         }
         return signatures(info.signatures);
     }
@@ -767,15 +834,13 @@ final class UpdateManager {
         throw new IOException("redirect limit");
     }
 
-    JSONObject readRelease(String channel) throws Exception {
+    private JSONObject readRelease(String channel) throws Exception {
         Exception failure = null;
         boolean mobile = mobileEdition();
         for (String address : UpdatePolicy.feeds(channel, mobile)) {
             if (cancel) throw new InterruptedIOException();
             try {
-                JSONObject data = new JSONObject(new String(readFeed(address), "UTF-8"));
-                new Release(data, channel, mobile);
-                return data;
+                return new JSONObject(new String(readFeed(address), "UTF-8"));
             } catch (Exception e) {
                 failure = e;
                 if (cancel) throw new InterruptedIOException();

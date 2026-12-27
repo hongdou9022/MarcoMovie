@@ -19,6 +19,13 @@ public final class LiveCatalog {
         public String owner = "当前订阅";
         private String feedKey = "";
         private String websiteKey = "";
+        Cms.Config subscription;
+        String playlistDigest = "";
+
+        // The explicit website selection survives an edit. A confirmed tune belongs to one playlist.
+        String playbackKey() {
+            return playlistDigest.isEmpty() ? selectionKey() : playlistDigest;
+        }
 
         public String selectionKey() {
             return websiteKey.isEmpty() ? legacySelectionKey() : websiteKey;
@@ -47,6 +54,8 @@ public final class LiveCatalog {
             c.owner = owner;
             c.feedKey = feedKey;
             c.websiteKey = websiteKey;
+            c.subscription = subscription;
+            c.playlistDigest = playlistDigest;
             c.timeoutMs = timeoutMs;
             c.inline = inline;
             c.plugin = plugin;
@@ -79,6 +88,7 @@ public final class LiveCatalog {
     }
 
     public static final class Catalog {
+        int missingSources;
         final Map<String, String> epgHeaders = new LinkedHashMap<>();
         public String origin = "";
         public boolean mergedSingleSource = false;
@@ -129,7 +139,8 @@ public final class LiveCatalog {
 
     private static void collectEpgUrls(String raw, String origin, Set<String> out) {
         if (raw == null || raw.trim().isEmpty()) return;
-        for (String part : raw.split("[,\\s]+")) {
+        // A catalogue can also name a relative mirror after a comma.
+        for (String part : raw.split("(?i),\\s*(?=https?://|\\.{0,2}/)|\\s+")) {
             String candidate = part.trim();
             if (candidate.isEmpty()) continue;
             if (!Cms.isHttp(candidate)
@@ -395,8 +406,13 @@ public final class LiveCatalog {
             if (failure instanceof java.net.SocketTimeoutException) return "请求直播列表超时，请重试或切换直播源";
             if (failure instanceof javax.net.ssl.SSLException) return "直播源安全连接失败，请检查设备时间和证书";
             if (failure instanceof java.net.ConnectException) return "无法连接直播源，请检查地址和端口";
+            if ("响应只包含部分内容".equals(message)) return "直播源只返回部分内容，请刷新重试";
+            if ("频道地址缺失".equals(message)) return "直播列表缺少频道播放地址，请刷新或检查来源";
+            if (failure instanceof java.nio.charset.CharacterCodingException
+                    || "直播列表字符编码不受支持".equals(message)) return "直播列表字符编码无效，请检查来源";
+            if (failure instanceof NoResponse) return "收到直播源响应前连接已中断，请重试或切换直播源";
             if (isShortResponse(failure)) return "直播源返回的列表不完整，请刷新重试";
-            if (failure instanceof java.util.zip.ZipException) return "直播列表解压失败，请检查来源格式";
+            if (failure instanceof java.util.zip.ZipException) return "直播列表压缩格式错误或数据不完整，请刷新重试";
             if (failure instanceof java.net.ProtocolException) return "直播源响应协议异常，请检查来源";
             if (failure instanceof java.io.InterruptedIOException) return "读取直播列表中断，请刷新重试";
             if (failure instanceof java.net.SocketException) return "直播源连接中断，请稍后重试";
@@ -408,6 +424,143 @@ public final class LiveCatalog {
             if (failure instanceof org.json.JSONException) return "无法解析直播列表，请检查格式";
         }
         return "请检查网络或直播源配置，也可以切换到其他源。";
+    }
+
+    // No Android dependency for the standalone playlist and XMLTV readers. Check DEBUG
+    // at emission time, including after the operator restores the original tag level.
+    static final class Diagnostics {
+        private static final String TAG = "CloudTVLive";
+        private static final java.lang.reflect.Method enabled, debug;
+        static {
+            java.lang.reflect.Method check = null, print = null;
+            try {
+                Class<?> log = Class.forName("android.util.Log");
+                check = log.getMethod("isLoggable", String.class, int.class);
+                print = log.getMethod("d", String.class, String.class);
+            } catch (ReflectiveOperationException unavailable) {
+                // Pure Java host; keep diagnostics off.
+            }
+            enabled = check;
+            debug = print;
+        }
+
+        static boolean active() {
+            try {
+                return debug != null && Boolean.TRUE.equals(enabled.invoke(null, TAG, 3));
+            } catch (ReflectiveOperationException unavailable) {
+                return false;
+            }
+        }
+
+        private static void write(String message) {
+            try {
+                debug.invoke(null, TAG, message);
+            } catch (ReflectiveOperationException unavailable) {
+                // A broken platform logger cannot turn a valid response into a failed load.
+            }
+        }
+
+        enum GuideState { UNCONFIGURED, REQUEST, TEMPLATE, CACHE, PREVIEW, EMPTY, INVALID_ROWS,
+            OUTSIDE_WINDOW, PARSED, UNMATCHED, NO_CURRENT, CURRENT, FAILED, DAY_EMPTY, DAY_MATCH,
+            REFUSED, PARTIAL, FORMAT }
+
+        static void guide(GuideState state, int mirrors, int rows, int kept, int channels,
+                int checked, int matched, int current) {
+            if (active()) write("kind=EPG state=" + state + " mirrors=" + mirrors
+                    + " rows=" + rows + " kept=" + kept + " channels=" + channels
+                    + " checked=" + checked + " matched=" + matched + " current=" + current);
+        }
+
+        static void fallback(int channels) {
+            if (active()) write("kind=LIST stage=FALLBACK channels=" + channels);
+        }
+    }
+
+    static final class NoResponse extends IOException {
+        NoResponse(IOException cause) { super("未收到直播源响应", cause); }
+    }
+
+    enum Phase { STATUS, HTTP, REDIRECT, RANGE, LENGTH, BODY, HTTP_GZIP, FILE_GZIP,
+        DECODE_WAIT, ARCHIVE, CHARSET, FORMAT, COMPLETE }
+    enum Failure { NONE, TLS, DNS, CONNECT, TIMEOUT, CANCELLED, EOF, SOCKET, PROTOCOL,
+        COMPRESSION, INVALID, IO }
+
+    // OkHttp can wrap a status-line EOF in IOException. Inspect the cause chain only
+    // for classification. Never pass an exception, response or address to the logger.
+    static Failure classify(Throwable failure) {
+        if (failure == null) return Failure.NONE;
+        Failure kind = Failure.IO;
+        for (int depth = 0; failure != null && depth < 8; depth++, failure = failure.getCause()) {
+            if (failure instanceof javax.net.ssl.SSLException) return Failure.TLS;
+            if (failure instanceof UnknownHostException) return Failure.DNS;
+            if (failure instanceof ConnectException) return Failure.CONNECT;
+            if (failure instanceof SocketTimeoutException) return Failure.TIMEOUT;
+            if (failure instanceof InterruptedIOException) return Failure.CANCELLED;
+            if (failure instanceof java.util.zip.ZipException) return Failure.COMPRESSION;
+            if (failure instanceof JSONException || failure instanceof java.nio.charset.CharacterCodingException)
+                return Failure.INVALID;
+            if (isShortResponse(failure)) return Failure.EOF;
+            if (failure instanceof ProtocolException) kind = Failure.PROTOCOL;
+            if (failure instanceof SocketException) kind = Failure.SOCKET;
+        }
+        return kind;
+    }
+
+    static final class Exchange {
+        enum Kind { LIST, XMLTV, DAY }
+        final Kind kind;
+        final long deadline;
+        final long start = System.nanoTime();
+        Phase phase = Phase.STATUS;
+        int status, layers, decoded, channels;
+        int retry, hop;
+        long expected = -1, bytes;
+        boolean chunked, httpGzip;
+
+        Exchange(Kind kind, long deadline, int retry, int hop) {
+            this.kind = kind;
+            this.deadline = deadline;
+            this.retry = retry;
+            this.hop = hop;
+        }
+
+        // A socket timeout limits a single read. A peer can keep a request alive by
+        // dribbling bytes. Close only this attempt at the shared absolute deadline.
+        private static final java.util.concurrent.ScheduledThreadPoolExecutor TIMER =
+                new java.util.concurrent.ScheduledThreadPoolExecutor(1, r -> {
+                    Thread thread = new Thread(r, "tv-live-deadline");
+                    thread.setDaemon(true);
+                    return thread;
+                });
+        static { TIMER.setRemoveOnCancelPolicy(true); }
+
+        java.util.concurrent.Future<?> watch(HttpURLConnection connection) {
+            return TIMER.schedule(connection::disconnect, deadline - System.nanoTime(),
+                    java.util.concurrent.TimeUnit.NANOSECONDS);
+        }
+
+        int budget() throws IOException {
+            RequestScope.checkCurrent();
+            long ms = (deadline - System.nanoTime()) / 1000000L;
+            if (ms <= 0) throw new SocketTimeoutException("直播请求超时");
+            return (int) ms;
+        }
+
+        boolean retryable(Failure failure) {
+            return failure == Failure.EOF || failure == Failure.COMPRESSION
+                    || ((phase == Phase.STATUS || phase == Phase.BODY)
+                        && (failure == Failure.SOCKET || failure == Failure.TIMEOUT));
+        }
+
+        void finish(Throwable failure) {
+            if (!Diagnostics.active()) return;
+            Diagnostics.write("kind=" + kind + " stage=" + phase + " reason=" + classify(failure)
+                    + " status=" + status + " retry=" + retry + " hop=" + hop
+                    + " bytes=" + bytes + " expected=" + expected + " chunked=" + chunked
+                    + " decoded=" + decoded + " layers=" + layers + " channels=" + channels
+                    + " wrapped=" + (failure != null && failure.getCause() != null)
+                    + " ms=" + (System.nanoTime() - start) / 1000000L);
+        }
     }
 
     public static Catalog load(Source source) throws Exception {
@@ -437,47 +590,40 @@ public final class LiveCatalog {
         long deadline = System.nanoTime() + source.timeoutMs * 1000000L;
         Map<String, String> requestHeaders = new LinkedHashMap<>(source.headers);
         boolean forceDirect = false;
-        boolean retriedEof = false;
+        boolean freshGet = false;
         for (int hop = 0; hop < 6; hop++) {
-            long remaining = (deadline - System.nanoTime()) / 1000000L;
-            if (remaining <= 0) throw new SocketTimeoutException("直播列表请求超时");
-            boolean canFallbackDirect = !forceDirect && ProxyAddress.hasActiveHttpProxy(next);
+            Exchange attempt = new Exchange(Exchange.Kind.LIST, deadline, freshGet ? 1 : 0, hop);
+            int remaining = attempt.budget();
+            boolean canFallbackDirect = !freshGet && ProxyAddress.hasActiveHttpProxy(next);
             HttpURLConnection connection =
                     Cms.openDualStackConnection(next, null, false, forceDirect);
             connection.setConnectTimeout((int) Math.min(remaining, 12000));
             connection.setReadTimeout((int) Math.min(remaining, 12000));
             connection.setInstanceFollowRedirects(false);
-            connection.setRequestProperty("Accept-Encoding", "gzip");
-            for (Map.Entry<String, String> h :
-                    ProxyAddress.requestHeaders(next.toString(), requestHeaders).entrySet())
+            Map<String, String> outgoing = ProxyAddress.requestHeaders(next.toString(), requestHeaders);
+            for (Map.Entry<String, String> h : outgoing.entrySet()) {
+                String key = h.getKey().toLowerCase(Locale.ROOT);
+                if (key.equals("accept-encoding")) continue;
+                if (freshGet && (key.equals("range") || key.equals("if-range")
+                        || key.equals("cache-control") || key.equals("connection"))) continue;
                 connection.setRequestProperty(h.getKey(), h.getValue());
-            if (retriedEof) connection.setRequestProperty("Accept-Encoding", "identity");
-            boolean readingHttp = true;
+            }
+            connection.setRequestProperty("Accept-Encoding", freshGet ? "identity" : "gzip");
+            if (freshGet) {
+                connection.setRequestProperty("Connection", "close");
+                connection.setRequestProperty("Cache-Control", "no-cache, no-transform");
+                connection.setUseCaches(false);
+            }
+            java.util.concurrent.Future<?> timer = attempt.watch(connection);
             try {
                 RequestScope.attach(connection);
-                int status;
-                try {
-                    status = connection.getResponseCode();
-                } catch (ConnectException | SocketTimeoutException proxyIo) {
-                    Cms.logNetworkDiagnostic(
-                            next,
-                            canFallbackDirect ? "live_proxy" : "live_system",
-                            proxyIo);
-                    if (canFallbackDirect) {
-                        forceDirect = true;
-                        hop--;
-                        continue;
-                    }
-                    throw proxyIo;
-                } catch (IOException ioErr) {
-                    Cms.logNetworkDiagnostic(
-                            next,
-                            canFallbackDirect ? "live_proxy" : "live_system",
-                            ioErr);
-                    throw ioErr;
-                }
+                int status = attempt.status = connection.getResponseCode();
+                if (status < 0) throw new EOFException("未收到直播源响应");
+                attempt.phase = Phase.HTTP;
                 if (canFallbackDirect && ProxyAddress.shouldRetryDirectAfterStatus(status)) {
+                    attempt.finish(null);
                     forceDirect = true;
+                    freshGet = true;
                     hop--;
                     continue;
                 }
@@ -498,30 +644,26 @@ public final class LiveCatalog {
                                     || key.equalsIgnoreCase("Authorization")) keys.remove();
                         }
                     }
+                    attempt.phase = Phase.REDIRECT;
+                    attempt.finish(null);
                     next = target;
                     continue;
                 }
                 if (status < 200 || status >= 300) throw new IOException("直播列表返回 HTTP " + status);
                 String mime = connection.getContentType();
-                ResponseInput response = responseInput(connection);
-                InputStream input = response;
-                if ("gzip".equalsIgnoreCase(connection.getContentEncoding()))
-                    input = new GZIPInputStream(input);
                 byte[] bytes;
-                try (InputStream in = input;
-                        ByteArrayOutputStream out = new ByteArrayOutputStream()) {
-                    byte[] buffer = new byte[8192];
-                    int n;
-                    while ((n = in.read(buffer)) != -1) {
-                        if (System.nanoTime() > deadline)
-                            throw new SocketTimeoutException("直播列表请求超时");
-                        if (out.size() + n > MAX_BYTES) throw new IOException("直播列表超过 8 MB");
-                        out.write(buffer, 0, n);
-                    }
-                    bytes = out.toByteArray();
+                try (ResponseInput response = responseInput(connection, attempt)) {
+                    bytes = readPlaylist(response, deadline);
                     response.verifyComplete();
                 }
-                readingHttp = false;
+                String coding = connection.getContentEncoding();
+                if (coding != null && !coding.trim().isEmpty() && !"identity".equalsIgnoreCase(coding)) {
+                    attempt.phase = Phase.HTTP_GZIP;
+                    attempt.layers++;
+                    if (!"gzip".equalsIgnoreCase(coding) && !"x-gzip".equalsIgnoreCase(coding))
+                        throw new java.util.zip.ZipException("未知压缩格式");
+                    bytes = unzipPlaylist(bytes, deadline);
+                }
                 String explicitCharset = null;
                 if (mime != null) {
                     Matcher m =
@@ -531,24 +673,44 @@ public final class LiveCatalog {
                                     .matcher(mime);
                     if (m.find()) explicitCharset = m.group(1);
                 }
+                String text;
                 try {
-                    return inheritSourceEpg(
-                            parse(
-                                    decodePayloadBytes(bytes, explicitCharset),
-                                    next.toString(),
-                                    requestHeaders),
-                            source);
-                } catch (java.nio.charset.UnsupportedCharsetException e) {
+                    text = decodePayloadBytes(bytes, explicitCharset, attempt);
+                } catch (java.nio.charset.UnsupportedCharsetException | java.nio.charset.IllegalCharsetNameException e) {
                     throw new IOException("直播列表字符编码不受支持", e);
                 }
-            } catch (IOException error) {
-                // Discard the first body entirely. Keep the redirect and timeout budgets.
-                if (!readingHttp || retriedEof || !isShortResponse(error)
-                        || deadline <= System.nanoTime()) throw error;
+                attempt.phase = Phase.FORMAT;
+                Catalog result = inheritSourceEpg(parse(text, next.toString(), requestHeaders), source);
+                attempt.budget();
+                attempt.phase = Phase.COMPLETE;
+                attempt.channels = result.channelCount();
+                attempt.finish(null);
+                return result;
+            } catch (Exception error) {
+                attempt.finish(error);
                 RequestScope.checkCurrent();
-                retriedEof = true;
+                if (!(error instanceof IOException)) throw error;
+                Failure kind = classify(error);
+                boolean noStatus = attempt.phase == Phase.STATUS;
+                boolean proxyFailure = noStatus && canFallbackDirect
+                        && (kind == Failure.CONNECT || kind == Failure.TIMEOUT);
+                if (deadline <= System.nanoTime()) {
+                    SocketTimeoutException timeout = new SocketTimeoutException("直播列表请求超时");
+                    timeout.initCause(error);
+                    throw timeout;
+                }
+                if (!proxyFailure && (freshGet || !attempt.retryable(kind))) {
+                    if (noStatus && (kind == Failure.EOF || kind == Failure.SOCKET))
+                        throw new NoResponse((IOException) error);
+                    throw error;
+                }
+                // Never concatenate responses. A single fresh GET shares the first call's
+                // deadline and redirect limit, even for an EOF before the status line.
+                if (canFallbackDirect) forceDirect = true;
+                freshGet = true;
                 hop--;
             } finally {
+                timer.cancel(false);
                 RequestScope.detach(connection);
                 connection.disconnect();
             }
@@ -557,48 +719,51 @@ public final class LiveCatalog {
     }
 
     private static boolean isShortResponse(Throwable error) {
-        return error instanceof EOFException
-                || (error instanceof ProtocolException && error.getMessage() != null
-                        && error.getMessage().toLowerCase(Locale.ROOT).contains("unexpected end"));
+        if (error instanceof EOFException) return true;
+        if (!(error instanceof IOException) || error.getMessage() == null) return false;
+        String detail = error.getMessage().toLowerCase(Locale.ROOT);
+        return detail.startsWith("unexpected end") || detail.startsWith("premature eof");
     }
 
     // HTTP readers may report a clean EOF for a closed, short fixed-length body. Validate the
     // wire bytes before decompression so a valid first channel cannot replace a complete list.
     // Transfer-Encoding owns framing when present; its decoder reports truncated chunks itself.
-    static ResponseInput responseInput(HttpURLConnection connection) throws IOException {
-        if (connection.getResponseCode() == 206
+    static ResponseInput responseInput(HttpURLConnection connection, Exchange tx) throws IOException {
+        tx.phase = Phase.RANGE;
+        if (tx.status == 206
                 || connection.getHeaderField("Content-Range") != null)
             throw new EOFException("响应只包含部分内容");
-        long expected = -1L;
+        tx.phase = Phase.LENGTH;
         String transfer = connection.getHeaderField("Transfer-Encoding");
-        if (transfer == null || transfer.trim().isEmpty()) {
+        tx.chunked = transfer != null && !transfer.trim().isEmpty();
+        if (!tx.chunked) {
             String length = connection.getHeaderField("Content-Length");
             if (length != null) {
                 try {
-                    expected = Long.parseLong(length.trim());
+                    tx.expected = Long.parseLong(length.trim());
                 } catch (NumberFormatException invalid) {
                     throw new ProtocolException("响应长度无效");
                 }
-                if (expected < 0) throw new ProtocolException("响应长度无效");
+                if (tx.expected < 0) throw new ProtocolException("响应长度无效");
             }
         }
-        return new ResponseInput(connection.getInputStream(), expected);
+        tx.phase = Phase.BODY;
+        return new ResponseInput(connection.getInputStream(), tx);
     }
 
     static final class ResponseInput extends FilterInputStream {
-        private final long expected;
-        private long count;
+        private final Exchange tx;
 
-        ResponseInput(InputStream input, long expected) {
+        ResponseInput(InputStream input, Exchange tx) {
             super(input);
-            this.expected = expected;
+            this.tx = tx;
         }
 
         @Override
         public int read() throws IOException {
             int value = in.read();
             if (value < 0) verifyComplete();
-            else count++;
+            else tx.bytes++;
             return value;
         }
 
@@ -606,20 +771,65 @@ public final class LiveCatalog {
         public int read(byte[] buffer, int offset, int length) throws IOException {
             int size = in.read(buffer, offset, length);
             if (size < 0) verifyComplete();
-            else count += size;
+            else {
+                tx.bytes += size;
+                tx.budget();
+            }
             return size;
         }
 
         void verifyComplete() throws EOFException {
-            if (expected >= 0 && count != expected) throw new EOFException("响应内容不完整");
+            if (tx.expected >= 0 && tx.bytes != tx.expected) {
+                tx.phase = Phase.LENGTH;
+                throw new EOFException("响应内容不完整");
+            }
+        }
+    }
+
+    private static byte[] readPlaylist(InputStream stream, long deadline) throws IOException {
+        ByteArrayOutputStream buffer = new ByteArrayOutputStream();
+        byte[] block = new byte[8192];
+        for (int n; (n = stream.read(block)) != -1; ) {
+            RequestScope.checkCurrent();
+            if (System.nanoTime() > deadline) throw new SocketTimeoutException("直播列表请求超时");
+            if (n > MAX_BYTES - buffer.size()) throw new IOException("直播列表超过 8 MB");
+            buffer.write(block, 0, n);
+        }
+        return buffer.toByteArray();
+    }
+
+    // Only decompress once the TV transport adapter has checked the complete encoded entity.
+    private static byte[] unzipPlaylist(byte[] raw, long deadline) throws IOException {
+        try (GZIPInputStream gzip = new GZIPInputStream(new ByteArrayInputStream(raw))) {
+            return readPlaylist(gzip, deadline);
+        } catch (EOFException incomplete) {
+            java.util.zip.ZipException invalid = new java.util.zip.ZipException("压缩文件残缺");
+            invalid.initCause(incomplete);
+            throw invalid;
         }
     }
 
     public static String decodePayloadBytes(byte[] bytes, String explicitCharset)
             throws IOException {
+        return decodePayloadBytes(bytes, explicitCharset, null);
+    }
+
+    private static String decodePayloadBytes(byte[] bytes, String explicitCharset, Exchange tx)
+            throws IOException {
         if (bytes == null || bytes.length == 0) return "";
         boolean gzipMagic =
                 bytes.length >= 2 && (bytes[0] & 0xff) == 0x1f && (bytes[1] & 0xff) == 0x8b;
+        if (gzipMagic) {
+            if (tx != null) {
+                tx.phase = Phase.FILE_GZIP;
+                tx.layers++;
+            }
+            bytes = unzipPlaylist(bytes, tx != null ? tx.deadline : Long.MAX_VALUE);
+        }
+        if (tx != null) {
+            tx.phase = Phase.CHARSET;
+            tx.decoded = bytes.length;
+        }
         boolean utf16Bom =
                 bytes.length >= 2
                         && (((bytes[0] & 0xff) == 0xff && (bytes[1] & 0xff) == 0xfe)
@@ -636,36 +846,18 @@ public final class LiveCatalog {
                                 && bytes[1] == 'I'
                                 && bytes[2] == 'F'
                                 && bytes[3] == '8');
-        if (gzipMagic || utf16Bom || imageCarrier) {
-            return Cms.document(bytes);
-        }
-        if (explicitCharset != null && !explicitCharset.trim().isEmpty()) {
-            return new String(bytes, Charset.forName(explicitCharset.trim()));
-        }
-        if (isValidUtf8(bytes)) {
-            return new String(bytes, Charset.forName("UTF-8"));
-        }
-        for (String fallback : new String[] {"GB18030", "GBK"}) {
-            try {
-                if (Charset.isSupported(fallback)) {
-                    return new String(bytes, Charset.forName(fallback));
-                }
-            } catch (Exception ignored) {
-            }
-        }
-        return new String(bytes, Charset.forName("UTF-8"));
-    }
-
-    private static boolean isValidUtf8(byte[] bytes) {
+        if (imageCarrier) return Cms.document(bytes);
+        String label = explicitCharset == null ? "" : explicitCharset.trim();
+        if (utf16Bom) label = "UTF-16";
+        else if (bytes.length >= 3 && (bytes[0] & 255) == 0xef && (bytes[1] & 255) == 0xbb
+                && (bytes[2] & 255) == 0xbf) label = "UTF-8";
+        java.nio.ByteBuffer payload = java.nio.ByteBuffer.wrap(bytes);
+        if (!label.isEmpty()) return Charset.forName(label).newDecoder().decode(payload).toString();
         try {
-            Charset.forName("UTF-8")
-                    .newDecoder()
-                    .onMalformedInput(java.nio.charset.CodingErrorAction.REPORT)
-                    .onUnmappableCharacter(java.nio.charset.CodingErrorAction.REPORT)
-                    .decode(java.nio.ByteBuffer.wrap(bytes));
-            return true;
-        } catch (Exception e) {
-            return false;
+            return Charset.forName("UTF-8").newDecoder().decode(payload).toString();
+        } catch (java.nio.charset.CharacterCodingException legacy) {
+            Charset fallback = Charset.forName(Charset.isSupported("GB18030") ? "GB18030" : "GBK");
+            return fallback.newDecoder().decode(java.nio.ByteBuffer.wrap(bytes)).toString();
         }
     }
 
@@ -830,7 +1022,7 @@ public final class LiveCatalog {
 
     private static void parseText(String text, Catalog out, Map<String, String> inherited)
             throws Exception {
-        String[] lines = text.split("\\r?\\n");
+        String[] lines = text.split("\\r\\n?|\\n");
         if (lines.length > MAX_LINES) throw new IOException("直播列表行数过多");
         boolean m3u = text.startsWith("#EXTM3U") || text.contains("#EXTINF:");
         String group = "默认";
@@ -845,6 +1037,8 @@ public final class LiveCatalog {
                 continue;
             }
             if (line.startsWith("#EXTINF:")) {
+                // Preserve VLC directives supplied before the actual channel metadata.
+                if (pending != null && opts.isEmpty()) throw new EOFException("频道地址缺失");
                 int comma = unquotedComma(line);
                 String metadata = comma < 0 ? line : line.substring(0, comma);
                 Map<String, String> attrs = attrs(metadata);
@@ -904,7 +1098,9 @@ public final class LiveCatalog {
                     pending = new Channel();
                     pending.name = "频道 " + (out.channelCount() + 1);
                 }
+                if (INCOMPLETE_HTTP.matcher(line).matches()) throw new EOFException("频道地址缺失");
                 pending.streams.addAll(streams(line, out.origin, hs));
+                if (pending.streams.isEmpty()) throw new EOFException("频道地址缺失");
                 for (Stream s : pending.streams) s.options.putAll(opts);
                 add(out, group, pending);
                 pending = null;
@@ -915,6 +1111,8 @@ public final class LiveCatalog {
                 if (comma <= 0) continue;
                 String name = line.substring(0, comma).trim(),
                         address = line.substring(comma + 1).trim();
+                if (address.isEmpty() || INCOMPLETE_HTTP.matcher(address).matches())
+                    throw new EOFException("频道地址缺失");
                 if (address.equalsIgnoreCase("#genre#")) {
                     group = name;
                     continue;
@@ -925,9 +1123,10 @@ public final class LiveCatalog {
                 add(out, group, channel);
             }
         }
-        if (pending != null) throw new EOFException("末尾频道缺少播放地址");
+        if (pending != null) throw new EOFException("频道地址缺失");
     }
 
+    private static final Pattern INCOMPLETE_HTTP = Pattern.compile("(?i)https?:/{0,2}");
     private static final Pattern ALTERNATIVE_STREAM = Pattern.compile("#(?=[A-Za-z][A-Za-z0-9+.-]*://)");
     private static final Pattern INLINE_HEADER = Pattern.compile("@(?i:User-Agent|Referer|Cookie|Origin)=");
     private static final Pattern BARE_HOST_PORT = Pattern.compile("^[A-Za-z0-9.-]+:\\d+/.*");

@@ -6,6 +6,7 @@ import android.graphics.Canvas;
 import android.graphics.Color;
 import android.graphics.Paint;
 import android.graphics.RadialGradient;
+import android.graphics.Rect;
 import android.graphics.RectF;
 import android.graphics.Shader;
 import android.graphics.Typeface;
@@ -106,6 +107,9 @@ final class MobileRootShell {
     static int librarySubTab = 0;
     static int settingsSubPage = 0;
     static String settingsHighlightKey = "";
+    // Never persist settings searches or mix the overview offset with a subpage offset.
+    String settingsQuery = "";
+    private int settingsOverviewY = -1;
     static String pendingSearchKeyword = "";
     private static int pendingRelayoutTab = -1;
     private static int pendingRelayoutScrollY = -1;
@@ -161,6 +165,8 @@ final class MobileRootShell {
     private int cachedHomeSectionsRev = -1;
     private long cachedHomeHistoryRev = -1L;
     private long cachedLibraryHistoryRev = -1L;
+    private long cachedLibraryFavoritesRev = -1L;
+    private Runnable refreshLibraryList;
     private int cachedLibrarySubTab = -1;
     private int cachedLibraryLayoutMode = -1;
     private int cachedLiveCatalogRev = -1;
@@ -733,7 +739,31 @@ final class MobileRootShell {
     }
 
     private boolean pendingPostureRebuild;
+    private View waitingForIntro;
     private String lastAdaptiveLayoutSig = "";
+
+    private void rebuildAfterResize() {
+        if (a.root != shellRoot || a.current == null || !a.current.home
+                || a.isFinishing() || a.isDestroyed() || !a.foreground || a.isInPipModeSafe()) return;
+        View intro = a.activeOnboarding;
+        if (intro == null) {
+            show(a);
+            return;
+        }
+        // Replacing the activity root would detach the current act. Let it resize in place,
+        // then rebuild the page underneath once, only if it still belongs to this shell.
+        if (intro.getParent() != shellRoot || waitingForIntro == intro) return;
+        waitingForIntro = intro;
+        intro.addOnAttachStateChangeListener(new View.OnAttachStateChangeListener() {
+            @Override public void onViewAttachedToWindow(View v) {}
+
+            @Override public void onViewDetachedFromWindow(View v) {
+                v.removeOnAttachStateChangeListener(this);
+                waitingForIntro = null;
+                if (a.activeOnboarding == null) a.ui.post(MobileRootShell.this::rebuildAfterResize);
+            }
+        });
+    }
 
     private static String adaptiveLayoutSignature(MobilePostureLayout.AdaptiveShellSpec spec) {
         if (spec == null) return "";
@@ -772,13 +802,7 @@ final class MobileRootShell {
             a.ui.post(
                     () -> {
                         pendingPostureRebuild = false;
-                        if (!a.isFinishing()
-                                && (Build.VERSION.SDK_INT < 17 || !a.isDestroyed())
-                                && a.root == shellRoot
-                                && a.current != null
-                                && a.current.home) {
-                            show(a);
-                        }
+                        rebuildAfterResize();
                     });
             return;
         }
@@ -1062,6 +1086,10 @@ final class MobileRootShell {
             }
         }
         MobileRootShell shell = new MobileRootShell(a);
+        if (activeTab == TAB_SETTINGS && a.mobileShell != null) {
+            shell.settingsQuery = a.mobileShell.settingsQuery;
+            shell.settingsOverviewY = a.mobileShell.settingsOverviewY;
+        }
         a.mobileShell = shell;
         shell.render();
     }
@@ -1126,6 +1154,7 @@ final class MobileRootShell {
         if (dynamicPill != null) {
             dynamicPill.refreshState(true);
         }
+        libraryEntered(-1, activeTab);
         if (activeTab == TAB_HOME && renderedHomeSectionsRev != MobileHomeSections.revision()) {
             renderedHomeSectionsRev = MobileHomeSections.revision();
             renderedHistoryRev = WatchHistory.revision();
@@ -1222,15 +1251,26 @@ final class MobileRootShell {
         }
     }
 
+    void rememberSettingsOverview() {
+        if (activeTab == TAB_SETTINGS && settingsSubPage == 0) {
+            settingsOverviewY = settingsScrollY(getActivePageContainer());
+        }
+    }
+
+    void returnToSettingsOverview() {
+        a.pendingSettingsScrollY = settingsOverviewY;
+        settingsOverviewY = -1;
+        settingsSubPage = 0;
+        settingsHighlightKey = "";
+        switchTab(TAB_SETTINGS);
+    }
+
     boolean handleBack() {
         if (dismissQuickMenu(true)) {
             return true;
         }
         if (activeTab == TAB_SETTINGS && settingsSubPage != 0) {
-            a.pendingSettingsScrollY = -1;
-            settingsSubPage = 0;
-            settingsHighlightKey = "";
-            switchTab(TAB_SETTINGS);
+            returnToSettingsOverview();
             return true;
         }
         if (!classicChromeStyle && (activeTab == TAB_SETTINGS || activeTab == TAB_SEARCH)) {
@@ -1494,6 +1534,16 @@ final class MobileRootShell {
             View hit = root.findViewWithTag("search-result-scroll");
             return hit instanceof ScrollView ? hit.getScrollY() : 0;
         }
+        return tab == TAB_SETTINGS ? settingsScrollY(root) : findFirstScrollY(root);
+    }
+
+    private static int settingsScrollY(View root) {
+        // During the classic cross-swap, the outgoing page may still be scrolled
+        // behind the new settings page. Only the incoming top child owns the offset.
+        if (root instanceof ViewGroup && !(root instanceof ScrollView)) {
+            ViewGroup host = (ViewGroup) root;
+            if (host.getChildCount() > 0) root = host.getChildAt(host.getChildCount() - 1);
+        }
         return findFirstScrollY(root);
     }
 
@@ -1534,7 +1584,7 @@ final class MobileRootShell {
 
     void render(boolean isThemeSwitch) {
         if (activeTab == TAB_SETTINGS && a.pendingSettingsScrollY < 0 && contentContainer != null) {
-            int curScroll = findFirstScrollY(getActivePageContainer());
+            int curScroll = settingsScrollY(getActivePageContainer());
             if (curScroll > 0) {
                 a.pendingSettingsScrollY = curScroll;
             }
@@ -1557,7 +1607,11 @@ final class MobileRootShell {
         }
         if (a.current != null) {
             a.current.home = true;
-            a.current.mobileHome = this;
+            MainActivity.Screen page = a.current;
+            page.mobileHome = this;
+            page.historyChanged = page.favoritesChanged = () -> {
+                if (page.mobileHome != null) page.mobileHome.refreshVisibleLibrary();
+            };
         }
         if (a.inlinePlayer != null) {
             a.inlinePlayer.detach();
@@ -1604,6 +1658,8 @@ final class MobileRootShell {
         cachedHomeSectionsRev = -1;
         cachedHomeHistoryRev = -1L;
         cachedLibraryHistoryRev = -1L;
+        cachedLibraryFavoritesRev = -1L;
+        refreshLibraryList = null;
         cachedLibrarySubTab = -1;
         cachedLibraryLayoutMode = -1;
         cachedLiveCatalogRev = -1;
@@ -1672,18 +1728,7 @@ final class MobileRootShell {
                             nextDockPos,
                             widthRelayoutThreshold)) {
                         builtWidthRef[0] = w;
-                        a.ui.post(
-                                () -> {
-                                    if (!a.isFinishing()
-                                            && !a.isDestroyed()
-                                            && a.foreground
-                                            && !a.isInPipModeSafe()
-                                            && a.root == shellRoot
-                                            && a.current != null
-                                            && a.current.home) {
-                                        show(a);
-                                    }
-                                });
+                        a.ui.post(this::rebuildAfterResize);
                     }
                 });
 
@@ -1694,6 +1739,8 @@ final class MobileRootShell {
             if (isSideRailLayout) {
                 boolean rightRail = activeDockPosition == DOCK_POS_RIGHT;
                 LinearLayout mainRow = a.row();
+                // Both panes are frames. A baseline probe would measure the entire page unbounded.
+                mainRow.setBaselineAligned(false);
                 mainRow.setGravity(Gravity.TOP);
                 shellRoot.addView(mainRow, new FrameLayout.LayoutParams(-1, -1));
 
@@ -1857,38 +1904,23 @@ final class MobileRootShell {
             shellRoot.setOnApplyWindowInsetsListener(
                     (v, insets) -> {
                         if (insets != null) {
-                            int topInset;
-                            int bottomInset;
-                            int leftInset;
-                            int rightInset;
-                            if (Build.VERSION.SDK_INT >= 30) {
-                                android.graphics.Insets topBars =
-                                        insets.getInsets(
-                                                WindowInsets.Type.statusBars()
-                                                        | WindowInsets.Type.displayCutout());
-                                android.graphics.Insets navBars =
-                                        insets.getInsets(WindowInsets.Type.navigationBars());
-                                topInset = topBars.top;
-                                bottomInset = navBars.bottom;
-                                leftInset = Math.max(topBars.left, navBars.left);
-                                rightInset = Math.max(topBars.right, navBars.right);
-                            } else {
-                                topInset = insets.getSystemWindowInsetTop();
-                                bottomInset = insets.getSystemWindowInsetBottom();
-                                leftInset = insets.getSystemWindowInsetLeft();
-                                rightInset = insets.getSystemWindowInsetRight();
+                            Rect bars = UiCompat.systemBarInsets(insets);
+                            lastInsetTop = Math.max(0, bars.top);
+                            lastInsetBottom = Math.max(0, bars.bottom);
+                            lastInsetLeft = Math.max(0, bars.left);
+                            lastInsetRight = Math.max(0, bars.right);
+                            // Both layers are siblings of the inset-aware page container.
+                            if (persistentTopBar != null) {
+                                persistentTopBar.updateTopInset(lastInsetTop);
+                                persistentTopBar.setPadding(lastInsetLeft, 0, lastInsetRight, 0);
                             }
-                            lastInsetTop = Math.max(0, topInset);
-                            lastInsetBottom = Math.max(0, bottomInset);
-                            lastInsetLeft = Math.max(0, leftInset);
-                            lastInsetRight = Math.max(0, rightInset);
-                            if (persistentTopBar != null && topInset > 0) {
-                                persistentTopBar.updateTopInset(topInset);
+                            if (overlayPageHost != null) {
+                                overlayPageHost.setPadding(lastInsetLeft, 0, lastInsetRight, 0);
                             }
-                            if (statusBarVeil != null && topInset > 0) {
+                            if (statusBarVeil != null) {
                                 ViewGroup.LayoutParams slp = statusBarVeil.getLayoutParams();
                                 int targetH =
-                                        topInset
+                                        lastInsetTop
                                                 + a.dp(
                                                         activeDockPosition == DOCK_POS_TOP
                                                                 ? 74
@@ -1905,15 +1937,15 @@ final class MobileRootShell {
                                 if (dlp != null) {
                                     boolean changed = false;
                                     if (activeDockPosition == DOCK_POS_TOP) {
-                                        int clampedTop = Math.max(0, Math.min(a.dp(64), topInset));
-                                        int targetTop = clampedTop + a.dp(8);
+                                        int targetTop = lastInsetTop + a.dp(8);
                                         if (dlp.topMargin != targetTop) {
                                             dlp.topMargin = targetTop;
                                             changed = true;
                                         }
                                     } else {
-                                        int clampedBottom =
-                                                Math.max(0, Math.min(a.dp(56), bottomInset));
+                                        // Before API 30 the bottom system inset may include the IME.
+                                        int clampedBottom = Build.VERSION.SDK_INT >= 30
+                                                ? lastInsetBottom : Math.min(a.dp(56), lastInsetBottom);
                                         int targetBottom =
                                                 clampedBottom
                                                         + a.dp(classicChromeStyle ? 10 : 22);
@@ -2034,6 +2066,7 @@ final class MobileRootShell {
                         : MobileTheme.withAlpha(p.accent, 0x1D);
         int inactiveInk = p.isDark ? 0xB3DCE2EE : 0x9911141A;
         SpringNavTrackView navTrack = new SpringNavTrackView(a, false, pillBaseColor, p.isDark);
+        navTrack.setBaselineAligned(false);
         navTrack.setGravity(Gravity.CENTER_VERTICAL);
         navTrack.setPadding(a.dp(5), a.dp(4), a.dp(5), a.dp(4));
         navTrack.setBackground(MobileTheme.dockFrostBg(a, 29f));
@@ -2674,6 +2707,7 @@ final class MobileRootShell {
                 UiWidgets.showMobileImportDialog(a);
                 break;
             case "manage_sources":
+                rememberSettingsOverview();
                 settingsSubPage = MobileSettingsIndex.SUB_SOURCES;
                 switchTab(TAB_SETTINGS);
                 break;
@@ -2720,6 +2754,7 @@ final class MobileRootShell {
                 applyShellChromeStyle(toggledShellChromeStyle(resolveShellChromeStyle(a)), null);
                 break;
             case "settings_playback":
+                rememberSettingsOverview();
                 settingsSubPage = MobileSettingsIndex.SUB_PLAYBACK;
                 switchTab(TAB_SETTINGS);
                 break;
@@ -2772,7 +2807,7 @@ final class MobileRootShell {
      * Movie Brand Hub pill — replaces cramped multi-pill headers with one calm control sheet.
      */
     void showUnifiedSourceHubSheet() {
-        new android.app.AlertDialog.Builder(a).setTitle("片源与账号").setItems(
+        new MobileWebsiteDialog(a).setTitle("片源与账号").setItems(
             new String[]{"网站线路","网站账号与设备","网盘账号"},(dialog,which)->{
                 if(which==0)MobileWebsiteSources.choose(a);else if(which==1)CloudTvMobilePanel.show(a);else AccountPanel.show(a);
             }).setNegativeButton("关闭",null).show();
@@ -3065,9 +3100,7 @@ final class MobileRootShell {
     private void onDockTabTapped(int index) {
         if (index == activeTab && lastRenderedTab == index && contentContainer != null) {
             if (index == TAB_SETTINGS && settingsSubPage != 0) {
-                a.pendingSettingsScrollY = -1;
-                settingsSubPage = 0;
-                switchTab(TAB_SETTINGS);
+                returnToSettingsOverview();
                 return;
             }
             scrollActivePageToTop();
@@ -3080,8 +3113,32 @@ final class MobileRootShell {
     // The segmented control updates the visible page in place. Remember what is actually shown
     // so a later shortcut back to history cannot reuse a cached favorites or downloads page.
     void selectLibrarySubTab(int index) {
+        if (index != librarySubTab && (index == 0 || index == 1)) ViewingLibrary.foreground(a);
         librarySubTab = index;
         cachedLibrarySubTab = index;
+    }
+
+    // A swipe can prepare this slot without ever showing it. Only committed entries request IO.
+    private void libraryEntered(int previous, int next) {
+        if (next != TAB_LIBRARY || previous == TAB_LIBRARY) return;
+        refreshVisibleLibrary();
+        ViewingLibrary.foreground(a);
+    }
+
+    void bindLibraryList(Runnable refresh) {
+        refreshLibraryList = refresh;
+        cachedLibrarySubTab = librarySubTab;
+        cachedLibraryHistoryRev = renderedHistoryRev = WatchHistory.revision();
+        cachedLibraryFavoritesRev = ViewingLibrary.favoritesRevision;
+    }
+
+    void refreshVisibleLibrary() {
+        if (activeTab != TAB_LIBRARY || refreshLibraryList == null || a.root != shellRoot
+                || a.current == null || a.current.mobileHome != this || a.mobileShell != this) return;
+        if ((librarySubTab == 0 && cachedLibraryHistoryRev != WatchHistory.revision())
+                || (librarySubTab == 1 && cachedLibraryFavoritesRev != ViewingLibrary.favoritesRevision)) {
+            refreshLibraryList.run();
+        }
     }
 
     private boolean isPrimarySlotDirty(int primaryIdx) {
@@ -3160,6 +3217,7 @@ final class MobileRootShell {
         activeTab = targetTab;
         lastPrimaryTab = targetTab;
         lastRenderedTab = targetTab;
+        libraryEntered(prevTab, targetTab);
         MobileShell.syncFromRootTab(targetTab);
         expandDock();
         int primaryIdx = MobileEditorialChrome.indexOfPrimaryTab(targetTab);
@@ -3218,16 +3276,21 @@ final class MobileRootShell {
             MobileLivePage.onPageExit();
             MobileLivePage.releasePendingReturnHandoff();
         }
-        if (activeTab == TAB_SETTINGS && index != TAB_SETTINGS) {
+        if ((activeTab == TAB_SETTINGS || lastRenderedTab == TAB_SETTINGS) && index != TAB_SETTINGS) {
+            settingsQuery = "";
+            settingsOverviewY = -1;
             a.pendingSettingsScrollY = -1;
         }
         int prevTab = lastRenderedTab;
         boolean switched = prevTab >= 0 && prevTab != index;
+        if (prevTab == TAB_LIBRARY && index == TAB_LIBRARY && cachedLibrarySubTab != librarySubTab
+                && (librarySubTab == 0 || librarySubTab == 1)) ViewingLibrary.foreground(a);
         int primaryIdx = MobileEditorialChrome.indexOfPrimaryTab(index);
         boolean wasPrimary = MobileEditorialChrome.indexOfPrimaryTab(prevTab) >= 0;
 
         if (classicChromeStyle) {
             switchTabClassic(index, prevTab, switched, primaryIdx);
+            libraryEntered(prevTab, index);
             return;
         }
 
@@ -3271,6 +3334,7 @@ final class MobileRootShell {
                 swipeHost.setVisibility(View.VISIBLE);
             }
             ensurePrimarySlotRendered(primaryIdx, forceRebuild);
+            libraryEntered(prevTab, index);
             applyPrimaryTabChrome(primaryIdx);
             if (switched && wasPrimary) {
                 swipeHost.animateToPrimaryIndex(primaryIdx);
@@ -3386,6 +3450,7 @@ final class MobileRootShell {
         }
 
         if (contentContainer == null) return;
+        if (index != TAB_LIBRARY) refreshLibraryList = null;
         if (exitingPageView != null) {
             exitingPageView.animate().cancel();
             if (exitingPageView.getParent() == contentContainer) {

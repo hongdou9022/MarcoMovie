@@ -1843,6 +1843,14 @@ def main() -> None:
             generate_dual_map_fmp4_fixtures(media_dir)
 
         extra_stubs = {
+            "android/os/Looper.java": """package android.os;
+public final class Looper {
+    private static final Looper MAIN = new Looper();
+    private final Thread thread = Thread.currentThread();
+    public static Looper getMainLooper() { return MAIN; }
+    public Thread getThread() { return thread; }
+}
+""",
             "android/os/Build.java": """package android.os;
 public class Build {
     public static final String DEVICE = "generic";

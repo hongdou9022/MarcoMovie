@@ -14,6 +14,8 @@ import java.util.List;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicLong;
 import java.util.concurrent.atomic.AtomicReference;
+import org.json.JSONArray;
+import org.json.JSONObject;
 
 /**
  * Pure JVM regression checks for:
@@ -94,6 +96,77 @@ public final class TvPlaybackMultiSourceChecks {
             if (reply instanceof Exception) throw (Exception) reply;
             return (String) reply;
         }
+    }
+
+    private static void testMediaResponses() throws Exception {
+        Cms.Site source = new Cms.Site();
+        source.name = "荐片┃P2P";
+        source.api = "https://fixture.test/catalog";
+        Cms.Episode original = new Cms.Episode();
+        original.name = "EP04";
+        original.url = "https://fixture.test/entry";
+        original.media.put("_al14TransferAnchorMs", 76000);
+        String stream = "https://fixture.test/v.m3u8?refer=tvbox-xg:sample";
+        for (String address : new String[]{stream, "https://fixture.test/media?id=4", "file:///fixture.mp4",
+                "content://fixture/a", "rtsp://fixture.test/a", "rtmp://fixture.test/a", "udp://fixture.test:1234"}) {
+            PlayerFixture fixture = new PlayerFixture(address);
+            JSONObject result = new JSONObject(CspEngine.resolveSpiderPlayer(fixture, "VIP", original.url));
+            Cms.Episode resolved = PlaybackController.pluginEpisode(source, original, result);
+            check(address.equals(resolved.url) && fixture.calls == 1
+                    && resolved.media.getInt("_al14TransferAnchorMs") == 76000, "supported route");
+        }
+        String[][] cases = {{"tvbox-xg:fixture", "协议"}, {"XgPlay://fixture", "协议"},
+                {"\ufeff <HTML lang='zh'>fixture", "网页"}, {"<!doctype html><title>fixture", "网页"},
+                {"ftp://fixture/a", "FTP"}, {"<error>fixture</error>", "数据"},
+                {"<header>fixture</header>", "数据"}};
+        for (String[] sample : cases) {
+            String raw = sample[0], kind = sample[1];
+            PlayerFixture fixture = new PlayerFixture(raw);
+            JSONObject result = new JSONObject(CspEngine.resolveSpiderPlayer(fixture, "VIP", original.url));
+            check(fixture.calls == 1 && result.getString("url").isEmpty()
+                    && result.getString("msg").contains(kind) && !result.toString().contains("fixture"),
+                    "raw result is not a message, player input or direct fallback");
+            for (Object value : new Object[]{raw, new JSONArray().put(raw),
+                    new JSONArray().put("原画").put(raw), new JSONObject().put("url", raw)}) {
+                try {
+                    PlaybackController.pluginEpisode(source, original, new JSONObject().put("url", value).put("jx", 1));
+                    throw new AssertionError("invalid address accepted");
+                } catch (IOException rejected) {
+                    String hint = SourceController.message(rejected);
+                    check(hint.contains("切换") && hint.contains(kind) && !hint.contains("fixture"),
+                            "safe parser failure");
+                }
+            }
+            for (JSONArray choices : new JSONArray[]{
+                    new JSONArray().put(raw).put(stream),
+                    new JSONArray().put("原画").put(raw).put("高清").put(stream),
+                    new JSONArray().put(new JSONObject().put("url", raw)).put(new JSONObject().put("url", stream))}) {
+                Cms.Episode selected = PlaybackController.pluginEpisode(source, original, new JSONObject().put("url", choices));
+                check(stream.equals(selected.url) && selected.media.getJSONArray("qualities").length() == 1,
+                        "retain ordinary alternative");
+            }
+        }
+        source.name = "奶酪┃秒播";
+        PlayerFixture ordinary = new PlayerFixture("https://fixture.test/dyttm3u8/index.m3u8");
+        JSONObject hls = new JSONObject(CspEngine.resolveSpiderPlayer(ordinary, "dyttm3u8", original.url));
+        check(PlaybackController.pluginEpisode(source, original, hls).url.endsWith("/index.m3u8"),
+                "ordinary playlist without a VIP line");
+        source.name = "文采┃秒播";
+        String catalog = com.pilipala.source.PluginResponse.formatFailure(
+                new IOException(new org.json.JSONException("Value <html>fixture")));
+        check(catalog.contains("网页") && !catalog.contains("协议") && !catalog.contains("fixture"),
+                "catalog failure before a player is involved");
+        String page = "https://fixture.test/player.html";
+        check(page.equals(PlaybackController.pluginEpisode(source, original,
+                new JSONObject().put("url", page).put("parse", 1)).url), "parser still receives a page URL");
+        check(original.media.getInt("_al14TransferAnchorMs") == 76000 && original.url.endsWith("/entry"),
+                "original resume and input held");
+        check(!PlaybackFailure.retryableAsIo(2003) && PlaybackFailure.retryableAsIo(2002),
+                "wrong content type does not mark the proxy unreachable");
+        check(PlaybackFailure.message(2003, 0).contains("内容类型")
+                && PlaybackFailure.message(2003, 0, true).contains("TLS")
+                && PlaybackFailure.startReason(3002, 0).contains("媒体")
+                && !PlaybackFailure.startReason(3002, 0).contains("网页"), "media response vs TLS and decoder");
     }
 
     private static void testSpiderShareResponse() throws Exception {
@@ -352,6 +425,9 @@ public final class TvPlaybackMultiSourceChecks {
         List<String> observed = new ArrayList<>();
         NetworkSpeedMonitor monitor =
                 new NetworkSpeedMonitor(
+                        new TvUidTraffic(task -> {
+                            throw new java.util.concurrent.RejectedExecutionException();
+                        }, new android.os.Handler(android.os.Looper.getMainLooper())),
                         fakeEngineRate::get, (bps, formatted) -> observed.add(formatted));
         monitor.start();
         check(
@@ -4735,7 +4811,7 @@ public final class TvPlaybackMultiSourceChecks {
 
         PlaybackController.FreshOriginalTarget hit =
                 PlaybackController.resolveFreshOriginalTarget(
-                        reordered, origLine, origEp, origLine.name, origEp.name, 0);
+                        reordered, origLine, origEp, origLine.name, origEp.name, null);
         check(
                 hit.line == freshDudu && hit.episode == freshDuduEp,
                 "R11.1: reordered original line matches by normalized identity instead of index 0 QR line");
@@ -4745,7 +4821,7 @@ public final class TvPlaybackMultiSourceChecks {
         vanished.lines.add(qrLine);
         PlaybackController.FreshOriginalTarget missing =
                 PlaybackController.resolveFreshOriginalTarget(
-                        vanished, origLine, origEp, origLine.name, origEp.name, 0);
+                        vanished, origLine, origEp, origLine.name, origEp.name, null);
         check(
                 missing.line == null && missing.episode == null,
                 "R11.2: vanished original line refuses index fallback onto index 0 QR backup");
@@ -4761,7 +4837,7 @@ public final class TvPlaybackMultiSourceChecks {
         epMissing.lines.add(otherEpLine);
         PlaybackController.FreshOriginalTarget epMiss =
                 PlaybackController.resolveFreshOriginalTarget(
-                        epMissing, origLine, origEp, origLine.name, origEp.name, 0);
+                        epMissing, origLine, origEp, origLine.name, origEp.name, null);
         check(
                 epMiss.line == otherEpLine && epMiss.episode == null,
                 "R11.3: missing original episode does not silently substitute another episode by index");
@@ -4791,7 +4867,7 @@ public final class TvPlaybackMultiSourceChecks {
         exactSeason.lines.add(lExact);
         PlaybackController.FreshOriginalTarget hitExact =
                 PlaybackController.resolveFreshOriginalTarget(
-                        exactSeason, origLine, origS02E01, origLine.name, origS02E01.name, 0);
+                        exactSeason, origLine, origS02E01, origLine.name, origS02E01.name, null);
         check(
                 hitExact.line == lExact
                         && hitExact.episode == e2
@@ -4813,7 +4889,7 @@ public final class TvPlaybackMultiSourceChecks {
         renamedSeason.lines.add(lRenamed);
         PlaybackController.FreshOriginalTarget hitRenamed =
                 PlaybackController.resolveFreshOriginalTarget(
-                        renamedSeason, origLine, origS02E01, origLine.name, origS02E01.name, 0);
+                        renamedSeason, origLine, origS02E01, origLine.name, origS02E01.name, null);
         check(
                 hitRenamed.line == lRenamed
                         && hitRenamed.episode == r2
@@ -4832,7 +4908,7 @@ public final class TvPlaybackMultiSourceChecks {
         s2Removed.lines.add(lOnlyS1);
         PlaybackController.FreshOriginalTarget missS2 =
                 PlaybackController.resolveFreshOriginalTarget(
-                        s2Removed, origLine, origS02E01, origLine.name, origS02E01.name, 0);
+                        s2Removed, origLine, origS02E01, origLine.name, origS02E01.name, null);
         check(
                 missS2.line == lOnlyS1 && missS2.episode == null,
                 "R12.3: removed Season 2 refuses to hop to S01E01");
@@ -4852,7 +4928,7 @@ public final class TvPlaybackMultiSourceChecks {
         ambigS2.lines.add(lAmbig);
         PlaybackController.FreshOriginalTarget missAmbig =
                 PlaybackController.resolveFreshOriginalTarget(
-                        ambigS2, origLine, origS02E01, origLine.name, origS02E01.name, 0);
+                        ambigS2, origLine, origS02E01, origLine.name, origS02E01.name, null);
         check(
                 missAmbig.line == lAmbig && missAmbig.episode == null,
                 "R12.4: ambiguous duplicate Season 2 candidates refuse silent selection");
@@ -5436,6 +5512,7 @@ public final class TvPlaybackMultiSourceChecks {
         testR7ReworkContracts();
         testNetdiskSharePages();
         testSpiderShareResponse();
+        testMediaResponses();
         testLightSeekCapsuleContracts();
         testMinimalistSpeedMonitorContracts();
         testClassicTwoTierToolbarContracts();

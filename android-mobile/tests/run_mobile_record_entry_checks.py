@@ -1,5 +1,6 @@
-"""CT-50: exercise the real record menu wrapper with controlled UI/session callbacks."""
+"""CT-59: exercise the real record menu wrapper with controlled UI/session callbacks."""
 from pathlib import Path
+import re
 import subprocess
 import sys
 import tempfile
@@ -30,10 +31,10 @@ public final class RecordEntryChecks {
         MainActivity a = new MainActivity();
         int[] refreshes = {0};
         Runnable updated = () -> refreshes[0]++;
-        MobileHistorySettings.showFromHistory(a, updated);
+        MobileHistorySettings.showFromLibrary(a, updated);
         check(MobileWebsiteDialog.shown == 0, "wait for the delegated async menu read");
         ViewingLibrary.ready.run();
-        check("记录与同步".equals(MobileWebsiteDialog.title), "explicit menu title");
+        check("同步".equals(MobileWebsiteDialog.title), "explicit menu title");
         check(index("查看本机观看历史") == -1, "no link back to the page already open");
         check(index("清空观看历史") == -1, "history already has a clear button");
         check(index("立即同步") == 0, "manual sync is the first action in history");
@@ -52,12 +53,13 @@ public final class RecordEntryChecks {
         MobileRootShell.librarySubTab = 1;
         MobileHistorySettings.show(a, updated);
         ViewingLibrary.ready.run();
+        check("同步".equals(MobileWebsiteDialog.title), "shared title in settings");
         choose("查看本机观看历史");
         check(MobileRootShell.librarySubTab == 0 && MobileRootShell.activeTab == MobileRootShell.TAB_LIBRARY,
                 "settings can open history directly");
 
         int menus = MobileWebsiteDialog.shown;
-        MobileHistorySettings.showFromHistory(a, updated);
+        MobileHistorySettings.showFromLibrary(a, updated);
         a.session.generation++;
         ViewingLibrary.ready.run();
         check(MobileWebsiteDialog.shown == menus, "suppress delayed menu after account change");
@@ -87,23 +89,31 @@ public final class RecordEntryChecks {
         ViewingLibrary.ready.run();
         check(index("查看本机观看历史") >= 0 && index("清空观看历史") >= 0 && index("立即同步") < 0,
                 "offline settings retain local actions");
+        check(index("登录账号以同步观看记录") == 1 && a.accounts == 0,
+                "signed-out settings offer sign-in between local view and clear");
+        choose("登录账号以同步观看记录");
+        check(a.accounts == 1, "sign-in from settings only after explicit choice");
+        a.accounts = 0;
         menus = MobileWebsiteDialog.shown;
         MobileRootShell.activeTab = MobileRootShell.TAB_LIBRARY;
-        MobileHistorySettings.showFromHistory(a, updated);
+        MobileHistorySettings.showFromLibrary(a, updated);
         ViewingLibrary.ready.run();
-        check(MobileWebsiteDialog.shown == menus && a.accounts == 1, "signed-out history goes to sign-in");
+        check(MobileWebsiteDialog.shown == menus + 1 && a.accounts == 0,
+                "signed-out sync still opens the sheet");
+        choose("登录账号以同步观看记录");
+        check(a.accounts == 1, "sign-in only after explicit choice");
         ViewingLibrary.signedIn = true;
         int requests = ViewingLibrary.requests;
-        a.finishing = true; MobileHistorySettings.showFromHistory(a, updated); a.finishing = false;
-        a.destroyed = true; MobileHistorySettings.showFromHistory(a, updated); a.destroyed = false;
-        a.privateMode = true; MobileHistorySettings.showFromHistory(a, updated); a.privateMode = false;
+        a.finishing = true; MobileHistorySettings.showFromLibrary(a, updated); a.finishing = false;
+        a.destroyed = true; MobileHistorySettings.showFromLibrary(a, updated); a.destroyed = false;
+        a.privateMode = true; MobileHistorySettings.showFromLibrary(a, updated); a.privateMode = false;
         check(requests == ViewingLibrary.requests, "closed or inactive space cannot open a record menu");
 
         for (int change = 0; change < 7; change++) {
             MobileRootShell.activeTab = MobileRootShell.TAB_LIBRARY;
             MobileRootShell.librarySubTab = 0;
             a.foreground = true;
-            MobileHistorySettings.showFromHistory(a, updated);
+            MobileHistorySettings.showFromLibrary(a, updated);
             Runnable ready = ViewingLibrary.ready, refreshed = ViewingLibrary.updated;
             Object screen = a.current, root = a.root;
             MobileRootShell shell = a.mobileShell;
@@ -133,15 +143,28 @@ public final class RecordEntryChecks {
                 "late settings menu and refresh respect the original settings subpage");
 
         for (boolean tablet : new boolean[]{false, true}) {
+            String[][] targets = {
+                {"扫码登录电视", "ms-account"}, {"电视遥控器与推送", "ms-tv-remote"},
+                {"远程配对", "ms-tv-remote"}, {"音画增强与缓冲", "ms-av-sheet"},
+                {"手势、集名整理与后台", "ms-extra-sheet"}, {"自动跳过片头", "ms-skip-intro"},
+                {"自动跳过剧集片头", "ms-skip-intro"}, {"状态信息与角落位置", "ms-corner-hud"},
+                {"播放状态与角落信息", "ms-corner-hud"}, {"海报下方信息显示", "ms-card-subtitle"},
+                {"播完自动连播下一集", "ms-auto-next"}
+            };
+            for (String[] target : targets) {
+                List<MobileSettingsIndex.Entry> hits = MobileSettingsIndex.search(target[0], tablet);
+                check(hits.size() == 1 && target[1].equals(hits.get(0).key),
+                        "one destination for " + target[0]);
+            }
             for (String query : new String[]{"观影历史", "观看历史", "观看记录", "记录与同步", "记录管理",
-                    "立即同步", "冲突处理", "续播冲突", "其他冲突", "合并本机离线记录", "来源绑定"}) {
+                    "立即同步", "冲突处理", "续播冲突", "其他冲突", "合并本机离线记录", "来源绑定", "卡顿自动换线", "进度检查点", "本机暂存"}) {
                 List<MobileSettingsIndex.Entry> hits = MobileSettingsIndex.search(query, tablet);
                 check(hits.size() == 1 && "ms-watch-history".equals(hits.get(0).key)
                                 && hits.get(0).subPage == MobileSettingsIndex.SUB_STORAGE,
                         "single record destination on " + (tablet ? "tablet: " : "phone: ") + query);
             }
         }
-        System.out.println("PASS CT-50 real record menu and phone/tablet index (" + checks + " checks)");
+        System.out.println("PASS CT-64 real record menu and phone/tablet index (" + checks + " checks)");
     }
 }
 class MainActivity {
@@ -220,16 +243,25 @@ with tempfile.TemporaryDirectory(prefix="mobile-record-entry-") as tmp:
 
 page = (SRC / "MobileLibraryPage.java").read_text("utf-8")
 history = page.split("private static void renderHistoryList(", 1)[1]
-assert history.index('"history-records-sync"') < history.index("if (items.isEmpty())")
-assert "MobileHistorySettings.showFromHistory(a," in history
-assert "UiCompat.isAttached(records)" in history
+assert "history-records-sync" not in page and "MobileHistorySettings.showFromLibrary" not in history
 assert "MobileHistorySettings.CLEAR_NOTE" in history
-assert '"library-cloud-sync"' not in page and '"管理"' not in page
-assert page.count('"library-cloud-drives"') == 2, "retain cloud shortcuts in both chrome styles"
+assert "MobileHistorySettings.showFromLibrary(a," in page and "UiCompat.isAttached(listBody)" in page
+assert page.index('"library-cloud-drives"') < page.index('"library-cloud-sync"')
+assert 'classicAction(a, p, actions.get(i))' in page and 'shell.setTopBarActions(actions)' in page
+assert '"同步", true, onRecords' in page
 shell = (SRC / "MobileRootShell.java").read_text("utf-8")
 assert '"lib_manage"' not in shell
 assert "shell.selectLibrarySubTab(idx)" in page
 settings = (SRC / "MobileSettingsScreen.java").read_text("utf-8")
 assert "MobileHistorySettings.show(a, () -> reloadPreservingScroll(shell, sv))" in settings
 assert "MobileAccountPage.open(shell.a)" in settings
-print("PASS CT-50 history empty state, both chrome styles, cloud shortcut and account entry wiring")
+index = (SRC / "MobileSettingsIndex.java").read_text("utf-8")
+entries = re.findall(r'add\(\s*SUB_\w+,\s*"(ms-[^"]+)",\s*"[^"]+",\s*"([^"]+)"', index)
+keys = {key for key, _ in entries}
+assert keys and len(keys) == len(entries) == len(re.findall(r'add\(\s*SUB_', index))
+for key, title in entries:
+    assert f'"{title}"' in settings, (key, title)
+    assert key == "ms-account" or f'"{key}"' in settings, key
+row_tags = set(re.findall(r'"(ms-(?!grp-)[a-z0-9-]+)"', settings))
+assert row_tags == keys - {"ms-account"}, row_tags ^ (keys - {"ms-account"})
+print(f"PASS CT-64 both top bars, local account entry and {len(keys)} indexed keys and titles")

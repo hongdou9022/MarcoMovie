@@ -129,6 +129,7 @@ final class PlaybackControls {
     private Runnable pendingTooltipHide;
     Dialog activeDialog;
     SearchCoordinator sourceWarmCoordinator;
+    Runnable cancelSourceSelection;
     final Set<String> scannedSwitchSites = new HashSet<>();
     TvInPlayerSourceSwitcher.WarmListener sourceWarmListener;
     View menuAnchor;
@@ -324,7 +325,6 @@ final class PlaybackControls {
     }
 
     boolean canRunSkipCountdown() {
-        boolean inPip = android.os.Build.VERSION.SDK_INT >= 24 && a.isInPictureInPictureMode();
         PlaybackStateProbe.Snapshot snap =
                 a.player != null && a.prepared ? PlaybackStateProbe.inspect(a.player) : null;
         boolean playbackIntended = PlaybackStateProbe.isPlaybackIntended(a.playing, snap);
@@ -332,7 +332,7 @@ final class PlaybackControls {
         return PlaybackStateProbe.canRunSkipCountdown(
                 a.foreground,
                 a.miniMode,
-                inPip,
+                a.inSystemPip,
                 a.playerLocked,
                 a.prepared,
                 playbackIntended,
@@ -423,6 +423,7 @@ final class PlaybackControls {
     }
 
     void onSwitchingAway() {
+        TvInPlayerSourceSwitcher.cancelPendingSelection(this);
         oneShotDanmu = false;
         cancelSourceWarmup();
         a.tvDanmu.cancel(danmuOwner);
@@ -915,6 +916,10 @@ final class PlaybackControls {
         caption.bottomMargin = a.dp(168);
         mountMediaOverlaysInZOrder(
                 a.playbackLayer, danmaku, new FrameLayout.LayoutParams(-1, -1), subtitle, caption);
+        if (host.playerChrome != null) {
+            danmaku.viewport = new TvDanmuViewport(host.playerChrome.heading, host.playerChrome.dock,
+                    progress, subtitle);
+        }
         DanmuSettingsPanel.DanmuConfig initialDanmuCfg = playbackDanmuConfig();
         lastObservedDanmuServerSignature = danmuServerSignature(initialDanmuCfg);
         danmaku.applyConfig(initialDanmuCfg);
@@ -8858,7 +8863,8 @@ final class PlaybackControls {
         syncDanmuPlaybackState();
         syncSkipCountdownLifecycle();
         tickSleepTimer();
-        if (a.isTvDevice() && (a.markerHost != null || a.seekGesture.active)) return;
+        boolean tv = a.isTvDevice();
+        if (tv && (a.markerHost != null || a.seekGesture.active)) return;
         if ("live".equals(site.key)) return;
         if (a.player == null || !a.prepared || isUserSeeking()) return;
         int duration = a.player.getDuration();
@@ -8914,13 +8920,15 @@ final class PlaybackControls {
         long tailNode = outroPosition(duration);
         markerTail.node(tailNode);
         markerTail.observe(actualPosition);
+        // Check the position before probing the player, but never consume a blocked TV marker.
         if (!transitioning
                 && !outroSkipCancelledForEpisode
-                && canRunSkipCountdown()
                 && duration > 0
                 && tailNode > 0
                 && tailNode < duration
-                && (a.isTvDevice() ? markerTail.take(actualPosition) : position >= tailNode)) {
+                && (tv ? actualPosition : position) >= tailNode
+                && canRunSkipCountdown()
+                && (!tv || markerTail.take(actualPosition))) {
             if (!a.miniMode
                     && skipCountdownPill != null
                     && PlayerHudPrefs.isSkipCountdownEnabled(a)) {

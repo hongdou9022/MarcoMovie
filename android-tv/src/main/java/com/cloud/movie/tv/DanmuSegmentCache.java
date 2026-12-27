@@ -706,13 +706,78 @@ public final class DanmuSegmentCache implements AutoCloseable {
         return null;
     }
 
-    private static List<DanmuItem> boundWindowItems(List<DanmuItem> items) {
+    /** Sorted, deduplicated rows from a single half-open window spanning multiple parts. */
+    static List<DanmuItem> sampleMergedWindow(List<DanmuItem> ordered, long startMs) {
+        return sampleWindow(ordered, startMs, MAX_WINDOW_ITEMS);
+    }
+
+    static List<DanmuItem> sampleWindow(List<DanmuItem> ordered, long startMs, int limit) {
+        if (ordered.size() <= limit) return boundWindowItems(ordered);
+        // Share the budget across occupied seconds. Return unused places from sparse seconds
+        // to dense ones, then sample each second once, preserving both ends where possible.
+        int[] sizes = new int[WINDOW_DURATION_MS / 1000];
+        for (DanmuItem row : ordered) sizes[(int) ((row.timeMs - startMs) / 1000)]++;
+        int[] quotas = new int[sizes.length];
+        int left = limit;
+        while (left > 0) {
+            for (int i = 0; i < sizes.length && left > 0; i++) {
+                if (quotas[i] < sizes[i]) {
+                    quotas[i]++;
+                    left--;
+                }
+            }
+        }
+        List<DanmuItem> sample = new ArrayList<>(limit);
+        int offset = 0;
+        for (int s = 0; s < sizes.length; s++) {
+            if (sizes[s] > 0) sampleSecond(ordered, offset, sizes[s], quotas[s], sample);
+            offset += sizes[s];
+        }
+        return Collections.unmodifiableList(sample);
+    }
+
+    private static void sampleSecond(List<DanmuItem> rows, int start, int count, int take,
+            List<DanmuItem> out) {
+        int end = start + count;
+        int distinct = 1;
+        for (int i = start + 1; i < end && distinct <= take; i++) {
+            if (rows.get(i).timeMs != rows.get(i - 1).timeMs) distinct++;
+        }
+        if (distinct > take || distinct == 1) {
+            for (int i = 0; i < take; i++) {
+                out.add(rows.get(start + i * (count - 1) / Math.max(1, take - 1)));
+            }
+            return;
+        }
+        // Enough places for every timestamp. Don't let a burst at the same
+        // millisecond displace a lone row between the burst and the endpoint.
+        int left = take - distinct;
+        int duplicates = count - distinct;
+        for (int i = start; i < end;) {
+            int next = i + 1;
+            while (next < end && rows.get(next).timeMs == rows.get(i).timeMs) next++;
+            int span = next - i - 1;
+            int extra = duplicates == 0 ? 0 : left * span / duplicates;
+            int first = next == end ? next - extra - 1 : i;
+            for (int j = first; j <= first + extra; j++) out.add(rows.get(j));
+            left -= extra;
+            duplicates -= span;
+            i = next;
+        }
+    }
+
+    static List<DanmuItem> boundWindowItems(List<DanmuItem> items) {
         if (items == null || items.isEmpty()) {
             return Collections.emptyList();
         }
         if (items.size() > MAX_WINDOW_ITEMS) {
-            return Collections.unmodifiableList(
-                    new ArrayList<>(items.subList(0, MAX_WINDOW_ITEMS)));
+            // Sample the ordered window, retaining both endpoints on a dense custom source.
+            List<DanmuItem> sample = new ArrayList<>(MAX_WINDOW_ITEMS);
+            long last = items.size() - 1L;
+            for (int i = 0; i < MAX_WINDOW_ITEMS; i++) {
+                sample.add(items.get((int) (i * last / (MAX_WINDOW_ITEMS - 1))));
+            }
+            return Collections.unmodifiableList(sample);
         }
         return Collections.unmodifiableList(new ArrayList<>(items));
     }
@@ -909,6 +974,22 @@ public final class DanmuSegmentCache implements AutoCloseable {
         private final long[] topPinnedUntilMs = new long[MAX_SUPPORTED_LANES];
         private final long[] bottomPinnedUntilMs = new long[MAX_SUPPORTED_LANES];
         private final ActiveSlot[] slots = new ActiveSlot[MAX_ACTIVE_SLOTS];
+        private final ActiveSlot[] loneScroll = new ActiveSlot[MAX_SUPPORTED_LANES];
+        private final PinRetry topRetry = new PinRetry();
+        private final PinRetry bottomRetry = new PinRetry();
+
+        // One opportunity per edge, with no reservation. Keep the original four-second deadline.
+        private static final long MAX_PIN_WAIT_MS = PINNED_DURATION_MS - 1500L;
+
+        private static final class PinRetry {
+            DanmuItem item;
+            long readyMs;
+            float width;
+
+            void expire(long now, boolean enabled) {
+                if (item != null && (!enabled || now - item.timeMs > MAX_PIN_WAIT_MS)) item = null;
+            }
+        }
         private final String[] droppedIds = new String[DROPPED_RING_SIZE];
         private final String[] droppedTable = new String[DROPPED_TABLE_SIZE];
 
@@ -919,8 +1000,6 @@ public final class DanmuSegmentCache implements AutoCloseable {
         private int lastViewW = -1;
         private int lastViewH = -1;
         private float lastFontSizePx = -1f;
-        private float lastTopInsetPx = -1f;
-        private float lastBottomSafeInsetPx = -1f;
 
         public LayoutEngine() {
             for (int i = 0; i < MAX_ACTIVE_SLOTS; i++) {
@@ -937,11 +1016,13 @@ public final class DanmuSegmentCache implements AutoCloseable {
                 float fontSizePx,
                 int platformRowCap) {
             int cap = Math.max(MIN_ROWS, Math.min(MAX_SUPPORTED_LANES, platformRowCap));
-            if (viewHeightPx <= 0 || fontSizePx <= 0f) return MIN_ROWS;
+            if (viewHeightPx <= 0 || fontSizePx <= 0f) return 0;
             float clampedArea = Math.max(0.10f, Math.min(1.0f, area));
             float available = Math.max(0f, viewHeightPx - Math.max(0f, topInsetPx));
             // Subtitle protection constrains only rows whose viewport area reaches it.
-            float usableH = Math.min(available * clampedArea, available - Math.max(0f, bottomSafeInsetPx));
+            float clear = available - Math.max(0f, bottomSafeInsetPx);
+            if (clear < fontSizePx * LINE_HEIGHT_FACTOR) return 0;
+            float usableH = Math.min(available * clampedArea, clear);
             int computed = (int) Math.floor(usableH / (fontSizePx * LINE_HEIGHT_FACTOR));
             return Math.max(MIN_ROWS, Math.min(cap, computed));
         }
@@ -952,18 +1033,28 @@ public final class DanmuSegmentCache implements AutoCloseable {
             return Math.max(2500L, Math.round(base / mult));
         }
 
+        static int outlineRgb(int rgb) {
+            int r = (rgb >>> 16) & 255, g = (rgb >>> 8) & 255, b = rgb & 255;
+            return 299 * r + 587 * g + 114 * b < 105000 ? 0xffffff : 0;
+        }
+
         public static float computeStrokeWidthPx(float fontSizePx, float density) {
             return Math.max(1f, Math.min(2.4f * Math.max(1f, density), fontSizePx * 0.12f));
         }
 
+        private void freeRow(int row) {
+            topPinnedUntilMs[row] = bottomPinnedUntilMs[row] = Long.MIN_VALUE;
+            clearScroll(row);
+        }
+
+        private void clearScroll(int row) {
+            entryClearTimeMs[row] = tailExitTimeMs[row] = Double.NEGATIVE_INFINITY;
+            prevVelocity[row] = 0;
+        }
+
         public void reset() {
-            for (int i = 0; i < MAX_SUPPORTED_LANES; i++) {
-                entryClearTimeMs[i] = Double.NEGATIVE_INFINITY;
-                tailExitTimeMs[i] = Double.NEGATIVE_INFINITY;
-                prevVelocity[i] = 0.0;
-                topPinnedUntilMs[i] = Long.MIN_VALUE;
-                bottomPinnedUntilMs[i] = Long.MIN_VALUE;
-            }
+            topRetry.item = bottomRetry.item = null;
+            for (int i = 0; i < MAX_SUPPORTED_LANES; i++) freeRow(i);
             for (int i = 0; i < MAX_ACTIVE_SLOTS; i++) {
                 slots[i].active = false;
                 slots[i].id = null;
@@ -1091,18 +1182,19 @@ public final class DanmuSegmentCache implements AutoCloseable {
                 reset();
                 return 0;
             }
-            int maxRows =
-                    computeMaxRows(
-                            viewH, topInsetPx, bottomSafeInsetPx, area, fontSizePx, platformRowCap);
-            // Do NOT include maxRows/area here: adaptive TV row steps (6->4->2 / +1 recovery)
-            // must only constrain NEW admissions so already in-flight danmu never reset or
-            // teleport.
-            boolean geometryChanged =
-                    viewW != lastViewW
-                            || viewH != lastViewH
-                            || Math.abs(fontSizePx - lastFontSizePx) > 0.25f
-                            || Math.abs(topInsetPx - lastTopInsetPx) > 0.5f
-                            || Math.abs(bottomSafeInsetPx - lastBottomSafeInsetPx) > 0.5f;
+            // A transient toolbar must not restart the comment stream or the visible counter.
+            // Hard limits also apply to active slots. P90 changes only affect new admissions.
+            int physicalRows = computeMaxRows(viewH, topInsetPx, bottomSafeInsetPx, area,
+                    fontSizePx, MAX_SUPPORTED_LANES);
+            // The legacy one-row minimum for scrolling may exceed a tiny selected area.
+            // A stationary comment needs a whole row inside the user's band.
+            if (physicalRows == 1 && (viewH - Math.max(0f, topInsetPx)) * Math.max(.10f, area)
+                    < fontSizePx * LINE_HEIGHT_FACTOR) {
+                showTop = showBottom = false;
+            }
+            int maxRows = Math.min(Math.max(MIN_ROWS, platformRowCap), physicalRows);
+            boolean geometryChanged = viewW != lastViewW || viewH != lastViewH
+                    || Math.abs(fontSizePx - lastFontSizePx) > 0.25f;
             boolean timeJumped =
                     lastEffectiveMs != Long.MIN_VALUE
                             && (effectiveMs < lastEffectiveMs - 100L
@@ -1112,13 +1204,11 @@ public final class DanmuSegmentCache implements AutoCloseable {
                 lastViewW = viewW;
                 lastViewH = viewH;
                 lastFontSizePx = fontSizePx;
-                lastTopInsetPx = topInsetPx;
-                lastBottomSafeInsetPx = bottomSafeInsetPx;
             }
-            lastEffectiveMs = effectiveMs;
 
             // 1. Expire finished or mode-disabled slots in place
             int count = 0;
+            boolean hasPins = false;
             for (int i = 0; i < MAX_ACTIVE_SLOTS; i++) {
                 ActiveSlot slot = slots[i];
                 if (!slot.active) continue;
@@ -1127,20 +1217,27 @@ public final class DanmuSegmentCache implements AutoCloseable {
                         (slot.mode == 1 && !showScroll)
                                 || (slot.mode == 5 && !showTop)
                                 || (slot.mode == 4 && !showBottom);
-                if (modeDisabled || age < 0L || age > slot.durationMs) {
+                if (modeDisabled || slot.lane >= physicalRows || age < 0L || age >= slot.durationMs) {
+                    if (slot.lane >= physicalRows) {
+                        freeRow(slot.lane);
+                        if (age >= 0 && age < slot.durationMs) recordDropped(slot.id);
+                    }
                     slot.active = false;
                     slot.id = null;
                     slot.text = null;
                 } else {
+                    if (slot.mode != 1) hasPins = true;
                     count++;
                 }
             }
             activeCount = count;
 
             // 2. Admit newly arrived candidates
+            topRetry.expire(effectiveMs, showTop && physicalRows > 0);
+            bottomRetry.expire(effectiveMs, showBottom && physicalRows > 0);
             int itemCap = Math.max(1, Math.min(MAX_ACTIVE_SLOTS, maxOnScreenItems));
             boolean hasEntryFilter = entryBlockFilter != null && !entryBlockFilter.isEmpty();
-            if (candidates != null) {
+            if (physicalRows != 0 && candidates != null) {
                 int n = candidates.size();
                 for (int i = 0; i < n; i++) {
                     DanmuItem item = candidates.get(i);
@@ -1150,33 +1247,50 @@ public final class DanmuSegmentCache implements AutoCloseable {
                     if (mode == 1 && !showScroll) continue;
                     if (mode == 5 && !showTop) continue;
                     if (mode == 4 && !showBottom) continue;
-                    long duration =
-                            (mode == 4 || mode == 5) ? PINNED_DURATION_MS : scrollDurationMs;
-                    if (age > duration) continue;
-                    if (isTrackedOrDropped(item.id)) continue;
-                    if (hasEntryFilter && entryBlockFilter.isBlocked(item.text)) {
-                        recordDropped(item.id);
-                        continue;
-                    }
+                    PinRetry pending = mode == 4 ? bottomRetry : mode == 5 ? topRetry : null;
+                    long duration = pending != null ? PINNED_DURATION_MS : scrollDurationMs;
+                    if (age >= duration) continue;
 
-                    if (activeCount >= itemCap) {
-                        recordDropped(item.id);
-                        continue;
-                    }
-                    float widthPx = measurer.measureWidth(item.text);
                     int lane;
-                    int blockedLanes = occupiedPhysicalRows(mode);
-                    if (mode == 5) {
-                        lane = allocatePinnedLane(item.timeMs, maxRows, false, blockedLanes);
-                    } else if (mode == 4) {
-                        lane = allocatePinnedLane(item.timeMs, maxRows, true, blockedLanes);
+                    long startMs = item.timeMs;
+                    float widthPx;
+                    // The snapshot reuses immutable items. Only retry if the original item is
+                    // still in this filtered feed. Its ID is already in the rejection table.
+                    if (pending != null && pending.item == item) {
+                        if (effectiveMs < pending.readyMs) continue;
+                        pending.item = null;
+                        if (activeCount >= itemCap) continue;
+                        widthPx = pending.width;
+                        lane = admitPin(item, widthPx, viewW, maxRows, effectiveMs, null);
+                        if (lane < 0) continue;
+                        // The slot starts now, so even a small clock rewind cannot draw it
+                        // before the gap. Keep the original item's end time.
+                        startMs = effectiveMs;
+                        duration -= age;
                     } else {
-                        lane = allocateScrollLane(item.timeMs, viewW, widthPx, duration, maxRows,
-                                blockedLanes);
-                    }
-                    if (lane < 0) {
-                        recordDropped(item.id);
-                        continue;
+                        if (isTrackedOrDropped(item.id)) continue;
+                        if ((hasEntryFilter && entryBlockFilter.isBlocked(item.text)) || activeCount >= itemCap) {
+                            recordDropped(item.id);
+                            continue;
+                        }
+                        widthPx = measurer.measureWidth(item.text);
+                        if (!(widthPx > 0f)) {
+                            recordDropped(item.id);
+                            continue;
+                        }
+                        if (pending != null) {
+                            lane = admitPin(item, widthPx, viewW, maxRows, startMs,
+                                    age <= MAX_PIN_WAIT_MS ? pending : null);
+                        } else {
+                            int blockedLanes = hasPins
+                                    ? pinsBlockingScroll(item.timeMs, widthPx, viewW, duration) : 0;
+                            lane = allocateScrollLane(item.timeMs, viewW, widthPx, duration, maxRows,
+                                    blockedLanes);
+                        }
+                        if (lane < 0) {
+                            recordDropped(item.id);
+                            continue;
+                        }
                     }
                     ActiveSlot free = findFreeSlot();
                     if (free == null) {
@@ -1190,10 +1304,11 @@ public final class DanmuSegmentCache implements AutoCloseable {
                     free.mode = mode;
                     free.rgbColor = item.rgbColor;
                     free.lane = lane;
-                    free.startMs = item.timeMs;
+                    free.startMs = startMs;
                     free.durationMs = duration;
                     free.widthPx = widthPx;
                     free.velocityPxPerMs = (viewW + widthPx) / (double) duration;
+                    if (mode != 1) hasPins = true;
                     activeCount++;
                 }
             }
@@ -1221,19 +1336,91 @@ public final class DanmuSegmentCache implements AutoCloseable {
                     visibleAdmissions++;
                 }
             }
+            lastEffectiveMs = effectiveMs;
             return activeCount;
         }
 
-        private int occupiedPhysicalRows(int incomingMode) {
+        // Use the normal free/shared row first. On a burst or seek, a scroll allocated earlier
+        // in this step hasn't been drawn yet. Only a sole occupant can safely give up its row
+        // without reconstructing scroll history. Never displace a second roll for the same mode.
+        private int admitPin(DanmuItem pin, float width, int viewW, int maxRows,
+                long visibleFrom, PinRetry pending) {
+            int blocked = 0, seen = 0, single = 0;
+            boolean alreadyPresent = false;
+            double space = (viewW - width) * .5 - CLEARANCE_PX;
+            for (int i = 0, left = activeCount; i < MAX_ACTIVE_SLOTS && left > 0; i++) {
+                ActiveSlot slot = slots[i];
+                if (!slot.active) continue;
+                left--;
+                int bit = 1 << slot.lane;
+                if (slot.mode == pin.mode) alreadyPresent = true;
+                if ((seen & bit) == 0 && slot.mode == 1) {
+                    loneScroll[slot.lane] = slot;
+                    single |= bit;
+                } else {
+                    single &= ~bit;
+                }
+                seen |= bit;
+                if (slot.mode != 1 || !passesOutsidePin(slot.startMs, slot.durationMs,
+                        slot.velocityPxPerMs, visibleFrom, pin.timeMs + PINNED_DURATION_MS, space)) blocked |= bit;
+            }
+            boolean bottom = pin.mode == 4;
+            int lane = allocatePinnedLane(pin.timeMs, maxRows, bottom, blocked);
+            if (lane >= 0 || alreadyPresent || single == 0 || pending == null) return lane;
+            long earliest = Long.MAX_VALUE;
+            int provisional = 0;
+            for (int r = 0; r < maxRows; r++) {
+                if ((single & (1 << r)) == 0) continue;
+                ActiveSlot scroll = loneScroll[r];
+                if (!scroll.countedVisible && scroll.startMs > lastEffectiveMs) {
+                    provisional |= 1 << r;
+                    continue;
+                }
+                // The tail moves monotonically left. Predict the first clear millisecond,
+                // then recheck the entire remaining hold once in case another roll arrived.
+                if (pending.item == null) {
+                    long clear = scroll.startMs + scroll.durationMs
+                            - (long) (Math.max(0, space) / scroll.velocityPxPerMs);
+                    earliest = Math.min(earliest, clear);
+                }
+            }
+            if (provisional != 0) {
+                lane = allocatePinnedLane(pin.timeMs, maxRows, bottom, ~provisional);
+                if (lane >= 0) {
+                    ActiveSlot scroll = loneScroll[lane];
+                    recordDropped(scroll.id);
+                    scroll.active = false;
+                    scroll.id = scroll.text = null;
+                    activeCount--;
+                    clearScroll(lane);
+                    return lane;
+                }
+            }
+            if (earliest <= pin.timeMs + MAX_PIN_WAIT_MS) {
+                pending.item = pin;
+                pending.readyMs = earliest;
+                pending.width = width;
+            }
+            return -1;
+        }
+
+        private int pinsBlockingScroll(long start, float width, int viewW, long duration) {
             int mask = 0;
             for (int i = 0; i < MAX_ACTIVE_SLOTS; i++) {
                 ActiveSlot slot = slots[i];
-                if (!slot.active) continue;
-                // Moving comments may share a physical row when kinematics permit it. Fixed
-                // comments reserve the whole row so all three modes stay inside the chosen band.
-                if (incomingMode != 1 || slot.mode != 1) mask |= 1 << slot.lane;
+                if (!slot.active || slot.mode == 1) continue; // Scroll allocator handles catch-up.
+                double speed = (viewW + width) / (double) duration;
+                if (!passesOutsidePin(start, duration, speed, slot.startMs,
+                        slot.startMs + slot.durationMs, (viewW - slot.widthPx) * .5 - CLEARANCE_PX))
+                    mask |= 1 << slot.lane;
             }
             return mask;
+        }
+
+        // Check the nearest approach at either end of the visible interval.
+        private static boolean passesOutsidePin(long start, long travel, double speed,
+                long visibleFrom, long pinEnd, double space) {
+            return (pinEnd - start) * speed <= space || (start + travel - visibleFrom) * speed <= space;
         }
 
         public ActiveSlot[] getSlots() {
@@ -1250,6 +1437,7 @@ public final class DanmuSegmentCache implements AutoCloseable {
         }
 
         public void purgeBlocked(BlockFilter filter) {
+            topRetry.item = bottomRetry.item = null;
             if (filter == null || filter.isEmpty()) return;
             int remaining = 0;
             for (int i = 0; i < MAX_ACTIVE_SLOTS; i++) {

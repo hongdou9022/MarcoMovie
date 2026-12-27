@@ -1,6 +1,6 @@
 """Run the real mobile search session and its empty-state renderer with recording Views.
 
-This checks batch acceptance, view construction, safe bottom spacing and recovery clicks.
+Checks cooldown, callback races, batch acceptance, safe bottom spacing and recovery clicks.
 The constrained-height model is a host check, not an Android layout/device assertion.
 """
 
@@ -28,6 +28,7 @@ def renderer_method(text):
 
 HARNESS = r'''package com.cloud.movie;
 import com.cloud.movie.MobileSearchPage.SearchSession;
+import com.cloud.movie.MobileSearchPage.SiteBatch;
 import com.cloud.movie.SearchCoordinator.Outcome;
 import java.util.*;
 public final class SearchEmptyCheck {
@@ -141,8 +142,9 @@ public final class SearchEmptyCheck {
         return s;
     }
     static boolean deliver(SearchSession s, Outcome outcome) {
-        return MobileSearchPage.deliverRouteBatch(s,owner,MobileSearchPage.Route.VISIBLE,
-                false,config,1,5,Collections.emptyList(),outcome);
+        SiteBatch batch=new SiteBatch(s,new Cms.Site(),Collections.emptyList(),outcome,null);
+        return MobileSearchPage.deliverRouteBatch(batch,owner,MobileSearchPage.Route.VISIBLE,
+                false,config,1,5);
     }
     static void recovery(SearchSession s,String title,String label) {
         MobileRootShell shell=new MobileRootShell();
@@ -174,16 +176,18 @@ public final class SearchEmptyCheck {
         recovery(partial,"已完成搜索的片源中没有匹配影片","重新搜索");
         SearchSession stopped=session("term",2);
         check(!deliver(partial,Outcome.TIMEOUT) && partial.unavailableCount()==1,"old query ignores late failures");
-        check(!MobileSearchPage.deliverRouteBatch(stopped,owner,MobileSearchPage.Route.EXIT,
-                false,config,1,5,Collections.emptyList(),Outcome.FAILED),"exited page ignores failures");
+        SiteBatch exited=new SiteBatch(stopped,new Cms.Site(),Collections.emptyList(),Outcome.FAILED,null);
+        check(!MobileSearchPage.deliverRouteBatch(exited,owner,MobileSearchPage.Route.EXIT,
+                false,config,1,5),"exited page ignores failures");
         check(stopped.stop() && !deliver(stopped,Outcome.FAILED) && stopped.unavailableCount()==0,
                 "stopped query ignores failures");
         recovery(stopped,"搜索已停止","重新搜索");
         SearchSession hits=session("term",2);
         Cms.Site site=new Cms.Site();site.key="fixture";
         Cms.Video video=new Cms.Video();video.id="v";video.title="term";
-        check(MobileSearchPage.deliverRouteBatch(hits,owner,MobileSearchPage.Route.UNDER_DETAIL,
-                false,config,1,6,Collections.singletonList(new MobileSearchPage.Hit(site,video)),Outcome.RESULT)
+        SiteBatch hit=new SiteBatch(hits,site,Collections.singletonList(video),Outcome.RESULT,null);
+        check(MobileSearchPage.deliverRouteBatch(hit,owner,MobileSearchPage.Route.UNDER_DETAIL,
+                false,config,1,6)
                 && deliver(hits,Outcome.TIMEOUT) && hits.unavailableCount()==1 && hits.hasHits()
                 && hits.status().contains("命中 1 条结果"),"preserve real result and report partial failure");
     }
@@ -248,9 +252,11 @@ def main():
         work = Path(directory)
         source = work / "SearchEmptyCheck.java"
         source.write_text(HARNESS.replace("METHOD", renderer_method(SOURCE.read_text(encoding="utf8"))), encoding="utf8")
-        cp = compile_real_android_sources(classes_dir=work / "classes", work_dir=work, test_sources=[source])
-        subprocess.run([str(java_bin / ("java" + SUFFIX)), "-Dfile.encoding=UTF-8", "-cp",
-                        os.pathsep.join(map(str, cp)), "com.cloud.movie.SearchEmptyCheck"], cwd=ROOT, check=True)
+        cooldown = ROOT / "android-mobile/tests/MobileSearchCooldownChecks.java"
+        cp = compile_real_android_sources(classes_dir=work / "classes", work_dir=work, test_sources=[source, cooldown])
+        for name in ("SearchEmptyCheck", "MobileSearchCooldownChecks"):
+            subprocess.run([str(java_bin / ("java" + SUFFIX)), "-Dfile.encoding=UTF-8", "-cp",
+                            os.pathsep.join(map(str, cp)), "com.cloud.movie." + name], cwd=ROOT, check=True)
 
 
 if __name__ == "__main__":

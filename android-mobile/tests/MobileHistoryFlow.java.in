@@ -64,6 +64,10 @@ public final class MobileHistoryFlow {
         a.historyRecovery = round;
         check(round.arm(site.key, v, line, a.activeEpisode, 5, saved.position, 100));
         round.enterPage(++a.generation);
+        check(CatalogScreen.acceptHistoryPreparation(a, site, v, saved.duration, 101));
+        a.engineEpoch++;
+        check(!CatalogScreen.acceptHistoryPreparation(a, site, v, saved.duration, 102));
+        a.engineEpoch--;
         check(PlaybackController.tryHistoryCrossSourceFailover(a, site, 5000, "failed startup"));
         check(a.retries == 1 && a.requested.position == saved.position && a.historyFallbackBookmark == null);
         a.historyFallbackInFlight = true;

@@ -57,6 +57,7 @@ public final class MainActivity extends Activity {
 
     final Handler ui = new Handler(Looper.getMainLooper());
     final ExecutorService worker = boundedTvPool(4, "tv-worker");
+    final TvUidTraffic uidTraffic = new TvUidTraffic(worker, ui);
     final ExecutorService pageWorker = boundedTvPool(8, "tv-page");
     final ExecutorService details = boundedTvPool(6, "tv-details");
     final DetailCache detailCache = new DetailCache();
@@ -645,7 +646,7 @@ public final class MainActivity extends Activity {
     FrameLayout root;
     LinearLayout body;
     ScrollView scroll;
-    Screen current;
+    volatile Screen current;
     Cms.Config config;
     android.content.SharedPreferences prefs;
     // Compatibility guards in older player and cast code can never open a legacy namespace.
@@ -953,7 +954,9 @@ public final class MainActivity extends Activity {
     TvQrLogin tvLogin;
     TvAccountPage tvAccountPage;
     int generation;
-    int playbackSessionId;
+    volatile int playbackSessionId;
+    FutureTask<Void> playerInit;
+    Runnable playbackClock;
     PlaybackController.StoppedPlayback stoppedTvPlayback;
     int blackScreenRecoveryCount;
     PlaybackOutputState playbackOutputState;
@@ -973,6 +976,8 @@ public final class MainActivity extends Activity {
     FrameLayout playbackLayer;
     MiniDetails miniDetails;
     boolean miniMode;
+    // TV does not opt into system PiP. Keep any framework transition separate from MiniDetails.
+    boolean inSystemPip;
     boolean changingMiniEpisode;
     FrameLayout playerOverlay;
     int quietResolveGeneration = -1;
@@ -1023,6 +1028,7 @@ public final class MainActivity extends Activity {
     static final class Screen {
         MobileShell mobileHome;
         Runnable render;
+        Runnable historyChanged, favoritesChanged;
         String focus, homeReturnFocus;
         int scroll;
         int episodeFocus = -1;
@@ -1550,14 +1556,18 @@ public final class MainActivity extends Activity {
         if (NetdiskCookieSync.recordObservedPluginPref(name)) {
             AppLog.i("CspEngine", "activity opened SharedPreferences: " + name);
         }
-        return CspEngine.wrapObservedSharedPreferences(
-                name, super.getSharedPreferences(name, mode));
+        SharedPreferences file = super.getSharedPreferences(name, mode);
+        if (Build.VERSION.SDK_INT < 26 && Prefs.FILE.equals(name)) {
+            file = TvLibraryPreferences.forFile(file);
+        }
+        return CspEngine.wrapObservedSharedPreferences(name, file);
     }
 
     @Override
     public void onCreate(Bundle b) {
         setTheme(R.style.AppTheme);
         super.onCreate(b);
+        TvRouteNetwork.start(this);
         perfProcessCreateNs = System.nanoTime();
         startupCreatedAt = SystemClock.elapsedRealtime();
         if (getWindow() != null) {
@@ -2104,6 +2114,17 @@ public final class MainActivity extends Activity {
                 | LinkageError ignored) {
             // The playback renderer will perform its usual decoder selection on demand.
         }
+    }
+
+    // API 24 callback. Activity's API 26+ overload also forwards here.
+    @Override
+    public void onPictureInPictureModeChanged(boolean inPip) {
+        if (inSystemPip == inPip) return;
+        inSystemPip = inPip;
+        if (playbackControls == null) return;
+        playbackControls.syncSkipCountdownLifecycle();
+        if (playerChrome != null) playerChrome.syncClockViews();
+        else if (touchPlayerGesture != null) touchPlayerGesture.syncRuntimeState();
     }
 
     @Override
@@ -3465,10 +3486,25 @@ public final class MainActivity extends Activity {
      */
     View tvInitialFocus;
 
+    private int homeKeySequence;
+
+    boolean hasUsableHomeFocus() {
+        View focus = getCurrentFocus();
+        return focus != null && focus != root && focus != scroll && focus.isAttachedToWindow()
+                && focus.isShown() && focus.isEnabled() && focus.isFocusable()
+                && !isInsideBlockedDescendant(focus);
+    }
+
     void restore(Screen s) {
+        int page = generation;
+        int keys = homeKeySequence;
         ui.post(
                 () -> {
                     if (current != s) return;
+                    // A refresh can reuse the Screen. Respect navigation since this render.
+                    if (s.home && isTvDevice()
+                            && (generation != page
+                                    || (keys != homeKeySequence && hasUsableHomeFocus()))) return;
                     if (scroll != null && scroll.getScrollY() != s.scroll) {
                         scroll.scrollTo(0, s.scroll);
                         if (homeDock != null && s.home) {
@@ -5073,8 +5109,29 @@ public final class MainActivity extends Activity {
         CatalogScreen.playBookmark(this, site, video, bookmark);
     }
 
+    Runnable libraryResume;
+
+    // Rebind only the list inside the existing page. Re-entering show() would queue another read.
+    Runnable libraryRows(Runnable renderRows) {
+        Screen page = current;
+        return () -> {
+            if (current != page || body == null) return;
+            capture();
+            tvInitialFocus = null;
+            body.removeAllViews();
+            renderRows.run();
+            restore(page);
+        };
+    }
+
     void historyPage() {
         ViewingLibrary.foreground(this);
+        Screen page = current;
+        page.historyChanged = () -> {
+            capture();
+            CatalogScreen.historyPage(this, true);
+            restore(page);
+        };
         CatalogScreen.historyPage(this);
     }
 
@@ -5219,6 +5276,7 @@ public final class MainActivity extends Activity {
             return searchScreen.handleMenuKey(event);
         }
         if (current != null && current.home) {
+            if (event.getAction() == KeyEvent.ACTION_DOWN) homeKeySequence++;
             int key = event.getKeyCode();
             if (key == KeyEvent.KEYCODE_MENU) {
                 homeKeys.reset();
@@ -5431,6 +5489,15 @@ public final class MainActivity extends Activity {
         CloudTvTvReceiver.resume(this);
         activeActivity = this;
         foreground = true;
+        // Reconcile a missing exit only after a real PiP entry. On Android 7 this is a Binder call.
+        if (inSystemPip && Build.VERSION.SDK_INT >= 24 && !isInPictureInPictureMode()) {
+            onPictureInPictureModeChanged(false);
+        }
+        if (libraryResume != null) {
+            Runnable refresh = libraryResume;
+            libraryResume = null;
+            refresh.run();
+        }
         if (tvLogin != null) tvLogin.resume();
         startupResumed = true;
         openStartupHomeIfResumed();
@@ -5588,6 +5655,7 @@ public final class MainActivity extends Activity {
         closeEngines();
         cancelArtwork();
         cancelPageRequests();
+        pageWorker.shutdownNow();
         details.shutdownNow();
         if (startupSourceThread != null) startupSourceThread.interrupt();
         worker.shutdownNow();

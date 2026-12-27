@@ -2,17 +2,14 @@
 // SPDX-License-Identifier: GPL-3.0-only
 package com.cloud.movie.tv;
 
-import android.net.TrafficStats;
 import android.os.Handler;
 import android.os.Looper;
-import android.os.Process;
-import android.os.SystemClock;
 import java.util.Locale;
 
 /**
  * Lightweight, lifecycle-safe real-time network speed monitor for playback loading & buffering
  * overlays. Prefers active player-engine byte throughput when available (MPV {@code cache-speed},
- * ExoPlayer/Media3 {@code TransferListener}) and seamlessly falls back to {@link TrafficStats}
+ * ExoPlayer/Media3 {@code TransferListener}) and seamlessly falls back to TrafficStats
  * UID RX deltas so pre-player URL resolution, live streams, and SystemPlayer all report live speed.
  */
 final class NetworkSpeedMonitor {
@@ -21,6 +18,8 @@ final class NetworkSpeedMonitor {
     interface RateSource {
         /** Returns active player bytes/sec or {@code -1} to fall back to UID TrafficStats. */
         long engineBytesPerSec();
+        default boolean localMedia() { return false; }
+        default int sessionId() { return 0; }
     }
 
     interface Listener {
@@ -30,9 +29,9 @@ final class NetworkSpeedMonitor {
     private final Handler handler = new Handler(Looper.getMainLooper());
     private final RateSource rateSource;
     private final Listener listener;
+    private final TvUidTraffic.Window uid;
     private boolean running;
-    private long lastUidRxBytes = -1L;
-    private long lastSampleTimeMs = -1L;
+    private int sessionId;
     private long smoothedRate = -1L;
 
     private final Runnable ticker =
@@ -47,7 +46,24 @@ final class NetworkSpeedMonitor {
                 }
             };
 
-    NetworkSpeedMonitor(RateSource rateSource, Listener listener) {
+    NetworkSpeedMonitor(MainActivity a, Listener listener) {
+        this(a.uidTraffic, new RateSource() {
+            @Override public long engineBytesPerSec() {
+                return engineRate(a.player);
+            }
+
+            @Override public boolean localMedia() {
+                return isLocalPlayback(a);
+            }
+
+            @Override public int sessionId() {
+                return a.playbackSessionId;
+            }
+        }, listener);
+    }
+
+    NetworkSpeedMonitor(TvUidTraffic traffic, RateSource rateSource, Listener listener) {
+        uid = traffic.new Window();
         this.rateSource = rateSource;
         this.listener = listener;
     }
@@ -55,25 +71,16 @@ final class NetworkSpeedMonitor {
     void start() {
         if (running) return;
         running = true;
-        lastSampleTimeMs = SystemClock.elapsedRealtime();
-        lastUidRxBytes = readUidRxBytesSafe();
-        smoothedRate = -1L;
-        if (listener != null) {
-            listener.onSpeedUpdated(0L, formatSpeedLabel(0L));
-        }
-        handler.removeCallbacks(ticker);
-        handler.postDelayed(ticker, SAMPLE_INTERVAL_MS);
+        resetSession();
     }
 
     /** Clears previous playback session rate immediately without stopping active sampling. */
     void resetSession() {
-        lastSampleTimeMs = SystemClock.elapsedRealtime();
-        lastUidRxBytes = readUidRxBytesSafe();
-        smoothedRate = -1L;
-        if (listener != null) {
-            listener.onSpeedUpdated(0L, formatSpeedLabel(0L));
-        }
+        uid.reset();
+        sessionId = rateSource.sessionId();
+        dispatch(-1L);
         if (running) {
+            if (!rateSource.localMedia()) uid.sample(null);
             handler.removeCallbacks(ticker);
             handler.postDelayed(ticker, SAMPLE_INTERVAL_MS);
         }
@@ -82,8 +89,7 @@ final class NetworkSpeedMonitor {
     void stop() {
         running = false;
         handler.removeCallbacks(ticker);
-        lastUidRxBytes = -1L;
-        lastSampleTimeMs = -1L;
+        uid.reset();
         smoothedRate = -1L;
     }
 
@@ -91,43 +97,50 @@ final class NetworkSpeedMonitor {
         return running;
     }
 
+    static long engineRate(MoviePlayer player) {
+        try {
+            return player != null ? player.networkSpeedBytesPerSec() : -1L;
+        } catch (Throwable ignored) {
+            return -1L;
+        }
+    }
+
     void sampleAndDispatch() {
-        long now = SystemClock.elapsedRealtime();
-        long rawRate = -1L;
-
-        if (rateSource != null) {
-            try {
-                long eng = rateSource.engineBytesPerSec();
-                if (eng >= 0L) rawRate = eng;
-            } catch (Throwable ignored) {
-            }
+        if (!running) return;
+        if (sessionId != rateSource.sessionId()) {
+            uid.reset();
+            sessionId = rateSource.sessionId();
+            dispatch(-1L);
         }
-
-        long curUidBytes = readUidRxBytesSafe();
-        if (rawRate < 0L && curUidBytes >= 0L && lastUidRxBytes >= 0L && lastSampleTimeMs > 0L) {
-            long dt = now - lastSampleTimeMs;
-            long delta = curUidBytes - lastUidRxBytes;
-            long uidRate = computeRateBytesPerSec(delta, dt);
-            if (uidRate >= 0L) {
-                rawRate = uidRate;
-            }
+        if (rateSource.localMedia()) {
+            uid.reset();
+            dispatch(-1L);
+            return;
         }
-        lastSampleTimeMs = now;
-        lastUidRxBytes = curUidBytes >= 0L ? curUidBytes : -1L;
-
-        long displayRate;
-        if (rawRate >= 0L) {
-            smoothedRate = smoothRate(smoothedRate, rawRate);
-            displayRate = Math.max(0L, smoothedRate);
+        long engine = rateSource.engineBytesPerSec();
+        if (engine >= 0L) {
+            uid.sample(null);
+            dispatch(engine);
         } else {
-            // Sample missing/unavailable or counter reset: reset smoothing and report 0 KB/s
-            // immediately instead of freezing stale speed from earlier samples or sessions.
-            smoothedRate = -1L;
-            displayRate = 0L;
+            uid.sample(rate -> {
+                if (running && sessionId == rateSource.sessionId() && !rateSource.localMedia()) {
+                    dispatch(rate);
+                }
+            });
         }
-        if (listener != null) {
-            listener.onSpeedUpdated(displayRate, formatSpeedLabel(displayRate));
-        }
+    }
+
+    private void dispatch(long rawRate) {
+        smoothedRate = smoothRate(smoothedRate, rawRate);
+        long displayRate = Math.max(0L, smoothedRate);
+        if (listener != null) listener.onSpeedUpdated(displayRate, formatSpeedLabel(displayRate));
+    }
+
+    static boolean isLocalPlayback(MainActivity a) {
+        if (a.activeEpisode != null) return isLocalMediaUrl(a.activeEpisode.url);
+        // A finished download can go straight to the player with no catalog episode.
+        return a.playbackControls != null && a.playbackControls.resolved != null
+                && isLocalMediaUrl(a.playbackControls.resolved.url);
     }
 
     /** Returns true for clearly local media paths/URIs that perform no network transfer. */
@@ -143,15 +156,6 @@ final class NetworkSpeedMonitor {
             return true;
         }
         return false;
-    }
-
-    private static long readUidRxBytesSafe() {
-        try {
-            long rx = TrafficStats.getUidRxBytes(Process.myUid());
-            return rx >= 0L ? rx : -1L;
-        } catch (Throwable ignored) {
-            return -1L;
-        }
     }
 
     /** Pure-JVM rate helper returning bytes/sec or -1 on invalid intervals. */

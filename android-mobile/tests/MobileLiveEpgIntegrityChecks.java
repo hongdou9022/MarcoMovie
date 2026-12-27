@@ -64,6 +64,21 @@ public final class MobileLiveEpgIntegrityChecks {
         System.arraycopy(prefix, 0, oversized, 0, prefix.length);
         rejected(() -> LiveEpgService.parseXmltv(oversized, NOW), "oversized XML is rejected without using its complete prefix");
 
+        String[] aliases = {"十", "十一", "十二", "十三", "十四", "十五", "十六", "十七"};
+        for (int i = 0; i < aliases.length; i++) {
+            String id = Integer.toString(i + 10);
+            LiveCatalog.Channel channel = LiveCatalog.parse("#EXTM3U\n#EXTINF:-1 tvg-id=\"" + id
+                    + "\",CCTV-" + id + "\nshow.ts", args[0], java.util.Collections.emptyMap())
+                    .groups.get(0).channels.get(0);
+            LiveEpgService.Guide guide = parse("<tv><channel id=\"" + id + "\"><display-name>中央"
+                    + aliases[i] + "套</display-name></channel>" + PROGRAM.replace("c1", id) + "</tv>");
+            check(guide.currentProgram(channel.id, "", channel.name, NOW) != null
+                            && guide.currentProgram("", "", channel.name, NOW) != null,
+                    "Chinese double-digit alias maps with or without tvg-id for " + channel.name);
+            check(guide.currentProgram(channel.id, "", "CCTV-1", NOW) == null
+                            && guide.currentProgram(channel.id, "", "CCTV-" + (i + 11), NOW) == null,
+                    "conflicting duplicate ID cannot leak " + channel.name + " to another station");
+        }
         String base = args[0];
         check(parse("<!DOCTYPE tv SYSTEM \"" + base + "dtd\"><tv/>").isEmpty(),
                 "standard external XMLTV DTD declaration requires no network request");

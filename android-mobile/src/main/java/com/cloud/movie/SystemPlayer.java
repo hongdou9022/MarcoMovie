@@ -45,6 +45,7 @@ public final class SystemPlayer extends MoviePlayer {
     private boolean videoFailed;
     private int bufferedPercent;
     private int width, height, captionVersion;
+    private Runnable captionExpiry;
     private float speed = 1;
     private volatile String lastError = "";
     private Uri mediaUri;
@@ -183,14 +184,13 @@ public final class SystemPlayer extends MoviePlayer {
                         if (!textMime(mime)) return;
                         String text = new String(data.getData(), StandardCharsets.UTF_8);
                         owner.caption(plainCaption(text));
+                        if (owner.released) return;
                         int version = owner.captionVersion;
-                        owner.main.postDelayed(
-                                () -> {
-                                    if (!owner.released
-                                            && owner.prepared
-                                            && version == owner.captionVersion) owner.caption("");
-                                },
-                                Math.max(100, data.getDurationUs() / 1000));
+                        owner.captionExpiry = () -> {
+                            if (!owner.released && owner.prepared
+                                    && version == owner.captionVersion) owner.caption("");
+                        };
+                        owner.main.postDelayed(owner.captionExpiry, Math.max(100, data.getDurationUs() / 1000));
                     },
                     owner.main);
         }
@@ -865,9 +865,7 @@ public final class SystemPlayer extends MoviePlayer {
 
     @Override
     public void selectTrack(int type, int index) {
-        if (type == 3) {
-            subtitleMountGen.incrementAndGet();
-        }
+        if (type == 3) cancelPendingSubtitleMount();
         onMain(
                 () -> {
                     check();
@@ -894,9 +892,26 @@ public final class SystemPlayer extends MoviePlayer {
     private final java.util.concurrent.atomic.AtomicLong subtitleMountGen =
             new java.util.concurrent.atomic.AtomicLong(0L);
 
+    private FutureTask<Void> pendingSubtitle;
+
     @Override
-    public void cancelPendingSubtitleMount() {
+    public synchronized void cancelPendingSubtitleMount() {
         subtitleMountGen.incrementAndGet();
+        discardSubtitle();
+    }
+
+    private void discardSubtitle() {
+        if (pendingSubtitle == null) return;
+        pendingSubtitle.cancel(false);
+        SUBTITLE_EXECUTOR.remove(pendingSubtitle);
+        pendingSubtitle = null;
+    }
+
+    private synchronized void loadSubtitle(long ticket, Runnable work) {
+        if (released || ticket != subtitleMountGen.get()) return;
+        discardSubtitle();
+        pendingSubtitle = new FutureTask<>(work, null);
+        SUBTITLE_EXECUTOR.execute(pendingSubtitle);
     }
 
     @Override
@@ -932,8 +947,9 @@ public final class SystemPlayer extends MoviePlayer {
                 });
         final String safeName = name == null ? "" : name.trim();
         final long mountTicket = subtitleMountGen.incrementAndGet();
-        SUBTITLE_EXECUTOR.execute(
+        loadSubtitle(mountTicket,
                 () -> {
+                    if (released || subtitleMountGen.get() != mountTicket) return;
                     File file = null;
                     boolean posted = false;
                     try {
@@ -1119,6 +1135,10 @@ public final class SystemPlayer extends MoviePlayer {
     }
 
     private void caption(CharSequence text) {
+        if (captionExpiry != null) {
+            main.removeCallbacks(captionExpiry);
+            captionExpiry = null;
+        }
         captionVersion++;
         if (subtitleListener != null) subtitleListener.text(text == null ? "" : text);
         if (cueListener != null) {
@@ -1165,6 +1185,7 @@ public final class SystemPlayer extends MoviePlayer {
                 () -> {
                     if (released) return null;
                     released = true;
+                    cancelPendingSubtitleMount();
                     prepared = false;
                     final MediaPlayer doomed = nativePlayer;
                     final List<File> doomedCaptions = new ArrayList<>(captionFiles);

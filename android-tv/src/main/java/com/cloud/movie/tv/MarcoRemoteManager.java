@@ -103,7 +103,16 @@ final class MarcoRemoteManager {
     }
 
     String getActiveClientName() {
-        return server != null ? server.getActiveClientName() : null;
+        String id = getActiveClientId();
+        if (id == null) return null;
+        for (MarcoRemoteServer.PairedClient c : listPairedClients()) {
+            if (id.equals(c.clientId)) return TvPairNotes.tail(id) + " · " + TvPairNotes.clean(c.clientName, 64);
+        }
+        return null;
+    }
+
+    TvPairNotes pairNotes() {
+        return new TvPairNotes(a, remotePrefs, credentialStore);
     }
 
     List<MarcoRemoteServer.PairedClient> listPairedClients() {
@@ -170,7 +179,8 @@ final class MarcoRemoteManager {
                                                 public void run() {
                                                     if (destroyed || a.isFinishing()) return;
                                                     if (connected) {
-                                                        a.toast("手机遥控已连接：" + clientName);
+                                                        a.toast("手机遥控已连接：" + TvPairNotes.tail(clientId)
+                                                                + " · " + TvPairNotes.clean(clientName, 64));
                                                     }
                                                 }
                                             });
@@ -510,7 +520,10 @@ final class MarcoRemoteManager {
                     if (MarcoRemoteCodec.isValidUuid(cid)
                             && !name.isEmpty()
                             && MarcoRemoteCodec.isValidFp(hash)) {
-                        out.add(new MarcoRemoteServer.PairedClient(cid, name, hash, pairedAt));
+                        // Before local notes existed each stored client had only one grant.
+                        String localId = obj.optString("localPairId", cid);
+                        if (!localId.matches("[0-9a-f]{32}")) localId = cid;
+                        out.add(new MarcoRemoteServer.PairedClient(cid, name, hash, pairedAt, localId));
                     }
                 }
             } catch (Throwable ignored) {
@@ -546,6 +559,7 @@ final class MarcoRemoteManager {
                     obj.put("clientName", c.clientName);
                     obj.put("credentialSha256", c.credentialSha256);
                     obj.put("pairedAtEpochSec", c.pairedAtEpochSec);
+                    obj.put("localPairId", c.localPairId);
                     arr.put(obj);
                 }
                 JSONArray rev = new JSONArray();
@@ -554,8 +568,9 @@ final class MarcoRemoteManager {
                     if (count++ >= 64) break;
                     rev.put(cid);
                 }
-                prefs.edit()
-                        .putString(KEY_CLIENTS_JSON, arr.toString())
+                SharedPreferences.Editor edit = prefs.edit();
+                TvPairNotes.removeObsolete(prefs, edit, clients);
+                edit.putString(KEY_CLIENTS_JSON, arr.toString())
                         .putString(KEY_REVOKED_JSON, rev.toString())
                         .apply();
             } catch (Throwable ignored) {

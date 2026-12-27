@@ -2,7 +2,13 @@
 // SPDX-License-Identifier: GPL-3.0-only
 package com.cloud.movie.tv;
 
+import java.io.DataInputStream;
+import java.io.File;
+import java.io.IOException;
 import java.net.URI;
+import java.util.Enumeration;
+import java.util.zip.ZipEntry;
+import java.util.zip.ZipFile;
 
 /** Public update metadata policy, also tested without Android. */
 final class UpdatePolicy {
@@ -86,7 +92,8 @@ final class UpdatePolicy {
             boolean preview,
             String channel,
             boolean mobile) {
-        if (code <= 0
+        // The updater reserves MAX_VALUE for an unreadable installed version.
+        if (code <= 0 || code == Integer.MAX_VALUE
                 || version == null
                 || !version.matches("[0-9]+\\.[0-9]+\\.[0-9]+(?:-[a-zA-Z0-9.]+)?")
                 || version.length() > 48
@@ -102,8 +109,37 @@ final class UpdatePolicy {
             throw new IllegalArgumentException("Invalid update metadata");
     }
 
+    // The feed URL alone cannot distinguish a renamed or incorrectly packaged split.
+    static void verifyNativeAbi(File apk, String abi) throws IOException {
+        boolean arm64 = "arm64-v8a".equals(abi);
+        if (!arm64 && !"armeabi-v7a".equals(abi)) throw new IOException("unsupported ABI");
+        String prefix = "lib/" + abi + "/";
+        boolean found = false;
+        try (ZipFile zip = new ZipFile(apk)) {
+            Enumeration<? extends ZipEntry> entries = zip.entries();
+            byte[] header = new byte[20];
+            while (entries.hasMoreElements()) {
+                ZipEntry entry = entries.nextElement();
+                String name = entry.getName();
+                if (!name.startsWith("lib/") || !name.endsWith(".so")) continue;
+                if (!name.startsWith(prefix) || name.indexOf('/', prefix.length()) >= 0)
+                    throw new IOException("wrong APK split");
+                try (DataInputStream in = new DataInputStream(zip.getInputStream(entry))) {
+                    in.readFully(header);
+                }
+                // Little-endian ELF class and e_machine (EM_AARCH64 or EM_ARM).
+                if (header[0] != 0x7f || header[1] != 'E' || header[2] != 'L' || header[3] != 'F'
+                        || header[4] != (arm64 ? 2 : 1) || header[5] != 1
+                        || (header[18] & 255) != (arm64 ? 183 : 40) || header[19] != 0)
+                    throw new IOException("wrong native library architecture");
+                found = true;
+            }
+        }
+        if (!found) throw new IOException("missing native libraries");
+    }
+
     static boolean newer(int offered, int installed) {
-        return offered > installed;
+        return offered < Integer.MAX_VALUE && offered > installed;
     }
 
     static long resumeOffset(long requested, int status, String range, long size)

@@ -9,7 +9,12 @@ for name in files:
  text=(root/(name+".java")).read_text(encoding="utf-8")
  assert "new "+builder+"(" in text and "new AlertDialog.Builder(" not in text and "new android.app.AlertDialog.Builder(" not in text,name
 marker='"app-dialog"'
-assert marker in (root/(builder+".java")).read_text() and marker in (root/"PluginDialogStyler.java").read_text(encoding="utf-8")
+styler=(root/"PluginDialogStyler.java").read_text(encoding="utf-8")
+sheet=(root/"MobileBottomSheet.java").read_text(encoding="utf-8")
+adapter=(root/(builder+".java")).read_text(encoding="utf-8")
+assert "MobileBottomSheet.showHandle(" in adapter and "AlertDialog" not in adapter
+assert 'decor.setTag(DRAWER_TAG)' in sheet and '"mobile-drawer"' in sheet
+assert marker in styler and "mobile-drawer" in styler
 page=(root/"MobileAccountPage.java").read_text(encoding="utf-8")
 assert "extends Dialog" in page and "getDecorView().setTag("+marker in page
 assert page.index("getDecorView().setTag(")<page.index("        show();")

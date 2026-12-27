@@ -105,10 +105,16 @@ final class DanmakuView extends View implements AutoCloseable {
     float playSpeed = 1.0f;
     long timeOffsetMs = 0L;
     int configuredMaxRows = 14;
+    TvDanmuViewport viewport;
     float subtitleBottomClearanceDp = MIN_BOTTOM_SAFE_INSET_DP;
 
     private long lastDrawNanos = 0L;
     private long displayCheckNanos;
+    private boolean pausedFramePending;
+    private final Runnable pausedFrame = () -> {
+        pausedFramePending = false;
+        if (enabled && !closed && isShown()) invalidate();
+    };
 
     DanmakuView(Context context, Clock clock) {
         super(context);
@@ -127,6 +133,7 @@ final class DanmakuView extends View implements AutoCloseable {
         enabled = value;
         setVisibility(value ? VISIBLE : GONE);
         if (!value) {
+            cancelPausedFrame();
             lastDrawNanos = 0L;
         } else {
             invalidate();
@@ -161,7 +168,6 @@ final class DanmakuView extends View implements AutoCloseable {
 
     void setSubtitleBottomClearanceDp(float clearanceDp) {
         subtitleBottomClearanceDp = Math.max(MIN_BOTTOM_SAFE_INSET_DP, clearanceDp);
-        layoutEngine.reset();
         invalidate();
     }
 
@@ -309,6 +315,7 @@ final class DanmakuView extends View implements AutoCloseable {
 
     /** Immediately invalidates in-flight loads and wipes all displayed danmu text. */
     void clearAll() {
+        cancelPausedFrame();
         tracedVisible = false;
         request++;
         detachSegmentCache();
@@ -356,6 +363,7 @@ final class DanmakuView extends View implements AutoCloseable {
     }
 
     void onSeekInitiated() {
+        smoothClock.reset();
         layoutEngine.reset();
         if (segmentCache != null) {
             segmentCache.onSeekInitiated();
@@ -363,6 +371,7 @@ final class DanmakuView extends View implements AutoCloseable {
     }
 
     void onSeekSettled(long targetRawPositionMs) {
+        smoothClock.reset();
         layoutEngine.reset();
         tracedVisible = false;
         visibleMountWallMs = SystemClock.elapsedRealtime();
@@ -782,6 +791,7 @@ final class DanmakuView extends View implements AutoCloseable {
         if (!enabled || closed) return;
 
         boolean playing = clock.playing();
+        if (playing) cancelPausedFrame();
         if (tvMode && playing) {
             long nowNanos = SystemClock.elapsedRealtimeNanos();
             if (nowNanos >= displayCheckNanos) {
@@ -813,7 +823,7 @@ final class DanmakuView extends View implements AutoCloseable {
                         ? DanmuSegmentCache.computeEffectiveMs(rawNow, cache.getTimeOffsetMs())
                         : DanmuSegmentCache.computeEffectiveMs(rawNow, timeOffsetMs);
         if (effectiveMs < 0L) {
-            if (playing) postInvalidateOnAnimation();
+            scheduleFrame(playing);
             return;
         }
 
@@ -829,13 +839,23 @@ final class DanmakuView extends View implements AutoCloseable {
         strokePaint.setStrokeWidth(LayoutEngine.computeStrokeWidthPx(pxSize, density));
 
         int alpha = Math.max(0, Math.min(255, Math.round(opacity * 255f)));
-        strokePaint.setAlpha(Math.min(255, Math.round(alpha * 0.90f)));
+        if (alpha == 0 || !isShown()) {
+            scheduleFrame(playing);
+            return;
+        }
+        int outlineAlpha = Math.round(alpha * 0.90f) << 24;
 
         int rowCap = getEffectiveMaxRows();
         int itemCap = tvMode ? tvPacingMonitor.getEffectiveMaxItems() : 120;
         long scrollDurationMs = LayoutEngine.computeScrollDurationMs(tvMode, speedMultiplier);
         float bottomSafeInsetPx =
                 Math.max(MIN_BOTTOM_SAFE_INSET_DP, subtitleBottomClearanceDp) * density;
+        float safeTop = getPaddingTop();
+        if (viewport != null) {
+            viewport.update(this, bottomSafeInsetPx, density);
+            safeTop = viewport.top;
+            bottomSafeInsetPx = viewport.bottom;
+        }
 
         layoutEngine.step(
                 effectiveMs,
@@ -843,7 +863,7 @@ final class DanmakuView extends View implements AutoCloseable {
                 viewW,
                 viewH,
                 pxSize,
-                getPaddingTop(),
+                safeTop,
                 bottomSafeInsetPx,
                 area,
                 rowCap,
@@ -858,6 +878,7 @@ final class DanmakuView extends View implements AutoCloseable {
         for (int i = 0; i < slots.length; i++) {
             ActiveSlot slot = slots[i];
             if (!slot.active || slot.text == null) continue;
+            strokePaint.setColor(outlineAlpha | LayoutEngine.outlineRgb(slot.rgbColor));
             canvas.drawText(slot.text, slot.x, slot.y, strokePaint);
             paint.setColor(0xff000000 | (slot.rgbColor & 0xffffff));
             paint.setAlpha(alpha);
@@ -880,11 +901,29 @@ final class DanmakuView extends View implements AutoCloseable {
             }
         }
 
-        if (playing) postInvalidateOnAnimation();
+        scheduleFrame(playing);
+    }
+
+    // An initial buffering draw or a paused seek may be the only invalidation from the host.
+    private void scheduleFrame(boolean playing) {
+        if (!isShown() || closed || !enabled) return;
+        if (playing) {
+            postInvalidateOnAnimation();
+        } else if (!pausedFramePending) {
+            // Extra invalidations (seek, window ready, settings) share the existing deadline.
+            pausedFramePending = postDelayed(pausedFrame, 250L);
+        }
+    }
+
+    private void cancelPausedFrame() {
+        if (!pausedFramePending) return;
+        removeCallbacks(pausedFrame);
+        pausedFramePending = false;
     }
 
     @Override
     protected void onDetachedFromWindow() {
+        cancelPausedFrame();
         lastDrawNanos = 0L;
         smoothClock.reset();
         super.onDetachedFromWindow();
@@ -893,6 +932,7 @@ final class DanmakuView extends View implements AutoCloseable {
     @Override
     public void close() {
         closed = true;
+        cancelPausedFrame();
         request++;
         lastDrawNanos = 0L;
         smoothClock.reset();

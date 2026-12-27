@@ -250,26 +250,17 @@ final class TvNavCustomizeDialog {
                                 (v, keyCode, event) -> {
                                     if (event.getAction() != KeyEvent.ACTION_DOWN) return false;
                                     if (grabbed[0] == idx) {
-                                        if ((keyCode == KeyEvent.KEYCODE_DPAD_LEFT
-                                                        || keyCode == KeyEvent.KEYCODE_DPAD_UP)
-                                                && idx > 0) {
-                                            state[0] = TvNavConfig.move(state[0], idx, idx - 1);
-                                            TvNavConfig.save(a, state[0]);
-                                            grabbed[0] = idx - 1;
-                                            pendingFocusRow[0] = idx - 1;
-                                            pendingFocusCol[0] = COL_MOVE;
-                                            renderAllRef[0].run();
-                                            return true;
-                                        }
-                                        if ((keyCode == KeyEvent.KEYCODE_DPAD_RIGHT
-                                                        || keyCode == KeyEvent.KEYCODE_DPAD_DOWN)
-                                                && idx < state[0].size() - 1) {
-                                            state[0] = TvNavConfig.move(state[0], idx, idx + 1);
-                                            TvNavConfig.save(a, state[0]);
-                                            grabbed[0] = idx + 1;
-                                            pendingFocusRow[0] = idx + 1;
-                                            pendingFocusCol[0] = COL_MOVE;
-                                            renderAllRef[0].run();
+                                        int target = moveTarget(keyCode, idx, state[0].size());
+                                        if (target >= 0) {
+                                            // Even at a boundary, consume the key. Otherwise focus
+                                            // escapes to the next column/footer while still grabbed.
+                                            if (target != idx) {
+                                                state[0] = TvNavConfig.move(state[0], idx, target);
+                                                TvNavConfig.save(a, state[0]);
+                                                grabbed[0] = pendingFocusRow[0] = target;
+                                                pendingFocusCol[0] = COL_MOVE;
+                                                renderAllRef[0].run();
+                                            }
                                             return true;
                                         }
                                         if (keyCode == KeyEvent.KEYCODE_BACK) {
@@ -438,7 +429,15 @@ final class TvNavCustomizeDialog {
                         pendingFocusRow[0] = -1;
                         pendingFocusCol[0] = COL_MOVE;
                         final View focusTarget = target;
-                        focusTarget.post(focusTarget::requestFocus);
+                        // Bind the rebuilt row synchronously before the next repeat key.
+                        if (!focusTarget.requestFocus()) {
+                            rowsHost.post(() -> {
+                                if (focusTarget.isAttachedToWindow()
+                                        && rowsHost.getRootView().findFocus() == null) {
+                                    focusTarget.requestFocus();
+                                }
+                            });
+                        }
                     }
                 };
 
@@ -522,6 +521,17 @@ final class TvNavCustomizeDialog {
                     if (onDone != null) onDone.run();
                 });
         dlg.show();
+    }
+
+    static int moveTarget(int key, int row, int count) {
+        if (row < 0 || row >= count) return -1;
+        if (key == KeyEvent.KEYCODE_DPAD_UP || key == KeyEvent.KEYCODE_DPAD_LEFT) {
+            return Math.max(0, row - 1);
+        }
+        if (key == KeyEvent.KEYCODE_DPAD_DOWN || key == KeyEvent.KEYCODE_DPAD_RIGHT) {
+            return Math.min(count - 1, row + 1);
+        }
+        return -1;
     }
 
     private static TvNavConfig.Module findModuleByKey(List<TvNavConfig.Module> mods, String key) {

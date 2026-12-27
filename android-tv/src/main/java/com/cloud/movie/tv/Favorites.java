@@ -68,33 +68,32 @@ final class Favorites {
     }
 
     static String toggle(String raw, String site, Cms.Video video) {
-        List<Entry> list = read(raw);
-        boolean removed = false;
-        for (Iterator<Entry> it = list.iterator(); it.hasNext(); ) {
-            Entry cur = it.next();
-            if (cur.site.equals(site) && cur.id.equals(video.id)) {
-                it.remove();
-                removed = true;
+        // Keep the original rows, including unshown cards and their source metadata.
+        // Rebuilding from read() truncates large projections and strips unknown fields.
+        try {
+            JSONArray rows = new JSONArray(raw);
+            for (int i = 0; i < rows.length(); i++) {
+                JSONObject row = rows.optJSONObject(i);
+                if (row != null && site.equals(row.optString("site")) && video.id.equals(row.optString("id"))) {
+                    if (unique(rows, site, video.id) < 0) return raw;
+                    rows.remove(i);
+                    return rows.toString();
+                }
             }
-        }
-        if (!removed) {
-            if (list.size() >= LIMIT) return raw;
+            if (rows.length() >= LIMIT && read(raw).size() >= LIMIT) return raw;
             Entry e = new Entry();
             e.site = site;
             e.id = video.id;
             e.title = video.title;
             e.poster = video.poster;
-            e.doubanId=video.doubanId;
-            e.mediaYear=video.year;
-            list.add(0, e);
+            e.doubanId = video.doubanId;
+            e.mediaYear = video.year;
+            JSONArray out = new JSONArray().put(e.json());
+            for (int i = 0; i < rows.length(); i++) out.put(rows.get(i));
+            return out.toString();
+        } catch (JSONException malformed) {
+            return raw;
         }
-        JSONArray out = new JSONArray();
-        for (int i = 0; i < Math.min(LIMIT, list.size()); i++)
-            try {
-                out.put(list.get(i).json());
-            } catch (Exception ignored) {
-            }
-        return out.toString();
     }
 
     private static int unique(JSONArray rows, String site, String id) {

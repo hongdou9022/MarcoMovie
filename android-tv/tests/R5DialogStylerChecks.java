@@ -933,7 +933,7 @@ public final class R5DialogStylerChecks {
 
         check(
                 accountSrc.contains("setTvOverlaySuspended")
-                        && accountSrc.contains("核心网盘账号区")
+                        && accountSrc.contains("buildTvSectionHeader(a, \"我的网盘\"")
                         && accountSrc.contains("全局顺序与同步工具区")
                         && accountSrc.contains("订阅源配置扩展区")
                         && accountSrc.contains("account-config-center-tabs")
@@ -955,17 +955,22 @@ public final class R5DialogStylerChecks {
                         && scrapeSrc.contains("scrape-opt:")
                         && !scrapeSrc.contains(".setItems(\n                        items,"),
                 "R5.3d TvSeriesScrapeDialog wraps all 3 EditTexts & toggles in-place without closing");
-        // CloudTV replaced the upstream WebDAV toggle dialog. Assert the current guarded
-        // handoff and the TV dialog it opens, so the remaining focus checks also run.
+        // Website actions now share the guarded history dialog. Keep checking the
+        // full handoff without requiring a second, obsolete sync entry point.
+        String historySrc = new String(Files.readAllBytes(tvSrc.resolve("TvHistorySettings.java")),
+                StandardCharsets.UTF_8);
         String librarySrc = new String(Files.readAllBytes(tvSrc.resolve("ViewingLibrary.java")),
                 java.nio.charset.StandardCharsets.UTF_8);
         check(
                 cloudSrc.contains("if (a.privateMode)")
                         && cloudSrc.contains("ViewingLibrary.show(a, onUpdated);")
                         && !cloudSrc.contains("cloud-sync-subs-toggle")
-                        && librarySrc.contains("new TvWebsiteDialog(a).setTitle(\"观影同步")
+                        && librarySrc.contains("TvHistorySettings.show(a);")
+                        && historySrc.contains("ViewingLibrary.addHistoryActions(")
+                        && historySrc.contains("epoch == CloudTvTvStation.of(a).generation()")
+                        && historySrc.contains("new TvWebsiteDialog(a).setTitle(\"观看历史\")")
                         && librarySrc.contains("s.manualProgressSync(updated)"),
-                "R5.3e CloudTV opens the account-scoped TV sync dialog without the legacy WebDAV form");
+                "R5.3e CloudTV opens account-scoped sync actions in TV history without the legacy WebDAV form");
         check(
                 filterSrc.contains(".setWide(true)")
                         && filterSrc.contains("video-filter-clear-all")
@@ -1952,6 +1957,8 @@ public final class R5DialogStylerChecks {
                 !PluginDialogStyler.isAppOwnedTagValue("plugin-popup"),
                 "Unowned plugin popups are still eligible for restyling");
 
+        // Account status now also reads website settings. Use a signed-out, in-memory store.
+        Context.setTestStore("cloudtv_tv_v2", memoryPreferences());
         checkAccountEngineReload();
         checkQrAccountOwnership();
         Path root = Paths.get(args.length > 0 ? args[0] : ".").toAbsolutePath().normalize();

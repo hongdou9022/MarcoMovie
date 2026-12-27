@@ -67,43 +67,35 @@ func loadSecrets(dir string, init bool) map[string]string {
 			panic("configured " + k + " differs from persisted key")
 		}
 	}
-	if init && secrets["DRIVE_KEY"] == "" {
-		// Upgrade the old Go key file once, preserving all original keys.
-		// Existing encrypted drive records require an explicitly restored key.
-		driveKey := os.Getenv("DRIVE_KEY")
-		if driveKey == "" {
-			dbPath := filepath.Join(dir, "cloudtv.sqlite")
-			if _, e := os.Stat(dbPath); e == nil {
-				db := connect(dbPath)
-				hasData := false
-				for _, table := range []string{"account_drive_settings", "drive_qr_sessions"} {
-					if one(db, "SELECT 1 FROM sqlite_master WHERE type='table' AND name=?", table) != nil && one(db, "SELECT 1 FROM "+table+" LIMIT 1") != nil {
-						hasData = true
-					}
-				}
-				check(db.Close())
-				if hasData {
-					panic("encrypted drive data exists without DRIVE_KEY; restore its original key")
-				}
-			} else if !errors.Is(e, os.ErrNotExist) {
-				check(e)
-			}
-			driveKey = randomKey()
-		}
-		secrets["DRIVE_KEY"] = driveKey
-		validateSecrets(secrets)
-		f, e := os.CreateTemp(dir, ".secrets-*.tmp")
-		check(e)
-		defer os.Remove(f.Name())
-		defer f.Close()
-		check(f.Chmod(0600))
-		check(json.NewEncoder(f).Encode(secrets))
-		check(f.Sync())
-		check(f.Close())
-		check(os.Rename(f.Name(), path))
-	}
 	return secrets
 }
+
+// Run only after the SQL and history checks, before committing the migration.
+// If key validation or writing fails the pending SQLite changes roll back.
+func upgradeDriveKey(tx *sql.Tx, dir string, secrets map[string]string) {
+	if secrets["DRIVE_KEY"] != "" {
+		return
+	}
+	key := os.Getenv("DRIVE_KEY")
+	if key == "" {
+		if one(tx, "SELECT 1 FROM account_drive_settings UNION ALL SELECT 1 FROM drive_qr_sessions LIMIT 1") != nil {
+			panic("encrypted drive data exists without DRIVE_KEY; restore its original key")
+		}
+		key = randomKey()
+	}
+	secrets["DRIVE_KEY"] = key
+	validateSecrets(secrets)
+	f, err := os.CreateTemp(dir, ".secrets-*.tmp")
+	check(err)
+	defer os.Remove(f.Name())
+	defer f.Close()
+	check(f.Chmod(0600))
+	check(json.NewEncoder(f).Encode(secrets))
+	check(f.Sync())
+	check(f.Close())
+	check(os.Rename(f.Name(), filepath.Join(dir, "secrets.json")))
+}
+
 func validateSecrets(m map[string]string) {
 	seen := map[string]bool{}
 	for _, k := range []string{"BOOTSTRAP_SECRET", "LIBRARY_PAGE_SECRET", "CATALOG_KEY", "METADATA_KEY"} {
@@ -170,7 +162,7 @@ func orderedMigrations(migrations string) []string {
 	}
 	return ordered
 }
-func openDatabase(path, migrations string) *sql.DB {
+func openDatabase(path, migrations string, secrets map[string]string) *sql.DB {
 	files := orderedMigrations(migrations)
 	db := connect(path)
 	ready := false
@@ -217,6 +209,9 @@ func openDatabase(path, migrations string) *sql.DB {
 			exec(tx, `INSERT OR IGNORE INTO outbox(id,kind,entity,revision,due_at)
  SELECT id||':'||revision,'publish',id,revision,due_at FROM targets WHERE published<revision`)
 		}
+		if secrets != nil {
+			upgradeDriveKey(tx, filepath.Dir(path), secrets)
+		}
 	})
 	ready = true
 	return db
@@ -262,16 +257,17 @@ func main() {
 		log.Fatal("admin UI missing; run npm run build:admin in web/")
 	}
 	check(os.MkdirAll(dir, 0700))
+	origin := publicOrigin(os.Getenv("PUBLIC_ORIGIN"))
 	env := loadSecrets(dir, true)
+	db := openDatabase(filepath.Join(dir, "cloudtv.sqlite"), getenv("MIGRATIONS_DIR", "../web/migrations"), env)
+	defer db.Close()
 	env["ADMIN_DIR"] = admin
-	env["PUBLIC_ORIGIN"] = publicOrigin(os.Getenv("PUBLIC_ORIGIN"))
+	env["PUBLIC_ORIGIN"] = origin
 	env["LIBRARY_SYNC_ENABLED"] = getenv("LIBRARY_SYNC_ENABLED", "1")
 	env["LIBRARY_IDENTITY_ENABLED"] = getenv("LIBRARY_IDENTITY_ENABLED", "0")
 	env["LIBRARY_IDENTITY_ACCOUNTS"] = os.Getenv("LIBRARY_IDENTITY_ACCOUNTS")
 	env["UC_TV_CLIENT_ID"] = os.Getenv("UC_TV_CLIENT_ID")
 	env["UC_TV_SIGN_KEY"] = os.Getenv("UC_TV_SIGN_KEY")
-	db := openDatabase(filepath.Join(dir, "cloudtv.sqlite"), getenv("MIGRATIONS_DIR", "../web/migrations"))
-	defer db.Close()
 	s := &Server{DB: db, Env: env}
 	server := &http.Server{Addr: addr, Handler: s.handler(), ReadHeaderTimeout: 5 * time.Second, ReadTimeout: 30 * time.Second, WriteTimeout: 60 * time.Second, IdleTimeout: 90 * time.Second}
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)

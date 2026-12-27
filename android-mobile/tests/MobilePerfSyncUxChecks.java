@@ -653,13 +653,18 @@ public final class MobilePerfSyncUxChecks {
                         && !MobileDetailScreen.sameHistoryTitle("钢铁侠", "峡湾"),
                 "#10: MobileDetailScreen.sameHistoryTitle matches cross-site titles while blocking stale cross-title bookmark leaks");
         check(
-                catSrc.contains("findSiteForHistory(")
-                        && catSrc.contains("MobileCuratedDiscovery.curatedSiteSentinel()")
+                catSrc.contains("findSiteForHistory(availableSites, e.site)")
+                        && catSrc.contains("hasAlternativeHistorySources(a, e.site)")
+                        && catSrc.contains("resumeHistoryFromAlternativeSources(a, e, e.site,")
+                        && catSrc.contains("HistoryResumeMatcher.matchEpisodeForFailover(")
+                        && !catSrc.contains("MobileCuratedDiscovery.curatedSiteSentinel()")
+                        && readUtf8(root, javaBase + "MobileCuratedSection.java")
+                                .contains("MobileCuratedDiscovery.curatedSiteSentinel()")
                         && detSrc.contains("a.beginBackgroundRace()")
                         && detSrc.contains("QUARANTINED_FINISH_SITES.contains(")
                         && detSrc.contains("HistoryResumeMatcher.matchEpisodeForFailover(")
                         && !detSrc.contains("|| MobileCuratedDiscovery.isCuratedSite(s)"),
-                "#10 wiring: Cross-device history seamless detail fallback and curated race plugin-finish quarantine wired");
+                "#10 wiring: History recovery uses matching alternative sources, curated detail keeps plugin-finish quarantine");
         check(
                 liveCtrlSrc.contains("LiveQualityPolicy.mergeChannelsInCatalog(")
                         && liveCtrlSrc.contains("mergeSameName")

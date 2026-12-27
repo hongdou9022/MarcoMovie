@@ -1,9 +1,14 @@
 package com.cloud.movie.tv;
 
 import java.io.File;
+import java.lang.reflect.Field;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.util.List;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Future;
+import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicInteger;
 
 /**
@@ -207,9 +212,11 @@ public final class TvClickToPlayCrashHardeningChecks {
                 dir, CrashReportStore.ExitPhase.STARTUP, 9001, crashTs + 2000L, -1, -1, 0, 136, "0.7.24");
         CrashReportStore.updatePreApi30PhaseBreadcrumb(
                 dir, CrashReportStore.ExitPhase.HOME_READY, 9001, crashTs + 3000L, -1, -1, 0, 136, "0.7.24");
+        CrashReportStore.updatePreApi30PhaseBreadcrumb(
+                dir, CrashReportStore.ExitPhase.PLAYER_RELEASE, 9001, crashTs + 3500L, -1, -1, 0, 136, "0.7.24");
         check(
                 CrashReportStore.phaseBreadcrumbFile(dir).isFile(),
-                "Fresh PID STARTUP/HOME_READY must never clobber a prior crashed PID breadcrumb");
+                "Fresh PID startup or release must never clobber a prior crashed PID breadcrumb");
 
         // 3. Same-PID harvest does NOT emit a false crash while still opening
         CrashReportStore.CrashReport samePidTpl = new CrashReportStore.CrashReport();
@@ -329,7 +336,6 @@ public final class TvClickToPlayCrashHardeningChecks {
         String ctrlSrc = readTvSource("com/cloud/movie/tv/PlaybackController.java");
         String mpSrc = readTvSource("com/cloud/movie/tv/MoviePlayer.java");
         String mainSrc = readTvSource("com/cloud/movie/tv/MainActivity.java");
-        String chromeSrc = readTvSource("com/cloud/movie/tv/PlayerChrome.java");
         String crashSrc = readTvSource("com/cloud/movie/tv/CrashReportStore.java");
         check(
                 ctrlSrc.contains("catch (Throwable attachErr)")
@@ -337,14 +343,173 @@ public final class TvClickToPlayCrashHardeningChecks {
                         && mainSrc.contains("Never allow OOM or reflection failure during classification"),
                 "PlaybackController uiAttach, MoviePlayer startExoPrepare, and MainActivity crash guard contain Throwable/OOM safely");
 
-        int relIdx = ctrlSrc.indexOf("a.playing = false;\n        CrashReportStore.notePlayerState(a, CrashReportStore.ExitPhase.PLAYER_RELEASE);\n        if (a.player != null)");
-        check(
-                relIdx > 0
-                        && chromeSrc.contains("void setTerminalError(String message) {\n        CrashReportStore.notePlayerState(a, CrashReportStore.ExitPhase.PLAYER_RELEASE);")
-                        && ctrlSrc.contains("static void showLivePlaybackFailure(MainActivity a, String reason) {\n        CrashReportStore.notePlayerState(a, CrashReportStore.ExitPhase.PLAYER_RELEASE);")
-                        && mainSrc.contains("if (current != null && current.player && !prepared) {\n            CrashReportStore.notePlayerState(this, CrashReportStore.ExitPhase.PLAYER_RELEASE);")
-                        && crashSrc.contains("activity != null && activity.privateMode"),
-                "releasePlayer, setTerminalError, showLivePlaybackFailure, and onStop clear pre-API-30 PLAYER_OPENING unconditionally without false-positive crash popups");
+        check(crashSrc.contains("activity != null && activity.privateMode"),
+                "Minimal crash fallback retains its privacy guard");
+    }
+
+    // Only the view hierarchy is skipped. Run the actual error handler and overlay state update.
+    private static <T> T withoutConstructor(Class<T> type) throws Exception {
+        Class<?> unsafe = Class.forName("sun.misc.Unsafe");
+        Field field = unsafe.getDeclaredField("theUnsafe");
+        field.setAccessible(true);
+        return type.cast(unsafe.getMethod("allocateInstance", Class.class).invoke(field.get(null), type));
+    }
+
+    private static void setField(Object target, String name, Object value) throws Exception {
+        Field field = target.getClass().getDeclaredField(name);
+        field.setAccessible(true);
+        field.set(target, value);
+    }
+
+    private static PlayerChrome chrome(MainActivity a) throws Exception {
+        PlayerChrome chrome = withoutConstructor(PlayerChrome.class);
+        setField(chrome, "a", a);
+        setField(chrome, "overlayState", new PlayerChrome.OverlayState());
+        setField(chrome, "loadingPill", withoutConstructor(android.widget.LinearLayout.class));
+        setField(chrome, "state", withoutConstructor(PlayerChrome.StateGlyph.class));
+        return chrome;
+    }
+
+    private static final class TestPlayer extends MoviePlayer {
+        int releases;
+        int pauses;
+        private final File dir;
+
+        TestPlayer(MainActivity a) {
+            super(a, false);
+            dir = a.getFilesDir();
+        }
+
+        @Override public void release() {
+            releases++;
+            // A slow native release must not delay submission of the cleanup.
+            try {
+                drainExitStates();
+            } catch (Exception error) {
+                throw new AssertionError(error);
+            }
+            check(!CrashReportStore.phaseBreadcrumbFile(dir).exists(),
+                    dir.getName() + " clears the marker before native release completes");
+        }
+
+        @Override public void pause() { pauses++; }
+    }
+
+    private static MainActivity opening(File root, String name) throws Exception {
+        File dir = new File(root, name);
+        Files.createDirectory(dir.toPath());
+        System.setProperty("tv.exit.files", dir.getAbsolutePath());
+        MainActivity a = new MainActivity();
+        a.prefs = a.getSharedPreferences(Prefs.FILE, 0);
+        a.foreground = true;
+        a.current = new MainActivity.Screen(() -> {});
+        a.current.player = true;
+        a.playbackSessionId = 1;
+        CrashReportStore.notePlayerState(a, CrashReportStore.ExitPhase.PLAYER_OPENING);
+        drainExitStates();
+        check(CrashReportStore.phaseBreadcrumbFile(dir).isFile(), name + " starts with PLAYER_OPENING");
+        return a;
+    }
+
+    // Wait behind the real serial writer. A sleep can miss a late write or an unprocessed release.
+    private static ExecutorService exitStates() throws Exception {
+        Field field = CrashReportStore.class.getDeclaredField("EXIT_STATE_POOL");
+        field.setAccessible(true);
+        return (ExecutorService) field.get(null);
+    }
+
+    private static void drainExitStates() throws Exception {
+        exitStates().submit(() -> {}).get(5, TimeUnit.SECONDS);
+    }
+
+    private static void checkCleanExit(MainActivity a) throws Exception {
+        drainExitStates();
+        File dir = a.getFilesDir();
+        boolean leftover = CrashReportStore.phaseBreadcrumbFile(dir).exists();
+        boolean reported = CrashReportStore.collectPreApi30Breadcrumb(
+                dir, 9001, System.currentTimeMillis(), new CrashReportStore.CrashReport());
+        check(!leftover && !reported && CrashReportStore.loadReports(dir).isEmpty(),
+                dir.getName() + " left marker=" + leftover + ", reported on restart=" + reported);
+    }
+
+    private static void testOpeningExits(File root) throws Exception {
+        for (boolean attached : new boolean[] {false, true}) {
+            String suffix = attached ? "-attached" : "-null";
+            MainActivity release = opening(root, "releasePlayer" + suffix);
+            TestPlayer retiring = attached ? new TestPlayer(release) : null;
+            release.player = retiring;
+            release.releasePlayer();
+            check(release.player == null && (retiring == null || retiring.releases == 1),
+                    "releasePlayer detaches the opening player" + suffix);
+            checkCleanExit(release);
+
+            MainActivity vod = opening(root, "setTerminalError" + suffix);
+            if (attached) vod.player = new TestPlayer(vod);
+            vod.playerChrome = chrome(vod);
+            vod.playerChrome.setTerminalError("fixture");
+            check(vod.playerChrome.terminalError, "Terminal error is visible" + suffix);
+            checkCleanExit(vod);
+
+            MainActivity live = opening(root, "showLivePlaybackFailure" + suffix);
+            TestPlayer failed = attached ? new TestPlayer(live) : null;
+            live.player = failed;
+            PlaybackController.showLivePlaybackFailure(live, "fixture");
+            check(live.player == null && (failed == null || failed.releases == 1),
+                    "Live failure releases the opening player" + suffix);
+            checkCleanExit(live);
+
+            // No controls here: onStop must work even when suspendStoppedPlayback skips release.
+            MainActivity stop = opening(root, "onStop" + suffix);
+            TestPlayer paused = attached ? new TestPlayer(stop) : null;
+            stop.player = paused;
+            stop.onStop();
+            check(!stop.foreground && (paused == null || paused.pauses == 1),
+                    "onStop pauses without a second release" + suffix);
+            checkCleanExit(stop);
+        }
+
+        MainActivity queued = opening(root, "queued-release");
+        CountDownLatch gate = new CountDownLatch(1);
+        Future<Boolean> blocked =
+                exitStates().submit(() -> gate.await(5, TimeUnit.SECONDS));
+        try {
+            CrashReportStore.notePlayerState(queued, CrashReportStore.ExitPhase.PLAYER_OPENING);
+            PlaybackController.releasePlayer(queued, true);
+            check(CrashReportStore.phaseBreadcrumbFile(queued.getFilesDir()).isFile(),
+                    "Pending release does not block the UI on disk I/O");
+        } finally {
+            gate.countDown();
+        }
+        check(blocked.get(5, TimeUnit.SECONDS), "Release returned while the writer was blocked");
+        checkCleanExit(queued);
+    }
+
+    private static void testStoppedHandoff(File root) throws Exception {
+        for (boolean cast : new boolean[] {false, true}) {
+            MainActivity a = opening(root, cast ? "late-cast" : "late-mini");
+            a.miniMode = !cast;
+            a.playbackControls = withoutConstructor(PlaybackControls.class);
+            Cms.Site site = new Cms.Site();
+            site.key = cast ? "cast" : "fixture";
+            setField(a.playbackControls, "site", site);
+            int session = a.playbackSessionId;
+            a.onStop();
+            checkCleanExit(a);
+            check(!a.foreground && a.playbackSessionId == session, "Stopped session retained");
+            // Replay the phase notification from the retained session's late handoff.
+            a.player = new TestPlayer(a);
+            CrashReportStore.notePlayerState(a, CrashReportStore.ExitPhase.PLAYER_OPENING);
+            checkCleanExit(a);
+
+            // A later foreground opening must still be reportable on abrupt process loss.
+            a.foreground = true;
+            CrashReportStore.notePlayerState(a, CrashReportStore.ExitPhase.PLAYER_OPENING);
+            drainExitStates();
+            check(CrashReportStore.collectPreApi30Breadcrumb(
+                            a.getFilesDir(), 9001, System.currentTimeMillis(), new CrashReportStore.CrashReport())
+                            && CrashReportStore.loadReports(a.getFilesDir()).size() == 1,
+                    "Foreground opening after " + site.key + " stop is still recorded");
+        }
     }
 
     public static void main(String[] args) throws Exception {
@@ -357,6 +522,8 @@ public final class TvClickToPlayCrashHardeningChecks {
             test192MbMemoryAndGpuBudgets();
             testPreApi30BreadcrumbAndOomSafeCrashPersistence(tempRoot);
             testNullGuardsAndThrowableContainment();
+            testOpeningExits(tempRoot);
+            testStoppedHandoff(tempRoot);
         } finally {
             deleteRec(tempRoot);
         }

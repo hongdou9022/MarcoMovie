@@ -164,7 +164,8 @@ final class TvLiveEpgCard extends LinearLayout {
         String range = empty ? "" : vm.nowRange;
         nowHeading.setText(range.isEmpty() ? "正在播出" : "正在播出 · " + range);
         boolean missing = empty || vm.nowTitle.isEmpty();
-        nowTitle.setText(missing ? "暂无节目单" : vm.nowTitle);
+        String placeholder = empty || a.liveSession == null ? "暂无节目单" : a.liveSession.missingProgramme();
+        nowTitle.setText(missing ? placeholder : vm.nowTitle);
         if (mode == Mode.GUIDE) {
             nowHeading.setVisibility(missing ? GONE : VISIBLE);
             nowTitle.setTextColor(missing ? TvLiveStyle.MUTED : TvLiveStyle.TEXT);

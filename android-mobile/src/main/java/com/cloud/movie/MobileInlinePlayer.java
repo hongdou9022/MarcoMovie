@@ -112,6 +112,7 @@ final class MobileInlinePlayer {
     private final TextView statusLabel;
     private final LinearLayout retryBtn;
     private final TextView retryLbl;
+    private boolean retryFromSource;
     private String ucSharePage = "";
     private boolean renewedDriveStream;
     private long lastDriveRenewAtMs;
@@ -182,6 +183,7 @@ final class MobileInlinePlayer {
     private int lastKnownPosMs;
     private int lastKnownDurMs;
     private int loadSerial;
+    private final MobilePlayerPreparation preparation = new MobilePlayerPreparation();
     private long episodeToken;
     private long lastManualSwitchMs;
     private Runnable pendingSwitch;
@@ -268,6 +270,12 @@ final class MobileInlinePlayer {
 
     private final boolean watchMode;
     private TextView formatLabel;
+    private final LinearLayout topBar, bottomBar, shortDramaBtn, statusRow;
+    private final FrameLayout collapseBtn, miniWinBtn, extBtn, castBtn, volBtn;
+    private FrameLayout lock;
+    private final TextView sdLabel;
+    private final MobileIcons.IconView sdIcon;
+    private boolean compact, hideNext;
 
     MobileInlinePlayer(MainActivity activity, FrameLayout hostSlot, Runnable onClosed) {
         watchMode = activity.current != null && activity.current.directWatch;
@@ -278,15 +286,20 @@ final class MobileInlinePlayer {
 
         final MobileTheme.Palette palette = MobileTheme.of(activity);
         int topInset = activity.statusBarHeight();
-        int stageH = videoHeight(activity.windowWidth(), activity.windowHeight(), topInset);
+        int stageH = stageHeight(activity.windowWidth(), activity.windowHeight(), topInset);
         container = new FrameLayout(activity);
         container.setBackgroundColor(Color.BLACK);
-        slotLp = new FrameLayout.LayoutParams(-1, stageH + topInset);
+        slotLp = new FrameLayout.LayoutParams(-1, stageH);
         hostSlot.removeAllViews();
         hostSlot.addView(container, slotLp);
         hostSlot.setVisibility(View.VISIBLE);
 
         videoArea = new FrameLayout(activity) {
+            @Override protected void onMeasure(int widthSpec, int heightSpec) {
+                if (!inSystemPip) fitControls(MeasureSpec.getSize(widthSpec), MeasureSpec.getSize(heightSpec));
+                super.onMeasure(widthSpec, heightSpec);
+            }
+
             @Override public boolean dispatchTouchEvent(android.view.MotionEvent event) {
                 int action = event.getActionMasked();
                 if (action == android.view.MotionEvent.ACTION_DOWN) {
@@ -302,7 +315,7 @@ final class MobileInlinePlayer {
                 return handled;
             }
         };
-        vLp = new FrameLayout.LayoutParams(-1, stageH, Gravity.BOTTOM);
+        vLp = new FrameLayout.LayoutParams(-1, Math.max(0, stageH - topInset), Gravity.BOTTOM);
         container.addView(videoArea, vLp);
         videoArea.addOnLayoutChangeListener(
                 (v, l, t, r, b, ol, ot, or, ob) -> {
@@ -323,13 +336,9 @@ final class MobileInlinePlayer {
                     }
                     if (hasExplicitPostureBounds) return;
                     int inset = activity.statusBarHeight();
-                    int height = videoHeight(r - l, b - t, inset);
-                    if (slotLp.height == height + inset && vLp.height == height) return;
-                    slotLp.width = -1;
-                    slotLp.height = height + inset;
-                    vLp.height = height;
-                    container.setLayoutParams(slotLp);
-                    videoArea.setLayoutParams(vLp);
+                    int height = stageHeight(r - l, b - t, inset);
+                    if (slotLp.height == height && vLp.height == height - inset) return;
+                    setBounds(-1, height, inset);
                 };
         if (sizeHost != null) sizeHost.addOnLayoutChangeListener(sizeListener);
 
@@ -371,11 +380,11 @@ final class MobileInlinePlayer {
                 bottomScrim, new FrameLayout.LayoutParams(-1, activity.dp(68), Gravity.BOTTOM));
 
         // Top bar: [IC_CHEVRON_DOWN] Title [IC_CAST] [IC_VOLUME] [IC_CLOSE]
-        LinearLayout topBar = activity.row();
+        topBar = activity.row();
         topBar.setGravity(Gravity.CENTER_VERTICAL);
-        topBar.setPadding(activity.dp(10), activity.dp(8), activity.dp(10), activity.dp(6));
+        topBar.setBaselineAligned(false);
 
-        FrameLayout collapseBtn =
+        collapseBtn =
                 buildInlineIconButton(
                         activity,
                         watchMode ? MobileIcons.IC_BACK : MobileIcons.IC_CHEVRON_DOWN,
@@ -394,7 +403,7 @@ final class MobileInlinePlayer {
         titleLabel.setPadding(activity.dp(8), 0, activity.dp(8), 0);
         topBar.addView(titleLabel, new LinearLayout.LayoutParams(0, -2, 1f));
 
-        FrameLayout miniWinBtn =
+        miniWinBtn =
                 buildInlineIconButton(
                         activity,
                         MobileIcons.IC_PIP,
@@ -412,7 +421,7 @@ final class MobileInlinePlayer {
         miniLp.rightMargin = activity.dp(6);
         topBar.addView(miniWinBtn, miniLp);
 
-        FrameLayout extBtn =
+        extBtn =
                 buildInlineIconButton(
                         activity,
                         MobileIcons.IC_EXTERNAL,
@@ -429,7 +438,7 @@ final class MobileInlinePlayer {
         extLp.rightMargin = activity.dp(6);
         if (!watchMode) topBar.addView(extBtn, extLp);
 
-        FrameLayout castBtn =
+        castBtn =
                 buildInlineIconButton(
                         activity,
                         MobileIcons.IC_CAST,
@@ -446,7 +455,7 @@ final class MobileInlinePlayer {
         }
         topBar.addView(castBtn, castLp);
 
-        FrameLayout volBtn = new FrameLayout(activity);
+        volBtn = new FrameLayout(activity);
         volBtn.setContentDescription("切换静音");
         volBtn.setBackground(activity.bg(0x33000000, 999));
         volumeIcon = MobileIcons.create(activity, MobileIcons.IC_VOLUME, 16f, Color.WHITE);
@@ -489,7 +498,7 @@ final class MobileInlinePlayer {
         loadBg.setStroke(MobileTheme.hairlinePx(activity), 0x2EFFFFFF);
         loadingCard.setBackground(loadBg);
 
-        LinearLayout statusRow = activity.row();
+        statusRow = activity.row();
         statusRow.setGravity(Gravity.CENTER_VERTICAL);
         statusLabel = activity.text("", 12f, 0xFFF3F5F9);
         statusLabel.setSingleLine(false);
@@ -514,6 +523,8 @@ final class MobileInlinePlayer {
         retryLbl = activity.text("点击重试", 11.5f, palette.accentOnFill);
         retryLbl.setTypeface(null, Typeface.BOLD);
         retryLbl.setIncludeFontPadding(false);
+        retryLbl.setSingleLine(true);
+        retryLbl.setEllipsize(TextUtils.TruncateAt.END);
         retryBtn.addView(retryLbl, new LinearLayout.LayoutParams(-2, -2));
         MobileMotion.bindPress(retryBtn, 0.92f);
         retryBtn.setOnClickListener(v -> retryInlineLoad());
@@ -548,9 +559,9 @@ final class MobileInlinePlayer {
 
         // Bottom unified vector transport bar: [Play/Pause] [NextEp] [elapsed] [SeekBar] [total]
         // [Danmu] [Short drama] [Fullscreen]
-        LinearLayout bottomBar = activity.row();
-        bottomBar.setGravity(Gravity.CENTER_VERTICAL);
-        bottomBar.setPadding(activity.dp(8), activity.dp(4), activity.dp(8), activity.dp(6));
+        bottomBar = activity.row();
+        bottomBar.setBaselineAligned(false);
+        bottomBar.setGravity(Gravity.CENTER_VERTICAL | Gravity.RIGHT);
 
         playPauseBtn = new FrameLayout(activity);
         playPauseBtn.setContentDescription("播放或暂停");
@@ -647,7 +658,7 @@ final class MobileInlinePlayer {
         totalLabel.setSingleLine(true);
         totalLabel.setPadding(activity.dp(6), 0, activity.dp(4), 0);
         bottomBar.addView(totalLabel, new LinearLayout.LayoutParams(-2, -2));
-        if (watchMode && activity.windowWidth() >= activity.dp(355)) {
+        if (watchMode) {
             formatLabel=activity.text("",11,Color.WHITE);
             formatLabel.setTypeface(Typeface.DEFAULT_BOLD);
             formatLabel.setGravity(Gravity.CENTER);
@@ -665,7 +676,7 @@ final class MobileInlinePlayer {
                     new LinearLayout.LayoutParams(activity.dp(30), activity.dp(30)));
         }
 
-        LinearLayout shortDramaBtn = activity.row();
+        shortDramaBtn = activity.row();
         shortDramaBtn.setTag("inline-short-drama");
         shortDramaBtn.setContentDescription("短剧模式");
         shortDramaBtn.setGravity(Gravity.CENTER_VERTICAL);
@@ -673,14 +684,14 @@ final class MobileInlinePlayer {
         GradientDrawable sdBg = activity.bg(0x2EFFFFFF, 999);
         sdBg.setStroke(MobileTheme.hairlinePx(activity), 0x48FFFFFF);
         shortDramaBtn.setBackground(sdBg);
-        MobileIcons.IconView sdIcon =
+        sdIcon =
                 MobileIcons.create(activity, MobileIcons.IC_SHORT_DRAMA, 13.5f, Color.WHITE);
         sdIcon.setStrokeWidthUnits(1.9f);
         LinearLayout.LayoutParams sdiLp =
                 new LinearLayout.LayoutParams(activity.dp(13.5f), activity.dp(13.5f));
         sdiLp.rightMargin = activity.dp(3.5f);
         shortDramaBtn.addView(sdIcon, sdiLp);
-        TextView sdLabel = activity.text("短剧", 11f, Color.WHITE);
+        sdLabel = activity.text("短剧", 11f, Color.WHITE);
         sdLabel.setTypeface(Typeface.create("sans-serif-medium", Typeface.BOLD));
         sdLabel.setIncludeFontPadding(false);
         sdLabel.setSingleLine(true);
@@ -690,19 +701,6 @@ final class MobileInlinePlayer {
         LinearLayout.LayoutParams sdBtnLp = new LinearLayout.LayoutParams(-2, activity.dp(26));
         sdBtnLp.rightMargin = activity.dp(4);
         if (!watchMode) bottomBar.addView(shortDramaBtn, sdBtnLp);
-
-        // Leave the seek track usable on narrow phones and after resizing a tablet window.
-        bottomBar.addOnLayoutChangeListener((v, l, t, r, b, ol, ot, or, ob) -> {
-            if (r - l == or - ol) return;
-            int width = r - l;
-            boolean compact = width < activity.dp(410);
-            sdLabel.setVisibility(compact ? View.GONE : View.VISIBLE);
-            sdiLp.rightMargin = compact ? 0 : activity.dp(3.5f);
-            sdIcon.setLayoutParams(sdiLp);
-            float scale = activity.getResources().getConfiguration().fontScale;
-            totalLabel.setVisibility(width < activity.dp(340 + 110 * Math.max(0f, scale - 1f))
-                    ? View.GONE : View.VISIBLE);
-        });
 
         FrameLayout expandBtn =
                 buildInlineIconButton(
@@ -716,6 +714,7 @@ final class MobileInlinePlayer {
                 expandBtn, new LinearLayout.LayoutParams(activity.dp(32), activity.dp(32)));
 
         videoArea.addView(bottomBar, new FrameLayout.LayoutParams(-1, -2, Gravity.BOTTOM));
+        danmu.viewport = new DanmuViewport(topBar, bottomBar, null, subtitleView);
 
         chrome = new View[] {topScrim, bottomScrim, topBar, bottomBar};
         if (MobilePlayerHudButtons.isToggleEnabled(
@@ -730,7 +729,7 @@ final class MobileInlinePlayer {
                             activity.dp(44),
                             Gravity.LEFT | Gravity.CENTER_VERTICAL);
             lockParams.leftMargin = activity.dp(8);
-            FrameLayout lock =
+            lock =
                     buildInlineIconButton(
                             activity,
                             MobileIcons.IC_UNLOCK,
@@ -767,6 +766,109 @@ final class MobileInlinePlayer {
         });
 
         bindSurfaceListener(surfaceView);
+    }
+
+    // Measure the actual video viewport. The Activity may still report the old orientation
+    // during a handoff, or be wider than the pane that owns the player.
+    private void fitControls(int width, int height) {
+        boolean shortVideo = height < a.dp(144);
+        boolean single = height < a.dp(44) + a.dp(36);
+        boolean tight = width < a.dp(280);
+        int pad = single ? a.dp(2) : shortVideo || tight ? a.dp(4) : a.dp(10);
+        int lockWidth = lock != null && shortVideo ? a.dp(44) : 0;
+        if (!watchMode && tight && !single) pad = 0;
+        int split = single ? 2 * pad + a.dp(32) + lockWidth + a.dp(watchMode ? 36 : 32) : 0;
+        if (compact != shortVideo) {
+            compact = shortVideo;
+            snapInlineVisibility(centerPlayBtn, centerPlayShown && !compact);
+        }
+
+        // Keep the lock out of the back and transport hit boxes. In the shortest slots
+        // the two bars share a row, with the seek track taking all remaining width.
+        if (lock != null) {
+            FrameLayout.LayoutParams lp = (FrameLayout.LayoutParams) lock.getLayoutParams();
+            lp.gravity = Gravity.LEFT | (shortVideo && !single ? Gravity.TOP : Gravity.CENTER_VERTICAL);
+            lp.leftMargin = shortVideo ? pad + a.dp(32) : a.dp(8);
+            ((LinearLayout.LayoutParams) collapseBtn.getLayoutParams()).rightMargin = lockWidth;
+        }
+        FrameLayout.LayoutParams top = (FrameLayout.LayoutParams) topBar.getLayoutParams();
+        FrameLayout.LayoutParams bottom = (FrameLayout.LayoutParams) bottomBar.getLayoutParams();
+        top.gravity = Gravity.LEFT | (single ? Gravity.CENTER_VERTICAL : Gravity.TOP);
+        top.width = single ? split : -1;
+        top.height = shortVideo ? a.dp(44) : -2;
+        bottom.gravity = Gravity.LEFT | (single ? Gravity.CENTER_VERTICAL : Gravity.BOTTOM);
+        bottom.leftMargin = split;
+        bottom.height = shortVideo ? a.dp(36) : -2;
+        topBar.setPadding(pad, shortVideo ? 0 : a.dp(8), pad, shortVideo ? 0 : a.dp(6));
+        int edge = single ? a.dp(2) : a.dp(8);
+        bottomBar.setPadding(edge, shortVideo ? 0 : a.dp(4), edge, shortVideo ? 0 : a.dp(6));
+
+        boolean status = shortVideo && loadingCard.getVisibility() == View.VISIBLE;
+        int toolWidth = watchMode ? a.dp(156) : tight ? 6 * a.dp(32) : a.dp(216);
+        boolean tools = !single && !status && width - lockWidth >= toolWidth;
+        if (!watchMode) {
+            int gap = tight ? 0 : a.dp(6);
+            ((LinearLayout.LayoutParams) miniWinBtn.getLayoutParams()).rightMargin = gap;
+            ((LinearLayout.LayoutParams) extBtn.getLayoutParams()).rightMargin = gap;
+            ((LinearLayout.LayoutParams) castBtn.getLayoutParams()).rightMargin = gap;
+            ((LinearLayout.LayoutParams) volBtn.getLayoutParams()).rightMargin = gap;
+        }
+        miniWinBtn.setVisibility(tools ? View.VISIBLE : View.GONE);
+        castBtn.setVisibility(tools && !a.privateMode && !a.isCast() ? View.VISIBLE : View.GONE);
+        extBtn.setVisibility(tools ? View.VISIBLE : View.GONE);
+        volBtn.setVisibility(tools ? View.VISIBLE : View.GONE);
+        titleLabel.setVisibility(single ? View.GONE : status ? View.INVISIBLE : View.VISIBLE);
+        int available = width - split;
+        float scale = a.getResources().getConfiguration().fontScale;
+        boolean hide = single || width < a.dp(watchMode ? 470 : 270);
+        if (hideNext != hide) {
+            hideNext = hide;
+            snapInlineVisibility(nextEpBtn, nextEpShown && !hideNext);
+        }
+        danmu.toggle.setVisibility(available >= a.dp(180) && !(single && status) ? View.VISIBLE : View.GONE);
+        shortDramaBtn.setVisibility(single ? View.GONE : View.VISIBLE);
+        sdLabel.setVisibility(width < a.dp(410) ? View.GONE : View.VISIBLE);
+        ((LinearLayout.LayoutParams) sdIcon.getLayoutParams()).rightMargin = width < a.dp(410) ? 0 : a.dp(3.5f);
+        elapsedLabel.setVisibility(!single && width >= a.dp((watchMode ? 190 : 260) + 60 * scale)
+                ? View.VISIBLE : View.GONE);
+        totalLabel.setVisibility(!single && width >= a.dp(340 + 110 * Math.max(0f, scale - 1f))
+                ? View.VISIBLE : View.GONE);
+        if (formatLabel != null) formatLabel.setVisibility(!single && width >= a.dp(355)
+                ? View.VISIBLE : View.GONE);
+
+        // Leave back, settings and fullscreen available during a retry. Use the title
+        // lane, or the transport lane in a single row, instead of covering the buttons.
+        int transport = single && status ? View.GONE : View.VISIBLE;
+        playPauseBtn.setVisibility(transport);
+        seekBar.setVisibility(transport);
+        if (loadingCard.getVisibility() == View.VISIBLE) {
+            int left = single ? split : shortVideo ? pad + a.dp(32) + lockWidth : a.dp(54);
+            int right = single ? edge + a.dp(32) : shortVideo ? pad + a.dp(watchMode ? 36 : 32) : 0;
+            fitStatus(width, height, left, right, shortVideo && !single);
+        }
+    }
+
+    private void fitStatus(int width, int height, int left, int right, boolean inTitle) {
+        boolean row = height < a.dp(156 + 48 * a.getResources().getConfiguration().fontScale)
+                || width < a.dp(384);
+        FrameLayout.LayoutParams card = (FrameLayout.LayoutParams) loadingCard.getLayoutParams();
+        card.gravity = row ? Gravity.LEFT | (inTitle ? Gravity.TOP : Gravity.CENTER_VERTICAL) : Gravity.CENTER;
+        card.width = row ? -1 : -2;
+        card.height = row ? a.dp(44) : -2;
+        card.leftMargin = row ? left : 0;
+        card.rightMargin = row ? right : 0;
+        loadingCard.setOrientation(row ? LinearLayout.HORIZONTAL : LinearLayout.VERTICAL);
+        loadingCard.setGravity(Gravity.CENTER);
+        loadingCard.setPadding(a.dp(row ? 2 : 14), a.dp(row ? 0 : 9),
+                a.dp(row ? 2 : 16), a.dp(row ? 0 : 9));
+        LinearLayout.LayoutParams text = (LinearLayout.LayoutParams) statusRow.getLayoutParams();
+        text.width = row ? 0 : -2;
+        text.weight = row ? 1 : 0;
+        ((LinearLayout.LayoutParams) retryBtn.getLayoutParams()).topMargin = row ? 0 : a.dp(8);
+        int lines = row ? 1 : 2;
+        if (statusLabel.getMaxLines() != lines) statusLabel.setMaxLines(lines);
+        int maxWidth = row ? Math.max(a.dp(24), width - left - right - a.dp(48)) : a.dp(240);
+        if (retryLbl.getMaxWidth() != maxWidth) retryLbl.setMaxWidth(maxWidth);
     }
 
     private void bindSurfaceListener(VideoOutput output) {
@@ -1127,7 +1229,7 @@ final class MobileInlinePlayer {
 
     private void setCenterPlayVisible(boolean show) {
         if (centerPlayBtn == null) return;
-        if (inSystemPip) {
+        if (compact || inSystemPip) {
             centerPlayShown = show;
             snapInlineVisibility(centerPlayBtn, false);
             return;
@@ -1167,12 +1269,7 @@ final class MobileInlinePlayer {
 
     private void setNextEpVisible(boolean show) {
         if (nextEpBtn == null) return;
-        if (watchMode && a.windowWidth()<a.dp(470)) {
-            nextEpShown=false;
-            nextEpBtn.setVisibility(View.GONE);
-            return;
-        }
-        if (inSystemPip) {
+        if (hideNext || inSystemPip) {
             nextEpShown = show;
             snapInlineVisibility(nextEpBtn, false);
             return;
@@ -1195,7 +1292,7 @@ final class MobileInlinePlayer {
             PlaybackController.openUcSharePage(a, ucSharePage);
             return;
         }
-        if (resolvedEpisode != null && !streamDrive().isEmpty()) {
+        if (retryFromSource || (resolvedEpisode != null && !streamDrive().isEmpty())) {
             if (site != null && video != null && activeLine != null && rawEpisode != null) {
                 startEpisode(site, video, activeLine, rawEpisode, tmdbId, isTv, seasonNum, epNum);
                 return;
@@ -1344,7 +1441,7 @@ final class MobileInlinePlayer {
                 snapInlineVisibility(loadingCard, loadingCardShown);
             }
             if (nextEpBtn != null) {
-                snapInlineVisibility(nextEpBtn, nextEpShown);
+                snapInlineVisibility(nextEpBtn, nextEpShown && !hideNext);
             }
             boolean nowPlaying = false;
             try {
@@ -1615,7 +1712,7 @@ final class MobileInlinePlayer {
      * without destroying the active {@link MoviePlayer} engine or incrementing creation counters.
      */
     void rebindHostSlot(FrameLayout newSlot, int targetWidthPx, int targetHeightPx) {
-        rebindHostSlot(newSlot, targetWidthPx, targetHeightPx, 0);
+        rebindHostSlot(newSlot, targetWidthPx, targetHeightPx, a.statusBarHeight());
     }
 
     void rebindHostSlot(
@@ -1634,26 +1731,29 @@ final class MobileInlinePlayer {
         }
         this.hostSlot = newSlot;
         newSlot.setVisibility(View.VISIBLE);
-        if (targetHeightPx > 0) {
-            hasExplicitPostureBounds = true;
-            int safeTop = Math.max(0, Math.min(topInsetPx, targetHeightPx / 3));
-            slotLp.width = targetWidthPx > 0 ? targetWidthPx : -1;
-            slotLp.height = targetHeightPx;
-            vLp.width = -1;
-            vLp.height = Math.max(1, targetHeightPx - safeTop);
-        } else {
-            hasExplicitPostureBounds = false;
-            int inset = Math.max(0, topInsetPx > 0 ? topInsetPx : a.statusBarHeight());
+        hasExplicitPostureBounds = targetHeightPx > 0;
+        int inset = Math.max(0, topInsetPx);
+        if (!hasExplicitPostureBounds) {
             int w = targetWidthPx > 0 ? targetWidthPx : a.windowWidth();
-            int h = videoHeight(w, a.windowHeight(), inset);
-            slotLp.width = -1;
-            slotLp.height = h + inset;
-            vLp.width = -1;
-            vLp.height = h;
+            targetHeightPx = stageHeight(w, a.windowHeight(), inset);
         }
-        container.setLayoutParams(slotLp);
-        videoArea.setLayoutParams(vLp);
+        setBounds(hasExplicitPostureBounds && targetWidthPx > 0 ? targetWidthPx : -1,
+                targetHeightPx, inset);
         videoArea.post(this::applyInlineAspect);
+    }
+
+    private void setBounds(int width, int height, int inset) {
+        slotLp.width = width;
+        slotLp.height = height;
+        vLp.height = Math.max(0, height - inset);
+        if (!inSystemPip) {
+            container.setLayoutParams(slotLp);
+            videoArea.setLayoutParams(vLp);
+        }
+    }
+
+    Runnable compactWindowAction() {
+        return miniWinBtn.getVisibility() == View.GONE ? miniWinBtn::performClick : null;
     }
 
     void castActiveEpisode() {
@@ -1783,6 +1883,7 @@ final class MobileInlinePlayer {
         this.activeLine = line;
         this.rawEpisode = ep;
         this.resolvedEpisode = null;
+        retryFromSource = false;
         renewedDriveStream = false;
         lastDriveRenewAtMs = 0L;
         driveRenewCount = 0;
@@ -2277,7 +2378,7 @@ final class MobileInlinePlayer {
         final String lineRawNameSnap = lineSnap != null ? lineSnap.rawName() : "";
         showInlineLoading("正在加载视频…");
 
-        a.worker.execute(
+        preparation.submit(a.worker,
                 () -> {
                     try {
                         final Map<String, String> headers =
@@ -2440,16 +2541,16 @@ final class MobileInlinePlayer {
                                                             || player != mp) {
                                                         return;
                                                     }
-                                                    if (a.historyRecovery != null && a.historyRecovery.owns(site.key, video)
-                                                            && !MobileTransferClock.comparable(a.historyRecovery.bookmark.duration, p.getDuration(), true)
-                                                            && CatalogScreen.retryHistoryStartup(a, site)) {
+                                                    preparation.clear(a.ui);
+                                                    if (a.historyRecovery != null && !CatalogScreen.acceptHistoryPreparation(
+                                                            a, site, video, p.getDuration(), android.os.SystemClock.elapsedRealtime())) {
                                                         releaseInternalPlayer();
                                                         return;
                                                     }
                                                     prepared = true;
                                                     CatalogScreen.historyStartupPrepared(a, site);
                                                     MobileDanmuPlayback.trace("phase=video-prepared");
-                        if(ep.media!=null&&ep.media.has("_al14OriginDurationMs")&&!MobileTransferClock.comparable(ep.media.optInt("_al14OriginDurationMs"),p.getDuration(),true)){
+                        if (!MobileTransferClock.acceptsTransfer(ep, p.getDuration())) {
                             a.resumeAt=0;
                             resumeFloor=0;resumeAnchor=null;
                             a.toast("版本时长不一致，未沿用播放时间");
@@ -2528,8 +2629,9 @@ final class MobileInlinePlayer {
                                     long prepareTimeoutMs =
                                             PlaybackController.resolveVodPrepareTimeoutMs(
                                                     streamDrive(), baiduReader, isoStream);
-                                    if (prepareTimeoutMs > 0L) {
-                                        a.ui.postDelayed(
+                                    if (prepareTimeoutMs > 0L && !prepared && !closed
+                                            && serial == loadSerial && player == mp) {
+                                        preparation.watch(a.ui,
                                                 () -> {
                                                     if (closed
                                                             || prepared
@@ -2732,9 +2834,10 @@ final class MobileInlinePlayer {
                         syncPlayPauseVisual(false);
                     }
                 });
+        final boolean[] renewing = {false};
         mp.setOnErrorListener(
                 (p, what, extra) -> {
-                    if (closed || serial != loadSerial || player != mp || isoProbeInFlight) {
+                    if (closed || serial != loadSerial || player != mp || isoProbeInFlight || renewing[0]) {
                         return true;
                     }
                     String libraryHold=MobileVodRecovery.holdMessage(a,site,p,what);if(libraryHold!=null){showInlineFailure(libraryHold);return true;}
@@ -2747,7 +2850,12 @@ final class MobileInlinePlayer {
                                     + " engine="
                                     + actualPlan.engineLabel,
                             null);
-                    final boolean unavailable = MobileVodRecovery.missingStream(site, p);
+                    final boolean rejected = site != null && site.key != null && site.key.startsWith("ct@")
+                            && !site.isNetdiskSite() && streamDrive().isEmpty()
+                            && PlaybackFailure.rejectedAtStart(what, p.libraryHttpStatus(), prepared);
+                    final boolean unavailable = MobileVodRecovery.missingStream(site, p) || rejected;
+                    // A manual retry must re-enter the original resolver, never replay a rejected result.
+                    retryFromSource = rejected;
                     final Runnable continueInlineError =
                             () -> {
                                 if (closed || serial != loadSerial || player != mp) {
@@ -2941,7 +3049,10 @@ final class MobileInlinePlayer {
                                             PlaybackLineSelection.markHop(rawEpisode,activeLine,nextEp);
                                             MobileVodRecovery.mark(nextEp);
                                             int position = captureResumePosition();
-                                            if (unavailable && !prepared) {
+                                            if (!prepared && a.resumeAt > 0
+                                                    && (a.historyRecovery != null || a.historyFallbackBookmark != null)) {
+                                                position = a.resumeAt;
+                                            } else if (unavailable && !prepared) {
                                                 position = PlaybackController.onMissingStream(
                                                         a, site, video, nextLine, nextEp, position);
                                             }
@@ -2956,23 +3067,32 @@ final class MobileInlinePlayer {
                                     }
                                 }
                                 if (!prepared && PlaybackController.tryHistoryCrossSourceFailover(
-                                        a, site, a.resumeAt, "原片源启动失败")) {
+                                        a, site, a.resumeAt, PlaybackFailure.startReason(what, p.libraryHttpStatus()))) {
                                     releaseInternalPlayer();
                                     return;
                                 }
                                 flushHistoryProgress();
                                 playbackErrored = true;
+                                String hint;
+                                if (rejected) {
+                                    hint = PlaybackFailure.startReason(what, p.libraryHttpStatus()) + "，请重试或切换线路";
+                                } else if (PlaybackFailure.mediaResponseError(what)) {
+                                    hint = PlaybackFailure.message(what, p.libraryHttpStatus());
+                                } else {
+                                    hint = "播放失败（" + actualPlan.engineLabel + (autoSwitch
+                                            ? "），可点右上角外部播放或右下角全屏重试"
+                                            : "，已关闭自动切核），请手动切换内核或线路");
+                                }
                                 releaseInternalPlayer();
-                                showInlineFailure(
-                                        autoSwitch
-                                                ? ("播放失败（"
-                                                        + actualPlan.engineLabel
-                                                        + "），可点右上角外部播放或右下角全屏重试")
-                                                : ("播放失败（"
-                                                        + actualPlan.engineLabel
-                                                        + "，已关闭自动切核），请手动切换内核或线路"));
+                                showInlineFailure(hint);
                             };
 
+                    if (rejected && MobileCmsRenewal.start(a, site, video, ep, what, p.libraryHttpStatus(),
+                            prepared, () -> !closed && !prepared && serial == loadSerial
+                                    && player == mp && a.inlinePlayer == this, continueInlineError)) {
+                        renewing[0] = true;
+                        return true;
+                    }
                     if (!unavailable && PlaybackController.shouldProbeIsoOnPlaybackError(
                             site != null && "live".equals(site.key),
                             actualPlan.engine == PlaybackController.ENGINE_MPV,
@@ -3518,6 +3638,7 @@ final class MobileInlinePlayer {
     }
 
     private void releaseInternalPlayer(boolean preserveLeasesForHandoff) {
+        preparation.clear(a.ui);
         if (pendingSwitch != null) {
             a.ui.removeCallbacks(pendingSwitch);
             pendingSwitch = null;
@@ -3551,9 +3672,8 @@ final class MobileInlinePlayer {
         }
     }
 
-    private int videoHeight(int width, int height, int topInset) {
-        int available = Math.max(1, height - topInset - a.navigationBarHeight());
-        return Math.max(1, Math.min(Math.round(width * 9f / 16f), available / 2));
+    private int stageHeight(int width, int height, int topInset) {
+        return MobileWatchPage.inlineHeight(a, width, height, topInset, a.navigationBarHeight(), watchMode);
     }
 
     void closeWithTransition() {

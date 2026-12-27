@@ -30,15 +30,20 @@ public class JSONObject {
     (pkg / "Cms.java").write_text("""package com.cloud.movie;
 class Cms {
     static class Line {
-        String name;
-        String lineId() { return name; }
+        String name, rawName;
+        String rawName() { return rawName != null ? rawName : name == null ? "" : name; }
+        String lineId() { return rawName(); }
         java.util.List<Episode> episodes = new java.util.ArrayList<>();
     }
     static class Episode { String name, url; org.json.JSONObject media = new org.json.JSONObject(); }
 }
 """)
     (pkg / "HistoryResumeMatcher.java").write_text("""package com.cloud.movie;
-class HistoryResumeMatcher { static int extractEpisodeNumber(String s) { return -1; } }
+class HistoryResumeMatcher {
+    static int extractEpisodeNumber(String s) { return -1; }
+    static int extractSeasonNumber(String s) { return 0; }
+    static int extractExplicitLineSeasonNumber(String s) { return 0; }
+}
 """)
     (pkg / "ViewingLibrary.java").write_text("""package com.cloud.movie;
 class MainActivity {}
@@ -67,6 +72,9 @@ class SelectionCheck {
         line.episodes.add(ep("2"));
         check(PlaybackLineSelection.matching(line,ep("EP02")) == null);
         line.episodes.remove(1);
+        check(!PlaybackLineSelection.confirmedTransfer(null,"ct@a","old","ct@a","new","2",line,line.episodes.get(0)));
+        check(PlaybackLineSelection.confirmedTransfer(null,"ct@a","old","ct@a","confirmed","2",line,line.episodes.get(0)));
+        check(PlaybackLineSelection.confirmedTransfer(null,"ct@a","old","ct@a","old","2",line,line.episodes.get(0)));
         check(PlaybackLineSelection.confirmedTransfer(null,"ct@a","old","ct@b","confirmed","2",line,line.episodes.get(0)));
         check(!PlaybackLineSelection.confirmedTransfer(null,"ct@a","old","ct@b","unknown","2",line,line.episodes.get(0)));
         check(!PlaybackLineSelection.confirmedTransfer(null,"ct@a","old","ct@b","confirmed","3",line,line.episodes.get(0)));

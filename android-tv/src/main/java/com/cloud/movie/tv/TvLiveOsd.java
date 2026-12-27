@@ -916,7 +916,7 @@ final class TvLiveOsd extends FrameLayout {
         if (shown == null) return;
         // Wall-clock EPG progress only — never a seek bar or buffer estimate.
         String current = TvLiveHudPolicy.display(shown.nowTitle, "");
-        programme.setText(current.isEmpty() ? session.epgLoading ? "正在获取节目单…" : "暂无节目单" : current);
+        programme.setText(current.isEmpty() ? session.missingProgramme() : current);
         programme.setTextColor(current.isEmpty() ? 0xd2ffffff : TvLiveStyle.TEXT);
         int split = shown.nowRange.indexOf('-');
         boolean timed =

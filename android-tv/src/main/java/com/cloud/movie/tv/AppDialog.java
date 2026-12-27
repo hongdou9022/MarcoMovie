@@ -788,24 +788,9 @@ final class AppDialog extends TvRemoteDialog {
             if (first == null && hasFocusableContent) first = focusableContent.get(0);
             if (first == null) first = actions.get(DialogInterface.BUTTON_POSITIVE);
             if (first == null && !orderedActions.isEmpty()) first = orderedActions.get(0);
-            if (first != null) {
-                first.requestFocus();
-                if (first instanceof Button && useLiquidGlassButtons()) {
-                    applyLiquidButtonState((Button) first, true);
-                }
-                final View initialTarget = first;
-                TvDialogFocusCoordinator.ensureDialogInitialFocus(this, initialTarget);
-                initialTarget.post(
-                        () -> {
-                            if (isShowing() && getCurrentFocus() == null) {
-                                initialTarget.requestFocus();
-                                if (initialTarget instanceof Button && useLiquidGlassButtons()) {
-                                    applyLiquidButtonState((Button) initialTarget, true);
-                                }
-                            }
-                        });
-            } else {
-                TvDialogFocusCoordinator.ensureDialogInitialFocus(this, null);
+            TvDialogFocusCoordinator.ensureDialogInitialFocus(this, first);
+            if (first instanceof Button && first.hasFocus() && useLiquidGlassButtons()) {
+                applyLiquidButtonState((Button) first, true);
             }
         } else {
             w.setSoftInputMode(

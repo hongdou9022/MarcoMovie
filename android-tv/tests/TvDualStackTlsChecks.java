@@ -1082,7 +1082,7 @@ public final class TvDualStackTlsChecks {
             // Also verify LiveEpgService.downloadBytes over OkHttp HTTPS dual-stack path
             Method epgDownload =
                     LiveEpgService.class.getDeclaredMethod(
-                            "downloadBytes", String.class, Map.class, int.class, int.class);
+                            "downloadBytes", String.class, Map.class, LiveCatalog.Exchange.class);
             epgDownload.setAccessible(true);
             ServerSocket epgServer =
                     serverCtxA.getServerSocketFactory().createServerSocket(0, 2, v4Loopback);
@@ -1115,8 +1115,8 @@ public final class TvDualStackTlsChecks {
                                     null,
                                     "https://" + HOST_A + ":" + epgPort + "/epg.xml",
                                     Collections.<String, String>emptyMap(),
-                                    2000,
-                                    2000);
+                                    new LiveCatalog.Exchange(LiveCatalog.Exchange.Kind.XMLTV,
+                                            System.nanoTime() + 2000000000L, 0, 0));
             tEpg.join(4000);
             check(
                     epgBytes != null

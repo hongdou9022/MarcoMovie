@@ -326,15 +326,37 @@ final class CloudSyncDialog {
             boolean privateMode,
             String siteKey,
             Cms.Video video,
-            long now) {
+            long now,
+            MobileScopedLibrary.FavoriteGuard guard) {
         if (prefs == null || siteKey == null || siteKey.isEmpty() || video == null || video.id == null || video.id.isEmpty()) return false;
-        String next = Favorites.toggle(prefs.getString(Prefs.FAVORITES, "[]"), siteKey, video);
-        boolean selected = Favorites.contains(next, siteKey, video.id);
-        SharedPreferences.Editor edit = prefs.edit().putString(Prefs.FAVORITES, next);
-        if (!privateMode) recordLanFavorite(prefs, edit, siteKey, video.id, selected, now);
-        edit.apply();
-        return selected;
+        synchronized (MobileScopedLibrary.writeLock(prefs)) {
+            if (guard != null && !guard.current()) throw new IllegalStateException();
+            String current = prefs.getString(Prefs.FAVORITES, "[]");
+            boolean selected = !Favorites.contains(current, siteKey, video.id);
+            if (selected && Favorites.keys(current).size() >= Favorites.LIMIT) throw new FavoriteFull();
+            String next = Favorites.toggle(current, siteKey, video);
+            if (current.equals(next)) throw new IllegalStateException();
+            SharedPreferences.Editor edit = prefs instanceof MobileScopedLibrary
+                    ? ((MobileScopedLibrary) prefs).favoriteEdit(guard)
+                    : new MobileScopedLibrary.FavoriteWrite(prefs, prefs.edit(), guard);
+            edit.putString(Prefs.FAVORITES, next);
+            if (!privateMode && !PersonalNetdiskLibrary.isPersonalCloudSiteKey(siteKey)) {
+                recordLanFavorite(prefs, edit, siteKey, video.id, selected, now);
+            }
+            if (!WorkerPreferences.persist(edit)
+                    || selected != Favorites.contains(prefs.getString(Prefs.FAVORITES, "[]"), siteKey, video.id)) {
+                throw new IllegalStateException();
+            }
+            return selected;
+        }
     }
+
+    static boolean toggleFavoriteWithTombstoneSync(
+            SharedPreferences prefs, boolean privateMode, String siteKey, Cms.Video video, long now) {
+        return toggleFavoriteWithTombstoneSync(prefs, privateMode, siteKey, video, now, null);
+    }
+
+    static final class FavoriteFull extends IllegalStateException {}
 
     /**
      * Idempotently removes a favorite and records its {@code fav:} delete tombstone in one
@@ -386,7 +408,7 @@ final class CloudSyncDialog {
         WatchHistory.STORAGE_EXECUTOR.execute(() -> {
             if (!action.current()) return;
             try {
-                synchronized (a.getSharedPreferences(Prefs.FILE, 0)) {
+                synchronized (MobileScopedLibrary.writeLock(a.getSharedPreferences(Prefs.FILE, 0))) {
                     if (!action.current()) return;
                     MobileScopedLibrary.FavoriteSnapshot latest = MobileScopedLibrary.favoriteSnapshot(action.prefs);
                     String next = action.shown.replacedWithSameContent(latest) ? null
@@ -422,46 +444,96 @@ final class CloudSyncDialog {
     }
 
     static void toggleFavoriteWithTombstone(
-            final MainActivity a,
-            final String siteKey,
-            final Cms.Video video,
-            final BooleanCallback onUiComplete) {
-        if (a == null
-                || a.prefs == null
-                || siteKey == null
-                || siteKey.isEmpty()
-                || video == null
-                || video.id == null
-                || video.id.isEmpty()) {
-            return;
+            MainActivity a, Cms.Site site, Cms.Video video, MobileFavoriteScope scope,
+            MobileScopedLibrary.FavoriteGuard bound, BooleanCallback done) {
+        if (a == null || site == null || site.key == null || site.key.isEmpty() || video == null
+                || video.id == null || video.id.isEmpty()) return;
+        new FavoriteToggle(a, site, video, null).submit(scope, bound, done);
+    }
+
+    // File hearts have never created LAN markers or requested a website flush.
+    static void togglePersonalFavorite(
+            MainActivity a, PersonalNetdiskLibrary.CloudItem item,
+            MobileScopedLibrary.FavoriteGuard bound, BooleanCallback done) {
+        if (a == null || item == null || item.directory || item.accountId.isEmpty()
+                || (item.fid.isEmpty() && item.path.isEmpty())) return;
+        new FavoriteToggle(a, null, item.toVideo(), item).submit(null, bound, done);
+    }
+
+    private static final class FavoriteToggle {
+        final MainActivity a;
+        final SharedPreferences prefs;
+        final Object screen;
+        final int page;
+        final boolean privateMode;
+        final long account, driveRevision;
+        final MobileWebsiteDrives drives;
+        final Cms.Site site;
+        final Cms.Video video;
+        final Favorites.Entry target;
+        final PersonalNetdiskLibrary.CloudItem file;
+
+        FavoriteToggle(MainActivity a, Cms.Site site, Cms.Video video, PersonalNetdiskLibrary.CloudItem file) {
+            this.a = a;
+            prefs = a.prefs;
+            screen = a.current;
+            page = a.generation;
+            privateMode = a.privateMode;
+            account = CloudTvSession.get(a).generation();
+            this.site = site;
+            this.video = video;
+            this.file = file;
+            driveRevision = file == null ? 0 : NetdiskStore.revision();
+            drives = file == null ? null : CloudTvSession.get(a).drives();
+            target = Favorites.entry(file == null ? site.key
+                    : PersonalNetdiskLibrary.siteKeyFor(file.provider, file.accountId), video);
         }
-        final SharedPreferences prefs = a.prefs;
-        final boolean isPrivate = a.privateMode;
-        final long now = System.currentTimeMillis();
-        WatchHistory.STORAGE_EXECUTOR.execute(
-                () -> {
-                    boolean faved = false;
-                    try {
-                        faved =
-                                toggleFavoriteWithTombstoneSync(
-                                        prefs, isPrivate, siteKey, video, now);
-                    } catch (Exception e) {
-                        AppLog.w("CloudSync", "Atomic favorite toggle with tombstone failed", e);
+
+        boolean current() {
+            if (prefs != a.prefs || privateMode != a.privateMode || account != CloudTvSession.get(a).generation()
+                    || a.isFinishing() || a.isDestroyed() || !target.id.equals(video.id)) return false;
+            if (file != null) return driveRevision == NetdiskStore.revision()
+                    && drives == CloudTvSession.get(a).drives() && (privateMode || drives.active());
+            if (!target.site.equals(site.key) || target.site.startsWith("ct_")) return false;
+            return !target.site.startsWith("ct@") || CloudTvManagedSites.managed(a, site);
+        }
+
+        // Widget bindings (including folder rows) are checked only on the UI thread.
+        boolean visible(MobileScopedLibrary.FavoriteGuard bound) {
+            return screen == a.current && page == a.generation && bound.current();
+        }
+
+        void submit(MobileFavoriteScope scope, MobileScopedLibrary.FavoriteGuard bound, BooleanCallback done) {
+            if (prefs == null) return;
+            WatchHistory.STORAGE_EXECUTOR.execute(() -> {
+                final boolean selected;
+                try {
+                    if (!current()) return;
+                    // Credential reads (including local decryption) stay off the UI and outside the movie lock.
+                    if (file != null && !NetdiskStore.getAccountAliases(NetdiskStore.personalStore(a),
+                            file.provider).contains(file.accountId)) {
+                        a.ui.post(() -> { if (current() && visible(bound)) a.toast("请确认当前网盘账号"); });
+                        return;
                     }
-                    final boolean finalFaved = faved;
-                    mainHandler()
-                            .post(
-                                    () -> {
-                                        if (onUiComplete != null
-                                                && !a.isFinishing()
-                                                && !a.isDestroyed()) {
-                                            onUiComplete.onResult(finalFaved);
-                                        }
-                                        if (!isPrivate) {
-                                            scheduleAutoPush(a, true);
-                                        }
-                                    });
+                    selected = toggleFavoriteWithTombstoneSync(prefs, privateMode, target.site,
+                            target.video(), System.currentTimeMillis(),
+                            () -> current() && (scope == null || scope.sameRevision()));
+                } catch (Exception failed) {
+                    a.ui.post(() -> {
+                        if (!current() || !visible(bound)) return;
+                        if (scope != null && !scope.current()) a.toast("观影资料已更新，请重新选择");
+                        else if (failed instanceof FavoriteFull) a.toast("收藏已满 " + Favorites.LIMIT + " 部，请先取消部分收藏");
+                        else a.toast("收藏未能保存，请稍后重试");
+                    });
+                    return;
+                }
+                a.ui.post(() -> {
+                    if (!current()) return;
+                    if (!privateMode && file == null) scheduleAutoPush(a, true);
+                    if (visible(bound) && (scope == null || scope.current()) && done != null) done.onResult(selected);
                 });
+            });
+        }
     }
 
     /** Records a local watch-history deletion tombstone and schedules an auto-push. */

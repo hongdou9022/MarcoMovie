@@ -54,13 +54,7 @@ final class PlaybackLoading extends FrameLayout {
 
         speedMonitor =
                 new NetworkSpeedMonitor(
-                        () -> {
-                            if (a.activeEpisode != null
-                                    && NetworkSpeedMonitor.isLocalMediaUrl(a.activeEpisode.url)) {
-                                return 0L;
-                            }
-                            return a.player != null ? a.player.networkSpeedBytesPerSec() : -1L;
-                        },
+                        a,
                         (bps, formatted) -> speedView.setText(formatted));
 
         addView(pill, new FrameLayout.LayoutParams(-2, -2, Gravity.CENTER));

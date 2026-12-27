@@ -23,6 +23,7 @@ import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 import java.util.Set;
+import java.util.TreeMap;
 import java.util.concurrent.Callable;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.ExecutionException;
@@ -962,40 +963,149 @@ public final class DandanplayProvider implements DanmuProvider {
         if (overlapping.isEmpty()) {
             return Collections.emptyList();
         }
-        List<DanmuItem> collected = new ArrayList<>();
+        TvWindowMerge merge = overlapping.size() > 1 ? new TvWindowMerge(windowStartMs) : null;
         for (SegmentDescriptor seg : overlapping) {
             if (token != null) token.throwIfCancelled();
             String validUrl = validateSegmentUrl(seg.segmentUrl, bound.origin);
             String body = executeHttp(bound.origin, validUrl, "GET", null, token);
-            List<DanmuItem> parsed = parseDanmuPayload(body, MAX_FULL_EPISODE_ITEMS);
-            for (DanmuItem item : parsed) {
-                if (item.timeMs >= windowStartMs && item.timeMs < windowEndMs) {
-                    collected.add(item);
-                }
+            // Split responses must resolve cross-part IDs before applying any output budget.
+            List<DanmuItem> parsed = parsePayload(body, MAX_FULL_EPISODE_ITEMS, true);
+            if (merge == null) return sliceWindow(parsed, windowStartMs, windowEndMs);
+            int end = lowerBound(parsed, windowEndMs);
+            for (int i = lowerBound(parsed, windowStartMs); i < end; i++) {
+                if (token != null && (i & 255) == 0) token.throwIfCancelled();
+                merge.offer(parsed.get(i));
             }
         }
-        return sortDedupAndCap(collected, MAX_WINDOW_ITEMS);
+        return merge.finish();
+    }
+
+    // The reserve depends only on ID. An evicted ID cannot re-enter with a later time.
+    private static final Comparator<String> SEGMENT_ID_ORDER = (left, right) -> {
+        int a = Integer.rotateLeft(left.hashCode() * 0x9e3779b9, 11);
+        int b = Integer.rotateLeft(right.hashCode() * 0x9e3779b9, 11);
+        return a == b ? left.compareTo(right) : Integer.compare(a, b);
+    };
+
+    /** TV reads in manifest order, so identical (time, ID) pairs keep their first style. */
+    private static final class TvWindowMerge {
+        private static final int MAX_IDS = 60000;
+        private static final int MAX_CHARS = 2 * 1024 * 1024;
+        private static final int STRIDE_MS = 50;
+        private static final int PER_SECOND = 2 * 1000 / STRIDE_MS;
+        private static final int SECONDS = WINDOW_DURATION_MS / 1000;
+        private static final int ID_LIMIT = 2 * MAX_WINDOW_ITEMS - PER_SECOND * SECONDS;
+        private final long start;
+        private final int[] counts = new int[SECONDS];
+        private final DanmuItem[][] seconds = new DanmuItem[SECONDS][PER_SECOND];
+        private Map<String, DanmuItem> rows = new HashMap<>();
+        private TreeMap<String, DanmuItem> reserve;
+        private short[] earliest;
+        private int inputChars;
+
+        TvWindowMerge(long start) {
+            this.start = start;
+        }
+
+        private static void addPair(DanmuItem[] pairs, DanmuItem row) {
+            int pos = 2 * ((int) (row.timeMs % 1000) / STRIDE_MS);
+            if (pairs[pos] == null || ITEM_ORDER.compare(row, pairs[pos]) < 0) pairs[pos] = row;
+            if (pairs[pos + 1] == null || ITEM_ORDER.compare(row, pairs[pos + 1]) > 0) pairs[pos + 1] = row;
+        }
+
+        // Keep every raw entry in a sparse second until duplicates can be ruled
+        // out. On entry 41 compact the same budget into 20 pairs of endpoints.
+        private void trackSecond(DanmuItem row) {
+            int s = (int) (row.timeMs - start) / 1000;
+            if (counts[s] < PER_SECOND) {
+                seconds[s][counts[s]++] = row;
+            } else {
+                if (counts[s] == PER_SECOND) {
+                    DanmuItem[] pairs = new DanmuItem[PER_SECOND];
+                    for (DanmuItem item : seconds[s]) addPair(pairs, item);
+                    seconds[s] = pairs;
+                    counts[s]++;
+                }
+                addPair(seconds[s], row);
+            }
+        }
+
+        void offer(DanmuItem item) {
+            trackSecond(item);
+            if (rows != null) {
+                inputChars += item.id.length() + item.text.length();
+                DanmuItem old = rows.get(item.id);
+                if (inputChars <= MAX_CHARS && (old != null || rows.size() < MAX_IDS)) {
+                    if (old == null || item.timeMs < old.timeMs) rows.put(item.id, item);
+                    return;
+                }
+                earliest = new short[1 << 20];
+                java.util.Arrays.fill(earliest, Short.MAX_VALUE);
+                reserve = new TreeMap<>(SEGMENT_ID_ORDER);
+                for (DanmuItem row : rows.values()) reduce(row);
+                rows = null;
+            }
+            reduce(item);
+        }
+
+        // Once over budget the fixed-size time index can only reject extra
+        // endpoints on a collision. The reserve still compares complete IDs.
+        private boolean firstOccurrence(DanmuItem row, boolean insert) {
+            int offset = (int) (row.timeMs - start);
+            int hash = row.id.hashCode(), stride = 1;
+            for (int j = 0; j < row.id.length(); j++) stride = stride * 16777619 ^ row.id.charAt(j);
+            int latestMinimum = 0;
+            for (int j = 0; j < 4; j++) {
+                int slot = (hash * 0x9e3779b9) >>> 12;
+                if (insert && offset < earliest[slot]) earliest[slot] = (short) offset;
+                latestMinimum = Math.max(latestMinimum, earliest[slot]);
+                hash += stride;
+            }
+            return offset == latestMinimum;
+        }
+
+        private void reduce(DanmuItem row) {
+            firstOccurrence(row, true);
+            if (reserve.size() == ID_LIMIT && SEGMENT_ID_ORDER.compare(row.id, reserve.lastKey()) > 0) return;
+            DanmuItem prior = reserve.get(row.id);
+            if (prior != null && prior.timeMs <= row.timeMs) return;
+            if (prior == null && reserve.size() == ID_LIMIT) reserve.pollLastEntry();
+            reserve.put(row.id, row);
+        }
+
+        List<DanmuItem> finish() {
+            if (reserve != null) {
+                for (DanmuItem[] second : seconds) {
+                    for (DanmuItem row : second) {
+                        if (row != null && !reserve.containsKey(row.id) && firstOccurrence(row, false)) {
+                            reserve.put(row.id, row);
+                        }
+                    }
+                }
+                rows = reserve;
+            }
+            List<DanmuItem> result = new ArrayList<>(rows.values());
+            Collections.sort(result, ITEM_ORDER);
+            return DanmuSegmentCache.sampleMergedWindow(result, start);
+        }
     }
 
     private static List<DanmuItem> sliceWindow(
             List<DanmuItem> sortedComments, long windowStartMs, long windowEndMs) {
         if (sortedComments == null || sortedComments.isEmpty()) return Collections.emptyList();
-        int lo = 0;
-        int hi = sortedComments.size();
+        int first = lowerBound(sortedComments, windowStartMs);
+        int end = lowerBound(sortedComments, windowEndMs);
+        return DanmuSegmentCache.sampleMergedWindow(sortedComments.subList(first, end), windowStartMs);
+    }
+
+    private static int lowerBound(List<DanmuItem> rows, long timeMs) {
+        int lo = 0, hi = rows.size();
         while (lo < hi) {
             int mid = (lo + hi) >>> 1;
-            if (sortedComments.get(mid).timeMs < windowStartMs) lo = mid + 1;
+            if (rows.get(mid).timeMs < timeMs) lo = mid + 1;
             else hi = mid;
         }
-        List<DanmuItem> out = new ArrayList<>();
-        for (int i = lo; i < sortedComments.size() && out.size() < MAX_WINDOW_ITEMS; i++) {
-            DanmuItem item = sortedComments.get(i);
-            if (item.timeMs >= windowEndMs) break;
-            if (item.timeMs >= windowStartMs) {
-                out.add(item);
-            }
-        }
-        return out;
+        return lo;
     }
 
     // -------------------------------------------------------------------------
@@ -1212,6 +1322,11 @@ public final class DandanplayProvider implements DanmuProvider {
     // -------------------------------------------------------------------------
 
     public static List<DanmuItem> parseDanmuPayload(String body, int maxItems) throws IOException {
+        return parsePayload(body, maxItems, false);
+    }
+
+    private static List<DanmuItem> parsePayload(String body, int maxItems, boolean segmented)
+            throws IOException {
         if (body == null) return Collections.emptyList();
         if (body.length() > MAX_PAYLOAD_BYTES) {
             throw new IOException("弹幕内容超过 8 MB 上限");
@@ -1228,7 +1343,7 @@ public final class DandanplayProvider implements DanmuProvider {
         } else {
             parseJsonPayload(content, parsed, maxItems);
         }
-        return sortDedupAndCap(parsed, maxItems);
+        return sortDedupAndCap(parsed, segmented ? parsed.size() : maxItems);
     }
 
     private static void parseXmlPayload(String content, List<DanmuItem> out, int maxItems)
@@ -1237,7 +1352,7 @@ public final class DandanplayProvider implements DanmuProvider {
         if (upper.contains("<!DOCTYPE") || upper.contains("<!ENTITY")) {
             throw new IOException("弹幕 XML 禁止包含外部实体 (DOCTYPE/ENTITY)");
         }
-        String sanitized = stripIllegalXmlChars(content);
+        String sanitized = DanmakuData.stripIllegalXmlChars(content);
         try {
             DocumentBuilderFactory factory = DocumentBuilderFactory.newInstance();
             factory.setExpandEntityReferences(false);
@@ -1277,7 +1392,7 @@ public final class DandanplayProvider implements DanmuProvider {
         try {
             long timeMs = Math.round(Double.parseDouble(p[0].trim()) * 1000.0);
             int mode = normalizeMode(Integer.parseInt(p[1].trim()));
-            int color = Integer.parseInt(p[3].trim()) & 0xFFFFFF;
+            int color = DanmakuData.parseColorValue(p[3], 0xFFFFFF);
             String id = p.length >= 8 ? p[7].trim() : "";
             addNormalized(out, id, timeMs, mode, color, rawText);
         } catch (NumberFormatException ignored) {
@@ -1323,7 +1438,7 @@ public final class DandanplayProvider implements DanmuProvider {
                 try {
                     long timeMs = Math.round(a.getDouble(0) * 1000.0);
                     int mode = normalizeMode(a.optInt(1, 1));
-                    int color = a.optInt(2, 0xFFFFFF) & 0xFFFFFF;
+                    int color = DanmakuData.parseColorValue(a.opt(2), 0xFFFFFF);
                     String text = a.optString(3, "");
                     String id = a.length() > 4 ? stringifyId(a.opt(4)) : "";
                     addNormalized(out, id, timeMs, mode, color, text);
@@ -1341,7 +1456,8 @@ public final class DandanplayProvider implements DanmuProvider {
                         timeMs = Math.round(o.optDouble("time", o.optDouble("t", 0.0)) * 1000.0);
                     }
                     int mode = normalizeMode(o.optInt("mode", 1));
-                    int color = o.optInt("color", o.optInt("rgbColor", 0xFFFFFF)) & 0xFFFFFF;
+                    int color = DanmakuData.parseColorValue(o.opt("color"),
+                            DanmakuData.parseColorValue(o.opt("rgbColor"), 0xffffff));
                     String text = o.optString("m", o.optString("text", o.optString("content", "")));
                     if (o.has("p")) {
                         String pStr = o.optString("p", "");
@@ -1351,7 +1467,7 @@ public final class DandanplayProvider implements DanmuProvider {
                         }
                         if (p.length >= 3) {
                             mode = normalizeMode(Integer.parseInt(p[1].trim()));
-                            color = Integer.parseInt(p[2].trim()) & 0xFFFFFF;
+                            color = DanmakuData.parseColorValue(p[2], 0xFFFFFF);
                         } else if (p.length == 2) {
                             mode = normalizeMode(Integer.parseInt(p[1].trim()));
                         }
@@ -1392,7 +1508,7 @@ public final class DandanplayProvider implements DanmuProvider {
             if (sb.length() >= MAX_TEXT_LENGTH) break;
         }
         String trimmed = sb.toString().trim();
-        return trimmed.length() > MAX_TEXT_LENGTH ? trimmed.substring(0, MAX_TEXT_LENGTH) : trimmed;
+        return DanmakuData.truncateText(trimmed, MAX_TEXT_LENGTH);
     }
 
     private static String syntheticId(long timeMs, int mode, int color, String text) {
@@ -1415,14 +1531,40 @@ public final class DandanplayProvider implements DanmuProvider {
         if (items == null || items.isEmpty()) return Collections.emptyList();
         List<DanmuItem> sorted = new ArrayList<>(items);
         Collections.sort(sorted, ITEM_ORDER);
-        Map<String, DanmuItem> dedup = new LinkedHashMap<>();
-        for (DanmuItem item : sorted) {
-            if (!dedup.containsKey(item.id)) {
-                dedup.put(item.id, item);
-                if (dedup.size() >= maxItems) break;
-            }
+        Set<String> ids = new LinkedHashSet<>();
+        List<DanmuItem> rows = new ArrayList<>();
+        for (DanmuItem row : sorted) if (ids.add(row.id)) rows.add(row);
+        if (rows.size() <= maxItems) return rows;
+        // Don't discard a sparse tail before the per-window sampler sees it. The
+        // normalizer inspects at most twice the payload budget, even for a full episode.
+        if (maxItems <= 0) return Collections.emptyList();
+        int groups = 1;
+        for (int i = 1; i < rows.size(); i++) {
+            if (rows.get(i).timeMs / 1000 != rows.get(i - 1).timeMs / 1000) groups++;
         }
-        return new ArrayList<>(dedup.values());
+        List<DanmuItem> result = new ArrayList<>(maxItems);
+        if (groups > maxItems) {
+            for (int i = 0; i < maxItems; i++) {
+                result.add(rows.get((int) ((long) i * (rows.size() - 1) / Math.max(1, maxItems - 1))));
+            }
+            return result;
+        }
+        int free = maxItems - groups;
+        int extra = rows.size() - groups;
+        for (int i = 0; i < rows.size();) {
+            int end = i + 1;
+            while (end < rows.size() && rows.get(end).timeMs / 1000 == rows.get(i).timeMs / 1000) end++;
+            int span = end - i - 1;
+            int take = extra == 0 ? 0 : (int) ((long) free * span / extra);
+            for (int j = 0; j <= take; j++) {
+                int offset = take == 0 ? (i == 0 ? 0 : span) : (int) ((long) j * span / take);
+                result.add(rows.get(i + offset));
+            }
+            free -= take;
+            extra -= span;
+            i = end;
+        }
+        return result;
     }
 
     static String buildCleanFileName(MatchQuery query) {
@@ -1837,21 +1979,6 @@ public final class DandanplayProvider implements DanmuProvider {
     private static String stringifyId(Object val) {
         if (val == null || val == JSONObject.NULL) return "";
         return String.valueOf(val).trim();
-    }
-
-    private static String stripIllegalXmlChars(String s) {
-        StringBuilder sb = new StringBuilder(s.length());
-        for (int i = 0; i < s.length(); i++) {
-            char ch = s.charAt(i);
-            if (ch == 0x9
-                    || ch == 0xA
-                    || ch == 0xD
-                    || (ch >= 0x20 && ch <= 0xD7FF)
-                    || (ch >= 0xE000 && ch <= 0xFFFD)) {
-                sb.append(ch);
-            }
-        }
-        return sb.toString();
     }
 
     private static String unescapeXml(String raw) {

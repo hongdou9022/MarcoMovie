@@ -2075,7 +2075,7 @@ public final class GlobalSearchScreen implements AutoCloseable {
                     String[] labels = new String[alternatives.size()];
                     for (int i = 0; i < labels.length; i++)
                         labels[i] = alternatives.get(i).site.name + " · " + alternatives.get(i).site.key;
-                    new android.app.AlertDialog.Builder(a).setTitle("选择来源")
+                    new MobileWebsiteDialog(a).setTitle("选择来源")
                             .setItems(labels, (dialog, which) -> {
                                 MobileSearchPage.Hit selected = alternatives.get(which);
                                 if (a.available(selected.site))

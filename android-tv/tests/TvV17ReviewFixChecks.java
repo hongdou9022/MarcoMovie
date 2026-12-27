@@ -116,6 +116,17 @@ public final class TvV17ReviewFixChecks {
                 "explicit search confirmation still commits and resets page");
 
         TailHostSlice t = new TailHostSlice();
+        t.pendingResumeMs = 2400;
+        t.tick();
+        t.tick();
+        check(
+                t.previewMs == 2400 && t.userSeekMs == -1,
+                "automatic resume updates the display without recording an explicit user seek");
+        check(
+                t.a.player.seeks == 1 && t.a.player.target == 2400 && t.pendingResumeMs == 0,
+                "automatic resume consumes the target only once");
+
+        t = new TailHostSlice();
         t.tail = 500;
         t.a.player.duration = 5000;
         t.a.player.position = 500;

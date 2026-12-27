@@ -1,0 +1,68 @@
+"""CT-101. Replay TV pin contention through the real overlay and a virtual drawing surface."""
+import argparse
+import os
+from pathlib import Path
+import subprocess
+import tempfile
+
+from android_compile_support import compile_real_android_sources
+from run_danmu_checks import tool
+from run_wave2_android_wire_checks import EXTRA_RUNTIME_STUBS
+
+TESTS = Path(__file__).resolve().parent
+ROOT = TESTS.parents[1]
+SRC = TESTS.parent / "src/main/java/com/cloud/movie/tv"
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--compare-ref", help="Compare the layout engine against CT-101's starting commit")
+    args = parser.parse_args()
+    build = TESTS.parent / "build"
+    build.mkdir(exist_ok=True)
+    with tempfile.TemporaryDirectory(dir=build, prefix="ct101-") as temp:
+        work = Path(temp)
+        classes = compile_real_android_sources(work / "real", work / "support", [])
+        javac = [tool("javac"), "--release", "8", "-encoding", "UTF-8",
+                 "-cp", os.pathsep.join(map(str, classes))]
+        stubs = dict(EXTRA_RUNTIME_STUBS)
+        stubs["android/util/Log.java"] = """package android.util;
+public class Log {
+    public static boolean isLoggable(String tag, int level) { return false; }
+}"""
+        # Drive each paused frame manually. The CT-56 suite checks the message queue.
+        view = "android/view/View.java"
+        stubs[view] = stubs[view].replace("public void invalidate() {}", """
+    public void invalidate() {}
+    public void getLocationInWindow(int[] xy) { getLocationOnScreen(xy); }
+    public boolean postDelayed(Runnable r, long ms) { return false; }
+    public boolean removeCallbacks(Runnable r) { return false; }
+""")
+        sources = [SRC / "TvDanmuViewport.java", TESTS / "TvDanmuCt101Checks.java"]
+        for name, code in stubs.items():
+            path = work / "stubs" / name
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_text(code, encoding="utf-8")
+            sources.append(path)
+        runtime = work / "runtime"
+        runtime.mkdir()
+        subprocess.run([*javac, "-d", runtime, *sources], check=True)
+        cp = os.pathsep.join(map(str, [runtime, *classes]))
+        java = [tool("java"), "-Xmx64m", "-Dfile.encoding=UTF-8", "-cp"]
+        main_class = "com.cloud.movie.tv.TvDanmuCt101Checks"
+        if args.compare_ref:
+            ref = subprocess.check_output(["git", "rev-parse", "--verify", "--end-of-options",
+                                           args.compare_ref + "^{commit}"], text=True, cwd=ROOT).strip()
+            original = work / "original"
+            original.mkdir()
+            source = original / "DanmuSegmentCache.java"
+            path = (SRC / source.name).relative_to(ROOT).as_posix()
+            source.write_bytes(subprocess.check_output(["git", "show", f"{ref}:{path}"], cwd=ROOT))
+            subprocess.run([*javac, "-d", original, source], check=True)
+            subprocess.run([*java, str(original) + os.pathsep + cp, main_class, ref],
+                           check=True, timeout=60)
+        subprocess.run([*java, cp, main_class], check=True, timeout=60)
+
+
+if __name__ == "__main__":
+    main()

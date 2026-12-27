@@ -770,18 +770,14 @@ final class SourceController {
                                         return;
                                     }
                                 }
+                                // History and normal opens can join this request. A disk hit cannot
+                                // become the result of a shared network flight.
                                 String raw =
                                         a.detailFlights.get(
                                                 key,
                                                 () -> {
                                                     String cached =
-                                                            usableDetailResponse(
-                                                                    networkOnlyForHistory
-                                                                            ? a.detailCache
-                                                                                    .getFreshNetwork(
-                                                                                            key)
-                                                                            : a.detailCache.get(
-                                                                                    key));
+                                                            usableDetailResponse(a.detailCache.getFreshNetwork(key));
                                                     if (cached != null) return cached;
                                                     long[] phases = new long[2];
                                                     String fetched =
@@ -810,6 +806,20 @@ final class SourceController {
 
     static String usableDetailResponse(String raw) {
         return parseUsableDetail(raw) != null ? raw : null;
+    }
+
+    static Cms.Video networkDetail(String raw, Cms.Site site, String id, boolean forcedRecovery)
+            throws Exception {
+        Cms.Listing listing = Cms.listing(raw);
+        if (listing.videos.isEmpty()) throw new IOException("来源没有返回影片详情");
+        Cms.Video result = listing.videos.get(0);
+        // A recovery request has to prove the original work before the normal missing-ID
+        // fallback and before writing either cache. Browse and plugin responses keep their policy.
+        if (forcedRecovery && site != null && site.key != null && site.key.startsWith("ct@")
+                && site.supported() && !site.isNetdiskSite()
+                && (listing.videos.size() != 1 || id == null || id.trim().isEmpty() || !id.equals(result.id)))
+            throw new IOException("无法唯一确认原站作品，已保留观看记录");
+        return result;
     }
 
     static Cms.Video parseUsableDetail(String raw) {
@@ -905,16 +915,7 @@ final class SourceController {
                                                         String cached =
                                                                 skipDetailCache
                                                                         ? null
-                                                                        : usableDetailResponse(
-                                                                                requireFreshNetwork
-                                                                                        ? a
-                                                                                                .detailCache
-                                                                                                .getFreshNetwork(
-                                                                                                        key)
-                                                                                        : a
-                                                                                                .detailCache
-                                                                                                .get(
-                                                                                                        key));
+                                                                        : usableDetailResponse(a.detailCache.getFreshNetwork(key));
                                                         if (cached != null) return cached;
                                                         SourceEngine source =
                                                                 engine(a, site, detailContext);
@@ -937,10 +938,7 @@ final class SourceController {
                                 if (Thread.currentThread().isInterrupted()) return;
                                 Cms.Video video = cachedVideo;
                                 if (video == null) {
-                                    Cms.Listing listing = Cms.listing(raw);
-                                    if (listing.videos.isEmpty())
-                                        throw new IOException("来源没有返回影片详情");
-                                    video = listing.videos.get(0);
+                                    video = networkDetail(raw, site, id, refresh && requireFreshNetwork);
                                 }
                                 timing.parsed = SystemClock.elapsedRealtime();
                                 final Cms.Video resolvedVideo = video;
@@ -2805,7 +2803,7 @@ final class SourceController {
                                         a.prefs.edit().remove(Prefs.LIVE_EPG_URL).apply();
                                         LiveController.clearCatalogCache();
                                         a.toast("已恢复使用列表自带 EPG");
-                                    } else if (!Cms.isHttp(raw.split("[,\\s]+")[0].trim())) {
+                                    } else if (!Cms.isHttp(LiveEpgService.splitEpgUrls(raw)[0])) {
                                         a.toast("请输入有效的 HTTP(S) 节目单地址");
                                         return;
                                     } else {

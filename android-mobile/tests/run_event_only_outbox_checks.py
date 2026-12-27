@@ -27,6 +27,7 @@ class ProbeQueue {
   boolean commit(){return true;} void apply(){} Store edit(){return this;}Store remove(String k){m.remove(k);return this;}
  }
  Store raw=new Store();String owner="qa",setting="scope.",pending=setting+"edit.";static final String PROCESS="process";long generation=10;
+ final Object writeLock=raw;
  // These existing migration cases have no v2 snapshot, player anchor or stored credits.
  static class WatchHistory {static String writingAnchor(){return "";}}
  Object a=null;static class MobileOriginCredits {static JSONObject get(Object a,String site,String id){return new JSONObject();}}

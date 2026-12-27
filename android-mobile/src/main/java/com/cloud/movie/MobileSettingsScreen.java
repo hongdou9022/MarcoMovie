@@ -185,11 +185,26 @@ final class MobileSettingsScreen {
         a.applyMobileThemeNow();
     }
 
+    private static void finishSettingsSearch(EditText input) {
+        android.view.inputmethod.InputMethodManager keyboard =
+                (android.view.inputmethod.InputMethodManager) input.getContext()
+                        .getSystemService(android.content.Context.INPUT_METHOD_SERVICE);
+        if (keyboard != null && input.getWindowToken() != null) {
+            keyboard.hideSoftInputFromWindow(input.getWindowToken(), 0);
+        }
+        input.clearFocus();
+    }
+
     private static void openSubPage(MobileRootShell shell, int subPage, String highlightKey) {
         if (subPage == MobileSettingsIndex.SUB_ACCOUNT) {
             MobileAccountPage.open(shell.a);
             return;
         }
+        if (subPage == 0) {
+            shell.returnToSettingsOverview();
+            return;
+        }
+        shell.rememberSettingsOverview();
         shell.a.pendingSettingsScrollY = -1;
         MobileRootShell.settingsSubPage = subPage;
         MobileRootShell.settingsHighlightKey = highlightKey == null ? "" : highlightKey;
@@ -223,15 +238,16 @@ final class MobileSettingsScreen {
         navRow.setPadding(0, 0, 0, a.dp(16));
 
         FrameLayout backBtn = new FrameLayout(a);
-        backBtn.setBackground(MobileTheme.subtleBg(a, 999));
+        backBtn.setContentDescription("返回设置");
+        backBtn.setBackground(MobileIcons.insetDisc(a, MobileTheme.subtleBg(a, 999), 36));
         MobileIcons.IconView backIcon =
                 MobileIcons.create(a, MobileIcons.IC_BACK, 18f, p.textPrimary);
         backIcon.setStrokeWidthUnits(2.2f);
         backBtn.addView(backIcon, new FrameLayout.LayoutParams(a.dp(18), a.dp(18), Gravity.CENTER));
         MobileMotion.bindPress(backBtn, 0.90f);
         backBtn.setOnClickListener(v -> openSubPage(shell, 0, ""));
-        LinearLayout.LayoutParams bLp = new LinearLayout.LayoutParams(a.dp(36), a.dp(36));
-        bLp.rightMargin = a.dp(12);
+        LinearLayout.LayoutParams bLp = new LinearLayout.LayoutParams(a.dp(48), a.dp(48));
+        bLp.rightMargin = a.dp(6);
         navRow.addView(backBtn, bLp);
 
         String subTitle =
@@ -240,7 +256,7 @@ final class MobileSettingsScreen {
                         : subTitles[subTitles.length - 1];
         TextView title = a.text(subTitle, 22f, p.textPrimary);
         title.setTypeface(null, Typeface.BOLD);
-        title.setSingleLine(true);
+        title.setMaxLines(2);
         title.setEllipsize(TextUtils.TruncateAt.END);
         navRow.addView(title, new LinearLayout.LayoutParams(0, -2, 1f));
         body.addView(navRow, new LinearLayout.LayoutParams(-1, -2));
@@ -280,6 +296,7 @@ final class MobileSettingsScreen {
             a.pendingSettingsScrollY = -1;
             body.post(
                     () -> {
+                        if (!UiCompat.isAttached(body) || MobileRootShell.settingsSubPage != sub) return;
                         View target = body.findViewWithTag(activeHighlightKey);
                         if (target != null) {
                             int y = computeOffsetInAncestor(target, body);
@@ -350,7 +367,7 @@ final class MobileSettingsScreen {
             FrameLayout backBtn = new FrameLayout(a);
             backBtn.setTag("settings-back-btn");
             backBtn.setContentDescription("返回");
-            backBtn.setBackground(MobileTheme.unifiedChromeBg(a, false, 999f));
+            backBtn.setBackground(MobileIcons.insetDisc(a, MobileTheme.unifiedChromeBg(a, false, 999f), 36));
             MobileIcons.IconView backIc =
                     MobileIcons.create(a, MobileIcons.IC_BACK, 17f, p.textPrimary);
             backIc.setStrokeWidthUnits(2.1f);
@@ -358,8 +375,8 @@ final class MobileSettingsScreen {
                     backIc, new FrameLayout.LayoutParams(a.dp(17), a.dp(17), Gravity.CENTER));
             MobileMotion.bindPress(backBtn, 0.90f);
             backBtn.setOnClickListener(v -> shell.returnFromOverlayTab());
-            LinearLayout.LayoutParams bkLp = new LinearLayout.LayoutParams(a.dp(36), a.dp(36));
-            bkLp.rightMargin = a.dp(12);
+            LinearLayout.LayoutParams bkLp = new LinearLayout.LayoutParams(a.dp(48), a.dp(48));
+            bkLp.rightMargin = a.dp(6);
             headerRow.addView(backBtn, bkLp);
         }
 
@@ -370,6 +387,11 @@ final class MobileSettingsScreen {
         a.gap(body, 12);
 
         final EditText searchInput = new EditText(a);
+        searchInput.setOnEditorActionListener((view, action, event) -> {
+            if (action != android.view.inputmethod.EditorInfo.IME_ACTION_SEARCH) return false;
+            finishSettingsSearch(searchInput);
+            return true;
+        });
         final LinearLayout searchHitsBox = a.vertical();
         searchHitsBox.setVisibility(View.GONE);
         final LinearLayout groupsBox = a.vertical();
@@ -402,7 +424,8 @@ final class MobileSettingsScreen {
 
                     @Override
                     public void afterTextChanged(Editable s) {
-                        String q = s == null ? "" : s.toString().trim();
+                        shell.settingsQuery = s == null ? "" : s.toString();
+                        String q = shell.settingsQuery.trim();
                         if (q.isEmpty()) {
                             if (inSearchMode[0]) {
                                 inSearchMode[0] = false;
@@ -459,12 +482,20 @@ final class MobileSettingsScreen {
                                                 tintForSubPage(hit.subPage, p),
                                                 hit.title,
                                                 null,
-                                                () -> openSubPage(shell, hit.subPage, hit.key)));
+                                                () -> {
+                                                    finishSettingsSearch(searchInput);
+                                                    openSubPage(shell, hit.subPage, hit.key);
+                                                }));
                             }
                             addSection(a, searchHitsBox, entry.getKey(), null, rows);
                         }
                     }
                 });
+
+        if (!shell.settingsQuery.isEmpty()) {
+            searchInput.setText(shell.settingsQuery);
+            searchInput.setSelection(searchInput.length());
+        }
 
         // Adaptive 1-column (phone) vs 2-column (unfolded foldable / landscape tablet) overview
         LinearLayout leftCol = groupsBox;
@@ -698,7 +729,7 @@ final class MobileSettingsScreen {
                         "主题强调色",
                         MobileTheme.accentName(curAccent)),
                 new LinearLayout.LayoutParams(-1, -2));
-        LinearLayout swatches =
+        ViewGroup swatches =
                 MobileSectionGroup.accentSwatchRow(
                         a,
                         curAccent,
@@ -917,6 +948,9 @@ final class MobileSettingsScreen {
                         new int[] {4, 6, 10, 14},
                         10,
                         false));
+        searchRows.add(tagged(MobileSectionGroup.navRow(
+                a, MobileIcons.IC_SEARCH, TINT_TEAL, "搜索源统计", "查看与重置",
+                () -> MobileSearchStatsSheet.show(a, sv)), "ms-search-stats"));
         addSection(a, body, "聚合搜索", null, searchRows);
 
         // Collapsible Section ④: 高级与扩展内核 (progressive disclosure)
@@ -1279,25 +1313,25 @@ final class MobileSettingsScreen {
 
         List<View> tuneRows = new ArrayList<>();
         View routeScores = MobileSectionGroup.navRow(a, MobileIcons.IC_SPARKLE, TINT_AMBER,
-                "线路评分", "查看本机观测与重置", () -> MobileRouteScores.show(a));
+                "线路评分", "查看本机观测与重置", () -> MobileRouteScoreSheet.show(a));
         routeScores.setTag("ms-route-scores");
         tuneRows.add(routeScores);
         tuneRows.add(
-                MobileSectionGroup.navRow(
+                tagged(MobileSectionGroup.navRow(
                         a,
                         MobileIcons.IC_SPARKLE,
                         TINT_AMBER,
                         "音画增强与缓冲",
                         nonDefaultAv ? "已自定义" : formatSpeed(curSpeed) + " · 默认",
-                        () -> showPlaybackAvSheet(shell, sv, null)));
+                        () -> showPlaybackAvSheet(shell, sv, null)), "ms-av-sheet"));
         tuneRows.add(
-                MobileSectionGroup.navRow(
+                tagged(MobileSectionGroup.navRow(
                         a,
                         MobileIcons.IC_GESTURE,
                         TINT_VIOLET,
                         "手势、集名整理与后台",
                         nonDefaultExtra ? "已自定义" : "双指换集",
-                        () -> showPlaybackExtraSheet(shell, sv, null)));
+                        () -> showPlaybackExtraSheet(shell, sv, null)), "ms-extra-sheet"));
         tuneRows.add(
                 coreToggleRow(
                         a,
@@ -1408,7 +1442,9 @@ final class MobileSettingsScreen {
                     || "ms-audio-effect".equals(activeHighlightKey)
                     || "ms-buffer-sec".equals(activeHighlightKey)) {
                 final String targetKey = activeHighlightKey;
-                body.post(() -> showPlaybackAvSheet(shell, sv, targetKey));
+                body.post(() -> {
+                    if (canOpenPlaybackSheet(shell, sv)) showPlaybackAvSheet(shell, sv, targetKey);
+                });
             } else if ("ms-ep-clean".equals(activeHighlightKey)
                     || "ms-repeat-mode".equals(activeHighlightKey)
                     || "ms-manual-skip".equals(activeHighlightKey)
@@ -1419,9 +1455,20 @@ final class MobileSettingsScreen {
                     || "ms-mini-bar".equals(activeHighlightKey)
                     || "ms-foldable-split".equals(activeHighlightKey)) {
                 final String targetKey = activeHighlightKey;
-                body.post(() -> showPlaybackExtraSheet(shell, sv, targetKey));
+                body.post(() -> {
+                    if (canOpenPlaybackSheet(shell, sv)) showPlaybackExtraSheet(shell, sv, targetKey);
+                });
             }
         }
+    }
+
+    private static boolean canOpenPlaybackSheet(MobileRootShell shell, ScrollView sv) {
+        MainActivity a = shell.a;
+        return a.foreground && !a.isFinishing() && !a.isDestroyed() && UiCompat.isAttached(sv)
+                && a.mobileShell == shell && a.root == shell.shellRoot
+                && MobileRootShell.activeTab == MobileRootShell.TAB_SETTINGS
+                && MobileRootShell.settingsSubPage == MobileSettingsIndex.SUB_PLAYBACK
+                && !MobileBottomSheet.hasActiveDialog(a);
     }
 
     private static void showPlaybackAvSheet(
@@ -1584,10 +1631,11 @@ final class MobileSettingsScreen {
                             new LinearLayout.LayoutParams(-1, -2));
                 };
         rebuild[0].run();
-        activeSubSheetRefresher = rebuild[0];
         MobileBottomSheet.SheetHandle handle =
                 MobileBottomSheet.showHandle(
                         a, "音画增强与缓冲", "按需调校画面比例、HDR、音效与缓冲", null, null, container, true);
+        if (!handle.isActive()) return;
+        activeSubSheetRefresher = rebuild[0];
         handle.dialog.setOnDismissListener(
                 d -> {
                     if (activeSubSheetRefresher == rebuild[0]) {
@@ -1825,10 +1873,11 @@ final class MobileSettingsScreen {
                             new LinearLayout.LayoutParams(-1, -2));
                 };
         rebuild[0].run();
-        activeSubSheetRefresher = rebuild[0];
         MobileBottomSheet.SheetHandle handle =
                 MobileBottomSheet.showHandle(
                         a, "手势、集名整理与后台", "手势偏好、连播规则与折叠屏体验", null, null, container, true);
+        if (!handle.isActive()) return;
+        activeSubSheetRefresher = rebuild[0];
         handle.dialog.setOnDismissListener(
                 d -> {
                     if (activeSubSheetRefresher == rebuild[0]) {
@@ -2069,7 +2118,8 @@ final class MobileSettingsScreen {
         row.setPadding(a.dp(14), a.dp(13), a.dp(14), a.dp(13));
         row.addView(a.text("当前版本号", 15f, p.textPrimary),
                 new LinearLayout.LayoutParams(0, -2, 1f));
-        row.addView(a.text("v" + UpdateManager.installedVersion(a), 13f, p.textTertiary));
+        MobileSectionGroup.addAdaptiveValue(a, row,
+                a.text("v" + UpdateManager.installedVersion(a), 13f, p.textTertiary), 0);
         return row;
     }
 
@@ -3130,7 +3180,7 @@ final class MobileSettingsScreen {
 
         TextView titleView =
                 a.text(headerTitle == null ? "高级与调试选项" : headerTitle, 15f, p.textPrimary);
-        titleView.setSingleLine(true);
+        titleView.setMaxLines(3);
         titleView.setEllipsize(TextUtils.TruncateAt.END);
         headerRow.addView(titleView, new LinearLayout.LayoutParams(0, -2, 1f));
 
@@ -3138,11 +3188,7 @@ final class MobileSettingsScreen {
                 hasNonDefault ? ("已自定义 · " + rows.size() + " 项") : (rows.size() + " 项");
         final TextView statusView =
                 a.text(initialExpanded ? "收起" : collapsedStatus, 13f, p.textSecondary);
-        statusView.setSingleLine(true);
-        LinearLayout.LayoutParams slp = new LinearLayout.LayoutParams(-2, -2);
-        slp.leftMargin = a.dp(8);
-        slp.rightMargin = a.dp(6);
-        headerRow.addView(statusView, slp);
+        MobileSectionGroup.addAdaptiveValue(a, headerRow, statusView, a.dp(6));
 
         final MobileIcons.IconView chevron =
                 MobileIcons.create(a, MobileIcons.IC_CHEVRON_DOWN, 14f, p.textTertiary);
@@ -3455,14 +3501,9 @@ final class MobileSettingsScreen {
         row.addView(badge, blp);
 
         TextView label = a.text(title, 15f, p.textPrimary);
-        label.setSingleLine(true);
-        label.setEllipsize(TextUtils.TruncateAt.END);
         row.addView(label, new LinearLayout.LayoutParams(0, -2, 1f));
-
         if (valueText != null && !valueText.isEmpty()) {
-            TextView val = a.text(valueText, 13.5f, p.textSecondary);
-            val.setSingleLine(true);
-            row.addView(val, new LinearLayout.LayoutParams(-2, -2));
+            MobileSectionGroup.addAdaptiveValue(a, row, a.text(valueText, 13.5f, p.textSecondary), 0);
         }
         return row;
     }

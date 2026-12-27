@@ -55,16 +55,16 @@ public final class TvAppleGuideStageView extends View {
                     return new ChapterInfo(
                             0,
                             "episodes",
-                            "选集 / 换源",
-                            "选集与无缝切换线路",
-                            "底部点击「选集」或「线路」，无需退出即可秒切剧集与高清晰度片源。");
+                            "选集 / 线路",
+                            "选集与切换线路",
+                            "在底部工具栏选择「选集」或「线路 / 画质」，切换剧集或线路。");
                 case 1:
                     return new ChapterInfo(
                             1,
-                            "decoder",
+                            "more",
                             "解码 / 内核",
                             "硬解、软解与内核切换",
-                            "遇到黑屏、卡顿或音画不同步时，打开「更多 / 解码」一键切 Media3 或 MPV。");
+                            "打开「更多」，选择「播放器内核」或「解码方式」。");
                 case 2:
                     return new ChapterInfo(
                             2, "danmaku", "弹幕", "实时弹幕与样式调节", "随时开关弹幕并匹配弹幕源，支持调整字号、透明度与同屏显示区域。");
@@ -72,16 +72,16 @@ public final class TvAppleGuideStageView extends View {
                     return new ChapterInfo(
                             3,
                             "tracks",
-                            "音轨字幕",
+                            "字幕 / 音轨",
                             "多语字幕、音轨与倍速",
-                            "统一开关外挂/内嵌字幕、切换声道音轨，并可在倍速与画面铺满间随时微调。");
+                            "在工具栏切换字幕、音轨和倍速。部分布局将字幕和音轨合并在同一菜单。");
                 case 4:
                     return new ChapterInfo(
                             4,
-                            "skip-intro-tool",
+                            "more",
                             "片头 / 定时",
-                            "自动跳过片头尾 & 睡眠定时",
-                            "在「更多」设置一次片头片尾时间即可全剧自动跳过，并支持定时自动息屏。");
+                            "片头片尾与定时关闭",
+                            "打开「更多」设置「片头片尾」，或用「定时关闭」让播放到时停止。");
                 default:
                     return new ChapterInfo(
                             5,
@@ -97,15 +97,15 @@ public final class TvAppleGuideStageView extends View {
                         0,
                         "episodes",
                         "Episodes",
-                        "Episodes & Instant Line Switch",
-                        "Switch episodes or backup sources cleanly from the bottom dock without leaving playback.");
+                        "Episodes & Quality",
+                        "Choose Episodes or Source / Quality on the bottom toolbar.");
             case 1:
                 return new ChapterInfo(
                         1,
-                        "decoder",
+                        "more",
                         "Decoder",
                         "Hardware & Software Decoders",
-                        "Open Decoder / More to switch between Media3 and MPV if any stream stutters or goes black.");
+                        "Open More and choose Player Engine or Decoding Mode.");
             case 2:
                 return new ChapterInfo(
                         2,
@@ -123,10 +123,10 @@ public final class TvAppleGuideStageView extends View {
             case 4:
                 return new ChapterInfo(
                         4,
-                        "skip-intro-tool",
+                        "more",
                         "Skip / Sleep",
                         "Auto Skip Intro & Sleep Timer",
-                        "Mark intro/outro timestamps once to skip automatically across every episode.");
+                        "Open More to set intro and outro skips or a timer to stop playback.");
             default:
                 return new ChapterInfo(
                         5,
@@ -163,7 +163,7 @@ public final class TvAppleGuideStageView extends View {
     private float lastShaderW = -1f;
     private float lastShaderH = -1f;
 
-    private static final String[] DOCK_LABELS_ZH = {"选集", "解码", "弹幕", "音字", "跳过", "快进"};
+    private static final String[] DOCK_LABELS_ZH = {"选集", "解码", "弹幕", "字幕", "跳过", "快进"};
     private static final String[] DOCK_LABELS_EN = {"Eps", "Dec", "Danmu", "Sub", "Skip", "Seek"};
 
     public TvAppleGuideStageView(Context context, boolean chinese) {

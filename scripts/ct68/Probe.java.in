@@ -1,0 +1,372 @@
+package NAMESPACE;
+
+import android.app.*;
+import android.content.*;
+import android.net.Uri;
+import android.os.*;
+import android.view.*;
+import com.pilipala.source.PlaybackRouteStats;
+import java.io.*;
+import java.net.*;
+import java.util.*;
+import java.util.concurrent.*;
+import org.json.*;
+
+/**
+ * CT-68 synthetic VOD run. The builder binds one platform's decoder, journal and renewal matcher.
+ * This panel drives preparation and release directly. Controller ownership is tested separately.
+ * Phases 0/1 = A to B at the current position, 2 = next episode on A, 3/4 = expired B and renewal,
+ * 5/6 = terminal failures on B. No production Activity is launched or signed in.
+ */
+public final class Probe extends Instrumentation {
+    static final CountDownLatch done = new CountDownLatch(1);
+    static String result = "timeout";
+
+    public void onCreate(Bundle b) {
+        super.onCreate(b);
+        start();
+    }
+
+    public void onStart() {
+        try {
+            Context ctx = getTargetContext();
+            startActivitySync(new Intent(ctx, Panel.class).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK));
+            done.await(190, TimeUnit.SECONDS);
+        } catch (Throwable t) {
+            result = t.getClass().getSimpleName();
+        }
+        Bundle b = new Bundle();
+        b.putString("stream", "CT68 " + result);
+        finish(0, b);
+    }
+
+    public static final class Panel extends Activity implements SurfaceHolder.Callback {
+        final Handler ui = new Handler(Looper.getMainLooper());
+        ServerSocket server;
+        byte[] hd, sd;
+        boolean prepared;
+        String url;
+        final StringBuilder log = new StringBuilder();
+        MoviePlayer mp;
+        MainActivity a;
+        Surface surf;
+        int renders, releases, tick;
+        final java.util.concurrent.atomic.AtomicInteger details = new java.util.concurrent.atomic.AtomicInteger();
+        final java.util.concurrent.atomic.AtomicInteger denied = new java.util.concurrent.atomic.AtomicInteger();
+        volatile boolean ended;
+        Cms.Video v;
+        Cms.Site site = new Cms.Site();
+        Cms.Line line;
+        Cms.Episode ep;
+        long start, failed;
+        int phase, anchor, prev, worst;
+        long at;
+
+        void fail(Throwable t) {
+            StackTraceElement e = t.getStackTrace()[0];
+            stop(t.getClass().getSimpleName() + "-" + e.getClassName() + "-" + e.getLineNumber());
+        }
+
+        void release() {
+            if (mp != null) {
+                mp.release();
+                mp = null;
+                releases++;
+            }
+        }
+
+        void stop(String s) {
+            if (ended)
+                return;
+            ended = true;
+            ui.removeCallbacksAndMessages(null);
+            release();
+            try {
+                server.close();
+            } catch (Exception e) {
+            }
+            result = log + " " + s + " phase=" + phase + " frames=" + renders + " releases=" + releases
+                    + " details=" + details + " denied=" + denied;
+            finish();
+            done.countDown();
+        }
+
+        protected void onPause() {
+            super.onPause();
+            if (!ended)
+                stop("paused");
+        }
+
+        byte[] data(String name) throws Exception {
+            try (InputStream in = getAssets().open(name)) {
+                ByteArrayOutputStream out = new ByteArrayOutputStream();
+                byte[] buf = new byte[8192];
+                int n;
+                while ((n = in.read(buf)) > 0) out.write(buf, 0, n);
+                return out.toByteArray();
+            }
+        }
+
+        String body(String ver) {
+            return "{\"list\":[{\"vod_id\":\"ct68show\",\"vod_name\":\"合成剧\","
+                    + "\"vod_play_from\":\"A$$$B\",\"vod_play_url\":\"第01集$"
+                    + url + "/a.mp4#第02集$" + url + "/a2.mp4$$$EP01$" + url + "/b.mp4#EP02$" + url
+                    + "/b2.mp4?v=" + ver + "\"}]}";
+        }
+
+        void serve(Socket s) {
+            try (Socket conn = s) {
+                BufferedReader br = new BufferedReader(new InputStreamReader(conn.getInputStream()));
+                String first = br.readLine(), path = first.split(" ")[1], h;
+                int off = 0;
+                while ((h = br.readLine()) != null && !h.isEmpty())
+                    if (h.toLowerCase().startsWith("range: bytes="))
+                        off = Integer.parseInt(h.substring(13).split("-")[0]);
+                boolean json = path.contains("detail"),
+                        bad = path.contains("v=old") || path.contains("v=fail");
+                if (json) details.incrementAndGet();
+                if (bad) denied.incrementAndGet();
+                if (path.startsWith("/a"))
+                    Thread.sleep(850);
+                byte[] data = bad               ? new byte[0]
+                        : json                  ? body("new").getBytes("UTF-8")
+                        : path.startsWith("/b") ? hd
+                                                : sd;
+                OutputStream out = conn.getOutputStream();
+                String hdr = "HTTP/1.1 "
+                        + (bad ? "403 Forbidden"
+                                        : off == 0 ? "200 OK"
+                                                   : "206 Partial Content")
+                        + "\r\nAccept-Ranges: bytes\r\nConnection: close\r\nContent-Type: "
+                        + (json ? "application/json" : "video/mp4")
+                        + "\r\nContent-Length: " + (data.length - off) + "\r\n"
+                        + (off > 0 ? "Content-Range: bytes " + off + "-" + (data.length - 1) + "/"
+                                                + data.length + "\r\n"
+                                   : "")
+                        + "\r\n";
+                out.write(hdr.getBytes("UTF-8"));
+                out.write(data, off, data.length - off);
+                out.flush();
+            } catch (Exception e) {
+            }
+        }
+
+        protected void onCreate(Bundle state) {
+            super.onCreate(state);
+            try {
+                // Only the isolated context and preferences are needed for route sampling.
+                a = new MainActivity();
+                java.lang.reflect.Method init =
+                        ContextWrapper.class.getDeclaredMethod("attachBaseContext", Context.class);
+                init.setAccessible(true);
+                init.invoke(a, this);
+                a.prefs = getSharedPreferences("ct68", 0);
+                sd = data("640x360.mp4");
+                hd = data("1280x720.mp4");
+                server = new ServerSocket(0, 10, InetAddress.getByName("127.0.0.1"));
+                url = "http://127.0.0.1:" + server.getLocalPort();
+                new Thread(() -> {
+                    try {
+                        while (!ended) {
+                            Socket s = server.accept();
+                            s.setSoTimeout(4000);
+                            new Thread(() -> serve(s)).start();
+                        }
+                    } catch (Exception ignored) {
+                    }
+                }).start();
+                v = Cms.listing(body("old")).videos.get(0);
+                site.key = "ct@fixture@ct_probe";
+                site.api = url + "/detail";
+                site.type = 1;
+                SurfaceView view = new SurfaceView(this);
+                view.getHolder().addCallback(this);
+                setContentView(view);
+            } catch (Throwable e) {
+                fail(e);
+            }
+        }
+
+        public void surfaceCreated(SurfaceHolder holder) {
+            surf = holder.getSurface();
+            if (!ended)
+                ui.postDelayed(() -> {
+                    rank();
+                    go(0, 0, 0);
+                }, 500);
+        }
+
+        public void surfaceChanged(SurfaceHolder h, int f, int w, int k) {}
+
+        public void surfaceDestroyed(SurfaceHolder h) {
+            if (!ended)
+                stop("surface");
+        }
+
+        void rank() {
+            try {
+                JOURNAL.background(() -> {}).get(2, TimeUnit.SECONDS);
+                String best = RANK.get(0).name;
+                log.append(" best=" + best);
+                if ((phase == 0 || phase == 6) && !"A".equals(best))
+                    throw new AssertionError("unexpected initial or cooled route");
+                if ((phase == 1 || phase == 4) && !"B".equals(best))
+                    throw new AssertionError("measured fast route did not win");
+                JSONArray scores = JOURNAL.reviewRoutes(a, site, JOURNAL.network(a));
+                int wins = 0, failures = 0;
+                for (int i = 0; i < scores.length(); i++) {
+                    JSONObject row = scores.getJSONObject(i);
+                    JSONObject r = PlaybackRouteStats.summary(
+                            row.optJSONArray("samples"), System.currentTimeMillis());
+                    wins += r.optInt("wins");
+                    failures += r.optInt("failures");
+                    log.append(" " + row.optString("name") + "=" + r.optInt("score") + "/"
+                            + r.optInt("wins") + "/" + r.optInt("failures") + "/"
+                            + r.optLong("pixels"));
+                }
+                if (phase == 6 && (wins != 4 || failures != 2 || details.get() != 1 || releases != 7))
+                    throw new AssertionError("unexpected observation count");
+            } catch (Throwable e) {
+                fail(e);
+            }
+        }
+
+        void sample(int code) {
+            JOURNAL.SAMPLE(a, mp, site.key, v.id, line, ep.name, code);
+        }
+
+        void go(int route, int episode, int pos) {
+            try {
+                if (ended)
+                    return;
+                release();
+                line = v.lines.get(route);
+                ep = line.episodes.get(episode);
+                prepared = false;
+                anchor = pos;
+                tick = 0;
+                prev = 0;
+                String src = phase >= 5 ? url + "/b.mp4?v=fail" : ep.url;
+                start = SystemClock.elapsedRealtime();
+                MoviePlayer p = mp = new MoviePlayer(this);
+                p.setOptions(ep.media);
+                p.setSurface(surf);
+                p.setOnPreparedListener(q -> {
+                    if (q != mp)
+                        return;
+                    prepared = true;
+                    if (pos > 0) q.seekTo(pos);
+                    q.start();
+                });
+                p.setOnErrorListener((q, code, extra) -> {
+                    if (q != mp || ended)
+                        return true;
+                    log.append(" err=" + code + "/" + q.libraryHttpStatus());
+                    if (!PlaybackFailure.rejectedAtStart(code, q.libraryHttpStatus(), prepared)
+                            || q.libraryHttpStatus() != 403) {
+                        stop("unexpected");
+                        return true;
+                    }
+                    if (phase == 3) {
+                        failed = start;
+                        release();
+                        new Thread(() -> {
+                            try (BufferedReader reader = new BufferedReader(new InputStreamReader(
+                                         new URL(site.api).openStream(), "UTF-8"))) {
+                                Cms.Video fresh = Cms.listing(reader.readLine()).videos.get(0);
+                                WatchHistory.Entry mark = new WatchHistory.Entry();
+                                mark.title = v.title;
+                                mark.line = line.name;
+                                mark.episode = ep.name;
+                                mark.index = 1;
+                                mark.id = v.id;
+                                mark.site = site.key;
+                                Cms.Episode next = RENEW;
+                                if (next != fresh.lines.get(1).episodes.get(1) || !next.url.endsWith("v=new"))
+                                    throw new IllegalStateException();
+                                ui.post(() -> {
+                                    v = fresh;
+                                    phase = 4;
+                                    go(1, 1, anchor);
+                                });
+                            } catch (Throwable e) {
+                                ui.post(() -> fail(e));
+                            }
+                        }).start();
+                    } else if (phase >= 5) {
+                        sample(0);
+                        release();
+                        rank();
+                        if (phase == 5) {
+                            phase++;
+                            ui.post(() -> go(1, 0, 0));
+                        } else
+                            stop("done");
+                    } else
+                        stop("wrong-phase");
+                    return true;
+                });
+                p.setDataSource(this, Uri.parse(src), Collections.emptyMap());
+                p.prepareAsync();
+                ui.postDelayed(() -> poll(p), 200);
+            } catch (Throwable t) {
+                fail(t);
+            }
+        }
+
+        void poll(MoviePlayer p) {
+            try {
+                if (p != mp || ended)
+                    return;
+                long now = SystemClock.elapsedRealtime();
+                int pos = p.getCurrentPosition();
+                if (now - start > 145000) {
+                    stop("slow");
+                    return;
+                }
+                if (p.isPlaying() && p.getFirstFrameMs() >= 0 && pos >= 1000 && pos >= anchor) {
+                    if (tick++ == 0) {
+                        renders++;
+                        log.append(" p" + phase + "=" + p.getFirstFrameMs() + "/" + p.getVideoHeight()
+                                + "/" + pos + "/" + anchor);
+                        if (phase == 4)
+                            log.append(" recovered=" + (now - failed));
+                    }
+                    sample(1);
+                    if (pos > prev) {
+                        if (prev != 0)
+                            worst = (int) Math.max(worst, now - at);
+                        at = now;
+                        prev = pos;
+                    }
+                    if (phase == 0 && pos > 2500) {
+                        phase = 1;
+                        go(1, 0, pos);
+                        return;
+                    }
+                    if (phase == 1 && pos > 5000) {
+                        rank();
+                        phase = 2;
+                        go(0, 1, 0);
+                        return;
+                    }
+                    if (phase == 2 && pos > 3300) {
+                        phase = 3;
+                        go(1, 1, pos);
+                        return;
+                    }
+                    if (phase == 4 && pos >= 124000) {
+                        log.append(" end=" + pos + " ticks=" + tick + " gap=" + worst);
+                        rank();
+                        phase = 5;
+                        go(1, 0, 0);
+                        return;
+                    }
+                }
+                ui.postDelayed(() -> poll(p), 200);
+            } catch (Throwable e) {
+                fail(e);
+            }
+        }
+    }
+}
