@@ -110,7 +110,11 @@ class CloudTvSession {
     long generation(){return epoch;}
     String ownerAt(long g){return g==epoch?owner:"";}
 }
-class MobileLineJournal { static String network(MainActivity a){return a.net;} }
+class MobileLineJournal {
+    static String network(MainActivity a){return a.net;}
+    static boolean verify(MainActivity a,String net){return net.equals(a.net);}
+    static String bucket(String net){return net;}
+}
 class MobileRootShell {static int activeTab=3,TAB_SEARCH=1,TAB_SETTINGS=3,settingsSubPage=1;}
 class UiCompat {static boolean isAttached(View view){return view.attached;}}
 class SourceController {

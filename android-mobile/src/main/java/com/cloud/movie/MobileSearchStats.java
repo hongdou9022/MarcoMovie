@@ -145,7 +145,7 @@ final class MobileSearchStats {
     void accept(Cms.Site site, SearchCoordinator.Outcome counted, long ms, boolean matched) {
         if (counted == null) return;
         IO.execute(() -> {
-            if (!current()) return;
+            if (!current() || !MobileLineJournal.verify(a, network) || !current()) return;
             SharedPreferences p = store();
             Row row = read(p, site);
             if (counted == SearchCoordinator.Outcome.TIMEOUT) row.timeouts++;
@@ -189,7 +189,7 @@ final class MobileSearchStats {
     }
 
     private String key(Cms.Site site) {
-        return LibraryWire.label(owner + "\n" + network + "\n" + site.key);
+        return LibraryWire.label(owner + "\n" + MobileLineJournal.bucket(network) + "\n" + site.key);
     }
 
     private Row read(SharedPreferences p, Cms.Site site) {
@@ -200,7 +200,7 @@ final class MobileSearchStats {
     // All preference operations, including compare-and-remove, run on IO.
     List<Row> review(List<Cms.Site> sites) {
         List<Row> rows = new ArrayList<>();
-        if (current()) {
+        if (current() && MobileLineJournal.verify(a, network)) {
             SharedPreferences p = store();
             for (Cms.Site site : sites) rows.add(read(p, site));
         }
@@ -211,7 +211,8 @@ final class MobileSearchStats {
         if (!current() || row.total() == 0 || !config.sites.contains(row.site)
                 || !row.key.equals(key(row.site))) return false;
         SharedPreferences p = store();
-        if (!row.raw.equals(p.getString(row.key, "")) || !current()) return false;
+        if (!row.raw.equals(p.getString(row.key, "")) || !MobileLineJournal.verify(a, network)
+                || !current()) return false;
         p.edit().remove(row.key).apply();
         return true;
     }

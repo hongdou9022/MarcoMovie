@@ -1674,6 +1674,7 @@ public final class MainActivity extends Activity {
             applyMobileSystemBars(false);
         }
         prefs = MobileScopedLibrary.wrap(this,getSharedPreferences(Prefs.FILE, MODE_PRIVATE));
+        MobileRouteConnection.start(this);
         final int priorBootCrashes = recordStartupBootGuard(getCacheDir());
         if (isTvDevice() && !prefs.getBoolean("tv_top_nav_default_v1", false)) {
             prefs.edit()
@@ -4712,6 +4713,7 @@ public final class MainActivity extends Activity {
     @Override
     protected void onResume() {
         super.onResume();
+        MobileRouteConnection.resume();
         ViewingLibrary.foreground(this);
         cloudSyncLifecycle.resume(this);
         if (layoutReady && prefs != null) CloudTvMobilePanel.foreground(this);
