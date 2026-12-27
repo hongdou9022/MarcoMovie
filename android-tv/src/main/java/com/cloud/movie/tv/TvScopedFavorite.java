@@ -16,6 +16,9 @@ final class TvScopedFavorite {
     interface Changed {
         void refresh(boolean selected);
         default boolean latest() { return true; }
+        default boolean canChoose() { return latest(); }
+        default void scoped(boolean selected, boolean any) { refresh(any); }
+        default void enqueue(Runnable task) { ViewingLibrary.afterHistory(task); }
     }
     interface Guard { void check() throws Exception; }
 
@@ -96,6 +99,21 @@ final class TvScopedFavorite {
         return site != null && Favorites.contains(a.prefs.getString(Prefs.FAVORITES, "[]"), site.key, id);
     }
 
+    enum State { ADD, REMOVE, CHOOSE, MANAGE, UNAVAILABLE }
+
+    // Run on the library worker. The menu and the chooser must agree even when no
+    // season has been saved yet, or all the bindings have since been excluded.
+    static State menuState(TvScopedFavorite scope, Cms.Site site, String id, String list) throws Exception {
+        List<Member> targets = scope == null ? null : scope.members(site, id);
+        if (targets == null) return Favorites.contains(list, site.key, id) ? State.REMOVE : State.ADD;
+        if (targets.isEmpty()) return State.UNAVAILABLE;
+        for (Favorites.Entry row : Favorites.read(list)) {
+            if (!scope.library.equals(row.site)) continue;
+            for (Member item : targets) if (item.id.equals(row.id)) return State.MANAGE;
+        }
+        return State.CHOOSE;
+    }
+
     // One binding per button. A push may bind its prepared video twice before first paint.
     static final class Selection {
         private int serial;
@@ -103,18 +121,40 @@ final class TvScopedFavorite {
         private String boundId;
         private volatile int binding, lastSaved;
         private int presses;
+        private int queued;
+        private volatile int completed;
+
+        // A slow website request must not hold up the first local menu lookup.
+        // Only queue behind the writer when this control still has an edit in flight.
+        void readForMenu(Runnable read) {
+            serial++; // A new menu supersedes any chooser not shown yet.
+            if (completed == queued) ViewingLibrary.readFavorite(read);
+            else ViewingLibrary.afterHistory(read);
+        }
 
         // Each press toggles in order. A later failure must not hide the last saved state.
         final class Press implements Changed {
-            private final int target = binding, number = ++presses;
+            private final int target = binding, number = ++presses, menu = serial;
             private final Changed paint;
 
-            Press(Changed paint) { this.paint = paint; }
+            final State shown;
+            Press(Changed paint, State shown) { this.paint = paint; this.shown = shown; }
             boolean bound() { return target == binding; }
             public boolean latest() { return number == presses; }
+            public boolean canChoose() {
+                return latest() && (shown == null || menu == serial) && paint.canChoose();
+            }
+            public void enqueue(Runnable task) {
+                int ticket = ++queued;
+                ViewingLibrary.afterHistory(() -> {
+                    try { task.run(); } finally { completed = ticket; }
+                });
+            }
             void saved() { lastSaved = number; }
             boolean latestSaved() { return number == lastSaved; }
             public void refresh(boolean selected) { paint.refresh(selected); }
+            // The action reports the chosen season. A detail heart represents all seasons.
+            public void scoped(boolean selected, boolean any) { refresh(shown == null ? any : selected); }
         }
 
         private Cms.Site pendingSite;
@@ -186,7 +226,7 @@ final class TvScopedFavorite {
         Object screen = a.current;
         String vod = video.id;
         String poster = video.poster == null ? "" : video.poster;
-        ViewingLibrary.afterHistory(() -> {
+        changed.enqueue(() -> {
             try {
                 List<Member> targets;
                 synchronized (raw) {
@@ -211,9 +251,9 @@ final class TvScopedFavorite {
                             + TvSourceEditor.sourceName(target.source, target.media);
                 }
                 a.ui.post(() -> {
-                    if (!current(screen, site) || !changed.latest()) return;
+                    if (!current(screen, site) || !changed.canChoose()) return;
                     new TvWebsiteDialog(a).setTitle("选择收藏的影片 · 各版本共用").setItems(labels, (d, i) -> {
-                        if (current(screen, site) && changed.latest())
+                        if (current(screen, site) && changed.canChoose())
                             confirm(screen, site, vod, poster, targets.get(i), selected[i], changed);
                     }).show();
                 });
@@ -226,7 +266,7 @@ final class TvScopedFavorite {
     private void confirm(Object screen, Cms.Site site, String vod, String poster,
                          Member shown, boolean selected, Changed changed) {
         // Re-read the exact source and media revisions on the same writer as projection.
-        ViewingLibrary.afterHistory(() -> {
+        changed.enqueue(() -> {
             try {
                 if (!current(screen, site)) return;
                 List<Member> latest = members(site, vod);
@@ -257,7 +297,7 @@ final class TvScopedFavorite {
                     a.ui.post(() -> {
                         if (!current(screen, site) || !changed.latest()) return;
                         CloudSyncDialog.onFavoriteToggled(a, library, m.id, !selected);
-                        changed.refresh(active);
+                        changed.scoped(!selected, active);
                     });
                     return;
                 }

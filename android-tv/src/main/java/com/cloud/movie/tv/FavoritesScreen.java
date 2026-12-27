@@ -151,11 +151,11 @@ final class FavoritesScreen {
         a.gap(a.body, 14);
 
         if (entries.isEmpty()) {
-            a.paragraph("把喜欢的内容留在这里。打开影片详情，选择“加入收藏”。");
+            a.paragraph("点播时，打开「更多 → 剧集与时间」，选择「加入收藏」。");
             return;
         }
         TextView summary =
-                a.text(entries.size() + " 部收藏 · 确认打开详情，长按确认或按菜单键管理", 13, TvV17Theme.MUTED);
+                a.text(entries.size() + " 部收藏 · 确认打开影片，长按确认或按菜单键管理", 13, TvV17Theme.MUTED);
         a.body.addView(summary, new LinearLayout.LayoutParams(-1, -2));
         a.gap(a.body, 14);
 
@@ -524,7 +524,7 @@ final class FavoritesScreen {
         new AppDialog.Builder(a)
                 .setTitle(e.title)
                 .setItems(
-                        new String[] {"打开详情", ViewingLibrary.pinned(a, e.site, e.id) ? "取消置顶" : "置顶收藏", "取消收藏"},
+                        new String[] {"打开影片", ViewingLibrary.pinned(a, e.site, e.id) ? "取消置顶" : "置顶收藏", "取消收藏"},
                         (d, n) -> {
                             if (n == 0) open(e);
                             else if (n == 1) { ViewingLibrary.pin(a, e.site, e.id, a::refresh); }
