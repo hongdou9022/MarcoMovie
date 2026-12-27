@@ -1,0 +1,219 @@
+package com.cloud.movie.tv;
+
+import android.content.SharedPreferences;
+import java.io.IOException;
+import java.lang.management.ManagementFactory;
+import java.lang.management.ThreadInfo;
+import java.lang.reflect.Proxy;
+import java.util.*;
+import java.util.concurrent.*;
+import org.json.*;
+
+final class Build { static class VERSION { static int SDK_INT; } }
+final class Prefs {
+    static final String FILE="movie", WATCH_HISTORY="history", FAVORITES="favorites",
+            SELECTED_SITE="selected", REDUCED="reduced";
+}
+final class AppLog { static void i(String tag,String line){} }
+final class NetdiskCookieSync { static boolean recordObservedPluginPref(String name){return false;} }
+final class CspEngine {
+    static SharedPreferences wrapObservedSharedPreferences(String name,SharedPreferences sp){return sp;}
+}
+final class Cms {
+    static class Site { String key; }
+    static class Config { List<Site> sites; }
+}
+final class CloudTvTvStation {
+    static CloudTvTvStation of(MainActivity a){return new CloudTvTvStation();}
+    long generation(){return 1;}
+    String accountScope(){return "viewer";}
+}
+class Activity {
+    SharedPreferences system;
+    public SharedPreferences getSharedPreferences(String name,int mode){return system;}
+}
+class MainActivity extends Activity {
+    SharedPreferences prefs;
+    boolean reduced,privateMode;
+    Cms.Config config;
+    Object current;
+    MainActivity(SharedPreferences system){
+        this.system=system;
+        prefs=TvScopedLibrary.wrap(this,getSharedPreferences(Prefs.FILE,0));
+    }
+    // ACCESSOR
+}
+
+class ViewingLibrary {
+    // AOSP SharedPreferencesImpl: apply increments the in-flight count even for a no-op.
+    // The serial writer must acquire the framework monitor again before the next write.
+    // A pending write forces a synchronous commit onto the same queue.
+    static final class Disk {
+        final Map<String,Object> data=new HashMap<>();
+        final ExecutorService queue=Executors.newSingleThreadExecutor();
+        final CountDownLatch committing=new CountDownLatch(1), release=new CountDownLatch(1);
+        final CountDownLatch writerStarted=new CountDownLatch(1);
+        volatile Thread writer;
+        int pending, applies, commits;
+        boolean fail;
+        final SharedPreferences file;
+        final Object monitor;
+        Disk(int sdk) {
+            file=(SharedPreferences)Proxy.newProxyInstance(getClass().getClassLoader(),
+                new Class[]{SharedPreferences.class},(p,m,args)->{
+                    synchronized(monitorForRead()){
+                        switch(m.getName()){
+                            case "getAll": return new HashMap<>(data);
+                            case "contains": return data.containsKey(args[0]);
+                            case "edit": return edit();
+                            case "getBoolean": case "getString": case "getLong":
+                                return data.getOrDefault(args[0],args[1]);
+                            default: throw new AssertionError(m);
+                        }
+                    }
+                });
+            monitor=sdk<26?file:new Object();
+        }
+        Object monitorForRead(){return monitor;}
+
+        SharedPreferences.Editor edit(){
+            Map<String,Object> edits=new HashMap<>();
+            return (SharedPreferences.Editor)Proxy.newProxyInstance(getClass().getClassLoader(),
+                new Class[]{SharedPreferences.Editor.class},(ed,m,args)->{
+                    String name=m.getName();
+                    if(name.startsWith("put")){edits.put((String)args[0],args[1]);return ed;}
+                    if(name.equals("remove")){edits.put((String)args[0],null);return ed;}
+                    boolean sync=name.equals("commit");
+                    if(!sync&&!name.equals("apply"))throw new AssertionError(m);
+                    boolean inline;
+                    synchronized(monitor){
+                        edits.forEach((k,v)->{if(v==null)data.remove(k);else data.put(k,v);});
+                        inline=++pending==1 && sync;
+                    }
+                    CountDownLatch completed=new CountDownLatch(1);
+                    Runnable write=()->{
+                        writer=Thread.currentThread();
+                        writerStarted.countDown();
+                        await(release);
+                        completed.countDown();
+                        synchronized(monitor){pending--;}
+                    };
+                    if(sync){commits++;committing.countDown();}else applies++;
+                    if(inline)write.run();else queue.execute(write);
+                    if(!sync)return null;
+                    try {completed.await();} catch(InterruptedException stop){return false;}
+                    return !fail;
+                });
+        }
+    }
+
+    final String setting="library.viewer.", pending=setting+"edit.", owner="viewer",
+            prefix="ct@viewer@ct_", PROCESS="process";
+    final long generation=1;
+    final int wireVersion=1;
+    final MainActivity a;
+    final SharedPreferences raw;
+    TvManagedResumeBindings resumeBindings;
+    ViewingLibrary(MainActivity a){this.a=a;raw=a.getSharedPreferences(Prefs.FILE,0);}
+    static class IdentityHold extends RuntimeException {}
+    static class LibraryPoster { static String cached(Object... args){return "";} }
+    static class Cursor implements AutoCloseable {
+        boolean moveToNext(){return false;}
+        String getString(int i){throw new AssertionError();}
+        long getLong(int i){throw new AssertionError();}
+        public void close(){}
+    }
+    static class Database { Cursor rawQuery(String sql,String[] args){return new Cursor();} }
+    final Database db=new Database();
+    void check(){}
+    void notifyLibraryPage(Object page,boolean history,boolean favorites){}
+    Set<String> availableSiteKeys(MainActivity host,String scope){return Collections.emptySet();}
+    JSONObject scopedSource(List<JSONObject> list,JSONObject row){throw new AssertionError();}
+    JSONObject find(String type,String ref){throw new AssertionError();}
+    static void record(MainActivity a,String owner,SharedPreferences.Editor e,String field,
+                       JSONArray before,JSONArray after){throw new AssertionError();}
+    // PROJECT
+    // FOCUS
+
+    static void require(boolean ok,String what){if(!ok)throw new AssertionError(what);}
+    static void await(CountDownLatch latch){
+        try {require(latch.await(4,TimeUnit.SECONDS),"missing queue event");}
+        catch(InterruptedException e){throw new AssertionError(e);}
+    }
+    static void blockedBy(Thread thread,Thread owner){
+        long stop=System.nanoTime()+TimeUnit.SECONDS.toNanos(3);
+        while(System.nanoTime()<stop){
+            ThreadInfo info=ManagementFactory.getThreadMXBean().getThreadInfo(thread.getId());
+            if(info!=null && info.getThreadState()==Thread.State.BLOCKED
+                    && info.getLockOwnerId()==owner.getId())return;
+            Thread.yield();
+        }
+        throw new AssertionError("missing monitor wait "+thread.getName());
+    }
+    static void test(int sdk,boolean queued,boolean before,boolean fail) throws Exception {
+        Build.VERSION.SDK_INT=sdk;
+        Disk disk=new Disk(sdk);
+        disk.fail=fail;
+        MainActivity a=new MainActivity(disk.file);
+        ViewingLibrary probe=new ViewingLibrary(a);
+        MainActivity reopened=new MainActivity(disk.file);
+        require(probe.raw==reopened.getSharedPreferences(Prefs.FILE,0),"split library writers");
+        require(reopened.getSharedPreferences("other",0)==disk.file,"affected unrelated file");
+        if(sdk>=26)require(probe.raw==disk.file,"modern preferences changed");
+        if(queued){
+            disk.data.put(probe.setting+"sample.old",new JSONObject().put("ep","ep-1")
+                    .put("row",new JSONObject().put("site",probe.prefix+"a").put("id","v")).toString());
+            a.prefs.edit().putString("other","keep").apply();
+        }
+        FutureTask<Void> projection=new FutureTask<>(()->{probe.project();return null;});
+        Thread sync=new Thread(projection,"viewing-sync");
+        FutureTask<Boolean> read=new FutureTask<>(()->isReducedMotion(reopened));
+        Thread ui=new Thread(read,"home-focus");
+        boolean stalled=before && sdk<26;
+        try {
+            sync.start();
+            await(disk.committing);
+            await(disk.writerStarted);
+            ui.start();
+            if(stalled){
+                blockedBy(ui,sync);
+                disk.release.countDown();
+                blockedBy(disk.writer,sync);
+                require(!projection.isDone() && disk.pending>1,"no queued commit");
+            }else{
+                require(!read.get(3,TimeUnit.SECONDS),"unexpected reduced motion");
+                disk.release.countDown();
+                try {
+                    projection.get(3,TimeUnit.SECONDS);
+                    require(!fail && probe.resumeBindings!=null,"missing durable publication");
+                } catch(ExecutionException e){
+                    require(fail && e.getCause() instanceof IOException && probe.resumeBindings==null,
+                            "failed write published "+e);
+                }
+                require(!probe.raw.contains(probe.setting+"sample.old"),"stale sample retained");
+                if(queued)require("keep".equals(probe.raw.getString("other","")),"setting overwritten");
+                require("[]".equals(probe.raw.getString(Prefs.WATCH_HISTORY,"")),"missing projection");
+            }
+            require(disk.applies==(queued?1:0)+(before?1:0) && disk.commits==1,"write count");
+            System.out.println("API model "+sdk+(queued?" pending apply":" empty")+
+                    (stalled?" UI and disk blocked by sync":fail?" disk error propagated":" UI and sync completed"));
+        } finally {
+            disk.release.countDown();
+            if(!projection.isDone())sync.interrupt();
+            sync.join(3000);
+            ui.join(3000);
+            disk.queue.shutdown();
+            require(disk.queue.awaitTermination(3,TimeUnit.SECONDS),"queue stranded");
+        }
+    }
+    public static void main(String[] args) throws Exception {
+        android.os.Looper.getMainLooper();
+        System.out.println(args[0]);
+        boolean before=args[0].equals("base");
+        for(int sdk:new int[]{23,24,25,26,32}){
+            test(sdk,false,before,false);
+            test(sdk,true,before,false);
+        }
+        if(!before)test(24,true,false,true);
+    }
+}

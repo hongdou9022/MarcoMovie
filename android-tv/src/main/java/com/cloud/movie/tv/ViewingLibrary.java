@@ -2638,7 +2638,8 @@ final class ViewingLibrary {
             // After a process restart a newer remote progress/deletion wins, not an old timer sample.
             ProjectionBatch sourceBatch = new ProjectionBatch(true);
             ProjectionBatch progressBatch = new ProjectionBatch(false);
-            SharedPreferences.Editor samples=raw.edit();
+            // Retire checkpoints and publish the resulting cards in one durable edit.
+            SharedPreferences.Editor ed=raw.edit();
             for(Map.Entry<String,?> entry:projectionState.entrySet())if(entry.getKey().startsWith(setting+"sample.")){
                 JSONObject sample=new JSONObject((String)entry.getValue()), row=sample.getJSONObject("row");
                 String site=row.getString("site"),id=row.getString("id"),ep=sample.getString("ep");
@@ -2658,7 +2659,7 @@ final class ViewingLibrary {
                         // A receipt for our own anchor may postdate the local timer sample.
                         boolean peerAdvanced=progressRev>sample.optLong("observed") && progressRev!=ownAck;
                         if(!current && (hist==null||progress==null||peerAdvanced||!canonical.equals(hist.optString("episodeId")))){
-                            samples.remove(entry.getKey());return;
+                            ed.remove(entry.getKey());return;
                         }
                         if(sample.has("ownerCard"))waitingCards.add(sample.getString("ownerCard"));
                         else pendingProgress.add(pending+ref);
@@ -2669,8 +2670,6 @@ final class ViewingLibrary {
             }
             sourceBatch.flush();
             progressBatch.flush();
-            samples.apply();
-            SharedPreferences.Editor ed=raw.edit();
             for(String kind:new String[]{"favorite","history"}){
                 boolean fav=kind.equals("favorite");
                 String field=fav?Prefs.FAVORITES:Prefs.WATCH_HISTORY;
