@@ -5,7 +5,7 @@ import { randomBytes } from 'node:crypto';
 import { mkdirSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { setTimeout as wait } from 'node:timers/promises';
-import { archive, flags, localDocker, loopback, storageSelector } from './docker-harness.mjs';
+import { archive, checkRuntime, flags, localDocker, storageSelector } from './docker-harness.mjs';
 
 const owner = 'io.cloudtv.ct65.run';
 const revisionKey = 'org.opencontainers.image.revision';
@@ -23,25 +23,6 @@ function client(tmp) {
   return (args, input) => execFileSync('docker', args, {
     cwd:tmp, env, stdio:'pipe', timeout:args[0] === 'build' ? 1200000 : 60000, ...archive, input
   });
-}
-
-export function checkRuntime(info, image, volume) {
-  const {Config:c, HostConfig:h, Mounts:mounts} = info;
-  assert.equal(info.Image, image);
-  assert.equal(c.User, uid);
-  assert.deepEqual(c.Entrypoint, ['/cloudtv']);
-  assert.deepEqual(c.Healthcheck.Test, ['CMD','/cloudtv','healthcheck']);
-  assert.ok(h.ReadonlyRootfs && !h.Privileged && !h.CapAdd?.length);
-  assert.deepEqual(h.CapDrop, ['ALL']);
-  assert.ok(h.SecurityOpt.some(opt => /^no-new-privileges(?:[:=]true)?$/.test(opt)));
-  assert.equal(mounts.length, 1);
-  const [m] = mounts;
-  assert.ok(m.Type === 'volume' && m.Name === volume && m.Destination === '/data' && m.RW);
-  const bindings = info.NetworkSettings.Ports;
-  assert.deepEqual(Object.keys(bindings), ['8080/tcp']);
-  const ports = bindings['8080/tcp'];
-  assert.equal(ports.length, 1);
-  return loopback(ports[0].HostIp + ':' + ports[0].HostPort);
 }
 
 export function dockerPair(tmp, docker = client(tmp)) {

@@ -4,7 +4,7 @@ import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import test from 'node:test';
-import { checkCompose, localEndpoint, loopback } from './docker-harness.mjs';
+import { checkCompose, checkComposeStart, localEndpoint, loopback, smokeImages } from './docker-harness.mjs';
 
 test('allow local Docker sockets only, before contacting a daemon', () => {
   for (const host of ['unix:///var/run/docker.sock','npipe:////./pipe/docker_engine','npipe:////./pipe/dockerDesktopLinuxEngine'])
@@ -63,5 +63,64 @@ test('offline Compose config and unsafe overrides', t => {
     const changed = structuredClone(config);
     change(changed);
     assert.throws(() => checkCompose(changed, project, image));
+  }
+});
+
+test('Compose must restart the same container and replace it only on forced recreation', () => {
+  const state = (Id, StartedAt, Running = true) => ({Id, State:{StartedAt, Running}});
+  const first = state('one', 't1'), next = state('one', 't2'), replaced = state('two', 't2');
+  checkComposeStart(first, next, 'restart');
+  checkComposeStart(first, replaced, 'recreate');
+  assert.throws(() => checkComposeStart(first, first, 'restart'));
+  assert.throws(() => checkComposeStart(first, replaced, 'restart'));
+  assert.throws(() => checkComposeStart(first, next, 'recreate'));
+  assert.throws(() => checkComposeStart(first, state('one', 't2', false), 'restart'));
+});
+
+function imageFixture() {
+  const tags = new Map();
+  const images = smokeImages((cmd, action, ...args) => {
+    assert.equal(cmd, 'image');
+    const tag = args.at(-1).replace(/^reference=/, '');
+    if (action === 'ls') {
+      assert.ok(args.includes('-aq') && args.includes('--no-trunc'));
+      return tags.get(tag)?.Id || '';
+    }
+    if (action === 'inspect') return JSON.stringify([tags.get(tag)]);
+    assert.equal(action, 'rm');
+    assert.deepEqual(args, ['--no-prune',tag]);
+    assert.ok(tags.delete(tag));
+  });
+  function build(tag, fail = false) {
+    return images.build(tag, 'owner', 'run', () => {
+      tags.set(tag,{Id:'sha256:' + (tags.size + 1).toString().repeat(64), Config:{Labels:{owner:'run'}}});
+      if (fail) throw Error('CLI failed after export');
+    });
+  }
+  return {tags, images, build};
+}
+
+test('Compose cleanup covers failures after exporting either tag', () => {
+  for (const tag of ['test:smoke','test:ui']) {
+    const {images, tags, build} = imageFixture();
+    if (tag === 'test:ui') assert.equal(build('test:smoke'), images.verify('test:smoke'));
+    assert.throws(() => build(tag,true), /CLI failed after export/);
+    assert.ok(tags.has(tag));
+    images.close();
+    assert.equal(tags.size, 0);
+  }
+});
+
+test('Compose cleanup leaves unrelated tags and changed images alone', () => {
+  for (const change of [info => info.Id = 'sha256:' + 'f'.repeat(64), info => info.Config.Labels = {}]) {
+    const {images, tags, build} = imageFixture();
+    tags.set('existing:smoke',{Id:'sha256:' + 'a'.repeat(64)});
+    assert.throws(() => build('existing:smoke'), /already in use/);
+    build('test:smoke');
+    build('test:ui');
+    change(tags.get('test:smoke'));
+    assert.throws(() => images.verify('test:smoke'));
+    assert.throws(() => images.close(), /cleanup failed/);
+    assert.deepEqual([...tags.keys()], ['existing:smoke','test:smoke']);
   }
 });

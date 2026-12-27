@@ -6,9 +6,9 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import test from 'node:test';
-import { checkRuntime, dockerPair } from './docker-engine.mjs';
+import { dockerPair } from './docker-engine.mjs';
 import { checkSnapshots } from './docker-fixtures.mjs';
-import { storageSelector } from './docker-harness.mjs';
+import { checkRuntime, storageSelector } from './docker-harness.mjs';
 import { buildInput, previous, sources } from './docker-history.mjs';
 
 function scratch(t) {

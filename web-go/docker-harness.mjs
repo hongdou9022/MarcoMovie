@@ -143,32 +143,123 @@ export function localDocker() {
   return {...env, DOCKER_HOST:host};
 }
 
+export function checkRuntime(info, image, volume) {
+  const {Config:c, HostConfig:h, Mounts:mounts} = info;
+  assert.equal(info.Image, image);
+  assert.equal(c.User, '65532:65532');
+  assert.deepEqual(c.Entrypoint, ['/cloudtv']);
+  assert.deepEqual(c.Healthcheck.Test, ['CMD','/cloudtv','healthcheck']);
+  assert.ok(h.ReadonlyRootfs && !h.Privileged && !h.CapAdd?.length);
+  assert.deepEqual(h.CapDrop, ['ALL']);
+  assert.ok(h.SecurityOpt.some(opt => /^no-new-privileges(?:[:=]true)?$/.test(opt)));
+  assert.equal(mounts.length, 1);
+  const [m] = mounts;
+  assert.ok(m.Type === 'volume' && m.Name === volume && m.Destination === '/data' && m.RW);
+  const bindings = info.NetworkSettings.Ports;
+  assert.deepEqual(Object.keys(bindings), ['8080/tcp']);
+  const ports = bindings['8080/tcp'];
+  assert.equal(ports.length, 1);
+  return loopback(ports[0].HostIp + ':' + ports[0].HostPort);
+}
+
+// Remember the intended tag before starting the CLI. BuildKit can finish
+// exporting an image even when the CLI later reports an error.
+export function smokeImages(run) {
+  const claimed = new Map();
+  const lookup = tag => run('image','ls','-aq','--no-trunc','--filter','reference=' + tag);
+  function verify(tag, optional = false) {
+    const claim = claimed.get(tag);
+    assert.ok(claim);
+    const id = lookup(tag);
+    if (!id && optional) return;
+    assert.match(id, /^sha256:[a-f0-9]{64}$/);
+    if (claim.id) assert.equal(id, claim.id, 'Smoke image changed');
+    const [info] = JSON.parse(run('image','inspect',tag));
+    assert.ok(info.Id === id && info.Config.Labels?.[claim.label] === claim.owner,
+      'Unrecognized smoke image ownership');
+    return id;
+  }
+  return {
+    build(tag, label, owner, build) {
+      assert.ok(!claimed.has(tag) && !lookup(tag), 'Smoke tag already in use');
+      const claim = {label, owner};
+      claimed.set(tag, claim);
+      build();
+      claim.id = verify(tag);
+      return claim.id;
+    },
+    verify,
+    close() {
+      const errors = [];
+      for (const tag of claimed.keys()) {
+        try {
+          if (verify(tag, true)) run('image','rm','--no-prune',tag);
+          assert.equal(lookup(tag), '', 'Smoke tag still present');
+        } catch (err) { errors.push(err); }
+      }
+      if (errors.length) throw new AggregateError(errors, 'Smoke image cleanup failed');
+    }
+  };
+}
+
+export function checkComposeStart(previous, next, mode) {
+  assert.equal(next.Id !== previous.Id, mode === 'recreate', 'Unexpected Compose container replacement');
+  assert.ok(next.State.Running && next.State.StartedAt && next.State.StartedAt !== previous.State.StartedAt,
+    'Compose did not start the container');
+}
+
 function composeProject(tmp) {
   const prefix = 'cloudtv-qa-' + randomBytes(10).toString('hex');
   const image = prefix + ':smoke', helper = prefix + ':ui';
+  const projectLabel = 'com.docker.compose.project', helperLabel = 'io.cloudtv.smoke.run';
   const env = localDocker();
   Object.assign(env, flags, {COMPOSE_BAKE:'false', CLOUDTV_IMAGE:image,
-    BIND_ADDRESS:'127.0.0.1', PORT:'0'});
+    DOCKER_CONFIG:join(tmp,'docker-config'), BIND_ADDRESS:'127.0.0.1', PORT:'0'});
+  mkdirSync(env.DOCKER_CONFIG);
   const empty = join(tmp, 'empty.env');
   writeFileSync(empty, '');
-  const docker = (args, options = {}) => execFileSync('docker', args, {cwd:tmp, env, ...options});
+  const docker = (args, options = {}) => execFileSync('docker', args, {cwd:tmp, env, stdio:'pipe', ...options});
   const run = (...args) => docker(args, {encoding:'utf8', maxBuffer:8 * 1024 * 1024}).trim();
   assert.equal(run('info', '--format', '{{.OSType}}'), 'linux', 'Linux containers required');
-  let project, volume;
+  console.log('Compose scope', prefix);
+  let project, volume, container, imageId, helperId;
   const compose = (...args) => run('compose','--env-file',empty,'-p',project,'-f',join(here,'compose.yaml'),...args);
-  const images = [];
+  const images = smokeImages(run);
+  const volumeExists = name => run('volume','ls','-q','--filter','name=^' + name + '$') === name;
+  function checkVolume() {
+    const [v] = JSON.parse(run('volume','inspect',volume));
+    assert.ok(v.Name === volume && v.Labels?.[projectLabel] === project &&
+      v.Driver === 'local' && !Object.keys(v.Options || {}).length, 'Unexpected smoke volume');
+  }
+  function inspect() {
+    const id = compose('ps','-aq','cloudtv');
+    assert.match(id, /^[a-f0-9]{64}$/);
+    const [info] = JSON.parse(run('container','inspect',id));
+    assert.ok(info.Id === id && info.Image === imageId && info.Config.Labels?.[projectLabel] === project);
+    assert.equal(info.Mounts.length, 1);
+    assert.equal(info.Mounts[0].Name, volume);
+    return info;
+  }
   function down() {
-    if (volume) compose('down', '--volumes');
-    volume = null;
+    if (!volume) return;
+    compose('down');
+    if (volumeExists(volume)) {
+      checkVolume();
+      run('volume','rm',volume);
+    }
+    assert.ok(!volumeExists(volume));
+    volume = container = null;
   }
   // The production image is scratch. Use tar from its UI build stage, offline
   // and as the application UID, only while the application is stopped.
   function transfer(input) {
-    const mount = 'type=volume,source=' + volume + ',target=/data' + (input ? '' : ',readonly');
+    checkVolume();
+    const mount = 'type=volume,source=' + volume + ',target=/data,volume-nocopy' + (input ? '' : ',readonly');
     const args = ['run','--rm','-i','--pull=never','--network=none','--read-only','--user','65532:65532',
-      '--cap-drop=ALL','--mount',mount,'--entrypoint','sh',helper,'-ec'];
-    return docker([...args, input ? 'test -z "$(ls -A /data)"; umask 077; tar -C /data --no-same-permissions -xf -'
-      : 'test "$(stat -c %u:%g /data)" = 65532:65532; tar -C /data -cf - .'], {...archive, input});
+      '--cap-drop=ALL','--security-opt=no-new-privileges=true','--mount',mount,'--entrypoint','sh',helperId,'-ec'];
+    const checks = 'test "$(stat -c %u:%g:%a /data)" = 65532:65532:700; ';
+    return docker([...args, checks + (input ? 'entries=$(ls -A /data); test -z "$entries"; umask 077; tar -C /data --no-same-permissions -xf -'
+      : 'test "$(stat -c %u:%g:%a /data/secrets.json)" = 65532:65532:600; tar -C /data -cf - .')], {...archive, input});
   }
   return {
     create(name, input) {
@@ -176,28 +267,43 @@ function composeProject(tmp) {
       project = prefix + '-' + name;
       const config = JSON.parse(compose('config','--format','json'));
       checkCompose(config, project, image);
-      if (!images.length) {
-        compose('build','--builder','default','cloudtv');
-        images.push(image);
-        run('build','--builder','default','--target','ui','-t',helper,'-f',join(here,'Dockerfile'),root);
-        images.push(helper);
+      if (!imageId) {
+        imageId = images.build(image, projectLabel, project, () => compose('build','--builder','default','cloudtv'));
+        helperId = images.build(helper, helperLabel, prefix, () =>
+          run('build','--builder','default','--label',helperLabel + '=' + prefix,'--target','ui','-t',helper,'-f',join(here,'Dockerfile'),root));
+        console.log('Compose images', imageId, helperId);
       }
+      images.verify(image);
+      assert.ok(!volumeExists(config.volumes.data.name));
       volume = config.volumes.data.name;
       compose('create','--no-build','--pull','never','cloudtv');
+      checkVolume();
+      container = inspect();
+      assert.equal(container.State.Status, 'created');
       if (input) transfer(input);
     },
     start(mode) {
+      images.verify(image);
       if (mode === 'restart') compose('restart','cloudtv');
       else compose('up','--no-build','--pull','never','-d','--wait','--wait-timeout','60',
         ...(mode === 'recreate' ? ['--force-recreate'] : []), 'cloudtv');
-      return loopback(compose('port','cloudtv','8080'));
+      const next = inspect();
+      checkComposeStart(container, next, mode);
+      container = next;
+      return checkRuntime(next, imageId, volume);
     },
-    command: action => compose('exec','-T','cloudtv','/cloudtv',action),
-    stop: () => compose('stop','cloudtv'),
+    command: action => run('exec',container.Id,'/cloudtv',action),
+    stop() {
+      compose('stop','cloudtv');
+      const info = inspect();
+      assert.equal(info.Id, container.Id);
+      assert.ok(!info.State.Running && !info.State.OOMKilled && info.State.ExitCode === 0);
+      container = info;
+    },
     backup: () => transfer(),
     close() {
       try { down(); }
-      finally { if (images.length) run('image','rm',...images); }
+      finally { images.close(); }
     }
   };
 }
