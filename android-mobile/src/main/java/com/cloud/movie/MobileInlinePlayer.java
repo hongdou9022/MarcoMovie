@@ -2976,16 +2976,18 @@ final class MobileInlinePlayer {
                                 }
                                 flushHistoryProgress();
                                 playbackErrored = true;
+                                String hint;
+                                if (rejected) {
+                                    hint = PlaybackFailure.startReason(what, p.libraryHttpStatus()) + "，请重试或切换线路";
+                                } else if (PlaybackFailure.mediaResponseError(what)) {
+                                    hint = PlaybackFailure.message(what, p.libraryHttpStatus());
+                                } else {
+                                    hint = "播放失败（" + actualPlan.engineLabel + (autoSwitch
+                                            ? "），可点右上角外部播放或右下角全屏重试"
+                                            : "，已关闭自动切核），请手动切换内核或线路");
+                                }
                                 releaseInternalPlayer();
-                                showInlineFailure(rejected
-                                        ? PlaybackFailure.startReason(what, p.libraryHttpStatus()) + "，请重试或切换线路"
-                                        : autoSwitch
-                                                ? ("播放失败（"
-                                                        + actualPlan.engineLabel
-                                                        + "），可点右上角外部播放或右下角全屏重试")
-                                                : ("播放失败（"
-                                                        + actualPlan.engineLabel
-                                                        + "，已关闭自动切核），请手动切换内核或线路"));
+                                showInlineFailure(hint);
                             };
 
                     if (rejected && MobileCmsRenewal.start(a, site, video, ep, what, p.libraryHttpStatus(),

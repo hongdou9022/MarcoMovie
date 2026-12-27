@@ -6,12 +6,34 @@ import java.util.*;
 
 /** Normalizes playback metadata returned by a source, without persisting signed URLs. */
 final class MediaOptions {
+    private static final java.util.regex.Pattern PAGE = java.util.regex.Pattern.compile(
+            "(?i)^<(?:!doctype\\s+html|html|head|body)(?:\\s|>|$)");
+
+    // Only inspect the returned address. A VIP line, a query string or an HTTP page
+    // awaiting the configured parser does not identify a proprietary transport.
+    static String addressFailure(String raw) {
+        if (raw == null) return null;
+        String value = raw.trim();
+        if (value.startsWith("\ufeff")) value = value.substring(1).trim();
+        if (value.regionMatches(true, 0, "tvbox-xg:", 0, 9)
+                || value.regionMatches(true, 0, "xgplay:", 0, 7))
+            return "此剧集使用电视暂不支持的专有播放协议，请切换到普通视频线路";
+        if (value.regionMatches(true, 0, "ftp://", 0, 6))
+            return "此剧集使用电视暂不支持的 FTP 地址，请切换线路";
+        if (value.startsWith("<"))
+            return PAGE.matcher(value).find() ? "剧集返回了网页，请切换线路或稍后重试"
+                    : "剧集返回的数据不是播放地址，请切换线路";
+        return null;
+    }
+
     static String playerMessage(JSONObject result) {
         if (result == null) return "";
         for (String key : new String[] {"msg", "message", "tip"}) {
             Object value = result.opt(key);
             if (!(value instanceof String)) continue;
             String message = ((String) value).trim();
+            String problem = addressFailure(message);
+            if (problem != null) return problem;
             if (!message.isEmpty()
                     && !"ok".equalsIgnoreCase(message)
                     && !"success".equalsIgnoreCase(message)
@@ -32,6 +54,8 @@ final class MediaOptions {
         JSONArray qualities = new JSONArray();
         boolean parserRequested = result.optInt("parse", 0) != 0 || result.optInt("jx", 0) != 0;
         out.url = extractPlayUrl(result.opt("url"), qualities, parserRequested);
+        String problem = addressFailure(out.url);
+        if (problem != null) throw new java.io.IOException(problem);
         if (out.url.isEmpty()
                 && !parserRequested
                 && Cms.isMedia(result.optString("playUrl"))
@@ -302,6 +326,8 @@ final class MediaOptions {
         if (rawUrl instanceof JSONArray) {
             JSONArray arr = (JSONArray) rawUrl;
             if (arr.length() == 0) return "";
+            // Skip unusable qualities, but keep the reason when all choices fail.
+            String rejected = "";
             // Case 1: Array of JSONObjects [{"name":"...", "url":"..."}, ...]
             if (arr.opt(0) instanceof JSONObject) {
                 String firstUrl = "";
@@ -310,6 +336,10 @@ final class MediaOptions {
                     if (item == null) continue;
                     String name = item.optString("name", item.optString("label", "线路 " + (i + 1)));
                     String u = normalizeCandidateUrl(item.optString("url", ""), parserRequested);
+                    if (addressFailure(u) != null) {
+                        if (rejected.isEmpty()) rejected = u;
+                        continue;
+                    }
                     if (!u.isEmpty()) {
                         if (firstUrl.isEmpty()) firstUrl = u;
                         try {
@@ -318,17 +348,23 @@ final class MediaOptions {
                         }
                     }
                 }
-                return firstUrl;
+                return firstUrl.isEmpty() ? rejected : firstUrl;
             }
             // Case 2: CatVod alternating ["代理原画", "https://media.example/1.mkv", "直连原画",
             // "https://media.example/2.mkv"]
             if (arr.length() >= 2
                     && !looksLikePlayableUrl(arr.optString(0, ""))
-                    && looksLikePlayableUrl(arr.optString(1, ""))) {
+                    && addressFailure(arr.optString(0, "")) == null
+                    && (looksLikePlayableUrl(arr.optString(1, ""))
+                            || addressFailure(arr.optString(1, "")) != null)) {
                 String firstUrl = "";
                 for (int i = 0; i + 1 < arr.length(); i += 2) {
                     String label = arr.optString(i, "画质 " + (i / 2 + 1)).trim();
                     String u = normalizeCandidateUrl(arr.optString(i + 1, ""), parserRequested);
+                    if (addressFailure(u) != null) {
+                        if (rejected.isEmpty()) rejected = u;
+                        continue;
+                    }
                     if (!u.isEmpty()) {
                         if (firstUrl.isEmpty()) firstUrl = u;
                         try {
@@ -348,6 +384,7 @@ final class MediaOptions {
             String firstUrl = "";
             for (int i = 0; i < arr.length(); i++) {
                 String cand = normalizeCandidateUrl(arr.optString(i, ""), parserRequested);
+                if (rejected.isEmpty() && addressFailure(cand) != null) rejected = cand;
                 if (looksLikePlayableUrl(cand)) {
                     if (firstUrl.isEmpty()) firstUrl = cand;
                     try {
@@ -359,7 +396,7 @@ final class MediaOptions {
                     }
                 }
             }
-            return firstUrl;
+            return firstUrl.isEmpty() ? rejected : firstUrl;
         }
         return "";
     }

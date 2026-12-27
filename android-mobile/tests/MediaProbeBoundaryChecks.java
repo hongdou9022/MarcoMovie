@@ -83,6 +83,12 @@ public final class MediaProbeBoundaryChecks {
                             return;
                         }
                         byte[] body = "#EXTM3U\n#EXT-X-ENDLIST\n".getBytes(StandardCharsets.UTF_8);
+                        if (path.equals("/landing.m3u8")) {
+                            body = "<!doctype html><body>fixture</body>".getBytes(StandardCharsets.UTF_8);
+                            x.getResponseHeaders().set("Content-Type", "application/vnd.apple.mpegurl");
+                        } else if (path.equals("/mislabelled")) {
+                            x.getResponseHeaders().set("Content-Type", "text/html; charset=UTF-8");
+                        }
                         if (path.equals("/slow")) {
                             x.getResponseHeaders().set("Content-Type", "application/octet-stream");
                             x.sendResponseHeaders(200, 100);
@@ -96,7 +102,8 @@ public final class MediaProbeBoundaryChecks {
                             }
                             return;
                         }
-                        x.getResponseHeaders().set("Content-Type", "application/octet-stream");
+                        if (!x.getResponseHeaders().containsKey("Content-Type"))
+                            x.getResponseHeaders().set("Content-Type", "application/octet-stream");
                         x.getResponseHeaders()
                                 .set(
                                         "Content-Range",
@@ -119,6 +126,11 @@ public final class MediaProbeBoundaryChecks {
         String root = "http://127.0.0.1:" + server.getAddress().getPort();
         Map<String, String> headers = new HashMap<>();
         try {
+            check(MediaContentProbe.probe(new URL(root + "/landing.m3u8"), headers, "test", null) == null,
+                    "HTML under a playlist URL and MIME is not evidence of HLS");
+            check(MediaContentProbe.HLS.equals(
+                    MediaContentProbe.probe(new URL(root + "/mislabelled"), headers, "test", null)),
+                    "a playlist survives an HTML content type");
             check(
                     MediaContentProbe.probe(new URL(root + "/invalid-total"), headers, "test", null)
                             == null,

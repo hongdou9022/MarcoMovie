@@ -2701,14 +2701,20 @@ public final class CspEngine implements SourceEngine {
 
     private static String unstructuredPlayerResult(String value, String id, Throwable lastError)
             throws Exception {
-        if (value.isEmpty()) {
+        boolean noResult = value.isEmpty();
+        if (noResult) {
             if (lastError instanceof Exception) throw (Exception) lastError;
             if (lastError != null) throw new IOException(lastError);
             // Some direct-link spiders implement playerContent as a no-op.
             value = id == null ? "" : id.trim();
-        } else if (!Cms.isMedia(value) && !value.startsWith("magnet:?")) {
-            String message = "来源未返回有效的播放地址";
+        }
+        String problem = MediaOptions.addressFailure(value);
+        if (problem != null)
+            return new JSONObject().put("url", "").put("parse", 0).put("msg", problem).toString();
+        if (!noResult && !Cms.isMedia(value) && !value.startsWith("magnet:?")) {
+            String message = "来源未返回有效的播放地址，请切换线路";
             if (value.length() <= 200
+                    && !value.contains("://")
                     && !value.startsWith("<")
                     && !value.startsWith("[")
                     && !value.startsWith("{")

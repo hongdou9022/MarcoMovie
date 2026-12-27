@@ -268,6 +268,17 @@ public final class MobileCmsFlow {
         Collections.reverse(b.episodes);
         a.pick(b, inline);
         check(a.choices == 1 && a.opened == b.episodes.get(0) && a.position == 73000, "same episode");
+        a.prepared = false;
+        a.inlinePlayer = a.player = null;
+        a.history();
+        a.pick(b, inline);
+        check(a.choices == 2 && a.position == 73000 && a.historyFallbackBookmark.position == 76000,
+                "manual same-episode switch after a failed launch without a decoder");
+        if (inline) {
+            a.activeEpisode = a.line.episodes.get(0);
+            a.pick(b, true);
+            check(a.position == 0, "do not borrow another episode's pending position");
+        }
     }
     static void handoff() throws Exception {
         MainActivity a = new MainActivity(1);
