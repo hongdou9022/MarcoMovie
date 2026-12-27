@@ -37,6 +37,7 @@ final class CloudTvTvReceiver {
     // A rejected refresh can arrive from the receiver, settings or library worker.
     // Only clear the screen if no newer owner has already signed in.
     static void sessionExpired(CloudTvTvStation session, long signedOut) {
+        expiredGeneration = signedOut;
         ui.post(() -> {
             MainActivity a = MainActivity.activeActivity;
             if (a == null || a.isFinishing() || a.isDestroyed() || a.privateMode
@@ -59,6 +60,7 @@ final class CloudTvTvReceiver {
             Toast.makeText(a, "登录已失效，请使用大会员账号重新登录", Toast.LENGTH_SHORT).show();
         });
     }
+    static volatile long expiredGeneration = -1;
     enum Setting { DRIVES, MEDIA }
 
     // A manual refresh in the drive or metadata page only touches that account resource.
@@ -118,11 +120,14 @@ final class CloudTvTvReceiver {
             String label=results.suffix.isEmpty()?s.catalogSummary():s.cacheLabel();
             ui.post(()->{if(!valid(a,g)||gen!=s.generation()||order!=catalogOrder.get())return;
               boolean same=(cfg==null&&a.config==null)||(cfg!=null&&a.config!=null&&cfg.raw.equals(a.config.raw));
+              TvV17LiveScreen.subscriptionResult(a, gen, results, false, same);
               if(!same||a.cloudCatalogLabel.isEmpty())TvWebsiteSources.install(a,scope,gen,cfg,label);else a.cloudCatalogLabel=label;
               if(!same&&a.current!=null&&a.current.home)a.refresh();if(manual)a.toast(label);});
         }catch(Exception e){ui.post(()->{if(!valid(a,g))return;
           if(s.generation()!=gen)return;
-          if(e instanceof CloudTvSnapshot.AccessDenied){a.cloudCatalogLabel="网站未授权读取订阅";if(a.player!=null&&a.cloudPlayingManaged)a.releasePlayer();a.config=null;a.closeEngines();a.back.clear();if(a.current!=null)a.open(new MainActivity.Screen(a::home),false);}
+          boolean denied=e instanceof CloudTvSnapshot.AccessDenied;
+          if(denied||order==catalogOrder.get())TvV17LiveScreen.subscriptionResult(a, gen, null, denied, !denied);
+          if(denied){a.cloudCatalogLabel="网站未授权读取订阅";if(a.player!=null&&a.cloudPlayingManaged)a.releasePlayer();a.config=null;a.closeEngines();a.back.clear();if(a.current!=null)a.open(new MainActivity.Screen(a::home),false);}
           if(e instanceof CloudTvSnapshot.Unavailable)a.cloudCatalogLabel=e.getMessage();if(manual)a.toast(e instanceof CloudTvSnapshot.Unavailable?e.getMessage():"暂时无法获取网站线路");});}});
     }
     static void pause(MainActivity a){

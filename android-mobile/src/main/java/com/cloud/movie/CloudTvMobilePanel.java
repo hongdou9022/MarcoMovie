@@ -11,7 +11,9 @@ final class CloudTvMobilePanel {
     private static final java.util.concurrent.atomic.AtomicLong refreshOrder=new java.util.concurrent.atomic.AtomicLong();
     // Any protected call may discover a revoked login, including a background settings
     // sync. Only tear down the UI if this is still the generation that was signed out.
+    static volatile long expiredGeneration = -1;
     static void sessionExpired(CloudTvSession session, long signedOut) {
+        expiredGeneration = signedOut;
         MainActivity a = MainActivity.activeActivity;
         if (a == null) return;
         a.ui.post(() -> {
@@ -98,11 +100,14 @@ final class CloudTvMobilePanel {
             a.runOnUiThread(()->{if(a.isDestroyed()||a.isFinishing()||a.privateMode||s.generation()!=gen||refreshOrder.get()!=order)return;
                 boolean same=(cfg==null&&a.config==null)||(cfg!=null&&a.config!=null&&cfg.raw.equals(a.config.raw));
                 if(!same||a.cloudCatalogLabel.isEmpty())MobileWebsiteSources.install(a,snap.owner,gen,cfg,label);else a.cloudCatalogLabel=label;
+                MobileLivePage.subscriptionResult(a, gen, snap, false, same);
                 if(!same&&a.current!=null&&a.current.home)a.refresh();if(force)a.toast(label);
             });
         }catch(Exception failed){a.runOnUiThread(()->{if(a.isFinishing()||a.isDestroyed()||a.privateMode)return;
             boolean denied=failed instanceof CloudTvSnapshot.AccessDenied;
-            if(s.username().isEmpty())return;if(s.generation()==gen&&denied){a.cloudCatalogLabel="网站未授权读取订阅";if(a.player!=null&&a.cloudPlayingManaged)a.releasePlayer();a.config=null;a.closeEngines();a.back.clear();if(a.current!=null)a.open(new MainActivity.Screen(a::home),false);}
+            if(s.username().isEmpty()||s.generation()!=gen)return;
+            if(denied||refreshOrder.get()==order)MobileLivePage.subscriptionResult(a, gen, null, denied, !denied);
+            if(denied){a.cloudCatalogLabel="网站未授权读取订阅";if(a.player!=null&&a.cloudPlayingManaged)a.releasePlayer();a.config=null;a.closeEngines();a.back.clear();if(a.current!=null)a.open(new MainActivity.Screen(a::home),false);}
             if(failed instanceof CloudTvSnapshot.Unavailable)a.cloudCatalogLabel=failed.getMessage();if(force)a.toast(denied?"网站未授权读取订阅":failed instanceof CloudTvSnapshot.Unavailable?failed.getMessage():"暂时无法获取订阅，请稍后重试");});}});
     }
     static void openLibrary(MainActivity a) { MobileWebsiteSources.choose(a); }

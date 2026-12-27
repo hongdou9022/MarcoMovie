@@ -18,6 +18,7 @@ public class Activity extends android.view.ContextThemeWrapper {
         return com.cloud.movie.MobileLiveWebsiteChecks.preferences(name);
     }
     public boolean isFinishing() { return false; }
+    public android.view.View getCurrentFocus() { return null; }
     public java.io.File getCacheDir() { return new java.io.File(System.getProperty("live.cache")); }
 }
 """
