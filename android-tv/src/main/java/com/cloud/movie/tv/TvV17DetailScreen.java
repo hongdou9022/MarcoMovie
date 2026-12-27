@@ -3415,7 +3415,11 @@ final class TvV17DetailScreen extends TvDetailHost.SourceView {
 
     private final TvScopedFavorite.Selection favoriteSelection = new TvScopedFavorite.Selection();
 
-    void setFavorite(boolean selected) {
+    void toggleFavorite(Cms.Site source, Cms.Video target) {
+        DetailScreen.toggleFavorite(host, source, target, favoriteSelection, this::setFavorite);
+    }
+
+    private void setFavorite(boolean selected) {
         favoriteSelection.cancel();
         paintFavorite(selected);
     }

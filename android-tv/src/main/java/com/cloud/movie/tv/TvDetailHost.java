@@ -2463,7 +2463,7 @@ final class TvDetailHost {
                                     a.toast("正在匹配可播放片源，稍后即可收藏");
                                     return;
                                 }
-                                DetailScreen.toggleFavorite(a, activeSite[0], activeVideo[0], holder[0]::setFavorite);
+                                holder[0].toggleFavorite(activeSite[0], activeVideo[0]);
                             }
 
                             public void synopsis() {
@@ -3329,7 +3329,7 @@ final class TvDetailHost {
                                     a.toast("正在匹配可播放片源，稍后即可收藏");
                                     return;
                                 }
-                                DetailScreen.toggleFavorite(a, activeSite[0], activeVideo[0], holder[0]::setFavorite);
+                                holder[0].toggleFavorite(activeSite[0], activeVideo[0]);
                             }
 
                             public void synopsis() {

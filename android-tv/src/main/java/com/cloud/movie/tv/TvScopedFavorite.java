@@ -13,7 +13,10 @@ import org.json.JSONObject;
 
 /** One favorite per library media, even when several seasons share the same station video. */
 final class TvScopedFavorite {
-    interface Changed { void refresh(boolean selected); }
+    interface Changed {
+        void refresh(boolean selected);
+        default boolean latest() { return true; }
+    }
     interface Guard { void check() throws Exception; }
 
     private final MainActivity a;
@@ -67,10 +70,11 @@ final class TvScopedFavorite {
         if (!path.isFile()) return null;
         String key = LibraryWire.line(site.key, owner) + "\n" + vod + "\n";
         Map<String,Member> active = new LinkedHashMap<>();
-        boolean scoped = false;
+        boolean scoped = false, matched = false;
         try (SQLiteDatabase db = SQLiteDatabase.openDatabase(path.getPath(), null, SQLiteDatabase.OPEN_READONLY);
              Cursor c = db.rawQuery(JOIN+"s.ref>=? AND s.ref<? ORDER BY s.k", new String[]{key, key+"\uffff"})) {
             while (c.moveToNext()) {
+                matched = true;
                 Member member = new Member(c);
                 if (active(member.source)) active.put(member.id, member);
                 if (scoped) continue;
@@ -84,7 +88,8 @@ final class TvScopedFavorite {
             }
         }
         guard.check();
-        return scoped ? new ArrayList<>(active.values()) : null;
+        // A disputed or excluded whole source must not fall back to a new station favorite.
+        return scoped || (matched && active.isEmpty()) ? new ArrayList<>(active.values()) : null;
     }
 
     static boolean selected(MainActivity a, Cms.Site site, String id) {
@@ -94,6 +99,24 @@ final class TvScopedFavorite {
     // One binding per button. A push may bind its prepared video twice before first paint.
     static final class Selection {
         private int serial;
+        private Cms.Site boundSite;
+        private String boundId;
+        private volatile int binding, lastSaved;
+        private int presses;
+
+        // Each press toggles in order. A later failure must not hide the last saved state.
+        final class Press implements Changed {
+            private final int target = binding, number = ++presses;
+            private final Changed paint;
+
+            Press(Changed paint) { this.paint = paint; }
+            boolean bound() { return target == binding; }
+            public boolean latest() { return number == presses; }
+            void saved() { lastSaved = number; }
+            boolean latestSaved() { return number == lastSaved; }
+            public void refresh(boolean selected) { paint.refresh(selected); }
+        }
+
         private Cms.Site pendingSite;
         private String pendingId, pendingList;
 
@@ -104,6 +127,11 @@ final class TvScopedFavorite {
         }
 
         void bind(MainActivity a, Cms.Site site, String id, boolean direct, Changed changed) {
+            if (site != boundSite || !java.util.Objects.equals(id, boundId)) {
+                boundSite = site;
+                boundId = id;
+                binding++;
+            }
             String list = a.prefs.getString(Prefs.FAVORITES, "[]");
             if (site != null && site == pendingSite && id != null && id.equals(pendingId)
                     && list.equals(pendingList)) return;
@@ -158,12 +186,16 @@ final class TvScopedFavorite {
         Object screen = a.current;
         String vod = video.id;
         String poster = video.poster == null ? "" : video.poster;
-        ViewingLibrary.readFavorite(() -> {
+        ViewingLibrary.afterHistory(() -> {
             try {
-                List<Member> targets = members(site, vod);
-                if (targets == null) {
-                    a.ui.post(() -> { if (current(screen, site)) plain.run(); });
-                    return;
+                List<Member> targets;
+                synchronized (raw) {
+                    if (!current(screen, site)) return;
+                    targets = members(site, vod);
+                    if (targets == null) {
+                        plain.run();
+                        return;
+                    }
                 }
                 if (targets.isEmpty()) {
                     notice(screen, site, "此来源待核实，暂不更改收藏");
@@ -179,9 +211,9 @@ final class TvScopedFavorite {
                             + TvSourceEditor.sourceName(target.source, target.media);
                 }
                 a.ui.post(() -> {
-                    if (!current(screen, site)) return;
+                    if (!current(screen, site) || !changed.latest()) return;
                     new TvWebsiteDialog(a).setTitle("选择收藏的影片 · 各版本共用").setItems(labels, (d, i) -> {
-                        if (current(screen, site))
+                        if (current(screen, site) && changed.latest())
                             confirm(screen, site, vod, poster, targets.get(i), selected[i], changed);
                     }).show();
                 });
@@ -210,11 +242,12 @@ final class TvScopedFavorite {
                     synchronized (raw) {
                         if (!current(screen, site)) return;
                         String now = a.prefs.getString(Prefs.FAVORITES, "[]");
-                        if (Favorites.contains(now, library, m.id) != selected) throw new IOException();
+                        if (!active(m.source) || Favorites.contains(now, library, m.id) != selected)
+                            throw new IOException();
                         if (!selected && Favorites.read(now).size() >= Favorites.LIMIT) {
                             notice(screen, site, "收藏已满，请先取消部分收藏"); return;
                         }
-                        a.prefs.edit().putString(Prefs.FAVORITES, Favorites.toggle(now, library, entry)).apply();
+                        ViewingLibrary.saveFavorite(a, a.prefs, library, entry, now, !selected, guard);
                     }
                     String saved = a.prefs.getString(Prefs.FAVORITES, "[]");
                     if (Favorites.contains(saved, library, m.id) == selected) throw new IOException();
@@ -222,7 +255,7 @@ final class TvScopedFavorite {
                     for (Member item : latest) if (Favorites.contains(saved, library, item.id)) any = true;
                     final boolean active = any;
                     a.ui.post(() -> {
-                        if (!current(screen, site)) return;
+                        if (!current(screen, site) || !changed.latest()) return;
                         CloudSyncDialog.onFavoriteToggled(a, library, m.id, !selected);
                         changed.refresh(active);
                     });
