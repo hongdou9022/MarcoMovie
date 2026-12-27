@@ -24,7 +24,9 @@ JDK = resolve_jdk_bin()
 
 STUBS = dict(wave2.EXTRA_RUNTIME_STUBS)
 from run_player_lock_checks import EXTRA_STUBS as PLAYER_FRAMEWORK_STUBS
-STUBS["android/util/LruCache.java"] = PLAYER_FRAMEWORK_STUBS["android/util/LruCache.java"]
+for name in ("android/util/LruCache.java", "android/content/ContextWrapper.java",
+             "android/view/ContextThemeWrapper.java"):
+    STUBS[name] = PLAYER_FRAMEWORK_STUBS[name]
 # Android attaches added children to an existing window and detaches removed children.
 STUBS["android/view/ViewGroup.java"] = STUBS["android/view/ViewGroup.java"].replace(
     "child.parent = this;",
@@ -419,6 +421,8 @@ STUBS["android/content/Context.java"] = STUBS["android/content/Context.java"].re
     }""",
     """    private final ContentResolver resolver = new ContentResolver();
     public ContentResolver getContentResolver() { return resolver; }
+    // This offline detail host has no connectivity service. Keep Android's inherited signature.
+    public Object getSystemService(String name) { return null; }
     public java.io.File getFilesDir() { return null; }
     public java.io.File getExternalFilesDir(String type) { return null; }
     private final java.util.Map<String, SharedPreferences> spMap = new java.util.HashMap<>();
@@ -512,8 +516,8 @@ public interface SharedPreferences {
 }
 """
 STUBS["android/app/Activity.java"] = """package android.app;
-import android.content.Context;
-public class Activity extends Context {
+import android.view.ContextThemeWrapper;
+public class Activity extends ContextThemeWrapper {
     public boolean isFinishing() { return false; }
     public boolean isDestroyed() { return false; }
 }
