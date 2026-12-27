@@ -1,5 +1,7 @@
 # CloudTV 客户端升级档案
 
+> [CT-82～88 合并复测](android-library/ct82-88.md)记录双端 Android 6 / 7 登录验证、窄窗引导、搜索统计、同名识别、直播缓存和再次观看排序。
+
 > **2026-12-27 · [CT-74～81 合并复测](android-library/ct74-81.md)**　旧电视系统上首登及已登录重启、双端逐源搜索、配对备注、网络回退及播放器生命周期。后续见[计划](android-library/TODO.md)。
 
 > **2026-12-27 · [CT-67～73 合并复测](android-library/ct67-73.md)**　同步冲突、换线、弹幕、直播、设置、旧版盘点和容器恢复。下一轮先查 Android 6.0 / 7.0 TV 登录后首页遥控，详见[计划](android-library/TODO.md)。
