@@ -347,6 +347,8 @@ final class CloudSyncDialog {
                     || selected != Favorites.contains(prefs.getString(Prefs.FAVORITES, "[]"), siteKey, video.id)) {
                 throw new IllegalStateException();
             }
+            // A short visit can return to a cached list without a history change or a new projection.
+            if (!privateMode) ViewingLibrary.favoritesRevision++;
             return selected;
         }
     }
@@ -530,6 +532,9 @@ final class CloudSyncDialog {
                 a.ui.post(() -> {
                     if (!current()) return;
                     if (!privateMode && file == null) scheduleAutoPush(a, true);
+                    // The user can return to the list before the storage queue finishes.
+                    if (a.current != screen && a.current != null && a.current.favoritesChanged != null)
+                        a.current.favoritesChanged.run();
                     if (visible(bound) && (scope == null || scope.current()) && done != null) done.onResult(selected);
                 });
             });
