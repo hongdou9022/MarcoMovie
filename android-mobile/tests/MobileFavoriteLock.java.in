@@ -1,0 +1,465 @@
+package com.cloud.movie;
+
+import android.content.SharedPreferences;
+import android.os.Handler;
+import com.cloud.movie.sync.LanLibrary;
+import java.lang.reflect.Proxy;
+import java.util.*;
+import java.util.concurrent.*;
+import org.json.*;
+
+class CloudTvSession {
+    static final String OWNER = String.join("", Collections.nCopies(64,"a"));
+    static CloudTvSession get(android.content.Context a) { return ((MainActivity)a).account; }
+    String owner = OWNER;
+    long epoch = 1;
+    MobileWebsiteDrives profile = MobileWebsiteDrives.empty();
+    MobileWebsiteDrives drives() { return profile; }
+    String owner() { return owner; }
+    String ownerAt(long gen) { return gen == epoch ? owner : ""; }
+    String deviceId() { return "fixture"; }
+    long generation() { return epoch; }
+    void assertGeneration(long g) { if (g!=epoch || owner.isEmpty()) throw new IllegalStateException(); }
+}
+
+class MainActivity extends android.app.Activity {
+    static class Screen {}
+    final CloudTvSession account = new CloudTvSession();
+    Screen current = new Screen();
+    int generation, uiReads, uiWrites, writes, pushes;
+    CountDownLatch changed, receipt;
+    public java.io.File getNoBackupFilesDir(){return new java.io.File("unused-test-directory");}
+    boolean available(Cms.Site s){throw new AssertionError();}
+    void openListing(Cms.Site s,Cms.Video v){throw new AssertionError();}
+    boolean privateMode, closed, fail;
+    final Handler ui = new Handler();
+    final List<Boolean> results = new ArrayList<>();
+    final List<String> messages = new ArrayList<>();
+    Cms.Config config = new Cms.Config();
+    final Map<String,Object> data = new ConcurrentHashMap<>();
+    final SharedPreferences raw = (SharedPreferences) Proxy.newProxyInstance(getClass().getClassLoader(),
+            new Class<?>[]{SharedPreferences.class}, (p,m,args) -> {
+        boolean main = Thread.currentThread() == Checks.uiThread;
+        switch (m.getName()) {
+            case "getString": case "getInt": case "getBoolean": case "getLong":
+                if(main && Prefs.FAVORITES.equals(args[0])) uiReads++;
+                return data.getOrDefault(args[0],args[1]);
+            case "getAll": return new HashMap<>(data);
+            case "contains": return data.containsKey(args[0]);
+            case "edit": break;
+            default: throw new AssertionError(m);
+        }
+        Map<String,Object> pending = new HashMap<>();
+        return Proxy.newProxyInstance(getClass().getClassLoader(),
+                new Class<?>[]{SharedPreferences.Editor.class}, (ed,method,params) -> {
+            switch(method.getName()) {
+                case "putString": case "putBoolean": case "putLong": case "putInt":
+                    pending.put((String)params[0],params[1]); return ed;
+                case "remove": pending.put((String)params[0],null); return ed;
+                case "apply": case "commit":
+                    Checks.check(Thread.holdsLock(MobileScopedLibrary.writeLock((SharedPreferences)p)), "missing lock");
+                    if(main) uiWrites++;
+                    writes++;
+                    pending.forEach((k,v)->{ if(v==null)data.remove(k);else data.put(k,v); });
+                    if(changed!=null){
+                        changed.countDown();
+                        Checks.check(receipt.await(5,TimeUnit.SECONDS),"receipt deadline");
+                    }
+                    return !fail;
+                default: throw new AssertionError(method);
+            }
+        });
+    });
+    SharedPreferences prefs = MobileScopedLibrary.wrap(this,raw);
+    public SharedPreferences getSharedPreferences(String file, int mode) { return raw; }
+    void toast(String message) { messages.add(message); }
+    boolean isFinishing() { return closed; }
+    boolean isDestroyed() { return closed; }
+    void runOnUiThread(Runnable task) { ui.post(task); }
+    String rows() { return raw.getString(Prefs.FAVORITES,"[]"); }
+    MainActivity() throws Exception {
+        data.put("library."+account.owner+".enabled",false); // real local outbox, no transport
+        account.profile = profile(1);
+    }
+    static MobileWebsiteDrives profile(int uid) throws Exception {
+        return MobileWebsiteDrives.read("{\"schemaVersion\":1,\"revision\":"+uid+
+                ",\"drives\":{\"uc\":\"uid="+uid+"; __pus=fixture\"}}","test");
+    }
+}
+
+class AppLog {
+    static void w(String tag,String message,Throwable t){throw new AssertionError(t);}
+}
+class CloudSyncDialog {
+    interface BooleanCallback { void onResult(boolean result); }
+    static Handler mainHandler(){return new Handler();}
+    static void scheduleAutoPush(MainActivity a,boolean now){a.pushes++;}
+    static void onFavoriteToggled(MainActivity a,String site,String id,boolean selected){a.pushes++;}
+    // LAN
+    // TOGGLES
+}
+
+class MobileIcons {
+    static final int IC_HEART=0, IC_HEART_FILLED=1;
+    static class IconView {
+        MainActivity owner;
+        void setIcon(int value){if(owner!=null)owner.results.add(value==IC_HEART_FILLED);}
+        void setTint(int color){}
+    }
+}
+class MobileMotion { static void popBounce(Object view){} }
+class MobileFavoritePostcard {
+    static void show(MainActivity a,String title,String poster,Object image){}
+    static Object peekBitmapFromView(Object view){return null;}
+    static void dismissActive(){}
+}
+class MobileWebsiteDialog {
+    static android.content.DialogInterface.OnClickListener pick;
+    MobileWebsiteDialog(MainActivity a){}
+    MobileWebsiteDialog setTitle(String name){return this;}
+    MobileWebsiteDialog setItems(String[] items,android.content.DialogInterface.OnClickListener action){pick=action;return this;}
+    MobileWebsiteDialog setNegativeButton(String text,android.content.DialogInterface.OnClickListener action){return this;}
+    void show(){}
+}
+class Checks {
+    static final ExecutorService ui = Executors.newSingleThreadExecutor();
+    static Thread uiThread, writer;
+    static int count;
+    static boolean base;
+    static void check(boolean ok,String msg){ if(!ok)throw new AssertionError(msg); count++; }
+    static void posted() throws Exception {
+        ui.submit(()->{ Runnable r; while((r=Handler.tasks.poll())!=null)r.run(); }).get(5,TimeUnit.SECONDS);
+    }
+    static void drain() throws Exception {
+        WatchHistory.STORAGE_EXECUTOR.submit(()->{}).get(5,TimeUnit.SECONDS);
+        posted();
+    }
+    final MainActivity a = new MainActivity();
+    final Cms.Site site = new Cms.Site();
+    final Cms.Video video = new Cms.Video();
+    final PersonalNetdiskLibrary.CloudItem item = new PersonalNetdiskLibrary.CloudItem(
+            "uc","file-1","example.mp4","/private","drive","uc:uid:1",false,100,"");
+    final String siteKey = PersonalNetdiskLibrary.siteKeyFor(item.provider,item.accountId);
+    Checks() throws Exception {
+        site.key="ct_line";
+        CloudTvManagedSites.remember(a.account.owner,site,a.account.epoch);
+        a.config.sites.add(site);
+        video.id="one"; video.title="title"; video.poster="poster"; video.year="2020";
+        check(NetdiskStore.getAccountAliases(NetdiskStore.personalStore(a),"uc").contains(item.accountId),"mock authorization");
+    }
+    interface Click { void tap(Object v); }
+    static class Button { void setOnClickListener(Click action){action.tap(this);} }
+    final Cms.Site[] activeSiteRef={site};
+    final Cms.Video[] activeVideoRef={video};
+    final MobileIcons.IconView favIcon=new MobileIcons.IconView(),heart=new MobileIcons.IconView();
+    void favorite(boolean selected){a.results.add(selected);}
+    final int danger=1, textSecondary=2;
+    final Checks p=this, watch=this;
+    final Map<PersonalNetdiskLibrary.CloudItem,MobileIcons.IconView> hearts=new HashMap<>();
+    final Object cur=new Object();
+    final List<Object> stack=new ArrayList<>(Collections.singletonList(cur));
+    void file() {
+        boolean isFav=false;
+        Button favBtn=new Button();
+        String provider=item.provider;
+        heart.owner=a;
+        hearts.put(item,heart);
+        // FILE
+    }
+    void vod() {
+        Button favTopBtn=new Button();
+        Object posterHook=null;
+        int ceramicInk=0;
+        // VOD
+    }
+    void click(boolean drive) { if(drive)file();else vod(); }
+    static void blocked(Thread thread) throws Exception {
+        long until=System.nanoTime()+TimeUnit.SECONDS.toNanos(5);
+        do {
+            java.lang.management.ThreadInfo info=java.lang.management.ManagementFactory.getThreadMXBean()
+                    .getThreadInfo(thread.getId());
+            if(info.getThreadState()==Thread.State.BLOCKED && info.getLockOwnerId()==Thread.currentThread().getId())return;
+            Thread.sleep(2);
+        } while(System.nanoTime()<until);
+        throw new AssertionError("click did not reach held writer lock");
+    }
+    void race(boolean drive) throws Exception {
+        Future<?> tap;
+        boolean stalled;
+        synchronized (MobileScopedLibrary.writeLock(a.raw)) {
+            tap=ui.submit(()->click(drive));
+            blocked(base && drive ? uiThread : writer);
+            Thread.sleep(250);
+            stalled=!tap.isDone();
+            check(stalled==(base && drive),"UI waited for writer");
+            // A projection publishes a website favorite between the old unlocked read and apply.
+            a.data.put(Prefs.FAVORITES,new JSONArray().put(new JSONObject().put("site",site.key)
+                    .put("id","other").put("cloudMedia","season").put("updated",17)).toString());
+        }
+        tap.get(5,TimeUnit.SECONDS);
+        drain();
+        boolean lost=!Favorites.contains(a.rows(),site.key,"other");
+        System.out.printf("%s API %d %s held>=250ms UI blocked=%s UI reads=%d writes=%d lost=%s%n",
+                base?"base":"fixed",android.os.Build.VERSION.SDK_INT,drive?"drive":"vod",
+                stalled,a.uiReads,a.uiWrites,lost);
+        check(lost==base,"lost concurrent edit");
+        check(a.results.equals(Collections.singletonList(true)),"actual click missing");
+        if(base)return;
+        check(a.uiReads==0 && a.uiWrites==0,"UI touched storage");
+        check(a.rows().contains("season") && a.rows().contains("updated"),"lost metadata");
+        check(a.pushes==(drive?0:1) && !a.data.containsKey(Prefs.SYNC_TOMBSTONES),"wrong sync channel");
+        check(a.data.keySet().stream().filter(k->k.contains(".edit.favorite.")).count()==(drive?0:1),"website outbox");
+    }
+    void tap(boolean drive) throws Exception {
+        ui.submit(()->click(drive)).get(3,TimeUnit.SECONDS);
+    }
+    void noSuccess(String msg){
+        check(a.results.isEmpty() && a.pushes==0 && a.messages.stream().noneMatch(s->s.startsWith("已")),msg);
+    }
+    void repeats(boolean drive) throws Exception {
+        // Delivery must reflect the committed state of each click, never the initial icon.
+        synchronized(MobileScopedLibrary.writeLock(a.raw)){
+            for(int i=0;i<4;i++)tap(drive);
+            blocked(writer);
+        }
+        drain();
+        check(a.writes==4 && a.rows().equals("[]") && a.results.equals(Arrays.asList(true,false,true,false)),"FIFO");
+        check(a.messages.stream().filter(s->s.startsWith("已取消")).count()==2,"wrong undo message");
+        check(!a.data.containsKey(Prefs.SYNC_TOMBSTONES),"drive or website went to LAN");
+        List<Object> edits=new ArrayList<>();
+        a.data.forEach((k,v)->{if(k.contains(".edit."))edits.add(v);});
+        check(drive ? edits.isEmpty() : edits.size()==1 && new JSONObject((String)edits.get(0)).getBoolean("remove"),
+                "wrong website event");
+    }
+    void receipt(boolean drive,int change) throws Exception {
+        a.fail=change==0;
+        String setting="library."+CloudTvSession.OWNER+".";
+        if(a.fail){
+            // Exercise an uploadable website intent, with the transport held beyond this JVM's lifetime.
+            a.data.put(setting+"retry",System.currentTimeMillis()+3600000L);
+            a.data.put(setting+"enabled",true);
+        }
+        a.changed=new CountDownLatch(1); a.receipt=new CountDownLatch(1);
+        try {
+            tap(drive);
+            check(a.changed.await(4,TimeUnit.SECONDS),"disk receipt not requested");
+            posted();
+            noSuccess("success before receipt");
+            if(a.fail){
+                check(!"[]".equals(a.rows()),"commit did not publish memory before failure");
+                String key=setting+"edit.favorite."+LibraryWire.label(site.key+"\n"+video.id);
+                check(drive ? !a.data.containsKey(key) : !new JSONObject(a.raw.getString(key,"{}")).getBoolean("local"),
+                        "wrong website intent before failed receipt");
+            }
+            switch(change){
+                case 1: a.generation++;break;
+                case 2: a.current=new MainActivity.Screen();break;
+                case 3: a.account.epoch+=2;break;
+                case 4: a.prefs=MobileScopedLibrary.wrap(a,a.raw);break;
+                case 5: if(drive)a.account.profile=MainActivity.profile(2);else activeVideoRef[0]=new Cms.Video();break;
+                case 6: if(drive)stack.add(new Object());else activeSiteRef[0]=new Cms.Site();break;
+                case 7: a.closed=true;break;
+            }
+        } finally {a.receipt.countDown();}
+        drain();
+        check(a.results.isEmpty(),"stale or failed callback "+change);
+        if(change==0){
+            noSuccess("disk failure reported as success");
+            check(a.messages.size()==1 && a.messages.get(0).contains("未能保存"),"missing failure");
+            check("[]".equals(MobileScopedLibrary.wrap(a,a.raw).getString(Prefs.FAVORITES,"[]")),
+                    "failed favorite survived reopen");
+            check(a.data.keySet().stream().noneMatch(k->k.contains(".edit.favorite.")),"failed edit queued");
+        } else {
+            check(a.messages.isEmpty(),"toast after switch");
+            if(change==3||change==4||change==7)check(a.pushes==0,"pushed after account change");
+        }
+    }
+    void navigation(boolean drive,boolean failure) throws Exception {
+        a.fail=failure;
+        synchronized(MobileScopedLibrary.writeLock(a.raw)){
+            tap(drive);
+            blocked(writer);
+            if(!failure) a.generation++;
+            else if(drive) stack.add(new Object());
+            else activeVideoRef[0]=new Cms.Video();
+        }
+        drain();
+        check(a.results.isEmpty() && a.messages.isEmpty(),"stale feedback after navigation");
+        check(a.rows().equals("[]")==failure,"lost queued click on leaving page");
+    }
+    void stale(boolean drive,int change) throws Exception {
+        synchronized(MobileScopedLibrary.writeLock(a.raw)){
+            tap(drive);
+            blocked(writer);
+            switch(change){
+                case 0: a.account.epoch+=2; break;
+                case 1: a.prefs=MobileScopedLibrary.wrap(a,a.raw); break;
+                case 2: a.privateMode=true; break;
+                case 3: if(drive)a.account.profile=MainActivity.profile(2);else a.config=new Cms.Config();break;
+                case 4: if(drive)NetdiskStore.websiteChanged();else site.key+="new";break;
+                case 5: if(drive)a.account.profile.clear();else video.id="new";break;
+            }
+        }
+        drain();
+        noSuccess("stale write "+change);
+        check(a.writes==0 && a.rows().equals("[]"),"wrote to wrong owner or source "+change);
+    }
+    void quota(boolean drive) throws Exception {
+        JSONArray rows=new JSONArray();
+        for(int i=0;i<Favorites.LIMIT;i++) rows.put(new JSONObject().put("site","local").put("id","n"+i));
+        synchronized(MobileScopedLibrary.writeLock(a.raw)){
+            tap(drive);
+            blocked(writer);
+            a.data.put(Prefs.FAVORITES,rows.toString());
+        }
+        drain();
+        noSuccess("capacity reported success");
+        check(a.rows().equals(rows.toString()) && a.writes==0 && a.messages.get(0).contains("已满"),"quota");
+        rows.put(0,new JSONObject().put("site",drive?siteKey:site.key).put("id",drive?item.canonicalPlayId():video.id));
+        a.data.put(Prefs.FAVORITES,rows.toString());
+        tap(drive); drain();
+        check(a.results.equals(Collections.singletonList(false)) && Favorites.read(a.rows()).size()==499,"undo at quota");
+    }
+    void local(boolean privacy) throws Exception {
+        a.account.owner="";
+        a.privateMode=privacy;
+        a.prefs=MobileScopedLibrary.wrap(a,a.raw);
+        Cms.Site local=new Cms.Site(); local.key="local_drive";local.api="local://drive";
+        activeSiteRef[0]=local;
+        tap(false);tap(false);drain();
+        check(a.results.equals(Arrays.asList(true,false)) && a.rows().equals("[]"),"local toggles");
+        check(privacy ? !a.data.containsKey(Prefs.SYNC_TOMBSTONES) && a.pushes==0 :
+                CloudSync.Tombstones.read(a.raw.getString(Prefs.SYNC_TOMBSTONES,"")).get("fav:local_drive\none")>0,
+                "local marker isolation");
+    }
+    void identity() throws Exception {
+        String other="ct@other@ct_line";
+        a.data.put(Prefs.FAVORITES,new JSONArray().put(new JSONObject().put("site",other).put("id","one")
+                .put("extra",12)).toString());
+        synchronized(MobileScopedLibrary.writeLock(a.raw)){
+            tap(false);tap(true);blocked(writer);
+            video.title="changed";video.poster="changed";
+        }
+        drain();
+        check(a.results.equals(Arrays.asList(true,true)) && new JSONArray(a.rows()).length()==3,"mixed writes");
+        check(!a.rows().contains("changed") && a.rows().contains("extra") && a.rows().contains("poster"),"lost snapshot");
+        check(!a.data.toString().contains("__pus") && !a.prefs.getString(Prefs.FAVORITES,"").contains(other),"privacy");
+        for(Map.Entry<String,Object> e:a.data.entrySet())if(e.getKey().contains(".edit.")){
+            check(!e.getValue().toString().contains("cloudlib"),"drive metadata in outbox");
+        }
+    }
+    void rollback(boolean drive,boolean replace) throws Exception {
+        String settings="library."+CloudTvSession.OWNER+".";
+        String label=LibraryWire.label(site.key+"\n"+video.id);
+        String pending=settings+"edit.favorite."+label, pin=settings+"edit.pin."+label, rank=settings+"rank."+label;
+        a.data.put(pending,"{\"conflict\":\"keep\",\"stamp\":\"original\"}");
+        a.data.put(pin,"{\"stamp\":\"pin\"}");
+        a.data.put(rank,11);
+        a.data.put(Prefs.SYNC_TOMBSTONES,"{\"fav:preserve\":8}");
+        a.data.put(Prefs.FAVORITES,new JSONArray()
+                .put(new JSONObject().put("site","ct@else@ct_line").put("id","one").put("extra",12))
+                .put(new JSONObject().put("site",drive?siteKey:site.key)
+                        .put("id",drive?item.canonicalPlayId():video.id).put("cloudMedia","s2")).toString());
+        String previous=a.rows();
+        a.fail=true;
+        a.changed=new CountDownLatch(1);a.receipt=new CountDownLatch(1);
+        try {
+            tap(drive);
+            check(a.changed.await(4,TimeUnit.SECONDS),"delete receipt missing");
+            check(!previous.equals(a.rows()),"failure model skipped memory update");
+            if(!drive)check(!a.data.containsKey(rank) && !a.data.containsKey(pin)
+                    && a.raw.getString(pending,"").contains("\"remove\":true"),"wrong deletion fixture");
+            a.data.put("unrelated",99);
+            a.account.epoch++;
+            if(replace){
+                a.data.put(Prefs.FAVORITES,previous.replace("s2","newer"));
+                a.data.put(pending,"{\"stamp\":\"newer\"}");
+                a.data.put(rank,42);
+            }
+        } finally { a.receipt.countDown(); }
+        drain();
+        noSuccess("failed delete");check(a.messages.isEmpty(),"error reached new login");
+        check(a.rows().equals(replace?previous.replace("s2","newer"):previous),"rollback replaced newer rows");
+        check(a.raw.getString(pending,"").contains(replace?"newer":"original")
+                && a.raw.getInt(rank,0)==(replace?42:11) && a.data.containsKey(pin)
+                && a.raw.getInt("unrelated",0)==99 && a.raw.getString(Prefs.SYNC_TOMBSTONES,"").contains("preserve"),
+                "rollback clobbered unrelated state");
+    }
+    void failedLocal() throws Exception {
+        Cms.Site local=new Cms.Site();local.key="local_drive";local.api="local://drive";
+        activeSiteRef[0]=local;
+        a.fail=true;
+        String marks="{\"fav:local_drive\\none\":9}";
+        a.data.put(Prefs.SYNC_TOMBSTONES,marks);
+        tap(false);drain();
+        noSuccess("failed local edit");
+        check(a.rows().equals("[]") && a.data.get(Prefs.SYNC_TOMBSTONES).equals(marks),"failed local marker");
+    }
+    void v2(boolean split,boolean stale) throws Exception {
+        String setting="library."+CloudTvSession.OWNER+".";
+        a.data.put(setting+"wire",2);
+        String season="{\"mediaId\":\"s2\",\"title\":\"test\",\"season\":2}";
+        String binding="{\"sourceId\":\"binding\",\"mediaId\":\"s2\",\"scope\":{\"kind\":\"season\",\"season\":2}}";
+        android.database.sqlite.SQLiteDatabase.row=split ? new String[]{season,binding,binding} : null;
+        MobileWebsiteDialog.pick=null;
+        tap(false);
+        WatchHistory.STORAGE_EXECUTOR.submit(()->{}).get(5,TimeUnit.SECONDS);
+        synchronized(MobileScopedLibrary.writeLock(a.raw)){
+            posted();
+            if(split){
+                check(MobileWebsiteDialog.pick!=null,"missing season picker");
+                ui.submit(()->MobileWebsiteDialog.pick.onClick(null,0)).get(3,TimeUnit.SECONDS);
+            }
+            blocked(writer);
+            if(stale)a.data.put(setting+"cursor",1L);
+        }
+        drain();
+        if(stale)check(a.writes==0 && a.results.isEmpty(),"overwrote changed v2 snapshot");
+        else check(a.results.equals(Collections.singletonList(true)) && Favorites.contains(a.rows(),
+                split?"ct@"+CloudTvSession.OWNER+"@ct_library-only":site.key,split?"s2":"one"),"wrong v2 target");
+    }
+    static void matrix() throws Exception {
+        for(boolean drive:new boolean[]{true,false}){
+            new Checks().repeats(drive);
+            for(int change=0;change<=7;change++)new Checks().receipt(drive,change);
+            for(int change=0;change<=5;change++)new Checks().stale(drive,change);
+            new Checks().navigation(drive,true);
+            new Checks().navigation(drive,false);
+            new Checks().quota(drive);
+            new Checks().rollback(drive,false);
+            new Checks().rollback(drive,true);
+            Checks bad=new Checks();
+            bad.a.data.put(Prefs.FAVORITES,"broken");bad.tap(drive);drain();
+            bad.noSuccess("malformed storage");check("broken".equals(bad.a.rows()),"lost damaged data");
+        }
+        for(boolean loggedIn:new boolean[]{true,false}){
+            Checks c=new Checks();
+            c.a.account.profile=loggedIn ? MainActivity.profile(2) : MobileWebsiteDrives.empty();
+            c.tap(true);drain();c.noSuccess("wrong or absent file login");
+            check(c.a.writes==0,"account mismatch saved");
+        }
+        new Checks().failedLocal();
+        new Checks().identity();
+        new Checks().local(false);new Checks().local(true);
+        for(boolean split:new boolean[]{true,false})
+            for(boolean stale:new boolean[]{true,false})new Checks().v2(split,stale);
+    }
+    public static void main(String[] args) throws Exception {
+        base=args[0].equals("base");
+        try {
+            uiThread=ui.submit(()->android.os.Looper.getMainLooper().getThread()).get();
+            writer=WatchHistory.STORAGE_EXECUTOR.submit(Thread::currentThread).get();
+            for(int sdk:new int[]{23,24,35}){
+                android.os.Build.VERSION.SDK_INT=sdk;
+                for(boolean drive:new boolean[]{true,false}) new Checks().race(drive);
+                if(!base)matrix();
+            }
+            System.out.println("CT-102 "+args[0]+" checks passed: "+count);
+        } finally {
+            ui.shutdownNow();
+            java.lang.reflect.Field io=ViewingLibrary.class.getDeclaredField("IO");
+            io.setAccessible(true);
+            ((ScheduledExecutorService)io.get(null)).shutdownNow();
+        }
+    }
+}

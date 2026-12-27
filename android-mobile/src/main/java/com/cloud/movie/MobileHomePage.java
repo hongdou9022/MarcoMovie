@@ -3861,17 +3861,18 @@ final class MobileHomePage {
                 favCta.addView(favLbl);
                 MobileMotion.bindPress(favCta, 0.94f);
                 CloudSyncDialog.BooleanCallback scopedFavorite = selected -> {
+                    if (session != sActiveHeroSession.get()) return;
                     favIc.setIcon(selected ? MobileIcons.IC_HEART_FILLED : MobileIcons.IC_HEART);
                     favIc.setTint(selected ? 0xFFFF453A : Color.WHITE);
                     favLbl.setText(selected ? "已收藏" : "收藏");
                 };
                 MobileFavoriteScope.route(a, site, featured, null, scopedFavorite);
                 favCta.setOnClickListener(
-                        v -> MobileFavoriteScope.route(a, site, featured, () ->
-                                CloudSyncDialog.toggleFavoriteWithTombstone(
+                        v -> MobileFavoriteScope.route(a, site, featured, () -> session == sActiveHeroSession.get(),
+                                (scope, bound) -> CloudSyncDialog.toggleFavoriteWithTombstone(
                                         a,
-                                        site.key,
-                                        featured,
+                                        site,
+                                        featured, scope, bound,
                                         faved -> {
                                             favIc.setIcon(
                                                     faved

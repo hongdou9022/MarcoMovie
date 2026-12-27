@@ -1069,6 +1069,7 @@ final class PersonalNetdiskBrowser {
         final MobileTheme.Palette p = MobileTheme.of(a);
         final PersonalNetdiskLibrary library = new PersonalNetdiskLibrary(NetdiskStore.personalStore(a), null, null);
         final BrowserPagingState state = new BrowserPagingState();
+        final Map<PersonalNetdiskLibrary.CloudItem, MobileIcons.IconView> hearts = new LinkedHashMap<>();
         final AtomicInteger loadSeq = new AtomicInteger(0);
 
         FrameLayout root = new MainActivity.GlassFreezeFrameLayout(a, a.glassFreezeController);
@@ -1263,6 +1264,7 @@ final class PersonalNetdiskBrowser {
                     }
 
                     listBody.removeAllViews();
+                    hearts.clear();
                     if (state.shouldShowFullScreenError()) {
                         LinearLayout errBox = a.vertical();
                         errBox.setGravity(Gravity.CENTER_HORIZONTAL);
@@ -1314,6 +1316,7 @@ final class PersonalNetdiskBrowser {
 
                     LinearLayout card = a.vertical();
                     card.setBackground(MobileTheme.cardBg(a, 16));
+                    final java.util.Set<String> favorites = Favorites.keys(a.prefs.getString(Prefs.FAVORITES, "[]"));
                     for (int i = 0; i < state.items.size(); i++) {
                         final PersonalNetdiskLibrary.CloudItem item = state.items.get(i);
                         if (i > 0) {
@@ -1364,35 +1367,27 @@ final class PersonalNetdiskBrowser {
                         if (!item.directory) {
                             String siteKey =
                                     PersonalNetdiskLibrary.siteKeyFor(provider, item.accountId);
-                            final boolean isFav =
-                                    Favorites.contains(
-                                            a.prefs.getString(Prefs.FAVORITES, "[]"),
-                                            siteKey,
-                                            item.canonicalPlayId());
+                            String key = siteKey + "\n" + item.canonicalPlayId();
+                            boolean isFav = favorites.contains(key);
                             FrameLayout favBtn = new FrameLayout(a);
                             favBtn.setBackground(MobileTheme.subtleBg(a, 999));
-                            favBtn.addView(
-                                    MobileIcons.create(
-                                            a,
-                                            isFav
-                                                    ? MobileIcons.IC_HEART_FILLED
-                                                    : MobileIcons.IC_HEART,
-                                            15f,
-                                            isFav ? p.danger : p.textSecondary),
-                                    new FrameLayout.LayoutParams(
-                                            a.dp(15), a.dp(15), Gravity.CENTER));
+                            MobileIcons.IconView heart = MobileIcons.create(a,
+                                    isFav ? MobileIcons.IC_HEART_FILLED : MobileIcons.IC_HEART,
+                                    15f, isFav ? p.danger : p.textSecondary);
+                            hearts.put(item, heart);
+                            favBtn.addView(heart, new FrameLayout.LayoutParams(a.dp(15), a.dp(15), Gravity.CENTER));
                             MobileMotion.bindPress(favBtn, 0.90f);
-                            favBtn.setOnClickListener(
-                                    v -> {
-                                        String next =
-                                                Favorites.toggle(
-                                                        a.prefs.getString(Prefs.FAVORITES, "[]"),
-                                                        siteKey,
-                                                        item.toVideo());
-                                        a.prefs.edit().putString(Prefs.FAVORITES, next).apply();
-                                        a.toast(isFav ? "已取消收藏" : "已收藏（绑定当前网盘账号）");
-                                        renderList[0].run();
-                                    });
+                            favBtn.setOnClickListener(v -> {
+                                if (!provider.equals(item.provider) || hearts.get(item) != heart) return;
+                                CloudSyncDialog.togglePersonalFavorite(a, item,
+                                        () -> hearts.containsKey(item) && stack.get(stack.size() - 1) == cur, selected -> {
+                                    // Pagination may have re-bound the same file while the writer was busy.
+                                    MobileIcons.IconView current = hearts.get(item);
+                                    current.setIcon(selected ? MobileIcons.IC_HEART_FILLED : MobileIcons.IC_HEART);
+                                    current.setTint(selected ? p.danger : p.textSecondary);
+                                    a.toast(selected ? "已收藏（绑定当前网盘账号）" : "已取消收藏");
+                                });
+                            });
                             LinearLayout.LayoutParams flp =
                                     new LinearLayout.LayoutParams(a.dp(32), a.dp(32));
                             flp.leftMargin = a.dp(8);

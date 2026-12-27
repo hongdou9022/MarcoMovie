@@ -4875,43 +4875,33 @@ final class MobileDetailScreen {
                 view -> {
                     final Cms.Site targetSite = activeSiteRef[0];
                     final Cms.Video targetVideo = activeVideoRef[0];
-                    MobileFavoriteScope.route(a, targetSite, targetVideo, () -> {
-                    if (targetSite != activeSiteRef[0] || targetVideo != activeVideoRef[0]) return;
-                    String current = a.prefs.getString(Prefs.FAVORITES, "[]");
-                    boolean wasFavorite = Favorites.contains(current, targetSite.key, targetVideo.id);
-                    if (!wasFavorite && Favorites.read(current).size() >= Favorites.LIMIT) {
-                        a.toast("收藏已满 " + Favorites.LIMIT + " 部，请先取消部分收藏");
-                        return;
-                    }
-                    CloudSyncDialog.toggleFavoriteWithTombstone(
-                            a,
-                            targetSite.key,
-                            targetVideo,
-                            faved -> {
-                                favIcon.setIcon(
-                                        faved ? MobileIcons.IC_HEART_FILLED : MobileIcons.IC_HEART);
-                                watch.favorite(faved);
-                                favIcon.setTint(faved ? 0xFFFF453A : ceramicInk);
+                    MobileFavoriteScope.route(a, targetSite, targetVideo,
+                            () -> targetSite == activeSiteRef[0] && targetVideo == activeVideoRef[0],
+                            (scope, bound) -> CloudSyncDialog.toggleFavoriteWithTombstone(
+                                a, targetSite, targetVideo, scope, bound,
+                                faved -> {
+                                    favIcon.setIcon(
+                                            faved ? MobileIcons.IC_HEART_FILLED : MobileIcons.IC_HEART);
+                                    watch.favorite(faved);
+                                    favIcon.setTint(faved ? 0xFFFF453A : ceramicInk);
+                                    MobileMotion.popBounce(favIcon);
+                                    if (faved) {
+                                        MobileFavoritePostcard.show(
+                                                a,
+                                                targetVideo.title,
+                                                targetVideo.poster,
+                                                MobileFavoritePostcard.peekBitmapFromView(posterHook));
+                                    } else {
+                                        MobileFavoritePostcard.dismissActive();
+                                        a.toast("已取消收藏");
+                                    }
+                                }),
+                            selected -> {
+                                favIcon.setIcon(selected ? MobileIcons.IC_HEART_FILLED : MobileIcons.IC_HEART);
+                                watch.favorite(selected);
+                                favIcon.setTint(selected ? 0xFFFF453A : ceramicInk);
                                 MobileMotion.popBounce(favIcon);
-                                if (faved) {
-                                    MobileFavoritePostcard.show(
-                                            a,
-                                            targetVideo.title,
-                                            targetVideo.poster,
-                                            MobileFavoritePostcard.peekBitmapFromView(posterHook));
-                                } else {
-                                    MobileFavoritePostcard.dismissActive();
-                                    if (wasFavorite) a.toast("已取消收藏");
-                                    else a.toast("未能加入收藏，请检查收藏数量");
-                                }
                             });
-                    }, selected -> {
-                        if (targetSite != activeSiteRef[0] || targetVideo != activeVideoRef[0]) return;
-                        favIcon.setIcon(selected ? MobileIcons.IC_HEART_FILLED : MobileIcons.IC_HEART);
-                        watch.favorite(selected);
-                        favIcon.setTint(selected ? 0xFFFF453A : ceramicInk);
-                        MobileMotion.popBounce(favIcon);
-                    });
                 });
 
         final TvSearchContext recoverCtx =

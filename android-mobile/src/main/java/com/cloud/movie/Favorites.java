@@ -116,34 +116,39 @@ final class Favorites {
         return parseCached(raw).keys.contains(site + "\n" + id);
     }
 
+    static Set<String> keys(String raw) {
+        return parseCached(raw).keys;
+    }
+
+    static Entry entry(String site, Cms.Video video) {
+        Entry e = new Entry();
+        e.site = site;
+        e.id = video.id;
+        e.title = video.title;
+        e.poster = video.poster;
+        e.doubanId = video.doubanId;
+        e.mediaYear = video.year;
+        return e;
+    }
+
+    // Change exactly one key. Re-encoding every row as an Entry would discard
+    // projection metadata (including cloudMedia) and truncate larger projections.
     static String toggle(String raw, String site, Cms.Video video) {
-        List<Entry> list = read(raw);
-        boolean removed = false;
-        for (Iterator<Entry> it = list.iterator(); it.hasNext(); ) {
-            Entry cur = it.next();
-            if (cur.site.equals(site) && cur.id.equals(video.id)) {
-                it.remove();
-                removed = true;
+        try {
+            JSONArray rows = new JSONArray(raw == null || raw.isEmpty() ? "[]" : raw);
+            if (contains(raw, site, video.id)) {
+                int index = unique(rows, site, video.id);
+                if (index < 0) return raw;
+                rows.remove(index);
+                return rows.toString();
             }
+            if (keys(raw).size() >= LIMIT) return raw;
+            JSONArray out = new JSONArray().put(entry(site, video).json());
+            for (int i = 0; i < rows.length(); i++) out.put(rows.get(i));
+            return out.toString();
+        } catch (JSONException malformed) {
+            return raw;
         }
-        if (!removed) {
-            if (list.size() >= LIMIT) return raw;
-            Entry e = new Entry();
-            e.site = site;
-            e.id = video.id;
-            e.title = video.title;
-            e.poster = video.poster;
-            e.doubanId=video.doubanId;
-            e.mediaYear=video.year;
-            list.add(0, e);
-        }
-        JSONArray out = new JSONArray();
-        for (int i = 0; i < Math.min(LIMIT, list.size()); i++)
-            try {
-                out.put(list.get(i).json());
-            } catch (Exception ignored) {
-            }
-        return out.toString();
     }
 
     private static int unique(JSONArray rows, String site, String id) {
