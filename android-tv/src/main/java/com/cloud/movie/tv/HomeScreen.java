@@ -23,6 +23,8 @@ final class HomeScreen {
     static final long HERO_CROSSFADE_DURATION_MS = 360L;
     static final long HERO_FOCUS_DEBOUNCE_MS = 180L;
     static final long LIBRARY_HOME_BUDGET_MS = 14_000L;
+    // Checked only on a later return. Manual retry never waits for this cooldown.
+    private static final long LIBRARY_RETURN_RETRY_MS = 30_000L;
     static final long LIBRARY_HOME_VIDEOS_PROBE_MS = 4_000L;
     static final long LIBRARY_CATEGORY_BUDGET_MS = 14_000L;
     static final long LIBRARY_SILENT_REFRESH_BUDGET_MS = 10_000L;
@@ -54,6 +56,7 @@ final class HomeScreen {
     static final float[] BOTTOM_FEATHER_POSITIONS = HeroBackdropStageView.BOTTOM_FEATHER_POSITIONS;
     static final float[] BOTTOM_FEATHER_ALPHAS = HeroBackdropStageView.BOTTOM_FEATHER_ALPHAS;
     final MainActivity a;
+    private final MainActivity.Screen owner;
     Cms.Site site;
     final int COLUMNS;
     final float navScale;
@@ -158,6 +161,8 @@ final class HomeScreen {
     Runnable pendingGrid;
     Runnable pendingTabSwitch;
     private Runnable pendingAutoOpenLibrary;
+    private boolean awaitingLibraryOpen;
+    private long retryLibraryAtMs;
     private java.util.concurrent.ScheduledFuture<?> activeLoadWatchdog;
 
     private void replaceLoadWatchdog(java.util.concurrent.ScheduledFuture<?> next) {
@@ -221,6 +226,7 @@ final class HomeScreen {
 
     HomeScreen(MainActivity activity, Cms.Site selected) {
         a = activity;
+        owner = a.current;
         site = selected;
         navScale = Prefs.clampNavScale(a.prefs.getInt(Prefs.NAV_SCALE_PERCENT, 100)) / 100f;
         COLUMNS =
@@ -950,7 +956,10 @@ final class HomeScreen {
     }
 
     boolean active() {
-        return ticket == a.generation && !a.isFinishing();
+        return ticket == a.generation && !a.isFinishing()
+                && owner != null && a.current == owner && owner.home
+                && (retainedRoot == null
+                        || (owner.retainedHome == this && owner.homeState == state));
     }
 
     static final class StartupCache {
@@ -1322,6 +1331,12 @@ final class HomeScreen {
                         "加载更多",
                         "home-load-more",
                         () -> {
+                            if (!active()) return;
+                            if (!currentLibrary()) {
+                                // Re-resolve through the signed-in website, never reuse an old Site.
+                                a.open(new MainActivity.Screen(a::home), false);
+                                return;
+                            }
                             if (snapshot == null
                                     || (snapshot.recommendationsPending
                                             && state.category.isEmpty())) {
@@ -1486,7 +1501,12 @@ final class HomeScreen {
         retainedFontScale = a.getResources().getConfiguration().fontScale;
         retainedEngineEpoch = a.engineEpoch;
         retainedAppearance = appearance();
-        if (a.current != null) a.current.retainedHome = this;
+        if (owner != null && owner == a.current) {
+            owner.retainedHome = this;
+            // An explicit selection opens contentHome(site). A later rebuild must look up
+            // the selected site again, even if a replacement catalog kept the same key.
+            owner.render = a::home;
+        }
         if (a.isTvDevice()) {
             SourcePicker.prewarmForHomeIdle(a);
             CatalogScreen.prewarmTvHistoryOnIdle(a);
@@ -1596,6 +1616,7 @@ final class HomeScreen {
     }
 
     private void cancelPendingAutoOpenSourceLibrary() {
+        awaitingLibraryOpen = false;
         if (pendingAutoOpenLibrary != null) {
             a.ui.removeCallbacks(pendingAutoOpenLibrary);
             pendingAutoOpenLibrary = null;
@@ -1606,7 +1627,9 @@ final class HomeScreen {
         cancelPendingAutoOpenSourceLibrary();
         if (!active() || !isSourceLibrarySectionVisible() || site == null) return;
         if (libraryAction != null) libraryAction.setVisibility(View.GONE);
-        if (snapshot == null) {
+        // Keep an unstarted deferred open across occlusion, even if its Runnable expires.
+        awaitingLibraryOpen = true;
+        if (snapshot == null && more.getVisibility() != View.VISIBLE) {
             status.setText("正在加载片单…");
             status.setVisibility(View.VISIBLE);
             if (a.current != null && a.current.focus == null) {
@@ -1634,8 +1657,10 @@ final class HomeScreen {
                             if (pendingAutoOpenLibrary == this) pendingAutoOpenLibrary = null;
                             return;
                         }
-                        if (busy || (snapshot != null && state.ready)) {
-                            if (pendingAutoOpenLibrary == this) pendingAutoOpenLibrary = null;
+                        if (pendingAutoOpenLibrary != this) return;
+                        if (busy || state.ready || more.hasFocus()
+                                || !shouldAutoExpandCurrentLibrary()) {
+                            cancelPendingAutoOpenSourceLibrary();
                             return;
                         }
                         if (hasModalDialogOpen()) {
@@ -1648,7 +1673,7 @@ final class HomeScreen {
                             a.ui.postDelayed(this, 350L);
                             return;
                         }
-                        if (pendingAutoOpenLibrary == this) pendingAutoOpenLibrary = null;
+                        cancelPendingAutoOpenSourceLibrary();
                         performOpenSourceLibrary();
                     }
                 };
@@ -1657,23 +1682,26 @@ final class HomeScreen {
     }
 
     private void triggerAutoOpenSourceLibraryNow() {
-        if (pendingAutoOpenLibrary == null) return;
+        if (pendingAutoOpenLibrary == null || hasModalDialogOpen()) return;
         cancelPendingAutoOpenSourceLibrary();
-        if (!active() || busy || !isSourceLibrarySectionVisible()) return;
-        if (snapshot != null && state.ready) return;
+        if (!active() || busy || state.ready || more.hasFocus()
+                || !shouldAutoExpandCurrentLibrary()) return;
         performOpenSourceLibrary();
     }
 
     private void performOpenSourceLibrary() {
-        if (!active() || busy) return;
+        if (busy || !active()) return;
+        if (more.getVisibility() == View.VISIBLE) {
+            retryLibraryAtMs = android.os.SystemClock.elapsedRealtime() + LIBRARY_RETURN_RETRY_MS;
+        }
         if (libraryAction != null) {
             if (libraryAction.hasFocus()) source.requestFocus();
             libraryAction.setVisibility(View.GONE);
         }
         updateFilterToggle();
         wireNavigation();
-        if (snapshot == null || snapshot.recommendationsPending) loadHome();
-        else if (!state.ready && !state.category.isEmpty()) loadCategory(true);
+        if (snapshot != null && !state.ready && !state.category.isEmpty()) loadCategory(true);
+        else if (snapshot == null || snapshot.recommendationsPending) loadHome();
         else refreshHomeSilently();
     }
 
@@ -1908,6 +1936,7 @@ final class HomeScreen {
         pendingFocus = null;
 
         this.site = nextSite;
+        retryLibraryAtMs = 0L;
         this.snapshot = null;
         this.state = new State(nextSite.key);
         this.state.engineEpoch = a.engineEpoch;
@@ -2023,15 +2052,18 @@ final class HomeScreen {
     }
 
     void refreshHomeSilently() {
-        final int token = request;
+        if (busy || !ensureCurrentLibrary()) return;
+        final int token = ++request;
+        final int reqGeneration = ticket;
         final Cms.Site reqSite = site;
-        if (reqSite == null) return;
+        a.loadingGuard.claim(reqSite.key, reqGeneration, token);
         final long silentStartNs = a.beginColdStartupTask("silent_refresh");
         RequestScope.submit(
                 a.worker,
                 () -> {
                     RequestScope.configureSearchBudget(LIBRARY_SILENT_REFRESH_BUDGET_MS, true);
                     try {
+                        if (!a.loadingGuard.isOwner(reqSite.key, reqGeneration, token)) return;
                         commitLoadingSite(a, reqSite.key);
                         SourceEngine engine = libraryEngine(reqSite);
                         String raw = libraryHome(engine);
@@ -2077,7 +2109,6 @@ final class HomeScreen {
                         final Snapshot fresh =
                                 new Snapshot(list.videos, categories, skip, list.pageCount);
                         fresh.filterSchema = raw;
-                        writeDiskSnapshot(a, reqSite.key, fresh);
                         a.ui.post(
                                 () -> {
                                     final Runnable applySilentRefresh =
@@ -2086,12 +2117,9 @@ final class HomeScreen {
 
                                                 @Override
                                                 public void run() {
-                                                    if (!active()
-                                                            || snapshot == null
-                                                            || reqSite != site) {
-                                                        a.homeData.put(reqSite.key, fresh);
+                                                    if (snapshot == null
+                                                            || !acceptsLibraryResult(token, reqSite))
                                                         return;
-                                                    }
                                                     if (a.isTvDevice()
                                                             && deferCount < 12
                                                             && (navigationBusy
@@ -2103,10 +2131,10 @@ final class HomeScreen {
                                                         return;
                                                     }
                                                     a.homeData.put(reqSite.key, fresh);
+                                                    a.worker.execute(() ->
+                                                            writeDiskSnapshot(a, reqSite.key, fresh));
                                                     boolean onDefaultTab =
                                                             !busy
-                                                                    && token == request
-                                                                    && state != null
                                                                     && (state.category == null
                                                                             || state.category
                                                                                     .isEmpty())
@@ -2154,7 +2182,7 @@ final class HomeScreen {
                                 });
                     } catch (Throwable ignored) {
                     } finally {
-                        commitLoadingSite(a, "");
+                        a.ui.post(() -> releaseLoadingSite(reqSite, reqGeneration, token));
                         a.endColdStartupTask("silent_refresh", silentStartNs, 0L);
                     }
                 });
@@ -2262,26 +2290,123 @@ final class HomeScreen {
         return values;
     }
 
-    /** Reattach the exact home tree after detail/playback, without a catalogue request. */
+    private boolean acceptsLibraryResult(int token, Cms.Site requested) {
+        return token == request && requested == site && ensureCurrentLibrary();
+    }
+
+    private boolean ensureCurrentLibrary() {
+        if (!active()) return false;
+        if (currentLibrary()) return true;
+        // Credentials can invalidate engines without navigating away from this exact page.
+        // Only settle this page's spinner. A new page or request must never be touched.
+        releaseLoadingSite(site, ticket, request);
+        request++;
+        replaceLoadWatchdog(null);
+        busy = false;
+        state.categoryFailed = true;
+        if (libraryAction != null) libraryAction.setVisibility(View.GONE);
+        showLibraryRetry("片库来源已更新，请重新加载");
+        wireNavigation();
+        return false;
+    }
+
+    private void releaseLoadingSite(Cms.Site requested, int page, int token) {
+        if (a.loadingGuard.releaseIfOwner(requested.key, page, token)) {
+            a.prefs.edit().putString(Prefs.LOADING_SITE, "").apply();
+        }
+    }
+
+    private boolean currentLibrary() {
+        return owner != null
+                && a.current == owner
+                && owner.home
+                && owner.retainedHome == this
+                && owner.homeState == state
+                && state != null
+                && site != null
+                && site.key.equals(state.site)
+                && state.engineEpoch == a.engineEpoch
+                && site.key.equals(a.prefs.getString(Prefs.SELECTED_SITE, ""))
+                && CloudTvManagedSites.managed(a, site)
+                && TvWebsiteSources.valid(a, site);
+    }
+
+    // The TV stage can block focus or detach a retained root while settings is on top.
+    private boolean retainedAction(View action) {
+        if (action == null || !action.isEnabled() || !action.isFocusable()) return false;
+        for (View v = action; v != retainedRoot; ) {
+            if (v.getVisibility() != View.VISIBLE || !(v.getParent() instanceof View)) return false;
+            v = (View) v.getParent();
+        }
+        return true;
+    }
+
+    private boolean canResumeLibrary() {
+        if (snapshot != state.snapshot || sourceLibraryHost == null) return false;
+        if (!isSourceLibrarySectionVisible()) {
+            return !busy && (retainedAction(personalHistory)
+                    || retainedAction(firstVisibleCuratedFocusTarget()));
+        }
+        if (!retainedAction(source)) return false;
+        if (state.ready && !busy) return snapshot != null;
+        if (status == null
+                || !isViewInside(status, sourceLibraryHost)
+                || more == null
+                || !more.isEnabled()
+                || !more.isFocusable()
+                || !isViewInside(more, sourceLibraryHost)) return false;
+        if (!state.ready && snapshot != null && state.category.isEmpty()
+                && !snapshot.recommendationsPending) return false;
+        if (busy) return activeLoadWatchdog != null && (snapshot != null || !state.ready);
+        if (retainedAction(libraryAction)) return true;
+        if (awaitingLibraryOpen) return shouldAutoExpandCurrentLibrary();
+        // A failed first request has no snapshot and does not set categoryFailed.
+        return retryLibraryAtMs != 0L && retainedAction(more)
+                && status.getVisibility() == View.VISIBLE;
+    }
+
+    /** Reattach a usable home. A cancelled page request cannot finish the retained loading UI. */
     boolean resume() {
         if (retainedRoot == null
-                || state == null
-                || (!state.ready
-                        && !(snapshot == null
-                                && libraryAction != null
-                                && libraryAction.getVisibility() == View.VISIBLE))
-                || busy
+                || retainedBody == null
+                || retainedScroll == null
+                || !isViewInside(retainedBody, retainedScroll)
+                || !isViewInside(retainedScroll, retainedRoot)
+                || a.isFinishing()
+                || a.isDestroyed()
+                || !currentLibrary()
+                || owner.explicitlySelectedHomeSite != null
                 || retainedWidth != a.windowWidth()
                 || retainedHeight != a.windowHeight()
                 || retainedFontScale != a.getResources().getConfiguration().fontScale
                 || retainedEngineEpoch != a.engineEpoch
                 || !appearance().equals(retainedAppearance)
-                || !site.key.equals(a.prefs.getString(Prefs.SELECTED_SITE, ""))) return false;
+                || !canResumeLibrary()) return false;
+        boolean interrupted = busy;
+        boolean waiting = awaitingLibraryOpen;
+        boolean recover = !state.ready && !waiting && !retainedAction(libraryAction)
+                && shouldAutoExpandCurrentLibrary()
+                && android.os.SystemClock.elapsedRealtime() >= retryLibraryAtMs
+                && !Objects.equals(owner.focus, more.getTag())
+                && !hasModalDialogOpen();
         if (a.isTvDevice()) {
             PlaybackControls.resetTvSessionSpeed();
         }
         a.preparePage(true);
-        replaceLoadWatchdog(null);
+        // preparePage cancels the Future. Leave its original deadline in force if a
+        // plugin ignores interruption and still holds the source gate.
+        if (interrupted) activeLoadWatchdog = null;
+        else replaceLoadWatchdog(null);
+        releaseLoadingSite(site, ticket, request);
+        cancelPendingAutoOpenSourceLibrary();
+        if (pendingTabSwitch != null) {
+            a.ui.removeCallbacks(pendingTabSwitch);
+            pendingTabSwitch = null;
+        }
+        pendingFocus = null;
+        pendingAutoLoadMoreOnSettle = false;
+        detachPendingAnchorLayoutListener();
+        pendingSwitchAnchor = null;
         ticket = a.generation;
         request++;
         cancelGrid();
@@ -2296,6 +2421,11 @@ final class HomeScreen {
         }
         boolean alreadyAttached = retainedRoot.isAttachedToWindow();
         a.presentRoot(retainedRoot, false);
+        if (interrupted) {
+            busy = false;
+            state.categoryFailed = state.ready || !state.category.isEmpty();
+            showLibraryRetry("片库加载已中断，请重试或切换其他线路");
+        }
         completeColdMovieShelf();
         historySection();
         boolean curatedFirstShelfRebuilt = false;
@@ -2416,17 +2546,13 @@ final class HomeScreen {
         }
         updateMore();
         updateFilterContinueButton();
-        if (curatedFirstShelfRebuilt
+        if (interrupted
+                || curatedFirstShelfRebuilt
                 || (appended && !(alreadyAttached && rows.size() >= 2))
                 || !a.isTvDevice()) {
             wireNavigation();
         }
-        if (shouldAutoExpandCurrentLibrary()
-                && !busy
-                && (snapshot == null
-                        || (!state.ready && !canRenderCachedCategory(state, snapshot)))) {
-            scheduleAutoOpenSourceLibrary();
-        }
+        if (waiting || recover) scheduleAutoOpenSourceLibrary();
         if (a.scroll != null) {
             int sy = a.scroll.getScrollY();
             if (a.homeDock != null) {
@@ -2564,7 +2690,7 @@ final class HomeScreen {
     }
 
     void loadHome() {
-        if (busy) return;
+        if (busy || !ensureCurrentLibrary()) return;
         final Cms.Site reqSite = site;
         if (reqSite == null) return;
         busy = true;
@@ -2573,6 +2699,7 @@ final class HomeScreen {
         if (more.hasFocus() && source.isShown()) source.requestFocus();
         more.setVisibility(View.GONE);
         final int reqGeneration = ticket;
+        cancelPendingAutoOpenSourceLibrary();
         final int token = ++request;
         a.loadingGuard.claim(reqSite.key, reqGeneration, token);
         if (a.prefs != null) {
@@ -2597,14 +2724,8 @@ final class HomeScreen {
                                     null);
                             a.ui.post(
                                     () -> {
-                                        if (a.loadingGuard.releaseIfOwner(
-                                                reqSite.key, reqGeneration, token)) {
-                                            a.prefs
-                                                    .edit()
-                                                    .putString(Prefs.LOADING_SITE, "")
-                                                    .apply();
-                                        }
-                                        if (!active() || token != request || reqSite != site)
+                                        releaseLoadingSite(reqSite, reqGeneration, token);
+                                        if (!acceptsLibraryResult(token, reqSite))
                                             return;
                                         showHomeFailure("线路响应超时，请重试或切换其他线路");
                                     });
@@ -2618,9 +2739,8 @@ final class HomeScreen {
                             workerThread.set(Thread.currentThread());
                             RequestScope.configureSearchBudget(LIBRARY_HOME_BUDGET_MS, true);
                             try {
-                                if (a.loadingGuard.isOwner(reqSite.key, reqGeneration, token)) {
-                                    commitLoadingSite(a, reqSite.key);
-                                }
+                                if (!a.loadingGuard.isOwner(reqSite.key, reqGeneration, token)) return;
+                                commitLoadingSite(a, reqSite.key);
                                 SourceEngine engine = libraryEngine(reqSite);
                                 String raw = libraryHome(engine);
                                 RequestScope.checkCurrent();
@@ -2636,10 +2756,8 @@ final class HomeScreen {
                                     navigation.recommendationsPending = true;
                                     a.ui.post(
                                             () -> {
-                                                if (!active()
-                                                        || token != request
-                                                        || reqSite != site
-                                                        || settled.get()) return;
+                                                if (settled.get()
+                                                        || !acceptsLibraryResult(token, reqSite)) return;
                                                 snapshot = navigation;
                                                 renderSnapshot();
                                                 status.setText("正在读取推荐…");
@@ -2691,32 +2809,21 @@ final class HomeScreen {
                                         new Snapshot(list.videos, categories, skip, list.pageCount);
                                 RequestScope.checkCurrent();
                                 result.filterSchema = raw;
-                                if ((!a.reduced
-                                                || deferPluginLibrary(
-                                                        a.isTvDevice() && !a.privateMode,
-                                                        false,
-                                                        reqSite))
-                                        && (reqSite.api == null
-                                                || !reqSite.api.contains("fixture.test"))) {
-                                    a.worker.execute(
-                                            () -> writeDiskSnapshot(a, reqSite.key, result));
-                                }
+                                boolean cache = (!a.reduced || deferPluginLibrary(
+                                                a.isTvDevice() && !a.privateMode, false, reqSite))
+                                        && (reqSite.api == null || !reqSite.api.contains("fixture.test"));
                                 watchdog.cancel(false);
                                 if (!settled.compareAndSet(false, true)) return;
                                 a.ui.post(
                                         () -> {
-                                            if (a.loadingGuard.releaseIfOwner(
-                                                    reqSite.key, reqGeneration, token)) {
-                                                a.prefs
-                                                        .edit()
-                                                        .putString(Prefs.LOADING_SITE, "")
-                                                        .apply();
-                                            }
-                                            if (!active() || token != request || reqSite != site)
+                                            releaseLoadingSite(reqSite, reqGeneration, token);
+                                            if (!acceptsLibraryResult(token, reqSite))
                                                 return;
                                             busy = false;
                                             snapshot = result;
                                             a.homeData.put(reqSite.key, result);
+                                            if (cache) a.worker.execute(() ->
+                                                    writeDiskSnapshot(a, reqSite.key, result));
                                             renderSnapshot();
                                         });
                             } catch (Throwable e) {
@@ -2725,14 +2832,8 @@ final class HomeScreen {
                                 AppLog.w("HomeScreen", "loadHome failed for " + reqSite.key, e);
                                 a.ui.post(
                                         () -> {
-                                            if (a.loadingGuard.releaseIfOwner(
-                                                    reqSite.key, reqGeneration, token)) {
-                                                a.prefs
-                                                        .edit()
-                                                        .putString(Prefs.LOADING_SITE, "")
-                                                        .apply();
-                                            }
-                                            if (!active() || token != request || reqSite != site)
+                                            releaseLoadingSite(reqSite, reqGeneration, token);
+                                            if (!acceptsLibraryResult(token, reqSite))
                                                 return;
                                             showHomeFailure(a.message(e));
                                         });
@@ -2744,12 +2845,17 @@ final class HomeScreen {
         submittedFuture.set(future);
     }
 
-    private void showHomeFailure(String message) {
-        busy = false;
+    private void showLibraryRetry(String message) {
+        retryLibraryAtMs = android.os.SystemClock.elapsedRealtime() + LIBRARY_RETURN_RETRY_MS;
         status.setVisibility(View.VISIBLE);
         status.setText(message);
         more.setText("重新加载");
         more.setVisibility(View.VISIBLE);
+    }
+
+    private void showHomeFailure(String message) {
+        busy = false;
+        showLibraryRetry(message);
         wireNavigation();
         if (a.isOwnModalDialogShowing()) return;
         if (pendingSwitchAnchor != null
@@ -6207,12 +6313,14 @@ final class HomeScreen {
     void choose(String category, boolean user) {
         if (category.equals(state.category) && (state.ready || busy)) return;
         a.cancelPageRequests();
+        cancelPendingAutoOpenSourceLibrary();
         replaceLoadWatchdog(null);
         request++;
         busy = false;
         state.categoryFailed = false;
         boolean categoryChanged = !state.category.equals(category);
         if (categoryChanged) {
+            retryLibraryAtMs = 0L;
             state.selectedFilters.clear();
             state.activeFilterNote = "";
             state.activeFilterLocalFallback = false;
@@ -6308,11 +6416,12 @@ final class HomeScreen {
     }
 
     void loadCategory(boolean first) {
-        if (busy || snapshot == null) return;
+        if (busy || snapshot == null || !ensureCurrentLibrary()) return;
         final Cms.Site reqSite = site;
         if (reqSite == null) return;
         String category = state.category.isEmpty() ? snapshot.skip : state.category;
         if (category.isEmpty()) return;
+        cancelPendingAutoOpenSourceLibrary();
         busy = true;
         state.categoryFailed = false;
         int token = ++request;
@@ -6368,14 +6477,11 @@ final class HomeScreen {
                                                                     / 1_000_000L),
                                                     0L);
                                         }
-                                        if (!active() || token != request || reqSite != site)
+                                        if (!acceptsLibraryResult(token, reqSite))
                                             return;
                                         busy = false;
                                         state.categoryFailed = true;
-                                        status.setVisibility(View.VISIBLE);
-                                        status.setText("分类响应超时，请重试或切换其他线路");
-                                        more.setText("重新加载");
-                                        more.setVisibility(View.VISIBLE);
+                                        showLibraryRetry("分类响应超时，请重试或切换其他线路");
                                         wireNavigation();
                                         if (pendingSwitchAnchor != null
                                                 && pendingSwitchAnchor.canApplyFocus(
@@ -6525,9 +6631,7 @@ final class HomeScreen {
                                         () -> {
                                             final Runnable applyLoadedPage =
                                                     () -> {
-                                                        if (!active()
-                                                                || token != request
-                                                                || reqSite != site) {
+                                                        if (!acceptsLibraryResult(token, reqSite)) {
                                                             if (traceLoadMore) {
                                                                 a.logHomePerfBg(
                                                                         "load_more",
@@ -6661,14 +6765,11 @@ final class HomeScreen {
                                                                         / 1_000_000L),
                                                         0L);
                                             }
-                                            if (!active() || token != request || reqSite != site)
+                                            if (!acceptsLibraryResult(token, reqSite))
                                                 return;
                                             busy = false;
                                             state.categoryFailed = true;
-                                            status.setVisibility(View.VISIBLE);
-                                            status.setText(a.message(e));
-                                            more.setText("重新加载");
-                                            more.setVisibility(View.VISIBLE);
+                                            showLibraryRetry(a.message(e));
                                             wireNavigation();
                                             if (pendingSwitchAnchor != null
                                                     && pendingSwitchAnchor.canApplyFocus(
@@ -6784,6 +6885,7 @@ final class HomeScreen {
         if (target == null) return;
         pendingFocus = null;
         final View card = target;
+        final int epoch = gridEpoch;
         if (card.isLaidOut()) card.requestFocus();
         else
             card.addOnLayoutChangeListener(
@@ -6799,7 +6901,8 @@ final class HomeScreen {
                                 int or,
                                 int ob) {
                             v.removeOnLayoutChangeListener(this);
-                            if (active() && v.isAttachedToWindow()) v.requestFocus();
+                            if (!active() || epoch != gridEpoch) return;
+                            if (v.isAttachedToWindow()) v.requestFocus();
                             if (pendingGrid == null) updateMore();
                         }
                     });
@@ -9289,9 +9392,12 @@ final class HomeScreen {
 
     /** Late home data must not pull focus back once the user has moved it (dock, account panel). */
     void restoreFocus() {
+        final int page = ticket;
+        final long selection = sourceSwitchSerial;
         a.ui.post(
                 () -> {
-                    if (!active() || a.current == null) return;
+                    if (!active() || page != ticket || selection != sourceSwitchSerial
+                            || hasModalDialogOpen()) return;
                     if (pendingSwitchAnchor != null && pendingSwitchAnchor.userMovedFocus) {
                         return;
                     }
