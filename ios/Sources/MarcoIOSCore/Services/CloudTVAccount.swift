@@ -64,10 +64,10 @@ public actor CloudTVAccount {
     public var origin: String? { current?.base }
     public var username:String? {current?.username}
     public var owner:String? {current.map{SHA256.hash(data:Data(($0.base+"\n"+$0.id).utf8)).map{String(format:"%02x",$0)}.joined()}}
-    private func save(_ value:Session?){current=value;if let v=value {do{try CloudTVVault.save(try JSONEncoder().encode(v),"session")}catch{CloudTVVault.erase("session")}}
+    private func save(_ value:Session?, expired:Bool = false){current=value;if let v=value {do{try CloudTVVault.save(try JSONEncoder().encode(v),"session")}catch{CloudTVVault.erase("session")}}
         else {
             CloudTVVault.erase("session")
-            CloudTVScope.shared.activate(nil)
+            CloudTVScope.shared.activate(nil, expired: expired)
             DispatchQueue.main.async { NotificationCenter.default.post(name: .cloudTVSessionChanged, object: nil) }
         }}
     private static func base(_ raw:String)throws->URL {guard var u=URLComponents(string:raw.trimmingCharacters(in:.whitespacesAndNewlines)),
@@ -107,7 +107,7 @@ public actor CloudTVAccount {
             guard let a=v["accessToken"] as? String,let f=v["refreshToken"] as? String else{throw CloudTVError.invalid};var next=s;next.access=a;next.refresh=f;return next}}
             guard let task=refreshing else{throw CloudTVError.unauthorized}
             do{fresh=try await task.value;guard g==generation else{throw CloudTVError.accountChanged};if current?.access == s.access { save(fresh);refreshing=nil }}
-            catch{if g==generation{refreshing=nil;if case CloudTVError.status(let code)=error, [401,403].contains(code){generation+=1;save(nil)}};throw error}}
+            catch{if g==generation{refreshing=nil;if case CloudTVError.status(let code)=error, [401,403].contains(code){generation+=1;save(nil, expired:true)}};throw error}}
         let again=try await Self.send(fresh.base,path,method,payload,fresh.access,etag,matching,schema:schema);guard g==generation else{throw CloudTVError.accountChanged};return again
     }
     func request(owner expected: String, path: String, method: String = "GET",

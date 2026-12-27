@@ -101,3 +101,37 @@ public struct CloudTVLiveBookmark: Codable, Sendable {
         return try? JSONDecoder().decode(Self.self, from: data)
     }
 }
+
+public enum CloudTVLiveEmpty: Equatable, Sendable {
+    case guest, expired, member, manual, loading, failed, filtered
+
+    public static func resolve(privateSpace: Bool, owner: String?, expired: Bool,
+                               sources: Bool, loading: Bool, failed: Bool) -> Self {
+        if sources { return loading ? .loading : (failed ? .failed : .filtered) }
+        if privateSpace { return .manual }
+        if owner != nil { return .member }
+        return expired ? .expired : .guest
+    }
+
+    public var message: String {
+        switch self {
+        case .guest: return "暂无直播源。登录后可获取网站直播，也可以在右上角添加自己的 M3U 或 TXT。"
+        case .expired: return "CloudTV 登录已失效，请重新登录以获取网站直播。"
+        case .member: return "当前账号暂无可用直播源。可刷新网站线路，或在右上角添加自己的直播源。"
+        case .manual: return "隐私空间暂无直播源。可添加自己的 M3U 或 TXT。"
+        case .loading: return "正在加载直播频道…"
+        case .failed: return "直播列表加载失败，请检查网络或切换直播源。"
+        case .filtered: return "当前直播源暂无可见频道。可切换直播源、重新测速或取消隐藏失效频道。"
+        }
+    }
+    public var action: String? {
+        switch self {
+        case .guest: return "登录 CloudTV"
+        case .expired: return "重新登录"
+        case .member: return "账号与网站线路"
+        case .manual, .filtered: return "管理直播源"
+        case .failed: return "重新加载"
+        case .loading: return nil
+        }
+    }
+}

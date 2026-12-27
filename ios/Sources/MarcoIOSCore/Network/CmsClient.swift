@@ -4654,6 +4654,36 @@ public final class CmsClient: @unchecked Sendable {
 
     /// Returns `true` when `text` is a syntactically valid MacCMS JSON or XML search response
     /// representing an authoritative empty result (so callers skip redundant `ac=` fallback retries).
+    static func checkedSearchListing(_ body: String, site: CmsSite) throws -> [CmsVideo] {
+        guard site.subscriptionId.hasPrefix(CloudTVScope.prefix) else {
+            return try CmsParser.parseListing(body).videos
+        }
+        let input = body.trimmingCharacters(in: CharacterSet.whitespacesAndNewlines.union(CharacterSet(charactersIn: "\u{FEFF}")))
+        if input.hasPrefix("<") {
+            guard isValidEmptyCmsSearchPayload(input) else { throw MarcoError.invalidFormat("搜索返回了非列表页面") }
+        } else {
+            let text = ConfigDecoder.stripJsonComments(input)
+            guard let dictionary = try JSONSerialization.jsonObject(with: Data(text.utf8)) as? [String:Any] else {
+                throw MarcoError.invalidFormat("无效的搜索响应")
+            }
+            let detail = dictionary["data"] as? [String:Any]
+            let fields: [Any?] = [dictionary["msg"], dictionary["message"], dictionary["error"], detail?["msg"]]
+            let message = fields.compactMap { $0 as? String }.joined(separator: " ").lowercased()
+            if ["验证码", "人机验证", "captcha", "请先验证"].contains(where: { message.contains($0) }) {
+                throw SourceVerificationError.required(siteKey: site.key, siteName: site.name, message: "请先完成片源验证")
+            }
+            let code = dictionary["code"].map { String(describing: $0).lowercased() }
+            let status = dictionary["status"].map { String(describing: $0).lowercased() }
+            guard code.map({ ["0","1","200","ok","success"].contains($0) }) ?? true,
+                  status.map({ !["error","failed","fail","false","401","403","500"].contains($0) }) ?? true,
+                  (dictionary["success"] as? Bool) != false,
+                  !["失败","错误","无权限","禁止访问","error","denied"].contains(where: { message.contains($0) }),
+                  dictionary["list"] is [Any] || dictionary["data"] is [Any] || detail?["list"] is [Any]
+            else { throw MarcoError.invalidFormat("搜索未返回有效列表") }
+        }
+        return try CmsParser.parseListing(input).videos
+    }
+
     public static func isValidEmptyCmsSearchPayload(_ text: String) -> Bool {
         var trimmed = text
         while trimmed.hasPrefix("\u{FEFF}") {
@@ -4715,6 +4745,9 @@ public final class CmsClient: @unchecked Sendable {
         do {
             let outcome = try await performSearch(site: site, trimmed: trimmed, page: page, storage: storage)
             let elapsedMs = max(0.0, Date().timeIntervalSince(startedAt) * 1000.0)
+            if !outcome.succeeded && site.subscriptionId.hasPrefix(CloudTVScope.prefix) {
+                throw MarcoError.invalidFormat("片源未返回有效的搜索结果")
+            }
             latencyTracker.record(siteKey: site.key, latencyMs: elapsedMs, succeeded: outcome.succeeded)
             return outcome.videos
         } catch {
@@ -4777,7 +4810,7 @@ public final class CmsClient: @unchecked Sendable {
                     ),
                     fallbackHash: siteBundleHash
                 )
-                return (try CmsParser.parseListing(raw).videos, true)
+                return (try Self.checkedSearchListing(raw, site: site), true)
             }
             let raw = CatpawSourceHost.rewriteLoopbackToDurableCatpaw(
                 try await catpawHost.callEndpoint(
@@ -4790,7 +4823,7 @@ public final class CmsClient: @unchecked Sendable {
                 ),
                 fallbackHash: siteBundleHash
             )
-            return (try CmsParser.parseListing(raw).videos, true)
+            return (try Self.checkedSearchListing(raw, site: site), true)
         }
         if site.isPythonSource {
             if !site.isEffectivelyPrivate, let storage = storage {
@@ -4855,7 +4888,7 @@ public final class CmsClient: @unchecked Sendable {
                 }
                 return (videos, true)
             } catch {
-                if error is CancellationError { throw error }
+                if error is CancellationError || error is SourceVerificationError { throw error }
                 if site.isWoggNetdiskSource,
                    let woggResults = try? await woggNetdiskSource.searchContent(site: site, keyword: trimmed, page: page).videos,
                    !woggResults.isEmpty
@@ -4888,7 +4921,7 @@ public final class CmsClient: @unchecked Sendable {
                     return (fallbackResults, true)
                 }
             } catch {
-                if error is CancellationError { throw error }
+                if error is CancellationError || error is SourceVerificationError { throw error }
                 jarFallbackError = error
             }
         }
@@ -4899,7 +4932,7 @@ public final class CmsClient: @unchecked Sendable {
                 action: "search",
                 params: ["key": trimmed, "quick": false, "pg": max(1, page)]
             )
-            return (try CmsParser.parseListing(raw).videos, true)
+            return (try Self.checkedSearchListing(raw, site: site), true)
         }
         if let jarErr = jarFallbackError {
             throw Self.wrapHeuristicJarFallbackFailure(jarErr, site: site)
@@ -4912,7 +4945,7 @@ public final class CmsClient: @unchecked Sendable {
 
         if site.type == 4 {
             let body = try await fetchT4Text(site: site, params: ["wd": trimmed, "pg": "\(max(1, page))"])
-            return (try CmsParser.parseListing(body).videos, true)
+            return (try Self.checkedSearchListing(body, site: site), true)
         }
 
         let acOrder = (site.type == 0) ? ["videolist", "detail", "list"] : ["detail", "videolist", "list"]
@@ -4925,8 +4958,13 @@ public final class CmsClient: @unchecked Sendable {
             do {
                 body = try await fetchSiteApiText(from: url, site: site)
             } catch {
-                if error is CancellationError { throw error }
+                if error is CancellationError || error is SourceVerificationError { throw error }
                 continue
+            }
+            if site.subscriptionId.hasPrefix(CloudTVScope.prefix) {
+                do { return (try Self.checkedSearchListing(body, site: site), true) }
+                catch let verification as SourceVerificationError { throw verification }
+                catch { continue }
             }
             if let parsed = try? CmsParser.parseListing(body), !parsed.videos.isEmpty {
                 return (parsed.videos, true)

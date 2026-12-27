@@ -1,0 +1,106 @@
+// Copyright (C) 2026 Pilipala. SPDX-License-Identifier: GPL-3.0-only
+
+import XCTest
+@testable import MarcoIOSCore
+
+final class CloudTVSearchTests: XCTestCase {
+    private var site: CmsSite {
+        CmsSite(key: "sub::cloudtv-managed:a::ct_1", name: "示例", type: 1,
+                api: "https://fixture.invalid/api", subscriptionId: CloudTVScope.prefix + "a")
+    }
+
+    func testFailureAndVerificationWithRowsAreNotCacheableHits() throws {
+        let item = #"{"vod_id":"1","vod_name":"示例"}"#
+        XCTAssertEqual(try CmsClient.checkedSearchListing("{\"code\":1,\"list\":[\(item)]}", site: site).count, 1)
+        XCTAssertTrue(try CmsClient.checkedSearchListing(#"{"data":{"list":[]}}"#, site: site).isEmpty)
+        for raw in [#"{"code":200}"#, #"{"code":403,"list":[]}"#, #"{"success":false,"list":[]}"#,
+                    "{\"msg\":\"失败\",\"list\":[\(item)]}", "not json"] {
+            XCTAssertThrowsError(try CmsClient.checkedSearchListing(raw, site: site))
+        }
+        XCTAssertThrowsError(try CmsClient.checkedSearchListing(#"{"msg":"需要验证码","list":[]}"#, site: site)) {
+            XCTAssertTrue($0 is SourceVerificationError)
+        }
+    }
+
+    func testCacheExpiryAndAccountChanges() {
+        let scope = CloudTVScope.shared
+        let previous = scope.owner
+        defer { scope.activate(previous) }
+        scope.activate("a")
+        let context = CloudTVSearchContext()
+        var cache = CloudTVSearchCache()
+        let videos = [CmsVideo(id: "1", title: "标题")]
+        cache.store([], site: site, query: "标题", delay: 2, in: context, now: 10)
+        cache.store(videos, site: site, query: "标题", delay: -1, in: context, now: 10)
+        XCTAssertNil(cache.result(site, query: "标题", in: context, now: 11))
+        cache.store(videos, site: site, query: "标题", delay: 0, in: context, now: 10)
+        XCTAssertNil(cache.result(site, query: "不同", in: context, now: 11))
+        var changed = site
+        changed.api = "https://fixture.invalid/changed"
+        XCTAssertNil(cache.result(changed, query: "标题", in: context, now: 11))
+        XCTAssertEqual(cache.result(site, query: "标题", in: context, now: 189), videos)
+        XCTAssertNil(cache.result(site, query: "标题", in: context, now: 190))
+        cache.store(videos, site: site, query: "标题", delay: 1, in: context, now: 191)
+        scope.activate("b")
+        scope.activate("a")
+        XCTAssertNil(cache.result(site, query: "标题", in: context, now: 192))
+        XCTAssertNil(cache.result(site, query: "标题", in: CloudTVSearchContext(), now: 192))
+    }
+
+    func testCountersOnlyAverageSuccessfulResponses() {
+        var counts = CloudTVSearchStats.Counts()
+        counts.add(.failure, delay: 900)
+        counts.add(.timeout, delay: 2000)
+        XCTAssertNil(counts.meanMs)
+        counts.add(.hit, delay: 0)
+        counts.add(.empty, delay: 204)
+        XCTAssertEqual(counts.total, 4)
+        XCTAssertEqual(counts.successful, 2)
+        XCTAssertEqual(counts.hits, 1)
+        XCTAssertEqual(counts.meanMs, 102)
+    }
+
+    func testResetChecksRevisionAndCannotClearNewSamples() async throws {
+        let scope = CloudTVScope.shared
+        let previous = scope.owner
+        scope.activate("a")
+        let coordinator = NetworkPathTransitionCoordinator.shared
+        coordinator.resetForTesting(initialSnapshot: .init(isSatisfied: true, primaryInterfaceNames: ["fixture"]))
+        let name = UUID().uuidString
+        defer {
+            UserDefaults(suiteName: name)?.removePersistentDomain(forName: name)
+            coordinator.restoreLiveSamplingForTesting()
+            scope.activate(previous)
+        }
+        let stats = CloudTVSearchStats(suite: name)
+        let context = CloudTVSearchContext()
+        await stats.record(.empty, delay: 1, site: site, context: context)
+        let initial = await stats.rows([site], context: context)
+        let first = try XCTUnwrap(initial.first)
+        await stats.record(.timeout, delay: 0, site: site, context: context)
+        let rejected = await stats.reset(first)
+        XCTAssertFalse(rejected)
+        let next = await stats.rows([site], context: context)
+        let current = try XCTUnwrap(next.first)
+        XCTAssertEqual(current.counts?.total, 2)
+        let accepted = await stats.reset(current)
+        XCTAssertTrue(accepted)
+        let last = await stats.rows([site], context: context)
+        XCTAssertNil(last.first?.counts)
+    }
+
+    func testLiveEmptyStateKeepsPrivateSpaceIndependent() {
+        func resolve(_ owner: String? = nil, expired: Bool = false, privacy: Bool = false,
+                     sources: Bool = false, loading: Bool = false, failed: Bool = false) -> CloudTVLiveEmpty {
+            .resolve(privateSpace: privacy, owner: owner, expired: expired, sources: sources,
+                     loading: loading, failed: failed)
+        }
+        XCTAssertEqual(resolve(), .guest)
+        XCTAssertEqual(resolve("a"), .member)
+        XCTAssertEqual(resolve(expired: true), .expired)
+        XCTAssertEqual(resolve("a", expired: true, privacy: true), .manual)
+        XCTAssertEqual(resolve(sources: true), .filtered)
+        XCTAssertEqual(resolve(sources: true, failed: true), .failed)
+        XCTAssertNil(resolve(sources: true, loading: true).action)
+    }
+}

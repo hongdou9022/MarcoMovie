@@ -673,6 +673,7 @@ public final class SearchViewController: UIViewController,
     private var aiSuggestions: [AiSearchSuggestion] = []
     private var historyRevision: Int = 0
     private var searchEpoch: UInt64 = 0
+    private var resultCache = CloudTVSearchCache()
 
     private var searchTask: Task<Void, Never>?
     private var retryTasks: [String: Task<Void, Never>] = [:]
@@ -1907,9 +1908,9 @@ public final class SearchViewController: UIViewController,
     }
 
     private enum SiteSearchOutcome: Sendable {
-        case success(site: CmsSite, videos: [CmsVideo])
+        case success(site: CmsSite, videos: [CmsVideo], elapsed: Int)
         case verificationRequired(site: CmsSite, message: String)
-        case failed(site: CmsSite)
+        case failed(site: CmsSite, timeout: Bool)
     }
 
     nonisolated private static func withSiteSearchTimeout<T: Sendable>(
@@ -1952,17 +1953,14 @@ public final class SearchViewController: UIViewController,
                 let site = sites[nextIdx]
                 nextIdx += 1
                 group.addTask {
-                    let startedAt = Date()
-                    let network = CloudTVRoutes.network
+                    let startedAt = ProcessInfo.processInfo.systemUptime
                     do {
                         let found = try await Self.withSiteSearchTimeout(seconds: perSiteTimeoutSeconds) {
                             try await cmsClient.search(site: site, keyword: keyword, page: 1, storage: storage)
                         }
                         try Task.checkCancellation()
-                        if !found.isEmpty {
-                            CloudTVRoutes.record(.search, site:site, delay:Int(Date().timeIntervalSince(startedAt) * 1000), network:network)
-                        }
-                        return .success(site: site, videos: found)
+                        let delay = Int((ProcessInfo.processInfo.systemUptime - startedAt) * 1_000)
+                        return .success(site: site, videos: found, elapsed: delay)
                     } catch let verifyErr as SourceVerificationError {
                         return .verificationRequired(
                             site: site,
@@ -1973,10 +1971,12 @@ public final class SearchViewController: UIViewController,
                            let marcoErr = error as? MarcoError,
                            marcoErr == .networkFailure("单源搜索超时")
                         {
-                            let elapsedMs = max(0.0, Date().timeIntervalSince(startedAt) * 1000.0)
+                            let elapsedMs = max(0.0, (ProcessInfo.processInfo.systemUptime - startedAt) * 1000.0)
                             cmsClient.latencyTracker.record(siteKey: site.key, latencyMs: elapsedMs, succeeded: false)
                         }
-                        return .failed(site: site)
+                        let timeout = (error as? MarcoError) == .networkFailure("单源搜索超时")
+                            || (error as? URLError)?.code == .timedOut
+                        return .failed(site: site, timeout: timeout)
                     }
                 }
             }
@@ -2101,9 +2101,16 @@ public final class SearchViewController: UIViewController,
         }
 
         let expectedEpoch = searchEpoch
+        let scope = CloudTVSearchContext()
         totalSitesToSearch = targetSites.count
-        completedSitesCount = 0
-        isSearching = true
+        let uncached = targetSites.filter { site in
+            guard let cached = resultCache.result(site, query: trimmed, in: scope) else { return true }
+            for video in cached { rawHits.append((site: site, video: video)) }
+            return false
+        }
+        if !rawHits.isEmpty { recomputeAggregatedGroups() }
+        completedSitesCount = targetSites.count - uncached.count
+        isSearching = !uncached.isEmpty
         updateProgressPill()
         rebuildSiteFilterStrip()
         rebuildVerificationBanner()
@@ -2111,8 +2118,9 @@ public final class SearchViewController: UIViewController,
 
         let cmsClient = store.cmsClient
         let storage = store.storage
-        let fastLaneSites = targetSites.filter { CmsClient.isFastLaneSite($0) }
-        let deepWaterSites = targetSites.filter { !CmsClient.isFastLaneSite($0) }
+        guard !uncached.isEmpty else { return }
+        let fastLaneSites = uncached.filter { CmsClient.isFastLaneSite($0) }
+        let deepWaterSites = uncached.filter { !CmsClient.isFastLaneSite($0) }
         let fastLaneConcurrency = 8
         let fastLaneTimeoutSeconds: TimeInterval = 2.2
         let deepWaterConcurrency = 4
@@ -2120,12 +2128,28 @@ public final class SearchViewController: UIViewController,
 
         let handleOutcome: @Sendable (SiteSearchOutcome) async -> Void = { [weak self] outcome in
             await MainActor.run { [weak self] in
-                guard let self = self, self.searchEpoch == expectedEpoch else { return }
+                guard let self, !Task.isCancelled, self.searchEpoch == expectedEpoch else { return }
                 self.completedSitesCount += 1
+                let source: CmsSite
                 switch outcome {
-                case .success(let site, let videos):
-                    if site.isEffectivelyPrivate != self.store.isPrivacySpaceUnlocked || !CloudTVScope.shared.accepts(site.subscriptionId) {
-                        break
+                case .success(let site, _, _), .verificationRequired(let site, _), .failed(let site, _):
+                    source = site
+                }
+                let managed = source.subscriptionId.hasPrefix(CloudTVScope.prefix)
+                guard source.isEffectivelyPrivate == self.store.isPrivacySpaceUnlocked,
+                      !managed || (scope.accepts(source) && self.store.visibleAvailableSites().contains(source)) else {
+                    self.failedSitesCount += 1
+                    self.updateProgressPill()
+                    return
+                }
+                switch outcome {
+                case .success(let site, let videos, let delay):
+                    if managed {
+                        self.resultCache.store(videos, site: site, query: trimmed, delay: delay, in: scope)
+                        Task {
+                            await CloudTVSearchStats.shared.record(videos.isEmpty ? .empty : .hit,
+                                                                    delay: delay, site: site, context: scope)
+                        }
                     }
                     if !videos.isEmpty {
                         let wasEmpty = self.rawHits.isEmpty
@@ -2135,13 +2159,16 @@ public final class SearchViewController: UIViewController,
                         self.scheduleDebouncedSearchRefresh(immediate: wasEmpty)
                     }
                 case .verificationRequired(let site, let message):
-                    if site.isEffectivelyPrivate != self.store.isPrivacySpaceUnlocked || !CloudTVScope.shared.accepts(site.subscriptionId) {
-                        break
-                    }
                     self.pendingVerifications[site.key] = VerificationNotice(site: site, message: message)
                     self.rebuildVerificationBanner()
-                case .failed:
+                case .failed(let site, let timeout):
                     self.failedSitesCount += 1
+                    if managed {
+                        Task {
+                            await CloudTVSearchStats.shared.record(timeout ? .timeout : .failure,
+                                                                    delay: 0, site: site, context: scope)
+                        }
+                    }
                 }
                 self.updateProgressPill()
             }
@@ -2203,14 +2230,20 @@ public final class SearchViewController: UIViewController,
         let cmsClient = store.cmsClient
         let storage = store.storage
 
+        let retryScope = CloudTVSearchContext()
         retryTasks[site.key]?.cancel()
         retryTasks[site.key] = Task { [weak self] in
             do {
+                let start = ProcessInfo.processInfo.systemUptime
                 let found = try await cmsClient.search(site: site, keyword: query, page: 1, storage: storage)
+                let delay = Int((ProcessInfo.processInfo.systemUptime - start) * 1_000)
                 guard !Task.isCancelled else { return }
                 await MainActor.run { [weak self] in
                     guard let self = self, self.searchEpoch == expectedEpoch else { return }
-                    guard site.isEffectivelyPrivate == self.store.isPrivacySpaceUnlocked else { return }
+                    guard site.isEffectivelyPrivate == self.store.isPrivacySpaceUnlocked,
+                          retryScope.current, CloudTVScope.shared.accepts(site.subscriptionId),
+                          self.eligibleSearchableSites().contains(site) else { return }
+                    self.resultCache.store(found, site: site, query: query, delay: delay, in: retryScope)
                     self.rawHits.removeAll { $0.site.key == site.key }
                     for v in found {
                         self.rawHits.append((site: site, video: v))
@@ -2680,6 +2713,7 @@ public final class SearchViewController: UIViewController,
         let privacyToggled = (lastKnownPrivacyUnlocked != isPrivacyUnlocked)
         lastKnownPrivacyUnlocked = isPrivacyUnlocked
 
+        if privacyToggled { resultCache = CloudTVSearchCache() }
         if rawHits.contains(where: { !CloudTVScope.shared.accepts($0.site.subscriptionId) })
             || pendingVerifications.values.contains(where: { !CloudTVScope.shared.accepts($0.site.subscriptionId) }) {
             clearSearchToZeroState()

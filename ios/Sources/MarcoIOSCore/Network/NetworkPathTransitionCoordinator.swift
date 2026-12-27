@@ -144,6 +144,13 @@ public final class NetworkPathTransitionCoordinator: @unchecked Sendable {
         return generationCounter
     }
 
+    /// A UI callback must never enumerate interfaces on a cold start.
+    var cachedSnapshot: NetworkEnvironmentSnapshot? {
+        lock.lock()
+        defer { lock.unlock() }
+        return forcedSnapshotOverride ?? lastSnapshot
+    }
+
     public var currentSnapshot: NetworkEnvironmentSnapshot {
         lock.lock()
         if let forced = forcedSnapshotOverride {

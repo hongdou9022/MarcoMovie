@@ -98,7 +98,13 @@ public final class CloudTVScope: @unchecked Sendable {
     @TaskLocal static var playbackSubscription: String = ""
     private let lock = NSLock()
     private var member: String?
+    private var expiredLogin = false
+    public var loginExpired: Bool {
+        lock.lock(); defer { lock.unlock() }
+        return expiredLogin
+    }
     private var generation: UInt64 = 0
+    var sessionRevision: UInt64 { lock.lock(); defer { lock.unlock() }; return generation }
     var favoriteSession: (String?, UInt64) {
         lock.lock(); defer { lock.unlock() }
         return (member, generation)
@@ -119,11 +125,12 @@ public final class CloudTVScope: @unchecked Sendable {
     }
     public var driveCount: Int { lock.lock(); defer { lock.unlock() }; return drives.count }
 
-    func activate(_ id: String?) {
+    func activate(_ id: String?, expired: Bool = false) {
         lock.lock(); defer { lock.unlock() }
         if member != id { bindings.removeAll(); linkedFavorites.removeAll() }
         generation &+= 1
         member = id
+        expiredLogin = id == nil && expired
         metadata = nil
         drives = [:]
     }

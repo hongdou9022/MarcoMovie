@@ -204,6 +204,7 @@ public final class AppStateStore {
         let storage = IOSStorageManager.shared
         self.storage = storage
         self.cmsClient = CmsClient()
+        CloudTVRoutes.warm()
         self.webDavSync = WebDavSyncService(storage: storage)
         self.lanServer = LanConfigServer(
             storage: storage,

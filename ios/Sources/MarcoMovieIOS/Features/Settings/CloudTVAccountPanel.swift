@@ -12,7 +12,7 @@ final class CloudTVAccountPanel: UITableViewController {
     private var rows: [String] {
         guard !store.isPrivacySpaceUnlocked else { return [] }
         return user == nil ? ["登录 CloudTV","我的追剧"] : ["刷新网站线路与设置", "账号设备", "扫码登录电视", "输入电视配对码",
-                                           "记录与同步", "线路评分", "修改密码", "处理设置冲突", "退出账号"]
+                                           "记录与同步", "线路评分与搜索统计", "修改密码", "处理设置冲突", "退出账号"]
     }
 
     init(store: AppStateStore) { self.store = store; super.init(style: .insetGrouped) }
@@ -147,7 +147,7 @@ final class CloudTVAccountPanel: UITableViewController {
             confirm("退出当前账号？", "网站线路将隐藏，待同步的记录仅在重新登录同一账号后继续。") {
                 self.perform { await self.account.logout(); return "已退出，手工资源和本机授权未变。" }
             }
-        case "线路评分":
+        case "线路评分与搜索统计":
             navigationController?.pushViewController(CloudTVRoutePanel(store:store), animated:true)
         case "记录与同步":
             navigationController?.pushViewController(CloudTVRecordsPanel(owner:owner,store:store), animated: true)

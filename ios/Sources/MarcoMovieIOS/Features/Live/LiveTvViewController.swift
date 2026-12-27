@@ -1133,6 +1133,8 @@ public final class LiveTvViewController: UIViewController,
 
     private var directorySource: LiveSource?
     private var directoryEpoch = UUID()
+    private var directoryLoading = false
+    private var directoryFailed = false
     private var rememberedGroups: [LiveSource:String] = [:]
     private var selectedSourceIndex = 0
     private var groups: [LiveGroup] = []
@@ -2286,7 +2288,8 @@ public final class LiveTvViewController: UIViewController,
             .filter { $0.enabled }
             .map { "\($0.id):\($0.logoTemplate):\($0.updatedAt)" }
             .joined(separator: ",")
-        let privFlag = isPriv ? "1" : "0"
+        let privFlag = isPriv ? "private" : (CloudTVScope.shared.owner != nil
+            ? "member" : (CloudTVScope.shared.loginExpired ? "expired" : "guest"))
         #if DEBUG || targetEnvironment(simulator)
         let demoFlag = store.isSimulatorDemoMode ? "1" : "0"
         return "\(privFlag)|\(demoFlag)|\(autoCategorize ? 1 : 0)|\(liveSources.count)|\(sourceSummary)|\(standaloneStamps)"
@@ -2341,7 +2344,11 @@ public final class LiveTvViewController: UIViewController,
         rememberedGroups = rememberedGroups.filter { sources.contains($0.key) }
         selectedSourceIndex = directorySource.flatMap { sources.firstIndex(of:$0) }
             ?? liveBookmark.flatMap { bookmark in sources.firstIndex(where: bookmark.matches) } ?? 0
-        if sources.isEmpty { resetDirectory(to:nil) }
+        if sources.isEmpty {
+            directoryLoading = false
+            directoryFailed = false
+            resetDirectory(to:nil)
+        }
         lastAppliedLiveSignature = computeLiveSignature(for: original)
         lastAppliedHideUnreachable = store.storage.preferences().liveHideUnreachable
         if sources.isEmpty {
@@ -2421,7 +2428,10 @@ public final class LiveTvViewController: UIViewController,
         let logoTemplate = activeStandaloneLogoTemplate(for: source)
         let autoCategorize = store.storage.preferences().liveAutoCategorize
 
+        directoryLoading = true
+        directoryFailed = false
         resetDirectory(to:source)
+        if groups.isEmpty { applyGroupsAndChannels() }
         rebuildSourceDropdownMenu()
         loadTask = Task { [weak self] in
             guard let self else { return }
@@ -2452,6 +2462,9 @@ public final class LiveTvViewController: UIViewController,
                 let cached = await LiveDirectoryRecovery.shared.fallback(for:source)
                 guard !Task.isCancelled, self.directoryEpoch == epoch, CloudTVScope.shared.accepts(source.subscriptionId) else { return }
                 guard let cached else {
+                    self.directoryFailed = true
+                    self.directoryLoading = false
+                    if self.groups.isEmpty { self.applyGroupsAndChannels() }
                     let message = self.groups.isEmpty ? "直播列表加载失败，请重试或切换直播源" : "刷新失败，已保留当前列表"
                     self.showProbeProgressBanner(text:message,fraction:0)
                     return
@@ -2461,6 +2474,8 @@ public final class LiveTvViewController: UIViewController,
             }
             guard !Task.isCancelled, self.directoryEpoch == epoch, self.directorySource == source,
                   CloudTVScope.shared.accepts(source.subscriptionId) else { return }
+            self.directoryLoading = false
+            self.directoryFailed = false
             let organized = LiveChannelOrganizer.organize(parsed.groups,autoCategorize:autoCategorize,
                                                           mergeDuplicates:true,logoTemplate:logoTemplate)
             self.groups = organized
@@ -2694,23 +2709,54 @@ public final class LiveTvViewController: UIViewController,
         channelsDataSource.apply(cSnap, animatingDifferences: false)
 
         if baseChannels.isEmpty && !hasLiveChannelsToDisplay {
-            let emptyContainer = UIView()
+            let status = CloudTVLiveEmpty.resolve(privateSpace: store.isPrivacySpaceUnlocked,
+                owner: CloudTVScope.shared.owner, expired: CloudTVScope.shared.loginExpired,
+                sources: !sources.isEmpty, loading: directoryLoading, failed: directoryFailed)
+            let emptyContainer = UIScrollView()
             let empty = UILabel()
-            empty.translatesAutoresizingMaskIntoConstraints = false
-            empty.text = groups.isEmpty
-                ? "暂无直播源。点击右上角「直播源 ▾」添加您自有的 M3U / TXT 直播源地址，或导入包含直播的订阅源。"
-                : "当前直播源暂无可用频道。点击右上角「直播源 ▾」切换直播源、重新测速或取消隐藏失效频道。"
+            empty.text = status.message
             empty.font = MarcoTypography.body
+            empty.adjustsFontForContentSizeCategory = true
             empty.textColor = MarcoColors.secondaryText
             empty.textAlignment = .center
             empty.numberOfLines = 0
-            emptyContainer.addSubview(empty)
+            let stack = UIStackView(arrangedSubviews: [empty])
+            stack.axis = .vertical
+            stack.spacing = 10
+            stack.translatesAutoresizingMaskIntoConstraints = false
+            emptyContainer.addSubview(stack)
+            if let title = status.action {
+                let button = UIButton(type: .system)
+                button.setTitle(title, for: .normal)
+                button.heightAnchor.constraint(greaterThanOrEqualToConstant: 44).isActive = true
+                button.addAction(UIAction { [weak self] _ in
+                    guard let self else { return }
+                    switch status {
+                    case .manual, .filtered: self.presentManageLiveSources()
+                    case .failed: self.loadChannelsForActiveSource(refreshEPG: true)
+                    case .guest, .expired, .member:
+                        guard !self.store.isPrivacySpaceUnlocked else { return }
+                        let panel = CloudTVAccountPanel(store: self.store)
+                        if let nav = self.navigationController { nav.pushViewController(panel, animated: true) }
+                        else { self.present(UINavigationController(rootViewController: panel), animated: true) }
+                    case .loading: break
+                    }
+                }, for: .touchUpInside)
+                stack.addArrangedSubview(button)
+            }
+            let frame = emptyContainer.frameLayoutGuide
+            let content = emptyContainer.contentLayoutGuide
+            let fill = stack.widthAnchor.constraint(equalTo: frame.widthAnchor, constant: -40)
+            fill.priority = .defaultHigh
+            let center = stack.centerYAnchor.constraint(equalTo: frame.centerYAnchor)
+            center.priority = .defaultHigh
             NSLayoutConstraint.activate([
-                empty.centerXAnchor.constraint(equalTo: emptyContainer.centerXAnchor),
-                empty.centerYAnchor.constraint(equalTo: emptyContainer.centerYAnchor, constant: -24),
-                empty.leadingAnchor.constraint(greaterThanOrEqualTo: emptyContainer.leadingAnchor, constant: 20),
-                empty.trailingAnchor.constraint(lessThanOrEqualTo: emptyContainer.trailingAnchor, constant: -20),
-                empty.widthAnchor.constraint(lessThanOrEqualToConstant: 320),
+                content.widthAnchor.constraint(equalTo: frame.widthAnchor),
+                stack.centerXAnchor.constraint(equalTo: content.centerXAnchor),
+                stack.widthAnchor.constraint(lessThanOrEqualToConstant: 360),
+                stack.topAnchor.constraint(greaterThanOrEqualTo: content.topAnchor, constant: 12),
+                stack.bottomAnchor.constraint(equalTo: content.bottomAnchor, constant: -12),
+                fill, center,
             ])
             channelsCollectionView.backgroundView = emptyContainer
         } else {

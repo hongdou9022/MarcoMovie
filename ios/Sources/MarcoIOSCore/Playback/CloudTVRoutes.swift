@@ -13,7 +13,7 @@ public enum CloudTVRoutes {
         var observation: UUID?
         var delivery: Double?
     }
-    public struct Summary {
+    public struct Summary: Sendable {
         public let score: Int
         public let successes: Int
         public let failures: Int
@@ -24,17 +24,49 @@ public enum CloudTVRoutes {
     }
     private static let queue = DispatchQueue(label: "com.cloud.movie.route.samples", qos: .utility)
     private static let defaults = UserDefaults(suiteName: "com.cloud.movie.route.stats") ?? .standard
+    private final class Samples {
+        let rows: [Sample]
+        init(_ rows: [Sample]) { self.rows = rows }
+    }
+    private static let memory: NSCache<NSString, Samples> = {
+        let cache = NSCache<NSString, Samples>()
+        cache.countLimit = 512
+        return cache
+    }()
+
+    public static func warm() {
+        queue.async {
+            _ = NetworkPathTransitionCoordinator.shared.currentSnapshot
+            for key in defaults.dictionaryRepresentation().keys.filter({ $0.hasPrefix("ct51.") }).prefix(512) {
+                _ = read(key)
+            }
+        }
+    }
+
+    private static func save(_ rows: [Sample], key: String) {
+        guard let data = try? JSONEncoder().encode(rows) else { return }
+        defaults.set(data, forKey: key)
+        memory.setObject(Samples(rows), forKey: key as NSString)
+    }
+
+    private static func remove(_ key: String) {
+        defaults.removeObject(forKey: key)
+        memory.removeObject(forKey: key as NSString)
+    }
+
     private static func hash(_ value: String) -> String {
         SHA256.hash(data: Data(value.utf8)).prefix(16).map { String(format:"%02x",$0) }.joined()
     }
 
     public static var network: String {
-        let path = NetworkPathTransitionCoordinator.shared.currentSnapshot
+        let coordinator = NetworkPathTransitionCoordinator.shared
+        let snapshot = Thread.isMainThread ? coordinator.cachedSnapshot : coordinator.currentSnapshot
+        guard let path = snapshot, path.isSatisfied else { return "" }
         return hash((path.primaryInterfaceNames + path.activeTunnelInterfaces + [path.proxyFingerprint]).joined(separator: "|"))
     }
 
     private static func prefix(_ site: CmsSite, network: String) -> String? {
-        guard !site.isEffectivelyPrivate, site.subscriptionId.hasPrefix(CloudTVScope.prefix),
+        guard !network.isEmpty, !site.isEffectivelyPrivate, site.subscriptionId.hasPrefix(CloudTVScope.prefix),
               CloudTVScope.shared.accepts(site.subscriptionId) else { return nil }
         return "ct51." + hash(site.key) + "." + network + "."
     }
@@ -50,8 +82,16 @@ public enum CloudTVRoutes {
     }
 
     private static func read(_ key: String) -> [Sample] {
+        if let cached = memory.object(forKey: key as NSString) {
+            return active(cached.rows, now: Date().timeIntervalSince1970)
+        }
+        if Thread.isMainThread {
+            queue.async { _ = read(key) }
+            return []
+        }
         guard let data = defaults.data(forKey:key),
               let rows = try? JSONDecoder().decode([Sample].self, from:data) else { return [] }
+        memory.setObject(Samples(rows), forKey: key as NSString)
         return active(rows, now: Date().timeIntervalSince1970)
     }
 
@@ -108,19 +148,20 @@ public enum CloudTVRoutes {
 
     public static func record(_ outcome: Outcome, site: CmsSite, line: String = "", title: String = "",
                               episode: String = "", delay: Int = -1, pixels: Int = 0, network started: String, observation: UUID? = nil) {
-        guard let key = prefix(site, network:started), started == network else { return }
         let now = Date().timeIntervalSince1970
-        let row = Sample(time:now, kind:outcome, delay:delay, pixels:pixels, title:hash(title), episode:hash(episode), observation:observation)
+        let scope = CloudTVSearchContext()
         queue.async {
+            guard scope.current, let key = prefix(site, network:started), started == network else { return }
+            let row = Sample(time:now, kind:outcome, delay:delay, pixels:pixels, title:hash(title), episode:hash(episode), observation:observation)
             let keys = line.isEmpty ? [key] : [key,key + hash(line)]
             for k in keys {
                 let rows = active(read(k) + [row], now:now)
-                if let data = try? JSONEncoder().encode(rows) { defaults.set(data, forKey:k) }
+                save(rows, key: k)
             }
             let all = defaults.dictionaryRepresentation().keys.filter { $0.hasPrefix("ct51.") }
             if all.count > 512 {
                 let sorted = all.map { ($0,read($0).last?.time ?? 0) }.sorted { $0.1 < $1.1 }
-                for key in sorted.prefix(all.count - 512) { defaults.removeObject(forKey:key.0) }
+                for key in sorted.prefix(all.count - 512) { remove(key.0) }
             }
         }
     }
@@ -132,13 +173,14 @@ public enum CloudTVRoutes {
     }
 
     fileprivate static func attach(_ value: Double, to observation: UUID, site: CmsSite, line: String, started: String) {
-        guard started == network, let key = prefix(site, network:started) else { return }
+        let scope = CloudTVSearchContext()
         queue.async {
+            guard scope.current, started == network, let key = prefix(site, network:started) else { return }
             for k in Set([key,key + hash(line)]) {
                 var rows = read(k)
                 guard let index = rows.lastIndex(where: { $0.observation == observation && $0.kind == .success }) else { continue }
                 rows[index].delivery = value
-                if let data = try? JSONEncoder().encode(rows) { defaults.set(data, forKey:k) }
+                save(rows, key: k)
             }
         }
     }
@@ -175,10 +217,11 @@ public enum CloudTVRoutes {
     }
 
     public static func reset(_ site: CmsSite, completion: @escaping @Sendable () -> Void) {
-        guard let key = prefix(site, network:network) else { return }
+        let context = CloudTVSearchContext()
         queue.async {
-            for k in defaults.dictionaryRepresentation().keys where k.hasPrefix(key) { defaults.removeObject(forKey:k) }
-            DispatchQueue.main.async(execute: completion)
+            defer { DispatchQueue.main.async(execute: completion) }
+            guard context.current, let key = prefix(site, network:network) else { return }
+            for k in defaults.dictionaryRepresentation().keys where k.hasPrefix(key) { remove(k) }
         }
     }
 }
