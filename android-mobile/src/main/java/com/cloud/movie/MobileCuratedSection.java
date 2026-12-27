@@ -289,6 +289,7 @@ final class MobileCuratedSection {
                         MobileLargeScreenPolicy.shouldStretchCuratedShelfToFill(
                                 stageWidthDp, padHDp, moodMinDp, 10, 6);
                 LinearLayout moodRow = a.row();
+                moodRow.setBaselineAligned(false);
                 moodRow.setGravity(Gravity.CENTER_VERTICAL);
                 if (stretchMood) {
                     moodRow.setClipToPadding(false);
@@ -1265,6 +1266,8 @@ final class MobileCuratedSection {
         LinearLayout rowsCol = a.vertical();
         for (int r = 0; r < 3; r++) {
             LinearLayout mRow = a.row();
+            // These weighted frames have no baseline. Avoid probing all 12 before allocation.
+            mRow.setBaselineAligned(false);
             mRow.setPadding(r % 2 == 1 ? a.dp(10) : 0, r == 0 ? 0 : a.dp(5), 0, 0);
             for (int c = 0; c < 4; c++) {
                 FrameLayout tile = new FrameLayout(a);
@@ -1300,6 +1303,7 @@ final class MobileCuratedSection {
         card.addView(scrim, new FrameLayout.LayoutParams(-1, -1));
 
         LinearLayout footer = a.row();
+        footer.setBaselineAligned(false);
         footer.setGravity(Gravity.BOTTOM);
         footer.setPadding(a.dp(15), 0, a.dp(15), a.dp(14));
 
