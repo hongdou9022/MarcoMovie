@@ -1,6 +1,7 @@
 // Compiled inside ONE module's Java namespace. The manifest always targets the random test ID.
 package fixture;
 
+import android.accessibilityservice.AccessibilityServiceInfo;
 import android.app.Activity;
 import android.app.ActivityManager;
 import android.app.Instrumentation;
@@ -12,6 +13,7 @@ import android.content.pm.ApplicationInfo;
 import android.content.pm.ResolveInfo;
 import android.os.Bundle;
 import android.view.accessibility.AccessibilityNodeInfo;
+import android.view.accessibility.AccessibilityWindowInfo;
 import java.io.*;
 import java.net.*;
 import java.util.*;
@@ -247,8 +249,19 @@ public final class UpgradeProbe extends Instrumentation {
 
     private String observation = "no_window";
 
+    private AccessibilityNodeInfo installerWindow(UiAutomation ui) {
+        if (MOBILE) return ui.getRootInActiveWindow();
+        // On TV the accessibility-active root can stay on the calling activity
+        // while input focus has already moved to the installer dialog.
+        for (AccessibilityWindowInfo window : ui.getWindows()) {
+            if (window.isFocused() && window.getType() == AccessibilityWindowInfo.TYPE_APPLICATION)
+                return window.getRoot();
+        }
+        return null;
+    }
+
     private boolean cancelInstaller(UiAutomation ui, Handoff activity, String handler) {
-        AccessibilityNodeInfo root = ui.getRootInActiveWindow();
+        AccessibilityNodeInfo root = installerWindow(ui);
         if (root == null) return false;
         if (!handler.contentEquals(String.valueOf(root.getPackageName()))) {
             observation = "other_window";
@@ -294,6 +307,12 @@ public final class UpgradeProbe extends Instrumentation {
             activity.receiver = receiver();
             UiAutomation ui = android.os.Build.VERSION.SDK_INT >= 24
                     ? getUiAutomation(UiAutomation.FLAG_DONT_SUPPRESS_ACCESSIBILITY_SERVICES) : getUiAutomation();
+            if (!MOBILE) {
+                AccessibilityServiceInfo info = ui.getServiceInfo();
+                check(info != null, "missing_window_service");
+                info.flags |= AccessibilityServiceInfo.FLAG_RETRIEVE_INTERACTIVE_WINDOWS;
+                ui.setServiceInfo(info);
+            }
             waitForIdleSync();
             runOnMainSync(() -> activity.startActivityForResult(intent, UpdateScreen.INSTALL));
             boolean clicked = false;
