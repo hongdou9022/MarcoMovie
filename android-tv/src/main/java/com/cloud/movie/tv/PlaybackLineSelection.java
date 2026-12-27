@@ -97,7 +97,7 @@ final class PlaybackLineSelection {
     private static final Pattern FEATURE_STREAM = Pattern.compile(
             "(?:hd|bd|dvd|4k|720p|1080p|2160p|蓝光|超清|高清|正片)(?:国语|普通话|粤语|英语|中字|双语|中英双字)?");
     private static final Pattern SPECIAL_LINE = Pattern.compile(
-            "(?i)花絮|预告|片段|片花|先导|特辑|解说|彩蛋|删减|加长|导演剪辑|导演版|精简版|剪辑版|director['’]?s?[ ._-]+cut|extended[ ._-]+cut|teaser|preview|trailer");
+            "(?i)花絮|预告|特[别別]篇|番外|片段|片花|先导|特辑|解说|彩蛋|删减|加长|导演剪辑|导演版|精简版|剪辑版|director['’]?s?[ ._-]+cut|extended[ ._-]+cut|teaser|preview|trailer");
 
     static boolean regularLine(Cms.Line line) {
         return line != null && regularLabel(line.name);
@@ -106,6 +106,13 @@ final class PlaybackLineSelection {
     static boolean regularLabel(String raw) {
         return !SPECIAL_LINE.matcher(String.valueOf(raw)).find()
                 && !SPECIAL_LINE.matcher(TvSeriesScraper.cleanLineDisplayName(raw)).find();
+    }
+
+    // Compare the original labels before TV display cleanup can hide the edition.
+    static boolean compatibleLabels(String saved, String current) {
+        if (saved != null && saved.equalsIgnoreCase(current)) return true;
+        return !SPECIAL_LINE.matcher(String.valueOf(saved)).find()
+                && !SPECIAL_LINE.matcher(String.valueOf(current)).find();
     }
 
     private static String streamLabel(Cms.Line line) {
