@@ -157,6 +157,26 @@ public final class TvDanmuCt46Checks {
         }
     }
 
+    private static TvDanmuProvider catalog(Fixture f, String episode, List<String> metrics) {
+        return new TvDanmuProvider(new TvDanmuProvider.Engine() {
+            public boolean supportsWindow(String url) { return URL.equals(url); }
+            public void trace(String message) { metrics.add(message); }
+            public JSONObject call(String method, JSONObject args, long timeout, CancellationToken token)
+                    throws java.io.IOException {
+                JSONObject success = new JSONObject().put("success", true);
+                if (method.equals("search")) return success.put("animes", new JSONArray().put(new JSONObject()
+                        .put("animeTitle", "嫁金钗").put("source", "tencent").put("animeId", 1)));
+                if (method.equals("detail")) return success.put("bangumi", new JSONObject().put("episodes",
+                        new JSONArray().put(new JSONObject().put("episodeTitle", "第2集").put("url", URL + "?other"))
+                                .put(new JSONObject().put("episodeTitle", "嫁金钗 " + episode).put("url", URL))));
+                check(method.equals("window") && URL.equals(args.getString("url")), "Only the selected episode");
+                try {
+                    return f.provider.window(URL, args.getLong("startMs"), args.getLong("endMs"), deadline(), token);
+                } catch (InterruptedException e) { throw new AssertionError(e); }
+            }
+        });
+    }
+
     // Same 0..30s synthetic timestamps and endpoint styles as the phone/tablet reference.
     private static void replay(int step, boolean descending) throws Exception {
         JSONArray data = new JSONArray();
@@ -170,23 +190,7 @@ public final class TvDanmuCt46Checks {
         }
         Fixture f = new Fixture(data);
         List<String> metrics = new ArrayList<>();
-        TvDanmuProvider provider = new TvDanmuProvider(new TvDanmuProvider.Engine() {
-            public boolean supportsWindow(String url) { return URL.equals(url); }
-            public void trace(String message) { metrics.add(message); }
-            public JSONObject call(String method, JSONObject args, long timeout, CancellationToken token)
-                    throws java.io.IOException {
-                JSONObject success = new JSONObject().put("success", true);
-                if (method.equals("search")) return success.put("animes", new JSONArray().put(new JSONObject()
-                        .put("animeTitle", "嫁金钗").put("source", "tencent").put("animeId", 1)));
-                if (method.equals("detail")) return success.put("bangumi", new JSONObject().put("episodes",
-                        new JSONArray().put(new JSONObject().put("episodeTitle", "第2集").put("url", URL + "?other"))
-                                .put(new JSONObject().put("episodeTitle", "嫁金钗 01").put("url", URL))));
-                check(method.equals("window") && URL.equals(args.getString("url")), "Only the selected episode");
-                try {
-                    return f.provider.window(URL, args.getLong("startMs"), args.getLong("endMs"), deadline(), token);
-                } catch (InterruptedException e) { throw new AssertionError(e); }
-            }
-        });
+        TvDanmuProvider provider = catalog(f, "01", metrics);
         CancellationToken t = new CancellationToken();
         List<DanmuProvider.Candidate> hits = provider.matchOrSearch(
                 new DanmuProvider.MatchQuery("嫁金钗", "第一集", 0, 2890), t);
@@ -232,7 +236,85 @@ public final class TvDanmuCt46Checks {
                 + " uniqueVisible=" + seen.size() + " peakVisible=" + peak);
     }
 
+    private static void episodeFour(boolean reverse) throws Exception {
+        List<JSONObject> source = new ArrayList<>();
+        source.add(new JSONObject().put("time_offset", 200).put("content", "片头")
+                .put("content_style", new JSONObject().put("position", 2).put("color", "#FFCC00")));
+        for (int i = 0; i < 12000; i++)
+            source.add(new JSONObject().put("time_offset", 500 + i % 1500).put("content", "段" + i));
+        for (int i = 2; i < 29; i++)
+            source.add(new JSONObject().put("time_offset", i * 1000).put("content", "点" + i));
+        source.add(new JSONObject().put("time_offset", 29980).put("content", "片尾")
+                .put("content_style", new JSONObject().put("position", 3)));
+        if (reverse) Collections.reverse(source);
+        Fixture f = new Fixture(new JSONArray(source));
+        List<String> log = new ArrayList<>();
+        TvDanmuProvider provider = catalog(f, "04", log);
+        CancellationToken token = new CancellationToken();
+        DanmuProvider.MatchQuery q = new DanmuProvider.MatchQuery("嫁金钗", "第4集", 0, 3200);
+        List<DanmuProvider.Candidate> matched = provider.matchOrSearch(q, token);
+        check(matched.size() == 1, "Exact fourth episode");
+        String episode = matched.get(0).boundEpisodeId;
+        DanmuProvider.EpisodeSession session = provider.openSession(episode, token);
+        List<DanmuProvider.DanmuItem> rows = provider.fetchWindow(session, 0, token);
+        long seconds = rows.stream().map(r -> r.timeMs / 1000).distinct().count();
+        check(rows.size() == 600 && f.requests == 2, "Manifest, one part and TV budget");
+        if (!BASELINE) {
+            check(log.get(0).contains("nativeValid=12029 bridgeRows=2400 parsedRows=2400 count=600"),
+                    "Separate wire and provider limits");
+            check(seconds == 30 && rows.get(0).timeMs == 200 && rows.get(0).rgbColor == 0xffcc00
+                    && rows.get(0).mode == 5 && rows.get(599).timeMs == 29980 && rows.get(599).mode == 4,
+                    "No occupied second or endpoint style lost");
+        }
+        check(provider.matchOrSearch(q, token).get(0).boundEpisodeId.equals(episode)
+                && provider.fetchWindow(provider.openSession(episode, token), 0, token) == rows
+                && f.requests == 2, "Reopen warm episode");
+        try (DanmuSegmentCache cache = new DanmuSegmentCache(provider, 0)) {
+            cache.setCommentLifetimeMs(6560);
+            cache.bindSession(episode);
+            cache.onPlaybackTick(0, true);
+            check(cache.awaitIdle(3000) && cache.isWindowCached(0), "Mount first window");
+            DanmuSegmentCache.LayoutEngine layout = new DanmuSegmentCache.LayoutEngine();
+            List<DanmuProvider.DanmuItem> snapshot = new ArrayList<>();
+            java.util.Set<String> shown = new java.util.HashSet<>();
+            List<DanmuSegmentCache.ActiveSlot> visible = new ArrayList<>();
+            int first = -1, empty = 0, peak = 0;
+            for (int at = 0; at < 30000; at += 20) {
+                cache.onPlaybackTick(at, true);
+                cache.fillVisibleWindowSnapshot(at, snapshot);
+                layout.step(at, snapshot, 1920, 1080, 48, 20, 104, .75f, 10, 64,
+                        6560, true, true, true, text -> 240);
+                visible.clear();
+                for (DanmuSegmentCache.ActiveSlot s : layout.getSlots()) {
+                    if (!s.active || s.x >= 1920 || s.x + s.widthPx <= 0) continue;
+                    if (first < 0) first = at;
+                    for (DanmuSegmentCache.ActiveSlot other : visible) if (s.lane == other.lane)
+                        check(Math.abs(other.x - s.x) >= 263.99, "TV clearance even when sharing a lane");
+                    check(s.y + 11 < 976 && s.startMs <= at, "TV subtitle and time constraints");
+                    shown.add(s.id);
+                    visible.add(s);
+                }
+                if (visible.isEmpty()) empty += 20;
+                peak = Math.max(peak, visible.size());
+            }
+            System.out.printf("CT69 TV reverse=%s seconds=%d first=%d unique=%d peak=%d emptyMs=%d%n",
+                    reverse, seconds, first, shown.size(), peak, empty);
+            if (!BASELINE) check(first == 200 && empty == 200 && shown.size() >= 40, "Continuous sparse tail");
+            check(cache.awaitIdle(3000) && cache.isWindowCached(1), "Prefetched empty next window");
+            int beforeSeek = log.size();
+            for (int at : new int[]{20000, 5000, 35000, 5000}) {
+                cache.onSeekInitiated();
+                cache.onSeekSettled(at);
+                check(cache.awaitIdle(3000) && f.requests == 2 && log.size() == beforeSeek, "Hot seek");
+                if (!BASELINE && at == 5000)
+                    check(cache.visibleWindowSnapshot(at).stream().anyMatch(r -> r.timeMs == at), "TV seek target");
+            }
+        }
+    }
+
     public static void main(String[] ignored) throws Exception {
+        episodeFour(false);
+        episodeFour(true);
         replay(10, false);
         replay(1, false);
         replay(1, true);

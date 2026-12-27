@@ -106,6 +106,7 @@ final class TvDanmuTencent {
         if (span <= 0 || span > 3600000) span = 30000;
         long duration = 0;
         ArrayList<WindowComment> sample = new ArrayList<>(WINDOW_LIMIT);
+        WindowComment[] seconds = new WindowComment[30];
         WindowComment first = null, last = null;
         long valid = 0L;
         Random random = new Random(0x43543436L);
@@ -138,8 +139,10 @@ final class TvDanmuTencent {
                 long slot = ++valid <= WINDOW_LIMIT ? sample.size() : sampleSlot(random, valid);
                 boolean earliest = first == null || offset < first.offset;
                 boolean latest = last == null || offset > last.offset;
-                if (slot >= WINDOW_LIMIT && !earliest && !latest) continue;
+                int second = (int) (offset - start) / 1000;
+                if (slot >= WINDOW_LIMIT && !earliest && !latest && seconds[second] != null) continue;
                 WindowComment row = new WindowComment(offset, item);
+                if (seconds[second] == null) seconds[second] = row;
                 if (slot < WINDOW_LIMIT) {
                     if (sample.size() < WINDOW_LIMIT) sample.add(row);
                     else sample.set((int) slot, row);
@@ -153,6 +156,7 @@ final class TvDanmuTencent {
         if (!sample.isEmpty()) {
             if (first.offset < sample.get(0).offset) sample.set(0, first);
             if (last.offset > sample.get(sample.size() - 1).offset) sample.set(sample.size() - 1, last);
+            if (valid > WINDOW_LIMIT) restoreSeconds(sample, seconds, start);
         }
         JSONArray comments = new JSONArray();
         for (int i = 0; i < sample.size(); i++) {
@@ -175,6 +179,27 @@ final class TvDanmuTencent {
         TvDanmuRuntime.remaining(deadline, token);
         return new JSONObject().put("success", true).put("durationMs", duration)
                 .put("nativeValid", valid).put("comments", comments);
+    }
+
+    // Keep at least one source row for every occupied second before the TV provider
+    // applies its smaller budget. Only take from seconds above their equal share.
+    private static void restoreSeconds(ArrayList<WindowComment> rows, WindowComment[] seconds, long start) {
+        int[] counts = new int[seconds.length];
+        for (WindowComment row : rows) counts[(int) (row.offset - start) / 1000]++;
+        int index = rows.size() - 2;
+        for (int s = 0; s < seconds.length; s++) {
+            if (seconds[s] == null || counts[s] != 0) continue;
+            while (index > 0) {
+                int donor = (int) (rows.get(index).offset - start) / 1000;
+                if (counts[donor] > WINDOW_LIMIT / seconds.length) {
+                    counts[donor]--;
+                    rows.set(index--, seconds[s]);
+                    break;
+                }
+                index--;
+            }
+        }
+        if (index < rows.size() - 2) Collections.sort(rows, (a, b) -> Long.compare(a.offset, b.offset));
     }
 
     private static String color(JSONObject style) {

@@ -708,13 +708,17 @@ public final class DanmuSegmentCache implements AutoCloseable {
 
     /** Sorted, deduplicated rows from a single half-open window spanning multiple parts. */
     static List<DanmuItem> sampleMergedWindow(List<DanmuItem> ordered, long startMs) {
-        if (ordered.size() <= MAX_WINDOW_ITEMS) return boundWindowItems(ordered);
+        return sampleWindow(ordered, startMs, MAX_WINDOW_ITEMS);
+    }
+
+    static List<DanmuItem> sampleWindow(List<DanmuItem> ordered, long startMs, int limit) {
+        if (ordered.size() <= limit) return boundWindowItems(ordered);
         // Share the budget across occupied seconds. Return unused places from sparse seconds
         // to dense ones, then sample each second once, preserving both ends where possible.
         int[] sizes = new int[WINDOW_DURATION_MS / 1000];
         for (DanmuItem row : ordered) sizes[(int) ((row.timeMs - startMs) / 1000)]++;
         int[] quotas = new int[sizes.length];
-        int left = MAX_WINDOW_ITEMS;
+        int left = limit;
         while (left > 0) {
             for (int i = 0; i < sizes.length && left > 0; i++) {
                 if (quotas[i] < sizes[i]) {
@@ -723,7 +727,7 @@ public final class DanmuSegmentCache implements AutoCloseable {
                 }
             }
         }
-        List<DanmuItem> sample = new ArrayList<>(MAX_WINDOW_ITEMS);
+        List<DanmuItem> sample = new ArrayList<>(limit);
         int offset = 0;
         for (int s = 0; s < sizes.length; s++) {
             if (sizes[s] > 0) sampleSecond(ordered, offset, sizes[s], quotas[s], sample);
@@ -1232,7 +1236,7 @@ public final class DanmuSegmentCache implements AutoCloseable {
                         continue;
                     }
                     int lane;
-                    int blockedLanes = occupiedPhysicalRows(mode);
+                    int blockedLanes = occupiedPhysicalRows(mode, item.timeMs, widthPx, viewW, duration);
                     if (mode == 5) {
                         lane = allocatePinnedLane(item.timeMs, maxRows, false, blockedLanes);
                     } else if (mode == 4) {
@@ -1291,16 +1295,30 @@ public final class DanmuSegmentCache implements AutoCloseable {
             return activeCount;
         }
 
-        private int occupiedPhysicalRows(int incomingMode) {
+        private int occupiedPhysicalRows(int incomingMode, long start, float width, int viewW, long duration) {
             int mask = 0;
             for (int i = 0; i < MAX_ACTIVE_SLOTS; i++) {
                 ActiveSlot slot = slots[i];
                 if (!slot.active) continue;
-                // Moving comments may share a physical row when kinematics permit it. Fixed
-                // comments reserve the whole row so all three modes stay inside the chosen band.
-                if (incomingMode != 1 || slot.mode != 1) mask |= 1 << slot.lane;
+                if (incomingMode == 1) {
+                    if (slot.mode == 1) continue; // The scroll allocator handles catch-up.
+                    double speed = (viewW + width) / (double) duration;
+                    if (passesOutsidePin(start, duration, speed, slot.startMs, slot.widthPx, viewW))
+                        continue;
+                } else if (slot.mode == 1 && passesOutsidePin(slot.startMs, slot.durationMs,
+                        slot.velocityPxPerMs, start, width, viewW)) continue;
+                mask |= 1 << slot.lane;
             }
             return mask;
+        }
+
+        // A centred pin leaves equal space at each edge. Check the nearest approach during
+        // the whole four-second hold, including when the previous window arrives late.
+        private static boolean passesOutsidePin(long start, long travel, double speed,
+                long pinStart, float pinWidth, int screen) {
+            double space = (screen - pinWidth) * .5 - CLEARANCE_PX;
+            return (pinStart + PINNED_DURATION_MS - start) * speed <= space
+                    || (start + travel - pinStart) * speed <= space;
         }
 
         public ActiveSlot[] getSlots() {

@@ -138,8 +138,12 @@ public final class DanmuSegmentCache implements AutoCloseable {
     /** Retain the tail that can still be visible at the selected scroll speed. */
     public void setCommentLifetimeMs(long durationMs) {
         synchronized (lock) {
-            commentLifetimeMs = Math.max(MAX_COMMENT_LIFETIME_MS,
+            long next = Math.max(LayoutEngine.PINNED_DURATION_MS,
                     Math.min(WINDOW_DURATION_MS, durationMs));
+            if (commentLifetimeMs != next) {
+                commentLifetimeMs = next;
+                backfillForWindow = -1;
+            }
         }
     }
 
@@ -394,6 +398,29 @@ public final class DanmuSegmentCache implements AutoCloseable {
         List<DanmuItem> out = new ArrayList<>();
         fillVisibleWindowSnapshot(rawPositionMs, out);
         return out.isEmpty() ? Collections.<DanmuItem>emptyList() : out;
+    }
+
+    // Called only after a blank frame. The next window may not be ready yet, so also
+    // wake at its boundary. This lookup neither starts a fetch nor touches LRU order.
+    long nextWakeTimeMs(long effectiveMs) {
+        int window = computeFetchWindowIndex(effectiveMs);
+        long boundary = (window + 1L) * WINDOW_DURATION_MS;
+        List<DanmuItem> rows;
+        synchronized (lock) {
+            rows = window == fastWindowIndex ? fastCurrFiltered : null;
+        }
+        return Math.min(boundary, nextCommentTimeMs(rows, effectiveMs));
+    }
+
+    static long nextCommentTimeMs(List<DanmuItem> rows, long afterMs) {
+        if (rows == null) return Long.MAX_VALUE;
+        int lo = 0, hi = rows.size();
+        while (lo < hi) {
+            int mid = (lo + hi) >>> 1;
+            if (rows.get(mid).timeMs <= afterMs) lo = mid + 1;
+            else hi = mid;
+        }
+        return lo == rows.size() ? Long.MAX_VALUE : rows.get(lo).timeMs;
     }
 
     /**
@@ -1019,12 +1046,25 @@ public final class DanmuSegmentCache implements AutoCloseable {
             return allocatePinnedLane(startMs, maxRows, true, 0);
         }
 
-        private int blockedRows(int mode, long startMs, long durationMs) {
+        private int blockedRows(int mode, long startMs, long durationMs, float widthPx, int viewW) {
             int mask = 0;
             for (ActiveSlot slot : slots) {
                 if (!slot.active || (mode == 1 && slot.mode == 1)) continue;
-                if (startMs < slot.startMs + slot.durationMs
-                        && startMs + durationMs > slot.startMs) mask |= 1 << slot.lane;
+                // A moving line travels monotonically. It may share the row if its tail
+                // has cleared the fixed text at pin time, or it won't reach it until expiry.
+                if (mode == 1 || slot.mode == 1) {
+                    boolean incomingScroll = mode == 1;
+                    long scrollStart = incomingScroll ? startMs : slot.startMs;
+                    long pinStart = incomingScroll ? slot.startMs : startMs;
+                    long travelMs = incomingScroll ? durationMs : slot.durationMs;
+                    double velocity = incomingScroll ? (viewW + widthPx) / (double) durationMs
+                            : slot.velocityPxPerMs;
+                    double margin = (viewW - (incomingScroll ? slot.widthPx : widthPx)) * .5
+                            - CLEARANCE_PX;
+                    if ((pinStart + PINNED_DURATION_MS - scrollStart) * velocity <= margin
+                            || (scrollStart + travelMs - pinStart) * velocity <= margin) continue;
+                }
+                mask |= 1 << slot.lane;
             }
             return mask;
         }
@@ -1169,7 +1209,7 @@ public final class DanmuSegmentCache implements AutoCloseable {
                         recordDropped(item.id);
                         continue;
                     }
-                    int blockedRows = blockedRows(mode, item.timeMs, duration);
+                    int blockedRows = blockedRows(mode, item.timeMs, duration, widthPx, viewW);
                     int lane;
                     if (mode == 5) {
                         lane = allocatePinnedLane(item.timeMs, maxRows, false, blockedRows);

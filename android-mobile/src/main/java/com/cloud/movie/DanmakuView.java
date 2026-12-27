@@ -854,7 +854,7 @@ class DanmakuView extends View implements AutoCloseable {
     void populateLegacyFrameItems(long effectiveMs) {
         frameItems.clear();
         if (effectiveMs < 0L || filteredLegacyItems.isEmpty()) return;
-        long minTimeMs = effectiveMs - Math.max(DanmuSegmentCache.MAX_COMMENT_LIFETIME_MS,
+        long minTimeMs = effectiveMs - Math.max(LayoutEngine.PINNED_DURATION_MS,
                 LayoutEngine.computeScrollDurationMs(tvMode, speedMultiplier));
         int lo = firstAtOrAfter(filteredLegacyItems, minTimeMs);
         for (int i = lo; i < filteredLegacyItems.size(); i++) {
@@ -904,7 +904,7 @@ class DanmakuView extends View implements AutoCloseable {
         int viewW = getWidth();
         int viewH = getHeight();
         if (viewW <= 0 || viewH <= 0) {
-            scheduleNextFrame(playing, true);
+            scheduleNextFrame(playing, 120L);
             return;
         }
 
@@ -1014,7 +1014,15 @@ class DanmakuView extends View implements AutoCloseable {
                         + " active=" + activeDrawn + " visibleAdmissions=" + visibleAdmissions);
             }
         }
-        scheduleNextFrame(playing, activeDrawn == 0 && frameItems.isEmpty());
+        long delayMs = 0;
+        if (playing && activeDrawn == 0 && frameItems.isEmpty()) {
+            // Preserve idle throttling without sleeping through a known first comment.
+            long next = cache == null
+                    ? DanmuSegmentCache.nextCommentTimeMs(filteredLegacyItems, effectiveMs)
+                    : cache.nextWakeTimeMs(effectiveMs);
+            delayMs = Math.min(120L, (long) ((next - effectiveMs) / playSpeed));
+        }
+        scheduleNextFrame(playing, delayMs);
     }
 
     /**
@@ -1024,14 +1032,14 @@ class DanmakuView extends View implements AutoCloseable {
      * automatically resumes animation after seeks, stalls, or negative time offsets.
      */
     private void scheduleNextFrame(boolean playing) {
-        scheduleNextFrame(playing, false);
+        scheduleNextFrame(playing, 0L);
     }
 
-    private void scheduleNextFrame(boolean playing, boolean idleEmpty) {
+    private void scheduleNextFrame(boolean playing, long delayMs) {
         if (!enabled || closed || getVisibility() != VISIBLE || !isAttachedToWindow()) return;
         if (playing) {
-            if (idleEmpty) {
-                postInvalidateDelayed(120L);
+            if (delayMs > 16L) {
+                postInvalidateDelayed(delayMs);
             } else {
                 postInvalidateOnAnimation();
             }
