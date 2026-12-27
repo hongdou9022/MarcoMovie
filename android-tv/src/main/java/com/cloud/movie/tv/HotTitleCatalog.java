@@ -13,6 +13,7 @@ import java.util.Collections;
 import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Set;
+import java.util.regex.Pattern;
 import org.json.JSONArray;
 import org.json.JSONObject;
 
@@ -66,9 +67,11 @@ final class HotTitleCatalog {
         return out;
     }
 
+    private static final Pattern TITLE_SPACE = Pattern.compile("\\s+");
+
     static String cleanHotTitle(String raw) {
         if (raw == null) return "";
-        String t = raw.trim().replaceAll("\\s+", " ");
+        String t = TITLE_SPACE.matcher(raw.trim()).replaceAll(" ");
         if (t.length() < 2 || t.length() > 40) return "";
         return t;
     }

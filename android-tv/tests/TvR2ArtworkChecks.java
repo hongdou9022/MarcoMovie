@@ -40,8 +40,9 @@ public final class TvR2ArtworkChecks {
                         "main",
                         "java",
                         "com",
-                        "pilipala",
-                        "marcomovie",
+                        "cloud",
+                        "movie",
+                        "tv",
                         fileName);
         return new String(Files.readAllBytes(p), StandardCharsets.UTF_8);
     }

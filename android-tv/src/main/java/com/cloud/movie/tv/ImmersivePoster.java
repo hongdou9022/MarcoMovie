@@ -1073,15 +1073,32 @@ final class ImmersivePoster extends FrameLayout {
         return TvTitleNormalizer.normalizeTitleForBackdrop(rawTitle);
     }
 
+    private static final class TitlePatterns {
+        static final Pattern HTML = Pattern.compile("<[^>]*>");
+        static final Pattern BRACKETS =
+                Pattern.compile(
+                        "【(?![^】]*(?:第\\s*[一二三四五六七八九十2-9]+\\s*[季部]|(?i)season\\s*\\d))[^】]*】|\\[(?![^\\]]*(?:第\\s*[一二三四五六七八九十2-9]+\\s*[季部]|(?i)season\\s*\\d))[^\\]]*\\]|\\((?![^)]*(?:第\\s*[一二三四五六七八九十2-9]+\\s*[季部]|(?i)season\\s*\\d))[^)]*\\)|（(?![^）]*(?:第\\s*[一二三四五六七八九十2-9]+\\s*[季部]|(?i)season\\s*\\d))[^）]*）");
+        static final Pattern FORMAT = Pattern.compile("(?:动态漫|短漫|漫剧|漫画|真人版|真人剧)");
+        static final Pattern YEAR_SUFFIX =
+                Pattern.compile("(?<=[\\u4e00-\\u9fa5A-Za-z])\\s*(?:19|20)\\d{2}\\s*$");
+    }
+
+    private static final class SequelPattern {
+        static final Pattern PREFIX =
+                Pattern.compile(
+                        "^([\\u4e00-\\u9fa5A-Za-z]{2,14}\\s*(?:[2-9]|VIII|VII|III|IX|IV|VI|II|V|第\\s*[二三四五六七八九2-9]\\s*[季部]))\\s*(?:[：:·\\-—]\\s*|\\s+)[\\u4e00-\\u9fa5A-Za-z0-9]{2,}.*$");
+    }
+
+    private static String withoutHtml(String s) {
+        return s.indexOf('<') < 0 ? s : TitlePatterns.HTML.matcher(s).replaceAll("");
+    }
+
     static String extractSequelPrefixBeforeSubtitle(String s) {
         if (s == null) return "";
-        String noHtml = s.replaceAll("<[^>]*>", "").trim();
+        String noHtml = withoutHtml(s).trim();
         String formatTag = extractMediaFormatQualifier(noHtml);
         String normalized = SearchVariants.normalizeUnicodeRoman(noHtml);
-        Matcher m =
-                Pattern.compile(
-                                "^([\\u4e00-\\u9fa5A-Za-z]{2,14}\\s*(?:[2-9]|VIII|VII|III|IX|IV|VI|II|V|第\\s*[二三四五六七八九2-9]\\s*[季部]))\\s*(?:[：:·\\-—]\\s*|\\s+)[\\u4e00-\\u9fa5A-Za-z0-9]{2,}.*$")
-                        .matcher(normalized);
+        Matcher m = SequelPattern.PREFIX.matcher(normalized);
         if (m.matches()) {
             return m.group(1).trim() + formatTag;
         }
@@ -1089,17 +1106,19 @@ final class ImmersivePoster extends FrameLayout {
     }
 
     static String normalizeForStrictCompare(String s) {
-        if (s == null) return "";
-        String noHtml = s.replaceAll("<[^>]*>", "");
-        String formatTag = extractMediaFormatQualifier(noHtml);
-        String base =
-                noHtml.replaceAll(
-                                "【(?![^】]*(?:第\\s*[一二三四五六七八九十2-9]+\\s*[季部]|(?i)season\\s*\\d))[^】]*】|\\[(?![^\\]]*(?:第\\s*[一二三四五六七八九十2-9]+\\s*[季部]|(?i)season\\s*\\d))[^\\]]*\\]|\\((?![^)]*(?:第\\s*[一二三四五六七八九十2-9]+\\s*[季部]|(?i)season\\s*\\d))[^)]*\\)|（(?![^）]*(?:第\\s*[一二三四五六七八九十2-9]+\\s*[季部]|(?i)season\\s*\\d))[^）]*）",
-                                " ")
-                        .replaceAll("(?:动态漫|短漫|漫剧|漫画|真人版|真人剧)", "")
-                        .replaceAll("(?<=[\\u4e00-\\u9fa5A-Za-z])\\s*(?:19|20)\\d{2}\\s*$", "");
-        String normalized = SearchVariants.canonicalSearchKey(base);
-        return (normalized + formatTag).trim();
+        if (s == null || s.isEmpty()) return "";
+        String base = withoutHtml(s);
+        String formatTag = extractMediaFormatQualifier(base);
+        if (TvTitleNormalizer.Chars.hasOpeningBracket(base)) {
+            base = TitlePatterns.BRACKETS.matcher(base).replaceAll(" ");
+        }
+        if (!formatTag.isEmpty()) base = TitlePatterns.FORMAT.matcher(base).replaceAll("");
+        if (base.contains("19") || base.contains("20")) {
+            base = TitlePatterns.YEAR_SUFFIX.matcher(base).replaceAll("");
+        }
+        String normalized = base.indexOf('第') < 0 && TvTitleNormalizer.Chars.plainHan(base, true)
+                ? base : SearchVariants.canonicalSearchKey(base);
+        return formatTag.isEmpty() ? normalized.trim() : (normalized + formatTag).trim();
     }
 
     interface HeroColorsCallback {
@@ -1141,20 +1160,24 @@ final class ImmersivePoster extends FrameLayout {
         return count == 0 ? 0f : computeHighKeyFactorFromLuma(sum / count);
     }
 
+    private static final class DoubanIdPattern {
+        static final Pattern ID = Pattern.compile("^\\d{5,12}$");
+    }
+
     static String extractDirectDoubanId(Cms.Video item) {
         if (item == null) return "";
         if (item.doubanId != null) {
             String d = item.doubanId.trim();
-            if (d.matches("^\\d{5,12}$")) return d;
+            if (DoubanIdPattern.ID.matcher(d).matches()) return d;
         }
         if (item.id != null) {
             String id = item.id.trim();
             if (id.startsWith("curated:douban:")) {
                 String tail = id.substring("curated:douban:".length()).trim();
-                if (tail.matches("^\\d{5,12}$")) return tail;
+                if (DoubanIdPattern.ID.matcher(tail).matches()) return tail;
             } else if (id.startsWith("curated:")) {
                 String tail = id.substring("curated:".length()).trim();
-                if (tail.matches("^\\d{5,12}$")) return tail;
+                if (DoubanIdPattern.ID.matcher(tail).matches()) return tail;
             }
         }
         return "";
@@ -1238,13 +1261,15 @@ final class ImmersivePoster extends FrameLayout {
         String tag = item.tag == null ? "" : item.tag;
         if (tag.contains("电影")) return false;
         // Film genres such as 剧情 and 喜剧 also contain 剧.
-        String category =
-                tag.replace("剧情", "")
-                        .replace("喜剧", "")
-                        .replace("悲剧", "")
-                        .replace("歌剧", "")
-                        .replace("戏剧", "")
-                        .replace("舞剧", "");
+        String category = tag;
+        if (tag.indexOf('剧') >= 0) {
+            category = tag.replace("剧情", "")
+                    .replace("喜剧", "")
+                    .replace("悲剧", "")
+                    .replace("歌剧", "")
+                    .replace("戏剧", "")
+                    .replace("舞剧", "");
+        }
         if (category.contains("剧")
                 || tag.contains("动漫")
                 || tag.contains("番")
@@ -1262,6 +1287,11 @@ final class ImmersivePoster extends FrameLayout {
             }
         }
         return false;
+    }
+
+    private static final class FilenamePatterns {
+        static final Pattern MULTI_SPACE = Pattern.compile("\\s{2,}");
+        static final Pattern EPISODE_ONLY = Pattern.compile("^(?:ep?|s\\d+e?)\\d+$");
     }
 
     private static final Pattern FILENAME_SIZE_PREFIX =
@@ -1330,7 +1360,7 @@ final class ImmersivePoster extends FrameLayout {
                 latinOnly.append(' ');
             }
         }
-        String cleaned = latinOnly.toString().replaceAll("\\s{2,}", " ").trim();
+        String cleaned = FilenamePatterns.MULTI_SPACE.matcher(latinOnly).replaceAll(" ").trim();
         if (cleaned.length() < 4 || cleaned.length() > 72) return "";
         int letters = 0;
         for (int i = 0; i < cleaned.length(); i++) {
@@ -1351,7 +1381,7 @@ final class ImmersivePoster extends FrameLayout {
                 || low.equals("bluray")
                 || low.equals("bdrip")
                 || low.equals("remux")
-                || low.matches("^(?:ep?|s\\d+e?)\\d+$")) {
+                || FilenamePatterns.EPISODE_ONLY.matcher(low).matches()) {
             return "";
         }
         if (!ENGLISH_TOKEN_RUN.matcher(cleaned).find()) return "";
@@ -3682,14 +3712,24 @@ final class ImmersivePoster extends FrameLayout {
         }
     }
 
-    static double extractDoubanScoreFromText(String text) {
-        if (text == null || text.isEmpty()) return 0.0;
-        String clean = text.replace('\u3000', ' ').replace('\u00A0', ' ');
-        Matcher m =
+    private static final class RatingPatterns {
+        static final Pattern DOUBAN =
                 Pattern.compile(
-                                "(?:豆瓣(?:评分)?|Douban(?:\\s*评分)?|评分)\\s*[:：为是]?\\s*([2-9]\\.[0-9]|10\\.0)\\s*分?",
-                                Pattern.CASE_INSENSITIVE)
-                        .matcher(clean);
+                        "(?:豆瓣(?:评分)?|Douban(?:\\s*评分)?|评分)\\s*[:：为是]?\\s*([2-9]\\.[0-9]|10\\.0)\\s*分?",
+                        Pattern.CASE_INSENSITIVE);
+        static final Pattern RT =
+                Pattern.compile(
+                        "(?:烂番茄(?:新鲜度|指数|好评率|评分|口碑)?[^0-9%\\n"
+                                + "，。；！？]{0,8}|Tomatometer[^0-9%\\n"
+                                + "]{0,18}|Rotten\\s*Tomatoes[^0-9%\\n"
+                                + "]{0,24})\\s*(\\d{1,3})\\s*%|(\\d{1,3})\\s*%\\s*(?:的)?(?:烂番茄|新鲜度|Tomatometer)",
+                        Pattern.CASE_INSENSITIVE);
+    }
+
+    static double extractDoubanScoreFromText(String text) {
+        if (text == null || text.indexOf('.') < 0) return 0.0;
+        String clean = text.replace('\u3000', ' ').replace('\u00A0', ' ');
+        Matcher m = RatingPatterns.DOUBAN.matcher(clean);
         if (m.find()) {
             try {
                 double v = Double.parseDouble(m.group(1));
@@ -3701,16 +3741,9 @@ final class ImmersivePoster extends FrameLayout {
     }
 
     static int extractRtPercentFromText(String text) {
-        if (text == null || text.isEmpty()) return -1;
+        if (text == null || text.indexOf('%') < 0) return -1;
         String clean = text.replace('\u3000', ' ').replace('\u00A0', ' ');
-        Matcher m =
-                Pattern.compile(
-                                "(?:烂番茄(?:新鲜度|指数|好评率|评分|口碑)?[^0-9%\\n"
-                                        + "，。；！？]{0,8}|Tomatometer[^0-9%\\n"
-                                        + "]{0,18}|Rotten\\s*Tomatoes[^0-9%\\n"
-                                        + "]{0,24})\\s*(\\d{1,3})\\s*%|(\\d{1,3})\\s*%\\s*(?:的)?(?:烂番茄|新鲜度|Tomatometer)",
-                                Pattern.CASE_INSENSITIVE)
-                        .matcher(clean);
+        Matcher m = RatingPatterns.RT.matcher(clean);
         if (m.find()) {
             String grp = m.group(1) != null ? m.group(1) : m.group(2);
             if (grp != null) {
@@ -4258,27 +4291,30 @@ final class ImmersivePoster extends FrameLayout {
 
     static Ratings extractImmediateRatings(Cms.Video v) {
         if (v == null) return new Ratings(0.0, -1, 0L);
-        double db = Cms.parseValidDoubanScore(v.doubanScore);
-        String blob =
-                (v.remarks == null ? "" : v.remarks)
-                        + " "
-                        + (v.description == null ? "" : v.description);
-        if (db < 2.0) {
-            db = extractDoubanScoreFromText(blob);
-        }
+        return extractImmediateRatings(v, Cms.parseValidDoubanScore(v.doubanScore),
+                Cms.scoreText(v));
+    }
+
+    static Ratings extractImmediateRatings(Cms.Video v, double db, String blob) {
+        if (db < 2.0) db = extractDoubanScoreFromText(blob);
         int rt = extractRtPercentFromText(blob);
-        String cleanTitle = normalizeTitleForBackdrop(v.title);
-        String normTarget = normalizeForStrictCompare(cleanTitle);
-        String cleanYear = extractFourDigitYear(v.year);
+        // Normalizing a poster title only helps if a missing score could be in memory.
+        if ((db >= 2.0 || DOUBAN_RATING_CACHE.size() == 0)
+                && (rt > 0 || RT_RATING_CACHE.size() == 0)) {
+            return new Ratings(db, rt, 0L);
+        }
+        String normTarget = normalizeForStrictCompare(normalizeTitleForBackdrop(v.title));
         if (!normTarget.isEmpty()) {
+            String bare = normTarget + "#";
+            String key = bare + extractFourDigitYear(v.year);
             if (db < 2.0) {
-                Double cDb = DOUBAN_RATING_CACHE.get(normTarget + "#" + cleanYear);
-                if (cDb == null) cDb = DOUBAN_RATING_CACHE.get(normTarget + "#");
+                Double cDb = DOUBAN_RATING_CACHE.get(key);
+                if (cDb == null && !key.equals(bare)) cDb = DOUBAN_RATING_CACHE.get(bare);
                 if (cDb != null && cDb >= 2.0) db = cDb;
             }
             if (rt <= 0) {
-                Integer cRt = RT_RATING_CACHE.get(normTarget + "#" + cleanYear);
-                if (cRt == null) cRt = RT_RATING_CACHE.get(normTarget + "#");
+                Integer cRt = RT_RATING_CACHE.get(key);
+                if (cRt == null && !key.equals(bare)) cRt = RT_RATING_CACHE.get(bare);
                 if (cRt != null && cRt > 0) rt = cRt;
             }
         }
@@ -4874,6 +4910,10 @@ final class ImmersivePoster extends FrameLayout {
                 || "泰剧".equals(token);
     }
 
+    private static final class FactPattern {
+        static final Pattern TOKENS = Pattern.compile("[/,，、;；\\s]+");
+    }
+
     static java.util.List<String> buildOfficialFactBadges(
             Cms.Video v, SubjectDetails official, int detectedSeasons) {
         java.util.List<String> parts = new java.util.ArrayList<>();
@@ -4891,7 +4931,7 @@ final class ImmersivePoster extends FrameLayout {
                         ? official.countries
                         : (v == null || v.area == null ? "" : v.area.trim());
         if (!rawRegion.isEmpty()) {
-            String[] rParts = rawRegion.split("[/,，、;；\\s]+");
+            String[] rParts = FactPattern.TOKENS.split(rawRegion);
             StringBuilder rBuf = new StringBuilder();
             int rAdded = 0;
             for (String r : rParts) {
@@ -4947,7 +4987,7 @@ final class ImmersivePoster extends FrameLayout {
                                 : (v == null || v.tag == null ? "" : v.tag.trim()));
         boolean hasRegionBadge = !rawRegion.isEmpty();
         if (!genreText.isEmpty()) {
-            String[] gParts = genreText.split("[/,，、;；\\s]+");
+            String[] gParts = FactPattern.TOKENS.split(genreText);
             StringBuilder gBuf = new StringBuilder();
             int gAdded = 0;
             for (String g : gParts) {
