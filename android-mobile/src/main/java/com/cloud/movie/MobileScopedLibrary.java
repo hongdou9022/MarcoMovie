@@ -11,6 +11,7 @@ final class MobileScopedLibrary implements SharedPreferences {
     private static final Object LEGACY_MOVIE_LOCK = new Object();
 
     static Object writeLock(SharedPreferences file) {
+        if (file instanceof MobileScopedLibrary) file = ((MobileScopedLibrary) file).raw;
         return android.os.Build.VERSION.SDK_INT < 26 ? LEGACY_MOVIE_LOCK : file;
     }
 
@@ -120,9 +121,86 @@ final class MobileScopedLibrary implements SharedPreferences {
     public synchronized void registerOnSharedPreferenceChangeListener(OnSharedPreferenceChangeListener l){if(l==null||listeners.containsKey(l))return;
         OnSharedPreferenceChangeListener bridge=(p,k)->l.onSharedPreferenceChanged(this,k);listeners.put(l,bridge);raw.registerOnSharedPreferenceChangeListener(bridge);}
     public synchronized void unregisterOnSharedPreferenceChangeListener(OnSharedPreferenceChangeListener l){OnSharedPreferenceChangeListener bridge=listeners.remove(l);if(bridge!=null)raw.unregisterOnSharedPreferenceChangeListener(bridge);}
-    public Editor edit(){return new Edit();}
+
+    interface FavoriteGuard { boolean current(); }
+
+    // Observe the raw edits after replaceVisible has combined the owner's rows and
+    // staged any website event. Replaying a scoped edit to undo it would mint another event.
+    Editor favoriteEdit(FavoriteGuard guard) {
+        return new Edit(new FavoriteWrite(raw, raw.edit(), guard));
+    }
+
+    static final class FavoriteWrite implements Editor {
+        private final SharedPreferences file;
+        private final Editor edit;
+        private final Map<String,String> changes = new LinkedHashMap<>();
+        private final FavoriteGuard guard;
+
+        FavoriteWrite(SharedPreferences file, Editor edit, FavoriteGuard guard) {
+            this.file = file;
+            this.edit = edit;
+            this.guard = guard;
+        }
+
+        public Editor putString(String key, String value) {
+            changes.put(key, value);
+            edit.putString(key, value);
+            return this;
+        }
+
+        public Editor remove(String key) {
+            changes.put(key, null);
+            edit.remove(key);
+            return this;
+        }
+
+        // The only non-string affected by a favorite toggle is a removed pin rank.
+        private Object read(String key) {
+            if (!file.contains(key)) return null;
+            if (key.contains(".rank.")) return file.getInt(key, 0);
+            return file.getString(key, null);
+        }
+
+        public boolean commit() {
+            if (!changes.containsKey(Prefs.FAVORITES) || (guard != null && !guard.current())) return false;
+            Map<String,Object> before = new LinkedHashMap<>();
+            for (String key : changes.keySet()) before.put(key, read(key));
+            boolean saved = false;
+            try {
+                saved = WorkerPreferences.persist(edit);
+                return saved;
+            } finally {
+                // API 23+ can publish the in-memory map before a negative disk receipt.
+                // Keep the movie lock until restoration, and never replace a newer value.
+                if (!saved) {
+                    Editor undo = null;
+                    for (String key : changes.keySet()) {
+                        Object previous = before.get(key);
+                        if (Objects.equals(previous, changes.get(key))
+                                || !Objects.equals(read(key), changes.get(key))) continue;
+                        if (undo == null) undo = file.edit();
+                        if (previous == null) undo.remove(key);
+                        else if (previous instanceof Integer) undo.putInt(key, (Integer) previous);
+                        else undo.putString(key, (String) previous);
+                    }
+                    if (undo != null) WorkerPreferences.persist(undo);
+                }
+            }
+        }
+
+        public void apply() { throw new UnsupportedOperationException(); }
+        public Editor clear() { throw new UnsupportedOperationException(); }
+        public Editor putInt(String k,int v) { throw new UnsupportedOperationException(); }
+        public Editor putLong(String k,long v) { throw new UnsupportedOperationException(); }
+        public Editor putBoolean(String k,boolean v) { throw new UnsupportedOperationException(); }
+        public Editor putFloat(String k,float v) { throw new UnsupportedOperationException(); }
+        public Editor putStringSet(String k,Set<String> v) { throw new UnsupportedOperationException(); }
+    }
+
+    public Editor edit(){return new Edit(raw.edit());}
     private final class Edit implements Editor {
-        private final Editor e=raw.edit();private final LinkedHashMap<String,String> changes=new LinkedHashMap<>();private boolean clear;
+        private final Editor e;private final LinkedHashMap<String,String> changes=new LinkedHashMap<>();private boolean clear;
+        Edit(Editor editor){e=editor;}
         public Editor putString(String k,String v){if(Prefs.SELECTED_SITE.equals(k)){changes.put(k,v);return this;}if(list(k))changes.put(k,v);else e.putString(k,v);return this;}
         public Editor putStringSet(String k,Set<String>v){e.putStringSet(k,v);return this;}
         public Editor putFloat(String k,float v){e.putFloat(k,v);return this;}public Editor putInt(String k,int v){e.putInt(k,v);return this;}

@@ -403,26 +403,7 @@ final class DetailScreen {
 
     static void toggleFavorite(MainActivity a, Cms.Site site, Cms.Video video, CloudSyncDialog.BooleanCallback updated) {
         MobileFavoriteScope.route(a,site,video,
-                () -> updated.onResult(toggleDirectFavorite(a,site,video)),updated);
-    }
-
-    private static boolean toggleDirectFavorite(MainActivity a, Cms.Site site, Cms.Video video) {
-        String current = a.prefs.getString(Prefs.FAVORITES, "[]");
-        if (!Favorites.contains(current, site.key, video.id)
-                && Favorites.read(current).size() >= Favorites.LIMIT) {
-            a.toast("收藏已满 " + Favorites.LIMIT + " 部，请先取消部分收藏");
-            return false;
-        }
-        a.prefs
-                .edit()
-                .putString(
-                        Prefs.FAVORITES,
-                        Favorites.toggle(a.prefs.getString(Prefs.FAVORITES, "[]"), site.key, video))
-                .apply();
-        boolean selected =
-                Favorites.contains(a.prefs.getString(Prefs.FAVORITES, "[]"), site.key, video.id);
-        CloudSyncDialog.onFavoriteToggled(a, site.key, video.id, selected);
-        return selected;
+                (scope,bound) -> CloudSyncDialog.toggleFavoriteWithTombstone(a,site,video,scope,bound,updated),updated);
     }
 
     static void bindFavoriteAction(MainActivity a, Cms.Site s, Cms.Video v, Button favorite) {
