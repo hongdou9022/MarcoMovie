@@ -1,5 +1,7 @@
 # CloudTV 客户端升级档案
 
+> **2026-12-27 · [CT-67～73 合并复测](android-library/ct67-73.md)**　同步冲突、换线、弹幕、直播、设置、旧版盘点和容器恢复。下一轮先查 Android 6.0 / 7.0 TV 登录后首页遥控，详见[计划](android-library/TODO.md)。
+
 > **2026-12-27 · [CT-60～66 合并复测](android-library/ct60-66.md)**　两端直播、起播与续播、高密弹幕、大库内存、设置交互、Docker 回滚和安卓原位升级。[剩余事项](android-library/TODO.md)和[真机回填](android-library/待验证.md)单列。
 
 > **2026-12-26 · [CT-37 电视免填网站扫码与 MuMu 复测](android-library/ct37.md)**　同一局域网下，TV 登录页左侧自动出码，已登录的手机或平板扫码带入网站和账号。异网扫码仍可选。原 8787 已补齐两项电视互联迁移。
