@@ -1,5 +1,7 @@
 # CloudTV 客户端升级档案
 
+> [CT-104、105](android-library/ct104-105.md)　移动端收藏回读、TV 直达点播收藏、隔离站双向同步与旧电视遥控测试。片库未就绪时的返回停顿见[下轮](android-library/TODO.md)。
+
 > [CT-100～103](android-library/ct100-103.md)　手机、平板和 TV 密集弹幕与收藏响应。复核旧电视首页、模拟写入和隔离站双向回读。下一步见[待办](android-library/TODO.md)，实体设备见[待验证](android-library/待验证.md)。
 
 > [CT-94～99](android-library/ct94-99.md) 合并复测涵盖 Android 6.0、7.0 保留登录重启、点播恢复、网速与电量、搜索缓存及三端离线弹幕。家庭电视回填见[待验证](android-library/待验证.md)。

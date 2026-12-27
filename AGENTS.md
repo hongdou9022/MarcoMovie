@@ -1,6 +1,8 @@
 # Marco Movie 仓库开发规范
 
-## CloudTV 客户端升级项目记忆（2026-12-27）
+## CloudTV 客户端升级项目记忆（2026-12-28）
+
+- [CT-104、105 合并复测](docs/client-upgrade/android-library/ct104-105.md)合至 `d5655488`。移动端收藏回读、TV 直达播放收藏、隔离站双向回读、237 组回归、16 项制包预检和 6.0 / 7.0 首页重启通过。[待办](docs/client-upgrade/android-library/TODO.md)接续 CT-106～108 的片库失败返回和标题匹配耗时。[家庭电视](docs/client-upgrade/android-library/待验证.md)由用户另测。CT-51、52 独立，原站和两条未决冲突保留。
 
 - [CT-100～103 合并复测](docs/client-upgrade/android-library/ct100-103.md)合至 `fadf3c5a`。手机、平板与 TV 分别修正固定弹幕满轨和收藏等锁、覆盖。236 组回归与 16 项制包预检通过，旧电视首页另见 [CT-74～81](docs/client-upgrade/android-library/ct74-81.md)。两台 MuMu 在隔离站完成收藏互通。接续 CT-104、105 的空列表指引与 TV 直达播放收藏。见[待办](docs/client-upgrade/android-library/TODO.md)及[真机清单](docs/client-upgrade/android-library/待验证.md)。CT-51、52 独立，原 8787 和未决冲突保留。
 
