@@ -1997,6 +1997,13 @@ final class PlayerChrome {
         }
     }
 
+    int mobileTopStatusMask() {
+        if (watchBarActive() && !a.mobilePrefs().contains(Prefs.PLAYER_CORNER_HUD)) {
+            return Prefs.HUD_CLOCK;
+        }
+        return a.mobilePrefs().getInt(Prefs.PLAYER_CORNER_HUD, 7);
+    }
+
     void updateMobileTopStatus(
             String clockText, int batteryPercent, boolean charging, String netSpeed) {
         if (mobileTopStatusRow == null) return;
@@ -2010,10 +2017,7 @@ final class PlayerChrome {
             if (mobileNarrowStatusHost != null) mobileNarrowStatusHost.setVisibility(View.GONE);
             return;
         }
-        int mask = a.mobilePrefs().getInt(Prefs.PLAYER_CORNER_HUD, 7);
-        if (watchBarActive() && !a.mobilePrefs().contains(Prefs.PLAYER_CORNER_HUD)) {
-            mask = Prefs.HUD_CLOCK;
-        }
+        int mask = mobileTopStatusMask();
         boolean hasProgress = (mask & Prefs.HUD_PROGRESS) != 0 && !a.isLive();
         boolean longDuration = false;
         String progElapsed = "--:--";
