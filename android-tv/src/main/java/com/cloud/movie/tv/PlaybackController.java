@@ -3936,6 +3936,12 @@ final class PlaybackController {
                                                                         && (!buf || a.prepared)) {
                                                                     liveWatchdog.buffering(buf);
                                                                 }
+                                                                if (!buf && !systemContainerUnsupported
+                                                                        && ready.hasSustainedAudioUnderruns()
+                                                                        && !ready.audioRecoveryPending) {
+                                                                    recoverAudioStall(a, s, v, ep, ready, ready.getCurrentPosition(),
+                                                                            ticket, sessionId, false);
+                                                                }
                                                             });
                                                     ready.setOnVideoOutputListener(
                                                             new MoviePlayer
@@ -4578,6 +4584,13 @@ final class PlaybackController {
                                                                                 : Math.max(
                                                                                         0,
                                                                                         a.resumeAt);
+                                                                if (audioStallFallback(mp, ep) && what != 2004) {
+                                                                    finishAudioStall(a, mp);
+                                                                    return true;
+                                                                }
+                                                                if (what == 1003 && !unavailable && !systemContainerUnsupported
+                                                                        && recoverAudioStall(a, s, v, ep, mp, currentPos,
+                                                                                ticket, sessionId, true)) return true;
                                                                 int failedExtLoopPort =
                                                                         extractExternalLoopbackPort(
                                                                                 ep.url);
@@ -5494,6 +5507,9 @@ final class PlaybackController {
                                                                     && !a.isCast()
                                                                     && controls
                                                                             .startsFromBeginning());
+                                                    if (audioStallFallback(ready, ep)) {
+                                                        watchAudioFallbackPrepare(a, ready, ticket, sessionId);
+                                                    }
                                                     if (liveWatchdog == null
                                                             && "live".equals(s.key)) {
                                                         JSONArray liveQs =
@@ -6061,6 +6077,116 @@ final class PlaybackController {
                 && mpvAvailable.isAvailable();
     }
 
+    private static boolean automaticAudioRecovery(MainActivity a) {
+        // Both a manual Exo selection and the unset default read back as zero.
+        return !a.prefs.contains(Prefs.PLAYER_ENGINE) && a.prefs.getInt(Prefs.DECODER_MODE, 0) == 0;
+    }
+
+    private static boolean audioRecoveryCurrent(MainActivity a, MoviePlayer player) {
+        return a.playbackControls != null && a.prepared && a.foreground && a.playing && !a.miniMode
+                && !a.playbackControls.dialogOpen
+                && !a.seekGesture.active && !a.seekBatch.belongsTo(player, a.playbackSessionId)
+                && !player.isSeekInFlight();
+    }
+
+    private static boolean recoverAudioStall(MainActivity a, Cms.Site site, Cms.Video video,
+            Cms.Episode ep, MoviePlayer player, int position, int ticket, int sessionId, boolean failed) {
+        Cms.Line line = a.activeLine;
+        Cms.Episode original = a.activeEpisode;
+        JSONObject media = ep.media;
+        if (player.getClass() != MoviePlayer.class || !player.hasBufferedAudioStall(position, failed)
+                || position <= 0 || position >= player.getDuration() - 1000
+                || !a.isTvDevice() || a.isLive() || a.isCast()
+                || "live".equals(site.key) || media.optBoolean("live") || media.optBoolean("catchupReplay")
+                || line == null || original == null || original.media == null
+                || site.isNetdiskSite() || !Cms.isHttp(ep.url) || BlurayIsoProxy.isBlurayProxyUrl(ep.url)
+                || media.has("drm") || media.has("drmScheme") || media.has("embySession")
+                || media.optInt("playerType") != 0 || media.optBoolean("_dvProfile5Detected")
+                || media.optBoolean("_dvMpvFallback") || media.optBoolean("_softwareFallback")
+                || media.optBoolean("_mpvFallback") || media.optBoolean("_systemErrorFallback")
+                || media.optBoolean("_systemFallback")
+                || (media.optJSONObject("extra") != null && media.optJSONObject("extra").has("audio"))
+                || !TvPlaybackRecovery.allowBackup(a, site) || !automaticAudioRecovery(a)) return false;
+
+        // A failed player is idle and needs a retry action. A live observation
+        // may recover before dispatch, in which case leave the player alone.
+        int serial = a.playbackResolveSerial;
+        boolean canResume = audioRecoveryCurrent(a, player);
+        long seek = player.seekGeneration();
+        if (!failed) player.audioRecoveryPending = true;
+        a.ui.post(() -> {
+            if (!failed) player.audioRecoveryPending = false;
+            if (ticket != a.generation || sessionId != a.playbackSessionId
+                    || serial != a.playbackResolveSerial || a.activeLine != line
+                    || a.activeEpisode != original || a.player != player || a.isFinishing()
+                    || a.isDestroyed() || a.playbackControls == null || a.playbackControls.resolved != ep
+                    || a.playbackControls.transitioning || a.playbackControls.cancelSourceSelection != null
+                    || !CloudTvManagedSites.playable(a, site)) return;
+            int resume = failed ? position : player.getCurrentPosition();
+            if (!canResume || !audioRecoveryCurrent(a, player) || player.seekGeneration() != seek
+                    || !player.hasBufferedAudioStall(resume, failed) || !automaticAudioRecovery(a)
+                    || resume <= 0 || resume >= player.getDuration() - 1000
+                    || !TvPlaybackRecovery.allowBackup(a, site) || media.optBoolean("_audioStallTried")
+                    || original.media.optBoolean("_audioStallTried")) {
+                if (failed) finishAudioStall(a, player);
+                return;
+            }
+            // Direct CMS play may share ep with the catalogue. Keep the engine override
+            // private to this open. Only the spent budget follows automatic re-resolution.
+            Cms.Episode retry = new Cms.Episode();
+            retry.name = ep.name;
+            retry.url = ep.url;
+            retry.headers.putAll(ep.headers);
+            retry.details = ep.details;
+            try {
+                for (java.util.Iterator<String> keys = media.keys(); keys.hasNext();) {
+                    String key = keys.next();
+                    retry.media.put(key, media.get(key));
+                }
+                retry.media.put("_systemFallback", true);
+                retry.media.put("_audioStallTried", true);
+                media.put("_audioStallTried", true);
+                original.media.put("_audioStallTried", true);
+            } catch (org.json.JSONException invalid) {
+                if (failed) finishAudioStall(a, player);
+                return;
+            }
+            a.resumeAt = resume;
+            a.toast("音频播放停滞，正在切换系统播放器续播…");
+            playerPage(a, site, video, retry, true);
+        });
+        return true;
+    }
+
+    private static boolean audioStallFallback(MoviePlayer player, Cms.Episode ep) {
+        return player instanceof SystemPlayer && ep.media.optBoolean("_audioStallTried")
+                && ep.media.optBoolean("_systemFallback");
+    }
+
+    // A native prepare may return without delivering either callback. The first
+    // progress tick replaces this deadline. Detaching removes it even before READY.
+    private static void watchAudioFallbackPrepare(MainActivity a, MoviePlayer player,
+            int ticket, int sessionId) {
+        if (a.player != player || a.prepared) return;
+        a.playbackClock = () -> {
+            if (a.generation == ticket && a.playbackSessionId == sessionId && !a.prepared) {
+                finishAudioStall(a, player);
+            }
+        };
+        a.ui.postDelayed(a.playbackClock, 30_000L);
+    }
+
+    private static void finishAudioStall(MainActivity a, MoviePlayer player) {
+        if (a.player != player || a.isFinishing() || a.isDestroyed() || a.playbackControls == null
+                || a.playbackControls.transitioning || a.playbackControls.cancelSourceSelection != null) return;
+        releaseFailedVod(a, player);
+        clearPendingHistoryMigration(a);
+        String message = "播放恢复失败，请重试或手动切换线路";
+        if (a.playerChrome != null) a.playerChrome.setTerminalError(message);
+        else if (a.playStatus != null) a.playStatus.setText(message);
+        showControls(a, true);
+    }
+
     private static void handleRecoverablePlaybackException(
             MainActivity a,
             int ticket,
@@ -6122,7 +6248,8 @@ final class PlaybackController {
                     });
             return;
         }
-        if (failedPlayer instanceof SystemPlayer && !ep.media.optBoolean("_systemErrorFallback")) {
+        if (failedPlayer instanceof SystemPlayer && !audioStallFallback(failedPlayer, ep)
+                && !ep.media.optBoolean("_systemErrorFallback")) {
             try {
                 ep.media.put("_systemErrorFallback", true);
                 ep.media.remove("_systemFallback");
@@ -6215,6 +6342,10 @@ final class PlaybackController {
                     }
                 }
             } else if (action == PlaybackOutputState.WatchdogAction.FALLBACK_ONCE) {
+                if (audioStallFallback(a.player, ep)) {
+                    finishAudioStall(a, a.player);
+                    return;
+                }
                 a.blackScreenRecoveryCount++;
                 boolean canFallback = false;
                 try {
