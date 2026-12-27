@@ -122,6 +122,30 @@ public final class MobileLiveRefreshChecks {
                 "confirmed failover persists the working URL across later stream reordering");
         check("ct_fixture".equals(stored.get(Prefs.LIVE_LAST_SOURCE_URL)),
                 "confirmed failover keeps the website source identity");
+        LiveSession session = LiveSession.forChannel(sources.get(0), catalog, channel);
+        activity.liveSession = session;
+        Cms.Episode old = new Cms.Episode();
+        old.media.put("live", true).put("_liveAttemptId", 11);
+        session.beginTune(11, channel, channel.streams.get(1));
+        long guideToken = session.epgRequestToken.get();
+        Cms.Episode fresh = new Cms.Episode();
+        fresh.media.put("live", true).put("_liveAttemptId", 12);
+        session.beginTune(12, channel, channel.streams.get(0));
+        String before = stored.get(Prefs.LIVE_LAST_CHANNEL_MAP);
+        check(!LiveController.isCurrentEpgRequest(session, channel, 7, guideToken, session, 7)
+                        && !LiveController.rememberPreparedLive(activity, old, 0)
+                        && !LiveController.rememberPreparedLive(activity, fresh, 1)
+                        && before.equals(stored.get(Prefs.LIVE_LAST_CHANNEL_MAP)),
+                "late prepare, same-channel retune and a failed line preserve the previous memory");
+        check(LiveController.rememberPreparedLive(activity, fresh, 0)
+                        && MobileLivePage.readLastChannelState(activity, sources, session.source).streamIndex == 0,
+                "the accepted prepared line alone replaces the last channel");
+        fresh.media.put("catchupReplay", true);
+        check(!LiveController.rememberPreparedLive(activity, fresh, 0), "replay cannot become live memory");
+        fresh.media.remove("catchupReplay");
+        LiveController.onWebsiteSourcesChanged(activity);
+        check(activity.liveSession == null && !LiveController.rememberPreparedLive(activity, fresh, 0),
+                "disabled subscription revokes queued prepare");
         String page = new String(Files.readAllBytes(Paths.get(root,
                 "android-mobile/src/main/java/com/cloud/movie/MobileLivePage.java")), StandardCharsets.UTF_8);
         int prepared = page.indexOf("mp.setOnPreparedListener(");

@@ -875,6 +875,9 @@ final class MobileLivePage {
         if (ch == null || ch.streams == null || ch.streams.isEmpty()) return null;
         if (saved != null) {
             if (!saved.streamUrl.isEmpty()) {
+                if (saved.streamIndex >= 0 && saved.streamIndex < ch.streams.size()
+                        && saved.streamUrl.equals(ch.streams.get(saved.streamIndex).url))
+                    return ch.streams.get(saved.streamIndex);
                 for (LiveCatalog.Stream st : ch.streams) {
                     if (st != null && saved.streamUrl.equals(st.url)) {
                         return st;
@@ -2836,17 +2839,6 @@ final class MobileLivePage {
                                     MobileFloatingMiniPlayer.closeIfActive(a, true);
                                 }
                                 curStream[0] = ch.streams.get(idx);
-                                int saveGIdx =
-                                        a.liveSession != null
-                                                ? a.liveSession.findGroupIndexForChannel(ch)
-                                                : 0;
-                                saveLastChannel(
-                                        a,
-                                        curSource[0],
-                                        curPreviewGroup[0],
-                                        Math.max(0, saveGIdx),
-                                        ch,
-                                        curStream[0]);
                                 startPreview.run();
                             });
                 });
@@ -3166,12 +3158,6 @@ final class MobileLivePage {
                                     curChannel[0] = ch;
                                     curStream[0] = ch.streams.get(0);
                                     unappliedRelayout[0] = null;
-                                    int saveGIdx =
-                                            catHolder[0] != null
-                                                    ? catHolder[0].groups.indexOf(grp)
-                                                    : grpIdx[0];
-                                    saveLastChannel(
-                                            a, curSource[0], grp, saveGIdx, ch, curStream[0]);
                                     startPreview.run();
                                     syncActiveChannelInPlace.run();
                                     MobileMotion.popBounce(holder.trailingSlot);
@@ -3185,11 +3171,6 @@ final class MobileLivePage {
                                             ch == curChannel[0] && curStream[0] != null
                                                     ? curStream[0]
                                                     : ch.streams.get(0);
-                                    int saveGIdx =
-                                            catHolder[0] != null
-                                                    ? catHolder[0].groups.indexOf(grp)
-                                                    : grpIdx[0];
-                                    saveLastChannel(a, curSource[0], grp, saveGIdx, ch, targetSt);
                                     enterFullscreenForChannel.accept(ch, targetSt);
                                     return true;
                                 });
@@ -3527,6 +3508,8 @@ final class MobileLivePage {
                                     return;
                                 }
                                 page.setTag(LIVE_CATALOG_READY_TAG);
+                                if (isFinal && catalog.missingSources > 0)
+                                    a.toast(catalog.missingSources + " 个直播源未加载，已显示可用频道");
                                 boolean hadCatalogBefore = catHolder[0] != null;
                                 String prevBrowseGrpName =
                                         (hadCatalogBefore
@@ -3661,6 +3644,13 @@ final class MobileLivePage {
                                                             || (!activeUrl.isEmpty()
                                                                     && channelHasStreamUrl(
                                                                             rebound, activeUrl));
+                                            if (catalog.missingSources > 0
+                                                    && !matchesRememberedPreview(synth, rebound)) {
+                                                // Revisit the missing selection when its feed recovers.
+                                                userExplicitlyPickedChannel[0] = false;
+                                                if (previewMemory.pendingTarget() == null)
+                                                    previewMemory.reset(synth);
+                                            }
                                             boolean wasPreviewActive =
                                                     inlineLivePlayer[0] != null
                                                             || previewConnecting[0];

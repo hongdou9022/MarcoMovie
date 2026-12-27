@@ -82,6 +82,7 @@ public final class LiveCatalog {
     }
 
     public static final class Catalog {
+        int missingSources;
         public String origin = "";
         public final List<Group> groups = new ArrayList<>();
         public final Map<String, String> options = new LinkedHashMap<>();
@@ -1073,9 +1074,10 @@ public final class LiveCatalog {
         if (catalog == null) return "";
         try {
             int cap = Math.max(1, Math.min(MAX_CHANNELS, maxChannels));
-            if (catalog.channelCount() > cap) return ""; // Never persist a bounded prefix.
+            if (catalog.missingSources > 0 || catalog.channelCount() > cap) return ""; // Never persist a bounded prefix.
             JSONObject root = new JSONObject();
             root.put("v", 1);
+            root.put("lineReplay", true);
             root.put("origin", catalog.origin == null ? "" : catalog.origin);
             if (!catalog.options.isEmpty()) {
                 root.put("opt", new JSONObject(catalog.options));
@@ -1104,7 +1106,8 @@ public final class LiveCatalog {
                         if (chOpts.length() > 0) cObj.put("o", chOpts);
                     }
                     JSONArray stArr = new JSONArray();
-                    int stCap = Math.min(ch.streams.size(), 12);
+                    int stCap = ch.streams.size();
+                    if (stCap > 12) return ""; // Keep the previous complete snapshot.
                     for (int si = 0; si < stCap; si++) {
                         Stream st = ch.streams.get(si);
                         if (st == null || st.url == null || st.url.isEmpty()) continue;
@@ -1199,6 +1202,16 @@ public final class LiveCatalog {
                             }
                         }
                         ch.streams.add(st);
+                    }
+                    if (!root.optBoolean("lineReplay") && ch.streams.size() > 1) {
+                        // Older merged snapshots lost which row supplied the archive template.
+                        // Keep the live lines, but wait for a new list before offering that replay.
+                        Iterator<String> keys = ch.options.keySet().iterator();
+                        while (keys.hasNext()) {
+                            String key = keys.next();
+                            if ("catchup".equalsIgnoreCase(key) || "catchup-source".equalsIgnoreCase(key)
+                                    || "catchup-days".equalsIgnoreCase(key)) keys.remove();
+                        }
                     }
                     if (!ch.streams.isEmpty()) {
                         grp.channels.add(ch);

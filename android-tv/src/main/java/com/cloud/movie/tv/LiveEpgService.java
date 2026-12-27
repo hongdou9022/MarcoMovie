@@ -91,9 +91,6 @@ public final class LiveEpgService {
             };
     private static final Logger LOGGER = Logger.getLogger(LiveEpgService.class.getName());
 
-    private static final Pattern XMLTV_TIME =
-            Pattern.compile(
-                    "(?i)^(\\d{4})[-/]?(\\d{2})[-/]?(\\d{2})[T\\s]?(\\d{2}):?(\\d{2}):?(\\d{2})?(?:\\s*(Z|UTC|GMT|([+-])(\\d{2}):?(\\d{2})))?");
     private static final Pattern XML_ENCODING_PATTERN =
             Pattern.compile("(?i)<\\?xml[^>]*encoding\\s*=\\s*[\"']([A-Za-z0-9._-]+)[\"']");
     private static final Pattern NUMERIC_ENTITY = Pattern.compile("&#(x?[0-9A-Fa-f]+);");
@@ -104,13 +101,30 @@ public final class LiveEpgService {
             Pattern.compile("(?i)(?:\\{(?:name|channel|tvg[-_]?name|date|day)\\}|%7b(?:name|channel|tvg[-_]?name|date|day)%7d|/diyp(?:[/?]|$)|[?&]ch=)");
     private static final Pattern HHMM_PATTERN = Pattern.compile("^(\\d{1,2}):(\\d{2})(?::(\\d{2}))?$");
 
+    private static volatile Object feedRevision = new Object();
+
+    static void invalidateRequests() {
+        // Invalidating a subscription on the UI thread never waits for disk I/O.
+        feedRevision = new Object();
+    }
+
     static final class Request {
+        private final Object feeds = feedRevision;
         final String url;
         final Map<String, String> headers;
         private final Map<String, String> effectiveHeaders;
         final File cacheDir;
+        final String revision;
+        final LiveCatalog.Channel requested;
 
         Request(String url, Map<String, String> headers, File cacheDir) {
+            this(url, headers, cacheDir, "", null);
+        }
+
+        Request(String url, Map<String, String> headers, File cacheDir, String revision,
+                LiveCatalog.Channel requested) {
+            this.revision = revision;
+            this.requested = requested;
             this.url = url;
             this.headers = Collections.unmodifiableMap(new LinkedHashMap<>(headers));
             this.effectiveHeaders = epgRequestHeaders(headers);
@@ -120,12 +134,21 @@ public final class LiveEpgService {
         @Override public boolean equals(Object other) {
             if (!(other instanceof Request)) return false;
             Request request = (Request) other;
-            return url.equals(request.url) && effectiveHeaders.equals(request.effectiveHeaders)
+            return requested == request.requested && sameSource(request);
+        }
+
+        boolean current() {
+            return feeds == feedRevision;
+        }
+
+        boolean sameSource(Request request) {
+            return request != null && feeds == request.feeds && revision.equals(request.revision)
+                    && url.equals(request.url) && effectiveHeaders.equals(request.effectiveHeaders)
                     && java.util.Objects.equals(cacheDir, request.cacheDir);
         }
 
         @Override public int hashCode() {
-            return java.util.Objects.hash(url, effectiveHeaders, cacheDir);
+            return java.util.Objects.hash(url, effectiveHeaders, cacheDir, revision, requested, feeds);
         }
     }
 
@@ -262,7 +285,7 @@ public final class LiveEpgService {
         }
 
         public boolean isLiveAt(long nowMs) {
-            return startMs <= nowMs && (stopMs <= 0 || nowMs < stopMs);
+            return startMs <= nowMs && (stopMs > 0 ? nowMs < stopMs : nowMs - startMs < 86_400_000L);
         }
 
         public String timeRangeLabel() {
@@ -1055,9 +1078,42 @@ public final class LiveEpgService {
                 channel.id, channel.options.get("tvg-name"), channel.name, nowMs).isEmpty();
     }
 
+    // Request ordering is independent of the programme clock and disk timestamp precision.
+    private static final Map<String, Request> refreshOwners = new HashMap<>();
+
     static Guide refresh(String urlSpec, Map<String, String> headers, File cacheDir, long nowMs,
             LiveCatalog.Channel requested) throws IOException {
-        if (urlSpec == null || urlSpec.trim().isEmpty()) throw new IOException("EPG 节目单地址无效");
+        return refresh(new Request(urlSpec, headers == null ? Collections.emptyMap() : headers,
+                cacheDir, "", requested), nowMs);
+    }
+
+    static Guide refresh(Request owner, long nowMs) throws IOException {
+        if (owner.url == null || owner.url.trim().isEmpty()) throw new IOException("EPG 节目单地址无效");
+        String key = requestCacheKey(owner.url, owner.headers);
+        synchronized (refreshOwners) {
+            if (!owner.current()) throw new IOException("节目单来源已更新");
+            refreshOwners.put(key, owner);
+        }
+        try {
+            return fetchGuide(owner.url, owner.headers, owner.cacheDir, nowMs, owner.requested, owner);
+        } finally {
+            synchronized (refreshOwners) {
+                if (refreshOwners.get(key) == owner) refreshOwners.remove(key);
+            }
+        }
+    }
+
+    private static void commitGuide(String spec, Map<String, String> headers, File dir,
+            long now, LoadedGuideBytes result, Request owner) {
+        synchronized (refreshOwners) {
+            if (!owner.current() || refreshOwners.get(requestCacheKey(spec, headers)) != owner) return;
+            writeCache(cacheFile(spec, headers, dir), result.raw, now, owner);
+            if (owner.current()) putMemoryCached(spec, headers, result.guide, now);
+        }
+    }
+
+    private static Guide fetchGuide(String urlSpec, Map<String, String> headers, File cacheDir, long nowMs,
+            LiveCatalog.Channel requested, Request owner) throws IOException {
         Set<String> unique = new LinkedHashSet<>();
         for (String part : splitEpgUrls(urlSpec)) {
             String candidate = part.trim();
@@ -1068,7 +1124,7 @@ public final class LiveEpgService {
         final long deadline = guideDeadline();
         if (urls.size() == 1 || isPerChannelEpgUrl(urls.get(0))) {
             Failures failures = new Failures();
-            Guide guide = refreshSequential(urlSpec, urls, headers, cacheDir, nowMs, requested, deadline, failures);
+            Guide guide = refreshSequential(urlSpec, urls, headers, cacheDir, nowMs, requested, deadline, failures, owner);
             if (guide == null) throw failures.result(urls.size());
             return guide;
         }
@@ -1137,8 +1193,7 @@ public final class LiveEpgService {
                             if (unmatched == null) unmatched = loaded.guide;
                             continue;
                         }
-                        writeCache(cacheFile(urlSpec, headers, cacheDir), loaded.raw, nowMs);
-                        putMemoryCached(urlSpec, headers, loaded.guide, nowMs);
+                        commitGuide(urlSpec, headers, cacheDir, nowMs, loaded, owner);
                         return loaded.guide;
                     }
                 } catch (InterruptedException interrupted) {
@@ -1157,7 +1212,7 @@ public final class LiveEpgService {
         if (xmlCandidates.size() > raceCount && System.nanoTime() < deadline) {
             Guide remaining = refreshSequential(urlSpec,
                     xmlCandidates.subList(raceCount, xmlCandidates.size()), headers, cacheDir,
-                    nowMs, requested, deadline, failures);
+                    nowMs, requested, deadline, failures, owner);
             if (remaining != null && (unmatched == null || (!remaining.isEmpty() && !remaining.truncated())))
                 return remaining;
         }
@@ -1188,7 +1243,7 @@ public final class LiveEpgService {
             Map<String, String> headers,
             File cacheDir,
             long nowMs,
-            LiveCatalog.Channel requested, long deadline, Failures failures)
+            LiveCatalog.Channel requested, long deadline, Failures failures, Request owner)
             throws IOException {
         Guide unmatched = null;
         Guide preview = null;
@@ -1202,7 +1257,6 @@ public final class LiveEpgService {
             if (System.nanoTime() >= deadline) break;
             try {
                 LoadedGuideBytes loaded = readGuide(candidate, headers, nowMs, deadline);
-                byte[] raw = loaded.raw;
                 Guide guide = loaded.guide;
                 if (guide.truncated()) {
                     preview = guide;
@@ -1214,8 +1268,7 @@ public final class LiveEpgService {
                         if (unmatched == null) unmatched = guide;
                         continue;
                     }
-                    writeCache(cacheFile(urlSpec, headers, cacheDir), raw, nowMs);
-                    putMemoryCached(urlSpec, headers, guide, nowMs);
+                    commitGuide(urlSpec, headers, cacheDir, nowMs, loaded, owner);
                     return guide;
                 }
                 empty = guide;
@@ -1292,11 +1345,10 @@ public final class LiveEpgService {
         }
     }
 
-    private static synchronized void writeCache(File file, byte[] raw, long nowMs) {
+    private static synchronized void writeCache(File file, byte[] raw, long nowMs, Request owner) {
         if (file == null) return;
         File folder = file.getParentFile();
         if (!folder.isDirectory() && !folder.mkdirs() && !folder.isDirectory()) return;
-        if (file.exists() && file.lastModified() > nowMs) return;
         File temp = null;
         try {
             temp = File.createTempFile("epg-", ".tmp", folder);
@@ -1311,24 +1363,23 @@ public final class LiveEpgService {
             }
             if (temp.length() > MAX_COMPRESSED_BYTES) return;
             temp.setLastModified(nowMs);
-            if (!temp.renameTo(file)) {
-                if (!file.exists() || file.lastModified() <= nowMs) {
-                    if (file.delete()) temp.renameTo(file);
-                }
-            }
+            // Leave the last complete guide untouched if replacement fails.
+            if (!owner.current() || !temp.renameTo(file)) return;
+            trimCache(folder, file);
         } catch (IOException ignored) {
             // A cache write failure still leaves the freshly parsed guide available.
         } finally {
             if (temp != null && temp.exists()) temp.delete();
-            trimCache(folder);
         }
     }
 
-    private static void trimCache(File folder) {
-        File[] files = folder.listFiles((dir, name) -> CACHE_NAME.matcher(name).matches());
-        if (files == null || files.length <= MAX_CACHE_FILES) return;
-        java.util.Arrays.sort(files, (left, right) -> Long.compare(left.lastModified(), right.lastModified()));
-        for (int i = 0; i < files.length - MAX_CACHE_FILES; i++) files[i].delete();
+    private static void trimCache(File folder, File committed) {
+        // Equal timestamps and wall-clock corrections must not evict the guide we just wrote.
+        File[] others = folder.listFiles((dir, name) -> !committed.getName().equals(name)
+                && CACHE_NAME.matcher(name).matches());
+        if (others == null || others.length < MAX_CACHE_FILES) return;
+        java.util.Arrays.sort(others, (left, right) -> Long.compare(left.lastModified(), right.lastModified()));
+        for (int i = 0; i <= others.length - MAX_CACHE_FILES; i++) others[i].delete();
     }
 
     // Mirror downloads may overlap. Serialize expansion and indexing of large documents
@@ -1706,7 +1757,12 @@ public final class LiveEpgService {
             if (startMs > 0 && startMs >= minStart && startMs <= maxStart) {
                 String channelId = extractAttrFast(xml, pStart, pTagEnd, "channel");
                 if (!channelId.isEmpty()) {
-                    long stopMs = parseXmltvTime(extractAttrFast(xml, pStart, pTagEnd, "stop"));
+                    String stop = extractAttrFast(xml, pStart, pTagEnd, "stop");
+                    long stopMs = parseXmltvTime(stop);
+                    if (!stop.isEmpty() && stopMs <= startMs) {
+                        pos = pClose + 12;
+                        continue;
+                    }
                     String inner = xml.substring(pTagEnd + 1, pClose);
                     String title = extractFirstElementText(inner, "title");
                     if (!title.isEmpty()) {
@@ -2102,7 +2158,8 @@ public final class LiveEpgService {
         if (success) {
             synchronized (CHANNEL_CACHE) {
                 CachedChannelPrograms previous = CHANNEL_CACHE.get(cacheKey);
-                if (!found.isEmpty() || previous == null || previous.programs.isEmpty())
+                if (previous == null || (previous.fetchedAt <= now
+                        && (!found.isEmpty() || previous.programs.isEmpty())))
                     CHANNEL_CACHE.put(cacheKey, new CachedChannelPrograms(found, now));
             }
         }
@@ -2135,33 +2192,39 @@ public final class LiveEpgService {
         int i = 0;
         while (i < len && raw.charAt(i) <= ' ') i++;
         if (len - i < 12) return 0L;
-        // Zero-allocation fast path for standard XMLTV timestamps like "20261215103000 +0800"
+        while (len > i && raw.charAt(len - 1) <= ' ') len--;
+        // Parse the entire timestamp. A malformed explicit offset is never local time.
         int year = readAsciiDigits(raw, i, 4);
-        if (year < 1900) return parseXmltvTimeFallback(raw);
+        if (year < 1900) return 0L;
         i += 4;
         if (i < len && (raw.charAt(i) == '-' || raw.charAt(i) == '/')) i++;
         int month = readAsciiDigits(raw, i, 2);
-        if (month < 1 || month > 12) return parseXmltvTimeFallback(raw);
+        if (month < 1 || month > 12) return 0L;
         i += 2;
         if (i < len && (raw.charAt(i) == '-' || raw.charAt(i) == '/')) i++;
         int day = readAsciiDigits(raw, i, 2);
-        if (day < 1 || day > 31) return parseXmltvTimeFallback(raw);
+        boolean leap = year % 4 == 0 && (year % 100 != 0 || year % 400 == 0);
+        int lastDay = month == 2 ? (leap ? 29 : 28)
+                : month == 4 || month == 6 || month == 9 || month == 11 ? 30 : 31;
+        if (day < 1 || day > lastDay) return 0L;
         i += 2;
         if (i < len && (raw.charAt(i) == 'T' || raw.charAt(i) == 't' || raw.charAt(i) == ' ')) i++;
         int hour = readAsciiDigits(raw, i, 2);
-        if (hour < 0 || hour > 24) return parseXmltvTimeFallback(raw);
+        if (hour < 0 || hour > 24) return 0L;
         i += 2;
         if (i < len && raw.charAt(i) == ':') i++;
         int min = readAsciiDigits(raw, i, 2);
-        if (min < 0 || min > 59) return parseXmltvTimeFallback(raw);
+        if (min < 0 || min > 59) return 0L;
         i += 2;
         int sec = 0;
-        if (i < len && raw.charAt(i) == ':') i++;
+        boolean colon = i < len && raw.charAt(i) == ':';
+        if (colon) i++;
         if (i + 2 <= len && isAsciiDigit(raw.charAt(i)) && isAsciiDigit(raw.charAt(i + 1))) {
             sec = (raw.charAt(i) - '0') * 10 + (raw.charAt(i + 1) - '0');
-            if (sec > 59) return parseXmltvTimeFallback(raw);
+            if (sec > 59) return 0L;
             i += 2;
-        }
+        } else if (colon) return 0L;
+        if (hour == 24 && (min != 0 || sec != 0)) return 0L;
         while (i < len && raw.charAt(i) <= ' ') i++;
         long utcLikeMs =
                 daysFromCivil(year, month, day) * 86_400_000L
@@ -2175,21 +2238,18 @@ public final class LiveEpgService {
             int sign = tc == '+' ? 1 : -1;
             i++;
             int tzH = readAsciiDigits(raw, i, 2);
-            if (tzH < 0 || tzH > 23) return parseXmltvTimeFallback(raw);
+            if (tzH < 0 || tzH > 23) return 0L;
             i += 2;
             if (i < len && raw.charAt(i) == ':') i++;
             int tzM = readAsciiDigits(raw, i, 2);
-            if (tzM < 0 || tzM > 59) return parseXmltvTimeFallback(raw);
+            if (tzM < 0 || tzM > 59 || i + 2 != len) return 0L;
             long offsetMs = sign * (tzH * 60L + tzM) * 60_000L;
             return utcLikeMs - offsetMs;
         }
-        if (tc == 'Z'
-                || tc == 'z'
-                || raw.regionMatches(true, i, "UTC", 0, 3)
-                || raw.regionMatches(true, i, "GMT", 0, 3)) {
-            return utcLikeMs;
-        }
-        return parseXmltvTimeFallback(raw);
+        if ((i + 1 == len && (tc == 'Z' || tc == 'z'))
+                || (i + 3 == len && (raw.regionMatches(true, i, "UTC", 0, 3)
+                        || raw.regionMatches(true, i, "GMT", 0, 3)))) return utcLikeMs;
+        return 0L;
     }
 
     private static boolean isAsciiDigit(char c) {
@@ -2214,34 +2274,6 @@ public final class LiveEpgService {
         int doy = (153 * (m + (m > 2 ? -3 : 9)) + 2) / 5 + d - 1;
         int doe = yoe * 365 + yoe / 4 - yoe / 100 + doy;
         return era * 146097L + doe - 719468L;
-    }
-
-    private static long parseXmltvTimeFallback(String raw) {
-        Matcher m = XMLTV_TIME.matcher(raw.trim());
-        if (!m.find()) return 0L;
-        int year = Integer.parseInt(m.group(1));
-        int month = Integer.parseInt(m.group(2)) - 1;
-        int day = Integer.parseInt(m.group(3));
-        int hour = Integer.parseInt(m.group(4));
-        int min = Integer.parseInt(m.group(5));
-        int sec = m.group(6) != null ? Integer.parseInt(m.group(6)) : 0;
-        TimeZone tz;
-        String tzToken = m.group(7);
-        if (tzToken != null && !tzToken.isEmpty()) {
-            if ("Z".equalsIgnoreCase(tzToken)
-                    || "UTC".equalsIgnoreCase(tzToken)
-                    || "GMT".equalsIgnoreCase(tzToken)) {
-                tz = TimeZone.getTimeZone("GMT+00:00");
-            } else {
-                tz = TimeZone.getTimeZone("GMT" + m.group(8) + m.group(9) + ":" + m.group(10));
-            }
-        } else {
-            tz = TimeZone.getDefault();
-        }
-        Calendar cal = Calendar.getInstance(tz, Locale.ROOT);
-        cal.clear();
-        cal.set(year, month, day, hour, min, sec);
-        return cal.getTimeInMillis();
     }
 
     /**
@@ -2375,11 +2407,7 @@ public final class LiveEpgService {
             TimeZone tz,
             long nowMs) {
         if (channel == null || channel.streams == null || channel.streams.isEmpty()) return null;
-        if (startMs <= 0L) return null;
-        if (nowMs > 0L) {
-            if (startMs > nowMs) return null;
-            if (stopMs > 0L && stopMs > nowMs) return null;
-        }
+        if (startMs <= 0L || stopMs <= startMs || (nowMs > 0L && stopMs > nowMs)) return null;
         int n = channel.streams.size();
         boolean anyStreamHasOwnProvenance = hasAnyStreamProvenance(channel);
         List<Integer> order = new ArrayList<>(n);
@@ -2468,7 +2496,14 @@ public final class LiveEpgService {
             }
         }
 
-        String rendered = expandCatchupTemplate(src, startMs, endMs, zone);
+        String rendered;
+        try {
+            rendered = expandCatchupTemplate(src, startMs, endMs, zone);
+        } catch (IllegalArgumentException invalidDateFormat) {
+            return "";
+        }
+        if (rendered.indexOf('{') >= 0 || rendered.indexOf('}') >= 0) return "";
+        if (rendered.startsWith("&") && !baseUrl.contains("?")) rendered = "?" + rendered.substring(1);
         if ("append".equals(mode)
                 || (mode.isEmpty() && (rendered.startsWith("?") || rendered.startsWith("&")))) {
             if (rendered.startsWith("?") && baseUrl.contains("?")) {
@@ -2494,7 +2529,7 @@ public final class LiveEpgService {
             String template, long startMs, long endMs, TimeZone zone) {
         long startSec = startMs / 1000L;
         long endSec = endMs / 1000L;
-        long durSec = Math.max(60L, endSec - startSec);
+        long durSec = Math.max(1L, endSec - startSec);
         StringBuffer sb = new StringBuffer();
         Matcher m = CATCHUP_TOKEN.matcher(template);
         while (m.find()) {

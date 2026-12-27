@@ -52,10 +52,11 @@ public final class LiveEpgService {
 
     private static final Map<String, CachedGuide> CACHE = new LinkedHashMap<>();
     private static final Map<String, Long> FAILED_AT_MS = new HashMap<>();
+    private static final Map<String, Object> refreshOwners = new HashMap<>();
 
-    private static final Pattern XMLTV_TIME =
-            Pattern.compile(
-                    "^(\\d{4})(\\d{2})(\\d{2})(\\d{2})(\\d{2})(\\d{2})?(?:\\s*([+-])(\\d{2})(\\d{2}))?");
+    private static final Pattern XMLTV_TIME = Pattern.compile(
+            "(?i)(\\d{4})[-/]?(\\d{2})[-/]?(\\d{2})[T ]?(\\d{2}):?(\\d{2})(?::?(\\d{2}))?"
+                    + "(?:\\s*(Z|UTC|GMT|([+-])(\\d{2}):?(\\d{2})))?");
     private static final Pattern CATCHUP_TOKEN = Pattern.compile("\\$\\{\\(([be])\\)([^}]+)\\}");
 
     public static final class Program {
@@ -72,7 +73,7 @@ public final class LiveEpgService {
         }
 
         public boolean isLiveAt(long nowMs) {
-            return startMs <= nowMs && (stopMs <= 0 || nowMs < stopMs);
+            return startMs <= nowMs && (stopMs > 0 ? nowMs < stopMs : nowMs - startMs < 86400000L);
         }
 
         public String timeRangeLabel() {
@@ -237,6 +238,13 @@ public final class LiveEpgService {
         void finalizeSort() {
             for (List<Program> list : byChannelId.values()) {
                 Collections.sort(list, (a, b) -> Long.compare(a.startMs, b.startMs));
+                // Only infer a missing end from an adjacent start within the same schedule.
+                for (int i = 0; i + 1 < list.size(); i++) {
+                    Program item = list.get(i);
+                    long next = list.get(i + 1).startMs;
+                    if (item.stopMs == 0 && next > item.startMs && next - item.startMs <= 86400000L)
+                        list.set(i, new Program(item.title, item.desc, item.startMs, next));
+                }
             }
         }
     }
@@ -362,6 +370,7 @@ public final class LiveEpgService {
         synchronized (CACHE) {
             CACHE.clear();
             FAILED_AT_MS.clear();
+            refreshOwners.clear();
         }
     }
 
@@ -438,29 +447,38 @@ public final class LiveEpgService {
             throw new IOException("EPG 节目单地址无效");
         }
         String normUrl = Cms.normalizeHttp(epgUrl.trim());
-        Guide guide;
+        Object owner = new Object();
+        synchronized (CACHE) {
+            refreshOwners.put(normUrl, owner);
+        }
         try {
-            guide = downloadGuide(normUrl, nowMs, deadline);
+            Guide guide = downloadGuide(normUrl, nowMs, deadline);
+            RequestScope.checkCurrent();
+            synchronized (CACHE) {
+                if (refreshOwners.get(normUrl) != owner) return guide;
+                FAILED_AT_MS.remove(normUrl);
+                if (CACHE.containsKey(normUrl) && !covers(guide, requested)) return guide;
+                if (!CACHE.containsKey(normUrl) && CACHE.size() >= 6)
+                    CACHE.remove(CACHE.keySet().iterator().next());
+                CACHE.put(normUrl, new CachedGuide(guide, nowMs));
+            }
+            return guide;
         } catch (Exception ex) {
             RequestScope cur = RequestScope.current();
             boolean cancelled =
                     Thread.currentThread().isInterrupted() || (cur != null && cur.cancelled);
-            if (!cancelled) {
-                synchronized (CACHE) {
+            synchronized (CACHE) {
+                if (!cancelled && refreshOwners.get(normUrl) == owner) {
                     if (FAILED_AT_MS.size() >= 24) FAILED_AT_MS.clear();
                     FAILED_AT_MS.put(normUrl, nowMs);
                 }
             }
             throw ex;
+        } finally {
+            synchronized (CACHE) {
+                if (refreshOwners.get(normUrl) == owner) refreshOwners.remove(normUrl);
+            }
         }
-        synchronized (CACHE) {
-            FAILED_AT_MS.remove(normUrl);
-            if (CACHE.containsKey(normUrl) && !covers(guide, requested)) return guide;
-            if (!CACHE.containsKey(normUrl) && CACHE.size() >= 6)
-                CACHE.remove(CACHE.keySet().iterator().next());
-            CACHE.put(normUrl, new CachedGuide(guide, nowMs));
-        }
-        return guide;
     }
 
     private static Guide downloadGuide(String urlStr, long nowMs, long deadline) throws IOException {
@@ -627,7 +645,9 @@ public final class LiveEpgService {
             } else if (depth == 2 && "programme".equals(name)) {
                 programmeChannel = value(attrs, "channel");
                 startMs = parseXmltvTime(value(attrs, "start"));
-                stopMs = parseXmltvTime(value(attrs, "stop"));
+                String stop = value(attrs, "stop");
+                stopMs = parseXmltvTime(stop);
+                if (!stop.isEmpty() && stopMs <= startMs) programmeChannel = "";
                 title = desc = "";
             } else if (depth == 3 && ((!channelId.isEmpty() && "display-name".equals(name))
                     || (!programmeChannel.isEmpty() && ("title".equals(name) || "desc".equals(name))))) {
@@ -708,23 +728,34 @@ public final class LiveEpgService {
     public static long parseXmltvTime(String raw) {
         if (raw == null) return 0L;
         Matcher m = XMLTV_TIME.matcher(raw.trim());
-        if (!m.find()) return 0L;
+        if (!m.matches()) return 0L;
         int year = Integer.parseInt(m.group(1));
         int month = Integer.parseInt(m.group(2)) - 1;
         int day = Integer.parseInt(m.group(3));
         int hour = Integer.parseInt(m.group(4));
         int min = Integer.parseInt(m.group(5));
         int sec = m.group(6) != null ? Integer.parseInt(m.group(6)) : 0;
-        TimeZone tz;
-        if (m.group(7) != null) {
-            tz = TimeZone.getTimeZone("GMT" + m.group(7) + m.group(8) + ":" + m.group(9));
-        } else {
-            tz = TimeZone.getDefault();
+        TimeZone zone = TimeZone.getDefault();
+        if (m.group(8) != null) {
+            int hours = Integer.parseInt(m.group(9));
+            int minutes = Integer.parseInt(m.group(10));
+            if (hours > 23 || minutes > 59) return 0L;
+            int offset = (hours * 60 + minutes) * 60000;
+            zone = new java.util.SimpleTimeZone("-".equals(m.group(8)) ? -offset : offset, "XMLTV");
+        } else if (m.group(7) != null) {
+            zone = TimeZone.getTimeZone("UTC");
         }
-        Calendar cal = Calendar.getInstance(tz, Locale.ROOT);
+        Calendar cal = Calendar.getInstance(zone, Locale.ROOT);
         cal.clear();
-        cal.set(year, month, day, hour, min, sec);
-        return cal.getTimeInMillis();
+        cal.setLenient(false);
+        boolean midnight = hour == 24 && min == 0 && sec == 0;
+        cal.set(year, month, day, midnight ? 0 : hour, min, sec);
+        try {
+            if (midnight) cal.add(Calendar.DAY_OF_MONTH, 1);
+            return cal.getTimeInMillis();
+        } catch (IllegalArgumentException invalidDate) {
+            return 0L;
+        }
     }
 
     /**
@@ -732,20 +763,67 @@ public final class LiveEpgService {
      */
     public static boolean supportsCatchup(LiveCatalog.Channel channel) {
         if (channel == null) return false;
-        String mode = optionIgnoreCase(channel.options, "catchup");
-        String source = optionIgnoreCase(channel.options, "catchup-source");
-        return !mode.isEmpty() || !source.isEmpty();
+        for (LiveCatalog.Stream stream : channel.streams)
+            if (replayDays(channel, stream) > 0) return true;
+        return false;
     }
 
     public static int catchupDays(LiveCatalog.Channel channel) {
-        if (channel == null) return 7;
-        String raw = optionIgnoreCase(channel.options, "catchup-days");
+        int days = 0;
+        if (channel != null) {
+            for (LiveCatalog.Stream stream : channel.streams)
+                days = Math.max(days, replayDays(channel, stream));
+        }
+        return days == 0 ? 7 : days;
+    }
+
+    private static String replayOption(LiveCatalog.Channel channel, LiveCatalog.Stream stream, String key) {
+        String value = LiveQualityPolicy.optionIgnoreCase(stream.options, key);
+        return value.isEmpty() ? LiveQualityPolicy.optionIgnoreCase(channel.options, key) : value;
+    }
+
+    private static int replayDays(LiveCatalog.Channel channel, LiveCatalog.Stream stream) {
+        String mode = replayOption(channel, stream, "catchup");
+        if ("none".equalsIgnoreCase(mode) || "off".equalsIgnoreCase(mode)) return 0;
+        if (replayOption(channel, stream, "catchup-source").isEmpty()
+                && !"shift".equalsIgnoreCase(mode) && !"flussonic".equalsIgnoreCase(mode)) return 0;
         try {
-            int n = Integer.parseInt(raw.trim());
-            return Math.max(1, Math.min(14, n));
-        } catch (Exception ignored) {
+            int days = Integer.parseInt(replayOption(channel, stream, "catchup-days"));
+            return Math.max(1, Math.min(14, days));
+        } catch (NumberFormatException ignored) {
             return 7;
         }
+    }
+
+    static final class Replay {
+        final LiveCatalog.Stream stream;
+        final String url;
+
+        Replay(LiveCatalog.Stream stream, String url) {
+            this.stream = stream;
+            this.url = url;
+        }
+    }
+
+    static Replay resolveReplay(LiveCatalog.Channel channel, int preferred, String udpxy,
+            Program programme, long now) {
+        if (channel == null || programme == null || programme.startMs <= 0
+                || programme.stopMs <= programme.startMs || programme.stopMs > now) return null;
+        int count = channel.streams.size();
+        for (int i = -1; i < count; i++) {
+            if (i >= 0 && i == preferred) continue;
+            int index = i < 0 ? preferred : i;
+            if (index < 0 || index >= count) continue;
+            LiveCatalog.Stream stream = channel.streams.get(index);
+            int days = replayDays(channel, stream);
+            if (days == 0 || now - programme.startMs > days * 86400000L) continue;
+            String base = LiveQualityPolicy.rewriteMulticastUrl(stream.url, udpxy);
+            if (!Cms.isHttp(base)) continue;
+            String url = buildCatchupUrl(base, replayOption(channel, stream, "catchup"),
+                    replayOption(channel, stream, "catchup-source"), programme.startMs, programme.stopMs, null);
+            if (Cms.isHttp(url)) return new Replay(stream, url);
+        }
+        return null;
     }
 
     /**
@@ -783,7 +861,14 @@ public final class LiveEpgService {
             }
         }
 
-        String rendered = expandCatchupTemplate(src, startMs, endMs, zone);
+        String rendered;
+        try {
+            rendered = expandCatchupTemplate(src, startMs, endMs, zone);
+        } catch (IllegalArgumentException malformedPattern) {
+            return "";
+        }
+        if (rendered.contains("{") || rendered.contains("}")) return "";
+        if (rendered.startsWith("&") && !baseUrl.contains("?")) rendered = "?" + rendered.substring(1);
         if ("append".equals(mode)
                 || (mode.isEmpty() && (rendered.startsWith("?") || rendered.startsWith("&")))) {
             if (rendered.startsWith("?") && baseUrl.contains("?")) {
@@ -809,7 +894,7 @@ public final class LiveEpgService {
             String template, long startMs, long endMs, TimeZone zone) {
         long startSec = startMs / 1000L;
         long endSec = endMs / 1000L;
-        long durSec = Math.max(60L, endSec - startSec);
+        long durSec = Math.max(1L, endSec - startSec);
         StringBuffer sb = new StringBuffer();
         Matcher m = CATCHUP_TOKEN.matcher(template);
         while (m.find()) {
@@ -848,15 +933,4 @@ public final class LiveEpgService {
         out = out.replace("{S}", String.format(Locale.ROOT, "%02d", cal.get(Calendar.SECOND)));
         return out;
     }
-
-    static String optionIgnoreCase(Map<String, String> map, String key) {
-        if (map == null || key == null) return "";
-        for (Map.Entry<String, String> e : map.entrySet()) {
-            if (e.getKey() != null && e.getKey().equalsIgnoreCase(key) && e.getValue() != null) {
-                return e.getValue().trim();
-            }
-        }
-        return "";
-    }
-
 }

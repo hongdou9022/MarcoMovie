@@ -11,6 +11,18 @@ final class LiveSession {
     final java.util.concurrent.atomic.AtomicLong epgRequestToken =
             new java.util.concurrent.atomic.AtomicLong();
     int index = -1;
+    int liveAttempt;
+
+    void beginTune(int serial, LiveCatalog.Channel channel, LiveCatalog.Stream stream) {
+        liveAttempt = serial;
+        epgRequestToken.incrementAndGet();
+        index = channels.indexOf(channel);
+        currentGroupIndex = findGroupIndexForChannel(channel);
+        currentGroupName = currentGroupIndex < 0 ? "" : catalog.groups.get(currentGroupIndex).name;
+        currentStreamUrl = stream.url;
+        currentStreamIndex = channel.streams.indexOf(stream);
+    }
+
     String digits = "";
     String currentGroupName = "";
     int currentGroupIndex = -1;

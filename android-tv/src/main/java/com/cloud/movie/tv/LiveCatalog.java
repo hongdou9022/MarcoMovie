@@ -79,6 +79,7 @@ public final class LiveCatalog {
     }
 
     public static final class Catalog {
+        int missingSources;
         final Map<String, String> epgHeaders = new LinkedHashMap<>();
         public String origin = "";
         public boolean mergedSingleSource = false;

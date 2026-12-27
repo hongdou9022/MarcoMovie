@@ -54,6 +54,7 @@ public final class TvLiveCatalogRecoveryChecks {
             if ("crc-retry".equals(action))
                 action = n == 1 ? "gzip-crc"
                         : "identity".equals(request.getRequestHeaders().getFirst("Accept-Encoding")) ? "new" : "offline";
+            if ("drop".equals(action)) return;
             if ("before-status".equals(action)
                     && !"identity".equals(request.getRequestHeaders().getFirst("Accept-Encoding"))) return;
             if ("denied".equals(action) || path.startsWith("/refused")) {
@@ -73,6 +74,22 @@ public final class TvLiveCatalogRecoveryChecks {
                 body = body.replace("CCTV-1", "CCTV-3").replace("CCTV-2", "CCTV-4");
             if ("/invalid".equals(path)) body = "<tv><private>";
             if ("/stale".equals(path)) body = GUIDE.replace("20261211", "20001211");
+            if (path.equals("/live-a") || path.equals("/live-b")) {
+                boolean archive = path.equals("/live-b");
+                body = "#EXTM3U url-tvg=\"" + base + (archive ? "lineup" : "refused") + "\"\n"
+                        + "#EXTINF:-1 tvg-id=\"12\"" + (archive ? " catchup=\"append\" catchup-days=\"1\""
+                        + " catchup-source=\"&begin={utc}&duration={duration}\"" : "") + ",CCTV-2\n"
+                        + "#EXTVLCOPT:http-referrer=" + base + (archive ? "archive" : "normal") + "\n"
+                        + (archive ? "replay.ts" : "live.ts") + "\n";
+            }
+            if (path.equals("/lineup")) {
+                body = "<tv><channel id='12'><display-name>中央十二套</display-name></channel>"
+                        + "<channel id='f'><display-name>央视二套</display-name></channel>"
+                        + "<programme channel='12' start='20261211010000Z'><title>错台</title></programme>"
+                        + "<programme channel='f' start='20261211185930 +0800'><title>快讯</title></programme>"
+                        + "<programme channel='f' start='20261211073000 -03:30' stop='20261211120000Z'><title>财经</title></programme>"
+                        + "<programme channel='f' start='20261211120000Z' stop='20261211130000Z'><title>预告</title></programme></tv>";
+            }
             if ("dangling".equals(action)) body += "#EXTINF:-1,Missing\n";
             if ("xml-cut".equals(action)) body = GUIDE.replace("</tv>", "");
             if ("xml-bad".equals(action)) body = GUIDE.replace("</title>", "");
@@ -162,6 +179,10 @@ public final class TvLiveCatalogRecoveryChecks {
         check("财经".equals(LiveCatalog.load(source).groups.get(0).channels.get(1).name),
                 "TV sniffs GBK after decompressing a gzip file");
         LiveCatalog.Catalog before = LiveController.peekCachedCatalog(snap);
+        scenario("drop");
+        LiveController.CatalogRefresh interrupted = LiveController.loadCatalogKeepingSnapshot(a, source, snap, true);
+        check(interrupted.catalog == before && LiveCatalog.loadFailure(interrupted.failure).contains("响应前"),
+                "TV repeated status EOF retains the complete catalogue and reports the correct stage");
         for (String kind : new String[] {"cut", "gzip-cut", "gzip-trailer", "range", "206", "offline", "dangling", "txt", "cut-url", "missing", "charset"}) {
             scenario(kind);
             LiveController.CatalogRefresh kept = LiveController.loadCatalogKeepingSnapshot(a, source, snap, true);
@@ -193,9 +214,15 @@ public final class TvLiveCatalogRecoveryChecks {
         check(full.channelCount() == 4, "complete aggregate has both feeds");
         scenario("cut");
         LiveCatalog.Catalog healthy = LiveController.loadCatalog(a, aggregate, true);
-        check(healthy.channelCount() == 2 && requests.get() == 3, "healthy sibling still available");
+        check(healthy.channelCount() == 2 && requests.get() == 3 && healthy.missingSources == 1,
+                "healthy sibling still available with a missing-source warning");
         check(LiveController.peekCachedCatalog(a, aggregate) == full,
                 "a partial TV aggregate cannot replace the full cached catalogue");
+        scenario("ok");
+        LiveCatalog.Catalog repaired = LiveController.loadCatalog(a, aggregate, true);
+        check(repaired.channelCount() == 4 && repaired.missingSources == 0
+                        && LiveController.peekCachedCatalog(a, aggregate) == repaired,
+                "TV replaces the cached aggregate and clears the notice when both feeds recover");
         a.config = website(true);
         a.config.raw = a.config.raw.replace(base + "list", base + "replaced");
         LiveController.CatalogConfigSnapshot replaced = LiveController.snapshotConfig(a, source);
@@ -231,6 +258,7 @@ public final class TvLiveCatalogRecoveryChecks {
         check(LiveController.loadCatalog(a, LiveController.rawSourcesFor(a).get(0), true).channelCount() == 2,
                 "retained source still works");
         listenerRecovery(a);
+        replay(a);
     }
 
     private static void previewAfterEmpty(MainActivity a, LiveSession session,
@@ -515,6 +543,146 @@ public final class TvLiveCatalogRecoveryChecks {
         check(events.size() == size, "TV log level changes take effect immediately");
     }
 
+    private static void replay(MainActivity a) throws Exception {
+        scenario("ok");
+        a.config = website(true);
+        a.config.raw = a.config.raw.replace(base + "list", base + "live-a").replace(base + "healthy", base + "live-b");
+        LiveCatalog.Source source = new LiveCatalog.Source();
+        source.url = LiveQualityPolicy.MERGED_SOURCE_URL;
+        LiveCatalog.Catalog catalog = LiveController.loadCatalog(a, source, true);
+        LiveCatalog.Channel channel = catalog.groups.get(0).channels.get(0);
+        String mirrors = LiveEpgService.joinEpgUrls(LiveCatalog.declaredEpgUrls(catalog));
+        check(catalog.channelCount() == 1 && channel.streams.size() == 2
+                && LiveEpgService.splitEpgUrls(mirrors).length == 2, "TV aggregates both live and replay M3Us");
+        long now = Instant.parse("2026-12-11T11:00:00Z").toEpochMilli();
+        scenario("denied");
+        try {
+            LiveEpgService.refresh(mirrors, Collections.emptyMap(), null, now, channel);
+            throw new AssertionError("both XMLTV endpoints refused");
+        } catch (LiveEpgService.GuideFailure failure) {
+            check(requests.get() == 2 && failure.issue == LiveEpgService.Issue.REFUSED,
+                    "TV 403 on both declared mirrors needs a manual refresh");
+        }
+        scenario("ok");
+        LiveEpgService.Guide guide = LiveEpgService.refresh(mirrors, Collections.emptyMap(), null, now, channel);
+        check("财经".equals(guide.currentProgram("12", "", channel.name, now).title)
+                        && guide.upcomingPrograms("12", "", channel.name, now, 2).size() == 1,
+                "TV uses the recovered guide's matching channel at the exact programme boundary");
+        LiveEpgService.Program item = guide.pastPrograms("12", "", channel.name, now, 1).get(0);
+        int preferred = channel.streams.get(0).url.endsWith("live.ts") ? 0 : 1;
+        LiveEpgService.CatchupCandidate selected = LiveEpgService.resolveCatchupStream(
+                channel, "", preferred, item.startMs, item.stopMs, null, now);
+        check(selected != null && selected.stream == channel.streams.get(1 - preferred)
+                && selected.url.equals(base + "replay.ts?begin=" + (now / 1000 - 30) + "&duration=30")
+                && (base + "archive").equals(selected.headers.get("Referer")),
+                "TV replays the exact 30-second interval with the archive line's headers");
+        check(LiveEpgService.resolveCatchupStream(channel, "", preferred, item.startMs, 0L, null, now) == null
+                && LiveEpgService.resolveCatchupStream(channel, "", preferred, item.startMs, item.stopMs,
+                        null, now + 86400000L) == null, "TV rejects unknown ends and expired archive windows");
+        String revision = LiveController.snapshotConfig(a, source).subRevision;
+        LiveSession session = new LiveSession(source, catalog);
+        session.enterReplay(channel, -1);
+        check(session.index == 0 && session.returnStreamFor(channel) == null,
+                "standalone TV guide binds replay to the selected channel before the first live tune");
+        session.enterReplay(channel, preferred);
+        session.enterReplay(channel, -1);
+        check(session.returnStreamFor(channel) == channel.streams.get(preferred)
+                && session.returnStreamFor(channel) != selected.stream,
+                "replaying twice preserves the original live line, not the archive line");
+        session.leaveReplay();
+        check(session.returnStreamFor(channel) == null, "a new live tune clears transient replay state");
+        a.liveSession = session;
+        a.pendingLiveAttempt = new LiveController.LivePlaybackAttempt(3, revision, session,
+                source.selectionKey(), "", channel, Collections.emptyList(), selected.stream,
+                true, false, false, "");
+        Cms.Episode episode = new Cms.Episode();
+        episode.media.put("live", true).put("_liveAttemptId", 2);
+        check(!LiveController.ownsLiveAttempt(a, episode), "late callback cannot fail over a newer tune");
+        episode.media.put("_liveAttemptId", 3);
+        check(LiveController.ownsLiveAttempt(a, episode), "current attempt owns failover and memory");
+        Cms.Site site = new Cms.Site();
+        site.key = "live";
+        a.config = website(false);
+        check(!LiveController.ownsLiveAttempt(a, episode)
+                && !LiveController.commitConfirmedLiveSuccess(a, site, episode, 0, 0, true),
+                "a disabled subscription revokes the playing attempt before teardown");
+        a.pendingLiveAttempt = null;
+        a.liveSession = null;
+    }
+
+    private static void race(File cache, boolean disable) throws Exception {
+        HttpServer mirror = HttpServer.create(new InetSocketAddress("127.0.0.1", 0), 0);
+        java.util.concurrent.ExecutorService workers = java.util.concurrent.Executors.newFixedThreadPool(3);
+        mirror.setExecutor(workers);
+        java.util.concurrent.CountDownLatch entered = new java.util.concurrent.CountDownLatch(1);
+        java.util.concurrent.CountDownLatch release = new java.util.concurrent.CountDownLatch(1);
+        AtomicInteger arrivals = new AtomicInteger();
+        mirror.createContext("/", exchange -> {
+            try {
+                boolean slow = arrivals.incrementAndGet() == 1;
+                if (slow) {
+                    entered.countDown();
+                    if (!release.await(8, java.util.concurrent.TimeUnit.SECONDS)) return;
+                }
+                byte[] xml = GUIDE.replace("完整节目", slow ? "old" : "new").getBytes(StandardCharsets.UTF_8);
+                exchange.sendResponseHeaders(200, xml.length);
+                exchange.getResponseBody().write(xml);
+            } catch (InterruptedException interrupted) {
+                Thread.currentThread().interrupt();
+            } finally { exchange.close(); }
+        });
+        mirror.start();
+        String url = "http://127.0.0.1:" + mirror.getAddress().getPort() + "/guide";
+        long time = Instant.parse("2026-12-11T11:00:00Z").toEpochMilli();
+        try {
+            java.util.concurrent.Future<LiveEpgService.Guide> slow = workers.submit(
+                    () -> LiveEpgService.refresh(url, Collections.emptyMap(), cache, time));
+            check(entered.await(5, java.util.concurrent.TimeUnit.SECONDS), "first TV XMLTV GET in flight");
+            if (disable) {
+                LiveController.invalidateFeedCache();
+                release.countDown();
+                slow.get(5, java.util.concurrent.TimeUnit.SECONDS);
+                check(LiveEpgService.peekMemoryCached(url, time) == null
+                                && LiveEpgService.readCached(url, cache, time) == null,
+                        "TV invalidation prevents late EPG writes even without a replacement request");
+                return;
+            }
+            // Fill the four cache slots, then simulate a small backwards wall-clock correction.
+            for (int i = 0; i < 4; i++) {
+                LiveEpgService.refresh(url + "?copy=" + i, Collections.emptyMap(), cache, time + 1000 + i);
+            }
+            LiveEpgService.Guide latest = LiveEpgService.refresh(url, Collections.emptyMap(), cache, time);
+            release.countDown();
+            check("old".equals(slow.get(5, java.util.concurrent.TimeUnit.SECONDS)
+                    .currentProgram("news", "", "", time).title), "late request completed last");
+            LiveEpgService.Guide disk = LiveEpgService.readCached(url, cache, time);
+            check(disk != null && new File(cache, "live-epg").listFiles().length == 4,
+                    "cache eviction keeps the just-committed guide despite a backwards clock step");
+            check(LiveEpgService.peekMemoryCached(url, time) == latest
+                    && "new".equals(disk.currentProgram("news", "", "", time).title),
+                    "overlapping TV XMLTV downloads with identical timestamps keep newer RAM and disk");
+        } finally {
+            release.countDown();
+            mirror.stop(0);
+            workers.shutdownNow();
+        }
+    }
+
+    private static void timeAndReplay() throws Exception {
+        long now = Instant.parse("2026-12-11T11:00:00Z").toEpochMilli();
+        check(LiveEpgService.parseXmltvTime("2026-12-11T16:45:00+05:45") == now
+                        && LiveEpgService.parseXmltvTime("20261211073000 -0330") == now,
+                "TV guide interprets both positive and negative fractional hour offsets");
+        check(LiveEpgService.parseXmltvTime("20260229120000Z") == 0
+                        && LiveEpgService.parseXmltvTime("20261211100000 +0800junk") == 0
+                        && LiveEpgService.parseXmltvTime("20261211100000 -0060") == 0,
+                "invalid civil dates and malformed timezones are not active programmes");
+        String broken = GUIDE.replace("120000 +0000", "090000 +0000");
+        check(LiveEpgService.parseXmltvString(broken, now).isEmpty()
+                        && LiveEpgService.parseXmltvString(GUIDE.replace("120000 +0000", "bad"), now).isEmpty(),
+                "explicit invalid stops are not open-ended programmes");
+    }
+
     public static void main(String[] args) throws Exception {
         HttpServer server = HttpServer.create(new InetSocketAddress("127.0.0.1", 0), 0);
         base = "http://127.0.0.1:" + server.getAddress().getPort() + "/";
@@ -524,6 +692,9 @@ public final class TvLiveCatalogRecoveryChecks {
             catalog();
             guide(new File(args[0]));
             diagnostics(new File(args[0]));
+            timeAndReplay();
+            race(new File(args[0]), true);
+            race(new File(args[0]), false);
             System.out.println("TvLiveCatalogRecoveryChecks " + passed + " passed");
         } finally {
             server.stop(0);

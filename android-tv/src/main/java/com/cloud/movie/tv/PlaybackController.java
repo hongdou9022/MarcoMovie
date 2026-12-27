@@ -161,8 +161,8 @@ final class PlaybackController {
                             clickJs,
                             new WebResolver.Listener() {
                                 public void media(String url, Map<String, String> headers) {
-                                    if (ticket != a.generation || serial != a.playbackResolveSerial)
-                                        return;
+                                    if (ticket != a.generation || serial != a.playbackResolveSerial
+                                            || (timedLive && !LiveController.ownsLiveAttempt(a, ep))) return;
                                     a.ui.removeCallbacks(timeout);
                                     a.webResolver = null;
                                     clearPlaybackLoading(a);
@@ -4096,6 +4096,8 @@ final class PlaybackController {
                                                                         && !liveWatchdog
                                                                                 .isCurrent())
                                                                     return;
+                                                                if (ep.media != null && ep.media.has("_liveAttemptId")
+                                                                        && !LiveController.ownsLiveAttempt(a, ep)) return;
                                                                 TvHistoryResumeRecovery startup = a.historyResumeRecovery;
                                                                 if (startup != null && startup.matches(s.key, v.id, a.activeLine, a.activeEpisode)) {
                                                                     if (!startup.current(a)) {
@@ -6551,7 +6553,9 @@ final class PlaybackController {
 
     static boolean tryAdvanceQualityOrLiveStream(
             MainActivity a, int ticket, Cms.Site s, Cms.Video v, Cms.Episode ep) {
-        boolean tvLive = a.isTvDevice() && "live".equals(s.key) && ep.media.optBoolean("live");
+        boolean live = "live".equals(s.key);
+        if (live && (ticket != a.generation || !LiveController.ownsLiveAttempt(a, ep))) return false;
+        boolean tvLive = a.isTvDevice() && live && ep.media.optBoolean("live");
         JSONArray qualities = ep.media.optJSONArray("qualities");
         int qIdx =
                 tvLive
@@ -6619,10 +6623,13 @@ final class PlaybackController {
             a.liveOsd.starting(a.liveSession.index);
         }
         final long owner = a.playbackSessionId;
+        // A newer channel may already be resolving while the previous player is still attached.
         if (tvLive) {
             a.ui.post(
                     () -> {
-                        if (ticket == a.generation && owner == a.playbackSessionId) {
+                        if (ticket == a.generation && owner == a.playbackSessionId
+                                && LiveController.ownsLiveAttempt(a, ep)
+                                && ep.media.optInt("_qualityIdx") == nextIndex) {
                             LiveController.openLiveLine(a, s, v, ep, nextUrl);
                         }
                     });
@@ -6631,7 +6638,9 @@ final class PlaybackController {
         if (LiveQualityPolicy.isEmbyLiveUrl(nextUrl)) {
             a.ui.post(
                     () -> {
-                        if (ticket == a.generation && owner == a.playbackSessionId) {
+                        if (ticket == a.generation && owner == a.playbackSessionId
+                                && (!live || (LiveController.ownsLiveAttempt(a, ep)
+                                        && ep.media.optInt("_qualityIdx") == nextIndex))) {
                             LiveController.playEmbyLiveAsync(a, s, v, ep, nextUrl);
                         }
                     });
@@ -6648,7 +6657,9 @@ final class PlaybackController {
         }
         a.ui.post(
                 () -> {
-                    if (ticket == a.generation && owner == a.playbackSessionId)
+                    if (ticket == a.generation && owner == a.playbackSessionId
+                                && (!live || (LiveController.ownsLiveAttempt(a, ep)
+                                        && ep.media.optInt("_qualityIdx") == nextIndex)))
                         playerPage(a, s, v, ep);
                 });
         return true;

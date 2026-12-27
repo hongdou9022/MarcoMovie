@@ -1102,6 +1102,9 @@ final class TvV17LiveScreen {
         if (loading) headerStatus.setText("正在读取频道");
         else if (!failure.isEmpty()) headerStatus.setText(rawCatalog == null ? "加载失败" : failure);
         else if (rawCatalog == null) headerStatus.setText("暂无直播源");
+        else if (searchQuery.isEmpty() && rawCatalog.missingSources > 0)
+            headerStatus.setText("可用 " + rawCatalog.channelCount() + " 台 · "
+                    + rawCatalog.missingSources + " 个源未加载");
         else if (searchQuery.isEmpty()) {
             headerStatus.setText(
                     "共 "

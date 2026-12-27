@@ -92,6 +92,9 @@ final class LiveController {
                 }
             };
 
+    // Protected by CATALOG_CACHE. A slow prewarm must not commit over a later refresh.
+    private static final java.util.Map<String, Object> catalogLoads = new java.util.HashMap<>();
+
     private static final class CachedCatalog {
         final LiveCatalog.Catalog catalog;
         volatile LiveEpgService.Guide guide;
@@ -113,6 +116,7 @@ final class LiveController {
     static void clearCatalogCache() {
         synchronized (CATALOG_CACHE) {
             CATALOG_CACHE.clear();
+            catalogLoads.clear();
         }
         LiveEpgService.clearCache();
         LiveQualityPolicy.clearCanonicalNameCache();
@@ -330,7 +334,8 @@ final class LiveController {
         return new File(dir, sha256Hex(key) + ".json.gz");
     }
 
-    private static synchronized void writeDiskSnapshotJson(File target, String json) {
+    private static synchronized void writeDiskSnapshotJson(File target, String json,
+            String key, CachedCatalog owner, int revision) {
         if (target == null || json == null || json.isEmpty()) return;
         byte[] payload = json.getBytes(StandardCharsets.UTF_8);
         if (payload.length > LiveCatalog.MAX_BYTES) return;
@@ -344,7 +349,10 @@ final class LiveController {
             }
             // Same-directory rename replaces atomically on Android. Keep the prior snapshot
             // even when storage is full or the filesystem rejects the replacement.
-            if (!tmp.renameTo(target)) throw new IOException("直播目录快照写入失败");
+            synchronized (CATALOG_CACHE) {
+                if (revision != catalogRevision() || CATALOG_CACHE.get(key) != owner
+                        || !tmp.renameTo(target)) throw new IOException("直播目录快照未替换");
+            }
             pruneSnapshotDir(dir);
         } catch (Throwable ignored) {
             try {
@@ -630,6 +638,24 @@ final class LiveController {
             if (waveListener != null) waveListener.onCatalogWave(cached, true);
             return cached;
         }
+        Object load = new Object();
+        synchronized (CATALOG_CACHE) {
+            catalogLoads.put(requestedKey, load);
+        }
+        try {
+            return fetchCatalog(a, source, forceRefresh, waveListener, requestedConfig,
+                    revision, all, requestedKey, cached, load);
+        } finally {
+            synchronized (CATALOG_CACHE) {
+                if (catalogLoads.get(requestedKey) == load) catalogLoads.remove(requestedKey);
+            }
+        }
+    }
+
+    private static LiveCatalog.Catalog fetchCatalog(MainActivity a, LiveCatalog.Source source,
+            boolean forceRefresh, CatalogWaveListener waveListener, Cms.Config requestedConfig,
+            int revision, List<LiveCatalog.Source> all, String requestedKey,
+            LiveCatalog.Catalog cached, Object load) throws Exception {
         // A forced refresh still retains a valid fallback; failure never renews its age.
         LiveCatalog.Catalog diskWave =
                 cached != null ? cached : readDiskSnapshot(a, requestedConfig, requestedKey);
@@ -689,7 +715,7 @@ final class LiveController {
                                                 successCount[0]++;
                                                 if (firstSuccessAtMs[0] == 0L) {
                                                     firstSuccessAtMs[0] =
-                                                            System.currentTimeMillis();
+                                                            System.nanoTime() / 1000000L;
                                                 }
                                             } else if (err != null && firstError[0] == null) {
                                                 firstError[0] = err;
@@ -703,14 +729,15 @@ final class LiveController {
                     worker.start();
                 }
 
-                final long hardDeadlineMs = System.currentTimeMillis() + 4600L;
+                final long hardDeadlineMs = System.nanoTime() / 1000000L + 4600L;
                 boolean emittedFirstWave = false;
                 try {
                     while (true) {
+                        requireCurrentCatalogRequest(a, requestedConfig, revision);
                         boolean emitWaveNow = false;
                         boolean allDone;
                         synchronized (monitor) {
-                            long now = System.currentTimeMillis();
+                            long now = System.nanoTime() / 1000000L;
                             allDone = finishedCount[0] >= cap || now >= hardDeadlineMs;
                             if (!allDone) {
                                 if (!emittedFirstWave
@@ -746,6 +773,7 @@ final class LiveController {
                                         LiveQualityPolicy.mergeCatalogs(
                                                 partial, udpxy, hasIpv6, metrics, preferHq);
                                 requireCurrentCatalogRequest(a, requestedConfig, revision);
+                                waveCat.missingSources = cap - partial.size();
                                 applyCachedEpgIfPresent(a, waveCat);
                                 waveListener.onCatalogWave(waveCat, false);
                             }
@@ -771,8 +799,9 @@ final class LiveController {
                 requireCurrentCatalogRequest(a, requestedConfig, revision);
                 LiveEpgService.Guide warmGuide = applyCachedEpgIfPresent(a, merged);
                 // A partial merge is usable in this session, never a complete replacement.
-                if (loaded.size() == cap)
-                    storeCatalogCacheAndSnapshot(a, requestedKey, merged, warmGuide);
+                merged.missingSources = cap - loaded.size();
+                if (merged.missingSources == 0)
+                    storeCatalogCacheAndSnapshot(a, requestedKey, merged, warmGuide, revision, load);
                 if (waveListener != null) waveListener.onCatalogWave(merged, true);
                 return merged;
             }
@@ -794,7 +823,7 @@ final class LiveController {
             }
             requireCurrentCatalogRequest(a, requestedConfig, revision);
             LiveEpgService.Guide warmGuide = applyCachedEpgIfPresent(a, single);
-            storeCatalogCacheAndSnapshot(a, requestedKey, single, warmGuide);
+            storeCatalogCacheAndSnapshot(a, requestedKey, single, warmGuide, revision, load);
             if (waveListener != null) waveListener.onCatalogWave(single, true);
             return single;
         } catch (Exception netErr) {
@@ -813,8 +842,13 @@ final class LiveController {
 
     static void onWebsiteSourcesChanged(MainActivity a) {
         CATALOG_REVISION.incrementAndGet();
+        if (a.liveSession != null) {
+            if (a.liveSession.liveAttempt != 0) a.playbackResolveSerial++;
+            a.liveSession.epgRequestToken.incrementAndGet();
+            a.liveSession = null;
+        }
+        LiveEpgService.clearCache();
         MobileLivePage.onWebsiteSourcesChanged(a);
-        if (a.player == null) a.liveSession = null;
     }
 
     private static boolean isCurrentCatalogSource(
@@ -854,18 +888,19 @@ final class LiveController {
             final MainActivity a,
             final String key,
             final LiveCatalog.Catalog catalog,
-            final LiveEpgService.Guide guide) {
+            final LiveEpgService.Guide guide, int revision, Object load) {
         final String snapshotJson =
                 (a != null && !a.privateMode && catalog != null && catalog.channelCount() > 0)
                         ? LiveCatalog.toSnapshotJson(catalog, SNAPSHOT_MAX_CHANNELS)
                         : "";
+        CachedCatalog entry = new CachedCatalog(catalog, guide, System.currentTimeMillis());
         synchronized (CATALOG_CACHE) {
-            CATALOG_CACHE.put(
-                    key, new CachedCatalog(catalog, guide, System.currentTimeMillis()));
+            if (revision != catalogRevision() || catalogLoads.get(key) != load) return;
+            CATALOG_CACHE.put(key, entry);
         }
         if (!snapshotJson.isEmpty()) {
             final File target = snapshotFileFor(a, key);
-            LIVE_EXECUTOR.execute(() -> writeDiskSnapshotJson(target, snapshotJson));
+            LIVE_EXECUTOR.execute(() -> writeDiskSnapshotJson(target, snapshotJson, key, entry, revision));
         }
     }
 
@@ -907,6 +942,10 @@ final class LiveController {
             final Runnable onUiUpdated) {
         if (a == null || catalog == null || catalog.channelCount() == 0) return;
         final int revision = catalogRevision();
+        final LiveSession current = a.liveSession;
+        final LiveSession owner = current != null && current.catalog == catalog ? current : null;
+        final long token = owner == null ? 0 : explicitRefresh
+                ? owner.epgRequestToken.incrementAndGet() : owner.epgRequestToken.get();
         final String userEpg =
                 a.prefs != null ? a.prefs.getString(Prefs.LIVE_EPG_URL, "") : "";
         final List<String> guideUrls = LiveEpgService.guideUrls(catalog, userEpg);
@@ -922,30 +961,10 @@ final class LiveController {
             LiveCatalog.Trace.guide(LiveCatalog.Trace.GuideState.CACHE,
                     guideUrls.size(), 0, 0, warmGuide.channelCount(), 0, 0, 0);
             if (!warmGuide.isEmpty()) {
-                if (source != null) {
-                    String key = catalogCacheKey(a, source);
-                    synchronized (CATALOG_CACHE) {
-                        CachedCatalog hit = CATALOG_CACHE.get(key);
-                        if (hit != null && hit.catalog == catalog) {
-                            hit.guide = warmGuide;
-                        }
-                    }
-                }
-                Runnable applyWarm =
-                        () -> {
-                            if (a.isFinishing() || revision != catalogRevision()) return;
-                            LiveEpgService.applyGuideToCatalog(
-                                    catalog, warmGuide, System.currentTimeMillis());
-                            if (a.liveSession != null && a.liveSession.catalog == catalog) {
-                                a.liveSession.epgGuide = warmGuide;
-                            }
-                            if (onUiUpdated != null) onUiUpdated.run();
-                        };
-                if (android.os.Looper.myLooper() == android.os.Looper.getMainLooper()) {
-                    applyWarm.run();
-                } else {
-                    a.ui.post(applyWarm);
-                }
+                Runnable applyWarm = () -> publishCatalogGuide(
+                        a, source, catalog, warmGuide, revision, owner, token, onUiUpdated);
+                if (android.os.Looper.myLooper() == android.os.Looper.getMainLooper()) applyWarm.run();
+                else a.ui.post(applyWarm);
             }
             return;
         }
@@ -961,37 +980,42 @@ final class LiveController {
                                 guideUrls, null, explicitRefresh, true, fetchNow);
                         if (guide == null || guide.isEmpty() || a.isFinishing()
                                 || revision != catalogRevision()) return;
-                        if (source != null) {
-                            String key = catalogCacheKey(a, source);
-                            synchronized (CATALOG_CACHE) {
-                                CachedCatalog hit = CATALOG_CACHE.get(key);
-                                if (hit != null && hit.catalog == catalog) {
-                                    hit.guide = guide;
-                                }
-                            }
-                        }
-                        a.ui.post(
-                                () -> {
-                                    if (a.isFinishing() || revision != catalogRevision()) return;
-                                    LiveEpgService.applyGuideToCatalog(
-                                            catalog, guide, System.currentTimeMillis());
-                                    if (a.liveSession != null
-                                            && a.liveSession.catalog == catalog) {
-                                        a.liveSession.epgGuide = guide;
-                                    }
-                                    if (onUiUpdated != null) onUiUpdated.run();
-                                });
+                        a.ui.post(() -> publishCatalogGuide(
+                                a, source, catalog, guide, revision, owner, token, onUiUpdated));
                     } catch (Exception failure) {
                         // A silent prewarm must not show a toast for a different screen or source.
                         if (!explicitRefresh || revision != catalogRevision()) return;
                         String notice = LiveEpgService.failureMessage(failure);
                         a.ui.post(() -> {
                             if (!a.isFinishing() && revision == catalogRevision()
-                                    && a.liveSession != null && a.liveSession.catalog == catalog)
+                                    && owner != null && a.liveSession == owner && owner.catalog == catalog
+                                    && token == owner.epgRequestToken.get())
                                 a.toast(notice);
                         });
                     }
                 });
+    }
+
+    // Check ownership before updating the shared channel rows as well as the session guide.
+    static void publishCatalogGuide(MainActivity a, LiveCatalog.Source source, LiveCatalog.Catalog catalog,
+            LiveEpgService.Guide guide, int revision, LiveSession owner, long token, Runnable onUiUpdated) {
+        if (a.isFinishing() || revision != catalogRevision()) return;
+        if (owner != null) {
+            if (a.liveSession != owner || owner.catalog != catalog || token != owner.epgRequestToken.get()) return;
+            owner.epgGuide = guide;
+        } else if (a.liveSession != null && a.liveSession.catalog == catalog) {
+            // The screen has taken over a startup prewarm and owns its own lookup.
+            return;
+        }
+        if (source != null) {
+            String key = catalogCacheKey(a, source);
+            synchronized (CATALOG_CACHE) {
+                CachedCatalog hit = CATALOG_CACHE.get(key);
+                if (hit != null && hit.catalog == catalog) hit.guide = guide;
+            }
+        }
+        LiveEpgService.applyGuideToCatalog(catalog, guide, System.currentTimeMillis());
+        if (onUiUpdated != null) onUiUpdated.run();
     }
 
     /**
@@ -1235,20 +1259,15 @@ final class LiveController {
             LiveCatalog.Source source,
             LiveCatalog.Channel channel,
             LiveCatalog.Stream stream) {
+        LiveSession session = a.liveSession;
+        if (session == null || session.source != source || channel == null
+                || !session.channels.contains(channel) || !channel.streams.contains(stream)) {
+            releaseUnusedPendingLiveHandoff(a);
+            return;
+        }
         MobileFloatingMiniPlayer.closeIfActive(a, true);
         String udpxy = a.prefs != null ? a.prefs.getString(Prefs.LIVE_UDPXY_URL, "") : "";
         boolean preferHq = a.prefs == null || a.prefs.getBoolean(Prefs.LIVE_HIGH_QUALITY, true);
-        if (a.liveSession != null && a.liveSession.source == source) {
-            a.liveSession.index = a.liveSession.channels.indexOf(channel);
-            int gIdx = a.liveSession.findGroupIndexForChannel(channel);
-            if (gIdx >= 0
-                    && a.liveSession.catalog != null
-                    && gIdx < a.liveSession.catalog.groups.size()) {
-                a.liveSession.currentGroupIndex = gIdx;
-                LiveCatalog.Group g = a.liveSession.catalog.groups.get(gIdx);
-                a.liveSession.currentGroupName = g != null && g.name != null ? g.name : "";
-            }
-        }
         if (a.config != null) {
             try {
                 a.ensureProxy(a.config);
@@ -1256,9 +1275,7 @@ final class LiveController {
             }
         }
         LiveCatalog.Stream chosen = stream;
-        if (channel != null
-                && !channel.streams.isEmpty()
-                && (chosen == null || !isDirectExoLiveUrl(chosen.url))) {
+        if (!isDirectExoLiveUrl(chosen.url)) {
             for (LiveCatalog.Stream candidate : channel.streams) {
                 if (isDirectExoLiveUrl(candidate.url)) {
                     chosen = candidate;
@@ -1279,7 +1296,7 @@ final class LiveController {
         String effectiveUrl = LiveQualityPolicy.rewriteMulticastUrl(chosen.url, udpxy);
         if (LiveQualityPolicy.isMulticastUrl(effectiveUrl)) {
             LiveCatalog.Stream fallback = null;
-            if (channel != null && channel.streams.indexOf(chosen) == 0) {
+            if (channel.streams.indexOf(chosen) == 0) {
                 for (LiveCatalog.Stream cand : channel.streams) {
                     String rw = LiveQualityPolicy.rewriteMulticastUrl(cand.url, udpxy);
                     if (!rw.isEmpty() && !LiveQualityPolicy.isMulticastUrl(rw)) {
@@ -1298,22 +1315,8 @@ final class LiveController {
             }
         }
 
-        if (a.liveSession != null && a.liveSession.source == source) {
-            a.liveSession.currentStreamUrl = chosen.url != null ? chosen.url : "";
-            a.liveSession.currentStreamIndex =
-                    channel != null ? Math.max(0, channel.streams.indexOf(chosen)) : 0;
-        }
-        LiveCatalog.Group owningGroup = null;
-        int owningGroupIdx = -1;
-        if (a.liveSession != null
-                && a.liveSession.catalog != null
-                && a.liveSession.currentGroupIndex >= 0
-                && a.liveSession.currentGroupIndex < a.liveSession.catalog.groups.size()) {
-            owningGroupIdx = a.liveSession.currentGroupIndex;
-            owningGroup = a.liveSession.catalog.groups.get(owningGroupIdx);
-        }
-        MobileLivePage.saveLastChannel(a, source, owningGroup, owningGroupIdx, channel, chosen);
-
+        // Do not change the active channel or durable memory when no line passed validation.
+        session.beginTune(++a.playbackResolveSerial, channel, chosen);
         a.activeLine = null;
         a.activeEpisode = null;
         a.resumeAt = 0;
@@ -1338,6 +1341,7 @@ final class LiveController {
         ep.headers.putAll(chosen.headers);
         try {
             ep.media.put("live", true);
+            ep.media.put("_liveAttemptId", session.liveAttempt);
             ep.media.put("livePreferHighQuality", preferHq);
             int playerType = resolveLivePlayerType(source, channel, chosen);
             if (playerType > 0) {
@@ -1347,7 +1351,7 @@ final class LiveController {
             if (!kodiMime.isEmpty()) ep.media.put("mimeType", kodiMime);
             org.json.JSONObject kodiDrm = LiveQualityPolicy.buildDrmFromKodiProps(chosen.options);
             if (kodiDrm != null) ep.media.put("drm", kodiDrm);
-            if (channel != null && channel.streams.size() > 1) {
+            if (channel.streams.size() > 1) {
                 String[] displayLabels = streamLabelsFor(a, channel);
                 org.json.JSONArray qualities = new org.json.JSONArray();
                 int activeQualityIdx = 0;
@@ -1360,6 +1364,7 @@ final class LiveController {
                     if (!isDirectExoLiveUrl(candUrl)) continue;
                     if (cand == chosen) activeQualityIdx = qualities.length();
                     org.json.JSONObject qObj = new org.json.JSONObject();
+                    qObj.put("_liveStreamIndex", i);
                     qObj.put("name", i < displayLabels.length ? displayLabels[i] : "线路 " + (i + 1));
                     qObj.put(
                             "url",
@@ -1427,6 +1432,29 @@ final class LiveController {
         } else a.openPlayer(site, video, ep);
     }
 
+    static boolean ownsLiveAttempt(MainActivity a, Cms.Episode episode) {
+        LiveSession session = a.liveSession;
+        return session != null && session.liveAttempt != 0 && session.activeChannel() != null
+                && episode != null && episode.media.optBoolean("live")
+                && !episode.media.optBoolean("catchupReplay")
+                && episode.media.optInt("_liveAttemptId") == session.liveAttempt;
+    }
+
+    static boolean rememberPreparedLive(MainActivity a, Cms.Episode episode, int preparedLine) {
+        if (!ownsLiveAttempt(a, episode) || a.privateMode || a.prefs == null) return false;
+        LiveSession session = a.liveSession;
+        LiveCatalog.Channel channel = session.activeChannel();
+        if (preparedLine != session.currentStreamIndex || preparedLine < 0
+                || preparedLine >= channel.streams.size()) return false;
+        LiveCatalog.Stream stream = channel.streams.get(preparedLine);
+        if (!session.currentStreamUrl.equals(stream.url)) return false;
+        int group = session.findGroupIndexForChannel(channel);
+        if (group < 0) return false;
+        MobileLivePage.saveLastChannel(a, session.source, session.catalog.groups.get(group),
+                group, channel, stream);
+        return true;
+    }
+
     static void playEmbyLiveAsync(
             MainActivity a, Cms.Site site, Cms.Video video, Cms.Episode ep, String embyLiveUrl) {
         final String acct = MobileEmbyLibrary.parseLiveAccount(embyLiveUrl);
@@ -1461,7 +1489,8 @@ final class LiveController {
                                 () -> {
                                     if (a.isFinishing()
                                             || ticket != a.generation
-                                            || resolveSerial != a.playbackResolveSerial) {
+                                            || resolveSerial != a.playbackResolveSerial
+                                            || !ownsLiveAttempt(a, ep)) {
                                         if (embySession != null) {
                                             try {
                                                 lib.track(embySession).stop(0);
@@ -1499,7 +1528,8 @@ final class LiveController {
                                 () -> {
                                     if (a.isFinishing()
                                             || ticket != a.generation
-                                            || resolveSerial != a.playbackResolveSerial) return;
+                                            || resolveSerial != a.playbackResolveSerial
+                                            || !ownsLiveAttempt(a, ep)) return;
                                     if (!PlaybackController.tryAdvanceQualityOrLiveStream(
                                             a, ticket, site, video, ep)) {
                                         a.toast("Emby 直播打开失败：" + a.message(ex));
@@ -1592,7 +1622,7 @@ final class LiveController {
         final String userEpg = a.prefs != null ? a.prefs.getString(Prefs.LIVE_EPG_URL, "") : "";
         final List<String> guideUrls = LiveEpgService.guideUrls(session.catalog, userEpg);
         if (!refresh && LiveEpgService.covers(session.epgGuide, channel)) {
-            presentEpgDialog(a, channel, session.epgGuide);
+            presentEpgDialog(a, channel, session.epgGuide, "");
             return;
         }
         if (guideUrls.isEmpty()) {
@@ -1628,7 +1658,9 @@ final class LiveController {
                                     // Only commit on the UI thread after rechecking the target.
                                     // A source/channel switch may happen while this callback waits.
                                     if (LiveEpgService.covers(guide, channel)) session.epgGuide = guide;
-                                    presentEpgDialog(a, channel, guide);
+                                    if (guide != session.epgGuide && LiveEpgService.covers(session.epgGuide, channel)) {
+                                        presentEpgDialog(a, channel, session.epgGuide, "未获取到本台节目，已保留原节目单");
+                                    } else presentEpgDialog(a, channel, guide, "");
                                 });
                     } catch (Exception ex) {
                         if (!isCurrentEpgRequest(
@@ -1644,6 +1676,10 @@ final class LiveController {
                                             || a.playbackControls != controls
                                             || controls.dialogOpen) return;
                                     String label = LiveEpgService.failureMessage(ex);
+                                    if (LiveEpgService.covers(session.epgGuide, channel)) {
+                                        presentEpgDialog(a, channel, session.epgGuide, label + "。已保留原节目单");
+                                        return;
+                                    }
                                     controls.showBubble("节目单", new String[] {"刷新节目单"}, -1, idx -> {
                                         if (idx == 0 && a.playbackControls == controls
                                                 && revision == catalogRevision() && isCurrentEpgRequest(
@@ -1656,8 +1692,8 @@ final class LiveController {
     }
 
     private static void presentEpgDialog(
-            MainActivity a, LiveCatalog.Channel channel, LiveEpgService.Guide guide) {
-        if (a.isFinishing() || a.playbackControls == null) return;
+            MainActivity a, LiveCatalog.Channel channel, LiveEpgService.Guide guide, String notice) {
+        if (a.isFinishing() || a.playbackControls == null || a.liveSession == null) return;
         long nowMs = System.currentTimeMillis();
         String tvgName = channel.options.get("tvg-name");
         LiveEpgService.Program current =
@@ -1682,24 +1718,31 @@ final class LiveController {
             labels.add("预告 · " + p.timeRangeLabel() + "  " + p.title);
             actionPrograms.add(null);
         }
+        String udpxy = a.prefs != null ? a.prefs.getString(Prefs.LIVE_UDPXY_URL, "") : "";
         for (LiveEpgService.Program p : past) {
-            labels.add((canCatchup ? "回看 · " : "已播 · ") + p.dayAndTimeLabel() + "  " + p.title);
-            actionPrograms.add(canCatchup ? p : null);
+            boolean available = canCatchup && LiveEpgService.resolveReplay(
+                    channel, a.liveSession.currentStreamIndex, udpxy, p, nowMs) != null;
+            labels.add((available ? "回看 · " : "已播 · ") + p.dayAndTimeLabel() + "  " + p.title);
+            actionPrograms.add(available ? p : null);
         }
         if (labels.size() == 1) {
             labels.add(guide.isEmpty() ? guide.emptyNotice() : "节目单中没有匹配的频道或时段");
             actionPrograms.add(null);
         }
-        final int refreshIndex = labels.size();
-        labels.add("刷新节目单");
+        final int refreshIndex = notice.isEmpty() ? labels.size() : 1;
+        labels.add(refreshIndex, "刷新节目单");
+        actionPrograms.add(refreshIndex, null);
         LiveSession session = a.liveSession;
         PlaybackControls controls = a.playbackControls;
-        controls.choose(
+        int revision = catalogRevision();
+        long token = session.epgRequestToken.get();
+        controls.showBubble(
                 channel.name + (canCatchup ? " · 节目单与回看" : " · 节目单"),
                 labels.toArray(new String[0]),
-                current != null ? 1 : 0,
+                !notice.isEmpty() ? refreshIndex : current != null ? 1 : 0,
                 idx -> {
-                    if (a.playbackControls != controls
+                    if (a.playbackControls != controls || revision != catalogRevision()
+                            || token != session.epgRequestToken.get()
                             || !isCurrentLiveChoice(session, channel, a.liveSession)) return;
                     if (idx == refreshIndex) {
                         showEpgAndCatchupDialog(a, true);
@@ -1715,24 +1758,25 @@ final class LiveController {
                                     : null;
                     if (chosen == null) return;
                     playCatchupProgram(a, channel, chosen);
-                });
+                }, notice);
     }
 
     private static void playCatchupProgram(
             MainActivity a, LiveCatalog.Channel channel, LiveEpgService.Program program) {
-        if (channel.streams.isEmpty()) return;
+        LiveSession session = a.liveSession;
+        if (session == null || session.activeChannel() != channel) return;
         String udpxy = a.prefs != null ? a.prefs.getString(Prefs.LIVE_UDPXY_URL, "") : "";
-        LiveCatalog.Stream stream = channel.streams.get(0);
-        String baseUrl = LiveQualityPolicy.rewriteMulticastUrl(stream.url, udpxy);
-        String mode = LiveEpgService.optionIgnoreCase(channel.options, "catchup");
-        String src = LiveEpgService.optionIgnoreCase(channel.options, "catchup-source");
-        String catchupUrl =
-                LiveEpgService.buildCatchupUrl(
-                        baseUrl, mode, src, program.startMs, program.stopMs, null);
-        if (catchupUrl.isEmpty()) {
-            a.toast("当前线路不支持回看模板拼接");
+        LiveEpgService.Replay replay = LiveEpgService.resolveReplay(
+                channel, session.currentStreamIndex, udpxy, program, System.currentTimeMillis());
+        if (replay == null) {
+            a.toast("当前频道没有支持该节目回看的线路");
             return;
         }
+        String catchupUrl = replay.url;
+        LiveCatalog.Stream stream = replay.stream;
+        a.playbackResolveSerial++;
+        session.liveAttempt = 0;
+        session.epgRequestToken.incrementAndGet();
         Cms.Site site = new Cms.Site();
         site.key = "live";
         CloudTvManagedSites.rememberLive(a,site);

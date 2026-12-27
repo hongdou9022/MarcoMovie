@@ -333,8 +333,8 @@ final class PlaybackController {
                             clickJs,
                             new WebResolver.Listener() {
                                 public void media(String url, Map<String, String> headers) {
-                                    if (ticket != a.generation || serial != a.playbackResolveSerial)
-                                        return;
+                                    if (ticket != a.generation || serial != a.playbackResolveSerial
+                                            || ("live".equals(s.key) && !LiveController.ownsLiveAttempt(a, ep))) return;
                                     a.webResolver = null;
                                     clearPlaybackLoading(a);
                                     Cms.Episode resolved = new Cms.Episode();
@@ -347,7 +347,8 @@ final class PlaybackController {
 
                                 public void failed(String reason) {
                                     if (ticket == a.generation
-                                            && serial == a.playbackResolveSerial) {
+                                            && serial == a.playbackResolveSerial
+                                            && (!"live".equals(s.key) || LiveController.ownsLiveAttempt(a, ep))) {
                                         a.changingMiniEpisode = false;
                                         clearPlaybackLoading(a);
                                         stopWeb(a);
@@ -2142,7 +2143,9 @@ final class PlaybackController {
         int stIdx = Math.max(0, session.currentStreamIndex);
         LiveCatalog.Stream activeSt = null;
         if (activeCh != null && activeCh.streams != null && !activeCh.streams.isEmpty()) {
-            if (!stUrl.isEmpty()) {
+            if (stIdx < activeCh.streams.size() && stUrl.equals(activeCh.streams.get(stIdx).url)) {
+                activeSt = activeCh.streams.get(stIdx);
+            } else if (!stUrl.isEmpty()) {
                 for (int i = 0; i < activeCh.streams.size(); i++) {
                     LiveCatalog.Stream cand = activeCh.streams.get(i);
                     if (cand != null && stUrl.equals(cand.url)) {
@@ -2160,9 +2163,6 @@ final class PlaybackController {
                     stUrl = activeSt.url;
                 }
             }
-        }
-        if (activeCh != null) {
-            MobileLivePage.saveLastChannel(a, session.source, grp, Math.max(0, gIdx), activeCh, activeSt);
         }
         MobileLivePage.recordRelayoutState(
                 new MobileLivePage.LiveRelayoutState(
@@ -3800,6 +3800,8 @@ final class PlaybackController {
             final String playUrl,
             final int ticket,
             final int sessionId) {
+        final int preparedLine = "live".equals(s.key) && a.liveSession != null
+                ? a.liveSession.currentStreamIndex : -1;
         ready.bindSubtitles(
                 controls.subtitle,
                 text -> {
@@ -3871,6 +3873,8 @@ final class PlaybackController {
                 mp -> {
                     if (!isFullscreenSessionActive(a, ticket, sessionId) || a.player != ready)
                         return;
+                    if (ep.media != null && ep.media.has("_liveAttemptId")
+                            && !LiveController.ownsLiveAttempt(a, ep)) return;
                     cancelFullscreenLiveStallWatchdog(a);
                     if ("live".equals(s.key)) {
                         scheduleFullscreenLiveHealthyReset(a, ticket, sessionId, ready, ep);
@@ -3912,8 +3916,12 @@ final class PlaybackController {
                     a.playing = shouldPlay;
                     guard.buffering = false;
                     guard.reset(Math.max(0, mp.getCurrentPosition()));
-                    if (shouldPlay) mp.start();
-                    else mp.pause();
+                    if (shouldPlay) {
+                        mp.start();
+                        if (preparedLine >= 0) LiveController.rememberPreparedLive(a, ep, preparedLine);
+                    } else {
+                        mp.pause();
+                    }
                     controls.prepared();
                     if (!"live".equals(s.key)
                             && a.foreground
@@ -4812,7 +4820,10 @@ final class PlaybackController {
 
     static boolean tryAdvanceQualityOrLiveStream(
             MainActivity a, int ticket, int sessionId, Cms.Site s, Cms.Video v, Cms.Episode ep) {
-        if ("live".equals(s.key) && a.prefs != null && ep.url != null && !ep.url.isEmpty()) {
+        boolean live = "live".equals(s.key);
+        if (live && (ticket != a.generation || sessionId != a.fullscreenPlaybackSession
+                || !LiveController.ownsLiveAttempt(a, ep))) return false;
+        if (live && a.prefs != null && ep.url != null && !ep.url.isEmpty()) {
             String failedMetrics =
                     LiveQualityPolicy.recordStreamFailure(
                             a.prefs.getString(Prefs.LIVE_STREAM_METRICS, ""),
@@ -4869,9 +4880,11 @@ final class PlaybackController {
         final Cms.Line retryLine = a.activeLine;
         final Cms.Episode retryEp = a.activeEpisode;
         final boolean onPlayerScreen = a.current != null && a.current.player;
+        final int nextLine = nextQ.optInt("_liveStreamIndex", -1);
+        final int expectedQuality = nextIdx;
         if (LiveQualityPolicy.isEmbyLiveUrl(nextUrl)) {
             if ("live".equals(s.key)) {
-                syncLiveSessionStream(a, nextUrl, nextUrl);
+                syncLiveSessionStream(a, nextUrl, nextUrl, nextLine);
             }
             if (onPlayerScreen) {
                 ++a.fullscreenPlaybackSession;
@@ -4889,6 +4902,8 @@ final class PlaybackController {
                 final int embySessionId = a.fullscreenPlaybackSession;
                 a.ui.post(
                         () -> {
+                            if (live && (!LiveController.ownsLiveAttempt(a, ep)
+                                    || ep.media.optInt("_qualityIdx") != expectedQuality)) return;
                             if (isFullscreenRetrySessionActive(
                                     a, ticket, embySessionId, retryLine, retryEp)) {
                                 LiveController.playEmbyLiveAsync(a, s, v, ep, nextUrl);
@@ -4897,6 +4912,8 @@ final class PlaybackController {
             } else {
                 a.ui.post(
                         () -> {
+                            if (live && (!LiveController.ownsLiveAttempt(a, ep)
+                                    || ep.media.optInt("_qualityIdx") != expectedQuality)) return;
                             if (!a.isFinishing() && !a.isDestroyed() && a.generation == ticket) {
                                 LiveController.playEmbyLiveAsync(a, s, v, ep, nextUrl);
                             }
@@ -4906,7 +4923,7 @@ final class PlaybackController {
         }
         ep.url = LocalProxy.rewrite(nextUrl);
         if ("live".equals(s.key)) {
-            syncLiveSessionStream(a, nextUrl, ep.url);
+            syncLiveSessionStream(a, nextUrl, ep.url, nextLine);
         }
         String qName = nextQ.optString("name", "备用线路");
         if (a.playStatus != null) {
@@ -4917,6 +4934,8 @@ final class PlaybackController {
         }
         a.ui.post(
                 () -> {
+                    if (live && (!LiveController.ownsLiveAttempt(a, ep)
+                            || ep.media.optInt("_qualityIdx") != expectedQuality)) return;
                     if (onPlayerScreen) {
                         if (isFullscreenRetrySessionActive(
                                 a, ticket, sessionId, retryLine, retryEp)) {
@@ -4929,7 +4948,7 @@ final class PlaybackController {
         return true;
     }
 
-    static void syncLiveSessionStream(MainActivity a, String nextUrl, String resolvedUrl) {
+    static void syncLiveSessionStream(MainActivity a, String nextUrl, String resolvedUrl, int line) {
         if (a == null) return;
         LiveSession session = readLiveSessionSafe(a);
         if (session == null || session.source == null) return;
@@ -4941,6 +4960,7 @@ final class PlaybackController {
         LiveCatalog.Stream matchedSt = null;
         int matchedIdx = -1;
         for (int i = 0; i < activeCh.streams.size(); i++) {
+            if (line >= 0 && i != line) continue;
             LiveCatalog.Stream cand = activeCh.streams.get(i);
             if (cand == null || cand.url == null) continue;
             String rawCand = cand.url.trim();
@@ -4965,16 +4985,6 @@ final class PlaybackController {
         if (matchedSt != null) {
             session.currentStreamUrl = matchedSt.url;
             session.currentStreamIndex = matchedIdx;
-            int gIdx =
-                    session.currentGroupIndex >= 0
-                            ? session.currentGroupIndex
-                            : session.findGroupIndexForChannel(activeCh);
-            LiveCatalog.Group grp =
-                    (session.catalog != null && gIdx >= 0 && gIdx < session.catalog.groups.size())
-                            ? session.catalog.groups.get(gIdx)
-                            : null;
-            MobileLivePage.saveLastChannel(
-                    a, session.source, grp, Math.max(0, gIdx), activeCh, matchedSt);
         }
     }
 
