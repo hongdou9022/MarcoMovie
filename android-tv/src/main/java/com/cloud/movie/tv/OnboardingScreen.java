@@ -806,16 +806,13 @@ public final class OnboardingScreen extends FrameLayout {
     private View buildAct1EmptyShell(boolean wide) {
         LinearLayout left =
                 makeInfoColumn(
-                        zh ? "第 1 幕 · 自有配置与工具边界" : "Act 1 · Your Own Sources",
-                        zh ? "纯净播放与内容管理工具" : "A Clean Player & Library Tool",
+                        zh ? "第 1 幕 · 网站订阅" : "Act 1 · Website Subscriptions",
+                        zh ? "登录大会员账号" : "Sign in with a VIP account",
                         zh
-                                ? "Marco Movie"
-                                      + " 仅作播放与内容管理工具，不内置、不提供、不托管任何影视资源。首次启动配置地址默认为空，由您自行导入合法自有源。"
-                                : "Marco Movie is strictly a playback and library tool. It bundles,"
-                                      + " provides, and hosts zero media content. Initial source"
-                                      + " address stays empty until you import your own.");
+                                ? "应用不内置影视资源。登录后自动获取该账号可用的网站线路。"
+                                : "No media is bundled. Sign in to load your website catalog.");
 
-        TextView importBtn = makeActionPill(zh ? "立即导入配置" : "Import Config", true);
+        TextView importBtn = makeActionPill(zh ? "账号与设备" : "Account & Devices", true);
         importBtn.setId(UiCompat.generateViewId());
         importBtn.setOnClickListener(
                 new OnClickListener() {
@@ -835,12 +832,13 @@ public final class OnboardingScreen extends FrameLayout {
         LinearLayout right = makeGlassCard();
         right.addView(
                 makeText(
-                        zh ? "空配置地址预览（默认 \"\"）" : "Empty Config Preview (Default \"\")",
+                        zh ? "网站账号" : "Website account",
                         13,
                         COLOR_TEAL,
                         true));
         TextView inputBox =
-                makeText("https://your-own-config.example/config.json", 13, COLOR_MUTED, false);
+                makeText(zh ? "网站地址、用户名和密码" : "Website, username and password",
+                        13, COLOR_MUTED, false);
         GradientDrawable boxBg = new GradientDrawable();
         boxBg.setColor(0x6609090C);
         boxBg.setCornerRadius(dp(10));
@@ -852,15 +850,7 @@ public final class OnboardingScreen extends FrameLayout {
         boxLp.topMargin = dp(10);
         right.addView(inputBox, boxLp);
 
-        String platformHint =
-                tvMode
-                        ? (zh
-                                ? "电视端支持局域网扫码推送与遥控器快速输入"
-                                : "TV supports LAN QR push and remote-friendly input")
-                        : (zh
-                                ? "手机/平板支持剪贴板一键粘贴与本地配置文件导入"
-                                : "Mobile & Tablet support one-tap clipboard paste and local file"
-                                      + " import");
+        String platformHint = zh ? "管理员请登录网页端。" : "Admins sign in on the website.";
         TextView hintView = makeText(platformHint, 13, COLOR_WHITE, false);
         LinearLayout.LayoutParams hintLp =
                 new LinearLayout.LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT);
@@ -1078,16 +1068,13 @@ public final class OnboardingScreen extends FrameLayout {
     private View buildAct3Sync(boolean wide) {
         LinearLayout left =
                 makeInfoColumn(
-                        zh ? "第 3 幕 · 网站同步与局域网" : "Act 3 · Multi-Device Sync",
-                        zh ? "历史、收藏与进度跨端同步" : "Sync History, Favorites & Progress",
+                        zh ? "第 3 幕 · 网站同步" : "Act 3 · Website Sync",
+                        zh ? "跨设备续播" : "Continue watching",
                         zh
-                                ? "使用大会员账号同步收藏、观看历史与播放进度，"
-                                      + "也可使用同一局域网内的点对点直连。隐私空间与网盘/Emby 登录凭据始终保持本机隔离。"
-                                : "Sync viewing data using your VIP account, or use"
-                                      + " cloud-free LAN peer-to-peer transfer. Privacy space and"
-                                      + " netdisk/Emby credentials remain strictly device-local.");
+                                ? "在各设备登录同一网站的同一大会员账号。"
+                                : "Use the same VIP account on the same website on each device.");
 
-        TextView syncBtn = makeActionPill(zh ? "配置同步" : "Configure Sync", false);
+        TextView syncBtn = makeActionPill(zh ? "观看历史" : "Watch History", false);
         syncBtn.setId(UiCompat.generateViewId());
         syncBtn.setOnClickListener(
                 new OnClickListener() {
@@ -1112,32 +1099,6 @@ public final class OnboardingScreen extends FrameLayout {
                                 ? "使用同一账号同步观看历史、收藏与播放进度"
                                 : "Sync history, favorites and progress with the same account",
                         COLOR_ACCENT));
-        LinearLayout lanRow =
-                makeSyncPathRow(
-                        zh ? "局域网点对点直连" : "LAN Peer-to-Peer Direct",
-                        zh
-                                ? "同一 Wi-Fi / 局域网免云盘一键互传，零第三方中转"
-                                : "Same-network direct transfer with zero cloud relay",
-                        COLOR_TEAL);
-        LinearLayout.LayoutParams lanLp =
-                new LinearLayout.LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT);
-        lanLp.topMargin = dp(10);
-        right.addView(lanRow, lanLp);
-
-        TextView isolationNote =
-                makeText(
-                        zh
-                                ? "安全边界：隐私空间密码与网盘/Emby 凭据永不上传"
-                                : "Privacy boundary: Privacy space & netdisk/Emby credentials never"
-                                      + " sync",
-                        12,
-                        COLOR_PURPLE,
-                        true);
-        LinearLayout.LayoutParams isoLp =
-                new LinearLayout.LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT);
-        isoLp.topMargin = dp(12);
-        right.addView(isolationNote, isoLp);
-
         return assembleSplit(wide, left, right);
     }
 
@@ -1410,17 +1371,14 @@ public final class OnboardingScreen extends FrameLayout {
                         zh ? "第 5 幕 · 个性化外观与立即开始" : "Act 5 · Personalize & Launch",
                         zh ? "按您的观看习惯微调界面" : "Tailor Comfort & Visuals",
                         zh
-                                ? "可在此快速预览减少动态效果、降低透明度与界面缩放（100% / 110% / 120%），稍后也可随时在「设置 -> 关于与帮助"
-                                      + " -> 重新查看新手引导」再次打开。"
-                                : "Preview Reduce Motion, Reduce Transparency, and UI Scale (100% /"
-                                      + " 110% / 120%). Replay this guide anytime in Settings ->"
-                                      + " About & Help.");
+                                ? "在此调整动态效果、透明度和界面缩放。"
+                                : "Adjust motion, transparency and UI scale here.");
 
         LinearLayout ctaRow = new LinearLayout(getContext());
         ctaRow.setOrientation(LinearLayout.HORIZONTAL);
         ctaRow.setClipChildren(false);
         ctaRow.setClipToPadding(false);
-        TextView importNow = makeActionPill(zh ? "立即导入配置" : "Import Config Now", true);
+        TextView importNow = makeActionPill(zh ? "账号与设备" : "Account & Devices", true);
         importNow.setId(UiCompat.generateViewId());
         importNow.setOnClickListener(
                 new OnClickListener() {

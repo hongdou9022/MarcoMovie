@@ -111,7 +111,7 @@ final class TvFirstPlayGuideOverlay extends FrameLayout {
         eyebrowView.setTypeface(Typeface.create("sans-serif-medium", Typeface.BOLD));
         header.addView(eyebrowView, new LinearLayout.LayoutParams(0, -2, 1f));
         TextView hintPill =
-                host.text(zh ? "◀ ▶ 切换 · OK 开始观影" : "◀ ▶ Step · OK Watch", 11.5f, 0xb8dce8f8);
+                host.text(zh ? "◀ ▶ 选择 · OK 确认" : "◀ ▶ Move · OK Select", 11.5f, 0xb8dce8f8);
         header.addView(hintPill);
         card.addView(header, new LinearLayout.LayoutParams(-1, -2));
 
@@ -376,6 +376,13 @@ final class TvFirstPlayGuideOverlay extends FrameLayout {
         TvAppleGuideStageView.ChapterInfo info =
                 TvAppleGuideStageView.getPlayerChapter(stageView.getChapter(), zh);
         View btn = buttonLookup.findToolbarButton(info.buttonKey);
+        // The modern toolbar splits the classic combined tracks action into two buttons.
+        if ((btn == null || !btn.isShown()) && TvPlayerToolbarOrder.KEY_TRACKS.equals(info.buttonKey)) {
+            btn = buttonLookup.findToolbarButton(TvPlayerToolbarOrder.KEY_SUBTITLES);
+            if (btn == null || !btn.isShown()) {
+                btn = buttonLookup.findToolbarButton(TvPlayerToolbarOrder.KEY_AUDIO_TRACKS);
+            }
+        }
         if (btn == null || !btn.isShown()) {
             btn = buttonLookup.findToolbarButton(TvPlayerToolbarOrder.KEY_MORE);
         }

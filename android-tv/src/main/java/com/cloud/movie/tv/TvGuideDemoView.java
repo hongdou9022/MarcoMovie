@@ -94,7 +94,7 @@ final class TvGuideDemoView extends View {
             case NETDISK:
                 drives(c, phase, settle);
                 break;
-            case WEBDAV:
+            case WEBSITE_SYNC:
                 sync(c, phase, settle);
                 break;
         }
@@ -118,7 +118,7 @@ final class TvGuideDemoView extends View {
         dot(c, 180 + 87 * progress, 148, phase > 0 ? FOIL : WIRE);
         rect(c, 39, 100, 173, 193, 10, WIRE, 1.6f, false);
         line(c, 85, 203, 129, 203, WIRE, 1.6f);
-        text(c, zh ? "导入订阅" : "Import", 60, 150, 93, 15, SILVER, true);
+        text(c, zh ? "扫码登录" : "Scan to sign in", 60, 150, 93, 15, SILVER, true);
         rect(c, 280, 60, 352, 224, 17, SILVER, 1.65f, false);
         line(c, 304, 70, 328, 70, WIRE, 2);
         line(c, 305, 214, 327, 214, WIRE, 1.4f);
@@ -134,7 +134,7 @@ final class TvGuideDemoView extends View {
     private void address(Canvas c, int phase, float progress) {
         text(
                 c,
-                zh ? "片库视图  /  媒体库" : "Library View  /  Media Libraries",
+                zh ? "媒体库  /  连接 Emby" : "Media Library  /  Connect Emby",
                 53,
                 76,
                 298,
@@ -154,30 +154,31 @@ final class TvGuideDemoView extends View {
     }
 
     private void channels(Canvas c, int phase, float progress) {
-        text(c, zh ? "更多" : "More", 39, 75, 123, 16, SILVER, true);
-        file(c, 65, 112, SILVER);
-        text(c, "M3U / TXT / JSON", 42, 228, 164, 13, GREY, true);
+        text(c, zh ? "账号与设备" : "Account & Devices", 39, 75, 161, 16, SILVER, true);
+        rect(c, 45, 119, 134, 182, 9, SILVER, 1.6f, false);
+        text(c, zh ? "网站订阅" : "Website", 59, 156, 67, 14, SILVER, true);
+        text(c, zh ? "刷新订阅和设置" : "Refresh", 42, 218, 110, 13, GREY, true);
         line(c, 136, 158, 221, 158, WIRE, 1);
         dot(c, 145 + 62 * progress, 158, phase > 0 ? FOIL : WIRE);
-        text(c, zh ? "示例频道" : "Sample channels", 248, 88, 145, 14, GREY, true);
+        text(c, zh ? "直播 · 示例频道" : "Live · Sample channels", 248, 88, 145, 14, GREY, true);
         for (int i = 0; i < 3; i++) {
             int y = 120 + i * 36;
             text(c, "0" + (i + 1), 251, y + 11, 35, 12, SILVER, false);
             line(c, 284, y + 6, 352 - i * 13, y + 6, SILVER, 2);
             line(c, 284, y + 15, 330 - i * 7, y + 15, WIRE, 1);
         }
-        if (phase == 0) focus(c, 30, 51, 114, 90, progress);
+        if (phase == 0) focus(c, 30, 51, 210, 90, progress);
         else if (phase == 1) focus(c, 38, 101, 161, 241, progress);
         else focus(c, 239, 113, 380, 142, progress);
     }
 
     private void drives(Canvas c, int phase, float progress) {
-        text(c, zh ? "网盘与账号" : "Drives & Accounts", 47, 76, 186, 16, SILVER, true);
+        text(c, zh ? "媒体库与刮削" : "Media & Metadata", 47, 76, 186, 16, SILVER, true);
         rule(c, 45, 94, 390, WIRE);
         folder(c, 76, 133, phase == 1 ? FOIL : SILVER);
         folder(c, 269, 133, phase == 2 ? FOIL : SILVER);
-        text(c, zh ? "订阅提供的网盘" : "Subscription drive", 49, 209, 143, 14, SILVER, true);
-        text(c, zh ? "单独挂载 AList" : "Mount AList", 241, 209, 145, 14, SILVER, true);
+        text(c, zh ? "网盘与账号" : "Drives & Accounts", 49, 209, 143, 14, SILVER, true);
+        text(c, zh ? "挂载 AList" : "Mount AList", 241, 209, 145, 14, SILVER, true);
         line(c, 211, 124, 211, 211, WIRE, 1);
         if (phase == 0) focus(c, 35, 50, 221, 89, progress);
         else if (phase == 1) focus(c, 40, 112, 183, 222, progress);
@@ -185,13 +186,13 @@ final class TvGuideDemoView extends View {
     }
 
     private void sync(Canvas c, int phase, float progress) {
-        text(c, zh ? "多端网络同步" : "Multi-device Sync", 46, 79, 275, 16, SILVER, true);
+        text(c, zh ? "网站观影同步" : "Website sync", 46, 79, 275, 16, SILVER, true);
         rule(c, 44, 95, 395, WIRE);
         rect(c, 52, 125, 154, 183, 9, SILVER, 1.6f, false);
         line(c, 83, 193, 124, 193, WIRE, 1.6f);
         text(c, zh ? "电视" : "TV", 89, 163, 50, 14, SILVER, true);
         rect(c, 295, 125, 389, 183, 10, SILVER, 1.6f, false);
-        text(c, "WebDAV", 309, 163, 68, 14, SILVER, true);
+        text(c, zh ? "网站" : "Website", zh ? 328 : 315, 163, 68, 14, SILVER, true);
         line(c, 163, 147, 280, 147, phase > 0 ? FOIL : WIRE, 1.3f);
         line(c, 163, 162, 280, 162, phase > 0 ? FOIL : WIRE, 1.3f);
         line(c, 280, 147, 272, 142, FOIL, 1.5f);
@@ -211,22 +212,6 @@ final class TvGuideDemoView extends View {
                 line(c, x, y, x - 9 * i, y, color, 1.5f);
                 line(c, x, y, x, y - 9 * j, color, 1.5f);
             }
-    }
-
-    private void file(Canvas c, float x, float y, int color) {
-        outline(color, 1.6f);
-        path.reset();
-        path.moveTo(x, y);
-        path.lineTo(x + 35, y);
-        path.lineTo(x + 52, y + 16);
-        path.lineTo(x + 52, y + 81);
-        path.lineTo(x, y + 81);
-        path.close();
-        c.drawPath(path, paint);
-        line(c, x + 35, y, x + 35, y + 16, color, 1.5f);
-        line(c, x + 35, y + 16, x + 52, y + 16, color, 1.5f);
-        for (int i = 0; i < 3; i++)
-            line(c, x + 11, y + 40 + 12 * i, x + 40, y + 40 + 12 * i, WIRE, 1.5f);
     }
 
     private void folder(Canvas c, float x, float y, int color) {
