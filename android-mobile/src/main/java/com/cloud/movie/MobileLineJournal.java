@@ -18,8 +18,8 @@ import org.json.JSONObject;
 
 /** Private, passive VOD observations. No probing, raw identifiers or cloud writes. */
 final class MobileLineJournal {
-    private static final java.util.concurrent.ExecutorService IO =
-            java.util.concurrent.Executors.newSingleThreadExecutor(r -> {
+    private static final java.util.concurrent.ScheduledExecutorService IO =
+            java.util.concurrent.Executors.newSingleThreadScheduledExecutor(r -> {
                 Thread t = new Thread(r, "route-observations"); t.setDaemon(true); return t;
             });
     private static final Map<MoviePlayer, Observation> sampled = new WeakHashMap<>();
@@ -41,6 +41,9 @@ final class MobileLineJournal {
 
     // All disk writes, eviction scans, review and reset share one platform-owned queue.
     static java.util.concurrent.Future<?> background(Runnable action) { return IO.submit(action); }
+    static void retryConnection(Runnable action, long delayMs) {
+        IO.schedule(action, delayMs, java.util.concurrent.TimeUnit.MILLISECONDS);
+    }
 
     private static final Object BOOT_LOCK = new Object();
     private static volatile String boot;
