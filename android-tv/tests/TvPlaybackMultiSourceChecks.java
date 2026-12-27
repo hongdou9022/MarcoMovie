@@ -425,6 +425,9 @@ public final class TvPlaybackMultiSourceChecks {
         List<String> observed = new ArrayList<>();
         NetworkSpeedMonitor monitor =
                 new NetworkSpeedMonitor(
+                        new TvUidTraffic(task -> {
+                            throw new java.util.concurrent.RejectedExecutionException();
+                        }, new android.os.Handler(android.os.Looper.getMainLooper())),
                         fakeEngineRate::get, (bps, formatted) -> observed.add(formatted));
         monitor.start();
         check(
