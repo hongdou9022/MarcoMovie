@@ -167,6 +167,7 @@ public class ApplicationInfo {
 public class PackageInfo {
     public String packageName = "com.cloud.movie";
     public int versionCode = 100;
+    public long getLongVersionCode() { return versionCode; }
     public String versionName = "0.7.0";
     public ApplicationInfo applicationInfo = new ApplicationInfo();
 }

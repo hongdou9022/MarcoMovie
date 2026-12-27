@@ -169,7 +169,7 @@ final class UpdateManager {
             message = "无法读取当前版本，请稍后重试";
             return;
         }
-        if (code <= old && prefs.contains("metadata")) {
+        if (prefs.contains("metadata")) {
             try {
                 available = new Release(new JSONObject(prefs.getString("metadata", "")), channel(), mobileEdition());
             } catch (PackageStateUnavailable retry) {
@@ -180,20 +180,31 @@ final class UpdateManager {
             }
             if (available == null || !supportsAbi(available) || available.code <= code
                     || available.minSdk > packageEnv.sdkInt()) clearOffer();
+        } else if (code > old) {
+            clearOffer();
         }
         if (code > old) {
+            // An intermediate manual install may leave a newer download in progress.
+            if (available != null) {
+                File partial = new File(folder(), "release.part");
+                if (!available.sha.equals(prefs.getString("partial_sha", ""))
+                        || !partial.isFile() || partial.length() == 0 || partial.length() > available.size) {
+                    prefs.edit().remove("partial_sha").apply();
+                    partial.delete();
+                }
+                if (!available.sha.equals(prefs.getString("download_sha", ""))
+                        || !apk().isFile() || apk().length() != available.size) {
+                    prefs.edit().remove("download_sha").apply();
+                    apk().delete();
+                }
+            }
             prefs.edit()
                     .putString(
                             "result",
                             "已升级至 " + packageEnv.installedVersion(context) + "。" + bridgeNote())
-                    .remove("download_sha")
-                    .remove("partial_sha")
                     .remove("pending_code")
-                    .remove("metadata")
                     .remove("last_attempt")
                     .apply();
-            apk().delete();
-            new File(folder(), "release.part").delete();
         } else if (prefs.contains("pending_code"))
             prefs.edit()
                     .putString("result", "上次安装未完成，当前版本仍可使用。可重新选择安装。")
@@ -208,9 +219,14 @@ final class UpdateManager {
         return Arrays.asList(supportedAbis).contains(release.abi);
     }
 
+    private static long packageCode(PackageInfo info) {
+        return Build.VERSION.SDK_INT >= 28 ? info.getLongVersionCode() : info.versionCode;
+    }
+
     static int installedCode(Context c) {
         try {
-            return c.getPackageManager().getPackageInfo(c.getPackageName(), 0).versionCode;
+            long code = packageCode(c.getPackageManager().getPackageInfo(c.getPackageName(), 0));
+            return code > 0 && code < Integer.MAX_VALUE ? (int) code : Integer.MAX_VALUE;
         } catch (Exception e) {
             return Integer.MAX_VALUE;
         }
@@ -723,8 +739,9 @@ final class UpdateManager {
         if (current == null) throw new PackageStateUnavailable(null);
         if (next == null
                 || !c.getPackageName().equals(next.packageName)
-                || next.versionCode != r.code
-                || next.versionCode <= current.versionCode
+                || packageCode(next) != r.code
+                || packageCode(current) <= 0
+                || packageCode(next) <= packageCode(current)
                 || !r.version.equals(next.versionName)
                 || next.applicationInfo == null
                 || (Build.VERSION.SDK_INT >= 24

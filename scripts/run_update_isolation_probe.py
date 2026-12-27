@@ -11,14 +11,14 @@ ADB = os.environ.get('ADB', 'adb')
 PACKAGES = {'tv': 'com.cloud.movie.tv', 'mobile': 'com.cloud.movie'}
 
 
-def adb(*args, check=True):
+def run_adb(serial, *args):
     return subprocess.run(
-        [ADB, *args],
+        [ADB, '-s', serial, *args],
         capture_output=True,
         text=True,
         encoding='utf-8',
         errors='replace',
-        check=check,
+        check=True,
         timeout=180,
     ).stdout
 
@@ -56,13 +56,29 @@ def main():
         default=None,
         help='Edition(s) to verify (defaults to built update-isolation directories).',
     )
+    default = 'emulator-5554' if os.environ.get('GITHUB_ACTIONS') == 'true' else None
+    parser.add_argument('--serial', default=os.environ.get('ANDROID_SERIAL') or default)
     args = parser.parse_args()
+    if not re.fullmatch(r'emulator-[0-9]+', args.serial or ''):
+        parser.error('Specify the disposable AVD with --serial or ANDROID_SERIAL')
+
+    def adb(*command):
+        return run_adb(args.serial, *command)
+
     editions = resolve_editions(args.edition, ROOT)
 
     if adb('shell', 'getprop', 'ro.kernel.qemu').strip() != '1':
         raise RuntimeError('Only disposable emulators may run this installation test')
 
-    device_props = adb('shell', 'getprop')
+    # This parser-only test needs a fresh disposable AVD. Never reset a pre-existing app.
+    installed = set(adb('shell', 'pm', 'list', 'packages', '-u').splitlines())
+    if 'package:android' not in installed or any(
+        'package:' + PACKAGES[ed] + suffix in installed for ed in editions for suffix in ('', '.test')
+    ):
+        raise RuntimeError('Expected a clean disposable AVD with no existing host or probe')
+    api = int(adb('shell', 'getprop', 'ro.build.version.sdk').strip())
+    # The API 23 pm tool already rejects replacement by default and has no -R.
+    fresh = ['-R'] if api >= 28 else []
     reports = {}
     for edition in editions:
         out = edition_output_dir(edition, ROOT)
@@ -74,12 +90,9 @@ def main():
             raise RuntimeError(
                 f'Missing {edition} update-isolation probe artifacts in {out}; run scripts/build_update_isolation_probe.py --edition {edition}'
             )
-        (out / 'device.txt').write_text(device_props, encoding='utf-8')
         package = PACKAGES[edition]
-        adb('uninstall', package + '.test', check=False)
-        adb('uninstall', package, check=False)
-        adb('install', '--no-incremental', str(host_apk))
-        adb('install', '--no-incremental', str(probe_apk))
+        adb('install', '--no-incremental', *fresh, str(host_apk))
+        adb('install', '--no-incremental', *fresh, str(probe_apk))
         raw = adb(
             'shell',
             'am',
@@ -90,11 +103,11 @@ def main():
             edition,
             f'{package}.test/{package}.UpdateIsolationProbe',
         )
-        (out / (edition + '.log')).write_text(raw, encoding='utf-8')
         match = re.search(r'INSTRUMENTATION_STATUS: result=(\{[^\r\n]+\})', raw)
         if not match:
             raise RuntimeError('Missing instrumentation report: ' + edition)
         report = json.loads(match[1])
+        report.pop("error", None)
         reports[edition] = report
         # Preserve each edition's own results.json in its own output directory without overwriting.
         (out / 'results.json').write_text(

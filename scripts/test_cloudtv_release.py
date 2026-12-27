@@ -42,7 +42,9 @@ class OfflineRelease:
         versions = (cls.module / 'edition-versions.json').read_bytes()
         (cls.reports.parent / 'edition-versions.json').write_bytes(versions)
         cls.version = json.loads(versions)[cls.platform]
-        cls.sdk_jar = ROOT / 'tools' / ('android-35' if cls.edition == 'mobile' else 'android-36') / 'android.jar'
+        override = 'MARCOMOVIE_ANDROID_JAR' if cls.edition == 'mobile' else 'MARCOMOVIE_TV_ANDROID_JAR'
+        platform = 'android-35' if cls.edition == 'mobile' else 'android-36'
+        cls.sdk_jar = Path(os.environ.get(override) or ROOT / 'tools' / platform / 'android.jar')
         cls.prefix = 'mobile_' if cls.edition == 'mobile' else ''
         cls.keys = [cls.root / f'{name}.p12' for name in ('local', 'other')]
         for key in cls.keys:
@@ -74,14 +76,16 @@ class OfflineRelease:
             cls.feed = json.loads(ota.prepare(cls.platform, 'preview', 'CT-58', True)[0])
 
     @classmethod
-    def build(cls, path, abi, key, *, package=None, edition=None, lib_abi=None):
+    def build(cls, path, abi, key, *, package=None, edition=None, lib_abi=None, major=0, code=None):
         # Never install. Use the public native dependency already pinned by this edition.
         package = package or cls.pkg
         edition = edition or cls.edition
+        code = cls.version['versionCode'] if code is None else code
+        high = f'android:versionCodeMajor="{major}"' if major else ''
         manifest = cls.root / 'AndroidManifest.xml'
         manifest.write_text(f'''<manifest xmlns:android="http://schemas.android.com/apk/res/android"
-            package="{package}" android:versionName="{cls.version["versionName"]}"
-            android:versionCode="{cls.version["versionCode"]}">
+            package="{package}" {high} android:versionName="{cls.version["versionName"]}"
+            android:versionCode="{code}">
             <uses-sdk android:minSdkVersion="23" android:targetSdkVersion="28"/>
             <application android:hasCode="false" android:testOnly="true" android:label="CT58 fixture">
                 <meta-data android:name="{package}.EDITION" android:value="{edition}"/>
@@ -135,6 +139,8 @@ class OfflineRelease:
             ({'package': 'local.ct58.foreign'}, 'identity'),
             ({'edition': 'tv' if self.edition == 'mobile' else 'mobile'}, 'edition'),
             ({'lib_abi': other}, 'architecture'),
+            ({'major': 1}, 'versionCodeMajor'),
+            ({'code': 0x7fffffff}, 'Unsupported Android versionCode'),
         ]:
             bad = self.root / 'bad.apk'
             self.build(bad, abi, self.keys[0], **kwargs)
@@ -144,6 +150,14 @@ class OfflineRelease:
             ota.verify_apk(self.apks[other], abi, self.expected)
         with self.assertRaisesRegex(ValueError, 'manifest mismatch'):
             ota.verify_apk(self.apks[abi], abi, dict(self.expected, versionCode=1))
+
+    def test_reserved_version(self):
+        version_file = self.reports.parent / 'edition-versions.json'
+        self.addCleanup(version_file.write_bytes, version_file.read_bytes())
+        for code, reason in [(0x7fffffff, 'invalid version'), (0x7ffffffe, 'stale or mismatched')]:
+            version_file.write_text(json.dumps({self.platform: dict(self.version, versionCode=code)}), 'utf8')
+            with self.assertRaisesRegex(ValueError, reason):
+                ota.prepare(self.platform, 'preview', '', True)
 
     def test_reject_mixed_signers(self):
         abi = ota.ABIS[0]
@@ -163,6 +177,26 @@ class OfflineRelease:
         report.write_text(json.dumps(fields), encoding='utf8')
         with self.assertRaisesRegex(ValueError, 'mixed signers'):
             ota.prepare(self.platform, 'preview', '', True)
+
+    def test_local_preview_and_failed_recheck(self):
+        name = self.platform + '-preview.json'
+        production = self.root / 'updates' / name
+        production.parent.mkdir(exist_ok=True)
+        production.write_bytes(b'untouched')
+        self.addCleanup(production.unlink)
+        preview = self.root / 'dist/local-ota' / name
+        args = ['cloudtv_release.py', self.platform, '--local-test']
+        with patch.object(sys, 'argv', args):
+            ota.main()
+            before = preview.read_bytes()
+            self.assertEqual(json.loads(before), dict(self.feed, notes=''))
+            path = self.apks[ota.ABIS[1]]
+            self.addCleanup(path.write_bytes, path.read_bytes())
+            path.write_bytes(self.wrong.read_bytes())
+            with self.assertRaisesRegex(ValueError, 'stale or mismatched'):
+                ota.main()
+            self.assertEqual(preview.read_bytes(), before)
+            self.assertEqual(production.read_bytes(), b'untouched')
 
     def test_previous_index(self):
         path = self.root / 'updates' / f'{self.platform}-preview.json'

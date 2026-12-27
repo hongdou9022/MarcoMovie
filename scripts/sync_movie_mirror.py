@@ -99,6 +99,9 @@ def apk_identity(apk):
             if not elements or elements.pop() != name:
                 raise ValueError('Unbalanced Android manifest')
         offset += size
+    # Android 9+ combines both attributes. Our Android indexes carry only a positive int.
+    if values.get(('manifest', 'versionCodeMajor'), 0) != 0:
+        raise ValueError('Unsupported Android versionCodeMajor')
     result = {'package': values[('manifest', 'package')], 'versionName': values[('manifest', 'versionName')],
               'versionCode': int(values[('manifest', 'versionCode')]), 'minSdk': int(values[('uses-sdk', 'minSdkVersion')])}
     identities = {
@@ -106,7 +109,9 @@ def apk_identity(apk):
         'com.cloud.movie': ('mobile', 'com.cloud.movie.EDITION'),
     }
     identity = identities.get(result['package'])
-    if identity is None or result['minSdk'] < 23 or result['versionCode'] <= 0:
+    if not 0 < result['versionCode'] < 0x7fffffff:
+        raise ValueError('Unsupported Android versionCode')
+    if identity is None or result['minSdk'] < 23:
         raise ValueError('Wrong application identity')
     expected_edition, edition_key = identity
     edition = metadata.get(edition_key)
