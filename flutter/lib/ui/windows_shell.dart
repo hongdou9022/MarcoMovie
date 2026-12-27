@@ -464,7 +464,7 @@ extension _WindowsShell on _AdaptiveShellState {
                   try {
                     await widget.storage.toggleFavorite(entry.site, entry.video);
                   } catch (_) {
-                    if (mounted && epoch == widget.storage.windowsAccountChanged.value) {
+                    if (mounted && context.mounted && epoch == widget.storage.windowsAccountChanged.value) {
                       ScaffoldMessenger.maybeOf(context)?.showSnackBar(
                           const SnackBar(content: Text('收藏未保存，请核对来源和本机存储')));
                     }
@@ -2312,9 +2312,10 @@ extension _WindowsShell on _AdaptiveShellState {
   Widget _windowsLive(double pad) {
     final sources = _visibleLives;
     final profile = widget.storage.windowsCatalog;
-    if (sources.isEmpty && profile != null && profile.body == null)
+    if (sources.isEmpty && profile != null && profile.body == null) {
       return _windowsEmpty('直播目录尚未加载', '请在账号与设备中刷新订阅。',
           button: '账号与设备', action: _windowsAccount);
+    }
     if (sources.isEmpty && profile != null)
       return _windowsEmpty('网站暂无直播', '请在账号与设备中刷新订阅。',
           button: '账号与设备', action: _windowsAccount);

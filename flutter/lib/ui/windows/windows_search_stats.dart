@@ -35,9 +35,10 @@ class _WindowsSearchStatsState extends State<WindowsSearchStats> {
         await journal.searchBook.clear(site, snapshot);
     if (!mounted || widget.profile != profile) return;
     setState(() {});
-    if (!cleared)
+    if (!cleared) {
       ScaffoldMessenger.maybeOf(context)
           ?.showSnackBar(const SnackBar(content: Text('网络、订阅或统计已变化，请重新确认')));
+    }
   }
 
   String describe(WindowsSearchTotals? v) {

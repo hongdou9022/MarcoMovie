@@ -542,8 +542,10 @@ class _MediaFolderBrowserPageState extends State<MediaFolderBrowserPage> {
                         await widget.storage.toggleFavorite(site,item);
                         if(current())setState((){});
                       }catch(_){
-                        if(current())ScaffoldMessenger.maybeOf(context)?.showSnackBar(
-                          const SnackBar(content:Text('收藏未保存，请确认网盘账号和本机存储')));
+                        if (context.mounted && current()) {
+                          ScaffoldMessenger.maybeOf(context)?.showSnackBar(
+                            const SnackBar(content: Text('收藏未保存，请确认网盘账号和本机存储')));
+                        }
                       }
                     },
                   ),

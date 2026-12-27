@@ -368,8 +368,9 @@ class WindowsLibrary extends ChangeNotifier {
       }
       final add = !isFavorite(f.key, media: media);
       if (removeOnly && add) return false;
-      if (add && favorites.length >= 500)
+      if (add && favorites.length >= 500) {
         throw const FormatException('收藏已满 500 部');
+      }
       if (video.id.contains('://')) throw const FormatException('个人文件请在本机目录收藏');
       final edit = _makeEdit(target, f.key, 'favorite', f.toJson(),
           remove: !add, selected: media);
@@ -538,8 +539,9 @@ class WindowsLibrary extends ChangeNotifier {
     final sample = samples[card];
     if (sample != null &&
         windowsEpisode(WatchHistoryEntry.fromJson(sample)) ==
-            windowsEpisode(WatchHistoryEntry.fromJson(edit['row'])))
+            windowsEpisode(WatchHistoryEntry.fromJson(edit['row']))) {
       samples.remove(card);
+    }
   }
 
   bool disputed(WatchHistoryEntry h) {
@@ -559,8 +561,9 @@ class WindowsLibrary extends ChangeNotifier {
         if (_wireEpisode(
                 source, h, windowsEpisode(h), media, source['editionId']) ==
             _wireEpisode(
-                other, row, windowsEpisode(row), media, other['editionId']))
+                other, row, windowsEpisode(row), media, other['editionId'])) {
           return true;
+        }
       } on CloudFailure {
         return true;
       }

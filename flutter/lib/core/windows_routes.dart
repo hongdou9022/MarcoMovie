@@ -36,10 +36,13 @@ class WindowsEpisodes {
     final b = WorkAggregation.extractIdentity(current);
     if (season != null &&
         (a.seasonNumber != null && a.seasonNumber != season ||
-            b.seasonNumber != null && b.seasonNumber != season)) return false;
-    final expected = season ?? a.seasonNumber;
-    if (expected != null && expected > 1 && b.seasonNumber == null && !mapped)
+            b.seasonNumber != null && b.seasonNumber != season)) {
       return false;
+    }
+    final expected = season ?? a.seasonNumber;
+    if (expected != null && expected > 1 && b.seasonNumber == null && !mapped) {
+      return false;
+    }
     // Only a confirmed range mapping can supply a missing season on a compilation.
     if (mapped && b.seasonNumber == null && a.seasonNumber != null) {
       return WorkAggregation.isSameWorkIdentity(a, b.refineWith(a));
@@ -51,8 +54,9 @@ class WindowsEpisodes {
   }
 
   static bool sameLine(String title, String previous, String candidate) {
-    if (edition('$title $previous') != edition('$title $candidate'))
+    if (edition('$title $previous') != edition('$title $candidate')) {
       return false;
+    }
     int? season(String text) =>
         WorkAggregation.extractIdentity(CmsVideo(id: '', title: '剧名 $text'))
             .seasonNumber;

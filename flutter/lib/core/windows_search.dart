@@ -155,8 +155,9 @@ class WindowsSearchAttempt {
       book._responses.remove(cacheKey);
       book._responses[cacheKey] =
           (book._clock.elapsedMilliseconds, List.unmodifiable(all));
-      if (book._responses.length > 256)
+      if (book._responses.length > 256) {
         book._responses.remove(book._responses.keys.first);
+      }
     }
     book._sample(site, result, clock.elapsedMilliseconds);
     return visible;
@@ -169,7 +170,9 @@ class WindowsSearchAttempt {
     final message = error.toString().toLowerCase();
     if (RegExp(
             r'captcha|验证码|verification_required|cancelled|canceled|已取消|繁忙|\bbusy\b')
-        .hasMatch(message)) return;
+        .hasMatch(message)) {
+      return;
+    }
     final timeout = error is TimeoutException ||
         RegExp('timeout|timed out|超时').hasMatch(message);
     book._sample(

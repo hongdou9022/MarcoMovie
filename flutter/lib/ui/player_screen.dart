@@ -4495,7 +4495,9 @@ class _PlayerScreenState extends State<PlayerScreen>
       if (!wogg && library != null && library.owns(_activeSite.key)) {
         if (!library.disputed(entry) && library.matchesVideo(entry, _activeVideo) &&
             WindowsEpisodes.resume(_lines, entry, _lineIndex, manual: true) ==
-                (_lineIndex, _episodeIndex)) return entry;
+                (_lineIndex, _episodeIndex)) {
+          return entry;
+        }
         continue;
       }
       if (wogg || _isIosPlayerPlatform || _usesOhosAvPlayer) {
@@ -6086,7 +6088,7 @@ class _PlayerScreenState extends State<PlayerScreen>
       if (current()) _showHud(error is FormatException ? error.message : '收藏未保存，请检查本机存储');
       return;
     }
-    if (!current()) return;
+    if (!mounted || !current()) return;
     setState(() => _isFavorite = next);
     if (next) {
       unawaited(
