@@ -2,6 +2,8 @@
 
 ## CloudTV 客户端升级项目记忆（2026-12-27）
 
+- [CT-74～81 合并复测](docs/client-upgrade/android-library/ct74-81.md)至 `4ec170ec`，上轮推送 `569e21be`。Android TV 6.0 与 Android 7.0 32 位 ARM 镜像复现并消除登录及重开时的观影同步死锁。主机 154 组和 16 项预检通过，未发布。移动端 API 24 独立复现，优先 CT-82。原 8787 与两项未决冲突保持，CT-51、52 独立。见[待办](docs/client-upgrade/android-library/TODO.md)及[真机回填](docs/client-upgrade/android-library/待验证.md)。
+
 - [CT-67～73 合并复测](docs/client-upgrade/android-library/ct67-73.md)至 `86da2e92`，上轮已随 `d59a6167` 推送。双端 146 组、16 项预检、MuMu 播放与直播、Web Go 本机验证通过。复用原 8787，保留两项冲突，未发布。下轮优先 Android 7.0 登录进首页后遥控无响应和 Android 6.0 兼容，见[待办](docs/client-upgrade/android-library/TODO.md)与[待验证](docs/client-upgrade/android-library/待验证.md)。CT-51、52 独立。
 
 - [CT-60～66 合并复测](docs/client-upgrade/android-library/ct60-66.md)已合入本地 New。上轮已推送到 `21a530a7`。第一批验证到 `196d1ae8` 后启动第二批。当前四个开发包来自 `64abbe86`，TV 安装器探针修正 `84b9ff42`。144 组回归、16 项本地预检、MuMu 双端独立三版覆盖和 Linux 离线跨镜像回滚通过。复用原 8787，网盘仅模拟，保留两项未决冲突。综合直播响应前断开、XMLTV 403、不同剪辑弹幕、完整联网构建与实体设备仍待验证。本轮未推送、部署或发布。CT-51、52 独立。见[待办](docs/client-upgrade/android-library/TODO.md)和[真机清单](docs/client-upgrade/android-library/待验证.md)。
