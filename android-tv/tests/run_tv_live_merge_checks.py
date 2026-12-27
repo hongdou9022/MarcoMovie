@@ -16,6 +16,7 @@ EXTRA_STUBS = {
 import android.content.SharedPreferences;
 public class Activity extends android.view.ContextThemeWrapper {
     public boolean isFinishing() { return false; }
+    public android.view.View getCurrentFocus() { return null; }
     public static java.util.function.Function<String, SharedPreferences> livePrefs;
     @Override public android.content.Context getApplicationContext() { return this; }
     @Override public SharedPreferences getSharedPreferences(String name, int mode) {

@@ -1,6 +1,7 @@
 package com.cloud.movie;
 
 import android.content.SharedPreferences;
+import com.cloud.movie.MobileLivePage.EmptyState;
 import com.sun.net.httpserver.HttpServer;
 import java.io.IOException;
 import java.lang.reflect.Field;
@@ -73,6 +74,7 @@ public final class MobileLiveWebsiteChecks {
         publish.invoke(session);
         CloudTvManagedCatalog.Snapshot parsed = new CloudTvManagedCatalog.Snapshot(session.owner(), data);
         MobileWebsiteSources.install(a, parsed.owner, session.generation(), parsed.config, data.summary());
+        MobileLivePage.subscriptionResult(a, session.generation(), parsed, false, false);
         return a;
     }
 
@@ -84,6 +86,64 @@ public final class MobileLiveWebsiteChecks {
         } catch (IOException revoked) {
             check(requests.get() == before, "retired choice fetched playlist");
         }
+    }
+
+    private static EmptyState message(MainActivity a) {
+        return MobileLivePage.emptyState(a, LiveController.sourcesFor(a));
+    }
+
+    private static void emptyLivePage(CloudTvSnapshot vod, CloudTvSnapshot mixed) throws Exception {
+        EmptyState vodOnly = message(open("A", vod));
+        check(vodOnly == EmptyState.EMPTY && !vodOnly.hint.contains("登录")
+                && vodOnly.hint.contains("账号与设备") && vodOnly.hint.contains("刷新订阅和设置"),
+                "VOD-only subscription explains where to refresh without prompting sign-in");
+        CloudTvSnapshot none = publication("none");
+        MainActivity a = open("A", none);
+        CloudTvSession session = CloudTvSession.get(a);
+        long gen = session.generation();
+        CloudTvManagedCatalog.Snapshot empty = new CloudTvManagedCatalog.Snapshot(session.owner(), none);
+        check(a.config == null && message(a) == EmptyState.EMPTY, "published empty is not a failure");
+
+        // Keep the same null Config on screen across failure, cached fallback and successful retry.
+        List<EmptyState> renders = new ArrayList<>();
+        Field ui = MainActivity.class.getDeclaredField("ui");
+        ui.setAccessible(true);
+        ui.set(a, new android.os.Handler());
+        a.formFactor = TvLayoutPolicy.FORM_PHONE;
+        a.current = new MainActivity.Screen(() -> renders.add(message(a)));
+        a.current.home = true;
+        MobileRootShell.activeTab = MobileRootShell.TAB_LIVE;
+        MobileLivePage.subscriptionResult(a, gen, null, false, true);
+        check(message(a) == EmptyState.UNAVAILABLE && message(a).title.contains("失败")
+                && message(a).hint.contains("刷新订阅和设置"), "failed subscription has retry guidance");
+        empty.fromCache = true;
+        MobileLivePage.subscriptionResult(a, gen, empty, false, true);
+        empty.fromCache = false;
+        MobileLivePage.subscriptionResult(a, gen, empty, false, true);
+        MobileLivePage.subscriptionResult(a, gen, empty, false, true);
+        check(renders.equals(Arrays.asList(EmptyState.UNAVAILABLE, EmptyState.CACHED, EmptyState.EMPTY)),
+                "only changed notices refresh the visible empty tab: " + renders);
+        MobileLivePage.subscriptionResult(a, gen, null, true, false);
+        check(message(a) == EmptyState.DENIED && message(a).title.contains("未授权"), "access denied");
+        CloudTvManagedCatalog.Snapshot restored = new CloudTvManagedCatalog.Snapshot(session.owner(), mixed);
+        MobileWebsiteSources.install(a, restored.owner, gen, restored.config, mixed.summary());
+        MobileLivePage.subscriptionResult(a, gen, restored, false, false);
+        check(message(a) == null && LiveController.sourcesFor(a).size() == 1, "restored feed replaces the notice");
+
+        // Model the UI after sign-out. The HTTPS suite exercises actual credential invalidation.
+        Field identity = CloudTvSession.class.getDeclaredField("currentIdentity");
+        identity.setAccessible(true);
+        identity.set(session, null);
+        Field epoch = CloudTvSession.class.getDeclaredField("epoch");
+        epoch.setAccessible(true);
+        epoch.setLong(session, gen + 1);
+        check(message(a) == EmptyState.GUEST && message(a).hint.contains("登录大会员"), "explicit logout");
+        CloudTvMobilePanel.sessionExpired(session, gen + 1);
+        check(message(a) == EmptyState.EXPIRED && message(a).hint.contains("重新登录"), "expired login");
+        MainActivity next = open("B", vod);
+        MobileLivePage.subscriptionResult(next, gen, null, true, false);
+        check(message(next) == EmptyState.EMPTY && message(a) == EmptyState.UNKNOWN,
+                "old account publication, denial and login expiry do not follow the new owner");
     }
 
     private static void run() throws Exception {
@@ -132,7 +192,10 @@ public final class MobileLiveWebsiteChecks {
         try {
             LiveController.loadCatalog(b, theirs.get(0), true);
             check(false, "B returned A playlist on 503");
-        } catch (IOException expected) { check(true, "no B offline fallback"); }
+        } catch (IOException expected) {
+            check(message(b) == null && LiveCatalog.loadFailure(expected).contains("503"),
+                    "playlist failure stays on the channel retry path");
+        }
 
         String vod = "{\"sites\":[{\"key\":\"ct_vod\",\"type\":1,\"name\":\"VOD\","
                 + "\"api\":\"https://ct87.invalid/cms\"}],\"lives\":";
@@ -192,8 +255,9 @@ public final class MobileLiveWebsiteChecks {
             check(LiveController.peekCachedCatalog(cold, updated.get(0)) == null, "empty exposed old memory");
             rejected(cold, updated.get(0));
         } finally { finish.countDown(); worker.shutdownNow(); }
+        emptyLivePage(noFeeds, mixed);
         if (!failures.isEmpty()) throw new AssertionError(failures);
-        System.out.println("CT-87 mobile website checks passed: " + checks);
+        System.out.println("CT-87/93 mobile website checks passed: " + checks);
     }
 
     public static void main(String[] args) throws Exception {

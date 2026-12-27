@@ -1056,6 +1056,65 @@ final class MobileLivePage {
         return specs;
     }
 
+    enum EmptyState {
+        GUEST("登录后查看直播频道", "请在「设置 → 账号与设备」登录大会员账号"),
+        EXPIRED("登录已失效", "请在「设置 → 账号与设备」重新登录"),
+        DENIED("网站未授权读取订阅", "请在「设置 → 账号与设备」确认账号和访问权限"),
+        UNKNOWN("尚未确认网站直播频道", "可在「设置 → 账号与设备」点「刷新订阅和设置」"),
+        UNAVAILABLE("网站订阅加载失败", "请检查网络，在「设置 → 账号与设备」点「刷新订阅和设置」"),
+        CACHED("缓存中没有直播频道", "联网后，在「设置 → 账号与设备」点「刷新订阅和设置」"),
+        EMPTY("网站尚未提供直播频道", "网站启用直播源后，可在「设置 → 账号与设备」点「刷新订阅和设置」");
+
+        final String title, hint;
+
+        EmptyState(String title, String hint) {
+            this.title = title;
+            this.hint = hint;
+        }
+    }
+
+    // Both an empty publication and a missing subscription have a null Config.
+    // Keep only the UI outcome, never the payload or a reference back to the activity.
+    private static final WeakHashMap<MainActivity, LiveNotice> notices = new WeakHashMap<>();
+
+    private static final class LiveNotice {
+        final long generation;
+        final EmptyState state;
+
+        LiveNotice(long generation, EmptyState state) {
+            this.generation = generation;
+            this.state = state;
+        }
+    }
+
+    static EmptyState emptyState(MainActivity a, List<LiveCatalog.Source> sources) {
+        if (!sources.isEmpty()) return null;
+        CloudTvSession session = CloudTvSession.get(a);
+        if (session.username().isEmpty()) {
+            return CloudTvMobilePanel.expiredGeneration == session.generation()
+                    ? EmptyState.EXPIRED : EmptyState.GUEST;
+        }
+        LiveNotice notice = notices.get(a);
+        if (notice == null || notice.generation != session.generation()) return EmptyState.UNKNOWN;
+        return notice.state;
+    }
+
+    static void subscriptionResult(MainActivity a, long generation,
+            CloudTvManagedCatalog.Snapshot snapshot, boolean denied, boolean same) {
+        if (generation != CloudTvSession.get(a).generation()) return;
+        if (snapshot != null && snapshot.data.liveCount > 0) {
+            notices.remove(a);
+            return;
+        }
+        EmptyState next = denied ? EmptyState.DENIED : snapshot == null ? EmptyState.UNAVAILABLE
+                : snapshot.fromCache ? EmptyState.CACHED : EmptyState.EMPTY;
+        LiveNotice previous = notices.put(a, new LiveNotice(generation, next));
+        if (same && (previous == null || previous.generation != generation || previous.state != next)
+                && a.current != null && a.current.home
+                && MobileRootShell.activeTab == MobileRootShell.TAB_LIVE
+                && LiveController.sourcesFor(a).isEmpty()) a.refresh();
+    }
+
     static void render(final MobileRootShell shell, final FrameLayout container) {
         final MainActivity a = shell.a;
         final MobileTheme.Palette p = MobileTheme.of(a);
@@ -1081,7 +1140,10 @@ final class MobileLivePage {
             page.addView(a.text("该直播源已停用或已更新，请刷新网站线路", 16f, p.textPrimary));
             return;
         }
-        if (sources.isEmpty()) {
+        EmptyState state = emptyState(a, sources);
+        if (state != null) {
+            // The swipe host must re-evaluate an empty slot after a background refresh.
+            page.setTag(null);
             a.syncAutoPip();
             releasePendingReturnHandoff();
             if (!classicStyle) {
@@ -1102,13 +1164,13 @@ final class MobileLivePage {
             page.addView(badge, new LinearLayout.LayoutParams(a.dp(54), a.dp(54)));
             a.gap(page, 16);
 
-            TextView titleEmpty = a.text("网站尚未提供直播频道", 18, p.textPrimary);
+            TextView titleEmpty = a.text(state.title, 18, p.textPrimary);
             titleEmpty.setTypeface(null, Typeface.BOLD);
             titleEmpty.setGravity(Gravity.CENTER);
             page.addView(titleEmpty);
             a.gap(page, 8);
 
-            TextView hint = a.text("登录后会展示网站提供的直播频道", 13.5f, p.textSecondary);
+            TextView hint = a.text(state.hint, 13.5f, p.textSecondary);
             hint.setGravity(Gravity.CENTER);
             page.addView(hint);
             a.gap(page, 22);
@@ -1117,7 +1179,7 @@ final class MobileLivePage {
             return;
         }
 
-        // 1. Editorial top bar OR Classic inline Live header row (电视直播 + 导入源 + 刷新)
+        // 1. Editorial top bar OR Classic inline Live header row (电视直播 + 刷新)
         final Runnable[] refreshActionRef = {null};
         if (!classicStyle) {
             shell.setTopBarActions(

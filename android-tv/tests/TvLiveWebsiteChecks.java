@@ -1,6 +1,7 @@
 package com.cloud.movie.tv;
 
 import android.content.SharedPreferences;
+import com.cloud.movie.tv.TvV17LiveScreen.EmptyState;
 import com.sun.net.httpserver.HttpServer;
 import java.io.IOException;
 import java.lang.reflect.Field;
@@ -69,11 +70,18 @@ public final class TvLiveWebsiteChecks {
         Method identity = CloudTvTvStation.class.getDeclaredMethod("publishIdentity");
         identity.setAccessible(true);
         identity.invoke(station);
+        install(a, snapshot);
+        return a;
+    }
+
+    private static void install(MainActivity a, CloudTvSnapshot snapshot) throws Exception {
+        CloudTvTvStation station = CloudTvTvStation.of(a);
         Method parse = CloudTvTvStation.class.getDeclaredMethod("parseCatalog", CloudTvSnapshot.class);
         parse.setAccessible(true);
-        TvWebsiteSources.install(a, station.accountScope(), station.generation(),
-                (Cms.Config) parse.invoke(null, snapshot), snapshot.summary());
-        return a;
+        Cms.Config cfg = (Cms.Config) parse.invoke(null, snapshot);
+        TvV17LiveScreen.subscriptionResult(a, station.generation(),
+                new CloudTvTvStation.Library(cfg, snapshot, ""), false, false);
+        TvWebsiteSources.install(a, station.accountScope(), station.generation(), cfg, snapshot.summary());
     }
 
     private static LiveAutoPlayPolicy.ResolvedTarget target(MainActivity a, LiveCatalog.Catalog catalog) {
@@ -104,6 +112,60 @@ public final class TvLiveWebsiteChecks {
         check(LivePreferences.toggleFavorite(a, channel), "favourite added");
     }
 
+    private static EmptyState message(MainActivity a) {
+        return TvV17LiveScreen.emptyState(a, LiveController.sourcesFor(a));
+    }
+
+    private static void liveNotices(CloudTvSnapshot vod) throws Exception {
+        EmptyState vodOnly = message(open("A", vod));
+        check(vodOnly == EmptyState.EMPTY && vodOnly.detail.contains("刷新网站线路")
+                && !vodOnly.detail.contains("导入"), "VOD-only publication offers the website refresh");
+        CloudTvSnapshot none = publish("none");
+        MainActivity a = open("A", none);
+        CloudTvTvStation station = CloudTvTvStation.of(a);
+        long gen = station.generation();
+        check(a.config == null && message(a) == EmptyState.EMPTY, "valid empty subscription");
+
+        List<EmptyState> renders = new ArrayList<>();
+        Field ui = MainActivity.class.getDeclaredField("ui");
+        ui.setAccessible(true);
+        ui.set(a, new android.os.Handler());
+        a.current = new MainActivity.Screen(() -> renders.add(message(a)));
+        a.current.liveScreen = true;
+        TvV17LiveScreen.subscriptionResult(a, gen, null, false, true);
+        check(message(a) == EmptyState.UNAVAILABLE && message(a).title.contains("失败")
+                && message(a).detail.contains("刷新网站线路"), "failed subscription and retry");
+        TvV17LiveScreen.subscriptionResult(a, gen,
+                new CloudTvTvStation.Library(null, none, none.cacheLabel()), false, true);
+        CloudTvTvStation.Library fresh = new CloudTvTvStation.Library(null, none, "");
+        TvV17LiveScreen.subscriptionResult(a, gen, fresh, false, true);
+        TvV17LiveScreen.subscriptionResult(a, gen, fresh, false, true);
+        check(renders.equals(Arrays.asList(EmptyState.UNAVAILABLE, EmptyState.CACHED, EmptyState.EMPTY)),
+                "unchanged null config redraws only on a new result: " + renders);
+        TvV17LiveScreen.subscriptionResult(a, gen, null, true, false);
+        check(message(a) == EmptyState.DENIED, "denied subscription is not empty");
+        install(a, publish("again", "one"));
+        check(renders.size() == 4 && renders.get(3) == null && message(a) == null,
+                "website installation refreshes the visible guide and removes its notice");
+        a.prefs.edit().putStringSet(Prefs.TV_DISABLED_LIVE_FEEDS, Collections.singleton("ct_one")).apply();
+        check(message(a) == EmptyState.DISABLED && message(a).detail.contains("订阅自带直播源"),
+                "disabled on this TV, not removed by website");
+        a.prefs.edit().putStringSet(Prefs.TV_DISABLED_LIVE_FEEDS, Collections.emptySet()).apply();
+        check(message(a) == null && LiveController.sourcesFor(a).size() == 1, "re-enabled on this TV");
+
+        // Simulate session teardown without storing credentials. HTTPS checks cover real logout.
+        Field epoch = CloudTvTvStation.class.getDeclaredField("epoch");
+        epoch.setAccessible(true);
+        epoch.setLong(station, gen + 1);
+        check(message(a) == EmptyState.GUEST && message(a).detail.contains("网站账号与线路"), "logout");
+        CloudTvTvReceiver.sessionExpired(station, gen + 1);
+        check(message(a) == EmptyState.EXPIRED && message(a).detail.contains("重新登录"), "expired login");
+        MainActivity next = open("B", vod);
+        TvV17LiveScreen.subscriptionResult(next, gen, null, true, false);
+        check(message(next) == EmptyState.EMPTY && message(a) == EmptyState.UNKNOWN,
+                "no stale notices after a new login");
+    }
+
     private static void exercise() throws Exception {
         CloudTvSnapshot initial = publish("start", "one", "two");
         MainActivity a = open("A", initial);
@@ -115,6 +177,14 @@ public final class TvLiveWebsiteChecks {
         response = "503";
         LiveController.CatalogRefresh update = LiveController.loadCatalogKeepingSnapshot(a, first, before, true);
         check(update.failure != null && update.catalog == catalog, "503 keeps current complete playlist");
+        LiveCatalog.Source uncached = LiveController.rawSourcesFor(a).get(1);
+        try {
+            LiveController.loadCatalogKeepingSnapshot(a, uncached, LiveController.snapshotConfig(a, uncached), true);
+            check(false, "uncached playlist must fail on HTTP 503");
+        } catch (IOException error) {
+            check(message(a) == null && LiveCatalog.loadFailure(error).contains("503"),
+                    "playlist failure keeps source selection and reports the HTTP error");
+        }
         response = "ok";
 
         LiveController.clearCatalogCache();
@@ -152,7 +222,8 @@ public final class TvLiveWebsiteChecks {
         LiveSession visible = LivePreferences.openSession(remaining, sibling, siblingCatalog);
         check(visible.displayGroups.size() == 1 && !LivePreferences.loadFavorites(remaining).isEmpty(),
                 "absent favourite creates no playable row and remains saved");
-        MainActivity vodOnly = open("A", CloudTvSnapshot.receive(removed, 200, vod + "[]}", "vod", 4));
+        CloudTvSnapshot noLive = CloudTvSnapshot.receive(removed, 200, vod + "[]}", "vod", 4);
+        MainActivity vodOnly = open("A", noLive);
         check(vodOnly.config.sites.size() == 1 && LiveController.sourcesFor(vodOnly).isEmpty()
                 && target(vodOnly, fresh) == null, "VOD survives empty lives");
 
@@ -189,8 +260,9 @@ public final class TvLiveWebsiteChecks {
             check(LiveController.sourcesFor(cold).isEmpty() && target(cold, newList) == null,
                     "empty publication plus 304 prevents auto-play");
         } finally { resume.countDown(); worker.shutdownNow(); }
+        liveNotices(noLive);
         if (!failures.isEmpty()) throw new AssertionError(failures);
-        System.out.println("CT-87 TV website checks passed: " + count);
+        System.out.println("CT-87/93 TV website checks passed: " + count);
     }
 
     public static void main(String[] args) throws Exception {
