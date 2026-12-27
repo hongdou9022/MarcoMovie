@@ -1138,6 +1138,14 @@ final class MobileLivePage {
                 0,
                 0);
 
+        // The preview and the source/search rows can exceed the whole split window.
+        // Keep the system/dock clearance fixed and let the catalogue scroll underneath.
+        ScrollView viewport = new ScrollView(a);
+        viewport.setFillViewport(true);
+        page.addView(viewport, new LinearLayout.LayoutParams(-1, -1));
+        LinearLayout catalogue = a.vertical();
+        viewport.addView(catalogue, new ScrollView.LayoutParams(-1, -2));
+
         if (classicStyle) {
             LinearLayout topRow = a.row();
             topRow.setTag("live-classic-header");
@@ -1162,7 +1170,7 @@ final class MobileLivePage {
                         if (refreshActionRef[0] != null) refreshActionRef[0].run();
                     });
             topRow.addView(refreshBtn, new LinearLayout.LayoutParams(a.dp(34), a.dp(34)));
-            page.addView(topRow, new LinearLayout.LayoutParams(-1, -2));
+            catalogue.addView(topRow, new LinearLayout.LayoutParams(-1, -2));
         }
 
         final EditText filterInput = new EditText(a);
@@ -1178,6 +1186,7 @@ final class MobileLivePage {
         // Adaptive stage host: Two-Pane Studio on foldables/tablets/landscape, stacked on portrait phone
         LinearLayout leftStudioPane = null;
         LinearLayout rightStudioPane = null;
+        LinearLayout.LayoutParams studioParams = new LinearLayout.LayoutParams(-1, 0, 1f);
         if (twoPaneStudio) {
             LinearLayout studioRow = a.row();
             studioRow.setPadding(padH, 0, padH, 0);
@@ -1187,7 +1196,7 @@ final class MobileLivePage {
             lpL.rightMargin = a.dp(14);
             studioRow.addView(leftStudioPane, lpL);
             studioRow.addView(rightStudioPane, new LinearLayout.LayoutParams(0, -1, 1f));
-            page.addView(studioRow, new LinearLayout.LayoutParams(-1, 0, 1f));
+            catalogue.addView(studioRow, studioParams);
 
             rightStudioPane.addView(searchBar, new LinearLayout.LayoutParams(-1, a.dp(40)));
             a.gap(rightStudioPane, 8);
@@ -1198,7 +1207,7 @@ final class MobileLivePage {
             header.setPadding(padH, 0, padH, a.dp(4));
             header.addView(searchBar, new LinearLayout.LayoutParams(-1, a.dp(40)));
             header.addView(srcHsv, new LinearLayout.LayoutParams(-1, -2));
-            page.addView(header, new LinearLayout.LayoutParams(-1, -2));
+            catalogue.addView(header, new LinearLayout.LayoutParams(-1, -2));
         }
 
         // 2. 16:9 Inline Live Stage (cinema dark video box in both Day & Night)
@@ -1229,7 +1238,7 @@ final class MobileLivePage {
         } else {
             LinearLayout.LayoutParams stageLp = new LinearLayout.LayoutParams(-1, stageH);
             stageLp.setMargins(padH, a.dp(4), padH, a.dp(10));
-            page.addView(liveStage, stageLp);
+            catalogue.addView(liveStage, stageLp);
         }
 
         final FrameLayout previewSurfaceHost = new FrameLayout(a);
@@ -2849,17 +2858,20 @@ final class MobileLivePage {
         // 3. Dual-Column Group Sidebar + Channel List (stacked below stage on portrait phone,
         // or hosted in the right studio pane on unfolded foldables & landscape tablets)
         LinearLayout dualPane = a.row();
-        if (twoPaneStudio && rightStudioPane != null) {
-            rightStudioPane.addView(dualPane, new LinearLayout.LayoutParams(-1, 0, 1f));
-        } else {
-            page.addView(dualPane, new LinearLayout.LayoutParams(-1, 0, 1f));
-        }
-
         int bottomPad =
                 classicStyle
                         ? (shell.getBottomDockClearancePx() + a.dp(24))
                         : (a.navigationBarHeight() + a.dp(116));
+        // Explicit base heights keep both inner lists bounded in the scroll pass.
+        // fillViewport distributes any remaining height to the weighted pane as before.
+        if (twoPaneStudio && rightStudioPane != null) {
+            studioParams.height = stageH + a.dp(72) + bottomPad;
+            rightStudioPane.addView(dualPane, new LinearLayout.LayoutParams(-1, 0, 1f));
+        } else {
+            catalogue.addView(dualPane, new LinearLayout.LayoutParams(-1, a.dp(96) + bottomPad, 1f));
+        }
         ScrollView groupSv = new ScrollView(a);
+        groupSv.setNestedScrollingEnabled(true);
         groupSv.setVerticalScrollBarEnabled(false);
         final LinearLayout groupCol = a.vertical();
         groupCol.setPadding(twoPaneStudio ? 0 : padH, a.dp(2), a.dp(6), bottomPad);
@@ -2867,6 +2879,7 @@ final class MobileLivePage {
         dualPane.addView(groupSv, new LinearLayout.LayoutParams(a.dp(twoPaneStudio ? 96 : 106), -1));
 
         ScrollView chanSv = new ScrollView(a);
+        chanSv.setNestedScrollingEnabled(true);
         chanSv.setVerticalScrollBarEnabled(false);
         final LinearLayout chanCol = a.vertical();
         chanCol.setPadding(a.dp(4), a.dp(2), twoPaneStudio ? 0 : padH, bottomPad);

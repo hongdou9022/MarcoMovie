@@ -1,4 +1,4 @@
-"""CT-85. Run the first-screen layout builders on recording views, with no network or device."""
+"""CT-85 / CT-89. Run the first-screen layout builders on recording views, with no network or device."""
 import argparse
 from pathlib import Path
 import subprocess
@@ -42,8 +42,8 @@ def check(base):
     assert "mosaicHsv.addView(mosaicRow)" in shelf
     assert "root.addView(screen, new FrameLayout.LayoutParams(-1, -1))" in main
     assert "a.setContentView(shellRoot)" in shell
-    assert "new FrameLayout.LayoutParams(-1, stageH, Gravity.BOTTOM)" in inline
     watch = source("MobileWatchPage")
+    live = source("MobileLivePage")
     assert "a.inlinePlayer.rebindHostSlot(slot,width,mediaHeight,inset)" in watch
     # Only UI construction and geometry. Click handlers never execute. Use the same
     # inputs for the original and current builders, including the pre-30 insets branch.
@@ -78,11 +78,26 @@ def check(base):
         "CELL": method(chrome, "static int tabCellWidth("),
         "HEIGHT": method(shell, "int getTopDockClearancePx(")
                   + method(shell, "int getPersistentTopBarHeightPx("),
-        "LIVE": between(source("MobileLivePage"), "page.setPadding(\n                0,\n                classicStyle",
-                        "if (classicStyle) {"),
-        "WATCH": between(watch, "int inset=a.statusBarHeight();", "ViewGroup.LayoutParams lp=stage"),
-        "REBIND": between(inline, "if (targetHeightPx > 0) {", "container.setLayoutParams(slotLp);"),
-        "VIDEO": method(inline, "private int videoHeight("),
+        "LIVE": between(live, "page.setPadding(\n                0,\n                classicStyle", "if (classicStyle) {"),
+        "PANES": between(live, "LinearLayout leftStudioPane = null;", "final FrameLayout previewSurfaceHost")
+                 + between(live, "LinearLayout dualPane = a.row();", "ScrollView groupSv ="),
+        "WATCH": between(watch, "int inset=a.statusBarHeight();" if base else "int inset=Math.max(a.statusBarHeight()",
+                         "ViewGroup.LayoutParams lp=stage"),
+        "POLICY": "" if base else method(watch, "static int inlineHeight("),
+        "BIND": between(inline, "int topInset = activity.statusBarHeight();", "videoArea = new FrameLayout(activity)")
+                + between(inline, "vLp = new FrameLayout.LayoutParams(", "videoArea.addOnLayoutChangeListener("),
+        "REBIND": method(inline, "void rebindHostSlot(\n")
+                  + ("" if base else method(inline, "private void setBounds(")),
+        "VIDEO": method(inline, "private int videoHeight(" if base else "private int stageHeight("),
+        "MEASURE": "" if base else between(inline, "@Override protected void onMeasure(int widthSpec", "            @Override public boolean dispatchTouchEvent"),
+        "FIT": "" if base else method(inline, "private void fitControls(") + method(inline, "private void fitStatus("),
+        "BACK": between(inline, "topBar.addView(\n                collapseBtn,", "titleLabel = activity.text("),
+        "SETTINGS": between(inline, "topBar.addView(more,", "// Show a card only"),
+        "ALIGN": between(inline, "bottomBar.setGravity(", ");") + ");",
+        "PLAY": between(inline, "bottomBar.addView(\n                playPauseBtn,", "nextEpBtn ="),
+        "SEEK": between(inline, "bottomBar.addView(seekBar,", "totalLabel ="),
+        "FULL": between(inline, "bottomBar.addView(\n                expandBtn,", "danmu.viewport ="),
+        "LOCK": between(inline, "FrameLayout.LayoutParams lockParams =", "FrameLayout lock =" if base else "lock =\n"),
     }
     code = FIXTURE
     for key, value in parts.items():
@@ -109,7 +124,7 @@ import java.util.*;
 class LayoutProbe {
     static final boolean base = @BASE@;
     static class View {
-        static final int GONE=8,VISIBLE=0;
+        static final int GONE=8,VISIBLE=0,INVISIBLE=4;
         static class MeasureSpec {
             static final int AT_MOST=1<<31;
             static int getSize(int spec){return spec&0x3fffffff;}
@@ -117,11 +132,12 @@ class LayoutProbe {
             static int makeMeasureSpec(int size,int mode){return size|mode;}
         }
         static class LayoutParams {
-            int width, height, leftMargin, rightMargin, topMargin, bottomMargin;
+            int width, height, leftMargin, rightMargin, topMargin, bottomMargin, gravity;
             float weight;
             LayoutParams(int w,int h) { width=w; height=h; }
             LayoutParams(int w,int h,float weight) { this(w,h); this.weight=weight; }
-            LayoutParams(int w,int h,int gravity) { this(w,h); }
+            LayoutParams(int w,int h,int gravity) { this(w,h); this.gravity=gravity; }
+            void setMargins(int l,int t,int r,int b){leftMargin=l; topMargin=t; rightMargin=r; bottomMargin=b;}
         }
         final List<View> children=new ArrayList<>();
         LayoutParams lp;
@@ -151,9 +167,11 @@ class LayoutProbe {
         int getVisibility(){return visibility;}
         int getMinimumHeight(){return minHeight;}
         void setMinimumHeight(int h){minHeight=h; changes++;}
+        void post(Runnable r){r.run();}
+        void setVisibility(int v){visibility=v;}
         void setLayoutParams(LayoutParams p){lp=p; changes++;}
         View(Object ctx) {}
-        void addView(View v,LayoutParams p) { children.add(v); v.lp=p; }
+        void addView(View v,LayoutParams p) { children.add(v); v.lp=p; v.parent=this; }
         void addView(View v) { addView(v,new LayoutParams(-2,-2)); }
         int getChildCount() { return children.size(); }
         View getChildAt(int i) { return children.get(i); }
@@ -162,13 +180,22 @@ class LayoutProbe {
         void setClipToOutline(boolean enabled) {}
         void setClipToPadding(boolean enabled) {}
         void setClipChildren(boolean enabled) {}
-        void setGravity(int gravity) {}
+        int gravity;
+        void setGravity(int g) {gravity=g;}
         void setBackground(Object bg) {}
+        void setBackgroundColor(int c){}
         void setOnClickListener(java.util.function.Consumer<View> callback) {}
     }
-    static class FrameLayout extends View { FrameLayout(Object a){super(a);} }
-    static class ViewGroup extends View { ViewGroup(){super(null);} }
-    static class ScrollView extends FrameLayout { ScrollView(Object a){super(a);} }
+    static class FrameLayout extends ViewGroup {
+        FrameLayout(Object a){}
+        void removeAllViews(){children.clear();}
+    }
+    static class ViewGroup extends View { ViewGroup(){super(null);} void removeView(View v){children.remove(v);} }
+    static class ScrollView extends FrameLayout {
+        boolean fill;
+        ScrollView(Object a){super(a);}
+        void setFillViewport(boolean v){fill=v;}
+    }
     static class HorizontalScrollView extends FrameLayout {
         HorizontalScrollView(Object a){super(a);}
         void setHorizontalScrollBarEnabled(boolean b){}
@@ -184,11 +211,18 @@ class LayoutProbe {
     static class MainActivity {
         @ROW@
         @COLUMN@
-        int dp(float n){return Math.round(n);}
-        int windowWidth(){return 320;}
-        int windowHeight(){return 640;}
+        float density=1, fontScale=1;
+        boolean privateMode;
+        MainActivity getResources(){return this;}
+        MainActivity getConfiguration(){return this;}
+        boolean isCast(){return false;}
+        void gap(View v,int d){}
+        int dp(float n){return Math.round(n*density);}
+        int w=320, h=640, nav=48;
+        int windowWidth(){return w;}
+        int windowHeight(){return h;}
         int statusBarHeight(){return status;}
-        int navigationBarHeight(){return 48;}
+        int navigationBarHeight(){return nav;}
         int status=34;
         Object inlinePlayer=new Object();
         FrameLayout root;
@@ -222,7 +256,11 @@ class LayoutProbe {
         String getText(){return "label";}
         TextView getPaint(){return this;}
         float measureText(String s){return textWidth;}
-        void setMaxLines(int i){}
+        int lines;
+        int getMaxLines(){return lines;}
+        void setMaxLines(int i){lines=i;}
+        int getMaxWidth(){return maxWidth;}
+        void setMaxWidth(int w){maxWidth=w;}
         void setSingleLine(boolean b){}
         void setEllipsize(int i){}
         void setTypeface(Object type,int style){}
@@ -233,9 +271,9 @@ class LayoutProbe {
         void setScaleType(int t){}
     }
     static class Cms { static class Site {} static class Video {String title="sample";} }
-    static class Gravity { static int TOP,BOTTOM,CENTER,CENTER_VERTICAL; }
+    static class Gravity { static int TOP=48,BOTTOM=80,CENTER=17,CENTER_VERTICAL=16,LEFT=3,RIGHT=5; }
     static class TextUtils { static class TruncateAt {static int END;} }
-    static class Color {static int WHITE;}
+    static class Color {static int WHITE,BLACK;}
     static class Typeface {static int BOLD;}
     static class MobileIcons {
         static int IC_CHEVRON_RIGHT;
@@ -325,6 +363,217 @@ class LayoutProbe {
         int getBarHeightPx(){return inset+48;}
     }
     static class MobilePostureLayout {static class AdaptiveShellSpec {int topBarHeightDp=48;}}
+    static class MobileWatchPage { @POLICY@ }
+    // Only fixed button sizes and weighted cells are needed here. The recording frame
+    // projects Android TOP/BOTTOM/CENTER_VERTICAL and a horizontal LinearLayout in LTR.
+    static class Inline extends MobileWatchPage {
+        MainActivity a;
+        Rect combinedSafeInsetsPx=new Rect(0,0,0,0);
+        boolean watchMode, restoring, landscape, closed, inSystemPip, hasExplicitPostureBounds;
+        boolean compact, hideNext, centerPlayShown=true, nextEpShown=true;
+        FrameLayout hostSlot, container, videoArea=new FrameLayout(null){ @MEASURE@ };
+        View.LayoutParams slotLp, vLp;
+        View leave=button(), resolver=button(), collapseBtn=button(), more=button(), closeBtn=button();
+        View lock=button(), centerPlayBtn=button(), titleLabel=button(), miniWinBtn=button();
+        View castBtn=button(), volBtn=button(), extBtn=button(), seekBar=button(), expandBtn=button();
+        View playPauseBtn=button(), nextEpBtn=button(), sdLabel=button(), sdIcon=button(), toggle=button();
+        View elapsedLabel=button(), totalLabel=button(), formatLabel=button(), shortDramaBtn=button();
+        LinearLayout topBar=new LinearLayout(null), bottomBar=new LinearLayout(null), loadingCard=new LinearLayout(null);
+        View statusRow=button(), retryBtn=button();
+        TextView statusLabel=new TextView(null), retryLbl=new TextView(null);
+        Inline danmu=this;
+        View button(){View v=new View(null); v.lp=new View.LayoutParams(-2,-2); return v;}
+        int px(int d){return a.dp(d);}
+        void snapInlineVisibility(View v,boolean b){v.setVisibility(b?View.VISIBLE:View.GONE);}
+        void applyInlineAspect(){}
+        @VIDEO@
+        @REBIND@
+        @FIT@
+        Inline(MainActivity activity,boolean watch){
+            a=activity; watchMode=watch;
+            hostSlot=new FrameLayout(a);
+            @BIND@
+            @BACK@
+            topBar.setPadding(px(10),px(8),px(10),px(6));
+            topBar.addView(titleLabel,new View.LayoutParams(0,-2,1f));
+            for(View v:watch?new View[]{miniWinBtn,castBtn}:new View[]{miniWinBtn,extBtn,castBtn,volBtn}){
+                topBar.addView(v,new View.LayoutParams(px(32),px(32)));
+                v.lp.rightMargin=px(6);
+            }
+            if(watchMode){
+                @SETTINGS@
+            @PLAY@
+            @ALIGN@
+            bottomBar.setPadding(px(8),px(4),px(8),px(6));
+            bottomBar.addView(nextEpBtn,new View.LayoutParams(px(30),px(30)));
+            bottomBar.addView(elapsedLabel);
+            @SEEK@
+            bottomBar.addView(totalLabel);
+            if(watchMode)bottomBar.addView(formatLabel);
+            bottomBar.addView(toggle,new View.LayoutParams(px(30),px(30)));
+            if(!watchMode)bottomBar.addView(shortDramaBtn,new View.LayoutParams(-2,px(26)));
+            @FULL@
+            @LOCK@
+            lock.lp=lockParams;
+            loadingCard.lp=new View.LayoutParams(-2,-2,Gravity.CENTER);
+            loadingCard.setVisibility(View.GONE);
+            centerPlayBtn.lp=new View.LayoutParams(px(48),px(48),Gravity.CENTER);
+        }
+        int layout(int width,int height) {
+            Inline spec=this;
+            @WATCH@
+            rebindHostSlot(hostSlot,width,mediaHeight,inset);
+            assert slotLp.height==mediaHeight;
+            return slotLp.height-vLp.height;
+        }
+        Map<View,Rect> hits=new LinkedHashMap<>();
+        int w,h;
+        int y(View v,int size){
+            int g=v.lp.gravity & 112;
+            return g==Gravity.TOP ? 0 : g==Gravity.BOTTOM ? h-size : (h-size)/2;
+        }
+        void add(View v,int x,int y,int width,int height){
+            if(v.visibility==0)hits.put(v,new Rect(x,y,x+width,y+height));
+        }
+        int size(View v){
+            if(v.visibility==View.GONE || v.lp.weight>0)return 0;
+            if(v.lp.width>=0)return v.lp.width;
+            if(v==shortDramaBtn)return px(sdLabel.visibility==0?60:34);
+            return a.dp((v==formatLabel?34:48)*a.fontScale);
+        }
+        void row(LinearLayout bar){
+            int x=bar.lp.leftMargin+bar.left, room=(bar.lp.width==-1?w-bar.lp.leftMargin:bar.lp.width)-bar.left-bar.right;
+            int tall=0;
+            boolean weighted=false;
+            for(View v:bar.children) if(v.visibility!=View.GONE){
+                tall=Math.max(tall,v.lp.height);
+                room-=size(v)+v.lp.rightMargin;
+                weighted|=v.lp.weight>0;
+            }
+            assert room>=0:room;
+            if(!weighted && (bar.gravity&7)==Gravity.RIGHT)x+=room;
+            int height=bar.lp.height==-2?tall+bar.top+bar.bottom:bar.lp.height;
+            int top=y(bar,height)+bar.top;
+            for(View v:bar.children)if(v.visibility!=View.GONE){
+                int length=v.lp.weight>0?room:size(v);
+                if(v.lp.height>0 && v!=formatLabel)
+                    add(v,x,top+(height-bar.top-bar.bottom-v.lp.height)/2,length,v.lp.height);
+                x+=length+v.lp.rightMargin;
+            }
+        }
+        static boolean overlap(Rect x,Rect y){
+            return x.left<y.right && y.left<x.right && x.top<y.bottom && y.top<x.bottom;
+        }
+        void check(int width,int top,boolean status){
+            w=width; h=vLp.height;
+            assert vLp.gravity==Gravity.BOTTOM && slotLp.height-h==top && h>=px(44):h;
+            loadingCard.setVisibility(status?View.VISIBLE:View.GONE);
+            videoArea.onMeasure(w,h);
+            hits.clear();
+            row(topBar); row(bottomBar);
+            for(View v:new View[]{lock,centerPlayBtn})
+                if(v!=null)add(v,v==lock?v.lp.leftMargin:(w-v.lp.width)/2,y(v,v.lp.height),v.lp.width,v.lp.height);
+            if(status && loadingCard.lp.height>0)
+                add(loadingCard,loadingCard.lp.leftMargin,y(loadingCard,loadingCard.lp.height),
+                    w-loadingCard.lp.leftMargin-loadingCard.lp.rightMargin,loadingCard.lp.height);
+            for(View v:new View[]{collapseBtn,watchMode?more:closeBtn,expandBtn,lock})
+                if(v!=null)assert hits.containsKey(v) && v.lp.width>=px(32) && v.lp.height>=px(32);
+            if(!status) {
+                assert hits.containsKey(playPauseBtn) && hits.containsKey(seekBar);
+                Rect track=hits.get(seekBar);
+                assert track.right-track.left>=px(48) && track.bottom-track.top>=px(26):track.right-track.left;
+            }
+            for(Rect r:hits.values()){
+                assert r.left>=0 && r.right<=w && r.top>=0 && r.bottom<=h;
+                for(Rect other:hits.values())assert r==other || !overlap(r,other):w+" x "+h;
+            }
+        }
+    }
+    static void inlineWindows(){
+        MainActivity a=new MainActivity();
+        a.status=64;
+        Inline phone=new Inline(a,true);
+        assert phone.layout(360,800)==64 && phone.layout(800,1280)==64;
+        int shortInset=phone.layout(320,240);
+        assert shortInset==(base?41:64);
+        System.out.println((base?"base":"current")+" B4 short inline top="+shortInset+"/64");
+        a.density=1.84375f;
+        a.nav=0;
+        for(int[] test:new int[][]{{590,443,230,118},{443,332,173,89},{590,443,230,63}}) {
+            int w=test[0],h=test[1],target=test[2],top=test[3];
+            a.w=w; a.h=h; a.status=top;
+            Inline live=new Inline(a,true);
+            if(!base){
+                live.check(w,top,false);
+                int initial=live.slotLp.height;
+                live.restoring=true;
+                assert live.layout(w,h)==top && live.slotLp.height==initial;
+                assert h-initial>=a.dp(48);
+                assert initial==(top==118?295:top==89?243:240):initial;
+                System.out.println("B4 first "+w+"x"+h+" stage="+initial+
+                        " video="+live.vLp.height+" body="+(h-initial));
+            }
+            live.rebindHostSlot(live.hostSlot,w,target,top);
+            int actual=live.slotLp.height-live.vLp.height;
+            if(base){
+                live.w=w;live.h=live.vLp.height;
+                live.totalLabel.visibility=live.nextEpBtn.visibility=live.formatLabel.visibility=View.GONE;
+                live.row(live.topBar); live.row(live.bottomBar);
+                Rect settings=live.hits.get(live.more),full=live.hits.get(live.expandBtn);
+                if(top==118)assert actual==76 && settings.top+actual==91 && full.top+actual==160;
+                if(top==89)assert actual==57 && Inline.overlap(settings,full);
+                if(top==63)assert actual==63;
+            }else{
+                live.check(w,top,false);
+                Rect back=live.hits.get(live.collapseBtn),settings=live.hits.get(live.more);
+                Rect seek=live.hits.get(live.seekBar),full=live.hits.get(live.expandBtn);
+                assert back.top>=0 && settings.top>=0 && full.right<=w;
+                System.out.println("B4 settings x="+settings.left+".."+settings.right+
+                        " seek width="+(seek.right-seek.left)+" fullscreen x="+full.left+".."+full.right);
+                live.check(w,top,true);
+            }
+            System.out.println("B4 "+w+"x"+h+" forced="+target+" top="+actual+" video="+live.vLp.height);
+        }
+        if(base)return;
+        a.status=0;
+        Inline cutout=new Inline(a,true);
+        cutout.combinedSafeInsetsPx.top=118;
+        assert cutout.layout(590,443)==118 && cutout.leave.lp.topMargin==118;
+        cutout.combinedSafeInsetsPx.top=0;
+        assert cutout.layout(590,443)==0 && cutout.leave.lp.topMargin==0;
+        cutout.lock=null;
+        cutout.rebindHostSlot(cutout.hostSlot,443,173,89);
+        cutout.check(443,89,false);
+        a.privateMode=true;
+        cutout.rebindHostSlot(cutout.hostSlot,590,295,118);
+        cutout.check(590,118,false);
+        assert !cutout.hits.containsKey(cutout.castBtn);
+        a.privateMode=false;
+        for(boolean watch:new boolean[]{true,false})for(float density:new float[]{1,1.84375f,3}){
+            a.density=density;
+            Inline p=new Inline(a,watch);
+            for(int[] dims:new int[][]{{800,1280,64,24},{320,240,64,48},{240,180,48,48},
+                    {240,320,0,0},{240,180,48,0},{640,360,0,0},{360,800,64,48},{800,1280,64,24}}){
+                int w=a.w=a.dp(dims[0]), h=a.h=a.dp(dims[1]), top=a.status=a.dp(dims[2]);
+                a.nav=a.dp(dims[3]);
+                p.rebindHostSlot(new FrameLayout(a),w,0,top);
+                int stage=p.slotLp.height;
+                assert h-stage-a.nav>=a.dp(39);
+                if(watch)assert p.layout(w,h)==top && p.slotLp.height==stage;
+                for(float scale:new float[]{1,2}){
+                    a.fontScale=scale;
+                    p.check(w,top,false);
+                    if(dims[0]==800)assert p.hits.containsKey(p.centerPlayBtn) &&
+                            p.hits.containsKey(p.miniWinBtn) && p.hits.containsKey(p.nextEpBtn);
+                    p.centerPlayShown=false;
+                    p.centerPlayBtn.setVisibility(View.GONE);
+                    p.check(w,top,true);
+                    p.centerPlayShown=true;
+                    if(!p.compact)p.centerPlayBtn.setVisibility(View.VISIBLE);
+                }
+            }
+        }
+    }
     static class Shell {
         MainActivity a=new MainActivity();
         Header persistentTopBar=new Header();
@@ -336,24 +585,39 @@ class LayoutProbe {
         void apply(WindowInsets insets){ @APPLY@ }
         MobilePostureLayout.AdaptiveShellSpec currentAdaptiveSpec(){return new MobilePostureLayout.AdaptiveShellSpec();}
         @HEIGHT@
-        int live(boolean classicStyle){
+        Shell p=this; boolean isDark;
+        int getContentStageWidthPx(){return a.windowWidth();}
+        int getBottomDockClearancePx(){return a.navigationBarHeight()+82;}
+        int live(boolean classicStyle,boolean twoPaneStudio){
+            a.w=twoPaneStudio?700:320;
+            a.h=240;
             Shell shell=this;
             classicChromeStyle=classicStyle;
             View page=new View(a);
             @LIVE@
+            int padH=18;
+            View searchBar=new View(a), srcHsv=new View(a);
+            @PANES@
+            int end=page.top+(classicStyle?42:0)+(twoPaneStudio?6:44)+40+liveStage.lp.topMargin+stageH;
+            assert end>a.h;
+            if(twoPaneStudio) {
+                View studio=leftStudioPane.parent;
+                assert rightStudioPane.parent==studio && dualPane.parent==rightStudioPane;
+                if(base) assert studio.parent==page && studio.lp.height==0;
+                else {
+                    ScrollView outer=(ScrollView)studio.parent.parent;
+                    assert outer.parent==page && outer.fill && studio.lp.weight==1f;
+                    assert studio.lp.height>=stageH+56+bottomPad;
+                }
+            } else if(base) assert liveStage.parent==page && dualPane.lp.height==0;
+            else {
+                ScrollView outer=(ScrollView)liveStage.parent.parent;
+                assert outer.parent==page && outer.fill && dualPane.parent==liveStage.parent;
+                assert dualPane.lp.weight==1f && dualPane.lp.height>=bottomPad+48;
+                int range=end+liveStage.lp.bottomMargin+dualPane.lp.height-240;
+                assert end-range<=240-bottomPad-48;
+            }
             return page.top;
-        }
-        @VIDEO@
-        int inline(int width,int height){
-            boolean landscape,restoring=false;
-            @WATCH@
-            return rebind(width,mediaHeight,inset);
-        }
-        int rebind(int targetWidthPx,int targetHeightPx,int topInsetPx){
-            boolean hasExplicitPostureBounds;
-            View.LayoutParams slotLp=new View.LayoutParams(-1,-1),vLp=new View.LayoutParams(-1,-1);
-            @REBIND@
-            return slotLp.height-vLp.height;
         }
         FrameLayout shellRoot=new FrameLayout(a);
         boolean renderedPortrait=true;
@@ -482,12 +746,10 @@ class LayoutProbe {
         assert tabWidth(shell.a,600)==48;
         shell.a.status=64;
         shell.apply(new WindowInsets(new Rect(0,64,0,48),null));
-        assert shell.live(true)==72 && shell.live(false)==118;
-        assert shell.inline(360,800)==64 && shell.inline(800,1280)==64;
-        int shortInset=shell.inline(320,240);
-        // Observation only. Do not require a future player to reproduce the lost inset.
-        assert shortInset>=41 && shortInset<=64;
-        System.out.println("home tab="+tabWidth(shell.a,212)+" B4 short inline top="+shortInset+"/64");
+        for(boolean split:new boolean[]{false,true})
+            assert shell.live(true,split)==72 && shell.live(false,split)==118;
+        inlineWindows();
+        System.out.println("home tab="+tabWidth(shell.a,212));
         // 240 x 240dp with 24/48dp bars. Even with a zero-height illustration,
         // 30dp skip + 100dp copy + margins and the 48dp CTA cannot fit.
         intro.resize(new WindowInsets(new Rect(0,24,0,48),null),240,240);
