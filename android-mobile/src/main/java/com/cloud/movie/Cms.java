@@ -244,6 +244,9 @@ public final class Cms {
         public final List<String> flags = new ArrayList<>();
         public final List<String> danmakuUrls = new ArrayList<>();
         public String raw;
+        // Bound by the website installer, never read from the subscription JSON.
+        String liveOwner = "";
+        long liveGeneration;
         public String spider;
         public String origin = "", warehouse = "";
         public JSONArray depots = new JSONArray();

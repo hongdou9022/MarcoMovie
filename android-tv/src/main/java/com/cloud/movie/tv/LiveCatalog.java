@@ -19,6 +19,13 @@ public final class LiveCatalog {
         public String owner = "当前订阅";
         private String feedKey = "";
         private String websiteKey = "";
+        Cms.Config subscription;
+        String playlistDigest = "";
+
+        // The explicit website selection survives an edit. A confirmed tune belongs to one playlist.
+        String playbackKey() {
+            return playlistDigest.isEmpty() ? selectionKey() : playlistDigest;
+        }
 
         public String selectionKey() {
             return websiteKey.isEmpty() ? legacySelectionKey() : websiteKey;
@@ -47,6 +54,8 @@ public final class LiveCatalog {
             c.owner = owner;
             c.feedKey = feedKey;
             c.websiteKey = websiteKey;
+            c.subscription = subscription;
+            c.playlistDigest = playlistDigest;
             c.timeoutMs = timeoutMs;
             c.inline = inline;
             c.plugin = plugin;

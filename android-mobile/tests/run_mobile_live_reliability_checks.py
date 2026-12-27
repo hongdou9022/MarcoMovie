@@ -10,9 +10,13 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 from android_compile_support import SUFFIX, compile_real_android_sources, resolve_jdk_bin
 
 ROOT = Path(__file__).resolve().parents[2]
-CHECKS = ("MobileLiveRefreshChecks", "MobileLiveEpgSessionChecks", "MobileLiveCatalogRecoveryChecks")
+CHECKS = ("MobileLiveWebsiteChecks", "MobileLiveRefreshChecks", "MobileLiveEpgSessionChecks", "MobileLiveCatalogRecoveryChecks")
 CACHE_STUB = """package android.app;
 public class Activity extends android.view.ContextThemeWrapper {
+    @Override public android.content.Context getApplicationContext() { return this; }
+    @Override public android.content.SharedPreferences getSharedPreferences(String name, int mode) {
+        return com.cloud.movie.MobileLiveWebsiteChecks.preferences(name);
+    }
     public boolean isFinishing() { return false; }
     public java.io.File getCacheDir() { return new java.io.File(System.getProperty("live.cache")); }
 }

@@ -29,6 +29,8 @@ public final class LiveCatalog {
     public static final class Source {
         public String name = "直播", url = "", origin = "";
         private String websiteKey = "";
+        Cms.Config subscription;
+        String channelMemoryKey = "";
 
         public String selectionKey() {
             return websiteKey.isEmpty() ? (url == null ? "" : url) : websiteKey;
@@ -49,6 +51,8 @@ public final class LiveCatalog {
             c.name = name;
             c.url = url;
             c.websiteKey = websiteKey;
+            c.subscription = subscription;
+            c.channelMemoryKey = channelMemoryKey;
             c.origin = origin;
             c.timeoutMs = timeoutMs;
             c.inline = inline;

@@ -3046,7 +3046,7 @@ final class MobileShell {
 
         final int[] activeSrcIdx = {
             LivePreferences.resolveInitialSourceIndex(
-                    sources, a.prefs.getString(Prefs.LIVE_LAST_SOURCE_URL, ""))
+                    sources, LivePreferences.channelState(a).getString(Prefs.LIVE_LAST_SOURCE_URL, ""))
         };
         final int[] activeGroupIdx = {0};
         final LiveCatalog.Catalog[] activeCatalog = {null};
@@ -3108,7 +3108,7 @@ final class MobileShell {
                                 v -> {
                                     activeSrcIdx[0] = idx;
                                     activeGroupIdx[0] = 0;
-                                    a.prefs
+                                    LivePreferences.channelState(a)
                                             .edit()
                                             .putString(
                                                     Prefs.LIVE_LAST_SOURCE_URL,

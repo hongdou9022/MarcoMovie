@@ -207,11 +207,31 @@ final class LiveController {
                 a == null || a.prefs == null || a.prefs.getBoolean(Prefs.LIVE_HIGH_QUALITY, true);
         boolean mergeSameName =
                 a == null || a.prefs == null || a.prefs.getBoolean(Prefs.LIVE_MERGE_SOURCES, true);
+        if (source.subscription != null) mode += "|" + source.subscription.liveOwner;
         return mode + "|" + fp + "|" + udpxy + "|" + preferHq + "|" + mergeSameName;
     }
 
+    private static boolean activeSubscription(MainActivity a, Cms.Config cfg) {
+        return cfg == null || cfg.liveOwner.isEmpty()
+                || cfg.liveOwner.equals(CloudTvSession.get(a).ownerAt(cfg.liveGeneration));
+    }
+
+    // Picker objects can outlive a publication, even with the same ct_ key and URL.
+    static boolean currentChoice(MainActivity a, LiveCatalog.Source source) {
+        if (source == null || a == null) return false;
+        Cms.Config cfg = a.config;
+        if (source.subscription == null) return cfg == null || cfg.liveOwner.isEmpty();
+        return source.subscription == cfg && activeSubscription(a, cfg);
+    }
+
+    static android.content.SharedPreferences channelPreferences(MainActivity a) {
+        Cms.Config cfg = a.config;
+        return cfg == null || cfg.liveOwner.isEmpty() ? a.prefs
+                : a.getSharedPreferences("cloudtv_mobile_live_" + cfg.liveOwner, 0);
+    }
+
     static LiveCatalog.Catalog peekCachedCatalog(MainActivity a, LiveCatalog.Source source) {
-        return source == null ? null : peekCachedCatalog(catalogCacheKey(a, source));
+        return currentChoice(a, source) ? peekCachedCatalog(catalogCacheKey(a, source)) : null;
     }
 
     private static LiveCatalog.Catalog peekCachedCatalog(String key) {
@@ -226,7 +246,7 @@ final class LiveController {
     }
 
     static boolean isCachedCatalogSoftFresh(MainActivity a, LiveCatalog.Source source) {
-        if (source == null) return false;
+        if (!currentChoice(a, source)) return false;
         String key = catalogCacheKey(a, source);
         synchronized (CATALOG_CACHE) {
             CachedCatalog entry = CATALOG_CACHE.get(key);
@@ -237,7 +257,7 @@ final class LiveController {
     }
 
     static LiveEpgService.Guide peekCachedGuide(MainActivity a, LiveCatalog.Source source) {
-        if (source == null) return null;
+        if (!currentChoice(a, source)) return null;
         String key = catalogCacheKey(a, source);
         synchronized (CATALOG_CACHE) {
             CachedCatalog entry = CATALOG_CACHE.get(key);
@@ -283,8 +303,9 @@ final class LiveController {
     }
 
     static LiveCatalog.Catalog readDiskSnapshot(MainActivity a, LiveCatalog.Source source) {
-        if (a == null || source == null) return null;
+        if (a == null) return null;
         final Cms.Config config = a.config;
+        if (!currentChoice(a, source)) return null;
         final String key = catalogCacheKey(a, source);
         return readDiskSnapshot(a, config, key);
     }
@@ -310,7 +331,7 @@ final class LiveController {
             String json = new String(out.toByteArray(), StandardCharsets.UTF_8);
             LiveCatalog.Catalog cat = LiveCatalog.fromSnapshotJson(json);
             if (cat != null && cat.channelCount() > 0) {
-                if (a.config != requestedConfig) return null;
+                if (a.config != requestedConfig || !activeSubscription(a, requestedConfig)) return null;
                 LiveEpgService.Guide warmGuide = applyCachedEpgIfPresent(a, cat);
                 synchronized (CATALOG_CACHE) {
                     if (!CATALOG_CACHE.containsKey(requestedKey)) {
@@ -383,6 +404,7 @@ final class LiveController {
     static List<LiveCatalog.Source> rawSourcesFor(MainActivity a) {
         if (a == null) return java.util.Collections.emptyList();
         final Cms.Config config = a.config;
+        if (!activeSubscription(a, config)) return java.util.Collections.emptyList();
         String raw = config != null ? config.raw : "";
         String origin =
                 config != null && config.origin != null && !config.origin.isEmpty()
@@ -414,6 +436,14 @@ final class LiveController {
                 out.add(insertPos++, embyLive);
             }
         }
+        if (config != null && !config.liveOwner.isEmpty()) {
+            for (LiveCatalog.Source feed : out) {
+                feed.subscription = config;
+                // Keep renames/reordering, but a new URL or request context is a different playlist.
+                feed.channelMemoryKey = sha256Hex(feed.selectionKey() + "\n" + feed.url + "\n"
+                        + new org.json.JSONObject(feed.headers));
+            }
+        }
         return out;
     }
 
@@ -429,6 +459,13 @@ final class LiveController {
         merged.name = LiveQualityPolicy.MERGED_SOURCE_NAME;
         merged.url = LiveQualityPolicy.MERGED_SOURCE_URL;
         merged.origin = LiveQualityPolicy.MERGED_SOURCE_URL;
+        merged.subscription = base.get(0).subscription;
+        if (merged.subscription != null) {
+            List<String> bindings = new java.util.ArrayList<>();
+            for (LiveCatalog.Source feed : base) bindings.add(feed.channelMemoryKey);
+            java.util.Collections.sort(bindings);
+            merged.channelMemoryKey = sha256Hex(bindings.toString());
+        }
         out.add(merged);
         out.addAll(base);
         return out;
@@ -630,7 +667,8 @@ final class LiveController {
         final Cms.Config requestedConfig = a.config;
         final int revision = catalogRevision();
         final List<LiveCatalog.Source> all = rawSourcesFor(a);
-        if (!isCurrentCatalogSource(all, source)) throw new IOException("直播源已更新或停用，请重新选择");
+        if (!currentChoice(a, source) || !isCurrentCatalogSource(all, source))
+            throw new IOException("直播源已更新或停用，请重新选择");
         final String requestedKey = catalogCacheKey(a, source, all);
         requireCurrentCatalogRequest(a, requestedConfig, revision);
         LiveCatalog.Catalog cached = peekCachedCatalog(requestedKey);
@@ -864,7 +902,7 @@ final class LiveController {
     private static void requireCurrentCatalogRequest(MainActivity a, Cms.Config config, int revision)
             throws IOException {
         RequestScope.checkCurrent();
-        if (catalogRevision() != revision || a.config != config)
+        if (catalogRevision() != revision || a.config != config || !activeSubscription(a, config))
             throw new IOException("直播源已更新或停用，请重新选择");
     }
 
@@ -1027,7 +1065,7 @@ final class LiveController {
         final List<LiveCatalog.Source> sources = sourcesFor(a);
         if (sources.isEmpty()) return;
         String lastUrl =
-                a.prefs != null ? a.prefs.getString(Prefs.LIVE_LAST_SOURCE_URL, "") : "";
+                a.prefs != null ? channelPreferences(a).getString(Prefs.LIVE_LAST_SOURCE_URL, "") : "";
         int index = LiveCatalog.findSourceIndex(sources, lastUrl);
         LiveCatalog.Source chosen = sources.get(Math.max(index, 0));
         if (peekCachedCatalog(a, chosen) != null) return;
@@ -1261,7 +1299,8 @@ final class LiveController {
             LiveCatalog.Stream stream) {
         LiveSession session = a.liveSession;
         if (session == null || session.source != source || channel == null
-                || !session.channels.contains(channel) || !channel.streams.contains(stream)) {
+                || !currentChoice(a, source) || !session.channels.contains(channel)
+                || !channel.streams.contains(stream)) {
             releaseUnusedPendingLiveHandoff(a);
             return;
         }
@@ -1434,7 +1473,8 @@ final class LiveController {
 
     static boolean ownsLiveAttempt(MainActivity a, Cms.Episode episode) {
         LiveSession session = a.liveSession;
-        return session != null && session.liveAttempt != 0 && session.activeChannel() != null
+        return session != null && currentChoice(a, session.source)
+                && session.liveAttempt != 0 && session.activeChannel() != null
                 && episode != null && episode.media.optBoolean("live")
                 && !episode.media.optBoolean("catchupReplay")
                 && episode.media.optInt("_liveAttemptId") == session.liveAttempt;

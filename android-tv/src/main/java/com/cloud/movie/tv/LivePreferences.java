@@ -436,16 +436,23 @@ final class LivePreferences {
         return next;
     }
 
+    static SharedPreferences channelState(MainActivity a) {
+        Cms.Config cfg = a.config;
+        return cfg == null || cfg.liveOwner.isEmpty() ? a.prefs
+                : a.getSharedPreferences("cloudtv_tv_live_" + cfg.liveOwner, Context.MODE_PRIVATE);
+    }
+
     static Set<String> loadFavorites(MainActivity a) {
-        if (a == null || a.prefs == null) return Collections.emptySet();
-        return readStringSet(a.prefs.getString(Prefs.LIVE_FAVORITE_CHANNELS, "[]"));
+        if (a == null || a.prefs == null || !LiveController.activeAccount(a, a.config))
+            return Collections.emptySet();
+        return readStringSet(channelState(a).getString(Prefs.LIVE_FAVORITE_CHANNELS, "[]"));
     }
 
     static boolean toggleFavorite(MainActivity a, LiveCatalog.Channel channel) {
-        if (a == null || a.prefs == null || channel == null) return false;
+        if (a == null || a.prefs == null || channel == null || !LiveController.activeAccount(a, a.config)) return false;
         Set<String> cur = loadFavorites(a);
         Set<String> next = toggleFavoriteChannel(cur, channel);
-        a.prefs.edit().putString(Prefs.LIVE_FAVORITE_CHANNELS, serializeStringSet(next)).apply();
+        channelState(a).edit().putString(Prefs.LIVE_FAVORITE_CHANNELS, serializeStringSet(next)).apply();
         return isFavorite(next, channel);
     }
 

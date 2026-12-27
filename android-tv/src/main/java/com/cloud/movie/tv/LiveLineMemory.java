@@ -15,6 +15,10 @@ final class LiveLineMemory {
     static final String LAST_SUCCESS = "last_success_v1";
     static final int LAST_SUCCESS_VERSION = 1;
 
+    static boolean deviceSetting(String key) {
+        return REVERSE.equals(key) || AUTO_PLAY.equals(key) || MERGE_SAME_NAME.equals(key);
+    }
+
     interface Store {
         String read(String key);
         void write(String key, String value);
