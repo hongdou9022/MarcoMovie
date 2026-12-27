@@ -976,8 +976,8 @@ public final class DanmuSegmentCache implements AutoCloseable {
             // Never scale the already-inset height a second time for the 3/4 preset.
             float height = Math.max(0f, viewHeightPx - Math.max(0f, topInsetPx));
             float safeHeight = height - Math.max(0f, bottomSafeInsetPx);
-            if (safeHeight < fontSizePx * LINE_HEIGHT_FACTOR) return 0;
             float usableH = Math.min(height * clampedArea, safeHeight);
+            if (usableH < fontSizePx * LINE_HEIGHT_FACTOR) return 0;
             int computed = (int) Math.floor(usableH / (fontSizePx * LINE_HEIGHT_FACTOR));
             return Math.max(MIN_ROWS, Math.min(cap, computed));
         }

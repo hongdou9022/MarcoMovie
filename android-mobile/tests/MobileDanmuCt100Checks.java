@@ -258,6 +258,50 @@ public final class MobileDanmuCt100Checks {
         }
     }
 
+    // MobileInlinePlayer's 16:9 video layer after top inset removal, outside PiP.
+    private static void smallArea(int mode) {
+        for (int density : new int[]{1, 2, 3}) {
+            LayoutEngine e = new LayoutEngine();
+            Feed f = new Feed();
+            f.put("one", 0, mode);
+            int w = 320 * density, h = 180 * density;
+            float size = 30 * density, large = size * 1.5f;
+            float bottom = h * .14f;
+            check(e.step(0, f, w, h, size, 0, bottom, .25f, 14, 120, 6000,
+                    true, true, true, f) == 1, "normal font still fits");
+            int count = e.step(20, f, w, h, large, 0, bottom, .25f, 14, 120, 6000,
+                    true, true, true, f);
+            if (density == 2) System.out.printf("quarter mode=%d available=90 pitch=%.1f active=%d%n",
+                    mode, large * LayoutEngine.LINE_HEIGHT_FACTOR, count);
+            check(count == (baseline ? 1 : 0), "large font exceeds selected quarter");
+            if (baseline) check(e.getSlots()[0].y + large * .22f > h / 4f, "baseline ink proxy");
+            else check(f.measures == 1, "measured in unusable area");
+            check(e.step(40, f, w, h, large, 0, bottom, .5f, 14, 120, 6000,
+                    true, true, true, f) == 1, "half fits enlarged font");
+            check(e.step(60, f, 240 * density, 135 * density, size, 0, 19 * density,
+                    .25f, 14, 120, 6000, true, true, true, f) == (baseline ? 1 : 0),
+                    "narrow inline layer");
+            check(e.step(80, f, w, h, size, 0, bottom, .25f, 14, 120, 6000,
+                    true, true, true, f) == 1, "geometry restored");
+            check(e.step(100, f, w, h, size, 12 * density, bottom, .25f, 14, 120, 6000,
+                    true, true, true, f) == (baseline ? 1 : 0), "heading reduces quarter");
+            if (!baseline) {
+                check(e.step(120, f, w, h, size, 0, bottom, .25f, 14, 120, 6000,
+                        true, true, true, f) == 0, "retired ID must not replay on inset change");
+                f.put("two", 140, mode);
+                check(e.step(140, f, w, h, size, 0, bottom, .25f, 14, 120, 6000,
+                        true, true, true, f) == 1 && e.getSlots()[0].id.equals("two"),
+                        "freed first row");
+            }
+            check(e.step(160, f, w, h, size, 0, 140 * density, 1, 14, 120, 6000,
+                    true, true, true, f) == 0, "subtitle leaves only 40dp");
+        }
+        check(LayoutEngine.computeMaxRows(284, 0, 40, .25f, 50, 14) == 1, "exact fit");
+        check(LayoutEngine.computeMaxRows(283, 0, 40, .25f, 50, 14) == (baseline ? 1 : 0),
+                "fractional shortfall");
+        check(LayoutEngine.computeMaxRows(360, 0, 50.4f, 1, 24, 14) == 9, "default 12sp full");
+    }
+
     private static void allocation() {
         java.lang.management.ThreadMXBean bean = java.lang.management.ManagementFactory.getThreadMXBean();
         if (!(bean instanceof com.sun.management.ThreadMXBean)
@@ -286,6 +330,7 @@ public final class MobileDanmuCt100Checks {
 
     public static void main(String[] args) {
         baseline = args.length == 1 && args[0].equals("--baseline");
+        for (int mode : new int[]{5, 4, 1}) smallArea(mode);
         for (int w : new int[]{720, 1280}) {
             for (int mode : new int[]{4, 5}) {
                 boundary(w, mode);
