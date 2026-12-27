@@ -1,6 +1,7 @@
 import 'dart:io';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:marco_movie/core/danmu/dandanplay_provider.dart';
+import 'package:marco_movie/core/danmu/block_filter.dart';
 import 'package:marco_movie/core/danmu/segment_cache.dart';
 import 'package:marco_movie/core/danmu/provider.dart';
 import 'package:marco_movie/ui/danmu/danmu_layer.dart';
@@ -64,6 +65,35 @@ void main() {
       for (int i = 1; i < entries.length; i++) {
         expect(entries[i].y - entries[i - 1].y, greaterThanOrEqualTo(28));
       }
+    }
+  });
+
+  test('blocking a pin or scroll immediately releases its only row', () {
+    for (final mode in [1, 4, 5]) {
+      final engine = DanmuLayoutEngine(avoidMixedOverlap: true);
+      void show(DanmuItem item) => engine.step(
+          effectiveMs: item.timeMs,
+          candidates: [item],
+          viewWidth: 720,
+          viewHeight: 80,
+          fontSize: 21,
+          topInset: 0,
+          bottomSafeInset: 44,
+          area: 1,
+          rowCap: 8,
+          maxOnScreenItems: 120,
+          scrollDurationMs: 6000,
+          showScroll: true,
+          showTop: true,
+          showBottom: true,
+          measureWidth: (_) => 120);
+      show(item(50, mode));
+      expect(engine.activeCount, 1);
+      engine.purgeBlocked(DanmuBlockFilter.compile(['测试']));
+      expect(engine.activeCount, 0);
+      show(const DanmuItem(
+          id: 'free', timeMs: 51, mode: 5, rgbColor: 0xffffff, text: '正常'));
+      expect(engine.activeEntries.single.item.id, 'free');
     }
   });
 

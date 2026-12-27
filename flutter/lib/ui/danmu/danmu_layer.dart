@@ -340,7 +340,34 @@ class DanmuLayoutEngine {
 
   void purgeBlocked(DanmuBlockFilter filter) {
     if (filter.isEmpty || _active.isEmpty) return;
-    _active.removeWhere((_, entry) => filter.isBlocked(entry.item.text));
+    if (!avoidMixedOverlap) {
+      _active.removeWhere((_, entry) => filter.isBlocked(entry.item.text));
+      return;
+    }
+    final removedScrollLanes = <int>{};
+    _active.removeWhere((_, entry) {
+      if (!filter.isBlocked(entry.item.text)) return false;
+      if (entry.item.mode == 4 || entry.item.mode == 5) {
+        final until = entry.item.mode == 4 ? _bottomPinnedUntilMs : _topPinnedUntilMs;
+        until[entry.lane] = -1;
+      } else {
+        removedScrollLanes.add(entry.lane);
+      }
+      return true;
+    });
+    // Preserve the last remaining scroll's headway when a newer one is blocked.
+    for (final r in removedScrollLanes) {
+      _entryClearTimeMs[r] = _tailExitTimeMs[r] = double.negativeInfinity;
+      _prevVelocity[r] = 0;
+    }
+    for (final entry in _active.values) {
+      final r = entry.lane;
+      if (!removedScrollLanes.contains(r) || entry.item.mode == 4 || entry.item.mode == 5) continue;
+      final v = entry.velocityPxPerMs;
+      _entryClearTimeMs[r] = entry.item.timeMs + (entry.width + clearancePx) / v;
+      _tailExitTimeMs[r] = entry.item.timeMs + entry.durationMs + clearancePx / v;
+      _prevVelocity[r] = v;
+    }
   }
 
   void step({
