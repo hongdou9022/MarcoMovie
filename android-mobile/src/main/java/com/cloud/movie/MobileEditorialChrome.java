@@ -244,7 +244,17 @@ final class MobileEditorialChrome {
 
     static BrandHubPill buildBrandHubPill(
             MainActivity a, boolean overDarkHero, Runnable onTap, Runnable onLongPress) {
-        FrameLayout trigger = new FrameLayout(a);
+        FrameLayout trigger = new FrameLayout(a) {
+            @Override protected void onMeasure(int w, int h) {
+                // Leave room for the three tabs even when a tablet is in a narrow split.
+                if (MeasureSpec.getMode(w) == MeasureSpec.AT_MOST) {
+                    int room = MeasureSpec.getSize(w);
+                    int limit = Math.max(a.dp(48), room - PRIMARY_SWIPE_TABS.length * a.dp(48));
+                    w = MeasureSpec.makeMeasureSpec(Math.min(room, limit), MeasureSpec.AT_MOST);
+                }
+                super.onMeasure(w, h);
+            }
+        };
         trigger.setTag("home-brand-hub-pill");
         trigger.setContentDescription("Marco Movie 源站与配置");
         trigger.setBackground(null);

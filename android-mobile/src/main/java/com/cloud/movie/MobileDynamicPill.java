@@ -740,12 +740,23 @@ final class MobileDynamicPill {
             float radiusPx = a.dp(adaptive.dynamicPillHeightDp * 0.5f);
             float elev = a.dp(p.isDark ? 16f : 12f);
 
-            hostStage = new FrameLayout(a);
+            hostStage = new FrameLayout(a) {
+                @Override protected void onMeasure(int w, int h) {
+                    // The stage already excludes lateral system bars and can resize in place.
+                    int available = MeasureSpec.getSize(w);
+                    int margin = a.dp(adaptive.widthDp >= 600f ? 22 : 16);
+                    int preferred = Math.max(a.dp(276), available) - 2 * margin;
+                    pillBody.getLayoutParams().width =
+                            Math.min(available, Math.min(preferred, a.dp(adaptive.dynamicPillMaxWidthDp)));
+                    super.onMeasure(w, h);
+                }
+            };
             hostStage.setTag("mobile-bottom-dock");
             hostStage.setClipChildren(false);
             hostStage.setClipToPadding(false);
 
             pillBody = a.row();
+            pillBody.setBaselineAligned(false);
             pillBody.setTag("mobile-dynamic-pill");
             pillBody.setClipChildren(false);
             pillBody.setClipToPadding(false);
@@ -808,11 +819,8 @@ final class MobileDynamicPill {
             }
             pillBody.addView(settingsBtn, new LinearLayout.LayoutParams(btnSize, btnSize));
 
-            int availW = Math.max(a.dp(276), a.windowWidth());
-            int sideMargin = a.dp(adaptive.widthDp >= 600f ? 22 : 16);
-            int targetW = Math.min(availW - sideMargin * 2, a.dp(adaptive.dynamicPillMaxWidthDp));
             hostStage.addView(
-                    pillBody, new FrameLayout.LayoutParams(targetW, pillH, Gravity.CENTER));
+                    pillBody, new FrameLayout.LayoutParams(-1, pillH, Gravity.CENTER));
 
             hostStage.addOnAttachStateChangeListener(new View.OnAttachStateChangeListener() {
                 private SharedPreferences observed;
@@ -852,6 +860,7 @@ final class MobileDynamicPill {
                 int rimTopColor,
                 int rimBotColor) {
             LinearLayout card = a.row();
+            card.setBaselineAligned(false);
             card.setTag(tag);
             card.setGravity(Gravity.CENTER_VERTICAL);
             card.setPadding(a.dp(10), 0, a.dp(10), 0);

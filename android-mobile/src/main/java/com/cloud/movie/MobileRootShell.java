@@ -6,6 +6,7 @@ import android.graphics.Canvas;
 import android.graphics.Color;
 import android.graphics.Paint;
 import android.graphics.RadialGradient;
+import android.graphics.Rect;
 import android.graphics.RectF;
 import android.graphics.Shader;
 import android.graphics.Typeface;
@@ -738,7 +739,31 @@ final class MobileRootShell {
     }
 
     private boolean pendingPostureRebuild;
+    private View waitingForIntro;
     private String lastAdaptiveLayoutSig = "";
+
+    private void rebuildAfterResize() {
+        if (a.root != shellRoot || a.current == null || !a.current.home
+                || a.isFinishing() || a.isDestroyed() || !a.foreground || a.isInPipModeSafe()) return;
+        View intro = a.activeOnboarding;
+        if (intro == null) {
+            show(a);
+            return;
+        }
+        // Replacing the activity root would detach the current act. Let it resize in place,
+        // then rebuild the page underneath once, only if it still belongs to this shell.
+        if (intro.getParent() != shellRoot || waitingForIntro == intro) return;
+        waitingForIntro = intro;
+        intro.addOnAttachStateChangeListener(new View.OnAttachStateChangeListener() {
+            @Override public void onViewAttachedToWindow(View v) {}
+
+            @Override public void onViewDetachedFromWindow(View v) {
+                v.removeOnAttachStateChangeListener(this);
+                waitingForIntro = null;
+                if (a.activeOnboarding == null) a.ui.post(MobileRootShell.this::rebuildAfterResize);
+            }
+        });
+    }
 
     private static String adaptiveLayoutSignature(MobilePostureLayout.AdaptiveShellSpec spec) {
         if (spec == null) return "";
@@ -777,13 +802,7 @@ final class MobileRootShell {
             a.ui.post(
                     () -> {
                         pendingPostureRebuild = false;
-                        if (!a.isFinishing()
-                                && (Build.VERSION.SDK_INT < 17 || !a.isDestroyed())
-                                && a.root == shellRoot
-                                && a.current != null
-                                && a.current.home) {
-                            show(a);
-                        }
+                        rebuildAfterResize();
                     });
             return;
         }
@@ -1709,18 +1728,7 @@ final class MobileRootShell {
                             nextDockPos,
                             widthRelayoutThreshold)) {
                         builtWidthRef[0] = w;
-                        a.ui.post(
-                                () -> {
-                                    if (!a.isFinishing()
-                                            && !a.isDestroyed()
-                                            && a.foreground
-                                            && !a.isInPipModeSafe()
-                                            && a.root == shellRoot
-                                            && a.current != null
-                                            && a.current.home) {
-                                        show(a);
-                                    }
-                                });
+                        a.ui.post(this::rebuildAfterResize);
                     }
                 });
 
@@ -1731,6 +1739,8 @@ final class MobileRootShell {
             if (isSideRailLayout) {
                 boolean rightRail = activeDockPosition == DOCK_POS_RIGHT;
                 LinearLayout mainRow = a.row();
+                // Both panes are frames. A baseline probe would measure the entire page unbounded.
+                mainRow.setBaselineAligned(false);
                 mainRow.setGravity(Gravity.TOP);
                 shellRoot.addView(mainRow, new FrameLayout.LayoutParams(-1, -1));
 
@@ -1894,38 +1904,23 @@ final class MobileRootShell {
             shellRoot.setOnApplyWindowInsetsListener(
                     (v, insets) -> {
                         if (insets != null) {
-                            int topInset;
-                            int bottomInset;
-                            int leftInset;
-                            int rightInset;
-                            if (Build.VERSION.SDK_INT >= 30) {
-                                android.graphics.Insets topBars =
-                                        insets.getInsets(
-                                                WindowInsets.Type.statusBars()
-                                                        | WindowInsets.Type.displayCutout());
-                                android.graphics.Insets navBars =
-                                        insets.getInsets(WindowInsets.Type.navigationBars());
-                                topInset = topBars.top;
-                                bottomInset = navBars.bottom;
-                                leftInset = Math.max(topBars.left, navBars.left);
-                                rightInset = Math.max(topBars.right, navBars.right);
-                            } else {
-                                topInset = insets.getSystemWindowInsetTop();
-                                bottomInset = insets.getSystemWindowInsetBottom();
-                                leftInset = insets.getSystemWindowInsetLeft();
-                                rightInset = insets.getSystemWindowInsetRight();
+                            Rect bars = UiCompat.systemBarInsets(insets);
+                            lastInsetTop = Math.max(0, bars.top);
+                            lastInsetBottom = Math.max(0, bars.bottom);
+                            lastInsetLeft = Math.max(0, bars.left);
+                            lastInsetRight = Math.max(0, bars.right);
+                            // Both layers are siblings of the inset-aware page container.
+                            if (persistentTopBar != null) {
+                                persistentTopBar.updateTopInset(lastInsetTop);
+                                persistentTopBar.setPadding(lastInsetLeft, 0, lastInsetRight, 0);
                             }
-                            lastInsetTop = Math.max(0, topInset);
-                            lastInsetBottom = Math.max(0, bottomInset);
-                            lastInsetLeft = Math.max(0, leftInset);
-                            lastInsetRight = Math.max(0, rightInset);
-                            if (persistentTopBar != null && topInset > 0) {
-                                persistentTopBar.updateTopInset(topInset);
+                            if (overlayPageHost != null) {
+                                overlayPageHost.setPadding(lastInsetLeft, 0, lastInsetRight, 0);
                             }
-                            if (statusBarVeil != null && topInset > 0) {
+                            if (statusBarVeil != null) {
                                 ViewGroup.LayoutParams slp = statusBarVeil.getLayoutParams();
                                 int targetH =
-                                        topInset
+                                        lastInsetTop
                                                 + a.dp(
                                                         activeDockPosition == DOCK_POS_TOP
                                                                 ? 74
@@ -1942,15 +1937,15 @@ final class MobileRootShell {
                                 if (dlp != null) {
                                     boolean changed = false;
                                     if (activeDockPosition == DOCK_POS_TOP) {
-                                        int clampedTop = Math.max(0, Math.min(a.dp(64), topInset));
-                                        int targetTop = clampedTop + a.dp(8);
+                                        int targetTop = lastInsetTop + a.dp(8);
                                         if (dlp.topMargin != targetTop) {
                                             dlp.topMargin = targetTop;
                                             changed = true;
                                         }
                                     } else {
-                                        int clampedBottom =
-                                                Math.max(0, Math.min(a.dp(56), bottomInset));
+                                        // Before API 30 the bottom system inset may include the IME.
+                                        int clampedBottom = Build.VERSION.SDK_INT >= 30
+                                                ? lastInsetBottom : Math.min(a.dp(56), lastInsetBottom);
                                         int targetBottom =
                                                 clampedBottom
                                                         + a.dp(classicChromeStyle ? 10 : 22);
@@ -2071,6 +2066,7 @@ final class MobileRootShell {
                         : MobileTheme.withAlpha(p.accent, 0x1D);
         int inactiveInk = p.isDark ? 0xB3DCE2EE : 0x9911141A;
         SpringNavTrackView navTrack = new SpringNavTrackView(a, false, pillBaseColor, p.isDark);
+        navTrack.setBaselineAligned(false);
         navTrack.setGravity(Gravity.CENTER_VERTICAL);
         navTrack.setPadding(a.dp(5), a.dp(4), a.dp(5), a.dp(4));
         navTrack.setBackground(MobileTheme.dockFrostBg(a, 29f));

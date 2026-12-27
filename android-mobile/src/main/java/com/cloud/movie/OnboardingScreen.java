@@ -11,6 +11,7 @@ import android.graphics.Color;
 import android.graphics.DashPathEffect;
 import android.graphics.Paint;
 import android.graphics.Path;
+import android.graphics.Rect;
 import android.graphics.RectF;
 import android.graphics.Typeface;
 import android.graphics.drawable.GradientDrawable;
@@ -30,6 +31,7 @@ import android.view.Window;
 import android.view.WindowInsetsController;
 import android.widget.FrameLayout;
 import android.widget.LinearLayout;
+import android.widget.ScrollView;
 import android.widget.TextView;
 import java.io.ByteArrayOutputStream;
 import java.io.IOException;
@@ -380,6 +382,7 @@ public final class OnboardingScreen extends FrameLayout {
     private final boolean zh;
     private final Callbacks callbacks;
     private final FrameLayout backgroundSlot;
+    private final ScrollView viewport;
     private final LinearLayout rootCol;
     private final LinearLayout progressBarRow;
     private final TextView skipBtn;
@@ -446,15 +449,37 @@ public final class OnboardingScreen extends FrameLayout {
 
         this.rootCol = new LinearLayout(context);
         rootCol.setOrientation(LinearLayout.VERTICAL);
-        rootCol.setPadding(dp(22), topInset + dp(14), dp(22), bottomInset + dp(20));
-        addView(rootCol, new LayoutParams(-1, -1));
+        rootCol.setPadding(dp(22), dp(14), dp(22), dp(20));
+        viewport = new ScrollView(context) {
+            @Override protected void onMeasure(int w, int h) {
+                // Fill tall windows via the existing stage weight, without a second text pass.
+                int room = Math.max(0, MeasureSpec.getSize(h) - getPaddingTop() - getPaddingBottom());
+                if (rootCol.getMinimumHeight() != room) rootCol.setMinimumHeight(room);
+                super.onMeasure(w, h);
+            }
+
+            @Override protected void onAttachedToWindow() {
+                super.onAttachedToWindow();
+                requestApplyInsets();
+            }
+        };
+        viewport.setPadding(0, topInset, 0, bottomInset);
+        viewport.setOnApplyWindowInsetsListener((v, insets) -> {
+            Rect bars = UiCompat.systemBarInsets(insets);
+            v.setPadding(bars.left, bars.top, bars.right, bars.bottom);
+            return insets;
+        });
+        viewport.addView(rootCol, new LayoutParams(-1, -2));
+        addView(viewport, new LayoutParams(-1, -1));
 
         // 1. Minimalist Top Linear Progress Segments + Subtle Skip
         LinearLayout topBar = new LinearLayout(context);
+        topBar.setBaselineAligned(false);
         topBar.setOrientation(LinearLayout.HORIZONTAL);
         topBar.setGravity(Gravity.CENTER_VERTICAL);
 
         this.progressBarRow = new LinearLayout(context);
+        progressBarRow.setBaselineAligned(false);
         progressBarRow.setOrientation(LinearLayout.HORIZONTAL);
         progressBarRow.setGravity(Gravity.CENTER_VERTICAL);
         LinearLayout.LayoutParams pbLp = new LinearLayout.LayoutParams(0, dp(24), 1f);
@@ -473,7 +498,8 @@ public final class OnboardingScreen extends FrameLayout {
 
         // 2. Interactive Linear-Vector Showcase Canvas (generous airy hero centerpiece)
         this.stageHost = new FrameLayout(context);
-        LinearLayout.LayoutParams stageLp = new LinearLayout.LayoutParams(-1, 0, 1f);
+        // The first illustration ends at 80% height and needs 40dp for its hint below it.
+        LinearLayout.LayoutParams stageLp = new LinearLayout.LayoutParams(-1, dp(200), 1f);
         stageLp.topMargin = dp(16);
         stageLp.bottomMargin = dp(16);
         rootCol.addView(stageHost, stageLp);
@@ -513,9 +539,7 @@ public final class OnboardingScreen extends FrameLayout {
         rootCol.addView(copyCol, new LinearLayout.LayoutParams(-1, -2));
 
         // 4. Clean Bottom Navigation Controls (Back + Stadium Primary CTA)
-        LinearLayout bottomRow = new LinearLayout(context);
-        bottomRow.setOrientation(LinearLayout.HORIZONTAL);
-        bottomRow.setGravity(Gravity.CENTER_VERTICAL);
+        LinearLayout bottomRow = new ActionRow(context, dp(10), true);
         LinearLayout.LayoutParams botLp = new LinearLayout.LayoutParams(-1, -2);
         botLp.topMargin = dp(20);
 
@@ -532,9 +556,8 @@ public final class OnboardingScreen extends FrameLayout {
                         renderCurrentAct(-1);
                     }
                 });
-        LinearLayout.LayoutParams prevLp = new LinearLayout.LayoutParams(-2, dp(48));
-        prevLp.rightMargin = dp(10);
-        bottomRow.addView(prevBtn, prevLp);
+        prevBtn.setMinHeight(dp(48));
+        bottomRow.addView(prevBtn, new LinearLayout.LayoutParams(-2, -2));
 
         this.nextBtn = new TextView(context);
         nextBtn.setTextSize(TypedValue.COMPLEX_UNIT_SP, 15f);
@@ -549,7 +572,8 @@ public final class OnboardingScreen extends FrameLayout {
                         finishOnboarding(false);
                     }
                 });
-        bottomRow.addView(nextBtn, new LinearLayout.LayoutParams(0, dp(48), 1f));
+        nextBtn.setMinHeight(dp(48));
+        bottomRow.addView(nextBtn, new LinearLayout.LayoutParams(0, -2, 1f));
         rootCol.addView(bottomRow, botLp);
 
         // Subtle horizontal swipe gesture on text/header area to step between acts
@@ -579,6 +603,43 @@ public final class OnboardingScreen extends FrameLayout {
                 });
 
         renderCurrentAct(0);
+    }
+
+    /** Keep the original two-button row unless one of the labels would be squeezed out. */
+    private static final class ActionRow extends LinearLayout {
+        private final int gap;
+        private final boolean fillEnd;
+
+        ActionRow(Context context, int gap, boolean fillEnd) {
+            super(context);
+            this.gap = gap;
+            this.fillEnd = fillEnd;
+            setBaselineAligned(false);
+            setGravity(Gravity.CENTER_VERTICAL);
+        }
+
+        @Override protected void onMeasure(int w, int h) {
+            TextView first = (TextView) getChildAt(0);
+            TextView last = (TextView) getChildAt(1);
+            boolean stack = first.getVisibility() != GONE
+                    && labelWidth(first) + gap + labelWidth(last) > MeasureSpec.getSize(w);
+            setOrientation(stack ? VERTICAL : HORIZONTAL);
+            LayoutParams start = (LayoutParams) first.getLayoutParams();
+            start.rightMargin = stack ? 0 : gap;
+            start.bottomMargin = stack ? gap : 0;
+            if (fillEnd) {
+                start.width = stack ? -1 : -2;
+                LayoutParams end = (LayoutParams) last.getLayoutParams();
+                end.width = stack ? -1 : 0;
+                end.weight = stack ? 0f : 1f;
+            }
+            super.onMeasure(w, h);
+        }
+
+        private static int labelWidth(TextView label) {
+            return label.getCompoundPaddingLeft() + label.getCompoundPaddingRight()
+                    + (int) Math.ceil(label.getPaint().measureText(label.getText().toString()));
+        }
     }
 
     /** Preserved hook: mobile onboarding keeps its clean Day/Night editorial canvas. */
@@ -858,6 +919,7 @@ public final class OnboardingScreen extends FrameLayout {
         int act = controller.getCurrentAct();
         boolean changed = lastActIndex != act;
         lastActIndex = act;
+        if (changed) viewport.scrollTo(0, 0);
 
         Palette p = resolvePalette();
         applyThemeChrome();
@@ -946,6 +1008,7 @@ public final class OnboardingScreen extends FrameLayout {
 
         // Minimalist 3-way segmented control: Follow System | Light | Dark
         LinearLayout seg = new LinearLayout(ctx);
+        seg.setBaselineAligned(false);
         seg.setOrientation(LinearLayout.HORIZONTAL);
         seg.setPadding(dp(3), dp(3), dp(3), dp(3));
         GradientDrawable trackBg = new GradientDrawable();
@@ -983,6 +1046,7 @@ public final class OnboardingScreen extends FrameLayout {
         // Compact minimalist 8-accent swatch row
         int curAccent = mp.getInt(PREF_ACCENT_PRESET, 0);
         LinearLayout swatchRow = new LinearLayout(ctx);
+        swatchRow.setBaselineAligned(false);
         swatchRow.setOrientation(LinearLayout.HORIZONTAL);
         swatchRow.setGravity(Gravity.CENTER_VERTICAL);
         for (int i = 0; i < ACCENT_PRESETS.length; i++) {
@@ -1012,9 +1076,7 @@ public final class OnboardingScreen extends FrameLayout {
         controlsSlot.addView(swatchRow, swLp);
 
         // Quick secondary action row: Import source | Reduced motion chip
-        LinearLayout utilRow = new LinearLayout(ctx);
-        utilRow.setOrientation(LinearLayout.HORIZONTAL);
-        utilRow.setGravity(Gravity.CENTER_VERTICAL);
+        LinearLayout utilRow = new ActionRow(ctx, dp(8), false);
         LinearLayout.LayoutParams uLp = new LinearLayout.LayoutParams(-1, -2);
         uLp.topMargin = dp(6);
 
@@ -1033,9 +1095,7 @@ public final class OnboardingScreen extends FrameLayout {
                 v -> {
                     if (callbacks != null) callbacks.onImportConfig("");
                 });
-        LinearLayout.LayoutParams icLp = new LinearLayout.LayoutParams(-2, -2);
-        icLp.rightMargin = dp(8);
-        utilRow.addView(impChip, icLp);
+        utilRow.addView(impChip, new LinearLayout.LayoutParams(-2, -2));
 
         boolean rm = controller.isReduceMotion();
         TextView rmChip = new TextView(ctx);
@@ -1242,6 +1302,9 @@ public final class OnboardingScreen extends FrameLayout {
             float y = ev.getY();
             int w = getWidth(), h = getHeight();
             if (w <= 0 || h <= 0) return false;
+            if (action == MotionEvent.ACTION_DOWN && (act == 2 || act == 3) && getParent() != null) {
+                getParent().requestDisallowInterceptTouchEvent(true);
+            }
 
             if (act == 0) {
                 if (action == MotionEvent.ACTION_UP) {
