@@ -66,4 +66,71 @@ void main() {
       }
     }
   });
+
+  for (final mode in [4, 5]) {
+    test(
+        'CT100 mode $mode waits on painted scrolls, respects lifetime and rebuilds after seek',
+        () {
+      final engine = DanmuLayoutEngine(avoidMixedOverlap: true);
+      final scrolls = [for (int i = 0; i < 10; i++) item(28340 + i * 80)];
+      final pin = item(29980, mode);
+      void step(int time,
+          {double height = 350,
+          double area = 1,
+          int cap = 120,
+          bool enable = true}) {
+        engine.step(
+            effectiveMs: time,
+            candidates: [...scrolls, pin],
+            viewWidth: 720,
+            viewHeight: height,
+            fontSize: 21,
+            topInset: 0,
+            bottomSafeInset: 44,
+            area: area,
+            rowCap: 14,
+            maxOnScreenItems: cap,
+            scrollDurationMs: 6000,
+            showScroll: true,
+            showTop: enable,
+            showBottom: enable,
+            measureWidth: (_) => 120);
+      }
+
+      step(29500);
+      final original =
+          engine.activeEntries.map((e) => (e.item.id, e.lane)).toList();
+      expect(original, hasLength(10));
+      step(29980);
+      expect(engine.activeCount, 10);
+      step(32368);
+      expect(engine.activeCount, 10);
+      step(32369);
+      expect(engine.activeCount, 11);
+      expect(engine.activeEntries.take(10).map((e) => (e.item.id, e.lane)),
+          original);
+      expect(engine.activeEntries.last.item.id, pin.id);
+      expect(engine.activeEntries.first.x + 120 + 24,
+          lessThanOrEqualTo(engine.activeEntries.last.x));
+      step(32360);
+      expect(engine.activeCount, 10);
+      step(33980);
+      expect(engine.activeEntries.any((e) => e.item.id == pin.id), false);
+      step(31000);
+      expect(engine.activeCount, 10);
+      expect(engine.activeEntries.last.item.id, pin.id);
+      step(31000, height: 110, area: 0.25);
+      expect(engine.activeCount, 0);
+      step(31000, height: 80);
+      expect(engine.activeCount, 1);
+      step(31000, height: 350, cap: 10);
+      expect(engine.activeEntries.any((e) => e.item.id == pin.id), false);
+      engine.reset();
+      step(29500);
+      step(29980);
+      step(31000, enable: false);
+      step(32500, enable: false);
+      expect(engine.activeCount, 10);
+    });
+  }
 }
