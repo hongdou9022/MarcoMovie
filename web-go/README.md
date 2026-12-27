@@ -65,7 +65,7 @@ Compose 默认只绑定回环地址。若在 NAS 或服务器上运行，可先�
 
 以下命令会操作现有站点。只验证升级流程时，使用[跨版本隔离演练](#跨版本隔离演练)。实际运维示例要求本地 Docker Engine、Compose v2 和 POSIX shell。命令从仓库根目录执行，沿用现有项目名和环境。若原来用了 `-p`，把相同参数加到 `station` 函数中。若指定了 `--env-file`，两个函数都要带上原配置文件路径。数据卷备份包含全部密钥，请选加密存储上的私有目录，避免经日志或文本管道传输。以下示例使用同一终端保留变量。
 
-**停机前**记录当前镜像和实际卷名。先构建用于读写 tar 的辅助镜像，使用 Dockerfile 的 Node 构建阶段。正式镜像没有 shell。
+**停机前**记录当前镜像和实际卷名。下列命令使用本版支持 `CLOUDTV_IMAGE` 的 Compose 文件。若现有站点使用历史文件，先核实相同项目名能查到正在运行的原容器。保留原镜像及原配置。先构建用于读写 tar 的辅助镜像，使用 Dockerfile 的 Node 构建阶段。正式镜像没有 shell。
 
 ```sh
 set -eu
@@ -159,7 +159,7 @@ node docker-smoke.mjs --local
 node docker-smoke.mjs
 ```
 
-第一条检查隔离规则，有 Docker Compose CLI 时还会离线校验默认配置和临时项目。第二条使用本机 Go 和已构建的管理台。第三条需要本机 Linux 容器引擎、Compose v2 和 BuildKit，会构建独立应用镜像和辅助镜像，创建随机项目、临时命名卷、随机回环端口，退出时只清理本轮项目和镜像标签。拒绝 TCP、SSH 和远端命名管道，不读取站点 `.env`。两种模式都用合成数据做新装、停止备份、旧库升级、重启、回滚到独立副本和再次升级。旧数据来自 0013、0015 的 SQL 夹具，未运行历史二进制。实测范围见 [CT-57](../docs/client-upgrade/android-library/ct57.md) 和 [CT-45](../docs/client-upgrade/android-library/ct45.md)。
+第一条检查隔离规则，有 Docker Compose CLI 时还会离线校验默认配置和临时项目。第二条使用本机 Go 和已构建的管理台。第三条需要本机 Linux 容器引擎、Compose 和 BuildKit。Compose 与 Buildx 插件须能在空的 Docker CLI 配置下使用。脚本构建独立应用镜像和辅助镜像，创建随机项目、临时命名卷、随机回环端口，退出时只清理本轮项目、卷和镜像标签。拒绝 TCP、SSH 和远端命名管道，不读取站点 `.env`。两种模式都用合成数据做新装、停止备份、旧库升级、重启、回滚到独立副本和再次升级。旧数据来自 0013、0015 的 SQL 夹具，未运行历史二进制。实测范围见 [CT-73](../docs/client-upgrade/android-library/ct73.md)、[CT-57](../docs/client-upgrade/android-library/ct57.md) 和 [CT-45](../docs/client-upgrade/android-library/ct45.md)。
 
 ### 跨版本隔离演练
 
@@ -173,13 +173,13 @@ node docker-smoke.mjs
 
 脚本从 Git 对象导出 `13972d389edfdf54521ce4effa2019d2b550a772` 和当前 `HEAD` 的白名单输入，分别使用各自的 Dockerfile、管理台和 SQL。先提交要验证的构建输入，未跟踪文件不会进入镜像。旧版来自仓库源码重建，不能据此确认任何已发布镜像的内容。
 
-容器路径只接受本机套接字或本机 Docker 命名管道，使用临时 CLI 配置、随机回环端口和引擎分配的新卷。依据 BuildKit 的 `--metadata-file` 构建元数据 与引擎返回的完整 ID、提交和本轮标签核对镜像。运行时禁止拉取，根只读，以 UID/GID 65532 写入 `/data`。辅助容器断网，备份时卷只读。新版要求新卷为 0700。旧镜像初始化的测试空卷若为 0755，核对属主后由该 UID 收紧到 0700。已有部署的卷权限不随镜像更新改变。
+容器路径只接受本机套接字或本机 Docker 命名管道，使用临时 CLI 配置、随机回环端口和引擎分配的新卷。依据 BuildKit 的 `--metadata-file` 构建元数据与引擎返回的完整 ID、提交和本轮标签核对镜像。运行时禁止拉取，根只读，以 UID/GID 65532 写入 `/data`。辅助容器断网，备份时卷只读。新版要求新卷为 0700。旧镜像初始化的测试空卷若为 0755，核对属主后由该 UID 收紧到 0700。已有部署的卷权限不随镜像更新改变。
 
 1. 旧程序经 HTTP 创建合成管理员与会员，保存设备设置、加密元数据、两条等价线路和分享订阅。停机后归档整个卷。
 2. 将冷备解到第一个空副本，启动前比对所有文件摘要。新版迁移 13 → 17，原四项密钥保持，补第五项。验证登录、旧会话、管理员设备撤销、订阅去重及重启后模拟网盘配置。
 3. 保留已升级卷。将同一份冷备恢复到另一个空卷，用第一次的旧镜像 ID 启动并重新登录，核对原两条线路和全部旧快照，再切换到新版。两次升级都在同一容器 ID 上停启复测，最后核对原卷与第一次升级卷未变化。
 
-脚本正常结束或报错时清理本轮容器、卷和无标签镜像。收到中断信号后会在可退出的检查点进入清理。若宿主断电或强制终止，用输出中 `Docker scope` 后的完整 `io.cloudtv.ct65.run=…` 设置 `scope`，只在原本机引擎逐项列出残留。
+回滚脚本正常结束或报错时清理本轮容器、卷和无标签镜像。收到中断信号后会在可退出的检查点进入清理。若宿主断电或强制终止，用输出中 `Docker scope` 后的完整 `io.cloudtv.ct65.run=…` 设置 `scope`，只在原本机引擎逐项列出残留。
 
 ```sh
 test -n "${scope:?}"
@@ -189,3 +189,23 @@ docker image ls -a --no-trunc --filter "label=$scope"
 ```
 
 逐一核对完整 ID、本轮标签、卷挂载与镜像引用，仅按容器、卷、无标签镜像的顺序处理确认属于本轮的残留。归属不明时保留，不运行全局清理。结果与边界见 [CT-65](../docs/client-upgrade/android-library/ct65.md)。
+
+### 在独立引擎复测完整构建
+
+选择本机专用的空 Linux 引擎，确认默认构建器指向该引擎。不要在运行站点的项目上做演练。以下命令从干净仓库的 `web-go/` 执行。若要证明冷构建，请使用新引擎，保留已有引擎的镜像和构建缓存。两个入口使用临时 Docker CLI 配置，不继承个人登录。
+
+```sh
+set -eu
+git merge-base --is-ancestor 13972d389edfdf54521ce4effa2019d2b550a772 HEAD
+git rev-parse HEAD
+docker version --format '{{.Server.Os}} {{.Server.Version}}'
+docker compose version
+docker buildx version
+node --test docker-harness.test.mjs docker-rollback.test.mjs
+node docker-rollback.mjs
+node docker-smoke.mjs
+```
+
+- 两版均使用 `node:24-bookworm-slim`、`golang:1.26-bookworm`。构建需能取得基础镜像、npm 锁定包和 Go 模块。可用 `docker image load` 预载已核验来源、平台与摘要的官方镜像。预载基础镜像后仍需执行依赖安装、管理台打包、Go 测试、编译及最终层组装。分别记录基础镜像来源、构建缓存复用情况和脚本输出的镜像 ID。基础镜像标签会变化。
+- 先跑回滚脚本，核对旧版、新版、辅助镜像的提交和完整 ID 以及最后的清理结果。再跑 Compose，核对新装、0013 和 0015 两组升级与独立恢复。每次 `docker compose restart` 都须保留容器 ID 并更新启动时间，`up --force-recreate` 须更换容器 ID。两种操作都须沿用本轮镜像与数据卷。
+- Compose 输出的 `Compose scope` 是随机前缀。异常退出后，以该前缀核对 `-fresh`、`-upgrade-0013`、`-restore-0013`、`-upgrade-0015`、`-restore-0015` 五个项目的容器、网络和 `_data` 卷。应用标签为前缀加 `:smoke`，项目标签应属于首个项目。辅助标签为前缀加 `:ui`，镜像的 `io.cloudtv.smoke.run` 应等于前缀。核对完整 ID 和归属，出现变更时保留并调查。脚本不清理基础镜像和构建缓存。
