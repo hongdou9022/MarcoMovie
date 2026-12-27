@@ -1732,7 +1732,7 @@ final class TvDetailHost {
                                         Prefs.SEARCH_THREADS, INLINE_PRE_SEARCH_CONCURRENCY))));
         final SearchCoordinator.Runner search =
                 (site, q) -> {
-                    String network = TvRouteHistory.network(a);
+                    TvRouteHistory.Scope network = new TvRouteHistory.Scope(a);
                     long t0 = System.nanoTime();
                     List<Cms.Video> res =
                             bindFirstPlayable
@@ -1750,7 +1750,7 @@ final class TvDetailHost {
                     RequestScope.checkCurrent();
                     if (!session.cancelled.get() && context.matches(a.config, a.privateMode, a.engineEpoch)
                             && res != null && !res.isEmpty()) {
-                        TvRouteHistory.searched(a, site, res.get(0), network, elapsedMs);
+                        TvRouteHistory.searched(a, site, res.get(0), network.networkIfCurrent(a), elapsedMs);
                     }
                     return res;
                 };

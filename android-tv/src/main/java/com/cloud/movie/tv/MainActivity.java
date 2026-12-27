@@ -1564,6 +1564,7 @@ public final class MainActivity extends Activity {
     public void onCreate(Bundle b) {
         setTheme(R.style.AppTheme);
         super.onCreate(b);
+        TvRouteNetwork.start(this);
         perfProcessCreateNs = System.nanoTime();
         startupCreatedAt = SystemClock.elapsedRealtime();
         if (getWindow() != null) {

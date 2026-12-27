@@ -30,7 +30,8 @@ final class TvSearchStats {
     private final Cms.Config catalog;
     private final CloudTvTvStation station;
     private final long generation;
-    private final String account, connection;
+    private final String account;
+    private final TvRouteHistory.Scope connection;
     private final Map<Cms.Site, List<Page>> requests = new HashMap<>();
 
     TvSearchStats(MainActivity a) {
@@ -39,7 +40,7 @@ final class TvSearchStats {
         station = CloudTvTvStation.of(a);
         generation = station.generation();
         account = owner();
-        connection = a.privateMode ? null : TvRouteHistory.network(a);
+        connection = new TvRouteHistory.Scope(a);
     }
 
     private String owner() {
@@ -53,7 +54,7 @@ final class TvSearchStats {
     boolean current() {
         return catalog != null && catalog == a.config && !a.privateMode
                 && !account.isEmpty() && generation == station.generation() && account.equals(owner())
-                && connection != null && connection.equals(TvRouteHistory.network(a));
+                && connection.current(a);
     }
 
     static final class Page {
@@ -179,6 +180,7 @@ final class TvSearchStats {
             source.timeouts += timeouts;
             source.failures += failures;
             source.millis += millis;
+            if (!connection.verified(a) || !current()) return;
             SharedPreferences.Editor edit = prefs.edit();
             if (source.snapshot.isEmpty()) evictOldest(prefs, edit);
             edit.putString(source.key, source.encode()).apply();
@@ -194,7 +196,7 @@ final class TvSearchStats {
     }
 
     private String key(Cms.Site site) {
-        return LibraryWire.label(account + "\n" + connection + "\n" + site.key);
+        return LibraryWire.label(account + "\n" + connection.net + "\n" + site.key);
     }
 
     private Source load(SharedPreferences prefs, Cms.Site site) {
@@ -204,7 +206,7 @@ final class TvSearchStats {
 
     List<Source> review(List<Cms.Site> sites) {
         List<Source> results = new ArrayList<>();
-        if (current()) {
+        if (current() && connection.verified(a)) {
             SharedPreferences prefs = store();
             for (Cms.Site site : sites) results.add(load(prefs, site));
         }
@@ -216,7 +218,7 @@ final class TvSearchStats {
         if (!current() || source.count() == 0 || !catalog.sites.contains(source.site)
                 || !source.key.equals(key(source.site))) return false;
         SharedPreferences p = store();
-        if (!source.snapshot.equals(p.getString(source.key, "")) || !current()) return false;
+        if (!source.snapshot.equals(p.getString(source.key, "")) || !current() || !connection.verified(a)) return false;
         p.edit().remove(source.key).apply();
         return true;
     }
