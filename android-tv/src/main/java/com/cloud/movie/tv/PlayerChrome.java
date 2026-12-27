@@ -2645,6 +2645,15 @@ final class PlayerChrome {
         if (active && a.prepared && !overlayState.terminalError) {
             setLoadingStatus(overlayState.loadingHeadline, null);
         }
+        // A TV rebuffer changes the spinner and playback status, not the clock, tracks or timeline.
+        // Render immediately so even a short buffer, recovery or exit leaves no queued UI work.
+        if (a.isTvDevice() && !isLiveStream && a.prepared
+                && !loading && !waitingForFirstFrame && !terminalError) {
+            if (a.playbackControls != null) a.playbackControls.syncSkipCountdownLifecycle();
+            boolean showSpinner = syncLoadingIndicator();
+            if (a.controlsVisible || buffering) syncPlaybackStatus(showSpinner);
+            return;
+        }
         update();
     }
 
@@ -2914,7 +2923,7 @@ final class PlayerChrome {
                         && !a.miniMode
                         && !LiveController.isTvLivePlayback(a)
                         && (!automaticEpisode || manualHudShown || persistentLogoEnabled)
-                        && (android.os.Build.VERSION.SDK_INT < 24 || !a.isInPictureInPictureMode());
+                        && !a.inSystemPip;
         if (eligible == cornerEligible
                 && (eligible || persistentTitleLogo.getVisibility() == View.GONE)) return;
         cornerEligible = eligible;
@@ -3055,6 +3064,19 @@ final class PlayerChrome {
         int dur = a.player != null && a.prepared ? a.player.getDuration() : 0;
         syncSlimProgressVisibility(dur, isLiveStream);
         syncTvScrubCapsule();
+        boolean showSpinner = syncLoadingIndicator();
+        if (!a.controlsVisible && !loading && !buffering && !terminalError && a.prepared) {
+            return;
+        }
+        updateMediaInfo();
+        if (a.playbackControls != null) {
+            a.playbackControls.refreshPlayPauseGlyph();
+        }
+        syncErrorPanel();
+        syncPlaybackStatus(showSpinner);
+    }
+
+    private boolean syncLoadingIndicator() {
         boolean liveOsd = LiveController.isTvLivePlayback(a);
         boolean showSpinner =
                 !liveOsd
@@ -3085,9 +3107,10 @@ final class PlayerChrome {
                             && a.playbackLoading == null;
             tvMinimalPauseBadge.setVisibility(showMinimalPause ? View.VISIBLE : View.GONE);
         }
-        if (!a.controlsVisible && !loading && !buffering && !terminalError && a.prepared) {
-            return;
-        }
+        return showSpinner;
+    }
+
+    private void updateMediaInfo() {
         if (a.player != null && a.prepared) {
             String res = a.player.videoResolution();
             if (!res.contentEquals(resolution.getText())) {
@@ -3124,6 +3147,9 @@ final class PlayerChrome {
                 titleView.setText(expectedStyle1);
             }
         }
+    }
+
+    private void syncPlaybackStatus(boolean showSpinner) {
         if (a.playStatus != null) {
             if (a.isTvDevice()) {
                 a.playStatus.setVisibility(
@@ -3138,10 +3164,6 @@ final class PlayerChrome {
                                 : View.GONE);
             }
         }
-        if (a.playbackControls != null) {
-            a.playbackControls.refreshPlayPauseGlyph();
-        }
-        syncErrorPanel();
         int stateVis =
                 (showSpinner || terminalError)
                         ? View.GONE

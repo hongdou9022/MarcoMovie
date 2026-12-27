@@ -6262,7 +6262,17 @@ final class PlaybackController {
                 outputState.markReportedStalled();
                 action = PlaybackOutputState.WatchdogAction.REPORT_STALLED;
             }
-            syncChromeLoadingForOutputState(a, a.player, outputState, curSurface);
+            // A settled overlay would run the same full chrome update again below.
+            if (a.playerChrome != null
+                    && (a.playerChrome.loading
+                            || a.playerChrome.waitingForFirstFrame
+                            || a.playerChrome.buffering
+                            || a.playerChrome.terminalError
+                            || action != PlaybackOutputState.WatchdogAction.NONE
+                            || outputState.resolveOverlayMode(mpvVoOk)
+                                    != PlaybackOutputState.UiOverlayMode.READY_CLEAN)) {
+                syncChromeLoadingForOutputState(a, a.player, outputState, curSurface);
+            }
             if (action == PlaybackOutputState.WatchdogAction.REPORT_STALLED) {
                 AppLog.w(
                         "PlaybackDiag",
