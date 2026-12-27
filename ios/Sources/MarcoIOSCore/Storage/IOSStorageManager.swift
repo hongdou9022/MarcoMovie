@@ -1040,6 +1040,14 @@ public final class IOSStorageManager: @unchecked Sendable {
     public let defaults: UserDefaults
 
     private var activeSpaceIsPrivate: Bool = false
+    private var spaceGeneration: UInt64 = 0
+    private var driveGeneration: UInt64 = 0
+
+    private func invalidateDriveFavorites() {
+        stateLock.lock()
+        driveGeneration &+= 1
+        stateLock.unlock()
+    }
 
     public var isPrivateSpaceActive: Bool {
         stateLock.lock()
@@ -1051,6 +1059,7 @@ public final class IOSStorageManager: @unchecked Sendable {
         var changed = false
         stateLock.lock()
         if activeSpaceIsPrivate != isPrivate {
+            spaceGeneration &+= 1
             activeSpaceIsPrivate = isPrivate
             changed = true
         }
@@ -3017,8 +3026,134 @@ public final class IOSStorageManager: @unchecked Sendable {
         let cleanId = id.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !cleanSite.isEmpty, !cleanId.isEmpty else { return false }
         guard CloudTVScope.shared.acceptsSite(cleanSite) else { return false }
+        if !isPrivateSpace, CloudTVScope.shared.hasLinkedFavorite(site: cleanSite, vod: cleanId) { return true }
         let target = isPrivateSpace ? privateFavoritesCache : favoritesCache
         return target.contains(where: { $0.id == cleanId && siteKeysEquivalentLocked($0.site, cleanSite) })
+    }
+
+    public func favoriteIntent(site: String, video: CmsVideo, isPrivate: Bool,
+                               removeOnly: Bool = false) -> FavoriteIntent {
+        let session = CloudTVScope.shared.favoriteSession
+        stateLock.lock()
+        defer { stateLock.unlock() }
+        return FavoriteIntent(site: site, video: video, isPrivate: isPrivate, removeOnly: removeOnly,
+                              owner: session.0, session: session.1, space: spaceGeneration,
+                              drive: site.hasPrefix("cloud_") ? driveGeneration : nil)
+    }
+
+    public func isCurrentFavorite(_ intent: FavoriteIntent) -> Bool {
+        let session = CloudTVScope.shared.favoriteSession
+        stateLock.lock()
+        defer { stateLock.unlock() }
+        return session == (intent.owner, intent.session) && intent.space == spaceGeneration
+            && (intent.drive == nil || intent.drive == driveGeneration)
+            && (!activeSpaceIsPrivate || intent.isPrivate)
+    }
+
+    private func checkedFavorite(_ intent: FavoriteIntent) throws -> FavoriteItem? {
+        let site = intent.site
+        let id = intent.video.id
+        let managed = site.hasPrefix("sub::cloudtv-managed:")
+        guard isCurrentFavorite(intent), CloudTVScope.shared.acceptsSite(site),
+              !(managed && intent.isPrivate) else { throw FavoriteFailure.changed }
+        guard !site.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
+              !id.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { throw FavoriteFailure.invalid }
+        let rows = intent.isPrivate ? privateFavoritesCache : favoritesCache
+        let matches = rows.filter { $0.id == id && siteKeysEquivalentLocked($0.site, site) }
+        guard matches.count <= 1 else { throw FavoriteFailure.ambiguous }
+        if matches.isEmpty && !intent.removeOnly {
+            let count = rows.lazy.filter {
+                managed ? CloudTVScope.shared.acceptsSite($0.site) && $0.site.hasPrefix("sub::cloudtv-managed:")
+                        : !$0.site.hasPrefix("sub::cloudtv-managed:")
+            }.count
+            let limit = managed ? 500 : CmsParser.maxFavoriteEntries
+            guard count < limit else { throw FavoriteFailure.full(limit) }
+        }
+        return matches.first
+    }
+
+    func favoriteSelected(_ intent: FavoriteIntent) throws -> Bool {
+        lock.lock()
+        defer { lock.unlock() }
+        return try checkedFavorite(intent) != nil
+    }
+
+    // Validate and stage on the same writer as backup/projection. During disk I/O,
+    // readers still see committed data and can continue to use the storage lock.
+    func commitFavorite(_ intent: FavoriteIntent, expected: Bool? = nil) throws -> Bool {
+        let url = file(intent.isPrivate ? "private_favorites.json" : "favorites.json")
+        lock.lock()
+        let match: FavoriteItem?
+        do { match = try checkedFavorite(intent) }
+        catch { lock.unlock(); throw error }
+        let before = intent.isPrivate ? privateFavoritesCache : favoritesCache
+        let key = match?.key ?? intent.site + "\n" + intent.video.id
+        let tombstone = tombstonesCache["fav:" + key] ?? 0
+        let added = tombstonesCache["add:" + key] ?? 0
+        lock.unlock()
+        if !intent.isPrivate, max(added, match?.updated ?? 0) == Int64.max { throw FavoriteFailure.invalid }
+        if let expected, expected != (match != nil) { throw FavoriteFailure.changed }
+        if intent.removeOnly && match == nil { return false }
+
+        let video = intent.video
+        let now = Int64(Date().timeIntervalSince1970 * 1_000)
+        var staged = before
+        if let match {
+            staged.removeAll { $0.key == match.key }
+        } else {
+            guard tombstone < Int64.max else { throw FavoriteFailure.invalid }
+            let updated = intent.isPrivate ? now : max(now, tombstone + 1)
+            staged.insert(FavoriteItem(site: intent.site, id: video.id, title: video.title,
+                                       poster: video.poster, remarks: video.remarks, updated: updated), at: 0)
+        }
+        guard isCurrentFavorite(intent) else { throw FavoriteFailure.changed }
+        if match == nil { try intent.saveFileReference(in: self) }
+        var committed = false
+        defer {
+            if (committed && match != nil) || (!committed && match == nil) {
+                intent.clearFileReference(in: self)
+            }
+        }
+        // resetAllData drains the writer under lock. Never take that lock from
+        // the writer, even on a failed or cancelled save.
+        try persistCoordinator.queue.sync {
+            guard isCurrentFavorite(intent) else { throw FavoriteFailure.changed }
+            if FileManager.default.fileExists(atPath: url.path) {
+                guard (readCodable(from: url) as [FavoriteItem]?) != nil else { throw FavoriteFailure.unreadable }
+            }
+            do {
+                try FileManager.default.createDirectory(at: storageDirectory, withIntermediateDirectories: true)
+                try JSONEncoder().encode(staged).write(to: url, options: .atomic)
+            } catch { throw FavoriteFailure.unreadable }
+        }
+
+        lock.lock()
+        defer { lock.unlock() }
+        let current = intent.isPrivate ? privateFavoritesCache : favoritesCache
+        guard current == before, isCurrentFavorite(intent),
+              intent.isPrivate || ((tombstonesCache["fav:" + key] ?? 0) == tombstone
+                                   && (tombstonesCache["add:" + key] ?? 0) == added) else {
+            // A concurrent restore/sync won. Never roll back unrelated changes.
+            writeCodableAtomically(current, to: url)
+            throw FavoriteFailure.changed
+        }
+        committed = true
+        if intent.isPrivate {
+            privateFavoritesCache = staged
+        } else {
+            favoritesCache = staged
+            if let match {
+                tombstonesCache["fav:" + key] = max(now, max(match.updated, added) + 1)
+                tombstonesCache.removeValue(forKey: "add:" + key)
+            } else {
+                tombstonesCache["add:" + key] = max(now, tombstone + 1)
+                tombstonesCache.removeValue(forKey: "fav:" + key)
+            }
+            mutationVersionCounter &+= 1
+            boundTombstonesLocked()
+            writeCodableAtomically(tombstonesCache, to: file("tombstones.json"))
+        }
+        return match == nil
     }
 
     @discardableResult
@@ -5095,6 +5230,7 @@ public final class IOSStorageManager: @unchecked Sendable {
         if rawKey != canonicalKey {
             try? deleteCachedKeychain(forAccount: "netdisk.\(rawKey)")
         }
+        invalidateDriveFavorites()
         bumpConfigVersion()
     }
 
@@ -5110,6 +5246,7 @@ public final class IOSStorageManager: @unchecked Sendable {
         let canonicalKey = provider.rawValue
         let normalized = try NetdiskSessionValidator.validateCredential(driveKey: canonicalKey, rawCredential: credential)
         try setCachedKeychainString(normalized, forAccount: Self.privateNetdiskKeychainAccount(for: canonicalKey))
+        invalidateDriveFavorites()
         bumpConfigVersion()
     }
 
@@ -5204,6 +5341,7 @@ public final class IOSStorageManager: @unchecked Sendable {
         if rawKey != canonicalKey {
             try? deleteCachedKeychain(forAccount: "netdisk.\(rawKey)")
         }
+        invalidateDriveFavorites()
         bumpConfigVersion()
     }
 
@@ -5215,6 +5353,7 @@ public final class IOSStorageManager: @unchecked Sendable {
         let rawKey = driveKey.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
         let canonicalKey = NetdiskProvider.fromKey(rawKey)?.rawValue ?? rawKey
         try deleteCachedKeychain(forAccount: Self.privateNetdiskKeychainAccount(for: canonicalKey))
+        invalidateDriveFavorites()
         bumpConfigVersion()
     }
 
@@ -5744,6 +5883,7 @@ public final class IOSStorageManager: @unchecked Sendable {
         defer { lock.unlock() }
         stateLock.lock()
         activeSpaceIsPrivate = false
+        spaceGeneration &+= 1
         stateLock.unlock()
 
         let mediaAccountsToClear = mediaLibraryAccountsCache

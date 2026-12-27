@@ -5779,7 +5779,7 @@ public final class SplitMiniPlayerViewController: UIViewController,
                 : nil
         }
 
-        let isFav = store.storage.isFavorite(site: activeSite.key, id: video.id)
+        let isFav = store.storage.isFavorite(site: activeSite.key, id: video.id, isPrivateSpace: activeSite.isEffectivelyPrivate || store.isPrivacySpaceUnlocked)
         favoriteButton.setContent(
             title: isFav ? "已收藏" : "收藏",
             symbolName: isFav ? "heart.fill" : "heart",
@@ -6712,25 +6712,17 @@ public final class SplitMiniPlayerViewController: UIViewController,
         if let iv = favoriteButton.imageView {
             MarcoSymbols.bounce(iv)
         }
-        let nowFav = store.storage.toggleFavorite(
-            site: activeSite.key,
-            video: effectiveVideoForDisplay,
-            isPrivateSpace: activeSite.isEffectivelyPrivate
-        )
-        if activeSite.isEffectivelyPrivate {
-            NotificationCenter.default.post(name: .marcoStateDidChange, object: store)
-        } else {
-            store.notifyMutatedPublicData()
-        }
-        renderCompactHeader()
-
-        if let window = view.window {
-            FavoritePostcardFlightOverlay.play(
-                in: window,
-                video: effectiveVideoForDisplay,
-                posterImage: currentPosterImage ?? miniStagePosterView.image,
-                isFavorite: nowFav
-            )
+        let isPrivateContext = activeSite.isEffectivelyPrivate || store.isPrivacySpaceUnlocked
+        let site = activeSite.key
+        let target = effectiveVideoForDisplay
+        store.changeFavorite(from: self, site: site, video: target, isPrivate: isPrivateContext,
+                             bound: { [weak self] in
+            self?.activeSite.key == site && self?.effectiveVideoForDisplay.id == target.id
+        }) { [weak self] selected in
+            guard let self, let window = self.viewIfLoaded?.window else { return }
+            self.renderCompactHeader()
+            FavoritePostcardFlightOverlay.play(in: window, video: target,
+                posterImage: self.currentPosterImage ?? self.miniStagePosterView.image, isFavorite: selected)
         }
     }
 

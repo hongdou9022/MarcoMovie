@@ -99,6 +99,61 @@ public actor CloudTVLibrary {
         }
     }
 
+    /// Actor isolation keeps a website projection from racing its own local edits.
+    /// The main actor never waits for the writer or reads the library JSON.
+    public func changeFavorite(_ intent: FavoriteIntent, choice: FavoriteChoice? = nil,
+                               storage: IOSStorageManager) async throws -> FavoriteResult {
+        guard storage.isCurrentFavorite(intent) else { throw FavoriteFailure.changed }
+        if !intent.site.hasPrefix("sub::cloudtv-managed:") {
+            return .saved(try storage.commitFavorite(intent))
+        }
+        guard !intent.isPrivate, let owner = intent.owner,
+              var edit = CloudTVEdit.make(.add, site: intent.site, vod: intent.video.id,
+                                          title: intent.video.title, owner: owner) else {
+            throw FavoriteFailure.invalid
+        }
+        try load(owner)
+        guard let prior = books[owner] else { throw FavoriteFailure.invalid }
+        let choices = try prior.favoriteChoices(edit)
+        if !choices.isEmpty || choice != nil {
+            if let choice {
+                guard choices.contains(choice), !intent.removeOnly || choice.selected,
+                      storage.isCurrentFavorite(intent) else { throw FavoriteFailure.changed }
+                let command: CloudTVManagement = choice.selected
+                    ? .removeFavorites([choice.media]) : .addFavorite(choice.media)
+                try await manage(command, owner: owner, revision: choice.revision)
+                guard storage.isCurrentFavorite(intent),
+                      let latest = books[owner],
+                      let updated = try latest.favoriteChoices(edit).first(where: { $0.media == choice.media }),
+                      updated.selected != choice.selected else { throw FavoriteFailure.changed }
+                return .saved(updated.selected)
+            }
+            let available = choices.filter { !intent.removeOnly || $0.selected }
+            return available.isEmpty ? .saved(false) : .choose(available)
+        }
+
+        if prior.sources(edit).count > 1 { throw FavoriteFailure.ambiguous }
+        let selected = try storage.favoriteSelected(intent)
+        if intent.removeOnly && !selected { return .saved(false) }
+        edit.kind = selected ? .remove : .add
+        var next = prior
+        next.enqueue(edit)
+        guard next.queue.last?.id == edit.id else { throw FavoriteFailure.ambiguous }
+        books[owner] = next
+        do {
+            try persist(owner)
+            let saved = try storage.commitFavorite(intent, expected: selected)
+            wakeups[owner]?.cancel()
+            wakeups[owner] = nil
+            schedule(owner, delay: 0.4)
+            return .saved(saved)
+        } catch {
+            books[owner] = prior
+            try persist(owner)
+            throw error
+        }
+    }
+
     public func status(owner: String) throws -> CloudTVLibraryStatus {
         try load(owner)
         guard let book = books[owner] else { throw CloudTVError.invalid }

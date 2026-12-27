@@ -24,6 +24,7 @@ public struct CloudTVCollection: Sendable {
 }
 
 public enum CloudTVManagement: Sendable {
+    case addFavorite(String)
     case removeFavorites([String]), removeHistory([String]), pin(String, Int?), clearProgress(String)
     case review(String, confirm: Bool), unbind(String)
     case map(String, lines: String, pairs: String)
@@ -87,6 +88,11 @@ extension CloudTVLedger {
         }
         let operations: [Object]
         switch command {
+        case .addFavorite(let id):
+            _ = try row("media", id)
+            let previous = entities["favorite:" + id]
+            guard previous?.value == nil else { throw CloudTVError.status(409) }
+            operations = [make("favorite.add", id, previous?.revision ?? 0)]
         case .removeHistory(let ids), .removeFavorites(let ids):
             guard (1...8).contains(ids.count), Set(ids).count == ids.count else { throw CloudTVError.invalid }
             operations = try ids.map { id in

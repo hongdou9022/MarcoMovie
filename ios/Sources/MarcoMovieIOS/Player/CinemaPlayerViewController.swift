@@ -7277,7 +7277,7 @@ public final class CinemaPlayerViewController: UIViewController,
             ) { [weak self] _ in
                 self?.handleTopDownloadTapped()
             }
-            let isFav = storage.isFavorite(site: currentFavoriteSiteKey(), id: context.video.id)
+            let isFav = storage.isFavorite(site: currentFavoriteSiteKey(), id: favoriteVideo.id, isPrivateSpace: context.isPrivate)
             let favoriteAction = UIAction(
                 title: isFav ? "取消收藏" : "收藏影片",
                 image: MarcoSymbols.image(isFav ? "heart.fill" : "heart", pointSize: 14)
@@ -11187,12 +11187,20 @@ public final class CinemaPlayerViewController: UIViewController,
         context.site?.key ?? "direct"
     }
 
+    private var favoriteVideo: CmsVideo {
+        guard currentFavoriteSiteKey().hasPrefix("cloud_"), let episode = currentEpisode(),
+              let file = ExternalMediaLibraryDispatcher.favoriteFile(episode, site: currentFavoriteSiteKey())
+        else { return context.video }
+        return CmsVideo(id: file.id, title: ExternalMediaLibraryDispatcher.cleanMediaTitle(file.name),
+                        lines: [CmsLine(name: file.provider.displayName, episodes: [episode])])
+    }
+
     private func refreshFavoriteButtonAppearance() {
         guard !context.isLive else {
             topFavoriteButton.isHidden = true
             return
         }
-        let isFav = storage.isFavorite(site: currentFavoriteSiteKey(), id: context.video.id)
+        let isFav = storage.isFavorite(site: currentFavoriteSiteKey(), id: favoriteVideo.id, isPrivateSpace: context.isPrivate)
         topFavoriteButton.setSymbol(isFav ? "heart.fill" : "heart", pointSize: 15)
         topFavoriteButton.tintColor = isFav ? UIColor(red: 1.0, green: 0.32, blue: 0.44, alpha: 1.0) : .white
         topFavoriteButton.accessibilityLabel = isFav ? "取消收藏" : "收藏"
@@ -11260,24 +11268,19 @@ public final class CinemaPlayerViewController: UIViewController,
             MarcoSymbols.bounce(iv)
         }
         let siteKey = currentFavoriteSiteKey()
-        let nowFav = storage.toggleFavorite(
-            site: siteKey,
-            video: context.video,
-            isPrivateSpace: context.isPrivate
-        )
-        if context.isPrivate {
-            NotificationCenter.default.post(name: .marcoStateDidChange, object: AppStateStore.shared)
-        } else {
-            AppStateStore.shared.notifyMutatedPublicData()
-        }
-        refreshFavoriteButtonAppearance()
-        if let window = view.window {
-            FavoritePostcardFlightOverlay.play(
-                in: window,
-                video: context.video,
-                posterImage: loadedPosterImage,
-                isFavorite: nowFav
-            )
+        let target = favoriteVideo
+        let line = currentLineIndex
+        let episode = currentEpisodeIndex
+        AppStateStore.shared.changeFavorite(from: self, site: siteKey, video: target, isPrivate: context.isPrivate,
+                                             bound: { [weak self] in
+            guard let self else { return false }
+            return self.currentFavoriteSiteKey() == siteKey && self.favoriteVideo.id == target.id
+                && self.currentLineIndex == line && self.currentEpisodeIndex == episode
+        }) { [weak self] selected in
+            guard let self, let window = self.viewIfLoaded?.window else { return }
+            self.refreshFavoriteButtonAppearance()
+            FavoritePostcardFlightOverlay.play(in: window, video: target,
+                                               posterImage: self.loadedPosterImage, isFavorite: selected)
         }
     }
 

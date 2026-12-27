@@ -6791,25 +6791,16 @@ public final class VideoDetailViewController: UIViewController,
         MarcoHaptics.light()
         MarcoSymbols.bounce(floatingFavoriteGlass.iconView)
         let isPrivateContext = activeSite.isEffectivelyPrivate || store.isPrivacySpaceUnlocked
-        let nowFav = store.storage.toggleFavorite(
-            site: activeSite.key,
-            video: effectiveVideoForDisplay,
-            isPrivateSpace: isPrivateContext
-        )
-        if isPrivateContext {
-            NotificationCenter.default.post(name: .marcoStateDidChange, object: store)
-        } else {
-            store.notifyMutatedPublicData()
-        }
-        renderFloatingActions()
-
-        if let window = view.window {
-            FavoritePostcardFlightOverlay.play(
-                in: window,
-                video: effectiveVideoForDisplay,
-                posterImage: currentPosterImage ?? heroPosterImageView.image,
-                isFavorite: nowFav
-            )
+        let site = activeSite.key
+        let target = effectiveVideoForDisplay
+        store.changeFavorite(from: self, site: site, video: target, isPrivate: isPrivateContext,
+                             bound: { [weak self] in
+            self?.activeSite.key == site && self?.effectiveVideoForDisplay.id == target.id
+        }) { [weak self] selected in
+            guard let self, let window = self.viewIfLoaded?.window else { return }
+            self.renderFloatingActions()
+            FavoritePostcardFlightOverlay.play(in: window, video: target,
+                posterImage: self.currentPosterImage ?? self.heroPosterImageView.image, isFavorite: selected)
         }
     }
 

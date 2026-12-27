@@ -98,7 +98,18 @@ public final class CloudTVScope: @unchecked Sendable {
     @TaskLocal static var playbackSubscription: String = ""
     private let lock = NSLock()
     private var member: String?
+    private var generation: UInt64 = 0
+    var favoriteSession: (String?, UInt64) {
+        lock.lock(); defer { lock.unlock() }
+        return (member, generation)
+    }
     private var bindings = [String:String]()
+    private var linkedFavorites = Set<String>()
+
+    func hasLinkedFavorite(site: String, vod: String) -> Bool {
+        lock.lock(); defer { lock.unlock() }
+        return linkedFavorites.contains(site + "\n" + vod)
+    }
     private var metadata: CloudTVMetadata?
     private var drives = [String:String]()
     public var owner: String? { lock.lock(); defer { lock.unlock() }; return member }
@@ -110,7 +121,8 @@ public final class CloudTVScope: @unchecked Sendable {
 
     func activate(_ id: String?) {
         lock.lock(); defer { lock.unlock() }
-        if member != id { bindings.removeAll() }
+        if member != id { bindings.removeAll(); linkedFavorites.removeAll() }
+        generation &+= 1
         member = id
         metadata = nil
         drives = [:]
@@ -130,16 +142,29 @@ public final class CloudTVScope: @unchecked Sendable {
 
     func publish(_ entities: [CloudTVEntity], owner: String) {
         var next = [String:String]()
+        var aliases = [String:Set<String>]()
+        var scoped = Set<String>()
+        let selected = Set(entities.filter { $0.kind == "favorite" && !$0.deleted && $0.value != nil }.map(\.key))
         for row in entities where row.kind == "source" && !row.deleted {
             guard let value = row.value, let line = value.lineId, let vod = value.vodId else { continue }
             let id = CmsSite.canonicalScopedKey(rawKey:"ct_" + line, subscriptionId:Self.prefix + owner) + "\n" + vod
+            if value.activeBinding, let media = value.mediaId {
+                aliases[media, default: []].insert(id)
+                if (value.scope?.kind ?? "whole") != "whole" { scoped.insert(media) }
+            }
             // An alternate cut or disputed range on the same source also makes a silent swap ambiguous.
             guard value.unchangedTimeline, value.matchType == "confirmed" || value.matchType == "verified",
                   let media = value.mediaId, next[id] == nil else { next[id] = ""; continue }
             next[id] = media
         }
         lock.lock(); defer { lock.unlock() }
-        if member == owner { bindings = next }
+        if member == owner {
+            bindings = next
+            linkedFavorites = Set(selected.flatMap { media -> Set<String> in
+                guard let keys = aliases[media], keys.count > 1 || scoped.contains(media) else { return [] }
+                return keys
+            })
+        }
     }
 
     public func sameEdition(_ site: String, _ vod: String, as other: String, _ candidate: String) -> Bool {

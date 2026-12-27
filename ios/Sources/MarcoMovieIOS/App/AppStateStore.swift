@@ -158,6 +158,7 @@ public final class AppStateStore {
     public static let shared = AppStateStore()
     public static let aiOAuthCallbackNotification = Notification.Name("marco.aiOAuthCallbackReceived")
 
+    private var favoriteWrites = Set<FavoriteIntent.Key>()
     public let storage: IOSStorageManager
     public let cmsClient: CmsClient
     public let webDavSync: WebDavSyncService
@@ -1716,6 +1717,58 @@ public final class AppStateStore {
         set {
             storage.updatePreferences { $0.iosMpvLargeBuffer = newValue }
             NotificationCenter.default.post(name: .marcoStateDidChange, object: self)
+        }
+    }
+
+    func changeFavorite(from page: UIViewController, site: String, video: CmsVideo, isPrivate: Bool,
+                        removeOnly: Bool = false, bound: @escaping () -> Bool,
+                        completion: @escaping (Bool) -> Void) {
+        let intent = storage.favoriteIntent(site: site, video: video, isPrivate: isPrivate, removeOnly: removeOnly)
+        submitFavorite(intent, privateSpace: isPrivate, from: page, choice: nil,
+                       bound: bound, completion: completion)
+    }
+
+    private func submitFavorite(_ intent: FavoriteIntent, privateSpace: Bool, from page: UIViewController,
+                                choice: FavoriteChoice?, bound: @escaping () -> Bool,
+                                completion: @escaping (Bool) -> Void) {
+        guard storage.isCurrentFavorite(intent), bound(), favoriteWrites.insert(intent.key).inserted else { return }
+        Task { [weak page] in
+            defer { favoriteWrites.remove(intent.key) }
+            do {
+                let result = try await CloudTVLibrary.shared.changeFavorite(intent, choice: choice, storage: storage)
+                guard storage.isCurrentFavorite(intent) else { return }
+                switch result {
+                case .choose(let choices):
+                    guard let page, page.viewIfLoaded?.window != nil, page.presentedViewController == nil,
+                          bound() else { return }
+                    let picker = UIAlertController(title: "选择收藏版本", message: nil, preferredStyle: .alert)
+                    for selection in choices {
+                        let action = selection.selected ? "取消收藏" : "收藏"
+                        picker.addAction(UIAlertAction(title: action + " · " + selection.title, style: .default) {
+                            [weak page, weak self] _ in
+                            guard let page, page.viewIfLoaded?.window != nil else { return }
+                            self?.submitFavorite(intent, privateSpace: privateSpace, from: page,
+                                                 choice: selection, bound: bound, completion: completion)
+                        })
+                    }
+                    picker.addAction(UIAlertAction(title: "取消", style: .cancel))
+                    page.present(picker, animated: true)
+                case .saved(let selected):
+                    if privateSpace { NotificationCenter.default.post(name: .marcoStateDidChange, object: self) }
+                    else { notifyMutatedPublicData() }
+                    guard let page, page.viewIfLoaded?.window != nil, !page.isBeingDismissed,
+                          !page.isMovingFromParent, bound() else { return }
+                    completion(selected)
+                }
+            } catch {
+                guard storage.isCurrentFavorite(intent), let page, page.viewIfLoaded?.window != nil,
+                      !page.isBeingDismissed, !page.isMovingFromParent,
+                      page.presentedViewController == nil, bound() else { return }
+                let text = (error as? FavoriteFailure)?.errorDescription ?? "请在观影记录中核对同步状态后重试。"
+                let alert = UIAlertController(title: "收藏未确认", message: text, preferredStyle: .alert)
+                alert.addAction(UIAlertAction(title: "知道了", style: .default))
+                page.present(alert, animated: true)
+            }
         }
     }
 

@@ -1407,6 +1407,37 @@ public final class FavoritesCollectionViewController: UIViewController,
     }
 
     private func openFavorite(_ fav: FavoriteItem, sourceView: UIView?, play: Bool = true) {
+        if fav.site.hasPrefix("cloud_"), let provider = NetdiskProvider(rawValue: String(fav.site.dropFirst(6))) {
+            let privacy = store.isPrivacySpaceUnlocked
+            let storage = store.storage
+            let intent = storage.favoriteIntent(site: fav.site, video: CmsVideo(id: fav.id, title: fav.title),
+                                                 isPrivate: privacy, removeOnly: true)
+            Task { [weak self] in
+                let file = await Task.detached { try? intent.readFileReference(in: storage) }.value
+                guard let self, self.viewIfLoaded?.window != nil, storage.isCurrentFavorite(intent),
+                      self.presentedViewController == nil else { return }
+                guard let file else {
+                    let alert = UIAlertController(title: "本机没有该文件的位置",
+                        message: "请从个人网盘重新打开并收藏该文件。", preferredStyle: .alert)
+                    alert.addAction(UIAlertAction(title: "知道了", style: .default))
+                    self.present(alert, animated: true)
+                    return
+                }
+                let line = CmsLine(name: provider.displayName,
+                                   episodes: [ExternalMediaLibraryDispatcher.personalEpisode(file)])
+                let site = CmsSite(key: fav.site, name: provider.displayName, type: 3,
+                    api: ExternalMediaLibraryDispatcher.cloudPrefix + provider.rawValue, isPrivate: privacy)
+                let video = CmsVideo(id: fav.id, title: fav.title, lines: [line])
+                if play {
+                    self.store.presentPlayer(from: self, video: video, site: site, lines: [line])
+                } else {
+                    let detail = VideoDetailViewController(store: self.store, site: site, video: video,
+                                                           autoResumeHistory: nil, playManagedOnOpen: false)
+                    self.navigationController?.pushViewController(detail, animated: true)
+                }
+            }
+            return
+        }
         let resolved = store.storage.resolveSite(matching: fav.site, in: store.visibleAvailableSites())
         if fav.site.hasPrefix("sub::cloudtv-managed:") && resolved == nil {
             guard CloudTVScope.shared.acceptsSite(fav.site), !store.isPrivacySpaceUnlocked else { return }
@@ -1432,13 +1463,10 @@ public final class FavoritesCollectionViewController: UIViewController,
     }
 
     private func removeFavorite(_ fav: FavoriteItem) {
-        if store.isPrivacySpaceUnlocked {
-            let privFavs = store.storage.privateFavorites()
-            store.storage.savePrivateFavorites(privFavs.filter { $0.key != fav.key })
-            NotificationCenter.default.post(name: .marcoStateDidChange, object: store)
-        } else {
-            store.storage.removeFavorite(site: fav.site, id: fav.id)
-            store.notifyMutatedPublicData()
+        let video = CmsVideo(id: fav.id, title: fav.title, poster: fav.poster, remarks: fav.remarks)
+        store.changeFavorite(from: self, site: fav.site, video: video, isPrivate: store.isPrivacySpaceUnlocked,
+                             removeOnly: true, bound: { [weak self] in self != nil }) { [weak self] _ in
+            self?.reloadFavorites()
         }
     }
 }

@@ -11330,24 +11330,15 @@ public final class HomeViewController: UIViewController,
         guard let site = resolveHeroSite(for: video, slideIsCurated: slideIsCurated) else { return }
         MarcoHaptics.light()
         let isPrivateContext = isPrivate || site.isEffectivelyPrivate || store.isPrivacySpaceUnlocked
-        let nowFav = store.storage.toggleFavorite(
-            site: site.key,
-            video: video,
-            isPrivateSpace: isPrivateContext
-        )
-        if isPrivateContext {
-            NotificationCenter.default.post(name: .marcoStateDidChange, object: store)
-        } else {
-            store.notifyMutatedPublicData()
-        }
-        cell?.updatePadHeroFavoriteState(isFavorite: nowFav)
-        if let window = view.window {
-            FavoritePostcardFlightOverlay.play(
-                in: window,
-                video: video,
-                posterImage: (cell?.zoomSourceView as? UIImageView)?.image,
-                isFavorite: nowFav
-            )
+        store.changeFavorite(from: self, site: site.key, video: video, isPrivate: isPrivateContext,
+                             bound: { [weak self, weak cell] in
+            cell?.currentHeroVideoId == video.id
+                && self?.resolveHeroSite(for: video, slideIsCurated: slideIsCurated)?.key == site.key
+        }) { [weak self, weak cell] selected in
+            guard let window = self?.viewIfLoaded?.window, let cell else { return }
+            cell.updatePadHeroFavoriteState(isFavorite: selected)
+            FavoritePostcardFlightOverlay.play(in: window, video: video,
+                posterImage: (cell.zoomSourceView as? UIImageView)?.image, isFavorite: selected)
         }
     }
 

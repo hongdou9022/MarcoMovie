@@ -1150,6 +1150,41 @@ public final class NetdiskAndMediaBrowserViewController: UIViewController,
         }
     }
 
+    public func collectionView(_ collectionView: UICollectionView,
+                               contextMenuConfigurationForItemAt indexPath: IndexPath,
+                               point: CGPoint) -> UIContextMenuConfiguration? {
+        guard case .personalNetdisk(let provider, _, _, _) = mode else { return nil }
+        let entries = filteredEntries
+        guard entries.indices.contains(indexPath.item), case .cloudFile(let file) = entries[indexPath.item],
+              !file.isDir, !file.id.isEmpty else { return nil }
+        let store = AppStateStore.shared
+        let site = "cloud_" + provider.rawValue
+        let privacy = store.isPrivacySpaceUnlocked
+        let episode = ExternalMediaLibraryDispatcher.personalEpisode(file, fallbackDrive: activeDriveId)
+        let video = CmsVideo(id: file.id, title: episode.name, remarks: formatBytes(file.size),
+                             lines: [CmsLine(name: provider.displayName, episodes: [episode])])
+        let intent = store.storage.favoriteIntent(site: site, video: video, isPrivate: privacy)
+        let selected = store.storage.isFavorite(site: site, id: file.id, isPrivateSpace: privacy)
+        return UIContextMenuConfiguration(identifier: nil, previewProvider: nil) { [weak self] _ in
+            let toggle = UIAction(title: selected ? "取消收藏" : "收藏文件",
+                                  image: UIImage(systemName: selected ? "heart.slash" : "heart")) { [weak self] _ in
+                guard let self, store.storage.isCurrentFavorite(intent) else { return }
+                store.changeFavorite(from: self, site: site, video: video, isPrivate: privacy,
+                                     removeOnly: selected, bound: { [weak self] in
+                    guard let self else { return false }
+                    let current = self.filteredEntries
+                    guard current.indices.contains(indexPath.item),
+                          case .cloudFile(let item) = current[indexPath.item] else { return false }
+                    return item.id == file.id && item.driveId == file.driveId
+                }) { [weak self] saved in
+                    guard let window = self?.viewIfLoaded?.window else { return }
+                    FavoritePostcardFlightOverlay.play(in: window, video: video, posterImage: nil, isFavorite: saved)
+                }
+            }
+            return UIMenu(title: "", children: [toggle])
+        }
+    }
+
     public func collectionView(_ collectionView: UICollectionView, didSelectItemAt indexPath: IndexPath) {
         guard indexPath.item < filteredEntries.count else { return }
         MarcoHaptics.selection()
@@ -1177,15 +1212,7 @@ public final class NetdiskAndMediaBrowserViewController: UIViewController,
                     .sorted { $0.name.localizedStandardCompare($1.name) == .orderedAscending }
                 let targetIndex = siblingVideos.firstIndex(where: { $0.id == file.id }) ?? 0
                 let episodes: [CmsEpisode] = (siblingVideos.isEmpty ? [file] : siblingVideos).map { item in
-                    let effectiveDrive = item.driveId.isEmpty ? activeDriveId : item.driveId
-                    let qUrl = "mmcloudlib://\(provider.rawValue)/\(item.id.addingPercentEncoding(withAllowedCharacters: .urlPathAllowed) ?? item.id)?name=\(item.name.addingPercentEncoding(withAllowedCharacters: .urlQueryAllowed) ?? item.name)&driveId=\(effectiveDrive)&path=\(item.path.addingPercentEncoding(withAllowedCharacters: .urlQueryAllowed) ?? item.path)&pickCode=\(item.pickCode)"
-                    return CmsEpisode(
-                        name: ExternalMediaLibraryDispatcher.cleanMediaTitle(item.name),
-                        url: qUrl,
-                        originalFileName: item.name,
-                        directoryPath: item.path,
-                        containerHint: (item.name as NSString).pathExtension.lowercased()
-                    )
+                    ExternalMediaLibraryDispatcher.personalEpisode(item, fallbackDrive: activeDriveId)
                 }
                 let line = CmsLine(name: "\(provider.displayName)原画", episodes: episodes)
                 let video = CmsVideo(
