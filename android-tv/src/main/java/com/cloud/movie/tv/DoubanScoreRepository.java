@@ -200,35 +200,60 @@ final class DoubanScoreRepository {
 
     private DoubanScoreRepository() {}
 
+    // One immutable snapshot per bind. Only the cache key falls back to a year in the title.
+    private static final class Lookup {
+        final String cleanTitle;
+        final String core;
+        final String year;
+        final String key;
+
+        Lookup(String rawTitle, String rawYear) {
+            cleanTitle = TvSeriesScraper.cleanWorkTitle(rawTitle);
+            // Cleanup can expose another token, e.g. "三体 第.2集" becomes "三体 第 2集".
+            // Only skip the historical second pass when its input is unchanged.
+            core = cleanTitle.equals(rawTitle)
+                    ? TvSeriesScraper.compactCleanTitle(cleanTitle)
+                    : TvSeriesScraper.normalizeCoreKey(cleanTitle);
+            if (core.isEmpty()) {
+                year = "";
+                key = "";
+                return;
+            }
+            year = extractYear(rawYear);
+            String keyYear = year.isEmpty() ? extractYear(rawTitle) : year;
+            key = keyYear.isEmpty() ? core : core + "#" + keyYear;
+        }
+    }
+
     static String normalizeLookupKey(String rawTitle, String rawYear) {
-        String clean = TvSeriesScraper.cleanWorkTitle(rawTitle == null ? "" : rawTitle);
-        String core = TvSeriesScraper.normalizeCoreKey(clean);
-        if (core.isEmpty()) return "";
-        String year = extractYear(rawYear);
-        if (year.isEmpty()) year = extractYear(rawTitle);
-        return year.isEmpty() ? core : (core + "#" + year);
+        return new Lookup(rawTitle, rawYear).key;
     }
 
     static String extractYear(String raw) {
-        if (raw == null || raw.isEmpty()) return "";
+        if (raw == null || (!raw.contains("19") && !raw.contains("20"))) return "";
         Matcher m = YEAR_PATTERN.matcher(raw);
         return m.find() ? m.group(1) : "";
     }
 
     static double extractImmediateScore(Cms.Video v) {
+        return extractImmediateScore(v, false);
+    }
+
+    private static double extractImmediateScore(Cms.Video v, boolean allowPosterFallback) {
         if (v == null) return 0.0;
         double direct = Cms.parseValidDoubanScore(v.doubanScore);
         if (direct >= 2.0) return direct;
-        String blob =
-                (v.remarks == null ? "" : v.remarks)
-                        + " "
-                        + (v.description == null ? "" : v.description);
-        Matcher m = INLINE_SCORE_PATTERN.matcher(blob);
-        if (m.find()) {
-            double parsed = Cms.parseValidDoubanScore(m.group(1));
-            if (parsed >= 2.0) return parsed;
+        String blob = Cms.scoreText(v);
+        if (blob.indexOf('.') >= 0) {
+            Matcher m = INLINE_SCORE_PATTERN.matcher(blob);
+            if (m.find()) {
+                double parsed = Cms.parseValidDoubanScore(m.group(1));
+                if (parsed >= 2.0) return parsed;
+            }
         }
-        return 0.0;
+        return allowPosterFallback
+                ? ImmersivePoster.extractImmediateRatings(v, direct, blob).douban
+                : 0.0;
     }
 
     static String formatBadgeText(double score) {
@@ -238,7 +263,10 @@ final class DoubanScoreRepository {
 
     static void seedScore(Context context, String rawTitle, String rawYear, double score) {
         if (score < 2.0 || score > 9.9) return;
-        String key = normalizeLookupKey(rawTitle, rawYear);
+        seedScoreByKey(context, normalizeLookupKey(rawTitle, rawYear), score);
+    }
+
+    private static void seedScoreByKey(Context context, String key, double score) {
         if (key.isEmpty()) return;
         ensureDiskLoadedAsync(context);
         long now = System.currentTimeMillis();
@@ -344,7 +372,8 @@ final class DoubanScoreRepository {
             unbindBadge(badge);
             return;
         }
-        final String key = normalizeLookupKey(video.title, video.year);
+        final Lookup lookup = new Lookup(video.title, video.year);
+        final String key = lookup.key;
         if (key.isEmpty()) {
             unbindBadge(badge);
             return;
@@ -355,11 +384,7 @@ final class DoubanScoreRepository {
         badge.setTag(TAG_SCOPE_TOKEN, Integer.valueOf(scopeToken));
 
         // 1. Immediate score from CMS payload / remarks / ImmersivePoster memory cache
-        double immediate = extractImmediateScore(video);
-        if (immediate < 2.0 && !a.privateMode) {
-            ImmersivePoster.Ratings ir = ImmersivePoster.extractImmediateRatings(video);
-            if (ir != null && ir.douban >= 2.0) immediate = ir.douban;
-        }
+        double immediate = extractImmediateScore(video, !a.privateMode);
         if (immediate >= 2.0) {
             String formatted = formatBadgeText(immediate);
             badge.setText(formatted);
@@ -368,7 +393,7 @@ final class DoubanScoreRepository {
                 video.doubanScore = String.format(Locale.US, "%.1f", immediate);
             }
             if (!a.privateMode) {
-                seedScore(a, video.title, video.year, immediate);
+                seedScoreByKey(a, key, immediate);
             }
             return;
         }
@@ -396,8 +421,6 @@ final class DoubanScoreRepository {
         badge.setVisibility(View.GONE);
         if (ImageLoader.isScopeCancelled(scopeToken)) return;
         final Context appCtx = a.getApplicationContext();
-        final String cleanTitle = TvSeriesScraper.cleanWorkTitle(video.title);
-        final String year = extractYear(video.year);
         final String doubanId = video.doubanId == null ? "" : video.doubanId.trim();
 
         BadgeWaiter waiter = new BadgeWaiter(a, badge, bindToken, scopeToken);
@@ -433,7 +456,7 @@ final class DoubanScoreRepository {
                                     resolved = postDiskHit.score;
                                     fromDiskCache = true;
                                 } else {
-                                    resolved = fetchRemoteDoubanScore(cleanTitle, year, doubanId);
+                                    resolved = fetchRemoteDoubanScore(lookup, doubanId);
                                 }
                             } catch (Throwable ignored) {
                             } finally {
@@ -517,13 +540,15 @@ final class DoubanScoreRepository {
         }
     }
 
-    private static double fetchRemoteDoubanScore(String cleanTitle, String year, String doubanId) {
+    private static double fetchRemoteDoubanScore(Lookup lookup, String doubanId) {
+        String cleanTitle = lookup.cleanTitle;
+        String year = lookup.year;
         if (doubanId != null && NUMERIC_ID_PATTERN.matcher(doubanId).matches()) {
             double byId = fetchScoreBySubjectId(doubanId);
             if (byId >= 2.0) return byId;
         }
         if (cleanTitle == null || cleanTitle.trim().isEmpty()) return 0.0;
-        String targetCore = TvSeriesScraper.normalizeCoreKey(cleanTitle);
+        String targetCore = lookup.core;
         if (targetCore.isEmpty()) return 0.0;
 
         // Fast path: Douban Rexxar search JSON (returns rating.value directly in 1 round-trip!)

@@ -62,6 +62,23 @@ final class TvTitleNormalizer {
 
     private TvTitleNormalizer() {}
 
+    // Also used by the card and scraper paths without initializing the artwork regexes.
+    static final class Chars {
+        static boolean plainHan(String s, boolean allowDigits) {
+            for (int i = 0; i < s.length(); i++) {
+                char ch = s.charAt(i);
+                if (ch >= '\u4e00' && ch <= '\u9fff') continue;
+                if (!allowDigits || ch < '0' || ch > '9') return false;
+            }
+            return true;
+        }
+
+        static boolean hasOpeningBracket(String s) {
+            return s.indexOf('[') >= 0 || s.indexOf('【') >= 0
+                    || s.indexOf('(') >= 0 || s.indexOf('（') >= 0;
+        }
+    }
+
     static String extractFourDigitYear(String raw) {
         if (raw == null) return "";
         Matcher m = YEAR_PATTERN.matcher(raw);
@@ -84,11 +101,13 @@ final class TvTitleNormalizer {
         if (rawTitle == null) return "";
         String original = rawTitle.trim();
         if (original.isEmpty()) return "";
-        String s = TITLE_LEADING_CLOUD_PREFIX.matcher(original).replaceFirst("");
-        s = TITLE_NON_ESSENTIAL_BRACKETS.matcher(s).replaceAll(" ");
+        boolean plainHan = Chars.plainHan(original, false);
+        String s = plainHan ? original : TITLE_LEADING_CLOUD_PREFIX.matcher(original).replaceFirst("");
+        if (Chars.hasOpeningBracket(s)) s = TITLE_NON_ESSENTIAL_BRACKETS.matcher(s).replaceAll(" ");
         String beforeModifiers = s;
         s = TITLE_STATUS_MODIFIERS.matcher(s).replaceAll(" ");
         s = TITLE_CJK_LINE_MODIFIERS.matcher(s).replaceAll(" ");
+        if (plainHan && original.equals(s)) return original;
         s = TITLE_ASCII_TECH_MODIFIERS.matcher(s).replaceAll(" ");
         s = TITLE_CAM_MODIFIERS.matcher(s).replaceAll(" ");
         s = TITLE_DELIMITED_LINE_WORDS.matcher(s).replaceAll(" ");
@@ -96,6 +115,7 @@ final class TvTitleNormalizer {
 
         // Repeat cleanup pass in case removing middle modifiers exposed trailing route words or years.
         for (int pass = 0; pass < 2; pass++) {
+            String beforePass = s;
             s = TITLE_DANGLING_SEPARATORS.matcher(s).replaceAll("").trim();
             String withoutDelims = TITLE_DELIMITED_LINE_WORDS.matcher(s).replaceAll(" ");
             if (!withoutDelims.equals(s)) {
@@ -112,8 +132,10 @@ final class TvTitleNormalizer {
                     s = withoutAttachedYear;
                 }
             }
+            // No change means both the next pass and the final separator cleanup are no-ops.
+            if (beforePass.equals(s)) break;
+            if (pass == 1) s = TITLE_DANGLING_SEPARATORS.matcher(s).replaceAll("").trim();
         }
-        s = TITLE_DANGLING_SEPARATORS.matcher(s).replaceAll("").trim();
         if (strippedModifiers && s.contains("_")) {
             s = s.replace('_', ' ');
         }
