@@ -3484,7 +3484,7 @@ class _DetailScreenState extends State<DetailScreen> {
                     safeEp
                 : (bm.line == line.name && bm.index == safeEp) ||
                     bm.episode == ep.name);
-        if (matches) {
+        if (matches && widget.storage.windowsLibrary?.disputed(bm) != true) {
           effectiveResumeMs = bm.resumePosition;
         }
       }
@@ -3670,6 +3670,10 @@ class _DetailScreenState extends State<DetailScreen> {
     if (_loading || _video.lines.isEmpty) return;
     final safeSelected = _selectedLine.clamp(0, _video.lines.length - 1);
     final library = widget.storage.windowsLibrary;
+    if (bookmark != null && library?.disputed(bookmark) == true) {
+      _toast('此集进度待确认，请前往“追剧与同步”核对或手动选集');
+      return;
+    }
     if (bookmark == null && library != null && library.owns(_activeSite.key) &&
         widget.windowsMedia != null && _activeSite.key == widget.site.key &&
         !library.hasWholeFilm(_activeSite.key, _video.id, widget.windowsMedia!)) {

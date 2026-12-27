@@ -245,38 +245,45 @@ extension _WindowsDetail on _DetailScreenState {
           active: favorite,
           onPressed: () async {
             final site = _activeSite, video = _video;
-            if (library == null || !library.owns(site.key)) {
-              final value = await widget.storage.toggleFavorite(site, video);
-              if (mounted) _updateWindowsState(() => _isFavorite = value);
-              return;
-            }
-            String? media = selected;
-            if (media == null && films.length > 1) {
-              media = await showDialog<String>(
-                context: context,
-                builder: (ctx) => SimpleDialog(
-                  title: const Text('选择要更改收藏的影片'),
-                  children: [
-                    for (final film in films)
-                      SimpleDialogOption(
-                        onPressed: () => Navigator.pop(ctx, film['id']),
-                        child: Text([
-                          film['title'],
-                          if (film['scope']?['from'] != null)
-                            "${film['scope']['from']} 至 ${film['scope']['to']}",
-                          library.isFavorite('${site.key}\n${video.id}', media: film['id'])
-                              ? '取消收藏' : '收藏',
-                        ].join(' · ')),
-                      ),
-                  ],
-                ),
-              );
-              if (!mounted || media == null || !library.active) return;
-            }
-            await library.toggle(site, video, media: media);
-            if (mounted) {
-              _updateWindowsState(() => _isFavorite =
-                  library.isFavorite('${site.key}\n${video.id}'));
+            final generation = widget.storage.windowsAccountChanged.value;
+            bool current() => mounted && generation == widget.storage.windowsAccountChanged.value &&
+                _activeSite.key == site.key && _video.id == video.id;
+            try {
+              if (library == null || !library.owns(site.key)) {
+                final value = await widget.storage.toggleFavorite(site, video);
+                if (current()) _updateWindowsState(() => _isFavorite = value);
+                return;
+              }
+              String? media = selected;
+              if (media == null && films.length > 1) {
+                media = await showDialog<String>(
+                  context: context,
+                  builder: (ctx) => SimpleDialog(
+                    title: const Text('选择要更改收藏的影片'),
+                    children: [
+                      for (final film in films)
+                        SimpleDialogOption(
+                          onPressed: () => Navigator.pop(ctx, film['id']),
+                          child: Text([
+                            film['title'],
+                            if (film['scope']?['from'] != null)
+                              "${film['scope']['from']} 至 ${film['scope']['to']}",
+                            library.isFavorite('${site.key}\n${video.id}', media: film['id'])
+                                ? '取消收藏' : '收藏',
+                          ].join(' · ')),
+                        ),
+                    ],
+                  ),
+                );
+                if (!current() || media == null || !library.active) return;
+              }
+              await library.toggle(site, video, media: media);
+              if (current()) {
+                _updateWindowsState(() => _isFavorite =
+                    library.isFavorite('${site.key}\n${video.id}'));
+              }
+            } catch (error) {
+              if (current()) _toast(error is FormatException ? error.message : '收藏未保存，请检查本机存储');
             }
           },
         ),

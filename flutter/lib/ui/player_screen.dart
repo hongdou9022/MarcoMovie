@@ -6050,8 +6050,20 @@ class _PlayerScreenState extends State<PlayerScreen>
   }
 
   Future<void> _handleFavoriteTap(Rect? anchorRect) async {
-    final next = await widget.storage.toggleFavorite(_activeSite, _activeVideo);
-    if (!mounted) return;
+    final site = _activeSite, video = _activeVideo;
+    final generation = widget.storage.windowsAccountChanged.value;
+    bool current() => mounted && (!Platform.isWindows ||
+        (generation == widget.storage.windowsAccountChanged.value &&
+        _activeSite.key == site.key && _activeVideo.id == video.id));
+    final bool next;
+    try {
+      next = await widget.storage.toggleFavorite(site, video);
+    } catch (error) {
+      if (!Platform.isWindows) rethrow;
+      if (current()) _showHud(error is FormatException ? error.message : '收藏未保存，请检查本机存储');
+      return;
+    }
+    if (!current()) return;
     setState(() => _isFavorite = next);
     if (next) {
       unawaited(

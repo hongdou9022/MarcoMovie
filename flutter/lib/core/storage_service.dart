@@ -4609,24 +4609,62 @@ class StorageService {
         .any((f) => f.key == target);
   }
 
-  Future<bool> toggleFavorite(CmsSite site, CmsVideo video) {
+  Future<bool> removeWindowsFavorite(CmsSite site, CmsVideo video) =>
+      _toggleFavorite(site,video,removeOnly:true);
+
+  Future<bool> toggleFavorite(CmsSite site, CmsVideo video) =>
+      _toggleFavorite(site, video);
+
+  Future<bool> _toggleFavorite(CmsSite site, CmsVideo video,{bool removeOnly=false}) {
     if(Platform.isWindows && WindowsCatalog.managed(site)){
       if(windowsLibrary?.owns(site.key)!=true)return Future.value(false);
-      return windowsLibrary!.toggle(site,video);
+      return windowsLibrary!.toggle(site,video,removeOnly:removeOnly);
     }
+    final windows = Platform.isWindows;
+    final generation = windowsAccountChanged.value;
+    final file = windows && video.id.startsWith('mmcloudlib://play?');
+    final uri = file ? Uri.tryParse(video.id) : null;
+    final provider = uri?.queryParameters['provider'] ?? '';
+    final auth = file ? getNetdiskCred(provider) : '';
+    const prefix = 'cloudlib://account/';
+    final configKey = file && site.api.startsWith(prefix)
+        ? 'cloudlib.account.${site.api.substring(prefix.length)}' : '';
+    final config = configKey.isEmpty ? null : _prefs.getString(configKey);
     return _runSequentialMutation(() async {
+      if (windows && generation != windowsAccountChanged.value) return false;
+      if (file && !removeOnly) {
+        final account = uri?.queryParameters['account'] ?? '';
+        final profile = config == null ? null : jsonDecode(config);
+        if (profile is! Map || provider.isEmpty || account.isEmpty ||
+            profile['provider'] != provider || auth.isEmpty ||
+            getNetdiskCred(provider) != auth || _prefs.getString(configKey) != config ||
+            ![profile['accountId'],profile['legacyAccountId'],
+              if (profile['verifiedCookieAccountIds'] is List) ...profile['verifiedCookieAccountIds']
+            ].contains(account)) {
+          throw const FormatException('网盘账号或目录已变更，请重新打开目录');
+        }
+      }
       final forPrivate =
           site.isEffectivelyPrivate || _privateSiteKeySet().contains(site.key);
       final storageKey = forPrivate ? keyPrivateFavorites : keyFavorites;
-      final current = _localFavorites(forPrivate: forPrivate).toList();
+      final original = windows ? _prefs.getString(storageKey) : null;
+      final raw = windows ? jsonDecode(original ?? '[]') as List : null;
+      final current = raw == null ? _localFavorites(forPrivate: forPrivate).toList()
+          : raw.map((e)=>FavoriteEntry.fromJson(e as Map<String,dynamic>)).toList();
       final targetKey = '${site.key}\n${video.id}';
+      if (windows && current.where((e)=>e.key==targetKey).length>1) {
+        throw const FormatException('存在重复记录，请先核对收藏');
+      }
       final existingIdx = current.indexWhere((f) => f.key == targetKey);
       final now = DateTime.now().millisecondsSinceEpoch;
       bool nowFav;
       if (existingIdx >= 0) {
+        raw?.removeAt(existingIdx);
         current.removeAt(existingIdx);
         nowFav = false;
       } else {
+        if (removeOnly) return false;
+        if (windows && current.length >= 500) throw const FormatException('收藏已满 500 部');
         current.insert(
           0,
           FavoriteEntry(
@@ -4638,16 +4676,27 @@ class StorageService {
             updated: now,
           ),
         );
-        if (current.length > CmsParser.maxFavoriteEntries) {
+        raw?.insert(0,current.first.toJson());
+        if (!windows && current.length > CmsParser.maxFavoriteEntries) {
           current.removeRange(CmsParser.maxFavoriteEntries, current.length);
         }
         nowFav = true;
       }
-      await _prefs.setString(
-        storageKey,
-        jsonEncode(current.map((e) => e.toJson()).toList()),
-      );
-      if (!forPrivate) {
+      final encoded = jsonEncode(raw ?? current.map((e) => e.toJson()).toList());
+      try {
+        final ok = await _prefs.setString(storageKey, encoded);
+        if (windows && !ok) throw StateError('本机保存失败');
+      } catch (_) {
+        if (windows && _prefs.getString(storageKey) == encoded) {
+          if (original == null) {
+            await _prefs.remove(storageKey);
+          } else {
+            await _prefs.setString(storageKey, original);
+          }
+        }
+        rethrow;
+      }
+      if (!forPrivate && !file) {
         final tombs = _readSyncTombstones();
         if (nowFav) {
           tombs['add:$targetKey'] = now;

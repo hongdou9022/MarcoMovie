@@ -70,29 +70,35 @@ class WindowsLibrary extends ChangeNotifier {
   bool readable = true;
   List<Json> get conflicts =>
       pending.values.where((p) => p['conflict'] != null).toList();
-  Future<void> persist() {
-    if (!readable) throw StateError('记录文件无法读取，已停止覆盖');
-    final data = <String, dynamic>{
-      'owner': catalog.owner,
-      'device': device,
-      'schema': schema,
-      'cursor': cursor,
-      'deviceSeq': deviceSeq,
-      // Rows, samples, batches and individual schedule entries are replaced,
-      // never mutated. Freeze only their indexes and the mutable edit fields.
-      'rows': Map.of(rows),
-      'pending': {for (final e in pending.entries) e.key: Map.of(e.value)},
-      'samples': Map.of(samples),
-      'flight': flight,
-      'shows': Map.of(shows),
-      'edits': Map.of(_scheduleEdits)
-    };
-    final result = _writes.then((_) => write(data));
-    _writes = result.catchError((Object _) {
+  Future<T> _enqueue<T>(Future<T> Function() action) {
+    final result = _writes.then((_) async {
+      if (!readable) throw StateError('记录文件无法读取，已停止覆盖');
+      return action();
+    });
+    _writes = result.then<void>((_) {}, onError: (Object _) {
       status = '本机保存失败';
     });
     return result;
   }
+
+  // Snapshot at the head of the queue. Otherwise a save queued behind a
+  // slow favourite write could restore the previous contents of that row.
+  Future<void> persist() => _enqueue(() => write(_snapshot()));
+  Json _snapshot() => <String, dynamic>{
+        'owner': catalog.owner,
+        'device': device,
+        'schema': schema,
+        'cursor': cursor,
+        'deviceSeq': deviceSeq,
+        // Rows, samples, batches and individual schedule entries are replaced,
+        // never mutated. Freeze only their indexes and the mutable edit fields.
+        'rows': Map.of(rows),
+        'pending': {for (final e in pending.entries) e.key: Map.of(e.value)},
+        'samples': Map.of(samples),
+        'flight': flight,
+        'shows': Map.of(shows),
+        'edits': Map.of(_scheduleEdits)
+      };
 
   void restore(Json data) {
     if (data['owner'] != catalog.owner) throw const FormatException();
@@ -257,9 +263,8 @@ class WindowsLibrary extends ChangeNotifier {
             _valid(s) && rows['favorite:${s['mediaId']}']?['value'] != null);
   }
 
-  Future<void> _edit(String target, String key, String kind, Json row,
-      {bool remove = false, bool anchor = false, String? selected}) async {
-    if (!owns(row['site'])) return;
+  Json _makeEdit(String target, String key, String kind, Json row,
+      {bool remove = false, bool anchor = false, String? selected}) {
     final old = pending[target];
     final candidates = _candidates(key, kind, row, selected);
     final src = candidates.length == 1 ? candidates.single : null;
@@ -282,7 +287,21 @@ class WindowsLibrary extends ChangeNotifier {
       'media': media,
       if (old?['conflict'] != null) 'conflict': old!['conflict']
     };
-    pending[target] = edit;
+    return edit;
+  }
+
+  Future<void> _edit(String target, String key, String kind, Json row,
+      {bool anchor = false, String? selected}) async {
+    if (!owns(row['site'])) return;
+    if (pending[target]?['conflict'] != null) {
+      // Keep the exact edit the user must review. Later playback only
+      // advances the device sample, never the disputed operation.
+      project();
+      await persist();
+      return;
+    }
+    pending[target] =
+        _makeEdit(target, key, kind, row, anchor: anchor, selected: selected);
     project();
     await persist();
     if (active) scheduleSync();
@@ -297,12 +316,41 @@ class WindowsLibrary extends ChangeNotifier {
         poster: video.poster,
         remarks: video.remarks,
         updated: DateTime.now().millisecondsSinceEpoch);
-    final add = !isFavorite(f.key, media: media);
-    if (removeOnly && add) return false;
-    await _edit(
-        'favorite:${_card(f.key, media)}', f.key, 'favorite', f.toJson(),
-        remove: !add, selected: media);
-    return add;
+    if (!owns(site.key)) return false;
+    final target = 'favorite:${_card(f.key, media)}';
+    final current = _candidates(f.key, 'favorite', f.toJson(), media);
+    final source = current.singleOrNull?['sourceId'];
+    final revision = source == null ? null : _rev('source', source);
+    final siteSignature =
+        catalog.seen[site.key.substring(catalog.prefix.length)];
+    return _enqueue(() async {
+      if (!owns(site.key)) return false;
+      final matches = _candidates(f.key, 'favorite', f.toJson(), media);
+      if (matches.length > 1 ||
+          matches.any((s) => !_valid(s)) ||
+          matches.singleOrNull?['sourceId'] != source ||
+          (source != null && _rev('source', source) != revision) ||
+          catalog.seen[site.key.substring(catalog.prefix.length)] !=
+              siteSignature ||
+          pending[target]?['conflict'] != null) {
+        throw const FormatException('来源或收藏已变化，请刷新后核对');
+      }
+      final add = !isFavorite(f.key, media: media);
+      if (removeOnly && add) return false;
+      if (add && favorites.length >= 500)
+        throw const FormatException('收藏已满 500 部');
+      if (video.id.contains('://')) throw const FormatException('个人文件请在本机目录收藏');
+      final edit = _makeEdit(target, f.key, 'favorite', f.toJson(),
+          remove: !add, selected: media);
+      final next = _snapshot();
+      next['pending'][target] = edit;
+      // The sync loop must never see an edit before the disk acknowledges it.
+      await write(next);
+      pending[target] = edit;
+      project();
+      if (active) scheduleSync();
+      return active && isFavorite(f.key, media: media);
+    });
   }
 
   Future<void> record(WatchHistoryEntry h, {required bool event}) async {
@@ -422,7 +470,49 @@ class WindowsLibrary extends ChangeNotifier {
     String clock(int ms) =>
         '${ms ~/ 60000}:${((ms ~/ 1000) % 60).toString().padLeft(2, '0')}';
     final other = remote == null ? '版本待核对' : clock(remote['positionMs']);
-    return '本机 ${clock(h.position)} · 网站 $other';
+    final sample = samples[_card(h.key, edit['media'])];
+    final later = sample == null ? null : WatchHistoryEntry.fromJson(sample);
+    final draft = later != null &&
+            windowsEpisode(later) == windowsEpisode(h) &&
+            later.position != h.position
+        ? ' · 后续暂存 ${clock(later.position)}'
+        : '';
+    return '待确认 ${clock(h.position)} · 网站 $other$draft';
+  }
+
+  void _discardSameSample(Json edit) {
+    final card = _card(edit['key'], edit['media']);
+    final sample = samples[card];
+    if (sample != null &&
+        windowsEpisode(WatchHistoryEntry.fromJson(sample)) ==
+            windowsEpisode(WatchHistoryEntry.fromJson(edit['row'])))
+      samples.remove(card);
+  }
+
+  bool disputed(WatchHistoryEntry h) {
+    if (!owns(h.site)) return false;
+    final target = 'play:${h.key}\n${windowsEpisode(h)}';
+    if (pending[target]?['conflict'] != null) return true;
+    final media = _cards[h];
+    if (media == null) return false;
+    final source = _candidates(h.key, 'play', h.toJson()).singleOrNull;
+    if (source == null) return false;
+    for (final e in conflicts) {
+      if (e['kind'] != 'play' || e['media'] != media) continue;
+      final other = _candidates(e['key'], 'play', e['row']).singleOrNull;
+      if (other == null || other['editionId'] != source['editionId']) continue;
+      final row = WatchHistoryEntry.fromJson(e['row']);
+      try {
+        if (_wireEpisode(
+                source, h, windowsEpisode(h), media, source['editionId']) ==
+            _wireEpisode(
+                other, row, windowsEpisode(row), media, other['editionId']))
+          return true;
+      } on CloudFailure {
+        return true;
+      }
+    }
+    return false;
   }
 
   Future<void> resolve(String stamp, bool local) async {
@@ -432,15 +522,14 @@ class WindowsLibrary extends ChangeNotifier {
     if (e == null || !active) return;
     if (local && lockedConflict(e)) return;
     if (local) {
+      if (e['kind'] == 'play') _discardSameSample(e);
       e.remove('conflict');
       e['observed'] = cursor ?? 0;
       if (e['kind'] == 'play') _observations[e['target']] = e['observed'];
       e['stamp'] = _uuid();
     } else {
       pending.remove(e['target']);
-      if (e['kind'] == 'play' || e['kind'] == 'remove') {
-        samples.remove(_card(e['key'], e['media']));
-      }
+      if (e['kind'] == 'play' || e['kind'] == 'remove') _discardSameSample(e);
       _observations.remove(e['target']);
       _playing = null;
     }

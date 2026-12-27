@@ -460,8 +460,18 @@ extension _WindowsShell on _AdaptiveShellState {
                 onOpenDetail: (entry) =>
                     _openVideoDetail(entry.site, entry.video),
                 onToggleFavorite: (entry) async {
-                  await widget.storage.toggleFavorite(entry.site, entry.video);
-                  if (mounted) _updateWindowsState(() {});
+                  final epoch = widget.storage.windowsAccountChanged.value;
+                  try {
+                    await widget.storage.toggleFavorite(entry.site, entry.video);
+                  } catch (_) {
+                    if (mounted && epoch == widget.storage.windowsAccountChanged.value) {
+                      ScaffoldMessenger.maybeOf(context)?.showSnackBar(
+                          const SnackBar(content: Text('收藏未保存，请核对来源和本机存储')));
+                    }
+                  }
+                  if (mounted && epoch == widget.storage.windowsAccountChanged.value) {
+                    _updateWindowsState(() {});
+                  }
                 },
               ),
             Padding(
@@ -2054,13 +2064,23 @@ extension _WindowsShell on _AdaptiveShellState {
                         final video = CmsVideo(
                             id: f.id, title: f.title, poster: f.poster);
                         final library = widget.storage.windowsLibrary;
-                        if (library != null && library.owns(f.site)) {
-                          await library.toggle(site, video,
-                              media: library.cardMedia(f), removeOnly: true);
-                        } else {
-                          await widget.storage.toggleFavorite(site, video);
+                        final epoch = widget.storage.windowsAccountChanged.value;
+                        try {
+                          if (library != null && library.owns(f.site)) {
+                            await library.toggle(site, video,
+                                media: library.cardMedia(f), removeOnly: true);
+                          } else {
+                            await widget.storage.removeWindowsFavorite(site, video);
+                          }
+                        } catch (_) {
+                          if (mounted && epoch == widget.storage.windowsAccountChanged.value) {
+                            ScaffoldMessenger.maybeOf(context)?.showSnackBar(
+                                const SnackBar(content: Text('取消收藏失败，请刷新后重试')));
+                          }
                         }
-                        if (mounted) _updateWindowsState(() {});
+                        if (mounted && epoch == widget.storage.windowsAccountChanged.value) {
+                          _updateWindowsState(() {});
+                        }
                       }))
             ]),
       );

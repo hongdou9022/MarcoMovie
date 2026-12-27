@@ -37,6 +37,50 @@ WatchHistoryEntry h(int position,
 
 void main() {
   test(
+      'CT102 slow favourite writes serialize, isolate failed rows and stop after logout',
+      () async {
+    final gate = Completer<void>(), entered = Completer<void>();
+    int scheduled = 0, writes = 0;
+    final snapshots = <Json>[];
+    final lib = WindowsLibrary(profile(), (data) async {
+      if (++writes == 1) {
+        entered.complete();
+        await gate.future;
+        throw const FileSystemException('fixture');
+      }
+      snapshots.add(data);
+    }, () => scheduled++);
+    final site = lib.catalog.config.sites.single;
+    const a = CmsVideo(id: 'a', title: '甲'), b = CmsVideo(id: 'b', title: '乙');
+    final first =
+        expectLater(lib.toggle(site, a), throwsA(isA<FileSystemException>()));
+    await entered.future;
+    expect(lib.favorites, isEmpty);
+    expect(lib.pending, isEmpty);
+    final second = lib.toggle(site, b);
+    final save = lib.persist();
+    gate.complete();
+    await first;
+    expect(await second, true);
+    await save;
+    expect(scheduled, 1);
+    expect(lib.favorites.single.id, 'b');
+    expect((snapshots.last['pending'] as Map).length, 1);
+    final restored = WindowsLibrary(profile(), (data) async {}, () {})
+      ..restore(snapshots.last);
+    expect(restored.favorites.single.id, 'b');
+    expect(await Future.wait([lib.toggle(site, b), lib.toggle(site, b)]),
+        [false, true]);
+    expect(await lib.toggle(site, b, removeOnly: true), false);
+    expect(await lib.toggle(site, b, removeOnly: true), false);
+    expect(lib.favorites, isEmpty);
+    final cancelled = lib.toggle(site, a);
+    lib.active = false;
+    expect(await cancelled, false);
+    expect(lib.favorites, isEmpty);
+    expect(scheduled, 4);
+  });
+  test(
       'scope editor accepts multi-season and date series, rejects overlap and different cuts',
       () {
     Json media(int i, {String id = '77', String cut = 'cut'}) => {
@@ -348,7 +392,14 @@ void main() {
     expect(b.conflicts, isEmpty, reason: b.status);
     await a.sync(api(0), 'a');
     expect(a.conflicts, hasLength(1));
-    await a.resolve(a.conflicts.single['stamp'], false);
+    final disputedStamp = a.conflicts.single['stamp'];
+    await a.record(h(34000), event: true);
+    expect(a.history.single.position, 34000);
+    expect(a.disputed(a.history.single), true);
+    expect(a.conflicts.single['row']['position'], 17000);
+    expect(a.describeConflict(a.conflicts.single), contains('0:34'));
+    expect(a.conflicts.single['stamp'], disputedStamp);
+    await a.resolve(disputedStamp, false);
     expect(a.history.single.position, 25000);
     await a.record(h(12000), event: true);
     await a.sync(api(0), 'a');

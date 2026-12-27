@@ -29,6 +29,54 @@ const vod = {
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
   test(
+      'Windows file favourites preserve unknown fields and reject changed drive accounts',
+      () async {
+    final dir = await Directory.systemTemp.createTemp('ct52-local-');
+    addTearDown(() => dir.delete(recursive: true));
+    final untouched = {
+      'site': 'other',
+      'id': 'id',
+      'title': '旧卡片',
+      'season': 2,
+      'custom': true
+    };
+    SharedPreferences.setMockInitialValues({
+      StorageService.keyFavorites: jsonEncode([untouched]),
+      'cloudlib.account.drive': jsonEncode({
+        'provider': 'uc',
+        'accountId': 'one',
+        'verifiedCookieAccountIds': ['old']
+      })
+    });
+    final prefs = await SharedPreferences.getInstance();
+    final store = StorageService(prefs,
+        dataDirectory: dir, secureStore: InMemorySecureCredentialStore());
+    await store.setNetdiskCred('uc', 'local-fixture');
+    const site = CmsSite(
+        key: 'cloudlib_drive',
+        name: '个人目录',
+        api: 'cloudlib://account/drive',
+        type: 1);
+    const video = CmsVideo(
+        id: 'mmcloudlib://play?provider=uc&account=old&fid=test',
+        title: '本机文件');
+    expect(await store.toggleFavorite(site, video), true);
+    expect(store.isFavorite(site.key, video.id), true);
+    expect(jsonDecode(prefs.getString(StorageService.keyFavorites)!).last,
+        untouched);
+    await prefs.setString('cloudlib.account.drive',
+        jsonEncode({'provider': 'uc', 'accountId': 'two'}));
+    await expectLater(store.toggleFavorite(site, video), throwsFormatException);
+    expect(await store.removeWindowsFavorite(site, video), false);
+    expect(await store.removeWindowsFavorite(site, video), false);
+    expect(
+        jsonDecode(prefs.getString(StorageService.keyFavorites)!), [untouched]);
+    await prefs.setString(StorageService.keyFavorites, 'corrupt');
+    await expectLater(
+        store.removeWindowsFavorite(site, video), throwsFormatException);
+    expect(prefs.getString(StorageService.keyFavorites), 'corrupt');
+  }, skip: !Platform.isWindows);
+  test(
       'administrator ratings are cached by typed identity and respect provider switches',
       () async {
     int reads = 0;

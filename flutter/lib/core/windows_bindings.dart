@@ -300,6 +300,7 @@ extension WindowsBindings on WindowsLibrary {
           position: p?['completed'] == true ? 0 : p?['positionMs'] ?? 0,
           duration: p?['durationMs'] ?? 0,
           updated: h['watchedAt']));
+      _cards[found.last] = s['mediaId'];
     }
     return found.length == 1 ? found.single : null;
   }

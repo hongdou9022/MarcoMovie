@@ -238,7 +238,9 @@ class _RecordsState extends State<WindowsRecords> {
                                         ? null
                                         : () => library.resolve(
                                             conflict['stamp'], true),
-                                    child: const Text('保留本机改动')),
+                                    child: Text(conflict['kind'] == 'play'
+                                        ? '采用待确认进度'
+                                        : '保留本机改动')),
                             ])
                           ]))),
             const Divider(height: 28),
